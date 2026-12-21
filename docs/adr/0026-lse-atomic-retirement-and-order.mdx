@@ -1,0 +1,48 @@
+---
+title: "ADR 0026: Dedicated x64 LSE atomics and retirement rules"
+sidebar_label: "0026 LSE atomics"
+---
+
+# ADR 0026: Dedicated x64 LSE atomics and retirement rules
+
+- Status: Accepted
+- Date: 2026-12-20
+
+## Context
+
+A64 LDADD, SWP and CAS were translated as an exclusive load/store loop.
+On the x64 backend, the common case has fastmem and ignores the global
+monitor, where a single locked read-modify-write is both faster and
+atomic by construction. The dedicated translation also changes failure
+behaviour: an exclusive store may fail while another halt is pending, and
+a memory read callback may set a pending memory abort.
+
+## Decision
+
+The A64 frontend emits dedicated atomic IR for LDADD, SWP and CAS when
+compiling for an x86-64 host. Other LSE operations stay on the exclusive
+loop. The ARM64 and RISC-V backends keep unreachable stub emitters for the
+dedicated opcodes because those hosts do not translate to them.
+
+The x64 backend emits locked xadd, xchg and cmpxchg inline only when both
+fastmem exclusive access and `Unsafe_IgnoreGlobalMonitor` are enabled.
+Otherwise it calls the monitor and callback fallback, which retries
+failed stores and keeps ordering at least acquire-release through the
+locked x86 operation or the callback monitor.
+
+An atomic that cannot complete leaves the instruction unretired: the
+pending memory abort check after the read, and the pending-halt check
+after a failed exclusive store, set the guest PC to the atomic's location
+and force a return from JIT code without changing guest registers. A
+successful fallback returns the pre-update value. The A64 get/set
+elimination pass therefore stops tracking registers and flags at every
+atomic instruction so earlier stores reach the JIT state before an exit.
+
+## Consequences
+
+LDADD, SWP and CAS gain inline locked operations on the common x64
+configuration while other LSE operations retain the existing exclusive
+loop. Any new backend that emits these IR opcodes must implement them or
+keep the frontend guard that prevents their translation. Changing the
+pending-halt or abort checks requires keeping the unretired PC and
+register state unchanged.
