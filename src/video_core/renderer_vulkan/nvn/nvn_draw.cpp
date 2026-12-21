@@ -1152,8 +1152,8 @@ bool DrawContext::ShapeOf(const TargetBinding& target, bool is_depth, Attachment
                                      level, layer));
         return false;
     }
-    u32 count = target.ref.view.set_layers ? target.ref.view.nlayers : total;
-    count = std::clamp(count, 1u, total - layer);
+    const u32 count = RenderTargetLayerCount(target.ref.view.set_layers != 0,
+                                             target.ref.view.nlayers, layer, total);
     out.format = format.format;
     out.layer_count = count;
     out.extent = {Mip(storage.extent.width, level), Mip(storage.extent.height, level)};
