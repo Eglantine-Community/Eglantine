@@ -1148,7 +1148,7 @@ private:
     [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
                                                    u64& bytes, u64& guest,
                                                    VkFormatFeatureFlags feature);
-    [[nodiscard]] bool StorageTexelWritten(const Texture& texture) const;
+    [[nodiscard]] bool StorageTexelWritten(u64 begin, u64 bytes) const;
     void NoteStorageTexelWrite(u64 guest, u64 bytes);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};

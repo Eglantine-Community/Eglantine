@@ -1945,13 +1945,23 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     note(DescReason::TexelBuffer);
                 }
                 VkBufferView view = VK_NULL_HANDLE;
-                if (is_buffer && StorageTexelWritten(*texture)) {
+                if (is_buffer && !storage_texel_ranges.empty()) {
                     BufferRef ref;
                     u64 bytes = 0;
                     u64 guest = 0;
-                    view = PoolTexelBufferView(texture.get(), ref, bytes, guest,
-                                               VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT);
-                    if (view != VK_NULL_HANDLE) {
+                    const VkBufferView pool_view =
+                        PoolTexelBufferView(texture.get(), ref, bytes, guest,
+                                            VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT);
+                    if (ref.pool != nullptr &&
+                        StorageTexelWritten(ref.pool->address + ref.pool_offset, bytes)) {
+                        if (pool_view == VK_NULL_HANDLE) {
+                            ++counters.descriptors_unsupported;
+                            host->HostUnsupported(
+                                "Draw", "a texture buffer a storage texel buffer wrote could not "
+                                        "be viewed in its pool");
+                            return false;
+                        }
+                        view = pool_view;
                         uniform_texel_reads.push_back({ref, bytes});
                     }
                 }
@@ -2000,7 +2010,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     note(DescReason::TexelBuffer);
                 } else {
                     storage_texel_writes.push_back({ref, bytes});
-                    storage_texel_written.emplace_back(guest, bytes);
+                    storage_texel_written.emplace_back(ref.pool->address + ref.pool_offset, bytes);
                 }
                 usable &= view != VK_NULL_HANDLE;
                 scratch_views.push_back(view);
@@ -2133,17 +2143,7 @@ VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef&
     return handle;
 }
 
-bool DrawContext::StorageTexelWritten(const Texture& texture) const {
-    if (storage_texel_ranges.empty()) {
-        return false;
-    }
-    const VC::TextureDesc& desc = texture.desc;
-    const u64 bytes = u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture.host.pixel_format);
-    const auto pool = impl.pools.find(desc.pool_serial);
-    if (pool == impl.pools.end() || bytes == 0) {
-        return false;
-    }
-    const u64 begin = pool->second->address + desc.pool_offset;
+bool DrawContext::StorageTexelWritten(u64 begin, u64 bytes) const {
     auto it = storage_texel_ranges.lower_bound(begin + bytes);
     if (it == storage_texel_ranges.begin()) {
         return false;
