@@ -86,7 +86,7 @@ public:
 
     virtual void ClearCache();
 
-    [[nodiscard]] int InvalidateBasicBlocks(const ::Common::unordered_set<IR::LocationDescriptor>& locations);
+    [[nodiscard]] int InvalidateBasicBlocks(const ::Common::unordered_set<IR::LocationDescriptor>& locations, ::Common::unordered_set<IR::LocationDescriptor>* invalidated = nullptr);
 
 #define OPCODE(name, type, ...) void Emit##name(EmitContext& ctx, IR::Inst* inst);
 #define A32OPC(...)
@@ -126,6 +126,7 @@ public:
     ExceptionHandler exception_handler;
     ::Common::unordered_map<IR::LocationDescriptor, BlockDescriptor> block_descriptors;
     ::Common::unordered_map<IR::LocationDescriptor, PatchInformation> patch_information;
+    std::optional<IR::LocationDescriptor> last_fastmem_invalidated;
 
     friend class A64EmitX64;
 };

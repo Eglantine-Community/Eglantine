@@ -18,6 +18,10 @@
 
 namespace Dynarmic::A64 {
 
+std::shared_ptr<SharedCodeCache> MakeSharedCodeCache() {
+    return nullptr;
+}
+
 using namespace Dynarmic::Backend::RV64;
 using CodePtr = std::uint32_t*;
 

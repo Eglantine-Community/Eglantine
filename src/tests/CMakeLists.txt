@@ -260,8 +260,12 @@ if (ENABLE_SCARLETNX)
 endif()
 
 if (ARCHITECTURE_x86_64)
-    target_sources(tests PRIVATE core/dynarmic.cpp)
+    target_sources(tests PRIVATE core/dynarmic.cpp core/jit_shared_cache.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
+    if (DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+        set_property(SOURCE core/jit_shared_cache.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT)
+    endif()
 endif()
 
 if (ENABLE_MCP_SERVER)

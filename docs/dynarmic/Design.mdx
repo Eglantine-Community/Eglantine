@@ -648,3 +648,33 @@ both configuration and platform support.
 
 The implementation is in `backend/exception_handler_*` and the x64 memory emitter
 (`backend/x64/emit_x64_memory.cpp.inc`).
+
+
+## Shared x64 process code cache
+
+On x86-64, the A64 Jits of one multicore process can share a single
+`SharedCodeCache` created by `A64::MakeSharedCodeCache()`. The cache owns the
+`BlockOfCode`, the x64 emitter, the block descriptors, and the invalidation
+state. Each `Jit` keeps its own registers, return stack buffer, exclusive state,
+and fast dispatch table; emitted code loads the per-Jit callbacks, user
+configuration, TPIDR pointers, monitor slot pointers, and fast dispatch table
+from `A64JitState` through `ABI_JIT_PTR`.
+
+Lookups first probe a lock-free 65,536-entry seqlock directory in front of the
+block map. A miss checks the shared block map under a shared lock, then
+translates and optimizes without the cache lock before taking the exclusive
+lock to publish the block. Emission and range invalidation take the exclusive
+lock. In shared mode, published branch sites use 4-byte aligned rel32 compact
+exits updated with a single atomic store; unlinked exits jump through a shared
+exit stub per target descriptor. Invalidation removes blocks from the
+directory, bumps an epoch so each Jit clears its return stack buffer and fast
+dispatch table, and leaves dropped code readable until a full cache clear waits
+for every Jit to leave JIT code.
+
+A fastmem fault that recompiles a block evicts just that descriptor from the
+directory, the faulting Jit's fast dispatch table and return stack buffer, and
+publishes it through a small ring applied by other Jits before their next run.
+`MakeSharedCodeCache()` returns `nullptr` under W^X builds; a missing cache or
+an unsupported configuration gives each Jit a private cache with the same
+implementation. `ArmDynarmic64` also caches guest code-page host pointers by a
+shared invalidation generation and the guest memory map generation.

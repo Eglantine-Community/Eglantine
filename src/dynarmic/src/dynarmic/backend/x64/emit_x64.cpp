@@ -422,12 +422,15 @@ void EmitX64::ClearCache() {
     PerfMapClear();
 }
 
-int EmitX64::InvalidateBasicBlocks(const ::Common::unordered_set<IR::LocationDescriptor>& locations) try {
+int EmitX64::InvalidateBasicBlocks(const ::Common::unordered_set<IR::LocationDescriptor>& locations, ::Common::unordered_set<IR::LocationDescriptor>* invalidated) try {
     code.EnableWriting();
     for (const auto& descriptor : locations) {
         if (auto const it = block_descriptors.find(descriptor); it != block_descriptors.end()) {
             Unpatch(descriptor);
             block_descriptors.erase(it);
+            if (invalidated != nullptr) {
+                invalidated->insert(descriptor);
+            }
         }
     }
     code.DisableWriting();

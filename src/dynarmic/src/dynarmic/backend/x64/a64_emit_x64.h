@@ -15,6 +15,8 @@
 #include <map>
 #include <optional>
 #include <tuple>
+#include <utility>
+#include <vector>
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <boost/container/static_vector.hpp>
@@ -46,14 +48,14 @@ struct A64EmitContext final : public EmitContext {
 
 class A64EmitX64 final : public EmitX64 {
 public:
-    A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_interface);
+    A64EmitX64(BlockOfCode& code, A64::UserConfig conf, A64::Jit* jit_interface, bool shared_exits = false);
     ~A64EmitX64() override;
 
     [[nodiscard]] int Emit(IR::Block& block, CodePtr& output);
 
     void ClearCache() override;
 
-    [[nodiscard]] int InvalidateCacheRanges(const boost::icl::interval_set<u64>& ranges);
+    [[nodiscard]] int InvalidateCacheRanges(const boost::icl::interval_set<u64>& ranges, ::Common::unordered_set<IR::LocationDescriptor>* dropped = nullptr);
 
     struct FastDispatchEntry {
         u64 location_descriptor = 0xFFFF'FFFF'FFFF'FFFFull;
@@ -62,8 +64,8 @@ public:
     static_assert(sizeof(FastDispatchEntry) == 0x10);
     static constexpr u64 fast_dispatch_table_mask = 0xFFFFF0;
     static constexpr size_t fast_dispatch_table_size = 0x100000;
+    static constexpr size_t fast_dispatch_set_size = 1;
 
-    void ClearFastDispatchTable();
     void GenMemory128Accessors();
     void GenFastmemFallbacks();
     void GenTerminalHandlers();
@@ -90,7 +92,12 @@ public:
     };
     std::optional<DoNotFastmemMarker> ShouldFastmem(A64EmitContext& ctx, IR::Inst* inst) const;
     void AddFastmemPatch(CodePtr location, CodePtr resume_location, void (*callback)(), const DoNotFastmemMarker& marker, bool recompile);
-    FakeCall FastmemCallback(u64 rip);
+    FakeCall FastmemCallback(u64 rip, u64 jit_state);
+
+    ArgCallback JitCallback(const ArgCallback& cb) const;
+    void EmitUserConfigPointer(Xbyak::Reg64 reg);
+    void EmitExclusiveAddressPointer(Xbyak::Reg64 reg);
+    void EmitExclusiveValuePointer(Xbyak::Reg64 reg);
 
     void EmitCheckMemoryAbort(A64EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);
     template<std::size_t bitsize, auto callback>
@@ -109,7 +116,11 @@ public:
     bool EmitLeafTerminal(IR::Term::LeafTerminal const& terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
     bool EmitTerminal(IR::Term::Terminal const& terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
 
-    void Unpatch(const IR::LocationDescriptor& target_desc) override;
+    Xbyak::Label* PendingExitStub(const IR::LocationDescriptor& target);
+    void EnsureExitStub(const IR::LocationDescriptor& target);
+    void FlushPendingExitStubs();
+    void EmitUnlinkedExit(const IR::LocationDescriptor& target);
+    void RelinkCompactPatch(const u8* displacement, const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr);
     void EmitPatchJg(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) override;
     void EmitPatchJz(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) override;
     void EmitPatchJmp(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) override;
@@ -118,7 +129,10 @@ public:
     const A64::UserConfig conf;
     RegAlloc reg_alloc;
     BlockRangeInformation<u64> block_ranges;
-    std::array<FastDispatchEntry, fast_dispatch_table_size> fast_dispatch_table;
+    ::Common::unordered_map<u64, CodePtr> exit_stubs;
+    std::vector<std::pair<u64, Xbyak::Label*>> pending_exit_stubs;
+    bool emitting_block = false;
+    bool shared_exits = false;
     std::vector<FastmemPatchInfo> fastmem_patch_info;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> read_fallbacks;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
@@ -127,7 +141,7 @@ public:
     boost::container::stable_vector<Xbyak::Label> shared_labels;
     const void* terminal_handler_pop_rsb_hint = nullptr;
     const void* terminal_handler_fast_dispatch_hint = nullptr;
-    FastDispatchEntry& (*fast_dispatch_table_lookup)(u64) = nullptr;
+    FastDispatchEntry* (*fast_dispatch_table_lookup)(u64 location, FastDispatchEntry* table) = nullptr;
     A64::Jit* jit_interface = nullptr;
     void (*memory_read_128)() = nullptr;
     void (*memory_write_128)() = nullptr;

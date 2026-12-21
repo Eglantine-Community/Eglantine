@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <mutex>
 #include <thread>
 #if defined(_M_X64) || defined(__x86_64__)
@@ -44,6 +45,9 @@ bool JitCompileDiagnostics() {
     const char* const value = std::getenv("EDEN_JIT_COMPILE_ORIGIN");
     return value != nullptr && value[0] != '\0' && value[0] != '0';
 }
+#ifdef ARCHITECTURE_x86_64
+std::atomic<u64> g_code_invalidations{1};
+#endif
 }
 
 using namespace Common::Literals;
@@ -80,14 +84,44 @@ Dynarmic::A64::Vector DynarmicCallbacks64::MemoryRead128(u64 vaddr) {
 }
 
 std::optional<u32> DynarmicCallbacks64::MemoryReadCode(u64 vaddr) {
-    if (!m_memory.IsValidVirtualAddressRange(vaddr, sizeof(u32)))
+    if ((vaddr >> 48) != 0) {
         return std::nullopt;
-    auto const aligned_vaddr = vaddr & ~Core::Memory::YUZU_PAGEMASK;
-    if (last_code_addr != aligned_vaddr) {
-        m_memory.ReadBlock(aligned_vaddr, &cached_code_page, sizeof(cached_code_page));
-        last_code_addr = aligned_vaddr;
     }
-    return cached_code_page.inst[(vaddr & Core::Memory::YUZU_PAGEMASK) / sizeof(u32)];
+    u32 instruction = 0;
+    if ((vaddr & (sizeof(u32) - 1)) == 0) {
+        const u64 aligned_vaddr = vaddr & ~Core::Memory::YUZU_PAGEMASK;
+        const u64 generation = code_generation->load(std::memory_order_acquire);
+        const u64 map_gen = m_memory.GetMapGeneration();
+        const size_t slot_idx =
+            (aligned_vaddr >> Core::Memory::YUZU_PAGEBITS) & (CodePageCacheSize - 1);
+        CodePageEntry& slot = code_page_cache[slot_idx];
+        const u8* page_ptr = nullptr;
+        if (slot.aligned_vaddr == aligned_vaddr && slot.generation == generation &&
+            slot.map_generation == map_gen && slot.host_ptr != nullptr) {
+            page_ptr = slot.host_ptr;
+        } else {
+            page_ptr = m_memory.GetPointerSilent(aligned_vaddr);
+            if (page_ptr == nullptr) {
+                if (!m_memory.IsValidVirtualAddressRange(vaddr, sizeof(u32))) {
+                    return std::nullopt;
+                }
+                m_memory.ReadBlock(vaddr, &instruction, sizeof(instruction));
+                return instruction;
+            }
+            slot.aligned_vaddr = aligned_vaddr;
+            slot.host_ptr = page_ptr;
+            slot.generation = generation;
+            slot.map_generation = map_gen;
+        }
+        std::memcpy(&instruction, page_ptr + (vaddr & Core::Memory::YUZU_PAGEMASK),
+                    sizeof(instruction));
+    } else {
+        if (!m_memory.IsValidVirtualAddressRange(vaddr, sizeof(u32))) {
+            return std::nullopt;
+        }
+        m_memory.ReadBlock(vaddr, &instruction, sizeof(instruction));
+    }
+    return instruction;
 }
 
 void DynarmicCallbacks64::MemoryWrite(Dynarmic::A64::VAddr vaddr, u64 value, std::size_t size) {
@@ -140,7 +174,7 @@ bool DynarmicCallbacks64::MemoryWriteExclusive128(u64 vaddr, Dynarmic::A64::Vect
 }
 
 void DynarmicCallbacks64::InstructionCacheOperationRaised(Dynarmic::A64::InstructionCacheOperation op, u64 value) {
-    last_code_addr = u64(-1);
+    code_generation->fetch_add(1, std::memory_order_release);
     switch (op) {
     case Dynarmic::A64::InstructionCacheOperation::InvalidateByVAToPoU: {
         static constexpr u64 ICACHE_LINE_SIZE = 64;
@@ -473,7 +507,25 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
         config.fastmem_pointer = std::nullopt;
         config.fastmem_exclusive_access = false;
     }
-    return Dynarmic::TryCreateJit(config, m_jit);
+#if defined(ARCHITECTURE_x86_64)
+    const bool share_code_cache = m_shared_code_cache != nullptr &&
+        config.page_table != nullptr && !config.enable_cycle_counting &&
+        !config.check_halt_on_memory_access && !deterministic &&
+        Settings::values.cpu_accuracy.GetValue() != Settings::CpuAccuracy::Paranoid;
+    if (share_code_cache) {
+        config.shared_code_cache = m_shared_code_cache;
+        const u32 per_core_mib = Settings::EffectiveJitCodeCacheSizeMiB(
+            Settings::values.jit_code_cache_size.GetValue());
+        config.code_cache_size = static_cast<u32>(std::min<u32>(per_core_mib * 2, 2048) * 1_MiB);
+    }
+#endif
+    const bool created = Dynarmic::TryCreateJit(config, m_jit);
+#if defined(ARCHITECTURE_x86_64)
+    if (created && share_code_cache) {
+        m_cb->code_generation = &g_code_invalidations;
+    }
+#endif
+    return created;
 }
 
 HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
@@ -525,10 +577,11 @@ void ArmDynarmic64::RewindBreakpointInstruction() {
     this->SetContext(m_breakpoint_context);
 }
 
-ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process, DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index)
+ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process, DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index, std::shared_ptr<Dynarmic::A64::SharedCodeCache> shared_code_cache)
     : ArmInterface{uses_wall_clock}, m_system{system}, m_exclusive_monitor{exclusive_monitor}
     , m_cb(std::make_optional<DynarmicCallbacks64>(*this, process))
     , m_core_index{core_index}
+    , m_shared_code_cache{std::move(shared_code_cache)}
 {
     auto& page_table = process->GetPageTable().GetBasePageTable();
     auto& page_table_impl = page_table.GetImpl();
@@ -618,7 +671,7 @@ void ArmDynarmic64::ClearInstructionCache() {
     if (JitCompileDiagnostics() && logged_code_cache_drops.fetch_add(1) < 400) {
         LOG_INFO(Core_ARM, "JIT core {}: whole code cache cleared", m_core_index);
     }
-    m_cb->last_code_addr = u64(-1);
+    m_cb->code_generation->fetch_add(1, std::memory_order_release);
     m_jit->ClearCache();
     VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::JitClear);
 }
@@ -628,7 +681,7 @@ void ArmDynarmic64::InvalidateCacheRange(u64 addr, std::size_t size) {
         LOG_INFO(Core_ARM, "JIT core {}: code cache range invalidated [{:#x}, {:#x})", m_core_index,
                  addr, addr + size);
     }
-    m_cb->last_code_addr = u64(-1);
+    m_cb->code_generation->fetch_add(1, std::memory_order_release);
     m_jit->InvalidateCacheRange(addr, size);
     VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::JitInvalidate, {}, size);
 }
