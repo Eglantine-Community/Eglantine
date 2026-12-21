@@ -111,17 +111,22 @@ inline thread_local Site t_find_site = Site::FindBufferOther;
 
 class FindCaller {
 public:
-    explicit FindCaller(Site site) : previous{t_find_site} {
-        t_find_site = site;
+    explicit FindCaller(Site site) : previous{t_find_site}, enabled{Enabled()} {
+        if (enabled) {
+            t_find_site = site;
+        }
     }
     ~FindCaller() {
-        t_find_site = previous;
+        if (enabled) {
+            t_find_site = previous;
+        }
     }
     FindCaller(const FindCaller&) = delete;
     FindCaller& operator=(const FindCaller&) = delete;
 
 private:
     Site previous;
+    bool enabled;
 };
 
 class Timer {

@@ -708,8 +708,9 @@ public:
         u32 enabled_mask{};
         u64 vertex_serial{};
         u64 deletions{};
-        u64 cpu_epoch{};
-        u64 gpu_epoch{};
+        u64 ext_cpu_serial{};
+        u64 tracked_write_serial{};
+        u64 gpu_serial{};
         bool valid{};
     } vertex_bind_fast_check{};
     u64 bind_memo_mismatches = 0;
@@ -868,10 +869,13 @@ private:
     void ChangeRegister(BufferId buffer_id);
 
     void TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept {
-        if (buffer_id != NULL_BUFFER_ID) {
+        if (buffer_id != NULL_BUFFER_ID && buffer.getLruTick() != frame_tick) [[unlikely]] {
+            buffer.setLruTick(frame_tick);
             lru_cache.Touch(buffer.getLRUID(), frame_tick);
         }
     }
+
+    [[nodiscard]] bool VertexBindFastCheckHit(u32 enabled_mask, u32 dirty_vb_mask);
 
     bool SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 size);
 
