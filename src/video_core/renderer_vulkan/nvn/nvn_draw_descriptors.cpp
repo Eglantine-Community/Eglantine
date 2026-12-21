@@ -1574,7 +1574,12 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
                 bool bound = false;
                 bool view_anisotropy = false;
-                if (texture && texture->storage && !texture->storage->image_failed) {
+                const bool pair_type_mismatch =
+                    word_pair && !is_image && texture &&
+                    binding.is_integer !=
+                        VideoCore::Surface::IsPixelFormatInteger(texture->host.pixel_format);
+                if (texture && texture->storage && !texture->storage->image_failed &&
+                    !pair_type_mismatch) {
                     Storage& s = *texture->storage;
                     const DescriptorView& desc = ViewOf(*texture, s, binding.type, is_image);
                     const ViewKey& key = desc.key;
@@ -1904,9 +1909,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 texture_ref.byte_offset += i * VC::HandleStride;
                 const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
                 const u32 texture_word =
-                    IsUniformHandlePair(texture_ref, sampler_ref)
-                        ? ReadUniformHandlePair(stage, texture_ref, sampler_ref,
-                                                VC::HandleWordKind::Texture)
+                    IsUniformHandlePair(binding.texture, binding.sampler)
+                        ? ReadUniformHandlePair(stage, VC::HandleElement(binding.texture, i),
+                                                sampler_ref, VC::HandleWordKind::Texture)
                               .value_or(0)
                         : ReadBindingHandleWord(layout, binding, texture_ref,
                                                 VC::HandleWordKind::Texture, i)
