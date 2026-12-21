@@ -1952,8 +1952,11 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     const VkBufferView pool_view =
                         PoolTexelBufferView(texture.get(), ref, bytes, guest,
                                             VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT);
-                    if (ref.pool != nullptr &&
-                        StorageTexelWritten(ref.pool->address + ref.pool_offset, bytes)) {
+                    const bool written =
+                        ref.pool != nullptr
+                            ? StorageTexelWritten(ref.pool->address + ref.pool_offset, bytes)
+                            : guest != 0 && StorageTexelWritten(guest, bytes);
+                    if (written) {
                         if (pool_view == VK_NULL_HANDLE) {
                             ++counters.descriptors_unsupported;
                             host->HostUnsupported(
@@ -2011,6 +2014,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 } else {
                     storage_texel_writes.push_back({ref, bytes});
                     storage_texel_written.emplace_back(ref.pool->address + ref.pool_offset, bytes);
+                    storage_texel_written.emplace_back(guest, bytes);
                 }
                 usable &= view != VK_NULL_HANDLE;
                 scratch_views.push_back(view);
