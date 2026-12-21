@@ -179,7 +179,6 @@ public:
         if (count == 0) {
             return;
         }
-        FlushCbData();
         SelectEngine(engine);
         u64* const entries = Reserve(count);
         const u64 kind = method_kind == AutoMethodKind
@@ -192,10 +191,19 @@ public:
         Commit(count, effect);
     }
 
+    void FinishMacro(Tegra::Engines::EngineInterface* engine, Effect effect) {
+        FlushCbData();
+        SelectEngine(engine);
+        u64* const entry = Reserve(1);
+        entry[0] = static_cast<u64>(Kind::FinishMacro);
+        Commit(1, effect);
+    }
+
     void AddInstances(Tegra::Engines::EngineInterface* engine, u32 count) {
         if (count == 0) {
             return;
         }
+        FlushCbData();
         SelectEngine(engine);
         u64* const entry = Reserve(1);
         entry[0] = static_cast<u64>(Kind::AddInstances) | (u64{count} << 32);
@@ -411,6 +419,7 @@ private:
         StateBlock,
         CbData,
         AddInstances,
+        FinishMacro,
     };
     static Kind MethodKind(const Tegra::Engines::EngineInterface* engine, u32 method,
                            bool has_segment);

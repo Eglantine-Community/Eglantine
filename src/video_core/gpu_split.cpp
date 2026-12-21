@@ -437,7 +437,9 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle) {
 }
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
-    FlushCbData();
+    if (cb_data_count != 0 && cb_data_engine != engine) {
+        FlushCbData();
+    }
     front_engine = engine;
     u64* const entry = Reserve(2);
     entry[0] = static_cast<u64>(Kind::Engine);
@@ -448,6 +450,7 @@ void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
 void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, const u32* words,
                            u32 amount, u32 methods_pending, const GPUVAddr* segment,
                            Effect effect) {
+    FlushCbData();
     SelectEngine(engine);
     while (amount > 0) {
         const u32 piece = std::min(amount, MaxMultiWords);
@@ -892,10 +895,8 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         note_engine_method();
         const u16 slot_mask = static_cast<u16>((head >> 16) & 0xffff);
         const u32 count = static_cast<u32>(head >> 32);
-        std::array<u8, 16> slot_last;
-        std::memcpy(slot_last.data(), entry + 1, sizeof(slot_last));
         static_cast<Tegra::Engines::Maxwell3D*>(back_engine)
-            ->WriteConstBufferBlock(*system, slot_mask, slot_last,
+            ->WriteConstBufferBlock(*system, slot_mask, reinterpret_cast<const u8*>(entry + 1),
                                     reinterpret_cast<const u32*>(entry + 3), count);
         return 3 + (count + 1) / 2;
     }
@@ -950,6 +951,10 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
                     engine->ConsumeSink(*system);
                 }
                 if (method_fast && !engine->execution_mask[method]) {
+                    if (engine->native_compute && (head & HasSegment) == 0) {
+                        auto* const compute = static_cast<Tegra::Engines::KeplerCompute*>(engine);
+                        return compute->CallStateMethodRun(entry, words);
+                    }
                     engine->CallStateMethod(*system, method, argument);
                 } else {
                     engine->CallMethod(*system, method, argument, true);
@@ -1051,6 +1056,13 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         maxwell3d->dirty.flags[maxwell3d->dirty.tables[1][draw_begin]] = true;
         maxwell3d->dirty.pipeline_state_dirty |=
             maxwell3d->dirty.pipeline_state_registers[draw_begin];
+        return 1;
+    }
+    case Kind::FinishMacro: {
+        note_engine_method();
+        auto* const maxwell3d = static_cast<Tegra::Engines::Maxwell3D*>(back_engine);
+        maxwell3d->ConsumeSink(*system);
+        maxwell3d->draw_manager.DrawDeferred(*maxwell3d);
         return 1;
     }
     case Kind::Call: {
@@ -1190,18 +1202,17 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         u64 last_store = read_position;
         back_quiet.store(false, std::memory_order_seq_cst);
         const bool plain_replay = direct_loop && !verify_repeats;
+        const bool fast_replay =
+            plain_replay && (!Nx2Profile::Enabled() || Nx2Profile::LightProfile());
         while (read_position != available) {
             const size_t index = read_position & RingMask;
             const u64* const entry = ring_data + index;
             const u64 head = entry[0];
             const auto kind = static_cast<Kind>(head & 0xf);
-            const bool maxwell = collect_stats &&
-                                 (kind == Kind::MaxwellMethod || kind == Kind::Method) &&
-                                 back_engine != nullptr && back_engine->fast_maxwell3d;
             const size_t words =
                 std::min<u64>(available - read_position, RingWords - index);
             size_t size;
-            if (plain_replay && (!Nx2Profile::Enabled() || Nx2Profile::LightProfile())) {
+            if (fast_replay) {
                 switch (kind) {
                 case Kind::Wrap:
                     size = 0;
@@ -1252,6 +1263,8 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 size = Execute(entry, words);
             }
             if (collect_stats) [[unlikely]] {
+                const bool maxwell = (kind == Kind::MaxwellMethod || kind == Kind::Method) &&
+                                     back_engine != nullptr && back_engine->fast_maxwell3d;
                 stats.Record(head, size, maxwell);
             }
             read_position += size != 0 ? size : RingWords - index;

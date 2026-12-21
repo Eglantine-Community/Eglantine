@@ -3192,8 +3192,8 @@ public:
     void ReplayConstBufferWords(Core::System& system, std::span<const u64> entries);
     void CallConstBufferWords(Core::System& system, const u32* methods, const u32* arguments,
                               u32 count);
-    void WriteConstBufferBlock(Core::System& system, u16 slot_mask,
-                               const std::array<u8, 16>& slot_last, const u32* words, u32 count);
+    void WriteConstBufferBlock(Core::System& system, u16 slot_mask, const u8* slot_last,
+                               const u32* words, u32 count);
 
     size_t CallStateMethodRun(const u64* entry, size_t max_words, bool tagged = false);
     void CallStateMethodBlock(u32 method, const u32* arguments, u32 count);
@@ -3417,7 +3417,6 @@ private:
     VideoCommon::SplitWriteTracker::Effect ComputeFrontDrawEffect(VideoCommon::GpuSplit &split,
                                                                   FrontState &state);
     void FrontVerify(VideoCommon::GpuSplit& split, FrontState& state);
-    void FinishFrontMacro(Core::System& system);
     std::unique_ptr<FrontState> front;
     bool front_macros{};
     struct ControlWrite {

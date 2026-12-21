@@ -256,6 +256,7 @@ public:
                     bool is_last_call) override;
 
     void CallStateMethod(Core::System& system, u32 method, u32 method_argument) override;
+    size_t CallStateMethodRun(const u64* entry, size_t max_words);
 
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount,
                          u32 methods_pending) override;

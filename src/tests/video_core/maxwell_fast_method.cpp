@@ -971,6 +971,108 @@ TEST_CASE("GpuSplit front constant buffer writes coalesce into data blocks",
     REQUIRE(f.fast.regs.const_buffer.offset == f.slow.regs.const_buffer.offset);
 }
 
+TEST_CASE("Split front native macro keeps deferred constant buffer writes ordered",
+          "[video_core][maxwell_fast_method][native_macro_front]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    struct Counts {
+        size_t engines{};
+        size_t cb_blocks{};
+        u32 cb_words{};
+        size_t state{};
+    };
+    const auto execute = [&](VideoCommon::GpuSplit& split) {
+        Counts counts{};
+        for (u64 position = 0; position < Access::End(split);) {
+            const u64 head = Access::Word(split, position);
+            switch (head & 0xf) {
+            case 0:
+                return counts;
+            case 1:
+                ++counts.engines;
+                position += 2;
+                break;
+            case 7:
+                counts.state += head >> 32;
+                position += 1 + ((head >> 32) + 1) / 2;
+                break;
+            case 8:
+                ++counts.cb_blocks;
+                counts.cb_words += static_cast<u32>(head >> 32);
+                position += 3 + ((head >> 32) + 1) / 2;
+                break;
+            case 9:
+            case 10:
+                position += 1;
+                break;
+            default:
+                ++counts.state;
+                position += 1;
+                break;
+            }
+        }
+        return counts;
+    };
+    const std::array<std::array<u32, 3>, 4> ordered{
+        MacroConstantEmit(CbData, 0x1111, false),
+        MacroConstantEmit(MacroTarget, 0x2222, false),
+        MacroConstantEmit(CbData + 1, 0x3333, true),
+        {0, 0, 0},
+    };
+    for (const bool deferred : {false, true}) {
+        CAPTURE(deferred);
+        Fixture f;
+        InstallMacro(f.slow, ordered);
+        InstallMacro(f.fast, ordered);
+        for (auto* engine : {&f.slow, &f.fast}) {
+            engine->CallMethod(f.system, ShadowControl, 0, true);
+        }
+        if (deferred) {
+            constexpr u32 subsequent = 1u << 26;
+            f.Call(DrawBegin, 4, true);
+            f.Call(MAXWELL3D_REG_INDEX(vertex_buffer.first), 0, true);
+            f.Call(MAXWELL3D_REG_INDEX(vertex_buffer.count), 3, true);
+            f.Call(DrawEnd, 0, true);
+            f.Call(DrawBegin, subsequent, true);
+            f.Call(DrawEnd, 0, true);
+            REQUIRE(f.fast.draw_manager.HasDeferredDraw());
+        }
+        VideoCommon::GpuSplit split;
+        Access::Initialize(split, f.system);
+        f.fast.FrontCallMethod(f.system, split, MacroMethod, 0, true);
+        split.FlushCbData();
+        const Counts counts = execute(split);
+        if (deferred) {
+            REQUIRE(counts.cb_blocks == 2);
+        } else {
+            REQUIRE(counts.cb_blocks == 1);
+        }
+        REQUIRE(counts.engines == 1);
+        REQUIRE(counts.cb_words == 2);
+        REQUIRE(counts.state == 1);
+    }
+    const std::array<std::array<u32, 3>, 4> sized{
+        MacroConstantEmit(CbData, 0x1111, false),
+        MacroConstantEmit(CbSize, 0x8000, false),
+        MacroConstantEmit(CbData + 1, 0x3333, true),
+        {0, 0, 0},
+    };
+    Fixture f;
+    InstallMacro(f.slow, sized);
+    InstallMacro(f.fast, sized);
+    for (auto* engine : {&f.slow, &f.fast}) {
+        engine->CallMethod(f.system, ShadowControl, 0, true);
+    }
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    f.fast.FrontCallMethod(f.system, split, MacroMethod, 0, true);
+    split.FlushCbData();
+    const Counts counts = execute(split);
+    REQUIRE(counts.engines == 1);
+    REQUIRE(counts.cb_blocks == 2);
+    REQUIRE(counts.cb_words == 2);
+    REQUIRE(counts.state == 1);
+}
+
 TEST_CASE("Maxwell3D batched constant buffer words flush deferred draws in every shadow mode",
           "[video_core][maxwell_fast_method]") {
     Fixture f;
@@ -1438,6 +1540,35 @@ TEST_CASE("GpuSplit AddInstances matches repeated draw.begin increments",
     }
 }
 
+TEST_CASE("GpuSplit FinishMacro flushes deferred instances at its ring position",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    constexpr u32 subsequent = (1u << 26) | 4;
+    Fixture f;
+    f.Call(DrawBegin, subsequent, true);
+    f.fast.dirty.flags.reset();
+    f.slow.dirty.flags.reset();
+    f.fast.dirty.pipeline_state_dirty = false;
+    f.slow.dirty.pipeline_state_dirty = false;
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    split.AddInstances(&f.fast, 2);
+    split.FinishMacro(&f.fast, VideoCommon::GpuSplit::Effect::None);
+    split.AddInstances(&f.fast, 1);
+    u64 position{};
+    while (position < Access::End(split)) {
+        position = Access::Execute(split, position, Access::End(split));
+    }
+    f.slow.CallMethod(f.system, DrawBegin, subsequent, true);
+    f.slow.CallMethod(f.system, DrawBegin, subsequent, true);
+    f.slow.draw_manager.DrawDeferred(f.slow);
+    f.slow.CallMethod(f.system, DrawBegin, subsequent, true);
+    f.Compare();
+    REQUIRE(f.fast.draw_manager.draw_state.instance_count == 1);
+    REQUIRE(f.fast.draw_manager.draw_state.draw_mode ==
+            Maxwell3D::DrawManager::DrawMode::Instance);
+}
+
 TEST_CASE("GpuSplit counts a draw.begin repeat only into the unpublished entry before it",
           "[video_core][split_writes][draw_begin_coalesce]") {
     using Access = VideoCommon::GpuSplitTestAccess;
@@ -1684,6 +1815,33 @@ TEST_CASE("Maxwell3D front skips identical constant buffer binds only in tracked
             REQUIRE(x.size == y.size);
         }
     }
+}
+
+TEST_CASE("Maxwell3D front skips identical constant buffer binds with a pending draw",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    constexpr u32 Bind0 = MAXWELL3D_REG_INDEX(bind_groups[0].raw_config);
+    f.Call(CbAddressHigh, 0, true);
+    f.Call(CbAddressLow, 0x2000'0000, true);
+    f.Call(CbSize, 0x100, true);
+    f.Call(ShadowControl, 0, true);
+    constexpr u32 subsequent = (1u << 26) | 4;
+    f.Call(DrawBegin, 4, true);
+    f.Call(MAXWELL3D_REG_INDEX(vertex_buffer.first), 0, true);
+    f.Call(MAXWELL3D_REG_INDEX(vertex_buffer.count), 3, true);
+    f.Call(DrawEnd, 0, true);
+    f.Call(DrawBegin, subsequent, true);
+    f.Call(DrawEnd, 0, true);
+    REQUIRE(f.fast.draw_manager.HasDeferredDraw());
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    const u32 bind = 1 | (3U << 4);
+    f.fast.FrontCallMethod(f.system, split, Bind0, bind, true);
+    const u64 first_end = Access::End(split);
+    REQUIRE(first_end > 0);
+    f.fast.FrontCallMethod(f.system, split, Bind0, bind, true);
+    REQUIRE(Access::End(split) == first_end);
 }
 
 TEST_CASE("Maxwell3D front inline upload records placed writes with unknown fallback",

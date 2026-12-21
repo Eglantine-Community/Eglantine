@@ -150,6 +150,42 @@ TEST_CASE("Kepler native linear upload fast path writes each multi-method chunk 
     CHECK(f.rasterizer.writes[1].bytes == Bytes(second));
 }
 
+TEST_CASE("Kepler state method run batches direct state writes and stops at boundaries",
+          "[kepler_upload][gpu_split_dispatch]") {
+    Fixture f;
+    constexpr u64 kind_method = 2;
+    constexpr u64 direct = 1ULL << 6;
+    constexpr u64 has_segment = 1ULL << 5;
+    const auto word = [=](u32 method, u32 value, u64 flags = 0) {
+        return kind_method | flags | (u64{method} << 8) | (u64{value} << 32);
+    };
+    const std::array<u64, 4> entries{
+        word(0x50, 0x1111, direct),
+        word(0x51, 0x2222, direct),
+        word(0x52, 0x3333, direct | has_segment),
+        word(0x53, 0x4444, direct),
+    };
+    REQUIRE(f.compute.CallStateMethodRun(entries.data(), entries.size()) == 2);
+    REQUIRE(f.compute.regs.reg_array[0x50] == 0x1111);
+    REQUIRE(f.compute.regs.reg_array[0x51] == 0x2222);
+    REQUIRE(f.compute.regs.reg_array[0x52] == 0);
+
+    const std::array<u64, 2> non_direct{
+        word(0x54, 0x5555, direct),
+        word(0x55, 0x6666, 0),
+    };
+    REQUIRE(f.compute.CallStateMethodRun(non_direct.data(), non_direct.size()) == 1);
+    REQUIRE(f.compute.regs.reg_array[0x54] == 0x5555);
+    REQUIRE(f.compute.regs.reg_array[0x55] == 0);
+
+    const std::array<u64, 2> executable{
+        word(0x56, 0x7777, direct),
+        word(KEPLER_COMPUTE_REG_INDEX(exec_upload), 1, direct),
+    };
+    REQUIRE(f.compute.CallStateMethodRun(executable.data(), executable.size()) == 1);
+    REQUIRE(f.compute.regs.reg_array[0x56] == 0x7777);
+}
+
 TEST_CASE("Kepler multi-line upload keeps per-line inline transfers", "[kepler_upload]") {
     Fixture f;
     f.StartLinear(32, 2);

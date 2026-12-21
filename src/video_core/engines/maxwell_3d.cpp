@@ -842,6 +842,9 @@ void Maxwell3D::CallMethodFast(u32 method, u32 method_argument, bool is_last_cal
     case MAXWELL3D_REG_INDEX(index_buffer.first):
     case MAXWELL3D_REG_INDEX(topology_override):
         return;
+    case MAXWELL3D_REG_INDEX(index_buffer.count):
+        draw_manager.draw_state.draw_indexed = true;
+        return;
     case MAXWELL3D_REG_INDEX(bind_groups[0].raw_config):
         return ProcessCBBind(0);
     case MAXWELL3D_REG_INDEX(bind_groups[1].raw_config):
@@ -932,13 +935,17 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
         }
         return;
     }
-    std::array<u32, MaxConstBufferBatch> values;
+    std::array<u32, MaxConstBufferBatch> replay_values;
     const auto control = shadow_state.shadow_ram_control;
     const bool replay = control == Regs::ShadowRamControl::Replay;
     const bool tracked = control == Regs::ShadowRamControl::Track ||
                          control == Regs::ShadowRamControl::TrackWithFilter;
-    for (u32 i = 0; i < count; ++i) {
-        values[i] = replay ? shadow_state.reg_array[methods[i]] : arguments[i];
+    const u32* values = arguments;
+    if (replay) {
+        for (u32 i = 0; i < count; ++i) {
+            replay_values[i] = shadow_state.reg_array[methods[i]];
+        }
+        values = replay_values.data();
     }
     if (VideoCommon::Nx2Perf::Verify()) {
         for (u32 i = 0; i < count; ++i) {
@@ -950,14 +957,14 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
             memory_manager.ReadBlockUnsafe(address + offset, written.data(), bytes);
         }
         if (regs.const_buffer.offset != offset + bytes ||
-            (mapped && std::memcmp(written.data(), values.data(), bytes) != 0)) {
+            (mapped && std::memcmp(written.data(), values, bytes) != 0)) {
             static std::atomic<u32> reports{};
             if (reports.fetch_add(1, std::memory_order_relaxed) < 64) {
                 LOG_ERROR(HW_GPU,
                           "Nx2Perf method: {} constant buffer words at {:#x}+{:#x}: offset {:#x}, "
                           "expected {:#x}, memory {}",
                           count, address, offset, regs.const_buffer.offset, offset + bytes,
-                          mapped && std::memcmp(written.data(), values.data(), bytes) != 0
+                          mapped && std::memcmp(written.data(), values, bytes) != 0
                               ? "differs"
                               : "matches");
             }
@@ -1000,13 +1007,12 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
     if (VideoCommon::Nx2FastDraw::Enabled()) {
         NoteFastDrawConstantData(address + offset, address + offset + bytes);
     }
-    memory_manager.WriteWordsCached(address + offset, values.data(), count);
+    memory_manager.WriteWordsCached(address + offset, values, count);
     regs.const_buffer.offset += static_cast<u32>(bytes);
 }
 
-void Maxwell3D::WriteConstBufferBlock(Core::System& system, u16 slot_mask,
-                                      const std::array<u8, 16>& slot_last, const u32* words,
-                                      u32 count) {
+void Maxwell3D::WriteConstBufferBlock(Core::System& system, u16 slot_mask, const u8* slot_last,
+                                      const u32* words, u32 count) {
     ConsumeSink(system);
     if (draw_manager.HasDeferredDraw()) {
         draw_manager.DrawDeferred(*this, true);
@@ -1092,132 +1098,97 @@ void Maxwell3D::CallStateMethodBlock(u32 method, const u32* arguments, u32 count
 size_t Maxwell3D::CallStateMethodRun(const u64* entry, size_t max_words, bool tagged) {
     const auto control = shadow_state.shadow_ram_control;
     const bool skip_same = SkipSameValueWrites();
+    const bool tracked = control == Regs::ShadowRamControl::Track ||
+                         control == Regs::ShadowRamControl::TrackWithFilter;
+    const bool replay = control == Regs::ShadowRamControl::Replay;
+    const bool fast_draw = VideoCommon::Nx2FastDraw::Enabled();
     const u64 state_kind = tagged ? 5 : 2;
+    if (!dirty.method_info_valid) [[unlikely]] {
+        dirty.RebuildMethodInfo();
+    }
+    u32 last_pair = ~u32{0};
+    bool break_needed = false;
+    bool pipeline_dirty = false;
+    bool changed = false;
+    u32 break_method = 0;
+    auto& reg_array = regs.reg_array;
+    auto& shadow_array = shadow_state.reg_array;
+    const auto& method_info = dirty.method_info;
+    auto& pipeline_regs = dirty.pipeline_state_registers;
+    auto flag_words = std::bit_cast<std::array<u64, 4>>(dirty.flags);
+    const bool check_deferred = draw_manager.HasDeferredDraw();
+    const u32 active_features =
+        1u | (VideoCommon::Nx2FastDraw::g_dynamic_state_features.load(
+                  std::memory_order_relaxed)
+              << 1);
+    const auto& fast_table = g_fast_draw_param_table;
     size_t count = 0;
-    if (control == Regs::ShadowRamControl::Track ||
-        control == Regs::ShadowRamControl::TrackWithFilter) {
-        do {
-            const u64 word = entry[count];
-            const u32 method = static_cast<u32>((word >> 8) & 0xffff);
-            const u32 value = static_cast<u32>(word >> 32);
-            shadow_state.reg_array[method] = value;
-            if (!skip_same || regs.reg_array[method] != value) {
-                ProcessDirtyRegisters(method, value);
-            }
-            ++count;
-            if (count >= max_words) {
-                break;
-            }
-            const u64 next = entry[count];
-            const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
-            if ((next & 0x2f) != state_kind ||
-                (!tagged && (next_method >= Regs::NUM_REGS || execution_mask[next_method]))) {
-                break;
-            }
-        } while (true);
-    } else if (control == Regs::ShadowRamControl::Replay) {
-        do {
-            const u64 word = entry[count];
-            const u32 method = static_cast<u32>((word >> 8) & 0xffff);
-            const u32 value = shadow_state.reg_array[method];
-            if (!skip_same || regs.reg_array[method] != value) {
-                ProcessDirtyRegisters(method, value);
-            }
-            ++count;
-            if (count >= max_words) {
-                break;
-            }
-            const u64 next = entry[count];
-            const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
-            if ((next & 0x2f) != state_kind ||
-                (!tagged && (next_method >= Regs::NUM_REGS || execution_mask[next_method]))) {
-                break;
-            }
-        } while (true);
-    } else {
-        if (!dirty.method_info_valid) [[unlikely]] {
-            dirty.RebuildMethodInfo();
+    do {
+        const u64 word = entry[count];
+        const u32 method = static_cast<u32>((word >> 8) & 0xffff);
+        const u32 argument = static_cast<u32>(word >> 32);
+        const u32 value = replay ? shadow_array[method] : argument;
+        if (tracked) {
+            shadow_array[method] = argument;
         }
-        const bool fast_draw = VideoCommon::Nx2FastDraw::Enabled();
-        u32 last_pair = ~u32{0};
-        bool break_needed = false;
-        bool pipeline_dirty = false;
-        bool changed = false;
-        u32 break_method = 0;
-        auto& reg_array = regs.reg_array;
-        const auto& method_info = dirty.method_info;
-        auto& pipeline_regs = dirty.pipeline_state_registers;
-        auto flag_words = std::bit_cast<std::array<u64, 4>>(dirty.flags);
-        const bool check_deferred = draw_manager.HasDeferredDraw();
-        const u32 active_features =
-            1u | (VideoCommon::Nx2FastDraw::g_dynamic_state_features.load(
-                      std::memory_order_relaxed)
-                  << 1);
-        const auto& fast_table = g_fast_draw_param_table;
-        do {
-            const u64 word = entry[count];
-            const u32 method = static_cast<u32>((word >> 8) & 0xffff);
-            const u32 value = static_cast<u32>(word >> 32);
-            const u32 previous = reg_array[method];
-            if (!skip_same || previous != value) {
-                changed = true;
-                if (check_deferred && draw_manager.HasDeferredDraw() &&
-                    !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
-                    if (break_needed) {
-                        VideoCommon::Nx2FastDraw::Break(
-                            VideoCommon::Nx2FastDraw::Reason::Register, break_method);
-                        break_needed = false;
-                    }
-                    draw_manager.DrawDeferred(*this, true);
-                    last_pair = ~u32{0};
+        const u32 previous = reg_array[method];
+        if (!skip_same || previous != value) {
+            changed = true;
+            if (check_deferred && draw_manager.HasDeferredDraw() &&
+                !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
+                if (break_needed) {
+                    VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Register,
+                                                    break_method);
+                    break_needed = false;
                 }
-                if (fast_draw && previous != value) [[unlikely]] {
-                    const u32 required = fast_table[method];
-                    const u32 required_features = required & ~kFastDrawCompatible;
-                    bool allowed = required != 0 &&
-                                   (required_features & active_features) == required_features;
-                    if (allowed && (required & kFastDrawCompatible) != 0) {
-                        allowed = IsFastDrawCompatibleChange(method, previous, value);
-                    }
-                    if (!allowed) {
-                        break_needed = true;
-                        break_method = method;
-                    }
+                draw_manager.DrawDeferred(*this, true);
+                last_pair = ~u32{0};
+            }
+            if (fast_draw && previous != value) [[unlikely]] {
+                const u32 required = fast_table[method];
+                const u32 required_features = required & ~kFastDrawCompatible;
+                bool allowed = required != 0 &&
+                               (required_features & active_features) == required_features;
+                if (allowed && (required & kFastDrawCompatible) != 0) {
+                    allowed = IsFastDrawCompatibleChange(method, previous, value);
                 }
-                reg_array[method] = value;
-                pipeline_dirty |= pipeline_regs[method];
-                const u32 pair = method_info[method];
-                if (pair != last_pair) {
-                    const u32 first = pair & 0xff;
-                    const u32 second = pair >> 8;
-                    flag_words[first >> 6] |= u64{1} << (first & 63);
-                    if (first != second) {
-                        flag_words[second >> 6] |= u64{1} << (second & 63);
-                    }
-                    last_pair = pair;
+                if (!allowed) {
+                    break_needed = true;
+                    break_method = method;
                 }
             }
-            ++count;
-            if (count >= max_words) {
-                break;
+            reg_array[method] = value;
+            pipeline_dirty |= pipeline_regs[method];
+            const u32 pair = method_info[method];
+            if (pair != last_pair) {
+                const u32 first = pair & 0xff;
+                const u32 second = pair >> 8;
+                flag_words[first >> 6] |= u64{1} << (first & 63);
+                if (first != second) {
+                    flag_words[second >> 6] |= u64{1} << (second & 63);
+                }
+                last_pair = pair;
             }
-            const u64 next = entry[count];
-            const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
-            if ((next & 0x2f) != state_kind ||
-                (!tagged && (next_method >= Regs::NUM_REGS || execution_mask[next_method]))) {
-                break;
-            }
-        } while (true);
-        if (pipeline_dirty) {
-            dirty.pipeline_state_dirty = true;
         }
-        if (changed) {
-            dirty.flags = std::bit_cast<DirtyState::Flags>(flag_words);
+        ++count;
+        if (count >= max_words) {
+            break;
         }
-        if (break_needed) {
-            VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Register, break_method);
+        const u64 next = entry[count];
+        const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
+        if ((next & 0x2f) != state_kind ||
+            (!tagged && (next_method >= Regs::NUM_REGS || execution_mask[next_method]))) {
+            break;
         }
-        return count;
+    } while (true);
+    if (pipeline_dirty) {
+        dirty.pipeline_state_dirty = true;
+    }
+    if (changed) {
+        dirty.flags = std::bit_cast<DirtyState::Flags>(flag_words);
+    }
+    if (break_needed) {
+        VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Register, break_method);
     }
     return count;
 }
@@ -1485,33 +1456,33 @@ void Maxwell3D::ProcessSyncPoint() {
 
 void Maxwell3D::ProcessCBBind(size_t stage_index) {
     const auto& bind_data = regs.bind_groups[stage_index];
+    const u32 slot = bind_data.shader_slot.Value();
     static std::array<std::array<bool, 32>, 5> seen{};
-    if (!seen[stage_index][bind_data.shader_slot]) {
-        seen[stage_index][bind_data.shader_slot] = true;
-        LOG_INFO(HW_GPU, "Constant buffer bind: stage {} slot {} address {:#x} size {:#x}", stage_index,
-                 bind_data.shader_slot.Value(), regs.const_buffer.Address(), regs.const_buffer.size);
+    if (slot < seen[stage_index].size() && !seen[stage_index][slot]) {
+        seen[stage_index][slot] = true;
+        LOG_INFO(HW_GPU, "Constant buffer bind: stage {} slot {} address {:#x} size {:#x}",
+                 stage_index, slot, regs.const_buffer.Address(), regs.const_buffer.size);
     }
-    if (bind_data.shader_slot >= Regs::MaxConstBuffers) {
+    if (slot >= Regs::MaxConstBuffers) {
         return;
     }
-    auto& buffer = state.shader_stages[stage_index].const_buffers[bind_data.shader_slot];
-    if (VideoCommon::Nx2FastDraw::Enabled() &&
-        (buffer.enabled != (bind_data.valid.Value() != 0) ||
-         buffer.address != regs.const_buffer.Address() || buffer.size != regs.const_buffer.size)) {
-        VideoCommon::Nx2FastDraw::NoteBind(stage_index, bind_data.shader_slot);
-    }
-    buffer.enabled = bind_data.valid.Value() != 0;
-    buffer.address = regs.const_buffer.Address();
-    buffer.size = regs.const_buffer.size;
-
     const bool is_enabled = bind_data.valid.Value() != 0;
-    if (!is_enabled) {
-        rasterizer->DisableGraphicsUniformBuffer(stage_index, bind_data.shader_slot);
-        return;
-    }
     const GPUVAddr gpu_addr = regs.const_buffer.Address();
     const u32 size = regs.const_buffer.size;
-    rasterizer->BindGraphicsUniformBuffer(stage_index, bind_data.shader_slot, gpu_addr, size);
+    auto& buffer = state.shader_stages[stage_index].const_buffers[slot];
+    if (VideoCommon::Nx2FastDraw::Enabled() &&
+        (buffer.enabled != is_enabled || buffer.address != gpu_addr || buffer.size != size)) {
+        VideoCommon::Nx2FastDraw::NoteBind(stage_index, slot);
+    }
+    buffer.enabled = is_enabled;
+    buffer.address = gpu_addr;
+    buffer.size = size;
+
+    if (!is_enabled) {
+        rasterizer->DisableGraphicsUniformBuffer(stage_index, slot);
+        return;
+    }
+    rasterizer->BindGraphicsUniformBuffer(stage_index, slot, gpu_addr, size);
 }
 
 void Maxwell3D::NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end) {
@@ -2071,6 +2042,7 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         std::memcpy(front->shadow.data(), shadow_state.reg_array.data(), sizeof(front->shadow));
         front->control = shadow_state.shadow_ram_control;
         front->draw_pending = draw_manager.HasDeferredDraw();
+        front->instance_loop = front->draw_pending;
         front->lean = VideoCommon::FrontLeanEnabled();
         static constexpr bool instance_coalesce = true;
         front->instance_coalesce = instance_coalesce;
@@ -2315,7 +2287,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     constexpr u32 bind_stride =
         MAXWELL3D_REG_INDEX(bind_groups[1].raw_config) - bind_base;
     bool skip_bound_config = false;
-    if (fast_maxwell3d && fs.skip_same && !fs.verify && fs.class_table && !fs.draw_pending &&
+    if (fast_maxwell3d && fs.skip_same && !fs.verify && fs.class_table &&
         fs.pending_instances == 0 &&
         (fs.control == Regs::ShadowRamControl::Track ||
          fs.control == Regs::ShadowRamControl::TrackWithFilter) &&
@@ -2818,6 +2790,18 @@ struct Maxwell3D::FrontJitCtx {
             if (fs.lean && pending == 0) {
                 return;
             }
+            if (split.HasCbData()) {
+                bool flush_cb = fs.instance_loop || fs.pending_instances != 0;
+                for (u32 i = 0; i < pending && !flush_cb; ++i) {
+                    const u32 method = out[i * 2];
+                    flush_cb =
+                        method >= MAXWELL3D_REG_INDEX(const_buffer.size) &&
+                        method <= MAXWELL3D_REG_INDEX(const_buffer.offset);
+                }
+                if (flush_cb) {
+                    split.FlushCbData();
+                }
+            }
             split.MacroStateWrites(self, out.data(), pending, effect,
                                    fs.lean && pending != 0
                                        ? fs.method_kinds[out[0]]
@@ -2852,7 +2836,6 @@ struct Maxwell3D::FrontJitCtx {
                 stored = fs.shadow[address];
             }
             if (!effect_known) {
-                split.FlushCbData();
                 effect = fs.draw_pending ? self->FrontDrawEffect(split, fs)
                                          : VideoCommon::GpuSplit::Effect::None;
                 effect_known = true;
@@ -3161,8 +3144,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         fs.draw_pending = false;
         fs.draw_window_writer = false;
         fs.draw_window_epoch = 0;
-        split.Defer([this, system_ptr = &system] { FinishFrontMacro(*system_ptr); },
-                    finish_effect, VideoCommon::GpuSplit::FastDrawNeutral);
+        split.FinishMacro(this, finish_effect);
         if (FrontIsWriterDraw(fs.regs)) {
             split.NoteWriter();
         }
@@ -3538,8 +3520,7 @@ void Maxwell3D::FrontRunIndirectRecord(Core::System& system, VideoCommon::GpuSpl
         fs.draw_pending = false;
         fs.draw_window_writer = false;
         fs.draw_window_epoch = 0;
-        split.Defer([this, system_ptr = &system] { FinishFrontMacro(*system_ptr); },
-                    finish_effect, VideoCommon::GpuSplit::FastDrawNeutral);
+        split.FinishMacro(this, finish_effect);
     }
     split.Defer([this, system_ptr = &system, topology,
                  record] { BackDrawIndexedIndirect(*system_ptr, topology, record); },
@@ -3691,11 +3672,6 @@ void Maxwell3D::BackDrawIndexedIndirect(Core::System& system, u32 topology, GPUV
         engine_state = EngineHint::None;
         replace_table.clear();
     }
-}
-
-void Maxwell3D::FinishFrontMacro(Core::System& system) {
-    ConsumeSink(system);
-    draw_manager.DrawDeferred(*this);
 }
 
 }

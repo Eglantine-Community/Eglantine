@@ -87,6 +87,32 @@ void KeplerCompute::CallStateMethod(Core::System& system, u32 method, u32 method
     }
 }
 
+size_t KeplerCompute::CallStateMethodRun(const u64* entry, size_t max_words) {
+    size_t count = 0;
+    do {
+        const u64 word = entry[count];
+        const u32 method = static_cast<u32>((word >> 8) & 0xffff);
+        const u32 value = static_cast<u32>(word >> 32);
+        if (method < native_registers.size()) {
+            native_registers[method] = value;
+        }
+        if (method < Regs::NUM_REGS) {
+            regs.reg_array[method] = value;
+        }
+        ++count;
+        if (count >= max_words) {
+            break;
+        }
+        const u64 next = entry[count];
+        const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
+        if ((next & 0x6f) != 0x42 ||
+            (next_method < execution_mask.size() && execution_mask[next_method])) {
+            break;
+        }
+    } while (true);
+    return count;
+}
+
 void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
     const GPUVAddr address = (GPUVAddr{native_registers[0x6c0] & 0x1ffffff} << 32) |
                              native_registers[0x6c1];
