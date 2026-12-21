@@ -664,8 +664,16 @@ Sw2ExtraButtonResult Sw2ExtraButtonMapper::Apply(u32 raw_buttons, bool is_left_c
             }
             return;
         }
+        if (action == Sw2ExtraButtonAction::MouseHandOverrideToggle) {
+            if (pressed && !prev) {
+                res.mouse_hand_override_edge = true;
+            }
+            return;
+        }
         if (pressed) {
-            out |= ActionToButtonMask(action, chord);
+            const u32 mapped = ActionToButtonMask(action, chord);
+            out |= mapped;
+            res.injected_buttons |= mapped;
         }
     };
 

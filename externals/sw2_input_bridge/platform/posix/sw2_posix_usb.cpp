@@ -79,6 +79,8 @@ void SendInitSequence(libusb_device_handle* handle, uint8_t bulk_out_ep, uint8_t
         0xFF, 0xFF, 0xFF, 0x35, 0x00, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
     static constexpr std::array<uint8_t, 12> kCmd5{0x0C, 0x91, 0x00, 0x04, 0x00, 0x04,
                                                    0x00, 0x00, 0x27, 0x00, 0x00, 0x00};
+    static constexpr std::array<uint8_t, 12> kCmdGrip{0x08, 0x91, 0x00, 0x02, 0x00, 0x04,
+                                                      0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
     static constexpr std::array<uint8_t, 12> kCmd6{0x03, 0x91, 0x00, 0x0A, 0x00, 0x04,
                                                    0x00, 0x00, 0x05, 0x00, 0x00, 0x00};
 
@@ -100,6 +102,7 @@ void SendInitSequence(libusb_device_handle* handle, uint8_t bulk_out_ep, uint8_t
     send_one(kCmd3.data(), static_cast<int>(kCmd3.size()));
     send_one(kCmd4.data(), static_cast<int>(kCmd4.size()));
     send_one(kCmd5.data(), static_cast<int>(kCmd5.size()));
+    send_one(kCmdGrip.data(), static_cast<int>(kCmdGrip.size()));
     send_one(kCmd6.data(), static_cast<int>(kCmd6.size()));
 }
 #endif

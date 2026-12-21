@@ -19,9 +19,6 @@
 #include "hid_core/hid_types.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/drivers/mouse.h"
-#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
-#include "input_common/drivers/switch2_native.h"
-#endif
 #include "input_common/main.h"
 #include "qt_common/config/qt_config.h"
 #include "ui_configure_input_player.h"
@@ -29,7 +26,6 @@
 #include "yuzu/configuration/configure_input_player.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
 #include "yuzu/configuration/configure_mouse_panning.h"
-#include "yuzu/configuration/configure_switch2.h"
 #include "yuzu/configuration/input_profiles.h"
 #include "yuzu/util/limitable_input_dialog.h"
 
@@ -799,34 +795,6 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
             &QWidget::setToolTip);
     ui->comboDevices->installEventFilter(this);
 
-#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
-    if (auto* dev_parent = ui->comboDevices->parentWidget()) {
-        if (auto* dev_layout = dev_parent->layout()) {
-            auto* scan_sw2_btn = new QPushButton(tr("Scan && Pair Switch 2"), dev_parent);
-            scan_sw2_btn->setToolTip(
-                tr("Trigger an active Switch 2 BLE/USB scan (saved controllers reconnect automatically)."));
-            connect(scan_sw2_btn, &QPushButton::clicked, this, [this] {
-                InputCommon::TriggerSwitch2ActiveScan(6000);
-                QTimer::singleShot(1200, this, [this] { RefreshInputDevices(); });
-                QTimer::singleShot(3000, this, [this] { RefreshInputDevices(); });
-            });
-            dev_layout->addWidget(scan_sw2_btn);
-
-            auto* sw2_cfg_btn = new QPushButton(tr("Switch 2..."), dev_parent);
-            sw2_cfg_btn->setToolTip(
-                tr("Configure Switch 2 optical mouse, 9-axis gyro, DJG, GL/GR/C buttons, and HD Rumble 2."));
-            connect(sw2_cfg_btn, &QPushButton::clicked, this, [this] {
-                ConfigureSwitch2 dialog(this, hid_core);
-                if (dialog.exec() == QDialog::Accepted) {
-                    dialog.ApplyConfiguration();
-                }
-                RefreshInputDevices();
-            });
-            dev_layout->addWidget(sw2_cfg_btn);
-        }
-    }
-#endif
-
     ui->comboDevices->setCurrentIndex(-1);
 
     timeout_timer->setSingleShot(true);
@@ -1129,7 +1097,7 @@ void ConfigureInputPlayer::SetConnectableControllers() {
     }
 
     if (npad_style_set.joycon_dual == 1) {
-        add_item(Core::HID::NpadStyleIndex::JoyconDual, tr("Dual Joycons"));
+        add_item(Core::HID::NpadStyleIndex::JoyconDual, tr("Dual Joycons (Joy-Con 2 Pair)"));
     }
 
     if (npad_style_set.joycon_left == 1) {

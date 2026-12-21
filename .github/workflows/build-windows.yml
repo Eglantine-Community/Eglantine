@@ -176,6 +176,12 @@ jobs:
           if (-not (Test-Path $clang)) { throw "$clang not found (Visual Studio LLVM component missing)" }
           & $clang --version
           "CLANG_CL=$(($clang -replace '\\', '/'))" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $msvcLink = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
+          if (-not (Test-Path $msvcLink)) {
+            $msvcLink = Join-Path $env:VCINSTALLDIR 'Tools\Llvm\x64\bin\lld-link.exe'
+          }
+          if (-not (Test-Path $msvcLink)) { throw "Neither MSVC link.exe nor lld-link.exe was found" }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$msvcLink" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       # The branch name is only ever read from the environment, never pasted into the script.
       - name: Configure

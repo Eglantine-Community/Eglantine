@@ -66,6 +66,7 @@ enum class Sw2ExtraButtonAction : int {
     DjgTrigger = 20,
     MouseSensCycle = 21,
     MouseRightOverlayToggle = 22,
+    MouseHandOverrideToggle = 23,
 };
 
 enum class Sw2ButtonPreset : int {
@@ -236,10 +237,12 @@ struct Sw2ExtraButtonConfig {
 
 struct Sw2ExtraButtonResult {
     u32 output_buttons{0};
+    u32 injected_buttons{0};
     bool djg_trigger_edge{false};
     bool djg_trigger_from_left{false};
     bool mouse_sens_cycle_edge{false};
     bool mouse_right_overlay_edge{false};
+    bool mouse_hand_override_edge{false};
 };
 
 class Sw2ExtraButtonMapper {

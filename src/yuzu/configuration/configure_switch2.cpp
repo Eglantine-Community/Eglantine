@@ -66,34 +66,6 @@ u32 ChordMaskForIndex(int index) {
 }
 #endif
 
-void PopulateActionCombo(QComboBox* combo) {
-    combo->addItems({
-        QObject::tr("Native Switch 2 Button"),
-        QObject::tr("A"),
-        QObject::tr("B"),
-        QObject::tr("X"),
-        QObject::tr("Y"),
-        QObject::tr("L"),
-        QObject::tr("R"),
-        QObject::tr("ZL"),
-        QObject::tr("ZR"),
-        QObject::tr("Plus (+)"),
-        QObject::tr("Minus (-)"),
-        QObject::tr("Left Stick Click"),
-        QObject::tr("Right Stick Click"),
-        QObject::tr("D-Pad Up"),
-        QObject::tr("D-Pad Down"),
-        QObject::tr("D-Pad Left"),
-        QObject::tr("D-Pad Right"),
-        QObject::tr("SL"),
-        QObject::tr("SR"),
-        QObject::tr("Custom Chord / Macro"),
-        QObject::tr("DJG Trigger"),
-        QObject::tr("Mouse Sensitivity Cycle (Low/Med/High/Off)"),
-        QObject::tr("Right-Only Mouse Overlay Toggle"),
-    });
-}
-
 void PopulateChordCombo(QComboBox* combo) {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     for (const auto& opt : kChordOptions) {
@@ -122,6 +94,46 @@ QHBoxLayout* MakeSliderRow(QSlider*& slider, QSpinBox*& spin, int min_v, int max
     return row;
 }
 
+}
+
+void PopulateSwitch2ExtraButtonActions(QComboBox* combo) {
+    combo->addItems({
+        QObject::tr("Native Switch 2 Button"),
+        QObject::tr("A"),
+        QObject::tr("B"),
+        QObject::tr("X"),
+        QObject::tr("Y"),
+        QObject::tr("L"),
+        QObject::tr("R"),
+        QObject::tr("ZL"),
+        QObject::tr("ZR"),
+        QObject::tr("Plus (+)"),
+        QObject::tr("Minus (-)"),
+        QObject::tr("Left Stick Click"),
+        QObject::tr("Right Stick Click"),
+        QObject::tr("D-Pad Up"),
+        QObject::tr("D-Pad Down"),
+        QObject::tr("D-Pad Left"),
+        QObject::tr("D-Pad Right"),
+        QObject::tr("SL"),
+        QObject::tr("SR"),
+        QObject::tr("Custom Chord / Macro"),
+        QObject::tr("DJG Trigger"),
+        QObject::tr("Mouse Sensitivity Cycle"),
+        QObject::tr("Right-Only Mouse Overlay"),
+        QObject::tr("L/R Mouse Override Toggle"),
+    });
+}
+
+void PopulateSwitch2MouseHandOverride(QComboBox* combo) {
+    combo->addItems({
+        QObject::tr("Auto (Dual / Surface Detect)"),
+        QObject::tr("Force Right Joy-Con 2"),
+        QObject::tr("Force Left Joy-Con 2"),
+        QObject::tr("Swap Left/Right Mouse"),
+        QObject::tr("Right-Only Hybrid"),
+        QObject::tr("Off"),
+    });
 }
 
 QString ToggleSwitch2JoyConJoinSplit(Core::HID::HIDCore& hid_core) {
@@ -156,7 +168,7 @@ QString ToggleSwitch2JoyConJoinSplit(Core::HID::HIDCore& hid_core) {
 
 ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core_)
     : QDialog(parent), hid_core{hid_core_} {
-    setWindowTitle(tr("Switch 2 Controllers (BLE / USB, Mouse, Gyro & HD Rumble 2)"));
+    setWindowTitle(tr("Switch 2 Advanced Tuning && Power"));
     setMinimumSize(640, 560);
 
     auto* root = new QVBoxLayout(this);
@@ -167,18 +179,14 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     auto* content_layout = new QVBoxLayout(content);
     content_layout->setSpacing(10);
 
-    auto* devices_group = new QGroupBox(tr("Devices & Pairing"));
-    auto* devices_layout = new QVBoxLayout(devices_group);
+    auto* power_group = new QGroupBox(tr("Power, Transport && Live Telemetry"));
+    auto* power_layout = new QVBoxLayout(power_group);
     auto* dev_btn_row = new QHBoxLayout;
-    auto* scan_btn = new QPushButton(tr("Scan && Pair Switch 2"));
-    auto* join_split_btn = new QPushButton(tr("Join / Split Joy-Con 2 Pair"));
-    auto* sleep_btn = new QPushButton(tr("Put Switch 2 Controllers to Sleep"));
+    auto* sleep_btn = new QPushButton(tr("Sleep Controllers Now"));
     auto_connect_check = new QCheckBox(tr("Auto-Connect Saved Controllers on Launch"));
-    dev_btn_row->addWidget(scan_btn);
-    dev_btn_row->addWidget(join_split_btn);
     dev_btn_row->addWidget(sleep_btn);
     dev_btn_row->addWidget(auto_connect_check, 1);
-    devices_layout->addLayout(dev_btn_row);
+    power_layout->addLayout(dev_btn_row);
 
     auto* power_backend_form = new QFormLayout;
 #ifdef _WIN32
@@ -197,14 +205,14 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     sleep_row->addWidget(new QLabel(tr("Inactivity Sleep:")));
     sleep_row->addWidget(inactivity_sleep_combo);
     power_backend_form->addRow(sleep_row);
-    devices_layout->addLayout(power_backend_form);
+    power_layout->addLayout(power_backend_form);
 
     pair_status_label = new QLabel(tr("Ready"));
-    devices_layout->addWidget(pair_status_label);
+    power_layout->addWidget(pair_status_label);
 
     diag_status_label = new QLabel(tr("BLE Diagnostics: checking..."));
     diag_status_label->setWordWrap(true);
-    devices_layout->addWidget(diag_status_label);
+    power_layout->addWidget(diag_status_label);
 
     devices_table = new QTableWidget(0, 8);
     devices_table->setHorizontalHeaderLabels(
@@ -215,62 +223,23 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     devices_table->verticalHeader()->setVisible(false);
     devices_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     devices_table->setMinimumHeight(110);
-    devices_layout->addWidget(devices_table);
+    power_layout->addWidget(devices_table);
+    content_layout->addWidget(power_group);
 
-    auto* rumble_test_row = new QHBoxLayout;
-    auto add_test_btn = [&](const QString& label, int kind_val) {
-        auto* btn = new QPushButton(label);
-#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
-        connect(btn, &QPushButton::clicked, this, [kind_val] {
-            InputCommon::RunSwitch2RumbleTest(static_cast<InputCommon::Sw2RumbleTestKind>(kind_val));
-        });
-#else
-        btn->setEnabled(false);
-#endif
-        rumble_test_row->addWidget(btn);
-    };
-    add_test_btn(tr("5-Part Check"), 6);
-    add_test_btn(tr("Test Left"), 0);
-    add_test_btn(tr("Test Right"), 1);
-    add_test_btn(tr("Test Pro 2"), 2);
-    add_test_btn(tr("Test Both (Sync)"), 3);
-    add_test_btn(tr("Test 1-Up"), 4);
-    add_test_btn(tr("Test Coin"), 5);
-    auto* stop_rumble_btn = new QPushButton(tr("Stop"));
-#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
-    connect(stop_rumble_btn, &QPushButton::clicked, this,
-            [] { InputCommon::StopSwitch2RumbleAll(); });
-#else
-    stop_rumble_btn->setEnabled(false);
-#endif
-    rumble_test_row->addWidget(stop_rumble_btn);
-    devices_layout->addLayout(rumble_test_row);
-    content_layout->addWidget(devices_group);
-
-    auto* mouse_group = new QGroupBox(tr("Joy-Con 2 Optical Mouse Mode"));
+    auto* mouse_group = new QGroupBox(tr("Optical Mouse Advanced"));
     auto* mouse_form = new QFormLayout(mouse_group);
-    mouse_enabled_check = new QCheckBox(tr("Enable Physical Joy-Con 2 Optical Mouse Sensor"));
-    mouse_form->addRow(mouse_enabled_check);
-
-    mouse_mode_combo = new QComboBox;
-    mouse_mode_combo->addItems({tr("Off"), tr("Auto Surface Detect (Default)"), tr("Always On"),
-                                tr("Right-Only Hybrid Overlay")});
-    mouse_form->addRow(tr("Mode:"), mouse_mode_combo);
-    mouse_form->addRow(tr("Sensitivity (25% = 0.25x, 300% = 3.00x):"),
-                       MakeSliderRow(mouse_sens_slider, mouse_sens_spin, 25, 300,
-                                     QStringLiteral("%")));
+    mouse_1000hz_check = new QCheckBox(tr("1000 Hz Optical Mouse Smoothing"));
+    mouse_form->addRow(mouse_1000hz_check);
 
     mouse_stab_combo = new QComboBox;
     mouse_stab_combo->addItems({tr("Raw"), tr("Stable"), tr("VStable")});
     mouse_form->addRow(tr("Optical Stabilizer:"), mouse_stab_combo);
 
-    mouse_1000hz_check = new QCheckBox(tr("1000 Hz Optical Mouse Smoothing"));
-    mouse_form->addRow(mouse_1000hz_check);
     mouse_form->addRow(tr("Lift-Off Threshold:"),
                        MakeSliderRow(mouse_liftoff_slider, mouse_liftoff_spin, 100, 2500, {}));
     content_layout->addWidget(mouse_group);
 
-    auto* gyro_group = new QGroupBox(tr("9-Axis / 6-Axis Gyro && Dual Joy-Con Gyro (DJG)"));
+    auto* gyro_group = new QGroupBox(tr("Gyro && Motion (9-Axis / 6-Axis && DJG)"));
     auto* gyro_form = new QFormLayout(gyro_group);
     gyro_mode_combo = new QComboBox;
     gyro_mode_combo->addItems({tr("6-Axis Only (ICM-42670-P)"),
@@ -302,7 +271,7 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     gyro_form->addRow(cal_status_label);
     content_layout->addWidget(gyro_group);
 
-    auto* btn_group = new QGroupBox(tr("Programmable GL, GR && C Buttons"));
+    auto* btn_group = new QGroupBox(tr("GL / GR / C Presets && Custom Chords"));
     auto* btn_form = new QFormLayout(btn_group);
     btn_preset_combo = new QComboBox;
     btn_preset_combo->addItems(
@@ -310,30 +279,61 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
          tr("Action (GL=L, GR=R, C=DJG)"), tr("Mouse Hybrid (GL=L, GR=R, C=Right Overlay)")});
     btn_form->addRow(tr("Quick Preset:"), btn_preset_combo);
 
-    auto make_btn_row = [&](QComboBox*& act, QComboBox*& chord) {
-        auto* row = new QHBoxLayout;
-        act = new QComboBox;
-        chord = new QComboBox;
-        PopulateActionCombo(act);
-        PopulateChordCombo(chord);
-        row->addWidget(act, 2);
-        row->addWidget(chord, 1);
-        return row;
-    };
-    btn_form->addRow(tr("GL Action / Chord:"), make_btn_row(gl_action_combo, gl_chord_combo));
-    btn_form->addRow(tr("GR Action / Chord:"), make_btn_row(gr_action_combo, gr_chord_combo));
-    btn_form->addRow(tr("C Action / Chord:"), make_btn_row(c_action_combo, c_chord_combo));
+    gl_chord_combo = new QComboBox;
+    gr_chord_combo = new QComboBox;
+    c_chord_combo = new QComboBox;
+    PopulateChordCombo(gl_chord_combo);
+    PopulateChordCombo(gr_chord_combo);
+    PopulateChordCombo(c_chord_combo);
+    btn_form->addRow(tr("GL Custom Chord:"), gl_chord_combo);
+    btn_form->addRow(tr("GR Custom Chord:"), gr_chord_combo);
+    btn_form->addRow(tr("C Custom Chord:"), c_chord_combo);
     content_layout->addWidget(btn_group);
 
-    auto* stick_rumble_group = new QGroupBox(tr("Sticks && Native HD Rumble 2 Gains"));
-    auto* sr_form = new QFormLayout(stick_rumble_group);
+    auto* stick_rumble_group = new QGroupBox(tr("Sticks && Native HD Rumble 2"));
+    auto* sr_layout = new QVBoxLayout(stick_rumble_group);
+    auto* sr_form = new QFormLayout;
     sr_form->addRow(tr("Stick Radial Deadzone:"),
                     MakeSliderRow(stick_dz_slider, stick_dz_spin, 0, 20, QStringLiteral("%")));
-    sr_form->addRow(tr("Joy-Con 2 HD Rumble 2 Gain:"),
-                    MakeSliderRow(jc2_gain_slider, jc2_gain_spin, 0, 1000, QStringLiteral("%")));
     sr_form->addRow(
-        tr("Pro Controller 2 HD Rumble 2 Gain:"),
-        MakeSliderRow(pro2_gain_slider, pro2_gain_spin, 0, 1000, QStringLiteral("%")));
+        tr("HD Rumble 2 Weak Boost:"),
+        MakeSliderRow(weak_boost_slider, weak_boost_spin, 0, 100, QStringLiteral("%")));
+    sr_form->addRow(
+        tr("Joy-Con 2 HD Rumble 2 Strength:"),
+        MakeSliderRow(jc2_gain_slider, jc2_gain_spin, 0, 150, QStringLiteral("%")));
+    sr_form->addRow(
+        tr("Pro Controller 2 HD Rumble 2 Strength:"),
+        MakeSliderRow(pro2_gain_slider, pro2_gain_spin, 0, 150, QStringLiteral("%")));
+    sr_layout->addLayout(sr_form);
+
+    auto* rumble_test_row = new QHBoxLayout;
+    auto add_test_btn = [&](const QString& label, int kind_val) {
+        auto* btn = new QPushButton(label);
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        connect(btn, &QPushButton::clicked, this, [kind_val] {
+            InputCommon::RunSwitch2RumbleTest(static_cast<InputCommon::Sw2RumbleTestKind>(kind_val));
+        });
+#else
+        btn->setEnabled(false);
+#endif
+        rumble_test_row->addWidget(btn);
+    };
+    add_test_btn(tr("5-Part Check"), 6);
+    add_test_btn(tr("Test Left"), 0);
+    add_test_btn(tr("Test Right"), 1);
+    add_test_btn(tr("Test Pro 2"), 2);
+    add_test_btn(tr("Test Both (Sync)"), 3);
+    add_test_btn(tr("Test 1-Up"), 4);
+    add_test_btn(tr("Test Coin"), 5);
+    auto* stop_rumble_btn = new QPushButton(tr("Stop"));
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    connect(stop_rumble_btn, &QPushButton::clicked, this,
+            [] { InputCommon::StopSwitch2RumbleAll(); });
+#else
+    stop_rumble_btn->setEnabled(false);
+#endif
+    rumble_test_row->addWidget(stop_rumble_btn);
+    sr_layout->addLayout(rumble_test_row);
     content_layout->addWidget(stick_rumble_group);
     content_layout->addStretch(1);
 
@@ -351,17 +351,6 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     footer->addWidget(button_box);
     root->addLayout(footer);
 
-    connect(scan_btn, &QPushButton::clicked, this, [this] {
-#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
-        InputCommon::TriggerSwitch2ActiveScan(6000);
-        pair_status_label->setText(tr("Scanning for Switch 2 controllers (6 s)..."));
-#else
-        pair_status_label->setText(tr("Switch 2 native bridge not compiled in this build."));
-#endif
-    });
-    connect(join_split_btn, &QPushButton::clicked, this, [this] {
-        pair_status_label->setText(ToggleSwitch2JoyConJoinSplit(hid_core));
-    });
     connect(sleep_btn, &QPushButton::clicked, this, [this] {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
         InputCommon::SleepSwitch2Controllers();
@@ -383,12 +372,6 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     });
     connect(btn_preset_combo, qOverload<int>(&QComboBox::activated), this,
             &ConfigureSwitch2::ApplyButtonPreset);
-    connect(gl_action_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            &ConfigureSwitch2::UpdateChordEnabledState);
-    connect(gr_action_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            &ConfigureSwitch2::UpdateChordEnabledState);
-    connect(c_action_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            &ConfigureSwitch2::UpdateChordEnabledState);
 
     const auto live_apply = [this] { ApplyConfiguration(); };
     connect(auto_connect_check, &QCheckBox::toggled, this, live_apply);
@@ -399,9 +382,6 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     connect(sleep_on_exit_check, &QCheckBox::toggled, this, live_apply);
     connect(inactivity_sleep_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             live_apply);
-    connect(mouse_enabled_check, &QCheckBox::toggled, this, live_apply);
-    connect(mouse_mode_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
-    connect(mouse_sens_spin, qOverload<int>(&QSpinBox::valueChanged), this, live_apply);
     connect(mouse_stab_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
     connect(mouse_1000hz_check, &QCheckBox::toggled, this, live_apply);
     connect(mouse_liftoff_spin, qOverload<int>(&QSpinBox::valueChanged), this, live_apply);
@@ -411,13 +391,11 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     connect(djg_enabled_check, &QCheckBox::toggled, this, live_apply);
     connect(djg_dom_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
     connect(djg_trigger_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
-    connect(gl_action_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
     connect(gl_chord_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
-    connect(gr_action_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
     connect(gr_chord_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
-    connect(c_action_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
     connect(c_chord_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
     connect(stick_dz_spin, qOverload<int>(&QSpinBox::valueChanged), this, live_apply);
+    connect(weak_boost_spin, qOverload<int>(&QSpinBox::valueChanged), this, live_apply);
     connect(jc2_gain_spin, qOverload<int>(&QSpinBox::valueChanged), this, live_apply);
     connect(pro2_gain_spin, qOverload<int>(&QSpinBox::valueChanged), this, live_apply);
 
@@ -443,9 +421,6 @@ void ConfigureSwitch2::LoadConfiguration() {
     QSignalBlocker b1b(ble_backend_combo);
     QSignalBlocker b1c(sleep_on_exit_check);
     QSignalBlocker b1d(inactivity_sleep_combo);
-    QSignalBlocker b2(mouse_enabled_check);
-    QSignalBlocker b3(mouse_mode_combo);
-    QSignalBlocker b4(mouse_sens_spin);
     QSignalBlocker b5(mouse_stab_combo);
     QSignalBlocker b6(mouse_1000hz_check);
     QSignalBlocker b7(mouse_liftoff_spin);
@@ -456,13 +431,11 @@ void ConfigureSwitch2::LoadConfiguration() {
     QSignalBlocker b12(djg_dom_combo);
     QSignalBlocker b13(djg_trigger_combo);
     QSignalBlocker b14(btn_preset_combo);
-    QSignalBlocker b15(gl_action_combo);
     QSignalBlocker b16(gl_chord_combo);
-    QSignalBlocker b17(gr_action_combo);
     QSignalBlocker b18(gr_chord_combo);
-    QSignalBlocker b19(c_action_combo);
     QSignalBlocker b20(c_chord_combo);
     QSignalBlocker b21(stick_dz_spin);
+    QSignalBlocker b21b(weak_boost_spin);
     QSignalBlocker b22(jc2_gain_spin);
     QSignalBlocker b23(pro2_gain_spin);
 
@@ -473,13 +446,10 @@ void ConfigureSwitch2::LoadConfiguration() {
     }
     sleep_on_exit_check->setChecked(Settings::values.sw2_sleep_on_exit.GetValue());
     const int inact = Settings::values.sw2_inactivity_sleep_min.GetValue();
-    const int inact_idx = (inact <= 0) ? 0 : (inact <= 5) ? 1 : (inact <= 10) ? 2 : (inact <= 15) ? 3 : 4;
+    const int inact_idx =
+        (inact <= 0) ? 0 : (inact <= 5) ? 1 : (inact <= 10) ? 2 : (inact <= 15) ? 3 : 4;
     inactivity_sleep_combo->setCurrentIndex(inact_idx);
-    mouse_enabled_check->setChecked(Settings::values.sw2_mouse_enabled.GetValue());
-    mouse_mode_combo->setCurrentIndex(std::clamp(Settings::values.sw2_mouse_mode.GetValue(), 0, 3));
-    mouse_sens_spin->setValue(
-        std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 25, 300));
-    mouse_sens_slider->setValue(mouse_sens_spin->value());
+
     mouse_stab_combo->setCurrentIndex(
         std::clamp(Settings::values.sw2_mouse_stabilizer.GetValue(), 0, 2));
     mouse_1000hz_check->setChecked(Settings::values.sw2_mouse_smoothing_1000hz.GetValue());
@@ -498,12 +468,6 @@ void ConfigureSwitch2::LoadConfiguration() {
         std::clamp(Settings::values.sw2_djg_trigger_action.GetValue(), 0, 2));
 
     btn_preset_combo->setCurrentIndex(std::clamp(Settings::values.sw2_btn_preset.GetValue(), 0, 3));
-    gl_action_combo->setCurrentIndex(
-        std::clamp(Settings::values.sw2_btn_gl_action.GetValue(), 0, 22));
-    gr_action_combo->setCurrentIndex(
-        std::clamp(Settings::values.sw2_btn_gr_action.GetValue(), 0, 22));
-    c_action_combo->setCurrentIndex(
-        std::clamp(Settings::values.sw2_btn_c_action.GetValue(), 0, 22));
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     gl_chord_combo->setCurrentIndex(ChordIndexForMask(Settings::values.sw2_btn_gl_chord.GetValue()));
     gr_chord_combo->setCurrentIndex(ChordIndexForMask(Settings::values.sw2_btn_gr_chord.GetValue()));
@@ -512,9 +476,14 @@ void ConfigureSwitch2::LoadConfiguration() {
 
     stick_dz_spin->setValue(std::clamp(Settings::values.sw2_stick_deadzone.GetValue(), 0, 20));
     stick_dz_slider->setValue(stick_dz_spin->value());
-    jc2_gain_spin->setValue(std::clamp(Settings::values.sw2_jc2_rumble_gain.GetValue(), 0, 1000));
+    weak_boost_spin->setValue(
+        std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100));
+    weak_boost_slider->setValue(weak_boost_spin->value());
+    jc2_gain_spin->setValue(
+        std::clamp(Settings::values.switch2_jc2_rumble_strength.GetValue(), 0, 150));
     jc2_gain_slider->setValue(jc2_gain_spin->value());
-    pro2_gain_spin->setValue(std::clamp(Settings::values.sw2_pro2_rumble_gain.GetValue(), 0, 1000));
+    pro2_gain_spin->setValue(
+        std::clamp(Settings::values.switch2_pro2_rumble_strength.GetValue(), 0, 150));
     pro2_gain_slider->setValue(pro2_gain_spin->value());
 
     UpdateChordEnabledState();
@@ -530,9 +499,6 @@ void ConfigureSwitch2::ApplyConfiguration() {
     Settings::values.sw2_inactivity_sleep_min.SetValue(
         kInactivityMinutes[static_cast<std::size_t>(
             std::clamp(inactivity_sleep_combo->currentIndex(), 0, 4))]);
-    Settings::values.sw2_mouse_enabled.SetValue(mouse_enabled_check->isChecked());
-    Settings::values.sw2_mouse_mode.SetValue(mouse_mode_combo->currentIndex());
-    Settings::values.sw2_mouse_sensitivity.SetValue(mouse_sens_spin->value());
     Settings::values.sw2_mouse_stabilizer.SetValue(mouse_stab_combo->currentIndex());
     Settings::values.sw2_mouse_smoothing_1000hz.SetValue(mouse_1000hz_check->isChecked());
     Settings::values.sw2_mouse_liftoff_threshold.SetValue(mouse_liftoff_spin->value());
@@ -545,9 +511,6 @@ void ConfigureSwitch2::ApplyConfiguration() {
     Settings::values.sw2_djg_trigger_action.SetValue(djg_trigger_combo->currentIndex());
 
     Settings::values.sw2_btn_preset.SetValue(btn_preset_combo->currentIndex());
-    Settings::values.sw2_btn_gl_action.SetValue(gl_action_combo->currentIndex());
-    Settings::values.sw2_btn_gr_action.SetValue(gr_action_combo->currentIndex());
-    Settings::values.sw2_btn_c_action.SetValue(c_action_combo->currentIndex());
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     Settings::values.sw2_btn_gl_chord.SetValue(ChordMaskForIndex(gl_chord_combo->currentIndex()));
     Settings::values.sw2_btn_gr_chord.SetValue(ChordMaskForIndex(gr_chord_combo->currentIndex()));
@@ -555,9 +518,11 @@ void ConfigureSwitch2::ApplyConfiguration() {
 #endif
 
     Settings::values.sw2_stick_deadzone.SetValue(stick_dz_spin->value());
-    Settings::values.sw2_jc2_rumble_gain.SetValue(jc2_gain_spin->value());
-    Settings::values.sw2_pro2_rumble_gain.SetValue(pro2_gain_spin->value());
-    Settings::values.sw2_rumble_gain.SetValue(jc2_gain_spin->value());
+    Settings::values.switch2_rumble_weak_boost.SetValue(std::clamp(weak_boost_spin->value(), 0, 100));
+    Settings::values.switch2_jc2_rumble_strength.SetValue(
+        std::clamp(jc2_gain_spin->value(), 0, 150));
+    Settings::values.switch2_pro2_rumble_strength.SetValue(
+        std::clamp(pro2_gain_spin->value(), 0, 150));
 
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     InputCommon::ApplySwitch2LiveSettings();
@@ -571,9 +536,6 @@ void ConfigureSwitch2::RestoreDefaults() {
     }
     sleep_on_exit_check->setChecked(true);
     inactivity_sleep_combo->setCurrentIndex(3);
-    mouse_enabled_check->setChecked(true);
-    mouse_mode_combo->setCurrentIndex(1);
-    mouse_sens_spin->setValue(100);
     mouse_stab_combo->setCurrentIndex(1);
     mouse_1000hz_check->setChecked(true);
     mouse_liftoff_spin->setValue(1000);
@@ -586,6 +548,7 @@ void ConfigureSwitch2::RestoreDefaults() {
     btn_preset_combo->setCurrentIndex(0);
     ApplyButtonPreset(0);
     stick_dz_spin->setValue(5);
+    weak_boost_spin->setValue(0);
     jc2_gain_spin->setValue(100);
     pro2_gain_spin->setValue(100);
     ApplyConfiguration();
@@ -595,9 +558,9 @@ void ConfigureSwitch2::ApplyButtonPreset(int preset_index) {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     const auto cfg = InputCommon::Sw2ExtraButtonMapper::ConfigForPreset(
         static_cast<InputCommon::Sw2ButtonPreset>(std::clamp(preset_index, 0, 3)));
-    gl_action_combo->setCurrentIndex(static_cast<int>(cfg.gl_action));
-    gr_action_combo->setCurrentIndex(static_cast<int>(cfg.gr_action));
-    c_action_combo->setCurrentIndex(static_cast<int>(cfg.c_action));
+    Settings::values.sw2_btn_gl_action.SetValue(static_cast<int>(cfg.gl_action));
+    Settings::values.sw2_btn_gr_action.SetValue(static_cast<int>(cfg.gr_action));
+    Settings::values.sw2_btn_c_action.SetValue(static_cast<int>(cfg.c_action));
     gl_chord_combo->setCurrentIndex(ChordIndexForMask(cfg.gl_chord_mask));
     gr_chord_combo->setCurrentIndex(ChordIndexForMask(cfg.gr_chord_mask));
     c_chord_combo->setCurrentIndex(ChordIndexForMask(cfg.c_chord_mask));
@@ -609,9 +572,9 @@ void ConfigureSwitch2::ApplyButtonPreset(int preset_index) {
 }
 
 void ConfigureSwitch2::UpdateChordEnabledState() {
-    gl_chord_combo->setEnabled(gl_action_combo->currentIndex() == 19);
-    gr_chord_combo->setEnabled(gr_action_combo->currentIndex() == 19);
-    c_chord_combo->setEnabled(c_action_combo->currentIndex() == 19);
+    gl_chord_combo->setEnabled(Settings::values.sw2_btn_gl_action.GetValue() == 19);
+    gr_chord_combo->setEnabled(Settings::values.sw2_btn_gr_action.GetValue() == 19);
+    c_chord_combo->setEnabled(Settings::values.sw2_btn_c_action.GetValue() == 19);
 }
 
 void ConfigureSwitch2::RefreshLiveDevices() {
@@ -631,7 +594,7 @@ void ConfigureSwitch2::RefreshLiveDevices() {
 #else
         const QString ble_label = tr("BLE");
 #endif
-        const QString tr_str = (d.transport == SW2_TRANSPORT_USB)             ? tr("USB")
+        const QString tr_str = (d.transport == SW2_TRANSPORT_USB)              ? tr("USB")
                                : (d.transport == SW2_TRANSPORT_BLE_WINUSB_HCI) ? tr("WinUSB HCI")
                                                                                : ble_label;
         devices_table->setItem(i, 1, new QTableWidgetItem(tr_str));
@@ -662,5 +625,6 @@ void ConfigureSwitch2::RefreshLiveDevices() {
     cal_status_label->setText(
         tr("Calibration status: %1")
             .arg(QString::fromStdString(InputCommon::GetSwitch2CalibrationStatus())));
+    UpdateChordEnabledState();
 #endif
 }

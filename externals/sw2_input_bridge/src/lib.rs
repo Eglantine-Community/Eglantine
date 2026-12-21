@@ -18,7 +18,7 @@
 //!   `_refs/JoyCon2Windows/src-tauri/src/core/calibration.rs:14-100`.
 
 use std::cell::UnsafeCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{c_char, CStr};
 use std::fs;
 use std::path::PathBuf;
@@ -42,6 +42,19 @@ pub const SW2_RUMBLE_SIDE_RIGHT: u32 = 2;
 pub const SW2_BLE_HEALTH_NORMAL: u8 = 0;
 pub const SW2_BLE_HEALTH_GUARDED: u8 = 1;
 pub const SW2_BLE_HEALTH_STARVED: u8 = 2;
+
+pub const SW2_SCAN_MODE_AUTO_STOP: u32 = 0;
+pub const SW2_SCAN_MODE_ALWAYS_SCAN: u32 = 1;
+
+pub const SW2_SCAN_REASON_IDLE: u32 = 0;
+pub const SW2_SCAN_REASON_STARTUP: u32 = 1;
+pub const SW2_SCAN_REASON_MANUAL: u32 = 2;
+pub const SW2_SCAN_REASON_RECOVERY: u32 = 3;
+pub const SW2_SCAN_REASON_ALWAYS: u32 = 4;
+
+const SW2_SCAN_STARTUP_TIMEOUT_US: u64 = 25_000_000;
+const SW2_SCAN_RECOVERY_TIMEOUT_US: u64 = 30_000_000;
+const SW2_SCAN_MANUAL_DEFAULT_US: u64 = 30_000_000;
 
 // Verified HD Rumble 2 constants (Clean-Slate 1:1 Transplant from dkb-pc-recomp & mkw-recomp):
 // - 40-bit frequency/amplitude law, 0x70 | (seq & 0x0F) 3-sample header, 33B dual-block packet,
@@ -877,8 +890,7 @@ fn encode_amp_10bit(a: f32) -> u16 {
 /// - `_refs/RenHDrum/src/nintendo2/pro2.rs:212-222` (`mode2_amp`: `min(1, 3.5 * a^0.75)` for Switch 2 Mode 2,
 ///   linear `a` for Switch 1 Mode 0)
 /// - `_refs/libjoy2/crates/joy2-protocol/src/rumble.rs:27` & `_refs/Switch2Connect/src/controller.py:831,1555`
-///   (`<= 450/1023` safe Joy-Con 2 ceiling at `100%` gain; user slider `0..1000%` smoothly unlocks up to
-///   the Switch 2 console's `0.98 * 1023 = 1002` combined LF+HF hardware limit without touching transport timing).
+///   (hard `<= 450/1023` combined LF+HF safe Joy-Con 2 ceiling enforced LAST even at 150% Strength + 100% Weak Boost).
 fn encode_hd_rumble2_frame_internal(
     low_amp: f32,
     low_freq: f32,
@@ -887,20 +899,26 @@ fn encode_hd_rumble2_frame_internal(
     nx2_mode: i32,
     headroom: f32,
     user_gain: f32,
+    weak_boost: f32,
 ) -> HdRumble2Frame {
     let mut la = if low_amp.is_finite() { low_amp.max(0.0) } else { 0.0 };
     let mut ha = if high_amp.is_finite() { high_amp.max(0.0) } else { 0.0 };
-    if la < HD_RUMBLE2_NOISE_FLOOR {
+    if la <= HD_RUMBLE2_NOISE_FLOOR {
         la = 0.0;
     }
-    if ha < HD_RUMBLE2_NOISE_FLOOR {
+    if ha <= HD_RUMBLE2_NOISE_FLOOR {
         ha = 0.0;
     }
 
     let gain = if user_gain.is_finite() {
-        user_gain.clamp(0.0, 10.0)
+        user_gain.clamp(0.0, 1.5)
     } else {
         1.0
+    };
+    let wb = if weak_boost.is_finite() {
+        weak_boost.clamp(0.0, 1.0)
+    } else {
+        0.0
     };
 
     let shape = |a: f32| -> f32 {
@@ -912,20 +930,26 @@ fn encode_hd_rumble2_frame_internal(
         } else {
             a.min(1.0)
         };
-        (base * gain).clamp(0.0, 1.0)
+        let boosted = if wb > 0.0 && base < 0.35 {
+            let t = ((0.35 - base) / 0.35).clamp(0.0, 1.0);
+            let knee = t * t * (3.0 - 2.0 * t);
+            let lifted = 0.35 * (base / 0.35).powf(0.55);
+            base + (lifted - base) * wb * knee
+        } else {
+            base
+        };
+        let scaled = boosted * gain;
+        if gain > 1.0 && scaled > 0.85 {
+            0.85 + 0.15 * ((scaled - 0.85) / 0.15).tanh()
+        } else {
+            scaled.clamp(0.0, 1.0)
+        }
     };
 
     la = shape(la);
     ha = shape(ha);
 
-    // At <= 100% gain, Joy-Con 2 stays strictly inside the 450/1023 (~44%) SDL3/libjoy2 safe ceiling.
-    // Pushing the user slider above 100% (up to 1000%) smoothly scales headroom up to the Switch 2
-    // console's own 0.98 * 1023 = 1002 combined LF+HF limit (dkb-pc-recomp switch2_proto.h:277).
-    let eff_headroom = if headroom < 0.6 && gain > 1.0 {
-        (headroom * gain).min(1.0)
-    } else {
-        headroom.clamp(0.1, 1.0)
-    };
+    let eff_headroom = headroom.clamp(0.1, 1.0);
     let budget = HD_RUMBLE2_CONSOLE_CAP * eff_headroom;
     let sum = la + ha;
     let k = if sum > 1.0 {
@@ -938,7 +962,7 @@ fn encode_hd_rumble2_frame_internal(
 
     let mut lf_amp = encode_amp_10bit(la);
     let mut hf_amp = encode_amp_10bit(ha);
-    let max_total: u16 = if headroom < 0.6 && gain <= 1.0 {
+    let max_total: u16 = if headroom < 0.6 {
         HD_RUMBLE2_JC2_MAX_SAFE_AMP
     } else {
         1002
@@ -1012,11 +1036,12 @@ impl ChannelDspState {
         high_freq: f32,
         nx2_mode: i32,
         user_gain: f32,
+        weak_boost: f32,
         headroom: f32,
         now_us: u64,
     ) {
         let frame = encode_hd_rumble2_frame_internal(
-            low_amp, low_freq, high_amp, high_freq, nx2_mode, headroom, user_gain,
+            low_amp, low_freq, high_amp, high_freq, nx2_mode, headroom, user_gain, weak_boost,
         );
         self.current_frame = frame;
         self.active = frame.is_active();
@@ -1238,12 +1263,44 @@ impl ControllerSlot {
     }
 }
 
+struct ScanState {
+    mode: u32,
+    scanning: bool,
+    reason: u32,
+    deadline_us: u64,
+    last_now_us: u64,
+    manual_start_ble_count: u32,
+    missing_keys: HashSet<u64>,
+    intentional_sleep_keys: HashSet<u64>,
+}
+
+impl Default for ScanState {
+    fn default() -> Self {
+        Self {
+            mode: SW2_SCAN_MODE_AUTO_STOP,
+            scanning: false,
+            reason: SW2_SCAN_REASON_IDLE,
+            deadline_us: 0,
+            last_now_us: 0,
+            manual_start_ble_count: 0,
+            missing_keys: HashSet::new(),
+            intentional_sleep_keys: HashSet::new(),
+        }
+    }
+}
+
 struct BridgeCore {
     slots: [ControllerSlot; SW2_MAX_SLOTS],
     reg_lock: Mutex<()>,
     storage_dir: Mutex<Option<PathBuf>>,
     player_hints: Mutex<HashMap<u64, u8>>,
     test_mode_active: AtomicBool,
+    weak_boost_bits: AtomicU32,
+    scan: Mutex<ScanState>,
+    is_scanning_atomic: AtomicBool,
+    scan_reason_atomic: AtomicU32,
+    scan_mode_atomic: AtomicU32,
+    scan_deadline_us_atomic: AtomicU64,
 }
 
 impl BridgeCore {
@@ -1254,7 +1311,120 @@ impl BridgeCore {
             storage_dir: Mutex::new(None),
             player_hints: Mutex::new(HashMap::new()),
             test_mode_active: AtomicBool::new(false),
+            weak_boost_bits: AtomicU32::new(0.0f32.to_bits()),
+            scan: Mutex::new(ScanState::default()),
+            is_scanning_atomic: AtomicBool::new(false),
+            scan_reason_atomic: AtomicU32::new(SW2_SCAN_REASON_IDLE),
+            scan_mode_atomic: AtomicU32::new(SW2_SCAN_MODE_AUTO_STOP),
+            scan_deadline_us_atomic: AtomicU64::new(0),
         }
+    }
+
+    fn ble_connected_breakdown(&self) -> (u32, u32, u32, u32) {
+        let mut total_ble = 0u32;
+        let mut jc_left = 0u32;
+        let mut jc_right = 0u32;
+        let mut full_pads = 0u32;
+        for s in &self.slots {
+            if !s.occupied.load(Ordering::Acquire) {
+                continue;
+            }
+            let tr = s.transport.load(Ordering::Acquire);
+            if tr != SW2_TRANSPORT_BLE && tr != SW2_TRANSPORT_BLE_WINUSB_HCI {
+                continue;
+            }
+            total_ble += 1;
+            match s.kind.load(Ordering::Acquire) {
+                SW2_KIND_JOYCON2_LEFT => jc_left += 1,
+                SW2_KIND_JOYCON2_RIGHT => jc_right += 1,
+                SW2_KIND_PRO_CONTROLLER2 | SW2_KIND_NSO_GAMECUBE | SW2_KIND_THIRD_PARTY_SW2 => {
+                    full_pads += 1;
+                }
+                _ => {}
+            }
+        }
+        (total_ble, jc_left, jc_right, full_pads)
+    }
+
+    fn publish_scan_atomics(&self, st: &ScanState) {
+        self.is_scanning_atomic.store(st.scanning, Ordering::Release);
+        self.scan_reason_atomic.store(st.reason, Ordering::Release);
+        self.scan_mode_atomic.store(st.mode, Ordering::Release);
+        self.scan_deadline_us_atomic.store(st.deadline_us, Ordering::Release);
+    }
+
+    fn on_ble_connected(&self, device_key: u64, kind: u32) {
+        let (total_ble, jc_left, jc_right, full_pads) = self.ble_connected_breakdown();
+        let Ok(mut st) = self.scan.lock() else {
+            return;
+        };
+        st.intentional_sleep_keys.remove(&device_key);
+        st.missing_keys.remove(&device_key);
+        if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
+            st.scanning = true;
+            st.reason = SW2_SCAN_REASON_ALWAYS;
+            self.publish_scan_atomics(&st);
+            return;
+        }
+        if !st.scanning {
+            self.publish_scan_atomics(&st);
+            return;
+        }
+        let balanced_jc2 = jc_left == jc_right;
+        let has_complete_target =
+            (jc_left > 0 && jc_right > 0 && balanced_jc2) || (full_pads > 0 && balanced_jc2);
+        let is_full_pad = matches!(
+            kind,
+            SW2_KIND_PRO_CONTROLLER2 | SW2_KIND_NSO_GAMECUBE | SW2_KIND_THIRD_PARTY_SW2
+        );
+        match st.reason {
+            SW2_SCAN_REASON_RECOVERY => {
+                if st.missing_keys.is_empty() {
+                    st.scanning = false;
+                    st.reason = SW2_SCAN_REASON_IDLE;
+                    st.deadline_us = 0;
+                }
+            }
+            SW2_SCAN_REASON_MANUAL => {
+                if total_ble > st.manual_start_ble_count && (is_full_pad || balanced_jc2) {
+                    st.scanning = false;
+                    st.reason = SW2_SCAN_REASON_IDLE;
+                    st.deadline_us = 0;
+                }
+            }
+            SW2_SCAN_REASON_STARTUP => {
+                if has_complete_target {
+                    st.scanning = false;
+                    st.reason = SW2_SCAN_REASON_IDLE;
+                    st.deadline_us = 0;
+                }
+            }
+            _ => {}
+        }
+        self.publish_scan_atomics(&st);
+    }
+
+    fn on_ble_disconnected(&self, device_key: u64) {
+        let Ok(mut st) = self.scan.lock() else {
+            return;
+        };
+        if st.intentional_sleep_keys.remove(&device_key) {
+            self.publish_scan_atomics(&st);
+            return;
+        }
+        if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
+            st.scanning = true;
+            st.reason = SW2_SCAN_REASON_ALWAYS;
+            self.publish_scan_atomics(&st);
+            return;
+        }
+        if device_key != 0 {
+            st.missing_keys.insert(device_key);
+        }
+        st.scanning = true;
+        st.reason = SW2_SCAN_REASON_RECOVERY;
+        st.deadline_us = st.last_now_us.saturating_add(SW2_SCAN_RECOVERY_TIMEOUT_US);
+        self.publish_scan_atomics(&st);
     }
 
     fn hints_path(&self) -> Option<PathBuf> {
@@ -1439,6 +1609,9 @@ pub unsafe extern "C" fn sw2_bridge_register_device(reg: *const Sw2ControllerReg
     }
     slot.seqlock.write(snap);
     slot.occupied.store(true, Ordering::Release);
+    if reg.transport == SW2_TRANSPORT_BLE || reg.transport == SW2_TRANSPORT_BLE_WINUSB_HCI {
+        c.on_ble_connected(reg.device_key, reg.kind);
+    }
     idx as i32
 }
 
@@ -1451,6 +1624,9 @@ pub extern "C" fn sw2_bridge_unregister_device(slot_index: u32) {
     let c = core();
     let _guard = c.reg_lock.lock().unwrap();
     let slot = &c.slots[idx];
+    let was_occupied = slot.occupied.load(Ordering::Acquire);
+    let prev_key = slot.device_key.load(Ordering::Acquire);
+    let prev_tr = slot.transport.load(Ordering::Acquire);
     slot.occupied.store(false, Ordering::Release);
     slot.device_key.store(0, Ordering::Release);
     slot.kind.store(SW2_KIND_UNKNOWN, Ordering::Release);
@@ -1464,6 +1640,11 @@ pub extern "C" fn sw2_bridge_unregister_device(slot_index: u32) {
         w.snapshot.right_stick_y = 0.0;
         w.snapshot.seq = w.snapshot.seq.wrapping_add(1);
         slot.seqlock.write(w.snapshot);
+    }
+    if was_occupied
+        && (prev_tr == SW2_TRANSPORT_BLE || prev_tr == SW2_TRANSPORT_BLE_WINUSB_HCI)
+    {
+        c.on_ble_disconnected(prev_key);
     }
 }
 
@@ -1899,6 +2080,7 @@ fn submit_vibration_internal(
         SW2_KIND_JOYCON2_LEFT | SW2_KIND_JOYCON2_RIGHT => HD_RUMBLE2_JC2_HEADROOM,
         _ => HD_RUMBLE2_PRO2_HEADROOM,
     };
+    let weak_boost = f32::from_bits(c.weak_boost_bits.load(Ordering::Relaxed));
 
     let Ok(mut r) = slot.rumble.lock() else {
         return false;
@@ -1911,7 +2093,8 @@ fn submit_vibration_internal(
                 return true;
             }
             r.left.submit(
-                low_amp, low_freq, high_amp, high_freq, nx2_mode, user_gain, headroom, now_us,
+                low_amp, low_freq, high_amp, high_freq, nx2_mode, user_gain, weak_boost, headroom,
+                now_us,
             );
         }
         SW2_KIND_JOYCON2_RIGHT => {
@@ -1919,18 +2102,21 @@ fn submit_vibration_internal(
                 return true;
             }
             r.right.submit(
-                low_amp, low_freq, high_amp, high_freq, nx2_mode, user_gain, headroom, now_us,
+                low_amp, low_freq, high_amp, high_freq, nx2_mode, user_gain, weak_boost, headroom,
+                now_us,
             );
         }
         _ => {
             if side == SW2_RUMBLE_SIDE_BOTH || side == SW2_RUMBLE_SIDE_LEFT {
                 r.left.submit(
-                    low_amp, low_freq, high_amp, high_freq, nx2_mode, user_gain, headroom, now_us,
+                    low_amp, low_freq, high_amp, high_freq, nx2_mode, user_gain, weak_boost,
+                    headroom, now_us,
                 );
             }
             if side == SW2_RUMBLE_SIDE_BOTH || side == SW2_RUMBLE_SIDE_RIGHT {
                 r.right.submit(
-                    low_amp, low_freq, high_amp, high_freq, nx2_mode, user_gain, headroom, now_us,
+                    low_amp, low_freq, high_amp, high_freq, nx2_mode, user_gain, weak_boost,
+                    headroom, now_us,
                 );
             }
         }
@@ -2349,6 +2535,220 @@ pub unsafe extern "C" fn sw2_bridge_build_sleep_command(out_buf: *mut u8, out_ca
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn sw2_bridge_build_charging_grip_enable_command(
+    is_ble: bool,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    const PKT_LEN: usize = 12;
+    if out_buf.is_null() || out_cap < PKT_LEN {
+        return 0;
+    }
+    let out = std::slice::from_raw_parts_mut(out_buf, PKT_LEN);
+    out.copy_from_slice(&[
+        0x08,
+        0x91,
+        if is_ble { 0x01 } else { 0x00 },
+        0x02,
+        0x00,
+        0x04,
+        0x00,
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+    ]);
+    PKT_LEN
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_set_scan_mode(mode: u32) {
+    let clamped = if mode == SW2_SCAN_MODE_ALWAYS_SCAN {
+        SW2_SCAN_MODE_ALWAYS_SCAN
+    } else {
+        SW2_SCAN_MODE_AUTO_STOP
+    };
+    let c = core();
+    let (total_ble, jc_left, jc_right, full_pads) = c.ble_connected_breakdown();
+    if let Ok(mut st) = c.scan.lock() {
+        st.mode = clamped;
+        if clamped == SW2_SCAN_MODE_ALWAYS_SCAN {
+            st.scanning = true;
+            st.reason = SW2_SCAN_REASON_ALWAYS;
+            st.deadline_us = 0;
+        } else if st.reason == SW2_SCAN_REASON_ALWAYS {
+            let balanced = jc_left == jc_right;
+            let satisfied =
+                (jc_left > 0 && jc_right > 0 && balanced) || (full_pads > 0 && balanced);
+            if satisfied || total_ble > 0 {
+                st.scanning = false;
+                st.reason = SW2_SCAN_REASON_IDLE;
+                st.deadline_us = 0;
+            } else {
+                st.scanning = true;
+                st.reason = SW2_SCAN_REASON_STARTUP;
+                st.deadline_us = st.last_now_us.saturating_add(SW2_SCAN_STARTUP_TIMEOUT_US);
+            }
+        }
+        c.publish_scan_atomics(&st);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_get_scan_mode() -> u32 {
+    core().scan_mode_atomic.load(Ordering::Acquire)
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_start_scan(duration_ms: u32, now_us: u64) {
+    let c = core();
+    let (total_ble, _, _, _) = c.ble_connected_breakdown();
+    if let Ok(mut st) = c.scan.lock() {
+        if now_us > 0 {
+            st.last_now_us = now_us;
+        }
+        let dur_us = if duration_ms > 0 {
+            u64::from(duration_ms).saturating_mul(1_000)
+        } else {
+            SW2_SCAN_MANUAL_DEFAULT_US
+        };
+        st.scanning = true;
+        st.reason = if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
+            SW2_SCAN_REASON_ALWAYS
+        } else {
+            SW2_SCAN_REASON_MANUAL
+        };
+        st.manual_start_ble_count = total_ble;
+        st.deadline_us = if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
+            0
+        } else {
+            st.last_now_us.saturating_add(dur_us)
+        };
+        c.publish_scan_atomics(&st);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_stop_scan() {
+    let c = core();
+    if let Ok(mut st) = c.scan.lock() {
+        st.scanning = false;
+        st.reason = SW2_SCAN_REASON_IDLE;
+        st.deadline_us = 0;
+        st.missing_keys.clear();
+        c.publish_scan_atomics(&st);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_is_scanning() -> bool {
+    core().is_scanning_atomic.load(Ordering::Acquire)
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_get_scan_reason() -> u32 {
+    core().scan_reason_atomic.load(Ordering::Acquire)
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_bridge_get_scan_remaining_ms(now_us: u64) -> u32 {
+    let c = core();
+    if !c.is_scanning_atomic.load(Ordering::Acquire) {
+        return 0;
+    }
+    let deadline = c.scan_deadline_us_atomic.load(Ordering::Acquire);
+    if deadline == 0 || now_us >= deadline {
+        return 0;
+    }
+    let rem_us = deadline.saturating_sub(now_us);
+    ((rem_us.saturating_add(999)) / 1_000).min(u32::MAX as u64) as u32
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_bridge_notify_scan_startup(now_us: u64) {
+    let c = core();
+    let (_, jc_left, jc_right, full_pads) = c.ble_connected_breakdown();
+    if let Ok(mut st) = c.scan.lock() {
+        st.last_now_us = now_us;
+        st.missing_keys.clear();
+        st.intentional_sleep_keys.clear();
+        if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
+            st.scanning = true;
+            st.reason = SW2_SCAN_REASON_ALWAYS;
+            st.deadline_us = 0;
+        } else {
+            let balanced = jc_left == jc_right;
+            let satisfied =
+                (jc_left > 0 && jc_right > 0 && balanced) || (full_pads > 0 && balanced);
+            if satisfied {
+                st.scanning = false;
+                st.reason = SW2_SCAN_REASON_IDLE;
+                st.deadline_us = 0;
+            } else {
+                st.scanning = true;
+                st.reason = SW2_SCAN_REASON_STARTUP;
+                st.deadline_us = now_us.saturating_add(SW2_SCAN_STARTUP_TIMEOUT_US);
+            }
+        }
+        c.publish_scan_atomics(&st);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_bridge_poll_scan_wanted(now_us: u64) -> bool {
+    let c = core();
+    if let Ok(mut st) = c.scan.lock() {
+        if now_us > st.last_now_us {
+            st.last_now_us = now_us;
+        }
+        if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
+            if st.reason == SW2_SCAN_REASON_ALWAYS {
+                st.scanning = true;
+            }
+            c.publish_scan_atomics(&st);
+            return st.scanning;
+        }
+        if st.scanning && st.deadline_us > 0 && now_us >= st.deadline_us {
+            st.scanning = false;
+            st.reason = SW2_SCAN_REASON_IDLE;
+            st.deadline_us = 0;
+            st.missing_keys.clear();
+        }
+        c.publish_scan_atomics(&st);
+        return st.scanning;
+    }
+    false
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_bridge_mark_intentional_sleep(slot_index: u32) {
+    let idx = slot_index as usize;
+    if idx >= SW2_MAX_SLOTS {
+        return;
+    }
+    let c = core();
+    let key = c.slots[idx].device_key.load(Ordering::Acquire);
+    if key == 0 {
+        return;
+    }
+    if let Ok(mut st) = c.scan.lock() {
+        st.intentional_sleep_keys.insert(key);
+        st.missing_keys.remove(&key);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_bridge_reset_scanner_for_test(now_us: u64) {
+    let c = core();
+    if let Ok(mut st) = c.scan.lock() {
+        *st = ScanState::default();
+        st.last_now_us = now_us;
+        c.publish_scan_atomics(&st);
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn sw2_bridge_set_rumble_uuid(slot_index: u32, uuid_utf8: *const c_char) {
     let idx = slot_index as usize;
     if idx >= SW2_MAX_SLOTS || uuid_utf8.is_null() {
@@ -2490,6 +2890,21 @@ pub unsafe extern "C" fn sw2_bridge_get_rumble_diagnostics(
 }
 
 #[no_mangle]
+pub extern "C" fn sw2_bridge_set_rumble_weak_boost(weak_boost_0_to_1: f32) {
+    let clamped = if weak_boost_0_to_1.is_finite() {
+        weak_boost_0_to_1.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    core().weak_boost_bits.store(clamped.to_bits(), Ordering::Release);
+}
+
+#[no_mangle]
+pub extern "C" fn sw2_bridge_get_rumble_weak_boost() -> f32 {
+    f32::from_bits(core().weak_boost_bits.load(Ordering::Acquire))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn sw2_bridge_encode_hd_rumble2_frame(
     low_amp: f32,
     low_freq: f32,
@@ -2502,8 +2917,31 @@ pub unsafe extern "C" fn sw2_bridge_encode_hd_rumble2_frame(
     if out_frame5.is_null() {
         return;
     }
-    let frame =
-        encode_hd_rumble2_frame_internal(low_amp, low_freq, high_amp, high_freq, nx2_mode, headroom, 1.0);
+    let frame = encode_hd_rumble2_frame_internal(
+        low_amp, low_freq, high_amp, high_freq, nx2_mode, headroom, 1.0, 0.0,
+    );
+    let packed = frame.pack();
+    std::slice::from_raw_parts_mut(out_frame5, 5).copy_from_slice(&packed);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sw2_bridge_encode_hd_rumble2_frame_ex(
+    low_amp: f32,
+    low_freq: f32,
+    high_amp: f32,
+    high_freq: f32,
+    nx2_mode: i32,
+    headroom: f32,
+    user_gain: f32,
+    weak_boost: f32,
+    out_frame5: *mut u8,
+) {
+    if out_frame5.is_null() {
+        return;
+    }
+    let frame = encode_hd_rumble2_frame_internal(
+        low_amp, low_freq, high_amp, high_freq, nx2_mode, headroom, user_gain, weak_boost,
+    );
     let packed = frame.pack();
     std::slice::from_raw_parts_mut(out_frame5, 5).copy_from_slice(&packed);
 }
@@ -2589,6 +3027,7 @@ mod tests {
 
     #[test]
     fn left_joycon2_junk_byte_guard_blocks_0x0b_0x0d_and_right_stick_garbage() {
+        let _guard = TEST_SERIAL.lock().unwrap();
         let reg = make_reg(0xAABB_CCDD_0001, SW2_KIND_JOYCON2_LEFT, SW2_PID_JOYCON2_LEFT, SW2_TRANSPORT_BLE);
         let slot = unsafe { sw2_bridge_register_device(&reg) };
         assert!(slot >= 0);
@@ -2626,6 +3065,7 @@ mod tests {
 
     #[test]
     fn six_plus_concurrent_slots_update_lock_free_without_cross_slot_blocking() {
+        let _guard = TEST_SERIAL.lock().unwrap();
         // 2 pairs of Joy-Con 2 (4 slots) + 2 Pro Controller 2s (2 slots) = 6 concurrent devices
         let specs = [
             (0x1001u64, SW2_KIND_JOYCON2_LEFT, SW2_PID_JOYCON2_LEFT, SW2_TRANSPORT_BLE),
@@ -2699,30 +3139,51 @@ mod tests {
         assert_eq!(encode_freq_10bit(320.0, 481), 481);
         assert_eq!(encode_freq_10bit(7048.0, 481), 812);
 
-        // Sub-LSB noise floor (< 0.001) gates cleanly to zero
-        let quiet = encode_hd_rumble2_frame_internal(0.0005, 160.0, 0.0009, 320.0, 2, 1.0, 1.0);
+        // Sub-LSB noise floor (<= 0.001) gates cleanly to zero EVEN at 150% Strength + 100% Weak Boost
+        let quiet = encode_hd_rumble2_frame_internal(0.0005, 160.0, 0.001, 320.0, 2, 1.0, 1.5, 1.0);
         assert!(!quiet.is_active());
+        let quiet_jc2 = encode_hd_rumble2_frame_internal(
+            0.001, 160.0, 0.001, 320.0, 0, HD_RUMBLE2_JC2_HEADROOM, 1.5, 1.0,
+        );
+        assert!(!quiet_jc2.is_active());
 
         // Console 0.98 total-energy cap guarantees Pro 2 LF + HF never clip 1023
-        let maxed = encode_hd_rumble2_frame_internal(1.0, 160.0, 1.0, 320.0, 2, 1.0, 1.0);
-        assert!(maxed.lf_amp + maxed.hf_amp <= 1004);
+        let maxed = encode_hd_rumble2_frame_internal(1.0, 160.0, 1.0, 320.0, 2, 1.0, 1.5, 1.0);
+        assert!(maxed.lf_amp + maxed.hf_amp <= 1002);
         assert_eq!(maxed.lf_freq, 385);
         assert_eq!(maxed.hf_freq, 481);
 
         // Joy-Con 2 safe LRA ceiling at 100% gain guarantees LF + HF <= 450 (libjoy2 rumble.rs:27)
-        let jc2_100 =
-            encode_hd_rumble2_frame_internal(1.0, 160.0, 1.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 1.0);
+        let jc2_100 = encode_hd_rumble2_frame_internal(
+            1.0, 160.0, 1.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 1.0, 0.0,
+        );
         assert!(jc2_100.lf_amp + jc2_100.hf_amp <= HD_RUMBLE2_JC2_MAX_SAFE_AMP);
 
         // Mode 2 curve lifts tiny Switch 2 game amplitudes (0.05 -> ~37% of ceiling) cleanly
-        let jc2_subtle =
-            encode_hd_rumble2_frame_internal(0.05, 160.0, 0.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 1.0);
+        let jc2_subtle = encode_hd_rumble2_frame_internal(
+            0.05, 160.0, 0.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 1.0, 0.0,
+        );
         assert!(jc2_subtle.lf_amp >= 140 && jc2_subtle.lf_amp <= 200);
 
-        // High user slider (up to 1000%) stays strictly bounded by console 0.98 * 1023 = 1002 cap
-        let jc2_boosted =
-            encode_hd_rumble2_frame_internal(1.0, 160.0, 1.0, 320.0, 2, HD_RUMBLE2_JC2_HEADROOM, 10.0);
-        assert!(jc2_boosted.lf_amp + jc2_boosted.hf_amp <= 1002);
+        // Weak Boost (0% vs 100%) measurably lifts subtle low amplitudes (0.001..0.35) without raising silence
+        let base_low = encode_hd_rumble2_frame_internal(
+            0.05, 160.0, 0.0, 320.0, 0, HD_RUMBLE2_JC2_HEADROOM, 1.0, 0.0,
+        );
+        let lifted_low = encode_hd_rumble2_frame_internal(
+            0.05, 160.0, 0.0, 320.0, 0, HD_RUMBLE2_JC2_HEADROOM, 1.0, 1.0,
+        );
+        assert!(lifted_low.lf_amp > base_low.lf_amp);
+
+        // Hard Joy-Con 2 combined ceiling (<= 450/1023) holds across ALL inputs even at 150% Strength + 100% Weak Boost
+        for step in 0..=100 {
+            let a = (step as f32) / 100.0;
+            for mode in [0, 2] {
+                let f = encode_hd_rumble2_frame_internal(
+                    a, 160.0, a, 320.0, mode, HD_RUMBLE2_JC2_HEADROOM, 1.5, 1.0,
+                );
+                assert!(f.lf_amp + f.hf_amp <= HD_RUMBLE2_JC2_MAX_SAFE_AMP);
+            }
+        }
     }
 
     #[test]
@@ -3000,5 +3461,108 @@ mod tests {
             0
         );
         sw2_bridge_unregister_device(slot_l);
+    }
+
+    #[test]
+    fn ble_scanner_auto_stop_lifecycle_and_charging_grip_gl_gr() {
+        let _guard = TEST_SERIAL.lock().unwrap();
+        sw2_bridge_reset_scanner_for_test(1_000_000);
+        sw2_set_scan_mode(SW2_SCAN_MODE_AUTO_STOP);
+        sw2_bridge_notify_scan_startup(1_000_000);
+        assert!(sw2_bridge_poll_scan_wanted(1_000_000));
+        assert!(sw2_is_scanning());
+        assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_STARTUP);
+
+        // 25 s startup timeout stops scanning automatically when nothing connects
+        assert!(sw2_bridge_poll_scan_wanted(25_999_999));
+        assert!(!sw2_bridge_poll_scan_wanted(26_000_000));
+        assert!(!sw2_is_scanning());
+        assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_IDLE);
+
+        // Fresh startup: connecting Left half alone keeps scanning; connecting Right stops immediately
+        sw2_bridge_notify_scan_startup(30_000_000);
+        assert!(sw2_is_scanning());
+        let reg_l = make_reg(
+            0xAA11_2233_4401,
+            SW2_KIND_JOYCON2_LEFT,
+            SW2_PID_JOYCON2_LEFT,
+            SW2_TRANSPORT_BLE,
+        );
+        let reg_r = make_reg(
+            0xAA11_2233_4402,
+            SW2_KIND_JOYCON2_RIGHT,
+            SW2_PID_JOYCON2_RIGHT,
+            SW2_TRANSPORT_BLE,
+        );
+        let slot_l = unsafe { sw2_bridge_register_device(&reg_l) } as u32;
+        assert!(sw2_is_scanning());
+        let slot_r = unsafe { sw2_bridge_register_device(&reg_r) } as u32;
+        assert!(!sw2_is_scanning());
+        assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_IDLE);
+        assert!(sw2_bridge_active_slot_count() >= 2);
+
+        // Manual scan opens 30 s window to add a Pro Controller 2 and stops once Pro 2 connects
+        sw2_start_scan(30_000, 31_000_000);
+        assert!(sw2_is_scanning());
+        assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_MANUAL);
+        let reg_pro = make_reg(
+            0xAA11_2233_4403,
+            SW2_KIND_PRO_CONTROLLER2,
+            SW2_PID_PRO_CONTROLLER2,
+            SW2_TRANSPORT_BLE,
+        );
+        let slot_pro = unsafe { sw2_bridge_register_device(&reg_pro) } as u32;
+        assert!(!sw2_is_scanning());
+        assert!(sw2_bridge_active_slot_count() >= 3);
+
+        // Unexpected disconnect of Right half reopens recovery scan; reconnecting stops it
+        sw2_bridge_unregister_device(slot_r);
+        assert!(sw2_is_scanning());
+        assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_RECOVERY);
+        let slot_r2 = unsafe { sw2_bridge_register_device(&reg_r) } as u32;
+        assert!(!sw2_is_scanning());
+        assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_IDLE);
+
+        // Intentional sleep does NOT reopen scanning
+        sw2_bridge_mark_intentional_sleep(slot_pro);
+        sw2_bridge_unregister_device(slot_pro);
+        assert!(!sw2_is_scanning());
+
+        // Charging grip enable command bytes (08:02 payload 01 00 00 00) & GL/GR Report 0x05 parsing
+        let mut grip_ble = [0u8; 16];
+        let mut grip_usb = [0u8; 16];
+        assert_eq!(
+            unsafe {
+                sw2_bridge_build_charging_grip_enable_command(true, grip_ble.as_mut_ptr(), grip_ble.len())
+            },
+            12
+        );
+        assert_eq!(&grip_ble[..12], &[0x08, 0x91, 0x01, 0x02, 0x00, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]);
+        assert_eq!(
+            unsafe {
+                sw2_bridge_build_charging_grip_enable_command(false, grip_usb.as_mut_ptr(), grip_usb.len())
+            },
+            12
+        );
+        assert_eq!(grip_usb[2], 0x00);
+
+        let mut rpt_l = [0u8; 63];
+        rpt_l[4..8].copy_from_slice(&SW2_BTN_GL.to_le_bytes());
+        assert!(unsafe { sw2_bridge_ingest_report(slot_l, 0x05, rpt_l.as_ptr(), rpt_l.len(), 32_000_000) });
+        let mut snap_l = Sw2ControllerSnapshot::default();
+        assert!(unsafe { sw2_bridge_read_snapshot(slot_l, &mut snap_l) });
+        assert_eq!(snap_l.buttons & SW2_BTN_GL, SW2_BTN_GL);
+
+        let mut rpt_r = [0u8; 63];
+        rpt_r[4..8].copy_from_slice(&SW2_BTN_GR.to_le_bytes());
+        assert!(unsafe { sw2_bridge_ingest_report(slot_r2, 0x05, rpt_r.as_ptr(), rpt_r.len(), 32_000_000) });
+        let mut snap_r = Sw2ControllerSnapshot::default();
+        assert!(unsafe { sw2_bridge_read_snapshot(slot_r2, &mut snap_r) });
+        assert_eq!(snap_r.buttons & SW2_BTN_GR, SW2_BTN_GR);
+
+        sw2_bridge_mark_intentional_sleep(slot_l);
+        sw2_bridge_mark_intentional_sleep(slot_r2);
+        sw2_bridge_unregister_device(slot_l);
+        sw2_bridge_unregister_device(slot_r2);
     }
 }

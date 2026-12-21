@@ -11,9 +11,23 @@ if (WIN32)
     set(SW2_RUST_DLL "${SW2_RUST_TARGET_DIR}/release/sw2_input_bridge_core.dll")
     set(SW2_RUST_IMPLIB "${SW2_RUST_TARGET_DIR}/release/sw2_input_bridge_core.dll.lib")
     set(SW2_RUST_STAGED_DLL "${CMAKE_BINARY_DIR}/bin/sw2_input_bridge_core.dll")
+    set(SW2_CARGO_ENV "CARGO_TARGET_DIR=${SW2_RUST_TARGET_DIR}")
+    set(SW2_MSVC_LINKER "$ENV{CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER}")
+    if (NOT SW2_MSVC_LINKER AND DEFINED ENV{VCToolsInstallDir})
+        file(TO_CMAKE_PATH "$ENV{VCToolsInstallDir}/bin/Hostx64/x64/link.exe" SW2_VC_LINK)
+        if (EXISTS "${SW2_VC_LINK}")
+            set(SW2_MSVC_LINKER "${SW2_VC_LINK}")
+        endif()
+    endif()
+    if (NOT SW2_MSVC_LINKER AND CMAKE_LINKER AND NOT CMAKE_LINKER MATCHES "/usr/bin/link")
+        set(SW2_MSVC_LINKER "${CMAKE_LINKER}")
+    endif()
+    if (SW2_MSVC_LINKER)
+        list(APPEND SW2_CARGO_ENV "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=${SW2_MSVC_LINKER}")
+    endif()
     add_custom_command(
         OUTPUT "${SW2_RUST_DLL}" "${SW2_RUST_IMPLIB}" "${SW2_RUST_STAGED_DLL}"
-        COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${SW2_RUST_TARGET_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E env ${SW2_CARGO_ENV}
             "${SW2_CARGO_EXECUTABLE}" build --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SW2_RUST_DLL}" "${SW2_RUST_STAGED_DLL}"

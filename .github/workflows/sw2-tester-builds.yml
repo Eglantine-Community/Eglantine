@@ -52,7 +52,7 @@ jobs:
       tag: "sw2-${{ github.run_number }}"
       release: false
       nightly: true
-      runner: macos-26
+      runner: macos-15
 
   summary:
     name: Tester Build Summary

@@ -941,15 +941,29 @@ struct Values {
     Setting<int> sw2_rumble_gain{linkage, 100, "sw2_rumble_gain", Category::Controls};
     Setting<int> sw2_jc2_rumble_gain{linkage, 100, "sw2_jc2_rumble_gain", Category::Controls};
     Setting<int> sw2_pro2_rumble_gain{linkage, 100, "sw2_pro2_rumble_gain", Category::Controls};
+    Setting<int> switch2_rumble_weak_boost{linkage, 0, "switch2_rumble_weak_boost",
+                                           Category::Controls};
+    Setting<int> switch2_jc2_rumble_strength{linkage, 100, "switch2_jc2_rumble_strength",
+                                             Category::Controls};
+    Setting<int> switch2_pro2_rumble_strength{linkage, 100, "switch2_pro2_rumble_strength",
+                                              Category::Controls};
     Setting<bool> sw2_auto_connect{linkage, true, "sw2_auto_connect", Category::Controls};
+    Setting<int> sw2_ble_scan_mode{linkage, 0, "sw2_ble_scan_mode", Category::Controls};
     Setting<int> sw2_ble_backend{linkage, 0, "sw2_ble_backend", Category::Controls};
     Setting<bool> sw2_sleep_on_exit{linkage, true, "sw2_sleep_on_exit", Category::Controls};
     Setting<int> sw2_inactivity_sleep_min{linkage, 15, "sw2_inactivity_sleep_min",
                                           Category::Controls};
     Setting<int> sw2_stick_deadzone{linkage, 5, "sw2_stick_deadzone", Category::Controls};
-    Setting<bool> sw2_mouse_enabled{linkage, true, "sw2_mouse_enabled", Category::Controls};
+    SwitchableSetting<bool> sw2_mouse_enabled{linkage, true, "sw2_mouse_enabled",
+                                              Category::Controls};
+    Setting<int> switch2_mouse_source{linkage, 0, "switch2_mouse_source", Category::Controls};
+    Setting<bool> switch2_pc_mouse_click_map{linkage, true, "switch2_pc_mouse_click_map",
+                                             Category::Controls};
     Setting<int> sw2_mouse_mode{linkage, 1, "sw2_mouse_mode", Category::Controls};
-    Setting<int> sw2_mouse_sensitivity{linkage, 100, "sw2_mouse_sensitivity", Category::Controls};
+    SwitchableSetting<int> sw2_mouse_hand_override{linkage, 0, "sw2_mouse_hand_override",
+                                                   Category::Controls};
+    SwitchableSetting<int> sw2_mouse_sensitivity{linkage, 100, "sw2_mouse_sensitivity",
+                                                 Category::Controls};
     Setting<int> sw2_mouse_stabilizer{linkage, 1, "sw2_mouse_stabilizer", Category::Controls};
     Setting<bool> sw2_mouse_smoothing_1000hz{linkage, true, "sw2_mouse_smoothing_1000hz",
                                              Category::Controls};
@@ -969,12 +983,12 @@ struct Values {
     Setting<std::string> sw2_mag_cal_r{linkage, "", "sw2_mag_cal_r", Category::Controls};
     Setting<std::string> sw2_mag_cal_pro{linkage, "", "sw2_mag_cal_pro", Category::Controls};
     Setting<int> sw2_btn_preset{linkage, 0, "sw2_btn_preset", Category::Controls};
-    Setting<int> sw2_btn_gl_action{linkage, 0, "sw2_btn_gl_action", Category::Controls};
-    Setting<int> sw2_btn_gr_action{linkage, 0, "sw2_btn_gr_action", Category::Controls};
-    Setting<int> sw2_btn_c_action{linkage, 0, "sw2_btn_c_action", Category::Controls};
-    Setting<u32> sw2_btn_gl_chord{linkage, 0, "sw2_btn_gl_chord", Category::Controls};
-    Setting<u32> sw2_btn_gr_chord{linkage, 0, "sw2_btn_gr_chord", Category::Controls};
-    Setting<u32> sw2_btn_c_chord{linkage, 0, "sw2_btn_c_chord", Category::Controls};
+    SwitchableSetting<int> sw2_btn_gl_action{linkage, 0, "sw2_btn_gl_action", Category::Controls};
+    SwitchableSetting<int> sw2_btn_gr_action{linkage, 0, "sw2_btn_gr_action", Category::Controls};
+    SwitchableSetting<int> sw2_btn_c_action{linkage, 0, "sw2_btn_c_action", Category::Controls};
+    SwitchableSetting<u32> sw2_btn_gl_chord{linkage, 0, "sw2_btn_gl_chord", Category::Controls};
+    SwitchableSetting<u32> sw2_btn_gr_chord{linkage, 0, "sw2_btn_gr_chord", Category::Controls};
+    SwitchableSetting<u32> sw2_btn_c_chord{linkage, 0, "sw2_btn_c_chord", Category::Controls};
     Setting<int> hd_rumble_usb_interval_ms{linkage, 15, "hd_rumble_usb_interval_ms", Category::Controls};
     Setting<bool> hd_rumble_envelope_5ms{linkage, true, "hd_rumble_envelope_5ms",
                                          Category::Controls};

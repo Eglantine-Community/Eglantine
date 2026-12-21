@@ -216,6 +216,38 @@ void TriggerSwitch2ActiveScan(std::uint32_t duration_ms) {
     }
 }
 
+void StopSwitch2ActiveScan() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (g_sw2_instance) {
+        g_sw2_instance->StopScan();
+    }
+}
+
+bool IsSwitch2Scanning() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr && g_sw2_instance->IsScanning();
+}
+
+std::uint32_t GetSwitch2ScanReason() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr ? g_sw2_instance->GetScanReason() : SW2_SCAN_REASON_IDLE;
+}
+
+std::uint32_t GetSwitch2ScanRemainingMs() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr ? g_sw2_instance->GetScanRemainingMs() : 0u;
+}
+
+bool IsSwitch2AdapterAvailable() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance == nullptr || g_sw2_instance->IsAdapterAvailable();
+}
+
+bool HasSwitch2StaleOsPairing() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr && g_sw2_instance->HasStaleOsPairing();
+}
+
 bool RunSwitch2RumbleTest(Sw2RumbleTestKind kind) {
     std::scoped_lock lk{g_sw2_instance_mutex};
     return g_sw2_instance != nullptr && g_sw2_instance->StartRumbleTest(kind);
@@ -302,6 +334,8 @@ void Switch2Native::EnsureRuntimeStarted() {
     if (!runtime) {
         return;
     }
+    runtime->SetScanMode(static_cast<std::uint32_t>(
+        std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 1)));
     runtime->SetSleepOnSuspend(Settings::values.sw2_sleep_on_exit.GetValue());
     runtime->SetBleBackend(static_cast<Sw2Bridge::BleBackendKind>(
         std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1)));
@@ -402,11 +436,13 @@ Common::Input::DriverResult Switch2Native::SetVibration(
     std::uint32_t side = SW2_RUMBLE_SIDE_BOTH;
     const auto pad_type = static_cast<PadType>(identifier.pad);
     const bool is_jc2 = (pad_type == PadType::Left || pad_type == PadType::Right);
-    const int gain_pct = std::clamp(
-        is_jc2 ? Settings::values.sw2_jc2_rumble_gain.GetValue()
-               : Settings::values.sw2_pro2_rumble_gain.GetValue(),
-        0, 1000);
-    const float user_gain = static_cast<float>(gain_pct) / 100.0f;
+    const int strength_pct = std::clamp(
+        is_jc2 ? Settings::values.switch2_jc2_rumble_strength.GetValue()
+               : Settings::values.switch2_pro2_rumble_strength.GetValue(),
+        0, 150);
+    const float user_gain = static_cast<float>(strength_pct) / 100.0f;
+    const int weak_pct = std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100);
+    sw2_bridge_set_rumble_weak_boost(static_cast<float>(weak_pct) / 100.0f);
 
     if (pad_type == PadType::Left) {
         side = SW2_RUMBLE_SIDE_LEFT;
@@ -457,19 +493,25 @@ void Switch2Native::PollThread(std::stop_token st) {
 
         const float stick_dz =
             static_cast<float>(std::clamp(Settings::values.sw2_stick_deadzone.GetValue(), 0, 20));
+        const auto hand_override = static_cast<Common::Input::MouseHandOverride>(
+            std::clamp(Settings::values.sw2_mouse_hand_override.GetValue(), 0, 5));
+        const Sw2MouseMode effective_mouse_mode =
+            (hand_override == Common::Input::MouseHandOverride::Off)
+                ? Sw2MouseMode::Off
+                : (hand_override == Common::Input::MouseHandOverride::RightHybrid)
+                      ? Sw2MouseMode::RightHybridOverlay
+                      : static_cast<Sw2MouseMode>(
+                            std::clamp(Settings::values.sw2_mouse_mode.GetValue(), 0, 3));
         const Sw2OpticalConfig opt_base_cfg{
-            .enabled = Settings::values.sw2_mouse_enabled.GetValue(),
-            .mode = static_cast<Sw2MouseMode>(
-                std::clamp(Settings::values.sw2_mouse_mode.GetValue(), 0, 3)),
+            .enabled = Settings::values.sw2_mouse_enabled.GetValue() &&
+                       hand_override != Common::Input::MouseHandOverride::Off,
+            .mode = effective_mouse_mode,
             .stabilizer = static_cast<Sw2MouseStabilizer>(
                 std::clamp(Settings::values.sw2_mouse_stabilizer.GetValue(), 0, 2)),
             .smoothing_1000hz = Settings::values.sw2_mouse_smoothing_1000hz.GetValue(),
             .liftoff_threshold = static_cast<u16>(
                 std::clamp(Settings::values.sw2_mouse_liftoff_threshold.GetValue(), 100, 2500)),
-            .sensitivity_scale =
-                static_cast<f32>(
-                    std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 25, 300)) /
-                100.0f,
+            .sensitivity_scale = 1.0f,
         };
         const Sw2GyroConfig gyro_cfg{
             .mode = static_cast<Sw2GyroMode>(
@@ -490,11 +532,11 @@ void Switch2Native::PollThread(std::stop_token st) {
         };
         const Sw2ExtraButtonConfig extra_cfg{
             .gl_action = static_cast<Sw2ExtraButtonAction>(
-                std::clamp(Settings::values.sw2_btn_gl_action.GetValue(), 0, 22)),
+                std::clamp(Settings::values.sw2_btn_gl_action.GetValue(), 0, 23)),
             .gr_action = static_cast<Sw2ExtraButtonAction>(
-                std::clamp(Settings::values.sw2_btn_gr_action.GetValue(), 0, 22)),
+                std::clamp(Settings::values.sw2_btn_gr_action.GetValue(), 0, 23)),
             .c_action = static_cast<Sw2ExtraButtonAction>(
-                std::clamp(Settings::values.sw2_btn_c_action.GetValue(), 0, 22)),
+                std::clamp(Settings::values.sw2_btn_c_action.GetValue(), 0, 23)),
             .gl_chord_mask = Settings::values.sw2_btn_gl_chord.GetValue(),
             .gr_chord_mask = Settings::values.sw2_btn_gr_chord.GetValue(),
             .c_chord_mask = Settings::values.sw2_btn_c_chord.GetValue(),
@@ -544,6 +586,8 @@ void Switch2Native::PollThread(std::stop_token st) {
                         slot_dsp[slot].last_activity_us = 0;
                         slot_dsp[slot].sleep_sent = false;
                         slot_dsp[slot].shoulder_held = false;
+                        slot_dsp[slot].last_output_buttons = 0;
+                        slot_dsp[slot].last_injected_buttons = 0;
                         LOG_INFO(Input, "Switch2Native: disconnected '{}' (slot={})", b.name, slot);
                         b = {};
                     }
@@ -781,9 +825,39 @@ void Switch2Native::PollThread(std::stop_token st) {
             if (btn_res.mouse_right_overlay_edge) {
                 pstate.hybrid_overlay_active = !pstate.hybrid_overlay_active;
             }
+            if (btn_res.mouse_hand_override_edge) {
+                auto& hub = Common::Input::JoyCon2MouseHub::Instance();
+                const auto cur = hub.GetHandOverride();
+                const auto next = (cur == Common::Input::MouseHandOverride::Auto)
+                                      ? Common::Input::MouseHandOverride::ForceRight
+                                  : (cur == Common::Input::MouseHandOverride::ForceRight)
+                                      ? Common::Input::MouseHandOverride::ForceLeft
+                                      : Common::Input::MouseHandOverride::Auto;
+                hub.SetHandOverride(next);
+                Settings::values.sw2_mouse_hand_override.SetValue(static_cast<int>(next));
+            }
+
+            dsp.last_output_buttons = btn_res.output_buttons;
+            dsp.last_injected_buttons = btn_res.injected_buttons;
+            u32 emit_buttons = btn_res.output_buttons;
+            if (is_jc2 && assigned_port < MaxPorts) {
+                const int partner_slot =
+                    is_right ? port_left_slot[assigned_port] : port_right_slot[assigned_port];
+                if (partner_slot >= 0) {
+                    const auto& partner_dsp = slot_dsp[static_cast<std::size_t>(partner_slot)];
+                    emit_buttons |= partner_dsp.last_injected_buttons;
+                    const PadIdentifier partner_id =
+                        MakeIdentifier(assigned_port, is_right ? PadType::Left : PadType::Right);
+                    const u32 partner_emit =
+                        partner_dsp.last_output_buttons | dsp.last_injected_buttons;
+                    for (const auto& entry : kButtonBits) {
+                        SetButton(partner_id, entry.id, (partner_emit & entry.mask) != 0);
+                    }
+                }
+            }
 
             for (const auto& entry : kButtonBits) {
-                SetButton(id, entry.id, (btn_res.output_buttons & entry.mask) != 0);
+                SetButton(id, entry.id, (emit_buttons & entry.mask) != 0);
             }
             SetAxis(id, AxisLeftX, snap.left_stick_x);
             SetAxis(id, AxisLeftY, snap.left_stick_y);
@@ -797,16 +871,20 @@ void Switch2Native::PollThread(std::stop_token st) {
 
             if (is_jc2 && snap.mouse_present != 0) {
                 const int side = is_right ? 1 : 0;
+                const bool hybrid_on =
+                    (hand_override == Common::Input::MouseHandOverride::RightHybrid)
+                        ? true
+                        : pstate.hybrid_overlay_active;
                 const auto opt_out = dsp.optical.ProcessRaw(
                     snap.mouse_x, snap.mouse_y, snap.mouse_quality, snap.mouse_surface, is_right,
-                    pstate.hybrid_overlay_active, now_us, opt_cfg);
+                    hybrid_on, now_us, opt_cfg);
                 {
                     std::scoped_lock lk{bindings_mutex};
                     bindings[slot].on_surface = opt_out.on_surface;
                 }
                 if (opt_cfg.enabled && opt_cfg.mode != Sw2MouseMode::Off &&
                     (opt_cfg.mode != Sw2MouseMode::RightHybridOverlay ||
-                     (is_right && pstate.hybrid_overlay_active))) {
+                     (is_right && hybrid_on))) {
                     u32 mouse_btns = 0;
                     if (is_right) {
                         if ((btn_res.output_buttons & SW2_BTN_R) != 0) {
@@ -1128,6 +1206,35 @@ void Switch2Native::TriggerActiveScan(std::uint32_t duration_ms) {
     }
 }
 
+void Switch2Native::StopScan() {
+    if (runtime) {
+        runtime->StopScan();
+    } else {
+        sw2_stop_scan();
+    }
+}
+
+bool Switch2Native::IsScanning() const {
+    return runtime ? runtime->IsScanning() : sw2_is_scanning();
+}
+
+std::uint32_t Switch2Native::GetScanReason() const {
+    return runtime ? runtime->GetScanReason() : sw2_get_scan_reason();
+}
+
+std::uint32_t Switch2Native::GetScanRemainingMs() const {
+    const std::uint64_t now = SteadyNowUs();
+    return runtime ? runtime->GetScanRemainingMs(now) : sw2_bridge_get_scan_remaining_ms(now);
+}
+
+bool Switch2Native::IsAdapterAvailable() const {
+    return !runtime || runtime->IsAdapterAvailable();
+}
+
+bool Switch2Native::HasStaleOsPairing() const {
+    return runtime && runtime->HasStaleOsPairing();
+}
+
 void Switch2Native::BeginGyroCalibration() {
     pending_gyro_cal.store(true, std::memory_order_release);
 }
@@ -1143,18 +1250,32 @@ std::string Switch2Native::GetCalibrationStatus() const {
 
 void Switch2Native::ReloadLiveSettings() {
     if (runtime) {
+        runtime->SetScanMode(static_cast<std::uint32_t>(
+            std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 1)));
         runtime->SetSleepOnSuspend(Settings::values.sw2_sleep_on_exit.GetValue());
         runtime->SetBleBackend(static_cast<Sw2Bridge::BleBackendKind>(
             std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1)));
+    } else {
+        sw2_set_scan_mode(static_cast<std::uint32_t>(
+            std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 1)));
     }
     if (Settings::values.sw2_auto_connect.GetValue()) {
         EnsureRuntimeStarted();
     }
+    const auto hand_override = static_cast<Common::Input::MouseHandOverride>(
+        std::clamp(Settings::values.sw2_mouse_hand_override.GetValue(), 0, 5));
+    const auto mouse_source = static_cast<Common::Input::MouseSource>(
+        std::clamp(Settings::values.switch2_mouse_source.GetValue(), 0, 3));
     auto& hub = Common::Input::JoyCon2MouseHub::Instance();
+    hub.SetHandOverride(hand_override);
+    hub.SetMouseSource(mouse_source);
+    hub.SetPcClickMappingEnabled(Settings::values.switch2_pc_mouse_click_map.GetValue());
     hub.SetSensorEnabled(Settings::values.sw2_mouse_enabled.GetValue() &&
-                         Settings::values.sw2_mouse_mode.GetValue() != 0);
+                         hand_override != Common::Input::MouseHandOverride::Off);
     hub.SetSensitivityPercent(
         std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 25, 300));
+    const int weak_pct = std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100);
+    sw2_bridge_set_rumble_weak_boost(static_cast<float>(weak_pct) / 100.0f);
     pending_settings_reload.store(true, std::memory_order_release);
 }
 
@@ -1238,6 +1359,7 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
         std::uint32_t slot;
         std::uint32_t side;
         const char* label;
+        bool is_pro;
     };
     std::vector<Target> targets;
     {
@@ -1252,35 +1374,35 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
             switch (kind) {
             case Sw2RumbleTestKind::LeftSweep:
                 if (is_l) {
-                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_LEFT, "L"});
+                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_LEFT, "L", false});
                 }
                 break;
             case Sw2RumbleTestKind::RightSweep:
                 if (is_r) {
-                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_RIGHT, "R"});
+                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_RIGHT, "R", false});
                 }
                 break;
             case Sw2RumbleTestKind::Pro2Sweep:
                 if (is_pro) {
-                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_BOTH, "Pro2"});
+                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_BOTH, "Pro2", true});
                 }
                 break;
             case Sw2RumbleTestKind::BothSyncSweep:
                 if (is_l) {
-                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_LEFT, "L"});
+                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_LEFT, "L", false});
                 } else if (is_r) {
-                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_RIGHT, "R"});
+                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_RIGHT, "R", false});
                 }
                 break;
             case Sw2RumbleTestKind::Chime1Up:
             case Sw2RumbleTestKind::ChimeCoin:
             case Sw2RumbleTestKind::Checkup5Part:
                 if (is_l) {
-                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_LEFT, "L"});
+                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_LEFT, "L", false});
                 } else if (is_r) {
-                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_RIGHT, "R"});
+                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_RIGHT, "R", false});
                 } else if (is_pro) {
-                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_BOTH, "Pro2"});
+                    targets.push_back({b.bridge_slot, SW2_RUMBLE_SIDE_BOTH, "Pro2", true});
                 }
                 break;
             }
@@ -1298,14 +1420,7 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
         test_thread.join();
     }
 
-    const int gain_pct = std::clamp(
-        (kind == Sw2RumbleTestKind::Pro2Sweep) ? Settings::values.sw2_pro2_rumble_gain.GetValue()
-                                               : Settings::values.sw2_jc2_rumble_gain.GetValue(),
-        0, 1000);
-    const float user_gain = static_cast<float>(gain_pct) / 100.0f;
-
-    test_thread = std::jthread([this, kind, targets = std::move(targets), gen, gain_pct,
-                                user_gain](std::stop_token st) {
+    test_thread = std::jthread([this, kind, targets = std::move(targets), gen](std::stop_token st) {
         Common::SetCurrentThreadName("Switch2RumbleTest");
         for (const auto& t : targets) {
             sw2_bridge_reset_rumble_diagnostics(t.slot);
@@ -1315,6 +1430,16 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
         const auto still_running = [&] {
             return !st.stop_requested() &&
                    test_generation.load(std::memory_order_acquire) == gen;
+        };
+        const auto live_gain_for = [](const Target& t) -> float {
+            const int pct = std::clamp(
+                t.is_pro ? Settings::values.switch2_pro2_rumble_strength.GetValue()
+                         : Settings::values.switch2_jc2_rumble_strength.GetValue(),
+                0, 150);
+            const int weak =
+                std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100);
+            sw2_bridge_set_rumble_weak_boost(static_cast<float>(weak) / 100.0f);
+            return static_cast<float>(pct) / 100.0f;
         };
 
         if (kind == Sw2RumbleTestKind::Chime1Up || kind == Sw2RumbleTestKind::ChimeCoin) {
@@ -1341,7 +1466,7 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
                     for (const auto& t : targets) {
                         sw2_bridge_submit_test_vibration(t.slot, t.side, 0.70f, note.freq_hz,
                                                          0.35f, (std::min)(note.freq_hz * 2.0f, 3500.0f),
-                                                         0, user_gain, now_us);
+                                                         0, live_gain_for(t), now_us);
                         if (runtime) {
                             runtime->WakeRumbleSlot(t.slot);
                         }
@@ -1352,7 +1477,7 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
                     const std::uint64_t now_us = SteadyNowUs();
                     for (const auto& t : targets) {
                         sw2_bridge_submit_test_vibration(t.slot, t.side, 0.0f, 160.0f, 0.0f, 320.0f,
-                                                         0, user_gain, now_us);
+                                                         0, live_gain_for(t), now_us);
                         if (runtime) {
                             runtime->WakeRumbleSlot(t.slot);
                         }
@@ -1385,8 +1510,8 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
                 }
                 const std::uint64_t now_us = SteadyNowUs();
                 for (const auto& t : targets) {
-                    sw2_bridge_submit_test_vibration(t.slot, t.side, la, lf, ha, hf, 0, user_gain,
-                                                     now_us);
+                    sw2_bridge_submit_test_vibration(t.slot, t.side, la, lf, ha, hf, 0,
+                                                     live_gain_for(t), now_us);
                     if (runtime) {
                         runtime->WakeRumbleSlot(t.slot);
                     }
@@ -1406,7 +1531,7 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
                 const std::uint64_t now_us = SteadyNowUs();
                 for (const auto& t : targets) {
                     sw2_bridge_submit_test_vibration(t.slot, t.side, lf_amp, lf_hz, hf_amp, hf_hz,
-                                                     0, user_gain, now_us);
+                                                     0, live_gain_for(t), now_us);
                     if (runtime) {
                         runtime->WakeRumbleSlot(t.slot);
                     }
@@ -1429,7 +1554,11 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
                 if (!summary.empty()) {
                     summary += " | ";
                 }
-                summary += FormatDiagLine(t.label, t.slot, gain_pct, diag);
+                const int pct = std::clamp(
+                    t.is_pro ? Settings::values.switch2_pro2_rumble_strength.GetValue()
+                             : Settings::values.switch2_jc2_rumble_strength.GetValue(),
+                    0, 150);
+                summary += FormatDiagLine(t.label, t.slot, pct, diag);
             }
         }
         LOG_INFO(Input, "[SW2 Rumble Diag] {} | {}", TestKindName(kind), summary);

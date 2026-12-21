@@ -110,6 +110,30 @@ struct DiscoveredBluezDevice {
 };
 
 #ifdef SW2_ENABLE_DBUS
+void SetBluezDiscovery(bool start) {
+    DBusError err{};
+    dbus_error_init(&err);
+    DBusConnection* bus = dbus_bus_get(DBUS_BUS_SYSTEM, &err);
+    if (!bus || dbus_error_is_set(&err)) {
+        dbus_error_free(&err);
+        return;
+    }
+    DBusMessage* msg = dbus_message_new_method_call(
+        "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1",
+        start ? "StartDiscovery" : "StopDiscovery");
+    if (msg != nullptr) {
+        DBusMessage* reply = dbus_connection_send_with_reply_and_block(bus, msg, 1000, &err);
+        dbus_message_unref(msg);
+        if (reply != nullptr) {
+            dbus_message_unref(reply);
+        }
+    }
+    if (dbus_error_is_set(&err)) {
+        dbus_error_free(&err);
+    }
+    dbus_connection_unref(bus);
+}
+
 std::vector<DiscoveredBluezDevice> QueryBluezSwitch2Devices(std::string& diag_out) {
     std::vector<DiscoveredBluezDevice> out;
     DBusError err{};
@@ -368,6 +392,14 @@ struct LinuxBleTransport::Impl {
         SendAttWriteCmd(fd, s->cmd_handle, led_cmd, sizeof(led_cmd));
         SendAttWriteCmd(fd, s->cmd_handle, feat_set, sizeof(feat_set));
         SendAttWriteCmd(fd, s->cmd_handle, feat_en, sizeof(feat_en));
+        if (s->kind == SW2_KIND_JOYCON2_LEFT || s->kind == SW2_KIND_JOYCON2_RIGHT) {
+            std::array<uint8_t, 12> grip_cmd{};
+            const size_t glen = sw2_bridge_build_charging_grip_enable_command(
+                true, grip_cmd.data(), grip_cmd.size());
+            if (glen > 0) {
+                SendAttWriteCmd(fd, s->cmd_handle, grip_cmd.data(), glen);
+            }
+        }
 
         Sw2ControllerRegistration reg{};
         reg.device_key = key;
@@ -441,6 +473,8 @@ struct LinuxBleTransport::Impl {
     }
 
     void ScanLoop(std::stop_token st) {
+        sw2_bridge_notify_scan_startup(SteadyNowUs());
+        bool discovery_active = false;
         while (!st.stop_requested() && running.load(std::memory_order_acquire)) {
             std::vector<std::shared_ptr<L2capSession>> dead;
             {
@@ -458,29 +492,49 @@ struct LinuxBleTransport::Impl {
                 CloseSession(d);
             }
 
+            const bool want_scan = sw2_bridge_poll_scan_wanted(SteadyNowUs());
 #ifdef SW2_ENABLE_DBUS
-            std::string diag;
-            const auto found = QueryBluezSwitch2Devices(diag);
-            {
-                std::scoped_lock dlk{diag_mutex};
-                diag_text = diag;
+            if (want_scan && !discovery_active) {
+                SetBluezDiscovery(true);
+                discovery_active = true;
+                std::fprintf(stderr, "[SW2 BLE] BlueZ scanner started\n");
+            } else if (!want_scan && discovery_active) {
+                SetBluezDiscovery(false);
+                discovery_active = false;
+                std::fprintf(stderr, "[SW2 BLE] BlueZ scanner stopped (radio free)\n");
             }
-            for (const auto& dev : found) {
-                ConnectDevice(dev);
+            if (want_scan) {
+                std::string diag;
+                const auto found = QueryBluezSwitch2Devices(diag);
+                {
+                    std::scoped_lock dlk{diag_mutex};
+                    diag_text = diag;
+                }
+                for (const auto& dev : found) {
+                    ConnectDevice(dev);
+                }
             }
 #else
+            (void)want_scan;
+            (void)discovery_active;
             {
                 std::scoped_lock dlk{diag_mutex};
                 diag_text = "BlueZ L2CAP compiled without libdbus-1; wired USB Pro 2 active.";
             }
 #endif
-            for (int i = 0; i < 15 && !st.stop_requested(); ++i) {
+            for (int i = 0; i < 10 && !st.stop_requested(); ++i) {
                 if (force_scan.exchange(false, std::memory_order_acq_rel)) {
                     break;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
+#ifdef SW2_ENABLE_DBUS
+        if (discovery_active) {
+            SetBluezDiscovery(false);
+        }
+#endif
+        sw2_stop_scan();
 
         std::vector<std::shared_ptr<L2capSession>> all;
         {
@@ -498,6 +552,9 @@ struct LinuxBleTransport::Impl {
     void SendSleepToSession(const std::shared_ptr<L2capSession>& s) {
         if (!s || s->fd < 0) {
             return;
+        }
+        if (s->slot >= 0) {
+            sw2_bridge_mark_intentional_sleep(static_cast<uint32_t>(s->slot));
         }
         std::array<uint8_t, 16> sleep_cmd{};
         const size_t slen = sw2_bridge_build_sleep_command(sleep_cmd.data(), sleep_cmd.size());
@@ -537,7 +594,18 @@ void LinuxBleTransport::Stop() {
     }
 }
 
-void LinuxBleTransport::TriggerActiveScan(uint32_t) {
+void LinuxBleTransport::TriggerActiveScan(uint32_t duration_ms) {
+    sw2_start_scan(duration_ms > 0 ? duration_ms : 30000u, SteadyNowUs());
+    impl_->force_scan.store(true, std::memory_order_release);
+}
+
+void LinuxBleTransport::StopScan() {
+    sw2_stop_scan();
+    impl_->force_scan.store(true, std::memory_order_release);
+}
+
+void LinuxBleTransport::SetScanMode(uint32_t mode) {
+    sw2_set_scan_mode(mode);
     impl_->force_scan.store(true, std::memory_order_release);
 }
 

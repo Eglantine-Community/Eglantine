@@ -92,6 +92,15 @@ extern "C" {
 #define SW2_BLE_HEALTH_GUARDED 1u
 #define SW2_BLE_HEALTH_STARVED 2u
 
+#define SW2_SCAN_MODE_AUTO_STOP 0u
+#define SW2_SCAN_MODE_ALWAYS_SCAN 1u
+
+#define SW2_SCAN_REASON_IDLE 0u
+#define SW2_SCAN_REASON_STARTUP 1u
+#define SW2_SCAN_REASON_MANUAL 2u
+#define SW2_SCAN_REASON_RECOVERY 3u
+#define SW2_SCAN_REASON_ALWAYS 4u
+
 typedef struct Sw2RumbleDiagnostics {
     uint64_t packets_sent;
     uint64_t packets_dropped;
@@ -289,16 +298,36 @@ void sw2_bridge_record_rumble_drop(uint32_t slot_index);
 void sw2_bridge_reset_rumble_diagnostics(uint32_t slot_index);
 bool sw2_bridge_get_rumble_diagnostics(uint32_t slot_index, Sw2RumbleDiagnostics* out_diag);
 
-// Pure 40-bit encoder helper exposed for C++ unit/stress verification.
+void sw2_bridge_set_rumble_weak_boost(float weak_boost_0_to_1);
+float sw2_bridge_get_rumble_weak_boost(void);
+
+// Pure 40-bit encoder helpers exposed for C++ unit/stress verification.
 void sw2_bridge_encode_hd_rumble2_frame(float low_amp, float low_freq, float high_amp,
                                         float high_freq, int32_t nx2_mode, float headroom,
                                         uint8_t out_frame5[5]);
+void sw2_bridge_encode_hd_rumble2_frame_ex(float low_amp, float low_freq, float high_amp,
+                                           float high_freq, int32_t nx2_mode, float headroom,
+                                           float user_gain, float weak_boost,
+                                           uint8_t out_frame5[5]);
 
 bool sw2_bridge_classify_winusb_dongle(uint16_t vendor_id, uint16_t product_id,
                                        char* out_reason, size_t out_reason_cap);
 size_t sw2_bridge_build_le_create_conn_133hz(uint64_t peer_addr, bool random_addr,
                                              uint8_t* out_buf, size_t out_cap);
 size_t sw2_bridge_build_sleep_command(uint8_t* out_buf, size_t out_cap);
+size_t sw2_bridge_build_charging_grip_enable_command(bool is_ble, uint8_t* out_buf, size_t out_cap);
+
+void sw2_set_scan_mode(uint32_t mode);
+uint32_t sw2_get_scan_mode(void);
+void sw2_start_scan(uint32_t duration_ms, uint64_t now_us);
+void sw2_stop_scan(void);
+bool sw2_is_scanning(void);
+uint32_t sw2_get_scan_reason(void);
+uint32_t sw2_bridge_get_scan_remaining_ms(uint64_t now_us);
+void sw2_bridge_notify_scan_startup(uint64_t now_us);
+bool sw2_bridge_poll_scan_wanted(uint64_t now_us);
+void sw2_bridge_mark_intentional_sleep(uint32_t slot_index);
+void sw2_bridge_reset_scanner_for_test(uint64_t now_us);
 
 #ifdef __cplusplus
 }

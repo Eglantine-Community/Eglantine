@@ -19,7 +19,9 @@ public:
 
     void Start();
     void Stop();
-    void TriggerActiveScan(uint32_t duration_ms = 6000);
+    void TriggerActiveScan(uint32_t duration_ms = 30000);
+    void StopScan();
+    void SetScanMode(uint32_t mode);
     void WakeRumbleSlot(uint32_t slot_index);
     void WakeAllRumble();
     void SleepAllControllers();

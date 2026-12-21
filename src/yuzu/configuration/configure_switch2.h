@@ -19,6 +19,8 @@ class HIDCore;
 }
 
 QString ToggleSwitch2JoyConJoinSplit(Core::HID::HIDCore& hid_core);
+void PopulateSwitch2ExtraButtonActions(QComboBox* combo);
+void PopulateSwitch2MouseHandOverride(QComboBox* combo);
 
 class ConfigureSwitch2 final : public QDialog {
     Q_OBJECT
@@ -47,10 +49,6 @@ private:
     QLabel* pair_status_label{};
     QLabel* diag_status_label{};
 
-    QCheckBox* mouse_enabled_check{};
-    QComboBox* mouse_mode_combo{};
-    QSlider* mouse_sens_slider{};
-    QSpinBox* mouse_sens_spin{};
     QComboBox* mouse_stab_combo{};
     QCheckBox* mouse_1000hz_check{};
     QSlider* mouse_liftoff_slider{};
@@ -66,15 +64,14 @@ private:
     QLabel* cal_status_label{};
 
     QComboBox* btn_preset_combo{};
-    QComboBox* gl_action_combo{};
     QComboBox* gl_chord_combo{};
-    QComboBox* gr_action_combo{};
     QComboBox* gr_chord_combo{};
-    QComboBox* c_action_combo{};
     QComboBox* c_chord_combo{};
 
     QSlider* stick_dz_slider{};
     QSpinBox* stick_dz_spin{};
+    QSlider* weak_boost_slider{};
+    QSpinBox* weak_boost_spin{};
     QSlider* jc2_gain_slider{};
     QSpinBox* jc2_gain_spin{};
     QSlider* pro2_gain_slider{};

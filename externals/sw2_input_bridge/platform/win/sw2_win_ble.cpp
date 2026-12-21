@@ -74,7 +74,7 @@ constexpr uint32_t kAddrFactoryCal2 = 0x000130E8;
 // Console feature mask (0x01|0x02|0x04|0x20|0x80 = 0xA7: buttons, sticks, IMU, battery, mag)
 // without phantom ZL/ZR bits (_refs/working_recomp/dkb-pc-recomp/runtime/switch2_proto.h:47).
 constexpr uint8_t kS2Pro2Features = 0xA7u;
-constexpr uint8_t kS2JoyCon2Features = 0xA7u;
+constexpr uint8_t kS2JoyCon2Features = 0xB7u;
 constexpr uint8_t kS2GameCubeFeatures = 0x27u;
 
 // Verified Switch 2 BLE GATT UUIDs:
@@ -749,6 +749,8 @@ struct WinBleTransport::Impl {
     std::atomic<bool> force_scan_now{false};
     std::atomic<bool> restart_watcher_now{false};
     std::atomic<bool> adapter_available{false};
+    std::atomic<bool> adapter_checked{false};
+    std::atomic<bool> stale_os_pairing_detected{false};
 
     std::mutex connect_threads_mutex;
     std::vector<std::jthread> connect_threads;
@@ -877,28 +879,30 @@ struct WinBleTransport::Impl {
     }
 
     void DetectLocalAdapter() {
+        bool avail = false;
         ComPtr<abi_bt::IBluetoothAdapterStatics> statics;
-        if (FAILED(GetWinRtActivationFactory(RuntimeClass_Windows_Devices_Bluetooth_BluetoothAdapter,
-                                             statics.ReleaseAndGetAddressOf())) ||
-            !statics) {
-            return;
-        }
-        ComPtr<abi_wf::IAsyncOperation<abi_bt::BluetoothAdapter*>> op;
-        if (FAILED(statics->GetDefaultAsync(&op)) || !op) {
-            return;
-        }
-        ComPtr<abi_bt::IBluetoothAdapter> adapter;
-        if (HrOk(AwaitAsyncOp<
-                abi_wf::IAsyncOperation<abi_bt::BluetoothAdapter*>,
-                abi_wf::IAsyncOperationCompletedHandler<abi_bt::BluetoothAdapter*>>(
-                op, adapter.ReleaseAndGetAddressOf(), 3000)) &&
-            adapter) {
-            UINT64 mac = 0;
-            if (SUCCEEDED(adapter->get_BluetoothAddress(&mac))) {
-                local_bt_mac = mac;
-                adapter_available.store(mac != 0, std::memory_order_release);
+        if (SUCCEEDED(GetWinRtActivationFactory(
+                RuntimeClass_Windows_Devices_Bluetooth_BluetoothAdapter,
+                statics.ReleaseAndGetAddressOf())) &&
+            statics) {
+            ComPtr<abi_wf::IAsyncOperation<abi_bt::BluetoothAdapter*>> op;
+            if (SUCCEEDED(statics->GetDefaultAsync(&op)) && op) {
+                ComPtr<abi_bt::IBluetoothAdapter> adapter;
+                if (HrOk(AwaitAsyncOp<
+                        abi_wf::IAsyncOperation<abi_bt::BluetoothAdapter*>,
+                        abi_wf::IAsyncOperationCompletedHandler<abi_bt::BluetoothAdapter*>>(
+                        op, adapter.ReleaseAndGetAddressOf(), 3000)) &&
+                    adapter) {
+                    UINT64 mac = 0;
+                    if (SUCCEEDED(adapter->get_BluetoothAddress(&mac))) {
+                        local_bt_mac = mac;
+                        avail = (mac != 0);
+                    }
+                }
             }
         }
+        adapter_available.store(avail, std::memory_order_release);
+        adapter_checked.store(true, std::memory_order_release);
     }
 
     void EnqueueCandidate(CandidateTarget target) {
@@ -1039,6 +1043,18 @@ struct WinBleTransport::Impl {
             FAILED(adv_watcher->Start())) {
             adv_watcher.Reset();
         }
+    }
+
+    void StopWatcher() {
+        if (!adv_watcher) {
+            return;
+        }
+        adv_watcher->Stop();
+        if (adv_token.value != 0) {
+            adv_watcher->remove_Received(adv_token);
+            adv_token = {};
+        }
+        adv_watcher.Reset();
     }
 
     void ScanPairedOrConnected() {
@@ -1557,10 +1573,13 @@ struct WinBleTransport::Impl {
                     boolean is_os_paired = FALSE;
                     if (SUCCEEDED(dev_info2->get_Pairing(&pairing)) && pairing &&
                         SUCCEEDED(pairing->get_IsPaired(&is_os_paired)) && is_os_paired) {
+                        stale_os_pairing_detected.store(true, std::memory_order_release);
                         std::fprintf(stderr,
                                      "[Switch2Native] WARNING: '%s' is paired in Windows Bluetooth "
                                      "Settings; remove it there if BLE reconnects fight.\n",
                                      NameForKind(session->kind));
+                    } else {
+                        stale_os_pairing_detected.store(false, std::memory_order_release);
                     }
                 }
             }
@@ -1574,6 +1593,8 @@ struct WinBleTransport::Impl {
                 session->WriteCommand(0x0C, 0x02, feat_payload);
                 session->WriteCommand(0x0C, 0x04, feat_payload);
             }
+            const std::vector<uint8_t> grip_enable = {0x01u, 0x00u, 0x00u, 0x00u};
+            session->WriteCommand(0x08u, 0x02u, grip_enable, nullptr, 600);
         } else if (session->kind == SW2_KIND_NSO_GAMECUBE) {
             if (!initial_gc) {
                 const std::vector<uint8_t> feat_payload = {kS2GameCubeFeatures, 0x00, 0x00, 0x00};
@@ -1878,6 +1899,7 @@ struct WinBleTransport::Impl {
                         }
                         if (removed) {
                             removed->Cleanup();
+                            queue_cv.notify_all();
                         }
                     }
                     return S_OK;
@@ -1892,16 +1914,77 @@ struct WinBleTransport::Impl {
             connecting_addrs.erase(addr);
             sessions.insert_or_assign(addr, std::move(session));
         }
+        queue_cv.notify_all();
 
         finish_ro();
+    }
+
+    static const char* ScanReasonText(uint32_t reason) noexcept {
+        switch (reason) {
+        case SW2_SCAN_REASON_MANUAL:
+            return "manual";
+        case SW2_SCAN_REASON_RECOVERY:
+            return "peer dropped";
+        case SW2_SCAN_REASON_ALWAYS:
+            return "always-scan";
+        case SW2_SCAN_REASON_STARTUP:
+            return "startup";
+        default:
+            return "idle";
+        }
     }
 
     void WorkerLoop(std::stop_token st) {
         const HRESULT ro_hr = RoInitialize(RO_INIT_MULTITHREADED);
 
         DetectLocalAdapter();
-        StartWatcher();
-        ScanPairedOrConnected();
+        sw2_bridge_notify_scan_startup(SteadyNowUs());
+        bool watcher_active = false;
+
+        auto sync_scanner = [&](bool force_rescan_paired) {
+            const bool want_scan = sw2_bridge_poll_scan_wanted(SteadyNowUs());
+            if (want_scan && !watcher_active) {
+                StartWatcher();
+                watcher_active = (adv_watcher != nullptr);
+                {
+                    std::scoped_lock lk{queue_mutex};
+                    attempted_addrs.clear();
+                    attempted_ids.clear();
+                }
+                const uint32_t reason = sw2_get_scan_reason();
+                if (reason == SW2_SCAN_REASON_RECOVERY) {
+                    std::fprintf(stderr, "[SW2 BLE] Scanner reopened (peer dropped)\n");
+                } else {
+                    std::fprintf(stderr, "[SW2 BLE] Scanner started (%s)\n",
+                                 ScanReasonText(reason));
+                }
+                ScanPairedOrConnected();
+            } else if (!want_scan && watcher_active) {
+                StopWatcher();
+                watcher_active = false;
+                size_t active_count = 0;
+                {
+                    std::scoped_lock slk{sessions_mutex};
+                    active_count = sessions.size();
+                }
+                if (active_count > 0) {
+                    std::fprintf(
+                        stderr,
+                        "[SW2 BLE] Scanner stopped (connected pads active — radio free)\n");
+                } else {
+                    std::fprintf(stderr, "[SW2 BLE] Scanner stopped (timeout — radio free)\n");
+                }
+            } else if (want_scan && force_rescan_paired) {
+                {
+                    std::scoped_lock lk{queue_mutex};
+                    attempted_addrs.clear();
+                    attempted_ids.clear();
+                }
+                ScanPairedOrConnected();
+            }
+        };
+
+        sync_scanner(true);
 
         auto last_scan = std::chrono::steady_clock::now();
         auto last_retry_clear = last_scan;
@@ -1910,8 +1993,9 @@ struct WinBleTransport::Impl {
             std::vector<CandidateTarget> batch;
             {
                 std::unique_lock lk{queue_mutex};
-                queue_cv.wait_for(lk, std::chrono::milliseconds(500), [&] {
+                queue_cv.wait_for(lk, std::chrono::milliseconds(250), [&] {
                     return !pending.empty() || force_scan_now.load(std::memory_order_acquire) ||
+                           restart_watcher_now.load(std::memory_order_acquire) ||
                            st.stop_requested() || !running.load(std::memory_order_acquire);
                 });
                 while (!pending.empty()) {
@@ -1940,27 +2024,17 @@ struct WinBleTransport::Impl {
 
             const auto now = std::chrono::steady_clock::now();
             if (restart_watcher_now.exchange(false, std::memory_order_acq_rel)) {
-                if (adv_watcher) {
-                    adv_watcher->Stop();
-                    if (adv_token.value != 0) {
-                        adv_watcher->remove_Received(adv_token);
-                        adv_token.value = 0;
-                    }
-                    adv_watcher.Reset();
-                }
+                StopWatcher();
+                watcher_active = false;
                 DetectLocalAdapter();
-                StartWatcher();
+                sw2_bridge_notify_scan_startup(SteadyNowUs());
             }
-            if (force_scan_now.exchange(false, std::memory_order_acq_rel)) {
-                {
-                    std::scoped_lock lk{queue_mutex};
-                    attempted_addrs.clear();
-                    attempted_ids.clear();
-                }
-                ScanPairedOrConnected();
+            const bool forced = force_scan_now.exchange(false, std::memory_order_acq_rel);
+            sync_scanner(forced);
+            if (forced) {
                 last_scan = now;
                 last_retry_clear = now;
-            } else {
+            } else if (watcher_active) {
                 if (now - last_retry_clear >= std::chrono::seconds(2)) {
                     std::scoped_lock lk{queue_mutex};
                     attempted_addrs.clear();
@@ -1968,27 +2042,14 @@ struct WinBleTransport::Impl {
                     last_retry_clear = now;
                 }
                 if (now - last_scan >= std::chrono::seconds(8)) {
-                    bool any_connected = false;
-                    {
-                        std::scoped_lock slk{sessions_mutex};
-                        any_connected = !sessions.empty();
-                    }
-                    if (!any_connected) {
-                        ScanPairedOrConnected();
-                    }
+                    ScanPairedOrConnected();
                     last_scan = now;
                 }
             }
         }
 
-        if (adv_watcher) {
-            adv_watcher->Stop();
-            if (adv_token.value != 0) {
-                adv_watcher->remove_Received(adv_token);
-                adv_token = {};
-            }
-            adv_watcher.Reset();
-        }
+        StopWatcher();
+        sw2_stop_scan();
 
         {
             std::scoped_lock tlk{connect_threads_mutex};
@@ -2015,6 +2076,9 @@ struct WinBleTransport::Impl {
     void SleepSession(const std::shared_ptr<BleDeviceSession>& s) {
         if (!s || !s->active.exchange(false, std::memory_order_acq_rel)) {
             return;
+        }
+        if (s->slot_index >= 0) {
+            sw2_bridge_mark_intentional_sleep(static_cast<uint32_t>(s->slot_index));
         }
         if (s->cmd_write_char) {
             std::array<uint8_t, 16> sleep_cmd{};
@@ -2080,11 +2144,28 @@ void WinBleTransport::Stop() {
     }
 }
 
-void WinBleTransport::TriggerActiveScan(uint32_t /*duration_ms*/) {
+void WinBleTransport::TriggerActiveScan(uint32_t duration_ms) {
+    sw2_start_scan(duration_ms > 0 ? duration_ms : 30000u, SteadyNowUs());
     if (!impl_->running.load(std::memory_order_acquire)) {
         return;
     }
     impl_->force_scan_now.store(true, std::memory_order_release);
+    impl_->queue_cv.notify_all();
+}
+
+void WinBleTransport::StopScan() {
+    sw2_stop_scan();
+    if (!impl_->running.load(std::memory_order_acquire)) {
+        return;
+    }
+    impl_->queue_cv.notify_all();
+}
+
+void WinBleTransport::SetScanMode(uint32_t mode) {
+    sw2_set_scan_mode(mode);
+    if (!impl_->running.load(std::memory_order_acquire)) {
+        return;
+    }
     impl_->queue_cv.notify_all();
 }
 
@@ -2176,6 +2257,18 @@ std::string WinBleTransport::GetDiagnosticsText() const {
         return "Standard WinRT BLE ready (0 connected). If a controller refuses to connect, remove any stale entry in Windows Bluetooth Settings and wait ~10 s for pairing cooldown.";
     }
     return "Standard WinRT BLE healthy (" + std::to_string(count) + " BLE controller(s) active).";
+}
+
+bool WinBleTransport::IsAdapterAvailable() const {
+    if (!impl_->running.load(std::memory_order_acquire) ||
+        !impl_->adapter_checked.load(std::memory_order_acquire)) {
+        return true;
+    }
+    return impl_->adapter_available.load(std::memory_order_acquire);
+}
+
+bool WinBleTransport::HasStaleOsPairing() const {
+    return impl_->stale_os_pairing_detected.load(std::memory_order_acquire);
 }
 
 }

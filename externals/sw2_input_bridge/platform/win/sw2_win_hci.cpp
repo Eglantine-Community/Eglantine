@@ -299,8 +299,19 @@ struct WinUsbHciTransport::Impl {
     OpenedDongle dongle{};
     std::mutex hci_mutex;
     std::map<uint16_t, HciSession> sessions;
+    std::atomic<bool> scan_enabled{false};
     std::jthread io_thread;
     std::jthread rumble_thread;
+
+    void SetHciScanEnabled(bool enable) {
+        if (scan_enabled.exchange(enable, std::memory_order_acq_rel) == enable) {
+            return;
+        }
+        const std::array<uint8_t, 2> cmd{enable ? 0x01u : 0x00u, 0x00u};
+        SendHciCommand(dongle.winusb, kHciOpLeSetScanEnable, cmd.data(), 2);
+        std::fprintf(stderr, "[SW2 BLE] WinUSB HCI scanner %s\n",
+                     enable ? "started" : "stopped (radio free)");
+    }
 
     bool InitController() {
         if (!SendHciCommand(dongle.winusb, kHciOpReset, nullptr, 0)) {
@@ -315,8 +326,11 @@ struct WinUsbHciTransport::Impl {
         SendHciCommand(dongle.winusb, kHciOpLeSetEventMask, le_mask.data(), 8);
         const std::array<uint8_t, 7> scan_params{0x00, 0x60, 0x00, 0x30, 0x00, 0x00, 0x00};
         SendHciCommand(dongle.winusb, kHciOpLeSetScanParams, scan_params.data(), 7);
-        const std::array<uint8_t, 2> scan_on{0x01, 0x00};
-        SendHciCommand(dongle.winusb, kHciOpLeSetScanEnable, scan_on.data(), 2);
+        sw2_bridge_notify_scan_startup(SteadyNowUs());
+        scan_enabled.store(false, std::memory_order_release);
+        if (sw2_bridge_poll_scan_wanted(SteadyNowUs())) {
+            SetHciScanEnabled(true);
+        }
         return true;
     }
 
@@ -325,6 +339,10 @@ struct WinUsbHciTransport::Impl {
         std::array<uint8_t, 512> acl_buf{};
 
         while (!st.stop_requested() && running.load(std::memory_order_acquire)) {
+            const bool want_scan = sw2_bridge_poll_scan_wanted(SteadyNowUs());
+            if (want_scan != scan_enabled.load(std::memory_order_acquire)) {
+                SetHciScanEnabled(want_scan);
+            }
             ULONG got = 0;
             if (WinUsb_ReadPipe(dongle.winusb, dongle.evt_pipe, evt_buf.data(),
                                 static_cast<ULONG>(evt_buf.size()), &got, nullptr) &&
@@ -475,6 +493,9 @@ struct WinUsbHciTransport::Impl {
     }
 
     void SendSleepToHandle(const HciSession& s) {
+        if (s.slot_index >= 0) {
+            sw2_bridge_mark_intentional_sleep(static_cast<uint32_t>(s.slot_index));
+        }
         std::array<uint8_t, 16> sleep_cmd{};
         const size_t slen = sw2_bridge_build_sleep_command(sleep_cmd.data(), sleep_cmd.size());
         if (slen > 0) {
@@ -553,12 +574,28 @@ void WinUsbHciTransport::Stop() {
     CloseDongle(impl_->dongle);
 }
 
-void WinUsbHciTransport::TriggerActiveScan(uint32_t) {
+void WinUsbHciTransport::TriggerActiveScan(uint32_t duration_ms) {
+    sw2_start_scan(duration_ms > 0 ? duration_ms : 30000u, SteadyNowUs());
     if (!impl_->running.load(std::memory_order_acquire)) {
         return;
     }
-    const std::array<uint8_t, 2> scan_on{0x01, 0x00};
-    SendHciCommand(impl_->dongle.winusb, kHciOpLeSetScanEnable, scan_on.data(), 2);
+    impl_->SetHciScanEnabled(true);
+}
+
+void WinUsbHciTransport::StopScan() {
+    sw2_stop_scan();
+    if (!impl_->running.load(std::memory_order_acquire)) {
+        return;
+    }
+    impl_->SetHciScanEnabled(false);
+}
+
+void WinUsbHciTransport::SetScanMode(uint32_t mode) {
+    sw2_set_scan_mode(mode);
+    if (!impl_->running.load(std::memory_order_acquire)) {
+        return;
+    }
+    impl_->SetHciScanEnabled(sw2_bridge_poll_scan_wanted(SteadyNowUs()));
 }
 
 void WinUsbHciTransport::WakeRumbleSlot(uint32_t) {}

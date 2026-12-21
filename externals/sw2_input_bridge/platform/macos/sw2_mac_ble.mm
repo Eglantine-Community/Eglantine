@@ -94,9 +94,12 @@ struct MacPeripheralSession {
 @property(nonatomic, assign) std::unordered_map<std::string, MacPeripheralSession>* sessionsPtr;
 @property(nonatomic, assign) std::atomic<bool>* runningPtr;
 @property(nonatomic, assign) std::atomic<int>* btStatePtr;
+@property(nonatomic, assign) std::atomic<bool>* scanningActivePtr;
 @property(nonatomic, strong) CBCentralManager* central;
 @property(nonatomic, strong) dispatch_queue_t queue;
 - (void)startScan;
+- (void)stopScan;
+- (void)syncScanState;
 - (void)sleepAll;
 - (void)sleepSlot:(uint32_t)slot;
 @end
@@ -107,15 +110,41 @@ struct MacPeripheralSession {
     if (!self.central || self.central.state != CBManagerStatePoweredOn) {
         return;
     }
-    [self.central scanForPeripheralsWithServices:nil
-                                         options:@{CBCentralManagerScanOptionAllowDuplicatesKey : @NO}];
+    if (!self.scanningActivePtr->exchange(true, std::memory_order_acq_rel)) {
+        [self.central scanForPeripheralsWithServices:nil
+                                             options:@{CBCentralManagerScanOptionAllowDuplicatesKey : @NO}];
+        std::fprintf(stderr, "[SW2 BLE] CoreBluetooth scanner started\n");
+    }
+}
+
+- (void)stopScan {
+    if (!self.central) {
+        return;
+    }
+    if (self.scanningActivePtr->exchange(false, std::memory_order_acq_rel)) {
+        [self.central stopScan];
+        std::fprintf(stderr, "[SW2 BLE] CoreBluetooth scanner stopped (radio free)\n");
+    }
+}
+
+- (void)syncScanState {
+    if (!self.central || self.central.state != CBManagerStatePoweredOn) {
+        return;
+    }
+    const bool want = sw2_bridge_poll_scan_wanted(SteadyNowUs());
+    if (want) {
+        [self startScan];
+    } else {
+        [self stopScan];
+    }
 }
 
 - (void)centralManagerDidUpdateState:(CBCentralManager*)central {
     self.btStatePtr->store(static_cast<int>(central.state), std::memory_order_release);
     if (central.state == CBManagerStatePoweredOn &&
         self.runningPtr->load(std::memory_order_acquire)) {
-        [self startScan];
+        sw2_bridge_notify_scan_startup(SteadyNowUs());
+        [self syncScanState];
     }
 }
 
@@ -201,6 +230,7 @@ didDisconnectPeripheral:(CBPeripheral*)peripheral
     if (slot >= 0) {
         sw2_bridge_unregister_device(static_cast<uint32_t>(slot));
     }
+    [self syncScanState];
 }
 
 - (void)peripheral:(CBPeripheral*)peripheral didDiscoverServices:(NSError*)error {
@@ -301,6 +331,16 @@ didDiscoverCharacteristicsForService:(CBService*)service
             [peripheral writeValue:[NSData dataWithBytes:feat_en length:sizeof(feat_en)]
                  forCharacteristic:sess.cmd_write_char
                               type:CBCharacteristicWriteWithoutResponse];
+            if (sess.kind == SW2_KIND_JOYCON2_LEFT || sess.kind == SW2_KIND_JOYCON2_RIGHT) {
+                std::array<uint8_t, 12> grip_cmd{};
+                const size_t glen = sw2_bridge_build_charging_grip_enable_command(
+                    true, grip_cmd.data(), grip_cmd.size());
+                if (glen > 0) {
+                    [peripheral writeValue:[NSData dataWithBytes:grip_cmd.data() length:glen]
+                         forCharacteristic:sess.cmd_write_char
+                                      type:CBCharacteristicWriteWithoutResponse];
+                }
+            }
         }
 
         Sw2ControllerRegistration reg{};
@@ -315,6 +355,7 @@ didDiscoverCharacteristicsForService:(CBService*)service
             (sess.rumble_char != nil && sess.kind != SW2_KIND_NSO_GAMECUBE) ? 1u : 0u;
         std::snprintf(reg.name, sizeof(reg.name), "%s", NameFromKind(sess.kind));
         sess.slot_index = sw2_bridge_register_device(&reg);
+        [self syncScanState];
     }
 }
 
@@ -341,6 +382,9 @@ didUpdateValueForCharacteristic:(CBCharacteristic*)characteristic
 }
 
 - (void)sendSleepForSession:(const MacPeripheralSession&)sess {
+    if (sess.slot_index >= 0) {
+        sw2_bridge_mark_intentional_sleep(static_cast<uint32_t>(sess.slot_index));
+    }
     if (sess.peripheral != nil && sess.cmd_write_char != nil) {
         std::array<uint8_t, 16> sleep_cmd{};
         const size_t slen = sw2_bridge_build_sleep_command(sleep_cmd.data(), sleep_cmd.size());
@@ -402,10 +446,12 @@ namespace Sw2Bridge::Mac {
 struct MacBleTransport::Impl {
     std::atomic<bool> running{false};
     std::atomic<int> bt_state{0};
+    std::atomic<bool> scanning_active{false};
     mutable std::mutex mutex;
     std::unordered_map<std::string, MacPeripheralSession> sessions;
     Sw2CoreBluetoothDelegate* delegate{nil};
     std::jthread rumble_thread;
+    std::jthread scan_watchdog_thread;
 
     void RumbleLoop(std::stop_token st) {
         std::array<uint8_t, SW2_USB_PRO2_RUMBLE_SIZE> pkt{};
@@ -460,24 +506,40 @@ void MacBleTransport::Start() {
     del.sessionsPtr = &impl_->sessions;
     del.runningPtr = &impl_->running;
     del.btStatePtr = &impl_->bt_state;
+    del.scanningActivePtr = &impl_->scanning_active;
     del.queue = dispatch_queue_create("dev.eglantine.sw2.corebluetooth", DISPATCH_QUEUE_SERIAL);
     del.central = [[CBCentralManager alloc] initWithDelegate:del queue:del.queue];
     impl_->delegate = del;
     impl_->rumble_thread = std::jthread([this](std::stop_token st) { impl_->RumbleLoop(st); });
+    impl_->scan_watchdog_thread = std::jthread([this](std::stop_token st) {
+        while (!st.stop_requested() && impl_->running.load(std::memory_order_acquire)) {
+            if (impl_->delegate != nil) {
+                dispatch_async(impl_->delegate.queue, ^{
+                    [impl_->delegate syncScanState];
+                });
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+    });
 }
 
 void MacBleTransport::Stop() {
     if (!impl_->running.exchange(false, std::memory_order_acq_rel)) {
         return;
     }
+    if (impl_->scan_watchdog_thread.joinable()) {
+        impl_->scan_watchdog_thread.request_stop();
+        impl_->scan_watchdog_thread.join();
+    }
     if (impl_->rumble_thread.joinable()) {
         impl_->rumble_thread.request_stop();
         impl_->rumble_thread.join();
     }
     if (impl_->delegate != nil) {
-        [impl_->delegate.central stopScan];
+        [impl_->delegate stopScan];
         impl_->delegate = nil;
     }
+    sw2_stop_scan();
     std::scoped_lock lk{impl_->mutex};
     for (const auto& [k, s] : impl_->sessions) {
         if (s.slot_index >= 0) {
@@ -487,10 +549,29 @@ void MacBleTransport::Stop() {
     impl_->sessions.clear();
 }
 
-void MacBleTransport::TriggerActiveScan(uint32_t) {
+void MacBleTransport::TriggerActiveScan(uint32_t duration_ms) {
+    sw2_start_scan(duration_ms > 0 ? duration_ms : 30000u, SteadyNowUs());
     if (impl_->delegate != nil) {
         dispatch_async(impl_->delegate.queue, ^{
-            [impl_->delegate startScan];
+            [impl_->delegate syncScanState];
+        });
+    }
+}
+
+void MacBleTransport::StopScan() {
+    sw2_stop_scan();
+    if (impl_->delegate != nil) {
+        dispatch_async(impl_->delegate.queue, ^{
+            [impl_->delegate syncScanState];
+        });
+    }
+}
+
+void MacBleTransport::SetScanMode(uint32_t mode) {
+    sw2_set_scan_mode(mode);
+    if (impl_->delegate != nil) {
+        dispatch_async(impl_->delegate.queue, ^{
+            [impl_->delegate syncScanState];
         });
     }
 }

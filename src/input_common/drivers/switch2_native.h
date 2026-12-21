@@ -50,7 +50,13 @@ struct Sw2DeviceInfo {
 bool IsSwitch2NativeConnected();
 std::string GetSwitch2NativeStatusSummary();
 std::vector<Sw2DeviceInfo> GetSwitch2DeviceInfos();
-void TriggerSwitch2ActiveScan(std::uint32_t duration_ms = 6000);
+void TriggerSwitch2ActiveScan(std::uint32_t duration_ms = 30000);
+void StopSwitch2ActiveScan();
+bool IsSwitch2Scanning();
+std::uint32_t GetSwitch2ScanReason();
+std::uint32_t GetSwitch2ScanRemainingMs();
+bool IsSwitch2AdapterAvailable();
+bool HasSwitch2StaleOsPairing();
 bool RunSwitch2RumbleTest(Sw2RumbleTestKind kind);
 void StopSwitch2RumbleAll();
 void SleepSwitch2Controllers();
@@ -80,7 +86,13 @@ public:
     MotionMapping GetMotionMappingForDevice(const Common::ParamPackage& params) override;
     Common::Input::ButtonNames GetUIName(const Common::ParamPackage& params) const override;
 
-    void TriggerActiveScan(std::uint32_t duration_ms = 6000);
+    void TriggerActiveScan(std::uint32_t duration_ms = 30000);
+    void StopScan();
+    bool IsScanning() const;
+    std::uint32_t GetScanReason() const;
+    std::uint32_t GetScanRemainingMs() const;
+    bool IsAdapterAvailable() const;
+    bool HasStaleOsPairing() const;
     bool StartRumbleTest(Sw2RumbleTestKind kind);
     void StopAllRumble();
     void SleepAll();
@@ -137,6 +149,8 @@ private:
         std::uint64_t last_activity_us{0};
         bool sleep_sent{false};
         bool shoulder_held{false};
+        std::uint32_t last_output_buttons{0};
+        std::uint32_t last_injected_buttons{0};
     };
 
     struct PortRuntimeState {

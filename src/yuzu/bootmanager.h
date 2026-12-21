@@ -177,6 +177,9 @@ private:
 
     QTimer mouse_constrain_timer;
     QTimer mouse_update_timer;
+    bool has_last_pc_jc2_pos{false};
+    QPoint last_pc_jc2_pos{};
+    u32 pc_jc2_buttons{0};
 
 protected:
     void showEvent(QShowEvent* event) override;

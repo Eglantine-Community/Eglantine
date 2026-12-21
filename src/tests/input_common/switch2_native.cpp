@@ -526,4 +526,237 @@ TEST_CASE("Switch2Native: WinUSB 133 Hz HCI, sleep cmd, link telemetry, combos &
           Sw2PairComboEvent::ProFullKey);
 }
 
+TEST_CASE("Switch2Native: BLE Scanner Auto-Stop, MouseHandOverride & Charging Grip GL/GR",
+          "[input_common][switch2][postpatch]") {
+    using namespace Common::Input;
+    using namespace InputCommon;
+
+    sw2_bridge_reset_scanner_for_test(1'000'000ULL);
+    sw2_set_scan_mode(SW2_SCAN_MODE_AUTO_STOP);
+    sw2_bridge_notify_scan_startup(1'000'000ULL);
+    CHECK(sw2_bridge_poll_scan_wanted(1'000'000ULL));
+    CHECK(sw2_is_scanning());
+    CHECK(!sw2_bridge_poll_scan_wanted(26'000'000ULL));
+    CHECK(!sw2_is_scanning());
+
+    sw2_bridge_notify_scan_startup(30'000'000ULL);
+    const auto reg_l = MakeTestReg(0x990000007701ULL, SW2_KIND_JOYCON2_LEFT, SW2_PID_JOYCON2_LEFT,
+                                   SW2_TRANSPORT_BLE, 15.0f);
+    const auto reg_r = MakeTestReg(0x990000007702ULL, SW2_KIND_JOYCON2_RIGHT, SW2_PID_JOYCON2_RIGHT,
+                                   SW2_TRANSPORT_BLE, 15.0f);
+    const uint32_t slot_l = static_cast<uint32_t>(sw2_bridge_register_device(&reg_l));
+    CHECK(sw2_is_scanning());
+    const uint32_t slot_r = static_cast<uint32_t>(sw2_bridge_register_device(&reg_r));
+    CHECK(!sw2_is_scanning());
+
+    sw2_bridge_unregister_device(slot_r);
+    CHECK(sw2_is_scanning());
+    CHECK(sw2_get_scan_reason() == SW2_SCAN_REASON_RECOVERY);
+    const uint32_t slot_r2 = static_cast<uint32_t>(sw2_bridge_register_device(&reg_r));
+    CHECK(!sw2_is_scanning());
+    CHECK(sw2_bridge_active_slot_count() >= 2u);
+
+    sw2_set_scan_mode(SW2_SCAN_MODE_ALWAYS_SCAN);
+    CHECK(sw2_bridge_poll_scan_wanted(90'000'000ULL));
+    CHECK(sw2_is_scanning());
+    sw2_set_scan_mode(SW2_SCAN_MODE_AUTO_STOP);
+    CHECK(!sw2_is_scanning());
+
+    auto& hub = JoyCon2MouseHub::Instance();
+    hub.SetHandOverride(MouseHandOverride::Auto);
+    hub.SetSensitivityPercent(175);
+    CHECK(hub.GetSensitivityPercent() == 175);
+    std::array<JoyCon2MouseHub::SensorSnapshot, 2> raw{};
+    raw[0] = {.connected = true, .on_surface = true, .delta_x = 11, .delta_y = -5, .buttons = 1u};
+    raw[1] = {.connected = true, .on_surface = true, .delta_x = -22, .delta_y = 9, .buttons = 2u};
+    std::array<JoyCon2MouseHub::SensorSnapshot, 2> routed{};
+    std::size_t merged = 0;
+
+    REQUIRE(JoyCon2MouseHub::ResolveRoutedSnaps(raw, MouseHandOverride::Auto, 1, routed, merged));
+    CHECK(routed[0].delta_x == 11);
+    CHECK(routed[1].delta_x == -22);
+    CHECK(merged == 1u);
+
+    REQUIRE(
+        JoyCon2MouseHub::ResolveRoutedSnaps(raw, MouseHandOverride::ForceRight, 0, routed, merged));
+    CHECK(routed[0].delta_x == -22);
+    CHECK(routed[1].delta_x == -22);
+    CHECK(merged == 1u);
+
+    REQUIRE(
+        JoyCon2MouseHub::ResolveRoutedSnaps(raw, MouseHandOverride::ForceLeft, 1, routed, merged));
+    CHECK(routed[0].delta_x == 11);
+    CHECK(routed[1].delta_x == 11);
+    CHECK(merged == 0u);
+
+    REQUIRE(JoyCon2MouseHub::ResolveRoutedSnaps(raw, MouseHandOverride::SwapLR, 1, routed, merged));
+    CHECK(routed[0].delta_x == -22);
+    CHECK(routed[1].delta_x == 11);
+    CHECK(merged == 0u);
+
+    CHECK(!JoyCon2MouseHub::ResolveRoutedSnaps(raw, MouseHandOverride::Off, 1, routed, merged));
+
+    REQUIRE(sw2_bridge_submit_vibration(slot_r2, SW2_RUMBLE_SIDE_RIGHT, 0.5f, 160.0f, 0.3f, 320.0f,
+                                        2, 1.0f, 40'000'000ULL));
+    hub.SetHandOverride(MouseHandOverride::ForceLeft);
+    std::array<uint8_t, SW2_USB_PRO2_RUMBLE_SIZE> pkt{};
+    bool act = false;
+    bool neu = false;
+    CHECK(sw2_bridge_build_rumble_packet(slot_r2, 40'015'000ULL, pkt.data(), pkt.size(), &act,
+                                         &neu) == SW2_BLE_JC2_RUMBLE_SIZE);
+    CHECK(act);
+    hub.SetHandOverride(MouseHandOverride::Auto);
+
+    std::array<uint8_t, 12> grip_cmd{};
+    REQUIRE(sw2_bridge_build_charging_grip_enable_command(true, grip_cmd.data(), grip_cmd.size()) ==
+            12u);
+    CHECK(grip_cmd[0] == 0x08u);
+    CHECK(grip_cmd[3] == 0x02u);
+    CHECK(grip_cmd[8] == 0x01u);
+
+    std::array<uint8_t, 63> rpt_gl{};
+    rpt_gl[4] = static_cast<uint8_t>(SW2_BTN_GL & 0xFFu);
+    rpt_gl[5] = static_cast<uint8_t>((SW2_BTN_GL >> 8) & 0xFFu);
+    rpt_gl[6] = static_cast<uint8_t>((SW2_BTN_GL >> 16) & 0xFFu);
+    rpt_gl[7] = static_cast<uint8_t>((SW2_BTN_GL >> 24) & 0xFFu);
+    REQUIRE(sw2_bridge_ingest_report(slot_l, 0x05, rpt_gl.data(), rpt_gl.size(), 41'000'000ULL));
+    Sw2ControllerSnapshot snap_l{};
+    REQUIRE(sw2_bridge_read_snapshot(slot_l, &snap_l));
+    CHECK((snap_l.buttons & SW2_BTN_GL) == SW2_BTN_GL);
+
+    Sw2ExtraButtonMapper mapper;
+    Sw2ExtraButtonConfig bcfg{};
+    bcfg.gl_action = Sw2ExtraButtonAction::BtnA;
+    bcfg.gr_action = Sw2ExtraButtonAction::BtnB;
+    bcfg.c_action = Sw2ExtraButtonAction::MouseHandOverrideToggle;
+    const auto res_l = mapper.Apply(snap_l.buttons | SW2_BTN_C, true, bcfg);
+    CHECK((res_l.output_buttons & SW2_BTN_A) == SW2_BTN_A);
+    CHECK((res_l.injected_buttons & SW2_BTN_A) == SW2_BTN_A);
+    CHECK((res_l.output_buttons & SW2_BTN_GL) == 0u);
+    CHECK(res_l.mouse_hand_override_edge);
+
+    const auto reg_pro_usb = MakeTestReg(0x990000007703ULL, SW2_KIND_PRO_CONTROLLER2,
+                                         SW2_PID_PRO_CONTROLLER2, SW2_TRANSPORT_USB, 2.0f);
+    const uint32_t slot_pro = static_cast<uint32_t>(sw2_bridge_register_device(&reg_pro_usb));
+    std::array<uint8_t, 16> rpt09{};
+    rpt09[4] = 0x0Cu;
+    REQUIRE(sw2_bridge_ingest_report(slot_pro, 0x09, rpt09.data(), rpt09.size(), 41'002'000ULL));
+    Sw2ControllerSnapshot snap_pro{};
+    REQUIRE(sw2_bridge_read_snapshot(slot_pro, &snap_pro));
+    CHECK((snap_pro.buttons & (SW2_BTN_GL | SW2_BTN_GR)) == (SW2_BTN_GL | SW2_BTN_GR));
+
+    sw2_bridge_mark_intentional_sleep(slot_l);
+    sw2_bridge_mark_intentional_sleep(slot_r2);
+    sw2_bridge_unregister_device(slot_l);
+    sw2_bridge_unregister_device(slot_r2);
+    sw2_bridge_unregister_device(slot_pro);
+}
+
+TEST_CASE("Switch2Native: Weak Boost silence gate & hard Joy-Con 2 450/1023 ceiling at 150%+100%",
+          "[input_common][switch2][rumble]") {
+    constexpr float kJc2Headroom = 450.0f / 1002.54f;
+    auto unpack_amps = [](const std::array<uint8_t, 5>& f) -> std::pair<uint32_t, uint32_t> {
+        const uint64_t w = static_cast<uint64_t>(f[0]) | (static_cast<uint64_t>(f[1]) << 8) |
+                           (static_cast<uint64_t>(f[2]) << 16) |
+                           (static_cast<uint64_t>(f[3]) << 24) |
+                           (static_cast<uint64_t>(f[4]) << 32);
+        return {static_cast<uint32_t>((w >> 10) & 0x3FFu),
+                static_cast<uint32_t>((w >> 30) & 0x3FFu)};
+    };
+
+    std::array<uint8_t, 5> f_zero{};
+    sw2_bridge_encode_hd_rumble2_frame_ex(0.001f, 160.0f, 0.0005f, 320.0f, 2, kJc2Headroom, 1.5f,
+                                          1.0f, f_zero.data());
+    auto [z_lf, z_hf] = unpack_amps(f_zero);
+    CHECK(z_lf == 0u);
+    CHECK(z_hf == 0u);
+
+    std::array<uint8_t, 5> f_base{};
+    std::array<uint8_t, 5> f_lifted{};
+    sw2_bridge_encode_hd_rumble2_frame_ex(0.05f, 160.0f, 0.0f, 320.0f, 0, kJc2Headroom, 1.0f, 0.0f,
+                                          f_base.data());
+    sw2_bridge_encode_hd_rumble2_frame_ex(0.05f, 160.0f, 0.0f, 320.0f, 0, kJc2Headroom, 1.0f, 1.0f,
+                                          f_lifted.data());
+    CHECK(unpack_amps(f_lifted).first > unpack_amps(f_base).first);
+
+    for (int step = 0; step <= 100; ++step) {
+        const float amp = static_cast<float>(step) / 100.0f;
+        for (int mode : {0, 2}) {
+            std::array<uint8_t, 5> f{};
+            sw2_bridge_encode_hd_rumble2_frame_ex(amp, 160.0f, amp, 320.0f, mode, kJc2Headroom,
+                                                  1.5f, 1.0f, f.data());
+            const auto [lf, hf] = unpack_amps(f);
+            CHECK(lf + hf <= 450u);
+        }
+    }
+
+    std::array<uint8_t, 5> f_pro{};
+    sw2_bridge_encode_hd_rumble2_frame_ex(1.0f, 160.0f, 1.0f, 320.0f, 2, 1.0f, 1.5f, 1.0f,
+                                          f_pro.data());
+    const auto [pro_lf, pro_hf] = unpack_amps(f_pro);
+    CHECK(pro_lf + pro_hf <= 1002u);
+    CHECK(pro_lf + pro_hf > 450u);
+
+    sw2_bridge_set_rumble_weak_boost(1.5f);
+    CHECK(sw2_bridge_get_rumble_weak_boost() == 1.0f);
+    sw2_bridge_set_rumble_weak_boost(0.0f);
+    CHECK(sw2_bridge_get_rumble_weak_boost() == 0.0f);
+}
+
+TEST_CASE("Switch2Native: Built-in PC Mouse as Virtual Joy-Con 2 Mouse source routing",
+          "[hid_core][switch2][mouse]") {
+    using namespace Common::Input;
+    auto& hub = JoyCon2MouseHub::Instance();
+    hub.SetConnected(0, 0, false);
+    hub.SetConnected(0, 1, false);
+    hub.SetMouseSource(MouseSource::AutoPhysicalThenPc);
+    hub.SetHandOverride(MouseHandOverride::Auto);
+    hub.SetPcCaptureEnabled(true);
+    hub.SetPcClickMappingEnabled(true);
+    hub.SetGameWantsMouse(true);
+
+    CHECK(hub.ShouldUsePcMouse(0));
+    CHECK(hub.ShouldAcceptPcInput());
+
+    hub.ReportSample(0, 1, 5, -3, 128, 100, true, 0u);
+    CHECK(!hub.ShouldUsePcMouse(0));
+
+    hub.ReportSample(0, 1, 0, 0, 0, 0, false, 0u);
+    CHECK(hub.ShouldUsePcMouse(0));
+
+    hub.SetMouseSource(MouseSource::PhysicalOnly);
+    CHECK(!hub.ShouldUsePcMouse(0));
+
+    hub.SetMouseSource(MouseSource::PcMouseOnly);
+    hub.ReportSample(0, 1, 10, 10, 128, 100, true, 0u);
+    CHECK(hub.ShouldUsePcMouse(0));
+
+    hub.ReportPcDelta(14, -9, 1u, true);
+    const auto pc_snap = hub.ConsumePcSnapshot();
+    CHECK(pc_snap.connected);
+    CHECK(pc_snap.on_surface);
+    CHECK(pc_snap.delta_x == 14);
+    CHECK(pc_snap.delta_y == -9);
+    CHECK(pc_snap.quality_mq == 128u);
+    CHECK(pc_snap.buttons == 1u);
+
+    std::array<JoyCon2MouseHub::SensorSnapshot, 2> routed{};
+    std::size_t merged = 0;
+    CHECK(JoyCon2MouseHub::ResolvePcRoutedSnaps(pc_snap, MouseHandOverride::ForceRight, routed,
+                                                merged));
+    CHECK(merged == 1u);
+    CHECK(routed[1].delta_x == 14);
+
+    CHECK(JoyCon2MouseHub::ResolvePcRoutedSnaps(pc_snap, MouseHandOverride::ForceLeft, routed,
+                                                merged));
+    CHECK(merged == 0u);
+    CHECK(routed[0].delta_x == 14);
+
+    hub.SetPcWindowActive(false);
+    CHECK(hub.GetPcButtons() == 0u);
+    hub.SetConnected(0, 1, false);
+    hub.SetMouseSource(MouseSource::AutoPhysicalThenPc);
+    hub.SetGameWantsMouse(false);
+}
+
 #endif

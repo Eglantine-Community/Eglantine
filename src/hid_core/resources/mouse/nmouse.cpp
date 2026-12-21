@@ -190,14 +190,42 @@ void Nmouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
 
     const s64 now_ns = core_timing.GetGlobalTimeNs().count();
     auto& hub = Common::Input::JoyCon2MouseHub::Instance();
-    const bool jc2_mouse_enabled = hub.IsSensorEnabled();
+    const auto hand_override = hub.GetHandOverride();
+    const auto mouse_source = hub.GetMouseSource();
+    const bool allow_physical =
+        hub.IsSensorEnabled() && hand_override != Common::Input::MouseHandOverride::Off &&
+        (mouse_source == Common::Input::MouseSource::AutoPhysicalThenPc ||
+         mouse_source == Common::Input::MouseSource::PhysicalOnly);
+    const bool allow_pc =
+        hand_override != Common::Input::MouseHandOverride::Off && hub.IsPcCaptureEnabled() &&
+        (mouse_source == Common::Input::MouseSource::AutoPhysicalThenPc ||
+         mouse_source == Common::Input::MouseSource::PcMouseOnly);
     const f32 mouse_sensitivity =
-        static_cast<f32>(std::clamp(hub.GetSensitivityPercent(), 10, 400)) / 100.0f;
+        static_cast<f32>(std::clamp(hub.GetSensitivityPercent(), 25, 300)) / 100.0f;
 
+    std::array<Common::Input::JoyCon2MouseHub::SensorSnapshot, 2> p0_raw{};
     std::array<Common::Input::JoyCon2MouseHub::SensorSnapshot, 2> p0_snaps{};
-    if (jc2_mouse_enabled) {
-        p0_snaps[0] = hub.Consume(0, 0);
-        p0_snaps[1] = hub.Consume(0, 1);
+    std::size_t merged_side = 1;
+    bool use_jc2_for_nmouse = false;
+    bool physical_active_p0 = false;
+    if (allow_physical) {
+        p0_raw[0] = hub.Consume(0, 0);
+        p0_raw[1] = hub.Consume(0, 1);
+        physical_active_p0 = (p0_raw[0].connected && p0_raw[0].on_surface) ||
+                             (p0_raw[1].connected && p0_raw[1].on_surface);
+        use_jc2_for_nmouse = Common::Input::JoyCon2MouseHub::ResolveRoutedSnaps(
+            p0_raw, hand_override, hub.GetLastActiveSide(0), p0_snaps, merged_side);
+    }
+
+    const auto pc_snap = hub.ConsumePcSnapshot();
+    const bool use_pc_for_p0 =
+        allow_pc &&
+        (mouse_source == Common::Input::MouseSource::PcMouseOnly ||
+         (!physical_active_p0 && !use_jc2_for_nmouse) ||
+         (!physical_active_p0 && pc_snap.on_surface && (pc_snap.delta_x != 0 || pc_snap.delta_y != 0)));
+    if (use_pc_for_p0) {
+        use_jc2_for_nmouse = Common::Input::JoyCon2MouseHub::ResolvePcRoutedSnaps(
+            pc_snap, hand_override, p0_snaps, merged_side);
     }
 
     const auto position = emulated_devices->GetMousePosition();
@@ -235,17 +263,24 @@ void Nmouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
             JcmsMaxDevices, static_cast<std::size_t>(jcms_transfer_memory_size / JcmsLifoStride));
         const bool any_started =
             std::any_of(jcms_started.begin(), jcms_started.end(), [](bool v) { return v; });
+        std::array<std::array<Common::Input::JoyCon2MouseHub::SensorSnapshot, 2>, 8> routed_jcms{};
+        routed_jcms[0] = p0_snaps;
+        for (std::size_t p = 1; p < 8; ++p) {
+            if (allow_physical) {
+                std::array<Common::Input::JoyCon2MouseHub::SensorSnapshot, 2> raw_p{
+                    hub.Consume(p, 0), hub.Consume(p, 1)};
+                std::size_t tmp_merged = 1;
+                Common::Input::JoyCon2MouseHub::ResolveRoutedSnaps(
+                    raw_p, hand_override, hub.GetLastActiveSide(p), routed_jcms[p], tmp_merged);
+            }
+        }
         for (std::size_t idx = 0; idx < max_devs; ++idx) {
             if (any_started && !jcms_started[idx]) {
                 continue;
             }
             const std::size_t player = idx / 2;
-            const int side = static_cast<int>(idx % 2);
-            Common::Input::JoyCon2MouseHub::SensorSnapshot snap{};
-            if (jc2_mouse_enabled) {
-                snap = (player == 0) ? p0_snaps[static_cast<std::size_t>(side)]
-                                     : hub.Consume(player, side);
-            }
+            const std::size_t side = idx % 2;
+            const auto& snap = routed_jcms[player][side];
             if (snap.connected) {
                 JcmsState st{};
                 st.sampling_number = jcms_lifos[idx].ReadCurrentEntry().state.sampling_number + 1;
@@ -276,8 +311,6 @@ void Nmouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
         return;
     }
 
-    const bool use_jc2_for_nmouse =
-        jc2_mouse_enabled && (p0_snaps[0].connected || p0_snaps[1].connected);
     auto& memory = owner->GetMemory();
 
     if (use_jc2_for_nmouse) {
@@ -302,12 +335,6 @@ void Nmouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
                 scaled_dy[s] = static_cast<s32>(std::lround(fdy));
             }
         }
-
-        const int active_side = hub.GetLastActiveSide(0);
-        const std::size_t merged_side =
-            (active_side == 0 && p0_snaps[0].connected)
-                ? 0
-                : (p0_snaps[1].connected ? 1 : 0);
 
         for (std::size_t i = 0; i < Slots.size(); ++i) {
             const std::size_t s = (i < 2) ? i : merged_side;

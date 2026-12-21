@@ -453,6 +453,15 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
 
     using btn = Core::HID::NpadButton;
     pad_entry.npad_buttons.raw = btn::None;
+    auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
+    const bool pc_click_active = npad_id == Core::HID::NpadIdType::Player1 &&
+                                 hid_core.IsNmouseInUse() && mouse_hub.ShouldUsePcMouse(0) &&
+                                 mouse_hub.IsPcClickMappingEnabled() &&
+                                 mouse_hub.IsPcWindowActive();
+    const bool pc_click_left_hand =
+        mouse_hub.GetHandOverride() == Common::Input::MouseHandOverride::ForceLeft;
+    const u32 pc_click_mask = pc_click_active ? mouse_hub.GetPcButtons() : 0u;
+
     if (controller_type != Core::HID::NpadStyleIndex::JoyconLeft) {
         constexpr btn right_button_mask = btn::A | btn::B | btn::X | btn::Y | btn::StickR | btn::R |
                                           btn::ZR | btn::Plus | btn::StickRLeft | btn::StickRUp |
@@ -460,13 +469,11 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
         pad_entry.npad_buttons.raw = button_state.raw & right_button_mask;
         pad_entry.r_stick = stick_state.right;
 
-        if (npad_id == Core::HID::NpadIdType::Player1 && hid_core.IsNmouseInUse() &&
-            !Common::Input::JoyCon2MouseHub::Instance().HasAnyConnectedSensor(0)) {
-            const auto mouse_buttons = hid_core.GetEmulatedDevices()->GetMouseButtons();
-            if (mouse_buttons.left) {
+        if (pc_click_active && !pc_click_left_hand) {
+            if ((pc_click_mask & 1u) != 0u) {
                 pad_entry.npad_buttons.raw |= btn::R;
             }
-            if (mouse_buttons.right) {
+            if ((pc_click_mask & 2u) != 0u) {
                 pad_entry.npad_buttons.raw |= btn::ZR;
             }
         }
@@ -478,6 +485,15 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
             btn::Minus | btn::StickLLeft | btn::StickLUp | btn::StickLRight | btn::StickLDown;
         pad_entry.npad_buttons.raw |= button_state.raw & left_button_mask;
         pad_entry.l_stick = stick_state.left;
+
+        if (pc_click_active && pc_click_left_hand) {
+            if ((pc_click_mask & 1u) != 0u) {
+                pad_entry.npad_buttons.raw |= btn::L;
+            }
+            if ((pc_click_mask & 2u) != 0u) {
+                pad_entry.npad_buttons.raw |= btn::ZL;
+            }
+        }
     }
 
     if (controller_type == Core::HID::NpadStyleIndex::JoyconLeft ||

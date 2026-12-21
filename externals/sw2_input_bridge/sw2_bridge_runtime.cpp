@@ -201,6 +201,72 @@ void Runtime::TriggerActiveScan(uint32_t duration_ms) {
 #endif
 }
 
+void Runtime::StopScan() {
+    sw2_stop_scan();
+    if (!impl_->started) {
+        return;
+    }
+#ifdef _WIN32
+    if (impl_->using_hci.load(std::memory_order_acquire)) {
+        impl_->hci.StopScan();
+    } else {
+        impl_->ble.StopScan();
+    }
+#elif defined(__APPLE__) || defined(__linux__)
+    impl_->ble.StopScan();
+#endif
+}
+
+void Runtime::SetScanMode(uint32_t mode) {
+    sw2_set_scan_mode(mode);
+    if (!impl_->started) {
+        return;
+    }
+#ifdef _WIN32
+    if (impl_->using_hci.load(std::memory_order_acquire)) {
+        impl_->hci.SetScanMode(mode);
+    } else {
+        impl_->ble.SetScanMode(mode);
+    }
+#elif defined(__APPLE__) || defined(__linux__)
+    impl_->ble.SetScanMode(mode);
+#endif
+}
+
+bool Runtime::IsScanning() const {
+    return sw2_is_scanning();
+}
+
+uint32_t Runtime::GetScanReason() const {
+    return sw2_get_scan_reason();
+}
+
+uint32_t Runtime::GetScanRemainingMs(uint64_t now_us) const {
+    return sw2_bridge_get_scan_remaining_ms(now_us);
+}
+
+bool Runtime::IsAdapterAvailable() const {
+#ifdef _WIN32
+    if (impl_->using_hci.load(std::memory_order_acquire)) {
+        return true;
+    }
+    return impl_->ble.IsAdapterAvailable();
+#else
+    return true;
+#endif
+}
+
+bool Runtime::HasStaleOsPairing() const {
+#ifdef _WIN32
+    if (impl_->using_hci.load(std::memory_order_acquire)) {
+        return false;
+    }
+    return impl_->ble.HasStaleOsPairing();
+#else
+    return false;
+#endif
+}
+
 void Runtime::WakeRumbleSlot(uint32_t slot_index) {
     if (!impl_->started) {
         return;

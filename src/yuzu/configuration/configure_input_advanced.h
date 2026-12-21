@@ -7,8 +7,12 @@
 #include <memory>
 #include <QWidget>
 
+class QCheckBox;
 class QColor;
+class QComboBox;
 class QPushButton;
+class QSlider;
+class QSpinBox;
 
 namespace Ui {
 class ConfigureInputAdvanced;
@@ -26,6 +30,7 @@ public:
     ~ConfigureInputAdvanced() override;
 
     void ApplyConfiguration();
+    void ReloadSwitch2Controls();
 
 signals:
     void CallDebugControllerDialog();
@@ -49,6 +54,14 @@ private:
 
     std::array<std::array<QColor, 4>, 8> controllers_colors;
     std::array<std::array<QPushButton*, 4>, 8> controllers_color_buttons;
+    QComboBox* sw2_scan_mode_combo{};
+    QSlider* sw2_weak_boost_slider{};
+    QSpinBox* sw2_weak_boost_spin{};
+    QSlider* sw2_jc2_strength_slider{};
+    QSpinBox* sw2_jc2_strength_spin{};
+    QSlider* sw2_pro2_strength_slider{};
+    QSpinBox* sw2_pro2_strength_spin{};
+    QCheckBox* sw2_pc_click_map_check{};
 
     Core::HID::HIDCore& hid_core;
 };

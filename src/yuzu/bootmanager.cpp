@@ -15,6 +15,7 @@
 #endif
 
 #include <QtCore/qglobal.h>
+#include "common/joycon2_mouse.h"
 #include "common/settings_enums.h"
 
 #include "qt_common/config/uisettings.h"
@@ -434,9 +435,25 @@ void GRenderWindow::mousePressEvent(QMouseEvent* event) {
     const auto [touch_x, touch_y] = MapToTouchScreen(x, y);
     const auto button = QtButtonToMouseButton(event->button());
 
+    bool pc_jc2_active = false;
+    if (QtCommon::emu_thread != nullptr && isActiveWindow()) {
+        auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
+        if (mouse_hub.ShouldAcceptPcInput()) {
+            pc_jc2_active = true;
+            if (event->button() == Qt::LeftButton) {
+                pc_jc2_buttons |= 1u;
+            } else if (event->button() == Qt::RightButton) {
+                pc_jc2_buttons |= 2u;
+            }
+            mouse_hub.ReportPcDelta(0, 0, pc_jc2_buttons, true);
+        }
+    }
+
     input_subsystem->GetMouse()->PressMouseButton(button);
     input_subsystem->GetMouse()->PressButton(pos.x(), pos.y(), button);
-    input_subsystem->GetMouse()->PressTouchButton(touch_x, touch_y, button);
+    if (!pc_jc2_active) {
+        input_subsystem->GetMouse()->PressTouchButton(touch_x, touch_y, button);
+    }
 
     emit MouseActivity();
 }
@@ -451,15 +468,32 @@ void GRenderWindow::mouseMoveEvent(QMouseEvent* event) {
     const int center_x = width() / 2;
     const int center_y = height() / 2;
 
+    bool pc_jc2_active = false;
+    if (QtCommon::emu_thread != nullptr && isActiveWindow()) {
+        auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
+        if (mouse_hub.ShouldAcceptPcInput()) {
+            pc_jc2_active = true;
+            const s32 dx = has_last_pc_jc2_pos ? (pos.x() - last_pc_jc2_pos.x()) : 0;
+            const s32 dy = has_last_pc_jc2_pos ? (pos.y() - last_pc_jc2_pos.y()) : 0;
+            last_pc_jc2_pos = pos;
+            has_last_pc_jc2_pos = true;
+            mouse_hub.ReportPcDelta(dx, dy, pc_jc2_buttons, true);
+        } else {
+            has_last_pc_jc2_pos = false;
+        }
+    }
+
     input_subsystem->GetMouse()->MouseMove(touch_x, touch_y);
     input_subsystem->GetMouse()->TouchMove(touch_x, touch_y);
-    input_subsystem->GetMouse()->Move(pos.x(), pos.y(), center_x, center_y);
+    if (!pc_jc2_active) {
+        input_subsystem->GetMouse()->Move(pos.x(), pos.y(), center_x, center_y);
+    }
 
-    if (Settings::values.mouse_panning && !Settings::values.mouse_enabled) {
+    if (!pc_jc2_active && Settings::values.mouse_panning && !Settings::values.mouse_enabled) {
         QCursor::setPos(mapToGlobal(QPoint{center_x, center_y}));
     }
 
-    if (Settings::values.mouse_panning && Settings::values.mouse_enabled) {
+    if (!pc_jc2_active && Settings::values.mouse_panning && Settings::values.mouse_enabled) {
         const auto [clamped_mouse_x, clamped_mouse_y] = ClipToTouchScreen(x, y);
         QCursor::setPos(mapToGlobal(QPoint{int(clamped_mouse_x), int(clamped_mouse_y)}));
     }
@@ -471,6 +505,18 @@ void GRenderWindow::mouseMoveEvent(QMouseEvent* event) {
 void GRenderWindow::mouseReleaseEvent(QMouseEvent* event) {
     if (event->source() == Qt::MouseEventSynthesizedBySystem) {
         return;
+    }
+
+    if (event->button() == Qt::LeftButton) {
+        pc_jc2_buttons &= ~1u;
+    } else if (event->button() == Qt::RightButton) {
+        pc_jc2_buttons &= ~2u;
+    }
+    if (QtCommon::emu_thread != nullptr) {
+        auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
+        if (mouse_hub.ShouldAcceptPcInput()) {
+            mouse_hub.ReportPcDelta(0, 0, pc_jc2_buttons, isActiveWindow());
+        }
     }
 
     const auto button = QtButtonToMouseButton(event->button());
@@ -644,6 +690,9 @@ bool GRenderWindow::event(QEvent* event) {
 
 void GRenderWindow::focusOutEvent(QFocusEvent* event) {
     QWidget::focusOutEvent(event);
+    has_last_pc_jc2_pos = false;
+    pc_jc2_buttons = 0;
+    Common::Input::JoyCon2MouseHub::Instance().SetPcWindowActive(false);
     input_subsystem->GetKeyboard()->ReleaseAllKeys();
     input_subsystem->GetTouchScreen()->ReleaseAllTouch();
     input_subsystem->GetMouse()->ReleaseAllButtons();
@@ -871,7 +920,8 @@ void GRenderWindow::showEvent(QShowEvent* event) {
 
 bool GRenderWindow::eventFilter(QObject* object, QEvent* event) {
     if (event->type() == QEvent::HoverMove) {
-        if (Settings::values.mouse_panning || Settings::values.mouse_enabled) {
+        if (Settings::values.mouse_panning || Settings::values.mouse_enabled ||
+            Common::Input::JoyCon2MouseHub::Instance().ShouldAcceptPcInput()) {
             auto* hover_event = static_cast<QMouseEvent*>(event);
             mouseMoveEvent(hover_event);
             return false;

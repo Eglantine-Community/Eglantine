@@ -26,7 +26,14 @@ public:
 
     void Start(const std::string& storage_dir_utf8);
     void Stop();
-    void TriggerActiveScan(uint32_t duration_ms = 6000);
+    void TriggerActiveScan(uint32_t duration_ms = 30000);
+    void StopScan();
+    void SetScanMode(uint32_t mode);
+    bool IsScanning() const;
+    uint32_t GetScanReason() const;
+    uint32_t GetScanRemainingMs(uint64_t now_us) const;
+    bool IsAdapterAvailable() const;
+    bool HasStaleOsPairing() const;
     void WakeRumbleSlot(uint32_t slot_index);
     void WakeAllRumble();
     void SleepAllControllers();
