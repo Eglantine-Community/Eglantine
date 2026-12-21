@@ -1611,6 +1611,136 @@ TEST_CASE("GpuSplit back loop replays inline state entries across published batc
     }
 }
 
+TEST_CASE("Maxwell3D front skips identical store-only index buffer writes",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    constexpr u32 IndexFirst = MAXWELL3D_REG_INDEX(index_buffer.first);
+    constexpr u32 IndexCount = MAXWELL3D_REG_INDEX(index_buffer.count);
+    f.Call(IndexFirst, 7, true);
+    f.Compare();
+    f.slow.dirty.flags.reset();
+    f.fast.dirty.flags.reset();
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    f.fast.FrontCallMethod(f.system, split, IndexFirst, 7, true);
+    REQUIRE(Access::End(split) == 0);
+    f.fast.FrontCallMethod(f.system, split, IndexFirst, 9, true);
+    const u64 changed_end = Access::End(split);
+    REQUIRE(changed_end > 0);
+    f.slow.CallMethod(f.system, IndexFirst, 9, true);
+    f.fast.FrontCallMethod(f.system, split, IndexCount, 5, true);
+    const u64 count_end = Access::End(split);
+    REQUIRE(count_end > changed_end);
+    f.fast.FrontCallMethod(f.system, split, IndexCount, 5, true);
+    REQUIRE(Access::End(split) > count_end);
+    f.slow.CallMethod(f.system, IndexCount, 5, true);
+    f.slow.CallMethod(f.system, IndexCount, 5, true);
+    ExecuteSplit(split);
+    f.Compare();
+}
+
+TEST_CASE("Maxwell3D front skips identical constant buffer binds only in tracked mode",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    constexpr u32 Bind0 = MAXWELL3D_REG_INDEX(bind_groups[0].raw_config);
+    f.Call(CbAddressHigh, 0, true);
+    f.Call(CbAddressLow, 0x2000'0000, true);
+    f.Call(CbSize, 0x100, true);
+    f.Call(ShadowControl, 0, true);
+    f.slow.dirty.flags.reset();
+    f.fast.dirty.flags.reset();
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    const u32 bind = 1 | (3U << 4);
+    f.fast.FrontCallMethod(f.system, split, Bind0, bind, true);
+    const u64 first_end = Access::End(split);
+    REQUIRE(first_end > 0);
+    f.fast.FrontCallMethod(f.system, split, Bind0, bind, true);
+    REQUIRE(Access::End(split) == first_end);
+    f.slow.CallMethod(f.system, Bind0, bind, true);
+    f.slow.CallMethod(f.system, Bind0, bind, true);
+    f.fast.FrontCallMethod(f.system, split, CbSize, 0x200, true);
+    const u64 resized_end = Access::End(split);
+    f.fast.FrontCallMethod(f.system, split, Bind0, bind, true);
+    REQUIRE(Access::End(split) > resized_end);
+    f.slow.CallMethod(f.system, CbSize, 0x200, true);
+    f.slow.CallMethod(f.system, Bind0, bind, true);
+    f.fast.FrontCallMethod(f.system, split, ShadowControl, 2, true);
+    const u64 replay_end = Access::End(split);
+    f.fast.FrontCallMethod(f.system, split, Bind0, bind, true);
+    REQUIRE(Access::End(split) > replay_end);
+    f.slow.CallMethod(f.system, ShadowControl, 2, true);
+    f.slow.CallMethod(f.system, Bind0, bind, true);
+    ExecuteSplit(split);
+    for (size_t stage = 0; stage < f.fast.state.shader_stages.size(); ++stage) {
+        for (size_t slot = 0; slot < Maxwell3D::Regs::MaxConstBuffers; ++slot) {
+            const auto& x = f.fast.state.shader_stages[stage].const_buffers[slot];
+            const auto& y = f.slow.state.shader_stages[stage].const_buffers[slot];
+            CAPTURE(stage, slot);
+            REQUIRE(x.enabled == y.enabled);
+            REQUIRE(x.address == y.address);
+            REQUIRE(x.size == y.size);
+        }
+    }
+}
+
+TEST_CASE("Maxwell3D front inline upload records placed writes with unknown fallback",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    f.system.Initialize();
+    Kernel::KProcess process{f.system.Kernel()};
+    SCOPE_EXIT {
+        f.system.Kernel().UnregisterKernelObject(&process);
+    };
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    constexpr GPUVAddr gpu_address = 0x100000;
+    constexpr DAddr device_address = 0x10000;
+    auto* backing = f.physical.GetPointerFromRaw<u8>(device_address);
+    table.entries.GetAndFault(4).Store(false, Common::PageType::Memory, 1,
+                                     reinterpret_cast<uintptr_t>(backing) - 0x4000);
+    process.GetMemory().SetCurrentPageTable(process);
+    const auto asid = f.device_memory.RegisterProcess(&process.GetMemory());
+    f.device_memory.BindInterface(&f.rasterizer);
+    SCOPE_EXIT {
+        f.device_memory.Unmap(device_address, 0x1000);
+        f.device_memory.UnregisterProcess(asid);
+    };
+    f.device_memory.Map(device_address, 0x4000, 0x1000, asid);
+    f.memory.BindRasterizer(&f.rasterizer);
+    f.memory.Map(gpu_address, device_address, 0x1000, Tegra::PTEKind::PITCH, false);
+    constexpr u32 UploadBase = MAXWELL3D_REG_INDEX(upload);
+    constexpr u32 LineLength = UploadBase + 0;
+    constexpr u32 LineCount = UploadBase + 1;
+    constexpr u32 DestLow = UploadBase + 3;
+    const u32 LaunchDMA = MAXWELL3D_REG_INDEX(launch_dma);
+    const u32 InlineData = MAXWELL3D_REG_INDEX(inline_data);
+    for (auto* engine : {&f.slow, &f.fast}) {
+        engine->CallMethod(f.system, LineLength, 16, true);
+        engine->CallMethod(f.system, LineCount, 1, true);
+        engine->CallMethod(f.system, DestLow, static_cast<u32>(gpu_address), true);
+        engine->CallMethod(f.system, LaunchDMA, 1, true);
+    }
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    f.fast.FrontCallMethod(f.system, split, InlineData, 0x11223344, true);
+    const u64 placed_end = Access::End(split);
+    REQUIRE(placed_end != 0);
+    REQUIRE(split.Writes().LastUnknown() == 0);
+    REQUIRE(split.Writes().LastWriteTo(device_address, device_address + 16) == placed_end);
+
+    VideoCommon::GpuSplit fallback;
+    Access::Initialize(fallback, f.system);
+    f.fast.FrontCallMethod(f.system, fallback, LaunchDMA, 0, true);
+    const u64 non_linear_end = Access::End(fallback);
+    f.fast.FrontCallMethod(f.system, fallback, InlineData, 0x55667788, true);
+    REQUIRE(fallback.Writes().LastUnknown() == Access::End(fallback));
+    REQUIRE(Access::End(fallback) > non_linear_end);
+}
+
 TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]") {
     Fixture f;
     std::vector<std::pair<u32, u32>> stream;

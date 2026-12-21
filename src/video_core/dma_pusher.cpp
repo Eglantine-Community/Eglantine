@@ -823,9 +823,13 @@ void DmaPusher::CallMethod(u32 argument) {
         }
         const auto engine_type = subchannel_type[dma_state.subchannel];
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
+        const bool executable =
+            dma_state.method < subchannel->execution_mask.size() &&
+            subchannel->execution_mask[dma_state.method];
         const auto effect = engine_type == Engines::EngineTypes::MaxwellDMA ||
                                     engine_type == Engines::EngineTypes::Fermi2D
-                                ? VideoCommon::GpuSplit::Effect::Gpu
+                                ? (executable ? VideoCommon::GpuSplit::Effect::Gpu
+                                              : VideoCommon::GpuSplit::Effect::None)
                                 : VideoCommon::GpuSplit::Effect::Unknown;
         SCOPE_EXIT {
             if (writer) {
@@ -894,9 +898,13 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
         }
         const auto engine_type = subchannel_type[dma_state.subchannel];
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
+        const bool executable =
+            dma_state.method < subchannel->execution_mask.size() &&
+            subchannel->execution_mask[dma_state.method];
         const auto effect = engine_type == Engines::EngineTypes::MaxwellDMA ||
                                     engine_type == Engines::EngineTypes::Fermi2D
-                                ? VideoCommon::GpuSplit::Effect::Gpu
+                                ? (executable ? VideoCommon::GpuSplit::Effect::Gpu
+                                              : VideoCommon::GpuSplit::Effect::None)
                                 : VideoCommon::GpuSplit::Effect::Unknown;
         SCOPE_EXIT {
             if (writer) {

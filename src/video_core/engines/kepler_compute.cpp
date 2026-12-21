@@ -3312,12 +3312,15 @@ void KeplerCompute::FrontNoteWrites(VideoCommon::GpuSplit& split, FrontState& fs
         const GPUVAddr address =
             (GPUVAddr{fs.registers[0x6c0] & 0x1ffffff} << 32) | fs.registers[0x6c1];
         const u32 control = fs.registers[0x6c3];
+        if (address == 0 || ((control & 3) != 0 && (control & 3) != 2)) {
+            return;
+        }
         if (!VideoCommon::GpuSplit::AcquireKnownReleaseEnabled()) {
             split.NoteWrite(memory_manager, address, 16, VideoCommon::GpuSplit::WriteKind::Other);
             return;
         }
         const u32 operation = control & 3;
-        const bool payload = address != 0 && (operation == 0 || operation == 2) &&
+        const bool payload = (operation == 0 || operation == 2) &&
                              (control & (1U << 3)) == 0;
         split.NoteRelease(memory_manager, address, (control & (1U << 28)) != 0 ? 4 : 16,
                           fs.registers[0x6c2],
