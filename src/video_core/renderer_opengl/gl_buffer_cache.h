@@ -96,6 +96,9 @@ public:
     void PreCopyBarrier();
     void PostCopyBarrier();
     void Finish();
+    void FinishForHostRead() {
+        Finish();
+    }
 
     void TickFrame(Common::SlotVector<Buffer>&) noexcept {}
 

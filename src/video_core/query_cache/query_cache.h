@@ -28,6 +28,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/rasterizer_download_area.h"
 #include "video_core/query_cache/bank_base.h"
 #include "video_core/query_cache/query_base.h"
 #include "video_core/query_cache/query_cache_base.h"
@@ -277,7 +278,9 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     if constexpr (requires { impl->runtime.InvalidateHostQuery(cpu_addr); }) {
         impl->runtime.InvalidateHostQuery(cpu_addr);
     }
+    const u64 report_size = has_timestamp ? 16 : 4;
     if (!is_fence && !Settings::IsGPULevelHigh() && counter_type == QueryType::Payload) {
+        FinishReads(cpu_addr, report_size);
         if (has_timestamp) {
             const u64 timestamp = impl->gpu.GetTicks();
             const u64 value = static_cast<u64>(payload);
@@ -295,6 +298,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     if (is_fence) {
         query->flags |= QueryFlagBits::IsFence;
     }
+    query->report_noted = impl->rasterizer.NoteReportPending(cpu_addr, report_size);
     QueryLocation query_location{};
     query_location.stream_id.Assign(static_cast<u32>(streamer_id));
     query_location.query_id.Assign(static_cast<u32>(new_query_id));
@@ -317,6 +321,14 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
                                                                      std::memory_order_release);
             }
         } const settle{settle_slot};
+        SCOPE_EXIT {
+            if (query_base->report_noted) {
+                query_base->report_noted = false;
+                impl->rasterizer.FinishReport(
+                    query_base->guest_address,
+                    True(query_base->flags & QueryFlagBits::HasTimestamp) ? 16 : 4);
+            }
+        };
         std::unique_lock result_lock{cache_mutex, std::defer_lock};
         if (HostQueryReadbackEnabled()) {
             result_lock.lock();
@@ -342,6 +354,8 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         query_base->value += op_streamer->GetAmendValue();
         op_streamer->SetAccumulationValue(query_base->value);
         const DAddr query_cpu_addr = query_base->guest_address;
+        FinishReads(query_cpu_addr,
+                    True(query_base->flags & QueryFlagBits::HasTimestamp) ? 16 : 4);
         const bool write_result = !HostQueryReadbackEnabled() ||
             False(query_base->flags &
                   (QueryFlagBits::IsHostReadPublished | QueryFlagBits::IsRewritten));
@@ -667,6 +681,8 @@ bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLo
     }
     if (True(query_base->flags & QueryFlagBits::IsFinalValueSynced) &&
         False(query_base->flags & QueryFlagBits::IsGuestSynced)) {
+        FinishReads(query_base->guest_address,
+                    True(query_base->flags & QueryFlagBits::HasTimestamp) ? 8 : 4);
         auto* ptr = impl->device_memory.template GetPointer<u8>(query_base->guest_address);
         if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
             std::memcpy(ptr, &query_base->value, sizeof(query_base->value));
@@ -678,6 +694,13 @@ bool QueryCacheBase<Traits>::SemiFlushQueryDirty(QueryCacheBase<Traits>::QueryLo
     }
     return True(query_base->flags & QueryFlagBits::IsHostManaged) &&
            False(query_base->flags & QueryFlagBits::IsGuestSynced);
+}
+
+template <typename Traits>
+void QueryCacheBase<Traits>::FinishReads(DAddr address, size_t size) {
+    if (VideoCore::ReadDownloadsMayCover(address, size)) {
+        impl->rasterizer.FinishRead(address, size);
+    }
 }
 
 template <typename Traits>
