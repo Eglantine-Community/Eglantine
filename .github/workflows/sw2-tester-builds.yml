@@ -1,0 +1,76 @@
+name: sw2-tester-builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feat/sw2-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sw2-tester-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 (.zip)
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      sha: ${{ github.sha }}
+      version: "sw2-${{ github.ref_name }}"
+      display: "Switch 2 Tester (${{ github.ref_name }})"
+      refspec: ${{ github.ref_name }}
+      tag: "sw2-${{ github.run_number }}"
+      release: false
+      nightly: true
+      pgo: none
+
+  linux:
+    name: Linux x86_64 (.AppImage)
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      sha: ${{ github.sha }}
+      version: "sw2-${{ github.ref_name }}"
+      display: "Switch 2 Tester (${{ github.ref_name }})"
+      refspec: ${{ github.ref_name }}
+      tag: "sw2-${{ github.run_number }}"
+      release: false
+      nightly: true
+      arch: x86_64
+      pgo: none
+
+  macos:
+    name: macOS arm64 (.dmg)
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      sha: ${{ github.sha }}
+      version: "sw2-${{ github.ref_name }}"
+      display: "Switch 2 Tester (${{ github.ref_name }})"
+      refspec: ${{ github.ref_name }}
+      tag: "sw2-${{ github.run_number }}"
+      release: false
+      nightly: true
+      runner: macos-26
+
+  summary:
+    name: Tester Build Summary
+    needs: [windows, linux, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write summary
+        shell: bash
+        run: |
+          {
+            echo "## Switch 2 Native Controller Tester Builds"
+            echo ""
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Branch: \`${GITHUB_REF_NAME}\`"
+            echo "- Artifacts uploaded for Windows x64 (\`.zip\`), Linux x86_64 (\`.AppImage\` + \`.tar.gz\` + \`72-eglantine-input.rules\`), and macOS arm64 (\`.dmg\` + \`.zip\`)."
+            echo ""
+            echo "### Credits & Compliance"
+            echo "- Built on Eglantine (\`nx2-experimental\`)."
+            echo "- Includes VTX-HLE by Vortex727 (https://github.com/Vortex727/FUKKO)."
+          } >> "$GITHUB_STEP_SUMMARY"

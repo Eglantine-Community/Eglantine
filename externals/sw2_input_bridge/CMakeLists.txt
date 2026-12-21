@@ -31,24 +31,20 @@ if (WIN32)
     )
     add_dependencies(sw2_input_bridge_core sw2_input_bridge_rust_build)
 else()
-    if (APPLE)
-        set(SW2_RUST_SO "${SW2_RUST_TARGET_DIR}/release/libsw2_input_bridge_core.dylib")
-    else()
-        set(SW2_RUST_SO "${SW2_RUST_TARGET_DIR}/release/libsw2_input_bridge_core.so")
-    endif()
+    set(SW2_RUST_ARCHIVE "${SW2_RUST_TARGET_DIR}/release/libsw2_input_bridge_core.a")
     add_custom_command(
-        OUTPUT "${SW2_RUST_SO}"
+        OUTPUT "${SW2_RUST_ARCHIVE}"
         COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${SW2_RUST_TARGET_DIR}"
             "${SW2_CARGO_EXECUTABLE}" build --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
         DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs"
-        COMMENT "Building sw2_input_bridge_core Rust cdylib"
+        COMMENT "Building sw2_input_bridge_core Rust staticlib"
         VERBATIM
     )
-    add_custom_target(sw2_input_bridge_rust_build DEPENDS "${SW2_RUST_SO}")
-    add_library(sw2_input_bridge_core SHARED IMPORTED GLOBAL)
-    set_target_properties(sw2_input_bridge_core PROPERTIES IMPORTED_LOCATION "${SW2_RUST_SO}")
+    add_custom_target(sw2_input_bridge_rust_build DEPENDS "${SW2_RUST_ARCHIVE}")
+    add_library(sw2_input_bridge_core STATIC IMPORTED GLOBAL)
+    set_target_properties(sw2_input_bridge_core PROPERTIES IMPORTED_LOCATION "${SW2_RUST_ARCHIVE}")
     add_dependencies(sw2_input_bridge_core sw2_input_bridge_rust_build)
 endif()
 
@@ -66,6 +62,20 @@ if (WIN32)
         platform/win/sw2_win_hci.h
         platform/win/sw2_win_usb.cpp
         platform/win/sw2_win_usb.h
+    )
+elseif (APPLE)
+    list(APPEND SW2_BRIDGE_SOURCES
+        platform/macos/sw2_mac_ble.h
+        platform/macos/sw2_mac_ble.mm
+        platform/posix/sw2_posix_usb.cpp
+        platform/posix/sw2_posix_usb.h
+    )
+elseif (UNIX)
+    list(APPEND SW2_BRIDGE_SOURCES
+        platform/linux/sw2_linux_ble.cpp
+        platform/linux/sw2_linux_ble.h
+        platform/posix/sw2_posix_usb.cpp
+        platform/posix/sw2_posix_usb.h
     )
 endif()
 
@@ -89,6 +99,33 @@ if (WIN32)
         ntdll
         advapi32
     )
+    if (ENABLE_LIBUSB AND TARGET libusb::usb)
+        target_link_libraries(sw2_input_bridge PRIVATE libusb::usb)
+        target_compile_definitions(sw2_input_bridge PRIVATE SW2_ENABLE_LIBUSB)
+    endif()
+elseif (APPLE)
+    set_source_files_properties(platform/macos/sw2_mac_ble.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    find_library(SW2_COREBLUETOOTH_FRAMEWORK CoreBluetooth REQUIRED)
+    find_library(SW2_FOUNDATION_FRAMEWORK Foundation REQUIRED)
+    target_link_libraries(sw2_input_bridge PRIVATE
+        "${SW2_COREBLUETOOTH_FRAMEWORK}"
+        "${SW2_FOUNDATION_FRAMEWORK}"
+    )
+    if (ENABLE_LIBUSB AND TARGET libusb::usb)
+        target_link_libraries(sw2_input_bridge PRIVATE libusb::usb)
+        target_compile_definitions(sw2_input_bridge PRIVATE SW2_ENABLE_LIBUSB)
+    endif()
+elseif (UNIX)
+    find_package(PkgConfig QUIET)
+    if (PkgConfig_FOUND)
+        pkg_check_modules(SW2_DBUS QUIET dbus-1)
+        if (SW2_DBUS_FOUND)
+            target_include_directories(sw2_input_bridge PRIVATE ${SW2_DBUS_INCLUDE_DIRS})
+            target_link_libraries(sw2_input_bridge PRIVATE ${SW2_DBUS_LIBRARIES})
+            target_compile_definitions(sw2_input_bridge PRIVATE SW2_ENABLE_DBUS)
+        endif()
+    endif()
+    target_link_libraries(sw2_input_bridge PRIVATE pthread dl m)
     if (ENABLE_LIBUSB AND TARGET libusb::usb)
         target_link_libraries(sw2_input_bridge PRIVATE libusb::usb)
         target_compile_definitions(sw2_input_bridge PRIVATE SW2_ENABLE_LIBUSB)

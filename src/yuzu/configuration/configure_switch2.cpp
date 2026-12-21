@@ -181,10 +181,12 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     devices_layout->addLayout(dev_btn_row);
 
     auto* power_backend_form = new QFormLayout;
+#ifdef _WIN32
     ble_backend_combo = new QComboBox;
     ble_backend_combo->addItems({tr("Standard WinRT (No Driver)"),
                                  tr("WinUSB Direct HCI (133 Hz Spare CSR8510 Dongle)")});
     power_backend_form->addRow(tr("Windows BLE Backend:"), ble_backend_combo);
+#endif
 
     auto* sleep_row = new QHBoxLayout;
     sleep_on_exit_check = new QCheckBox(tr("Sleep Controllers on Exit / PC Sleep"));
@@ -390,7 +392,10 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
 
     const auto live_apply = [this] { ApplyConfiguration(); };
     connect(auto_connect_check, &QCheckBox::toggled, this, live_apply);
-    connect(ble_backend_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
+    if (ble_backend_combo != nullptr) {
+        connect(ble_backend_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+                live_apply);
+    }
     connect(sleep_on_exit_check, &QCheckBox::toggled, this, live_apply);
     connect(inactivity_sleep_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             live_apply);
@@ -462,8 +467,10 @@ void ConfigureSwitch2::LoadConfiguration() {
     QSignalBlocker b23(pro2_gain_spin);
 
     auto_connect_check->setChecked(Settings::values.sw2_auto_connect.GetValue());
-    ble_backend_combo->setCurrentIndex(
-        std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1));
+    if (ble_backend_combo != nullptr) {
+        ble_backend_combo->setCurrentIndex(
+            std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1));
+    }
     sleep_on_exit_check->setChecked(Settings::values.sw2_sleep_on_exit.GetValue());
     const int inact = Settings::values.sw2_inactivity_sleep_min.GetValue();
     const int inact_idx = (inact <= 0) ? 0 : (inact <= 5) ? 1 : (inact <= 10) ? 2 : (inact <= 15) ? 3 : 4;
@@ -515,7 +522,9 @@ void ConfigureSwitch2::LoadConfiguration() {
 
 void ConfigureSwitch2::ApplyConfiguration() {
     Settings::values.sw2_auto_connect.SetValue(auto_connect_check->isChecked());
-    Settings::values.sw2_ble_backend.SetValue(ble_backend_combo->currentIndex());
+    if (ble_backend_combo != nullptr) {
+        Settings::values.sw2_ble_backend.SetValue(ble_backend_combo->currentIndex());
+    }
     Settings::values.sw2_sleep_on_exit.SetValue(sleep_on_exit_check->isChecked());
     static constexpr std::array<int, 5> kInactivityMinutes{0, 5, 10, 15, 30};
     Settings::values.sw2_inactivity_sleep_min.SetValue(
@@ -557,7 +566,9 @@ void ConfigureSwitch2::ApplyConfiguration() {
 
 void ConfigureSwitch2::RestoreDefaults() {
     auto_connect_check->setChecked(true);
-    ble_backend_combo->setCurrentIndex(0);
+    if (ble_backend_combo != nullptr) {
+        ble_backend_combo->setCurrentIndex(0);
+    }
     sleep_on_exit_check->setChecked(true);
     inactivity_sleep_combo->setCurrentIndex(3);
     mouse_enabled_check->setChecked(true);
@@ -613,9 +624,16 @@ void ConfigureSwitch2::RefreshLiveDevices() {
             i, 0,
             new QTableWidgetItem(
                 QStringLiteral("P%1 %2").arg(d.port + 1).arg(QString::fromStdString(d.name))));
+#ifdef __APPLE__
+        const QString ble_label = tr("CoreBluetooth");
+#elif defined(__linux__)
+        const QString ble_label = tr("BlueZ");
+#else
+        const QString ble_label = tr("BLE");
+#endif
         const QString tr_str = (d.transport == SW2_TRANSPORT_USB)             ? tr("USB")
                                : (d.transport == SW2_TRANSPORT_BLE_WINUSB_HCI) ? tr("WinUSB HCI")
-                                                                               : tr("BLE");
+                                                                               : ble_label;
         devices_table->setItem(i, 1, new QTableWidgetItem(tr_str));
         devices_table->setItem(i, 2,
                                new QTableWidgetItem(QString::number(d.polling_hz, 'f', 1)));

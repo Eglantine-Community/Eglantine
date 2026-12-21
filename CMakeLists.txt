@@ -92,6 +92,7 @@ if (YUZU_STATIC_ROOM)
     set(BUILD_TESTING OFF)
     set(ENABLE_WEB_SERVICE OFF)
     set(ENABLE_LIBUSB OFF)
+    set(ENABLE_SW2_NATIVE_CONTROLLERS OFF)
 
     set(Boost_USE_STATIC_LIBS ON)
     set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
@@ -255,7 +256,7 @@ option(YUZU_USE_BUNDLED_SDL3 "Download bundled SDL3 build" ${EXT_DEFAULT})
 
 option(ENABLE_RENHDRUM "Play controller vibration through RenHDrum when renhdrum.dll is present" ON)
 cmake_dependent_option(ENABLE_SW2_NATIVE_CONTROLLERS
-    "Enable built-in native Switch 2 BLE/USB controller and HD Rumble 2 driver" ON "WIN32" OFF)
+    "Enable built-in native Switch 2 BLE/USB controller and HD Rumble 2 driver" ON "(WIN32 AND NOT MINGW) OR LINUX OR APPLE" OFF)
 cmake_dependent_option(RENHDRUM_SDL_PATCHES
     "Build SDL3 from source with RenHDrum's HD Rumble transport patches" OFF "ENABLE_RENHDRUM" OFF)
 if (RENHDRUM_SDL_PATCHES AND YUZU_USE_BUNDLED_SDL3)
@@ -295,7 +296,7 @@ option(YUZU_LEGACY "Apply patches that improve compatibility with older GPUs (e.
 
 option(NIGHTLY_BUILD "Use Nightly qualifiers in the update checker and build metadata" OFF)
 
-set(EGLANTINE_UPDATE_REPO "Eglantine-Community/Eglantine" CACHE STRING "GitHub owner/name repository the update checker reads releases from")
+set(EGLANTINE_UPDATE_REPO "mrformaggio005/Eglantine-BLE-switch-2-controllers-mouse-mode-hd-rumble-2" CACHE STRING "GitHub owner/name repository the update checker reads releases from")
 set(EGLANTINE_RELEASE_PLATFORM "" CACHE STRING "Release asset platform of this build, e.g. windows-x86_64, linux-aarch64-pgo, macos-arm64")
 set(EGLANTINE_FOLLOW_BRANCH "" CACHE STRING "Branch of the update repository this build follows for tester builds; set by CI branch builds")
 
@@ -526,7 +527,7 @@ endfunction()
 
 
 if (APPLE)
-    foreach(fw Carbon Metal Cocoa IOKit CoreVideo CoreMedia Security UniformTypeIdentifiers Foundation)
+    foreach(fw Carbon Metal Cocoa IOKit CoreBluetooth CoreVideo CoreMedia Security UniformTypeIdentifiers Foundation)
         find_library(${fw}_LIBRARY ${fw} REQUIRED)
         list(APPEND PLATFORM_LIBRARIES ${${fw}_LIBRARY})
     endforeach()

@@ -54,7 +54,7 @@ permissions:
 # lying around. Users can still drop a different renhdrum.dll next to eglantine.exe, or point
 # RENHDRUM_LIBRARY at one.
 env:
-  RENHDRUM_VERSION: v0.5.0
+  RENHDRUM_VERSION: v0.8.0
 
 jobs:
   msvc:
@@ -137,6 +137,9 @@ jobs:
           Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'sccache')
           $bin = (Get-ChildItem -Recurse -Filter sccache.exe (Join-Path $env:RUNNER_TEMP 'sccache')).DirectoryName
           $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Install Rust on Windows
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Install Vulkan SDK on Windows
         shell: pwsh
@@ -230,7 +233,7 @@ jobs:
       - name: Package Windows binary
         shell: pwsh
         run: |
-          foreach ($exe in 'eglantine.exe', 'eden-cli.exe') {
+          foreach ($exe in 'eglantine.exe', 'eden-cli.exe', 'sw2_input_bridge_core.dll') {
             if (-not (Test-Path "build/release/bin/$exe")) {
               throw "build/release/bin/$exe was not produced"
             }
