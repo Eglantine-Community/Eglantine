@@ -1143,15 +1143,16 @@ private:
     std::vector<std::pair<BufferRef, u64>> storage_texel_writes;
     std::vector<std::pair<BufferRef, u64>> uniform_texel_reads;
     std::vector<std::pair<u64, u64>> storage_texel_written;
-    std::map<u64, u64> storage_texel_ranges;
+    std::map<u64, u64> gpu_write_ranges;
     u64 storage_texel_views_seq{~u64{0}};
     [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
                                                    u64& bytes, u64& guest,
                                                    VkFormatFeatureFlags feature);
-    [[nodiscard]] bool StorageTexelWritten(u64 begin, u64 bytes) const;
-    [[nodiscard]] bool StorageTexelRunsWritten(const Texture& texture, u64 guest,
+    [[nodiscard]] bool GpuWritten(u64 begin, u64 bytes) const;
+    [[nodiscard]] bool TexelBufferGpuWritten(const Texture& texture) const;
+    [[nodiscard]] bool GpuWrittenRuns(const Texture& texture, u64 guest,
                                                u64 bytes) const;
-    void NoteStorageTexelWrite(u64 guest, u64 bytes);
+    void NoteGpuWrite(u64 guest, u64 bytes);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
 

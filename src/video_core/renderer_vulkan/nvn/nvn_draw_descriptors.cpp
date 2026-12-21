@@ -1945,29 +1945,21 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     note(DescReason::TexelBuffer);
                 }
                 VkBufferView view = VK_NULL_HANDLE;
-                if (is_buffer && !storage_texel_ranges.empty()) {
+                if (is_buffer && !gpu_write_ranges.empty() && TexelBufferGpuWritten(*texture)) {
                     BufferRef ref;
                     u64 bytes = 0;
                     u64 guest = 0;
                     const VkBufferView pool_view =
                         PoolTexelBufferView(texture.get(), ref, bytes, guest,
                                             VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT);
-                    const bool written =
-                        ref.pool != nullptr
-                            ? StorageTexelWritten(ref.pool->address + ref.pool_offset, bytes)
-                            : guest != 0 && (StorageTexelWritten(guest, bytes) ||
-                                             StorageTexelRunsWritten(*texture, guest, bytes));
-                    if (written) {
-                        if (pool_view == VK_NULL_HANDLE) {
-                            ++counters.descriptors_unsupported;
-                            host->HostUnsupported(
-                                "Draw", "a texture buffer a storage texel buffer wrote could not "
-                                        "be viewed in its pool");
-                            return false;
-                        }
-                        view = pool_view;
-                        uniform_texel_reads.push_back({ref, bytes});
+                    if (pool_view == VK_NULL_HANDLE) {
+                        ++counters.descriptors_unsupported;
+                        host->HostUnsupported(
+                            "Draw", "a texture buffer the GPU wrote could not be viewed in its pool");
+                        return false;
                     }
+                    view = pool_view;
+                    uniform_texel_reads.push_back({ref, bytes});
                 }
                 if (view == VK_NULL_HANDLE) {
                     view = TexelBufferView(is_buffer ? texture.get() : nullptr);
@@ -2033,7 +2025,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                               false, false, ref.direct_imported);
             }
             for (const auto& [guest, bytes] : storage_texel_written) {
-                NoteStorageTexelWrite(guest, bytes);
+                NoteGpuWrite(guest, bytes);
             }
             break;
         }
@@ -2148,7 +2140,24 @@ VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef&
     return handle;
 }
 
-bool DrawContext::StorageTexelRunsWritten(const Texture& texture, u64 guest, u64 bytes) const {
+bool DrawContext::TexelBufferGpuWritten(const Texture& texture) const {
+    const VC::TextureDesc& desc = texture.desc;
+    const u64 bytes = u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture.host.pixel_format);
+    const auto it = impl.pools.find(desc.pool_serial);
+    if (it == impl.pools.end() || bytes == 0 || desc.pool_offset >= it->second->size ||
+        bytes > it->second->size - desc.pool_offset) {
+        return false;
+    }
+    const u64 guest = it->second->address + desc.pool_offset;
+    Pool* pool = nullptr;
+    u64 offset = 0;
+    if (impl.ResolveBuffer(guest, bytes, pool, offset) && pool != nullptr) {
+        return GpuWritten(pool->address + offset, bytes);
+    }
+    return GpuWritten(guest, bytes) || GpuWrittenRuns(texture, guest, bytes);
+}
+
+bool DrawContext::GpuWrittenRuns(const Texture& texture, u64 guest, u64 bytes) const {
     const auto pool = impl.pools.find(texture.desc.pool_serial);
     if (pool == impl.pools.end() || !pool->second->IsVirtual()) {
         return false;
@@ -2160,7 +2169,7 @@ bool DrawContext::StorageTexelRunsWritten(const Texture& texture, u64 guest, u64
         Pool* run = nullptr;
         u64 run_offset = 0;
         if (impl.ResolveBuffer(address, length, run, run_offset) && run != nullptr &&
-            StorageTexelWritten(run->address + run_offset, length)) {
+            GpuWritten(run->address + run_offset, length)) {
             return true;
         }
         offset += length;
@@ -2168,31 +2177,31 @@ bool DrawContext::StorageTexelRunsWritten(const Texture& texture, u64 guest, u64
     return false;
 }
 
-bool DrawContext::StorageTexelWritten(u64 begin, u64 bytes) const {
-    auto it = storage_texel_ranges.lower_bound(begin + bytes);
-    if (it == storage_texel_ranges.begin()) {
+bool DrawContext::GpuWritten(u64 begin, u64 bytes) const {
+    auto it = gpu_write_ranges.lower_bound(begin + bytes);
+    if (it == gpu_write_ranges.begin()) {
         return false;
     }
     --it;
     return it->second > begin;
 }
 
-void DrawContext::NoteStorageTexelWrite(u64 guest, u64 bytes) {
+void DrawContext::NoteGpuWrite(u64 guest, u64 bytes) {
     u64 begin = guest;
     u64 end = guest + bytes;
-    auto it = storage_texel_ranges.upper_bound(begin);
-    if (it != storage_texel_ranges.begin()) {
+    auto it = gpu_write_ranges.upper_bound(begin);
+    if (it != gpu_write_ranges.begin()) {
         const auto previous = std::prev(it);
         if (previous->second >= begin) {
             it = previous;
         }
     }
-    while (it != storage_texel_ranges.end() && it->first <= end) {
+    while (it != gpu_write_ranges.end() && it->first <= end) {
         begin = (std::min)(begin, it->first);
         end = (std::max)(end, it->second);
-        it = storage_texel_ranges.erase(it);
+        it = gpu_write_ranges.erase(it);
     }
-    storage_texel_ranges.emplace(begin, end);
+    gpu_write_ranges.emplace(begin, end);
 }
 
 VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
