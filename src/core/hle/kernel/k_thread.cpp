@@ -229,6 +229,7 @@ namespace Kernel {
         } else {
             ResetThreadContext64(m_thread_context, GetInteger(user_stack_top), GetInteger(func), arg);
         }
+        m_context_gen.fetch_add(1, std::memory_order_release);
 
         StackParameters& sp = this->GetStackParameters();
         sp.cur_thread = this;
@@ -427,10 +428,11 @@ namespace Kernel {
             }
         }
 
-        KScopedSchedulerLock sl{kernel};
-
-        m_signaled = true;
-        KSynchronizationObject::NotifyAvailable(kernel);
+        {
+            KScopedSchedulerLock sl{kernel};
+            m_signaled = true;
+            KSynchronizationObject::NotifyAvailable(kernel);
+        }
 
         this->Close(kernel);
     }

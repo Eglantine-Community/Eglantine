@@ -114,6 +114,16 @@ public:
         return cycle_count;
     }
 
+    static constexpr u8 FlagHasPolyfill = 1U << 0;
+    static constexpr u8 FlagHasDcOp = 1U << 1;
+
+    inline bool HasPolyfill() const noexcept {
+        return (ir_flags & FlagHasPolyfill) != 0;
+    }
+    inline bool HasDcOp() const noexcept {
+        return (ir_flags & FlagHasDcOp) != 0;
+    }
+
     boost::container::static_vector<Inst, 30> inlined_inst;
     instruction_list_type instructions;
     boost::container::stable_vector<boost::container::static_vector<Inst, 32>> pooled_inst;
@@ -121,6 +131,8 @@ public:
     LocationDescriptor location;
     LocationDescriptor end_location;
     Cond cond = Cond::AL;
+    u16 pooled_slab_idx = 0;
+    u8 ir_flags = 0;
     Term::Terminal terminal = std::monostate{};
     size_t cond_failed_cycle_count = 0;
     size_t cycle_count = 0;

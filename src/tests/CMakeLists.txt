@@ -14,7 +14,9 @@ add_executable(tests
     common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
+    core/kernel_finish_termination.cpp
     core/vfs_vector.cpp
+    core/vfs_real_io.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
@@ -67,16 +69,19 @@ add_executable(tests
     common/range_map.cpp
     common/range_set_subtract.cpp
     common/ring_buffer.cpp
+    common/spin_recursive_mutex.cpp
     common/scratch_buffer.cpp
     common/slot_vector.cpp
     common/undefined_fix.cpp
     common/unique_function.cpp
     common/zstd_compression.cpp
     core/core_timing.cpp
+    core/host_wait_margin.cpp
     core/font_merge.cpp
     core/ldn.cpp
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
+    core/nca_lazy_sections.cpp
     core/ncz_decompressor.cpp
     core/savestate_result.cpp
     core/savestate_svci_command.cpp
@@ -260,7 +265,7 @@ if (ENABLE_SCARLETNX)
 endif()
 
 if (ARCHITECTURE_x86_64)
-    target_sources(tests PRIVATE core/dynarmic.cpp)
+    target_sources(tests PRIVATE core/dynarmic.cpp core/dynarmic_ir.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
 

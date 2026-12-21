@@ -21,6 +21,7 @@
 #include "common/intrusive_list.h"
 
 #include "common/intrusive_red_black_tree.h"
+#include "common/progress_counter.h"
 #include "common/scratch_buffer.h"
 #include "core/arm/arm_interface.h"
 #include "core/hle/kernel/k_affinity_mask.h"
@@ -53,6 +54,20 @@ class KernelCore;
 class KProcess;
 class KScheduler;
 class KThreadQueue;
+
+class ThreadContextGuard {
+public:
+    bool try_lock() noexcept {
+        return !m_locked.exchange(true, std::memory_order_acquire);
+    }
+
+    void unlock() noexcept {
+        m_locked.store(false, std::memory_order_release);
+    }
+
+private:
+    std::atomic<bool> m_locked{};
+};
 
 using KThreadFunction = KProcessAddress;
 
@@ -237,16 +252,22 @@ public:
 
     void SetTpidrEl0(u64 value) {
         m_thread_context.tpidr = value;
+        m_context_gen.fetch_add(1, std::memory_order_release);
     }
 
     void CloneFpuStatus(KernelCore& kernel);
 
     Svc::ThreadContext& GetContext() {
+        m_context_gen.fetch_add(1, std::memory_order_release);
         return m_thread_context;
     }
 
     const Svc::ThreadContext& GetContext() const {
         return m_thread_context;
+    }
+
+    u64 GetContextGen() const noexcept {
+        return m_context_gen.load(std::memory_order_acquire);
     }
 
     std::shared_ptr<Common::Fiber>& GetHostContext();
@@ -950,7 +971,8 @@ private:
     bool m_resource_limit_release_hint{};
     bool m_is_kernel_address_key{};
     StackParameters m_stack_parameters{};
-    std::mutex m_context_guard{};
+    ThreadContextGuard m_context_guard{};
+    std::atomic<u64> m_context_gen{1};
 
     std::shared_ptr<Common::Fiber> m_host_context{};
     ThreadType m_thread_type{};

@@ -6,7 +6,10 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -14,13 +17,16 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <openssl/evp.h>
+#include <zstd.h>
+#include <zstd_errors.h>
 
 #include "common/zstd_compression.h"
 #include "core/file_sys/nup_container.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 
-namespace {
+// Ported from https://github.com/zortos293/Lichii/commit/b49273aba88e9d12b6a73f1b6f9b41afd3c5af1b
 
+namespace {
 namespace fs = std::filesystem;
 using FileSys::NupContainer;
 
@@ -138,7 +144,7 @@ FileSys::VirtualFile Backing(std::vector<u8> bytes) {
     return std::make_shared<FileSys::VectorVfsFile>(std::move(bytes));
 }
 
-[[maybe_unused]] bool ReadMatches(const FileSys::VirtualFile& file, const std::vector<u8>& content,
+bool ReadMatches(const FileSys::VirtualFile& file, const std::vector<u8>& content,
                  std::size_t offset, std::size_t length) {
     std::vector<u8> buffer(length);
     const std::size_t expected =
@@ -148,7 +154,7 @@ FileSys::VirtualFile Backing(std::vector<u8> bytes) {
                       content.begin() + static_cast<std::ptrdiff_t>(offset));
 }
 
-[[maybe_unused]] std::size_t DirectoryBytes(const fs::path& dir) {
+std::size_t DirectoryBytes(const fs::path& dir) {
     std::size_t total = 0;
     for (const auto& entry : fs::directory_iterator(dir)) {
         std::ifstream stream{entry.path(), std::ios::binary | std::ios::ate};
@@ -157,6 +163,465 @@ FileSys::VirtualFile Backing(std::vector<u8> bytes) {
     return total;
 }
 
+#if defined(_WIN32) || defined(__linux__)
+std::size_t SpillBytes(const fs::path& dir) {
+    std::size_t total = DirectoryBytes(dir);
+#ifdef __linux__
+    std::error_code ec;
+    const auto prefix = fs::canonical(dir, ec).string();
+    for (const auto& fd : fs::directory_iterator("/proc/self/fd", ec)) {
+        const auto target = fs::read_symlink(fd.path(), ec).string();
+        if (target.starts_with(prefix) && target.ends_with(" (deleted)")) {
+            const auto size = fs::file_size(fd.path(), ec);
+            total += ec ? 0 : static_cast<std::size_t>(size);
+        }
+    }
+#endif
+    return total;
+}
+#endif
+
+std::vector<u8> LargeFrame(u64 size) {
+    std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD,
+                          0x80,
+                          (17 - 10) << 3};
+    for (int i = 0; i < 4; ++i) {
+        frame.push_back(static_cast<u8>(size >> (8 * i)));
+    }
+    u64 left = size;
+    bool raw = true;
+    while (left != 0) {
+        const u64 block = std::min<u64>(left, raw ? 127 * 1024 : 128 * 1024);
+        left -= block;
+        const u32 header =
+            static_cast<u32>(block << 3) | (raw ? 0 : 1 << 1) | (left == 0 ? 1 : 0);
+        frame.push_back(static_cast<u8>(header));
+        frame.push_back(static_cast<u8>(header >> 8));
+        frame.push_back(static_cast<u8>(header >> 16));
+        if (raw) {
+            frame.insert(frame.end(), static_cast<std::size_t>(block), u8{0x5A});
+        } else {
+            frame.push_back(0);
+        }
+        raw = false;
+    }
+    return frame;
+}
+
+std::vector<u8> RleFrame(u8 fill, std::size_t size, int window_log) {
+    std::vector<u8> frame{0x28, 0xB5, 0x2F, 0xFD,
+                          0x80,
+                          static_cast<u8>((window_log - 10) << 3)};
+    for (int i = 0; i < 4; ++i) {
+        frame.push_back(static_cast<u8>(size >> (8 * i)));
+    }
+    std::size_t left = size;
+    do {
+        const std::size_t block = std::min<std::size_t>(left, 128 * 1024);
+        left -= block;
+        const u32 header = static_cast<u32>(block << 3) | (1 << 1) | (left == 0 ? 1 : 0);
+        frame.push_back(static_cast<u8>(header));
+        frame.push_back(static_cast<u8>(header >> 8));
+        frame.push_back(static_cast<u8>(header >> 16));
+        frame.push_back(fill);
+    } while (left != 0);
+    return frame;
+}
+}
+
+TEST_CASE("NUP spill budget scales with the container and saturates",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+    STATIC_REQUIRE(NupContainer::SpillBudget(0) == 2 * GiB);
+    STATIC_REQUIRE(NupContainer::SpillBudget(GiB) == 18 * GiB);
+    STATIC_REQUIRE(NupContainer::SpillBudget(~u64{0}) == ~u64{0});
+    STATIC_REQUIRE(NupContainer::SpillBudget(~u64{0} / 16) == ~u64{0});
+}
+
+namespace {
+#if defined(_WIN32) || defined(__linux__)
+constexpr bool CountsSpillBytes = true;
+std::size_t SpillBytesOrZero(const fs::path& dir) {
+    return SpillBytes(dir);
+}
+#else
+constexpr bool CountsSpillBytes = false;
+std::size_t SpillBytesOrZero(const fs::path&) {
+    return 0;
+}
+#endif
+
+template <u64 Free>
+struct ReportedFreeSpace {
+    ReportedFreeSpace() {
+        NupContainer::SetFreeSpaceProviderForTest(
+            [](const fs::path&) -> std::optional<u64> { return Free; });
+    }
+    ~ReportedFreeSpace() {
+        NupContainer::SetFreeSpaceProviderForTest(nullptr);
+    }
+};
+}
+
+TEST_CASE("A spilled NUP member past the container's spill budget fails to read",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+
+    const std::vector<Member> members{{LargeFrame(3 * GiB), 3 * GiB, 1, "Huge.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(3 * GiB > NupContainer::SpillBudget(bytes.size()));
+
+    const ReportedFreeSpace<u64{1} << 50> reported;
+    TempDir t;
+    NupContainer nup{Backing(bytes), 64 << 10, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    const auto file = nup.OpenFile(0);
+    std::vector<u8> buffer(4096);
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        CHECK(file->Read(buffer.data(), buffer.size(), 0) == 0);
+    }
+    if constexpr (CountsSpillBytes) {
+        CHECK(SpillBytesOrZero(t.path) == 0);
+    }
+}
+
+TEST_CASE("Spilled NUP members share the container's spill budget",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 Size = u64{3} << 29;
+    const std::vector<Member> members{{LargeFrame(Size), Size, 1, "A.bin"},
+                                      {LargeFrame(Size), Size, 1, "B.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(Size <= NupContainer::SpillBudget(bytes.size()));
+    REQUIRE(2 * Size > NupContainer::SpillBudget(bytes.size()));
+    const ReportedFreeSpace<u64{1} << 50> reported;
+    TempDir t;
+    NupContainer nup{Backing(bytes), 64 << 10, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    std::vector<u8> buffer(4096);
+
+    REQUIRE(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    CHECK(std::all_of(buffer.begin(), buffer.end(), [](u8 byte) { return byte == 0x5A; }));
+    const std::size_t spilled = SpillBytesOrZero(t.path);
+    CHECK(nup.OpenFile(1)->Read(buffer.data(), buffer.size(), 0) == 0);
+    if constexpr (CountsSpillBytes) {
+        CHECK(SpillBytesOrZero(t.path) == spilled);
+        CHECK(spilled < (std::size_t{64} << 20));
+    }
+
+    CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 4096) == buffer.size());
+}
+
+TEST_CASE("A spilled NUP member that would leave the disk too full fails to read",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 GiB = u64{1} << 30;
+    constexpr u64 Size = u64{3} << 29;
+    const std::vector<Member> members{{LargeFrame(Size), Size, 1, "A.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(Size <= NupContainer::SpillBudget(bytes.size()));
+    TempDir t;
+    std::vector<u8> buffer(4096);
+    {
+        const ReportedFreeSpace<2 * GiB> reported;
+        NupContainer nup{Backing(bytes), 64 << 10, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == 0);
+        if constexpr (CountsSpillBytes) {
+            CHECK(SpillBytesOrZero(t.path) == 0);
+        }
+    }
+    {
+        const ReportedFreeSpace<2 * GiB> low_space;
+        NupContainer nup{Backing(bytes), 64 << 10, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        const auto file = nup.OpenFile(0);
+        CHECK(file->Read(buffer.data(), buffer.size(), 0) == 0);
+        if constexpr (CountsSpillBytes) {
+            CHECK(SpillBytesOrZero(t.path) == 0);
+        }
+        const ReportedFreeSpace<Size + NupContainer::SpillFreeSpaceMargin> enough_space;
+        CHECK(file->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+        CHECK(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    }
+}
+
+TEST_CASE("Unwritten spill growth of an admitted member counts against the free-space margin",
+          "[nup][nup-read][nup-spill]") {
+    constexpr u64 MiB = u64{1} << 20;
+    constexpr u64 GiB = u64{1} << 30;
+    constexpr u64 Size = 900 * MiB;
+    const std::vector<Member> members{{LargeFrame(Size), Size, 1, "A.bin"},
+                                      {LargeFrame(Size), Size, 1, "B.bin"}};
+    const auto bytes = BuildNup(members);
+    REQUIRE(2 * Size <= NupContainer::SpillBudget(bytes.size()));
+    TempDir t;
+    std::vector<u8> buffer(4096);
+
+    const ReportedFreeSpace<2 * GiB> reported;
+    NupContainer nup{Backing(bytes), 64 << 10, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+    CHECK(nup.OpenFile(1)->Read(buffer.data(), buffer.size(), 0) == 0);
+
+    const ReportedFreeSpace<2 * Size + NupContainer::SpillFreeSpaceMargin> plenty;
+    CHECK(nup.OpenFile(1)->Read(buffer.data(), buffer.size(), 0) == buffer.size());
+}
+
+TEST_CASE("A zstd frame asking for a window over the NUP cap is refused without its window",
+          "[nup][nup-read]") {
+    const auto decode = [](int window_log, std::size_t& decoder_bytes) {
+        const std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> decoder{
+            FileSys::CreateNupZstdDecoder(), &ZSTD_freeDCtx};
+        REQUIRE(decoder != nullptr);
+        const auto frame = RleFrame(0x5A, 64 * 1024, window_log);
+
+        std::array<u8, 4> head{};
+        ZSTD_inBuffer in{frame.data(), frame.size(), 0};
+        ZSTD_outBuffer out{head.data(), head.size(), 0};
+        std::size_t result = 0;
+        while (out.pos < out.size && in.pos < in.size && !ZSTD_isError(result)) {
+            result = ZSTD_decompressStream(decoder.get(), &out, &in);
+        }
+
+        decoder_bytes = ZSTD_sizeof_DCtx(decoder.get());
+        return result;
+    };
+    std::size_t decoder_bytes = 0;
+
+    REQUIRE_FALSE(ZSTD_isError(decode(FileSys::NupZstdWindowLogMax, decoder_bytes)));
+
+    for (const int window_log : {FileSys::NupZstdWindowLogMax + 1, 30}) {
+        const std::size_t result = decode(window_log, decoder_bytes);
+        REQUIRE(ZSTD_isError(result));
+        CHECK(ZSTD_getErrorCode(result) == ZSTD_error_frameParameter_windowTooLarge);
+        CHECK(decoder_bytes < (std::size_t{1} << 20));
+    }
+}
+
+TEST_CASE("The NUP header probe does not decode a frame asking for a window over the cap",
+          "[nup][nup-read]") {
+    constexpr std::size_t HugeSize = 192 * 1024;
+    const std::vector<u8> huge(HugeSize, 0x5A);
+    auto stand_in = Content(64 * 1024, 11);
+    const std::array<u8, 4> magic{0x28, 0xB5, 0x2F, 0xFD};
+    std::copy(magic.begin(), magic.end(), stand_in.begin());
+    const auto normal = Content(64 * 1024, 7);
+    const auto named = [](Member member, std::string name) {
+        member.name = std::move(name);
+        return member;
+    };
+    const std::vector<Member> members{
+        named({RleFrame(0x5A, HugeSize, 30), HugeSize, 1}, "Huge_A_01_Nrm.bntx.zs"),
+        named(ZstdMember(stand_in), "Huge_B_01_Nrm.bntx.zs"),
+        named(ZstdMember(normal), "Model.bfres"),
+    };
+    TempDir t;
+    for (const bool spilled : {false, true}) {
+        DYNAMIC_SECTION((spilled ? "spilled" : "in memory")) {
+            NupContainer nup{Backing(BuildNup(members)),
+                             spilled ? std::size_t{64} << 10 : std::size_t{64} << 20, t.path};
+            REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+            const auto dir = nup.GetRomFSDir(0);
+            REQUIRE(dir != nullptr);
+            const auto bytes = dir->GetFile("Huge_A_01_Nrm.bntx.zs")->ReadAllBytes();
+            CHECK(bytes != stand_in);
+            if (spilled) {
+                CHECK(bytes.empty());
+            } else {
+                CHECK(bytes == huge);
+            }
+            CHECK(dir->GetFile("Huge_B_01_Nrm.bntx.zs")->ReadAllBytes() == stand_in);
+            CHECK(dir->GetFile("Model.bfres")->ReadAllBytes() == normal);
+        }
+    }
+}
+
+TEST_CASE("NUP zstd random reads match the source in memory and spilled", "[nup][nup-read]") {
+    const std::vector<std::size_t> sizes{1, 100, 64 * 1024, 300 * 1024, 3 * 1024 * 1024};
+    std::vector<std::vector<u8>> contents;
+    std::vector<Member> members;
+    for (std::size_t i = 0; i < sizes.size(); ++i) {
+        contents.push_back(Content(sizes[i], i + 1));
+        members.push_back(ZstdMember(contents.back()));
+    }
+    const auto bytes = BuildNup(members);
+    TempDir t;
+
+    for (const std::size_t cap : {std::size_t{64} << 20, std::size_t{128} << 10}) {
+        NupContainer nup{Backing(bytes), cap, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        u8 byte{};
+        REQUIRE(nup.OpenFile(4)->Read(&byte, 0, 10) == 0);
+        std::mt19937_64 rng{cap};
+        for (int i = 0; i < 400; ++i) {
+            const std::size_t member = rng() % contents.size();
+            const auto& content = contents[member];
+            const std::size_t offset = rng() % (content.size() + 1);
+            const std::size_t length = 1 + rng() % (200 * 1024);
+            REQUIRE(ReadMatches(nup.OpenFile(member), content, offset, length));
+        }
+        for (std::size_t i = 0; i < contents.size(); ++i) {
+            REQUIRE(nup.OpenFile(i)->ReadAllBytes() == contents[i]);
+        }
+    }
+}
+
+TEST_CASE("NUP zstd reads are safe across threads and evictions", "[nup][nup-read]") {
+    std::vector<std::vector<u8>> contents;
+    std::vector<Member> members;
+    for (int i = 0; i < 6; ++i) {
+        contents.push_back(Content(std::size_t{1} << 20, 100 + i));
+        members.push_back(ZstdMember(contents.back()));
+    }
+    const auto bytes = BuildNup(members);
+    TempDir t;
+
+    for (const std::size_t cap : {std::size_t{4} << 20, std::size_t{1} << 20}) {
+        NupContainer nup{Backing(bytes), cap, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        std::vector<FileSys::VirtualFile> files;
+        for (std::size_t i = 0; i < contents.size(); ++i) {
+            files.push_back(nup.OpenFile(i));
+        }
+        std::atomic<int> mismatches{};
+        std::vector<std::thread> threads;
+        for (unsigned worker = 0; worker < 8; ++worker) {
+            threads.emplace_back([&, worker] {
+                std::mt19937_64 rng{worker * 7919 + cap};
+                if (worker % 2 == 0) {
+                    const std::size_t member = worker / 2;
+                    for (std::size_t offset = 0; offset < contents[member].size();
+                         offset += 8 * 1024) {
+                        mismatches += !ReadMatches(files[member], contents[member], offset, 8192);
+                    }
+                    return;
+                }
+                for (int i = 0; i < 300; ++i) {
+                    const std::size_t member = rng() % contents.size();
+                    const std::size_t offset = rng() % contents[member].size();
+                    const std::size_t length = 1 + rng() % (64 * 1024);
+                    mismatches += !ReadMatches(files[member], contents[member], offset, length);
+                }
+            });
+        }
+        for (auto& thread : threads) {
+            thread.join();
+        }
+        REQUIRE(mismatches == 0);
+    }
+}
+
+TEST_CASE("NUP zstd members of several frames decode in memory and spilled", "[nup][nup-read]") {
+    const auto first = Content(200 * 1024, 7);
+    const auto second = Content(300 * 1024, 8);
+    std::vector<u8> content = first;
+    content.insert(content.end(), second.begin(), second.end());
+    Member member{Zstd(first), content.size(), 1};
+    const auto tail = Zstd(second);
+    member.extent.insert(member.extent.end(), tail.begin(), tail.end());
+    const auto bytes = BuildNup({member});
+    TempDir t;
+    for (const std::size_t cap : {std::size_t{64} << 20, std::size_t{64} << 10}) {
+        NupContainer nup{Backing(bytes), cap, t.path};
+        REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+        REQUIRE(ReadMatches(nup.OpenFile(0), content, content.size() - 5000, 5000));
+        REQUIRE(nup.OpenFile(0)->ReadAllBytes() == content);
+    }
+}
+
+TEST_CASE("NUP zstd spill file grows only as far as reads need", "[nup][nup-read]") {
+    const auto content = Content(8 << 20, 3);
+    const auto bytes = BuildNup({ZstdMember(content)});
+    TempDir t;
+    NupContainer nup{Backing(bytes), 1 << 20, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    const auto file = nup.OpenFile(0);
+    REQUIRE(ReadMatches(file, content, 0, 4096));
+#if defined(_WIN32) || defined(__linux__)
+    REQUIRE(SpillBytes(t.path) < content.size() / 4);
+#endif
+    REQUIRE(ReadMatches(file, content, content.size() - 4096, 4096));
+#if defined(_WIN32) || defined(__linux__)
+    REQUIRE(SpillBytes(t.path) == content.size());
+#endif
+}
+
+TEST_CASE("NUP zstd reads fail cleanly on corrupt or truncated extents", "[nup][nup-read]") {
+    const auto content = Content(2 << 20, 5);
+    const auto good = ZstdMember(content);
+    TempDir t;
+    for (const std::size_t cap : {std::size_t{64} << 20, std::size_t{64} << 10}) {
+        DYNAMIC_SECTION("truncated, cap " << cap) {
+            Member truncated = good;
+            truncated.extent.resize(truncated.extent.size() / 2);
+            NupContainer nup{Backing(BuildNup({truncated})), cap, t.path};
+            REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+            const auto file = nup.OpenFile(0);
+
+            REQUIRE(ReadMatches(file, content, 1000, 4096));
+            std::vector<u8> buffer(4096);
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                REQUIRE(file->Read(buffer.data(), buffer.size(), content.size() - 4096) == 0);
+            }
+            REQUIRE(file->ReadAllBytes().empty());
+            REQUIRE(nup.VerifyIntegrity({}) ==
+                    Loader::ResultStatus::ErrorIntegrityVerificationFailed);
+        }
+        DYNAMIC_SECTION("bad frame header, cap " << cap) {
+            Member corrupt = good;
+            std::fill_n(corrupt.extent.begin(), 8, u8{0xA5});
+            NupContainer nup{Backing(BuildNup({corrupt})), cap, t.path};
+            REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+            std::vector<u8> buffer(4096);
+            REQUIRE(nup.OpenFile(0)->Read(buffer.data(), buffer.size(), 0) == 0);
+        }
+        DYNAMIC_SECTION("recorded size smaller than the frame, cap " << cap) {
+            Member oversized = good;
+            oversized.size = content.size() - 1000;
+            NupContainer nup{Backing(BuildNup({oversized})), cap, t.path};
+            REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+            REQUIRE(nup.OpenFile(0)->ReadAllBytes().empty());
+        }
+        DYNAMIC_SECTION("recorded size ending on a decoder output block, cap " << cap) {
+            Member oversized = good;
+            oversized.size = content.size() - 128 * 1024;
+            NupContainer nup{Backing(BuildNup({oversized})), cap, t.path};
+            REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+            const auto file = nup.OpenFile(0);
+            std::vector<u8> buffer(4096);
+            REQUIRE(file->Read(buffer.data(), buffer.size(), oversized.size - 1) == 0);
+            REQUIRE(file->ReadAllBytes().empty());
+        }
+        DYNAMIC_SECTION("recorded size larger than the frame, cap " << cap) {
+            Member undersized = good;
+            undersized.size = content.size() + 1000;
+            NupContainer nup{Backing(BuildNup({undersized})), cap, t.path};
+            REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+            REQUIRE(nup.OpenFile(0)->ReadAllBytes().empty());
+        }
+    }
+}
+
+TEST_CASE("NUP zstd spilled members resume after their decoder is freed", "[nup][nup-read]") {
+    std::vector<std::vector<u8>> contents;
+    std::vector<Member> members;
+    for (int i = 0; i < 5; ++i) {
+        contents.push_back(Content(std::size_t{2} << 20, 200 + i));
+        members.push_back(ZstdMember(contents.back()));
+    }
+    TempDir t;
+    NupContainer nup{Backing(BuildNup(members)), 1 << 20, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+
+    for (int round = 0; round < 3; ++round) {
+        for (std::size_t i = 0; i < contents.size(); ++i) {
+            const std::size_t offset = static_cast<std::size_t>(round) * 512 * 1024;
+            REQUIRE(ReadMatches(nup.OpenFile(i), contents[i], offset, 4096));
+        }
+    }
+    for (std::size_t i = 0; i < contents.size(); ++i) {
+        REQUIRE(nup.OpenFile(i)->ReadAllBytes() == contents[i]);
+    }
 }
 
 TEST_CASE("NUP serves a sound sibling in place of a .zs member with no zstd header",
