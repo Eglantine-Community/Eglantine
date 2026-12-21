@@ -14,6 +14,7 @@
 #include <ranges>
 #include "common/thread.h"
 #include "common/assert.h"
+#include "common/joycon2_mouse.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/frontend/input_converter.h"
 #include "hid_core/hid_util.h"
@@ -642,6 +643,17 @@ void EmulatedController::ResetSystemButtons() {
 
 bool EmulatedController::IsConfiguring() const {
     return is_configuring;
+}
+
+void EmulatedController::FeedJoyCon2MouseSample(int side, s32 dx, s32 dy, u16 quality_mq,
+                                                u16 surface_ms, bool on_surface,
+                                                u32 buttons) const {
+    const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
+    if (player_index >= Common::Input::JoyCon2MouseHub::MaxPorts) {
+        return;
+    }
+    Common::Input::JoyCon2MouseHub::Instance().ReportSample(player_index, side, dx, dy, quality_mq,
+                                                            surface_ms, on_surface, buttons);
 }
 
 void EmulatedController::SaveCurrentConfig() {

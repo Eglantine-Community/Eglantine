@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/joycon2_mouse.h"
 #include "sw2_input_bridge.h"
 
 namespace {
@@ -195,6 +196,57 @@ TEST_CASE("Switch2Native: NSO GameCube 057E:2073 power-off guard & 1s idle watch
     CHECK(sw2_bridge_build_rumble_packet(slot_l, 1'260'000ULL, pkt.data(), pkt.size(), &act,
                                          &neu) == 0u);
     sw2_bridge_unregister_device(slot_l);
+}
+
+TEST_CASE("Switch2Native: JoyCon2MouseHub dual-side delta accumulation, lift-off & sensitivity",
+          "[hid_core][switch2][mouse]") {
+    auto& hub = Common::Input::JoyCon2MouseHub::Instance();
+    hub.SetConnected(0, 0, false);
+    hub.SetConnected(0, 1, false);
+    hub.SetSensorEnabled(true);
+    hub.SetSensitivityPercent(100);
+    CHECK(!hub.HasAnyConnectedSensor(0));
+    CHECK(hub.IsSensorEnabled());
+    CHECK(hub.GetSensitivityPercent() == 100);
+
+    hub.SetSensitivityPercent(5);
+    CHECK(hub.GetSensitivityPercent() == 10);
+    hub.SetSensitivityPercent(999);
+    CHECK(hub.GetSensitivityPercent() == 400);
+    hub.SetSensitivityPercent(100);
+
+    hub.ReportSample(0, 0, 12, -8, 120, 40, true, 0x01u);
+    hub.ReportSample(0, 0, 4, 2, 125, 42, true, 0x01u);
+    hub.ReportSample(0, 0, 99, 99, 10, 5, false, 0x00u);
+    hub.ReportSample(0, 1, -20, 15, 130, 50, true, 0x02u);
+
+    CHECK(hub.HasAnyConnectedSensor(0));
+    CHECK(hub.GetLastActiveSide(0) == 1);
+
+    const auto left = hub.Consume(0, 0);
+    CHECK(left.connected);
+    CHECK(!left.on_surface);
+    CHECK(left.delta_x == 16);
+    CHECK(left.delta_y == -6);
+    CHECK(left.sample_seq >= 3u);
+
+    const auto left_after = hub.Consume(0, 0);
+    CHECK(left_after.delta_x == 0);
+    CHECK(left_after.delta_y == 0);
+
+    const auto right = hub.Consume(0, 1);
+    CHECK(right.connected);
+    CHECK(right.on_surface);
+    CHECK(right.delta_x == -20);
+    CHECK(right.delta_y == 15);
+    CHECK(right.buttons == 0x02u);
+
+    hub.SetConnected(0, 0, false);
+    hub.SetConnected(0, 1, false);
+    CHECK(!hub.HasAnyConnectedSensor(0));
+    const auto cleared = hub.Consume(0, 1);
+    CHECK(!cleared.connected);
+    CHECK(!cleared.on_surface);
 }
 
 #endif
