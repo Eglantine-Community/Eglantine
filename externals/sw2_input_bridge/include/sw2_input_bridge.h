@@ -49,6 +49,7 @@ extern "C" {
 #define SW2_TRANSPORT_NONE 0u
 #define SW2_TRANSPORT_BLE 1u
 #define SW2_TRANSPORT_USB 2u
+#define SW2_TRANSPORT_BLE_WINUSB_HCI 3u
 
 // Canonical Report 0x05 button bitmask (bytes +4..+7 LE):
 // - _refs/switch2_controller_research/hid_reports.md:56-63
@@ -292,6 +293,12 @@ bool sw2_bridge_get_rumble_diagnostics(uint32_t slot_index, Sw2RumbleDiagnostics
 void sw2_bridge_encode_hd_rumble2_frame(float low_amp, float low_freq, float high_amp,
                                         float high_freq, int32_t nx2_mode, float headroom,
                                         uint8_t out_frame5[5]);
+
+bool sw2_bridge_classify_winusb_dongle(uint16_t vendor_id, uint16_t product_id,
+                                       char* out_reason, size_t out_reason_cap);
+size_t sw2_bridge_build_le_create_conn_133hz(uint64_t peer_addr, bool random_addr,
+                                             uint8_t* out_buf, size_t out_cap);
+size_t sw2_bridge_build_sleep_command(uint8_t* out_buf, size_t out_cap);
 
 #ifdef __cplusplus
 }

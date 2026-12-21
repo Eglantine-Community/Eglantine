@@ -40,6 +40,9 @@ struct Sw2DeviceInfo {
     std::uint8_t charging{0};
     float ci_ms{15.0f};
     float polling_hz{0.0f};
+    float avg_gap_ms{0.0f};
+    float worst_gap_ms{0.0f};
+    std::uint32_t stalls_per_min{0};
     bool on_surface{false};
     std::string name;
 };
@@ -50,6 +53,8 @@ std::vector<Sw2DeviceInfo> GetSwitch2DeviceInfos();
 void TriggerSwitch2ActiveScan(std::uint32_t duration_ms = 6000);
 bool RunSwitch2RumbleTest(Sw2RumbleTestKind kind);
 void StopSwitch2RumbleAll();
+void SleepSwitch2Controllers();
+std::string GetSwitch2DiagnosticsText();
 void StartSwitch2GyroCalibration();
 void StartSwitch2MagCalibration();
 std::string GetSwitch2CalibrationStatus();
@@ -78,6 +83,8 @@ public:
     void TriggerActiveScan(std::uint32_t duration_ms = 6000);
     bool StartRumbleTest(Sw2RumbleTestKind kind);
     void StopAllRumble();
+    void SleepAll();
+    std::string GetDiagnosticsText() const;
     bool HasConnectedController() const;
     std::string GetStatusSummary() const;
     std::vector<Sw2DeviceInfo> GetDeviceInfos() const;
@@ -112,6 +119,9 @@ private:
         bool on_surface{false};
         float ci_ms{15.0f};
         float polling_hz{0.0f};
+        float avg_gap_ms{0.0f};
+        float worst_gap_ms{0.0f};
+        std::uint32_t stalls_per_min{0};
         std::string name;
     };
 
@@ -120,8 +130,13 @@ private:
         Sw2GyroProcessor gyro{};
         Sw2ExtraButtonMapper extra_buttons{};
         Sw2CalibratorState calibrator{};
+        Sw2LinkStats link_stats{};
+        Sw2PairComboDetector combo_detector{};
         Sw2MotionSample last_motion{};
         bool has_motion{false};
+        std::uint64_t last_activity_us{0};
+        bool sleep_sent{false};
+        bool shoulder_held{false};
     };
 
     struct PortRuntimeState {

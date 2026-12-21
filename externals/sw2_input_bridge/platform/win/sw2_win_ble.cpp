@@ -747,6 +747,8 @@ struct WinBleTransport::Impl {
     std::unordered_set<uint64_t> attempted_addrs;
     std::unordered_set<std::string> attempted_ids;
     std::atomic<bool> force_scan_now{false};
+    std::atomic<bool> restart_watcher_now{false};
+    std::atomic<bool> adapter_available{false};
 
     std::mutex connect_threads_mutex;
     std::vector<std::jthread> connect_threads;
@@ -894,6 +896,7 @@ struct WinBleTransport::Impl {
             UINT64 mac = 0;
             if (SUCCEEDED(adapter->get_BluetoothAddress(&mac))) {
                 local_bt_mac = mac;
+                adapter_available.store(mac != 0, std::memory_order_release);
             }
         }
     }
@@ -1936,6 +1939,18 @@ struct WinBleTransport::Impl {
             }
 
             const auto now = std::chrono::steady_clock::now();
+            if (restart_watcher_now.exchange(false, std::memory_order_acq_rel)) {
+                if (adv_watcher) {
+                    adv_watcher->Stop();
+                    if (adv_token.value != 0) {
+                        adv_watcher->remove_Received(adv_token);
+                        adv_token.value = 0;
+                    }
+                    adv_watcher.Reset();
+                }
+                DetectLocalAdapter();
+                StartWatcher();
+            }
             if (force_scan_now.exchange(false, std::memory_order_acq_rel)) {
                 {
                     std::scoped_lock lk{queue_mutex};
@@ -1996,6 +2011,33 @@ struct WinBleTransport::Impl {
         if (SUCCEEDED(ro_hr)) {
             RoUninitialize();
         }
+    }
+    void SleepSession(const std::shared_ptr<BleDeviceSession>& s) {
+        if (!s || !s->active.exchange(false, std::memory_order_acq_rel)) {
+            return;
+        }
+        if (s->cmd_write_char) {
+            std::array<uint8_t, 16> sleep_cmd{};
+            const size_t slen = sw2_bridge_build_sleep_command(sleep_cmd.data(), sleep_cmd.size());
+            ComPtr<abi_wss::IBufferFactory> factory;
+            if (SUCCEEDED(GetWinRtActivationFactory(RuntimeClass_Windows_Storage_Streams_Buffer,
+                                                    factory.ReleaseAndGetAddressOf())) &&
+                factory) {
+                if (slen > 0) {
+                    WriteFireAndForget(s->cmd_write_char.Get(), factory.Get(), sleep_cmd.data(),
+                                       slen);
+                }
+                std::array<uint8_t, 20> pwr_off{};
+                pwr_off[0] = 0x06u;
+                pwr_off[1] = 0x91u;
+                pwr_off[2] = 0x01u;
+                pwr_off[3] = 0x02u;
+                pwr_off[5] = 12u;
+                WriteFireAndForget(s->cmd_write_char.Get(), factory.Get(), pwr_off.data(),
+                                   pwr_off.size());
+            }
+        }
+        s->Cleanup();
     }
 };
 
@@ -2060,6 +2102,82 @@ void WinBleTransport::WakeAllRumble() {
     }
 }
 
-} // namespace Sw2Bridge::Win
+void WinBleTransport::SleepAllControllers() {
+    sw2_bridge_stop_all_vibration(SteadyNowUs());
+    WakeAllRumble();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
 
-#endif // _WIN32
+    std::vector<std::shared_ptr<BleDeviceSession>> to_sleep;
+    {
+        std::scoped_lock lk{impl_->sessions_mutex};
+        for (auto& [addr, s] : impl_->sessions) {
+            to_sleep.push_back(std::move(s));
+        }
+        impl_->sessions.clear();
+        impl_->connecting_addrs.clear();
+    }
+    for (auto& s : to_sleep) {
+        impl_->SleepSession(s);
+    }
+    {
+        std::scoped_lock qlk{impl_->queue_mutex};
+        impl_->attempted_addrs.clear();
+        impl_->attempted_ids.clear();
+    }
+}
+
+void WinBleTransport::SleepSlot(uint32_t slot_index) {
+    std::shared_ptr<BleDeviceSession> target;
+    {
+        std::scoped_lock lk{impl_->sessions_mutex};
+        for (auto it = impl_->sessions.begin(); it != impl_->sessions.end(); ++it) {
+            if (it->second && it->second->slot_index == static_cast<int32_t>(slot_index)) {
+                target = std::move(it->second);
+                impl_->sessions.erase(it);
+                break;
+            }
+        }
+    }
+    if (target) {
+        const uint64_t addr = target->address;
+        impl_->SleepSession(target);
+        std::scoped_lock qlk{impl_->queue_mutex};
+        impl_->attempted_addrs.erase(addr);
+    }
+}
+
+void WinBleTransport::HandleSystemResume() {
+    if (!impl_->running.load(std::memory_order_acquire)) {
+        return;
+    }
+    {
+        std::scoped_lock qlk{impl_->queue_mutex};
+        impl_->attempted_addrs.clear();
+        impl_->attempted_ids.clear();
+    }
+    impl_->restart_watcher_now.store(true, std::memory_order_release);
+    impl_->force_scan_now.store(true, std::memory_order_release);
+    impl_->queue_cv.notify_all();
+}
+
+std::string WinBleTransport::GetDiagnosticsText() const {
+    if (!impl_->running.load(std::memory_order_acquire)) {
+        return "Standard WinRT BLE idle (enable Auto-Connect or click Scan & Pair).";
+    }
+    if (!impl_->adapter_available.load(std::memory_order_acquire)) {
+        return "Bluetooth adapter unavailable or turned off — enable Windows Bluetooth or plug in a USB Bluetooth adapter.";
+    }
+    size_t count = 0;
+    {
+        std::scoped_lock lk{impl_->sessions_mutex};
+        count = impl_->sessions.size();
+    }
+    if (count == 0) {
+        return "Standard WinRT BLE ready (0 connected). If a controller refuses to connect, remove any stale entry in Windows Bluetooth Settings and wait ~10 s for pairing cooldown.";
+    }
+    return "Standard WinRT BLE healthy (" + std::to_string(count) + " BLE controller(s) active).";
+}
+
+}
+
+#endif

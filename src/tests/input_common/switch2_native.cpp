@@ -442,4 +442,88 @@ TEST_CASE("Switch2Native: GL/GR/C programmable remapping, chords, presets & mous
     sw2_bridge_unregister_device(slot);
 }
 
+TEST_CASE("Switch2Native: WinUSB 133 Hz HCI, sleep cmd, link telemetry, combos & 6-pad scaling",
+          "[input_common][switch2][polish]") {
+    using namespace InputCommon;
+    char reason[192]{};
+    CHECK(sw2_bridge_classify_winusb_dongle(0x0A12u, 0x0001u, reason, sizeof(reason)));
+    CHECK(!sw2_bridge_classify_winusb_dongle(0x8087u, 0x0033u, reason, sizeof(reason)));
+    CHECK(!sw2_bridge_classify_winusb_dongle(0x2357u, 0x0604u, reason, sizeof(reason)));
+    CHECK(!sw2_bridge_classify_winusb_dongle(0x0BDAu, 0x8771u, reason, sizeof(reason)));
+    CHECK(!sw2_bridge_classify_winusb_dongle(0x33FAu, 0x0001u, reason, sizeof(reason)));
+
+    std::array<uint8_t, 32> hci_conn{};
+    REQUIRE(sw2_bridge_build_le_create_conn_133hz(0x112233445566ULL, true, hci_conn.data(),
+                                                  hci_conn.size()) == 28u);
+    CHECK(hci_conn[0] == 0x0Du);
+    CHECK(hci_conn[1] == 0x20u);
+    CHECK(hci_conn[16] == 0x06u);
+    CHECK(hci_conn[17] == 0x00u);
+
+    std::array<uint8_t, 16> sleep_cmd{};
+    REQUIRE(sw2_bridge_build_sleep_command(sleep_cmd.data(), sleep_cmd.size()) == 9u);
+    CHECK(sleep_cmd[0] == 0x01u);
+    CHECK(sleep_cmd[1] == 0x91u);
+    CHECK(sleep_cmd[2] == 0x01u);
+    CHECK(sleep_cmd[3] == 0x06u);
+
+    const auto reg_hci = MakeTestReg(0x990000005501ULL, SW2_KIND_PRO_CONTROLLER2,
+                                     SW2_PID_PRO_CONTROLLER2, SW2_TRANSPORT_BLE_WINUSB_HCI, 7.5f);
+    const auto reg_winrt = MakeTestReg(0x990000005502ULL, SW2_KIND_PRO_CONTROLLER2,
+                                       SW2_PID_PRO_CONTROLLER2, SW2_TRANSPORT_BLE, 15.0f);
+    const int32_t s_hci = sw2_bridge_register_device(&reg_hci);
+    const int32_t s_winrt = sw2_bridge_register_device(&reg_winrt);
+    REQUIRE(s_hci >= 0);
+    REQUIRE(s_winrt >= 0);
+    CHECK(sw2_bridge_recommended_ble_pace_us(static_cast<uint32_t>(s_hci), 100'000ULL) == 8'000u);
+    CHECK(sw2_bridge_recommended_ble_pace_us(static_cast<uint32_t>(s_winrt), 100'000ULL) ==
+          15'000u);
+    sw2_bridge_unregister_device(static_cast<uint32_t>(s_hci));
+    sw2_bridge_unregister_device(static_cast<uint32_t>(s_winrt));
+
+    std::array<uint32_t, 6> six_slots{};
+    const std::array<std::pair<uint32_t, uint16_t>, 6> fleet{{
+        {SW2_KIND_JOYCON2_LEFT, SW2_PID_JOYCON2_LEFT},
+        {SW2_KIND_JOYCON2_RIGHT, SW2_PID_JOYCON2_RIGHT},
+        {SW2_KIND_JOYCON2_LEFT, SW2_PID_JOYCON2_LEFT},
+        {SW2_KIND_JOYCON2_RIGHT, SW2_PID_JOYCON2_RIGHT},
+        {SW2_KIND_PRO_CONTROLLER2, SW2_PID_PRO_CONTROLLER2},
+        {SW2_KIND_PRO_CONTROLLER2, SW2_PID_PRO_CONTROLLER2},
+    }};
+    for (size_t i = 0; i < fleet.size(); ++i) {
+        const auto r = MakeTestReg(0x990000006000ULL + i, fleet[i].first, fleet[i].second,
+                                   SW2_TRANSPORT_BLE, 15.0f);
+        const int32_t sl = sw2_bridge_register_device(&r);
+        REQUIRE(sl >= 0);
+        six_slots[i] = static_cast<uint32_t>(sl);
+    }
+    CHECK(sw2_bridge_active_slot_count() >= 6u);
+    for (uint32_t sl : six_slots) {
+        sw2_bridge_unregister_device(sl);
+    }
+
+    Sw2LinkStats stats;
+    for (u64 i = 0; i < 70; ++i) {
+        stats.RecordReport(1'000'000ULL + i * 15'000ULL);
+    }
+    stats.RecordReport(1'000'000ULL + 70ULL * 15'000ULL + 75'000ULL);
+    const auto tel = stats.Read(1'000'000ULL + 70ULL * 15'000ULL + 80'000ULL);
+    CHECK(tel.avg_gap_ms >= 14.0f);
+    CHECK(tel.worst_gap_ms >= 74.0f);
+    CHECK(tel.stalls_per_min == 1u);
+
+    Sw2PairComboDetector combo;
+    CHECK(combo.Update(SW2_BTN_SL_L | SW2_BTN_SR_L, true, false, false, 100'000ULL) ==
+          Sw2PairComboEvent::None);
+    CHECK(combo.Update(SW2_BTN_SL_L | SW2_BTN_SR_L, true, false, false, 600'000ULL) ==
+          Sw2PairComboEvent::SidewaysSingle);
+    CHECK(combo.Update(SW2_BTN_L, true, false, true, 700'000ULL) == Sw2PairComboEvent::None);
+    CHECK(combo.Update(SW2_BTN_L, true, false, true, 1'200'000ULL) == Sw2PairComboEvent::DualPair);
+    Sw2PairComboDetector pro_combo;
+    CHECK(pro_combo.Update(SW2_BTN_L | SW2_BTN_R, false, false, false, 100'000ULL) ==
+          Sw2PairComboEvent::None);
+    CHECK(pro_combo.Update(SW2_BTN_L | SW2_BTN_R, false, false, false, 600'000ULL) ==
+          Sw2PairComboEvent::ProFullKey);
+}
+
 #endif

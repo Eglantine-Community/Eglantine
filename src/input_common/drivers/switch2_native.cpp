@@ -228,6 +228,21 @@ void StopSwitch2RumbleAll() {
     }
 }
 
+void SleepSwitch2Controllers() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (g_sw2_instance) {
+        g_sw2_instance->SleepAll();
+    }
+}
+
+std::string GetSwitch2DiagnosticsText() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (!g_sw2_instance) {
+        return "Switch 2 native driver not initialized.";
+    }
+    return g_sw2_instance->GetDiagnosticsText();
+}
+
 void StartSwitch2GyroCalibration() {
     std::scoped_lock lk{g_sw2_instance_mutex};
     if (g_sw2_instance) {
@@ -287,6 +302,9 @@ void Switch2Native::EnsureRuntimeStarted() {
     if (!runtime) {
         return;
     }
+    runtime->SetSleepOnSuspend(Settings::values.sw2_sleep_on_exit.GetValue());
+    runtime->SetBleBackend(static_cast<Sw2Bridge::BleBackendKind>(
+        std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1)));
     bool expected = false;
     if (runtime_started.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         runtime->Start(storage_dir_utf8);
@@ -332,6 +350,9 @@ Switch2Native::~Switch2Native() {
         poll_thread.join();
     }
     if (runtime) {
+        if (Settings::values.sw2_sleep_on_exit.GetValue()) {
+            runtime->SleepAllControllers();
+        }
         runtime->Stop();
     }
 }
@@ -479,6 +500,11 @@ void Switch2Native::PollThread(std::stop_token st) {
             .c_chord_mask = Settings::values.sw2_btn_c_chord.GetValue(),
         };
 
+        const int inactivity_min =
+            std::clamp(Settings::values.sw2_inactivity_sleep_min.GetValue(), 0, 120);
+        const u64 inactivity_limit_us =
+            static_cast<u64>(inactivity_min) * 60ULL * 1'000'000ULL;
+
         bool any_optical_active = false;
         std::array<int, MaxPorts> port_left_slot{};
         std::array<int, MaxPorts> port_right_slot{};
@@ -494,11 +520,17 @@ void Switch2Native::PollThread(std::stop_token st) {
             std::size_t assigned_port = 0;
             bool should_emit = false;
             bool newly_connected = false;
+            bool disconnected_now = false;
+            PadIdentifier disconnected_id{};
+            PadType disconnected_type = PadType::None;
             {
                 std::scoped_lock lk{bindings_mutex};
                 auto& b = bindings[slot];
                 if (!alive) {
                     if (b.occupied) {
+                        disconnected_now = true;
+                        disconnected_id = MakeIdentifier(b.port, b.pad_type);
+                        disconnected_type = b.pad_type;
                         if (b.pad_type == PadType::Left || b.pad_type == PadType::Right) {
                             Common::Input::JoyCon2MouseHub::Instance().SetConnected(
                                 b.port, b.pad_type == PadType::Right ? 1 : 0, false);
@@ -506,12 +538,41 @@ void Switch2Native::PollThread(std::stop_token st) {
                         slot_dsp[slot].optical.Reset();
                         slot_dsp[slot].gyro.Reset();
                         slot_dsp[slot].extra_buttons.Reset();
+                        slot_dsp[slot].link_stats.Reset();
+                        slot_dsp[slot].combo_detector.Reset();
                         slot_dsp[slot].has_motion = false;
+                        slot_dsp[slot].last_activity_us = 0;
+                        slot_dsp[slot].sleep_sent = false;
+                        slot_dsp[slot].shoulder_held = false;
                         LOG_INFO(Input, "Switch2Native: disconnected '{}' (slot={})", b.name, slot);
                         b = {};
                     }
-                    continue;
+                    if (disconnected_now) {
+                        const std::uint32_t side =
+                            (disconnected_type == PadType::Left)    ? SW2_RUMBLE_SIDE_LEFT
+                            : (disconnected_type == PadType::Right) ? SW2_RUMBLE_SIDE_RIGHT
+                                                                    : SW2_RUMBLE_SIDE_BOTH;
+                        sw2_bridge_submit_vibration(slot, side, 0.0f, 160.0f, 0.0f, 320.0f, 0,
+                                                    0.0f, now_us);
+                    }
                 }
+            }
+            if (disconnected_now) {
+                for (const auto& entry : kButtonBits) {
+                    SetButton(disconnected_id, entry.id, false);
+                }
+                SetAxis(disconnected_id, AxisLeftX, 0.0f);
+                SetAxis(disconnected_id, AxisLeftY, 0.0f);
+                SetAxis(disconnected_id, AxisRightX, 0.0f);
+                SetAxis(disconnected_id, AxisRightY, 0.0f);
+                continue;
+            }
+            if (!alive) {
+                continue;
+            }
+            {
+                std::scoped_lock lk{bindings_mutex};
+                auto& b = bindings[slot];
 
                 switch (snap.kind) {
                 case SW2_KIND_JOYCON2_LEFT:
@@ -587,6 +648,12 @@ void Switch2Native::PollThread(std::stop_token st) {
             }
 
             auto& dsp = slot_dsp[slot];
+            if (newly_connected) {
+                dsp.last_activity_us = now_us;
+                dsp.sleep_sent = false;
+                dsp.link_stats.Reset();
+                dsp.combo_detector.Reset();
+            }
             if (newly_connected || reload_cfg) {
                 sw2_bridge_set_deadzone(slot, stick_dz);
                 ApplyCalibrationsToSlot(dsp, ptype);
@@ -627,6 +694,17 @@ void Switch2Native::PollThread(std::stop_token st) {
             }
 
             if (!should_emit) {
+                if (inactivity_limit_us > 0 && dsp.last_activity_us > 0 && !dsp.sleep_sent &&
+                    snap.transport != SW2_TRANSPORT_USB &&
+                    now_us >= dsp.last_activity_us + inactivity_limit_us) {
+                    dsp.sleep_sent = true;
+                    if (runtime) {
+                        runtime->SleepSlot(slot);
+                    }
+                    LOG_INFO(Input, "Switch2Native: slot={} auto-slept after {} min inactivity",
+                             slot, inactivity_min);
+                    continue;
+                }
                 if (is_jc2 && opt_cfg.enabled && opt_cfg.smoothing_1000hz &&
                     dsp.optical.IsOnSurface()) {
                     const auto interp = dsp.optical.StepInterpolator(now_us, opt_cfg);
@@ -643,6 +721,51 @@ void Switch2Native::PollThread(std::stop_token st) {
                     any_optical_active = true;
                 }
                 continue;
+            }
+
+            dsp.link_stats.RecordReport(now_us);
+            const auto telemetry = dsp.link_stats.Read(now_us);
+            {
+                std::scoped_lock lk{bindings_mutex};
+                bindings[slot].avg_gap_ms = telemetry.avg_gap_ms;
+                bindings[slot].worst_gap_ms = telemetry.worst_gap_ms;
+                bindings[slot].stalls_per_min = telemetry.stalls_per_min;
+            }
+
+            const bool has_stick_activity =
+                std::abs(snap.left_stick_x) > 0.15f || std::abs(snap.left_stick_y) > 0.15f ||
+                std::abs(snap.right_stick_x) > 0.15f || std::abs(snap.right_stick_y) > 0.15f;
+            const bool has_gyro_activity =
+                (std::abs(snap.gyro_x) + std::abs(snap.gyro_y) + std::abs(snap.gyro_z)) * 360.0f >
+                5.0f;
+            if (snap.buttons != 0 || has_stick_activity || has_gyro_activity) {
+                dsp.last_activity_us = now_us;
+                dsp.sleep_sent = false;
+            }
+
+            dsp.shoulder_held = (ptype == PadType::Left)    ? ((snap.buttons & SW2_BTN_L) != 0)
+                                : (ptype == PadType::Right) ? ((snap.buttons & SW2_BTN_R) != 0)
+                                                            : false;
+            bool partner_shoulder = false;
+            if (is_jc2 && assigned_port < MaxPorts) {
+                const int partner_slot =
+                    is_right ? port_left_slot[assigned_port] : port_right_slot[assigned_port];
+                if (partner_slot >= 0) {
+                    partner_shoulder = slot_dsp[static_cast<std::size_t>(partner_slot)].shoulder_held;
+                }
+            }
+            const auto combo_evt = dsp.combo_detector.Update(
+                snap.buttons, ptype == PadType::Left, ptype == PadType::Right, partner_shoulder,
+                now_us);
+            if (combo_evt == Sw2PairComboEvent::DualPair) {
+                LOG_INFO(Input, "Switch2Native: Dual Pair L+R combo detected on port {}",
+                         assigned_port + 1);
+            } else if (combo_evt == Sw2PairComboEvent::SidewaysSingle) {
+                LOG_INFO(Input, "Switch2Native: Sideways Single SL+SR combo detected on port {}",
+                         assigned_port + 1);
+            } else if (combo_evt == Sw2PairComboEvent::ProFullKey) {
+                LOG_INFO(Input, "Switch2Native: FullKey L+R combo detected on port {}",
+                         assigned_port + 1);
             }
 
             const auto btn_res =
@@ -1019,6 +1142,11 @@ std::string Switch2Native::GetCalibrationStatus() const {
 }
 
 void Switch2Native::ReloadLiveSettings() {
+    if (runtime) {
+        runtime->SetSleepOnSuspend(Settings::values.sw2_sleep_on_exit.GetValue());
+        runtime->SetBleBackend(static_cast<Sw2Bridge::BleBackendKind>(
+            std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1)));
+    }
     if (Settings::values.sw2_auto_connect.GetValue()) {
         EnsureRuntimeStarted();
     }
@@ -1046,6 +1174,9 @@ std::vector<Sw2DeviceInfo> Switch2Native::GetDeviceInfos() const {
             .charging = b.charging,
             .ci_ms = b.ci_ms,
             .polling_hz = b.polling_hz,
+            .avg_gap_ms = b.avg_gap_ms,
+            .worst_gap_ms = b.worst_gap_ms,
+            .stalls_per_min = b.stalls_per_min,
             .on_surface = b.on_surface,
             .name = b.name,
         });
@@ -1060,6 +1191,20 @@ void Switch2Native::StopAllRumble() {
     if (runtime) {
         runtime->WakeAllRumble();
     }
+}
+
+void Switch2Native::SleepAll() {
+    StopAllRumble();
+    if (runtime) {
+        runtime->SleepAllControllers();
+    }
+}
+
+std::string Switch2Native::GetDiagnosticsText() const {
+    if (!runtime) {
+        return "Switch 2 native runtime unavailable.";
+    }
+    return runtime->GetDiagnosticsText();
 }
 
 bool Switch2Native::HasConnectedController() const {

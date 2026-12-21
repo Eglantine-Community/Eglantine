@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <string>
 
 #include "common/common_types.h"
@@ -286,5 +287,54 @@ std::string SerializeMagCalibration(const Sw2MagCalibration& cal);
 bool ParseMagCalibration(const std::string& text, Sw2MagCalibration& out_cal) noexcept;
 
 f32 SensitivityScaleForCycleStep(int step) noexcept;
+
+struct Sw2LinkTelemetry {
+    f32 avg_gap_ms{0.0f};
+    f32 worst_gap_ms{0.0f};
+    u32 stalls_per_min{0};
+};
+
+class Sw2LinkStats {
+public:
+    static constexpr f32 kStallThresholdMs = 50.0f;
+
+    void Reset() noexcept;
+    void RecordReport(u64 now_us);
+    Sw2LinkTelemetry Read(u64 now_us);
+
+private:
+    u64 last_us{0};
+    u64 window_start_us{0};
+    f64 window_sum_ms{0.0};
+    f32 window_max_ms{0.0f};
+    u32 window_count{0};
+    f32 last_avg_ms{0.0f};
+    std::deque<f32> worst_per_sec;
+    std::deque<u64> stall_times_us;
+};
+
+enum class Sw2PairComboEvent : int {
+    None = 0,
+    DualPair = 1,
+    SidewaysSingle = 2,
+    ProFullKey = 3,
+};
+
+class Sw2PairComboDetector {
+public:
+    static constexpr u64 kHoldDurationUs = 400'000ULL;
+
+    void Reset() noexcept;
+    Sw2PairComboEvent Update(u32 buttons, bool is_joycon_left, bool is_joycon_right,
+                             bool partner_lr_held, u64 now_us) noexcept;
+
+private:
+    u64 sl_sr_since_us{0};
+    u64 lr_since_us{0};
+    u64 dual_since_us{0};
+    bool sl_sr_fired{false};
+    bool lr_fired{false};
+    bool dual_fired{false};
+};
 
 }

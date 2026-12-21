@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace Sw2Bridge::Win {
 
@@ -21,10 +22,14 @@ public:
     void TriggerActiveScan(uint32_t duration_ms = 6000);
     void WakeRumbleSlot(uint32_t slot_index);
     void WakeAllRumble();
+    void SleepAllControllers();
+    void SleepSlot(uint32_t slot_index);
+    void HandleSystemResume();
+    std::string GetDiagnosticsText() const;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace Sw2Bridge::Win
+}

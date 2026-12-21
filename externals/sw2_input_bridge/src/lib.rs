@@ -88,6 +88,8 @@ pub const SW2_KIND_THIRD_PARTY_SW2: u32 = 5;
 pub const SW2_TRANSPORT_NONE: u32 = 0;
 pub const SW2_TRANSPORT_BLE: u32 = 1;
 pub const SW2_TRANSPORT_USB: u32 = 2;
+pub const SW2_TRANSPORT_BLE_WINUSB_HCI: u32 = 3;
+const BLE_WINUSB_HCI_PACE_US: u32 = 8_000;
 
 // Canonical Report 0x05 button bits (_refs/fritchii_v65/drivers/switch2_driver.cpp:46-71)
 pub const SW2_BTN_Y: u32 = 0x0000_0001;
@@ -2250,15 +2252,100 @@ pub extern "C" fn sw2_bridge_ble_joycon2_count() -> u32 {
 #[no_mangle]
 pub extern "C" fn sw2_bridge_recommended_ble_pace_us(slot_index: u32, _now_us: u64) -> u32 {
     let idx = slot_index as usize;
+    let mut pace = BLE_TICK_PACE_US;
     if idx < SW2_MAX_SLOTS {
         let slot = &core().slots[idx];
         if slot.occupied.load(Ordering::Acquire) {
+            if let Ok(w) = slot.writer.lock() {
+                if w.snapshot.transport == SW2_TRANSPORT_BLE_WINUSB_HCI {
+                    pace = BLE_WINUSB_HCI_PACE_US;
+                }
+            }
             if let Ok(mut r) = slot.rumble.lock() {
-                r.last_pace_us = BLE_TICK_PACE_US;
+                r.last_pace_us = pace;
             }
         }
     }
-    BLE_TICK_PACE_US
+    pace
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sw2_bridge_classify_winusb_dongle(
+    vendor_id: u16,
+    product_id: u16,
+    out_reason: *mut c_char,
+    out_reason_cap: usize,
+) -> bool {
+    let (compat, reason): (bool, &str) = match (vendor_id, product_id) {
+        (0x0A12, 0x0001) => (true, "CSR8510 on-chip firmware dongle compatible with WinUSB HCI (133 Hz)."),
+        (0x8087, _) => (false, "Intel built-in Bluetooth requires Windows host firmware — use Standard WinRT."),
+        (0x2357, 0x0604) => (false, "TP-Link UB500 (Realtek) requires Windows host firmware — use Standard WinRT."),
+        (0x0BDA, _) => (false, "Realtek Bluetooth requires Windows host firmware — use Standard WinRT."),
+        (0x0E8D, _) | (0x13D3, _) => (false, "MediaTek built-in Bluetooth requires Windows host firmware — use Standard WinRT."),
+        (0x0CF3, _) | (0x0489, _) => (false, "Qualcomm/Atheros built-in Bluetooth requires Windows host firmware — use Standard WinRT."),
+        (0x33FA, 0x0001) => (false, "Barrot brbtusb filter driver blocks WinUSB (Code 10) — use Standard WinRT."),
+        _ => (false, "Unverified chipset for raw WinUSB HCI — use Standard WinRT."),
+    };
+    if !out_reason.is_null() && out_reason_cap > 0 {
+        let bytes = reason.as_bytes();
+        let n = bytes.len().min(out_reason_cap - 1);
+        for i in 0..n {
+            *out_reason.add(i) = bytes[i] as c_char;
+        }
+        *out_reason.add(n) = 0;
+    }
+    compat
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sw2_bridge_build_le_create_conn_133hz(
+    peer_addr: u64,
+    random_addr: bool,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    const PKT_LEN: usize = 28;
+    if out_buf.is_null() || out_cap < PKT_LEN {
+        return 0;
+    }
+    let out = std::slice::from_raw_parts_mut(out_buf, PKT_LEN);
+    out[0] = 0x0D;
+    out[1] = 0x20;
+    out[2] = 25;
+    out[3] = 0x60;
+    out[4] = 0x00;
+    out[5] = 0x30;
+    out[6] = 0x00;
+    out[7] = 0x00;
+    out[8] = u8::from(random_addr);
+    for b in 0..6 {
+        out[9 + b] = ((peer_addr >> (b * 8)) & 0xFF) as u8;
+    }
+    out[15] = 0x00;
+    out[16] = 0x06;
+    out[17] = 0x00;
+    out[18] = 0x0C;
+    out[19] = 0x00;
+    out[20] = 0x00;
+    out[21] = 0x00;
+    out[22] = 0x90;
+    out[23] = 0x01;
+    out[24] = 0x00;
+    out[25] = 0x00;
+    out[26] = 0x00;
+    out[27] = 0x00;
+    PKT_LEN
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sw2_bridge_build_sleep_command(out_buf: *mut u8, out_cap: usize) -> usize {
+    const PKT_LEN: usize = 9;
+    if out_buf.is_null() || out_cap < PKT_LEN {
+        return 0;
+    }
+    let out = std::slice::from_raw_parts_mut(out_buf, PKT_LEN);
+    out.copy_from_slice(&[0x01, 0x91, 0x01, 0x06, 0x00, 0x01, 0x00, 0x00, 0x00]);
+    PKT_LEN
 }
 
 #[no_mangle]

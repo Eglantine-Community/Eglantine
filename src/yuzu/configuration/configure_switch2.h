@@ -40,8 +40,12 @@ private:
     QTimer* refresh_timer{};
 
     QCheckBox* auto_connect_check{};
+    QComboBox* ble_backend_combo{};
+    QCheckBox* sleep_on_exit_check{};
+    QComboBox* inactivity_sleep_combo{};
     QTableWidget* devices_table{};
     QLabel* pair_status_label{};
+    QLabel* diag_status_label{};
 
     QCheckBox* mouse_enabled_check{};
     QComboBox* mouse_mode_combo{};

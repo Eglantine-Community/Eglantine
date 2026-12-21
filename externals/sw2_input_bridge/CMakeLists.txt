@@ -62,6 +62,8 @@ if (WIN32)
     list(APPEND SW2_BRIDGE_SOURCES
         platform/win/sw2_win_ble.cpp
         platform/win/sw2_win_ble.h
+        platform/win/sw2_win_hci.cpp
+        platform/win/sw2_win_hci.h
         platform/win/sw2_win_usb.cpp
         platform/win/sw2_win_usb.h
     )
@@ -78,6 +80,7 @@ if (WIN32)
     target_link_libraries(sw2_input_bridge PRIVATE
         runtimeobject
         windowsapp
+        winusb
         hid
         setupapi
         ws2_32

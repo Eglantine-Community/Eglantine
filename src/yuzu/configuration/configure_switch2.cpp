@@ -172,18 +172,42 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     auto* dev_btn_row = new QHBoxLayout;
     auto* scan_btn = new QPushButton(tr("Scan && Pair Switch 2"));
     auto* join_split_btn = new QPushButton(tr("Join / Split Joy-Con 2 Pair"));
+    auto* sleep_btn = new QPushButton(tr("Put Switch 2 Controllers to Sleep"));
     auto_connect_check = new QCheckBox(tr("Auto-Connect Saved Controllers on Launch"));
     dev_btn_row->addWidget(scan_btn);
     dev_btn_row->addWidget(join_split_btn);
+    dev_btn_row->addWidget(sleep_btn);
     dev_btn_row->addWidget(auto_connect_check, 1);
     devices_layout->addLayout(dev_btn_row);
+
+    auto* power_backend_form = new QFormLayout;
+    ble_backend_combo = new QComboBox;
+    ble_backend_combo->addItems({tr("Standard WinRT (No Driver)"),
+                                 tr("WinUSB Direct HCI (133 Hz Spare CSR8510 Dongle)")});
+    power_backend_form->addRow(tr("Windows BLE Backend:"), ble_backend_combo);
+
+    auto* sleep_row = new QHBoxLayout;
+    sleep_on_exit_check = new QCheckBox(tr("Sleep Controllers on Exit / PC Sleep"));
+    inactivity_sleep_combo = new QComboBox;
+    inactivity_sleep_combo->addItems(
+        {tr("Off"), tr("5 min"), tr("10 min"), tr("15 min"), tr("30 min")});
+    sleep_row->addWidget(sleep_on_exit_check, 1);
+    sleep_row->addWidget(new QLabel(tr("Inactivity Sleep:")));
+    sleep_row->addWidget(inactivity_sleep_combo);
+    power_backend_form->addRow(sleep_row);
+    devices_layout->addLayout(power_backend_form);
 
     pair_status_label = new QLabel(tr("Ready"));
     devices_layout->addWidget(pair_status_label);
 
-    devices_table = new QTableWidget(0, 6);
-    devices_table->setHorizontalHeaderLabels({tr("Controller"), tr("Transport"), tr("Rate (Hz)"),
-                                              tr("CI (ms)"), tr("Battery"), tr("Mouse Surface")});
+    diag_status_label = new QLabel(tr("BLE Diagnostics: checking..."));
+    diag_status_label->setWordWrap(true);
+    devices_layout->addWidget(diag_status_label);
+
+    devices_table = new QTableWidget(0, 8);
+    devices_table->setHorizontalHeaderLabels(
+        {tr("Controller"), tr("Transport"), tr("Rate (Hz)"), tr("CI (ms)"),
+         tr("Avg/Worst Gap (ms)"), tr("Stalls/min"), tr("Battery"), tr("Mouse Surface")});
     devices_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     devices_table->setSelectionMode(QAbstractItemView::NoSelection);
     devices_table->verticalHeader()->setVisible(false);
@@ -336,6 +360,12 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     connect(join_split_btn, &QPushButton::clicked, this, [this] {
         pair_status_label->setText(ToggleSwitch2JoyConJoinSplit(hid_core));
     });
+    connect(sleep_btn, &QPushButton::clicked, this, [this] {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        InputCommon::SleepSwitch2Controllers();
+        pair_status_label->setText(tr("Sent sleep command to connected Switch 2 controllers."));
+#endif
+    });
     connect(cal_gyro_btn, &QPushButton::clicked, this, [this] {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
         InputCommon::StartSwitch2GyroCalibration();
@@ -360,6 +390,10 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
 
     const auto live_apply = [this] { ApplyConfiguration(); };
     connect(auto_connect_check, &QCheckBox::toggled, this, live_apply);
+    connect(ble_backend_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
+    connect(sleep_on_exit_check, &QCheckBox::toggled, this, live_apply);
+    connect(inactivity_sleep_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            live_apply);
     connect(mouse_enabled_check, &QCheckBox::toggled, this, live_apply);
     connect(mouse_mode_combo, qOverload<int>(&QComboBox::currentIndexChanged), this, live_apply);
     connect(mouse_sens_spin, qOverload<int>(&QSpinBox::valueChanged), this, live_apply);
@@ -401,6 +435,9 @@ ConfigureSwitch2::~ConfigureSwitch2() = default;
 
 void ConfigureSwitch2::LoadConfiguration() {
     QSignalBlocker b1(auto_connect_check);
+    QSignalBlocker b1b(ble_backend_combo);
+    QSignalBlocker b1c(sleep_on_exit_check);
+    QSignalBlocker b1d(inactivity_sleep_combo);
     QSignalBlocker b2(mouse_enabled_check);
     QSignalBlocker b3(mouse_mode_combo);
     QSignalBlocker b4(mouse_sens_spin);
@@ -425,6 +462,12 @@ void ConfigureSwitch2::LoadConfiguration() {
     QSignalBlocker b23(pro2_gain_spin);
 
     auto_connect_check->setChecked(Settings::values.sw2_auto_connect.GetValue());
+    ble_backend_combo->setCurrentIndex(
+        std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1));
+    sleep_on_exit_check->setChecked(Settings::values.sw2_sleep_on_exit.GetValue());
+    const int inact = Settings::values.sw2_inactivity_sleep_min.GetValue();
+    const int inact_idx = (inact <= 0) ? 0 : (inact <= 5) ? 1 : (inact <= 10) ? 2 : (inact <= 15) ? 3 : 4;
+    inactivity_sleep_combo->setCurrentIndex(inact_idx);
     mouse_enabled_check->setChecked(Settings::values.sw2_mouse_enabled.GetValue());
     mouse_mode_combo->setCurrentIndex(std::clamp(Settings::values.sw2_mouse_mode.GetValue(), 0, 3));
     mouse_sens_spin->setValue(
@@ -472,6 +515,12 @@ void ConfigureSwitch2::LoadConfiguration() {
 
 void ConfigureSwitch2::ApplyConfiguration() {
     Settings::values.sw2_auto_connect.SetValue(auto_connect_check->isChecked());
+    Settings::values.sw2_ble_backend.SetValue(ble_backend_combo->currentIndex());
+    Settings::values.sw2_sleep_on_exit.SetValue(sleep_on_exit_check->isChecked());
+    static constexpr std::array<int, 5> kInactivityMinutes{0, 5, 10, 15, 30};
+    Settings::values.sw2_inactivity_sleep_min.SetValue(
+        kInactivityMinutes[static_cast<std::size_t>(
+            std::clamp(inactivity_sleep_combo->currentIndex(), 0, 4))]);
     Settings::values.sw2_mouse_enabled.SetValue(mouse_enabled_check->isChecked());
     Settings::values.sw2_mouse_mode.SetValue(mouse_mode_combo->currentIndex());
     Settings::values.sw2_mouse_sensitivity.SetValue(mouse_sens_spin->value());
@@ -508,6 +557,9 @@ void ConfigureSwitch2::ApplyConfiguration() {
 
 void ConfigureSwitch2::RestoreDefaults() {
     auto_connect_check->setChecked(true);
+    ble_backend_combo->setCurrentIndex(0);
+    sleep_on_exit_check->setChecked(true);
+    inactivity_sleep_combo->setCurrentIndex(3);
     mouse_enabled_check->setChecked(true);
     mouse_mode_combo->setCurrentIndex(1);
     mouse_sens_spin->setValue(100);
@@ -561,24 +613,34 @@ void ConfigureSwitch2::RefreshLiveDevices() {
             i, 0,
             new QTableWidgetItem(
                 QStringLiteral("P%1 %2").arg(d.port + 1).arg(QString::fromStdString(d.name))));
-        devices_table->setItem(
-            i, 1,
-            new QTableWidgetItem(d.transport == SW2_TRANSPORT_USB ? tr("USB") : tr("BLE")));
+        const QString tr_str = (d.transport == SW2_TRANSPORT_USB)             ? tr("USB")
+                               : (d.transport == SW2_TRANSPORT_BLE_WINUSB_HCI) ? tr("WinUSB HCI")
+                                                                               : tr("BLE");
+        devices_table->setItem(i, 1, new QTableWidgetItem(tr_str));
         devices_table->setItem(i, 2,
                                new QTableWidgetItem(QString::number(d.polling_hz, 'f', 1)));
         devices_table->setItem(i, 3, new QTableWidgetItem(QString::number(d.ci_ms, 'f', 2)));
         devices_table->setItem(
             i, 4,
+            new QTableWidgetItem(QStringLiteral("%1 / %2")
+                                     .arg(d.avg_gap_ms, 0, 'f', 1)
+                                     .arg(d.worst_gap_ms, 0, 'f', 0)));
+        devices_table->setItem(i, 5, new QTableWidgetItem(QString::number(d.stalls_per_min)));
+        devices_table->setItem(
+            i, 6,
             new QTableWidgetItem(QStringLiteral("%1%%2")
                                      .arg(d.battery_percent)
                                      .arg(d.charging ? tr(" (Chg)") : QString{})));
         const bool is_jc2 =
             (d.kind == SW2_KIND_JOYCON2_LEFT || d.kind == SW2_KIND_JOYCON2_RIGHT);
         devices_table->setItem(
-            i, 5,
+            i, 7,
             new QTableWidgetItem(is_jc2 ? (d.on_surface ? tr("On Surface") : tr("Lifted"))
                                         : tr("N/A")));
     }
+    diag_status_label->setText(
+        tr("BLE Diagnostics: %1")
+            .arg(QString::fromStdString(InputCommon::GetSwitch2DiagnosticsText())));
     cal_status_label->setText(
         tr("Calibration status: %1")
             .arg(QString::fromStdString(InputCommon::GetSwitch2CalibrationStatus())));

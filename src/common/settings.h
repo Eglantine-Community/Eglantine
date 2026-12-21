@@ -942,6 +942,10 @@ struct Values {
     Setting<int> sw2_jc2_rumble_gain{linkage, 100, "sw2_jc2_rumble_gain", Category::Controls};
     Setting<int> sw2_pro2_rumble_gain{linkage, 100, "sw2_pro2_rumble_gain", Category::Controls};
     Setting<bool> sw2_auto_connect{linkage, true, "sw2_auto_connect", Category::Controls};
+    Setting<int> sw2_ble_backend{linkage, 0, "sw2_ble_backend", Category::Controls};
+    Setting<bool> sw2_sleep_on_exit{linkage, true, "sw2_sleep_on_exit", Category::Controls};
+    Setting<int> sw2_inactivity_sleep_min{linkage, 15, "sw2_inactivity_sleep_min",
+                                          Category::Controls};
     Setting<int> sw2_stick_deadzone{linkage, 5, "sw2_stick_deadzone", Category::Controls};
     Setting<bool> sw2_mouse_enabled{linkage, true, "sw2_mouse_enabled", Category::Controls};
     Setting<int> sw2_mouse_mode{linkage, 1, "sw2_mouse_mode", Category::Controls};

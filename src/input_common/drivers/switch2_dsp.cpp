@@ -824,4 +824,132 @@ f32 SensitivityScaleForCycleStep(int step) noexcept {
     }
 }
 
+void Sw2LinkStats::Reset() noexcept {
+    last_us = 0;
+    window_start_us = 0;
+    window_sum_ms = 0.0;
+    window_max_ms = 0.0f;
+    window_count = 0;
+    last_avg_ms = 0.0f;
+    worst_per_sec.clear();
+    stall_times_us.clear();
+}
+
+void Sw2LinkStats::RecordReport(u64 now_us) {
+    if (last_us == 0) {
+        last_us = now_us;
+        window_start_us = now_us;
+        return;
+    }
+    if (now_us <= last_us) {
+        return;
+    }
+    const f32 gap_ms = static_cast<f32>(now_us - last_us) * 0.001f;
+    last_us = now_us;
+
+    window_sum_ms += static_cast<f64>(gap_ms);
+    ++window_count;
+    if (gap_ms > window_max_ms) {
+        window_max_ms = gap_ms;
+    }
+    if (gap_ms >= kStallThresholdMs) {
+        stall_times_us.push_back(now_us);
+    }
+
+    if (now_us >= window_start_us + 1'000'000ULL) {
+        last_avg_ms = (window_count > 0)
+                          ? static_cast<f32>(window_sum_ms / static_cast<f64>(window_count))
+                          : 0.0f;
+        worst_per_sec.push_back(window_max_ms);
+        while (worst_per_sec.size() > 10) {
+            worst_per_sec.pop_front();
+        }
+        window_sum_ms = 0.0;
+        window_max_ms = 0.0f;
+        window_count = 0;
+        window_start_us = now_us;
+    }
+}
+
+Sw2LinkTelemetry Sw2LinkStats::Read(u64 now_us) {
+    while (!stall_times_us.empty() && now_us > stall_times_us.front() + 60'000'000ULL) {
+        stall_times_us.pop_front();
+    }
+    f32 worst = window_max_ms;
+    for (const f32 w : worst_per_sec) {
+        if (w > worst) {
+            worst = w;
+        }
+    }
+    const f32 avg = (last_avg_ms > 0.0f)
+                        ? last_avg_ms
+                        : ((window_count > 0)
+                               ? static_cast<f32>(window_sum_ms / static_cast<f64>(window_count))
+                               : 0.0f);
+    return {
+        .avg_gap_ms = avg,
+        .worst_gap_ms = worst,
+        .stalls_per_min = static_cast<u32>(stall_times_us.size()),
+    };
+}
+
+void Sw2PairComboDetector::Reset() noexcept {
+    sl_sr_since_us = 0;
+    lr_since_us = 0;
+    dual_since_us = 0;
+    sl_sr_fired = false;
+    lr_fired = false;
+    dual_fired = false;
+}
+
+Sw2PairComboEvent Sw2PairComboDetector::Update(u32 buttons, bool is_joycon_left,
+                                               bool is_joycon_right, bool partner_lr_held,
+                                               u64 now_us) noexcept {
+    if (is_joycon_left || is_joycon_right) {
+        const u32 sl_mask = is_joycon_left ? SW2_BTN_SL_L : SW2_BTN_SL_R;
+        const u32 sr_mask = is_joycon_left ? SW2_BTN_SR_L : SW2_BTN_SR_R;
+        const bool sl_sr = (buttons & sl_mask) != 0 && (buttons & sr_mask) != 0;
+        if (sl_sr) {
+            if (sl_sr_since_us == 0) {
+                sl_sr_since_us = now_us;
+            } else if (!sl_sr_fired && now_us >= sl_sr_since_us + kHoldDurationUs) {
+                sl_sr_fired = true;
+                return Sw2PairComboEvent::SidewaysSingle;
+            }
+        } else {
+            sl_sr_since_us = 0;
+            sl_sr_fired = false;
+        }
+
+        const u32 shoulder_mask = is_joycon_left ? SW2_BTN_L : SW2_BTN_R;
+        const bool dual_held = ((buttons & shoulder_mask) != 0) && partner_lr_held && !sl_sr;
+        if (dual_held) {
+            if (dual_since_us == 0) {
+                dual_since_us = now_us;
+            } else if (!dual_fired && now_us >= dual_since_us + kHoldDurationUs) {
+                dual_fired = true;
+                return Sw2PairComboEvent::DualPair;
+            }
+        } else {
+            dual_since_us = 0;
+            dual_fired = false;
+        }
+        return Sw2PairComboEvent::None;
+    }
+
+    const bool lr = (buttons & SW2_BTN_L) != 0 && (buttons & SW2_BTN_R) != 0;
+    if (lr) {
+        if (lr_since_us == 0) {
+            lr_since_us = now_us;
+        } else if (!lr_fired && now_us >= lr_since_us + kHoldDurationUs) {
+            lr_fired = true;
+            return Sw2PairComboEvent::ProFullKey;
+        }
+    } else {
+        lr_since_us = 0;
+        lr_fired = false;
+    }
+    return Sw2PairComboEvent::None;
+}
+
 }
