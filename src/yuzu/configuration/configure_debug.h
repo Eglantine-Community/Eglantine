@@ -25,6 +25,7 @@ public:
     ~ConfigureDebug() override;
 
     void ApplyConfiguration();
+    static void ApplyRuntimeState();
 
 private:
     void changeEvent(QEvent* event) override;

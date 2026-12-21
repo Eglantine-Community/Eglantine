@@ -9,13 +9,16 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <vector>
 #include <QDialog>
+#include <QString>
 #include "configuration/shared_widget.h"
 #include "qt_common/config/shared_translation.h"
 #include "qt_common/util/vk.h"
 #include "yuzu/configuration/configuration_shared.h"
+#include "yuzu/configuration/lazy_tab.h"
 
 namespace Core {
 class System;
@@ -44,6 +47,8 @@ class ConfigureUi;
 class ConfigureWeb;
 
 class HotkeyRegistry;
+class QScrollArea;
+class QTabWidget;
 
 namespace Performance {
 class State;
@@ -63,8 +68,8 @@ class ConfigureDialog : public QDialog {
 public:
     explicit ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                              InputCommon::InputSubsystem* input_subsystem,
-                             std::vector<VkDeviceInfo::Record>& vk_device_records,
-                             Core::System& system_, bool enable_web_config = true);
+                             std::vector<VkDeviceInfo::Record>& vk_device_records_,
+                             Core::System& system_, bool enable_web_config_ = true);
     ~ConfigureDialog() override;
 
     void ApplyConfiguration();
@@ -90,8 +95,26 @@ private:
 
     void SetConfiguration();
     void PopulateSelectionList();
+    void PrepareCategories();
+    void EnsureCategoryBuilt(int category);
+    void EnsureTabBuilt(int category, int index);
     [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
     void RequestRestart(const Settings::RestartChanges& changes);
+
+    struct LazyPage {
+        std::function<QString()> label;
+        std::function<QWidget*()> make;
+        QScrollArea* view{};
+        QWidget* page{};
+    };
+
+    struct LazyCategory {
+        std::function<QString()> label;
+        std::vector<LazyPage> pages;
+        QTabWidget* tabs{};
+        bool prepared{};
+        bool controls{};
+    };
 
     std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
@@ -99,29 +122,34 @@ private:
     int profiles_index{};
 
     Core::System& system;
+    InputCommon::InputSubsystem* const input_subsystem;
+    std::vector<VkDeviceInfo::Record>& vk_device_records;
+    bool enable_web_config;
     Settings::SettingsSnapshot applied_settings;
     std::unique_ptr<ConfigurationShared::Builder> builder;
     std::vector<ConfigurationShared::Tab*> tab_group;
-
-    std::unique_ptr<ConfigureApplets> applets_tab;
-    std::unique_ptr<ConfigureAudio> audio_tab;
-    std::unique_ptr<ConfigureCpu> cpu_tab;
-    std::unique_ptr<ConfigureDebugTab> debug_tab_tab;
-    std::unique_ptr<ConfigureFilesystem> filesystem_tab;
-    std::unique_ptr<ConfigureGeneral> general_tab;
-    std::unique_ptr<ConfigureGraphicsAdvanced> graphics_advanced_tab;
-    std::unique_ptr<ConfigureGraphicsExtensions> graphics_extensions_tab;
-    std::unique_ptr<ConfigureFrameGeneration> frame_gen_tab;
-    std::unique_ptr<ConfigureUi> ui_tab;
-    std::unique_ptr<ConfigureGraphics> graphics_tab;
-    std::unique_ptr<ConfigureHotkeys> hotkeys_tab;
-    std::unique_ptr<ConfigureInput> input_tab;
-    std::unique_ptr<ConfigureNetwork> network_tab;
+    std::vector<LazyCategory> categories;
+    bool expose_compute_option = false;
     std::unique_ptr<Performance::State> performance_state;
-    std::unique_ptr<ConfigureGpu> performance_gpu_tab;
-    std::unique_ptr<ConfigureShaders> performance_shaders_tab;
-    std::unique_ptr<ConfigureRam> performance_ram_tab;
-    std::unique_ptr<ConfigureProfileManager> profile_tab;
-    std::unique_ptr<ConfigureSystem> system_tab;
-    std::unique_ptr<ConfigureWeb> web_tab;
+
+    std::unique_ptr<ConfigureGeneral> general_tab;
+    std::unique_ptr<ConfigureUi> ui_tab;
+    LazyTab<ConfigureApplets> applets_tab;
+    LazyTab<ConfigureAudio> audio_tab;
+    LazyTab<ConfigureCpu> cpu_tab;
+    LazyTab<ConfigureDebugTab> debug_tab_tab;
+    LazyTab<ConfigureFilesystem> filesystem_tab;
+    LazyTab<ConfigureGraphicsAdvanced> graphics_advanced_tab;
+    LazyTab<ConfigureGraphicsExtensions> graphics_extensions_tab;
+    LazyTab<ConfigureFrameGeneration> frame_gen_tab;
+    LazyTab<ConfigureGraphics> graphics_tab;
+    LazyTab<ConfigureHotkeys> hotkeys_tab;
+    LazyTab<ConfigureInput> input_tab;
+    LazyTab<ConfigureNetwork> network_tab;
+    LazyTab<ConfigureGpu> performance_gpu_tab;
+    LazyTab<ConfigureShaders> performance_shaders_tab;
+    LazyTab<ConfigureRam> performance_ram_tab;
+    LazyTab<ConfigureProfileManager> profile_tab;
+    LazyTab<ConfigureSystem> system_tab;
+    LazyTab<ConfigureWeb> web_tab;
 };

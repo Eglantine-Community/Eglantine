@@ -26,6 +26,7 @@
 #include "qt_common/config/uisettings.h"
 #include "settings_restart_ui.h"
 #include "yuzu/configuration/configuration_shared.h"
+#include "yuzu/configuration/lazy_tab.h"
 
 namespace {
 
@@ -293,6 +294,57 @@ void SettingsRestartUiTest::configSavePersistsChangedSetting() {
     }
 
     Settings::values.private_driver_shader_cache.SetValue(original);
+}
+
+namespace {
+
+class CountingWidget final : public QWidget {
+public:
+    explicit CountingWidget(int& count) : count_{count} {
+        ++count_;
+    }
+
+private:
+    int& count_;
+};
+
+}
+
+void SettingsRestartUiTest::lazyTabConstructsOnlyOnFirstUse() {
+    int constructed = 0;
+    LazyTab<CountingWidget> tab{
+        [&constructed] { return std::make_unique<CountingWidget>(constructed); }};
+    QVERIFY(tab.Built() == nullptr);
+    QCOMPARE(constructed, 0);
+
+    CountingWidget* const widget = tab.get();
+    QVERIFY(widget != nullptr);
+    QCOMPARE(constructed, 1);
+    QVERIFY(tab.Built() == widget);
+    QVERIFY(tab.get() == widget);
+    QVERIFY(tab.operator->() == widget);
+    QCOMPARE(constructed, 1);
+}
+
+void SettingsRestartUiTest::lazyTabBuiltReportsWithoutConstructing() {
+    int first_count = 0;
+    int second_count = 0;
+    LazyTab<CountingWidget> first{
+        [&first_count] { return std::make_unique<CountingWidget>(first_count); }};
+    LazyTab<CountingWidget> second{
+        [&second_count] { return std::make_unique<CountingWidget>(second_count); }};
+    QVERIFY(first.Built() == nullptr);
+    QVERIFY(second.Built() == nullptr);
+
+    first.operator->();
+    QCOMPARE(first_count, 1);
+    QCOMPARE(second_count, 0);
+    QVERIFY(second.Built() == nullptr);
+
+    second.get();
+    QCOMPARE(first_count, 1);
+    QCOMPARE(second_count, 1);
+    QVERIFY(first.Built() != second.Built());
 }
 
 int main(int argc, char** argv) {

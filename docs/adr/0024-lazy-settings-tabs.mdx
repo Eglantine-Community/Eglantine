@@ -1,0 +1,51 @@
+---
+title: "ADR 0024: Settings dialog pages are constructed on first selection"
+sidebar_label: "0024 lazy settings tabs"
+---
+
+# ADR 0024: Settings dialog pages are constructed on first selection
+
+- Status: Accepted
+- Date: 2026-12-21
+
+## Context
+
+`ConfigureDialog` constructed every settings page before the dialog opened.
+The audio, CPU, graphics, performance, profile, system, controls and
+applet pages all built their controls, device lists, combo boxes and input
+players even when the user opened the General page and closed the dialog.
+Building those pages made opening **Emulation > Configure...** slower than the
+common path needs to be.
+
+Pages also differ in how they are initialized: hotkeys populate from the
+hotkey registry, the controls page initializes input players, the web page
+has a service-configuration state, and the graphics page can expose the
+compute option on the advanced page. Applying an unbuilt page must not
+overwrite settings with values the user never saw.
+
+## Decision
+
+`LazyTab<T>` stores a page factory and constructs the page on the first
+`get()` or `operator->()` call. `ConfigureDialog` registers each settings page
+with a translated tab label and a factory, builds a category's tab hosts when
+that category is first selected, and builds an individual page when its tab
+first becomes current. The General page and the interface page remain eager
+because the dialog and the graphics page refer to them directly.
+
+Hotkey population, input-player initialization and web service state run in
+the page factories. The graphics page records whether the compute option was
+requested before the advanced page exists, and the advanced page applies it
+when constructed. `ApplyConfiguration` applies only built pages. The debug
+runtime state (console visibility, log filter and key reload) is still applied
+when the debug page is unbuilt through `ConfigureDebug::ApplyRuntimeState`.
+
+## Consequences
+
+Opening the dialog constructs the General and interface pages plus the stored
+performance state; every other page is constructed when the user selects its
+category and tab. The first visit to a category pays that category's page
+construction cost. New settings pages must register their factory in
+`ConfigureDialog::PrepareCategories`, call initialization that belongs to the
+page in its factory, and guard apply where no page was built. `qt-ui-tests`
+covers the lazy tab helper, and the settings restart-prompt tests continue to
+cover the dialog apply path.

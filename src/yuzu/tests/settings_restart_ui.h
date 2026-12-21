@@ -16,4 +16,6 @@ private slots:
     void gameRestartPromptReturnsGameWhenRunning();
     void emulatorRestartPromptWarnsWhenGameRunning();
     void configSavePersistsChangedSetting();
+    void lazyTabConstructsOnlyOnFirstUse();
+    void lazyTabBuiltReportsWithoutConstructing();
 };
