@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -111,5 +112,19 @@ void SetCurrentThreadToAllCores();
 
 void RefreshThreadPolicies();
 void PollThreadPolicies();
+
+constexpr std::chrono::nanoseconds NextPollWindow(std::chrono::nanoseconds poll,
+                                                  std::chrono::nanoseconds waited,
+                                                  std::chrono::nanoseconds limit) {
+    if (waited <= poll) {
+        return poll;
+    }
+    if (waited <= limit) {
+        return std::min(poll * 2, limit);
+    }
+    return std::max(poll / 2, limit / 8);
+}
+
+bool WaitForFlag(const std::atomic<bool>& flag, std::chrono::steady_clock::time_point deadline);
 
 }
