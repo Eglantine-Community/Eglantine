@@ -15,6 +15,7 @@
 #include <QPalette>
 #include <QPointer>
 #include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickWidget>
 #include <QResizeEvent>
 #include <QScreen>
@@ -47,6 +48,7 @@
 #include "yuzu/configuration/configure_performance.h"
 #include "yuzu/configuration/configure_profile_manager.h"
 #include "yuzu/configuration/configure_search.h"
+#include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/configure_system.h"
 #include "yuzu/configuration/configure_ui.h"
 #include "yuzu/configuration/configure_web.h"
@@ -106,7 +108,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     search = std::make_unique<SettingsSearch>(this);
     UpdateSearchColors();
-    search->SetActivateHandler([this](int category, int tab, QWidget* target) {
+    search->SetActivateHandler([this](int category, int tab, QObject* target) {
         ActivateSearchResult(category, tab, target);
     });
     search_results = std::make_unique<QQuickWidget>(this);
@@ -279,7 +281,7 @@ void ConfigureDialog::UpdateSearchPopup() {
     search_results->raise();
 }
 
-void ConfigureDialog::ActivateSearchResult(int category, int tab, QWidget* target) {
+void ConfigureDialog::ActivateSearchResult(int category, int tab, QObject* target) {
     if (category < 0 || category >= ui->selectorList->count()) {
         return;
     }
@@ -291,9 +293,35 @@ void ConfigureDialog::ActivateSearchResult(int category, int tab, QWidget* targe
     if (tab >= 0 && tab < tabs->count()) {
         tabs->setCurrentIndex(tab);
     }
-    QPointer<QWidget> target_guard = target;
+    QPointer<QObject> target_guard = target;
     QTimer::singleShot(0, this, [this, target_guard] {
-        QWidget* widget = target_guard.data();
+        QObject* target_object = target_guard.data();
+        if (target_object == nullptr) {
+            return;
+        }
+        if (auto* row = qobject_cast<ConfigurationShared::SettingRow*>(target_object)) {
+            auto* view = qobject_cast<QQuickWidget*>(row->parent());
+            if (view == nullptr) {
+                for (QObject* ancestor = row->parent(); ancestor != nullptr;
+                     ancestor = ancestor->parent()) {
+                    view = qobject_cast<QQuickWidget*>(ancestor);
+                    if (view != nullptr) {
+                        break;
+                    }
+                }
+            }
+            row->highlight();
+            if (view != nullptr) {
+                view->setFocus(Qt::OtherFocusReason);
+                if (QQuickItem* root = view->rootObject()) {
+                    QMetaObject::invokeMethod(
+                        root, "revealSetting",
+                        Q_ARG(QVariant, QVariant::fromValue(static_cast<QObject*>(row))));
+                }
+            }
+            return;
+        }
+        auto* widget = qobject_cast<QWidget*>(target_object);
         if (widget == nullptr) {
             return;
         }
