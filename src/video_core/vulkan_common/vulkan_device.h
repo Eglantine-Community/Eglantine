@@ -408,6 +408,10 @@ public:
         return properties.properties.limits.minStorageBufferOffsetAlignment;
     }
 
+    VkDeviceSize GetMinTexelBufferOffsetAlignment() const {
+        return properties.properties.limits.minTexelBufferOffsetAlignment;
+    }
+
     VkDeviceSize GetMaxStorageBufferRange() const {
         return properties.properties.limits.maxStorageBufferRange;
     }
