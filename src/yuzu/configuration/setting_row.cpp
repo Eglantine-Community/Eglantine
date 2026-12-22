@@ -664,6 +664,10 @@ void SettingRow::SetCustomized(bool customized) {
     emit customizedChanged();
 }
 
+void SettingRow::SetDateTimeSecondsProgrammatic(qint64 seconds) {
+    SetDateTimeSecondsInternal(seconds);
+}
+
 void SettingRow::SetRestoreHandler(std::function<void()> handler) {
     restore_handler_ = std::move(handler);
 }
@@ -747,13 +751,13 @@ void SettingRow::setOtherChecked(bool checked) {
         return;
     }
     other_checked_ = checked;
-    emit otherCheckedChanged();
     if (!checked && restore_func_) {
         const bool previous = suppress_touch_;
         suppress_touch_ = true;
         restore_func_();
         suppress_touch_ = previous;
     }
+    emit otherCheckedChanged();
     MarkCustomized();
 }
 

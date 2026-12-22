@@ -43,6 +43,7 @@ class ConfigureRam;
 class ConfigureUi;
 class ConfigureWeb;
 class QQuickWidget;
+class QKeyEvent;
 class QResizeEvent;
 class SettingsSearch;
 
@@ -87,6 +88,7 @@ signals:
 
 private:
     void changeEvent(QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void RetranslateUI();
 

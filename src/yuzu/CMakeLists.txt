@@ -97,6 +97,7 @@ add_executable(yuzu
     qml/ConfigureGpu.qml
     qml/ConfigureRam.qml
     qml/ConfigureShaders.qml
+    qml/ConfigureSystem.qml
     qml/ConfigureWeb.qml
     qml/PerformanceFeatureRow.qml
     qml/PerformanceVendorPage.qml
@@ -156,7 +157,6 @@ add_executable(yuzu
     configuration/configure_network.ui
     configuration/configure_system.cpp
     configuration/configure_system.h
-    configuration/configure_system.ui
     configuration/configure_tas.cpp
     configuration/configure_tas.h
     configuration/configure_tas.ui
