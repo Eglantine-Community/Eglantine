@@ -1,0 +1,65 @@
+name: sw2-macos-only
+
+on:
+  push:
+    branches:
+      - release/v1.1.0-sw2-r1
+    paths:
+      - '.github/workflows/sw2-macos-only.yml'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to attach macOS assets to
+        type: string
+        default: v1.1.0-sw2-r1
+      runner:
+        description: macOS GitHub runner label
+        type: choice
+        options: [macos-15, macos-14, macos-26]
+        default: macos-15
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      sha: ${{ github.sha }}
+      version: ${{ inputs.tag || 'v1.1.0-sw2-r1' }}
+      display: Eglantine ${{ inputs.tag || 'v1.1.0-sw2-r1' }}
+      refspec: ${{ inputs.tag || 'v1.1.0-sw2-r1' }}
+      tag: ${{ inputs.tag || 'v1.1.0-sw2-r1' }}
+      release: true
+      nightly: false
+      runner: ${{ inputs.runner || 'macos-15' }}
+      save_cache: true
+
+  attach:
+    name: Attach macOS assets to ${{ inputs.tag || 'v1.1.0-sw2-r1' }}
+    needs: [macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.sha }}
+      TAG: ${{ inputs.tag || 'v1.1.0-sw2-r1' }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: eglantine-macos-arm64-${{ github.sha }}
+          path: macos-artifact
+
+      - name: Rename and upload to Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp "macos-artifact/eglantine-${SHA}-macos-arm64.zip" "out/eglantine_${TAG}_macos-arm64.zip"
+          cp "macos-artifact/eglantine-${SHA}-macos-arm64.dmg" "out/eglantine_${TAG}_macos-arm64.dmg"
+          ls -lh out/
+          gh release upload "$TAG" out/* --repo "$REPO" --clobber

@@ -62,7 +62,7 @@ jobs:
       tag: ${{ inputs.tag || github.ref_name }}
       release: true
       nightly: false
-      runner: macos-26
+      runner: macos-15
       save_cache: true
 
   android:
