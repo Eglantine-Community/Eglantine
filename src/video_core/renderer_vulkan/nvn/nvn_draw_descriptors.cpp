@@ -1951,11 +1951,19 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     u64 guest = 0;
                     view = PoolTexelBufferView(texture.get(), ref, bytes, guest,
                                                VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT, &plan);
-                    if (view != VK_NULL_HANDLE) {
-                        uniform_texel_reads.push_back({ref, bytes});
-                    } else {
-                        note(DescReason::TexelBuffer);
+                    if (view == VK_NULL_HANDLE) {
+                        ++counters.descriptors_unsupported;
+                        host->HostUnsupported(
+                            "Draw", "a texture buffer the GPU wrote could not be viewed in its pool");
+                        return false;
                     }
+                    for (const InlineUpdate& update : inline_updates) {
+                        if (update.address < guest + bytes && guest < update.address + update.size) {
+                            plan.flush_inline = true;
+                            break;
+                        }
+                    }
+                    uniform_texel_reads.push_back({ref, bytes});
                 }
                 if (view == VK_NULL_HANDLE) {
                     view = TexelBufferView(is_buffer ? texture.get() : nullptr);

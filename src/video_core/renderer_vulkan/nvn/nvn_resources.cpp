@@ -1410,9 +1410,17 @@ void Context::Impl::DestroyNow(u64 serial) {
         sparse_users_dirty = true;
         after = (std::max)(after, pool->last_use_seq);
         pool->released.store(true, std::memory_order_relaxed);
-        for (auto& [owner_queue, draw] : draw_contexts) {
-            static_cast<void>(owner_queue);
-            draw->ForgetGpuWrites(pool->address, pool->size);
+        const bool overlaps_live_pool =
+            std::any_of(pools.begin(), pools.end(), [&](const auto& entry) {
+                const Pool& other = *entry.second;
+                return other.address < pool->address + pool->size &&
+                       pool->address < other.address + other.size;
+            });
+        if (!overlaps_live_pool) {
+            for (auto& [owner_queue, draw] : draw_contexts) {
+                static_cast<void>(owner_queue);
+                draw->ForgetGpuWrites(pool->address, pool->size);
+            }
         }
         UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
         for (Pool::SplitRun& run : pool->split_runs) {
