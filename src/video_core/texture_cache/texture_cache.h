@@ -1441,7 +1441,7 @@ typename P::Framebuffer* TextureCache<P>::GetFramebuffer(u8 color_slots) {
 }
 
 template <class P>
-bool TextureCache<P>::ColorTargetWrittenBefore(bool require_uncleared) noexcept {
+bool TextureCache<P>::ColorTargetWrittenBefore(bool require_uncleared, size_t index) noexcept {
     if (!maxwell3d) {
         return false;
     }
@@ -1449,7 +1449,7 @@ bool TextureCache<P>::ColorTargetWrittenBefore(bool require_uncleared) noexcept 
     if (regs.rt_control.count == 0) {
         return false;
     }
-    const auto& rt = regs.rt[0];
+    const auto& rt = regs.rt[index];
     const GPUVAddr gpu_addr = rt.Address();
     if (gpu_addr == 0 || rt.format == Tegra::RenderTargetFormat::NONE) {
         return false;
@@ -1457,8 +1457,8 @@ bool TextureCache<P>::ColorTargetWrittenBefore(bool require_uncleared) noexcept 
     std::scoped_lock lock{mutex};
     ImageId image_id{};
     if (!maxwell3d->dirty.flags[VideoCommon::Dirty::RenderTargets] &&
-        !maxwell3d->dirty.flags[VideoCommon::Dirty::ColorBuffer0]) {
-        image_id = rt_image_id[0];
+        !maxwell3d->dirty.flags[VideoCommon::Dirty::ColorBuffer0 + index]) {
+        image_id = rt_image_id[index];
     } else {
         ImageInfo info(rt, regs.anti_alias_samples_mode);
         ClipPaddedTarget(info);
@@ -1481,6 +1481,28 @@ bool TextureCache<P>::ColorTargetWrittenBefore(bool require_uncleared) noexcept 
 template <class P>
 bool TextureCache<P>::ColorTargetHasPriorFrameOutput() noexcept {
     return ColorTargetWrittenBefore(true);
+}
+
+template <class P>
+bool TextureCache<P>::AllActiveColorTargetsHavePriorFrameOutput() noexcept {
+    if (!maxwell3d) {
+        return false;
+    }
+    const auto& regs = maxwell3d->regs;
+    const u32 count = std::min<u32>(regs.rt_control.count.Value(), NUM_RT);
+    bool active = false;
+    for (u32 slot = 0; slot < count; ++slot) {
+        const u32 index = regs.rt_control.Map(slot);
+        if (index >= NUM_RT || regs.rt[index].format == Tegra::RenderTargetFormat::NONE ||
+            regs.color_mask[regs.color_mask_common ? 0 : index].raw == 0) {
+            continue;
+        }
+        active = true;
+        if (!ColorTargetWrittenBefore(true, index)) {
+            return false;
+        }
+    }
+    return active;
 }
 
 template <class P>

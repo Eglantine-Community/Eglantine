@@ -42,6 +42,7 @@ add_executable(tests
     video_core/nx2_written_pages.cpp
     video_core/frame_dump_schedule.cpp
     video_core/resource_trace.cpp
+    video_core/raiders_ink_bake.cpp
     core/nx2_debug_server.cpp
     core/system_test_context.h
     video_core/ampere_logged_numeric.cpp

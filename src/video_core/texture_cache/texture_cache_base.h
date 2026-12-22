@@ -372,10 +372,11 @@ public:
     Framebuffer* GetFramebuffer(u8 color_slots = 0xff);
 
     [[nodiscard]] bool ColorTargetHasPriorFrameOutput() noexcept;
+    [[nodiscard]] bool AllActiveColorTargetsHavePriorFrameOutput() noexcept;
     [[nodiscard]] bool ColorTargetWrittenBeforeThisFrame() noexcept;
 
 private:
-    [[nodiscard]] bool ColorTargetWrittenBefore(bool require_uncleared) noexcept;
+    [[nodiscard]] bool ColorTargetWrittenBefore(bool require_uncleared, size_t index = 0) noexcept;
 
 public:
 
