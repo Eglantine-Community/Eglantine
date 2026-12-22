@@ -296,7 +296,7 @@ option(YUZU_LEGACY "Apply patches that improve compatibility with older GPUs (e.
 
 option(NIGHTLY_BUILD "Use Nightly qualifiers in the update checker and build metadata" OFF)
 
-set(EGLANTINE_UPDATE_REPO "mrformaggio005/Eglantine-BLE-switch-2-controllers-mouse-mode-hd-rumble-2" CACHE STRING "GitHub owner/name repository the update checker reads releases from")
+set(EGLANTINE_UPDATE_REPO "Eglantine-Community/Eglantine" CACHE STRING "GitHub owner/name repository the update checker reads releases from")
 set(EGLANTINE_RELEASE_PLATFORM "" CACHE STRING "Release asset platform of this build, e.g. windows-x86_64, linux-aarch64-pgo, macos-arm64")
 set(EGLANTINE_FOLLOW_BRANCH "" CACHE STRING "Branch of the update repository this build follows for tester builds; set by CI branch builds")
 
