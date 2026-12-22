@@ -276,7 +276,7 @@ Sw2OpticalOutput Sw2OpticalMouseFilter::ProcessRaw(const Sw2OpticalInput& in,
     filtered_dx += (static_cast<f32>(dx) - filtered_dx) * alpha;
     filtered_dy += (static_cast<f32>(dy) - filtered_dy) * alpha;
 
-    const f32 sens = std::clamp(cfg.sensitivity_scale, 0.25f, 3.00f);
+    const f32 sens = std::clamp(cfg.sensitivity_scale, 0.01f, 10.00f);
     const f32 scaled_x = filtered_dx * sens;
     const f32 scaled_y = filtered_dy * sens;
 

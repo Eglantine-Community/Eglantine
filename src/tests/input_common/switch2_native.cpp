@@ -211,10 +211,10 @@ TEST_CASE("Switch2Native: JoyCon2MouseHub dual-side delta accumulation, lift-off
     CHECK(hub.IsSensorEnabled());
     CHECK(hub.GetSensitivityPercent() == 100);
 
-    hub.SetSensitivityPercent(5);
-    CHECK(hub.GetSensitivityPercent() == 10);
-    hub.SetSensitivityPercent(999);
-    CHECK(hub.GetSensitivityPercent() == 400);
+    hub.SetSensitivityPercent(0);
+    CHECK(hub.GetSensitivityPercent() == 1);
+    hub.SetSensitivityPercent(1500);
+    CHECK(hub.GetSensitivityPercent() == 1000);
     hub.SetSensitivityPercent(100);
 
     hub.ReportSample(0, 0, 12, -8, 120, 40, true, 0x01u);

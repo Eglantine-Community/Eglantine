@@ -330,7 +330,7 @@ void ConfigureInput::SetupSwitch2QuickControls() {
     auto* row2b = new QHBoxLayout;
     row2b->setSpacing(6);
     sw2_mouse_sens_slider = new QSlider(Qt::Horizontal, sw2_quick_group);
-    sw2_mouse_sens_slider->setRange(25, 300);
+    sw2_mouse_sens_slider->setRange(1, 1000);
     sw2_mouse_sens_slider->setMinimumWidth(160);
     sw2_mouse_sens_label = new QLabel(QStringLiteral("1.00x"), sw2_quick_group);
     sw2_mouse_sens_label->setMinimumWidth(42);
@@ -414,7 +414,7 @@ void ConfigureInput::LoadSwitch2QuickControls() {
         std::clamp(Settings::values.switch2_mouse_source.GetValue(), 0, 3));
     sw2_mouse_hand_combo->setCurrentIndex(
         std::clamp(Settings::values.sw2_mouse_hand_override.GetValue(), 0, 5));
-    const int sens = std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 25, 300);
+    const int sens = std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 1, 1000);
     sw2_mouse_sens_slider->setValue(sens);
     sw2_mouse_sens_label->setText(
         QStringLiteral("%1x").arg(static_cast<double>(sens) / 100.0, 0, 'f', 2));
@@ -435,7 +435,7 @@ void ConfigureInput::ApplySwitch2QuickControls() {
     Settings::values.switch2_mouse_source.SetValue(mouse_src);
     const int hand_idx = std::clamp(sw2_mouse_hand_combo->currentIndex(), 0, 5);
     Settings::values.sw2_mouse_hand_override.SetValue(hand_idx);
-    const int sens = std::clamp(sw2_mouse_sens_slider->value(), 25, 300);
+    const int sens = std::clamp(sw2_mouse_sens_slider->value(), 1, 1000);
     Settings::values.sw2_mouse_sensitivity.SetValue(sens);
     auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
     mouse_hub.SetMouseSource(static_cast<Common::Input::MouseSource>(mouse_src));

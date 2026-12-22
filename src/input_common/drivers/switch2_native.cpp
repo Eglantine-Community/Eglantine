@@ -738,7 +738,7 @@ void Switch2Native::PollThread(std::stop_token st) {
                     opt_cfg.enabled = false;
                 } else {
                     opt_cfg.sensitivity_scale =
-                        std::clamp(opt_base_cfg.sensitivity_scale * cycle_scale, 0.25f, 3.00f);
+                        std::clamp(opt_base_cfg.sensitivity_scale * cycle_scale, 0.01f, 10.00f);
                 }
             }
 
@@ -1304,7 +1304,7 @@ void Switch2Native::ReloadLiveSettings() {
     hub.SetSensorEnabled(Settings::values.sw2_mouse_enabled.GetValue() &&
                          hand_override != Common::Input::MouseHandOverride::Off);
     hub.SetSensitivityPercent(
-        std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 25, 300));
+        std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 1, 1000));
     const int weak_pct = std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100);
     sw2_bridge_set_rumble_weak_boost(static_cast<float>(weak_pct) / 100.0f);
     pending_settings_reload.store(true, std::memory_order_release);

@@ -200,7 +200,7 @@ void Nmouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
          mouse_source == Common::Input::MouseSource::PhysicalOnly);
     const bool allow_pc = hub.ShouldUsePcMouse(0);
     const f32 mouse_sensitivity =
-        static_cast<f32>(std::clamp(hub.GetSensitivityPercent(), 25, 300)) / 100.0f;
+        static_cast<f32>(std::clamp(hub.GetSensitivityPercent(), 1, 1000)) / 100.0f;
 
     std::array<Common::Input::JoyCon2MouseHub::SensorSnapshot, 2> p0_raw{};
     std::array<Common::Input::JoyCon2MouseHub::SensorSnapshot, 2> p0_snaps{};

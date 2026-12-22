@@ -151,7 +151,7 @@ public:
     }
 
     void SetSensitivityPercent(int percent) noexcept {
-        sensitivity_percent.store(std::clamp(percent, 10, 400), std::memory_order_release);
+        sensitivity_percent.store(std::clamp(percent, 1, 1000), std::memory_order_release);
     }
 
     int GetSensitivityPercent() const noexcept {

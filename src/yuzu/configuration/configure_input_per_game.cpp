@@ -71,7 +71,7 @@ ConfigureInputPerGame::ConfigureInputPerGame(Core::System& system_, QtConfig* co
     PopulateSwitch2MouseHandOverride(sw2_mouse_hand_combo);
     auto* sens_row = new QHBoxLayout;
     sw2_mouse_sens_slider = new QSlider(Qt::Horizontal, sw2_group);
-    sw2_mouse_sens_slider->setRange(25, 300);
+    sw2_mouse_sens_slider->setRange(1, 1000);
     sw2_mouse_sens_label = new QLabel(QStringLiteral("1.00x"), sw2_group);
     sw2_mouse_sens_label->setMinimumWidth(40);
     sens_row->addWidget(sw2_mouse_sens_slider, 1);
@@ -102,7 +102,7 @@ ConfigureInputPerGame::ConfigureInputPerGame(Core::System& system_, QtConfig* co
     sw2_mouse_enable_check->setChecked(Settings::values.sw2_mouse_enabled.GetValue());
     sw2_mouse_hand_combo->setCurrentIndex(
         std::clamp(Settings::values.sw2_mouse_hand_override.GetValue(), 0, 5));
-    const int sens = std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 25, 300);
+    const int sens = std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 1, 1000);
     sw2_mouse_sens_slider->setValue(sens);
     sw2_mouse_sens_label->setText(
         QStringLiteral("%1x").arg(static_cast<double>(sens) / 100.0, 0, 'f', 2));
@@ -145,7 +145,7 @@ void ConfigureInputPerGame::ApplyConfiguration() {
             Settings::values.sw2_mouse_hand_override.SetValue(
                 std::clamp(sw2_mouse_hand_combo->currentIndex(), 0, 5));
             Settings::values.sw2_mouse_sensitivity.SetValue(
-                std::clamp(sw2_mouse_sens_slider->value(), 25, 300));
+                std::clamp(sw2_mouse_sens_slider->value(), 1, 1000));
             Settings::values.sw2_btn_gl_action.SetValue(
                 std::clamp(sw2_gl_combo->currentIndex(), 0, 23));
             Settings::values.sw2_btn_gr_action.SetValue(
