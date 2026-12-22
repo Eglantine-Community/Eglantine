@@ -12,6 +12,7 @@
 #include <utility>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QPalette>
 #include <QPointer>
 #include <QQmlContext>
@@ -242,6 +243,15 @@ void ConfigureDialog::changeEvent(QEvent* event) {
     }
 
     QDialog::changeEvent(event);
+}
+
+void ConfigureDialog::keyPressEvent(QKeyEvent* event) {
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+        qobject_cast<QQuickWidget*>(focusWidget()) != nullptr) {
+        event->accept();
+        return;
+    }
+    QDialog::keyPressEvent(event);
 }
 
 void ConfigureDialog::resizeEvent(QResizeEvent* event) {

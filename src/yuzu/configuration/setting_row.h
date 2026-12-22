@@ -89,6 +89,7 @@ public:
     void SetStringOptions(const QStringList& texts, int selected_index);
     void EnableRestore();
     void SetCustomized(bool customized);
+    void SetDateTimeSecondsProgrammatic(qint64 seconds);
     void SetRestoreHandler(std::function<void()> handler);
     void SetRestoreEnabled(bool enabled);
     [[nodiscard]] bool restoreEnabled() const {
