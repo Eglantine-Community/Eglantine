@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/joycon2_mouse.h"
+#include "hid_core/hid_types.h"
 #include "input_common/drivers/switch2_dsp.h"
 #include "sw2_input_bridge.h"
 
@@ -757,6 +758,24 @@ TEST_CASE("Switch2Native: Built-in PC Mouse as Virtual Joy-Con 2 Mouse source ro
     hub.SetConnected(0, 1, false);
     hub.SetMouseSource(MouseSource::AutoPhysicalThenPc);
     hub.SetGameWantsMouse(false);
+}
+
+TEST_CASE("Switch2Native: NpadStyleTag Joy-Con 2 style bits (JoyDual2/JoyLeft2/JoyRight2)",
+          "[hid_core][switch2][style]") {
+    Core::HID::NpadStyleTag dual2{Core::HID::NpadStyleSet::JoyDual2};
+    CHECK(dual2.SupportsJoyDual());
+    CHECK(!dual2.SupportsJoyLeft());
+    CHECK(!dual2.SupportsJoyRight());
+
+    Core::HID::NpadStyleTag left2{Core::HID::NpadStyleSet::JoyLeft2};
+    CHECK(!left2.SupportsJoyDual());
+    CHECK(left2.SupportsJoyLeft());
+    CHECK(!left2.SupportsJoyRight());
+
+    Core::HID::NpadStyleTag right2{Core::HID::NpadStyleSet::JoyRight2};
+    CHECK(!right2.SupportsJoyDual());
+    CHECK(!right2.SupportsJoyLeft());
+    CHECK(right2.SupportsJoyRight());
 }
 
 #endif

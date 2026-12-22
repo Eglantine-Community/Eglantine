@@ -265,6 +265,9 @@ enum class NpadStyleSet : u32 {
     Lucia = 1U << 9,
     Lagoon = 1U << 10,
     Lager = 1U << 11,
+    JoyDual2 = 1U << 12,
+    JoyLeft2 = 1U << 13,
+    JoyRight2 = 1U << 14,
     SystemExt = 1U << 29,
     System = 1U << 30,
 
@@ -328,9 +331,24 @@ struct NpadStyleTag {
         BitField<9, 1, u32> lucia;
         BitField<10, 1, u32> lagoon;
         BitField<11, 1, u32> lager;
+        BitField<12, 1, u32> joycon_dual_2;
+        BitField<13, 1, u32> joycon_left_2;
+        BitField<14, 1, u32> joycon_right_2;
         BitField<29, 1, u32> system_ext;
         BitField<30, 1, u32> system;
     };
+
+    [[nodiscard]] bool SupportsJoyDual() const noexcept {
+        return joycon_dual != 0 || joycon_dual_2 != 0;
+    }
+
+    [[nodiscard]] bool SupportsJoyLeft() const noexcept {
+        return joycon_left != 0 || joycon_left_2 != 0;
+    }
+
+    [[nodiscard]] bool SupportsJoyRight() const noexcept {
+        return joycon_right != 0 || joycon_right_2 != 0;
+    }
 };
 static_assert(sizeof(NpadStyleTag) == 4, "NpadStyleTag is an invalid size");
 

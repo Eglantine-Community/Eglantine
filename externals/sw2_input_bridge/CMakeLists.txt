@@ -6,8 +6,12 @@ if (NOT SW2_CARGO_EXECUTABLE)
     message(FATAL_ERROR "ENABLE_SW2_NATIVE_CONTROLLERS requires Rust/cargo in PATH")
 endif()
 
-set(SW2_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust_target")
 if (WIN32)
+    if (DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
+        file(TO_CMAKE_PATH "$ENV{RUNNER_TEMP}/sw2" SW2_RUST_TARGET_DIR)
+    else()
+        set(SW2_RUST_TARGET_DIR "${CMAKE_BINARY_DIR}/sw2")
+    endif()
     set(SW2_RUST_DLL "${SW2_RUST_TARGET_DIR}/release/sw2_input_bridge_core.dll")
     set(SW2_RUST_IMPLIB "${SW2_RUST_TARGET_DIR}/release/sw2_input_bridge_core.dll.lib")
     set(SW2_RUST_STAGED_DLL "${CMAKE_BINARY_DIR}/bin/sw2_input_bridge_core.dll")
@@ -45,11 +49,20 @@ if (WIN32)
     )
     add_dependencies(sw2_input_bridge_core sw2_input_bridge_rust_build)
 else()
+    set(SW2_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust_target")
     set(SW2_RUST_ARCHIVE "${SW2_RUST_TARGET_DIR}/release/libsw2_input_bridge_core.a")
+    set(SW2_POST_BUILD_CMD "")
+    if (UNIX AND NOT APPLE)
+        find_program(SW2_OBJCOPY_EXECUTABLE objcopy)
+        if (SW2_OBJCOPY_EXECUTABLE)
+            set(SW2_POST_BUILD_CMD COMMAND "${SW2_OBJCOPY_EXECUTABLE}" --localize-symbol=rust_eh_personality "${SW2_RUST_ARCHIVE}")
+        endif()
+    endif()
     add_custom_command(
         OUTPUT "${SW2_RUST_ARCHIVE}"
         COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${SW2_RUST_TARGET_DIR}"
             "${SW2_CARGO_EXECUTABLE}" build --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
+        ${SW2_POST_BUILD_CMD}
         DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs"

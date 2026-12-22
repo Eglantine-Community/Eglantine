@@ -118,7 +118,12 @@ void TranslatorVisitor::LDG(const Instruction& insn) {
     const bool descriptor =
         opcode == 0x981U && (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c1e1100U;
     const bool strong = StrongGlobalFence() && opcode == 0x981U && insn.Bits(78, 1) != 0U;
-    const IR::U64 address = GlobalAddress(insn, opcode == 0x981U, 32U, descriptor);
+    const IR::U64 address =
+        opcode == 0x980U
+            ? AddSignedOffset64(
+                  ir, PackU64Gpr(insn.Bits(24, 8)),
+                  static_cast<u64>(static_cast<s64>(static_cast<s32>(insn.words[1]))))
+            : GlobalAddress(insn, opcode == 0x981U, 32U, descriptor);
 
     if (strong) {
         ir.DeviceMemoryBarrier();
@@ -167,12 +172,17 @@ void TranslatorVisitor::LDG(const Instruction& insn) {
 
 void TranslatorVisitor::STG(const Instruction& insn) {
     const u32 opcode = insn.Bits(0, 12);
-    const u32 data = insn.Bits(32, 8);
+    const u32 data = opcode == 0x385U ? insn.Bits(64, 8) : insn.Bits(32, 8);
     const u32 size = insn.Bits(73, 3);
     const bool descriptor =
         opcode == 0x986U && (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c101100U;
     const bool strong = StrongGlobalFence() && opcode == 0x986U && insn.Bits(78, 1) != 0U;
-    const IR::U64 address = GlobalAddress(insn, opcode == 0x986U, 64U, descriptor);
+    const IR::U64 address =
+        opcode == 0x385U
+            ? AddSignedOffset64(
+                  ir, PackU64Gpr(insn.Bits(24, 8)),
+                  static_cast<u64>(static_cast<s64>(static_cast<s32>(insn.words[1]))))
+            : GlobalAddress(insn, opcode == 0x986U, 64U, descriptor);
 
     if (strong) {
         ir.DeviceMemoryBarrier();

@@ -240,6 +240,9 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         shared_memory->system_properties.is_vertical.Assign(1);
         shared_memory->system_properties.use_plus.Assign(1);
         shared_memory->system_properties.use_minus.Assign(1);
+        shared_memory->system_properties.is_gl_supported.Assign(1);
+        shared_memory->system_properties.is_gr_supported.Assign(1);
+        shared_memory->system_properties.is_c_button_supported.Assign(1);
         shared_memory->system_properties.is_charging_joy_dual.Assign(
             battery_level.dual.is_charging);
         shared_memory->applet_footer_type = AppletFooterUiType::SwitchProController;
@@ -257,6 +260,9 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         shared_memory->system_properties.is_vertical.Assign(1);
         shared_memory->system_properties.use_plus.Assign(1);
         shared_memory->system_properties.use_minus.Assign(1);
+        shared_memory->system_properties.is_gl_supported.Assign(1);
+        shared_memory->system_properties.is_gr_supported.Assign(1);
+        shared_memory->system_properties.is_c_button_supported.Assign(1);
         shared_memory->system_properties.use_directional_buttons.Assign(1);
         shared_memory->system_properties.is_charging_joy_dual.Assign(
             battery_level.left.is_charging);
@@ -292,6 +298,9 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         }
         shared_memory->system_properties.use_directional_buttons.Assign(1);
         shared_memory->system_properties.is_vertical.Assign(1);
+        shared_memory->system_properties.is_gl_supported.Assign(1);
+        shared_memory->system_properties.is_gr_supported.Assign(1);
+        shared_memory->system_properties.is_c_button_supported.Assign(1);
         shared_memory->assignment_mode = NpadJoyAssignmentMode::Dual;
 
         if (controller.is_dual_left_connected && controller.is_dual_right_connected) {

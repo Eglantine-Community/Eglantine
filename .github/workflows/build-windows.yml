@@ -166,6 +166,8 @@ jobs:
           if ($actual -ne $expected) { throw "renhdrum.dll hash mismatch: $actual != $expected" }
           # CMake is driven from bash/msys2 below, so hand it a forward-slash path.
           "RENHDRUM_DLL=$(($dll -replace '\\', '/'))" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $buildDir = (Join-Path $env:RUNNER_TEMP 'b') -replace '\\', '/'
+          "BUILD_DIR=$buildDir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       # Visual Studio's own clang-cl: its STL rejects older clang versions (VS 18 / STL 14.52 needs
       # Clang 22+), and the runner's standalone LLVM in C:\Program Files\LLVM comes first on PATH.
@@ -189,7 +191,7 @@ jobs:
         env:
           FOLLOW_BRANCH: ${{ inputs.follow_branch }}
         run: >-
-          cmake -S . -B build/release -G Ninja
+          cmake -S . -B "$BUILD_DIR" -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTING=OFF
           -DYUZU_TESTS=OFF
@@ -224,7 +226,7 @@ jobs:
           # The updater helper only exists where the update checker is on.
           if [ "$UPDATE_CHECKER" = "ON" ]; then targets="$targets eglantine-updater"; fi
           rm -f build.log
-          cmake --build build/release --target $targets --parallel 2>&1 | tee build.log || status=$?
+          cmake --build "$BUILD_DIR" --target $targets --parallel 2>&1 | tee build.log || status=$?
           sccache --show-stats || true
           # Keep the log only when the build failed, so the reporting step cannot mistake a later
           # packaging failure for a compiler error.
@@ -240,11 +242,11 @@ jobs:
         shell: pwsh
         run: |
           foreach ($exe in 'eglantine.exe', 'eden-cli.exe', 'sw2_input_bridge_core.dll') {
-            if (-not (Test-Path "build/release/bin/$exe")) {
-              throw "build/release/bin/$exe was not produced"
+            if (-not (Test-Path "$env:BUILD_DIR/bin/$exe")) {
+              throw "$env:BUILD_DIR/bin/$exe was not produced"
             }
           }
-          windeployqt --release --no-translations build/release/bin/eglantine.exe
+          windeployqt --release --no-translations "$env:BUILD_DIR/bin/eglantine.exe"
 
       # The artifact is the bin folder itself: GitHub zips artifacts on download, and uploading a
       # zip gave a zip inside a zip. The release job zips it once for the release.
@@ -252,7 +254,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: eglantine-windows-x86_64-${{ inputs.sha }}
-          path: build/release/bin/
+          path: ${{ env.BUILD_DIR }}/bin/
           if-no-files-found: error
           retention-days: 7
 
@@ -341,6 +343,8 @@ jobs:
           if ($actual -ne $expected) { throw "renhdrum.dll hash mismatch: $actual != $expected" }
           # CMake is driven from bash/msys2 below, so hand it a forward-slash path.
           "RENHDRUM_DLL=$(($dll -replace '\\', '/'))" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $buildDir = (Join-Path $env:RUNNER_TEMP 'b') -replace '\\', '/'
+          "BUILD_DIR=$buildDir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       # MinGW build: system Qt and libraries from MSYS2, clang plus the repo's PGO profile. The profile
       # path is converted to its Windows form because clang runs with the MSYS mount underneath.
@@ -352,7 +356,7 @@ jobs:
           set -euo pipefail
           profile="-fprofile-use=$(cygpath -m "$PWD/eglantine.profdata") -Wno-backend-plugin \
             -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
-          cmake -S . -B build/release -G Ninja \
+          cmake -S . -B "$BUILD_DIR" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF \
             -DYUZU_TESTS=OFF \
@@ -396,7 +400,7 @@ jobs:
           # The updater helper only exists where the update checker is on.
           if [ "$UPDATE_CHECKER" = "ON" ]; then targets="$targets eglantine-updater"; fi
           rm -f build.log
-          cmake --build build/release --target $targets --parallel 2>&1 | tee build.log || status=$?
+          cmake --build "$BUILD_DIR" --target $targets --parallel 2>&1 | tee build.log || status=$?
           ccache --show-stats || true
           if [ "$status" -eq 0 ]; then rm -f build.log; fi
           exit "$status"
@@ -416,7 +420,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="/ucrt64/bin:$PATH"
-          cd build/release/bin
+          cd "$BUILD_DIR/bin"
           test -f eglantine.exe
           test -f eden-cli.exe
           # The NX tools load nxformat.dll at run time, so it has to travel with the binary. The
@@ -453,6 +457,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: eglantine-windows-x86_64-pgo-${{ inputs.sha }}
-          path: build/release/bin/
+          path: ${{ env.BUILD_DIR }}/bin/
           if-no-files-found: error
           retention-days: 7
