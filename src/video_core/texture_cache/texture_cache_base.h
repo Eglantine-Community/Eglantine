@@ -685,7 +685,7 @@ private:
 
     DAddr virtual_invalid_space{};
 
-    void ApplyThresholdOverrides(bool log = true);
+    void ApplyThresholdOverrides(bool log = true, u64 burst_reserve = 0);
 
     [[nodiscard]] std::optional<DAddr> ImageCpuAddress(GPUVAddr gpu_addr, size_t size) const;
 
