@@ -201,6 +201,7 @@ FrameGen::~FrameGen() {
         scheduler.Finish();
         apex_chain.reset();
     }
+    VideoCore::FrameGen::ApexNr::Provider::Instance().Shutdown();
 }
 
 void FrameGen::Process(const Device& device, Frame* frame, VkFormat format,

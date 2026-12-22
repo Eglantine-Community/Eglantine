@@ -220,7 +220,7 @@ Frame* PresentManager::TryGetRenderFrame() {
 
 void PresentManager::ReturnToPoolLocked(Frame* frame) {
     if (frame->generated_pool) {
-        generated_queue.push_back(frame);
+        generated_queue.push_front(frame);
     } else {
         free_queue.push_back(frame);
         free_cv.notify_one();
@@ -606,13 +606,9 @@ VkResult PresentManager::RecreateSwapchain(Frame* frame) {
 
 void PresentManager::SetImageCount() {
 #ifdef HAS_LSFG
-    const size_t generations = Settings::FrameGenMaxGenerations();
-    const size_t queued_composites = Settings::values.frame_gen_queue_target.GetValue() + 1;
-    const size_t reserved = std::min<size_t>(generations, MAX_FRAMES_IN_FLIGHT - 1);
-    const size_t real_base =
-        std::max<size_t>(swapchain.GetImageCount(), (generations + 1) * queued_composites);
-    image_count = std::min<size_t>(MAX_FRAMES_IN_FLIGHT, real_base + reserved);
-    reserved_frame_count = std::min<size_t>(reserved, image_count > 0 ? image_count - 1 : 0);
+    image_count = MAX_FRAMES_IN_FLIGHT;
+    reserved_frame_count =
+        std::min<size_t>(Settings::MAX_FRAME_GEN_MULTIPLIER - 1, image_count - 1);
 #else
     image_count = std::min<size_t>(swapchain.GetImageCount(), MAX_FRAMES_IN_FLIGHT);
     reserved_frame_count = 0;

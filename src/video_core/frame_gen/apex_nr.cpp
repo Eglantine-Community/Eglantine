@@ -1420,6 +1420,7 @@ struct LoadedImage {
     std::string dll_path;
     std::string dll_win_path;
     u64 base{};
+    u64 image_size{};
     std::map<std::string, u64> exports;
     std::map<std::string, u64> import_names;
     u64 tls_dir{};
@@ -1433,16 +1434,33 @@ std::mutex g_state_mutex;
 LoadedImage g_image;
 std::vector<u8> g_image_bytes;
 std::atomic<u64> g_next_handle{0x2000};
+std::atomic<u64> g_qpc_bias_us{};
+u64 g_deferred_cleanup{};
 std::mutex g_handle_mutex;
 std::unordered_map<u64, void*> g_handles;
 std::mutex g_find_mutex;
 
 void* g_process_heap = reinterpret_cast<void*>(1);
 
+struct ThreadState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool finished{};
+    u32 exit_code{};
+};
+
+struct EventState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool manual_reset{};
+    bool signaled{};
+};
+
 thread_local u32 t_last_error{};
 thread_local void* t_teb{};
 thread_local u64 t_win_thread_id{};
 thread_local void* t_fls[512]{};
+thread_local ThreadState* t_thread_state{};
 
 std::string Utf16ToUtf8(const u16* text, size_t max_len = static_cast<size_t>(-1)) {
     std::string out;
@@ -1539,6 +1557,8 @@ struct Handle {
     void* object{};
     std::string name;
     int flags{};
+    std::shared_ptr<ThreadState> thread;
+    std::shared_ptr<EventState> event;
 };
 
 struct FindState {
@@ -1580,6 +1600,36 @@ void DeleteHandle(u64 value) {
         }
         delete object;
     }
+}
+
+void FinishThread(ThreadState* state, u32 code) {
+    if (state == nullptr) {
+        return;
+    }
+    std::scoped_lock lock{state->mutex};
+    state->exit_code = code;
+    state->finished = true;
+    state->cv.notify_all();
+}
+
+std::shared_ptr<ThreadState> LookupThread(u64 value) {
+    std::scoped_lock lock{g_handle_mutex};
+    const auto it = g_handles.find(value);
+    if (it == g_handles.end()) {
+        return {};
+    }
+    auto* object = static_cast<Handle*>(it->second);
+    return object->kind == Handle::Kind::Thread ? object->thread : nullptr;
+}
+
+std::shared_ptr<EventState> LookupEvent(u64 value) {
+    std::scoped_lock lock{g_handle_mutex};
+    const auto it = g_handles.find(value);
+    if (it == g_handles.end()) {
+        return {};
+    }
+    auto* object = static_cast<Handle*>(it->second);
+    return object->kind == Handle::Kind::Event ? object->event : nullptr;
 }
 
 int OpenWinFile(const std::string& path, u32 access, u32 disposition) {
@@ -1641,6 +1691,7 @@ WinCond* GetWinCond(void* storage) {
     return it->second;
 }
 
+void SetupThread(bool process_attach);
 
 }
 
@@ -1746,7 +1797,8 @@ OV(IsProcessorFeaturePresent)(u64 feature, u64, u64, u64, u64, u64, u64, u64) {
 OV(QueryPerformanceCounter)(u64 out, u64, u64, u64, u64, u64, u64, u64) {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    *reinterpret_cast<s64*>(out) = static_cast<s64>(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+    *reinterpret_cast<s64*>(out) = static_cast<s64>(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000 +
+                                   static_cast<s64>(g_qpc_bias_us.load());
     return 1;
 }
 OV(QueryPerformanceFrequency)(u64 out, u64, u64, u64, u64, u64, u64, u64) {
@@ -1889,15 +1941,54 @@ OV(InitOnceComplete)(u64 once, u64 flags, u64 context, u64, u64, u64, u64, u64) 
     (void)context;
     return 1;
 }
-OV(CreateEventA)(u64, u64, u64, u64, u64, u64, u64, u64) {
-    return NewHandle({Handle::Kind::Event, -1, nullptr, {}, 0});
+OV(CreateEventA)(u64, u64 manual_reset, u64 initial_state, u64, u64, u64, u64, u64) {
+    auto state = std::make_shared<EventState>();
+    state->manual_reset = manual_reset != 0;
+    state->signaled = initial_state != 0;
+    Handle handle;
+    handle.kind = Handle::Kind::Event;
+    handle.event = std::move(state);
+    return NewHandle(std::move(handle));
 }
 OV(WaitForSingleObject)(u64 handle, u64 timeout, u64, u64, u64, u64, u64, u64) {
-    (void)handle;
-    if (timeout != 0 && timeout != ~0ULL) {
-        usleep(static_cast<useconds_t>(std::min<u64>(timeout, 1000) * 1000));
+    constexpr u32 WAIT_TIMEOUT = 0x102;
+    const u32 timeout_ms = static_cast<u32>(timeout);
+    const bool infinite = timeout_ms == 0xFFFFFFFFU;
+    if (auto thread = LookupThread(handle)) {
+        std::unique_lock lock{thread->mutex};
+        if (thread->finished) {
+            return 0;
+        }
+        if (infinite) {
+            thread->cv.wait(lock, [&] { return thread->finished; });
+            return 0;
+        }
+        if (timeout_ms != 0 &&
+            thread->cv.wait_for(lock, std::chrono::milliseconds{timeout_ms},
+                                [&] { return thread->finished; })) {
+            return 0;
+        }
+        return thread->finished ? 0 : WAIT_TIMEOUT;
     }
-    return 0;
+    if (auto event = LookupEvent(handle)) {
+        std::unique_lock lock{event->mutex};
+        const auto ready = [&] { return event->signaled; };
+        bool signaled = event->signaled;
+        if (!signaled && infinite) {
+            event->cv.wait(lock, ready);
+            signaled = true;
+        } else if (!signaled && timeout_ms != 0) {
+            signaled = event->cv.wait_for(lock, std::chrono::milliseconds{timeout_ms}, ready);
+        }
+        if (!signaled) {
+            return WAIT_TIMEOUT;
+        }
+        if (!event->manual_reset) {
+            event->signaled = false;
+        }
+        return 0;
+    }
+    return 0xFFFFFFFFU;
 }
 OV(WaitForSingleObjectEx)(u64 handle, u64 timeout, u64, u64, u64, u64, u64, u64) {
     return w_WaitForSingleObject(handle, timeout, 0, 0, 0, 0, 0, 0);
@@ -1909,19 +2000,33 @@ OV(CloseHandle)(u64 value, u64, u64, u64, u64, u64, u64, u64) {
 OV(CreateThread)(u64, u64, u64 start, u64 param, u64, u64 tid, u64, u64) {
     using StartFn = u32 (__attribute__((ms_abi)) *)(void*);
     StartFn fn = reinterpret_cast<StartFn>(start);
-    std::thread([fn, param]() {
+    auto state = std::make_shared<ThreadState>();
+    std::thread([fn, param, state]() {
+        SetupThread(false);
+        t_thread_state = state.get();
+        u32 code = 0;
         if (fn != nullptr) {
-            fn(reinterpret_cast<void*>(param));
+            code = fn(reinterpret_cast<void*>(param));
         }
+        FinishThread(state.get(), code);
+        t_thread_state = nullptr;
     }).detach();
     if (tid != 0) {
         *reinterpret_cast<u32*>(tid) = 1;
     }
-    return NewHandle({Handle::Kind::Thread, -1, nullptr, {}, 0});
+    Handle handle;
+    handle.kind = Handle::Kind::Thread;
+    handle.thread = std::move(state);
+    return NewHandle(std::move(handle));
 }
-OV(GetExitCodeThread)(u64, u64 out, u64, u64, u64, u64, u64, u64) {
+OV(GetExitCodeThread)(u64 handle, u64 out, u64, u64, u64, u64, u64, u64) {
+    auto thread = LookupThread(handle);
+    if (!thread) {
+        return 0;
+    }
+    std::scoped_lock lock{thread->mutex};
     if (out != 0) {
-        *reinterpret_cast<u32*>(out) = 0;
+        *reinterpret_cast<u32*>(out) = thread->finished ? thread->exit_code : 259;
     }
     return 1;
 }
@@ -1959,12 +2064,16 @@ OV(ExitProcess)(u64 code, u64, u64, u64, u64, u64, u64, u64) {
     _exit(static_cast<int>(code));
 }
 OV(ExitThread)(u64 code, u64, u64, u64, u64, u64, u64, u64) {
+    FinishThread(t_thread_state, static_cast<u32>(code));
+    t_thread_state = nullptr;
     pthread_exit(reinterpret_cast<void*>(code));
 }
 OV(TerminateProcess)(u64, u64 code, u64, u64, u64, u64, u64, u64) {
     _exit(static_cast<int>(code));
 }
 OV(FreeLibraryAndExitThread)(u64, u64, u64, u64, u64, u64, u64, u64) {
+    FinishThread(t_thread_state, 0);
+    t_thread_state = nullptr;
     pthread_exit(nullptr);
 }
 OV(DebugBreak)(u64, u64, u64, u64, u64, u64, u64, u64) {
@@ -2784,6 +2893,7 @@ struct TebData {
 
 std::mutex g_tls_mutex;
 std::optional<TlsTemplate> g_tls_template;
+std::mutex g_thread_tabs_mutex;
 std::unordered_map<pthread_t, TebData*> g_thread_tabs;
 
 thread_local TebData* t_teb_data{};
@@ -2859,7 +2969,10 @@ void SetupThread(bool process_attach) {
     set_unicode(0x60, data->image_w, std::char_traits<u16>::length(data->image_w));
     set_unicode(0x70, data->cmd_w, std::char_traits<u16>::length(data->cmd_w));
 
-    g_thread_tabs[pthread_self()] = data;
+    {
+        std::scoped_lock lock{g_thread_tabs_mutex};
+        g_thread_tabs[pthread_self()] = data;
+    }
     t_teb_data = data;
     t_teb = teb;
     t_win_thread_id = 0;
@@ -2898,6 +3011,28 @@ std::string ReadMappedString(u64 base, u32 rva) {
         result.push_back(*pointer++);
     }
     return result;
+}
+
+void LocateDeferredCleanup() {
+    constexpr std::array<u8, 8> ttl_pattern{0x01, 0xF2, 0x05, 0x2A, 0x01, 0x00, 0x00, 0x00};
+    constexpr std::array<u8, 11> prologue{0x41, 0x57, 0x41, 0x56, 0x56, 0x57,
+                                          0x53, 0x48, 0x83, 0xEC, 0x20};
+    const u8* base = reinterpret_cast<const u8*>(g_image.base);
+    const u64 size = g_image.image_size;
+    for (u64 i = 0; i + ttl_pattern.size() <= size; ++i) {
+        if (std::memcmp(base + i, ttl_pattern.data(), ttl_pattern.size()) != 0) {
+            continue;
+        }
+        const u64 limit = std::min<u64>(i, 0x100);
+        for (u64 back = 0; back <= limit; ++back) {
+            const u64 start = i - back;
+            if (start + prologue.size() <= size &&
+                std::memcmp(base + start, prologue.data(), prologue.size()) == 0) {
+                g_deferred_cleanup = g_image.base + start;
+                return;
+            }
+        }
+    }
 }
 
 bool LoadImage(const std::filesystem::path& path) {
@@ -2943,6 +3078,7 @@ bool LoadImage(const std::filesystem::path& path) {
     std::memset(mapped, 0, image_size);
     std::memcpy(mapped, bytes, std::min<size_t>(header_size, g_image_bytes.size()));
     g_image.base = image_base;
+    g_image.image_size = image_size;
     std::vector<Section> sections;
     const size_t section_table = pe_offset + 24 + optional_size;
     sections.reserve(section_count);
@@ -2993,8 +3129,7 @@ bool LoadImage(const std::filesystem::path& path) {
                 if ((thunk & (1ULL << 63)) != 0) {
                     return false;
                 }
-                const std::string import_name =
-                    ReadMappedString(g_image.base, static_cast<u32>(thunk & 0xffffffffU) + 2);
+                const std::string import_name = ReadMappedString(g_image.base, static_cast<u32>(thunk & 0xffffffffU) + 2);
                 const u64 function = ResolveWinImport(dll, import_name);
                 if (function == 0) {
                     LOG_WARNING(Render_Vulkan, "Apex NR: unresolved import {}!{}", dll, import_name);
@@ -3006,6 +3141,10 @@ bool LoadImage(const std::filesystem::path& path) {
             }
             descriptor += 20;
         }
+    }
+    LocateDeferredCleanup();
+    if (g_deferred_cleanup == 0) {
+        LOG_WARNING(Render_Vulkan, "Apex NR: provider deferred cleanup function not found");
     }
 
     if (tls_rva != 0) {
@@ -3346,11 +3485,19 @@ void Provider::Shutdown() {
         return;
     }
     EnsureThread();
+    if (g_deferred_cleanup != 0) {
+        using CleanupFn = void (__attribute__((ms_abi)) *)();
+        g_qpc_bias_us.store(6000000);
+        reinterpret_cast<CleanupFn>(g_deferred_cleanup)();
+        g_qpc_bias_us.store(0);
+    }
     if (g_provider.shutdown != nullptr) {
         g_provider.shutdown(g_provider.device);
     }
     g_provider.initialized = false;
     g_provider.device = nullptr;
+    device = nullptr;
+    max_generated = 0;
 }
 
 bool Provider::IsAvailable() const {
