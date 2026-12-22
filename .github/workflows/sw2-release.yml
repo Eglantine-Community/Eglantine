@@ -4,6 +4,17 @@ on:
   push:
     tags:
       - 'v1.1.0-sw2-*'
+  workflow_dispatch:
+    inputs:
+      pgo:
+        description: Build PGO variants as well (both for releases, none for fast test builds)
+        type: choice
+        options: [both, none]
+        default: both
+      tag:
+        description: Release tag name (defaults to ref name)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -14,60 +25,60 @@ jobs:
     uses: ./.github/workflows/build-linux.yml
     with:
       sha: ${{ github.sha }}
-      version: ${{ github.ref_name }}
-      display: Eglantine ${{ github.ref_name }}
-      display_pgo: Eglantine ${{ github.ref_name }} (PGO)
-      refspec: ${{ github.ref_name }}
-      tag: ${{ github.ref_name }}
+      version: ${{ inputs.tag || github.ref_name }}
+      display: Eglantine ${{ inputs.tag || github.ref_name }}
+      display_pgo: Eglantine ${{ inputs.tag || github.ref_name }} (PGO)
+      refspec: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
       release: true
       nightly: false
       arch: both
-      pgo: both
-      save_cache: false
+      pgo: ${{ inputs.pgo || 'both' }}
+      save_cache: true
 
   windows:
     name: Windows
     uses: ./.github/workflows/build-windows.yml
     with:
       sha: ${{ github.sha }}
-      version: ${{ github.ref_name }}
-      display: Eglantine ${{ github.ref_name }}
-      display_pgo: Eglantine ${{ github.ref_name }} (PGO)
-      refspec: ${{ github.ref_name }}
-      tag: ${{ github.ref_name }}
+      version: ${{ inputs.tag || github.ref_name }}
+      display: Eglantine ${{ inputs.tag || github.ref_name }}
+      display_pgo: Eglantine ${{ inputs.tag || github.ref_name }} (PGO)
+      refspec: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
       release: true
       nightly: false
-      pgo: both
-      save_cache: false
+      pgo: ${{ inputs.pgo || 'both' }}
+      save_cache: true
 
   macos:
     name: macOS
     uses: ./.github/workflows/build-macos.yml
     with:
       sha: ${{ github.sha }}
-      version: ${{ github.ref_name }}
-      display: Eglantine ${{ github.ref_name }}
-      refspec: ${{ github.ref_name }}
-      tag: ${{ github.ref_name }}
+      version: ${{ inputs.tag || github.ref_name }}
+      display: Eglantine ${{ inputs.tag || github.ref_name }}
+      refspec: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
       release: true
       nightly: false
       runner: macos-26
-      save_cache: false
+      save_cache: true
 
   android:
     name: Android
     uses: ./.github/workflows/build-android.yml
     with:
       sha: ${{ github.sha }}
-      display: Eglantine ${{ github.ref_name }}
-      refspec: ${{ github.ref_name }}
-      tag: ${{ github.ref_name }}
+      display: Eglantine ${{ inputs.tag || github.ref_name }}
+      refspec: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
       release: true
       nightly: false
-      save_cache: false
+      save_cache: true
 
   publish:
-    name: Publish Release ${{ github.ref_name }}
+    name: Publish Release ${{ inputs.tag || github.ref_name }}
     needs: [linux, windows, macos, android]
     if: >-
       always() &&
@@ -79,7 +90,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SHA: ${{ github.sha }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ inputs.tag || github.ref_name }}
       REPO: ${{ github.repository }}
     steps:
       - name: Download all build artifacts
