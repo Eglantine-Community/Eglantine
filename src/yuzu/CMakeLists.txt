@@ -69,7 +69,6 @@ add_executable(yuzu
     configuration/configure_graphics.h
     configuration/nvidia_dlss_panel.cpp
     configuration/nvidia_dlss_panel.h
-    configuration/configure_graphics.ui
     configuration/configure_frame_generation.cpp
     configuration/configure_frame_generation.h
     configuration/configure_graphics_advanced.cpp
@@ -92,10 +91,12 @@ add_executable(yuzu
     qml/ConfigureFilesystem.qml
     qml/ConfigureFrameGeneration.qml
     qml/ConfigureGeneral.qml
+    qml/ConfigureGraphics.qml
     qml/ConfigureGraphicsAdvanced.qml
     qml/ConfigureGraphicsExtensions.qml
     qml/ConfigureGpu.qml
     qml/ConfigureNetwork.qml
+    qml/ConfigureProfileManager.qml
     qml/ConfigureRam.qml
     qml/ConfigureShaders.qml
     qml/ConfigureSystem.qml
@@ -149,7 +150,6 @@ add_executable(yuzu
     configuration/configure_per_game_addons.ui
     configuration/configure_profile_manager.cpp
     configuration/configure_profile_manager.h
-    configuration/configure_profile_manager.ui
     configuration/configure_ringcon.cpp
     configuration/configure_ringcon.h
     configuration/configure_ringcon.ui

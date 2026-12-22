@@ -10,7 +10,7 @@ Item {
 
     property var row
     property bool highlighted: row ? row.highlighted : false
-    readonly property bool editorEnabled: row ? row.active && (!row.hasOther || row.otherChecked) : false
+    readonly property bool editorEnabled: row ? row.active && row.controlEnabled && (!row.hasOther || row.otherChecked) : false
 
     width: parent ? parent.width : implicitWidth
     implicitWidth: contentRow.implicitWidth
