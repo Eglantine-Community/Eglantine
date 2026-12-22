@@ -32,6 +32,7 @@
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "shader_recompiler/bindless_table.h"
+#include "video_core/vulkan_common/amd_legacy_gcn.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -611,6 +612,9 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
 
     sets_per_pool = 64;
     const bool amd_gcn4_or_older = is_amd && !features.shader_float16_int8.shaderFloat16;
+    is_amd_legacy_gcn =
+        IsAmdLegacyGcnDevice(is_amd_driver, is_amd, properties.properties.vendorID,
+                             properties.properties.deviceID, features.shader_float16_int8.shaderFloat16);
     if (is_amd_driver) {
         sets_per_pool = 96;
 
