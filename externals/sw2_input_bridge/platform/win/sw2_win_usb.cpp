@@ -197,6 +197,7 @@ struct UsbHidDeviceInfo {
     uint16_t vid{0};
     uint16_t pid{0};
     uint16_t input_report_len{64};
+    uint16_t output_report_len{64};
 };
 
 std::string WideToUtf8(const std::wstring& w) {
@@ -260,12 +261,15 @@ std::vector<UsbHidDeviceInfo> EnumerateSwitch2UsbHid() {
              attrs.ProductID == SW2_PID_NSO_GAMECUBE)) {
             PHIDP_PREPARSED_DATA preparsed = nullptr;
             uint16_t in_len = 64;
+            uint16_t out_len = 64;
             bool is_gamepad_col = true;
             if (HidD_GetPreparsedData(h, &preparsed) && preparsed) {
                 HIDP_CAPS caps{};
                 if (HidP_GetCaps(preparsed, &caps) == HIDP_STATUS_SUCCESS) {
                     in_len = (std::max)(static_cast<uint16_t>(caps.InputReportByteLength),
                                         static_cast<uint16_t>(64));
+                    out_len = (std::max)(static_cast<uint16_t>(caps.OutputReportByteLength),
+                                         static_cast<uint16_t>(64));
                     is_gamepad_col = (caps.UsagePage == 0x01 && (caps.Usage == 0x05 || caps.Usage == 0x04)) ||
                                      caps.InputReportByteLength >= 64;
                 }
@@ -278,6 +282,7 @@ std::vector<UsbHidDeviceInfo> EnumerateSwitch2UsbHid() {
                 d.vid = attrs.VendorID;
                 d.pid = attrs.ProductID;
                 d.input_report_len = in_len;
+                d.output_report_len = out_len;
                 wchar_t ser_w[128]{};
                 if (HidD_GetSerialNumberString(h, ser_w, sizeof(ser_w))) {
                     d.serial = WideToUtf8(ser_w);
@@ -374,6 +379,9 @@ struct WinUsbTransport::Impl {
                         hr_timer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
                     }
                     std::array<uint8_t, SW2_USB_PRO2_RUMBLE_SIZE> pkt{};
+                    const size_t write_len = (std::max)(
+                        static_cast<size_t>(worker->info.output_report_len), pkt.size());
+                    std::vector<uint8_t> padded(write_len, 0);
                     while (!rst.stop_requested() && running.load(std::memory_order_acquire) &&
                            worker->active.load(std::memory_order_acquire)) {
                         const uint64_t now_us = SteadyNowUs();
@@ -392,13 +400,15 @@ struct WinUsbTransport::Impl {
                             }
                             continue;
                         }
+                        std::fill(padded.begin(), padded.end(), static_cast<uint8_t>(0));
+                        std::copy_n(pkt.data(), pkt_len, padded.begin());
                         OVERLAPPED wov{};
                         wov.hEvent = write_ev;
                         ResetEvent(write_ev);
                         DWORD written = 0;
                         const uint64_t t0 = SteadyNowUs();
-                        BOOL wok = WriteFile(h, pkt.data(), static_cast<DWORD>(pkt_len), &written,
-                                             &wov);
+                        BOOL wok = WriteFile(h, padded.data(), static_cast<DWORD>(padded.size()),
+                                             &written, &wov);
                         if (!wok) {
                             if (GetLastError() == ERROR_IO_PENDING) {
                                 const DWORD wr = WaitForSingleObject(write_ev, 15);
