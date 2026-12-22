@@ -63,6 +63,8 @@ private:
     QKeySequenceEdit* sw2_wasd_down_edit{};
     QKeySequenceEdit* sw2_wasd_left_edit{};
     QKeySequenceEdit* sw2_wasd_right_edit{};
+    QSlider* sw2_mouse_sens_slider{};
+    QSpinBox* sw2_mouse_sens_spin{};
     QSlider* sw2_liftoff_slider{};
     QSpinBox* sw2_liftoff_spin{};
     QCheckBox* sw2_smoothing_1000hz_check{};

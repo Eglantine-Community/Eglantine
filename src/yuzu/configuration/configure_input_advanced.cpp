@@ -245,7 +245,15 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
     };
 
     add_sw2_slider(
-        16, tr("Optical Lift-Off Threshold"),
+        16, tr("Mouse Mode Sensitivity"),
+        tr("Adjusts Joy-Con 2 optical mouse and PC mouse mode speed (1%-1000%, default 100%)."),
+        1, 1000, QStringLiteral("%"), sw2_mouse_sens_slider, sw2_mouse_sens_spin, [](int v) {
+            Settings::values.sw2_mouse_sensitivity.SetValue(v);
+            Common::Input::JoyCon2MouseHub::Instance().SetSensitivityPercent(v);
+        });
+
+    add_sw2_slider(
+        17, tr("Optical Lift-Off Threshold"),
         tr("Surface distance threshold for entering/exiting physical Joy-Con 2 mouse mode."),
         100, 2500, {}, sw2_liftoff_slider, sw2_liftoff_spin,
         [](int v) { Settings::values.sw2_mouse_liftoff_threshold.SetValue(v); });
@@ -256,7 +264,7 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
         Settings::values.sw2_mouse_smoothing_1000hz.SetValue(checked);
         InputCommon::ApplySwitch2LiveSettings();
     });
-    ui->OtherGridLayout->addWidget(sw2_smoothing_1000hz_check, 17, 0, 1, 3);
+    ui->OtherGridLayout->addWidget(sw2_smoothing_1000hz_check, 18, 0, 1, 3);
 
     sw2_stabilizer_combo = new QComboBox(ui->otherGroupBox);
     sw2_stabilizer_combo->addItems({tr("Raw"), tr("Stable"), tr("VStable")});
@@ -265,8 +273,8 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
                 Settings::values.sw2_mouse_stabilizer.SetValue(std::clamp(idx, 0, 2));
                 InputCommon::ApplySwitch2LiveSettings();
             });
-    ui->OtherGridLayout->addWidget(new QLabel(tr("Optical Stabilizer"), ui->otherGroupBox), 18, 0);
-    ui->OtherGridLayout->addWidget(sw2_stabilizer_combo, 18, 1, 1, 2);
+    ui->OtherGridLayout->addWidget(new QLabel(tr("Optical Stabilizer"), ui->otherGroupBox), 19, 0);
+    ui->OtherGridLayout->addWidget(sw2_stabilizer_combo, 19, 1, 1, 2);
 
     sw2_gyro_mode_combo = new QComboBox(ui->otherGroupBox);
     sw2_gyro_mode_combo->addItems({tr("6-Axis Only"), tr("9-Axis Assist (Magnetometer)")});
@@ -275,8 +283,8 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
                 Settings::values.sw2_gyro_mode.SetValue(std::clamp(idx, 0, 1));
                 InputCommon::ApplySwitch2LiveSettings();
             });
-    ui->OtherGridLayout->addWidget(new QLabel(tr("Switch 2 Gyro Mode"), ui->otherGroupBox), 19, 0);
-    ui->OtherGridLayout->addWidget(sw2_gyro_mode_combo, 19, 1, 1, 2);
+    ui->OtherGridLayout->addWidget(new QLabel(tr("Switch 2 Gyro Mode"), ui->otherGroupBox), 20, 0);
+    ui->OtherGridLayout->addWidget(sw2_gyro_mode_combo, 20, 1, 1, 2);
 
     auto* gyro_flags_host = new QWidget(ui->otherGroupBox);
     auto* gyro_flags_row = new QHBoxLayout(gyro_flags_host);
@@ -295,22 +303,22 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
     gyro_flags_row->addWidget(sw2_horizon_lock_check);
     gyro_flags_row->addWidget(sw2_djg_check);
     gyro_flags_row->addStretch(1);
-    ui->OtherGridLayout->addWidget(gyro_flags_host, 20, 0, 1, 3);
+    ui->OtherGridLayout->addWidget(gyro_flags_host, 21, 0, 1, 3);
 
     add_sw2_slider(
-        21, tr("HD Rumble 2 Weak Boost"),
+        22, tr("HD Rumble 2 Weak Boost"),
         tr("Smoothly lifts subtle low-amplitude textures (0.001..0.35) only after the 0.001 "
            "silence gate. Never raises idle silence or exceeds the Joy-Con 2 450/1023 ceiling."),
         0, 100, QStringLiteral("%"), sw2_weak_boost_slider, sw2_weak_boost_spin,
         [](int v) { Settings::values.switch2_rumble_weak_boost.SetValue(v); });
     add_sw2_slider(
-        22, tr("Joy-Con 2 HD Rumble 2 Strength"),
+        23, tr("Joy-Con 2 HD Rumble 2 Strength"),
         tr("Scales Joy-Con 2 HD Rumble 2 strength (0%-150%). Above 100% uses a smooth "
            "soft-limiter into the hard 450/1023 combined LF+HF ceiling to prevent rattle."),
         0, 150, QStringLiteral("%"), sw2_jc2_strength_slider, sw2_jc2_strength_spin,
         [](int v) { Settings::values.switch2_jc2_rumble_strength.SetValue(v); });
     add_sw2_slider(
-        23, tr("Pro 2 HD Rumble 2 Strength"),
+        24, tr("Pro 2 HD Rumble 2 Strength"),
         tr("Scales Pro Controller 2 HD Rumble 2 strength (0%-150%) independently of Joy-Con 2."),
         0, 150, QStringLiteral("%"), sw2_pro2_strength_slider, sw2_pro2_strength_spin,
         [](int v) { Settings::values.switch2_pro2_rumble_strength.SetValue(v); });
@@ -318,8 +326,8 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
     auto* sw2_label = new QLabel(tr("Switch 2 Advanced Tuning && Calibration"), ui->otherGroupBox);
     auto* sw2_btn = new QPushButton(tr("Configure"), ui->otherGroupBox);
     connect(sw2_btn, &QPushButton::clicked, this, [this] { CallSwitch2ConfigDialog(); });
-    ui->OtherGridLayout->addWidget(sw2_label, 24, 0);
-    ui->OtherGridLayout->addWidget(sw2_btn, 24, 2);
+    ui->OtherGridLayout->addWidget(sw2_label, 25, 0);
+    ui->OtherGridLayout->addWidget(sw2_btn, 25, 2);
 
     auto* right_scroll = new QScrollArea(ui->mainInputAdvanced);
     right_scroll->setFrameShape(QFrame::NoFrame);
@@ -413,6 +421,11 @@ void ConfigureInputAdvanced::ApplyConfiguration() {
         Settings::values.switch2_pc_wasd_right.SetValue(
             sw2_wasd_right_edit->keySequence()[0].key());
     }
+    if (sw2_mouse_sens_spin != nullptr) {
+        const int sens = std::clamp(sw2_mouse_sens_spin->value(), 1, 1000);
+        Settings::values.sw2_mouse_sensitivity.SetValue(sens);
+        Common::Input::JoyCon2MouseHub::Instance().SetSensitivityPercent(sens);
+    }
     if (sw2_liftoff_spin != nullptr) {
         Settings::values.sw2_mouse_liftoff_threshold.SetValue(
             std::clamp(sw2_liftoff_spin->value(), 100, 2500));
@@ -489,6 +502,13 @@ void ConfigureInputAdvanced::ReloadSwitch2Controls() {
             sw2_wasd_left_edit->setEnabled(wasd_on);
             sw2_wasd_right_edit->setEnabled(wasd_on);
         }
+    }
+    if (sw2_mouse_sens_spin != nullptr && sw2_mouse_sens_slider != nullptr) {
+        QSignalBlocker sb1(sw2_mouse_sens_spin);
+        QSignalBlocker sb2(sw2_mouse_sens_slider);
+        const int v = std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 1, 1000);
+        sw2_mouse_sens_spin->setValue(v);
+        sw2_mouse_sens_slider->setValue(v);
     }
     if (sw2_liftoff_spin != nullptr && sw2_liftoff_slider != nullptr) {
         QSignalBlocker sb1(sw2_liftoff_spin);
