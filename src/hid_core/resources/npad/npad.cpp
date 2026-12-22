@@ -326,9 +326,7 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         }
         break;
     }
-    case Core::HID::NpadStyleIndex::JoyconLeft: {
-        Core::HID::NpadStyleSet supported_styles{};
-        npad_resource.GetSupportedNpadStyleSet(supported_styles, aruid);
+    case Core::HID::NpadStyleIndex::JoyconLeft:
         shared_memory->fullkey_color.attribute = ColorAttribute::Ok;
         shared_memory->fullkey_color.fullkey = body_colors.left;
         shared_memory->joycon_color.attribute = ColorAttribute::Ok;
@@ -336,9 +334,6 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         shared_memory->battery_level_left = battery_level.left.battery_level;
         shared_memory->assignment_mode = NpadJoyAssignmentMode::Single;
         shared_memory->style_tag.joycon_left.Assign(1);
-        if (Core::HID::NpadStyleTag{supported_styles}.RequestsJoyLeft2()) {
-            shared_memory->style_tag.joycon_left_2.Assign(1);
-        }
         shared_memory->device_type.joycon_left.Assign(1);
         shared_memory->system_properties.is_horizontal.Assign(1);
         shared_memory->system_properties.use_minus.Assign(1);
@@ -347,10 +342,7 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         shared_memory->applet_footer_type = AppletFooterUiType::JoyLeftHorizontal;
         shared_memory->sixaxis_left_properties.is_newly_assigned.Assign(1);
         break;
-    }
-    case Core::HID::NpadStyleIndex::JoyconRight: {
-        Core::HID::NpadStyleSet supported_styles{};
-        npad_resource.GetSupportedNpadStyleSet(supported_styles, aruid);
+    case Core::HID::NpadStyleIndex::JoyconRight:
         shared_memory->fullkey_color.attribute = ColorAttribute::Ok;
         shared_memory->fullkey_color.fullkey = body_colors.right;
         shared_memory->joycon_color.attribute = ColorAttribute::Ok;
@@ -358,9 +350,6 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         shared_memory->battery_level_right = battery_level.right.battery_level;
         shared_memory->assignment_mode = NpadJoyAssignmentMode::Single;
         shared_memory->style_tag.joycon_right.Assign(1);
-        if (Core::HID::NpadStyleTag{supported_styles}.RequestsJoyRight2()) {
-            shared_memory->style_tag.joycon_right_2.Assign(1);
-        }
         shared_memory->device_type.joycon_right.Assign(1);
         shared_memory->system_properties.is_horizontal.Assign(1);
         shared_memory->system_properties.use_plus.Assign(1);
@@ -369,7 +358,6 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
         shared_memory->applet_footer_type = AppletFooterUiType::JoyRightHorizontal;
         shared_memory->sixaxis_right_properties.is_newly_assigned.Assign(1);
         break;
-    }
     case Core::HID::NpadStyleIndex::GameCube:
         shared_memory->style_tag.gamecube.Assign(1);
         shared_memory->device_type.fullkey.Assign(1);

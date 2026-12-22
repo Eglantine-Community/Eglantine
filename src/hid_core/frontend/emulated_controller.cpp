@@ -1655,6 +1655,24 @@ void EmulatedController::SetSupportedNpadStyleTag(NpadStyleTag supported_styles)
         Connect();
         return;
     }
+
+    if ((npad_type == NpadStyleIndex::JoyconDual || IsControllerFullkey()) &&
+        supported_style_tag.SupportsJoyRight()) {
+        LOG_WARNING(Service_HID, "Reconnecting controller type {} as Right Joycon",
+                    npad_type.load());
+        SetNpadStyleIndex(NpadStyleIndex::JoyconRight);
+        Connect();
+        return;
+    }
+
+    if ((npad_type == NpadStyleIndex::JoyconDual || IsControllerFullkey()) &&
+        supported_style_tag.SupportsJoyLeft()) {
+        LOG_WARNING(Service_HID, "Reconnecting controller type {} as Left Joycon",
+                    npad_type.load());
+        SetNpadStyleIndex(NpadStyleIndex::JoyconLeft);
+        Connect();
+        return;
+    }
     LOG_ERROR(Service_HID, "Controller type {} is not supported. Disconnecting controller", npad_type.load());
 }
 
