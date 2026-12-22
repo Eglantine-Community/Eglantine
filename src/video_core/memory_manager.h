@@ -167,6 +167,9 @@ public:
     boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32> GetSubmappedRangeUncached(
         GPUVAddr gpu_addr, std::size_t size) const;
 
+    boost::container::small_vector<std::pair<DAddr, std::size_t>, 32>
+    GetSubmappedDeviceRangeUncached(GPUVAddr gpu_addr, std::size_t size) const;
+
     bool IsWithinGPUAddressRange(GPUVAddr gpu_addr) const {
         return gpu_addr < address_space_size;
     }
