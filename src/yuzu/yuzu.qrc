@@ -18,6 +18,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
     </qresource>
     <qresource prefix="/qml">
         <file alias="ConfigureApplets.qml">qml/ConfigureApplets.qml</file>
+        <file alias="ConfigureAudio.qml">qml/ConfigureAudio.qml</file>
         <file alias="ConfigureCpu.qml">qml/ConfigureCpu.qml</file>
         <file alias="ConfigureFrameGeneration.qml">qml/ConfigureFrameGeneration.qml</file>
         <file alias="ConfigureGeneral.qml">qml/ConfigureGeneral.qml</file>
@@ -27,6 +28,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="SettingRow.qml">qml/SettingRow.qml</file>
         <file alias="SettingsButton.qml">qml/SettingsButton.qml</file>
         <file alias="SettingsCard.qml">qml/SettingsCard.qml</file>
+        <file alias="SettingsComboBox.qml">qml/SettingsComboBox.qml</file>
         <file alias="SettingsPage.qml">qml/SettingsPage.qml</file>
         <file alias="SettingsSearchField.qml">qml/SettingsSearchField.qml</file>
         <file alias="SettingsSearchResults.qml">qml/SettingsSearchResults.qml</file>

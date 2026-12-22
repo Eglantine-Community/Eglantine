@@ -268,7 +268,7 @@ Item {
             implicitHeight: root.row && root.row.type === "radiogroup"
                                 ? Math.max(30, radioFlow.implicitHeight) : 30
 
-            C.ComboBox {
+            SettingsComboBox {
                 id: combo
                 visible: root.row && root.row.type === "combobox"
                 anchors.left: parent.left
@@ -276,89 +276,11 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 height: 30
                 enabled: root.editorEnabled
-                hoverEnabled: true
-                model: root.row ? root.row.options : []
-                textRole: "text"
+                options: root.row ? root.row.options : []
                 currentIndex: root.row ? root.row.currentIndex : -1
-                displayText: currentIndex < 0 ? (root.row ? root.row.placeholder : "") : currentText
-                leftPadding: 10
-                rightPadding: 28
+                placeholder: root.row ? root.row.placeholder : ""
                 onActivated: function(index) {
                     root.row.currentIndex = index;
-                }
-                background: Rectangle {
-                    radius: 8
-                    color: combo.enabled ? theme.base : theme.window
-                    border.width: combo.visualFocus ? 2 : 1
-                    border.color: !combo.enabled ? theme.midlight
-                                                 : (combo.hovered || combo.popup.visible ? theme.highlight : theme.mid)
-                }
-                contentItem: Text {
-                    leftPadding: combo.leftPadding
-                    rightPadding: combo.rightPadding
-                    text: combo.displayText
-                    color: combo.enabled ? theme.text : theme.disabledText
-                    font.pixelSize: theme.fontSize
-                    elide: Text.ElideRight
-                    verticalAlignment: Text.AlignVCenter
-                }
-                indicator: Text {
-                    x: combo.width - width - 10
-                    y: (combo.height - height) / 2
-                    text: "\u25BE"
-                    color: combo.enabled ? theme.text : theme.disabledText
-                    font.pixelSize: 11
-                }
-                delegate: C.ItemDelegate {
-                    id: optionDelegate
-                    required property var modelData
-                    required property int index
-                    width: combo.popup ? combo.popup.width : combo.width
-                    height: 30
-                    hoverEnabled: true
-                    highlighted: combo.highlightedIndex === index || combo.currentIndex === index
-                    contentItem: Text {
-                        leftPadding: 10
-                        rightPadding: 10
-                        text: optionDelegate.modelData.text
-                        color: optionDelegate.highlighted ? theme.highlightedText : theme.text
-                        font.pixelSize: theme.fontSize
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        radius: 5
-                        color: optionDelegate.highlighted ? theme.highlight
-                                                          : (optionDelegate.hovered ? theme.alternateBase : "transparent")
-                    }
-                    onClicked: {
-                        root.row.currentIndex = index;
-                        combo.popup.close();
-                    }
-                }
-                popup: C.Popup {
-                    y: combo.height
-                    width: combo.width
-                    height: Math.min(optionList.contentHeight + 8, 240)
-                    padding: 4
-                    background: Rectangle {
-                        color: theme.window
-                        border.width: 1
-                        border.color: theme.mid
-                        radius: 8
-                    }
-                    contentItem: ListView {
-                        id: optionList
-                        clip: true
-                        implicitHeight: contentHeight
-                        model: combo.delegateModel
-                        currentIndex: combo.highlightedIndex
-                        highlightMoveDuration: 0
-                        boundsBehavior: Flickable.StopAtBounds
-                        C.ScrollIndicator.vertical: C.ScrollIndicator {}
-                    }
                 }
             }
 
@@ -669,7 +591,7 @@ Item {
             Layout.preferredWidth: 26
             Layout.preferredHeight: 26
             Layout.alignment: Qt.AlignVCenter
-            enabled: root.row ? root.row.enabled : false
+            enabled: root.row ? (root.row.enabled && root.row.restoreEnabled) : false
             hoverEnabled: true
             padding: 0
             text: "\u21BA"

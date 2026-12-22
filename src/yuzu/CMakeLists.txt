@@ -45,7 +45,6 @@ add_executable(yuzu
     configuration/configure_applets.h
     configuration/configure_audio.cpp
     configuration/configure_audio.h
-    configuration/configure_audio.ui
     configuration/configure_camera.cpp
     configuration/configure_camera.h
     configuration/configure_camera.ui
@@ -92,6 +91,7 @@ add_executable(yuzu
     configuration/settings_theme.cpp
     configuration/settings_theme.h
     qml/ConfigureApplets.qml
+    qml/ConfigureAudio.qml
     qml/ConfigureCpu.qml
     qml/ConfigureFrameGeneration.qml
     qml/ConfigureGeneral.qml
@@ -101,6 +101,7 @@ add_executable(yuzu
     qml/SettingRow.qml
     qml/SettingsButton.qml
     qml/SettingsCard.qml
+    qml/SettingsComboBox.qml
     qml/SettingsPage.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
