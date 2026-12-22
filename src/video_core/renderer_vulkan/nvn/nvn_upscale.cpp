@@ -942,6 +942,7 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
     }
     const bool dlss_requested = backend == VideoCore::Upscaler::Backend::Dlss ||
                                 backend == VideoCore::Upscaler::Backend::Dlaa;
+    const bool fsr_replacement = setting == Settings::Upscaler::Fsr && job.game_dlss;
     static const char* const replacement_override = std::getenv("EDEN_NX2_DLSS_REPLACEMENT");
     const std::string_view replacement =
         replacement_override != nullptr ? std::string_view{replacement_override} : std::string_view{};
@@ -981,7 +982,8 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
             return true;
         }
     }
-    if (dlss_requested && !skip_fsr3 && job.game_dlss && !dlaa_input_too_large) {
+    if ((dlss_requested || fsr_replacement) && !skip_fsr3 && job.game_dlss &&
+        !dlaa_input_too_large) {
         if (EvaluateFsr3(job)) {
             stage = same_extent ? "FSR 3.1 (native AA)" : "FSR 3.1";
             return true;

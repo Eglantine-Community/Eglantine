@@ -40,6 +40,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/native_query_trace.h"
 #include "video_core/ocarina_upscale.h"
+#include "video_core/upscaler.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
 #endif
@@ -891,7 +892,9 @@ bool IsDlssFormatPair(const Texture::TICEntry& input, const Texture::TICEntry& o
 VideoCore::GameDlssReason KeplerCompute::GameDlssBlocker() const {
     using VideoCore::GameDlssReason;
     static const bool forced_replacement = std::getenv("EDEN_NX2_DLSS_REPLACEMENT") != nullptr;
-    if (forced_replacement || IsXenobladeDlss()) {
+    if (forced_replacement || IsXenobladeDlss() ||
+        VideoCore::Upscaler::Effective() == Settings::Upscaler::Fsr ||
+        VideoCore::Upscaler::Effective() == Settings::Upscaler::Bilinear) {
         return GameDlssReason::TurnedOff;
     }
     if (rasterizer->UsesNvidiaDlss()) {

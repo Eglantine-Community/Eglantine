@@ -33,6 +33,7 @@
 #include "video_core/gpu_logging/gpu_logging.h"
 
 #include "video_core/engines/fermi_2d.h"
+#include "video_core/upscaler.h"
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/framebuffer_limits.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -1739,6 +1740,10 @@ bool TextureCacheRuntime::WantsTemporalUpscaleDepth() const {
 }
 
 bool TextureCacheRuntime::UsesNvidiaDlss() const {
+    if (VideoCore::Upscaler::Effective() == Settings::Upscaler::Fsr ||
+        VideoCore::Upscaler::Effective() == Settings::Upscaler::Bilinear) {
+        return false;
+    }
 #ifdef EGLANTINE_STREAMLINE
     static const bool force_fsr = [] {
         const char* const value = std::getenv("EDEN_NX2_DLSS_REPLACEMENT");

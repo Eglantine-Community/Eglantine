@@ -63,6 +63,8 @@ top-left 1920 × 1080. Anti-aliasing covers only that drawn area.
 
 For Ocarina of Time, `EDEN_NX2_OOT_AA=0` replaces the game's anti-aliasing pass with a bilinear copy. This can save GPU time, but reduces image quality and may look more aliased; it has no effect when DLSS is active. Leave it off unless the GPU cannot keep up.
 
+**DLSS Replacement** (Graphics) selects what replaces a game's own DLSS network when it cannot run natively. **Auto** lets the game's network run when available and uses AMD FSR 3.1 otherwise. **AMD FSR** forces FSR 3.1 (with FSR 1 or a bilinear copy as fallback) in place of the game's DLSS on every title; **Bilinear** uses a plain copy; **NVIDIA DLSS** and **NVIDIA DLAA** use NVIDIA's upscaler where Streamline is available. The setting takes effect at the next game start. `EDEN_NX2_DLSS_REPLACEMENT=fsr` or `fsr1` overrides it for one launch.
+
 ## VSync and frame pacing
 
 VSync controls synchronization with display refresh and can affect tearing and perceived smoothness. Frame pacing also depends on the game, GPU workload, and queues, so a high average FPS does not guarantee even frame times. Change one setting at a time, test the same scene, and compare frame-time consistency as well as FPS.
