@@ -81,8 +81,8 @@ template <class P>
 BufferCache<P>::~BufferCache() = default;
 
 template <class P>
-void BufferCache<P>::RunGarbageCollector(bool aggressive_gc) {
-    const u64 ticks_to_destroy = aggressive_gc ? 60 : 120;
+void BufferCache<P>::RunGarbageCollector(bool aggressive_gc, u64 idle_frames) {
+    const u64 ticks_to_destroy = idle_frames != 0 ? idle_frames : aggressive_gc ? 60 : 120;
     int num_iterations = aggressive_gc ? 64 : 32;
     boost::container::small_vector<BufferId, 64> evicted;
     lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, [&](BufferId buffer_id) {
@@ -182,6 +182,8 @@ void BufferCache<P>::TickFrame() {
     if (gpu_memory != nullptr && gpu_memory->UsesNativeTiling()) {
         if (buffer_bytes >= 512_MiB) {
             RunGarbageCollector(buffer_bytes >= 1_GiB);
+        } else {
+            RunGarbageCollector(false, 3600);
         }
     } else if (total_used_memory >= minimum_memory) {
         RunGarbageCollector(total_used_memory >= critical_memory);

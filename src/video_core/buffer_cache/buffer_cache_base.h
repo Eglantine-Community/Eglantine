@@ -757,7 +757,7 @@ private:
                ((device_addr + size) & ~Core::DEVICE_PAGEMASK);
     }
 
-    void RunGarbageCollector(bool aggressive_gc);
+    void RunGarbageCollector(bool aggressive_gc, u64 idle_frames = 0);
 
     void SynchronizeGeometryBuffer(GeometryMemo& memo, Buffer& buffer, const Binding& binding);
 
