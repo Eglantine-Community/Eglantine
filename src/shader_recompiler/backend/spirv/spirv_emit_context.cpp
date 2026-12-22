@@ -334,6 +334,10 @@ void DefineSsbos(EmitContext& ctx, StorageTypeDefinition& type_def,
         const Id id{ctx.AddGlobalVariable(struct_pointer, spv::StorageClass::StorageBuffer)};
         ctx.Decorate(id, spv::Decoration::Binding, binding);
         ctx.Decorate(id, spv::Decoration::DescriptorSet, 0U);
+        // Adapted from https://git.eden-emu.dev/eden-emu/eden/pulls/5009
+        if (ctx.profile.support_descriptor_aliasing) {
+            ctx.Decorate(id, spv::Decoration::Aliased);
+        }
         ctx.Name(id, fmt::format("ssbo{}", index));
         if (ctx.profile.supported_spirv >= 0x00010400) {
             ctx.interfaces.push_back(id);
