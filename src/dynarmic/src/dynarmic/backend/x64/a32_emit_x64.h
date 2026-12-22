@@ -33,7 +33,7 @@ namespace Dynarmic::Backend::X64 {
 class RegAlloc;
 
 struct A32EmitContext final : public EmitContext {
-    A32EmitContext(const A32::UserConfig& conf, RegAlloc& reg_alloc, IR::Block& block, boost::container::stable_vector<Xbyak::Label>& shared_labels);
+    A32EmitContext(const A32::UserConfig& conf, RegAlloc& reg_alloc, IR::Block& block, LabelPool& shared_labels);
 
     A32::LocationDescriptor Location() const;
     A32::LocationDescriptor EndLocation() const;
@@ -127,7 +127,7 @@ public:
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> exclusive_write_fallbacks;
     ::Common::unordered_set<DoNotFastmemMarker> do_not_fastmem;
-    boost::container::stable_vector<Xbyak::Label> shared_labels;
+    LabelPool shared_labels;
     void (*memory_read_128)() = nullptr;
     void (*memory_write_128)() = nullptr;
     const void* terminal_handler_pop_rsb_hint;
