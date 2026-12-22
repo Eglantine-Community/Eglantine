@@ -42,6 +42,9 @@ class ConfigureShaders;
 class ConfigureRam;
 class ConfigureUi;
 class ConfigureWeb;
+class QQuickWidget;
+class QResizeEvent;
+class SettingsSearch;
 
 class HotkeyRegistry;
 
@@ -84,12 +87,17 @@ signals:
 
 private:
     void changeEvent(QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void RetranslateUI();
 
     void HandleApplyButtonClicked();
 
     void SetConfiguration();
     void PopulateSelectionList();
+    void UpdateSearchColors();
+    void UpdateSearchPopup();
+    void ActivateSearchResult(int category, int tab, QWidget* target);
+    void HighlightSearchTarget(QWidget* target);
     [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
     void RequestRestart(const Settings::RestartChanges& changes);
 
@@ -97,6 +105,8 @@ private:
     HotkeyRegistry& registry;
     int profiles_category{};
     int profiles_index{};
+    std::unique_ptr<SettingsSearch> search;
+    std::unique_ptr<QQuickWidget> search_results;
 
     Core::System& system;
     Settings::SettingsSnapshot applied_settings;
