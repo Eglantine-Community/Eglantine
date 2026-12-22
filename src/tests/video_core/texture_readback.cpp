@@ -683,3 +683,64 @@ TEST_CASE("Two readback readers and a cpu writer lose no writes",
     INFO("lost writes: " << lost << " of " << Rounds);
     REQUIRE(lost == 0);
 }
+
+TEST_CASE("Pitch linear downloads leave the bytes between the rows alone",
+          "[video_core][texture_readback]") {
+    constexpr size_t RowBytes = 200 * 4;
+    constexpr size_t Pitch = 1024;
+    constexpr size_t Rows = 24;
+    constexpr size_t Size = Pitch * (Rows + 2);
+    TestMemory memory;
+    memory.MapScattered(TestMemory::GpuBase, Size);
+    const std::vector<u8> before(Size, 0xFA);
+    memory.WriteGuest(TestMemory::GpuBase, before);
+    std::vector<u8> staging(Size, 0xEE);
+    const auto texels = StagingBytes(Size);
+    auto expected = before;
+    for (size_t row = 0; row < Rows; ++row) {
+        std::memcpy(staging.data() + row * Pitch, texels.data() + row * Pitch, RowBytes);
+        std::memcpy(expected.data() + row * Pitch, texels.data() + row * Pitch, RowBytes);
+    }
+    VideoCommon::BufferImageCopy copy{};
+    copy.buffer_size = Size;
+    copy.buffer_row_length = Pitch / 4;
+    copy.buffer_image_height = Rows + 2;
+    copy.image_extent = {200, static_cast<u32>(Rows), 1};
+    const auto rows = VideoCommon::MakeDownloadedRows(
+        VideoCore::Surface::PixelFormat::A8B8G8R8_UNORM, copy);
+    REQUIRE(rows.row_bytes == RowBytes);
+    REQUIRE(rows.pitch == Pitch);
+    REQUIRE(rows.count == Rows);
+    Core::GPUDirtyMemoryManager manager;
+    VideoCommon::PendingCpuWrites pending;
+    WirePending(pending, manager);
+    const size_t reported = 5 * Pitch + 64;
+    const auto reported_device = memory.memory->GpuToCpuAddress(TestMemory::GpuBase + reported);
+    REQUIRE(reported_device);
+    manager.Collect(*reported_device, 64);
+    std::memcpy(expected.data() + reported, before.data() + reported, 64);
+    const size_t skipped = 9 * Pitch + 128;
+    const auto skipped_device = memory.memory->GpuToCpuAddress(TestMemory::GpuBase + skipped);
+    REQUIRE(skipped_device);
+    Common::RangeSet<DAddr> skip;
+    skip.Add(*skipped_device, 32);
+    std::memcpy(expected.data() + skipped, before.data() + skipped, 32);
+    VideoCommon::WriteDownloadedRows(*memory.memory, pending, TestMemory::GpuBase, staging, rows,
+                                     &skip);
+    CHECK(memory.ReadGuest(TestMemory::GpuBase, Size) == expected);
+}
+
+TEST_CASE("Downloaded rows follow the block size of the format", "[video_core][texture_readback]") {
+    VideoCommon::BufferImageCopy copy{};
+    copy.image_extent = {10, 6, 1};
+    const auto tight =
+        VideoCommon::MakeDownloadedRows(VideoCore::Surface::PixelFormat::BC1_RGBA_UNORM, copy);
+    CHECK(tight.row_bytes == 3 * 8);
+    CHECK(tight.pitch == 3 * 8);
+    CHECK(tight.count == 2);
+    copy.buffer_row_length = 32;
+    const auto wide =
+        VideoCommon::MakeDownloadedRows(VideoCore::Surface::PixelFormat::BC1_RGBA_UNORM, copy);
+    CHECK(wide.row_bytes == 3 * 8);
+    CHECK(wide.pitch == 8 * 8);
+}

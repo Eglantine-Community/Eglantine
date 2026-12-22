@@ -735,8 +735,9 @@ bool TextureCache<P>::PublishComputeCollisionImage(u32 index) {
     const auto copies = FullDownloadCopies(info);
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         if (image.unswizzled_size_bytes == static_cast<size_t>(info.pitch) * info.size.height) {
-            const BufferDownload new_buffer_download{image.gpu_addr, image.unswizzled_size_bytes,
-                                                     image.cpu_addr};
+            const BufferDownload new_buffer_download{
+                image.gpu_addr, image.unswizzled_size_bytes, image.cpu_addr,
+                MakeDownloadedRows(info.format, copies.front())};
             const auto slot = slot_buffer_downloads.insert(new_buffer_download);
             PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
             new_download.SetTarget(image.cpu_addr, image.guest_size_bytes,
@@ -2566,10 +2567,9 @@ void TextureCache<P>::PopAsyncFlushes() {
                 const BufferDownload& buffer_info = slot_buffer_downloads[download_info.object_id];
                 std::span<u8> download_span =
                     download_buffer.mapped_span.subspan(download_buffer.offset);
-                WriteDownloadedImageMemory(
-                    *gpu_memory, PendingWrites(), buffer_info.address,
-                    std::span<const u8>{download_span.data(), buffer_info.size}, nullptr,
-                    skip_ranges);
+                WriteDownloadedRows(*gpu_memory, PendingWrites(), buffer_info.address,
+                                    std::span<const u8>{download_span.data(), buffer_info.size},
+                                    buffer_info.rows, skip_ranges);
                 slot_buffer_downloads.erase(download_info.object_id);
             }
         }
@@ -2750,8 +2750,10 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
                                               std::span<const VideoCommon::BufferImageCopy> copies,
                                               GPUVAddr address, size_t size) {
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
+        ASSERT(copies.size() == 1);
         const BufferDownload new_buffer_download{
-            address, size, gpu_memory->GpuToCpuAddress(address).value_or(0)};
+            address, size, gpu_memory->GpuToCpuAddress(address).value_or(0),
+            MakeDownloadedRows(image->info.format, copies.front())};
         auto slot = slot_buffer_downloads.insert(new_buffer_download);
         PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
         new_download.SetTarget(new_buffer_download.device_address, size,

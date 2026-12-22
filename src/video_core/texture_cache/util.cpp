@@ -608,11 +608,42 @@ void SwizzleBlockLinearImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr
 
 }
 
-void WriteDownloadedImageMemory(Tegra::MemoryManager& gpu_memory,
-                                PendingCpuWrites& pending_cpu_writes, GPUVAddr gpu_addr,
-                                std::span<const u8> memory, const u8* owned,
-                                const Common::RangeSet<DAddr>* skip_ranges) {
-    WriteImageMemory(gpu_memory, pending_cpu_writes, gpu_addr, memory, owned, skip_ranges);
+DownloadedRows MakeDownloadedRows(PixelFormat format, const BufferImageCopy& copy) {
+    const Extent2D tile_size = DefaultBlockSize(format);
+    const size_t bytes_per_block = BytesPerBlock(format);
+    const size_t row_bytes =
+        Common::DivCeil(copy.image_extent.width, tile_size.width) * bytes_per_block;
+    const size_t pitch =
+        copy.buffer_row_length != 0
+            ? Common::DivCeil(copy.buffer_row_length, tile_size.width) * bytes_per_block
+            : row_bytes;
+    return {
+        .row_bytes = row_bytes,
+        .pitch = pitch,
+        .count = Common::DivCeil(copy.image_extent.height, tile_size.height),
+    };
+}
+
+void WriteDownloadedRows(Tegra::MemoryManager& gpu_memory, PendingCpuWrites& pending_cpu_writes,
+                         GPUVAddr gpu_addr, std::span<const u8> memory, const DownloadedRows& rows,
+                         const Common::RangeSet<DAddr>* skip_ranges) {
+    if (rows.count == 0 || rows.row_bytes == 0) {
+        return;
+    }
+    const auto write = [&](size_t offset, size_t size) {
+        if (offset < memory.size()) {
+            WriteImageMemory(gpu_memory, pending_cpu_writes, gpu_addr + offset,
+                             memory.subspan(offset, (std::min)(size, memory.size() - offset)),
+                             nullptr, skip_ranges);
+        }
+    };
+    if (rows.row_bytes >= rows.pitch) {
+        write(0, (rows.count - 1) * rows.pitch + rows.row_bytes);
+        return;
+    }
+    for (size_t row = 0; row < rows.count; ++row) {
+        write(row * rows.pitch, rows.row_bytes);
+    }
 }
 
 u64 CalculateGuestSizeInBytes(const ImageInfo& info) noexcept {

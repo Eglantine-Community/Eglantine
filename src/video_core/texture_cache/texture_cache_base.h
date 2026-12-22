@@ -651,6 +651,7 @@ private:
         GPUVAddr address;
         size_t size;
         DAddr device_address;
+        DownloadedRows rows;
     };
 
     using PendingDownload = PendingImageDownload<Image>;
