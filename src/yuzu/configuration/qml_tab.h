@@ -40,8 +40,8 @@ protected:
 private:
     void RefreshPalette();
 
-    std::unique_ptr<QQuickWidget> view_;
     SettingsTheme theme_;
+    std::unique_ptr<QQuickWidget> view_;
 };
 
 }

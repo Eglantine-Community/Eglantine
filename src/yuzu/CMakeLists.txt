@@ -100,16 +100,19 @@ add_executable(yuzu
     qml/ConfigureGpu.qml
     qml/ConfigureRam.qml
     qml/ConfigureShaders.qml
+    qml/ConfigureWeb.qml
     qml/PerformanceFeatureRow.qml
     qml/PerformanceVendorPage.qml
     qml/SettingRow.qml
     qml/SettingsButton.qml
     qml/SettingsCard.qml
+    qml/SettingsCheckBox.qml
     qml/SettingsComboBox.qml
     qml/SettingsPage.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
     qml/SettingsSpinBox.qml
+    qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
@@ -177,7 +180,6 @@ add_executable(yuzu
     configuration/configure_vibration.ui
     configuration/configure_web.cpp
     configuration/configure_web.h
-    configuration/configure_web.ui
     configuration/input_profiles.cpp
     configuration/input_profiles.h
     configuration/shared_widget.cpp

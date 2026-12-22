@@ -27,16 +27,19 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ConfigureGpu.qml">qml/ConfigureGpu.qml</file>
         <file alias="ConfigureRam.qml">qml/ConfigureRam.qml</file>
         <file alias="ConfigureShaders.qml">qml/ConfigureShaders.qml</file>
+        <file alias="ConfigureWeb.qml">qml/ConfigureWeb.qml</file>
         <file alias="PerformanceFeatureRow.qml">qml/PerformanceFeatureRow.qml</file>
         <file alias="PerformanceVendorPage.qml">qml/PerformanceVendorPage.qml</file>
         <file alias="SettingRow.qml">qml/SettingRow.qml</file>
         <file alias="SettingsButton.qml">qml/SettingsButton.qml</file>
         <file alias="SettingsCard.qml">qml/SettingsCard.qml</file>
+        <file alias="SettingsCheckBox.qml">qml/SettingsCheckBox.qml</file>
         <file alias="SettingsComboBox.qml">qml/SettingsComboBox.qml</file>
         <file alias="SettingsPage.qml">qml/SettingsPage.qml</file>
         <file alias="SettingsSearchField.qml">qml/SettingsSearchField.qml</file>
         <file alias="SettingsSearchResults.qml">qml/SettingsSearchResults.qml</file>
         <file alias="SettingsSpinBox.qml">qml/SettingsSpinBox.qml</file>
+        <file alias="SettingsTextField.qml">qml/SettingsTextField.qml</file>
         <file alias="SettingsToolTip.qml">qml/SettingsToolTip.qml</file>
     </qresource>
 </RCC>

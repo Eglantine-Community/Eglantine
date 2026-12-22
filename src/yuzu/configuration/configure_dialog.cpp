@@ -169,7 +169,11 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     ui->buttonBox->setFocus();
 }
 
-ConfigureDialog::~ConfigureDialog() = default;
+ConfigureDialog::~ConfigureDialog() {
+    for (auto* field : findChildren<QQuickWidget*>(QStringLiteral("settingsSearchField"))) {
+        delete field;
+    }
+}
 
 void ConfigureDialog::SetConfiguration() {}
 
