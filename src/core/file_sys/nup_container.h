@@ -147,6 +147,7 @@ public:
     std::optional<std::size_t> FindBasePackage(std::optional<u64> program_id = std::nullopt) const;
     std::optional<std::size_t> FindBestUpdatePackage(
         std::optional<u64> program_id = std::nullopt) const;
+    std::optional<std::size_t> FindUpgradePack(u64 program_id);
     VirtualDir GetProgramRomFSDir(u64 program_id);
 
     VirtualFile OpenFile(std::size_t file_index);
