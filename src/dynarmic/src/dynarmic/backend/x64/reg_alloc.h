@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <functional>
@@ -135,7 +136,7 @@ class RegAlloc final {
 public:
     using ArgumentInfo = std::array<Argument, IR::max_arg_count>;
     RegAlloc() noexcept = default;
-    RegAlloc(std::bitset<32> gpr_order, std::bitset<32> xmm_order) noexcept;
+    void Reset(std::bitset<32> gpr_order, std::bitset<32> xmm_order) noexcept;
 
     ArgumentInfo GetArgumentInfo(const IR::Inst* inst) noexcept;
     void RegisterPseudoOperation(const IR::Inst* inst) noexcept;
@@ -198,7 +199,12 @@ public:
     inline void EndOfAllocScope() noexcept {
         for (size_t i = 0; i < touched.size(); ++i) {
             for (u64 mask = touched[i]; mask != 0; mask &= mask - 1) {
-                hostloc_info[i * 64 + std::countr_zero(mask)].ReleaseAll();
+                const size_t index = i * 64 + std::countr_zero(mask);
+                const bool occupied = !hostloc_info[index].values.empty();
+                hostloc_info[index].ReleaseAll();
+                if (occupied && hostloc_info[index].values.empty()) {
+                    SetOccupied(index, false);
+                }
             }
             touched[i] = 0;
         }
@@ -206,6 +212,7 @@ public:
                                  [](const auto& loc) { return loc.IsReleased(); }));
     }
     inline void AssertNoMoreUses() noexcept {
+        ASSERT((occupied_lo | occupied_hi) == 0);
         ASSERT(std::all_of(hostloc_info.begin(), hostloc_info.end(), [](const auto& i) noexcept { return i.IsEmpty(); }));
     }
 #ifndef NDEBUG
@@ -244,15 +251,41 @@ private:
         return hostloc_info[size_t(loc)];
     }
 
+    inline void SetOccupied(size_t index, bool occupied) noexcept {
+        if (index < 64) {
+            const u64 bit = u64{1} << index;
+            occupied_lo = occupied ? occupied_lo | bit : occupied_lo & ~bit;
+        } else {
+            const u64 bit = u64{1} << (index - 64);
+            occupied_hi = occupied ? occupied_hi | bit : occupied_hi & ~bit;
+        }
+    }
+    inline void SetOccupied(HostLoc loc, bool occupied) noexcept {
+        SetOccupied(size_t(loc), occupied);
+    }
+    inline void MarkLruTouched(HostLoc loc) const noexcept {
+        const size_t index = size_t(loc);
+        if (index < 64) {
+            lru_touched_lo |= u64{1} << index;
+        } else {
+            lru_touched_hi |= u64{1} << (index - 64);
+        }
+    }
+
     void EmitMove(BlockOfCode& code, const size_t bit_width, const HostLoc to, const HostLoc from);
     void EmitExchange(BlockOfCode& code, const HostLoc a, const HostLoc b);
 
+    static_assert(NonSpillHostLocCount + SpillCount <= 128);
     alignas(64) std::array<HostLocInfo, NonSpillHostLocCount + SpillCount> hostloc_info;
     std::array<u64, (NonSpillHostLocCount + SpillCount + 63) / 64> touched{};
     std::array<HostLoc, 128> definition_locations{};
     std::bitset<32> gpr_order;
     std::bitset<32> xmm_order;
     size_t reserved_stack_space = 0;
+    u64 occupied_lo = 0;
+    u64 occupied_hi = 0;
+    mutable u64 lru_touched_lo = 0;
+    mutable u64 lru_touched_hi = 0;
 };
 
 }
