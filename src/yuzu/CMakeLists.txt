@@ -97,7 +97,11 @@ add_executable(yuzu
     qml/ConfigureGeneral.qml
     qml/ConfigureGraphicsAdvanced.qml
     qml/ConfigureGraphicsExtensions.qml
+    qml/ConfigureGpu.qml
+    qml/ConfigureRam.qml
     qml/ConfigureShaders.qml
+    qml/PerformanceFeatureRow.qml
+    qml/PerformanceVendorPage.qml
     qml/SettingRow.qml
     qml/SettingsButton.qml
     qml/SettingsCard.qml
@@ -105,6 +109,8 @@ add_executable(yuzu
     qml/SettingsPage.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
+    qml/SettingsSpinBox.qml
+    qml/SettingsToolTip.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
     configuration/configure_hotkeys.ui
