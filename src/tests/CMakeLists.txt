@@ -72,6 +72,7 @@ add_executable(tests
     common/undefined_fix.cpp
     common/unique_function.cpp
     common/zstd_compression.cpp
+    input_common/switch2_native.cpp
     core/core_timing.cpp
     core/font_merge.cpp
     core/ldn.cpp
@@ -107,6 +108,7 @@ add_executable(tests
     video_core/nx2_perf_query_callback.cpp
     video_core/nx2_perf_switches.cpp
     video_core/memory_manager_runs.cpp
+    video_core/cold_hint_ranges.cpp
     video_core/nx2_sparse_residency.cpp
     video_core/spirv_storage_alignment.cpp
     video_core/pipeline_cache_dir.cpp
@@ -299,4 +301,15 @@ if(LINUX)
                      ResumeAudioStreamDevice PauseAudioStreamDevice GetAudioStreamFormat)
         target_link_options(tests PRIVATE "-Wl,--wrap=SDL_${function}")
     endforeach()
+endif()
+
+if (ENABLE_SW2_NATIVE_CONTROLLERS)
+    add_executable(sw2_native_tests
+        input_common/switch2_native.cpp
+        ../input_common/drivers/switch2_dsp.cpp
+    )
+    target_include_directories(sw2_native_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(sw2_native_tests PRIVATE sw2_input_bridge Catch2::Catch2WithMain Threads::Threads)
+    target_compile_definitions(sw2_native_tests PRIVATE ENABLE_SW2_NATIVE_CONTROLLERS)
+    add_test(NAME sw2_native_tests COMMAND sw2_native_tests)
 endif()

@@ -133,6 +133,12 @@ void RemoveSpillsOfEndedRuns(const std::filesystem::path& dir) {
     }
 }
 
+bool HasSwitch2ResourceTable(const VirtualDir& dir) {
+    return std::ranges::any_of(dir->GetFiles(), [](const VirtualFile& file) {
+        return file->GetName().find(".Nin_Ounce") != std::string::npos;
+    }) || std::ranges::any_of(dir->GetSubdirectories(), HasSwitch2ResourceTable);
+}
+
 constexpr u32 NoDir = 0xFFFFFFFF;
 constexpr std::size_t SuperblockSize = 0x80;
 constexpr std::size_t PackageRecordSize = 0x40;
@@ -930,6 +936,31 @@ std::optional<std::size_t> NupContainer::FindBestUpdatePackage(
         }
     }
     return best;
+}
+
+std::optional<std::size_t> NupContainer::FindUpgradePack(u64 program_id) {
+    const u64 own_base = GetBaseTitleID(program_id);
+    const u64 switch1_base = GetSwitch1ApplicationID(own_base);
+    if (switch1_base == own_base) {
+        return std::nullopt;
+    }
+
+    const u64 aoc_base = GetAOCBaseTitleID(switch1_base);
+    std::optional<std::size_t> pack;
+    for (std::size_t i = 0; i < packages.size(); ++i) {
+        const auto& package = packages[i];
+        if (package.kind != PackageKind::Addon || package.title_id < aoc_base ||
+            package.title_id > aoc_base + AOC_TITLE_ID_MASK ||
+            (pack && package.version <= packages[*pack].version)) {
+            continue;
+        }
+        const auto romfs = GetRomFSDir(i);
+        if (romfs && (romfs->GetFileRelative("System/AoCUpgradeVersion.txt") ||
+                      HasSwitch2ResourceTable(romfs))) {
+            pack = i;
+        }
+    }
+    return pack;
 }
 
 VirtualDir NupContainer::GetProgramRomFSDir(u64 program_id) {

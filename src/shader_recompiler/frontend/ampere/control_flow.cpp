@@ -446,12 +446,15 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         }
         return valid_alu_form();
     }
-    case 0x28c: case 0x88c:
-        return (insn.Bits(81, 3) <= 6 && insn.Bits(84, 3) == 7 && !insn.Bits(72, 1) &&
-                insn.Bits(74, 2) != 3 && insn.Bits(24, 8) <= 63 &&
-                (opcode == 0x88c || insn.Bits(32, 8) <= 63))
+    case 0x28c: case 0x88c: {
+        const bool extended_cmp = insn.Bits(72, 1) != 0;
+        const u32 cmp = insn.Bits(76, 3);
+        return (insn.Bits(81, 3) <= 6 && insn.Bits(84, 3) == 7 &&
+                (!extended_cmp || (cmp != 0 && cmp != 7)) && insn.Bits(74, 2) != 3 &&
+                insn.Bits(24, 8) <= 63 && (opcode == 0x88c || insn.Bits(32, 8) <= 63))
                    ? true
                    : fail("native uniform comparison mode");
+    }
     case 0x207: case 0x807: case 0xa07: case 0xc07:
         return valid_alu_form();
     case 0x287: case 0x887:
@@ -663,7 +666,7 @@ struct AmpereBranchTableInfo {
     case 0x20b: case 0x80b: case 0xa0b: case 0xc0b:
     case 0x234: case 0x434: case 0x634:
     case 0x81c: case 0x804: case 0x80d:
-    case 0x386: case 0x986: case 0x387: case 0x983: case 0x987:
+    case 0x385: case 0x386: case 0x986: case 0x387: case 0x983: case 0x987:
     case 0x388: case 0x984: case 0x988:
     case 0x322: case 0x324: case 0x924: case 0x927:
     case 0x99c: case 0xb9b:
@@ -685,7 +688,8 @@ struct AmpereBranchTableInfo {
         WritesDouble(insn) || (op == 0xb82 && insn.Bits(73, 3) >= 5U)) {
         return reg == rd + 1U;
     }
-    if (op == 0x381 || op == 0x981 || op == 0xb97 || op == 0xb60 || op == 0xf60 || op == 0x361 ||
+    if (op == 0x381 || op == 0x980 || op == 0x981 || op == 0xb97 || op == 0xb60 || op == 0xf60 ||
+        op == 0x361 ||
         op == 0x364 || op == 0xb63 || op == 0xf63 || op == 0xb66 || op == 0xf66 || op == 0x367 ||
         op == 0xb69 || op == 0xf69 || op == 0x36a || op == 0xb6c || op == 0xf6c || op == 0xb6f ||
         op == 0x370) {
@@ -1399,7 +1403,7 @@ struct AmpereBranchTableInfo {
             return fail("native global load mode");
         }
         if (opcode == 0x381) {
-            if ((insn.words[2] & ~0xfe0fU) != 0x001e0100U || (address & 1U) || address >= 254U) {
+            if ((insn.words[2] & ~0x1fe0fU) != 0x001e0100U || (address & 1U) || address >= 254U) {
                 return fail("native global load mode");
             }
             return true;
@@ -1408,7 +1412,7 @@ struct AmpereBranchTableInfo {
         const bool descriptor = (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c1e1100U;
         const bool evict_first = (insn.words[2] & ~0xe00U) == 0x080e0100U;
         if ((!descriptor && !evict_first &&
-             (insn.words[2] & ~(0x04000000U | 0x3fU | 0xe00U | 0x6000U)) != 0x081e8100U) ||
+             (insn.words[2] & ~(0x04000000U | 0x3fU | 0xe00U | 0xf000U)) != 0x081e0100U) ||
             insn.Bits(38, 2) || u_raw >= 63U || (u_raw & 1U)) {
             return fail("native global load uniform addressing mode");
         }
@@ -1433,7 +1437,7 @@ struct AmpereBranchTableInfo {
             const bool evict_first =
                 (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x08000100U;
             if ((!descriptor && !evict_first &&
-                 (insn.words[2] & ~(0x04000000U | 0x3fU | 0xe00U | 0x4000U)) != 0x0810a100U) ||
+                 (insn.words[2] & ~(0x04000000U | 0x3fU | 0x1fe00U)) != 0x08100100U) ||
                 u_raw >= 63U || (u_raw & 1U) || !insn.Bits(72, 1)) {
                 return fail("native global store uniform addressing mode");
             }
@@ -1443,11 +1447,34 @@ struct AmpereBranchTableInfo {
             }
             return true;
         }
-        if ((insn.words[2] & ~0xe00U) != 0x0010a100U) {
+        if ((insn.words[2] & ~0x1fe00U) != 0x00100100U) {
             return fail("native global store register addressing mode");
         }
         if ((address & 1U) || address >= 254U) {
             return fail("native global store register address pair");
+        }
+        return true;
+    }
+    case 0x980: {
+        const u32 size = insn.Bits(73, 3);
+        const u32 load_dest = insn.Bits(16, 8);
+        const u32 address = insn.Bits(24, 8);
+        if (size > 6U || (size == 5U && (load_dest & 1U)) || (size == 6U && (load_dest & 3U)) ||
+            (insn.words[2] & ~0x1fe00U) != 0x00100100U || (address & 1U) || address >= 254U) {
+            return fail("native generic load mode");
+        }
+        return true;
+    }
+    case 0x385: {
+        const u32 size = insn.Bits(73, 3);
+        const u32 data = insn.Bits(64, 8);
+        const u32 address = insn.Bits(24, 8);
+        const u32 words = size < 4U ? 1U : (1U << (size - 4U));
+        if (size > 6U ||
+            (data != 255U &&
+             ((size == 5U && (data & 1U)) || (size == 6U && (data & 3U)) || data + words > 255U)) ||
+            (insn.words[2] & ~0x1feffU) != 0x00100100U || (address & 1U) || address >= 254U) {
+            return fail("native generic store mode");
         }
         return true;
     }
@@ -2043,7 +2070,7 @@ struct AmpereBranchTableInfo {
         }
         return true;
     case 0xf89:
-        if (insn.words[2] != 0x000e0000U || insn.Bits(32, 8) || insn.Bits(60, 4)) {
+        if ((insn.words[2] & ~0x000e0000U) != 0U || insn.Bits(32, 8) || insn.Bits(60, 4)) {
             return fail("native immediate shuffle mode");
         }
         return true;
@@ -2150,7 +2177,8 @@ std::optional<u32> FindGatherPtpOffsetImmediate(std::span<const Instruction> cod
             }
             continue;
         }
-        if (op == 0x99c || op == 0xb9b || op == 0x59f || op == 0x386 || op == 0x986 || op == 0x387 ||
+        if (op == 0x99c || op == 0xb9b || op == 0x59f || op == 0x385 || op == 0x386 ||
+            op == 0x986 || op == 0x387 ||
             op == 0x987 || op == 0x388 || op == 0x988 || op == 0x992 || op == 0xb1d || op == 0x948 ||
             op == 0x348 || op == 0x941 || op == 0x942 || op == 0x95b || op == 0xf55 || op == 0xf56) {
             continue;
@@ -2290,8 +2318,8 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case 0x307: case 0xb07:
     case 0x306: case 0xd06: case 0x906:
     case 0x245: case 0x845: case 0xa45: case 0xc45:
-    case 0x381: case 0x981:
-    case 0x386: case 0x986:
+    case 0x381: case 0x980: case 0x981:
+    case 0x385: case 0x386: case 0x986:
     case 0x3a8: case 0x9a8:
     case 0x98e:
     case 0x388: case 0x984: case 0x988:

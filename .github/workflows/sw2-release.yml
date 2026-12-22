@@ -1,0 +1,318 @@
+name: sw2-release
+
+on:
+  push:
+    tags:
+      - 'v1.1.0-sw2-*'
+  workflow_dispatch:
+    inputs:
+      pgo:
+        description: Build PGO variants as well (both for releases, none for fast test builds)
+        type: choice
+        options: [both, none]
+        default: both
+      tag:
+        description: Release tag name (defaults to ref name)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      sha: ${{ github.sha }}
+      version: ${{ inputs.tag || github.ref_name }}
+      display: Eglantine ${{ inputs.tag || github.ref_name }}
+      display_pgo: Eglantine ${{ inputs.tag || github.ref_name }} (PGO)
+      refspec: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
+      release: true
+      nightly: false
+      arch: both
+      pgo: ${{ inputs.pgo || 'both' }}
+      save_cache: true
+
+  windows:
+    name: Windows
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      sha: ${{ github.sha }}
+      version: ${{ inputs.tag || github.ref_name }}
+      display: Eglantine ${{ inputs.tag || github.ref_name }}
+      display_pgo: Eglantine ${{ inputs.tag || github.ref_name }} (PGO)
+      refspec: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
+      release: true
+      nightly: false
+      pgo: ${{ inputs.pgo || 'both' }}
+      save_cache: true
+
+  macos:
+    name: macOS
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      sha: ${{ github.sha }}
+      version: ${{ inputs.tag || github.ref_name }}
+      display: Eglantine ${{ inputs.tag || github.ref_name }}
+      refspec: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
+      release: true
+      nightly: false
+      runner: macos-15
+      save_cache: true
+
+  android:
+    name: Android
+    uses: ./.github/workflows/build-android.yml
+    with:
+      sha: ${{ github.sha }}
+      display: Eglantine ${{ inputs.tag || github.ref_name }}
+      refspec: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
+      release: true
+      nightly: false
+      save_cache: true
+
+  publish:
+    name: Publish Release ${{ inputs.tag || github.ref_name }}
+    needs: [linux, windows, macos, android]
+    if: >-
+      always() &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.sha }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: eglantine-*-${{ github.sha }}
+          path: artifacts
+
+      - name: Package release assets and generate zsync metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf release-assets
+          mkdir -p release-assets
+          shopt -s nullglob
+          release_name() {
+            local name=${1//-${SHA}/}
+            printf 'eglantine_%s_%s' "$TAG" "${name#eglantine-}"
+          }
+          artifacts=(artifacts/*/)
+          ((${#artifacts[@]} > 0)) || { echo "No build artifacts were downloaded" >&2; exit 1; }
+          for artifact in "${artifacts[@]}"; do
+            name=$(basename "$artifact")
+            appimages=("$artifact"*.AppImage)
+            apks=("$artifact"*.apk)
+            mac_zips=("$artifact"*.zip)
+            if ((${#appimages[@]} > 0)); then
+              for file in "${appimages[@]}" "$artifact"*.tar.gz; do
+                [[ -f "$file" ]] || continue
+                cp "$file" "release-assets/$(release_name "$(basename "$file")")"
+              done
+            elif ((${#apks[@]} > 0)); then
+              for file in "${apks[@]}"; do
+                cp "$file" "release-assets/$(release_name "$(basename "$file")")"
+              done
+            elif ((${#mac_zips[@]} > 0)); then
+              for file in "${mac_zips[@]}" "$artifact"*.dmg; do
+                [[ -f "$file" ]] || continue
+                cp "$file" "release-assets/$(release_name "$(basename "$file")")"
+              done
+            else
+              zip_name=$(release_name "$name").zip
+              (cd "$artifact" && zip -qr "${GITHUB_WORKSPACE}/release-assets/${zip_name}" .)
+            fi
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zsync > /dev/null
+          for file in release-assets/*.AppImage; do
+            name=$(basename "$file")
+            (cd release-assets && zsyncmake -u "$name" -o "$name.zsync" "$name")
+          done
+          ls -la release-assets
+
+      - name: Generate Release 1 notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://github.com/${REPO}/releases/download/${TAG}"
+          cat > notes.md.tmpl <<'EOF'
+          # Eglantine Switch 2 Controllers, HD Rumble 2 & Mouse Mode — Release 1 (`__TAG__`)
+
+          Built on **Eglantine v1.1.0 (`nx2-experimental`)** with full native **Nintendo Switch 2 BLE/USB controller support**, crackle-free **dual Joy-Con 2 HD Rumble 2**, fixed **Joy-Con 2 optical mouse mode + PC mouse fallback**, a live **1%–1000% Mouse Mode Sensitivity** slider in **Controls → Advanced**, **9-axis / 6-axis gyro**, and programmable **GL / GR / C** button remapping.
+
+          ---
+
+          ## Highlights
+
+          - **Native Switch 2 BLE & USB Controllers (Windows, Linux, macOS):** Built-in Rust + native platform bridge (`sw2_input_bridge`) for **Joy-Con 2 (L/R)**, **Joy-Con 2 Charging Grip**, **Pro Controller 2** (BLE & Wired USB), and **GameCube NSO** controllers — zero external driver tools required on default WinRT BLE, CoreBluetooth, or BlueZ.
+          - **Battle-Tested HD Rumble 2:** Non-blocking per-slot BLE & USB TX writers with identical `slot 0` / `slot 1` parity, safe Joy-Con 2 LRA ceiling (`<= 450 / 1023`), full Switch 2 vibration IPCs (`213`, `214`, `220 IsOunceVibrationDeviceMounted`), and live **HD Rumble 2 Weak Boost (0%–100%)** + separate **Joy-Con 2 / Pro Controller 2 Strength (0%–150%)** sliders.
+          - **Fixed Joy-Con 2 Optical Mouse Mode & Seamless Exit:** SDK-verified `Nmouse` (`3130–3141`) and `Jcms` (`3110–3113`) HLE with fixed rail-orientation axis (`|accel_z|/norm`) and surface roughness detection, 1000 Hz interpolation, `Raw / Stable / VStable` stabilizers, automatic seamless return to normal controller mode when lifting the Joy-Con 2 or using sticks/D-pad, and uninterrupted Left & Right HD Rumble 2 during mouse mode.
+          - **Built-In PC Mouse + WASD Mode:** Emulate a virtual Joy-Con 2 mouse directly with your host PC mouse inside the game window, with strict source isolation (`Auto`, `Physical Joy-Con 2 Only`, `PC Mouse Only`, `Off`) so laptop touchpads never interfere when using physical Joy-Con 2s.
+          - **1%–1000% Mouse Mode Sensitivity Slider:** Live-applied slider & spinbox right inside **Configure → Controls → Advanced** (and synced with per-game profiles) so you can tune Joy-Con 2 optical mouse and PC mouse speed from `1%` up to `1000%` without restarting your game.
+          - **Full Gyro Suite & Programmable Back Buttons:** 9-axis / 6-axis sensor fusion, Horizon Lock, Dual Joy-Con Gyro (DJG), single-Joy-Con `GetVibrationDeviceHandles` stability fix, and live **GL / GR / C** button remapping (including Joy-Con 2 Charging Grip passthrough).
+          - **Smart BLE Scanner & Power Management:** Configurable BLE Scanner mode (`Auto-Stop`, `Continuous`, `Manual`), battery-saving sleep / PC sleep-resume auto-reconnect, live BLE stall telemetry, and optional Windows **133 Hz WinUSB Direct HCI** mode for a spare external USB Bluetooth dongle.
+          - **Fork-Included Switch 2 Game Fixes:**
+            - **Nintendo Switch Sports Resort:** Synthesized `MiiModel` archive (`NFTR`/`NFSR` + drawn face parts + stand-in head) fixing the instant post-title-screen crash.
+            - **Super Mario Party Jamboree – Switch 2 Edition + Jamboree TV:** `nx2_stub_device::QueryEvent` support (fixing the `NvOsEventPoolWait` / `0xe401` panic), Switch 2 Edition Upgrade Pack RomFS layering (`FindUpgradePack`), and single-Joy-Con `GetVibrationDeviceHandles` (`2162-0001`) freeze/abort fix with Right Joy-Con default for mouse & single-Joy-Con minigames.
+            - **Nintendo Switch 2 Welcome Tour & NX2 Titles:** `JoyDual2`/`JoyLeft2`/`JoyRight2` controller applet style sets, Welcome Tour minigame fixes, QMD reset, and MP4 audio pacing.
+
+          ## Compatibility and Formats
+
+          - Tracks **Eglantine v1.1.0 (`nx2-experimental`)** game compatibility, NUP / NSP / XCI / RomFS support, Vulkan & MoltenVK rendering, and RenHDrum `v0.8.0` bundled alongside the binaries.
+          - Switch 2 games using `Nmouse` / `Jcms` mouse mode (including *Pokémon Pokopia*, *Nintendo Switch 2 Welcome Tour*, *Donkey Kong Bananza*, and *Super Mario Party Jamboree – Switch 2 Edition*) natively detect single and dual Joy-Con 2 mouse mode as well as Pro Controller 2 / Joy-Con 2 styles.
+
+          ## UI and Front Ends
+
+          - **Configure → Controls:** Clean stock player controls layout with native Switch 2 controller status, pairing/reconnect controls, and `GL` / `GR` / `C` mapping.
+          - **Configure → Controls → Advanced:** Dedicated Switch 2 section with **Mouse Mode Sensitivity (1%–1000%)**, **Mouse Source**, **Mouse Hand Override**, **Lift-Off Threshold**, **Stabilizer Preset**, **HD Rumble 2 Weak Boost / Strength**, **BLE Scanner Mode**, **Gyro Fusion / Horizon Lock**, and **WinUSB Direct HCI** selector.
+          - **Headless & CI Safe:** Opening Controls dialogs never crashes or hangs when no Bluetooth adapter is present.
+
+          ## Settings and Presets
+
+          - All Switch 2 settings are persisted under dedicated `switch2_*` keys in `qt-config.ini` and never collide with legacy `Controls.hd_rumble_gain` or `Controls.hd_rumble_low_boost` used by RenHDrum for Switch 1 / DualSense / Xbox controllers.
+          - Dedicated per-device strength scaling keeps Joy-Con 2 LRAs safely capped at `<= 450 / 1023` even at `150%` Strength + `100%` Weak Boost.
+
+          ## Builds and CI
+
+          - Built automatically across **Linux (amd64 & aarch64, Standard & PGO)**, **Windows (MSVC Standard & MinGW PGO)**, **macOS (Apple Silicon arm64)**, and **Android (arm64)**.
+          - Bundles `renhdrum` `v0.8.0` on Windows, Linux, and macOS, plus `sw2_input_bridge_core.dll` on Windows MSVC and statically linked `libsw2_input_bridge_core.a` on Linux and macOS.
+          - Includes updated `72-eglantine-input.rules` with Nintendo Switch 2 USB PIDs (`057e:2066`, `2067`, `2069`, `2073`) for Linux.
+
+          ---
+
+          ## Downloads
+
+          ### Linux
+
+          The AppImage is self-contained (needs glibc 2.39 or newer: Ubuntu 24.04, Fedora 40, Debian 13, Arch): make it executable with `chmod +x` and run it. The tar.gz uses your system Qt and needs Qt 6.8 or newer (Arch, Fedora 41, Debian 13, Ubuntu 25.04 or newer). On Ubuntu 24.04, use the AppImage.
+
+          | Build Type | Standard | PGO (Recommended) | Notes |
+          | --- | --- | --- | --- |
+          | amd64 | [AppImage](__BASE__/eglantine___TAG___linux-x86_64.AppImage) · [tar.gz](__BASE__/eglantine___TAG___linux-x86_64.tar.gz) | [AppImage](__BASE__/eglantine___TAG___linux-x86_64-pgo.AppImage) · [tar.gz](__BASE__/eglantine___TAG___linux-x86_64-pgo.tar.gz) | Includes native BlueZ Switch 2 BLE + USB Pro 2 + `72-eglantine-input.rules` |
+          | ARM (aarch64) | [AppImage](__BASE__/eglantine___TAG___linux-aarch64.AppImage) · [tar.gz](__BASE__/eglantine___TAG___linux-aarch64.tar.gz) | [AppImage](__BASE__/eglantine___TAG___linux-aarch64-pgo.AppImage) · [tar.gz](__BASE__/eglantine___TAG___linux-aarch64-pgo.tar.gz) | Includes native BlueZ Switch 2 BLE + USB Pro 2 + `72-eglantine-input.rules` |
+
+          ### Windows
+
+          Windows packages are in-place zip files: extract and run `eglantine.exe`, or `eden-cli.exe` from a terminal.
+
+          | Build Type | Standard | PGO (Recommended) | Notes |
+          | --- | --- | --- | --- |
+          | amd64 / x86_64 (MSVC) | [MSVC zip](__BASE__/eglantine___TAG___windows-x86_64.zip) | | **Recommended for Switch 2 controllers** — includes native WinRT BLE, optional WinUSB 133 Hz HCI, USB Pro 2, `sw2_input_bridge_core.dll`, and `renhdrum.dll` |
+          | amd64 / x86_64 (MinGW) | | [MinGW PGO zip](__BASE__/eglantine___TAG___windows-x86_64-pgo.zip) | Built with MinGW clang + PGO; bundles its own DLLs, no Visual C++ redistributable needed (WinRT native BLE disabled on MinGW) |
+
+          ### macOS
+
+          | Build Type | Standard | PGO (Recommended) | Notes |
+          | --- | --- | --- | --- |
+          | arm64 (Apple Silicon) | [zip](__BASE__/eglantine___TAG___macos-arm64.zip) · [dmg](__BASE__/eglantine___TAG___macos-arm64.dmg) | | macOS 26 or newer. Includes CoreBluetooth Switch 2 BLE + USB Pro 2. Not notarized: right-click and choose Open the first time, or run `xattr -dr com.apple.quarantine eglantine.app`. `eden-cli` is inside the app, in `Contents/MacOS`. |
+
+          ### Android
+
+          | Build Type | Standard | Notes |
+          | --- | --- | --- |
+          | arm64 (APK) | [APK](__BASE__/eglantine___TAG___android-arm64.apk) | Signed with debug key; installs cleanly alongside or over previous debug-signed builds |
+
+          The PGO builds are the same programs compiled with profile-guided optimization (clang plus Eglantine's profile); prefer them when your CPU supports it (on Windows, use the **MSVC zip** for native Switch 2 BLE/USB controller support).
+
+          ---
+
+          ## README — How to Change Settings
+
+          ### 1. Connecting Switch 2 Controllers (Joy-Con 2 & Pro Controller 2)
+          1. **Do NOT pair Joy-Con 2 in Windows Bluetooth Settings.** Windows' built-in Bluetooth stack hijacks bondless Joy-Con 2 BLE connections. If you previously paired them in Windows Settings, remove/forget them first.
+          2. Launch **Eglantine** and open **Emulation → Configure → Controls**.
+          3. Press the small **SYNC** button on your Joy-Con 2(s) or Pro Controller 2 (or plug in Pro Controller 2 via USB-C).
+          4. Eglantine's built-in Switch 2 BLE scanner connects directly and assigns Player slots automatically. Set Player 1's input device to **Switch 2 Native** (or Auto) and controller type to **Dual Joycons** / **Pro Controller**.
+
+          ### 2. Changing Mouse Mode Sensitivity (1%–1000%) & Mouse Settings
+          1. Open **Emulation → Configure → Controls → Advanced**.
+          2. Under **Switch 2 Controllers**, adjust **Mouse Mode Sensitivity** from **1% to 1000%** (default **100%**) using either the slider or the numeric spinbox. Changes apply immediately.
+          3. Choose your **Mouse Source**:
+             - **Auto (Physical Joy-Con 2, then PC Mouse):** Physical Joy-Con 2 optical mouse takes priority when placed on a surface; falls back to PC mouse otherwise.
+             - **Physical Joy-Con 2 Only:** Strictly ignores laptop touchpads and desktop mice.
+             - **PC Mouse Only:** Uses your PC mouse (plus optional WASD movement) inside the game window as a virtual Joy-Con 2 mouse.
+          4. Keep **Lift-Off Threshold** at its default **1000** unless your desk surface is unusually glossy or matte.
+          5. Use **Mouse Hand Override** (`Auto`, `Force Right`, `Force Left`, `Swap L/R`) if a game expects a specific hand.
+
+          ### 3. Tuning HD Rumble 2 (Weak Boost & Strength)
+          1. Open **Emulation → Configure → Controls → Advanced**.
+          2. **HD Rumble 2 Weak Boost (0%–100%, default 0%):** Gently lifts subtle low-amplitude textures without amplifying silence (strict `<= 0.001f` silence gate).
+          3. **Joy-Con 2 / Pro Controller 2 Strength (0%–150%, default 100%):** Scales overall vibration strength independently per controller family while keeping Joy-Con 2 safely capped at `<= 450 / 1023` to prevent actuator rattle.
+
+          ### 4. Remapping GL / GR / C Buttons & BLE Scanner Mode
+          1. Open **Emulation → Configure → Controls** (and **Controls → Advanced**).
+          2. Bind **GL**, **GR**, and **C** to any Switch button (supported on Pro Controller 2 and Joy-Con 2 Charging Grip).
+          3. Set **BLE Scanner Mode** to **Auto-Stop** (stops scanning once your controllers are connected), **Continuous**, or **Manual** depending on how many players you pair at once.
+
+          ---
+
+          ## Common FAQ & Troubleshooting
+
+          **Q: My Joy-Con 2 optical mouse isn't being detected in games (like *Pokémon Pokopia* or *Welcome Tour*).**
+          - Open **Configure → Controls → Advanced** and check that **Lift-Off Threshold** is set to **1000** (not a tiny value like `100`), **Mouse Source** is not set to `Off`, and your Joy-Con 2 is placed flat on its **SL/SR rail** on a textured surface or mousepad.
+
+          **Q: Only one Joy-Con 2 connects, or Windows disconnects it after a few seconds.**
+          - Open Windows **Settings → Bluetooth & devices** and **Remove** any Joy-Con 2 / Pro Controller 2 entries paired through Windows. Eglantine connects to Joy-Con 2 directly over bondless BLE — Windows Bluetooth Settings must not hold the connection.
+          - If pairing 2+ controllers, make sure **BLE Scanner Mode** isn't set to stop after 1 device before the second Joy-Con connects.
+
+          **Q: Which Windows download should I pick?**
+          - Download **`windows-x86_64.zip` (MSVC)** if you want **native Switch 2 BLE/USB controllers, HD Rumble 2, and Joy-Con 2 optical mouse mode**. The MinGW PGO build is for maximum CPU speed on standard controllers and does not include WinRT BLE.
+
+          **Q: A heavy Switch 2 game crashes with Windows exception `0xe0000008` (Out of Memory).**
+          - Switch 2 games allocate large virtual address spaces. Make sure your Windows **Pagefile** is set to **System Managed Size** (not manually shrunk to 1–2 GB).
+
+          **Q: How do I enable Switch 2 USB controllers on Linux?**
+          - Copy the bundled `72-eglantine-input.rules` to `/etc/udev/rules.d/` and reload udev:
+            ```bash
+            sudo cp 72-eglantine-input.rules /etc/udev/rules.d/
+            sudo udevadm control --reload-rules && sudo udevadm trigger
+            ```
+
+          **Q: macOS says `eglantine.app` is damaged or from an unidentified developer.**
+          - The macOS bundle is ad-hoc signed, not notarized. Run:
+            ```bash
+            xattr -dr com.apple.quarantine eglantine.app
+            ```
+            and allow Bluetooth access when macOS prompts for it.
+
+          **Q: What is the optional WinUSB 133 Hz Direct HCI mode on Windows?**
+          - Only use WinUSB Direct HCI if you have a **separate external USB Bluetooth dongle** bound to WinUSB via Zadig. **Never** bind your laptop's internal Bluetooth adapter with Zadig. Default **WinRT BLE** works out of the box with no extra drivers.
+
+          ---
+
+          ### Credits & Acknowledgments
+
+          - Built on [Eglantine](https://github.com/Eglantine-Community/Eglantine) and **VTX-HLE by Vortex727 (https://github.com/Vortex727/FUKKO)**.
+          - HD Rumble runtime powered by [RenHDrum](https://github.com/trzz1214/RenHDrum) (`v0.8.0`).
+          - Eglantine is free and open source. If you would like to help upstream with build machines, hosting, and development, you can donate on [Open Collective](https://opencollective.com/eglantine-community).
+          EOF
+          sed -e "s|__BASE__|${BASE}|g" -e "s|__TAG__|${TAG}|g" notes.md.tmpl > notes.md
+          cat notes.md
+
+      - name: Create GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$REPO" &>/dev/null; then
+            gh release delete "$TAG" --repo "$REPO" --yes
+          fi
+          gh release create "$TAG" release-assets/* \
+            --repo "$REPO" \
+            --target "$SHA" \
+            --title "Eglantine Switch 2 Edition — Release 1 ($TAG)" \
+            --notes-file notes.md \
+            --latest

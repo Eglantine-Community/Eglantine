@@ -100,6 +100,12 @@ QString GetButtonName(Common::Input::ButtonNames button_name) {
         return QObject::tr("Home");
     case Common::Input::ButtonNames::ButtonCapture:
         return QObject::tr("Capture");
+    case Common::Input::ButtonNames::ButtonC:
+        return QObject::tr("C");
+    case Common::Input::ButtonNames::ButtonGL:
+        return QObject::tr("GL");
+    case Common::Input::ButtonNames::ButtonGR:
+        return QObject::tr("GR");
     case Common::Input::ButtonNames::L1:
         return QObject::tr("L1");
     case Common::Input::ButtonNames::L2:
@@ -1091,7 +1097,7 @@ void ConfigureInputPlayer::SetConnectableControllers() {
     }
 
     if (npad_style_set.joycon_dual == 1) {
-        add_item(Core::HID::NpadStyleIndex::JoyconDual, tr("Dual Joycons"));
+        add_item(Core::HID::NpadStyleIndex::JoyconDual, tr("Dual Joycons (Joy-Con 2 Pair)"));
     }
 
     if (npad_style_set.joycon_left == 1) {
