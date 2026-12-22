@@ -17,6 +17,7 @@
 #include "common/common_types.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/engines/maxwell_dma.h"
+#include "video_core/pending_cpu_writes.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_opengl/blit_image.h"
 #include "video_core/renderer_opengl/gl_blit_screen.h"
@@ -129,7 +130,6 @@ public:
     void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
                            const VideoCore::DiskResourceLoadCallback& callback) override;
 
-    /// Returns true when there are commands queued to the OpenGL server.
     bool AnyCommandQueued() const {
         return num_queued_commands > 0;
     }
@@ -158,82 +158,56 @@ private:
     template <typename Func>
     void PrepareDraw(bool is_indexed, Func&&);
 
-    /// Syncs state to match guest's
     void SyncState();
 
-    /// Syncs the viewport and depth range to match the guest state
     void SyncViewport();
 
-    /// Syncs the depth clamp state
     void SyncDepthClamp();
 
-    /// Syncs the clip enabled status to match the guest state
     void SyncClipEnabled(u32 clip_mask);
 
-    /// Syncs the clip coefficients to match the guest state
     void SyncClipCoef();
 
-    /// Syncs the cull mode to match the guest state
     void SyncCullMode();
 
-    /// Syncs the primitive restart to match the guest state
     void SyncPrimitiveRestart();
 
-    /// Syncs the depth test state to match the guest state
     void SyncDepthTestState();
 
-    /// Syncs the stencil test state to match the guest state
     void SyncStencilTestState();
 
-    /// Syncs the blend state to match the guest state
     void SyncBlendState();
 
-    /// Syncs the LogicOp state to match the guest state
     void SyncLogicOpState();
 
-    /// Syncs the the color clamp state
     void SyncFragmentColorClampState();
 
-    /// Syncs the alpha coverage and alpha to one
     void SyncMultiSampleState();
 
-    /// Syncs the scissor test state to match the guest state
     void SyncScissorTest();
 
-    /// Syncs the point state to match the guest state
     void SyncPointState();
 
-    /// Syncs the line state to match the guest state
     void SyncLineState();
 
-    /// Syncs the rasterizer enable state to match the guest state
     void SyncRasterizeEnable();
 
-    /// Syncs polygon modes to match the guest state
     void SyncPolygonModes();
 
-    /// Syncs Color Mask
     void SyncColorMask();
 
-    /// Syncs the polygon offsets
     void SyncPolygonOffset();
 
-    /// Syncs the alpha test state to match the guest state
     void SyncAlphaTest();
 
-    /// Syncs the framebuffer sRGB state to match the guest state
     void SyncFramebufferSRGB();
 
-    /// Syncs vertex formats to match the guest state
     void SyncVertexFormats();
 
-    /// Syncs vertex instances to match the guest state
     void SyncVertexInstances();
 
-    /// Begin a transform feedback
     void BeginTransformFeedback(GraphicsPipeline* pipeline, GLenum primitive_mode);
 
-    /// End a transform feedback
     void EndTransformFeedback();
 
     void QueryFallback(GPUVAddr gpu_addr, VideoCommon::QueryType type,
@@ -247,6 +221,7 @@ private:
     StateTracker& state_tracker;
 
     StagingBufferPool staging_buffer_pool;
+    VideoCommon::PendingCpuWrites pending_cpu_writes;
     TextureCacheRuntime texture_cache_runtime;
     TextureCache texture_cache;
     BufferCacheRuntime buffer_cache_runtime;
@@ -264,11 +239,10 @@ private:
     std::array<GLuint, MAX_TEXTURES> texture_handles{};
     std::array<GLuint, MAX_IMAGES> image_handles{};
 
-    /// Number of commands queued to the OpenGL driver. Reset on flush.
     size_t num_queued_commands = 0;
     bool has_written_global_memory = false;
 
     u32 last_clip_distance_mask = 0;
 };
 
-} // namespace OpenGL
+}

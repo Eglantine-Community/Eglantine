@@ -14,14 +14,21 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/core_timing.h"
 #include "core/debugger/debugger.h"
+#include "core/debugger/det_log.h"
+#include "core/debugger/trace_hooks.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/kernel/svc.h"
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
+#include "core/savestate/enabled.h"
+#include "video_core/nx2_spikes.h"
 
 namespace Kernel {
 
@@ -40,63 +47,47 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
     interface->Initialize();
 
     const auto EnterContext = [&]() {
-        // Lock the core context.
         std::scoped_lock lk{m_guard};
 
-        // Check if we are already interrupted. If we are, we can just stop immediately.
         if (m_is_interrupted) {
             return false;
         }
 
-        // Mark that we are running.
         m_arm_interface = interface;
         m_current_thread = thread;
 
-        // Acquire the lock on the thread parameters.
-        // This allows us to force synchronization with Interrupt.
         interface->LockThread(thread);
 
         return true;
     };
 
-    const auto ExitContext = [&]() {
-        // Save the JIT context back to the thread so the debugger can
-        // read the current register state. Debug halt paths (step,
-        // breakpoint, watchpoint) return from RunThread without going
-        // through the scheduler's Unload/SaveContext.
-        if (system.DebuggerEnabled()) {
+    const auto ExitContext = [&](Core::HaltReason hr) {
+        if (system.DebuggerEnabled() ||
+            (Core::SaveState::Enabled() && True(hr & Core::HaltReason::BreakLoop))) {
             interface->GetContext(thread->GetContext());
         }
 
-        // Unlock the thread.
         interface->UnlockThread(thread);
 
-        // Lock the core context.
         std::scoped_lock lk{m_guard};
 
-        // On exit, we no longer are running.
         m_arm_interface = nullptr;
         m_current_thread = nullptr;
     };
 
     while (true) {
-        // If the thread is scheduled for termination, exit.
         if (thread->HasDpc() && thread->IsTerminationRequested()) {
             thread->Exit(kernel);
         }
 
-        // Notify the debugger and go to sleep if a step was performed
-        // and this thread has been scheduled again.
         if (thread->GetStepState() == StepState::StepPerformed) {
             system.GetDebugger().NotifyThreadStopped(thread);
             thread->RequestSuspend(kernel, SuspendType::Debug);
             return;
         }
 
-        // Otherwise, run the thread.
         Core::HaltReason hr{};
         {
-            // If we were interrupted, exit immediately.
             if (!EnterContext()) {
                 return;
             }
@@ -108,16 +99,25 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                     thread->SetStepState(StepState::StepPerformed);
                 }
             } else {
+                const bool slice = Core::Det::g_slices_requested &&
+                                   Core::Det::SliceTraceWanted(
+                                       system.CoreTiming().GetGlobalTimeNs().count());
+                const u64 cycles_before = slice ? system.CoreTiming().ExecutedCycles() : 0;
+                const s64 downcount_before = system.CoreTiming().GetDowncount();
                 hr = interface->RunThread(thread);
+                if (slice) {
+                    Kernel::Svc::ThreadContext context{};
+                    interface->GetContext(context);
+                    Core::Det::OnSlice(system, m_core_index, thread->GetThreadId(),
+                                       system.CoreTiming().ExecutedCycles() - cycles_before,
+                                       context.pc, context.lr, static_cast<u64>(hr),
+                                       downcount_before);
+                }
             }
 
-            ExitContext();
+            ExitContext(hr);
         }
 
-        // Determine why we stopped.
-        // If a step completed successfully, skip other halt reason handlers
-        // the step takes priority (e.g. step may also set InstructionBreakpoint
-        // if the next instruction happens to be a breakpoint).
         const bool step_completed = True(hr & Core::HaltReason::StepThread)
                                     && thread->GetStepState() == StepState::StepPerformed;
         const bool supervisor_call = !step_completed && True(hr & Core::HaltReason::SupervisorCall);
@@ -126,23 +126,15 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
         const bool data_abort = !step_completed && True(hr & Core::HaltReason::DataAbort);
         const bool interrupt = !step_completed && True(hr & Core::HaltReason::BreakLoop);
 
-        // Since scheduling may occur here, we cannot use any cached
-        // state after returning from calls we make.
 
         if (True(hr & Core::HaltReason::CodeCacheMiss)) {
             interface->ResolveCodeCacheMiss();
             return;
         }
 
-        // Notify the debugger and go to sleep if a breakpoint was hit,
-        // or if the thread is unable to continue for any reason.
         if (breakpoint || prefetch_abort || True(hr & Core::HaltReason::CodeGenerationFailure)) {
             if (breakpoint) {
                 interface->RewindBreakpointInstruction();
-                // RewindBreakpointInstruction sets the JIT state to the
-                // saved breakpoint context. Update the thread context to
-                // match, since ExitContext already saved the post-execution
-                // state.
                 interface->GetContext(thread->GetContext());
             }
             if (system.DebuggerEnabled()) {
@@ -157,7 +149,6 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
             return;
         }
 
-        // Notify the debugger and go to sleep on data abort.
         if (data_abort) {
             if (system.DebuggerEnabled()) {
                 system.GetDebugger().NotifyThreadWatchpoint(thread, *interface->HaltedWatchpoint());
@@ -166,21 +157,42 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
             return;
         }
 
-        // Handle system calls.
         if (supervisor_call) {
-            // Perform call.
             const u32 svc = interface->GetSvcNumber();
-            // NVN bridge thunk SVCs (0x8000+) are handled on the host; anything else is a kernel SVC.
             if (svc >= Core::NvnHle::Thunk::SvcBase) {
                 if (Core::NvnHle::Bridge::Handle(system, thread, *interface, svc)) {
                     return;
+                }
+            }
+            if (svc == static_cast<u32>(Svc::SvcId::SleepThread) && process->Is64Bit()) {
+                static const bool svc_trace = std::getenv("EDEN_NX2_SVC_TRACE") != nullptr;
+                if (!svc_trace && !system.DebuggerEnabled() && !Core::SaveState::Enabled() &&
+                    !Core::Det::Enabled() && !VideoCommon::Nx2Spikes::Counting() &&
+                    Core::Trace::g_svc_hook.load(std::memory_order_relaxed) == nullptr) {
+                    const s64 ns = static_cast<s64>(interface->GetSvcArgument(0));
+                    if (ns <= 0) {
+                        thread->SetEnteredKernel();
+                        switch (static_cast<Svc::YieldType>(ns)) {
+                        case Svc::YieldType::WithoutCoreMigration:
+                            KScheduler::YieldWithoutCoreMigration(kernel);
+                            break;
+                        case Svc::YieldType::WithCoreMigration:
+                            KScheduler::YieldWithCoreMigration(kernel);
+                            break;
+                        case Svc::YieldType::ToAnyThread:
+                            KScheduler::YieldToAnyThread(kernel);
+                            break;
+                        default:
+                            break;
+                        }
+                        return;
+                    }
                 }
             }
             Svc::Call(system, svc);
             return;
         }
 
-        // Handle external interrupt sources.
         if (interrupt || m_is_single_core) {
             return;
         }
@@ -190,7 +202,6 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
 void PhysicalCore::LoadContext(const KThread* thread) {
     auto* const process = thread->GetOwnerProcess();
     if (!process) {
-        // Kernel threads do not run on emulated CPU cores.
         return;
     }
 
@@ -209,7 +220,6 @@ void PhysicalCore::LoadSvcArguments(const KProcess& process, std::span<const uin
 void PhysicalCore::SaveContext(KThread* thread) const {
     auto* const process = thread->GetOwnerProcess();
     if (!process) {
-        // Kernel threads do not run on emulated CPU cores.
         return;
     }
 
@@ -246,10 +256,6 @@ void PhysicalCore::LogBacktrace(KernelCore& kernel) {
 }
 
 void PhysicalCore::Idle(KernelCore& kernel) {
-    // Guest job systems hand work between cores many times per frame; blocking at once adds the
-    // host's thread wake-up latency to every handoff. EDEN_NX2_IDLE_SPIN_US=<n>: poll for that
-    // many microseconds before blocking. Most Switch 2 titles poll 100 us outside Android
-    // (title 1's frames: 42 ms without, 35 ms with 50 us, 34 ms with 100 us, 36 ms with 300 us).
     static const long long spin_setting = [] {
         const char* text = std::getenv("EDEN_NX2_IDLE_SPIN_US");
         return text ? std::strtoll(text, nullptr, 10) : -1LL;
@@ -262,7 +268,6 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         const KProcess* process = kernel.ApplicationProcess();
         spin_us = 0;
         if (process != nullptr && process->IsSwitch2()) {
-            // At high refresh, six spinning guest cores compete with the two GPU threads.
             spin_us = process->IsMkwDynamicFpsPatchApplied() && !Core::NvnHle::HleRunning() ? 20 : 100;
         }
 #endif
@@ -273,8 +278,11 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         const KProcess* process = kernel.ApplicationProcess();
         const bool pause = idle_pause && process != nullptr && process->IsSwitch2();
         const auto deadline = std::chrono::steady_clock::now() + spin;
-        while (!m_is_interrupted.load(std::memory_order_acquire) &&
-               std::chrono::steady_clock::now() < deadline) {
+        u32 spins = 0;
+        while (!m_is_interrupted.load(std::memory_order_acquire)) {
+            if ((spins++ & 31) == 0 && std::chrono::steady_clock::now() >= deadline) {
+                break;
+            }
             if (pause) {
                 Common::CpuRelax();
             } else {
@@ -291,25 +299,24 @@ bool PhysicalCore::IsInterrupted() const {
 }
 
 void PhysicalCore::Interrupt() {
-    // Lock core context.
+    if (m_is_single_core && Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
+        Core::Det::OnHostInterrupt(m_core_index);
+        return;
+    }
+
     std::scoped_lock lk{m_guard};
 
-    // Load members.
     auto* arm_interface = m_arm_interface;
     auto* thread = m_current_thread;
 
-    // Add interrupt flag.
     m_is_interrupted = true;
 
-    // Interrupt ourselves.
     m_on_interrupt.notify_one();
 
-    // If there is no thread running, we are done.
     if (arm_interface == nullptr) {
         return;
     }
 
-    // Interrupt the CPU.
     arm_interface->SignalInterrupt(thread);
 }
 
@@ -318,4 +325,4 @@ void PhysicalCore::ClearInterrupt() {
     m_is_interrupted = false;
 }
 
-} // namespace Kernel
+}

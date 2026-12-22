@@ -20,6 +20,7 @@ extern const char g_build_name[];
 extern const char g_build_date[];
 extern const char g_build_fullname[];
 extern const char g_build_version[];
+extern const char g_base_version[];
 extern const char g_display_version[];
 extern const char g_build_flavour[];
 extern const char g_build_id[];
@@ -37,12 +38,8 @@ extern const char g_build_auto_update_repo[];
 extern const char g_build_release_platform[];
 extern const char g_build_follow_branch[];
 
-// g_build_name plus the identity CI composed for this build (g_display_version),
-// with the packaging flavour in parentheses when there is one.
 std::string BuildDisplayName();
 
-// g_build_name plus the identity CI composed for this build (g_display_version),
-// with the packaging flavour in parentheses when there is one.
 std::string BuildDisplayName();
 
-} // namespace Common
+}

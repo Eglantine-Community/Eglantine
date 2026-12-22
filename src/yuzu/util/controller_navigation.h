@@ -15,7 +15,7 @@ using SticksValues = std::array<Common::Input::StickStatus, Settings::NativeAnal
 enum class ControllerTriggerType;
 class EmulatedController;
 class HIDCore;
-} // namespace Core::HID
+}
 
 class ControllerNavigation : public QObject {
     Q_OBJECT
@@ -24,13 +24,13 @@ public:
     explicit ControllerNavigation(Core::HID::HIDCore& hid_core, QWidget* parent = nullptr);
     ~ControllerNavigation();
 
-    /// Disables events from the emulated controller
     void UnloadController();
 
 signals:
     void TriggerKeyboardEvent(Qt::Key key);
 
 private:
+    void QueueNavigation(Qt::Key key);
     void TriggerButton(Settings::NativeButton::Values native_button, Qt::Key key);
     void ControllerUpdateEvent(Core::HID::ControllerTriggerType type);
 

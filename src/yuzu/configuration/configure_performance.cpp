@@ -49,13 +49,12 @@ struct Context {
     bool windows{};
     bool linux_os{};
     bool macos{};
-    const VkDeviceInfo::Record* device{}; ///< The primary graphics device, null if unknown
+    const VkDeviceInfo::Record* device{};
 };
 
-/// Empty strings mean nothing to report.
 struct Verdict {
-    QString unsupported; ///< Why the argument cannot work in this configuration
-    QString note;        ///< Something worth knowing; it still works
+    QString unsupported;
+    QString note;
 };
 
 struct Feature {
@@ -136,7 +135,6 @@ std::vector<Feature> FeaturesFor(Platform platform) {
              return verdict;
          }});
     if (platform == Platform::Amd) {
-        // tested by Octelly on Linux, RX 6600
         features.push_back(
             {"EDEN_NX2_FENCE_WAIT", "host", QT_TR_NOOP("Wait for the frame fence on the host"),
              QT_TR_NOOP(
@@ -216,7 +214,7 @@ QString WarningStyle() {
     return QStringLiteral("color: #d98e00;");
 }
 
-} // Anonymous namespace
+}
 
 const VkDeviceInfo::Record* PrimaryDevice(const std::vector<VkDeviceInfo::Record>& records) {
     return MakeContext(records).device;
@@ -241,7 +239,6 @@ State::State(QObject* parent) : QObject(parent) {
 }
 
 std::filesystem::path State::SwitchFilePath() {
-    // The user copy the emulator reads at start (main.cpp, LoadNx2Switches).
     return Nx2Switches::UserFilePath();
 }
 
@@ -253,6 +250,15 @@ void State::SetEnabled(const std::string& line, bool on) {
     if (on ? enabled.insert(line).second : enabled.erase(line) != 0) {
         emit Changed();
     }
+}
+
+std::string State::Fingerprint() const {
+    std::string fingerprint;
+    for (const auto& line : enabled) {
+        fingerprint += line;
+        fingerprint += '\n';
+    }
+    return fingerprint;
 }
 
 void State::Apply() const {
@@ -280,7 +286,7 @@ void State::Apply() const {
         kept.pop_back();
     }
     if (kept.empty() && enabled.empty()) {
-        return; // Nothing to write, and no file to create
+        return;
     }
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
@@ -304,7 +310,7 @@ void State::Apply() const {
     }
 }
 
-} // namespace Performance
+}
 
 ConfigurePerformance::ConfigurePerformance(Performance::Platform platform_,
                                            Performance::State& state_,
@@ -319,7 +325,6 @@ ConfigurePerformance::ConfigurePerformance(Performance::Platform platform_,
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
 
-    // Whether this platform's arguments fit the primary graphics device.
     const QString device_name =
         context.device != nullptr ? QString::fromStdString(context.device->name) : QString{};
     QString device_warning;
@@ -352,7 +357,6 @@ ConfigurePerformance::ConfigurePerformance(Performance::Platform platform_,
         layout->addWidget(warning);
     }
 
-    // Launch argument | Status, one row per argument; the flag and details are in the tooltips.
     auto* const frame = new QFrame(this);
     frame->setObjectName(QStringLiteral("performanceOptions"));
     auto* const grid = new QGridLayout(frame);
@@ -464,7 +468,7 @@ ConfigurePerformance::ConfigurePerformance(Performance::Platform platform_,
     layout->addLayout(buttons);
 
     auto* const footer = new QLabel(tr("Hover a flag for details. Saved with OK or Apply; "
-                                       "restart the emulator for changes to take effect."));
+                                       "Eglantine offers to restart when a change needs it."));
     footer->setWordWrap(true);
     footer->setEnabled(false);
     footer->setToolTip(
@@ -627,7 +631,6 @@ ConfigureGpu::ConfigureGpu(Performance::State& state,
 
     constexpr std::array platforms{Platform::Nvidia, Platform::Amd, Platform::Intel,
                                    Platform::MacOs};
-    // Start on the platform this machine is: macOS, else the primary device's vendor.
     Platform detected = Platform::Nvidia;
     bool have_detected = false;
     if (context.macos) {
@@ -765,8 +768,6 @@ void ConfigureShaders::SetUpMeshShaderMode(ConfigurationShared::Widget* widget,
         }
         return;
     }
-    // Nothing to choose: show the fallback this GPU always uses, and keep the stored choice for
-    // another GPU instead of saving the fallback shown here.
     auto& setting = Settings::values.mesh_shader_mode;
     const bool was_global = setting.UsingGlobal();
     const Settings::MeshShaderMode stored = setting.GetValue();

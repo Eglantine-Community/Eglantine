@@ -30,8 +30,6 @@ void HotkeyRegistry::SaveHotkeys() {
 }
 
 void HotkeyRegistry::LoadHotkeys() {
-    // Make sure NOT to use a reference here because it would become invalid once we call
-    // beginGroup()
     for (auto shortcut : UISettings::values.shortcuts) {
         Hotkey& hk = hotkey_groups[shortcut.group][shortcut.name];
         if (!shortcut.shortcut.keyseq.empty()) {
@@ -207,8 +205,10 @@ void ControllerShortcut::ControllerUpdateEvent(Core::HID::ControllerTriggerType 
 
     if (player_npad_buttons == button_sequence.npad.raw &&
         player_capture_buttons == button_sequence.capture.raw &&
-        player_home_buttons == button_sequence.home.raw && !active) {
-        // Force user to press the home or capture button again
+        player_home_buttons == button_sequence.home.raw) {
+        if (active) {
+            return;
+        }
         active = true;
         emit Activated();
         return;

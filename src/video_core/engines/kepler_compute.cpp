@@ -11,6 +11,7 @@
 #include <atomic>
 #include <bit>
 #include <bitset>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <optional>
@@ -35,11 +36,13 @@
 #include "video_core/texture_cache/texture_cache_base.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/native_upscale.h"
+#include "video_core/legends_za_upscale.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/game_dlss_status.h"
 #include "video_core/memory_manager.h"
 #include "video_core/native_query_trace.h"
 #include "video_core/ocarina_upscale.h"
+#include "video_core/upscaler.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
 #endif
@@ -54,7 +57,6 @@ KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
     : memory_manager{memory_manager_}
     , upload_state{memory_manager, regs.upload}
 {
-    // EDEN_NX2_QMD_TRACE: log the QMD scheduler's loads, dependency counts and launches.
     if (std::getenv("EDEN_NX2_QMD_TRACE")) {
         native_qmd.trace = [this](std::string_view event, u64 address, s32 value) {
             LOG_INFO(HW_GPU, "QMD trace {} {:#x} {} (engine {} as {})", event, address, value,
@@ -71,8 +73,6 @@ KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
     execution_mask[KEPLER_COMPUTE_REG_INDEX(exec_upload)] = true;
     execution_mask[KEPLER_COMPUTE_REG_INDEX(data_upload)] = true;
     execution_mask[KEPLER_COMPUTE_REG_INDEX(launch)] = true;
-    // Everything ProcessNativeMethod acts on besides storing the value; the QMD and 0x5a
-    // trace range too while native draw diagnostics trace it.
     native_plain_methods.set();
     for (const u32 method : {0x45U, 0x46U, 0x47U, 0x48U, 0xaeU, 0xafU, 0xb0U, 0x107U, 0x6c3U,
                              static_cast<u32>(KEPLER_COMPUTE_REG_INDEX(exec_upload)),
@@ -115,9 +115,6 @@ void KeplerCompute::CallStateMethod(Core::System& system, u32 method, u32 method
     }
 }
 
-// SET_REPORT_SEMAPHORE_A-D (0x6c0-0x6c3): address high/low, payload, then operation in bits 1:0
-// (release / acquire / report only / trap), reduction enable bit 3 with the op in bits 11:9, and
-// a one-word (no timestamp) structure in bit 28. NVN2 releases queue syncs from compute this way.
 void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
     const GPUVAddr address = (GPUVAddr{native_registers[0x6c0] & 0x1ffffff} << 32) |
                              native_registers[0x6c1];
@@ -185,8 +182,6 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             LOG_INFO(HW_GPU, "Semaphore watch: compute macro start={:#x} parameters={:08x}",
                      native_macro_positions[entry], fmt::join(native_parameters, ","));
         }
-        // EDEN_NX2_MME_DUMP: write the compute macro code once per engine, and log each macro
-        // call with its entry and parameters (diagnostics).
         if (static const bool mme_dump = std::getenv("EDEN_NX2_MME_DUMP") != nullptr; mme_dump) {
             if (!native_mme_dumped && native_macro_positions[entry] == 0xda) {
                 native_mme_dumped = true;
@@ -213,7 +208,6 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             return true;
         };
 #ifdef ARCHITECTURE_x86_64
-        // Compiled macro code, as for 3D macros (macro_turing_jit.h); EDEN_NX2_MME_JIT=0 off.
         static const bool use_jit = [] {
             const char* value = std::getenv("EDEN_NX2_MME_JIT");
             return value == nullptr || value[0] != '0';
@@ -238,7 +232,6 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             return true;
         }
 #endif
-        // Repeated calls replay their writes, as for 3D macros (macro_memo.h).
         static const bool use_memo = [] {
             const char* value = std::getenv("EDEN_NX2_MME_MEMO");
             return value == nullptr || value[0] != '0';
@@ -261,7 +254,6 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             }
             native_macro->native_writes.clear();
         }
-        // The interpreter consumes native_parameters as its FIFO: keep the call's own parameters.
         native_memo_parameters.assign(native_parameters.begin(), native_parameters.end());
         const u64 code_generation = native_macro->native_code_generation;
         const auto result = native_macro->native_interpreter.Execute(native_macro->native_code,
@@ -300,7 +292,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         return true;
     }
     native_registers[method] = argument;
-    if (method == 0x6c3) { // SET_REPORT_SEMAPHORE_D: the compute class's semaphore release
+    if (method == 0x6c3) {
         ProcessNativeReportSemaphore(argument);
         return true;
     }
@@ -345,7 +337,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         return true;
     }
     if (front_macros && method >= 0x45 && method <= 0x48) {
-        return true; // Loaded and bound by the split GPU thread's front (FrontApply).
+        return true;
     }
     switch (method) {
     case 0x45: native_macro->ClearCode(argument); return true;
@@ -436,9 +428,6 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                         VideoCommon::QueryPropertiesFlags::IsAFence | VideoCommon::QueryPropertiesFlags::HasTimeout,
                         payload, 0);
                 } else if (flags & (1U << 19)) {
-                    // NVN2 tracks QMD completion with a max release (bit 19) into a word other
-                    // releases also advance: a plain write would move it backwards and leave
-                    // GEQ acquires waiting forever.
                     rasterizer->SignalFence([this, address, payload] {
                         const u32 value = (std::max)(memory_manager.Read<u32>(address), payload);
                         memory_manager.Write<u32>(address, value);
@@ -464,8 +453,6 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             return true;
         }
         native_macro->native_execution_failed = true;
-        // Log a failing program's first few dispatches only (QMD words 48-49 hold its code
-        // address); it fails the same way every frame.
         static std::unordered_map<u64, u32> failures;
         const u64 failure_key =
             (error == "native shader dispatch required" ? regs.code_loc.Address() : qmd_address) ^
@@ -491,7 +478,6 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         return true;
     }
     default:
-        // The inline upload register block is shared with the older class.
         if (method < Regs::NUM_REGS) regs.reg_array[method] = argument;
         return method != KEPLER_COMPUTE_REG_INDEX(exec_upload) && method != KEPLER_COMPUTE_REG_INDEX(data_upload);
     }
@@ -502,9 +488,6 @@ void KeplerCompute::CallMethod(Core::System& system, u32 method, u32 method_argu
         ReleaseFront();
     }
     if (native_mode) {
-        // Most of the compute class's register writes (QMD fields replayed by its macros for
-        // each of thousands of dispatches a second) only store the value: ~4% of title 1's GPU
-        // thread went through ProcessNativeMethod's checks for them.
         if (method < native_plain_methods.size() && native_plain_methods[method]) {
             native_registers[method] = method_argument;
             if (method < Regs::NUM_REGS) {
@@ -670,8 +653,6 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
         diag_note("ablated");
         return false;
     }
-    // Fortune's Weave's DLSS evaluation runs from its first pass to the pass that writes the
-    // upscaled image. Its inputs are kept from the first pass for a replacement upscale.
     if (RememberDlssMotionVectors()) {
         dlss_chain.active = true;
         dlss_chain.rejected = 0;
@@ -679,9 +660,6 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
         dlss_chain.pending.clear();
     }
     const bool output_pass = dlss_chain.active && IsDlssOutputPass();
-    // Fortune's Weave's evaluation is 13 dispatches. Without an output pass by then, the first
-    // pass was another program with a similar constant buffer: stop following it. Skipped
-    // dispatches count too, so a chain always ends.
     constexpr u32 max_dispatches = 64;
     if (dlss_chain.active && !output_pass && ++dlss_chain.dispatches > max_dispatches) {
         dlss_chain.active = false;
@@ -689,9 +667,6 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
     }
     const GPUVAddr program = regs.code_loc.Address();
     if (dlss_chain.active) {
-        // While the network can't be shown (it failed its checks, or it is off) the passes of
-        // earlier evaluations stop running, and the replacement upscale draws the output at the
-        // output pass.
         if ((dlss_chain.failure != VideoCore::GameDlssReason::None ||
              GameDlssBlocker() != VideoCore::GameDlssReason::None) &&
             dlss_chain.programs.contains(program)) {
@@ -699,12 +674,6 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
         }
         dlss_chain.pending.insert(program);
     }
-    // Ocarina of Time's movie network: a pass that reads one colour image and stores none
-    // retains its colour and opens a skip window; the pass that stores an image upscaling it is
-    // replaced by a plain copy and closes it. Emulating the network's matrix multiplies costs
-    // seconds per frame on Pascal-class GPUs. The gameplay network is left alone: its pair
-    // (+0xc0 -> +0xd0) carries the tonemap, and a plain copy of it leaves the frame flat and far
-    // too bright. The Fire Emblem / Fortune's Weave chain machinery is untouched.
     static const bool network_replace = [] {
         const char* value = std::getenv("EDEN_NX2_UPSCALE_REPLACE");
         return value == nullptr || std::string_view{value} != "0";
@@ -745,9 +714,6 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
         }
         bool skipping{};
         if (reads.size() == 1 && stores.empty() && reads.front() == 0x58) {
-            // Ocarina's movie network reads its colour at +0x58; anchoring the window there
-            // keeps gameplay compute untouched (a window opened on any one-read pass made the
-            // world black).
             RememberNativeUpscaleInput();
             if (native_upscale_input) {
                 network_skip_remaining = 32;
@@ -795,7 +761,6 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
             const auto source = surface(*replacement_input);
             const auto dest = surface(*replacement_output);
             if (source && dest) {
-                // Does the program decode sRGB itself? (Ocarina's movie network does.)
                 const bool decodes_srgb = [&] {
                     const GPUVAddr program = regs.code_loc.Address();
                     std::array<u32, 0x400> block{};
@@ -843,7 +808,6 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
     }
 
     const bool emulates_tensor = EmulatesNativeTensorPrograms();
-    // Programs the debug server rejected failed here too: retry them once it restores any.
     if (const u64 epoch = VideoCore::Nx2Debug::UnrejectEpoch(); epoch != seen_unreject_epoch) {
         seen_unreject_epoch = epoch;
         rejected_compute_programs.clear();
@@ -857,11 +821,17 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
             ++dlss_chain.rejected;
             return output_pass ? FinishDlssEvaluation() : false;
         }
-        if (rejected->second.matrix_multiply && rejected->second.upscale_failures < 2) {
-            if (UpscaleInsteadOfNativeProgram()) {
+        if (rejected->second.matrix_multiply) {
+            if (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId &&
+                TryLegendsZAUpscale()) {
                 return true;
             }
-            ++rejected->second.upscale_failures;
+            if (rejected->second.upscale_failures < 2) {
+                if (UpscaleInsteadOfNativeProgram()) {
+                    return true;
+                }
+                ++rejected->second.upscale_failures;
+            }
         }
         if (output_pass) {
             return FinishDlssEvaluation();
@@ -890,10 +860,13 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
             ++dlss_chain.rejected;
         } else if (matrix_multiply) {
             DescribeNativeResources(qmd);
+            if (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId &&
+                TryLegendsZAUpscale()) {
+                return true;
+            }
             if (CopySceneForStarFoxCutsceneNetwork()) {
                 return true;
             }
-            // The console runs this on tensor cores; stand in with a plain upscale of its input.
             if (UpscaleInsteadOfNativeProgram()) {
                 return true;
             }
@@ -913,44 +886,29 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
 
 namespace {
 constexpr u32 DLSS_NETWORK_CLEAN_EVALUATIONS = 8;
-/// Health checks in a row the network must pass before it is shown (about a second: a network that
-/// goes bad does so within its first few evaluations), and fail to be dropped.
 constexpr u32 DLSS_NETWORK_GOOD_CHECKS = 30;
 constexpr u32 DLSS_NETWORK_BAD_CHECKS = 10;
-/// A check fails when more than this percentage of its blocks is mismatched (working networks:
-/// at most 0.2% on Fortune's Weave's title and Kunlun Base; frozen ones: 6-10%), or when any output
-/// sample is NaN or infinite.
 constexpr u32 DLSS_CHECK_MISMATCH_PERCENT = 3;
 
-/// Xenoblade Chronicles 3 evaluates DLSS with Fortune's Weave's constants but other images: RGBA16F
-/// motion vectors (NDC offsets), depth with stencil, and an RGBA8 output of its B10G11R11 frame.
 bool IsXenobladeDlss() {
     return Settings::GetCurrentProgramID() == Common::GameIds::XenobladeChronicles3ProgramId;
 }
 
-/// Whether a DLSS evaluation may write `output` from `input`.
 bool IsDlssFormatPair(const Texture::TICEntry& input, const Texture::TICEntry& output) {
     return input.format == output.format ||
            (IsXenobladeDlss() && input.format == Texture::TextureFormat::B10G11R11 &&
             output.format == Texture::TextureFormat::A8B8G8R8);
 }
-} // Anonymous namespace
+}
 
-// The game's own DLSS network (its translated programs) is shown once every pass of an
-// evaluation has run several times in a row and its output has passed several health checks in
-// a row. Until then, when any pass can't run, and for the rest of the session once the network
-// fails its checks, the replacement upscale draws over the output pass's result. NVIDIA DLSS on
-// or EDEN_NX2_DLSS_REPLACEMENT=fsr|standin keep the replacement. The network's image sizes are
-// fixed by the game, so it is used only without resolution scaling; its matrix multiplies need
-// shaders 32 threads wide.
 VideoCore::GameDlssReason KeplerCompute::GameDlssBlocker() const {
     using VideoCore::GameDlssReason;
     static const bool forced_replacement = std::getenv("EDEN_NX2_DLSS_REPLACEMENT") != nullptr;
-    // Xenoblade Chronicles 3 always gets the replacement: its translated network is untested.
-    if (forced_replacement || IsXenobladeDlss()) {
+    if (forced_replacement || IsXenobladeDlss() ||
+        VideoCore::Upscaler::Effective() == Settings::Upscaler::Fsr ||
+        VideoCore::Upscaler::Effective() == Settings::Upscaler::Bilinear) {
         return GameDlssReason::TurnedOff;
     }
-    // NVIDIA DLSS, when turned on and running, comes first.
     if (rasterizer->UsesNvidiaDlss()) {
         return GameDlssReason::NvidiaDlss;
     }
@@ -969,9 +927,6 @@ bool KeplerCompute::EmulatesNativeTensorPrograms() const {
         return dlss_chain.failure == VideoCore::GameDlssReason::None &&
                GameDlssBlocker() == VideoCore::GameDlssReason::None;
     }
-    // The titles VideoCommon::LowersNativeTensorPrograms names; the compact ones only in the
-    // compact form (UsesCompactTensorPrograms). Other titles keep the upscale stand-in. Chosen per
-    // title, not per dispatch: the shader cache keeps the result of a program's first dispatch.
     const u64 program_id = Settings::GetCurrentProgramID();
     return (VideoCommon::LowersNativeTensorPrograms(program_id) &&
             !VideoCommon::UsesCompactNativeTensorPrograms(program_id)) ||
@@ -979,19 +934,11 @@ bool KeplerCompute::EmulatesNativeTensorPrograms() const {
 }
 
 bool KeplerCompute::UsesCompactTensorPrograms() const {
-    // Ocarina of Time draws its final image through an 11-program network after the tonemap. The
-    // stand-in blits the network's input instead, which leaves the frame flat and far too bright
-    // (Kokiri Forest median luma ~0.29 against ~0.10 with the network). The compact form calls a
-    // helper that shuffles across 32 lanes, so it needs compute shaders created 32 threads wide.
     return !dlss_chain.active &&
            VideoCommon::UsesCompactNativeTensorPrograms(Settings::GetCurrentProgramID()) &&
            rasterizer != nullptr && rasterizer->SupportsGameDlssNetwork();
 }
 
-// Checks the network's output against its input (on the GPU; the result arrives a few frames
-// later) and drops the network for the session after DLSS_NETWORK_BAD_CHECKS failed checks in a
-// row: a network that produces NaN, freezes on an old image or draws garbage would otherwise stay
-// on screen.
 void KeplerCompute::CheckDlssNetwork() {
     dlss_chain.checked = rasterizer->CanProbeGameDlssOutput();
     if (!dlss_chain.checked) {
@@ -1066,7 +1013,6 @@ void KeplerCompute::CheckDlssNetwork() {
                 probe->mismatched, probe->blocks, probe->worst, probe->invalid_samples);
 }
 
-// Logs what draws the game's DLSS evaluation, when that changes.
 void KeplerCompute::UpdateGameDlssStatus(bool complete, VideoCore::GameDlssReason blocker) {
     using VideoCore::GameDlssReason;
     using VideoCore::GameDlssState;
@@ -1086,7 +1032,6 @@ void KeplerCompute::UpdateGameDlssStatus(bool complete, VideoCore::GameDlssReaso
         shown.rejected_passes == dlss_chain.status.rejected_passes) {
         return;
     }
-    // A failed check was logged as it happened; the network's start is logged above.
     if (shown.state == GameDlssState::Checking) {
         LOG_INFO(HW_GPU, "Game DLSS network: checking its output; the replacement upscale draws "
                          "meanwhile");
@@ -1102,8 +1047,6 @@ void KeplerCompute::UpdateGameDlssStatus(bool complete, VideoCore::GameDlssReaso
     dlss_chain.status = shown;
 }
 
-// Ends this frame's DLSS evaluation at its output pass: either the network's own result stays,
-// or the replacement upscale draws over it. Returns whether the replacement ran.
 bool KeplerCompute::FinishDlssEvaluation() {
     dlss_chain.active = false;
     dlss_chain.programs.insert(dlss_chain.pending.begin(), dlss_chain.pending.end());
@@ -1115,8 +1058,6 @@ bool KeplerCompute::FinishDlssEvaluation() {
     const GameDlssReason blocker = GameDlssBlocker();
     const bool can_show =
         blocker == GameDlssReason::None && dlss_chain.failure == GameDlssReason::None;
-    // Checked before the replacement upscale draws over the output. Checks start over whenever
-    // the network can't run.
     if (complete && can_show) {
         CheckDlssNetwork();
     } else {
@@ -1142,6 +1083,227 @@ bool KeplerCompute::FinishDlssEvaluation() {
     return UpscaleInsteadOfNativeProgram();
 }
 
+bool KeplerCompute::ProcessLegendsZA(u64 program_id, u64 native_key) {
+    namespace ZA = VideoCommon::LegendsZA;
+    if (program_id != ZA::ProgramId) {
+        return false;
+    }
+    if (native_key == ZA::PrepassKey) {
+        CaptureLegendsZAInputs();
+        return false;
+    }
+    if (native_key == ZA::OutputKey) {
+        (void)TryLegendsZAUpscale();
+        return true;
+    }
+    return false;
+}
+
+void KeplerCompute::CaptureLegendsZAInputs() {
+    namespace ZA = VideoCommon::LegendsZA;
+    legends_za.jitter.reset();
+    legends_za.motion.reset();
+    legends_za.depth.reset();
+    const auto& cb = launch_description.const_buffer_config[0];
+    if (!(launch_description.const_buffer_enable_mask & 1) || cb.size.Value() < 0x288 ||
+        !memory_manager.IsFullyMappedRange(cb.Address(), 0x288)) {
+        return;
+    }
+    const auto word = [&](u32 offset) { return memory_manager.Read<u32>(cb.Address() + offset); };
+    const std::array<u32, 2> output_size{word(0x160), word(0x164)};
+    const u32 width = word(0x188) + 1;
+    const u32 height = word(0x18c) + 1;
+    if (!ZA::ValidOutputSize(output_size[0], output_size[1]) ||
+        !ZA::ValidRegion(width, height, output_size[0], output_size[1])) {
+        return;
+    }
+    const auto image = [&](u32 offset) -> std::optional<Texture::TICEntry> {
+        if (offset + sizeof(u32) > cb.size.Value()) {
+            return std::nullopt;
+        }
+        const u32 index = memory_manager.Read<u32>(cb.Address() + offset) & 0xfffff;
+        if (index == 0 || index > regs.tic.limit) {
+            return std::nullopt;
+        }
+        return GetTICEntry(index);
+    };
+    const auto color = image(ZA::PrepassColorOffset);
+    if (!color) {
+        return;
+    }
+    const std::array<f32, 2> offset{
+        std::bit_cast<f32>(word(ZA::JitterOffset)),
+        std::bit_cast<f32>(word(ZA::JitterOffset + 4))};
+    if (!std::isfinite(offset[0]) || !std::isfinite(offset[1]) ||
+        std::abs(offset[0]) > 1.0f || std::abs(offset[1]) > 1.0f) {
+        return;
+    }
+    legends_za.jitter =
+        LegendsZAState::Jitter{color->Address(), width, height, offset, output_size};
+    legends_za.motion = image(ZA::PrepassMotionOffset);
+    legends_za.depth = image(ZA::PrepassDepthOffset);
+}
+
+bool KeplerCompute::TryLegendsZAUpscale() {
+    namespace ZA = VideoCommon::LegendsZA;
+    const auto& cb = launch_description.const_buffer_config[0];
+    constexpr u32 needed = ZA::RenderLastColumnOffset + 4;
+    if (!(launch_description.const_buffer_enable_mask & 1) || cb.size.Value() < needed ||
+        !memory_manager.IsFullyMappedRange(cb.Address(), needed)) {
+        return false;
+    }
+    const auto word = [&](u32 offset) { return memory_manager.Read<u32>(cb.Address() + offset); };
+    const std::array<u32, 2> last_pixel{word(ZA::RenderLastColumnOffset),
+                                        word(ZA::RenderLastRowOffset)};
+    const std::array<u32, 2> output_region{word(0x35c), word(0x358)};
+    const std::array<f32, 2> output_jitter{std::bit_cast<f32>(word(0x388)),
+                                           std::bit_cast<f32>(word(0x38c))};
+    if (!ZA::ValidOutputSize(output_region[0], output_region[1])) {
+        return false;
+    }
+    const auto image = [&](u32 offset) -> std::optional<Texture::TICEntry> {
+        if (offset + sizeof(u32) > cb.size.Value()) {
+            return std::nullopt;
+        }
+        const u32 index = memory_manager.Read<u32>(cb.Address() + offset) & 0xfffff;
+        if (index == 0 || index > regs.tic.limit) {
+            return std::nullopt;
+        }
+        return GetTICEntry(index);
+    };
+    const auto input = image(ZA::OutputColorInputOffset);
+    const auto output = image(ZA::OutputColorOffset);
+    const auto plain = [](const Texture::TICEntry& tic) {
+        return (tic.texture_type == Texture::TextureType::Texture2D ||
+                tic.texture_type == Texture::TextureType::Texture2DNoMipmap) &&
+               tic.IsBlockLinear() && tic.Depth() == 1 && tic.BaseLayer() == 0 &&
+               tic.max_mip_level == 0 && tic.Address() != 0;
+    };
+    const auto input_format = [&](const Texture::TICEntry& tic)
+        -> std::optional<Tegra::RenderTargetFormat> {
+        if (tic.format == Texture::TextureFormat::B10G11R11) {
+            return Tegra::RenderTargetFormat::B10G11R11_FLOAT;
+        }
+        if (tic.format == Texture::TextureFormat::R16G16B16A16) {
+            return Tegra::RenderTargetFormat::R16G16B16A16_FLOAT;
+        }
+        return std::nullopt;
+    };
+    if (!input || !output || !plain(*input) || !plain(*output) ||
+        output->format != Texture::TextureFormat::B10G11R11 || !input_format(*input) ||
+        output_region[0] > output->Width() || output_region[1] > output->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> region{last_pixel[0] + 1, last_pixel[1] + 1};
+    if (region[0] == 0 || region[1] == 0 || region[0] > input->Width() ||
+        region[1] > input->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> render_size =
+        legends_za.jitter ? legends_za.jitter->output_size : std::array<u32, 2>{};
+    std::array<u32, 2> input_region{region[0], region[1]};
+    if (render_size[0] != 0 && render_size[1] != 0 &&
+        (render_size[0] != input->Width() || render_size[1] != input->Height())) {
+        const auto scale = [&](u32 value, u32 input_extent, u32 render_extent) {
+            return std::max<u32>(1, static_cast<u32>((u64{value} * input_extent + render_extent - 1) /
+                                                    render_extent));
+        };
+        input_region = {scale(region[0], input->Width(), render_size[0]),
+                        scale(region[1], input->Height(), render_size[1])};
+    }
+    if (input_region[0] > input->Width() || input_region[1] > input->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> upscale_region{output->Width(), output->Height()};
+    const auto surface = [](const Texture::TICEntry& tic, Tegra::RenderTargetFormat format) {
+        Fermi2D::Surface result{};
+        result.format = format;
+        result.linear = Fermi2D::MemoryLayout::BlockLinear;
+        result.block_width.Assign(tic.block_width);
+        result.block_height.Assign(tic.block_height);
+        result.block_depth.Assign(tic.block_depth);
+        result.depth = 1;
+        result.width = tic.Width();
+        result.height = tic.Height();
+        result.addr_upper = static_cast<u32>(tic.Address() >> 32);
+        result.addr_lower = static_cast<u32>(tic.Address());
+        return result;
+    };
+    const auto in_format = *input_format(*input);
+    bool applied = false;
+    bool temporal = false;
+    if (legends_za.jitter && legends_za.motion) {
+        const auto& captured = *legends_za.jitter;
+        const auto& motion = *legends_za.motion;
+        const auto depth = legends_za.depth ? &*legends_za.depth : nullptr;
+        const bool depth_valid =
+            depth != nullptr && plain(*depth) && depth->format == Texture::TextureFormat::Z32 &&
+            depth->Address() != input->Address() && depth->Address() != output->Address() &&
+            depth->Address() != motion.Address() && depth->Width() == input->Width() &&
+            depth->Height() == input->Height();
+        const std::array<u32, 2> captured_region{captured.width, captured.height};
+        if (captured_region == region && captured.color == input->Address() &&
+            ZA::MatchesOutput(region, captured.offset, last_pixel, output_region, output_jitter) &&
+            plain(motion) && motion.format == Texture::TextureFormat::R16G16 &&
+            motion.Address() != input->Address() && motion.Address() != output->Address() &&
+            input->Address() != output->Address() && motion.Width() >= input_region[0] &&
+            motion.Height() >= input_region[1]) {
+            std::array<f32, 2> jitter = captured.offset;
+            if (input_region[0] != region[0] || input_region[1] != region[1]) {
+                jitter[0] *= static_cast<f32>(input_region[0]) / static_cast<f32>(region[0]);
+                jitter[1] *= static_cast<f32>(input_region[1]) / static_cast<f32>(region[1]);
+            }
+            applied = rasterizer->AccelerateTemporalUpscale(
+                surface(*input, in_format),
+                surface(*output, Tegra::RenderTargetFormat::B10G11R11_FLOAT),
+                surface(motion, Tegra::RenderTargetFormat::R16G16_FLOAT),
+                depth_valid ? depth : nullptr, jitter,
+                ZA::MotionScale(input_region[0], input_region[1]), true, input_region,
+                upscale_region);
+            temporal = applied;
+        }
+    }
+    if (!applied) {
+        const Fermi2D::Config config{
+            .operation = Fermi2D::Operation::SrcCopy,
+            .filter = Fermi2D::Filter::Bilinear,
+            .must_accelerate = true,
+            .dst_x0 = 0,
+            .dst_y0 = 0,
+            .dst_x1 = static_cast<s32>(upscale_region[0]),
+            .dst_y1 = static_cast<s32>(upscale_region[1]),
+            .src_x0 = 0,
+            .src_y0 = 0,
+            .src_x1 = static_cast<s32>(input_region[0]),
+            .src_y1 = static_cast<s32>(input_region[1]),
+        };
+        applied = rasterizer->AccelerateSurfaceCopy(
+            surface(*input, in_format),
+            surface(*output, Tegra::RenderTargetFormat::B10G11R11_FLOAT), config);
+    }
+    static std::array<u32, 10> logged{};
+    const std::array<u32, 10> state{input->Width(), input->Height(), input_region[0],
+                                    input_region[1], output->Width(), output->Height(),
+                                    upscale_region[0], upscale_region[1],
+                                    legends_za.motion ? legends_za.motion->Width() : 0U,
+                                    legends_za.motion ? legends_za.motion->Height() : 0U};
+    if (logged != state) {
+        logged = state;
+        LOG_INFO(HW_GPU,
+                 "Legends ZA upscale: input {}x{} region {}x{} motion {}x{} -> output {}x{} "
+                 "region {}x{} {} applied={}",
+                 input->Width(), input->Height(), input_region[0], input_region[1], state[8],
+                 state[9], output->Width(), output->Height(), upscale_region[0],
+                 upscale_region[1], temporal ? "temporal" : "blit", applied);
+    }
+    if (applied) {
+        legends_za.jitter.reset();
+        legends_za.motion.reset();
+        legends_za.depth.reset();
+    }
+    return applied;
+}
+
 bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 shader_hash) {
     using namespace VideoCommon::OcarinaUpscale;
     const bool input_pass = IsInputPass(native_key, shader_hash);
@@ -1157,9 +1319,6 @@ bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 sh
                      rasterizer->UsesNvidiaDlss());
         }
     }
-    // Without DLSS the game's own anti-aliasing runs: 14.8 ms a frame on an RX 580 at 1440p
-    // (37% of the GPU's time in Ocarina of Time). EDEN_NX2_OOT_AA=0 (Performance > GPU) puts a
-    // bilinear copy of its input in its place.
     const bool dlss = rasterizer->UsesNvidiaDlss();
     static const bool copy_aa = [] {
         const char* env = std::getenv("EDEN_NX2_OOT_AA");
@@ -1184,7 +1343,6 @@ bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 sh
                 sizeof(Texture::TICEntry))) {
             return std::nullopt;
         }
-        // Native descriptors keep NVN's layer bookkeeping, which the texture cache ignores.
         const Texture::TICEntry tic =
             VideoCommon::TextureViewHeader(GetTICEntry(index), memory_manager.UsesNativeTiling());
         if (!PlainImage(tic) || tic.format != Texture::TextureFormat::B10G11R11) {
@@ -1277,8 +1435,6 @@ bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 sh
     return copied;
 }
 
-// Fortune's Weave's last DLSS network pass: it reads the input colour (the first pass's) through
-// cbuf0+0x328 and writes the upscaled image through +0x348.
 bool KeplerCompute::IsDlssOutputPass() {
     const auto& cbuf = launch_description.const_buffer_config[0];
     if (cbuf.size.Value() < 0x34c) {
@@ -1297,8 +1453,6 @@ bool KeplerCompute::IsDlssOutputPass() {
            IsDlssFormatPair(*input, *output) && output->Width() > input->Width();
 }
 
-// Logs the images a rejected program's handles (constant bank 0, bytes 0x80-0x11c) point to, so a
-// substitute (e.g. an upscale blit for a tensor-core pass) can find its inputs and output.
 void KeplerCompute::DescribeNativeResources(const NativeQmdScheduler::Descriptor& qmd) {
     static u32 described{};
     if (described++ >= 2) return;
@@ -1325,10 +1479,6 @@ std::atomic<u32> g_nx2_trace_draws_after_upscale{};
 std::atomic<u64> g_nx2_scene_target{};
 std::atomic<u64> g_nx2_scene_target_size{};
 
-// Fire Emblem: Fortune's Weave's first DLSS pass (rejected, before the network) has the input colour
-// at cbuf0+0x278, its motion vectors (R16G16 float, the input's size) at +0x290, its depth (Z32, the
-// input's size) at +0x298 and this frame's camera jitter (x, y; input pixels, Halton bases 2 and 3
-// less 0.5) at +0x1b0.
 bool KeplerCompute::RememberDlssMotionVectors() {
     const auto& cbuf = launch_description.const_buffer_config[0];
     if (cbuf.size.Value() < 0x294) return false;
@@ -1364,17 +1514,6 @@ bool KeplerCompute::RememberDlssMotionVectors() {
     return true;
 }
 
-// Title 4's upscaler reads the tonemapped frame through the texture handle at cbuf0+0x90 and
-// writes the output resolution image through the surface handle at cbuf0+0xa0 (from its
-// TLD/SUST operands). Kirby Air Riders' reads a 2048x1152 image at cbuf0+0x80 and writes a
-// 2560x1440 one at +0x90; Fire Emblem: Fortune's Weave's DLSS network ends with a pass that reads
-// the input colour through cbuf0+0x328 and writes the DLSS output through cbuf0+0x348 (B10G11R11;
-// 720p to 1440p docked). Blit one to the other with bilinear filtering when both are plain 2D
-// images of the same format and the output is larger: title 4's slots first, then Fortune's
-// Weave's, else the first two handles in cbuf0+0x80..0x11c that form such a pair. Star Fox's
-// known 1600x900 RGBA16F -> 1920x1080 RGB10A2 pair also needs format conversion.
-// The cbuf0 byte offsets of the texture handles a native program reads (TEX, TLD, TLD4, TXD) and
-// the surface handles it stores to (SUST.P), from its code up to the first unconditional EXIT.
 const std::pair<std::vector<u32>, std::vector<u32>>& KeplerCompute::NativeImageHandles(GPUVAddr program) {
     static std::unordered_map<GPUVAddr, std::pair<std::vector<u32>, std::vector<u32>>> cache;
     if (const auto it = cache.find(program); it != cache.end()) {
@@ -1400,7 +1539,7 @@ const std::pair<std::vector<u32>, std::vector<u32>>& KeplerCompute::NativeImageH
             case 0xb9b:
                 if (binding == 0) add(handles.second, handle);
                 break;
-            case 0x94d: // EXIT, unconditional when guarded by PT
+            case 0x94d:
                 exited = ((block[word] >> 12) & 0xf) == 7;
                 break;
             default:
@@ -1413,9 +1552,6 @@ const std::pair<std::vector<u32>, std::vector<u32>>& KeplerCompute::NativeImageH
 
 void KeplerCompute::RememberNativeUpscaleInput() {
     const auto& [reads, stores] = NativeImageHandles(regs.code_loc.Address());
-    // An image-fed matrix pass writes its intermediate results to buffers. Retain its colour
-    // input: the final pass's sampled image is another intermediate that a skipped network never
-    // produced (Ocarina's movie network reads its colour at +0x58).
     if (reads.size() != 1 || !stores.empty()) return;
     const auto& cbuf = launch_description.const_buffer_config[0];
     if (reads.front() + sizeof(u32) > cbuf.size.Value()) return;
@@ -1438,8 +1574,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         if (tic_index > regs.tic.limit) return std::nullopt;
         return GetTICEntry(tic_index);
     };
-    // An upscale keeps the aspect ratio and scales by at most 4: anything else (a 4x4 lookup
-    // table, a 120x67 luminance image) is another image the program happens to use.
     const auto upscale_pair = [](const std::optional<Texture::TICEntry>& from,
                                  const std::optional<Texture::TICEntry>& to, bool same_format = true) {
         if (!from || !to || (same_format && from->format != to->format) || from->Address() == 0 ||
@@ -1465,6 +1599,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         output->Width() == 1920 && output->Height() == 1080;
     bool have_pair = upscale_pair(input, output, !starfox_conversion);
     bool fortunes_weave = false;
+    bool compact_parameters = false;
     if (!have_pair) {
         input = image(0x328);
         output = image(0x348);
@@ -1474,9 +1609,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     }
     bool has_program_handles = false;
     if (!have_pair) {
-        // The images the program itself uses: textures it reads and the surface it stores to
-        // through cbuf0 handles (Ocarina of Time's gameplay network reads +0xc0, writes +0xd0).
-        // The input is the largest read image that the output upscales, the output's format first.
         const auto& [reads, stores] = NativeImageHandles(regs.code_loc.Address());
         has_program_handles = !reads.empty() || !stores.empty();
         input.reset();
@@ -1498,9 +1630,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         }
     }
     if (!have_pair && !(has_program_handles && input)) {
-        // Named slots holding images of different formats (Orchid's converting pair, from zortos293
-        // 0f9b1c31e): the output at least as large as the input, both formats ones the blit takes
-        // (else the search goes on, and the generic scan below still runs).
         const auto blittable = [](const Texture::TICEntry& tic, bool as_input) {
             switch (tic.format) {
             case Texture::TextureFormat::A2B10G10R10:
@@ -1523,6 +1652,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                 out->Width() <= in->Width() * 4) {
                 input = in;
                 output = out;
+                compact_parameters = from == 0x60U;
                 have_pair = true;
                 break;
             }
@@ -1554,7 +1684,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         return false;
     };
     if (!input || !output) {
-        // Describe what was there, so a new game's pair can be told apart from its other images.
         const auto describe = [&](u32 offset) {
             const auto tic = image(offset);
             return tic ? fmt::format(" +{:#x}:{:#x} {}x{} f{:#x}{}", offset, tic->Address(), tic->Width(),
@@ -1590,8 +1719,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         default: return std::nullopt;
         }
     };
-    // E5B9G9R9 (Ocarina of Time's gameplay frame) has no 2D surface format: the blit reads it as a
-    // 32-bit placeholder surface and the texture cache samples it as E5B9G9R9.
     const bool shared_exponent_input = input->format == Texture::TextureFormat::E5B9G9R9;
     if ((!blit_format(*input) && !shared_exponent_input) || !blit_format(*output)) {
         return skip(fmt::format("formats {} -> {}", static_cast<u32>(input->format.Value()),
@@ -1611,10 +1738,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         result.addr_lower = static_cast<u32>(tic.Address());
         return result;
     };
-    // Title 4's program ends by decoding its result from sRGB to linear (the 0.04045 threshold
-    // and the 2.4 exponent as half-precision immediates of HSETP2 and HMUL2). The copy of its
-    // sRGB input left the frame gamma-encoded twice, washed out: decode in the copy when the
-    // program does.
     static std::unordered_map<GPUVAddr, bool> decodes_srgb;
     const GPUVAddr program = regs.code_loc.Address();
     const auto [known, inserted] = decodes_srgb.try_emplace(program, false);
@@ -1634,6 +1757,55 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         LOG_INFO(HW_GPU, "Upscale fallback for program {:#x}: {}", program,
                  known->second ? "decodes sRGB like the program" : "plain copy");
     }
+    std::array<s32, 4> src_rect{0, 0, static_cast<s32>(input->Width()), static_cast<s32>(input->Height())};
+    std::array<s32, 4> dst_rect{0, 0, static_cast<s32>(output->Width()), static_cast<s32>(output->Height())};
+    bool partial_rect = false;
+    bool decoded_regions = false;
+    if (compact_parameters && cbuf.size.Value() >= 0x30 &&
+        launch_description.block_dim_y == 1 && launch_description.block_dim_z == 1) {
+        std::array<u32, 12> parameters{};
+        memory_manager.ReadBlock(cbuf_address, parameters.data(), sizeof(parameters));
+        const auto regions = DecodeNativeUpscaleRegions(
+            parameters,
+            {launch_description.block_dim_x.Value(), launch_description.grid_dim_x.Value(),
+             launch_description.grid_dim_y.Value(), launch_description.grid_dim_z.Value()},
+            {input->Width(), input->Height()}, {output->Width(), output->Height()});
+        if (regions) {
+            src_rect = {static_cast<s32>(regions->source[0]), static_cast<s32>(regions->source[1]),
+                        static_cast<s32>(regions->source[2]), static_cast<s32>(regions->source[3])};
+            dst_rect = {static_cast<s32>(regions->destination[0]),
+                        static_cast<s32>(regions->destination[1]),
+                        static_cast<s32>(regions->destination[2]),
+                        static_cast<s32>(regions->destination[3])};
+            partial_rect = true;
+            decoded_regions = true;
+        }
+    }
+    if (!decoded_regions) {
+    if (std::vector<u32> words; ReadConstBufferWords(0, words) && words.size() >= 12) {
+        const auto rect = [&](size_t first, const Texture::TICEntry& tic) -> std::optional<std::array<s32, 4>> {
+            const u32 x0 = words[first], y0 = words[first + 1], x1 = words[first + 2], y1 = words[first + 3];
+            if (x0 > x1 || y0 > y1 || x1 >= tic.Width() || y1 >= tic.Height()) return std::nullopt;
+            return std::array<s32, 4>{static_cast<s32>(x0), static_cast<s32>(y0), static_cast<s32>(x1 + 1),
+                                      static_cast<s32>(y1 + 1)};
+        };
+        const auto from = rect(4, *input), to = rect(8, *output);
+        if (from && to) {
+            const u64 from_w = u64((*from)[2] - (*from)[0]), from_h = u64((*from)[3] - (*from)[1]);
+            const u64 to_w = u64((*to)[2] - (*to)[0]), to_h = u64((*to)[3] - (*to)[1]);
+            const u64 cross_a = to_w * from_h, cross_b = to_h * from_w;
+            const bool partial = to_w < output->Width() || to_h < output->Height() ||
+                                 from_w < input->Width() || from_h < input->Height();
+            if (partial && from_w >= 64 && to_w >= from_w && to_w <= from_w * 4 && to_h >= from_h &&
+                to_h <= from_h * 4 &&
+                (cross_a > cross_b ? cross_a - cross_b : cross_b - cross_a) * 32 <= cross_a) {
+                src_rect = *from;
+                dst_rect = *to;
+                partial_rect = true;
+            }
+        }
+    }
+    }
     const Fermi2D::Config config{
         .operation = (shared_exponent_input && output->format == Texture::TextureFormat::B10G11R11)
                          ? Fermi2D::Operation::SrcCopySquare
@@ -1641,16 +1813,15 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                                      : Fermi2D::Operation::SrcCopy,
         .filter = Fermi2D::Filter::Bilinear,
         .must_accelerate = true,
-        .dst_x0 = 0,
-        .dst_y0 = 0,
-        .dst_x1 = static_cast<s32>(output->Width()),
-        .dst_y1 = static_cast<s32>(output->Height()),
-        .src_x0 = 0,
-        .src_y0 = 0,
-        .src_x1 = static_cast<s32>(input->Width()),
-        .src_y1 = static_cast<s32>(input->Height()),
+        .dst_x0 = dst_rect[0],
+        .dst_y0 = dst_rect[1],
+        .dst_x1 = dst_rect[2],
+        .dst_y1 = dst_rect[3],
+        .src_x0 = src_rect[0],
+        .src_y0 = src_rect[1],
+        .src_x1 = src_rect[2],
+        .src_y1 = src_rect[3],
     };
-    // Debug: does the input hold anything? Download it once and count non-zero words.
     static const u32 sample_at = [] {
         const char* value = std::getenv("EDEN_NX2_SAMPLE_AT");
         return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : ~0U;
@@ -1674,7 +1845,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         };
         sample(*input);
         sample(*output);
-        // Every 2560x1440 target the in-game passes draw to (from EDEN_NX2_RT_TRACE).
         for (const GPUVAddr address : {0x8116a03000ULL, 0x8117ae5000ULL, 0x8114b62000ULL,
                                        0x8115a63000ULL, 0x8117904000ULL, 0x8114a02000ULL}) {
             Texture::TICEntry fake = *input;
@@ -1698,9 +1868,8 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     }
     auto source = surface(*input);
     if (shared_exponent_input) {
-        source.format = RTFormat::B10G11R11_FLOAT; // same size per texel, replaced below
+        source.format = RTFormat::B10G11R11_FLOAT;
     }
-    // EDEN_NX2_UPSCALE_SOURCE=<gpu address>: blit from another same-sized image (debug aid).
     if (static const u64 override_source = [] {
             const char* value = std::getenv("EDEN_NX2_UPSCALE_SOURCE");
             return value ? std::strtoull(value, nullptr, 16) : 0ULL;
@@ -1712,9 +1881,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
             source.format = static_cast<RTFormat>(std::strtoul(value, nullptr, 16));
         }
     }
-    // Fortune's Weave: a temporal upscale along its motion vectors that undoes this frame's camera
-    // jitter (both from the frame's first DLSS pass) and accumulates the frames as DLSS would.
-    // EDEN_NX2_TEMPORAL_UPSCALE=0 blits instead.
     const auto upscale_temporally = [&] {
         static const bool enabled = [] {
             const char* value = std::getenv("EDEN_NX2_TEMPORAL_UPSCALE");
@@ -1727,7 +1893,6 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         motion.format = dlss_motion_vectors->format == Texture::TextureFormat::R16G16
                             ? RTFormat::R16G16_FLOAT
                             : RTFormat::R16G16B16A16_FLOAT;
-        // NDC offsets are twice the UV ones.
         const f32 motion_scale = IsXenobladeDlss() ? 0.5f : 1.0f;
         return rasterizer->AccelerateTemporalUpscale(source, surface(*output), motion,
                                                      dlss_depth ? &*dlss_depth : nullptr,
@@ -1736,8 +1901,11 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     if (shared_exponent_input) {
         VideoCommon::g_blit_source_format = VideoCore::Surface::PixelFormat::E5B9G9R9_FLOAT;
     }
-    const bool done = upscale_temporally() ||
-                      rasterizer->AccelerateSurfaceCopy(source, surface(*output), config);
+    if (partial_rect) {
+        rasterizer->ResetTemporalUpscaleHistory();
+    }
+    const bool temporal = !partial_rect && upscale_temporally();
+    const bool done = temporal || rasterizer->AccelerateSurfaceCopy(source, surface(*output), config);
     VideoCommon::g_blit_source_format.reset();
     if (static u32 checked{}; checked++ == sample_at) {
         const u64 size = u64{output->Width()} * output->Height() * 4;
@@ -1755,13 +1923,11 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         LOG_INFO(HW_GPU, "Upscale fallback output after blit: {}/{} non-zero, {} changes", nonzero, samples,
                  changes);
     }
-    // Debug: trace the draws that follow one upscale (EDEN_NX2_RT_TRACE_AFTER_UPSCALE).
     static const u32 trace_at = [] {
         const char* value = std::getenv("EDEN_NX2_TRACE_AFTER_UPSCALE");
         return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 30U;
     }();
     if (static u32 count{}; ++count == trace_at) g_nx2_trace_draws_after_upscale = 40;
-    // Once per program and image pair (gameplay brings programs and targets the title has not).
     static std::set<std::tuple<GPUVAddr, GPUVAddr, GPUVAddr>> logged;
     if (logged.emplace(program, input->Address(), output->Address()).second && logged.size() <= 64) {
         LOG_INFO(HW_GPU, "Upscale fallback {:#x}: {:#x} {}x{} block {}/{}/{} -> {:#x} {}x{} block {}/{}/{} levels {}: {}",
@@ -1769,7 +1935,11 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                  input->block_height.Value(), input->block_depth.Value(), output->Address(),
                  output->Width(), output->Height(), output->block_width.Value(),
                  output->block_height.Value(), output->block_depth.Value(), output->max_mip_level.Value(),
-                 done ? "blitted" : "not accelerated");
+                 temporal ? std::string{"temporal upscale of the full image"}
+                 : done   ? fmt::format("blitted {},{}-{},{} -> {},{}-{},{}", src_rect[0], src_rect[1],
+                                        src_rect[2], src_rect[3], dst_rect[0], dst_rect[1], dst_rect[2],
+                                        dst_rect[3])
+                          : std::string{"not accelerated"});
     }
     return done;
 }
@@ -1823,12 +1993,8 @@ Fermi2D::Surface BlockLinearSurface(const Texture::TICEntry& tic, Tegra::RenderT
 }
 
 constexpr u32 PHOTO_UPSCALE_WATCH_DISPATCHES = 64;
-} // Anonymous namespace
+}
 
-// Mario Kart World docked draws its photo mode at 2560x1440 and upscales it to 3840x2160 with a
-// network of tensor-core passes. Without it the 4K image stays empty and only the UI drawn over it
-// shows. The first rejected pass of an evaluation starts a window of dispatches in which a pass
-// with both images in its constant buffers has its result replaced by a blit of one to the other.
 void KeplerCompute::FollowPhotoUpscale() {
     if (PhotoUpscaleEnabled() && photo_upscale.window_left == 0) {
         photo_upscale.window_left = PHOTO_UPSCALE_WATCH_DISPATCHES;
@@ -1842,8 +2008,6 @@ bool KeplerCompute::UpscaleFromConstBuffers() {
         return false;
     }
     const GPUVAddr program = regs.code_loc.Address();
-    // Once the pass that has both images is known, only it is looked at, at the same places; until
-    // then every constant buffer is searched, for a few evaluations.
     const bool known = watch.output_program != 0;
     if ((known && program != watch.output_program) || (!known && watch.evaluations > 6)) {
         return false;
@@ -1896,7 +2060,6 @@ bool KeplerCompute::UpscaleFromConstBuffers() {
     }
     for (const auto& from : images) {
         for (const auto& to : images) {
-            // The same picture at 1.5 times the size (2560x1440 to 3840x2160).
             if (to.tic.Width() * 2 != from.tic.Width() * 3 ||
                 to.tic.Height() * 2 != from.tic.Height() * 3) {
                 continue;
@@ -1944,14 +2107,6 @@ bool KeplerCompute::UpscaleFromConstBuffers() {
     return false;
 }
 
-// Star Fox's docked cutscenes run a 10-pass tensor-core network at the frame's own size (1920x1080)
-// on the scene image before the final draw tonemaps its output. Its passes hold the network's
-// RGBA16F accumulation and output images, both the frame's size (cbuf0+0x1a0 and +0x350 in the
-// last pass of version 1.0.0). With the network skipped the output stays empty and only the UI
-// drawn later shows (and the photo upscale above blitted an unrelated 1280x720 image of the pass
-// as if it were a 2560x1440 upscale). Copy the scene image, the float colour target of the
-// frame's latest depth-tested draw, into those images instead. Copying the accumulation image
-// into the output feeds the history back into itself and blows out to white.
 bool KeplerCompute::CopySceneForStarFoxCutsceneNetwork() {
     if (Settings::GetCurrentProgramID() != Common::GameIds::StarFoxProgramId) {
         return false;
@@ -1966,10 +2121,6 @@ bool KeplerCompute::CopySceneForStarFoxCutsceneNetwork() {
     if (scene_address == 0 || scene_width < 1280) {
         return false;
     }
-    // The pass's frame-sized RGBA16F images: the network's output, and its accumulation image
-    // (overwritten every frame as well, so it can't feed back). A pass with a larger image is an
-    // upscale (1600x900 -> 1920x1080 handheld, 1920x1080 -> 3840x2160 docked) and is left to
-    // UpscaleInsteadOfNativeProgram.
     std::vector<u32> words;
     if (!ReadConstBufferWords(0, words)) {
         return false;
@@ -2006,7 +2157,6 @@ bool KeplerCompute::CopySceneForStarFoxCutsceneNetwork() {
     if (outputs.empty()) {
         return false;
     }
-    // The scene image's own texture entry gives its format and block layout.
     static GPUVAddr cached_address{};
     static u32 cached_index{};
     std::optional<Texture::TICEntry> scene;
@@ -2085,21 +2235,17 @@ Texture::TSCEntry KeplerCompute::GetTSCEntry(u32 tsc_index) const {
     return tsc_entry;
 }
 
-// Split GPU thread with macros on its front half (gpu_split.h, EDEN_NX2_SPLIT=2): the front
-// runs compute macros against its own copy of the native registers (which hold the last value
-// written to each, on the back too) and loads and binds the compute macro code itself.
 struct KeplerCompute::FrontState {
     std::array<u32, 0x1000> registers{};
     std::optional<u32> executing_macro;
     std::vector<u32> parameters;
     bool compute_uploaded{};
     u32 bind_pointer{};
-    MacroEngine* macro{}; ///< Without a native context: the one macro engine
+    MacroEngine* macro{};
 };
 
 KeplerCompute::FrontState& KeplerCompute::Front(VideoCommon::GpuSplit& split) {
     if (!front) [[unlikely]] {
-        // Copy the back's state and take the macros over while it is idle.
         split.Drain(VideoCommon::DrainSite::FrontStart);
         front = std::make_unique<FrontState>();
         front->registers = native_registers;
@@ -2115,7 +2261,25 @@ KeplerCompute::FrontState& KeplerCompute::Front(VideoCommon::GpuSplit& split) {
     return *front;
 }
 
-// As Maxwell3D::ReleaseFront: the split stopped, the engine runs its macros again.
+bool KeplerCompute::SaveStateNative(std::array<u32, 0x1000>& registers, u32& bind_pointer,
+                                    bool& compute_uploaded) const {
+    if (native_executing_macro || !native_parameters.empty()) {
+        return false;
+    }
+    registers = native_registers;
+    bind_pointer = native_bind_pointer;
+    compute_uploaded = native_compute_uploaded;
+    if (front) {
+        if (front->executing_macro || !front->parameters.empty()) {
+            return false;
+        }
+        registers = front->registers;
+        bind_pointer = front->bind_pointer;
+        compute_uploaded = front->compute_uploaded;
+    }
+    return true;
+}
+
 void KeplerCompute::ReleaseFront() {
     native_executing_macro = front->executing_macro;
     native_parameters = std::move(front->parameters);
@@ -2128,7 +2292,6 @@ void KeplerCompute::ReleaseFront() {
 }
 
 void KeplerCompute::FrontApply(FrontState& fs, u32 method, u32 argument) {
-    // As ProcessNativeMethod does with the macro code and bindings.
     if (method == 0x45 || method == 0x47) {
         fs.compute_uploaded = true;
     }
@@ -2209,22 +2372,21 @@ VideoCommon::SplitWriteTracker::Effect KeplerCompute::FrontEffect(u32 method) co
     case 0x46:
     case 0x47:
     case 0x48:
-        return Effect::None; // Macros: loaded and bound by the front
+        return Effect::None;
     case 0xae:
     case 0xaf:
     case 0xb0:
     case 0x107:
-        return Effect::Gpu; // QMD launches and the semaphore releases after them
+        return Effect::Gpu;
     case 0x6c3:
         return VideoCommon::GpuSplit::AcquireKnownReleaseEnabled() ? Effect::None : Effect::Gpu;
     default:
-        return Effect::Unknown; // Inline uploads among them
+        return Effect::Unknown;
     }
 }
 
 void KeplerCompute::FrontNoteWrites(VideoCommon::GpuSplit& split, FrontState& fs, u32 method) {
     if (method == 0x107) {
-        // An inline QMD is written to memory before it launches.
         const GPUVAddr qmd = ((GPUVAddr{fs.registers[0xc6]} << 32) | fs.registers[0xc7]) << 8;
         split.NoteWrite(memory_manager, qmd, 256, VideoCommon::GpuSplit::WriteKind::Other);
     } else if (method == 0x6c3) {
@@ -2311,7 +2473,6 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
     }
     static constexpr bool batch_macros = true;
     macro.native_jit->Prepare(macro.native_code, macro.native_code_generation, batch_macros);
-    // Buffered emits flush before register reads, DMA emits and return.
     const TuringMacroJit::Options jit_options{.batch_emits = batch_macros,
                                              .keep_state = batch_macros};
     const auto result = macro.native_jit->Execute(
@@ -2330,4 +2491,4 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
     fs.parameters.clear();
 }
 
-} // namespace Tegra::Engines
+}

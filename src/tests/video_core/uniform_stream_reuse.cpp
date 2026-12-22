@@ -64,7 +64,7 @@ void CheckBound(const Runtime& runtime, const Memory& memory, u64 address, u32 s
               std::memcmp(bytes.data(), memory.bytes.data() + address, size) == 0,
           "bound uniform data differs from guest memory");
 }
-} // namespace
+}
 
 TEST_CASE("Uniform streaming checks the current mapping during cooldown",
           "[video_core][uniform_stream]") {
@@ -133,11 +133,13 @@ TEST_CASE("Uniform stream reuse preserves data through mutation and session rese
     bind(4, 17, 0, 4096);
     const auto before = runtime.allocations.size();
     for (auto [stage, slot, size] :
-         {std::array<u32, 3>{5, 0, 64}, {0, 18, 64}, {0, 0, 0}, {0, 0, 4097}}) {
+         {std::array<u32, 3>{5, 0, 64}, {0, 18, 64}, {0, 0, 0}, {0, 0, 32769}}) {
         Check(!BindSmallUniformReusing(runtime, memory, stage, slot, slot, 0, size),
               "invalid uniform range did not use the fallback");
     }
     Check(runtime.allocations.size() == before, "fallback allocated stream memory");
+    Check(BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 4097),
+          "a uniform larger than 4 KiB was rejected");
 
     u32 random = 17;
     for (u32 index = 0; index < 10000; ++index) {

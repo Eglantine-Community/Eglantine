@@ -6,7 +6,6 @@
 
 // Copyright Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
 
 #include <algorithm>
 #include <functional>
@@ -33,11 +32,16 @@ std::string_view BuildTag() {
     if (ParseTag(Common::g_build_version)) {
         return Common::g_build_version;
     }
-    // A daily build is not a release build: its tag is in the build id, not the version.
     if (ParseDailyTag(Common::g_build_id)) {
         return Common::g_build_id;
     }
     return {};
+}
+
+std::optional<Version> BuildBaseVersion() {
+    std::string tag{"v"};
+    tag += Common::g_base_version;
+    return ParseTag(tag);
 }
 
 std::optional<Channel> BuildChannel() {
@@ -55,9 +59,21 @@ bool IsChannelSwitch(std::string_view current_tag, std::string_view tag) {
     return ParseDailyTag(current_tag).has_value() != ParseDailyTag(tag).has_value();
 }
 
+bool IsChannelSwitch(std::string_view current_tag, std::string_view tag, Channel channel) {
+    const bool current_daily = ParseDailyTag(current_tag).has_value();
+    const bool target_daily = ParseDailyTag(tag).has_value();
+    if (current_daily == target_daily) {
+        return false;
+    }
+    if (!current_daily) {
+        return true;
+    }
+    return channel != Channel::Daily;
+}
+
 std::vector<std::string> RankUpdates(std::span<const Common::Net::Tag> tags,
                                      std::string_view current_tag, std::string_view current_commit,
-                                     Channel channel) {
+                                     Channel channel, std::optional<Version> base_version) {
     const auto current_channel = ChannelOfTag(current_tag);
     if (!current_channel) {
         return {};
@@ -75,7 +91,6 @@ std::vector<std::string> RankUpdates(std::span<const Common::Net::Tag> tags,
                 continue;
             }
             if (current_date) {
-                // An unknown commit on either side is not taken for a rebuild.
                 const bool rebuilt =
                     !tag.commit.empty() && !current_commit.empty() && tag.commit != current_commit;
                 if (*date < *current_date || (*date == *current_date && !rebuilt)) {
@@ -86,6 +101,23 @@ std::vector<std::string> RankUpdates(std::span<const Common::Net::Tag> tags,
         }
         std::ranges::stable_sort(found, std::greater{}, &std::pair<u32, std::string>::first);
         for (auto& [date, name] : found) {
+            ranked.push_back(std::move(name));
+        }
+
+        std::optional<Version> floor = base_version;
+        if (!floor && *current_channel != Channel::Daily) {
+            floor = ParseTag(current_tag);
+        }
+        std::vector<std::pair<Version, std::string>> stable;
+        for (const auto& tag : tags) {
+            const auto version = ParseTag(tag.name);
+            if (!version || version->rc != 0 || (floor && *version <= *floor)) {
+                continue;
+            }
+            stable.emplace_back(*version, tag.name);
+        }
+        std::ranges::stable_sort(stable, std::greater{}, &std::pair<Version, std::string>::first);
+        for (auto& [version, name] : stable) {
             ranked.push_back(std::move(name));
         }
     } else {
@@ -116,18 +148,20 @@ bool HasAsset(const Common::Net::Release& release, std::string_view platform,
     return platform.empty() || !release.GetPlatformAssets(platform, package).empty();
 }
 
-} // namespace
+}
 
 std::optional<Common::Net::Release> SelectUpdate(std::span<const Common::Net::Release> releases,
                                                  std::string_view current_tag,
                                                  std::string_view current_commit, Channel channel,
                                                  std::string_view platform,
-                                                 Common::Net::LinuxPackage package) {
+                                                 Common::Net::LinuxPackage package,
+                                                 std::optional<Version> base_version) {
     std::vector<Common::Net::Tag> tags;
     for (const auto& release : releases) {
         tags.push_back({.name = release.tag, .commit = release.commit});
     }
-    for (const auto& name : RankUpdates(tags, current_tag, current_commit, channel)) {
+    for (const auto& name :
+         RankUpdates(tags, current_tag, current_commit, channel, base_version)) {
         const auto release = std::ranges::find(releases, name, &Common::Net::Release::tag);
         if (HasAsset(*release, platform, package)) {
             return *release;
@@ -165,16 +199,15 @@ CheckResult Check(Channel channel, std::string_view platform) {
         return {.failure = Failure::NotReleaseBuild};
     }
 
-    const auto tags = Common::Net::GetTags(channel == Channel::Daily ? "daily-" : "v");
+    const auto tags = Common::Net::GetTags(channel == Channel::Daily ? "" : "v");
     if (!tags.ok) {
         LOG_WARNING(Frontend, "Update check failed with status {}", tags.status);
         return {.failure = ClassifyFailure(tags.status), .status = tags.status};
     }
 
-    // Each candidate costs a request against GitHub's unauthenticated rate limit, so only the few
-    // best are tried; one is skipped when its release is gone or lacks this platform's asset.
     constexpr std::size_t max_candidates = 3;
-    const auto candidates = RankUpdates(tags.tags, current_tag, Common::g_scm_rev, channel);
+    const auto candidates = RankUpdates(tags.tags, current_tag, Common::g_scm_rev, channel,
+                                        BuildBaseVersion());
     for (std::size_t i = 0; i < std::min(candidates.size(), max_candidates); ++i) {
         const auto result = Common::Net::GetRelease(candidates[i]);
         if (!result.ok) {
@@ -187,7 +220,9 @@ CheckResult Check(Channel channel, std::string_view platform) {
         if (result.release && HasAsset(*result.release, platform,
                                        Common::Net::CurrentLinuxPackage())) {
             LOG_INFO(Frontend, "Received update {}", result.release->title);
-            return {.update = result.release};
+            return {.update = result.release,
+                    .channel_switch =
+                        IsChannelSwitch(current_tag, result.release->tag, channel)};
         }
     }
     return {};
@@ -198,4 +233,4 @@ std::optional<Common::Net::Release> GetUpdate() {
     return channel ? Check(*channel).update : std::nullopt;
 }
 
-} // namespace UpdateChecker
+}
