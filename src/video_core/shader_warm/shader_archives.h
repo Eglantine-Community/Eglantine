@@ -4,6 +4,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2026 Zachary McKenney
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from https://github.com/zortos293/Lichii/pull/1117
+
 #pragma once
 
 #include <functional>
@@ -77,5 +81,32 @@ void WalkArchive(std::span<const u8> data, const std::string& name,
                  const std::function<void(const ShaderRecord&)>& on_record,
                  const std::function<void(const std::string&)>& on_member_error,
                  std::stop_token stop = {});
+
+void FindBarePrograms(std::span<const u8> data,
+                      const std::function<void(const ShaderRecord&)>& on_record);
+
+[[nodiscard]] bool IsFramePack(std::span<const u8> head, std::string_view path, u64 size);
+
+[[nodiscard]] bool IsPdatPackPath(std::string_view path);
+
+struct FrameScanOptions {
+    size_t window = size_t{64} << 20;
+    size_t max_frame = size_t{256} << 20;
+};
+
+struct FrameScanResult {
+    u64 frames{};
+    u64 failed{};
+    u64 oversized{};
+    u64 bytes_read{};
+    bool stopped{};
+    bool read_failed{};
+};
+
+using ReadAt = std::function<std::vector<u8>(u64 offset, size_t length)>;
+
+FrameScanResult ScanFrames(u64 size, const ReadAt& read, const ZstdDictionaries* dictionaries,
+                           const std::function<void(const ShaderRecord&)>& on_record,
+                           std::stop_token stop = {}, const FrameScanOptions& options = {});
 
 }

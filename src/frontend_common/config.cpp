@@ -4,6 +4,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2026 Zortos
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from https://github.com/zortos293/Lichii/pull/2344
+
 // SPDX-FileCopyrightText: 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -24,6 +28,63 @@
 #include "common/assert.h"
 
 namespace FS = Common::FS;
+
+namespace {
+
+std::string GameConfigPath(const std::string& config_file) {
+    return FS::PathToUTF8String(FS::GetEdenPath(FS::EdenPath::ConfigDir) / "custom" /
+                                FS::ToU8String(config_file));
+}
+
+class GameConfigWriter final : public Config {
+public:
+    explicit GameConfigWriter(const std::string& config_name) : Config{ConfigType::PerGameConfig} {
+        config_loc = GameConfigPath(fmt::format("{}.ini", config_name));
+        void(FS::CreateParentDir(config_loc));
+        SetUpIni();
+    }
+
+    void Save(const Settings::BasicSetting& setting, const std::string& value) {
+        const std::string key = AdjustKey(setting.GetLabel());
+        BeginGroup(Settings::TranslateCategory(setting.GetCategory()));
+        WriteBooleanSetting(std::string(key).append("\\use_global"), false);
+        WriteBooleanSetting(std::string(key).append("\\default"),
+                            value == setting.DefaultToString());
+        WriteStringSetting(key, value);
+        EndGroup();
+        WriteToIni();
+    }
+
+private:
+    void ReloadAllValues() override {}
+    void SaveAllValues() override {}
+    void ReadHidbusValues() override {}
+    void ReadDebugControlValues() override {}
+    void ReadPathValues() override {}
+    void ReadShortcutValues() override {}
+    void ReadUIValues() override {}
+    void ReadUIGamelistValues() override {}
+    void ReadUILayoutValues() override {}
+    void ReadMultiplayerValues() override {}
+    void SaveHidbusValues() override {}
+    void SaveDebugControlValues() override {}
+    void SavePathValues() override {}
+    void SaveShortcutValues() override {}
+    void SaveUIValues() override {}
+    void SaveUIGamelistValues() override {}
+    void SaveUILayoutValues() override {}
+    void SaveMultiplayerValues() override {}
+    std::vector<Settings::BasicSetting*>& FindRelevantList(Settings::Category category) override {
+        return Settings::values.linkage.by_category[category];
+    }
+};
+
+}
+
+void Config::SaveGameValue(const std::string& config_name, const Settings::BasicSetting& setting,
+                           const std::string& value) {
+    GameConfigWriter{config_name}.Save(setting, value);
+}
 
 Config::Config(const ConfigType config_type)
     : type(config_type), global{config_type == ConfigType::GlobalConfig} {}

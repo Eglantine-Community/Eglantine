@@ -261,13 +261,15 @@ private:
                                                     PipelineStatistics* statistics,
                                                     bool build_in_parallel);
 
-    void SerializeVulkanPipelineCache(const std::filesystem::path& filename,
+    bool SerializeVulkanPipelineCache(const std::filesystem::path& filename,
                                       const vk::PipelineCache& pipeline_cache, u32 cache_version);
 
     vk::PipelineCache LoadVulkanPipelineCache(const std::filesystem::path& filename,
                                               u32 expected_cache_version);
 
     void QueueVulkanPipelineCacheFlush();
+
+    void QueueVulkanPipelineCacheSave(std::function<void()> after_save = {});
 
     const Device& device;
     Scheduler& scheduler;
@@ -281,6 +283,7 @@ private:
     bool use_asynchronous_shaders{};
     bool use_vulkan_pipeline_cache{};
     bool vulkan_pipeline_cache_found{};
+    bool vulkan_pipeline_cache_restored{};
 
     GraphicsPipelineCacheKey graphics_key{};
     GraphicsPipeline* current_pipeline{};
@@ -417,7 +420,9 @@ private:
     std::chrono::steady_clock::time_point background_start{};
     std::unique_ptr<Common::ThreadWorker> background_workers;
 
-    void StartShaderPrecache(u64 title_id);
+    void StartShaderPrecache(u64 title_id, std::stop_token stop_loading = {},
+                             const VideoCore::DiskResourceLoadCallback& callback = {},
+                             bool before_start = false);
     void StopShaderPrecache();
     bool RuntimeBuildsBusy(bool count_background) const;
     void WaitForIdleRuntimeBuilds(const std::atomic_bool& stop, bool count_background,

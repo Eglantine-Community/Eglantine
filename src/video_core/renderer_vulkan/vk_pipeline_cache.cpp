@@ -1356,6 +1356,11 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     if (title_id == 0) {
         return;
     }
+    namespace ShaderWarm = VideoCommon::ShaderWarm;
+    const auto warm_file = ShaderWarm::ComputeWarmPath(title_id);
+    const bool full_precache = ShaderWarm::PrecacheBeforeStart(
+        Settings::values.precache_shaders.GetValue(), ShaderWarm::TakeWarmBeforeStart(),
+        ShaderWarm::WarmRequested(warm_file));
     if (!pipeline_cache_filename.empty()) {
         serialization_thread.WaitForRequests();
         if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
@@ -1413,6 +1418,10 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         vulkan_pipeline_cache =
             LoadVulkanPipelineCache(vulkan_pipeline_cache_filename, DRIVER_CACHE_VERSION);
         vulkan_pipeline_cache_found = existed && Common::FS::Exists(vulkan_pipeline_cache_filename);
+        if (!vulkan_pipeline_cache_restored) {
+            std::error_code ec;
+            std::filesystem::remove(ShaderWarm::WarmProgressPath(warm_file), ec);
+        }
     }
 
     struct {
@@ -1556,7 +1565,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
             std::scoped_lock lock{state.mutex};
             disk_pipelines.insert(hash);
         }
-        if (!PreloadAllPipelines() &&
+        if (!PreloadAllPipelines() && !full_precache &&
             (used_pipelines.empty() ? queued_graphics >= MaxPipelinesWithoutUsedList
                                     : !used_pipelines.contains(hash))) {
             ++skipped_pipelines;
@@ -1725,7 +1734,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         state.statistics->Report();
     }
     if (!stop_loading.stop_requested()) {
-        StartShaderPrecache(title_id);
+        StartShaderPrecache(title_id, stop_loading, callback, full_precache);
     }
 }
 
@@ -1757,6 +1766,25 @@ void PipelineCache::QueueVulkanPipelineCacheFlush() {
         last_cache_size.store(size, std::memory_order_relaxed);
         flush_in_flight.store(false, std::memory_order_release);
     });
+}
+
+void PipelineCache::QueueVulkanPipelineCacheSave(std::function<void()> after_save) {
+    if (!use_vulkan_pipeline_cache || vulkan_pipeline_cache_filename.empty()) {
+        return;
+    }
+    const auto save = [this, after_save = std::move(after_save)] {
+        if (!SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
+                                          DRIVER_CACHE_VERSION)) {
+            return;
+        }
+        if (after_save) {
+            after_save();
+        }
+        size_t size = 0;
+        vulkan_pipeline_cache.Read(&size, nullptr);
+        last_cache_size.store(size, std::memory_order_relaxed);
+    };
+    serialization_thread.QueueWork(save);
 }
 
 namespace {
@@ -2491,7 +2519,27 @@ void PipelineCache::EndPipelineBuildsForCacheRead() {
     workers.WaitForRequests();
 }
 
-void PipelineCache::StartShaderPrecache(u64 title_id) {
+namespace {
+
+u64 WarmVariant(bool persisted) {
+    const auto& resolution = Settings::values.resolution_info;
+    const std::array<u64, 7> inputs{
+        resolution.active ? 1ULL : 0ULL,
+        resolution.up_scale,
+        resolution.down_shift,
+        Settings::values.disable_shader_loop_safety_checks.GetValue() ? 1ULL : 0ULL,
+        Settings::values.fix_bloom_effects.GetValue() ? 1ULL : 0ULL,
+        Settings::values.renderer_debug.GetValue() ? 1ULL : 0ULL,
+        persisted ? 1ULL : 0ULL,
+    };
+    return Common::CityHash64(reinterpret_cast<const char*>(inputs.data()), sizeof(inputs));
+}
+
+}
+
+void PipelineCache::StartShaderPrecache(u64 title_id, std::stop_token stop_loading,
+                                        const VideoCore::DiskResourceLoadCallback& callback,
+                                        bool before_start) {
     if (const char* const value = std::getenv("EDEN_NX2_COMPUTE_PRECACHE");
         value && std::string_view{value} == "0") {
         LOG_INFO(Render_Vulkan, "Shader precache: deferred until first use");
@@ -2507,12 +2555,29 @@ void PipelineCache::StartShaderPrecache(u64 title_id) {
     const std::string path = Common::FS::PathToUTF8String(warm_file);
     const u32 driver = device.GetDriverVersion();
     const u32 device_id = device.GetDeviceID();
+    const bool driver_cache = DriverCachesPipelines(device);
+    const bool vulkan_cache =
+        use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty();
+    const bool persisted = driver_cache || vulkan_cache;
+    const bool progress_kept =
+        driver_cache || (vulkan_cache && vulkan_pipeline_cache_restored);
+    const u64 variant = WarmVariant(persisted);
     const auto marker = ShaderWarm::ReadWarmMarker(warm_file);
-    const auto current = ShaderWarm::CurrentWarmStamp(warm_file, 0, driver, device_id, CACHE_VERSION);
-    const bool done = current && marker && marker->Matches(*current) &&
-                      (!use_vulkan_pipeline_cache || vulkan_pipeline_cache_found);
+    const auto current =
+        ShaderWarm::CurrentWarmStamp(warm_file, 0, driver, device_id, CACHE_VERSION, variant);
+    const bool done =
+        current && marker && marker->Matches(*current) &&
+        (!use_vulkan_pipeline_cache || vulkan_pipeline_cache_restored);
 
-    std::vector<std::pair<ComputePipelineCacheKey, FileEnvironment>> programs;
+    struct PrecacheProgram {
+        ComputePipelineCacheKey key;
+        FileEnvironment env;
+    };
+    std::unordered_set<u64> built_before;
+    if (current && progress_kept) {
+        built_before = ShaderWarm::ReadWarmProgress(warm_file, *current);
+    }
+    std::vector<PrecacheProgram> programs;
     size_t entries = 0;
     size_t in_disk_cache = 0;
     try {
@@ -2547,8 +2612,8 @@ void PipelineCache::StartShaderPrecache(u64 title_id) {
             precache_keys.insert(key.Hash());
             if (compute_cache.contains(key)) {
                 ++in_disk_cache;
-            } else if (!done) {
-                programs.emplace_back(key, std::move(env));
+            } else if (!done && !built_before.contains(key.Hash())) {
+                programs.push_back({key, std::move(env)});
             }
         }
     } catch (const std::exception& e) {
@@ -2558,77 +2623,194 @@ void PipelineCache::StartShaderPrecache(u64 title_id) {
     }
     LOG_INFO(Render_Vulkan,
              "Shader precache: {} compute programs; {} of the {} compute pipelines in the disk "
-             "cache are among them",
-             entries, in_disk_cache, compute_cache.size());
+             "cache are among them ({} built by an earlier precache)",
+             entries, in_disk_cache, compute_cache.size(), built_before.size());
     if (done) {
         LOG_INFO(Render_Vulkan, "Shader precache: already built for this driver");
         return;
     }
-    const auto write_marker = [warm_file, driver, device_id, entries] {
+    const auto write_marker = [warm_file, driver, device_id, entries, variant] {
         if (const auto stamp = VideoCommon::ShaderWarm::CurrentWarmStamp(
-                warm_file, entries, driver, device_id, CACHE_VERSION)) {
-            VideoCommon::ShaderWarm::WriteWarmMarker(warm_file, *stamp);
+                warm_file, entries, driver, device_id, CACHE_VERSION, variant)) {
+            return VideoCommon::ShaderWarm::WriteWarmMarker(warm_file, *stamp);
         }
+        return false;
     };
     if (programs.empty()) {
-        write_marker();
+        if (write_marker()) {
+            std::filesystem::remove(ShaderWarm::WarmProgressPath(warm_file), ec);
+        }
         return;
     }
-    const size_t threads = BackgroundPipelineThreads();
-    LOG_INFO(Render_Vulkan,
-             "Shader precache: building {} of {} compute programs in the background ({} threads)",
-             programs.size(), entries, threads);
-    precache_left.store(programs.size(), std::memory_order_relaxed);
-    precache_start = std::chrono::steady_clock::now();
-    for (const auto& [key, env] : programs) {
-        precache_states.try_emplace(key, PrecacheState::Queued);
+
+    if (!before_start) {
+        const size_t threads = BackgroundPipelineThreads();
+        LOG_INFO(Render_Vulkan,
+                 "Shader precache: building {} of {} compute programs in the background ({} "
+                 "threads)",
+                 programs.size(), entries, threads);
+        precache_left.store(programs.size(), std::memory_order_relaxed);
+        precache_start = std::chrono::steady_clock::now();
+        for (const auto& program : programs) {
+            precache_states.try_emplace(program.key, PrecacheState::Queued);
+        }
+        precache_stop.store(false, std::memory_order_relaxed);
+        precache_workers.reset(new Common::ThreadWorker(threads, "VkShaderPrecache", {},
+                                                        Common::ThreadPlacement::Background));
+        for (auto& program : programs) {
+            precache_workers->QueueWork(
+                [this, key = program.key, env = std::move(program.env), write_marker,
+                 warm_file]() mutable {
+                    WaitForIdleRuntimeBuilds(precache_stop, true, precache_paused_us);
+                    if (precache_stop.load(std::memory_order_relaxed)) {
+                        return;
+                    }
+                    auto& state{precache_states.at(key)};
+                    PrecacheState expected{PrecacheState::Queued};
+                    if (state.compare_exchange_strong(expected, PrecacheState::Building)) {
+                        try {
+                            static const VideoCommon::GuessMissing guess{};
+                            env.SetGuessMissing(&guess);
+                            ShaderPools pools;
+                            const DriverBuildReport::PrecacheScope precache_scope;
+                            if (auto entry = CreateComputePipeline(pools, key, env, nullptr, false);
+                                entry.pipeline && entry.pipeline->IsBound()) {
+                                precache_built.fetch_add(1, std::memory_order_relaxed);
+                            }
+                        } catch (const std::exception& e) {
+                            LOG_DEBUG(Render_Vulkan, "Shader precache: {}", e.what());
+                        }
+                        {
+                            std::scoped_lock lock{precache_mutex};
+                            state.store(PrecacheState::Done);
+                        }
+                        precache_condvar.notify_all();
+                    }
+                    if (precache_left.fetch_sub(1, std::memory_order_acq_rel) == 1 &&
+                        !precache_stop.load(std::memory_order_relaxed)) {
+                        write_marker();
+                        std::error_code ignored;
+                        std::filesystem::remove(
+                            VideoCommon::ShaderWarm::WarmProgressPath(warm_file), ignored);
+                        LOG_INFO(Render_Vulkan,
+                                 "Shader precache: {} compute programs built in {:.1f} s "
+                                 "({:.1f} s of it waiting for the game's own builds); {} left to "
+                                 "dispatches that needed them first, {} in progress when a "
+                                 "dispatch needed them",
+                                 precache_built.load(std::memory_order_relaxed),
+                                 std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                                               precache_start)
+                                     .count(),
+                                 precache_paused_us.load(std::memory_order_relaxed) / 1e6,
+                                 precache_claimed.load(std::memory_order_relaxed),
+                                 precache_waited.load(std::memory_order_relaxed));
+                    }
+                });
+        }
+        return;
     }
-    precache_stop.store(false, std::memory_order_relaxed);
-    precache_workers.reset(new Common::ThreadWorker(threads, "VkShaderPrecache", {},
-                                                    Common::ThreadPlacement::Background));
-    for (auto& [key, env2] : programs) {
-        precache_workers->QueueWork([this, key, env = std::move(env2), write_marker]() mutable {
-            WaitForIdleRuntimeBuilds(precache_stop, true, precache_paused_us);
-            if (precache_stop.load(std::memory_order_relaxed)) {
-                return;
-            }
-            auto& state{precache_states.at(key)};
-            PrecacheState expected{PrecacheState::Queued};
-            if (state.compare_exchange_strong(expected, PrecacheState::Building)) {
+
+    const size_t threads = GetTotalPipelineWorkers();
+    LOG_INFO(Render_Vulkan,
+             "Shader precache: building {} of {} compute programs on {} threads ({} of the "
+             "title's {} cached compute pipelines in the file, {} built by an earlier precache)",
+             programs.size(), entries, threads, in_disk_cache, compute_cache.size(),
+             built_before.size());
+    const auto begin = std::chrono::steady_clock::now();
+    std::vector<u8> built(programs.size());
+    std::atomic_bool cancel{false};
+    std::atomic<size_t> done_jobs{};
+    std::atomic<size_t> built_total{};
+    std::vector<u64> job_keys(programs.size());
+    for (size_t i = 0; i < programs.size(); ++i) {
+        job_keys[i] = programs[i].key.Hash();
+    }
+    bool skipped = false;
+    {
+        Common::ThreadWorker runner(threads, "VkShaderPrecache", {},
+                                    Common::ThreadPlacement::Background);
+        for (size_t i = 0; i < programs.size(); ++i) {
+            runner.QueueWork([this, &programs, &built, &cancel, &done_jobs, &built_total, i] {
+                if (cancel.load(std::memory_order_relaxed)) {
+                    done_jobs.fetch_add(1, std::memory_order_relaxed);
+                    return;
+                }
                 try {
                     static const VideoCommon::GuessMissing guess{};
-                    env.SetGuessMissing(&guess);
+                    programs[i].env.SetGuessMissing(&guess);
                     ShaderPools pools;
                     const DriverBuildReport::PrecacheScope precache_scope;
-                    if (CreateComputePipeline(pools, key, env, nullptr, false).pipeline) {
-                        precache_built.fetch_add(1, std::memory_order_relaxed);
+                    auto entry = CreateComputePipeline(pools, programs[i].key, programs[i].env,
+                                                       nullptr, false);
+                    if (entry.pipeline && entry.pipeline->IsBound()) {
+                        built[i] = 1;
+                        built_total.fetch_add(1, std::memory_order_relaxed);
                     }
                 } catch (const std::exception& e) {
                     LOG_DEBUG(Render_Vulkan, "Shader precache: {}", e.what());
                 }
-                {
-                    std::scoped_lock lock{precache_mutex};
-                    state.store(PrecacheState::Done);
-                }
-                precache_condvar.notify_all();
+                done_jobs.fetch_add(1, std::memory_order_relaxed);
+            });
+        }
+        for (;;) {
+            const size_t done_now = done_jobs.load(std::memory_order_relaxed);
+            if (done_now >= programs.size()) {
+                break;
             }
-            if (precache_left.fetch_sub(1, std::memory_order_acq_rel) == 1 &&
-                !precache_stop.load(std::memory_order_relaxed)) {
-                write_marker();
-                LOG_INFO(Render_Vulkan,
-                         "Shader precache: {} compute programs built in {:.1f} s ({:.1f} s of it "
-                         "waiting for the game's own builds); {} left to dispatches that needed "
-                         "them first, {} in progress when a dispatch needed them",
-                         precache_built.load(std::memory_order_relaxed),
-                         std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                                       precache_start)
-                             .count(),
-                         precache_paused_us.load(std::memory_order_relaxed) / 1e6,
-                         precache_claimed.load(std::memory_order_relaxed),
-                         precache_waited.load(std::memory_order_relaxed));
+            if (stop_loading.stop_requested() || ShaderWarm::TakeSkipWarm()) {
+                skipped = true;
+                cancel.store(true, std::memory_order_relaxed);
+                break;
             }
-        });
+            if (callback) {
+                callback(VideoCore::LoadCallbackStage::Build, done_now, programs.size());
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{50});
+        }
+        cancel.store(skipped, std::memory_order_relaxed);
+        runner.WaitForRequests();
     }
+    const size_t total_built = built_total.load(std::memory_order_relaxed);
+    if (callback) {
+        callback(VideoCore::LoadCallbackStage::Build, programs.size(), programs.size());
+    }
+    std::function<void()> after_save;
+    if (!skipped) {
+        const auto finish = [write_marker, warm_file] {
+            if (write_marker()) {
+                std::error_code ignored;
+                std::filesystem::remove(
+                    VideoCommon::ShaderWarm::WarmProgressPath(warm_file), ignored);
+            }
+        };
+        if (vulkan_cache) {
+            after_save = finish;
+        } else {
+            finish();
+        }
+    } else if (persisted && total_built != 0 && current && !stop_loading.stop_requested()) {
+        for (size_t i = 0; i < programs.size(); ++i) {
+            if (built[i]) {
+                built_before.insert(job_keys[i]);
+            }
+        }
+        after_save = [warm_file, stamp = *current, keys = std::move(built_before)] {
+            VideoCommon::ShaderWarm::WriteWarmProgress(warm_file, stamp, keys);
+        };
+        if (!vulkan_cache) {
+            after_save();
+            after_save = {};
+        }
+    }
+    if (after_save) {
+        QueueVulkanPipelineCacheSave(std::move(after_save));
+    }
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+    LOG_INFO(Render_Vulkan,
+             "Shader precache: {}, {} built, {} failed, {} not reached, {:.1f} s",
+             skipped ? "skipped" : "finished", total_built, done_jobs.load() - total_built,
+             programs.size() - std::min(programs.size(), done_jobs.load()), seconds);
 }
 
 bool PipelineCache::RuntimeBuildsBusy(bool count_background) const {
@@ -4223,7 +4405,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(ShaderPools& pool
     return {.failure = exception.what()};
 }
 
-void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& filename,
+bool PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& filename,
                                                  const vk::PipelineCache& pipeline_cache,
                                                  u32 cache_version) try {
     auto temporary = filename;
@@ -4233,7 +4415,7 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
     if (!file.is_open()) {
         LOG_ERROR(Common_Filesystem, "Failed to open Vulkan driver pipeline cache file {}",
                   Common::FS::PathToUTF8String(filename));
-        return;
+        return false;
     }
     file.write(VULKAN_CACHE_MAGIC_NUMBER.data(), VULKAN_CACHE_MAGIC_NUMBER.size())
         .write(reinterpret_cast<const char*>(&cache_version), sizeof(cache_version));
@@ -4253,11 +4435,12 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
         LOG_ERROR(Common_Filesystem, "Failed to replace Vulkan driver pipeline cache file {}: {}",
                   Common::FS::PathToUTF8String(filename), error.message());
         std::filesystem::remove(temporary, error);
-        return;
+        return false;
     }
 
     LOG_INFO(Render_Vulkan, "Vulkan driver pipelines cached at: {}",
              Common::FS::PathToUTF8String(filename));
+    return true;
 
 } catch (const std::ios_base::failure& e) {
     LOG_ERROR(Common_Filesystem, "{}", e.what());
@@ -4267,6 +4450,7 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
         LOG_ERROR(Common_Filesystem, "Failed to delete temporary Vulkan driver pipeline cache file {}",
                   Common::FS::PathToUTF8String(temporary));
     }
+    return false;
 }
 
 vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::path& filename,
@@ -4280,6 +4464,7 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
             .pInitialData = data};
         return device.GetLogical().CreatePipelineCache(pipeline_cache_ci);
     };
+    vulkan_pipeline_cache_restored = false;
     try {
         std::ifstream file(filename, std::ios::binary | std::ios::ate);
         if (!file.is_open()) {
@@ -4325,6 +4510,7 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
         file.close();
         try {
             auto cache = create_pipeline_cache(cache_size, cache_data.data());
+            vulkan_pipeline_cache_restored = true;
             LOG_INFO(Render_Vulkan, "Loaded Vulkan driver pipeline cache: {}",
                      Common::FS::PathToUTF8String(filename));
             return cache;

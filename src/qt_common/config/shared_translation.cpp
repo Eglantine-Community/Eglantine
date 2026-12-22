@@ -353,6 +353,14 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Enables GPU vendor-specific pipeline cache.\nThis option can improve shader loading "
               "time significantly in cases where the Vulkan driver does not store pipeline cache "
               "files internally."));
+    INSERT(Settings, precache_shaders, tr("Precache shaders before game start:"),
+           tr("Builds the compute shaders found in the game files on the loading screen, on all "
+              "CPU threads, so their first use does not stall. The first launch reads the game "
+              "files and can take a few minutes; later launches only build what is new, until the "
+              "GPU driver changes.\nAsk asks at launch while the game has no finished precache. "
+              "Precompile All Shaders in a game's context menu enables the full precache for that "
+              "game: it builds the compute precache and every pipeline the title's saved cache "
+              "holds, and resumes after it is stopped."));
     INSERT(Settings, private_driver_shader_cache, QString(), QString());
     INSERT(Settings, cold_hint_mode, tr("Release uploaded guest memory"),
            tr("Hands the guest memory of textures and buffers already on the GPU back to the "
@@ -801,6 +809,12 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
                           {
                               PAIR(ConsoleMode, Docked, tr("Docked")),
                               PAIR(ConsoleMode, Handheld, tr("Handheld")),
+                          }});
+    translations->insert({Settings::EnumMetadata<Settings::PrecacheShaders>::Index(),
+                          {
+                              PAIR(PrecacheShaders, Off, tr("Off")),
+                              PAIR(PrecacheShaders, Ask, tr("Ask")),
+                              PAIR(PrecacheShaders, Always, tr("Always")),
                           }});
     translations->insert({Settings::EnumMetadata<Settings::CpuClock>::Index(),
                           {
