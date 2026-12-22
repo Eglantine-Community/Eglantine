@@ -60,6 +60,7 @@
 #include "video_core/nx2_knobs.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_spikes.h"
+#include "video_core/raiders_ink_bake.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/legends_za_padding.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -1989,14 +1990,24 @@ void PipelineCache::RecordSkippedGeometry(bool is_indexed,
     last_skipped_geometry_frame = frame_count;
 }
 
-bool PipelineCache::OneTimeColorDraw() noexcept {
+bool PipelineCache::OneTimeColorDraw() const noexcept {
     if (!maxwell3d ||
         Settings::GetCurrentProgramID() != Common::GameIds::SplatoonRaidersProgramId) {
         return false;
     }
     const auto& regs = maxwell3d->regs;
+    static const bool old_one_time = [] {
+        const char* value = std::getenv("EDEN_NX2_OLD_ONE_TIME");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (!old_one_time && VideoCommon::IsRaidersInkHeightDraw(
+                             Settings::GetCurrentProgramID(), regs)) {
+        return true;
+    }
     return regs.zeta_enable != 0 && regs.depth_test_enable != 0 &&
-           ActiveColorTargetCount(regs) != 0 && !texture_cache.ColorTargetHasPriorFrameOutput();
+           ActiveColorTargetCount(regs) != 0 &&
+           !(old_one_time ? texture_cache.ColorTargetHasPriorFrameOutput()
+                          : texture_cache.AllActiveColorTargetsHavePriorFrameOutput());
 }
 
 bool PipelineCache::ShouldSkipDepthOnlyGeometry(bool is_indexed,
@@ -2167,7 +2178,7 @@ void PipelineCache::DrainReadyDiskPipelines() {
 
 bool PipelineCache::CanSkipForDiskReplay() const noexcept {
     if (frame_count == 0 || !use_asynchronous_shaders || !maxwell3d ||
-        maxwell3d->regs.IsMeshEnabled()) {
+        maxwell3d->regs.IsMeshEnabled() || OneTimeColorDraw()) {
         return false;
     }
     if (maxwell3d->regs.zeta_enable) {
@@ -2193,7 +2204,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath(bool is_indexed
     }
     DrainReadyDiskPipelines();
     const u64 key_hash = graphics_key.Hash();
-    if (in_flight_disk_replays.contains(key_hash)) {
+    if (in_flight_disk_replays.contains(key_hash) && !OneTimeColorDraw()) {
         RecordSkippedGeometry(is_indexed, nullptr);
         graphics_miss = "disk-replay-async";
         return nullptr;
