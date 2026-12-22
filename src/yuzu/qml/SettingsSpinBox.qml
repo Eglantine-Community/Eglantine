@@ -12,6 +12,8 @@ Item {
     property int to: 100
     property int value: 0
     property string suffix: ""
+    property string toolTip: ""
+    property Item tooltipHost: null
 
     signal valueModified(int value)
 
@@ -100,5 +102,16 @@ Item {
             color: root.enabled ? theme.text : theme.disabledText
             font.pixelSize: theme.fontSize
         }
+    }
+
+    HoverHandler {
+        id: hover
+    }
+
+    SettingsToolTip {
+        host: root.tooltipHost ? root.tooltipHost : root.parent
+        anchorItem: root
+        active: hover.hovered && root.toolTip.length > 0
+        text: root.toolTip
     }
 }

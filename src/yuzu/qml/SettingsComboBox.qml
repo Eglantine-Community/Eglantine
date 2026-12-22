@@ -12,6 +12,8 @@ Item {
     property string placeholder: ""
     property int highlightedIndex: -1
     property bool hovered: fieldHover.hovered
+    property string toolTip: ""
+    property Item tooltipHost: null
 
     readonly property string displayText: currentIndex >= 0 && currentIndex < options.length
                                            ? options[currentIndex].text
@@ -108,6 +110,13 @@ Item {
     HoverHandler {
         id: fieldHover
         enabled: root.enabled
+    }
+
+    SettingsToolTip {
+        host: root.tooltipHost ? root.tooltipHost : root.parent
+        anchorItem: root
+        active: fieldHover.hovered && root.toolTip.length > 0
+        text: root.toolTip
     }
 
     MouseArea {

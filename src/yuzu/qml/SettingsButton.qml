@@ -7,6 +7,9 @@ import QtQuick.Controls.Basic as C
 C.Button {
     id: root
 
+    property string toolTip: ""
+    property Item tooltipHost: null
+
     hoverEnabled: true
     padding: 0
     implicitHeight: 30
@@ -29,5 +32,16 @@ C.Button {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
+    }
+
+    HoverHandler {
+        id: hover
+    }
+
+    SettingsToolTip {
+        host: root.tooltipHost ? root.tooltipHost : root.parent
+        anchorItem: root
+        active: hover.hovered && root.toolTip.length > 0
+        text: root.toolTip
     }
 }

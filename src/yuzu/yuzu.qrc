@@ -20,6 +20,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ConfigureApplets.qml">qml/ConfigureApplets.qml</file>
         <file alias="ConfigureAudio.qml">qml/ConfigureAudio.qml</file>
         <file alias="ConfigureCpu.qml">qml/ConfigureCpu.qml</file>
+        <file alias="ConfigureDebugTab.qml">qml/ConfigureDebugTab.qml</file>
         <file alias="ConfigureFilesystem.qml">qml/ConfigureFilesystem.qml</file>
         <file alias="ConfigureFrameGeneration.qml">qml/ConfigureFrameGeneration.qml</file>
         <file alias="ConfigureGeneral.qml">qml/ConfigureGeneral.qml</file>

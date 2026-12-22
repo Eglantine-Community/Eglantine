@@ -7,6 +7,9 @@ import QtQuick.Controls.Basic as C
 C.CheckBox {
     id: root
 
+    property string toolTip: ""
+    property Item tooltipHost: null
+
     hoverEnabled: true
     padding: 0
     spacing: 8
@@ -44,5 +47,16 @@ C.CheckBox {
             wrapMode: Text.WordWrap
             verticalAlignment: Text.AlignVCenter
         }
+    }
+
+    HoverHandler {
+        id: hover
+    }
+
+    SettingsToolTip {
+        host: root.tooltipHost ? root.tooltipHost : root.parent
+        anchorItem: root
+        active: hover.hovered && root.toolTip.length > 0
+        text: root.toolTip
     }
 }
