@@ -1921,6 +1921,27 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
         define(&StorageDefinitions::U32x2, storage_types.U32x2, U32[2], sizeof(u32[2]));
     std::tie(load_global_func_u32x4, write_global_func_u32x4) =
         define(&StorageDefinitions::U32x4, storage_types.U32x4, U32[4], sizeof(u32[4]));
+    bool uses_write_u16{};
+    for (const IR::Block* const block : program.blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            if (inst.GetOpcode() == IR::Opcode::WriteGlobalU16) {
+                uses_write_u16 = true;
+                break;
+            }
+        }
+        if (uses_write_u16) {
+            break;
+        }
+    }
+    const bool has_routable_buffer{std::ranges::any_of(
+        info.storage_buffers_descriptors, [&](const StorageBufferDescriptor& desc) {
+            return info.native_global_bounds || UsesNvnStorageDescriptor(info, desc);
+        })};
+    if (uses_write_u16 && has_routable_buffer && profile.support_int16 &&
+        profile.support_storage_buffer_16bit && profile.support_descriptor_aliasing) {
+        write_global_func_u16 =
+            define_write(&StorageDefinitions::U16, storage_types.U16.element, U16, 1);
+    }
 
     using enum GlobalAtomic;
     const auto kind_of = [](IR::Opcode opcode) -> std::optional<GlobalAtomic> {
