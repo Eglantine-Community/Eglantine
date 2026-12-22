@@ -143,3 +143,41 @@ TEST_CASE("RangeSet joins touching ranges and splits on a cut", "[range_sets]") 
     set.Subtract(0, 100);
     REQUIRE(set.Empty());
 }
+
+TEST_CASE("RangeSet moves inline and overflowed storage without stale ranges", "[range_sets]") {
+    Common::RangeSet<u64> inline_source;
+    for (u64 base = 0; base < 12; base += 3) {
+        inline_source.Add(base, 1);
+    }
+    Common::RangeSet<u64> inline_moved{std::move(inline_source)};
+    REQUIRE(inline_source.Empty());
+    for (u64 base = 0; base < 12; base += 3) {
+        REQUIRE(inline_moved.Intersects(base, 1));
+    }
+    inline_source.Add(20, 1);
+    REQUIRE(inline_source.Intersects(20, 1));
+    REQUIRE_FALSE(inline_moved.Intersects(20, 1));
+
+    Common::RangeSet<u64> overflow_source;
+    for (u64 base = 0; base < 18; base += 3) {
+        overflow_source.Add(base, 1);
+    }
+    Common::RangeSet<u64> moved{std::move(overflow_source)};
+    REQUIRE(overflow_source.Empty());
+    REQUIRE(moved.Intersects(15, 1));
+    REQUIRE_FALSE(moved.Intersects(20, 1));
+
+    Common::RangeSet<u64> assigned;
+    for (u64 base = 0; base < 15; base += 3) {
+        assigned.Add(base, 1);
+    }
+    assigned = std::move(moved);
+    REQUIRE(moved.Empty());
+    REQUIRE(assigned.Intersects(15, 1));
+    REQUIRE_FALSE(assigned.Intersects(20, 1));
+    moved.Add(100, 1);
+    assigned = std::move(moved);
+    REQUIRE(moved.Empty());
+    REQUIRE(assigned.Intersects(100, 1));
+    REQUIRE_FALSE(assigned.Intersects(0, 1));
+}
