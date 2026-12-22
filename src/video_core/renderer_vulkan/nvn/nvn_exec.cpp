@@ -5415,6 +5415,9 @@ bool Recorder::TransferOverlapBytesBatch(std::span<Storage* const> sources, Stor
             if (!try_build(chunk_begin, chunk.end + 1, cand, cand_err)) {
                 break;
             }
+            if (impl.limited_amd_vram && cand.total > (u64{32} << 20)) {
+                break;
+            }
             chunk = std::move(cand);
         }
         chunk_begin = chunk.end;
@@ -8772,10 +8775,15 @@ void Recorder::MaybeSubmitEarly() {
     const auto now = std::chrono::steady_clock::now();
     if (ready != std::chrono::steady_clock::time_point{}) {
         const auto age = std::chrono::duration_cast<std::chrono::microseconds>(now - ready);
-        if (ReadyBatchDue(static_cast<u64>(age.count()),
-                          impl.gpu_submitted_seq.load(std::memory_order_relaxed),
-                          impl.gpu_completed_seq.load(std::memory_order_relaxed),
-                          config.early_first_us, config.early_interval_us)) {
+        const u64 submitted = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
+        const u64 completed = impl.gpu_completed_seq.load(std::memory_order_relaxed);
+        u64 interval = config.early_interval_us;
+        if (impl.mario_kart_world && submitted > completed && submitted - completed <= 2 &&
+            impl.device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY) {
+            interval = (std::min<u64>)(interval, 2ULL * config.early_first_us);
+        }
+        if (ReadyBatchDue(static_cast<u64>(age.count()), submitted, completed,
+                          config.early_first_us, interval)) {
             impl.FlushSubmitBatch();
             return;
         }

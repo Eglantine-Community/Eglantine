@@ -988,6 +988,9 @@ void Context::Impl::Dispatch(Command& command) {
         }
         void operator()(CmdSetTitle& c) const {
             impl.mario_kart_world = c.title_id == Settings::MarioKartWorldProgramId;
+            impl.limited_amd_vram = impl.mario_kart_world &&
+                                    impl.device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY &&
+                                    impl.device.GetMainHeapSize() <= (u64{8} << 30);
             if (impl.mario_kart_world) {
                 LOG_INFO(Render_Vulkan,
                          "[nvn] Mario Kart World: "
@@ -1036,7 +1039,8 @@ void Context::Impl::Dispatch(Command& command) {
                         impl.mario_kart_world && impl.device.IsNvidia() &&
                         impl.device.GetMainHeapSize() <= (u64{8} << 30);
                     const u64 pct = device_budget <= (u64{6144} << 20) ? 45 : 60;
-                    const u64 cap = (limited_mkw_vram ? u64{3072} : u64{4096}) << 20;
+                    const u64 cap_mib = impl.limited_amd_vram ? 2816 : (limited_mkw_vram ? 3072 : 4096);
+                    const u64 cap = cap_mib << 20;
                     const u64 scaled = (std::min)(device_budget * pct / 100, cap);
                     if (scaled != impl.storage_cache_budget) {
                         impl.storage_cache_budget = scaled;

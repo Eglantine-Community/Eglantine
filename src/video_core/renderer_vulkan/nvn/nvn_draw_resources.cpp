@@ -871,6 +871,7 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
         auto best = free_shadows.end();
         for (auto it = free_shadows.begin(); it != free_shadows.end(); ++it) {
             if ((*it)->size >= min_size &&
+                !(min_size <= SHADOW_KEEP_MAX && (*it)->size > SHADOW_KEEP_MAX) &&
                 (best == free_shadows.end() || (*it)->size < (*best)->size)) {
                 best = it;
                 if ((*it)->size == (std::max)(min_size, SHADOW_CHUNK_SIZE)) {
@@ -887,7 +888,11 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
         }
     }
     auto chunk = std::make_shared<ShadowChunk>();
-    chunk->size = ((std::max)(min_size, SHADOW_CHUNK_SIZE) + 255) / 256 * 256;
+    const u64 granularity = impl.limited_amd_vram && min_size > SHADOW_KEEP_MAX
+                                ? SHADOW_CHUNK_SIZE
+                                : 256;
+    chunk->size = ((std::max)(min_size, SHADOW_CHUNK_SIZE) + granularity - 1) /
+                  granularity * granularity;
     try {
         chunk->buffer = impl.CreateHostBuffer(chunk->size, SHADOW_USAGE, MemoryUsage::DeviceLocal,
                                               AllocationKind::Shadow);
@@ -908,7 +913,8 @@ void DrawResources::ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& ch
             free_bytes += existing->size;
         }
         for (auto& chunk : chunks) {
-            if (chunk->size <= SHADOW_KEEP_MAX && free_shadows.size() < MAX_FREE_SHADOWS &&
+            const u64 keep_max = impl.limited_amd_vram ? (u64{64} << 20) : SHADOW_KEEP_MAX;
+            if (chunk->size <= keep_max && free_shadows.size() < MAX_FREE_SHADOWS &&
                 free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
                 free_bytes += chunk->size;
                 free_shadows.push_back(std::move(chunk));

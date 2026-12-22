@@ -2664,8 +2664,10 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         vertex_layout_dirty = saved_layout_dirty;
     };
 
-    const size_t max_commands = first_bind ? 8192 : 1024;
-    constexpr size_t MAX_DRAWS = 48;
+    const bool amd = impl.mario_kart_world &&
+                     impl.device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY;
+    const size_t max_commands = first_bind ? 8192 : (amd ? 2048 : 1024);
+    const size_t max_draws = amd ? 96 : 48;
     size_t draws = 0;
     u32 fresh_stages = 0;
     constexpr u32 COMPUTE_BIT = 1u << STAGE_COMPUTE;
@@ -2674,7 +2676,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
     bool changed = false;
     PipelineLookahead lookahead{current_key, MakePassKey()};
     using VC::Op;
-    for (size_t i = 0; i < max_commands && draws < MAX_DRAWS; ++i) {
+    for (size_t i = 0; i < max_commands && draws < max_draws; ++i) {
         if (first_bind && new_programs == 0 && fresh_stages == 0) {
             return;
         }
