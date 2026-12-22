@@ -11,6 +11,8 @@
 #include <functional>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QDesktopServices>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -19,12 +21,14 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QQuickWidget>
+#include <QStringList>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QUrl>
 #include <QVariant>
+#include <QVariantMap>
 #include <QVBoxLayout>
 #include "common/logging.h"
 #include "common/settings.h"
@@ -214,10 +218,6 @@ Context MakeContext(const std::vector<VkDeviceInfo::Record>& records) {
     return context;
 }
 
-QString WarningStyle() {
-    return QStringLiteral("color: #d98e00;");
-}
-
 }
 
 const VkDeviceInfo::Record* PrimaryDevice(const std::vector<VkDeviceInfo::Record>& records) {
@@ -316,224 +316,194 @@ void State::Apply() const {
 
 }
 
-ConfigurePerformance::ConfigurePerformance(Performance::Platform platform_,
-                                           Performance::State& state_,
-                                           const std::vector<VkDeviceInfo::Record>& records,
-                                           QWidget* parent)
-    : QWidget(parent), platform{platform_}, state{state_} {
-    using namespace Performance;
-    setAccessibleName(PlatformName(platform));
+namespace {
+
+QString TranslatePerformance(const char* text) {
+    return QCoreApplication::translate("ConfigurePerformance", text);
+}
+
+}
+
+namespace Performance {
+
+VendorPage::VendorPage(Platform platform_, State& state_,
+                       const std::vector<VkDeviceInfo::Record>& records, QObject* parent)
+    : QObject(parent), state(state_) {
     const Context context = MakeContext(records);
-
-    auto* const layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
-
     const QString device_name =
         context.device != nullptr ? QString::fromStdString(context.device->name) : QString{};
     QString device_warning;
     QString device_warning_detail;
-    if (platform == Platform::MacOs) {
+    if (platform_ == Platform::MacOs) {
         if (!context.macos) {
-            device_warning = tr("These flags are meant for macOS.");
-            device_warning_detail = tr("This is not macOS. These arguments are meant for macOS "
-                                       "(MoltenVK) and may have no effect or slow the game down "
-                                       "here.");
+            device_warning = TranslatePerformance("These flags are meant for macOS.");
+            device_warning_detail = TranslatePerformance(
+                "This is not macOS. These arguments are meant for macOS (MoltenVK) and may have "
+                "no effect or slow the game down here.");
         }
     } else if (context.device == nullptr) {
-        device_warning = tr("No graphics device was detected.");
-        device_warning_detail = tr("No primary graphics device was detected, so it is unknown "
-                                   "whether these arguments fit it. They may have no effect or "
-                                   "slow the game down.");
-    } else if (context.device->capabilities.vendor_id != PlatformVendor(platform)) {
-        device_warning =
-            tr("Your primary GPU (%1) is not a %2 GPU.").arg(device_name, PlatformName(platform));
-        device_warning_detail =
-            tr("These arguments were chosen for %1 hardware and may have no effect or a negative "
-               "effect on your gameplay.")
-                .arg(PlatformName(platform));
+        device_warning = TranslatePerformance("No graphics device was detected.");
+        device_warning_detail = TranslatePerformance(
+            "No primary graphics device was detected, so it is unknown whether these arguments "
+            "fit it. They may have no effect or slow the game down.");
+    } else if (context.device->capabilities.vendor_id != PlatformVendor(platform_)) {
+        device_warning = TranslatePerformance("Your primary GPU (%1) is not a %2 GPU.")
+                             .arg(device_name, PlatformName(platform_));
+        device_warning_detail = TranslatePerformance(
+            "These arguments were chosen for %1 hardware and may have no effect or a negative "
+            "effect on your gameplay.")
+                                    .arg(PlatformName(platform_));
     }
     if (!device_warning.isEmpty()) {
-        auto* const warning = new QLabel(QStringLiteral("⚠ ") + device_warning);
-        warning->setWordWrap(true);
-        warning->setToolTip(device_warning_detail);
-        warning->setStyleSheet(QStringLiteral("QLabel { %1 }").arg(WarningStyle()));
-        layout->addWidget(warning);
+        warning_ = QStringLiteral("? ") + device_warning;
+        warning_detail_ = device_warning_detail;
     }
 
-    auto* const frame = new QFrame(this);
-    frame->setObjectName(QStringLiteral("performanceOptions"));
-    auto* const grid = new QGridLayout(frame);
-    grid->setContentsMargins(12, 8, 12, 8);
-    grid->setHorizontalSpacing(16);
-    grid->setVerticalSpacing(6);
-    grid->setColumnStretch(0, 1);
-
-    const auto add_header = [&](int column, const QString& text) {
-        auto* const header = new QLabel(text, frame);
-        QFont font = header->font();
-        font.setBold(true);
-        header->setFont(font);
-        grid->addWidget(header, 0, column);
-    };
-    add_header(0, tr("Launch argument"));
-    add_header(1, tr("Status"));
-    auto* const rule = new QFrame(frame);
-    rule->setObjectName(QStringLiteral("performanceOptionsDivider"));
-    rule->setFixedHeight(1);
-    grid->addWidget(rule, 1, 0, 1, 2);
-
-    int grid_row = 2;
-    for (const Feature& feature : FeaturesFor(platform)) {
+    for (const Feature& feature : FeaturesFor(platform_)) {
         const Verdict verdict = feature.check(context);
         const bool unsupported = !verdict.unsupported.isEmpty();
         const bool from_environment = std::getenv(feature.name) != nullptr;
         Row row;
         row.line = Line(feature);
+        row.title = TranslatePerformance(feature.title);
 
-        QStringList details{tr(feature.description)};
+        QStringList details{TranslatePerformance(feature.description)};
         if (unsupported) {
-            details.append(
-                tr("⚠ Not supported with this configuration: %1").arg(verdict.unsupported));
+            details.append(TranslatePerformance("? Not supported with this configuration: %1")
+                               .arg(verdict.unsupported));
         } else if (!verdict.note.isEmpty()) {
-            details.append(QStringLiteral("ⓘ ") + verdict.note);
+            details.append(QStringLiteral("? ") + verdict.note);
         }
         if (from_environment) {
-            details.append(tr("ⓘ %1 is already set in the environment, which overrides "
-                              "this file.")
+            details.append(TranslatePerformance(
+                               "? %1 is already set in the environment, which overrides this "
+                               "file.")
                                .arg(QString::fromLatin1(feature.name)));
         }
-        const QString tooltip =
+        row.tooltip =
             QStringLiteral("<p><b>%1</b><br><code>%2</code></p><p>%3</p>")
-                .arg(tr(feature.title).toHtmlEscaped(),
-                     QString::fromStdString(row.line).toHtmlEscaped(),
+                .arg(row.title.toHtmlEscaped(), QString::fromStdString(row.line).toHtmlEscaped(),
                      details.join(QStringLiteral("\n"))
                          .toHtmlEscaped()
                          .replace(QStringLiteral("\n"), QStringLiteral("</p><p>")));
 
-        row.box = new QCheckBox(tr(feature.title), frame);
-        row.box->setToolTip(tooltip);
-
-        QString status_text;
         bool warn = false;
         if (unsupported) {
-            status_text = tr("⚠ Unsupported");
+            row.status = TranslatePerformance("? Unsupported");
             warn = true;
         } else if (from_environment) {
-            status_text = tr("ⓘ Set by environment");
+            row.status = TranslatePerformance("? Set by environment");
             warn = true;
         } else if (feature.recommended) {
-            status_text = tr("Recommended");
+            row.status = TranslatePerformance("Recommended");
         } else {
-            status_text = tr("Optional");
+            row.status = TranslatePerformance("Optional");
         }
         if (!unsupported && !from_environment && !verdict.note.isEmpty()) {
-            status_text += QStringLiteral(" ⓘ");
+            row.status += QStringLiteral(" ?");
         }
-        auto* const status = new QLabel(status_text, frame);
-        status->setToolTip(tooltip);
-        if (warn) {
-            status->setStyleSheet(QStringLiteral("QLabel { %1 }").arg(WarningStyle()));
-        } else if (feature.recommended) {
-            QFont font = status->font();
-            font.setBold(true);
-            status->setFont(font);
-        } else {
-            status->setEnabled(false);
-        }
-
-        grid->addWidget(row.box, grid_row, 0);
-        grid->addWidget(status, grid_row, 1);
-        ++grid_row;
-
+        row.warn = warn;
+        row.recommended = feature.recommended;
+        row.unsupported = unsupported;
         if (feature.recommended && !unsupported) {
             recommended_lines.push_back(row.line);
         }
-        connect(row.box, &QCheckBox::toggled, this,
-                [this, line = row.line](bool on) { state.SetEnabled(line, on); });
         rows.push_back(std::move(row));
     }
-    layout->addWidget(frame);
 
-    auto* const buttons = new QHBoxLayout;
-    auto* const defaults = new QPushButton(tr("Select Recommended"));
-    defaults->setToolTip(tr("Ticks every recommended flag that works with this configuration."));
-    connect(defaults, &QPushButton::clicked, this, &ConfigurePerformance::AddDefaults);
-    auto* const none = new QPushButton(tr("Select None"));
-    none->setToolTip(tr("Unticks every flag on this page."));
-    connect(none, &QPushButton::clicked, this, [this] {
-        for (const Row& row : rows) {
-            state.SetEnabled(row.line, false);
-        }
-    });
-    buttons->addWidget(defaults);
-    buttons->addWidget(none);
-    buttons->addStretch(1);
-    layout->addLayout(buttons);
+    footer_tooltip_ =
+        TranslatePerformance(
+            "Written to %1, which the emulator reads when it starts. The NVIDIA recommendations "
+            "come from measurements on NVIDIA hardware on Linux; the AMD fence wait was measured "
+            "on one RADV system. Other platforms have not been measured.")
+            .arg(QString::fromStdString(State::SwitchFilePath().string()));
 
-    auto* const footer = new QLabel(tr("Hover a flag for details. Saved with OK or Apply; "
-                                       "Eglantine offers to restart when a change needs it."));
-    footer->setWordWrap(true);
-    footer->setEnabled(false);
-    footer->setToolTip(
-        tr("Written to %1, which the emulator reads when it starts. The NVIDIA recommendations "
-           "come from measurements on NVIDIA hardware on Linux; the AMD fence wait was measured "
-           "on one RADV system. Other platforms have not been measured.")
-            .arg(QString::fromStdString(State::SwitchFilePath().string())));
-    layout->addWidget(footer);
-    layout->addStretch(1);
-
-    connect(&state, &State::Changed, this, &ConfigurePerformance::Refresh);
+    connect(&state, &State::Changed, this, &VendorPage::Refresh);
     Refresh();
 }
 
-ConfigurePerformance::~ConfigurePerformance() = default;
+VendorPage::~VendorPage() = default;
 
-void ConfigurePerformance::AddDefaults() {
-    for (const auto& line : recommended_lines) {
+void VendorPage::Refresh() {
+    for (Row& row : rows) {
+        row.checked = state.IsEnabled(row.line);
+    }
+    RebuildFeatureList();
+    emit featuresChanged();
+}
+
+void VendorPage::RebuildFeatureList() {
+    feature_list_.clear();
+    feature_list_.reserve(static_cast<qsizetype>(rows.size()));
+    for (const Row& row : rows) {
+        QVariantMap item;
+        item.insert(QStringLiteral("title"), row.title);
+        item.insert(QStringLiteral("status"), row.status);
+        item.insert(QStringLiteral("tooltip"), row.tooltip);
+        item.insert(QStringLiteral("warn"), row.warn);
+        item.insert(QStringLiteral("recommended"), row.recommended);
+        item.insert(QStringLiteral("unsupported"), row.unsupported);
+        item.insert(QStringLiteral("checked"), row.checked);
+        item.insert(QStringLiteral("line"), QString::fromStdString(row.line));
+        feature_list_.push_back(std::move(item));
+    }
+}
+
+void VendorPage::setFeatureEnabled(int index, bool enabled) {
+    if (index < 0 || index >= static_cast<int>(rows.size())) {
+        return;
+    }
+    state.SetEnabled(rows[static_cast<size_t>(index)].line, enabled);
+}
+
+void VendorPage::selectRecommended() {
+    for (const std::string& line : recommended_lines) {
         state.SetEnabled(line, true);
     }
     Refresh();
 }
 
-void ConfigurePerformance::Refresh() {
-    for (Row& row : rows) {
-        const QSignalBlocker blocker(row.box);
-        row.box->setChecked(state.IsEnabled(row.line));
+void VendorPage::selectNone() {
+    for (const Row& row : rows) {
+        state.SetEnabled(row.line, false);
     }
+    Refresh();
+}
+
 }
 
 ConfigureRam::ConfigureRam(const Core::System& system_, const ConfigurationShared::Builder& builder,
                            QWidget* parent)
-    : Tab(nullptr, parent), system{system_} {
+    : QmlTab(nullptr, parent), system{system_} {
     setAccessibleName(tr("RAM"));
-    auto* const layout = new QVBoxLayout(this);
-    auto* const general = new QGroupBox(tr("General"));
-    auto* const general_layout = new QVBoxLayout(general);
-    int label_minimum_width = 0;
-    int field_minimum_width = 0;
     for (auto* const setting :
          Settings::values.linkage.by_category[Settings::Category::RendererMemory]) {
-        ConfigurationShared::Widget* const widget = builder.BuildWidget(setting, apply_funcs);
-        if (widget == nullptr) {
+        auto* const row = builder.BuildRow(setting, apply_funcs, View());
+        if (row == nullptr) {
             continue;
         }
-        if (!widget->Valid()) {
-            widget->deleteLater();
+        if (!row->Valid()) {
+            row->deleteLater();
             continue;
         }
-        general_layout->addWidget(widget);
-        if (setting == &Settings::values.cold_hint_mode) {
-            label_minimum_width = widget->findChild<QLabel*>()->minimumSizeHint().width();
-            field_minimum_width = widget->combobox->minimumSizeHint().width();
-        }
+        row->SetSearchGroup(tr("General"));
+        general_rows.push_back(row);
     }
-    layout->addWidget(general);
 
-    layout->addStretch(1);
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureRam.qml")));
 }
 
 ConfigureRam::~ConfigureRam() = default;
+
+QVariantList ConfigureRam::generalRows() const {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(general_rows.size()));
+    for (auto* row : general_rows) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}
 
 void ConfigureRam::ApplyConfiguration() {
     const bool is_powered_on = system.IsPoweredOn();
@@ -544,75 +514,86 @@ void ConfigureRam::ApplyConfiguration() {
 
 void ConfigureRam::SetConfiguration() {}
 
-ConfigureGpu::ConfigureGpu(Performance::State& state,
+ConfigureGpu::ConfigureGpu(Performance::State& state_,
                            const std::vector<VkDeviceInfo::Record>& records, QWidget* parent)
-    : QWidget(parent) {
-    using namespace Performance;
+    : QmlTab(nullptr, parent), state(state_) {
     setAccessibleName(tr("GPU"));
-    const Context context = MakeContext(records);
+    const Performance::Context context = Performance::MakeContext(records);
 
-    constexpr std::array platforms{Platform::Nvidia, Platform::Amd, Platform::Intel,
-                                   Platform::MacOs};
-    Platform detected = Platform::Nvidia;
+    constexpr std::array platforms{Performance::Platform::Nvidia, Performance::Platform::Amd,
+                                   Performance::Platform::Intel, Performance::Platform::MacOs};
+    Performance::Platform detected = Performance::Platform::Nvidia;
     bool have_detected = false;
     if (context.macos) {
-        detected = Platform::MacOs;
+        detected = Performance::Platform::MacOs;
         have_detected = true;
     } else if (context.device != nullptr) {
-        for (const Platform platform : platforms) {
-            if (PlatformVendor(platform) == context.device->capabilities.vendor_id) {
+        for (const Performance::Platform platform : platforms) {
+            if (Performance::PlatformVendor(platform) == context.device->capabilities.vendor_id) {
                 detected = platform;
                 have_detected = true;
             }
         }
     }
 
-    auto* const layout = new QVBoxLayout(this);
-
-    auto* const selector_box = new QGroupBox(tr("GPU Vendor"), this);
-    auto* const selector = new QHBoxLayout(selector_box);
-    auto* const selector_label = new QLabel(tr("Show recommendations for:"));
-    selector->addWidget(selector_label);
-    selector->addStretch(1);
-    vendor_combo = new QComboBox(this);
-    vendor_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    vendor_combo->setMinimumContentsLength(24);
-    connect(vendor_combo, &QComboBox::currentTextChanged, vendor_combo, &QWidget::setToolTip);
-    vendor_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    vendor_combo->setToolTip(tr("Pick another vendor to compare its flags. Ticked flags of every "
-                                "vendor are saved together."));
-    selector_label->setBuddy(vendor_combo);
-    pages = new QStackedWidget;
-    for (const Platform platform : platforms) {
-        QString text = PlatformName(platform);
+    for (const Performance::Platform platform : platforms) {
+        QString text = Performance::PlatformName(platform);
         if (have_detected && platform == detected) {
             text = context.device != nullptr
                        ? tr("%1: %2 (primary GPU)")
                              .arg(text, QString::fromStdString(context.device->name))
                        : tr("%1 (this system)").arg(text);
         }
-        vendor_combo->addItem(text);
-        vendor_combo->setItemData(vendor_combo->count() - 1, text, Qt::ToolTipRole);
-        pages->addWidget(new ConfigurePerformance(platform, state, records, pages));
+        QVariantMap option;
+        option.insert(QStringLiteral("text"), text);
+        vendor_options_.push_back(std::move(option));
+        page_models.push_back(new Performance::VendorPage(platform, state, records, this));
     }
-    selector->addWidget(vendor_combo);
-    layout->addWidget(selector_box);
+    current_vendor_index_ = static_cast<int>(
+        std::find(platforms.begin(), platforms.end(), detected) - platforms.begin());
+    open_switches_tooltip_ =
+        TranslatePerformance(
+            "Opens %1 in the default editor so flags without a control on this page can be added "
+            "by hand. The file is created if it does not exist.")
+            .arg(QString::fromStdString(Performance::State::SwitchFilePath().string()));
 
-    auto* const scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setWidget(pages);
-    layout->addWidget(scroll, 1);
-
-    connect(vendor_combo, &QComboBox::currentIndexChanged, pages, &QStackedWidget::setCurrentIndex);
-    const int start = static_cast<int>(std::find(platforms.begin(), platforms.end(), detected) -
-                                       platforms.begin());
-    vendor_combo->setCurrentIndex(start);
-    pages->setCurrentIndex(start);
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureGpu.qml")));
 }
 
 ConfigureGpu::~ConfigureGpu() = default;
+
+void ConfigureGpu::ApplyConfiguration() {}
+
+void ConfigureGpu::SetConfiguration() {}
+
+QVariantList ConfigureGpu::pages() const {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(page_models.size()));
+    for (auto* page_model : page_models) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(page_model)));
+    }
+    return list;
+}
+
+void ConfigureGpu::setCurrentVendorIndex(int index) {
+    if (index < 0 || index >= static_cast<int>(page_models.size()) ||
+        current_vendor_index_ == index) {
+        return;
+    }
+    current_vendor_index_ = index;
+    emit currentVendorIndexChanged();
+}
+
+void ConfigureGpu::openSwitchesFile() {
+    const auto path = Performance::State::SwitchFilePath();
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (!std::filesystem::exists(path, error)) {
+        std::ofstream{path, std::ios::app};
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(path.string())));
+}
 
 ConfigureShaders::ConfigureShaders(const Core::System& system_,
                                    const ConfigurationShared::Builder& builder,

@@ -11,17 +11,15 @@
 #include <set>
 #include <string>
 #include <vector>
+
 #include <QObject>
-#include <QWidget>
+#include <QString>
 #include <QVariantList>
+#include <QWidget>
+
 #include "qt_common/util/vk.h"
 #include "yuzu/configuration/configuration_shared.h"
 #include "yuzu/configuration/qml_tab.h"
-
-class QCheckBox;
-class QComboBox;
-class QLabel;
-class QStackedWidget;
 
 namespace Core {
 class System;
@@ -59,34 +57,73 @@ private:
     std::set<std::string> enabled;
 };
 
-}
-
-class ConfigurePerformance : public QWidget {
+class VendorPage : public QObject {
     Q_OBJECT
 
+    Q_PROPERTY(QVariantList features READ features NOTIFY featuresChanged)
+    Q_PROPERTY(QString warning READ warning CONSTANT)
+    Q_PROPERTY(QString warningDetail READ warningDetail CONSTANT)
+    Q_PROPERTY(QString footerToolTip READ footerToolTip CONSTANT)
+
 public:
-    explicit ConfigurePerformance(Performance::Platform platform_, Performance::State& state_,
-                                  const std::vector<VkDeviceInfo::Record>& records,
-                                  QWidget* parent = nullptr);
-    ~ConfigurePerformance() override;
+    explicit VendorPage(Platform platform, State& state,
+                        const std::vector<VkDeviceInfo::Record>& records,
+                        QObject* parent = nullptr);
+    ~VendorPage() override;
+
+    [[nodiscard]] QVariantList features() const {
+        return feature_list_;
+    }
+    [[nodiscard]] QString warning() const {
+        return warning_;
+    }
+    [[nodiscard]] QString warningDetail() const {
+        return warning_detail_;
+    }
+    [[nodiscard]] QString footerToolTip() const {
+        return footer_tooltip_;
+    }
+
+    Q_INVOKABLE void setFeatureEnabled(int index, bool enabled);
+    Q_INVOKABLE void selectRecommended();
+    Q_INVOKABLE void selectNone();
+
+signals:
+    void featuresChanged();
 
 private:
     struct Row {
         std::string line;
-        QCheckBox* box{};
+        QString title;
+        QString status;
+        QString tooltip;
+        bool warn{};
+        bool recommended{};
+        bool unsupported{};
+        bool checked{};
     };
 
-    void AddDefaults();
     void Refresh();
+    void RebuildFeatureList();
 
-    Performance::Platform platform;
-    Performance::State& state;
+    State& state;
     std::vector<Row> rows;
     std::vector<std::string> recommended_lines;
+    QVariantList feature_list_;
+    QString warning_;
+    QString warning_detail_;
+    QString footer_tooltip_;
 };
 
-class ConfigureGpu : public QWidget {
+}
+
+class ConfigureGpu : public ConfigurationShared::QmlTab {
     Q_OBJECT
+
+    Q_PROPERTY(QVariantList vendorOptions READ vendorOptions CONSTANT)
+    Q_PROPERTY(QVariantList pages READ pages CONSTANT)
+    Q_PROPERTY(int currentVendorIndex READ currentVendorIndex WRITE setCurrentVendorIndex NOTIFY currentVendorIndexChanged)
+    Q_PROPERTY(QString openSwitchesToolTip READ openSwitchesToolTip CONSTANT)
 
 public:
     explicit ConfigureGpu(Performance::State& state,
@@ -94,9 +131,32 @@ public:
                           QWidget* parent = nullptr);
     ~ConfigureGpu() override;
 
+    void ApplyConfiguration() override;
+    void SetConfiguration() override;
+
+    [[nodiscard]] QVariantList vendorOptions() const {
+        return vendor_options_;
+    }
+    [[nodiscard]] QVariantList pages() const;
+    [[nodiscard]] int currentVendorIndex() const {
+        return current_vendor_index_;
+    }
+    void setCurrentVendorIndex(int index);
+    [[nodiscard]] QString openSwitchesToolTip() const {
+        return open_switches_tooltip_;
+    }
+
+    Q_INVOKABLE void openSwitchesFile();
+
+signals:
+    void currentVendorIndexChanged();
+
 private:
-    QComboBox* vendor_combo{};
-    QStackedWidget* pages{};
+    Performance::State& state;
+    std::vector<Performance::VendorPage*> page_models;
+    QVariantList vendor_options_;
+    QString open_switches_tooltip_;
+    int current_vendor_index_{};
 };
 
 class ConfigureShaders : public ConfigurationShared::QmlTab {
@@ -134,8 +194,10 @@ private:
     std::vector<ConfigurationShared::SettingRow*> cache_rows;
 };
 
-class ConfigureRam : public ConfigurationShared::Tab {
+class ConfigureRam : public ConfigurationShared::QmlTab {
     Q_OBJECT
+
+    Q_PROPERTY(QVariantList generalRows READ generalRows CONSTANT)
 
 public:
     explicit ConfigureRam(const Core::System& system_, const ConfigurationShared::Builder& builder,
@@ -145,7 +207,10 @@ public:
     void ApplyConfiguration() override;
     void SetConfiguration() override;
 
+    [[nodiscard]] QVariantList generalRows() const;
+
 private:
     const Core::System& system;
     std::vector<std::function<void(bool)>> apply_funcs;
+    std::vector<ConfigurationShared::SettingRow*> general_rows;
 };
