@@ -7,44 +7,47 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <memory>
-#include <typeinfo>
-#include <vector>
-#include <QComboBox>
-#include "common/common_types.h"
-#include "common/settings.h"
-#include "common/settings_enums.h"
-#include "configuration/shared_widget.h"
-#include "core/core.h"
-#include "ui_configure_cpu.h"
-#include "yuzu/configuration/configuration_shared.h"
 #include "yuzu/configuration/configure_cpu.h"
 
+#include <utility>
+
+#include <QQuickWidget>
+#include <QUrl>
+#include <QVariant>
+
+#include "common/settings.h"
+#include "core/core.h"
+#include "yuzu/configuration/setting_row.h"
+#include "yuzu/configuration/shared_widget.h"
+
+namespace {
+
+QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(rows.size()));
+    for (auto* row : rows) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}
+
+}
+
 ConfigureCpu::ConfigureCpu(const Core::System& system_,
-                           std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group_,
+                           std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
                            const ConfigurationShared::Builder& builder, QWidget* parent)
-    : Tab(group_, parent), ui{std::make_unique<Ui::ConfigureCpu>()}, system{system_},
-      combobox_translations(builder.ComboboxTranslations()) {
-    ui->setupUi(this);
-
+    : QmlTab(std::move(group), parent), system{system_} {
+    setAccessibleName(tr("CPU"));
     Setup(builder);
-
-    SetConfiguration();
-
-            &ConfigureCpu::UpdateGroup);
-
-
-#if defined(HAS_NCE) || defined(HAS_SCARLETNX)
-    ui->backend_group->setVisible(true);
-#endif
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureCpu.qml")));
 }
 
 ConfigureCpu::~ConfigureCpu() = default;
 
 void ConfigureCpu::SetConfiguration() {}
-void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
-    auto* backend_layout = ui->widget_backend->layout();
 
+void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
     std::vector<Settings::BasicSetting*> settings;
     const auto push = [&](Settings::Category category) {
         for (const auto setting : Settings::values.linkage.by_category[category]) {
@@ -55,21 +58,22 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
     push(Settings::Category::Cpu);
 
     for (const auto setting : settings) {
-        auto* widget = builder.BuildWidget(setting, apply_funcs);
-
-        if (widget == nullptr) {
+        auto* row = builder.BuildRow(setting, apply_funcs, View());
+        if (row == nullptr) {
             continue;
         }
-        if (!widget->Valid()) {
-            widget->deleteLater();
+        if (!row->Valid()) {
+            row->deleteLater();
             continue;
         }
 
         if (setting->Id() == Settings::values.cpu_backend.Id()) {
-            backend_layout->addWidget(widget);
+            row->SetSearchGroup(tr("CPU Backend"));
+            backend_rows.push_back(row);
         } else if (setting->Id() == Settings::values.cpu_ticks.Id() ||
                    setting->Id() == Settings::values.prefer_3d_vcache.Id()) {
-            ui->general_layout->addWidget(widget);
+            row->SetSearchGroup(tr("General"));
+            general_rows.push_back(row);
         }
     }
 }
@@ -81,14 +85,18 @@ void ConfigureCpu::ApplyConfiguration() {
     }
 }
 
-void ConfigureCpu::changeEvent(QEvent* event) {
-    if (event->type() == QEvent::LanguageChange) {
-        RetranslateUI();
-    }
-
-    QWidget::changeEvent(event);
+QVariantList ConfigureCpu::backendRows() const {
+    return ToVariantList(backend_rows);
 }
 
-void ConfigureCpu::RetranslateUI() {
-    ui->retranslateUi(this);
+QVariantList ConfigureCpu::generalRows() const {
+    return ToVariantList(general_rows);
+}
+
+bool ConfigureCpu::showBackend() const {
+#if defined(HAS_NCE) || defined(HAS_SCARLETNX)
+    return true;
+#else
+    return false;
+#endif
 }

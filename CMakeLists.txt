@@ -599,7 +599,7 @@ if (ENABLE_QT)
     message(STATUS "Using host Qt at ${QT_HOST_PATH}")
 
 
-    set(YUZU_QT_COMPONENTS Core Widgets Charts Concurrent Gui Qml Quick QuickWidgets)
+    set(YUZU_QT_COMPONENTS Core Widgets Charts Concurrent Gui Qml Quick QuickWidgets QuickControls2)
     if (YUZU_QT_UI_TESTS)
         list(APPEND YUZU_QT_COMPONENTS Test)
     endif()

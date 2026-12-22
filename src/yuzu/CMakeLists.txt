@@ -13,7 +13,7 @@ if (YUZU_USE_BUNDLED_QT AND LINUX)
     set(CMAKE_BUILD_RPATH "${CMAKE_BINARY_DIR}/bin/lib/")
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Qml Quick QuickWidgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Qml Quick QuickWidgets QuickControls2)
 
 add_executable(yuzu
     Info.plist
@@ -43,7 +43,6 @@ add_executable(yuzu
     configuration/configure.ui
     configuration/configure_applets.cpp
     configuration/configure_applets.h
-    configuration/configure_applets.ui
     configuration/configure_audio.cpp
     configuration/configure_audio.h
     configuration/configure_audio.ui
@@ -52,7 +51,6 @@ add_executable(yuzu
     configuration/configure_camera.ui
     configuration/configure_cpu.cpp
     configuration/configure_cpu.h
-    configuration/configure_cpu.ui
     configuration/configure_debug.cpp
     configuration/configure_debug.h
     configuration/configure_debug.ui
@@ -79,14 +77,26 @@ add_executable(yuzu
     configuration/configure_frame_generation.h
     configuration/configure_graphics_advanced.cpp
     configuration/configure_graphics_advanced.h
-    configuration/configure_graphics_advanced.ui
     configuration/configure_graphics_extensions.cpp
     configuration/configure_graphics_extensions.h
-    configuration/configure_graphics_extensions.ui
     configuration/configure_performance.cpp
     configuration/configure_performance.h
     configuration/configure_search.cpp
     configuration/configure_search.h
+    configuration/qml_tab.cpp
+    configuration/qml_tab.h
+    configuration/setting_row.cpp
+    configuration/setting_row.h
+    configuration/settings_theme.cpp
+    configuration/settings_theme.h
+    qml/ConfigureApplets.qml
+    qml/ConfigureCpu.qml
+    qml/ConfigureFrameGeneration.qml
+    qml/ConfigureGraphicsAdvanced.qml
+    qml/ConfigureGraphicsExtensions.qml
+    qml/SettingRow.qml
+    qml/SettingsCard.qml
+    qml/SettingsPage.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
     configuration/configure_hotkeys.cpp
@@ -462,7 +472,7 @@ if (ENABLE_MCP_SERVER)
     target_compile_definitions(yuzu PRIVATE YUZU_ENABLE_MCP)
 endif()
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
-target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::Charts Qt6::Concurrent)
+target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Charts Qt6::Concurrent)
 target_link_libraries(yuzu PRIVATE ZLIB::ZLIB)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (UNIX AND NOT APPLE)
@@ -500,7 +510,7 @@ if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
         if (MINGW)
             set(YUZU_WINDEPLOYQT_EXTRA_ARGS --exclude-plugins qglib)
         endif()
-        add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "$<TARGET_FILE:yuzu>" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 1 ${YUZU_WINDEPLOYQT_EXTRA_ARGS})
+        add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "$<TARGET_FILE:yuzu>" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 1 ${YUZU_WINDEPLOYQT_EXTRA_ARGS})
     else()
         message(WARNING "windeployqt not found: copy the Qt DLLs next to the executable yourself")
     endif()

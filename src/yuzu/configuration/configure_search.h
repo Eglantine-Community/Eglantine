@@ -44,7 +44,7 @@ public:
     ~SettingsSearch() override;
 
     void SetPages(std::vector<Page> pages);
-    void SetActivateHandler(std::function<void(int, int, QWidget*)> handler);
+    void SetActivateHandler(std::function<void(int, int, QObject*)> handler);
     void SetPalette(const QPalette& palette);
 
     [[nodiscard]] QString query() const {
@@ -98,7 +98,7 @@ private:
     struct Entry {
         int category = 0;
         int tab = 0;
-        QPointer<QWidget> target;
+        QPointer<QObject> target;
         QString title;
         QString path;
         QString title_lower;
@@ -112,7 +112,7 @@ private:
     std::vector<Page> pages_;
     std::vector<Entry> entries_;
     std::vector<Entry> results_;
-    std::function<void(int, int, QWidget*)> activate_handler_;
+    std::function<void(int, int, QObject*)> activate_handler_;
     QVariantList result_list_;
     QString query_;
     bool results_visible_ = false;

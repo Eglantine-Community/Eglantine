@@ -14,6 +14,7 @@
 #include <QStringList>
 #include <QWidget>
 
+#include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
 
 namespace {
@@ -57,7 +58,7 @@ void SettingsSearch::SetPages(std::vector<Page> pages) {
     RebuildResults();
 }
 
-void SettingsSearch::SetActivateHandler(std::function<void(int, int, QWidget*)> handler) {
+void SettingsSearch::SetActivateHandler(std::function<void(int, int, QObject*)> handler) {
     activate_handler_ = std::move(handler);
 }
 
@@ -101,6 +102,27 @@ void SettingsSearch::BuildIndex() {
                 (title + QLatin1Char(' ') + description + QLatin1Char(' ') + path).toLower();
             entries_.push_back(std::move(entry));
         };
+        const auto add_row = [&](QString title, const QString& description, QObject* target,
+                                 const QString& group) {
+            title = CleanText(title);
+            if (title.isEmpty() || title.size() > 120) {
+                return;
+            }
+            QString path = base_path;
+            if (!group.isEmpty() && group.compare(page.tabName, Qt::CaseInsensitive) != 0) {
+                path += QStringLiteral(" > ") + group;
+            }
+            Entry entry;
+            entry.category = page.category;
+            entry.tab = page.tab;
+            entry.target = target;
+            entry.title = title;
+            entry.path = path;
+            entry.title_lower = title.toLower();
+            entry.search_lower =
+                (title + QLatin1Char(' ') + description + QLatin1Char(' ') + path).toLower();
+            entries_.push_back(std::move(entry));
+        };
 
         const auto shared_widgets = page.page->findChildren<ConfigurationShared::Widget*>();
         for (ConfigurationShared::Widget* widget : shared_widgets) {
@@ -119,6 +141,10 @@ void SettingsSearch::BuildIndex() {
                 }
             }
             add_entry(title, CleanText(widget->toolTip()), widget);
+        }
+        const auto rows = page.page->findChildren<ConfigurationShared::SettingRow*>();
+        for (ConfigurationShared::SettingRow* row : rows) {
+            add_row(row->searchTitle(), CleanText(row->displayToolTip()), row, row->searchGroup());
         }
     }
 }

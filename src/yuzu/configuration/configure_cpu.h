@@ -6,28 +6,29 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <vector>
-#include <QWidget>
-#include "qt_common/config/shared_translation.h"
-#include "yuzu/configuration/configuration_shared.h"
 
-class QComboBox;
+#include <QVariantList>
+
+#include "yuzu/configuration/qml_tab.h"
 
 namespace Core {
 class System;
 }
 
-namespace Ui {
-class ConfigureCpu;
-}
-
 namespace ConfigurationShared {
 class Builder;
+class SettingRow;
 }
 
-class ConfigureCpu : public ConfigurationShared::Tab {
+class ConfigureCpu : public ConfigurationShared::QmlTab {
     Q_OBJECT
+
+    Q_PROPERTY(QVariantList backendRows READ backendRows CONSTANT)
+    Q_PROPERTY(QVariantList generalRows READ generalRows CONSTANT)
+    Q_PROPERTY(bool showBackend READ showBackend CONSTANT)
 
 public:
     explicit ConfigureCpu(const Core::System& system_,
@@ -38,18 +39,15 @@ public:
     void ApplyConfiguration() override;
     void SetConfiguration() override;
 
+    [[nodiscard]] QVariantList backendRows() const;
+    [[nodiscard]] QVariantList generalRows() const;
+    [[nodiscard]] bool showBackend() const;
+
 private:
-    void changeEvent(QEvent* event) override;
-    void RetranslateUI();
-
-
     void Setup(const ConfigurationShared::Builder& builder);
 
-    std::unique_ptr<Ui::ConfigureCpu> ui;
-
     const Core::System& system;
-
-    const ConfigurationShared::ComboboxTranslationMap& combobox_translations;
-    std::vector<std::function<void(bool)>> apply_funcs{};
-
+    std::vector<std::function<void(bool)>> apply_funcs;
+    std::vector<ConfigurationShared::SettingRow*> backend_rows;
+    std::vector<ConfigurationShared::SettingRow*> general_rows;
 };
