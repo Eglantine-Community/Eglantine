@@ -1151,6 +1151,7 @@ private:
                                                    VkFormatFeatureFlags feature,
                                                    DrawPlan* copy_plan = nullptr);
     [[nodiscard]] bool GpuWritten(u64 begin, u64 bytes) const;
+    [[nodiscard]] bool InlineUpdateOverlaps(const BufferRef& ref, u64 guest, u64 bytes) const;
     [[nodiscard]] bool TexelBufferGpuWritten(const Texture& texture) const;
     [[nodiscard]] bool GpuWrittenRuns(const Texture& texture, u64 guest,
                                                u64 bytes) const;

@@ -1957,11 +1957,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                             "Draw", "a texture buffer the GPU wrote could not be viewed in its pool");
                         return false;
                     }
-                    for (const InlineUpdate& update : inline_updates) {
-                        if (update.address < guest + bytes && guest < update.address + update.size) {
-                            plan.flush_inline = true;
-                            break;
-                        }
+                    if (InlineUpdateOverlaps(ref, guest, bytes)) {
+                        plan.flush_inline = true;
                     }
                     uniform_texel_reads.push_back({ref, bytes});
                 }
@@ -2003,12 +2000,20 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 u64 bytes = 0;
                 u64 guest = 0;
                 const VkBufferView view =
-                    is_buffer ? PoolTexelBufferView(texture.get(), ref, bytes, guest,
-                                                    VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT)
-                              : VK_NULL_HANDLE;
+                    is_buffer
+                        ? PoolTexelBufferView(
+                              texture.get(), ref, bytes, guest,
+                              binding.is_atomic_target
+                                  ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT |
+                                        VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT
+                                  : VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT)
+                        : VK_NULL_HANDLE;
                 if (view == VK_NULL_HANDLE) {
                     note(DescReason::TexelBuffer);
                 } else {
+                    if (InlineUpdateOverlaps(ref, guest, bytes)) {
+                        plan.flush_inline = true;
+                    }
                     storage_texel_writes.push_back({ref, bytes});
                     storage_texel_written.emplace_back(ref.pool->address + ref.pool_offset, bytes);
                     storage_texel_written.emplace_back(guest, bytes);
@@ -2198,6 +2203,21 @@ bool DrawContext::GpuWrittenRuns(const Texture& texture, u64 guest, u64 bytes) c
             return true;
         }
         offset += length;
+    }
+    return false;
+}
+
+bool DrawContext::InlineUpdateOverlaps(const BufferRef& ref, u64 guest, u64 bytes) const {
+    for (const InlineUpdate& update : inline_updates) {
+        if (update.address < guest + bytes && guest < update.address + update.size) {
+            return true;
+        }
+        Pool* pool = nullptr;
+        u64 offset = 0;
+        if (impl.ResolveBuffer(update.address, update.size, pool, offset) && pool == ref.pool &&
+            offset < ref.pool_offset + bytes && ref.pool_offset < offset + update.size) {
+            return true;
+        }
     }
     return false;
 }
