@@ -33,6 +33,7 @@
 #include "video_core/gpu_logging/gpu_logging.h"
 
 #include "video_core/engines/fermi_2d.h"
+#include "video_core/legends_za_upscale.h"
 #include "video_core/upscaler.h"
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/framebuffer_limits.h"
@@ -1772,14 +1773,24 @@ bool UpscalesLdrStandardDepth() {
 }
 
 bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageView& input_color,
-                                          ImageView& motion_vectors, ImageView& depth,
+                                          ImageView& motion_vectors, ImageView* depth,
+                                          VkImageView depth_view,
                                           std::array<u32, 2> render_size,
                                           std::array<f32, 2> jitter,
-                                          std::array<f32, 2> motion_scale) {
-    if (!WantsTemporalUpscaleDepth()) {
+                                          std::array<f32, 2> motion_scale,
+                                          std::optional<std::array<u32, 2>> output_region) {
+    if (!WantsTemporalUpscaleDepth() || depth_view == VK_NULL_HANDLE) {
         return false;
     }
-    const VkExtent2D extent = dst_framebuffer->RenderArea();
+    const VkExtent2D full_extent = dst_framebuffer->RenderArea();
+    const VkExtent2D extent =
+        output_region
+            ? VkExtent2D{std::min(output_region->at(0), full_extent.width),
+                         std::min(output_region->at(1), full_extent.height)}
+            : full_extent;
+    if (extent.width == 0 || extent.height == 0) {
+        return false;
+    }
     const auto now = std::chrono::steady_clock::now();
     const f32 frame_time_ms =
         fsr3_last_evaluation
@@ -1788,7 +1799,8 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
     const bool reset = !fsr3_last_evaluation || frame_time_ms > 250.0f;
     fsr3_last_evaluation = now;
 #ifdef EGLANTINE_STREAMLINE
-    if (UpscaleWithDlss(dst_framebuffer, input_color, motion_vectors, depth, render_size, jitter,
+    if (depth != nullptr && !output_region &&
+        UpscaleWithDlss(dst_framebuffer, input_color, motion_vectors, *depth, render_size, jitter,
                         motion_scale, reset)) {
         return true;
     }
@@ -1815,7 +1827,8 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
     }
     static const char* const sharpen_override = std::getenv("EDEN_NX2_TEMPORAL_SHARPEN");
     const int slider = Settings::values.fsr_sharpening_slider.GetValue();
-    bool sharpen = slider < 200;
+    bool sharpen =
+        slider < 200 && Settings::GetCurrentProgramID() != VideoCommon::LegendsZA::ProgramId;
     f32 stops = static_cast<f32>(slider) / 100.0f;
     if (sharpen_override) {
         sharpen = std::string_view{sharpen_override} != "off";
@@ -1823,7 +1836,7 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
     }
     fsr3_upscaler->Upscale({
         .color = input_color.Handle(Shader::TextureType::Color2D),
-        .depth = depth.DepthView(),
+        .depth = depth_view,
         .motion_vectors = motion_vectors.Handle(Shader::TextureType::Color2D),
         .render_size = {render_size[0], render_size[1]},
         .upscale_size = extent,
@@ -1836,7 +1849,7 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
         .sharpness = 1.0f - stops / 2.0f,
     });
     DrawUpscaledOutput(dst_framebuffer, fsr3_upscaler->OutputView(), fsr3_upscaler->OutputImage(),
-                       fsr3_upscaler->PointSampler());
+                       fsr3_upscaler->PointSampler(), output_region);
     static bool logged{};
     if (!logged) {
         logged = true;
@@ -1847,8 +1860,14 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
 }
 
 void TextureCacheRuntime::DrawUpscaledOutput(Framebuffer* dst_framebuffer, VkImageView view,
-                                             VkImage output, VkSampler sampler) {
-    const VkExtent2D extent = dst_framebuffer->RenderArea();
+                                             VkImage output, VkSampler sampler,
+                                             std::optional<std::array<u32, 2>> output_region) {
+    const VkExtent2D full_extent = dst_framebuffer->RenderArea();
+    const VkExtent2D extent =
+        output_region
+            ? VkExtent2D{std::min(output_region->at(0), full_extent.width),
+                         std::min(output_region->at(1), full_extent.height)}
+            : full_extent;
     const Region2D region{
         .start = {0, 0},
         .end = {static_cast<s32>(extent.width), static_cast<s32>(extent.height)},
@@ -2048,21 +2067,111 @@ void TextureCacheRuntime::ResetTemporalHistory() {
     fsr3_last_evaluation.reset();
 }
 
+VkImageView TextureCacheRuntime::DummyDepthView() {
+    if (!dummy_depth_view) {
+        dummy_depth_image = memory_allocator.CreateImage(VkImageCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .imageType = VK_IMAGE_TYPE_2D,
+            .format = VK_FORMAT_R32_SFLOAT,
+            .extent = {1, 1, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .tiling = VK_IMAGE_TILING_OPTIMAL,
+            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = 0,
+            .pQueueFamilyIndices = nullptr,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        });
+        dummy_depth_view = device.GetLogical().CreateImageView(VkImageViewCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .image = *dummy_depth_image,
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = VK_FORMAT_R32_SFLOAT,
+            .components{},
+            .subresourceRange{
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        });
+        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.Record([image = *dummy_depth_image](vk::CommandBuffer cmdbuf) {
+            const VkImageMemoryBarrier to_general{
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = 0,
+                .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = image,
+                .subresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            };
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0, {}, {}, to_general);
+            const VkClearColorValue value{};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            cmdbuf.ClearColorImage(image, VK_IMAGE_LAYOUT_GENERAL, value, range);
+            const VkImageMemoryBarrier to_read{
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+                .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = image,
+                .subresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            };
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, {}, {}, to_read);
+        });
+    }
+    return *dummy_depth_view;
+}
+
 bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageView& dst,
                                           ImageView& input_color, ImageView& motion_vectors,
                                           ImageView* depth, std::array<u32, 2> render_size,
                                           std::array<f32, 2> jitter,
-                                          std::array<f32, 2> motion_scale) {
+                                          std::array<f32, 2> motion_scale, bool use_history,
+                                          std::optional<std::array<u32, 2>> output_region) {
     if (dst.Samples() != VK_SAMPLE_COUNT_1_BIT || ImageAspectMask(dst.format) != VK_IMAGE_ASPECT_COLOR_BIT) {
         return false;
     }
-    if (depth && UpscaleWithFsr3(dst_framebuffer, input_color, motion_vectors, *depth, render_size,
-                                 jitter, motion_scale)) {
-        return true;
+    if (use_history) {
+        VkImageView depth_view = depth != nullptr ? depth->DepthView() : VK_NULL_HANDLE;
+        if (depth_view == VK_NULL_HANDLE &&
+            (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId ||
+             VideoCore::Upscaler::Effective() == Settings::Upscaler::Fsr)) {
+            depth_view = DummyDepthView();
+        }
+        if (UpscaleWithFsr3(dst_framebuffer, input_color, motion_vectors, depth, depth_view,
+                            render_size, jitter, motion_scale, output_region)) {
+            return true;
+        }
     }
     const VkFormat format =
         MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, dst.format).format;
     const VkExtent2D extent = dst_framebuffer->RenderArea();
+    VkExtent2D output_extent = extent;
+    if (output_region) {
+        output_extent = VkExtent2D{std::min(output_region->at(0), extent.width),
+                                   std::min(output_region->at(1), extent.height)};
+        if (output_extent.width == 0 || output_extent.height == 0) {
+            return false;
+        }
+    }
     constexpr VkFormat history_format = VK_FORMAT_R16G16B16A16_SFLOAT;
     bool reset = std::exchange(temporal_history_stale, false);
     bool fresh_images = false;
@@ -2110,11 +2219,17 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
         temporal_history.current = 0;
         temporal_history.format = format;
         temporal_history.extent = extent;
+        temporal_history.content_size = output_extent;
         reset = true;
         fresh_images = true;
         LOG_INFO(Render_Vulkan, "Temporal upscale into {}x{} (format {})", extent.width, extent.height,
                  static_cast<u32>(format));
     }
+    const VkExtent2D history_size =
+        (reset || temporal_history.content_size.width == 0 ||
+         temporal_history.content_size.height == 0)
+            ? output_extent
+            : temporal_history.content_size;
 
     const size_t read_index = temporal_history.current;
     const size_t write_index = read_index ^ 1;
@@ -2164,7 +2279,7 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
     }
     const Region2D dst_region{
         .start = {0, 0},
-        .end = {static_cast<s32>(extent.width), static_cast<s32>(extent.height)},
+        .end = {static_cast<s32>(output_extent.width), static_cast<s32>(output_extent.height)},
     };
     const auto tuned = [](const char* name, f32 fallback) {
         const char* value = std::getenv(name);
@@ -2175,14 +2290,19 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
     static const f32 clip_width = tuned("EDEN_NX2_TEMPORAL_CLIP", 1.5f);
     static const f32 clip_motion = tuned("EDEN_NX2_TEMPORAL_CLIP_MOTION", 1.0f);
     static const f32 kernel_motion = tuned("EDEN_NX2_TEMPORAL_KERNEL_MOTION", 1.0f);
+    const bool spatial_only =
+        Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId;
     blit_image_helper.TemporalUpscale(dst_framebuffer, input_color, motion_vectors,
                                       *temporal_history.views[read_index],
                                       *temporal_history.views[write_index], dst_region, jitter,
-                                      motion_scale, reset ? 1.0f : current_weight, kernel_scale,
-                                      clip_width, clip_motion, kernel_motion);
+                                      motion_scale, (reset || spatial_only) ? 1.0f : current_weight,
+                                      kernel_scale, clip_width, clip_motion, kernel_motion,
+                                      render_size, {output_extent.width, output_extent.height},
+                                      {history_size.width, history_size.height});
     static const char* const sharpen_override = std::getenv("EDEN_NX2_TEMPORAL_SHARPEN");
     const int slider = Settings::values.fsr_sharpening_slider.GetValue();
-    bool sharpen = slider < 200;
+    bool sharpen =
+        slider < 200 && Settings::GetCurrentProgramID() != VideoCommon::LegendsZA::ProgramId;
     f32 sharpness = static_cast<f32>(slider) / 100.0f;
     if (sharpen_override) {
         sharpen = std::string_view{sharpen_override} != "off";
@@ -2229,6 +2349,7 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
                                           dst_region, sharpness);
     }
     temporal_history.current = write_index;
+    temporal_history.content_size = output_extent;
     return true;
 }
 

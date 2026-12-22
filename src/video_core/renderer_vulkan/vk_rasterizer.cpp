@@ -2572,10 +2572,15 @@ void RasterizerVulkan::DispatchCompute() {
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute pipeline unavailable");
         return;
     }
-    if (kepler_compute->IsNativeMode() &&
-        kepler_compute->ProcessOcarinaUpscale(Settings::GetCurrentProgramID(), native_key,
-                                              pipeline->ShaderHash())) {
-        return;
+    if (kepler_compute->IsNativeMode()) {
+        const u64 program_id = Settings::GetCurrentProgramID();
+        if (kepler_compute->ProcessLegendsZA(program_id, native_key)) {
+            return;
+        }
+        if (kepler_compute->ProcessOcarinaUpscale(program_id, native_key,
+                                                  pipeline->ShaderHash())) {
+            return;
+        }
     }
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
     texture_cache.EndDepthFeedback();
@@ -3453,9 +3458,12 @@ void RasterizerVulkan::ResetTemporalUpscaleHistory() {
 bool RasterizerVulkan::AccelerateTemporalUpscale(
     const Tegra::Engines::Fermi2D::Surface& src, const Tegra::Engines::Fermi2D::Surface& dst,
     const Tegra::Engines::Fermi2D::Surface& motion_vectors, const Tegra::Texture::TICEntry* depth,
-    std::array<f32, 2> jitter, std::array<f32, 2> motion_scale) {
+    std::array<f32, 2> jitter, std::array<f32, 2> motion_scale, bool use_history,
+    std::optional<std::array<u32, 2>> render_region,
+    std::optional<std::array<u32, 2>> output_region) {
     std::scoped_lock lock{texture_cache.mutex};
-    return texture_cache.TemporalUpscale(dst, src, motion_vectors, depth, jitter, motion_scale);
+    return texture_cache.TemporalUpscale(dst, src, motion_vectors, depth, jitter, motion_scale,
+                                         use_history, render_region, output_region);
 }
 
 void RasterizerVulkan::NoteCameraMotionDraw() {

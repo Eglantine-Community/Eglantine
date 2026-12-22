@@ -23,6 +23,7 @@
 #ifdef EGLANTINE_STREAMLINE
 #include "video_core/renderer_vulkan/nvn/nvn_game_dlss.h"
 #endif
+#include "video_core/legends_za_upscale.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/surface.h"
@@ -580,7 +581,8 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
 
     static const char* const sharpen_override = std::getenv("EDEN_NX2_TEMPORAL_SHARPEN");
     const int slider = Settings::values.fsr_sharpening_slider.GetValue();
-    bool sharpen = slider < 200;
+    bool sharpen = slider < 200 &&
+                   Settings::GetCurrentProgramID() != VideoCommon::LegendsZA::ProgramId;
     f32 stops = static_cast<f32>(slider) / 100.0f;
     if (sharpen_override != nullptr && *sharpen_override != '\0') {
         sharpen = std::string_view{sharpen_override} != "off";
@@ -1491,6 +1493,12 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
     job.jitter[1] = p.jitter[1] * input_pixels;
     job.motion_scale[0] = p.motion_scale[0] * motion_pixels / static_cast<f32>(job.motion_width);
     job.motion_scale[1] = p.motion_scale[1] * motion_pixels / static_cast<f32>(job.motion_height);
+    if (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId) {
+        const auto scale =
+            VideoCommon::LegendsZA::MotionScale(job.motion_width, job.motion_height);
+        job.motion_scale[0] = scale[0] * motion_pixels;
+        job.motion_scale[1] = scale[1] * motion_pixels;
+    }
     job.pre_exposure = p.pre_exposure;
     job.reset = p.history_reset != 0;
     job.depth_inverted = (p.flags & VC::DLSS_FLAG_DEPTH_INVERTED) != 0;

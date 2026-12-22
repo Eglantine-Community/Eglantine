@@ -11,6 +11,7 @@
 #include <atomic>
 #include <bit>
 #include <bitset>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <optional>
@@ -35,6 +36,7 @@
 #include "video_core/texture_cache/texture_cache_base.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/native_upscale.h"
+#include "video_core/legends_za_upscale.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/game_dlss_status.h"
 #include "video_core/memory_manager.h"
@@ -819,11 +821,17 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
             ++dlss_chain.rejected;
             return output_pass ? FinishDlssEvaluation() : false;
         }
-        if (rejected->second.matrix_multiply && rejected->second.upscale_failures < 2) {
-            if (UpscaleInsteadOfNativeProgram()) {
+        if (rejected->second.matrix_multiply) {
+            if (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId &&
+                TryLegendsZAUpscale()) {
                 return true;
             }
-            ++rejected->second.upscale_failures;
+            if (rejected->second.upscale_failures < 2) {
+                if (UpscaleInsteadOfNativeProgram()) {
+                    return true;
+                }
+                ++rejected->second.upscale_failures;
+            }
         }
         if (output_pass) {
             return FinishDlssEvaluation();
@@ -852,6 +860,10 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
             ++dlss_chain.rejected;
         } else if (matrix_multiply) {
             DescribeNativeResources(qmd);
+            if (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId &&
+                TryLegendsZAUpscale()) {
+                return true;
+            }
             if (CopySceneForStarFoxCutsceneNetwork()) {
                 return true;
             }
@@ -1069,6 +1081,227 @@ bool KeplerCompute::FinishDlssEvaluation() {
         return false;
     }
     return UpscaleInsteadOfNativeProgram();
+}
+
+bool KeplerCompute::ProcessLegendsZA(u64 program_id, u64 native_key) {
+    namespace ZA = VideoCommon::LegendsZA;
+    if (program_id != ZA::ProgramId) {
+        return false;
+    }
+    if (native_key == ZA::PrepassKey) {
+        CaptureLegendsZAInputs();
+        return false;
+    }
+    if (native_key == ZA::OutputKey) {
+        (void)TryLegendsZAUpscale();
+        return true;
+    }
+    return false;
+}
+
+void KeplerCompute::CaptureLegendsZAInputs() {
+    namespace ZA = VideoCommon::LegendsZA;
+    legends_za.jitter.reset();
+    legends_za.motion.reset();
+    legends_za.depth.reset();
+    const auto& cb = launch_description.const_buffer_config[0];
+    if (!(launch_description.const_buffer_enable_mask & 1) || cb.size.Value() < 0x288 ||
+        !memory_manager.IsFullyMappedRange(cb.Address(), 0x288)) {
+        return;
+    }
+    const auto word = [&](u32 offset) { return memory_manager.Read<u32>(cb.Address() + offset); };
+    const std::array<u32, 2> output_size{word(0x160), word(0x164)};
+    const u32 width = word(0x188) + 1;
+    const u32 height = word(0x18c) + 1;
+    if (!ZA::ValidOutputSize(output_size[0], output_size[1]) ||
+        !ZA::ValidRegion(width, height, output_size[0], output_size[1])) {
+        return;
+    }
+    const auto image = [&](u32 offset) -> std::optional<Texture::TICEntry> {
+        if (offset + sizeof(u32) > cb.size.Value()) {
+            return std::nullopt;
+        }
+        const u32 index = memory_manager.Read<u32>(cb.Address() + offset) & 0xfffff;
+        if (index == 0 || index > regs.tic.limit) {
+            return std::nullopt;
+        }
+        return GetTICEntry(index);
+    };
+    const auto color = image(ZA::PrepassColorOffset);
+    if (!color) {
+        return;
+    }
+    const std::array<f32, 2> offset{
+        std::bit_cast<f32>(word(ZA::JitterOffset)),
+        std::bit_cast<f32>(word(ZA::JitterOffset + 4))};
+    if (!std::isfinite(offset[0]) || !std::isfinite(offset[1]) ||
+        std::abs(offset[0]) > 1.0f || std::abs(offset[1]) > 1.0f) {
+        return;
+    }
+    legends_za.jitter =
+        LegendsZAState::Jitter{color->Address(), width, height, offset, output_size};
+    legends_za.motion = image(ZA::PrepassMotionOffset);
+    legends_za.depth = image(ZA::PrepassDepthOffset);
+}
+
+bool KeplerCompute::TryLegendsZAUpscale() {
+    namespace ZA = VideoCommon::LegendsZA;
+    const auto& cb = launch_description.const_buffer_config[0];
+    constexpr u32 needed = ZA::RenderLastColumnOffset + 4;
+    if (!(launch_description.const_buffer_enable_mask & 1) || cb.size.Value() < needed ||
+        !memory_manager.IsFullyMappedRange(cb.Address(), needed)) {
+        return false;
+    }
+    const auto word = [&](u32 offset) { return memory_manager.Read<u32>(cb.Address() + offset); };
+    const std::array<u32, 2> last_pixel{word(ZA::RenderLastColumnOffset),
+                                        word(ZA::RenderLastRowOffset)};
+    const std::array<u32, 2> output_region{word(0x35c), word(0x358)};
+    const std::array<f32, 2> output_jitter{std::bit_cast<f32>(word(0x388)),
+                                           std::bit_cast<f32>(word(0x38c))};
+    if (!ZA::ValidOutputSize(output_region[0], output_region[1])) {
+        return false;
+    }
+    const auto image = [&](u32 offset) -> std::optional<Texture::TICEntry> {
+        if (offset + sizeof(u32) > cb.size.Value()) {
+            return std::nullopt;
+        }
+        const u32 index = memory_manager.Read<u32>(cb.Address() + offset) & 0xfffff;
+        if (index == 0 || index > regs.tic.limit) {
+            return std::nullopt;
+        }
+        return GetTICEntry(index);
+    };
+    const auto input = image(ZA::OutputColorInputOffset);
+    const auto output = image(ZA::OutputColorOffset);
+    const auto plain = [](const Texture::TICEntry& tic) {
+        return (tic.texture_type == Texture::TextureType::Texture2D ||
+                tic.texture_type == Texture::TextureType::Texture2DNoMipmap) &&
+               tic.IsBlockLinear() && tic.Depth() == 1 && tic.BaseLayer() == 0 &&
+               tic.max_mip_level == 0 && tic.Address() != 0;
+    };
+    const auto input_format = [&](const Texture::TICEntry& tic)
+        -> std::optional<Tegra::RenderTargetFormat> {
+        if (tic.format == Texture::TextureFormat::B10G11R11) {
+            return Tegra::RenderTargetFormat::B10G11R11_FLOAT;
+        }
+        if (tic.format == Texture::TextureFormat::R16G16B16A16) {
+            return Tegra::RenderTargetFormat::R16G16B16A16_FLOAT;
+        }
+        return std::nullopt;
+    };
+    if (!input || !output || !plain(*input) || !plain(*output) ||
+        output->format != Texture::TextureFormat::B10G11R11 || !input_format(*input) ||
+        output_region[0] > output->Width() || output_region[1] > output->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> region{last_pixel[0] + 1, last_pixel[1] + 1};
+    if (region[0] == 0 || region[1] == 0 || region[0] > input->Width() ||
+        region[1] > input->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> render_size =
+        legends_za.jitter ? legends_za.jitter->output_size : std::array<u32, 2>{};
+    std::array<u32, 2> input_region{region[0], region[1]};
+    if (render_size[0] != 0 && render_size[1] != 0 &&
+        (render_size[0] != input->Width() || render_size[1] != input->Height())) {
+        const auto scale = [&](u32 value, u32 input_extent, u32 render_extent) {
+            return std::max<u32>(1, static_cast<u32>((u64{value} * input_extent + render_extent - 1) /
+                                                    render_extent));
+        };
+        input_region = {scale(region[0], input->Width(), render_size[0]),
+                        scale(region[1], input->Height(), render_size[1])};
+    }
+    if (input_region[0] > input->Width() || input_region[1] > input->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> upscale_region{output->Width(), output->Height()};
+    const auto surface = [](const Texture::TICEntry& tic, Tegra::RenderTargetFormat format) {
+        Fermi2D::Surface result{};
+        result.format = format;
+        result.linear = Fermi2D::MemoryLayout::BlockLinear;
+        result.block_width.Assign(tic.block_width);
+        result.block_height.Assign(tic.block_height);
+        result.block_depth.Assign(tic.block_depth);
+        result.depth = 1;
+        result.width = tic.Width();
+        result.height = tic.Height();
+        result.addr_upper = static_cast<u32>(tic.Address() >> 32);
+        result.addr_lower = static_cast<u32>(tic.Address());
+        return result;
+    };
+    const auto in_format = *input_format(*input);
+    bool applied = false;
+    bool temporal = false;
+    if (legends_za.jitter && legends_za.motion) {
+        const auto& captured = *legends_za.jitter;
+        const auto& motion = *legends_za.motion;
+        const auto depth = legends_za.depth ? &*legends_za.depth : nullptr;
+        const bool depth_valid =
+            depth != nullptr && plain(*depth) && depth->format == Texture::TextureFormat::Z32 &&
+            depth->Address() != input->Address() && depth->Address() != output->Address() &&
+            depth->Address() != motion.Address() && depth->Width() == input->Width() &&
+            depth->Height() == input->Height();
+        const std::array<u32, 2> captured_region{captured.width, captured.height};
+        if (captured_region == region && captured.color == input->Address() &&
+            ZA::MatchesOutput(region, captured.offset, last_pixel, output_region, output_jitter) &&
+            plain(motion) && motion.format == Texture::TextureFormat::R16G16 &&
+            motion.Address() != input->Address() && motion.Address() != output->Address() &&
+            input->Address() != output->Address() && motion.Width() >= input_region[0] &&
+            motion.Height() >= input_region[1]) {
+            std::array<f32, 2> jitter = captured.offset;
+            if (input_region[0] != region[0] || input_region[1] != region[1]) {
+                jitter[0] *= static_cast<f32>(input_region[0]) / static_cast<f32>(region[0]);
+                jitter[1] *= static_cast<f32>(input_region[1]) / static_cast<f32>(region[1]);
+            }
+            applied = rasterizer->AccelerateTemporalUpscale(
+                surface(*input, in_format),
+                surface(*output, Tegra::RenderTargetFormat::B10G11R11_FLOAT),
+                surface(motion, Tegra::RenderTargetFormat::R16G16_FLOAT),
+                depth_valid ? depth : nullptr, jitter,
+                ZA::MotionScale(input_region[0], input_region[1]), true, input_region,
+                upscale_region);
+            temporal = applied;
+        }
+    }
+    if (!applied) {
+        const Fermi2D::Config config{
+            .operation = Fermi2D::Operation::SrcCopy,
+            .filter = Fermi2D::Filter::Bilinear,
+            .must_accelerate = true,
+            .dst_x0 = 0,
+            .dst_y0 = 0,
+            .dst_x1 = static_cast<s32>(upscale_region[0]),
+            .dst_y1 = static_cast<s32>(upscale_region[1]),
+            .src_x0 = 0,
+            .src_y0 = 0,
+            .src_x1 = static_cast<s32>(input_region[0]),
+            .src_y1 = static_cast<s32>(input_region[1]),
+        };
+        applied = rasterizer->AccelerateSurfaceCopy(
+            surface(*input, in_format),
+            surface(*output, Tegra::RenderTargetFormat::B10G11R11_FLOAT), config);
+    }
+    static std::array<u32, 10> logged{};
+    const std::array<u32, 10> state{input->Width(), input->Height(), input_region[0],
+                                    input_region[1], output->Width(), output->Height(),
+                                    upscale_region[0], upscale_region[1],
+                                    legends_za.motion ? legends_za.motion->Width() : 0U,
+                                    legends_za.motion ? legends_za.motion->Height() : 0U};
+    if (logged != state) {
+        logged = state;
+        LOG_INFO(HW_GPU,
+                 "Legends ZA upscale: input {}x{} region {}x{} motion {}x{} -> output {}x{} "
+                 "region {}x{} {} applied={}",
+                 input->Width(), input->Height(), input_region[0], input_region[1], state[8],
+                 state[9], output->Width(), output->Height(), upscale_region[0],
+                 upscale_region[1], temporal ? "temporal" : "blit", applied);
+    }
+    if (applied) {
+        legends_za.jitter.reset();
+        legends_za.motion.reset();
+        legends_za.depth.reset();
+    }
+    return applied;
 }
 
 bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 shader_hash) {

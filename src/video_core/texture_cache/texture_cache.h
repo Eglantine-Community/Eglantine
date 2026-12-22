@@ -2241,7 +2241,10 @@ bool TextureCache<P>::TemporalUpscale(const Tegra::Engines::Fermi2D::Surface& ds
                                       const Tegra::Engines::Fermi2D::Surface& src,
                                       const Tegra::Engines::Fermi2D::Surface& motion_vectors,
                                       const Tegra::Texture::TICEntry* depth,
-                                      std::array<f32, 2> jitter, std::array<f32, 2> motion_scale) {
+                                      std::array<f32, 2> jitter, std::array<f32, 2> motion_scale,
+                                      bool use_history,
+                                      std::optional<std::array<u32, 2>> render_region,
+                                      std::optional<std::array<u32, 2>> output_region) {
     if constexpr (FRAMEBUFFER_BLITS) {
         return false;
     } else {
@@ -2262,12 +2265,13 @@ bool TextureCache<P>::TemporalUpscale(const Tegra::Engines::Fermi2D::Surface& ds
         if (!result) {
             return false;
         }
-        const ImageInfo motion_info(motion_vectors);
+        const auto& motion_surface = use_history ? motion_vectors : src;
+        const ImageInfo motion_info(motion_surface);
         has_deleted_images = false;
         const ImageId motion_id =
-            FindOrInsertImage(motion_info, motion_vectors.Address(), RelaxedOptions{});
+            FindOrInsertImage(motion_info, motion_surface.Address(), RelaxedOptions{});
         ImageId depth_id{};
-        if (depth && motion_id && runtime.WantsTemporalUpscaleDepth()) {
+        if (use_history && depth && motion_id && runtime.WantsTemporalUpscaleDepth()) {
             depth_id = FindOrInsertImage(ImageInfo(*depth), depth->Address(), RelaxedOptions{});
         }
         if (has_deleted_images || !motion_id) {
@@ -2307,10 +2311,13 @@ bool TextureCache<P>::TemporalUpscale(const Tegra::Engines::Fermi2D::Surface& ds
             depth_id = {};
         }
         const Extent3D src_size = slot_images[src_id].info.size;
+        const std::array<u32, 2> guest_size =
+            render_region.value_or(std::array{src_size.width, src_size.height});
         const std::array<u32, 2> render_size =
-            rescaled(src_id) ? std::array{Settings::values.resolution_info.ScaleUp(src_size.width),
-                                          Settings::values.resolution_info.ScaleUp(src_size.height)}
-                             : std::array{src_size.width, src_size.height};
+            rescaled(src_id)
+                ? std::array{Settings::values.resolution_info.ScaleUp(guest_size[0]),
+                             Settings::values.resolution_info.ScaleUp(guest_size[1])}
+                : guest_size;
         if (rescaled(src_id)) {
             const f32 factor = Settings::values.resolution_info.up_factor;
             jitter = {jitter[0] * factor, jitter[1] * factor};
@@ -2326,7 +2333,7 @@ bool TextureCache<P>::TemporalUpscale(const Tegra::Engines::Fermi2D::Surface& ds
             return RenderTargetFromImage(id, ImageViewInfo(ImageViewType::e2D, format, range));
         };
         const auto src_view = view(src_id, src, result->src_format);
-        const auto motion_view = view(motion_id, motion_vectors, motion_info.format);
+        const auto motion_view = view(motion_id, motion_surface, motion_info.format);
         const auto dst_view = view(dst_id, dst, result->dst_format);
         if (!src_view || !motion_view || !dst_view) {
             return false;
@@ -2345,7 +2352,8 @@ bool TextureCache<P>::TemporalUpscale(const Tegra::Engines::Fermi2D::Surface& ds
                                        slot_image_views[src_view->second],
                                        slot_image_views[motion_view->second],
                                        depth_view ? &slot_image_views[depth_view] : nullptr,
-                                       render_size, jitter, motion_scale);
+                                       render_size, jitter, motion_scale, use_history,
+                                       output_region);
     }
 }
 
