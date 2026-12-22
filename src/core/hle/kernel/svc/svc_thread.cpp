@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "common/scope_exit.h"
+#include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_hardware_timer.h"
@@ -18,9 +19,17 @@
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/svc.h"
+#include "core/hle/kernel/yield_backoff.h"
 
 namespace Kernel::Svc {
 namespace {
+
+void BackOffAfterNoOpYields(KernelCore& kernel, bool no_op_yield) {
+    thread_local YieldBackoff backoff;
+    if (backoff.Note(no_op_yield, GetCurrentThreadPointer(kernel))) {
+        std::this_thread::sleep_for(YieldBackoff::NoOpYieldBackoff);
+    }
+}
 
 constexpr bool IsValidVirtualCoreId(int32_t core_id) {
     return (0 <= core_id && core_id < static_cast<int32_t>(Core::Hardware::NUM_CPU_CORES));
@@ -149,13 +158,21 @@ void SleepThread(Core::System& system, s64 ns) {
         }
 
         static_cast<void>(GetCurrentThread(kernel).Sleep(kernel, timeout));
-    } else if (yield_type == Svc::YieldType::WithoutCoreMigration) {
-        KScheduler::YieldWithoutCoreMigration(kernel);
+        return;
+    }
+
+    bool no_op_yield;
+    if (yield_type == Svc::YieldType::WithoutCoreMigration) {
+        no_op_yield = KScheduler::YieldWithoutCoreMigration(kernel);
     } else if (yield_type == Svc::YieldType::WithCoreMigration) {
-        KScheduler::YieldWithCoreMigration(kernel);
+        no_op_yield = KScheduler::YieldWithCoreMigration(kernel);
     } else if (yield_type == Svc::YieldType::ToAnyThread) {
-        KScheduler::YieldToAnyThread(kernel);
+        no_op_yield = KScheduler::YieldToAnyThread(kernel);
     } else {
+        return;
+    }
+    if (Settings::values.yield_backoff.GetValue() && kernel.IsMulticore()) {
+        BackOffAfterNoOpYields(kernel, no_op_yield);
     }
 }
 
