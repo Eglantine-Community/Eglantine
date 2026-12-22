@@ -338,16 +338,28 @@ struct NpadStyleTag {
         BitField<30, 1, u32> system;
     };
 
-    [[nodiscard]] bool SupportsJoyDual() const noexcept {
-        return joycon_dual != 0 || joycon_dual_2 != 0;
+    [[nodiscard]] constexpr bool RequestsJoyDual2() const noexcept {
+        return raw != NpadStyleSet::All && True(raw & NpadStyleSet::JoyDual2);
     }
 
-    [[nodiscard]] bool SupportsJoyLeft() const noexcept {
-        return joycon_left != 0 || joycon_left_2 != 0;
+    [[nodiscard]] constexpr bool RequestsJoyLeft2() const noexcept {
+        return raw != NpadStyleSet::All && True(raw & NpadStyleSet::JoyLeft2);
     }
 
-    [[nodiscard]] bool SupportsJoyRight() const noexcept {
-        return joycon_right != 0 || joycon_right_2 != 0;
+    [[nodiscard]] constexpr bool RequestsJoyRight2() const noexcept {
+        return raw != NpadStyleSet::All && True(raw & NpadStyleSet::JoyRight2);
+    }
+
+    [[nodiscard]] constexpr bool SupportsJoyDual() const noexcept {
+        return True(raw & NpadStyleSet::JoyDual) || RequestsJoyDual2();
+    }
+
+    [[nodiscard]] constexpr bool SupportsJoyLeft() const noexcept {
+        return True(raw & NpadStyleSet::JoyLeft) || RequestsJoyLeft2();
+    }
+
+    [[nodiscard]] constexpr bool SupportsJoyRight() const noexcept {
+        return True(raw & NpadStyleSet::JoyRight) || RequestsJoyRight2();
     }
 };
 static_assert(sizeof(NpadStyleTag) == 4, "NpadStyleTag is an invalid size");
