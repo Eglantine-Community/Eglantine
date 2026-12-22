@@ -12,6 +12,8 @@
 #include <array>
 #include <bit>
 #include <optional>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <sirit/sirit.h>
@@ -198,7 +200,7 @@ struct BindlessBlockCache {
 class EmitContext final : public Sirit::Module {
 public:
     explicit EmitContext(const Profile& profile, const RuntimeInfo& runtime_info,
-                         IR::Program& program, Bindings& binding);
+                         IR::Program& program, Bindings& binding, bool vulkan_memory_model);
     ~EmitContext();
 
     Id AddLabel(Id label) {
@@ -212,6 +214,12 @@ public:
     }
 
     [[nodiscard]] Id Def(const IR::Value& value);
+
+    [[nodiscard]] Id LoadShared(Id result_type, Id pointer);
+    void StoreShared(Id pointer, Id object);
+    [[nodiscard]] std::array<Sirit::MemoryAccessLiteral, 2> SharedMemoryAccess(
+        spv::MemoryAccessMask availability);
+    [[nodiscard]] Id BarrierSemantics(spv::MemorySemanticsMask semantics);
 
     [[nodiscard]] Id BitOffset8(const IR::Value& offset);
     [[nodiscard]] Id BitOffset16(const IR::Value& offset);
@@ -276,6 +284,7 @@ public:
     std::optional<EmitError> error;
     const Profile& profile;
     const RuntimeInfo& runtime_info;
+    const bool vulkan_memory_model;
     Stage stage{};
 
     Id void_id{};
@@ -453,6 +462,15 @@ public:
 
     std::array<Id, 2> software_matrix_functions{};
     std::optional<CooperativeHmmaTypes> cooperative_hmma;
+    std::optional<u32> tensor_scratch_word;
+    Id tensor_subgroup_id{};
+    std::unordered_set<const IR::Inst*> hmma_chained_results;
+    std::unordered_map<const IR::Inst*, Id> hmma_result_matrices;
+    std::unordered_map<const IR::Inst*, std::array<const IR::Inst*, 2>> hmma_operand_sources;
+    std::unordered_map<const IR::Inst*, std::array<Id, 2>> hmma_operand_matrices;
+    std::unordered_map<const IR::Inst*, const IR::Inst*> hmma_pairs;
+    std::unordered_map<const IR::Inst*, Id> hmma_paired_results;
+    std::unordered_set<const IR::Inst*> hmma_pair_seconds;
     std::vector<Id> interfaces;
     std::vector<std::pair<u32, spv::Op>> opcode_rewrites;
 

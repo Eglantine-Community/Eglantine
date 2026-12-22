@@ -270,8 +270,12 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(profile.min_ssbo_alignment);
     buf.Add(profile.max_user_clip_distances);
     buf.Add(profile.support_raw_global_memory);
+    buf.Add(profile.max_compute_shared_memory_size);
     if (profile.support_cooperative_hmma) {
         buf.Add(profile.support_cooperative_hmma);
+    }
+    if (profile.support_cooperative_hmma_16x16x16) {
+        buf.Add(profile.support_cooperative_hmma_16x16x16);
     }
     if (profile.mesh_global_load_output_parameters) {
         buf.Add(profile.mesh_global_load_output_parameters);

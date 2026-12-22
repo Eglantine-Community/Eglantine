@@ -9,11 +9,19 @@
 
 #pragma once
 
+#include <array>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <sirit/sirit.h>
 
 #include "common/common_types.h"
+
+namespace Shader {
+struct Profile;
+}
 
 namespace Shader::IR {
 enum class Attribute : u64;
@@ -650,6 +658,17 @@ Id EmitDPdyFine(EmitContext& ctx, Id op_a);
 Id EmitDPdxCoarse(EmitContext& ctx, Id op_a);
 Id EmitDPdyCoarse(EmitContext& ctx, Id op_a);
 
+bool UsesCooperativeHmma(const Profile& profile, const IR::Program& program);
+std::optional<u32> ReserveCooperativeHmmaScratch(const Profile& profile, IR::Program& program);
+std::unordered_set<const IR::Inst*> FindChainedHmmaResults(const IR::Program& program);
+std::unordered_map<const IR::Inst*, const IR::Inst*> FindHmmaPairs(
+    const IR::Program& program, const std::unordered_set<const IR::Inst*>& chained_results);
+std::unordered_map<const IR::Inst*, std::array<const IR::Inst*, 2>> FindHmmaOperandSources(
+    const IR::Program& program, const std::unordered_map<const IR::Inst*, const IR::Inst*>& pairs);
+bool HmmaEmissionOrderHolds(
+    const IR::Program& program, const std::unordered_set<const IR::Inst*>& chained_results,
+    const std::unordered_map<const IR::Inst*, const IR::Inst*>& pairs,
+    const std::unordered_map<const IR::Inst*, std::array<const IR::Inst*, 2>>& operand_sources);
 void PatchCooperativeHmma(std::vector<u32>& code, const CooperativeHmmaTypes& types);
 
 }

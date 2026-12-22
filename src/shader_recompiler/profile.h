@@ -83,6 +83,7 @@ struct Profile {
     bool has_broken_unsigned_image_offsets{};
     bool has_broken_signed_operations{};
     bool has_broken_fp16_float_controls{};
+    u32 max_compute_shared_memory_size{};
     bool has_broken_fp32_denorm_flush{};
     bool has_broken_mesh_global_memory_calls{};
     bool mesh_global_load_output_parameters{};
@@ -94,6 +95,7 @@ struct Profile {
     bool has_broken_spirv_subgroup_mask_vector_extract_dynamic{};
     bool has_broken_spirv_subgroup_shuffle{};
     bool support_cooperative_hmma{};
+    bool support_cooperative_hmma_16x16x16{};
     bool has_broken_spirv_fragment_shuffle{};
     u32 max_subgroup_size{};
 
