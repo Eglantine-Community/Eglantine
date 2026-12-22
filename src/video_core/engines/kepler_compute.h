@@ -297,8 +297,24 @@ private:
     MacroEngine& FrontMacroEngine(FrontState& state);
     std::span<u32> FrontMacroPositions(FrontState& state);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
-    VideoCommon::SplitWriteTracker::Effect FrontEffect(u32 method) const;
-    void FrontNoteWrites(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
+    struct PlannedWrite {
+        GPUVAddr address;
+        u64 size;
+    };
+    struct WritePlan {
+        std::array<PlannedWrite, 16> writes;
+        u32 count;
+        bool placeable;
+    };
+    bool PlanFrontWrites(VideoCommon::GpuSplit& split, const std::array<u32, 0x1000>& registers,
+                         u32 method, u32 argument, WritePlan& plan) const;
+    bool CanPlaceFrontRange(const VideoCommon::GpuSplit& split, GPUVAddr address, u64 size) const;
+    bool ReadStableFrontRange(const VideoCommon::GpuSplit& split, GPUVAddr address, size_t size,
+                              void* out) const;
+    void ApplyFrontPlan(VideoCommon::GpuSplit& split, const WritePlan& plan);
+    VideoCommon::SplitWriteTracker::Effect FrontEffect(u32 method, u32 argument) const;
+    void FrontNoteWrites(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
+                         const WritePlan* plan);
     std::unique_ptr<FrontState> front;
     bool front_macros{};
 
@@ -423,6 +439,10 @@ private:
         u32 copy_size;
         bool was_dirty;
     };
+    static bool SignalsQmd(u32 method, u32 argument) {
+        return (method == 0xaf && (argument & 2) != 0) ||
+               (method == 0xb0 && (argument & 15) > 1);
+    }
     static constexpr size_t MaxPendingUploads = 4096;
     std::vector<UploadInfo> uploads;
     std::optional<GPUVAddr> indirect_compute{};

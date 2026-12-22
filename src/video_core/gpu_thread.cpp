@@ -73,7 +73,7 @@ void SignalCommand(SynchState& state, u64 fence, bool block) {
 }
 
 struct PendingWakeStats {
-    u64 waits{}, by_push{}, by_latch{}, timeouts{}, stale{}, skipped{};
+    u64 waits{}, polls{}, sleeps{}, by_push{}, by_latch{}, by_tick{}, stored{}, timeouts{}, stale{};
     std::array<u32, 24> latency{};
     u32 latency_samples{};
     s64 window_start_ns{};
@@ -106,52 +106,65 @@ void ReportPendingWake(PendingWakeStats& stats) {
         }
     }
     LOG_INFO(HW_GPU,
-             "Nx2Perf pending_wake: {} sleeps/s ended by push {}, latch {}, timeout {}, stale {} "
-             "({} skipped before the wait); latch to resume p50 under {} us ({} samples); "
-             "{} resumed unmet so far",
-             stats.waits, stats.by_push, stats.by_latch, stats.timeouts, stats.stale,
-             stats.skipped, p50_us, stats.latency_samples,
+             "Nx2Perf pending_wake: {} waits/s ({} polls, {} sleeps) ended by push {}, latch {}, "
+             "tick {}, store {}; timeout {}, stale {}; latch to resume p50 under {} us ({} "
+             "samples); {} resumed unmet so far",
+             stats.waits, stats.polls, stats.sleeps, stats.by_push, stats.by_latch,
+             stats.by_tick, stats.stored, stats.timeouts, stats.stale, p50_us,
+             stats.latency_samples,
              Tegra::Nx2PendingWake::verify_unmet.load(std::memory_order_relaxed));
     stats = {};
     stats.window_start_ns = now;
 }
 
-void PendingWakeSleep(PendingWakeStats& stats, u64 push_seen, u64 latch_seen) {
+void PendingWakeWait(PendingWakeStats& stats,
+                     std::chrono::steady_clock::time_point last_progress) {
     namespace Wake = Tegra::Nx2PendingWake;
     namespace Profile = VideoCommon::Nx2Profile;
-    Wake::wake_event.Reset();
-    Wake::wake_reasons.store(0, std::memory_order_relaxed);
-    Wake::front_sleeping.store(true, std::memory_order_seq_cst);
-    u32 reason = 0;
-    if (Wake::push_seq.load(std::memory_order_seq_cst) != push_seen) {
-        reason |= Wake::ByPush;
+    constexpr auto PendingPoll = std::chrono::microseconds{500};
+    constexpr auto PendingPollPeriod = std::chrono::microseconds{20};
+    constexpr auto WordCheckPeriod = std::chrono::microseconds{2};
+    const auto now = std::chrono::steady_clock::now();
+    bool woken = false;
+    bool stored = false;
+    bool slept = false;
+    if (now - last_progress < PendingPoll) {
+        ++stats.polls;
+        const auto poll_end = std::min(now + PendingPollPeriod, last_progress + PendingPoll);
+        auto until = now;
+        do {
+            until = std::min(std::chrono::steady_clock::now() + WordCheckPeriod, poll_end);
+            if (Wake::Poll(until)) {
+                woken = true;
+                break;
+            }
+            if (Tegra::Nx2SemaphoreWaiters::Get().WordStored()) {
+                stored = true;
+                break;
+            }
+        } while (until < poll_end);
+    } else {
+        ++stats.sleeps;
+        slept = true;
+        woken = Wake::Sleep(std::chrono::microseconds{500});
     }
-    if (Wake::latch_seq.load(std::memory_order_seq_cst) != latch_seen) {
-        reason |= Wake::ByLatch;
-    }
-    const bool skipped = reason != 0;
-    bool woke = skipped;
-    if (!skipped) {
-        static constexpr bool short_wait = true;
-        const auto timeout = std::chrono::microseconds{short_wait ? 100 : 1000};
-        woke = Wake::wake_event.WaitFor(timeout);
-        reason = woke ? Wake::wake_reasons.load(std::memory_order_relaxed) : 0;
-    }
-    Wake::front_sleeping.store(false, std::memory_order_seq_cst);
-    Wake::verify_resume = reason != 0 && VideoCommon::Nx2Perf::Verify();
-
+    const u32 reason = woken ? Wake::Reasons() : 0;
     const bool by_push = (reason & Wake::ByPush) != 0;
     const bool by_latch = !by_push && (reason & Wake::ByLatch) != 0;
+    const bool by_tick = !by_push && !by_latch && (reason & Wake::ByTick) != 0;
+    const bool woke = woken || stored;
     ++stats.waits;
     stats.by_push += by_push ? 1 : 0;
     stats.by_latch += by_latch ? 1 : 0;
-    stats.timeouts += woke ? 0 : 1;
-    stats.stale += woke && reason == 0 ? 1 : 0;
-    stats.skipped += skipped ? 1 : 0;
+    stats.by_tick += by_tick ? 1 : 0;
+    stats.stored += stored ? 1 : 0;
+    stats.timeouts += slept && !woke ? 1 : 0;
+    stats.stale += woken && reason == 0 ? 1 : 0;
+    Wake::verify_resume = woken && reason != 0 && VideoCommon::Nx2Perf::Verify();
     Profile::Add(Profile::Counter::PendingWaits, 1);
     Profile::Add(Profile::Counter::PendingWakePush, by_push ? 1 : 0);
     Profile::Add(Profile::Counter::PendingWakeLatch, by_latch ? 1 : 0);
-    Profile::Add(Profile::Counter::PendingWakeTimeout, woke ? 0 : 1);
+    Profile::Add(Profile::Counter::PendingWakeTimeout, slept && !woke ? 1 : 0);
     if (VideoCommon::Nx2Perf::Verify() || Profile::Enabled()) {
         ReportPendingWake(stats);
     }
@@ -210,18 +223,17 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
             Profile::Report();
             split.MaybeStart(system);
             if (scheduler.HasPendingChannels()) {
-                u64 push_seen{};
-                u64 latch_seen{};
                 s64 latch_ns_seen{};
                 if (pending_wake) [[unlikely]] {
-                    namespace Wake = Tegra::Nx2PendingWake;
-                    push_seen = Wake::push_seq.load(std::memory_order_seq_cst);
-                    latch_seen = Wake::latch_seq.load(std::memory_order_seq_cst);
-                    latch_ns_seen = Wake::last_latch_ns.load(std::memory_order_relaxed);
+                    latch_ns_seen = Tegra::Nx2PendingWake::last_latch_ns.load(
+                        std::memory_order_relaxed);
+                    Tegra::Nx2PendingWake::Arm();
                 }
+                bool resumed = false;
                 {
                     Profile::Scope scope{Profile::Zone::ResumePending};
-                    if (scheduler.ResumePending(system.GPU())) {
+                    resumed = scheduler.ResumePending(system.GPU());
+                    if (resumed) {
                         last_progress = std::chrono::steady_clock::now();
                         if (Core::Det::g_mode_requested) {
                             Core::Det::GpuNoteResume();
@@ -242,22 +254,23 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
                 if (pending_wake) [[unlikely]] {
                     Tegra::Nx2PendingWake::verify_resume = false;
                 }
-                if (!state.queue.TryPop(next)) {
+                const bool popped = state.queue.TryPop(next);
+                if (!popped) {
                     if (det_gated) {
                         det_quiesce();
                         continue;
                     }
                     Profile::Scope scope{Profile::Zone::PendingSleep};
-                    if (std::chrono::steady_clock::now() - last_progress <
-                        std::chrono::microseconds{100}) {
+                    if (pending_wake) [[unlikely]] {
+                        PendingWakeWait(pending_wake_stats, last_progress);
+                    } else if (std::chrono::steady_clock::now() - last_progress <
+                               std::chrono::microseconds{100}) {
 #if defined(ARCHITECTURE_x86_64)
                         for (int i = 0; i < 32; ++i) {
                             _mm_pause();
                         }
 #endif
                         std::this_thread::yield();
-                    } else if (pending_wake) [[unlikely]] {
-                        PendingWakeSleep(pending_wake_stats, push_seen, latch_seen);
                     } else {
                         std::this_thread::sleep_for(std::chrono::milliseconds{1});
                     }
@@ -290,6 +303,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
             if (const auto* list = std::get_if<SubmitListCommand>(&next.data);
                 list != nullptr && !next.block) {
                 HoldForGpuLatency(*list, stop_token);
+            }
+            if (!std::holds_alternative<SubmitListCommand>(next.data)) {
+                Tegra::DmaPusher::WaitForSnapshotCopies();
             }
             if (split.Active()) {
                 auto* const rasterizer_ptr = renderer.ReadRasterizer();
@@ -461,6 +477,7 @@ void ThreadManager::NotifyShutdown() {
         thread.request_stop();
         thread.join();
     }
+    Tegra::DmaPusher::WaitForSnapshotCopies();
     Core::Det::GpuThreadStopped();
     VideoCommon::GpuSplit::Get().Stop();
 }

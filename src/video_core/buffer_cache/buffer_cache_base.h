@@ -509,8 +509,9 @@ public:
     bool Nx2TracingBufferDependencies() const { return nx2_buffer_deps.has_value(); }
     void Nx2TraceBufferInput(DAddr addr, u64 size, BufferDependencyTrace::Input input);
     bool Nx2CopyListPages(u64 tick);
-    enum class Nx2ListRead { Unknown, Copied, Synced, NeedsSync };
-    Nx2ListRead Nx2ReadListCopy(DAddr device_addr, std::span<u8> out, bool past_sync);
+    enum class Nx2ListRead { Unknown, Copied, Synced, NeedsSync, Pending };
+    Nx2ListRead Nx2ReadListCopy(DAddr device_addr, std::span<u8> out, bool past_sync,
+                                u64* pending_tick = nullptr);
     void Nx2NoteListSynced(DAddr page);
     void Nx2NoteListHostWrite(DAddr device_addr, u64 size, std::span<const u8> data = {});
     bool CanSkipInlineMemory(DAddr device_addr, u64 size) const;

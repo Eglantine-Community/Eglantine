@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <limits>
 #include <thread>
 
 #ifdef _MSC_VER
@@ -187,10 +188,14 @@ void GpuSplit::Stop() {
     ring.reset();
     write_position = 0;
     last_writer_position = 0;
+    last_placed_position = 0;
+    synced_writer_position = 0;
+    synced_placed_position = 0;
     last_sync_position = 0;
     last_function_position = 0;
     writes.Reset();
     std::ranges::fill(async_writes, u64{0});
+    async_page_writes.fill(0);
     any_async_write = false;
     cb_words.clear();
     cb_words_lost = 0;
@@ -321,6 +326,114 @@ bool GpuSplit::WaitForWriters() {
     return WaitFor(std::min(last_writer_position, write_position), DrainSite::ListWriters);
 }
 
+bool GpuSplit::NotePlacedWriter(DAddr device_begin, u64 size) {
+    if (size == 0) {
+        return true;
+    }
+    if (device_begin + size < device_begin) {
+        return false;
+    }
+    const DAddr begin = device_begin & ~DAddr{0xfff};
+    const DAddr end = (device_begin + size + 0xfff) & ~DAddr{0xfff};
+    if (end <= begin) {
+        return false;
+    }
+    writes.Write(begin, end, write_position, WriteKind::Other);
+    last_placed_position = write_position;
+    return true;
+}
+
+bool GpuSplit::NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+    if (size == 0) {
+        return true;
+    }
+    if (address + size < address || last_function_position > consumed_cache) {
+        return false;
+    }
+    if (address < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed) &&
+        Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) < address + size) {
+        return false;
+    }
+    GPUVAddr current = address;
+    u64 remaining = size;
+    while (remaining != 0) {
+        const size_t request = static_cast<size_t>(
+            (std::min)(remaining, static_cast<u64>((std::numeric_limits<size_t>::max)())));
+        const size_t contiguous = memory.MaxContinuousRange(current, request);
+        if (contiguous == 0) {
+            return false;
+        }
+        const size_t chunk = (std::min)(contiguous, request);
+        const auto device = memory.GpuToCpuAddress(current);
+        if (!device || !NotePlacedWriter(*device, chunk)) {
+            return false;
+        }
+        current += chunk;
+        remaining -= chunk;
+    }
+    return true;
+}
+
+bool GpuSplit::WaitForListCopyWriters(const Tegra::MemoryManager& memory, GPUVAddr address,
+                                      u64 size) {
+    if (!active) {
+        return false;
+    }
+    u64 target = last_writer_position;
+    if (size == 0 || address + size < address) {
+        return WaitFor(write_position, DrainSite::ListWriters);
+    }
+    consumed_cache = consumed.load(std::memory_order_acquire);
+    const bool need_placed = last_placed_position > (std::max)(target, consumed_cache);
+    const bool need_async = any_async_write;
+    for (GPUVAddr page = address & ~GPUVAddr{0xfff}; page < address + size; page += 0x1000) {
+        const auto device = memory.GpuToCpuAddress(page);
+        if (!device) {
+            return WaitFor(write_position, DrainSite::ListWriters);
+        }
+        const DAddr begin = *device & ~DAddr{0xfff};
+        const DAddr end = begin + 0x1000;
+        if (need_placed) {
+            target = (std::max)(target, writes.LastWriteTo(begin, end));
+        }
+        if (need_async) {
+            target = (std::max)(target, HasAsyncPageWrite(begin));
+        }
+    }
+    return WaitFor(std::min(target, write_position), DrainSite::ListWriters);
+}
+
+bool GpuSplit::WaitForSyncedListWrites(const Tegra::MemoryManager& memory, GPUVAddr address,
+                                       u64 size) {
+    consumed_cache = consumed.load(std::memory_order_acquire);
+    if (!active || last_sync_position <= consumed_cache) {
+        return false;
+    }
+    u64 target = synced_writer_position;
+    if (size == 0 || address + size < address) {
+        return WaitFor(std::min(last_sync_position, write_position), DrainSite::ListWriters);
+    }
+    const bool need_placed =
+        synced_placed_position > (std::max)(target, consumed_cache);
+    const bool need_async = any_async_write;
+    for (GPUVAddr page = address & ~GPUVAddr{0xfff}; page < address + size; page += 0x1000) {
+        const auto device = memory.GpuToCpuAddress(page);
+        if (!device) {
+            return WaitFor(std::min(last_sync_position, write_position), DrainSite::ListWriters);
+        }
+        const DAddr begin = *device & ~DAddr{0xfff};
+        const DAddr end = begin + 0x1000;
+        if (need_placed) {
+            target = (std::max)(target, writes.LastWriteTo(begin, end, last_sync_position));
+        }
+        if (need_async) {
+            target = (std::max)(target, HasAsyncPageWrite(begin));
+        }
+    }
+    target = (std::min)(target, last_sync_position);
+    return WaitFor(std::min(target, write_position), DrainSite::ListWriters);
+}
+
 bool GpuSplit::WaitForSync() {
     return WaitFor(std::min(last_sync_position, write_position), DrainSite::ListSync);
 }
@@ -435,6 +548,7 @@ bool GpuSplit::NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u
         }
         writes.Write(note_device, note_device + 0x1000, write_position, kind);
     }
+    last_placed_position = write_position;
     return true;
 }
 
@@ -898,19 +1012,64 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         const bool plain_replay = direct_loop && !verify_repeats;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
-            const u64 head = collect_stats ? ring_data[index] : 0;
+            const u64* const entry = ring_data + index;
+            const u64 head = entry[0];
             const auto kind = static_cast<Kind>(head & 0xf);
             const bool maxwell = collect_stats &&
                                  (kind == Kind::MaxwellMethod || kind == Kind::Method) &&
                                  back_engine != nullptr && back_engine->fast_maxwell3d;
+            const size_t words =
+                std::min<u64>(available - read_position, RingWords - index);
             size_t size;
             if (plain_replay && (!Nx2Profile::Enabled() || Nx2Profile::LightProfile())) {
-                size = ExecuteImpl(ring_data + index,
-                                   std::min<u64>(available - read_position, RingWords - index));
+                switch (kind) {
+                case Kind::Wrap:
+                    size = 0;
+                    break;
+                case Kind::Engine:
+                    back_engine =
+                        reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]);
+                    size = 2;
+                    break;
+                case Kind::StateMethod: {
+                    auto* const engine = back_engine;
+                    if (engine != nullptr && engine->fast_maxwell3d) {
+                        if (!engine->reports_fast_draw_breaks) {
+                            Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
+                        }
+                        auto* const maxwell3d = static_cast<Maxwell3D*>(engine);
+                        maxwell3d->ConsumeSink(*system);
+                        size = maxwell3d->CallStateMethodRun(entry, words, true);
+                    } else {
+                        size = ExecuteImpl(entry, words);
+                    }
+                    break;
+                }
+                case Kind::StateBlock: {
+                    auto* const engine = back_engine;
+                    if (engine != nullptr && engine->fast_maxwell3d) {
+                        if (!engine->reports_fast_draw_breaks) {
+                            Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
+                        }
+                        const u32 method = static_cast<u32>((head >> 8) & 0xffff);
+                        const u32 count = static_cast<u32>(head >> 32);
+                        auto* const maxwell3d = static_cast<Maxwell3D*>(engine);
+                        maxwell3d->ConsumeSink(*system);
+                        maxwell3d->CallStateMethodBlock(
+                            method, reinterpret_cast<const u32*>(entry + 1), count);
+                        size = 1 + (count + 1) / 2;
+                    } else {
+                        size = ExecuteImpl(entry, words);
+                    }
+                    break;
+                }
+                default:
+                    size = ExecuteImpl(entry, words);
+                    break;
+                }
             } else {
                 Nx2Profile::Scope replay_scope{Nx2Profile::Zone::BackReplay};
-                size = Execute(&ring[index],
-                               std::min<u64>(available - read_position, RingWords - index));
+                size = Execute(entry, words);
             }
             if (collect_stats) [[unlikely]] {
                 stats.Record(head, size, maxwell);
@@ -920,6 +1079,22 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                 idle_hook != nullptr) [[unlikely]] {
                 hook_requested.store(false, std::memory_order_seq_cst);
                 RunIdleHook();
+            }
+            if (read_position == available) {
+                const u64 next_available = published.load(std::memory_order_acquire);
+                if (next_available != available) {
+                    const bool flush_for_front =
+                        read_position >= wait_target.load(std::memory_order_acquire) ||
+                        hook_requested.load(std::memory_order_acquire);
+                    if (idle_hook != nullptr && flush_for_front) {
+                        hook_requested.store(false, std::memory_order_seq_cst);
+                        RunIdleHook();
+                    }
+                    consumed.store(read_position, std::memory_order_seq_cst);
+                    last_store = read_position;
+                    NotifyFront();
+                    available = next_available;
+                }
             }
             if ((read_position - last_store >= 4096 ||
                  read_position >= wait_target.load(std::memory_order_relaxed)) &&

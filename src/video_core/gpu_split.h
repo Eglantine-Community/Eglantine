@@ -250,9 +250,22 @@ public:
             Publish();
         }
     }
+    void NoteUnplacedWrite() {
+        last_writer_position = write_position;
+        writes.Entry(Effect::Gpu, write_position);
+        if (eager_publish) {
+            Publish();
+        }
+    }
+    bool NotePlacedWriter(DAddr device_begin, u64 size);
+    bool NotePlacedWriter(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     bool WaitForWriters();
+    bool WaitForListCopyWriters(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
+    bool WaitForSyncedListWrites(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     void NoteSync() {
         last_sync_position = write_position;
+        synced_writer_position = last_writer_position;
+        synced_placed_position = last_placed_position;
     }
     bool WaitForSync();
     bool NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
@@ -279,7 +292,19 @@ public:
         for (u64 slot = begin >> 4; slot <= (begin + size - 1) >> 4; ++slot) {
             async_writes[AsyncWriteBucket(slot)] = write_position;
         }
+        if (size != 0) {
+            for (u64 page = begin & ~u64{0xfff}; page < begin + size; page += 0x1000) {
+                u64& entry = async_page_writes[AsyncPageBucket(page >> 12)];
+                entry = (std::max)(entry, write_position);
+            }
+        }
         any_async_write = true;
+    }
+    [[nodiscard]] u64 HasAsyncPageWrite(u64 page_address) const {
+        if (!any_async_write) {
+            return 0;
+        }
+        return async_page_writes[AsyncPageBucket(page_address >> 12)];
     }
     [[nodiscard]] u64 HasAsyncWrite(u64 begin, u64 size) const {
         u64 newest = 0;
@@ -407,6 +432,9 @@ private:
     alignas(128) u64 write_position{};
     u32 eager_repeats{};
     u64 last_writer_position{};
+    u64 last_placed_position{};
+    u64 synced_writer_position{};
+    u64 synced_placed_position{};
     u64 last_sync_position{};
     u64 last_function_position{};
     SplitWriteTracker writes;
@@ -455,7 +483,12 @@ private:
     [[nodiscard]] static size_t AsyncWriteBucket(u64 slot) {
         return static_cast<size_t>((slot ^ (slot >> 16) ^ (slot >> 32)) & (AsyncWriteBuckets - 1));
     }
+    static constexpr size_t AsyncPageBuckets = size_t{1} << 13;
+    [[nodiscard]] static size_t AsyncPageBucket(u64 page) {
+        return static_cast<size_t>((page ^ (page >> 13) ^ (page >> 26)) & (AsyncPageBuckets - 1));
+    }
     alignas(128) std::vector<u64> async_writes = std::vector<u64>(AsyncWriteBuckets);
+    std::array<u64, AsyncPageBuckets> async_page_writes{};
     bool any_async_write{};
     alignas(128) std::atomic<u64> wait_target{~u64{0}};
     alignas(128) std::atomic<bool> back_waiting{};

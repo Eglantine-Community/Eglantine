@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <vector>
@@ -27,6 +28,10 @@
 
 namespace Core {
 class System;
+}
+
+namespace VideoCommon {
+class GpuSplit;
 }
 
 namespace Tegra {
@@ -108,19 +113,49 @@ inline CommandHeader BuildCommandHeader(BufferMethods method, u32 arg_count, Sub
     return result;
 }
 
+namespace CommandWordsPool {
+[[nodiscard]] void* Allocate(std::size_t bytes);
+void Deallocate(void* pointer, std::size_t bytes) noexcept;
+void Trim() noexcept;
+[[nodiscard]] std::size_t PooledBytes() noexcept;
+}
+
+template <typename T>
+struct CommandWordsAllocator {
+    using value_type = T;
+
+    CommandWordsAllocator() noexcept = default;
+    template <typename U>
+    CommandWordsAllocator(const CommandWordsAllocator<U>&) noexcept {}
+
+    [[nodiscard]] T* allocate(std::size_t count) {
+        return static_cast<T*>(CommandWordsPool::Allocate(count * sizeof(T)));
+    }
+    void deallocate(T* pointer, std::size_t count) noexcept {
+        CommandWordsPool::Deallocate(pointer, count * sizeof(T));
+    }
+    template <typename U>
+    bool operator==(const CommandWordsAllocator<U>&) const noexcept {
+        return true;
+    }
+};
+
 struct CommandList final {
     CommandList() = default;
     explicit CommandList(std::size_t size) : command_lists(size) {}
+    CommandList(std::size_t size, boost::container::default_init_t)
+        : command_lists(size, boost::container::default_init) {}
     explicit CommandList(boost::container::small_vector<CommandHeader, 512>&& prefetch_command_list_)
         : prefetch_command_list{std::move(prefetch_command_list_)} {}
 
     boost::container::small_vector<CommandListHeader, 512> command_lists;
     boost::container::small_vector<CommandHeader, 512> prefetch_command_list;
     std::vector<u64> submit_hashes;
-    std::vector<CommandHeader> submitted_words;
+    std::vector<CommandHeader, CommandWordsAllocator<CommandHeader>> submitted_words;
     std::vector<u32> submitted_offsets;
     std::vector<u32> deferred_entries;
     u64 snapshot_suspensions = 0;
+    u64 copy_job = 0;
     size_t front_deferred_cursor{};
     u32 front_deferred_index{};
 
@@ -168,11 +203,9 @@ public:
     void DispatchCalls();
 
     [[nodiscard]] bool HasPendingAcquire() const {
-        return puller.HasPendingAcquire();
+        return puller.HasPendingAcquire() || pending_list_tick.has_value();
     }
-    [[nodiscard]] bool CanResumeAcquire() {
-        return puller.CanResumeAcquire(*this);
-    }
+    [[nodiscard]] bool CanResumeAcquire();
 
     void BindSubchannel(Engines::EngineInterface* engine, u32 subchannel_id, Engines::EngineTypes engine_type) {
         subchannels[subchannel_id] = engine;
@@ -203,6 +236,18 @@ private:
 
     void CallMethod(u32 argument);
     void CallMultiMethod(const u32* base_start, u32 num_methods);
+    struct PlannedEngineWrite {
+        GPUVAddr address;
+        u64 size;
+    };
+    struct EngineWritesPlan {
+        std::array<PlannedEngineWrite, 4> writes;
+        u32 count;
+    };
+    void ShadowEngineMethod(Engines::EngineTypes type, u32 method, u32 argument);
+    bool PlanEngineWrites(VideoCommon::GpuSplit& split, Engines::EngineTypes type, u32 method,
+                          u32 argument, EngineWritesPlan& plan) const;
+    bool ApplyEngineWrites(VideoCommon::GpuSplit& split, const EngineWritesPlan& plan);
     bool FrontRun(std::span<const CommandHeader> commands, size_t word_offset, size_t& index);
     void VerifyFrontRun(Engines::Maxwell3D& maxwell3d, std::span<const CommandHeader> commands,
                         size_t word_offset, size_t& index);
@@ -216,6 +261,8 @@ public:
     void RecordParsedEntry(const CommandListHeader& header, std::span<const CommandHeader> commands);
     bool IsGpuWrittenCommands(GPUVAddr address, size_t size);
     void RefreshSnapshot(CommandList& list, u64 now, size_t first_entry = 0);
+    bool QueueSnapshotCopy(CommandList& list, u64 now);
+    static void WaitForSnapshotCopies();
     void RefreshDeferredEntries(CommandList& list);
 
     static bool ResnapshotEnabled() {
@@ -225,7 +272,7 @@ public:
         }();
         return enabled;
     }
-    bool ReadGpuWrittenCommands(GPUVAddr address, u32 count);
+    bool ReadGpuWrittenCommands(GPUVAddr address, u32 count, bool* pending = nullptr);
     void FlushGpuWrittenCommands(GPUVAddr address, size_t size);
 
 private:
@@ -277,12 +324,20 @@ public:
 
     std::array<Engines::EngineInterface*, max_subchannels> subchannels{};
     std::array<Engines::EngineTypes, max_subchannels> subchannel_type;
+    static constexpr size_t DmaRegisterCount = 0x800;
+    static constexpr size_t InlineToMemoryRegisterCount = 0x7f;
+    static constexpr size_t Fermi2DDestinationRegisterCount = 0x28 / sizeof(u32);
+    std::array<u32, DmaRegisterCount> dma_registers{};
+    std::array<u32, InlineToMemoryRegisterCount> inline_to_memory_registers{};
+    std::array<u32, Fermi2DDestinationRegisterCount> fermi2d_dst_registers{};
 
     Engines::Puller puller;
     std::mutex sync_mutex;
     std::condition_variable sync_cv;
 
     VideoCore::RasterizerInterface* rasterizer = nullptr;
+    std::optional<u64> pending_list_tick;
+    bool resumed_list_read{};
 
     const bool ib_enable : 1 = true;
     bool dma_increment_once : 1 = false;

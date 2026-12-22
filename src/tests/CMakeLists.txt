@@ -21,6 +21,7 @@ add_executable(tests
     core/nx2_video_ready.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
+    video_core/kepler_upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
@@ -34,7 +35,9 @@ add_executable(tests
     video_core/macro_dma_forward.cpp
     video_core/gpu_timestamp.cpp
     video_core/maxwell_fast_method.cpp
+    video_core/semaphore_waiters.cpp
     video_core/split_write_tracker.cpp
+    video_core/placed_writer_ranges.cpp
     video_core/list_writer_trace.cpp
     video_core/list_copy_demand.cpp
     video_core/buffer_dependency_trace.cpp
@@ -93,6 +96,7 @@ add_executable(tests
     core/nup_zstd_read.cpp
     core/nx2_debug_server.cpp
     core/nx2_movie_pacing.cpp
+    core/nvdrv_ioctl.cpp
     core/nx2_gpu_memory_registry.cpp
     core/page_tracker.cpp
     core/priority_queue.cpp
@@ -154,10 +158,12 @@ add_executable(tests
     video_core/vertex_input_cache.cpp
     video_core/pipeline_layout_cache.cpp
     video_core/nx2_backx.cpp
+    video_core/syncpoint_actions.cpp
     video_core/descriptor_table.cpp
     video_core/vp9_range_encoder.cpp
     video_core/vulkan_surface.cpp
     video_core/vk_timeline_waits.cpp
+    video_core/semaphore_waiters.cpp
     video_core/global_address_tracking.cpp
     video_core/global_atomic_routing.cpp
     video_core/nvn_storage_descriptor.cpp
@@ -281,6 +287,12 @@ target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} stb::headers Catch2::C
 add_executable(frame-check visual/frame_check_main.cpp visual/frame_check.cpp visual/frame_check.h)
 target_include_directories(frame-check PRIVATE ..)
 target_link_libraries(frame-check PRIVATE stb::headers)
+
+add_executable(syncpoint_publication_tests
+    video_core/syncpoint_publication.cpp
+    ../video_core/host1x/syncpoint_manager.cpp)
+target_link_libraries(syncpoint_publication_tests PRIVATE common Catch2::Catch2WithMain
+    ${PLATFORM_LIBRARIES} Threads::Threads)
 
 target_compile_definitions(tests PRIVATE
     EGLANTINE_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures")

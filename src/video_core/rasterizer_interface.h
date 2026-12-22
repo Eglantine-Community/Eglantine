@@ -98,11 +98,18 @@ public:
         Copied,
         Synced,
         NeedsSync,
+        Pending,
     };
     virtual GpuWrittenList ReadGpuWrittenCommandList([[maybe_unused]] DAddr addr,
                                                      [[maybe_unused]] std::span<u8> out,
-                                                     [[maybe_unused]] bool past_sync) {
+                                                     [[maybe_unused]] bool past_sync,
+                                                     [[maybe_unused]] u64* pending_tick =
+                                                         nullptr) {
         return GpuWrittenList::Unknown;
+    }
+
+    virtual bool IsGpuTickDone([[maybe_unused]] u64 tick) {
+        return true;
     }
 
     virtual void NoteGpuWrittenCommandListSynced([[maybe_unused]] DAddr page) {}

@@ -540,6 +540,17 @@ bool Maxwell3D::IsFastDrawParameter(u32 method) {
               << 1);
     return (required & active) == required;
 }
+
+bool Maxwell3D::IsFastDrawQueryMethod(u32 method) {
+    constexpr u32 report_begin = MAXWELL3D_REG_INDEX(report_semaphore.address_high);
+    constexpr u32 report_end = MAXWELL3D_REG_INDEX(report_semaphore.query);
+    if (method >= report_begin && method <= report_end) {
+        return true;
+    }
+    return method == MAXWELL3D_REG_INDEX(clear_report_value) ||
+           method == MAXWELL3D_REG_INDEX(render_enable.mode);
+}
+
 bool Maxwell3D::IsFastDrawVertexBuffer(u32 method) {
     constexpr u32 sizes = 0x600 / sizeof(u32);
     constexpr u32 limits = MAXWELL3D_REG_INDEX(vertex_stream_limits);
@@ -652,9 +663,7 @@ bool Maxwell3D::IsFastDrawDeltaMethod(u32 method) {
 
 void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argument, bool is_last_call) {
     if (!DrawManager::IsInstanceLoopMethod(method) && !IsFastDrawDeltaMethod(method) &&
-        method != MAXWELL3D_REG_INDEX(render_enable.mode) &&
-        method != MAXWELL3D_REG_INDEX(clear_report_value) &&
-        method != MAXWELL3D_REG_INDEX(report_semaphore.query)) {
+        !IsFastDrawQueryMethod(method)) {
         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Method, method);
     }
     if (GetNativeMacroEngine().native_turing && method == MAXWELL3D_REG_INDEX(clear_surface)) {
@@ -1327,7 +1336,14 @@ void Maxwell3D::ProcessQueryGet() {
         static_cast<VideoCommon::QueryType>(regs.report_semaphore.query.report.Value());
     const u32 payload = regs.report_semaphore.payload;
     const u32 subreport = regs.report_semaphore.query.sub_report;
-    switch (regs.report_semaphore.query.operation) {
+    const auto operation = regs.report_semaphore.query.operation.Value();
+    if (VideoCommon::Nx2FastDraw::Enabled() &&
+        (operation == Regs::ReportSemaphore::Operation::Release ||
+         operation == Regs::ReportSemaphore::Operation::ReportOnly)) {
+        const u64 bytes = regs.report_semaphore.query.short_query != 0 ? 4 : 16;
+        NoteFastDrawConstantData(sequence_address, sequence_address + bytes);
+    }
+    switch (operation) {
     case Regs::ReportSemaphore::Operation::Release:
         if (regs.report_semaphore.query.short_query != 0) {
             flags |= VideoCommon::QueryPropertiesFlags::IsAFence;

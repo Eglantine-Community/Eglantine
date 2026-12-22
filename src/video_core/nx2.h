@@ -11,6 +11,9 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#if defined(ARCHITECTURE_x86_64)
+#include <immintrin.h>
+#endif
 #include <map>
 #include <mutex>
 #include <string>
@@ -25,6 +28,7 @@
 namespace Tegra {
 
 inline std::atomic<bool> g_nx2_ampere{false};
+inline std::atomic<bool> g_nx2_compute_mapping_sized{false};
 
 inline constexpr u64 Nx2WrittenPageBits = 12;
 inline std::array<std::atomic<u64>, (u64{1} << (36 - Nx2WrittenPageBits)) / 64> g_nx2_gpu_written_pages{};
@@ -590,7 +594,9 @@ inline u64 Nx2SemaphoreMirror(u64 address, u64 size) {
 }
 
 namespace Nx2PendingWake {
-enum Reason : u32 { ByPush = 1, ByLatch = 2 };
+enum Reason : u32 { ByPush = 1, ByLatch = 2, ByTick = 4, SignaledBit = 1u << 31 };
+
+inline constexpr u64 NoTick = ~u64{0};
 
 inline bool On() {
     static const bool on = VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::PendingWake);
@@ -599,9 +605,11 @@ inline bool On() {
 
 inline Common::Event wake_event;
 inline std::atomic<bool> front_sleeping{};
-inline std::atomic<u32> wake_reasons{};
+inline std::atomic<u32> wake_state{};
 inline std::atomic<u64> push_seq{};
 inline std::atomic<u64> latch_seq{};
+inline std::atomic<u64> tick_seq{};
+inline std::atomic<u64> wanted_tick{NoTick};
 inline std::atomic<s64> last_latch_ns{};
 inline std::atomic<u64> verify_unmet{};
 inline bool verify_resume{};
@@ -614,9 +622,63 @@ inline s64 NowNs() {
 
 inline void Wake(std::atomic<u64>& seq, u32 reason) {
     seq.fetch_add(1, std::memory_order_seq_cst);
+    wake_state.fetch_or(reason | SignaledBit, std::memory_order_seq_cst);
     if (front_sleeping.load(std::memory_order_seq_cst)) {
-        wake_reasons.fetch_or(reason, std::memory_order_relaxed);
         wake_event.Set();
+    }
+}
+
+inline void Arm() {
+    wake_state.store(0, std::memory_order_seq_cst);
+    wake_event.Reset();
+}
+
+[[nodiscard]] inline bool Signaled() {
+    return (wake_state.load(std::memory_order_acquire) & SignaledBit) != 0;
+}
+
+[[nodiscard]] inline u32 Reasons() {
+    return wake_state.load(std::memory_order_acquire) & ~SignaledBit;
+}
+
+inline bool Poll(std::chrono::steady_clock::time_point deadline) {
+    while (!Signaled()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+#if defined(ARCHITECTURE_x86_64)
+        _mm_pause();
+#else
+        std::this_thread::yield();
+#endif
+    }
+    return true;
+}
+
+inline bool Sleep(std::chrono::nanoseconds time) {
+    front_sleeping.store(true, std::memory_order_seq_cst);
+    if (!Signaled()) {
+        wake_event.WaitFor(time);
+    }
+    front_sleeping.store(false, std::memory_order_relaxed);
+    return Signaled();
+}
+
+inline void WaitForGpuTick(u64 tick) {
+    u64 wanted = wanted_tick.load(std::memory_order_seq_cst);
+    while (tick < wanted &&
+           !wanted_tick.compare_exchange_weak(wanted, tick, std::memory_order_seq_cst)) {
+    }
+}
+
+inline void OnGpuTick(u64 tick) {
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    u64 wanted = wanted_tick.load(std::memory_order_seq_cst);
+    while (tick >= wanted) {
+        if (wanted_tick.compare_exchange_weak(wanted, NoTick, std::memory_order_seq_cst)) {
+            Wake(tick_seq, ByTick);
+            return;
+        }
     }
 }
 }
@@ -626,18 +688,43 @@ public:
     static constexpr u32 AcquireEqual = 0x1;
     static constexpr u32 AcquireGequal = 0x4;
     static constexpr u32 AcquireMask = 0x8;
+    static constexpr size_t MaxWaiters = 64;
 
     static Nx2SemaphoreWaiters& Get() {
         static Nx2SemaphoreWaiters waiters;
         return waiters;
     }
 
-    void Add(const void* owner, u64 device_address, u32 value, u32 operation,
-             bool latched = false) {
+    bool Add(const void* owner, u64 device_address, u32 value, u32 operation,
+             bool latched = false, u32* word = nullptr) {
+        u32 seen = 0;
+        if (word != nullptr) {
+            seen = std::atomic_ref<u32>{*word}.load(std::memory_order_relaxed);
+        }
         std::scoped_lock lk{mutex};
-        std::erase_if(waiters, [owner](const Waiter& w) { return w.owner == owner; });
-        waiters.push_back({owner, device_address, value, operation, latched});
-        count.store(waiters.size(), std::memory_order_release);
+        Slot* free_slot = nullptr;
+        for (Slot& slot : slots) {
+            const void* const current = slot.owner.load(std::memory_order_acquire);
+            if (current == owner) {
+                slot.owner.store(nullptr, std::memory_order_release);
+                count.fetch_sub(1, std::memory_order_acq_rel);
+            }
+            if ((current == nullptr || current == owner) && free_slot == nullptr) {
+                free_slot = &slot;
+            }
+        }
+        if (free_slot == nullptr) {
+            return false;
+        }
+        free_slot->address = device_address;
+        free_slot->value = value;
+        free_slot->operation = operation;
+        free_slot->latched.store(latched, std::memory_order_relaxed);
+        free_slot->word = word;
+        free_slot->seen = seen;
+        free_slot->owner.store(owner, std::memory_order_release);
+        count.fetch_add(1, std::memory_order_release);
+        return true;
     }
 
     void Remove(const void* owner) {
@@ -645,17 +732,43 @@ public:
             return;
         }
         std::scoped_lock lk{mutex};
-        std::erase_if(waiters, [owner](const Waiter& w) { return w.owner == owner; });
-        count.store(waiters.size(), std::memory_order_release);
+        for (Slot& slot : slots) {
+            if (slot.owner.load(std::memory_order_acquire) == owner) {
+                slot.owner.store(nullptr, std::memory_order_release);
+                count.fetch_sub(1, std::memory_order_acq_rel);
+            }
+        }
     }
 
-    [[nodiscard]] bool Latched(const void* owner) {
+    [[nodiscard]] bool Latched(const void* owner) const {
         if (count.load(std::memory_order_acquire) == 0) {
             return false;
         }
+        for (const Slot& slot : slots) {
+            if (slot.owner.load(std::memory_order_acquire) == owner) {
+                return slot.latched.load(std::memory_order_acquire);
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool WordStored() {
+        if (count.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        bool stored = false;
         std::scoped_lock lk{mutex};
-        return std::ranges::any_of(waiters,
-                                   [owner](const Waiter& w) { return w.owner == owner && w.latched; });
+        for (Slot& slot : slots) {
+            if (slot.owner.load(std::memory_order_relaxed) == nullptr || slot.word == nullptr) {
+                continue;
+            }
+            const u32 current = std::atomic_ref<u32>{*slot.word}.load(std::memory_order_relaxed);
+            if (current != slot.seen) {
+                slot.seen = current;
+                stored = true;
+            }
+        }
+        return stored;
     }
 
     enum class Event : u32 { Queued, Written, Dropped };
@@ -682,9 +795,11 @@ public:
         bool latched = false;
         {
             std::scoped_lock lk{mutex};
-            for (auto& w : waiters) {
-                if (w.address == device_address && !w.latched && Matches(w, value)) {
-                    w.latched = true;
+            for (Slot& slot : slots) {
+                if (slot.owner.load(std::memory_order_relaxed) != nullptr &&
+                    slot.address == device_address &&
+                    !slot.latched.load(std::memory_order_relaxed) && Matches(slot, value)) {
+                    slot.latched.store(true, std::memory_order_release);
                     latched = true;
                 }
             }
@@ -696,29 +811,31 @@ public:
     }
 
 private:
-    struct Waiter {
-        const void* owner;
-        u64 address;
-        u32 value;
-        u32 operation;
-        bool latched;
+    struct Slot {
+        std::atomic<const void*> owner{};
+        u64 address{};
+        u32 value{};
+        u32 operation{};
+        std::atomic<bool> latched{};
+        u32* word{};
+        u32 seen{};
     };
 
-    static bool Matches(const Waiter& w, u32 current) {
-        switch (w.operation) {
+    static bool Matches(const Slot& slot, u32 current) {
+        switch (slot.operation) {
         case AcquireEqual:
-            return current == w.value;
+            return current == slot.value;
         case AcquireGequal:
-            return current >= w.value;
+            return current >= slot.value;
         case AcquireMask:
-            return (current & w.value) != 0;
+            return (current & slot.value) != 0;
         default:
             return false;
         }
     }
 
     std::mutex mutex;
-    std::vector<Waiter> waiters;
+    std::array<Slot, MaxWaiters> slots{};
     std::atomic<size_t> count{};
 
     struct HistorySlot {

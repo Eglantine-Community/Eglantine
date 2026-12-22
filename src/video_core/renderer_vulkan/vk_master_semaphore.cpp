@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "common/logging.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -40,6 +41,9 @@ VkResult MasterSemaphore::TryRefresh() {
         }
     } while (!gpu_tick.compare_exchange_weak(this_tick, counter, std::memory_order_release,
                                              std::memory_order_relaxed));
+    if (counter > this_tick) {
+        Tegra::Nx2PendingWake::OnGpuTick(counter);
+    }
     return VK_SUCCESS;
 }
 
@@ -68,6 +72,7 @@ VkResult MasterSemaphore::TryWait(u64 tick) {
                !gpu_tick.compare_exchange_weak(completed, value, std::memory_order_release,
                                                std::memory_order_relaxed)) {
         }
+        Tegra::Nx2PendingWake::OnGpuTick(value);
         return VK_SUCCESS;
     };
     if (Nx2Sync::MergeWaits()) {
@@ -361,6 +366,7 @@ void MasterSemaphore::WaitThread(std::stop_token token) {
             std::scoped_lock lock{wait_mutex};
             gpu_tick.store(host_tick, std::memory_order_release);
         }
+        Tegra::Nx2PendingWake::OnGpuTick(host_tick);
         fence_cv.notify_all();
     }
 }
