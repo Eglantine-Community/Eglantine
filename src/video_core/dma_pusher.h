@@ -29,6 +29,10 @@ namespace Core {
 class System;
 }
 
+namespace VideoCommon {
+class GpuSplit;
+}
+
 namespace Tegra {
 
 namespace Control {
@@ -203,6 +207,18 @@ private:
 
     void CallMethod(u32 argument);
     void CallMultiMethod(const u32* base_start, u32 num_methods);
+    struct PlannedEngineWrite {
+        GPUVAddr address;
+        u64 size;
+    };
+    struct EngineWritesPlan {
+        std::array<PlannedEngineWrite, 4> writes;
+        u32 count;
+    };
+    void ShadowEngineMethod(Engines::EngineTypes type, u32 method, u32 argument);
+    bool PlanEngineWrites(VideoCommon::GpuSplit& split, Engines::EngineTypes type, u32 method,
+                          u32 argument, EngineWritesPlan& plan) const;
+    bool ApplyEngineWrites(VideoCommon::GpuSplit& split, const EngineWritesPlan& plan);
     bool FrontRun(std::span<const CommandHeader> commands, size_t word_offset, size_t& index);
     void VerifyFrontRun(Engines::Maxwell3D& maxwell3d, std::span<const CommandHeader> commands,
                         size_t word_offset, size_t& index);
@@ -277,6 +293,12 @@ public:
 
     std::array<Engines::EngineInterface*, max_subchannels> subchannels{};
     std::array<Engines::EngineTypes, max_subchannels> subchannel_type;
+    static constexpr size_t DmaRegisterCount = 0x800;
+    static constexpr size_t InlineToMemoryRegisterCount = 0x7f;
+    static constexpr size_t Fermi2DDestinationRegisterCount = 0x28 / sizeof(u32);
+    std::array<u32, DmaRegisterCount> dma_registers{};
+    std::array<u32, InlineToMemoryRegisterCount> inline_to_memory_registers{};
+    std::array<u32, Fermi2DDestinationRegisterCount> fermi2d_dst_registers{};
 
     Engines::Puller puller;
     std::mutex sync_mutex;
