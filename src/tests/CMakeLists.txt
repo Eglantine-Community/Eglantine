@@ -12,6 +12,8 @@ add_executable(tests
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp
+    formal/explorer.h
+    formal/frame_handoff.cpp
     visual/frame_check.cpp
     visual/frame_check.h
     visual/frame_check_tests.cpp

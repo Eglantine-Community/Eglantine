@@ -64,6 +64,10 @@ See [NVN verification](./developer/nvn-verification) for the feature map,
 build commands, skip accounting, platform and vendor notes, and evidence
 rules.
 
+For visual, performance and crash bugs in a game, use a [fix proof](./nx2/fix-proofs):
+it compares runs without and with the fix. For the order of events between the game,
+GPU threads and display, see [formal verification](./developer/formal-verification).
+
 :::note
 Choose tests that exercise the changed code, and manually verify behavior that automated tests do not cover. CI builds binaries for supported platforms; it does not replace testing the affected behavior.
 :::
