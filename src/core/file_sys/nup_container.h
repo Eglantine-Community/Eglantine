@@ -49,6 +49,7 @@ struct NupDecompressCache {
     std::size_t bytes{};
     std::size_t cap{DefaultCap};
     std::filesystem::path spill_dir;
+    u64 keep_limit{};
     std::unordered_map<std::size_t, std::shared_ptr<NupSpillFile>> spills;
 
     Buffer* Find(std::size_t file_index) {
@@ -124,6 +125,9 @@ public:
 
     static void RemoveLeftoverSpills(const std::filesystem::path& dir);
     static u64 CurrentProcessIdForSpills();
+
+    static constexpr u64 DefaultKeepLimit = u64{32} << 30;
+    void KeepUnpackedFiles(u64 limit = DefaultKeepLimit);
 
     static VirtualDir MergeShadowDirs(const VirtualDir& base, const VirtualDir& overlay);
 

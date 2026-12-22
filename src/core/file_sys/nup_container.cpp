@@ -34,6 +34,7 @@
 #endif
 
 #include "common/fs/path_util.h"
+#include "common/hex_util.h"
 #include "common/logging.h"
 #include "common/string_util.h"
 #include "common/swap.h"
@@ -131,6 +132,41 @@ void RemoveSpillsOfEndedRuns(const std::filesystem::path& dir) {
         LOG_INFO(Loader, "Removed {} NUP temporary files ({} MiB) left by earlier runs", removed,
                  bytes >> 20);
     }
+}
+
+constexpr std::string_view KeptSuffix = ".unpacked";
+
+bool MakeRoomForKept(const std::filesystem::path& dir, u64 needed, u64 limit) {
+    struct Kept {
+        std::filesystem::file_time_type used;
+        std::filesystem::path path;
+        u64 size;
+    };
+    if (needed > limit) {
+        return false;
+    }
+    std::error_code ec;
+    std::vector<Kept> kept;
+    u64 total = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!entry.path().filename().string().ends_with(KeptSuffix) || !entry.is_regular_file(ec)) {
+            continue;
+        }
+        const u64 size = entry.file_size(ec);
+        kept.push_back({entry.last_write_time(ec), entry.path(), size});
+        total += size;
+    }
+    std::ranges::sort(kept, {}, &Kept::used);
+    for (const auto& file : kept) {
+        if (total + needed <= limit) {
+            break;
+        }
+        if (std::filesystem::remove(file.path, ec)) {
+            total -= file.size;
+        }
+    }
+    const auto space = std::filesystem::space(dir, ec);
+    return !ec && total + needed <= limit && space.available / 2 >= needed;
 }
 
 constexpr u32 NoDir = 0xFFFFFFFF;
@@ -264,11 +300,11 @@ bool Sha256(const u8* data, std::size_t size, std::array<u8, 0x20>& out) {
 class NupVfsFile final : public VfsFile {
 public:
     NupVfsFile(VirtualFile backing_, u64 extent_offset_, u64 extent_size_, u64 uncompressed_size_,
-               std::string name_, std::shared_ptr<NupDecompressCache> cache_,
-               std::size_t cache_index_)
+               std::string name_, const std::array<u8, 0x20>& sha256_,
+               std::shared_ptr<NupDecompressCache> cache_, std::size_t cache_index_)
         : backing(std::move(backing_)), extent_offset(extent_offset_), extent_size(extent_size_),
-          uncompressed_size(uncompressed_size_), name(std::move(name_)), cache(std::move(cache_)),
-          cache_index(cache_index_), cache_enabled(uncompressed_size <= cache->cap / 2) {}
+          uncompressed_size(uncompressed_size_), name(std::move(name_)), sha256(sha256_),
+          cache(std::move(cache_)), cache_index(cache_index_), cache_enabled(uncompressed_size <= cache->cap / 2) {}
 
     std::string GetName() const override {
         return name;
@@ -347,12 +383,47 @@ private:
         std::scoped_lock lock{spill->mutex};
         if (!spill->attempted) {
             spill->attempted = true;
-            DecompressToFile(*spill);
+            if (!OpenKept(*spill)) {
+                DecompressToFile(*spill);
+            }
         }
         if (!spill->file.IsOpen() || !spill->file.Seek(static_cast<s64>(offset))) {
             return 0;
         }
         return spill->file.ReadSpan(std::span{data, length});
+    }
+
+    std::filesystem::path KeptPath() const {
+        return cache->spill_dir / fmt::format("{}{}", Common::HexToString(sha256, false), KeptSuffix);
+    }
+
+    bool OpenKept(NupSpillFile& spill) const {
+        if (cache->keep_limit == 0) {
+            return false;
+        }
+        const auto kept = KeptPath();
+        std::error_code ec;
+        if (std::filesystem::file_size(kept, ec) != uncompressed_size || ec) {
+            return false;
+        }
+        spill.file.Open(kept, Common::FS::FileAccessMode::Read);
+        if (!spill.file.IsOpen()) {
+            return false;
+        }
+        std::filesystem::last_write_time(kept, std::filesystem::file_time_type::clock::now(), ec);
+        LOG_INFO(Loader, "Reusing the unpacked copy of {} ({} MiB)", name, uncompressed_size >> 20);
+        return true;
+    }
+
+    void Keep(NupSpillFile& spill) const {
+        std::error_code ec;
+        spill.file.Close();
+        const auto kept = KeptPath();
+        std::filesystem::rename(spill.path, kept, ec);
+        spill.file.Open(ec ? spill.path : kept, Common::FS::FileAccessMode::Read);
+        if (!ec) {
+            spill.path.clear();
+        }
     }
 
     void DecompressToFile(NupSpillFile& spill) const {
@@ -380,10 +451,19 @@ private:
         if (!out.IsOpen()) {
             return fail("cannot create the temporary file");
         }
+        bool keep = cache->keep_limit != 0 &&
+                    MakeRoomForKept(cache->spill_dir, uncompressed_size, cache->keep_limit);
 #ifndef _WIN32
-        std::filesystem::remove(spill.path, ec);
-        spill.path.clear();
+        if (!keep) {
+            std::filesystem::remove(spill.path, ec);
+            spill.path.clear();
+        }
 #endif
+        LOG_INFO(Loader, "Unpacking {} ({} MiB) to {}", name, uncompressed_size >> 20,
+                 Common::FS::PathToUTF8String(cache->spill_dir));
+        std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> digest{EVP_MD_CTX_new(),
+                                                                       &EVP_MD_CTX_free};
+        keep = keep && digest && EVP_DigestInit_ex(digest.get(), EVP_sha256(), nullptr) == 1;
 
         std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{ZSTD_createDCtx(),
                                                                   &ZSTD_freeDCtx};
@@ -412,6 +492,8 @@ private:
                     output.pos) {
                     return fail("cannot write the temporary file");
                 }
+                keep = keep &&
+                       EVP_DigestUpdate(digest.get(), out_buffer.data(), output.pos) == 1;
                 written += output.pos;
                 frame_done = result == 0;
             } while (!frame_done && (input.pos < input.size || output.pos == output.size));
@@ -420,7 +502,12 @@ private:
             return fail("size mismatch");
         }
         if (!out.Flush()) {
-            fail("cannot flush the temporary file");
+            return fail("cannot flush the temporary file");
+        }
+        std::array<u8, 0x20> actual{};
+        if (keep && EVP_DigestFinal_ex(digest.get(), actual.data(), nullptr) == 1 &&
+            actual == sha256 && out.Commit()) {
+            Keep(spill);
         }
     }
 
@@ -448,6 +535,7 @@ private:
     u64 extent_size;
     u64 uncompressed_size;
     std::string name;
+    std::array<u8, 0x20> sha256;
     std::shared_ptr<NupDecompressCache> cache;
     std::size_t cache_index;
     bool cache_enabled;
@@ -484,6 +572,10 @@ NupSpillFile::~NupSpillFile() {
 
 void NupContainer::RemoveLeftoverSpills(const std::filesystem::path& dir) {
     RemoveSpillsOfEndedRuns(dir);
+}
+
+void NupContainer::KeepUnpackedFiles(u64 limit) {
+    cache->keep_limit = limit;
 }
 
 u64 NupContainer::CurrentProcessIdForSpills() {
@@ -957,7 +1049,7 @@ VirtualFile NupContainer::OpenFileAs(std::size_t file_index, const std::string& 
             static_cast<std::size_t>(node.extent_offset), name);
     }
     return std::make_shared<NupVfsFile>(file, node.extent_offset, node.extent_size, node.size,
-                                        name, cache, file_index);
+                                        name, node.sha256, cache, file_index);
 }
 
 std::optional<bool> NupContainer::HasZstdMagic(std::size_t file_index) const {
@@ -1203,6 +1295,9 @@ std::vector<u8> NupContainer::ReadExtentRaw(const FileNode& node) const {
 Loader::ResultStatus NupContainer::VerifyIntegrity(
     std::function<bool(std::size_t, std::size_t)> progress_callback) const {
     const std::size_t total = files.size();
+    const auto archive_cache = std::make_shared<NupDecompressCache>();
+    archive_cache->cap = cache->cap;
+    archive_cache->spill_dir = cache->spill_dir;
     for (std::size_t i = 0; i < total; ++i) {
         const FileNode& node = files[i];
         std::vector<u8> content;
@@ -1212,7 +1307,7 @@ Loader::ResultStatus NupContainer::VerifyIntegrity(
             content = ReadExtentRaw(node);
         } else {
             NupVfsFile view(file, node.extent_offset, node.extent_size, node.size, node.name,
-                            cache, i);
+                            node.sha256, archive_cache, i);
             content = view.ReadAllBytes();
         }
         if (content.size() != node.size) {

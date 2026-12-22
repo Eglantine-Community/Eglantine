@@ -358,6 +358,18 @@ def benchmark_environment(scratch, cache, variant, capture_env):
     return env
 
 
+def share_unpacked_games(cache):
+    """Every isolated run would otherwise unpack the whole game to disk again."""
+    shared = Path.home() / ".cache/eglantine/nup"
+    link = cache / "eglantine/nup"
+    shared.mkdir(parents=True, exist_ok=True)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_dir() and not link.is_symlink() and not any(link.iterdir()):
+        link.rmdir()
+    if not link.exists():
+        link.symlink_to(shared, target_is_directory=True)
+
+
 def check_idle(binary):
     names = {"eglantine", "eden-cli", "yuzu", "yuzu-cmd", "eden", binary.name[:15]}
     for path in Path("/proc").glob("[0-9]*/comm"):
@@ -680,6 +692,7 @@ def run_trial(args, capture_module, seed, case, name, variant, out, metadata, sh
         scratch = Path(temporary)
         profile = scratch / "data" / "eglantine"
         copy_tree(seed, profile)
+        share_unpacked_games(Path(shared_cache))
         (profile / "play_time").mkdir()
         if "save" in case:
             target = profile / "nand" / case["save"]["target"]

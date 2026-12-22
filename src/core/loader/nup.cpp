@@ -116,6 +116,7 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::size_t requested_p
     if (nup->GetStatus() != ResultStatus::Success) {
         return;
     }
+    nup->KeepUnpackedFiles();
 
     const auto launch = nup->FindLaunchProgram(requested_program_index);
     const auto base_index = nup->FindBasePackage(launch);
