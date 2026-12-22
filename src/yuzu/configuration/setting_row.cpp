@@ -705,6 +705,14 @@ void SettingRow::setEnabled(bool enabled) {
     emit activeChanged();
 }
 
+void SettingRow::setControlEnabled(bool enabled) {
+    if (control_enabled_ == enabled) {
+        return;
+    }
+    control_enabled_ = enabled;
+    emit controlEnabledChanged();
+}
+
 void SettingRow::setVisible(bool visible) {
     if (visible_ == visible) {
         return;

@@ -32,6 +32,8 @@ class SettingRow : public QObject {
     Q_PROPERTY(QString searchGroup READ searchGroup CONSTANT)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
+    Q_PROPERTY(bool controlEnabled READ controlEnabled WRITE setControlEnabled
+                   NOTIFY controlEnabledChanged)
     Q_PROPERTY(bool unavailable READ unavailable NOTIFY unavailableChanged)
     Q_PROPERTY(bool visible READ visible WRITE setVisible NOTIFY visibleChanged)
     Q_PROPERTY(bool highlighted READ highlighted NOTIFY highlightedChanged)
@@ -114,6 +116,10 @@ public:
     [[nodiscard]] bool active() const {
         return enabled_ && !unavailable_;
     }
+    [[nodiscard]] bool controlEnabled() const {
+        return control_enabled_;
+    }
+    void setControlEnabled(bool enabled);
     [[nodiscard]] bool unavailable() const {
         return unavailable_;
     }
@@ -214,6 +220,7 @@ signals:
     void toolTipChanged();
     void enabledChanged();
     void activeChanged();
+    void controlEnabledChanged();
     void unavailableChanged();
     void visibleChanged();
     void highlightedChanged();
@@ -272,6 +279,7 @@ private:
     bool available_{};
     bool unavailable_{};
     bool enabled_{true};
+    bool control_enabled_{true};
     bool visible_{true};
     bool highlighted_{};
     bool customized_{};
