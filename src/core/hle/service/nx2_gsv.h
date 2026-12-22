@@ -2192,7 +2192,8 @@ private:
                                : (ahead_start ? -1 : frames_ahead_setting);
         if (frames_ahead == -1 && (app_program_id == Common::GameIds::DonkeyKongBananzaProgramId ||
                                    app_program_id == Common::GameIds::OcarinaOfTimeProgramId ||
-                                   app_program_id == Settings::SplatoonRaidersProgramId)) {
+                                   app_program_id == Common::GameIds::SplatoonRaidersProgramId ||
+                                   app_program_id == Common::GameIds::LegendsZAProgramId)) {
             frames_ahead = 0;
         }
         const auto entered = std::chrono::steady_clock::now();
