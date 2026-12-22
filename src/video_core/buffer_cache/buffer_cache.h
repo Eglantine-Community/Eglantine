@@ -180,8 +180,11 @@ void BufferCache<P>::TickFrame() {
         total_used_memory = runtime.GetDeviceMemoryUsage();
     }
     if (gpu_memory != nullptr && gpu_memory->UsesNativeTiling()) {
-        if (buffer_bytes >= 512_MiB) {
-            RunGarbageCollector(buffer_bytes >= 1_GiB);
+        const bool small_vram = runtime.GetDeviceLocalMemory() <= 3_GiB;
+        const u64 gc_expected = small_vram ? 192_MiB : 512_MiB;
+        const u64 gc_critical = small_vram ? 384_MiB : 1_GiB;
+        if (buffer_bytes >= gc_expected) {
+            RunGarbageCollector(buffer_bytes >= gc_critical);
         }
     } else if (total_used_memory >= minimum_memory) {
         RunGarbageCollector(total_used_memory >= critical_memory);
