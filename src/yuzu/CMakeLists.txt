@@ -66,7 +66,6 @@ add_executable(yuzu
     configuration/configure_dialog.h
     configuration/configure_filesystem.cpp
     configuration/configure_filesystem.h
-    configuration/configure_filesystem.ui
     configuration/configure_general.cpp
     configuration/configure_general.h
     configuration/configure_graphics.cpp
@@ -93,11 +92,13 @@ add_executable(yuzu
     qml/ConfigureApplets.qml
     qml/ConfigureAudio.qml
     qml/ConfigureCpu.qml
+    qml/ConfigureFilesystem.qml
     qml/ConfigureFrameGeneration.qml
     qml/ConfigureGeneral.qml
     qml/ConfigureGraphicsAdvanced.qml
     qml/ConfigureGraphicsExtensions.qml
     qml/ConfigureGpu.qml
+    qml/ConfigureNetwork.qml
     qml/ConfigureRam.qml
     qml/ConfigureShaders.qml
     qml/ConfigureSystem.qml
@@ -157,7 +158,6 @@ add_executable(yuzu
     configuration/configure_ringcon.ui
     configuration/configure_network.cpp
     configuration/configure_network.h
-    configuration/configure_network.ui
     configuration/configure_system.cpp
     configuration/configure_system.h
     configuration/configure_tas.cpp

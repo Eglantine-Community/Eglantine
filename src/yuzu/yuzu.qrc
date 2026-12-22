@@ -20,11 +20,13 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ConfigureApplets.qml">qml/ConfigureApplets.qml</file>
         <file alias="ConfigureAudio.qml">qml/ConfigureAudio.qml</file>
         <file alias="ConfigureCpu.qml">qml/ConfigureCpu.qml</file>
+        <file alias="ConfigureFilesystem.qml">qml/ConfigureFilesystem.qml</file>
         <file alias="ConfigureFrameGeneration.qml">qml/ConfigureFrameGeneration.qml</file>
         <file alias="ConfigureGeneral.qml">qml/ConfigureGeneral.qml</file>
         <file alias="ConfigureGraphicsAdvanced.qml">qml/ConfigureGraphicsAdvanced.qml</file>
         <file alias="ConfigureGraphicsExtensions.qml">qml/ConfigureGraphicsExtensions.qml</file>
         <file alias="ConfigureGpu.qml">qml/ConfigureGpu.qml</file>
+        <file alias="ConfigureNetwork.qml">qml/ConfigureNetwork.qml</file>
         <file alias="ConfigureRam.qml">qml/ConfigureRam.qml</file>
         <file alias="ConfigureShaders.qml">qml/ConfigureShaders.qml</file>
         <file alias="ConfigureSystem.qml">qml/ConfigureSystem.qml</file>
