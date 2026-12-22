@@ -495,6 +495,15 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
         pad_entry.npad_buttons.raw |= button_state.raw & left_button_mask;
         pad_entry.l_stick = stick_state.left;
 
+        if (npad_id == Core::HID::NpadIdType::Player1) {
+            f32 wasd_x = 0.0f;
+            f32 wasd_y = 0.0f;
+            if (mouse_hub.GetPcWasdStick(wasd_x, wasd_y)) {
+                pad_entry.l_stick.x = static_cast<s32>(std::clamp(wasd_x, -1.0f, 1.0f) * 32767.0f);
+                pad_entry.l_stick.y = static_cast<s32>(std::clamp(wasd_y, -1.0f, 1.0f) * 32767.0f);
+            }
+        }
+
         if (pc_click_active && pc_click_left_hand) {
             if ((pc_click_mask & 1u) != 0u) {
                 pad_entry.npad_buttons.raw |= btn::L;

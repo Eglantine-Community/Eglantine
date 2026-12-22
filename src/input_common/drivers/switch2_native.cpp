@@ -335,7 +335,7 @@ void Switch2Native::EnsureRuntimeStarted() {
         return;
     }
     runtime->SetScanMode(static_cast<std::uint32_t>(
-        std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 1)));
+        std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2)));
     runtime->SetSleepOnSuspend(Settings::values.sw2_sleep_on_exit.GetValue());
     runtime->SetBleBackend(static_cast<Sw2Bridge::BleBackendKind>(
         std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1)));
@@ -502,8 +502,13 @@ void Switch2Native::PollThread(std::stop_token st) {
                       ? Sw2MouseMode::RightHybridOverlay
                       : static_cast<Sw2MouseMode>(
                             std::clamp(Settings::values.sw2_mouse_mode.GetValue(), 0, 3));
+        const auto mouse_source = static_cast<Common::Input::MouseSource>(
+            std::clamp(Settings::values.switch2_mouse_source.GetValue(), 0, 3));
+        const bool physical_mouse_allowed =
+            mouse_source == Common::Input::MouseSource::AutoPhysicalThenPc ||
+            mouse_source == Common::Input::MouseSource::PhysicalOnly;
         const Sw2OpticalConfig opt_base_cfg{
-            .enabled = Settings::values.sw2_mouse_enabled.GetValue() &&
+            .enabled = physical_mouse_allowed && Settings::values.sw2_mouse_enabled.GetValue() &&
                        hand_override != Common::Input::MouseHandOverride::Off,
             .mode = effective_mouse_mode,
             .stabilizer = static_cast<Sw2MouseStabilizer>(
@@ -875,9 +880,29 @@ void Switch2Native::PollThread(std::stop_token st) {
                     (hand_override == Common::Input::MouseHandOverride::RightHybrid)
                         ? true
                         : pstate.hybrid_overlay_active;
-                const auto opt_out = dsp.optical.ProcessRaw(
-                    snap.mouse_x, snap.mouse_y, snap.mouse_quality, snap.mouse_surface, is_right,
-                    hybrid_on, now_us, opt_cfg);
+                const f32 side_stick_mag =
+                    is_right ? std::max(std::abs(snap.right_stick_x), std::abs(snap.right_stick_y))
+                             : std::max(std::abs(snap.left_stick_x), std::abs(snap.left_stick_y));
+                const bool dpad_pressed =
+                    !is_right &&
+                    ((snap.buttons &
+                      (SW2_BTN_UP | SW2_BTN_DOWN | SW2_BTN_LEFT | SW2_BTN_RIGHT)) != 0u);
+                const Sw2OpticalInput opt_in{
+                    .raw_x = snap.mouse_x,
+                    .raw_y = snap.mouse_y,
+                    .quality_mq = snap.mouse_quality,
+                    .surface_ms = snap.mouse_surface,
+                    .is_right_side = is_right,
+                    .hybrid_overlay_active = hybrid_on,
+                    .now_us = now_us,
+                    .accel_x = snap.accel_x,
+                    .accel_y = snap.accel_y,
+                    .accel_z = snap.accel_z,
+                    .has_accel = true,
+                    .stick_magnitude = side_stick_mag,
+                    .dpad_active = dpad_pressed,
+                };
+                const auto opt_out = dsp.optical.ProcessRaw(opt_in, opt_cfg);
                 {
                     std::scoped_lock lk{bindings_mutex};
                     bindings[slot].on_surface = opt_out.on_surface;
@@ -886,19 +911,21 @@ void Switch2Native::PollThread(std::stop_token st) {
                     (opt_cfg.mode != Sw2MouseMode::RightHybridOverlay ||
                      (is_right && hybrid_on))) {
                     u32 mouse_btns = 0;
-                    if (is_right) {
-                        if ((btn_res.output_buttons & SW2_BTN_R) != 0) {
-                            mouse_btns |= 1u;
-                        }
-                        if ((btn_res.output_buttons & SW2_BTN_ZR) != 0) {
-                            mouse_btns |= 2u;
-                        }
-                    } else {
-                        if ((btn_res.output_buttons & SW2_BTN_L) != 0) {
-                            mouse_btns |= 1u;
-                        }
-                        if ((btn_res.output_buttons & SW2_BTN_ZL) != 0) {
-                            mouse_btns |= 2u;
+                    if (opt_out.on_surface) {
+                        if (is_right) {
+                            if ((btn_res.output_buttons & SW2_BTN_R) != 0) {
+                                mouse_btns |= 1u;
+                            }
+                            if ((btn_res.output_buttons & SW2_BTN_ZR) != 0) {
+                                mouse_btns |= 2u;
+                            }
+                        } else {
+                            if ((btn_res.output_buttons & SW2_BTN_L) != 0) {
+                                mouse_btns |= 1u;
+                            }
+                            if ((btn_res.output_buttons & SW2_BTN_ZL) != 0) {
+                                mouse_btns |= 2u;
+                            }
                         }
                     }
                     Common::Input::JoyCon2MouseHub::Instance().ReportSample(
@@ -1251,13 +1278,13 @@ std::string Switch2Native::GetCalibrationStatus() const {
 void Switch2Native::ReloadLiveSettings() {
     if (runtime) {
         runtime->SetScanMode(static_cast<std::uint32_t>(
-            std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 1)));
+            std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2)));
         runtime->SetSleepOnSuspend(Settings::values.sw2_sleep_on_exit.GetValue());
         runtime->SetBleBackend(static_cast<Sw2Bridge::BleBackendKind>(
             std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1)));
     } else {
         sw2_set_scan_mode(static_cast<std::uint32_t>(
-            std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 1)));
+            std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2)));
     }
     if (Settings::values.sw2_auto_connect.GetValue()) {
         EnsureRuntimeStarted();
@@ -1266,10 +1293,14 @@ void Switch2Native::ReloadLiveSettings() {
         std::clamp(Settings::values.sw2_mouse_hand_override.GetValue(), 0, 5));
     const auto mouse_source = static_cast<Common::Input::MouseSource>(
         std::clamp(Settings::values.switch2_mouse_source.GetValue(), 0, 3));
+    const auto pc_cursor_mode = static_cast<Common::Input::PcMouseCursorMode>(
+        std::clamp(Settings::values.switch2_pc_mouse_cursor_mode.GetValue(), 0, 1));
     auto& hub = Common::Input::JoyCon2MouseHub::Instance();
     hub.SetHandOverride(hand_override);
     hub.SetMouseSource(mouse_source);
+    hub.SetPcCursorMode(pc_cursor_mode);
     hub.SetPcClickMappingEnabled(Settings::values.switch2_pc_mouse_click_map.GetValue());
+    hub.SetPcWasdEnabled(Settings::values.switch2_pc_wasd_stick.GetValue());
     hub.SetSensorEnabled(Settings::values.sw2_mouse_enabled.GetValue() &&
                          hand_override != Common::Input::MouseHandOverride::Off);
     hub.SetSensitivityPercent(

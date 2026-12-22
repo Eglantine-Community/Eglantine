@@ -389,6 +389,25 @@ int GRenderWindow::QtModifierToSwitchModifier(Qt::KeyboardModifiers qt_modifiers
 
 void GRenderWindow::keyPressEvent(QKeyEvent* event) {
     if (!event->isAutoRepeat()) {
+        auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
+        if (event->key() == Qt::Key_Escape && pc_jc2_cursor_locked) {
+            pc_jc2_cursor_locked = false;
+            unsetCursor();
+            mouse_hub.SetPcCaptureEnabled(false);
+        }
+        if (QtCommon::emu_thread != nullptr && isActiveWindow() && mouse_hub.IsPcWasdEnabled() &&
+            mouse_hub.ShouldUsePcMouse(0)) {
+            const int k = event->key();
+            if (k == Settings::values.switch2_pc_wasd_up.GetValue()) {
+                mouse_hub.SetPcWasdKey(1u, true);
+            } else if (k == Settings::values.switch2_pc_wasd_down.GetValue()) {
+                mouse_hub.SetPcWasdKey(2u, true);
+            } else if (k == Settings::values.switch2_pc_wasd_left.GetValue()) {
+                mouse_hub.SetPcWasdKey(4u, true);
+            } else if (k == Settings::values.switch2_pc_wasd_right.GetValue()) {
+                mouse_hub.SetPcWasdKey(8u, true);
+            }
+        }
         const auto modifier = QtModifierToSwitchModifier(event->modifiers());
         const auto key = QtKeyToSwitchKey(Qt::Key(event->key()));
         input_subsystem->GetKeyboard()->SetKeyboardModifiers(modifier);
@@ -399,6 +418,17 @@ void GRenderWindow::keyPressEvent(QKeyEvent* event) {
 
 void GRenderWindow::keyReleaseEvent(QKeyEvent* event) {
     if (!event->isAutoRepeat()) {
+        auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
+        const int k = event->key();
+        if (k == Settings::values.switch2_pc_wasd_up.GetValue()) {
+            mouse_hub.SetPcWasdKey(1u, false);
+        } else if (k == Settings::values.switch2_pc_wasd_down.GetValue()) {
+            mouse_hub.SetPcWasdKey(2u, false);
+        } else if (k == Settings::values.switch2_pc_wasd_left.GetValue()) {
+            mouse_hub.SetPcWasdKey(4u, false);
+        } else if (k == Settings::values.switch2_pc_wasd_right.GetValue()) {
+            mouse_hub.SetPcWasdKey(8u, false);
+        }
         const auto modifier = QtModifierToSwitchModifier(event->modifiers());
         const auto key = QtKeyToSwitchKey(Qt::Key(event->key()));
         input_subsystem->GetKeyboard()->SetKeyboardModifiers(modifier);
@@ -435,11 +465,14 @@ void GRenderWindow::mousePressEvent(QMouseEvent* event) {
     const auto [touch_x, touch_y] = MapToTouchScreen(x, y);
     const auto button = QtButtonToMouseButton(event->button());
 
-    bool pc_jc2_active = false;
+    bool pc_jc2_swallow_touch = false;
     if (QtCommon::emu_thread != nullptr && isActiveWindow()) {
         auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
-        if (mouse_hub.ShouldAcceptPcInput()) {
-            pc_jc2_active = true;
+        const auto src = mouse_hub.GetMouseSource();
+        if (src != Common::Input::MouseSource::Off &&
+            src != Common::Input::MouseSource::PhysicalOnly && mouse_hub.ShouldAcceptPcInput() &&
+            mouse_hub.IsPcClickMappingEnabled()) {
+            pc_jc2_swallow_touch = true;
             if (event->button() == Qt::LeftButton) {
                 pc_jc2_buttons |= 1u;
             } else if (event->button() == Qt::RightButton) {
@@ -451,7 +484,7 @@ void GRenderWindow::mousePressEvent(QMouseEvent* event) {
 
     input_subsystem->GetMouse()->PressMouseButton(button);
     input_subsystem->GetMouse()->PressButton(pos.x(), pos.y(), button);
-    if (!pc_jc2_active) {
+    if (!pc_jc2_swallow_touch) {
         input_subsystem->GetMouse()->PressTouchButton(touch_x, touch_y, button);
     }
 
@@ -471,16 +504,58 @@ void GRenderWindow::mouseMoveEvent(QMouseEvent* event) {
     bool pc_jc2_active = false;
     if (QtCommon::emu_thread != nullptr && isActiveWindow()) {
         auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
-        if (mouse_hub.ShouldAcceptPcInput()) {
+        const auto src = mouse_hub.GetMouseSource();
+        const bool allow_pc = src != Common::Input::MouseSource::Off &&
+                              src != Common::Input::MouseSource::PhysicalOnly &&
+                              mouse_hub.ShouldAcceptPcInput();
+        if (allow_pc) {
             pc_jc2_active = true;
-            const s32 dx = has_last_pc_jc2_pos ? (pos.x() - last_pc_jc2_pos.x()) : 0;
-            const s32 dy = has_last_pc_jc2_pos ? (pos.y() - last_pc_jc2_pos.y()) : 0;
-            last_pc_jc2_pos = pos;
-            has_last_pc_jc2_pos = true;
-            mouse_hub.ReportPcDelta(dx, dy, pc_jc2_buttons, true);
+            const auto cursor_mode = mouse_hub.GetPcCursorMode();
+            const u32 active_btns = mouse_hub.IsPcClickMappingEnabled() ? pc_jc2_buttons : 0u;
+            if (cursor_mode == Common::Input::PcMouseCursorMode::RawLocked) {
+                if (!pc_jc2_cursor_locked) {
+                    pc_jc2_cursor_locked = true;
+                    setCursor(Qt::BlankCursor);
+                    QCursor::setPos(mapToGlobal(QPoint{center_x, center_y}));
+                    has_last_pc_jc2_pos = false;
+                } else {
+                    const s32 dx = pos.x() - center_x;
+                    const s32 dy = pos.y() - center_y;
+                    if (dx != 0 || dy != 0) {
+                        mouse_hub.ReportPcDelta(dx, dy, active_btns, true);
+                        QCursor::setPos(mapToGlobal(QPoint{center_x, center_y}));
+                    }
+                }
+            } else {
+                if (pc_jc2_cursor_locked) {
+                    pc_jc2_cursor_locked = false;
+                    unsetCursor();
+                }
+                const auto& screen = GetFramebufferLayout().screen;
+                const f32 sw = static_cast<f32>(std::max<u32>(screen.GetWidth(), 1u));
+                const f32 sh = static_cast<f32>(std::max<u32>(screen.GetHeight(), 1u));
+                const f32 norm_x =
+                    std::clamp((static_cast<f32>(x) - static_cast<f32>(screen.left)) / sw, 0.0f,
+                               1.0f);
+                const f32 norm_y =
+                    std::clamp((static_cast<f32>(y) - static_cast<f32>(screen.top)) / sh, 0.0f,
+                               1.0f);
+                const s32 dx = has_last_pc_jc2_pos ? (pos.x() - last_pc_jc2_pos.x()) : 0;
+                const s32 dy = has_last_pc_jc2_pos ? (pos.y() - last_pc_jc2_pos.y()) : 0;
+                last_pc_jc2_pos = pos;
+                has_last_pc_jc2_pos = true;
+                mouse_hub.ReportPcPosition(norm_x, norm_y, dx, dy, active_btns, true);
+            }
         } else {
             has_last_pc_jc2_pos = false;
+            if (pc_jc2_cursor_locked) {
+                pc_jc2_cursor_locked = false;
+                unsetCursor();
+            }
         }
+    } else if (pc_jc2_cursor_locked) {
+        pc_jc2_cursor_locked = false;
+        unsetCursor();
     }
 
     input_subsystem->GetMouse()->MouseMove(touch_x, touch_y);
@@ -514,7 +589,10 @@ void GRenderWindow::mouseReleaseEvent(QMouseEvent* event) {
     }
     if (QtCommon::emu_thread != nullptr) {
         auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
-        if (mouse_hub.ShouldAcceptPcInput()) {
+        const auto src = mouse_hub.GetMouseSource();
+        if (src != Common::Input::MouseSource::Off &&
+            src != Common::Input::MouseSource::PhysicalOnly && mouse_hub.ShouldAcceptPcInput() &&
+            mouse_hub.IsPcClickMappingEnabled()) {
             mouse_hub.ReportPcDelta(0, 0, pc_jc2_buttons, isActiveWindow());
         }
     }
@@ -688,10 +766,23 @@ bool GRenderWindow::event(QEvent* event) {
     return QWidget::event(event);
 }
 
+void GRenderWindow::ReleasePcMouseLock() {
+    has_last_pc_jc2_pos = false;
+    pc_jc2_buttons = 0;
+    if (pc_jc2_cursor_locked) {
+        pc_jc2_cursor_locked = false;
+        unsetCursor();
+    }
+}
+
 void GRenderWindow::focusOutEvent(QFocusEvent* event) {
     QWidget::focusOutEvent(event);
     has_last_pc_jc2_pos = false;
     pc_jc2_buttons = 0;
+    if (pc_jc2_cursor_locked) {
+        pc_jc2_cursor_locked = false;
+        unsetCursor();
+    }
     Common::Input::JoyCon2MouseHub::Instance().SetPcWindowActive(false);
     input_subsystem->GetKeyboard()->ReleaseAllKeys();
     input_subsystem->GetTouchScreen()->ReleaseAllTouch();

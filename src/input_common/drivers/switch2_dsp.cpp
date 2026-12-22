@@ -82,6 +82,10 @@ void Sw2OpticalMouseFilter::Reset() noexcept {
     frac_y = 0.0f;
     last_report_us = 0;
     last_step_us = 0;
+    lift_since_us = 0;
+    upright_since_us = 0;
+    last_optical_motion_us = 0;
+    handoff_cooldown_until_us = 0;
     est_report_dt_us = 15'000.0f;
 }
 
@@ -89,59 +93,166 @@ Sw2OpticalOutput Sw2OpticalMouseFilter::ProcessRaw(s16 raw_x, s16 raw_y, u16 qua
                                                    u16 surface_ms, bool is_right_side,
                                                    bool hybrid_overlay_active, u64 now_us,
                                                    const Sw2OpticalConfig& cfg) noexcept {
-    (void)quality_mq;
+    Sw2OpticalInput in{};
+    in.raw_x = raw_x;
+    in.raw_y = raw_y;
+    in.quality_mq = quality_mq;
+    in.surface_ms = surface_ms;
+    in.is_right_side = is_right_side;
+    in.hybrid_overlay_active = hybrid_overlay_active;
+    in.now_us = now_us;
+    return ProcessRaw(in, cfg);
+}
+
+Sw2OpticalOutput Sw2OpticalMouseFilter::ProcessRaw(const Sw2OpticalInput& in,
+                                                   const Sw2OpticalConfig& cfg) noexcept {
+    constexpr u64 kExitDebounceUs = 150'000ULL;
+    constexpr u64 kHandoffOpticalIdleUs = 250'000ULL;
+    constexpr u64 kHandoffReenterCooldownUs = 300'000ULL;
+    constexpr f32 kStickHandoffThreshold = 0.35f;
+
     if (!cfg.enabled || cfg.mode == Sw2MouseMode::Off) {
         Reset();
         return {};
     }
     if (cfg.mode == Sw2MouseMode::RightHybridOverlay &&
-        (!is_right_side || !hybrid_overlay_active)) {
+        (!in.is_right_side || !in.hybrid_overlay_active)) {
         Reset();
         return {};
     }
 
-    const u16 threshold = std::clamp<u16>(cfg.liftoff_threshold, 100u, 2500u);
-    const bool surface_ok = surface_ms < threshold;
-    const bool on_surface = (cfg.mode == Sw2MouseMode::AlwaysOn) ? true : surface_ok;
+    const u16 enter_threshold = std::clamp<u16>(cfg.liftoff_threshold, 100u, 2500u);
+    const u16 exit_threshold = static_cast<u16>(
+        std::min<u32>(3000u, static_cast<u32>(enter_threshold) +
+                                 std::max<u32>(80u, enter_threshold / 5u)));
 
-    if (!on_surface) {
+    const bool quality_ok = (in.quality_mq == 0u) || (in.quality_mq >= 16u);
+    bool rail_down_enter = true;
+    bool upright_exit = false;
+    if (in.has_accel) {
+        const f32 norm = std::sqrt(in.accel_x * in.accel_x + in.accel_y * in.accel_y +
+                                   in.accel_z * in.accel_z);
+        if (norm > 0.5f && std::isfinite(norm)) {
+            const f32 rail_ratio = std::abs(in.accel_y) / norm;
+            rail_down_enter = rail_ratio >= 0.45f;
+            upright_exit = rail_ratio < 0.35f;
+        }
+    }
+
+    const bool gamepad_handoff = (in.stick_magnitude >= kStickHandoffThreshold) || in.dpad_active;
+    const s32 raw_dx_peek =
+        seen ? static_cast<s32>(
+                   static_cast<s16>(static_cast<u16>(in.raw_x) - static_cast<u16>(prev_x)))
+             : 0;
+    const s32 raw_dy_peek =
+        seen ? static_cast<s32>(
+                   static_cast<s16>(static_cast<u16>(in.raw_y) - static_cast<u16>(prev_y)))
+             : 0;
+
+    auto exit_mouse = [&]() -> Sw2OpticalOutput {
         seen = false;
         last_on_surface = false;
         last_active = false;
-        prev_x = raw_x;
-        prev_y = raw_y;
+        prev_x = in.raw_x;
+        prev_y = in.raw_y;
         filtered_dx = 0.0f;
         filtered_dy = 0.0f;
         backlog_x = 0.0f;
         backlog_y = 0.0f;
         frac_x = 0.0f;
         frac_y = 0.0f;
+        lift_since_us = 0;
+        upright_since_us = 0;
         return {false, false, 0, 0};
+    };
+
+    if (!last_active) {
+        const bool cooldown_active =
+            handoff_cooldown_until_us > 0 && in.now_us < handoff_cooldown_until_us;
+        const bool surface_enter =
+            (cfg.mode == Sw2MouseMode::AlwaysOn)
+                ? true
+                : (in.surface_ms < enter_threshold && quality_ok && rail_down_enter);
+        if (!surface_enter || gamepad_handoff || cooldown_active) {
+            return exit_mouse();
+        }
+        seen = true;
+        last_on_surface = true;
+        last_active = true;
+        prev_x = in.raw_x;
+        prev_y = in.raw_y;
+        last_report_us = in.now_us;
+        last_step_us = in.now_us;
+        last_optical_motion_us = in.now_us;
+        lift_since_us = 0;
+        upright_since_us = 0;
+        return {true, true, 0, 0};
+    }
+
+    if (std::abs(raw_dx_peek) > 2 || std::abs(raw_dy_peek) > 2) {
+        last_optical_motion_us = in.now_us;
+    }
+
+    if (cfg.mode != Sw2MouseMode::AlwaysOn) {
+        if (in.surface_ms >= exit_threshold) {
+            const bool clearly_lifted =
+                (!in.has_accel && in.surface_ms >= exit_threshold + 200u) ||
+                (in.surface_ms >= exit_threshold + 400u);
+            if (clearly_lifted) {
+                return exit_mouse();
+            }
+            if (lift_since_us == 0) {
+                lift_since_us = in.now_us;
+            }
+            if (in.now_us >= lift_since_us + kExitDebounceUs) {
+                return exit_mouse();
+            }
+        } else {
+            lift_since_us = 0;
+        }
+
+        if (upright_exit) {
+            if (upright_since_us == 0) {
+                upright_since_us = in.now_us;
+            }
+            if (in.now_us >= upright_since_us + kExitDebounceUs) {
+                return exit_mouse();
+            }
+        } else {
+            upright_since_us = 0;
+        }
+
+        const bool optical_idle =
+            (in.surface_ms >= enter_threshold) ||
+            (in.now_us >= last_optical_motion_us + kHandoffOpticalIdleUs);
+        if (gamepad_handoff && optical_idle) {
+            handoff_cooldown_until_us = in.now_us + kHandoffReenterCooldownUs;
+            return exit_mouse();
+        }
     }
 
     if (!seen) {
         seen = true;
         last_on_surface = true;
         last_active = true;
-        prev_x = raw_x;
-        prev_y = raw_y;
-        last_report_us = now_us;
-        last_step_us = now_us;
+        prev_x = in.raw_x;
+        prev_y = in.raw_y;
+        last_report_us = in.now_us;
+        last_step_us = in.now_us;
         return {true, true, 0, 0};
     }
 
-    if (last_report_us > 0 && now_us > last_report_us) {
-        const f32 dt = std::clamp(static_cast<f32>(now_us - last_report_us), 2'000.0f, 45'000.0f);
+    if (last_report_us > 0 && in.now_us > last_report_us) {
+        const f32 dt =
+            std::clamp(static_cast<f32>(in.now_us - last_report_us), 2'000.0f, 45'000.0f);
         est_report_dt_us = est_report_dt_us * 0.75f + dt * 0.25f;
     }
-    last_report_us = now_us;
+    last_report_us = in.now_us;
 
-    s32 dx = static_cast<s32>(
-        static_cast<s16>(static_cast<u16>(raw_x) - static_cast<u16>(prev_x)));
-    s32 dy = static_cast<s32>(
-        static_cast<s16>(static_cast<u16>(raw_y) - static_cast<u16>(prev_y)));
-    prev_x = raw_x;
-    prev_y = raw_y;
+    s32 dx = raw_dx_peek;
+    s32 dy = raw_dy_peek;
+    prev_x = in.raw_x;
+    prev_y = in.raw_y;
 
     const Profile profile = GetProfile(cfg.stabilizer);
     if (std::abs(dx) <= profile.deadzone) {
@@ -175,7 +286,7 @@ Sw2OpticalOutput Sw2OpticalMouseFilter::ProcessRaw(s16 raw_x, s16 raw_y, u16 qua
     if (cfg.smoothing_1000hz) {
         backlog_x = std::clamp(backlog_x + scaled_x, -250.0f, 250.0f);
         backlog_y = std::clamp(backlog_y + scaled_y, -250.0f, 250.0f);
-        return StepInterpolator(now_us, cfg);
+        return StepInterpolator(in.now_us, cfg);
     }
 
     frac_x += scaled_x;

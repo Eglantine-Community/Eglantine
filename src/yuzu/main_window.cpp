@@ -1910,9 +1910,13 @@ void MainWindow::InitializeHotkeys() {
         auto& hub = Common::Input::JoyCon2MouseHub::Instance();
         const bool next = !hub.IsPcCaptureEnabled();
         hub.SetPcCaptureEnabled(next);
-        if (next && render_window != nullptr) {
-            render_window->installEventFilter(render_window);
-            render_window->setAttribute(Qt::WA_Hover, true);
+        if (render_window != nullptr) {
+            if (next) {
+                render_window->installEventFilter(render_window);
+                render_window->setAttribute(Qt::WA_Hover, true);
+            } else {
+                render_window->ReleasePcMouseLock();
+            }
         }
         statusBar()->showMessage(
             next ? tr("Switch 2 PC Mouse Emulation: Enabled")

@@ -7,9 +7,12 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QFrame>
 #include <QHBoxLayout>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -112,30 +115,107 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     auto* sw2_scan_label = new QLabel(tr("Switch 2 BLE Scanner Mode"), ui->otherGroupBox);
     sw2_scan_mode_combo = new QComboBox(ui->otherGroupBox);
-    sw2_scan_mode_combo->addItems({tr("Auto-Stop After Connect (Recommended)"),
-                                   tr("Always Scan (Hot-Join)")});
+    sw2_scan_mode_combo->addItems({tr("Auto-Stop After Full Pair / Controllers Connect"),
+                                   tr("Always Scan (Hot-Join)"),
+                                   tr("Manual Scan (Start / Stop Button)")});
     const QString scan_tip = tr(
-        "Auto-Stop After Connect stops BLE scanning once controllers connect so 100% of radio "
-        "airtime goes to HD Rumble 2 and optical mouse tracking.");
+        "Auto-Stop keeps scanning until both halves of a Joy-Con 2 pair connect (or all saved "
+        "controllers reconnect). Manual Scan only scans between Start Scanning and Stop Scanning.");
     sw2_scan_label->setToolTip(scan_tip);
     sw2_scan_mode_combo->setToolTip(scan_tip);
     connect(sw2_scan_mode_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [](int idx) {
-                Settings::values.sw2_ble_scan_mode.SetValue(std::clamp(idx, 0, 1));
+                Settings::values.sw2_ble_scan_mode.SetValue(std::clamp(idx, 0, 2));
                 InputCommon::ApplySwitch2LiveSettings();
             });
     ui->OtherGridLayout->addWidget(sw2_scan_label, 10, 0);
     ui->OtherGridLayout->addWidget(sw2_scan_mode_combo, 10, 1, 1, 2);
 
-    auto* sw2_scan_note = new QLabel(
-        tr("Auto-Stop After Connect provides the smoothest HD Rumble 2 and optical mouse tracking."),
+    auto* pc_cursor_lbl = new QLabel(tr("PC Mouse Cursor Mode"), ui->otherGroupBox);
+    sw2_pc_cursor_mode_combo = new QComboBox(ui->otherGroupBox);
+    sw2_pc_cursor_mode_combo->addItems(
+        {tr("Align Windows & Switch 2 Cursor (Windowed Sync)"),
+         tr("Lock & Hide Windows Cursor (Raw Relative)")});
+    connect(sw2_pc_cursor_mode_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [](int idx) {
+                const int clamped = std::clamp(idx, 0, 1);
+                Settings::values.switch2_pc_mouse_cursor_mode.SetValue(clamped);
+                Common::Input::JoyCon2MouseHub::Instance().SetPcCursorMode(
+                    static_cast<Common::Input::PcMouseCursorMode>(clamped));
+                InputCommon::ApplySwitch2LiveSettings();
+            });
+    ui->OtherGridLayout->addWidget(pc_cursor_lbl, 11, 0);
+    ui->OtherGridLayout->addWidget(sw2_pc_cursor_mode_combo, 11, 1, 1, 2);
+
+    sw2_pc_click_map_check =
+        new QCheckBox(tr("Map PC Mouse Clicks to R/ZR (or L/ZL)"), ui->otherGroupBox);
+    sw2_pc_click_map_check->setToolTip(
+        tr("Maps Left/Right PC mouse clicks to Joy-Con 2 shoulder buttons (R/ZR, or L/ZL when "
+           "Force Left is active) while PC mouse emulation is active in the focused game window."));
+    connect(sw2_pc_click_map_check, &QCheckBox::toggled, this, [](bool checked) {
+        Settings::values.switch2_pc_mouse_click_map.SetValue(checked);
+        Common::Input::JoyCon2MouseHub::Instance().SetPcClickMappingEnabled(checked);
+        InputCommon::ApplySwitch2LiveSettings();
+    });
+    ui->OtherGridLayout->addWidget(sw2_pc_click_map_check, 12, 0, 1, 3);
+
+    sw2_pc_wasd_check =
+        new QCheckBox(tr("Pass WASD to Left Control Stick (PC Mouse Mode)"), ui->otherGroupBox);
+    sw2_pc_wasd_check->setToolTip(
+        tr("Opt-in: feeds configured movement keys as normalized Left Stick input while PC Mouse "
+           "Emulation is active and the game window is focused."));
+    ui->OtherGridLayout->addWidget(sw2_pc_wasd_check, 13, 0, 1, 3);
+
+    auto* wasd_host = new QWidget(ui->otherGroupBox);
+    auto* wasd_row = new QHBoxLayout(wasd_host);
+    wasd_row->setContentsMargins(0, 0, 0, 0);
+    wasd_row->setSpacing(4);
+    auto make_key_edit = [&](const QString& lbl_text, QKeySequenceEdit*& edit, auto setter) {
+        wasd_row->addWidget(new QLabel(lbl_text, wasd_host));
+        edit = new QKeySequenceEdit(wasd_host);
+        edit->setMaximumSequenceLength(1);
+        edit->setFixedWidth(48);
+        connect(edit, &QKeySequenceEdit::keySequenceChanged, this,
+                [setter](const QKeySequence& seq) {
+                    if (seq.count() > 0) {
+                        setter(seq[0].key());
+                    }
+                });
+        wasd_row->addWidget(edit);
+    };
+    make_key_edit(tr("Up:"), sw2_wasd_up_edit,
+                  [](int k) { Settings::values.switch2_pc_wasd_up.SetValue(k); });
+    make_key_edit(tr("Down:"), sw2_wasd_down_edit,
+                  [](int k) { Settings::values.switch2_pc_wasd_down.SetValue(k); });
+    make_key_edit(tr("Left:"), sw2_wasd_left_edit,
+                  [](int k) { Settings::values.switch2_pc_wasd_left.SetValue(k); });
+    make_key_edit(tr("Right:"), sw2_wasd_right_edit,
+                  [](int k) { Settings::values.switch2_pc_wasd_right.SetValue(k); });
+    wasd_row->addStretch(1);
+    ui->OtherGridLayout->addWidget(new QLabel(tr("WASD Stick Keys"), ui->otherGroupBox), 14, 0);
+    ui->OtherGridLayout->addWidget(wasd_host, 14, 1, 1, 2);
+
+    connect(sw2_pc_wasd_check, &QCheckBox::toggled, this, [this](bool checked) {
+        Settings::values.switch2_pc_wasd_stick.SetValue(checked);
+        Common::Input::JoyCon2MouseHub::Instance().SetPcWasdEnabled(checked);
+        if (sw2_wasd_up_edit != nullptr) {
+            sw2_wasd_up_edit->setEnabled(checked);
+            sw2_wasd_down_edit->setEnabled(checked);
+            sw2_wasd_left_edit->setEnabled(checked);
+            sw2_wasd_right_edit->setEnabled(checked);
+        }
+        InputCommon::ApplySwitch2LiveSettings();
+    });
+
+    auto* pc_hotkey_note = new QLabel(
+        tr("PC Mouse Capture Toggle Hotkey: F9 (Esc unlocks cursor; customize in Hotkeys)"),
         ui->otherGroupBox);
-    sw2_scan_note->setWordWrap(true);
-    ui->OtherGridLayout->addWidget(sw2_scan_note, 11, 0, 1, 3);
+    pc_hotkey_note->setWordWrap(true);
+    ui->OtherGridLayout->addWidget(pc_hotkey_note, 15, 0, 1, 3);
 
     auto add_sw2_slider = [&](int grid_row, const QString& label_text, const QString& tip,
-                              int min_v, int max_v, QSlider*& slider, QSpinBox*& spin,
-                              auto setter) {
+                              int min_v, int max_v, const QString& suffix, QSlider*& slider,
+                              QSpinBox*& spin, auto setter) {
         auto* lbl = new QLabel(label_text, ui->otherGroupBox);
         lbl->setToolTip(tip);
         auto* row_host = new QWidget(ui->otherGroupBox);
@@ -147,7 +227,9 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
         slider->setToolTip(tip);
         spin = new QSpinBox(row_host);
         spin->setRange(min_v, max_v);
-        spin->setSuffix(QStringLiteral("%"));
+        if (!suffix.isEmpty()) {
+            spin->setSuffix(suffix);
+        }
         spin->setToolTip(tip);
         connect(slider, &QSlider::valueChanged, spin, &QSpinBox::setValue);
         connect(spin, qOverload<int>(&QSpinBox::valueChanged), slider, &QSlider::setValue);
@@ -163,40 +245,88 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
     };
 
     add_sw2_slider(
-        12, tr("HD Rumble 2 Weak Boost"),
-        tr("Smoothly lifts subtle low-amplitude textures (0.001..0.35) only after the 0.001 "
-           "silence gate. Never raises idle silence or exceeds the Joy-Con 2 450/1023 ceiling."),
-        0, 100, sw2_weak_boost_slider, sw2_weak_boost_spin,
-        [](int v) { Settings::values.switch2_rumble_weak_boost.SetValue(v); });
-    add_sw2_slider(
-        13, tr("Joy-Con 2 HD Rumble 2 Strength"),
-        tr("Scales Joy-Con 2 HD Rumble 2 strength (0%-150%). Above 100% uses a smooth "
-           "soft-limiter into the hard 450/1023 combined LF+HF ceiling to prevent rattle."),
-        0, 150, sw2_jc2_strength_slider, sw2_jc2_strength_spin,
-        [](int v) { Settings::values.switch2_jc2_rumble_strength.SetValue(v); });
-    add_sw2_slider(
-        14, tr("Pro 2 HD Rumble 2 Strength"),
-        tr("Scales Pro Controller 2 HD Rumble 2 strength (0%-150%) independently of Joy-Con 2."),
-        0, 150, sw2_pro2_strength_slider, sw2_pro2_strength_spin,
-        [](int v) { Settings::values.switch2_pro2_rumble_strength.SetValue(v); });
+        16, tr("Optical Lift-Off Threshold"),
+        tr("Surface distance threshold for entering/exiting physical Joy-Con 2 mouse mode."),
+        100, 2500, {}, sw2_liftoff_slider, sw2_liftoff_spin,
+        [](int v) { Settings::values.sw2_mouse_liftoff_threshold.SetValue(v); });
 
-    sw2_pc_click_map_check =
-        new QCheckBox(tr("Map PC Mouse Clicks to R/ZR (or L/ZL)"), ui->otherGroupBox);
-    sw2_pc_click_map_check->setToolTip(
-        tr("Maps Left/Right PC mouse clicks to Joy-Con 2 shoulder buttons (R/ZR, or L/ZL when "
-           "Force Left is active) while PC mouse emulation is active in the focused game window."));
-    connect(sw2_pc_click_map_check, &QCheckBox::toggled, this, [](bool checked) {
-        Settings::values.switch2_pc_mouse_click_map.SetValue(checked);
-        Common::Input::JoyCon2MouseHub::Instance().SetPcClickMappingEnabled(checked);
+    sw2_smoothing_1000hz_check =
+        new QCheckBox(tr("1000 Hz Optical Mouse Smoothing"), ui->otherGroupBox);
+    connect(sw2_smoothing_1000hz_check, &QCheckBox::toggled, this, [](bool checked) {
+        Settings::values.sw2_mouse_smoothing_1000hz.SetValue(checked);
         InputCommon::ApplySwitch2LiveSettings();
     });
-    ui->OtherGridLayout->addWidget(sw2_pc_click_map_check, 15, 0, 1, 3);
+    ui->OtherGridLayout->addWidget(sw2_smoothing_1000hz_check, 17, 0, 1, 3);
 
-    auto* sw2_label = new QLabel(tr("Switch 2 Advanced Tuning && Power"), ui->otherGroupBox);
+    sw2_stabilizer_combo = new QComboBox(ui->otherGroupBox);
+    sw2_stabilizer_combo->addItems({tr("Raw"), tr("Stable"), tr("VStable")});
+    connect(sw2_stabilizer_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [](int idx) {
+                Settings::values.sw2_mouse_stabilizer.SetValue(std::clamp(idx, 0, 2));
+                InputCommon::ApplySwitch2LiveSettings();
+            });
+    ui->OtherGridLayout->addWidget(new QLabel(tr("Optical Stabilizer"), ui->otherGroupBox), 18, 0);
+    ui->OtherGridLayout->addWidget(sw2_stabilizer_combo, 18, 1, 1, 2);
+
+    sw2_gyro_mode_combo = new QComboBox(ui->otherGroupBox);
+    sw2_gyro_mode_combo->addItems({tr("6-Axis Only"), tr("9-Axis Assist (Magnetometer)")});
+    connect(sw2_gyro_mode_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [](int idx) {
+                Settings::values.sw2_gyro_mode.SetValue(std::clamp(idx, 0, 1));
+                InputCommon::ApplySwitch2LiveSettings();
+            });
+    ui->OtherGridLayout->addWidget(new QLabel(tr("Switch 2 Gyro Mode"), ui->otherGroupBox), 19, 0);
+    ui->OtherGridLayout->addWidget(sw2_gyro_mode_combo, 19, 1, 1, 2);
+
+    auto* gyro_flags_host = new QWidget(ui->otherGroupBox);
+    auto* gyro_flags_row = new QHBoxLayout(gyro_flags_host);
+    gyro_flags_row->setContentsMargins(0, 0, 0, 0);
+    gyro_flags_row->setSpacing(10);
+    sw2_horizon_lock_check = new QCheckBox(tr("Horizon Lock"), gyro_flags_host);
+    sw2_djg_check = new QCheckBox(tr("Dual Joy-Con Gyro (DJG)"), gyro_flags_host);
+    connect(sw2_horizon_lock_check, &QCheckBox::toggled, this, [](bool checked) {
+        Settings::values.sw2_gyro_horizon_lock.SetValue(checked);
+        InputCommon::ApplySwitch2LiveSettings();
+    });
+    connect(sw2_djg_check, &QCheckBox::toggled, this, [](bool checked) {
+        Settings::values.sw2_djg_enabled.SetValue(checked);
+        InputCommon::ApplySwitch2LiveSettings();
+    });
+    gyro_flags_row->addWidget(sw2_horizon_lock_check);
+    gyro_flags_row->addWidget(sw2_djg_check);
+    gyro_flags_row->addStretch(1);
+    ui->OtherGridLayout->addWidget(gyro_flags_host, 20, 0, 1, 3);
+
+    add_sw2_slider(
+        21, tr("HD Rumble 2 Weak Boost"),
+        tr("Smoothly lifts subtle low-amplitude textures (0.001..0.35) only after the 0.001 "
+           "silence gate. Never raises idle silence or exceeds the Joy-Con 2 450/1023 ceiling."),
+        0, 100, QStringLiteral("%"), sw2_weak_boost_slider, sw2_weak_boost_spin,
+        [](int v) { Settings::values.switch2_rumble_weak_boost.SetValue(v); });
+    add_sw2_slider(
+        22, tr("Joy-Con 2 HD Rumble 2 Strength"),
+        tr("Scales Joy-Con 2 HD Rumble 2 strength (0%-150%). Above 100% uses a smooth "
+           "soft-limiter into the hard 450/1023 combined LF+HF ceiling to prevent rattle."),
+        0, 150, QStringLiteral("%"), sw2_jc2_strength_slider, sw2_jc2_strength_spin,
+        [](int v) { Settings::values.switch2_jc2_rumble_strength.SetValue(v); });
+    add_sw2_slider(
+        23, tr("Pro 2 HD Rumble 2 Strength"),
+        tr("Scales Pro Controller 2 HD Rumble 2 strength (0%-150%) independently of Joy-Con 2."),
+        0, 150, QStringLiteral("%"), sw2_pro2_strength_slider, sw2_pro2_strength_spin,
+        [](int v) { Settings::values.switch2_pro2_rumble_strength.SetValue(v); });
+
+    auto* sw2_label = new QLabel(tr("Switch 2 Advanced Tuning && Calibration"), ui->otherGroupBox);
     auto* sw2_btn = new QPushButton(tr("Configure"), ui->otherGroupBox);
     connect(sw2_btn, &QPushButton::clicked, this, [this] { CallSwitch2ConfigDialog(); });
-    ui->OtherGridLayout->addWidget(sw2_label, 16, 0);
-    ui->OtherGridLayout->addWidget(sw2_btn, 16, 2);
+    ui->OtherGridLayout->addWidget(sw2_label, 24, 0);
+    ui->OtherGridLayout->addWidget(sw2_btn, 24, 2);
+
+    auto* right_scroll = new QScrollArea(ui->mainInputAdvanced);
+    right_scroll->setFrameShape(QFrame::NoFrame);
+    right_scroll->setWidgetResizable(true);
+    ui->main->removeWidget(ui->rightInputAdvanced);
+    right_scroll->setWidget(ui->rightInputAdvanced);
+    ui->main->addWidget(right_scroll, 1);
 #endif
 
 #ifndef _WIN32
@@ -252,7 +382,58 @@ void ConfigureInputAdvanced::ApplyConfiguration() {
     Settings::values.random_amiibo_id = ui->random_amiibo_id->isChecked();
     if (sw2_scan_mode_combo != nullptr) {
         Settings::values.sw2_ble_scan_mode.SetValue(
-            std::clamp(sw2_scan_mode_combo->currentIndex(), 0, 1));
+            std::clamp(sw2_scan_mode_combo->currentIndex(), 0, 2));
+    }
+    if (sw2_pc_cursor_mode_combo != nullptr) {
+        const int mode = std::clamp(sw2_pc_cursor_mode_combo->currentIndex(), 0, 1);
+        Settings::values.switch2_pc_mouse_cursor_mode.SetValue(mode);
+        Common::Input::JoyCon2MouseHub::Instance().SetPcCursorMode(
+            static_cast<Common::Input::PcMouseCursorMode>(mode));
+    }
+    if (sw2_pc_click_map_check != nullptr) {
+        const bool checked = sw2_pc_click_map_check->isChecked();
+        Settings::values.switch2_pc_mouse_click_map.SetValue(checked);
+        Common::Input::JoyCon2MouseHub::Instance().SetPcClickMappingEnabled(checked);
+    }
+    if (sw2_pc_wasd_check != nullptr) {
+        const bool checked = sw2_pc_wasd_check->isChecked();
+        Settings::values.switch2_pc_wasd_stick.SetValue(checked);
+        Common::Input::JoyCon2MouseHub::Instance().SetPcWasdEnabled(checked);
+    }
+    if (sw2_wasd_up_edit != nullptr && sw2_wasd_up_edit->keySequence().count() > 0) {
+        Settings::values.switch2_pc_wasd_up.SetValue(sw2_wasd_up_edit->keySequence()[0].key());
+    }
+    if (sw2_wasd_down_edit != nullptr && sw2_wasd_down_edit->keySequence().count() > 0) {
+        Settings::values.switch2_pc_wasd_down.SetValue(sw2_wasd_down_edit->keySequence()[0].key());
+    }
+    if (sw2_wasd_left_edit != nullptr && sw2_wasd_left_edit->keySequence().count() > 0) {
+        Settings::values.switch2_pc_wasd_left.SetValue(sw2_wasd_left_edit->keySequence()[0].key());
+    }
+    if (sw2_wasd_right_edit != nullptr && sw2_wasd_right_edit->keySequence().count() > 0) {
+        Settings::values.switch2_pc_wasd_right.SetValue(
+            sw2_wasd_right_edit->keySequence()[0].key());
+    }
+    if (sw2_liftoff_spin != nullptr) {
+        Settings::values.sw2_mouse_liftoff_threshold.SetValue(
+            std::clamp(sw2_liftoff_spin->value(), 100, 2500));
+    }
+    if (sw2_smoothing_1000hz_check != nullptr) {
+        Settings::values.sw2_mouse_smoothing_1000hz.SetValue(
+            sw2_smoothing_1000hz_check->isChecked());
+    }
+    if (sw2_stabilizer_combo != nullptr) {
+        Settings::values.sw2_mouse_stabilizer.SetValue(
+            std::clamp(sw2_stabilizer_combo->currentIndex(), 0, 2));
+    }
+    if (sw2_gyro_mode_combo != nullptr) {
+        Settings::values.sw2_gyro_mode.SetValue(
+            std::clamp(sw2_gyro_mode_combo->currentIndex(), 0, 1));
+    }
+    if (sw2_horizon_lock_check != nullptr) {
+        Settings::values.sw2_gyro_horizon_lock.SetValue(sw2_horizon_lock_check->isChecked());
+    }
+    if (sw2_djg_check != nullptr) {
+        Settings::values.sw2_djg_enabled.SetValue(sw2_djg_check->isChecked());
     }
     if (sw2_weak_boost_spin != nullptr) {
         Settings::values.switch2_rumble_weak_boost.SetValue(
@@ -266,11 +447,6 @@ void ConfigureInputAdvanced::ApplyConfiguration() {
         Settings::values.switch2_pro2_rumble_strength.SetValue(
             std::clamp(sw2_pro2_strength_spin->value(), 0, 150));
     }
-    if (sw2_pc_click_map_check != nullptr) {
-        const bool checked = sw2_pc_click_map_check->isChecked();
-        Settings::values.switch2_pc_mouse_click_map.SetValue(checked);
-        Common::Input::JoyCon2MouseHub::Instance().SetPcClickMappingEnabled(checked);
-    }
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     InputCommon::ApplySwitch2LiveSettings();
 #endif
@@ -280,7 +456,69 @@ void ConfigureInputAdvanced::ReloadSwitch2Controls() {
     if (sw2_scan_mode_combo != nullptr) {
         QSignalBlocker sb(sw2_scan_mode_combo);
         sw2_scan_mode_combo->setCurrentIndex(
-            std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 1));
+            std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2));
+    }
+    if (sw2_pc_cursor_mode_combo != nullptr) {
+        QSignalBlocker sb(sw2_pc_cursor_mode_combo);
+        sw2_pc_cursor_mode_combo->setCurrentIndex(
+            std::clamp(Settings::values.switch2_pc_mouse_cursor_mode.GetValue(), 0, 1));
+    }
+    if (sw2_pc_click_map_check != nullptr) {
+        QSignalBlocker sb(sw2_pc_click_map_check);
+        sw2_pc_click_map_check->setChecked(Settings::values.switch2_pc_mouse_click_map.GetValue());
+    }
+    if (sw2_pc_wasd_check != nullptr) {
+        QSignalBlocker sb(sw2_pc_wasd_check);
+        const bool wasd_on = Settings::values.switch2_pc_wasd_stick.GetValue();
+        sw2_pc_wasd_check->setChecked(wasd_on);
+        if (sw2_wasd_up_edit != nullptr) {
+            QSignalBlocker s1(sw2_wasd_up_edit);
+            QSignalBlocker s2(sw2_wasd_down_edit);
+            QSignalBlocker s3(sw2_wasd_left_edit);
+            QSignalBlocker s4(sw2_wasd_right_edit);
+            sw2_wasd_up_edit->setKeySequence(
+                QKeySequence(Settings::values.switch2_pc_wasd_up.GetValue()));
+            sw2_wasd_down_edit->setKeySequence(
+                QKeySequence(Settings::values.switch2_pc_wasd_down.GetValue()));
+            sw2_wasd_left_edit->setKeySequence(
+                QKeySequence(Settings::values.switch2_pc_wasd_left.GetValue()));
+            sw2_wasd_right_edit->setKeySequence(
+                QKeySequence(Settings::values.switch2_pc_wasd_right.GetValue()));
+            sw2_wasd_up_edit->setEnabled(wasd_on);
+            sw2_wasd_down_edit->setEnabled(wasd_on);
+            sw2_wasd_left_edit->setEnabled(wasd_on);
+            sw2_wasd_right_edit->setEnabled(wasd_on);
+        }
+    }
+    if (sw2_liftoff_spin != nullptr && sw2_liftoff_slider != nullptr) {
+        QSignalBlocker sb1(sw2_liftoff_spin);
+        QSignalBlocker sb2(sw2_liftoff_slider);
+        const int v = std::clamp(Settings::values.sw2_mouse_liftoff_threshold.GetValue(), 100, 2500);
+        sw2_liftoff_spin->setValue(v);
+        sw2_liftoff_slider->setValue(v);
+    }
+    if (sw2_smoothing_1000hz_check != nullptr) {
+        QSignalBlocker sb(sw2_smoothing_1000hz_check);
+        sw2_smoothing_1000hz_check->setChecked(
+            Settings::values.sw2_mouse_smoothing_1000hz.GetValue());
+    }
+    if (sw2_stabilizer_combo != nullptr) {
+        QSignalBlocker sb(sw2_stabilizer_combo);
+        sw2_stabilizer_combo->setCurrentIndex(
+            std::clamp(Settings::values.sw2_mouse_stabilizer.GetValue(), 0, 2));
+    }
+    if (sw2_gyro_mode_combo != nullptr) {
+        QSignalBlocker sb(sw2_gyro_mode_combo);
+        sw2_gyro_mode_combo->setCurrentIndex(
+            std::clamp(Settings::values.sw2_gyro_mode.GetValue(), 0, 1));
+    }
+    if (sw2_horizon_lock_check != nullptr) {
+        QSignalBlocker sb(sw2_horizon_lock_check);
+        sw2_horizon_lock_check->setChecked(Settings::values.sw2_gyro_horizon_lock.GetValue());
+    }
+    if (sw2_djg_check != nullptr) {
+        QSignalBlocker sb(sw2_djg_check);
+        sw2_djg_check->setChecked(Settings::values.sw2_djg_enabled.GetValue());
     }
     if (sw2_weak_boost_spin != nullptr && sw2_weak_boost_slider != nullptr) {
         QSignalBlocker sb1(sw2_weak_boost_spin);
@@ -302,10 +540,6 @@ void ConfigureInputAdvanced::ReloadSwitch2Controls() {
         const int v = std::clamp(Settings::values.switch2_pro2_rumble_strength.GetValue(), 0, 150);
         sw2_pro2_strength_spin->setValue(v);
         sw2_pro2_strength_slider->setValue(v);
-    }
-    if (sw2_pc_click_map_check != nullptr) {
-        QSignalBlocker sb(sw2_pc_click_map_check);
-        sw2_pc_click_map_check->setChecked(Settings::values.switch2_pc_mouse_click_map.GetValue());
     }
 }
 

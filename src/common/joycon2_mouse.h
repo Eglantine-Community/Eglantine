@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <mutex>
 
@@ -30,6 +31,11 @@ enum class MouseSource : int {
     Off = 3,
 };
 
+enum class PcMouseCursorMode : int {
+    WindowedSync = 0,
+    RawLocked = 1,
+};
+
 class JoyCon2MouseHub {
 public:
     static constexpr std::size_t MaxPorts = 8;
@@ -44,6 +50,9 @@ public:
         u16 surface_ms{0};
         u32 buttons{0};
         u64 sample_seq{0};
+        bool has_abs_pos{false};
+        f32 abs_norm_x{0.5f};
+        f32 abs_norm_y{0.5f};
     };
 
     static JoyCon2MouseHub& Instance() noexcept {
@@ -162,6 +171,9 @@ public:
     void SetMouseSource(MouseSource src) noexcept {
         const int clamped = std::clamp(static_cast<int>(src), 0, 3);
         mouse_source.store(clamped, std::memory_order_release);
+        if (src == MouseSource::PhysicalOnly || src == MouseSource::Off) {
+            ResetPcState();
+        }
     }
 
     MouseSource GetMouseSource() const noexcept {
@@ -169,8 +181,22 @@ public:
             std::clamp(mouse_source.load(std::memory_order_acquire), 0, 3));
     }
 
+    void SetPcCursorMode(PcMouseCursorMode mode) noexcept {
+        const int clamped = std::clamp(static_cast<int>(mode), 0, 1);
+        pc_cursor_mode.store(clamped, std::memory_order_release);
+    }
+
+    PcMouseCursorMode GetPcCursorMode() const noexcept {
+        return static_cast<PcMouseCursorMode>(
+            std::clamp(pc_cursor_mode.load(std::memory_order_acquire), 0, 1));
+    }
+
     void SetPcClickMappingEnabled(bool enabled) noexcept {
         pc_click_mapping.store(enabled, std::memory_order_release);
+        if (!enabled) {
+            std::scoped_lock lk{mutex};
+            pc_buttons = 0;
+        }
     }
 
     bool IsPcClickMappingEnabled() const noexcept {
@@ -179,6 +205,9 @@ public:
 
     void SetPcCaptureEnabled(bool enabled) noexcept {
         pc_capture_enabled.store(enabled, std::memory_order_release);
+        if (!enabled) {
+            ResetPcState();
+        }
     }
 
     bool IsPcCaptureEnabled() const noexcept {
@@ -190,11 +219,85 @@ public:
         if (!active) {
             std::scoped_lock lk{mutex};
             pc_buttons = 0;
+            pc_pending_dx = 0;
+            pc_pending_dy = 0;
+            pc_wasd_mask.store(0u, std::memory_order_release);
         }
     }
 
     bool IsPcWindowActive() const noexcept {
         return pc_window_active.load(std::memory_order_acquire);
+    }
+
+    void ResetPcState() noexcept {
+        std::scoped_lock lk{mutex};
+        pc_pending_dx = 0;
+        pc_pending_dy = 0;
+        pc_buttons = 0;
+        pc_has_activity = false;
+        pc_has_abs_pos = false;
+        pc_wasd_mask.store(0u, std::memory_order_release);
+    }
+
+    void SetPcWasdEnabled(bool enabled) noexcept {
+        pc_wasd_enabled.store(enabled, std::memory_order_release);
+        if (!enabled) {
+            pc_wasd_mask.store(0u, std::memory_order_release);
+        }
+    }
+
+    bool IsPcWasdEnabled() const noexcept {
+        return pc_wasd_enabled.load(std::memory_order_acquire);
+    }
+
+    void SetPcWasdKey(u8 bit, bool pressed) noexcept {
+        if (pressed) {
+            pc_wasd_mask.fetch_or(bit, std::memory_order_acq_rel);
+        } else {
+            pc_wasd_mask.fetch_and(static_cast<u8>(~bit), std::memory_order_acq_rel);
+        }
+    }
+
+    void ClearPcWasdKeys() noexcept {
+        pc_wasd_mask.store(0u, std::memory_order_release);
+    }
+
+    bool GetPcWasdStick(f32& out_x, f32& out_y) const noexcept {
+        out_x = 0.0f;
+        out_y = 0.0f;
+        if (!IsPcWasdEnabled() || !IsPcWindowActive() || !ShouldUsePcMouse(0)) {
+            return false;
+        }
+        const u8 mask = pc_wasd_mask.load(std::memory_order_acquire);
+        if (mask == 0u) {
+            return false;
+        }
+        f32 x = 0.0f;
+        f32 y = 0.0f;
+        if ((mask & 1u) != 0u) {
+            y += 1.0f;
+        }
+        if ((mask & 2u) != 0u) {
+            y -= 1.0f;
+        }
+        if ((mask & 4u) != 0u) {
+            x -= 1.0f;
+        }
+        if ((mask & 8u) != 0u) {
+            x += 1.0f;
+        }
+        const f32 len = std::sqrt(x * x + y * y);
+        if (len <= 0.0f) {
+            return false;
+        }
+        if (len > 1.0f) {
+            const f32 inv = 1.0f / len;
+            x *= inv;
+            y *= inv;
+        }
+        out_x = x;
+        out_y = y;
+        return true;
     }
 
     bool HasAnyOnSurfaceSensor(std::size_t port) const {
@@ -220,7 +323,7 @@ public:
         if (src == MouseSource::PcMouseOnly) {
             return true;
         }
-        return !HasAnyOnSurfaceSensor(port);
+        return !HasAnyConnectedSensor(port);
     }
 
     bool ShouldAcceptPcInput() const noexcept {
@@ -231,12 +334,36 @@ public:
     }
 
     void ReportPcDelta(s32 dx, s32 dy, u32 buttons, bool window_active = true) {
+        if (!ShouldUsePcMouse(0)) {
+            return;
+        }
         pc_window_active.store(window_active, std::memory_order_release);
+        const u32 effective_buttons = IsPcClickMappingEnabled() ? buttons : 0u;
         std::scoped_lock lk{mutex};
         pc_pending_dx += dx;
         pc_pending_dy += dy;
-        pc_buttons = buttons;
-        if (dx != 0 || dy != 0 || buttons != 0) {
+        pc_buttons = effective_buttons;
+        if (dx != 0 || dy != 0 || effective_buttons != 0u) {
+            pc_has_activity = true;
+        }
+        ++pc_sample_seq;
+    }
+
+    void ReportPcPosition(f32 norm_x, f32 norm_y, s32 dx, s32 dy, u32 buttons,
+                          bool window_active = true) {
+        if (!ShouldUsePcMouse(0)) {
+            return;
+        }
+        pc_window_active.store(window_active, std::memory_order_release);
+        const u32 effective_buttons = IsPcClickMappingEnabled() ? buttons : 0u;
+        std::scoped_lock lk{mutex};
+        pc_abs_norm_x = std::clamp(norm_x, 0.0f, 1.0f);
+        pc_abs_norm_y = std::clamp(norm_y, 0.0f, 1.0f);
+        pc_has_abs_pos = true;
+        pc_pending_dx += dx;
+        pc_pending_dy += dy;
+        pc_buttons = effective_buttons;
+        if (dx != 0 || dy != 0 || effective_buttons != 0u || window_active) {
             pc_has_activity = true;
         }
         ++pc_sample_seq;
@@ -244,16 +371,23 @@ public:
 
     SensorSnapshot ConsumePcSnapshot() {
         std::scoped_lock lk{mutex};
-        const bool active = pc_window_active.load(std::memory_order_acquire) && pc_has_activity;
+        const bool win_active = pc_window_active.load(std::memory_order_acquire);
+        const bool pc_only = GetMouseSource() == MouseSource::PcMouseOnly;
+        const bool active = win_active && (pc_only || pc_has_activity);
+        const u32 effective_buttons =
+            (active && IsPcClickMappingEnabled()) ? pc_buttons : 0u;
         SensorSnapshot snap{
             .connected = true,
             .on_surface = active,
-            .delta_x = pc_pending_dx,
-            .delta_y = pc_pending_dy,
+            .delta_x = active ? pc_pending_dx : 0,
+            .delta_y = active ? pc_pending_dy : 0,
             .quality_mq = active ? static_cast<u16>(128u) : static_cast<u16>(0u),
             .surface_ms = active ? static_cast<u16>(120u) : static_cast<u16>(0u),
-            .buttons = pc_buttons,
+            .buttons = effective_buttons,
             .sample_seq = pc_sample_seq,
+            .has_abs_pos = active && pc_has_abs_pos,
+            .abs_norm_x = pc_abs_norm_x,
+            .abs_norm_y = pc_abs_norm_y,
         };
         pc_pending_dx = 0;
         pc_pending_dy = 0;
@@ -261,8 +395,11 @@ public:
     }
 
     u32 GetPcButtons() const {
+        if (!ShouldUsePcMouse(0) || !IsPcClickMappingEnabled() || !IsPcWindowActive()) {
+            return 0u;
+        }
         std::scoped_lock lk{mutex};
-        return pc_window_active.load(std::memory_order_acquire) ? pc_buttons : 0u;
+        return pc_buttons;
     }
 
     static bool ResolvePcRoutedSnaps(const SensorSnapshot& pc_snap, MouseHandOverride mode,
@@ -370,14 +507,20 @@ private:
     u32 pc_buttons{0};
     u64 pc_sample_seq{0};
     bool pc_has_activity{false};
+    bool pc_has_abs_pos{false};
+    f32 pc_abs_norm_x{0.5f};
+    f32 pc_abs_norm_y{0.5f};
     std::atomic<bool> game_wants_mouse{false};
     std::atomic<bool> sensor_enabled{true};
     std::atomic<int> sensitivity_percent{100};
     std::atomic<int> hand_override{static_cast<int>(MouseHandOverride::Auto)};
     std::atomic<int> mouse_source{static_cast<int>(MouseSource::AutoPhysicalThenPc)};
+    std::atomic<int> pc_cursor_mode{static_cast<int>(PcMouseCursorMode::WindowedSync)};
     std::atomic<bool> pc_click_mapping{true};
     std::atomic<bool> pc_capture_enabled{true};
     std::atomic<bool> pc_window_active{false};
+    std::atomic<bool> pc_wasd_enabled{false};
+    std::atomic<u8> pc_wasd_mask{0u};
 };
 
 }

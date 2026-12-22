@@ -537,15 +537,18 @@ TEST_CASE("Switch2Native: BLE Scanner Auto-Stop, MouseHandOverride & Charging Gr
     sw2_bridge_notify_scan_startup(1'000'000ULL);
     CHECK(sw2_bridge_poll_scan_wanted(1'000'000ULL));
     CHECK(sw2_is_scanning());
-    CHECK(!sw2_bridge_poll_scan_wanted(26'000'000ULL));
+    CHECK(!sw2_bridge_poll_scan_wanted(46'000'000ULL));
     CHECK(!sw2_is_scanning());
 
-    sw2_bridge_notify_scan_startup(30'000'000ULL);
+    sw2_bridge_notify_scan_startup(50'000'000ULL);
     const auto reg_l = MakeTestReg(0x990000007701ULL, SW2_KIND_JOYCON2_LEFT, SW2_PID_JOYCON2_LEFT,
                                    SW2_TRANSPORT_BLE, 15.0f);
     const auto reg_r = MakeTestReg(0x990000007702ULL, SW2_KIND_JOYCON2_RIGHT, SW2_PID_JOYCON2_RIGHT,
                                    SW2_TRANSPORT_BLE, 15.0f);
     const uint32_t slot_l = static_cast<uint32_t>(sw2_bridge_register_device(&reg_l));
+    CHECK(sw2_is_scanning());
+    sw2_set_scan_mode(SW2_SCAN_MODE_ALWAYS_SCAN);
+    sw2_set_scan_mode(SW2_SCAN_MODE_AUTO_STOP);
     CHECK(sw2_is_scanning());
     const uint32_t slot_r = static_cast<uint32_t>(sw2_bridge_register_device(&reg_r));
     CHECK(!sw2_is_scanning());
@@ -556,6 +559,14 @@ TEST_CASE("Switch2Native: BLE Scanner Auto-Stop, MouseHandOverride & Charging Gr
     const uint32_t slot_r2 = static_cast<uint32_t>(sw2_bridge_register_device(&reg_r));
     CHECK(!sw2_is_scanning());
     CHECK(sw2_bridge_active_slot_count() >= 2u);
+
+    sw2_set_scan_mode(SW2_SCAN_MODE_MANUAL);
+    CHECK(!sw2_is_scanning());
+    sw2_start_scan(0u, 60'000'000ULL);
+    CHECK(sw2_is_scanning());
+    CHECK(sw2_bridge_poll_scan_wanted(400'000'000ULL));
+    sw2_stop_scan();
+    CHECK(!sw2_is_scanning());
 
     sw2_set_scan_mode(SW2_SCAN_MODE_ALWAYS_SCAN);
     CHECK(sw2_bridge_poll_scan_wanted(90'000'000ULL));
@@ -723,15 +734,36 @@ TEST_CASE("Switch2Native: Built-in PC Mouse as Virtual Joy-Con 2 Mouse source ro
     CHECK(!hub.ShouldUsePcMouse(0));
 
     hub.ReportSample(0, 1, 0, 0, 0, 0, false, 0u);
+    CHECK(!hub.ShouldUsePcMouse(0));
+
+    hub.SetConnected(0, 1, false);
     CHECK(hub.ShouldUsePcMouse(0));
 
     hub.SetMouseSource(MouseSource::PhysicalOnly);
     CHECK(!hub.ShouldUsePcMouse(0));
+    hub.ReportPcPosition(0.25f, 0.75f, 20, 15, 3u, true);
+    CHECK(hub.GetPcButtons() == 0u);
+
+    hub.SetMouseSource(MouseSource::Off);
+    CHECK(!hub.ShouldUsePcMouse(0));
+    hub.ReportPcDelta(10, 10, 1u, true);
+    CHECK(hub.GetPcButtons() == 0u);
 
     hub.SetMouseSource(MouseSource::PcMouseOnly);
+    hub.SetPcClickMappingEnabled(false);
     hub.ReportSample(0, 1, 10, 10, 128, 100, true, 0u);
     CHECK(hub.ShouldUsePcMouse(0));
+    hub.ReportPcPosition(0.30f, 0.60f, 14, -9, 3u, true);
+    CHECK(hub.GetPcButtons() == 0u);
+    const auto pc_noclick = hub.ConsumePcSnapshot();
+    CHECK(pc_noclick.connected);
+    CHECK(pc_noclick.on_surface);
+    CHECK(pc_noclick.buttons == 0u);
+    CHECK(pc_noclick.has_abs_pos);
+    CHECK(std::abs(pc_noclick.abs_norm_x - 0.30f) < 1e-4f);
+    CHECK(std::abs(pc_noclick.abs_norm_y - 0.60f) < 1e-4f);
 
+    hub.SetPcClickMappingEnabled(true);
     hub.ReportPcDelta(14, -9, 1u, true);
     const auto pc_snap = hub.ConsumePcSnapshot();
     CHECK(pc_snap.connected);
@@ -740,6 +772,24 @@ TEST_CASE("Switch2Native: Built-in PC Mouse as Virtual Joy-Con 2 Mouse source ro
     CHECK(pc_snap.delta_y == -9);
     CHECK(pc_snap.quality_mq == 128u);
     CHECK(pc_snap.buttons == 1u);
+
+    f32 wx = 0.0f;
+    f32 wy = 0.0f;
+    hub.SetPcWasdEnabled(false);
+    hub.SetPcWasdKey(1u, true);
+    hub.SetPcWasdKey(8u, true);
+    CHECK(!hub.GetPcWasdStick(wx, wy));
+
+    hub.SetPcWasdEnabled(true);
+    hub.SetPcWasdKey(1u, true);
+    hub.SetPcWasdKey(8u, true);
+    REQUIRE(hub.GetPcWasdStick(wx, wy));
+    CHECK(std::abs(std::sqrt(wx * wx + wy * wy) - 1.0f) < 1e-4f);
+    CHECK(wx > 0.7f);
+    CHECK(wy > 0.7f);
+    hub.ClearPcWasdKeys();
+    CHECK(!hub.GetPcWasdStick(wx, wy));
+    hub.SetPcWasdEnabled(false);
 
     std::array<JoyCon2MouseHub::SensorSnapshot, 2> routed{};
     std::size_t merged = 0;
@@ -758,6 +808,61 @@ TEST_CASE("Switch2Native: Built-in PC Mouse as Virtual Joy-Con 2 Mouse source ro
     hub.SetConnected(0, 1, false);
     hub.SetMouseSource(MouseSource::AutoPhysicalThenPc);
     hub.SetGameWantsMouse(false);
+}
+
+TEST_CASE("Switch2Native: Seamless optical mouse exit on lift-off, upright tilt & stick handoff",
+          "[input_common][switch2][mouse_exit]") {
+    using namespace InputCommon;
+    Sw2OpticalMouseFilter filter;
+    Sw2OpticalConfig cfg{};
+    cfg.enabled = true;
+    cfg.mode = Sw2MouseMode::AutoSurface;
+    cfg.stabilizer = Sw2MouseStabilizer::Raw;
+    cfg.smoothing_1000hz = false;
+    cfg.liftoff_threshold = 1000;
+    cfg.sensitivity_scale = 1.0f;
+
+    Sw2OpticalInput upright_in{};
+    upright_in.surface_ms = 400;
+    upright_in.quality_mq = 120;
+    upright_in.has_accel = true;
+    upright_in.accel_x = 0.0f;
+    upright_in.accel_y = 0.1f;
+    upright_in.accel_z = 0.99f;
+    upright_in.now_us = 10'000ULL;
+    CHECK(!filter.ProcessRaw(upright_in, cfg).active);
+
+    Sw2OpticalInput rail_in = upright_in;
+    rail_in.accel_y = 0.95f;
+    rail_in.accel_z = 0.2f;
+    rail_in.now_us = 25'000ULL;
+    auto entered = filter.ProcessRaw(rail_in, cfg);
+    CHECK(entered.active);
+    CHECK(entered.on_surface);
+
+    Sw2OpticalInput lift_in = rail_in;
+    lift_in.surface_ms = 1250;
+    lift_in.now_us = 40'000ULL;
+    CHECK(filter.ProcessRaw(lift_in, cfg).active);
+    lift_in.now_us = 200'000ULL;
+    CHECK(!filter.ProcessRaw(lift_in, cfg).active);
+
+    rail_in.now_us = 220'000ULL;
+    CHECK(filter.ProcessRaw(rail_in, cfg).active);
+    Sw2OpticalInput tilt_exit = rail_in;
+    tilt_exit.accel_y = 0.1f;
+    tilt_exit.accel_z = 0.99f;
+    tilt_exit.now_us = 235'000ULL;
+    CHECK(filter.ProcessRaw(tilt_exit, cfg).active);
+    tilt_exit.now_us = 400'000ULL;
+    CHECK(!filter.ProcessRaw(tilt_exit, cfg).active);
+
+    rail_in.now_us = 420'000ULL;
+    CHECK(filter.ProcessRaw(rail_in, cfg).active);
+    Sw2OpticalInput stick_exit = rail_in;
+    stick_exit.stick_magnitude = 0.6f;
+    stick_exit.now_us = 700'000ULL;
+    CHECK(!filter.ProcessRaw(stick_exit, cfg).active);
 }
 
 TEST_CASE("Switch2Native: NpadStyleTag Joy-Con 2 style bits (JoyDual2/JoyLeft2/JoyRight2)",

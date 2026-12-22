@@ -85,6 +85,22 @@ struct Sw2OpticalConfig {
     f32 sensitivity_scale{1.0f};
 };
 
+struct Sw2OpticalInput {
+    s16 raw_x{0};
+    s16 raw_y{0};
+    u16 quality_mq{0};
+    u16 surface_ms{0};
+    bool is_right_side{true};
+    bool hybrid_overlay_active{false};
+    u64 now_us{0};
+    f32 accel_x{0.0f};
+    f32 accel_y{0.0f};
+    f32 accel_z{0.0f};
+    bool has_accel{false};
+    f32 stick_magnitude{0.0f};
+    bool dpad_active{false};
+};
+
 struct Sw2OpticalOutput {
     bool active{false};
     bool on_surface{false};
@@ -99,6 +115,9 @@ public:
     Sw2OpticalOutput ProcessRaw(s16 raw_x, s16 raw_y, u16 quality_mq, u16 surface_ms,
                                 bool is_right_side, bool hybrid_overlay_active,
                                 u64 now_us, const Sw2OpticalConfig& cfg) noexcept;
+
+    Sw2OpticalOutput ProcessRaw(const Sw2OpticalInput& in,
+                                const Sw2OpticalConfig& cfg) noexcept;
 
     Sw2OpticalOutput StepInterpolator(u64 now_us, const Sw2OpticalConfig& cfg) noexcept;
 
@@ -129,6 +148,10 @@ private:
     f32 frac_y{0.0f};
     u64 last_report_us{0};
     u64 last_step_us{0};
+    u64 lift_since_us{0};
+    u64 upright_since_us{0};
+    u64 last_optical_motion_us{0};
+    u64 handoff_cooldown_until_us{0};
     f32 est_report_dt_us{15'000.0f};
 };
 

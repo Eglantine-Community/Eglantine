@@ -202,6 +202,7 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem,
 void ConfigureInput::SetupSwitch2QuickControls() {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     sw2_quick_group = new QGroupBox(tr("Switch 2 Controllers"), this);
+    sw2_quick_group->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto* outer = new QVBoxLayout(sw2_quick_group);
     outer->setContentsMargins(8, 6, 8, 6);
     outer->setSpacing(4);
@@ -211,7 +212,7 @@ void ConfigureInput::SetupSwitch2QuickControls() {
     sw2_status_label = new QLabel(tr("No Switch 2 controllers connected"), sw2_quick_group);
     sw2_status_label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     sw2_scanner_badge = new QLabel(tr("Scanner: Idle (Radio Free)"), sw2_quick_group);
-    sw2_scan_toggle_btn = new QPushButton(tr("Scan / Add Controller"), sw2_quick_group);
+    sw2_scan_toggle_btn = new QPushButton(tr("Start Scanning"), sw2_quick_group);
     sw2_help_toggle_btn = new QPushButton(tr("? Pairing Help"), sw2_quick_group);
     sw2_help_toggle_btn->setCheckable(true);
     sw2_help_toggle_btn->setChecked(false);
@@ -314,25 +315,30 @@ void ConfigureInput::SetupSwitch2QuickControls() {
     row2->setSpacing(6);
     sw2_mouse_enable_check = new QCheckBox(tr("Joy-Con 2 Mouse"), sw2_quick_group);
     sw2_mouse_source_combo = new QComboBox(sw2_quick_group);
-    sw2_mouse_source_combo->addItems({tr("Auto (Joy-Con 2 / PC Mouse)"),
-                                      tr("Physical Joy-Con 2 Only"), tr("PC Mouse Only"),
-                                      tr("Off")});
+    sw2_mouse_source_combo->addItems({tr("Auto: Joy-Con 2 -> PC Fallback"),
+                                      tr("Physical Joy-Con 2 Only"),
+                                      tr("PC Mouse Emulation Only"), tr("Off")});
     sw2_mouse_hand_combo = new QComboBox(sw2_quick_group);
     PopulateSwitch2MouseHandOverride(sw2_mouse_hand_combo);
+    row2->addWidget(sw2_mouse_enable_check);
+    row2->addWidget(new QLabel(tr("Mouse Source:"), sw2_quick_group));
+    row2->addWidget(sw2_mouse_source_combo, 1);
+    row2->addWidget(new QLabel(tr("Hand:"), sw2_quick_group));
+    row2->addWidget(sw2_mouse_hand_combo, 1);
+    outer->addLayout(row2);
+
+    auto* row2b = new QHBoxLayout;
+    row2b->setSpacing(6);
     sw2_mouse_sens_slider = new QSlider(Qt::Horizontal, sw2_quick_group);
     sw2_mouse_sens_slider->setRange(25, 300);
-    sw2_mouse_sens_slider->setMinimumWidth(90);
+    sw2_mouse_sens_slider->setMinimumWidth(160);
     sw2_mouse_sens_label = new QLabel(QStringLiteral("1.00x"), sw2_quick_group);
-    sw2_mouse_sens_label->setMinimumWidth(38);
-    row2->addWidget(sw2_mouse_enable_check);
-    row2->addWidget(new QLabel(tr("Source:"), sw2_quick_group));
-    row2->addWidget(sw2_mouse_source_combo);
-    row2->addWidget(new QLabel(tr("Hand:"), sw2_quick_group));
-    row2->addWidget(sw2_mouse_hand_combo);
-    row2->addWidget(new QLabel(tr("Sensitivity:"), sw2_quick_group));
-    row2->addWidget(sw2_mouse_sens_slider, 1);
-    row2->addWidget(sw2_mouse_sens_label);
-    outer->addLayout(row2);
+    sw2_mouse_sens_label->setMinimumWidth(42);
+    row2b->addWidget(new QLabel(tr("Mouse Mode Sensitivity:"), sw2_quick_group));
+    row2b->addWidget(sw2_mouse_sens_slider, 1);
+    row2b->addWidget(sw2_mouse_sens_label);
+    row2b->addWidget(new QLabel(tr("(Joy-Con 2 & PC Mouse)"), sw2_quick_group));
+    outer->addLayout(row2b);
 
     auto* row3 = new QHBoxLayout;
     row3->setSpacing(6);
@@ -342,21 +348,23 @@ void ConfigureInput::SetupSwitch2QuickControls() {
     PopulateSwitch2ExtraButtonActions(sw2_gl_combo);
     PopulateSwitch2ExtraButtonActions(sw2_gr_combo);
     PopulateSwitch2ExtraButtonActions(sw2_c_combo);
-    row3->addWidget(new QLabel(tr("GL:"), sw2_quick_group));
+    row3->addWidget(new QLabel(tr("GL (Grip / Pro 2):"), sw2_quick_group));
     row3->addWidget(sw2_gl_combo, 1);
-    row3->addWidget(new QLabel(tr("GR:"), sw2_quick_group));
+    row3->addWidget(new QLabel(tr("GR (Grip / Pro 2):"), sw2_quick_group));
     row3->addWidget(sw2_gr_combo, 1);
     row3->addWidget(new QLabel(tr("C:"), sw2_quick_group));
     row3->addWidget(sw2_c_combo, 1);
     outer->addLayout(row3);
 
-    ui->verticalLayout_5->insertWidget(1, sw2_quick_group);
+    ui->verticalLayout_5->insertWidget(0, sw2_quick_group);
 
     connect(sw2_scan_toggle_btn, &QPushButton::clicked, this, [this] {
         if (InputCommon::IsSwitch2Scanning()) {
             InputCommon::StopSwitch2ActiveScan();
         } else {
-            InputCommon::TriggerSwitch2ActiveScan(30000);
+            const int scan_mode = std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2);
+            const std::uint32_t duration_ms = (scan_mode == 2) ? 0u : 45000u;
+            InputCommon::TriggerSwitch2ActiveScan(duration_ms);
             QTimer::singleShot(1500, this, [this] { UpdateAllInputDevices(); });
             QTimer::singleShot(3500, this, [this] { UpdateAllInputDevices(); });
         }
@@ -485,7 +493,7 @@ void ConfigureInput::RefreshSwitch2QuickStatus() {
         sw2_scanner_badge->setText(scanning ? tr("Scanner: Active")
                                             : tr("Scanner: Idle (Radio Free)"));
     }
-    sw2_scan_toggle_btn->setText(scanning ? tr("Stop Scanning") : tr("Scan / Add Controller"));
+    sw2_scan_toggle_btn->setText(scanning ? tr("Stop Scanning") : tr("Start Scanning"));
 
     if (sw2_help_panel != nullptr && sw2_help_panel->isVisible()) {
         const bool adapter_ok = InputCommon::IsSwitch2AdapterAvailable();

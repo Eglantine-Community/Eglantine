@@ -957,8 +957,16 @@ struct Values {
     SwitchableSetting<bool> sw2_mouse_enabled{linkage, true, "sw2_mouse_enabled",
                                               Category::Controls};
     Setting<int> switch2_mouse_source{linkage, 0, "switch2_mouse_source", Category::Controls};
+    Setting<int> switch2_pc_mouse_cursor_mode{linkage, 0, "switch2_pc_mouse_cursor_mode",
+                                              Category::Controls};
     Setting<bool> switch2_pc_mouse_click_map{linkage, true, "switch2_pc_mouse_click_map",
                                              Category::Controls};
+    Setting<bool> switch2_pc_wasd_stick{linkage, false, "switch2_pc_wasd_stick",
+                                        Category::Controls};
+    Setting<int> switch2_pc_wasd_up{linkage, 'W', "switch2_pc_wasd_up", Category::Controls};
+    Setting<int> switch2_pc_wasd_down{linkage, 'S', "switch2_pc_wasd_down", Category::Controls};
+    Setting<int> switch2_pc_wasd_left{linkage, 'A', "switch2_pc_wasd_left", Category::Controls};
+    Setting<int> switch2_pc_wasd_right{linkage, 'D', "switch2_pc_wasd_right", Category::Controls};
     Setting<int> sw2_mouse_mode{linkage, 1, "sw2_mouse_mode", Category::Controls};
     SwitchableSetting<int> sw2_mouse_hand_override{linkage, 0, "sw2_mouse_hand_override",
                                                    Category::Controls};

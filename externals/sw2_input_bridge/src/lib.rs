@@ -45,6 +45,7 @@ pub const SW2_BLE_HEALTH_STARVED: u8 = 2;
 
 pub const SW2_SCAN_MODE_AUTO_STOP: u32 = 0;
 pub const SW2_SCAN_MODE_ALWAYS_SCAN: u32 = 1;
+pub const SW2_SCAN_MODE_MANUAL: u32 = 2;
 
 pub const SW2_SCAN_REASON_IDLE: u32 = 0;
 pub const SW2_SCAN_REASON_STARTUP: u32 = 1;
@@ -52,9 +53,10 @@ pub const SW2_SCAN_REASON_MANUAL: u32 = 2;
 pub const SW2_SCAN_REASON_RECOVERY: u32 = 3;
 pub const SW2_SCAN_REASON_ALWAYS: u32 = 4;
 
-const SW2_SCAN_STARTUP_TIMEOUT_US: u64 = 25_000_000;
-const SW2_SCAN_RECOVERY_TIMEOUT_US: u64 = 30_000_000;
-const SW2_SCAN_MANUAL_DEFAULT_US: u64 = 30_000_000;
+const SW2_SCAN_STARTUP_TIMEOUT_US: u64 = 45_000_000;
+const SW2_SCAN_RECOVERY_TIMEOUT_US: u64 = 45_000_000;
+const SW2_SCAN_MANUAL_DEFAULT_US: u64 = 45_000_000;
+const SW2_SCAN_PAIR_IDLE_TIMEOUT_US: u64 = 45_000_000;
 
 // Verified HD Rumble 2 constants (Clean-Slate 1:1 Transplant from dkb-pc-recomp & mkw-recomp):
 // - 40-bit frequency/amplitude law, 0x70 | (seq & 0x0F) 3-sample header, 33B dual-block packet,
@@ -1270,6 +1272,7 @@ struct ScanState {
     deadline_us: u64,
     last_now_us: u64,
     manual_start_ble_count: u32,
+    expected_startup_keys: HashSet<u64>,
     missing_keys: HashSet<u64>,
     intentional_sleep_keys: HashSet<u64>,
 }
@@ -1283,6 +1286,7 @@ impl Default for ScanState {
             deadline_us: 0,
             last_now_us: 0,
             manual_start_ble_count: 0,
+            expected_startup_keys: HashSet::new(),
             missing_keys: HashSet::new(),
             intentional_sleep_keys: HashSet::new(),
         }
@@ -1353,16 +1357,22 @@ impl BridgeCore {
         self.scan_deadline_us_atomic.store(st.deadline_us, Ordering::Release);
     }
 
-    fn on_ble_connected(&self, device_key: u64, kind: u32) {
+    fn on_ble_connected(&self, device_key: u64, _kind: u32) {
         let (total_ble, jc_left, jc_right, full_pads) = self.ble_connected_breakdown();
         let Ok(mut st) = self.scan.lock() else {
             return;
         };
         st.intentional_sleep_keys.remove(&device_key);
         st.missing_keys.remove(&device_key);
+        st.expected_startup_keys.remove(&device_key);
         if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
             st.scanning = true;
             st.reason = SW2_SCAN_REASON_ALWAYS;
+            st.deadline_us = 0;
+            self.publish_scan_atomics(&st);
+            return;
+        }
+        if st.mode == SW2_SCAN_MODE_MANUAL {
             self.publish_scan_atomics(&st);
             return;
         }
@@ -1371,32 +1381,37 @@ impl BridgeCore {
             return;
         }
         let balanced_jc2 = jc_left == jc_right;
+        if !balanced_jc2 {
+            if st.last_now_us > 0 {
+                st.deadline_us = st.last_now_us.saturating_add(SW2_SCAN_PAIR_IDLE_TIMEOUT_US);
+            }
+            self.publish_scan_atomics(&st);
+            return;
+        }
         let has_complete_target =
             (jc_left > 0 && jc_right > 0 && balanced_jc2) || (full_pads > 0 && balanced_jc2);
-        let is_full_pad = matches!(
-            kind,
-            SW2_KIND_PRO_CONTROLLER2 | SW2_KIND_NSO_GAMECUBE | SW2_KIND_THIRD_PARTY_SW2
-        );
         match st.reason {
             SW2_SCAN_REASON_RECOVERY => {
-                if st.missing_keys.is_empty() {
+                if st.missing_keys.is_empty() && balanced_jc2 {
                     st.scanning = false;
                     st.reason = SW2_SCAN_REASON_IDLE;
                     st.deadline_us = 0;
                 }
             }
             SW2_SCAN_REASON_MANUAL => {
-                if total_ble > st.manual_start_ble_count && (is_full_pad || balanced_jc2) {
+                if total_ble > st.manual_start_ble_count && balanced_jc2 {
                     st.scanning = false;
                     st.reason = SW2_SCAN_REASON_IDLE;
                     st.deadline_us = 0;
                 }
             }
             SW2_SCAN_REASON_STARTUP => {
-                if has_complete_target {
+                if has_complete_target && st.expected_startup_keys.is_empty() {
                     st.scanning = false;
                     st.reason = SW2_SCAN_REASON_IDLE;
                     st.deadline_us = 0;
+                } else if st.last_now_us > 0 {
+                    st.deadline_us = st.last_now_us.saturating_add(SW2_SCAN_PAIR_IDLE_TIMEOUT_US);
                 }
             }
             _ => {}
@@ -1415,6 +1430,10 @@ impl BridgeCore {
         if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
             st.scanning = true;
             st.reason = SW2_SCAN_REASON_ALWAYS;
+            self.publish_scan_atomics(&st);
+            return;
+        }
+        if st.mode == SW2_SCAN_MODE_MANUAL {
             self.publish_scan_atomics(&st);
             return;
         }
@@ -2564,24 +2583,30 @@ pub unsafe extern "C" fn sw2_bridge_build_charging_grip_enable_command(
 
 #[no_mangle]
 pub extern "C" fn sw2_set_scan_mode(mode: u32) {
-    let clamped = if mode == SW2_SCAN_MODE_ALWAYS_SCAN {
-        SW2_SCAN_MODE_ALWAYS_SCAN
-    } else {
-        SW2_SCAN_MODE_AUTO_STOP
+    let clamped = match mode {
+        SW2_SCAN_MODE_ALWAYS_SCAN => SW2_SCAN_MODE_ALWAYS_SCAN,
+        SW2_SCAN_MODE_MANUAL => SW2_SCAN_MODE_MANUAL,
+        _ => SW2_SCAN_MODE_AUTO_STOP,
     };
     let c = core();
-    let (total_ble, jc_left, jc_right, full_pads) = c.ble_connected_breakdown();
+    let (_, jc_left, jc_right, full_pads) = c.ble_connected_breakdown();
     if let Ok(mut st) = c.scan.lock() {
         st.mode = clamped;
         if clamped == SW2_SCAN_MODE_ALWAYS_SCAN {
             st.scanning = true;
             st.reason = SW2_SCAN_REASON_ALWAYS;
             st.deadline_us = 0;
+        } else if clamped == SW2_SCAN_MODE_MANUAL {
+            if st.reason == SW2_SCAN_REASON_ALWAYS {
+                st.scanning = false;
+                st.reason = SW2_SCAN_REASON_IDLE;
+            }
+            st.deadline_us = 0;
         } else if st.reason == SW2_SCAN_REASON_ALWAYS {
             let balanced = jc_left == jc_right;
             let satisfied =
                 (jc_left > 0 && jc_right > 0 && balanced) || (full_pads > 0 && balanced);
-            if satisfied || total_ble > 0 {
+            if satisfied {
                 st.scanning = false;
                 st.reason = SW2_SCAN_REASON_IDLE;
                 st.deadline_us = 0;
@@ -2620,11 +2645,12 @@ pub extern "C" fn sw2_start_scan(duration_ms: u32, now_us: u64) {
             SW2_SCAN_REASON_MANUAL
         };
         st.manual_start_ble_count = total_ble;
-        st.deadline_us = if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
-            0
-        } else {
-            st.last_now_us.saturating_add(dur_us)
-        };
+        st.deadline_us =
+            if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN || st.mode == SW2_SCAN_MODE_MANUAL {
+                0
+            } else {
+                st.last_now_us.saturating_add(dur_us)
+            };
         c.publish_scan_atomics(&st);
     }
 }
@@ -2637,6 +2663,7 @@ pub extern "C" fn sw2_stop_scan() {
         st.reason = SW2_SCAN_REASON_IDLE;
         st.deadline_us = 0;
         st.missing_keys.clear();
+        st.expected_startup_keys.clear();
         c.publish_scan_atomics(&st);
     }
 }
@@ -2669,18 +2696,38 @@ pub extern "C" fn sw2_bridge_get_scan_remaining_ms(now_us: u64) -> u32 {
 pub extern "C" fn sw2_bridge_notify_scan_startup(now_us: u64) {
     let c = core();
     let (_, jc_left, jc_right, full_pads) = c.ble_connected_breakdown();
+    let remembered: Vec<u64> = c
+        .player_hints
+        .lock()
+        .map(|h| h.keys().copied().filter(|&k| k != 0).collect())
+        .unwrap_or_default();
     if let Ok(mut st) = c.scan.lock() {
         st.last_now_us = now_us;
         st.missing_keys.clear();
         st.intentional_sleep_keys.clear();
+        st.expected_startup_keys.clear();
+        for key in remembered {
+            let already_connected = c.slots.iter().any(|s| {
+                s.occupied.load(Ordering::Acquire)
+                    && s.device_key.load(Ordering::Acquire) == key
+            });
+            if !already_connected {
+                st.expected_startup_keys.insert(key);
+            }
+        }
         if st.mode == SW2_SCAN_MODE_ALWAYS_SCAN {
             st.scanning = true;
             st.reason = SW2_SCAN_REASON_ALWAYS;
             st.deadline_us = 0;
+        } else if st.mode == SW2_SCAN_MODE_MANUAL {
+            st.scanning = false;
+            st.reason = SW2_SCAN_REASON_IDLE;
+            st.deadline_us = 0;
         } else {
             let balanced = jc_left == jc_right;
-            let satisfied =
-                (jc_left > 0 && jc_right > 0 && balanced) || (full_pads > 0 && balanced);
+            let satisfied = ((jc_left > 0 && jc_right > 0 && balanced)
+                || (full_pads > 0 && balanced))
+                && st.expected_startup_keys.is_empty();
             if satisfied {
                 st.scanning = false;
                 st.reason = SW2_SCAN_REASON_IDLE;
@@ -2709,11 +2756,16 @@ pub extern "C" fn sw2_bridge_poll_scan_wanted(now_us: u64) -> bool {
             c.publish_scan_atomics(&st);
             return st.scanning;
         }
+        if st.mode == SW2_SCAN_MODE_MANUAL {
+            c.publish_scan_atomics(&st);
+            return st.scanning;
+        }
         if st.scanning && st.deadline_us > 0 && now_us >= st.deadline_us {
             st.scanning = false;
             st.reason = SW2_SCAN_REASON_IDLE;
             st.deadline_us = 0;
             st.missing_keys.clear();
+            st.expected_startup_keys.clear();
         }
         c.publish_scan_atomics(&st);
         return st.scanning;
@@ -3473,14 +3525,15 @@ mod tests {
         assert!(sw2_is_scanning());
         assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_STARTUP);
 
-        // 25 s startup timeout stops scanning automatically when nothing connects
-        assert!(sw2_bridge_poll_scan_wanted(25_999_999));
-        assert!(!sw2_bridge_poll_scan_wanted(26_000_000));
+        // 45 s startup timeout stops scanning automatically when nothing connects
+        assert!(sw2_bridge_poll_scan_wanted(45_999_999));
+        assert!(!sw2_bridge_poll_scan_wanted(46_000_000));
         assert!(!sw2_is_scanning());
         assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_IDLE);
 
-        // Fresh startup: connecting Left half alone keeps scanning; connecting Right stops immediately
-        sw2_bridge_notify_scan_startup(30_000_000);
+        // Fresh startup: connecting Left half alone keeps scanning; even switching Always -> Auto-Stop
+        // with only 1 lone Joy-Con 2 must keep scanning until Right completes the pair
+        sw2_bridge_notify_scan_startup(50_000_000);
         assert!(sw2_is_scanning());
         let reg_l = make_reg(
             0xAA11_2233_4401,
@@ -3496,15 +3549,21 @@ mod tests {
         );
         let slot_l = unsafe { sw2_bridge_register_device(&reg_l) } as u32;
         assert!(sw2_is_scanning());
+        sw2_set_scan_mode(SW2_SCAN_MODE_ALWAYS_SCAN);
+        assert!(sw2_is_scanning());
+        sw2_set_scan_mode(SW2_SCAN_MODE_AUTO_STOP);
+        assert!(sw2_is_scanning());
         let slot_r = unsafe { sw2_bridge_register_device(&reg_r) } as u32;
         assert!(!sw2_is_scanning());
         assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_IDLE);
         assert!(sw2_bridge_active_slot_count() >= 2);
 
-        // Manual scan opens 30 s window to add a Pro Controller 2 and stops once Pro 2 connects
-        sw2_start_scan(30_000, 31_000_000);
+        // Manual Scan mode: never stops on connects or timeout; stops ONLY on sw2_stop_scan()
+        sw2_set_scan_mode(SW2_SCAN_MODE_MANUAL);
+        assert!(!sw2_is_scanning());
+        sw2_start_scan(0, 51_000_000);
         assert!(sw2_is_scanning());
-        assert_eq!(sw2_get_scan_reason(), SW2_SCAN_REASON_MANUAL);
+        assert!(sw2_bridge_poll_scan_wanted(500_000_000));
         let reg_pro = make_reg(
             0xAA11_2233_4403,
             SW2_KIND_PRO_CONTROLLER2,
@@ -3512,8 +3571,11 @@ mod tests {
             SW2_TRANSPORT_BLE,
         );
         let slot_pro = unsafe { sw2_bridge_register_device(&reg_pro) } as u32;
-        assert!(!sw2_is_scanning());
+        assert!(sw2_is_scanning());
         assert!(sw2_bridge_active_slot_count() >= 3);
+        sw2_stop_scan();
+        assert!(!sw2_is_scanning());
+        sw2_set_scan_mode(SW2_SCAN_MODE_AUTO_STOP);
 
         // Unexpected disconnect of Right half reopens recovery scan; reconnecting stops it
         sw2_bridge_unregister_device(slot_r);

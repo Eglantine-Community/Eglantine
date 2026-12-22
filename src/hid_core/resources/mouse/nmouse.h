@@ -127,6 +127,7 @@ private:
     static constexpr u32 JcmsAttrOnSurface = 1u << 1;
 
     static constexpr f32 JoyCon2PointerScale = 0.25f;
+    static constexpr f32 PcRawPointerScale = 1.0f;
 
     struct Slot {
         u32 type_set;
@@ -147,12 +148,7 @@ private:
     s32 range_width{1920};
     s32 range_height{1080};
     bool show_cursor{true};
-    bool has_last_position{};
-    static constexpr s64 LiftAfterNs = 2'500'000'000;
-    s64 last_moved_ns{};
-    bool has_moved{};
-    s32 last_x{};
-    s32 last_y{};
+    bool last_written_show_cursor{false};
     std::array<f32, 2> jc_pos_x{960.0f, 960.0f};
     std::array<f32, 2> jc_pos_y{540.0f, 540.0f};
     std::array<bool, 2> jc_pos_init{false, false};
