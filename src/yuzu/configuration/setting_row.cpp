@@ -299,6 +299,13 @@ void SettingRow::CreateComboboxControl(const ComboboxTranslationMap& combobox_tr
     select_value(setting_value);
 
     serializer_ = [this]() {
+        if (setting_->TypeId() == "string") {
+            if (current_index_ >= 0 &&
+                current_index_ < static_cast<int>(option_values_.size())) {
+                return option_values_[static_cast<size_t>(current_index_)].string_value.toStdString();
+            }
+            return std::string{};
+        }
         if (nx2_target_ && legacy_target_) {
             return std::to_string(static_cast<u32>(Settings::Nx2RenderTarget::Legacy));
         }
@@ -584,6 +591,91 @@ void SettingRow::SetOptionIndexProgrammatic(int index) {
     SetComboIndexInternal(index);
 }
 
+void SettingRow::SetOptionValueProgrammatic(u32 value) {
+    SetOptionIndexProgrammatic(OptionIndexForValue(value));
+}
+
+int SettingRow::FindOptionText(const QString& text) const {
+    for (int i = 0; i < static_cast<int>(option_values_.size()); ++i) {
+        if (option_values_[static_cast<size_t>(i)].text == text) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+QString SettingRow::currentOptionText() const {
+    if (current_index_ >= 0 && current_index_ < static_cast<int>(option_values_.size())) {
+        return option_values_[static_cast<size_t>(current_index_)].text;
+    }
+    return {};
+}
+
+void SettingRow::SetCustomOptions(const QStringList& texts, const QList<u32>& values,
+                                  int selected_index) {
+    option_values_.clear();
+    option_values_.reserve(static_cast<size_t>(texts.size()));
+    for (int i = 0; i < texts.size(); ++i) {
+        Option option;
+        option.text = texts[i];
+        option.value = i < values.size() ? values[i] : 0;
+        option_values_.push_back(std::move(option));
+    }
+    RebuildOptionList();
+    legacy_target_ = false;
+    placeholder_.clear();
+    emit optionsChanged();
+    SetComboIndexInternal(selected_index >= 0 &&
+                                  selected_index < static_cast<int>(option_values_.size())
+                              ? selected_index
+                              : (option_values_.empty() ? -1 : 0));
+}
+
+void SettingRow::SetStringOptions(const QStringList& texts, int selected_index) {
+    option_values_.clear();
+    option_values_.reserve(static_cast<size_t>(texts.size()));
+    for (const QString& text : texts) {
+        Option option;
+        option.text = text;
+        option.string_value = text;
+        option_values_.push_back(std::move(option));
+    }
+    RebuildOptionList();
+    legacy_target_ = false;
+    placeholder_.clear();
+    emit optionsChanged();
+    const int index = selected_index >= 0 &&
+                              selected_index < static_cast<int>(option_values_.size())
+                          ? selected_index
+                          : (option_values_.empty() ? -1 : 0);
+    current_index_ = index;
+    emit currentIndexChanged();
+}
+
+void SettingRow::EnableRestore() {
+    has_restore_ = true;
+}
+
+void SettingRow::SetCustomized(bool customized) {
+    if (customized_ == customized) {
+        return;
+    }
+    customized_ = customized;
+    emit customizedChanged();
+}
+
+void SettingRow::SetRestoreHandler(std::function<void()> handler) {
+    restore_handler_ = std::move(handler);
+}
+
+void SettingRow::SetRestoreEnabled(bool enabled) {
+    if (restore_enabled_ == enabled) {
+        return;
+    }
+    restore_enabled_ = enabled;
+    emit restoreEnabledChanged();
+}
+
 void SettingRow::AppendToolTip(const QString& extra) {
     if (extra.isEmpty()) {
         return;
@@ -826,6 +918,17 @@ void SettingRow::setDateTimeText(const QString& text) {
 
 void SettingRow::restore() {
     if (!has_restore_) {
+        return;
+    }
+    if (restore_handler_) {
+        const bool previous = suppress_touch_;
+        suppress_touch_ = true;
+        restore_handler_();
+        suppress_touch_ = previous;
+        if (customized_) {
+            customized_ = false;
+            emit customizedChanged();
+        }
         return;
     }
     const bool previous = suppress_touch_;

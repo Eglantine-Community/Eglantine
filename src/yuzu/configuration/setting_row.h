@@ -8,8 +8,10 @@
 #include <string>
 #include <vector>
 
+#include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 
 #include "yuzu/configuration/shared_widget.h"
@@ -36,6 +38,7 @@ class SettingRow : public QObject {
     Q_PROPERTY(bool hasOther READ hasOther CONSTANT)
     Q_PROPERTY(bool hasRestore READ hasRestore CONSTANT)
     Q_PROPERTY(bool customized READ customized NOTIFY customizedChanged)
+    Q_PROPERTY(bool restoreEnabled READ restoreEnabled NOTIFY restoreEnabledChanged)
     Q_PROPERTY(bool checked READ checked WRITE setChecked NOTIFY checkedChanged)
     Q_PROPERTY(bool otherChecked READ otherChecked WRITE setOtherChecked NOTIFY otherCheckedChanged)
     Q_PROPERTY(QVariantList options READ options NOTIFY optionsChanged)
@@ -79,6 +82,18 @@ public:
     void SetSearchGroup(const QString& group);
     [[nodiscard]] int OptionIndexForValue(u32 value) const;
     void SetOptionIndexProgrammatic(int index);
+    void SetOptionValueProgrammatic(u32 value);
+    [[nodiscard]] int FindOptionText(const QString& text) const;
+    [[nodiscard]] QString currentOptionText() const;
+    void SetCustomOptions(const QStringList& texts, const QList<u32>& values, int selected_index);
+    void SetStringOptions(const QStringList& texts, int selected_index);
+    void EnableRestore();
+    void SetCustomized(bool customized);
+    void SetRestoreHandler(std::function<void()> handler);
+    void SetRestoreEnabled(bool enabled);
+    [[nodiscard]] bool restoreEnabled() const {
+        return restore_enabled_;
+    }
     void AppendToolTip(const QString& extra);
     void SetToolTipText(const QString& text);
 
@@ -202,6 +217,7 @@ signals:
     void visibleChanged();
     void highlightedChanged();
     void customizedChanged();
+    void restoreEnabledChanged();
     void checkedChanged();
     void otherCheckedChanged();
     void optionsChanged();
@@ -215,6 +231,7 @@ private:
     struct Option {
         QString text;
         u32 value{};
+        QString string_value;
     };
 
     void Setup(const TranslationMap& translations,
@@ -258,6 +275,7 @@ private:
     bool highlighted_{};
     bool customized_{};
     bool has_restore_{};
+    bool restore_enabled_{true};
     bool checked_{};
     bool other_checked_{};
     bool suppress_touch_{};
@@ -298,6 +316,7 @@ private:
     std::function<void()> restore_func_;
     std::function<std::string()> other_serializer_;
     std::function<void()> other_restore_func_;
+    std::function<void()> restore_handler_;
 
     friend class Builder;
 };
