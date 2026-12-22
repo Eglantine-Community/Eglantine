@@ -19,11 +19,13 @@ add_executable(tests
     visual/frame_check_tests.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
+    core/kernel_finish_termination.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
+    video_core/astc_decode_pool.cpp
     video_core/texture_swizzle.cpp
     video_core/disabled_color_aliases.cpp
     core/nx2_oot_time.cpp
@@ -34,6 +36,7 @@ add_executable(tests
     video_core/macro_dma_forward.cpp
     video_core/gpu_timestamp.cpp
     video_core/maxwell_fast_method.cpp
+    video_core/semaphore_waiters.cpp
     video_core/engine_upload.cpp
     video_core/split_write_tracker.cpp
     video_core/list_writer_trace.cpp
@@ -107,6 +110,7 @@ add_executable(tests
     video_core/padded_square.cpp
     video_core/blit_dither.cpp
     video_core/texture_handles.cpp
+    video_core/separate_texture_arrays.cpp
     video_core/fast_draw.cpp
     video_core/memory_tracker.cpp
     video_core/nx2_perf.cpp

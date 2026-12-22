@@ -437,6 +437,23 @@ u32 NumDescriptors(const Descriptors& descriptors) {
     return num;
 }
 
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_SET = 2;
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_MIN = 64;
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_MAX = 4096;
+
+[[nodiscard]] inline bool IsSeparateTextureArray(const TextureDescriptor& desc) noexcept {
+    return !desc.bindless && desc.count >= SEPARATE_TEXTURE_ARRAY_MIN &&
+           desc.count <= SEPARATE_TEXTURE_ARRAY_MAX;
+}
+
+[[nodiscard]] inline u32 NumSeparateTextureElements(const Info& info) noexcept {
+    u32 num{};
+    for (const auto& desc : info.texture_descriptors) {
+        num += IsSeparateTextureArray(desc) ? desc.count : 0;
+    }
+    return num;
+}
+
 enum class HandleOp : u32 {
     Immediate,
     Cbuf,
