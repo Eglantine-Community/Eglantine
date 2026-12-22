@@ -269,6 +269,7 @@ public:
     void OnSegmentBegin(bool keep_shadows = false);
     void OnSegmentEnd();
     void OnPoolWrite(const Pool& pool, u64 offset, u64 size);
+    void ForgetGpuWrites(u64 guest, u64 bytes);
     void OnCpuWrite(Pool& pool, u64 offset, u64 size);
     void OnEventWaitPassed(u64 event_address);
 
@@ -1147,7 +1148,8 @@ private:
     u64 storage_texel_views_seq{~u64{0}};
     [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
                                                    u64& bytes, u64& guest,
-                                                   VkFormatFeatureFlags feature);
+                                                   VkFormatFeatureFlags feature,
+                                                   DrawPlan* copy_plan = nullptr);
     [[nodiscard]] bool GpuWritten(u64 begin, u64 bytes) const;
     [[nodiscard]] bool TexelBufferGpuWritten(const Texture& texture) const;
     [[nodiscard]] bool GpuWrittenRuns(const Texture& texture, u64 guest,

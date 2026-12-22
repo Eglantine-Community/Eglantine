@@ -1949,17 +1949,13 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     BufferRef ref;
                     u64 bytes = 0;
                     u64 guest = 0;
-                    const VkBufferView pool_view =
-                        PoolTexelBufferView(texture.get(), ref, bytes, guest,
-                                            VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT);
-                    if (pool_view == VK_NULL_HANDLE) {
-                        ++counters.descriptors_unsupported;
-                        host->HostUnsupported(
-                            "Draw", "a texture buffer the GPU wrote could not be viewed in its pool");
-                        return false;
+                    view = PoolTexelBufferView(texture.get(), ref, bytes, guest,
+                                               VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT, &plan);
+                    if (view != VK_NULL_HANDLE) {
+                        uniform_texel_reads.push_back({ref, bytes});
+                    } else {
+                        note(DescReason::TexelBuffer);
                     }
-                    view = pool_view;
-                    uniform_texel_reads.push_back({ref, bytes});
                 }
                 if (view == VK_NULL_HANDLE) {
                     view = TexelBufferView(is_buffer ? texture.get() : nullptr);
@@ -2092,7 +2088,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
 }
 
 VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef& ref, u64& bytes,
-                                              u64& guest, VkFormatFeatureFlags feature) {
+                                              u64& guest, VkFormatFeatureFlags feature,
+                                              DrawPlan* copy_plan) {
     InFlight& flight = host->HostFlight();
     if (storage_texel_views_seq != flight.seq) {
         storage_texel_views.clear();
@@ -2110,14 +2107,34 @@ VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef&
         ref.pool == nullptr) {
         return VK_NULL_HANDLE;
     }
-    const VkDeviceSize alignment =
-        (std::max<VkDeviceSize>)(impl.device.GetMinTexelBufferOffsetAlignment(), 1);
-    if (ref.offset % alignment != 0) {
-        return VK_NULL_HANDLE;
-    }
     const VkFormat format = texture->host.format;
     if (!impl.device.IsFormatSupported(format, feature, FormatType::Buffer)) {
         return VK_NULL_HANDLE;
+    }
+    const VkDeviceSize alignment =
+        (std::max<VkDeviceSize>)(impl.device.GetMinTexelBufferOffsetAlignment(), 1);
+    if (ref.offset % alignment != 0) {
+        if (copy_plan == nullptr || alignment > 256) {
+            return VK_NULL_HANDLE;
+        }
+        const BufferRef copy = AllocArena(bytes, 256, nullptr);
+        if (!copy.buffer) {
+            return VK_NULL_HANDLE;
+        }
+        copy_plan->uniform_copies.push_back(
+            {ref.buffer, ref.offset, copy.buffer, copy.offset, bytes});
+        auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
+            .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .buffer = copy.buffer,
+            .format = format,
+            .offset = copy.offset,
+            .range = bytes,
+        }));
+        const VkBufferView handle = **view;
+        flight.keepalive.push_back(std::move(view));
+        return handle;
     }
     for (const StorageTexelView& entry : storage_texel_views) {
         if (entry.address == guest && entry.size == bytes && entry.format == format &&
@@ -2202,6 +2219,32 @@ void DrawContext::NoteGpuWrite(u64 guest, u64 bytes) {
         it = gpu_write_ranges.erase(it);
     }
     gpu_write_ranges.emplace(begin, end);
+}
+
+void DrawContext::ForgetGpuWrites(u64 guest, u64 bytes) {
+    if (gpu_write_ranges.empty() || bytes == 0) {
+        return;
+    }
+    const u64 end = guest + bytes;
+    auto it = gpu_write_ranges.upper_bound(guest);
+    if (it != gpu_write_ranges.begin()) {
+        const auto previous = std::prev(it);
+        if (previous->second > guest) {
+            it = previous;
+        }
+    }
+    while (it != gpu_write_ranges.end() && it->first < end) {
+        const u64 begin = it->first;
+        const u64 finish = it->second;
+        it = gpu_write_ranges.erase(it);
+        if (begin < guest) {
+            gpu_write_ranges.emplace(begin, guest);
+        }
+        if (finish > end) {
+            it = gpu_write_ranges.emplace(end, finish).first;
+            ++it;
+        }
+    }
 }
 
 VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
