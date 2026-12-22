@@ -126,16 +126,16 @@ Sw2OpticalOutput Sw2OpticalMouseFilter::ProcessRaw(const Sw2OpticalInput& in,
         std::min<u32>(3000u, static_cast<u32>(enter_threshold) +
                                  std::max<u32>(80u, enter_threshold / 5u)));
 
-    const bool quality_ok = (in.quality_mq == 0u) || (in.quality_mq >= 16u);
+    const bool quality_ok = (in.quality_mq < 4000u);
     bool rail_down_enter = true;
     bool upright_exit = false;
     if (in.has_accel) {
         const f32 norm = std::sqrt(in.accel_x * in.accel_x + in.accel_y * in.accel_y +
                                    in.accel_z * in.accel_z);
         if (norm > 0.5f && std::isfinite(norm)) {
-            const f32 rail_ratio = std::abs(in.accel_y) / norm;
-            rail_down_enter = rail_ratio >= 0.45f;
-            upright_exit = rail_ratio < 0.35f;
+            const f32 flat_ratio = std::abs(in.accel_z) / norm;
+            rail_down_enter = flat_ratio < 0.85f;
+            upright_exit = flat_ratio > 0.92f;
         }
     }
 

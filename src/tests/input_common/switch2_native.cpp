@@ -833,8 +833,10 @@ TEST_CASE("Switch2Native: Seamless optical mouse exit on lift-off, upright tilt 
     CHECK(!filter.ProcessRaw(upright_in, cfg).active);
 
     Sw2OpticalInput rail_in = upright_in;
-    rail_in.accel_y = 0.95f;
-    rail_in.accel_z = 0.2f;
+    rail_in.accel_x = 0.98f;
+    rail_in.accel_y = 0.0f;
+    rail_in.accel_z = 0.15f;
+    rail_in.quality_mq = 5;
     rail_in.now_us = 25'000ULL;
     auto entered = filter.ProcessRaw(rail_in, cfg);
     CHECK(entered.active);
@@ -850,6 +852,7 @@ TEST_CASE("Switch2Native: Seamless optical mouse exit on lift-off, upright tilt 
     rail_in.now_us = 220'000ULL;
     CHECK(filter.ProcessRaw(rail_in, cfg).active);
     Sw2OpticalInput tilt_exit = rail_in;
+    tilt_exit.accel_x = 0.0f;
     tilt_exit.accel_y = 0.1f;
     tilt_exit.accel_z = 0.99f;
     tilt_exit.now_us = 235'000ULL;
