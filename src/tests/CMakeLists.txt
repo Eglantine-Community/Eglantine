@@ -12,6 +12,9 @@ add_executable(tests
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp
+    visual/frame_check.cpp
+    visual/frame_check.h
+    visual/frame_check_tests.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
     core/vfs_vector.cpp
@@ -270,7 +273,11 @@ if (ENABLE_MCP_SERVER)
     target_sources(tests PRIVATE mcp/protocol.cpp)
     target_link_libraries(tests PRIVATE mcp)
 endif()
-target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2 Threads::Threads)
+target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} stb::headers Catch2::Catch2 Threads::Threads)
+
+add_executable(frame-check visual/frame_check_main.cpp visual/frame_check.cpp visual/frame_check.h)
+target_include_directories(frame-check PRIVATE ..)
+target_link_libraries(frame-check PRIVATE stb::headers)
 
 target_compile_definitions(tests PRIVATE
     EGLANTINE_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures")
