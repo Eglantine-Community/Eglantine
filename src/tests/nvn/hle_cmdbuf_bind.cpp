@@ -136,6 +136,26 @@ TEST_CASE("nvn hle bind: state objects pass their kind and in-place bytes", "[nv
     }
 }
 
+TEST_CASE("nvn hle bind: a vertex attribute state of more than 16 attributes is recorded",
+          "[nvn]") {
+    BindRig f;
+    std::array<u32, 17> words{};
+    for (u32 i = 0; i < words.size(); ++i) {
+        words[i] = 0xC0DE0000 | i;
+    }
+    f.rig.memory.Put(SCRATCH, words);
+    f.rig.Call("nvnCommandBufferBindVertexAttribState", {I(BindRig::CMD), I(17), I(SCRATCH)});
+
+    const RecorderStats stats = f.rig.recorder.Stats();
+    const std::vector<u64>& list = f.Submit();
+    CHECK(stats.records_dropped == 0);
+    const auto attribs = Find(list, Op::BindVertexAttribs);
+    REQUIRE(attribs.size() == 1);
+    const auto* attrib = RecordPayload<BindVertexAttribsPayload>(attribs[0]);
+    CHECK(attrib->count == 17);
+    CHECK(TrailingArray<u32>(attrib)[16] == (0xC0DE0000 | 16));
+}
+
 TEST_CASE("nvn hle bind: program, vertex state and vertex buffers", "[nvn]") {
     BindRig f;
     REQUIRE(f.rig.recorder.ProgramInitialize(Rig::Obj(40)));
@@ -147,7 +167,7 @@ TEST_CASE("nvn hle bind: program, vertex state and vertex buffers", "[nvn]") {
     f.rig.Call("nvnCommandBufferBindVertexAttribState", {I(BindRig::CMD), I(2), I(SCRATCH)});
     f.rig.memory.Put(SCRATCH + 0x40, std::array<u32, 4>{16, 0, 32, 1});
     f.rig.Call("nvnCommandBufferBindVertexStreamState", {I(BindRig::CMD), I(2), I(SCRATCH + 0x40)});
-    f.rig.Call("nvnCommandBufferBindVertexAttribState", {I(BindRig::CMD), I(17), I(SCRATCH)});
+    f.rig.Call("nvnCommandBufferBindVertexAttribState", {I(BindRig::CMD), I(33), I(SCRATCH)});
 
     f.rig.Call("nvnCommandBufferBindVertexBuffer",
                {I(BindRig::CMD), I(3), I(Rig::STORAGE + 0x100), I(0x40)});
