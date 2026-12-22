@@ -144,7 +144,12 @@ Module::Module(Core::System& system)
     Core::g_nx2_present_count = 0;
     VideoCommon::Nx2GpuLatency::Reset();
     nx2_stub_builder = [this, &system](DeviceFD fd, const std::string& name) {
-        auto device = std::make_shared<Devices::nx2_stub_device>(system, name);
+        auto device = std::make_shared<Devices::nx2_stub_device>(
+            system, name,
+            [this](std::string event_name) {
+                return events_interface.CreateEvent(std::move(event_name));
+            },
+            [this](Kernel::KEvent* event) { events_interface.FreeEvent(event); });
         open_files.emplace(fd, device);
         return std::static_pointer_cast<Devices::nvdevice>(device);
     };
@@ -186,7 +191,9 @@ Module::Module(Core::System& system)
     };
 }
 
-Module::~Module() {}
+Module::~Module() {
+    open_files.clear();
+}
 
 namespace {
 JournalDevice JournalDeviceOf(const ::Common::unordered_map<DeviceFD, JournalDevice>& devices,
