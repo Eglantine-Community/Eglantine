@@ -27,6 +27,7 @@
 #include "common/container/unordered_map.h"
 
 #include "common/alignment.h"
+#include "common/cityhash.h"
 #include "common/settings.h"
 #include "common/slot_vector.h"
 #include "video_core/control/channel_state.h"
@@ -453,6 +454,7 @@ size_t TextureCache<P>::InvalidateAstcTranscodes()
         }
         image->cpu_modification_tick = image->modification_tick;
         image->flags |= Flag::CpuModified;
+        NoteSamplingChange();
         ++marked;
     }
     return marked;
@@ -554,6 +556,7 @@ void TextureCache<P>::TickFrame() {
             RemoveImageViewReferences(image.image_view_ids);
             for (const ImageViewId id : image.image_view_ids) {
                 slot_image_views.erase(id);
+                ++image_view_removal_serial;
             }
             const u64 scaled_bytes = image.HasScaled() ? GetScaledImageSizeBytes(image) : 0;
             total_used_memory -=
@@ -759,11 +762,143 @@ bool TextureCache<P>::PublishComputeCollisionImage(u32 index) {
     image.flags &= ~ImageFlagBits::GpuModified;
     return true;
 }
+inline constexpr u32 FillImageViewsTableSize = 16384;
+
+template <class P>
+u64 TextureCache<P>::ViewRangeKey(std::span<const ImageViewInOut> views, u64 key) {
+    if (key != 0) {
+        return key;
+    }
+    view_range_scratch.resize(views.size());
+    for (size_t i = 0; i < views.size(); ++i) {
+        view_range_scratch[i] = views[i].index;
+    }
+    return Common::CityHash64(reinterpret_cast<const char*>(view_range_scratch.data()),
+                              views.size() * sizeof(u32)) |
+           1;
+}
+
+template <class P>
+const std::vector<ImageViewInOut>* TextureCache<P>::ReuseImageViewRange(
+    std::span<ImageViewInOut> views, u64 key, u64* fill_serial) {
+    const bool keyed = key != 0;
+    const auto it = kept_view_ranges.find(ViewRangeKey(views, key));
+    if (it == kept_view_ranges.end()) {
+        return nullptr;
+    }
+    KeptViewRange& kept = it->second;
+    if (!kept.sampling_serial || kept.frame != frame_tick ||
+        kept.removal_serial != image_view_removal_serial || kept.epoch != scale_epoch ||
+        kept.image_table != &channel_state->graphics_image_table ||
+        kept.image_changes != channel_state->graphics_image_table.changes ||
+        kept.memory != gpu_memory || kept.ids.size() != views.size() ||
+        (!keyed && kept.indices != view_range_scratch) ||
+        !channel_state->graphics_image_table.MatchesSnapshot(*gpu_memory, kept.headers)) {
+        return nullptr;
+    }
+    const u64 sampling_serial = g_sampling_change_serial.load(std::memory_order_relaxed);
+    if (kept.sampling_serial != sampling_serial) {
+        if (SampledViewsChange(kept.distinct)) {
+            return nullptr;
+        }
+        kept.sampling_serial = sampling_serial;
+    }
+    for (size_t i = 0; i < views.size(); ++i) {
+        views[i].id = kept.ids[i];
+    }
+    if (fill_serial != nullptr) {
+        *fill_serial = kept.fill_serial;
+    }
+    return &kept.distinct;
+}
+
+template <class P>
+const std::vector<ImageViewInOut>* TextureCache<P>::KeepImageViewRange(
+    std::span<const ImageViewInOut> views, u64 key, u64* fill_serial) {
+    const bool keyed = key != 0;
+    const u64 range_key = ViewRangeKey(views, key);
+    if (kept_view_ranges.size() >= 256 && !kept_view_ranges.contains(range_key)) {
+        std::erase_if(kept_view_ranges,
+                      [this](const auto& item) { return item.second.frame != frame_tick; });
+    }
+    KeptViewRange& kept = kept_view_ranges[range_key];
+    if (keyed) {
+        kept.indices.clear();
+    } else {
+        kept.indices = view_range_scratch;
+    }
+    kept.ids.resize(views.size());
+    view_header_scratch.resize(views.size());
+    const auto& image_table = channel_state->graphics_image_table;
+    const bool byte_offsets = Tegra::Texture::UsesHeaderByteOffsetHandles(
+        gpu_memory->UsesNativeTiling());
+    bool all_bound = true;
+    for (size_t i = 0; i < views.size(); ++i) {
+        kept.ids[i] = views[i].id;
+        const u32 index =
+            Tegra::Texture::TextureHeaderIndex(views[i].index, image_table.current_limit,
+                                               byte_offsets);
+        view_header_scratch[i] = index;
+        all_bound &=
+            !image_table.ContainsIndex(index) || image_table.bound_ids[index] == views[i].id;
+    }
+    image_table.CaptureSnapshot(view_header_scratch, kept.headers);
+    kept.headers.valid &= all_bound;
+    kept.distinct.assign(views.begin(), views.end());
+    std::ranges::sort(kept.distinct, {}, [](const ImageViewInOut& view) { return view.id.index; });
+    kept.distinct.erase(std::unique(kept.distinct.begin(), kept.distinct.end(),
+                                    [](const ImageViewInOut& lhs, const ImageViewInOut& rhs) {
+                                        return lhs.id == rhs.id;
+                                    }),
+                        kept.distinct.end());
+    kept.frame = frame_tick;
+    const u64 sampling_serial = g_sampling_change_serial.load(std::memory_order_relaxed);
+    const bool native_gob =
+        gpu_memory->UsesNativeTiling() &&
+        std::ranges::any_of(kept.distinct, [&](const ImageViewInOut& view) {
+            const ImageId image_id =
+                view.id ? slot_image_views[view.id].image_id : ImageId{};
+            return image_id && slot_images[image_id].info.maxwell_gob_layout;
+        });
+    if (native_gob || SampledViewsChange(kept.distinct)) {
+        kept.sampling_serial.reset();
+    } else {
+        kept.sampling_serial = sampling_serial;
+    }
+    kept.removal_serial = image_view_removal_serial;
+    kept.image_changes = channel_state->graphics_image_table.changes;
+    kept.epoch = scale_epoch;
+    kept.image_table = &channel_state->graphics_image_table;
+    kept.memory = gpu_memory;
+    kept.fill_serial = ++next_fill_serial;
+    if (fill_serial != nullptr) {
+        *fill_serial = kept.fill_serial;
+    }
+    return &kept.distinct;
+}
+
+struct FillImageViewsTable {
+    static constexpr u32 SIZE = FillImageViewsTableSize;
+    std::array<u32, SIZE> stamps{};
+    std::array<u32, SIZE> keys{};
+    std::array<ImageViewId, SIZE> ids{};
+    u32 stamp{};
+};
+
 template <class P>
 void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compute,
                                      bool blacklist, bool replace_feedback) {
     if (views.empty()) {
         return;
+    }
+    using VisitTable = FillImageViewsTable;
+    static thread_local std::unique_ptr<VisitTable> visit_table;
+    VisitTable* table{};
+    if (views.size() >= 64 && views.size() <= VisitTable::SIZE / 2) {
+        if (!visit_table) {
+            visit_table = std::make_unique<VisitTable>();
+        }
+        table = visit_table.get();
     }
     bool has_blacklisted = false;
     feedback_replaced = false;
@@ -772,16 +907,33 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
         if (blacklist) {
             has_blacklisted = false;
         }
-        u32 last_index = ~0U;
-        ImageViewId last_id{};
+        if (table != nullptr && ++table->stamp == 0) {
+            table->stamps.fill(0);
+            table->stamp = 1;
+        }
+        const ImageViewInOut* previous{};
         for (ImageViewInOut& view : views) {
-            if (view.index == last_index && !has_deleted_images) {
-                view.id = last_id;
+            if (previous != nullptr && previous->index == view.index && !has_deleted_images) {
+                view.id = previous->id;
+            } else if (table != nullptr && !has_deleted_images) {
+                u32 slot = (view.index * 0x9E3779B1U) >> 18;
+                while (table->stamps[slot] == table->stamp && table->keys[slot] != view.index) {
+                    slot = (slot + 1) & (VisitTable::SIZE - 1);
+                }
+                if (table->stamps[slot] == table->stamp) {
+                    view.id = table->ids[slot];
+                } else {
+                    view.id = VisitImageView(view.index, compute);
+                    if (!has_deleted_images) {
+                        table->stamps[slot] = table->stamp;
+                        table->keys[slot] = view.index;
+                        table->ids[slot] = view.id;
+                    }
+                }
             } else {
                 view.id = VisitImageView(view.index, compute);
-                last_index = view.index;
-                last_id = view.id;
             }
+            previous = &view;
             if (blacklist) {
                 if (view.blacklist && view.id != NULL_IMAGE_VIEW_ID) {
                     const ImageViewBase& image_view = slot_image_views[view.id];
@@ -1068,6 +1220,7 @@ void TextureCache<P>::ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> v
             image.image_view_infos[std::distance(image.image_view_ids.begin(), view_it)];
         view.id = FindOrEmplaceImageView(shadow_id, view_info);
         feedback_replaced = true;
+        ++feedback_serial;
     }
 }
 
@@ -1762,6 +1915,7 @@ void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size, std::string_view 
         }
         if (True(image.flags & ImageFlagBits::UnwrittenSparse)) {
             image.flags |= ImageFlagBits::CpuModified | ImageFlagBits::Remapped;
+            NoteSamplingChange();
             return;
         }
         if (True(image.flags & ImageFlagBits::SparseTiles)) {
@@ -1778,6 +1932,7 @@ void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size, std::string_view 
             return;
         }
         image.flags |= ImageFlagBits::CpuModified;
+        NoteSamplingChange();
         if (True(image.flags & ImageFlagBits::Tracked)) {
             UntrackImage(image, image_id);
         }
@@ -1960,6 +2115,7 @@ void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
         if constexpr (requires { &Image::ResetTiles; }) {
             if (True(image.flags & ImageFlagBits::SparseTiles) && image.SparseTilesShareZeroBlock()) {
                 image.flags |= ImageFlagBits::SparseTilesUnmapped;
+                NoteSamplingChange();
                 continue;
             }
         }
@@ -1994,6 +2150,7 @@ void TextureCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t siz
         image.cpu_modification_tick = ++modification_tick;
         if (False(image.flags & ImageFlagBits::CpuModified)) {
             image.flags |= ImageFlagBits::CpuModified;
+            NoteSamplingChange();
             if (True(image.flags & ImageFlagBits::Tracked)) {
                 UntrackImage(image, id);
             }
@@ -2951,6 +3108,7 @@ void TextureCache<P>::MarkLayersWritten(Image& image, ImageId image_id, DAddr cp
     ForEachWrittenRange(image, image_id, cpu_addr, size, [&](u64 offset, u64 bytes) {
         if (False(image.flags & ImageFlagBits::CpuModified)) {
             image.flags |= ImageFlagBits::CpuModified;
+            NoteSamplingChange();
             image.dirty_layers.assign(Common::DivCeil(layers, 64U), 0);
         }
         const u32 last = std::min(static_cast<u32>((offset + bytes - 1) / stride), layers - 1);
@@ -2968,6 +3126,7 @@ void TextureCache<P>::MarkLayersRemapped(Image& image, GPUVAddr gpu_addr, size_t
     const u32 layers = static_cast<u32>(image.info.resources.layers);
     if (False(image.flags & ImageFlagBits::CpuModified)) {
         image.flags |= ImageFlagBits::CpuModified;
+        NoteSamplingChange();
         image.dirty_layers.assign(Common::DivCeil(layers, 64U), 0);
     }
     const GPUVAddr begin = (std::max<GPUVAddr>)(gpu_addr, image.gpu_addr) - image.gpu_addr;
@@ -2991,7 +3150,10 @@ void TextureCache<P>::MarkRangeWritten(Image& image, ImageId image_id, DAddr cpu
         return;
     }
     ForEachWrittenRange(image, image_id, cpu_addr, size, [&](u64 offset, u64 bytes) {
-        image.flags |= ImageFlagBits::CpuModified;
+        if (False(image.flags & ImageFlagBits::CpuModified)) {
+            image.flags |= ImageFlagBits::CpuModified;
+            NoteSamplingChange();
+        }
         image.dirty_ranges.emplace_back(offset, bytes);
     });
 }
@@ -3042,6 +3204,7 @@ void TextureCache<P>::RefreshUnmappedSparseTiles(Image& image, ImageId image_id)
         }
         image.dirty_ranges.clear();
         image.flags |= ImageFlagBits::CpuModified;
+        NoteSamplingChange();
         ++sparse_tiles_refreshed;
         static u32 logged{};
         if (logged++ < 16 || (sparse_tiles_refreshed & 63) == 0) {
@@ -3433,6 +3596,7 @@ bool TextureCache<P>::ImageCanRescale(ImageBase& image) {
 
 template <class P>
 void TextureCache<P>::InvalidateScale(Image& image) {
+    ++scale_epoch;
     if (image.scale_tick <= frame_tick) {
         image.scale_tick = frame_tick + 1;
     }
@@ -3454,6 +3618,7 @@ void TextureCache<P>::InvalidateScale(Image& image) {
     for (const ImageViewId image_view_id : image_view_ids) {
         sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
         slot_image_views.erase(image_view_id);
+        ++image_view_removal_serial;
     }
     image.image_view_ids.clear();
     image.image_view_infos.clear();
@@ -4027,6 +4192,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     for (const ImageId aliased_id : join_right_aliased_ids) {
         ImageBase& aliased = slot_images[aliased_id];
         size_t alias_index = new_image_base.aliased_images.size();
+        NoteSamplingChange();
         if (!AddImageAlias(new_image_base, aliased, new_image_id, aliased_id)) {
             continue;
         }
@@ -4036,6 +4202,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     for (const ImageId aliased_id : join_left_aliased_ids) {
         ImageBase& aliased = slot_images[aliased_id];
         size_t alias_index = new_image_base.aliased_images.size();
+        NoteSamplingChange();
         if (!AddImageAlias(aliased, new_image_base, aliased_id, new_image_id)) {
             continue;
         }
@@ -4985,6 +5152,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
             sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
         }
         slot_image_views.erase(image_view_id);
+        ++image_view_removal_serial;
     }
     const bool retained = RetainPendingImageDownloads(image_id, slot_images[image_id],
                                                       uncommitted_downloads, committed_downloads);
@@ -5129,6 +5297,7 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
     }
     if (aliased_images.empty()) {
         image.newest_alias_tick = image.modification_tick;
+        NoteSamplingChange();
         return;
     }
     const bool can_rescale = ImageCanRescale(image);
@@ -5240,6 +5409,7 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
                         image.gpu_addr);
             Tegra::Nx2SparseMarkWritten(image.gpu_addr, image.guest_size_bytes);
             image.flags |= ImageFlagBits::CpuModified | ImageFlagBits::Remapped;
+            NoteSamplingChange();
             VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
         }
         const u64 previous_tick = image.modification_tick;

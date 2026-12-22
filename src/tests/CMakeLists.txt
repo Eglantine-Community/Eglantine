@@ -105,6 +105,7 @@ add_executable(tests
     video_core/padded_square.cpp
     video_core/blit_dither.cpp
     video_core/texture_handles.cpp
+    video_core/separate_texture_arrays.cpp
     video_core/fast_draw.cpp
     video_core/memory_tracker.cpp
     video_core/nx2_perf.cpp

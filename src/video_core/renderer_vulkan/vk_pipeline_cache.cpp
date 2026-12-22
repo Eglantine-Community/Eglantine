@@ -631,6 +631,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     profile = Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
         .unified_descriptor_binding = true,
+        .separate_texture_arrays = UsesSeparateTextureArrays(device),
         .runtime_rectangle_sampling = true,
         .support_descriptor_aliasing = device.IsDescriptorAliasingSupported(),
         .support_int8 = device.IsInt8Supported(),
@@ -3543,7 +3544,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
 }
 
 namespace {
-constexpr u32 PipelineLayoutsMagic = 0x31594c50;
+constexpr u32 PipelineLayoutsMagic = 0x32594c50;
 }
 
 void PipelineCache::LoadPipelineLayouts() {

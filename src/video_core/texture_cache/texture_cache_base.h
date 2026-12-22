@@ -49,6 +49,7 @@
 #include "video_core/texture_cache/image_info.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/render_targets.h"
+#include "video_core/texture_cache/sampled_views.h"
 #include "video_core/texture_cache/types.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/textures/texture.h"
@@ -319,6 +320,10 @@ public:
 
     [[nodiscard]] ImageView& GetImageView(ImageViewId id) noexcept;
 
+    [[nodiscard]] ImageView* TryGetImageView(ImageViewId id) noexcept {
+        return slot_image_views.Contains(id) ? &slot_image_views[id] : nullptr;
+    }
+
     [[nodiscard]] ImageView& GetImageView(u32 index) noexcept;
 
     bool PublishComputeCollisionImage(u32 index);
@@ -339,6 +344,58 @@ public:
     [[nodiscard]] bool FeedbackReplaced() const noexcept {
         return feedback_replaced;
     }
+
+    void ResetFeedbackReplaced() noexcept {
+        feedback_replaced = false;
+    }
+
+    [[nodiscard]] u64 FeedbackSerial() const noexcept {
+        return feedback_serial;
+    }
+
+    [[nodiscard]] u64 ImageViewRemovalSerial() const noexcept {
+        return image_view_removal_serial;
+    }
+
+    [[nodiscard]] u64 ScaleEpoch() const noexcept {
+        return scale_epoch;
+    }
+
+    [[nodiscard]] bool SampledViewsChange(std::span<const ImageViewInOut> views) const noexcept {
+        return VideoCommon::SampledViewsChange(views, slot_image_views, slot_images);
+    }
+
+    [[nodiscard]] const void* GraphicsSamplerTableKey() const noexcept {
+        return &channel_state->graphics_sampler_table;
+    }
+
+    [[nodiscard]] u64 GraphicsSamplerTableChanges() const noexcept {
+        return channel_state->graphics_sampler_table.changes;
+    }
+
+    using SamplerSnapshot = typename DescriptorTable<TSCEntry, SamplerId>::Snapshot;
+
+    void CaptureGraphicsSamplers(std::span<u32> indices, std::span<const SamplerId> ids,
+                                 SamplerSnapshot& snapshot) const {
+        const auto& table = channel_state->graphics_sampler_table;
+        for (size_t i = 0; i < indices.size(); ++i) {
+            if (table.ContainsIndex(indices[i]) && table.bound_ids[indices[i]] != ids[i]) {
+                snapshot.valid = false;
+                return;
+            }
+        }
+        table.CaptureSnapshot(indices, snapshot);
+    }
+
+    [[nodiscard]] bool GraphicsSamplersMatch(const SamplerSnapshot& snapshot) const noexcept {
+        return channel_state->graphics_sampler_table.MatchesSnapshot(*gpu_memory, snapshot);
+    }
+
+    [[nodiscard]] const std::vector<ImageViewInOut>* ReuseImageViewRange(
+        std::span<ImageViewInOut> views, u64 key = 0, u64* fill_serial = nullptr);
+
+    const std::vector<ImageViewInOut>* KeepImageViewRange(std::span<const ImageViewInOut> views,
+                                                          u64 key = 0, u64* fill_serial = nullptr);
 
     void ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> views,
                                         DepthFeedback depth_feedback = DepthFeedback::None);
@@ -704,9 +761,32 @@ private:
     Common::ScratchBuffer<u8> swizzle_mask_buffer;
     Common::ScratchBuffer<u8> unswizzle_data_buffer;
 
+    struct KeptViewRange {
+        std::vector<u32> indices;
+        std::vector<ImageViewId> ids;
+        std::vector<ImageViewInOut> distinct;
+        typename DescriptorTable<TICEntry, ImageViewId>::Snapshot headers;
+        u64 frame{};
+        std::optional<u64> sampling_serial;
+        u64 fill_serial{};
+        u64 removal_serial{};
+        u64 image_changes{};
+        u64 epoch{};
+        const void* image_table{};
+        const void* memory{};
+    };
+
     u64 modification_tick = 0;
     u64 frame_start_modification_tick = 0;
     u64 frame_tick = 0;
+    u64 image_view_removal_serial{};
+    u64 feedback_serial{};
+    u64 scale_epoch{};
+    u64 next_fill_serial{};
+    std::unordered_map<u64, KeptViewRange> kept_view_ranges;
+    std::vector<u32> view_range_scratch;
+    std::vector<u32> view_header_scratch;
+    u64 ViewRangeKey(std::span<const ImageViewInOut> views, u64 key);
     struct BindlessDepthScan {
         std::vector<TICEntry> entries;
         std::vector<TICEntry> previous;
