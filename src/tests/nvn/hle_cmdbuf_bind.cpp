@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "tests/nvn/hle_rig.h"
 #include "video_core/nvn/guest_layouts.h"
@@ -138,13 +139,14 @@ TEST_CASE("nvn hle bind: state objects pass their kind and in-place bytes", "[nv
 
 TEST_CASE("nvn hle bind: a vertex attribute state of more than 16 attributes is recorded",
           "[nvn]") {
+    const u32 count = GENERATE(17u, 32u);
     BindRig f;
-    std::array<u32, 17> words{};
+    std::array<u32, 32> words{};
     for (u32 i = 0; i < words.size(); ++i) {
         words[i] = 0xC0DE0000 | i;
     }
     f.rig.memory.Put(SCRATCH, words);
-    f.rig.Call("nvnCommandBufferBindVertexAttribState", {I(BindRig::CMD), I(17), I(SCRATCH)});
+    f.rig.Call("nvnCommandBufferBindVertexAttribState", {I(BindRig::CMD), I(count), I(SCRATCH)});
 
     const RecorderStats stats = f.rig.recorder.Stats();
     const std::vector<u64>& list = f.Submit();
@@ -152,8 +154,10 @@ TEST_CASE("nvn hle bind: a vertex attribute state of more than 16 attributes is 
     const auto attribs = Find(list, Op::BindVertexAttribs);
     REQUIRE(attribs.size() == 1);
     const auto* attrib = RecordPayload<BindVertexAttribsPayload>(attribs[0]);
-    CHECK(attrib->count == 17);
-    CHECK(TrailingArray<u32>(attrib)[16] == (0xC0DE0000 | 16));
+    REQUIRE(attrib->count == count);
+    for (u32 i = 0; i < count; ++i) {
+        CHECK(TrailingArray<u32>(attrib)[i] == (0xC0DE0000 | i));
+    }
 }
 
 TEST_CASE("nvn hle bind: program, vertex state and vertex buffers", "[nvn]") {
