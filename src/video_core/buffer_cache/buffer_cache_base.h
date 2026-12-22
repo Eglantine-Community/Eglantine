@@ -439,7 +439,12 @@ public:
                                                           ObtainBufferOperation post_op);
     void FlushCachedWrites();
 
-    using PendingCpuWrites = std::function<void(const std::function<void(DAddr, size_t)>&)>;
+    struct PendingCpuWrites {
+        std::function<void(const std::function<void(DAddr, size_t)>&)> for_each;
+        std::function<void(DAddr)> begin_readback;
+        std::function<void()> end_readback;
+        std::function<u64()> generation;
+    };
     void SetPendingCpuWrites(PendingCpuWrites source) {
         pending_cpu_writes = std::move(source);
     }
@@ -900,10 +905,7 @@ private:
 
     void RefreshRepackedVertexBuffers();
 
-    [[nodiscard]] Common::RangeSet<DAddr> PendingCpuWriteRanges();
-
-    void WriteDownloadedMemory(const Common::RangeSet<DAddr>& cpu_written, DAddr device_addr,
-                               const u8* data, u64 size);
+    void WriteDownloadedMemory(DAddr device_addr, const u8* data, u64 size);
     void InlineMemoryImplementation(DAddr dest_address, size_t copy_size,
                                     std::span<const u8> inlined_buffer);
 
@@ -1046,6 +1048,8 @@ private:
     std::deque<boost::container::small_vector<BufferCopy, 4>> pending_downloads;
     std::deque<Common::RangeSet<DAddr>> pending_download_ranges;
     PendingCpuWrites pending_cpu_writes;
+    Common::RangeSet<DAddr> pending_cpu_write_cache;
+    u64 pending_cpu_write_generation{};
     std::optional<Async_Buffer> current_buffer;
 
     std::deque<Async_Buffer> async_buffers_death_ring;
