@@ -12,7 +12,8 @@ Item {
 
     width: parent ? parent.width : implicitWidth
     implicitWidth: 200
-    implicitHeight: cardColumn.implicitHeight + (titleText.visible ? 16 : 0) + 10
+    implicitHeight: (titleText.visible ? titleText.y + titleText.height + 8 : 10)
+                    + cardColumn.implicitHeight + 12
     height: implicitHeight
 
     Rectangle {

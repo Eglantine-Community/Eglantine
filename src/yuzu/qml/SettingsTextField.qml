@@ -7,6 +7,9 @@ import QtQuick.Controls.Basic as C
 C.TextField {
     id: root
 
+    property string toolTip: ""
+    property Item tooltipHost: null
+
     implicitHeight: 30
     color: enabled ? theme.text : theme.disabledText
     placeholderTextColor: theme.placeholderText
@@ -21,5 +24,16 @@ C.TextField {
         border.width: root.activeFocus ? 2 : 1
         border.color: !root.enabled ? theme.midlight
                                     : (root.activeFocus ? theme.highlight : theme.mid)
+    }
+
+    HoverHandler {
+        id: hover
+    }
+
+    SettingsToolTip {
+        host: root.tooltipHost ? root.tooltipHost : root.parent
+        anchorItem: root
+        active: hover.hovered && root.toolTip.length > 0
+        text: root.toolTip
     }
 }

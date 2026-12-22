@@ -50,18 +50,11 @@ add_executable(yuzu
     configuration/configure_camera.ui
     configuration/configure_cpu.cpp
     configuration/configure_cpu.h
-    configuration/configure_cpu_debug.cpp
-    configuration/configure_cpu_debug.h
-    configuration/configure_cpu_debug.ui
-    configuration/configure_debug.cpp
-    configuration/configure_debug.h
-    configuration/configure_debug.ui
     configuration/configure_debug_controller.cpp
     configuration/configure_debug_controller.h
     configuration/configure_debug_controller.ui
     configuration/configure_debug_tab.cpp
     configuration/configure_debug_tab.h
-    configuration/configure_debug_tab.ui
     configuration/configure_dialog.cpp
     configuration/configure_dialog.h
     configuration/configure_filesystem.cpp
@@ -91,6 +84,7 @@ add_executable(yuzu
     qml/ConfigureApplets.qml
     qml/ConfigureAudio.qml
     qml/ConfigureCpu.qml
+    qml/ConfigureDebugTab.qml
     qml/ConfigureFilesystem.qml
     qml/ConfigureFrameGeneration.qml
     qml/ConfigureGeneral.qml
@@ -480,8 +474,7 @@ endif()
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
 
 if (ENABLE_MCP_SERVER)
-    target_sources(yuzu PRIVATE mcp_host_qt.cpp mcp_host_qt.h
-        configuration/configure_mcp.cpp configuration/configure_mcp.h)
+    target_sources(yuzu PRIVATE mcp_host_qt.cpp mcp_host_qt.h)
     target_link_libraries(yuzu PRIVATE mcp)
     target_compile_definitions(yuzu PRIVATE YUZU_ENABLE_MCP)
 endif()
