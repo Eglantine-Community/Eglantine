@@ -49,6 +49,8 @@ enum class PresentFrameGenAction {
         return "Lsfg";
     case Settings::FrameGenType::Fsr3:
         return "Fsr3";
+    case Settings::FrameGenType::ApexNr:
+        return "ApexNr";
     }
     return "unknown";
 }

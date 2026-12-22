@@ -531,10 +531,14 @@ add_library(video_core STATIC
 
 if (ENABLE_LSFG)
     target_sources(video_core PRIVATE
+        frame_gen/apex_nr.cpp
+        frame_gen/apex_nr.h
         frame_gen/lossless_dll.cpp
         frame_gen/lossless_dll.h
         frame_gen/lsfg_translate.cpp
         frame_gen/lsfg_translate.h
+        renderer_vulkan/present/apex_nr_frame_gen.cpp
+        renderer_vulkan/present/apex_nr_frame_gen.h
         renderer_vulkan/present/frame_gen.cpp
         renderer_vulkan/present/frame_gen.h
         renderer_vulkan/present/fsr3_frame_gen.cpp
