@@ -24,6 +24,16 @@ When the user asks, you may create local commits, open pull requests, or file is
 - Use `.claude/skills/delete-comment/SKILL.md` when auditing or deleting existing comments.
 - HLE behaviour taken from Switchbrew or libnx is indexed in `docs/developer/switchbrew.mdx`. Look there before searching the web, and add an entry when new code relies on Switchbrew.
 
+## Fixed means proven
+
+- Do not call a game bug fixed because the log is clean, the tests pass or one screenshot looks right. Follow `.claude/skills/prove-fix/SKILL.md` and give the verdict of `tools/nx2/prove_fix.py` with its GPU, driver and OS. Without one, say "untested" or "could not reproduce".
+- Trigger the bug before you fix it.
+
+## Corrections become rules
+
+- When the user corrects you, make the correction permanent in the same session with `.claude/skills/correct/SKILL.md`, and add it to `docs/policies/Corrections.mdx`. Prefer a check that fails over a written rule.
+- Stay in the project's languages: C and C++, Python for tools. `python3 -I tools/stack-lint.py` checks this.
+
 ## Documentation
 
 Documentation is part of the change, not a follow-up. Whenever a change alters
