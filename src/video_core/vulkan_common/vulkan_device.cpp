@@ -1963,8 +1963,6 @@ void Device::CollectPhysicalMemoryInfo() {
         const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
         const bool aggressive =
             Settings::values.vram_usage_mode.GetValue() == Settings::VramUsageMode::Aggressive;
-        // On <= 16 GiB APUs, guest RAM, host heap, and UMA VRAM all share physical memory:
-        // capping the GPU share keeps TextureCache from pushing the OS into swap.
         u64 memory_size = aggressive ? 6_GiB : 4_GiB;
         if (host_ram != 0 && host_ram <= 10_GiB) {
             memory_size = aggressive ? 2_GiB : 1536_MiB;

@@ -1996,8 +1996,6 @@ inline Nx2DecoderImageLayout Nx2CalculateDecoderImageLayout(const u32* preferenc
     return layout;
 }
 
-// Rewrites a decoder image holding a pitch-linear frame in the layout GPU reads use (RGBA,
-// native block-linear, 16-GOB blocks). For frames decoded before the client's first 428/426.
 inline void Nx2RelayoutDecoderImage(Core::System& system, u64 address,
                                     const Nx2DecoderImageLayout& layout) {
     if (layout.format == Tegra::Host1x::Nx2PictureFormat::Nv12 ||
@@ -2021,10 +2019,6 @@ inline void Nx2RelayoutDecoderImage(Core::System& system, u64 address,
     }
 }
 
-// Placeholder for the Switch 2 display session (nn::vi2::sdk), handed out by gsv 305. Reply
-// shapes read from the SDK: TIPC 1 -> u32 < 0x400, TIPC 3 -> u32 < 8, TIPC 11/31(u32) and
-// 32(handle, u32) -> one handle at word 3 then the result. Handles returned here are events (a
-// guess); everything else is auto-stubbed through the nx2: prefix.
 class INx2Vi2Session final : public ServiceFramework<INx2Vi2Session> {
 public:
     explicit INx2Vi2Session(Core::System& system_, std::shared_ptr<Nx2NativeObjects> objects_)
@@ -4875,7 +4869,6 @@ private:
         if (register_mapping) {
             Nvidia::Devices::Nx2GpuMemoryRegistry::Get().Register(address, size);
         }
-        // Frames decoded before the first 428/426 were written pitch-linear.
         if (relayout_address != 0) {
             Nx2RelayoutDecoderImage(system, relayout_address, relayout_layout);
         }

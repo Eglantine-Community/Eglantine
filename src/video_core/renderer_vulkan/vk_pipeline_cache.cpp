@@ -456,9 +456,13 @@ void PrioritizeTranslationThread() {
     }
 }
 
-size_t GetTotalPipelineWorkers() {
-    const size_t max_core_threads =
-        std::max<size_t>(static_cast<size_t>(std::thread::hardware_concurrency()), 2ULL) - 1ULL;
+size_t GetTotalPipelineWorkers(const Device& device) {
+    if (const char* const forced = std::getenv("EDEN_NX2_PIPELINE_WORKERS")) {
+        return std::clamp<size_t>(static_cast<size_t>(std::strtoull(forced, nullptr, 10)), 1, 32);
+    }
+    const size_t hw_threads =
+        std::max<size_t>(static_cast<size_t>(std::thread::hardware_concurrency()), 2ULL);
+    const size_t max_core_threads = hw_threads - 1ULL;
 #ifdef __ANDROID__
     const int configured = AndroidSettings::values.pipeline_worker_count.GetValue();
     const int clamped = std::clamp(configured, 2, 8);
@@ -471,7 +475,6 @@ size_t GetTotalPipelineWorkers() {
     using namespace Common::Literals;
     const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
     if (device.IsIntegrated() || (host_ram != 0 && host_ram <= 18_GiB)) {
-        // Concurrent driver shader builds spike >100 MiB each and starve CPU cores on APUs.
         return std::clamp<size_t>(hw_threads / 3, 2, 4);
     }
     return max_core_threads;
@@ -584,7 +587,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       use_asynchronous_shaders{Settings::values.use_asynchronous_shaders.GetValue()},
       use_vulkan_pipeline_cache{Settings::values.use_vulkan_driver_pipeline_cache.GetValue() &&
                                 !DriverCachesPipelines(device_)},
-      workers(device.HasBrokenParallelShaderCompiling() ? 1ULL : GetTotalPipelineWorkers(),
+      workers(device.HasBrokenParallelShaderCompiling() ? 1ULL : GetTotalPipelineWorkers(device_),
               "VkPipelineBuilder", {}, Common::ThreadPlacement::Background),
       disk_replay_workers(device.HasBrokenParallelShaderCompiling() ? 1ULL : 2ULL,
                           "VkDiskPipelineReplay", {}, Common::ThreadPlacement::Background),
@@ -609,7 +612,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             num_translation_threads =
                 std::clamp<size_t>(static_cast<size_t>(std::strtoull(threads, nullptr, 10)), 1, 32);
         } else {
-            num_translation_threads = GetTotalPipelineWorkers();
+            num_translation_threads = GetTotalPipelineWorkers(device);
         }
         translation_wait = MillisecondsFromEnv("EDEN_NX2_ASYNC_TRANSLATION_WAIT_MS", 2.0);
         translation_frame_budget = MillisecondsFromEnv("EDEN_NX2_ASYNC_TRANSLATION_FRAME_MS", 4.0);
@@ -2323,7 +2326,7 @@ void PipelineCache::EvictUnusedPipelines() {
     if (device.IsMoltenVK()) {
         return;
     }
-    const u64 EvictAfterFrames = [&device] {
+    const u64 EvictAfterFrames = [this] {
         const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
         return (device.IsIntegrated() || (host_ram != 0 && host_ram <= (u64{18} << 30))) ? 3600ULL
                                                                                         : 9000ULL;
