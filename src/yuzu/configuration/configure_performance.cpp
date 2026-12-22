@@ -11,7 +11,9 @@
 #include <functional>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -466,18 +468,19 @@ ConfigurePerformance::ConfigurePerformance(Performance::Platform platform_,
     });
     auto* const open_file = new QPushButton(tr("Open nx2_switches.txt"));
     open_file->setObjectName(QStringLiteral("openNx2SwitchesButton"));
+    const QString switches_path =
+        QDir{QCoreApplication::applicationDirPath()}.filePath(QStringLiteral("nx2_switches.txt"));
     open_file->setToolTip(
-        tr("Opens %1 in the default editor so flags without a control on this page can be added "
-           "by hand. The file is created if it does not exist.")
-            .arg(QString::fromStdString(State::SwitchFilePath().string())));
-    connect(open_file, &QPushButton::clicked, this, [] {
-        const auto path = State::SwitchFilePath();
+        tr("Opens %1, the switches file next to eglantine.exe, in the default editor. The file is "
+           "created if it does not exist.")
+            .arg(switches_path));
+    connect(open_file, &QPushButton::clicked, this, [switches_path] {
+        const auto path = std::filesystem::path{switches_path.toStdString()};
         std::error_code error;
-        std::filesystem::create_directories(path.parent_path(), error);
         if (!std::filesystem::exists(path, error)) {
             std::ofstream{path, std::ios::app};
         }
-        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(path.string())));
+        QDesktopServices::openUrl(QUrl::fromLocalFile(switches_path));
     });
     buttons->addWidget(defaults);
     buttons->addWidget(none);

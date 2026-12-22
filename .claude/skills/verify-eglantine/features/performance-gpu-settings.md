@@ -26,7 +26,8 @@ The page code is `ConfigurePerformance`, `ConfigureGpu`, `ConfigureShaders`,
 and `ConfigureRam` in `src/yuzu/configuration/configure_performance.cpp`.
 The GPU page sets accessible name `GPU`, creates a `QFrame` named
 `performanceOptions` with a divider named `performanceOptionsDivider`, and has
-an `openNx2SwitchesButton` push button that opens the user switches file. Each
+an `openNx2SwitchesButton` push button that opens the `nx2_switches.txt` next to
+the executable. Each
 switch is a `QCheckBox` whose text comes from the feature title in
 `ConfigurePerformance`; status labels show `Recommended`, `Optional`,
 `Unsupported`, or `Set by environment`.
