@@ -1366,6 +1366,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         output->Width() == 1920 && output->Height() == 1080;
     bool have_pair = upscale_pair(input, output, !starfox_conversion);
     bool fortunes_weave = false;
+    bool compact_parameters = false;
     if (!have_pair) {
         input = image(0x328);
         output = image(0x348);
@@ -1418,6 +1419,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                 out->Width() <= in->Width() * 4) {
                 input = in;
                 output = out;
+                compact_parameters = from == 0x60U;
                 have_pair = true;
                 break;
             }
@@ -1525,6 +1527,28 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     std::array<s32, 4> src_rect{0, 0, static_cast<s32>(input->Width()), static_cast<s32>(input->Height())};
     std::array<s32, 4> dst_rect{0, 0, static_cast<s32>(output->Width()), static_cast<s32>(output->Height())};
     bool partial_rect = false;
+    bool decoded_regions = false;
+    if (compact_parameters && cbuf.size.Value() >= 0x30 &&
+        launch_description.block_dim_y == 1 && launch_description.block_dim_z == 1) {
+        std::array<u32, 12> parameters{};
+        memory_manager.ReadBlock(cbuf_address, parameters.data(), sizeof(parameters));
+        const auto regions = DecodeNativeUpscaleRegions(
+            parameters,
+            {launch_description.block_dim_x.Value(), launch_description.grid_dim_x.Value(),
+             launch_description.grid_dim_y.Value(), launch_description.grid_dim_z.Value()},
+            {input->Width(), input->Height()}, {output->Width(), output->Height()});
+        if (regions) {
+            src_rect = {static_cast<s32>(regions->source[0]), static_cast<s32>(regions->source[1]),
+                        static_cast<s32>(regions->source[2]), static_cast<s32>(regions->source[3])};
+            dst_rect = {static_cast<s32>(regions->destination[0]),
+                        static_cast<s32>(regions->destination[1]),
+                        static_cast<s32>(regions->destination[2]),
+                        static_cast<s32>(regions->destination[3])};
+            partial_rect = true;
+            decoded_regions = true;
+        }
+    }
+    if (!decoded_regions) {
     if (std::vector<u32> words; ReadConstBufferWords(0, words) && words.size() >= 12) {
         const auto rect = [&](size_t first, const Texture::TICEntry& tic) -> std::optional<std::array<s32, 4>> {
             const u32 x0 = words[first], y0 = words[first + 1], x1 = words[first + 2], y1 = words[first + 3];
@@ -1547,6 +1571,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                 partial_rect = true;
             }
         }
+    }
     }
     const Fermi2D::Config config{
         .operation = (shared_exponent_input && output->format == Texture::TextureFormat::B10G11R11)
