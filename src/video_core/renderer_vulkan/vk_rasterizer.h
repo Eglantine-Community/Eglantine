@@ -23,6 +23,7 @@
 #include "video_core/nx2.h"
 #include "video_core/nx2_debug_control.h"
 #include "video_core/ocarina_upscale.h"
+#include "video_core/pending_cpu_writes.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -280,6 +281,7 @@ private:
     BlitImageHelper blit_image;
     RenderPassCache render_pass_cache;
 
+    VideoCommon::PendingCpuWrites pending_cpu_writes;
     TextureCacheRuntime texture_cache_runtime;
     TextureCache texture_cache;
     BufferCacheRuntime buffer_cache_runtime;

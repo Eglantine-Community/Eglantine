@@ -126,6 +126,7 @@ add_executable(tests
     video_core/vertex_repack.cpp
     video_core/virtual_range_cache.cpp
     video_core/query_copy.cpp
+    video_core/texture_readback.cpp
     video_core/ampere_lowering.cpp
     video_core/ampere_direct.cpp
     video_core/spirv_software_matrix.cpp

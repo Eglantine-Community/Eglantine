@@ -168,6 +168,7 @@ add_library(video_core STATIC
     nvn/shader/nvn_program_map.cpp
     nvn/shader/nvn_program_map.h
     page_filter.h
+    pending_cpu_writes.h
     native_qmd.h
     native_tensor_programs.h
     native_query_trace.h

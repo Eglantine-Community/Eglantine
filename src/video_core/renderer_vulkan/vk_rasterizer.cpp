@@ -586,7 +586,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
       frame_dump(device, memory_allocator, scheduler),
       wfi_event(device.GetLogical().CreateEvent()) {
     scheduler.SetQueryCache(query_cache);
-    buffer_cache.SetPendingCpuWrites({
+    pending_cpu_writes.SetCallbacks({
         .for_each =
             [this](const std::function<void(DAddr, size_t)>& callback) {
                 gpu.ForEachPendingCpuWrite(callback);
@@ -595,6 +595,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         .end_readback = [this] { gpu.EndPendingCpuWriteReadback(); },
         .generation = [this] { return gpu.PendingCpuWriteGeneration(); },
     });
+    texture_cache.SetPendingCpuWrites(&pending_cpu_writes);
+    buffer_cache.SetPendingCpuWrites(&pending_cpu_writes);
     VideoCommon::GpuSplit::Get().SetIdleHook(
         [](void* argument) { static_cast<RasterizerVulkan*>(argument)->FlushSplitIdle(); },
         this);

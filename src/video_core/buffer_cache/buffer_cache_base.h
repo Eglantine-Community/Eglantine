@@ -51,6 +51,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/page_filter.h"
+#include "video_core/pending_cpu_writes.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/types.h"
 
@@ -439,14 +440,8 @@ public:
                                                           ObtainBufferOperation post_op);
     void FlushCachedWrites();
 
-    struct PendingCpuWrites {
-        std::function<void(const std::function<void(DAddr, size_t)>&)> for_each;
-        std::function<void(DAddr)> begin_readback;
-        std::function<void()> end_readback;
-        std::function<u64()> generation;
-    };
-    void SetPendingCpuWrites(PendingCpuWrites source) {
-        pending_cpu_writes = std::move(source);
+    void SetPendingCpuWrites(PendingCpuWrites* source) {
+        pending_cpu_writes = source ? source : &default_pending_cpu_writes;
     }
 
     void ClaimCpuWrites(std::span<const std::pair<DAddr, u64>> ranges);
@@ -1047,9 +1042,12 @@ private:
     std::deque<std::optional<Async_Buffer>> async_buffers;
     std::deque<boost::container::small_vector<BufferCopy, 4>> pending_downloads;
     std::deque<Common::RangeSet<DAddr>> pending_download_ranges;
-    PendingCpuWrites pending_cpu_writes;
-    Common::RangeSet<DAddr> pending_cpu_write_cache;
-    u64 pending_cpu_write_generation{};
+    PendingCpuWrites default_pending_cpu_writes;
+    PendingCpuWrites* pending_cpu_writes{&default_pending_cpu_writes};
+
+    PendingCpuWrites& PendingWrites() noexcept {
+        return pending_cpu_writes ? *pending_cpu_writes : default_pending_cpu_writes;
+    }
     std::optional<Async_Buffer> current_buffer;
 
     std::deque<Async_Buffer> async_buffers_death_ring;

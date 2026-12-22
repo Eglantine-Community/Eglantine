@@ -1219,49 +1219,12 @@ void BufferCache<P>::ClaimCpuWrites(std::span<const std::pair<DAddr, u64>> range
 
 template <class P>
 void BufferCache<P>::WriteDownloadedMemory(DAddr device_addr, const u8* data, u64 size) {
-    const DAddr end_addr = device_addr + size;
-    for (DAddr page_start = Common::AlignDown(device_addr, DEVICE_PAGESIZE);
-         page_start < end_addr; page_start += DEVICE_PAGESIZE) {
-        const DAddr start = (std::max)(device_addr, page_start);
-        const DAddr end = (std::min)(end_addr, page_start + DEVICE_PAGESIZE);
-        if (pending_cpu_writes.begin_readback) {
-            pending_cpu_writes.begin_readback(page_start);
-        }
-        SCOPE_EXIT {
-            if (pending_cpu_writes.end_readback) {
-                pending_cpu_writes.end_readback();
-            }
-        };
-        std::atomic_thread_fence(std::memory_order_seq_cst);
-        const u64 generation =
-            pending_cpu_writes.generation ? pending_cpu_writes.generation() : ~u64{0};
-        if (!pending_cpu_writes.generation || generation != pending_cpu_write_generation) {
-            pending_cpu_write_generation = generation;
-            pending_cpu_write_cache.Clear();
-            if (pending_cpu_writes.for_each) {
-                pending_cpu_writes.for_each([this](DAddr address, size_t write_size) {
-                    pending_cpu_write_cache.Add(address, write_size);
-                });
-            }
-        }
-        if (!pending_cpu_write_cache.Intersects(start, end - start)) {
-            device_memory.WriteBlockUnsafe(start, data + (start - device_addr), end - start);
-            continue;
-        }
-        DAddr position = start;
-        pending_cpu_write_cache.ForEachInRange(
-            start, end - start, [&](DAddr protected_start, DAddr protected_end) {
-                if (position < protected_start) {
-                    device_memory.WriteBlockUnsafe(position, data + (position - device_addr),
-                                                   protected_start - position);
-                }
-                position = protected_end;
-            });
-        if (position < end) {
-            device_memory.WriteBlockUnsafe(position, data + (position - device_addr),
-                                           end - position);
-        }
-    }
+    const auto write = [this](DAddr address, const u8* source, size_t length) {
+        device_memory.WriteBlockUnsafe(address, source, length);
+    };
+    PendingWrites().Write(device_addr,
+                          std::span<const u8>{data, static_cast<size_t>(size)}, nullptr,
+                          nullptr, write);
 }
 
 template <class P>

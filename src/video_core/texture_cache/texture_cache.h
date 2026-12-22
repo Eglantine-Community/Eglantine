@@ -218,7 +218,8 @@ void TextureCache<P>::RunGarbageCollector() {
         for (PendingGcDownload& entry : pending_gc_downloads) {
             Image& image = slot_images[entry.image_id];
             SwizzleImage(*gpu_memory, image.gpu_addr, image.info, entry.copies,
-                         entry.map.mapped_span, swizzle_data_buffer);
+                         entry.map.mapped_span, swizzle_data_buffer, &PendingWrites(), nullptr,
+                         &swizzle_mask_buffer);
             if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
                 runtime.FreeDeferredStagingBuffer(entry.map);
             }
@@ -739,8 +740,11 @@ bool TextureCache<P>::PublishComputeCollisionImage(u32 index) {
             const BufferDownload new_buffer_download{image.gpu_addr, image.unswizzled_size_bytes,
                                                      image.cpu_addr};
             const auto slot = slot_buffer_downloads.insert(new_buffer_download);
-            const PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
-            uncommitted_downloads.emplace_back(new_download);
+            PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
+            new_download.SetTarget(image.cpu_addr, image.guest_size_bytes,
+                                   True(image.flags & ImageFlagBits::Sparse));
+            uncommitted_downloads.emplace_back(std::move(new_download));
+            ++queued_download_count;
             auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes, true);
             uncommitted_async_buffers.emplace_back(map);
             image.DownloadMemory(map, copies);
@@ -751,7 +755,8 @@ bool TextureCache<P>::PublishComputeCollisionImage(u32 index) {
     auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
     image.DownloadMemory(map, copies);
     runtime.Finish();
-    SwizzleImage(*gpu_memory, image.gpu_addr, info, copies, map.mapped_span, swizzle_data_buffer);
+    SwizzleImage(*gpu_memory, image.gpu_addr, info, copies, map.mapped_span, swizzle_data_buffer,
+                 &PendingWrites(), nullptr, &swizzle_mask_buffer);
     image.flags &= ~ImageFlagBits::GpuModified;
     return true;
 }
@@ -1706,6 +1711,12 @@ FramebufferId TextureCache<P>::GetFramebufferId(const RenderTargets& key) {
 
 template <class P>
 void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size, std::string_view source) {
+    if (queued_download_count != 0) {
+        RecordPendingImageDownloadWrites(uncommitted_downloads, cpu_addr, size);
+        for (auto& downloads : committed_downloads) {
+            RecordPendingImageDownloadWrites(downloads, cpu_addr, size);
+        }
+    }
     ForEachImageInRegion(cpu_addr, size, [this, cpu_addr, size, source](ImageId image_id, Image& image) {
         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
         ResourceTrace::Image("cpu-write", image, image_id.Value());
@@ -1840,7 +1851,8 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         for (Pending& entry : pending) {
             Image& image = slot_images[entry.image_id];
             SwizzleImage(*gpu_memory, image.gpu_addr, image.info, entry.copies,
-                         entry.map.mapped_span, swizzle_data_buffer);
+                         entry.map.mapped_span, swizzle_data_buffer, &PendingWrites(), nullptr,
+                         &swizzle_mask_buffer);
             ResourceTrace::Image("download-complete", image, entry.image_id.Value());
         }
         pending.clear();
@@ -2425,6 +2437,7 @@ void TextureCache<P>::CommitAsyncFlushes() {
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         auto& download_ids = uncommitted_downloads;
         const size_t redundant_images = DeduplicatePendingImageDownloads(download_ids, slot_images);
+        queued_download_count -= redundant_images;
         if (download_ids.empty()) {
             committed_downloads.emplace_back(std::move(uncommitted_downloads));
             uncommitted_downloads.clear();
@@ -2501,6 +2514,8 @@ void TextureCache<P>::PopAsyncFlushes() {
         for (size_t i = download_ids.size(); i > 0; i--) {
             auto& download_info = download_ids[i - 1];
             auto& download_buffer = download_map[download_info.async_buffer_id];
+            const Common::RangeSet<DAddr>* skip_ranges =
+                download_info.written_ranges ? &*download_info.written_ranges : nullptr;
             if (download_info.is_swizzle) {
                 const ImageBase& image = download_info.GetImage(slot_images);
                 const auto copies = FullDownloadCopies(image.info);
@@ -2508,19 +2523,23 @@ void TextureCache<P>::PopAsyncFlushes() {
                 std::span<u8> download_span =
                     download_buffer.mapped_span.subspan(download_buffer.offset);
                 SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span,
-                             swizzle_data_buffer);
+                             swizzle_data_buffer, &PendingWrites(), skip_ranges,
+                             &swizzle_mask_buffer);
             } else {
                 const BufferDownload& buffer_info = slot_buffer_downloads[download_info.object_id];
                 std::span<u8> download_span =
                     download_buffer.mapped_span.subspan(download_buffer.offset);
-                gpu_memory->WriteBlockUnsafe(buffer_info.address, download_span.data(),
-                                             buffer_info.size);
+                WriteDownloadedImageMemory(
+                    *gpu_memory, PendingWrites(), buffer_info.address,
+                    std::span<const u8>{download_span.data(), buffer_info.size}, nullptr,
+                    skip_ranges);
                 slot_buffer_downloads.erase(download_info.object_id);
             }
         }
         for (auto& download_buffer : download_map) {
             async_buffers_death_ring.emplace_back(download_buffer);
         }
+        queued_download_count -= download_ids.size();
         committed_downloads.pop_front();
         async_buffers.pop_front();
     } else {
@@ -2555,11 +2574,15 @@ void TextureCache<P>::PopAsyncFlushes() {
             }
             const ImageBase& image = download_info.GetImage(slot_images);
             const auto copies = FullDownloadCopies(image.info);
+            const Common::RangeSet<DAddr>* skip_ranges =
+                download_info.written_ranges ? &*download_info.written_ranges : nullptr;
             SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span,
-                         swizzle_data_buffer);
+                         swizzle_data_buffer, &PendingWrites(), skip_ranges,
+                         &swizzle_mask_buffer);
             download_map.offset += image.unswizzled_size_bytes;
             download_span = download_span.subspan(image.unswizzled_size_bytes);
         }
+        queued_download_count -= download_ids.size();
         committed_downloads.pop_front();
     }
 }
@@ -2693,8 +2716,11 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
         const BufferDownload new_buffer_download{
             address, size, gpu_memory->GpuToCpuAddress(address).value_or(0)};
         auto slot = slot_buffer_downloads.insert(new_buffer_download);
-        const PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
-        uncommitted_downloads.emplace_back(new_download);
+        PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
+        new_download.SetTarget(new_buffer_download.device_address, size,
+                               !gpu_memory->IsContinuousRange(address, size));
+        uncommitted_downloads.emplace_back(std::move(new_download));
+        ++queued_download_count;
         auto download_map = runtime.DownloadStagingBuffer(size, true);
         uncommitted_async_buffers.emplace_back(download_map);
         std::array buffers{
@@ -5340,8 +5366,12 @@ void TextureCache<P>::BindRenderTarget(ImageViewId* old_id, ImageViewId new_id) 
         if (True(old_view.flags & ImageViewFlagBits::PreemtiveDownload) &&
             False(slot_images[old_view.image_id].flags &
                   (ImageFlagBits::Unbacked | ImageFlagBits::TrimmedLevels))) {
-            const PendingDownload new_download{true, 0, old_view.image_id};
-            uncommitted_downloads.emplace_back(new_download);
+            const ImageBase& download_image = slot_images[old_view.image_id];
+            PendingDownload new_download{true, 0, old_view.image_id};
+            new_download.SetTarget(download_image.cpu_addr, download_image.guest_size_bytes,
+                                   True(download_image.flags & ImageFlagBits::Sparse));
+            uncommitted_downloads.emplace_back(std::move(new_download));
+            ++queued_download_count;
         }
     }
     *old_id = new_id;

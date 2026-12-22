@@ -82,7 +82,7 @@ RasterizerOpenGL::RasterizerOpenGL(Core::Frontend::EmuWindow& emu_window_, Tegra
       query_cache(*this, device_memory_), accelerate_dma(buffer_cache, texture_cache),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache),
       blit_image(program_manager_) {
-    buffer_cache.SetPendingCpuWrites({
+    pending_cpu_writes.SetCallbacks({
         .for_each =
             [this](const std::function<void(DAddr, size_t)>& callback) {
                 gpu.ForEachPendingCpuWrite(callback);
@@ -91,6 +91,8 @@ RasterizerOpenGL::RasterizerOpenGL(Core::Frontend::EmuWindow& emu_window_, Tegra
         .end_readback = [this] { gpu.EndPendingCpuWriteReadback(); },
         .generation = [this] { return gpu.PendingCpuWriteGeneration(); },
     });
+    texture_cache.SetPendingCpuWrites(&pending_cpu_writes);
+    buffer_cache.SetPendingCpuWrites(&pending_cpu_writes);
 }
 
 RasterizerOpenGL::~RasterizerOpenGL() = default;

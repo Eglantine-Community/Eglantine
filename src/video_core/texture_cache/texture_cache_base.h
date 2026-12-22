@@ -20,6 +20,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include "video_core/page_filter.h"
+#include "video_core/pending_cpu_writes.h"
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <vector>
@@ -388,6 +389,10 @@ public:
 
     void WriteMemory(DAddr cpu_addr, size_t size, std::string_view source = "unspecified");
 
+    void SetPendingCpuWrites(PendingCpuWrites* source) {
+        pending_cpu_writes = source ? source : &default_pending_cpu_writes;
+    }
+
     void DownloadMemory(DAddr cpu_addr, size_t size);
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr cpu_addr, u64 size);
@@ -693,6 +698,7 @@ private:
     ::Common::unordered_map<GPUVAddr, ImageAllocId> image_allocs_table;
 
     Common::ScratchBuffer<u8> swizzle_data_buffer;
+    Common::ScratchBuffer<u8> swizzle_mask_buffer;
     Common::ScratchBuffer<u8> unswizzle_data_buffer;
 
     u64 modification_tick = 0;
@@ -712,6 +718,14 @@ private:
 
     std::deque<PendingUnswizzle> unswizzle_queue;
     u8 current_unswizzle_frame{};
+
+    PendingCpuWrites default_pending_cpu_writes;
+    PendingCpuWrites* pending_cpu_writes{&default_pending_cpu_writes};
+    size_t queued_download_count{};
+
+    PendingCpuWrites& PendingWrites() noexcept {
+        return pending_cpu_writes ? *pending_cpu_writes : default_pending_cpu_writes;
+    }
 
     struct FeedbackShadow {
         ImageId id;
