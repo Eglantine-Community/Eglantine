@@ -19,11 +19,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QQuickWidget>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QUrl>
+#include <QVariant>
 #include <QVBoxLayout>
 #include "common/logging.h"
 #include "common/settings.h"
@@ -715,49 +717,63 @@ ConfigureShaders::ConfigureShaders(const Core::System& system_,
                                    const ConfigurationShared::Builder& builder,
                                    const std::vector<VkDeviceInfo::Record>& records,
                                    QWidget* parent)
-    : Tab(nullptr, parent), system{system_} {
+    : QmlTab(nullptr, parent), system{system_} {
     setAccessibleName(tr("Shaders"));
-    auto* const layout = new QVBoxLayout(this);
-
     auto& values = Settings::values;
-    const auto add_group = [&](const QString& title,
-                               std::initializer_list<Settings::BasicSetting*> settings) {
-        auto* const group = new QGroupBox(title);
-        auto* const group_layout = new QVBoxLayout(group);
-        for (Settings::BasicSetting* const setting : settings) {
-            ConfigurationShared::Widget* const widget =
-                setting == &values.driver_shader_cache_size
-                    ? builder.BuildWidget(setting, apply_funcs, nullptr,
-                                          ConfigurationShared::RequestType::SpinBox, tr(" GiB"))
-                    : builder.BuildWidget(setting, apply_funcs);
-            if (widget == nullptr) {
-                continue;
-            }
-            if (!widget->Valid()) {
-                widget->deleteLater();
-                continue;
-            }
-            if (setting == &values.mesh_shader_mode) {
-                SetUpMeshShaderMode(widget, records, apply_funcs);
-            }
-            group_layout->addWidget(widget);
+    const auto add_row = [&](Settings::BasicSetting* setting,
+                             std::vector<ConfigurationShared::SettingRow*>& rows,
+                             const QString& group) {
+        auto* row = setting == &values.driver_shader_cache_size
+                        ? builder.BuildRow(setting, apply_funcs, View(),
+                                           ConfigurationShared::RequestType::SpinBox, true, 1.0f,
+                                           nullptr, tr(" GiB"))
+                        : builder.BuildRow(setting, apply_funcs, View());
+        if (row == nullptr) {
+            return static_cast<ConfigurationShared::SettingRow*>(nullptr);
         }
-        if (group_layout->count() == 0) {
-            delete group;
-            return;
+        if (!row->Valid()) {
+            row->deleteLater();
+            return static_cast<ConfigurationShared::SettingRow*>(nullptr);
         }
-        layout->addWidget(group);
+        row->SetSearchGroup(group);
+        rows.push_back(row);
+        return row;
     };
 
-    add_group(tr("Compilation"), {&values.use_asynchronous_shaders, &values.mesh_shader_mode,
-                                  &values.graphics_pipeline_library});
-    add_group(tr("Caches"),
-              {&values.use_disk_shader_cache, &values.use_vulkan_driver_pipeline_cache,
-               &values.driver_shader_cache_size});
-    layout->addStretch(1);
+    add_row(&values.use_asynchronous_shaders, compilation_rows, tr("Compilation"));
+    auto* const mesh_row =
+        add_row(&values.mesh_shader_mode, compilation_rows, tr("Compilation"));
+    add_row(&values.graphics_pipeline_library, compilation_rows, tr("Compilation"));
+    if (mesh_row != nullptr) {
+        SetUpMeshShaderMode(mesh_row, records, apply_funcs);
+    }
+    add_row(&values.use_disk_shader_cache, cache_rows, tr("Caches"));
+    add_row(&values.use_vulkan_driver_pipeline_cache, cache_rows, tr("Caches"));
+    add_row(&values.driver_shader_cache_size, cache_rows, tr("Caches"));
+
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureShaders.qml")));
 }
 
 ConfigureShaders::~ConfigureShaders() = default;
+
+QVariantList ConfigureShaders::compilationRows() const {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(compilation_rows.size()));
+    for (auto* row : compilation_rows) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}
+
+QVariantList ConfigureShaders::cacheRows() const {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(cache_rows.size()));
+    for (auto* row : cache_rows) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}
 
 bool ConfigureShaders::IsShaderSetting(u32 id) {
     const auto& v = Settings::values;

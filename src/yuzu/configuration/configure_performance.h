@@ -13,8 +13,10 @@
 #include <vector>
 #include <QObject>
 #include <QWidget>
+#include <QVariantList>
 #include "qt_common/util/vk.h"
 #include "yuzu/configuration/configuration_shared.h"
+#include "yuzu/configuration/qml_tab.h"
 
 class QCheckBox;
 class QComboBox;
@@ -97,8 +99,11 @@ private:
     QStackedWidget* pages{};
 };
 
-class ConfigureShaders : public ConfigurationShared::Tab {
+class ConfigureShaders : public ConfigurationShared::QmlTab {
     Q_OBJECT
+
+    Q_PROPERTY(QVariantList compilationRows READ compilationRows CONSTANT)
+    Q_PROPERTY(QVariantList cacheRows READ cacheRows CONSTANT)
 
 public:
     explicit ConfigureShaders(const Core::System& system_,
@@ -109,6 +114,9 @@ public:
 
     void ApplyConfiguration() override;
     void SetConfiguration() override;
+
+    [[nodiscard]] QVariantList compilationRows() const;
+    [[nodiscard]] QVariantList cacheRows() const;
 
     static bool IsShaderSetting(u32 id);
 
@@ -122,6 +130,8 @@ public:
 private:
     const Core::System& system;
     std::vector<std::function<void(bool)>> apply_funcs;
+    std::vector<ConfigurationShared::SettingRow*> compilation_rows;
+    std::vector<ConfigurationShared::SettingRow*> cache_rows;
 };
 
 class ConfigureRam : public ConfigurationShared::Tab {

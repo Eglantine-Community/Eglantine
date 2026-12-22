@@ -70,7 +70,6 @@ add_executable(yuzu
     configuration/configure_filesystem.ui
     configuration/configure_general.cpp
     configuration/configure_general.h
-    configuration/configure_general.ui
     configuration/configure_graphics.cpp
     configuration/configure_graphics.h
     configuration/nvidia_dlss_panel.cpp
@@ -95,9 +94,12 @@ add_executable(yuzu
     qml/ConfigureApplets.qml
     qml/ConfigureCpu.qml
     qml/ConfigureFrameGeneration.qml
+    qml/ConfigureGeneral.qml
     qml/ConfigureGraphicsAdvanced.qml
     qml/ConfigureGraphicsExtensions.qml
+    qml/ConfigureShaders.qml
     qml/SettingRow.qml
+    qml/SettingsButton.qml
     qml/SettingsCard.qml
     qml/SettingsPage.qml
     qml/SettingsSearchField.qml
