@@ -547,17 +547,31 @@ void KeplerCompute::CallMethod(Core::System& system, u32 method, u32 method_argu
 }
 
 void KeplerCompute::CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) {
-    if (native_mode) {
-        if (front_macros && !VideoCommon::GpuSplit::OnBackThread()) [[unlikely]] {
-            ReleaseFront();
+    if (amount == 0) {
+        return;
+    }
+    if (native_mode && front_macros && !VideoCommon::GpuSplit::OnBackThread()) [[unlikely]] {
+        ReleaseFront();
+    }
+    if (method == KEPLER_COMPUTE_REG_INDEX(data_upload) &&
+        (!native_mode || upload_state.CanFastLinearBatch())) {
+        const u32 last = base_start[amount - 1];
+        if (native_mode && method < native_registers.size()) {
+            native_registers[method] = last;
         }
+        regs.reg_array[method] = last;
+        upload_address = current_dma_segment;
+        upload_dirty = current_dirty;
+        current_dirty = false;
+        upload_state.ProcessData(base_start, amount);
+        return;
+    }
+    if (native_mode) {
         if (method < native_plain_methods.size() && native_plain_methods[method]) {
-            if (amount > 0) {
-                const u32 last = base_start[amount - 1];
-                native_registers[method] = last;
-                if (method < Regs::NUM_REGS) {
-                    regs.reg_array[method] = last;
-                }
+            const u32 last = base_start[amount - 1];
+            native_registers[method] = last;
+            if (method < Regs::NUM_REGS) {
+                regs.reg_array[method] = last;
             }
             return;
         }

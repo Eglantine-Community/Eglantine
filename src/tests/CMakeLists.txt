@@ -37,6 +37,7 @@ add_executable(tests
     video_core/gpu_timestamp.cpp
     video_core/maxwell_fast_method.cpp
     video_core/semaphore_waiters.cpp
+    video_core/engine_upload.cpp
     video_core/split_write_tracker.cpp
     video_core/list_writer_trace.cpp
     video_core/list_copy_demand.cpp
@@ -82,6 +83,7 @@ add_executable(tests
     common/unique_function.cpp
     common/zstd_compression.cpp
     core/core_timing.cpp
+    core/host_wait_margin.cpp
     core/font_merge.cpp
     core/ldn.cpp
     core/internal_network/socket_proxy.cpp

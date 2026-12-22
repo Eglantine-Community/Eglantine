@@ -224,6 +224,7 @@ struct ImageBufferDescriptor {
     u32 count;
     u32 size_shift;
     u32 handle_program{~0U};
+    bool is_atomic{};
 
     auto operator<=>(const ImageBufferDescriptor&) const = default;
 };
