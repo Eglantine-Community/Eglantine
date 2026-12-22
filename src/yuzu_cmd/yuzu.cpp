@@ -867,6 +867,10 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     if (lp.mcp_enable) {
         Mcp::ServerConfig mcp_config;
         mcp_config.port = lp.mcp_port.value_or(Settings::values.mcp_port.GetValue());
+        mcp_config.bind_address = Settings::values.mcp_bind_address.GetValue();
+        if (mcp_config.bind_address.empty()) {
+            mcp_config.bind_address = "127.0.0.1";
+        }
         mcp_config.allow_writes = lp.mcp_allow_writes || Settings::values.mcp_allow_writes.GetValue();
         mcp_config.bearer_token = Settings::values.mcp_token.GetValue();
         state->mcp_host = std::make_unique<CliMcpHost>(state->system, state->input_subsystem);

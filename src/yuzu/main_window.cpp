@@ -666,6 +666,10 @@ void MainWindow::StartMcpServer() {
     }
     Mcp::ServerConfig mcp_config;
     mcp_config.port = mcp_cli_port.value_or(Settings::values.mcp_port.GetValue());
+    mcp_config.bind_address = Settings::values.mcp_bind_address.GetValue();
+    if (mcp_config.bind_address.empty()) {
+        mcp_config.bind_address = "127.0.0.1";
+    }
     mcp_config.allow_writes = mcp_cli_allow_writes || Settings::values.mcp_allow_writes.GetValue();
     mcp_config.bearer_token = Settings::values.mcp_token.GetValue();
 
@@ -708,9 +712,10 @@ void MainWindow::StopMcpServer() {
     mcp_stopping = false;
 }
 
-void MainWindow::ApplyMcpSettings(bool old_enabled, u16 old_port, const std::string& old_token,
-                                  bool old_writes) {
+void MainWindow::ApplyMcpSettings(bool old_enabled, const std::string& old_bind_address,
+                                  u16 old_port, const std::string& old_token, bool old_writes) {
     const bool enabled = Settings::values.enable_mcp_server.GetValue();
+    const bool bind_changed = Settings::values.mcp_bind_address.GetValue() != old_bind_address;
     const bool port_changed = Settings::values.mcp_port.GetValue() != old_port;
     const bool token_changed = Settings::values.mcp_token.GetValue() != old_token;
     if (port_changed) {
@@ -727,7 +732,7 @@ void MainWindow::ApplyMcpSettings(bool old_enabled, u16 old_port, const std::str
     } else if (!old_enabled && enabled) {
         StartMcpServer();
     } else if ((mcp_server || (enabled && !mcp_last_error.empty())) &&
-               (port_changed || token_changed)) {
+               (bind_changed || port_changed || token_changed)) {
         StopMcpServer();
         StartMcpServer();
     }
@@ -5513,6 +5518,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 #endif
 #ifdef YUZU_ENABLE_MCP
     const bool old_mcp_enabled = Settings::values.enable_mcp_server.GetValue();
+    const std::string old_mcp_bind_address = Settings::values.mcp_bind_address.GetValue();
     const u16 old_mcp_port = Settings::values.mcp_port.GetValue();
     const std::string old_mcp_token = Settings::values.mcp_token.GetValue();
     const bool old_mcp_writes = Settings::values.mcp_allow_writes.GetValue();
@@ -5592,7 +5598,8 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     }
     InitializeHotkeys();
 #ifdef YUZU_ENABLE_MCP
-    ApplyMcpSettings(old_mcp_enabled, old_mcp_port, old_mcp_token, old_mcp_writes);
+    ApplyMcpSettings(old_mcp_enabled, old_mcp_bind_address, old_mcp_port, old_mcp_token,
+                     old_mcp_writes);
 #endif
 
     if (UISettings::values.theme != old_theme) {

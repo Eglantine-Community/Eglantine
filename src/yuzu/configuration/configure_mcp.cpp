@@ -15,6 +15,15 @@
 #include "common/settings.h"
 #include "yuzu/configuration/configure_mcp.h"
 
+namespace {
+
+QString ListenAddress(const QLineEdit* edit) {
+    const QString text = edit->text().trimmed();
+    return text.isEmpty() ? QStringLiteral("127.0.0.1") : text;
+}
+
+}
+
 ConfigureMcp::ConfigureMcp(QWidget* parent) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     auto* group = new QGroupBox(tr("MCP Server"), this);
@@ -22,7 +31,9 @@ ConfigureMcp::ConfigureMcp(QWidget* parent) : QWidget(parent) {
 
     auto* intro = new QLabel(
         tr("A local server that lets AI agents and scripts drive and inspect the emulator (Model "
-           "Context Protocol). Only programs on this computer can connect."),
+           "Context Protocol). The default listen address, 127.0.0.1, accepts programs on this "
+           "computer only; 0.0.0.0 accepts connections from other devices on your network. With "
+           "0.0.0.0, set a Token unless you trust everyone on the network."),
         group);
     intro->setWordWrap(true);
     group_layout->addWidget(intro);
@@ -33,6 +44,13 @@ ConfigureMcp::ConfigureMcp(QWidget* parent) : QWidget(parent) {
     details = new QWidget(group);
     auto* form = new QFormLayout(details);
     form->setContentsMargins(0, 0, 0, 0);
+    bind_address = new QLineEdit(details);
+    bind_address->setObjectName(QStringLiteral("mcpBindAddress"));
+    bind_address->setPlaceholderText(QStringLiteral("127.0.0.1"));
+    bind_address->setToolTip(tr("Address the MCP server listens on. 127.0.0.1 (default) accepts "
+                                "this computer only; 0.0.0.0 accepts other devices on your network; "
+                                "a specific local IP accepts only that interface."));
+    form->addRow(tr("Listen address:"), bind_address);
     port = new QSpinBox(details);
     port->setRange(1, 65535);
     form->addRow(tr("Port:"), port);
@@ -57,15 +75,24 @@ ConfigureMcp::ConfigureMcp(QWidget* parent) : QWidget(parent) {
     auto* debug_layout = new QVBoxLayout(debug_group);
     auto* debug_intro = new QLabel(
         tr("Starts the live debug server (screenshots, log tail, frame captures, shader rejects, "
-           "memory reads and input; adapter tools/nx2/debug_mcp.py) on 127.0.0.1 each time a "
-           "game starts. EDEN_NX2_DEBUG_SERVER, when set, takes precedence. Applies at the next "
-           "game start."),
+           "memory reads and input; adapter tools/nx2/debug_mcp.py) on the address and port below "
+           "each time a game starts. 127.0.0.1 accepts this computer only; 0.0.0.0 accepts other "
+           "devices on your network. EDEN_NX2_DEBUG_SERVER, when set, takes precedence. Applies "
+           "at the next game start."),
         debug_group);
     debug_intro->setWordWrap(true);
     debug_layout->addWidget(debug_intro);
     debug_server = new QCheckBox(tr("Start Debug Session Automatically"), debug_group);
     debug_layout->addWidget(debug_server);
     auto* debug_form = new QFormLayout();
+    debug_server_bind_address = new QLineEdit(debug_group);
+    debug_server_bind_address->setObjectName(QStringLiteral("debugServerBindAddress"));
+    debug_server_bind_address->setPlaceholderText(QStringLiteral("127.0.0.1"));
+    debug_server_bind_address->setToolTip(
+        tr("Address the debug server listens on. 127.0.0.1 (default) accepts this computer only; "
+           "0.0.0.0 accepts other devices on your network; a specific local IP accepts only that "
+           "interface."));
+    debug_form->addRow(tr("Listen address:"), debug_server_bind_address);
     debug_server_port = new QSpinBox(debug_group);
     debug_server_port->setRange(1, 65535);
     debug_form->addRow(tr("Debug server port:"), debug_server_port);
@@ -73,7 +100,10 @@ ConfigureMcp::ConfigureMcp(QWidget* parent) : QWidget(parent) {
     layout->addWidget(debug_group);
     layout->addStretch();
 
-    connect(debug_server, &QCheckBox::toggled, debug_server_port, &QWidget::setEnabled);
+    connect(debug_server, &QCheckBox::toggled, this, [this](bool enabled) {
+        debug_server_bind_address->setEnabled(enabled);
+        debug_server_port->setEnabled(enabled);
+    });
 
     connect(enable, &QCheckBox::toggled, this, [this] { UpdateEnabledState(); });
     SetConfiguration();
@@ -83,11 +113,15 @@ ConfigureMcp::~ConfigureMcp() = default;
 
 void ConfigureMcp::SetConfiguration() {
     enable->setChecked(Settings::values.enable_mcp_server.GetValue());
+    bind_address->setText(QString::fromStdString(Settings::values.mcp_bind_address.GetValue()));
     port->setValue(Settings::values.mcp_port.GetValue());
     writes->setChecked(Settings::values.mcp_allow_writes.GetValue());
     token->setText(QString::fromStdString(Settings::values.mcp_token.GetValue()));
     debug_server->setChecked(Settings::values.mcp_debug_server.GetValue());
+    debug_server_bind_address->setText(
+        QString::fromStdString(Settings::values.mcp_debug_server_bind_address.GetValue()));
     debug_server_port->setValue(Settings::values.mcp_debug_server_port.GetValue());
+    debug_server_bind_address->setEnabled(debug_server->isChecked());
     debug_server_port->setEnabled(debug_server->isChecked());
     UpdateEnabledState();
 }
@@ -98,9 +132,12 @@ void ConfigureMcp::UpdateEnabledState() {
 
 void ConfigureMcp::ApplyConfiguration() {
     Settings::values.enable_mcp_server = enable->isChecked();
+    Settings::values.mcp_bind_address = ListenAddress(bind_address).toStdString();
     Settings::values.mcp_port = static_cast<u16>(port->value());
     Settings::values.mcp_allow_writes = writes->isChecked();
     Settings::values.mcp_token = token->text().toStdString();
     Settings::values.mcp_debug_server = debug_server->isChecked();
+    Settings::values.mcp_debug_server_bind_address =
+        ListenAddress(debug_server_bind_address).toStdString();
     Settings::values.mcp_debug_server_port = static_cast<u16>(debug_server_port->value());
 }

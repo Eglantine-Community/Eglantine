@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <cctype>
 #include <random>
 
 #include <fmt/format.h>
@@ -59,7 +60,22 @@ Protocol::Protocol(const ToolRegistry& registry_, ProtocolOptions options_,
     : registry{registry_}, options{std::move(options_)},
       context_factory{std::move(context_factory_)} {}
 
-bool Protocol::IsAllowedOrigin(const std::string& origin) {
+namespace {
+
+bool IsLoopbackBindAddress(const std::string& bind_address) {
+    std::string address = bind_address;
+    std::transform(address.begin(), address.end(), address.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return address.empty() || address == "127.0.0.1" || address == "localhost" ||
+           address == "::1" || address == "[::1]";
+}
+
+}
+
+bool Protocol::IsAllowedOrigin(const std::string& origin, const std::string& bind_address) {
+    if (!IsLoopbackBindAddress(bind_address)) {
+        return true;
+    }
     for (const char* allowed : {"http://localhost", "https://localhost", "http://127.0.0.1",
                                 "https://127.0.0.1", "http://[::1]", "https://[::1]"}) {
         const std::string_view prefix{allowed};
@@ -73,7 +89,10 @@ bool Protocol::IsAllowedOrigin(const std::string& origin) {
     return false;
 }
 
-bool Protocol::IsAllowedHost(const std::string& host) {
+bool Protocol::IsAllowedHost(const std::string& host, const std::string& bind_address) {
+    if (!IsLoopbackBindAddress(bind_address)) {
+        return true;
+    }
     if (host.empty()) {
         return true;
     }
@@ -103,11 +122,13 @@ HttpResponse Protocol::Handle(const HttpRequest& request) {
     if (request.path != "/mcp") {
         return Empty(404);
     }
-    if (const auto host = request.Header("host"); host && !IsAllowedHost(*host)) {
+    if (const auto host = request.Header("host");
+        host && !IsAllowedHost(*host, options.bind_address)) {
         LOG_WARNING(Debug_MCP, "Rejected request for host {}", *host);
         return Empty(403);
     }
-    if (const auto origin = request.Header("origin"); origin && !IsAllowedOrigin(*origin)) {
+    if (const auto origin = request.Header("origin");
+        origin && !IsAllowedOrigin(*origin, options.bind_address)) {
         LOG_WARNING(Debug_MCP, "Rejected request from origin {}", *origin);
         return Empty(403);
     }

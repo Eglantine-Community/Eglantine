@@ -11,6 +11,7 @@
 #include <functional>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -22,6 +23,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 #include "common/logging.h"
 #include "common/settings.h"
@@ -462,9 +464,25 @@ ConfigurePerformance::ConfigurePerformance(Performance::Platform platform_,
             state.SetEnabled(row.line, false);
         }
     });
+    auto* const open_file = new QPushButton(tr("Open nx2_switches.txt"));
+    open_file->setObjectName(QStringLiteral("openNx2SwitchesButton"));
+    open_file->setToolTip(
+        tr("Opens %1 in the default editor so flags without a control on this page can be added "
+           "by hand. The file is created if it does not exist.")
+            .arg(QString::fromStdString(State::SwitchFilePath().string())));
+    connect(open_file, &QPushButton::clicked, this, [] {
+        const auto path = State::SwitchFilePath();
+        std::error_code error;
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (!std::filesystem::exists(path, error)) {
+            std::ofstream{path, std::ios::app};
+        }
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(path.string())));
+    });
     buttons->addWidget(defaults);
     buttons->addWidget(none);
     buttons->addStretch(1);
+    buttons->addWidget(open_file);
     layout->addLayout(buttons);
 
     auto* const footer = new QLabel(tr("Hover a flag for details. Saved with OK or Apply; "

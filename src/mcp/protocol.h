@@ -63,6 +63,7 @@ struct ProtocolOptions {
     std::vector<Resource> resources;
     std::vector<Prompt> prompts;
     std::string bearer_token;
+    std::string bind_address = "127.0.0.1";
     size_t max_body_bytes = 1 << 20;
     size_t max_sessions = 16;
     std::function<void(const std::string& session_id)> on_session_end;
@@ -80,8 +81,10 @@ public:
 
     [[nodiscard]] bool HasSession(const std::string& id) const;
 
-    [[nodiscard]] static bool IsAllowedOrigin(const std::string& origin);
-    [[nodiscard]] static bool IsAllowedHost(const std::string& host);
+    [[nodiscard]] static bool IsAllowedOrigin(const std::string& origin,
+                                              const std::string& bind_address = "127.0.0.1");
+    [[nodiscard]] static bool IsAllowedHost(const std::string& host,
+                                            const std::string& bind_address = "127.0.0.1");
 
 private:
     struct Session {

@@ -27,10 +27,12 @@ private:
     void UpdateEnabledState();
 
     QCheckBox* enable = nullptr;
+    QLineEdit* bind_address = nullptr;
     QSpinBox* port = nullptr;
     QCheckBox* writes = nullptr;
     QLineEdit* token = nullptr;
     QWidget* details = nullptr;
     QCheckBox* debug_server = nullptr;
+    QLineEdit* debug_server_bind_address = nullptr;
     QSpinBox* debug_server_port = nullptr;
 };
