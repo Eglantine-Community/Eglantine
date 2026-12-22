@@ -1553,6 +1553,7 @@ public:
         image_buffer_descriptors[index].is_written |= desc.is_written;
         image_buffer_descriptors[index].is_read |= desc.is_read;
         image_buffer_descriptors[index].is_integer |= desc.is_integer;
+        image_buffer_descriptors[index].is_atomic |= desc.is_atomic;
         return index;
     }
 
@@ -1830,6 +1831,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                     .count = count,
                     .size_shift = size_shift,
                     .handle_program = cbuf.handle_program,
+                    .is_atomic = is_written && is_read,
                 });
             } else {
                 index = descriptors.Add(ImageDescriptor{

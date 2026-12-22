@@ -2033,9 +2033,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 plan.UseRange(ref.pool, ref.pool_offset, bytes, true, DrawPlan::RangeUse::NO_INFO,
                               false, false, ref.direct_imported);
             }
-            for (const auto& [guest, bytes] : storage_texel_written) {
-                NoteGpuWrite(guest, bytes);
-            }
+            plan.gpu_written.insert(plan.gpu_written.end(), storage_texel_written.begin(),
+                                    storage_texel_written.end());
             break;
         }
         default:
@@ -2822,6 +2821,9 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         ClearInlineUniformCopies();
         host->HostNoteRawGlobalWrite(plan.raw_stores_written_through);
         impl.MirrorInvalidateReadOnly(plan.raw_stores_written_through);
+    }
+    for (const auto& [guest, bytes] : plan.gpu_written) {
+        NoteGpuWrite(guest, bytes);
     }
     if (plan.graphics) {
         NotePassReads(plan);
