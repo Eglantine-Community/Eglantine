@@ -98,8 +98,8 @@ void TranslatorVisitor::ISETP(const Instruction& insn) {
                                         : AluSourceU32(insn, 1);
 
     IR::U1 comparison;
-    if (insn.Bits(72, 1)) {
-        const IR::U1 low_pred = is_uniform ? UP(insn.Bits(68, 4)) : P(insn.Bits(68, 4));
+    if (!is_uniform && insn.Bits(72, 1)) {
+        const IR::U1 low_pred = P(insn.Bits(68, 4));
         const IR::U1 eq_hi = ir.IEqual(a, b);
         switch (cmp_op) {
         case Maxwell::CompareOp::Equal:

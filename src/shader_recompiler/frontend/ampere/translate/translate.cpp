@@ -282,10 +282,10 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.I2FP(insn);
             break;
 
-        case 0x381: case 0x980: case 0x981:
+        case 0x381: case 0x981:
             visitor.LDG(insn);
             break;
-        case 0x385: case 0x386: case 0x986:
+        case 0x386: case 0x986:
             visitor.STG(insn);
             break;
         case 0x3a8: case 0x9a8:

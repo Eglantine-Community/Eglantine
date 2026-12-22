@@ -113,7 +113,7 @@ public:
     u64 GetPlayedSampleCountForSaveState();
     void SetPlayedSampleCountForSaveState(u64 count);
 
-    void WaitFreeSpace(std::stop_token stop_token, bool pace_bursts = false);
+    void WaitFreeSpace(std::stop_token stop_token);
 
 protected:
     void SignalPause();
@@ -144,7 +144,6 @@ private:
     std::atomic<s32> level_guest_peak{};
     u64 level_frames{};
     std::atomic<u32> queued_buffers{};
-    std::chrono::steady_clock::time_point next_render{};
     u32 max_queue_size{};
     std::mutex sample_count_lock;
     u64 min_played_sample_count{};

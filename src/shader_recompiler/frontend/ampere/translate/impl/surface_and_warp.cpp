@@ -334,7 +334,7 @@ void TranslatorVisitor::SHFL(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
     const IR::U32 src = R(insn.Bits(24, 8));
     const ShuffleMode mode = static_cast<ShuffleMode>(insn.Bits(58, 2));
-    const u32 pred = insn.Bits(81, 3);
+    const u32 pred = opcode == 0xf89U ? 7U : insn.Bits(81, 3);
 
     const bool index_is_imm = opcode != 0x589U;
     const bool mask_is_imm = opcode != 0x989U;

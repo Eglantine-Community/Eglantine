@@ -1881,186 +1881,25 @@ private:
 
 class INx2CameraSession final : public ServiceFramework<INx2CameraSession> {
 public:
-    explicit INx2CameraSession(Core::System& system_)
-        : ServiceFramework{system_, "nx2:camera"}, m_context{system_, "nx2:camera"} {
-        static const FunctionInfo functions[] = {
-            {3, &INx2CameraSession::OpenCamera, "OpenCamera"},
-            {4, &INx2CameraSession::CloseCamera, "CloseCamera"},
-            {9, &INx2CameraSession::GetWorkBufferSize, "GetWorkBufferSize"},
-            {10, &INx2CameraSession::CreateStream, "CreateStream"},
-            {11, &INx2CameraSession::RequestFrame, "RequestFrame"},
-            {12, &INx2CameraSession::GetFrameEvent, "GetFrameEvent"},
-            {13, &INx2CameraSession::GetStreamWidth, "GetStreamWidth"},
-            {14, &INx2CameraSession::DestroyStream, "DestroyStream"},
-            {19, &INx2CameraSession::GetGoneEvent, "GetCameraGoneEvent"},
-            {20, &INx2CameraSession::GetFinishedFrames, "GetFinishedFrames"},
-            {21, &INx2CameraSession::GetAttachEvent, "GetCameraAttachEvent"},
-            {22, &INx2CameraSession::GetStreamFormat, "GetStreamFormat"},
-            {23, &INx2CameraSession::GetImageWidth, "GetImageWidth"},
-            {24, &INx2CameraSession::StopCamera, "StopCamera"},
-            {25, &INx2CameraSession::StartCamera, "StartCamera"},
-            {28, &INx2CameraSession::GetPixelFormats, "GetPixelFormats"},
-            {29, &INx2CameraSession::CheckConnected, "IsConnected"},
-        };
-        RegisterHandlers(functions);
-        m_attach_event = m_context.CreateEvent("nx2:camera:Attach");
-        m_gone_event = m_context.CreateEvent("nx2:camera:Gone");
-        m_frame_event = m_context.CreateEvent("nx2:camera:Frame");
-    }
-
-    ~INx2CameraSession() override {
-        m_context.CloseEvent(m_attach_event);
-        m_context.CloseEvent(m_gone_event);
-        m_context.CloseEvent(m_frame_event);
+    explicit INx2CameraSession(Core::System& system_) : ServiceFramework{system_, "nx2:camera"} {
+        RegisterHandlersTipc({
+            {3, &INx2CameraSession::Stub, "Unknown3 (camera name \"Default\")"},
+            {21, &INx2CameraSession::Stub, "Unknown21 (camera name \"Default\")"},
+            {29, &INx2CameraSession::Stub, "Unknown29 (u32 0x180, polled every frame)"},
+        });
     }
 
 private:
-    static constexpr u64 CameraHandle = 1;
-    static constexpr u32 FrameWidth = 1280;
-    static constexpr u32 FrameHeight = 720;
-    static constexpr Result ResultNotConnected{static_cast<ErrorModule>(452), 3};
-    static constexpr Result ResultNoCamera{static_cast<ErrorModule>(452), 4};
-    static constexpr Result ResultBadHandle{static_cast<ErrorModule>(452), 2};
-
-    void Log(HLERequestContext& ctx, std::string_view what) {
-        if (m_logged.insert(ctx.GetCommand()).second) {
-            LOG_INFO(Service, "nx2:camera {} {} (first use)", ctx.GetCommand(), what);
-        }
-    }
-
-    void ReplyHandle(HLERequestContext& ctx, Kernel::KEvent* event) {
-        IPC::ResponseBuilder rb{ctx, 2, 1};
-        rb.Push(ResultSuccess);
-        rb.PushCopyObjects(ctx, event->GetReadableEvent());
-    }
-
-    void ReplyU64(HLERequestContext& ctx, Result result, u64 value) {
-        IPC::ResponseBuilder rb{ctx, 4};
-        rb.Push(result);
-        rb.Push<u64>(value);
-    }
-
-    void OpenCamera(HLERequestContext& ctx) {
-        Log(ctx, "open camera");
-        ReplyU64(ctx, ResultSuccess, CameraHandle);
-    }
-
-    void CloseCamera(HLERequestContext& ctx) {
-        Log(ctx, "close camera");
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
-    }
-
-    void GetWorkBufferSize(HLERequestContext& ctx) {
-        Log(ctx, "work buffer size");
-        ReplyU64(ctx, ResultSuccess, 0x1000);
-    }
-
-    void CreateStream(HLERequestContext& ctx) {
-        Log(ctx, "create stream");
-        m_stream = ++m_last_stream;
-        ReplyU64(ctx, ResultSuccess, m_stream);
-    }
-
-    void RequestFrame(HLERequestContext& ctx) {
-        Log(ctx, "request frame");
-        ReplyU64(ctx, ResultBadHandle, 0);
-    }
-
-    void GetFrameEvent(HLERequestContext& ctx) {
-        Log(ctx, "frame event");
-        ReplyHandle(ctx, m_frame_event);
-    }
-
-    void GetStreamWidth(HLERequestContext& ctx) {
-        Log(ctx, "stream width");
-        IPC::ResponseBuilder rb{ctx, 6};
-        rb.Push(ResultSuccess);
-        rb.Push<u64>(0);
-        rb.Push<u64>(FrameWidth);
-    }
-
-    void DestroyStream(HLERequestContext& ctx) {
-        Log(ctx, "destroy stream");
-        m_stream = 0;
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
-    }
-
-    void GetGoneEvent(HLERequestContext& ctx) {
-        Log(ctx, "gone event");
-        ReplyHandle(ctx, m_gone_event);
-    }
-
-    void GetFinishedFrames(HLERequestContext& ctx) {
-        Log(ctx, "finished frames");
-        ReplyU64(ctx, ResultSuccess, 0);
-    }
-
-    void GetAttachEvent(HLERequestContext& ctx) {
-        Log(ctx, "attach event");
-        ReplyHandle(ctx, m_attach_event);
-    }
-
-    void GetStreamFormat(HLERequestContext& ctx) {
-        Log(ctx, "stream format");
-        struct Format {
-            u32 unknown;
-            u16 width;
-            u16 height;
-            f32 fps;
-        };
-        static_assert(sizeof(Format) == 12);
-        const Format format{0, static_cast<u16>(FrameWidth), static_cast<u16>(FrameHeight), 30.0f};
-        if (ctx.CanWriteBuffer() && ctx.GetWriteBufferSize() >= sizeof(format)) {
-            ctx.WriteBuffer(&format, sizeof(format));
+    void Stub(HLERequestContext& ctx) {
+        const u32 command = ctx.GetCommand();
+        if (m_logged.insert(command).second) {
+            LOG_WARNING(Service, "(STUBBED) nx2:camera TIPC {} [2]={:#x} [3]={:#x}, returning success",
+                        command, ctx.CommandBuffer()[2], ctx.CommandBuffer()[3]);
         }
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
     }
 
-    void GetImageWidth(HLERequestContext& ctx) {
-        Log(ctx, "image width");
-        IPC::ResponseBuilder rb{ctx, 3};
-        rb.Push(ResultSuccess);
-        rb.Push<u32>(FrameWidth);
-    }
-
-    void StopCamera(HLERequestContext& ctx) {
-        Log(ctx, "stop");
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
-    }
-
-    void StartCamera(HLERequestContext& ctx) {
-        Log(ctx, "start");
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultNoCamera);
-    }
-
-    void GetPixelFormats(HLERequestContext& ctx) {
-        Log(ctx, "pixel formats");
-        constexpr u32 format = 0;
-        u64 count = 0;
-        if (ctx.CanWriteBuffer() && ctx.GetWriteBufferSize() >= sizeof(format)) {
-            ctx.WriteBuffer(&format, sizeof(format));
-            count = 1;
-        }
-        ReplyU64(ctx, ResultSuccess, count);
-    }
-
-    void CheckConnected(HLERequestContext& ctx) {
-        Log(ctx, "connected?");
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultNotConnected);
-    }
-
-    KernelHelpers::ServiceContext m_context;
-    Kernel::KEvent* m_attach_event{};
-    Kernel::KEvent* m_gone_event{};
-    Kernel::KEvent* m_frame_event{};
-    u64 m_stream{};
-    u64 m_last_stream{};
     std::set<u32> m_logged;
 };
 
@@ -2139,11 +1978,9 @@ public:
             {1, &INx2Vi2Session::ReturnOne, "Unknown1"},
             {3, &INx2Vi2Session::ReturnOne, "GetDisplayCount (guessed)"},
             {5, &INx2Vi2Session::GetTimestampRecorderCount, "GetTimestampRecorderCount (guessed)"},
-            {11, &INx2Vi2Session::GetNotificationEvent, "GetNotificationEvent"},
-            {21, &INx2Vi2Session::GetNotifications, "GetNotifications"},
+            {11, &INx2Vi2Session::ReturnEvent, "Unknown11"},
             {31, &INx2Vi2Session::AcquireNativeEvent, "AcquireNativeEvent"},
             {32, &INx2Vi2Session::DuplicateNativeEvent, "DuplicateNativeEvent"},
-            {53, &INx2Vi2Session::GetRecordedTimestamps, "GetRecordedTimestamps"},
             {261, &INx2Vi2Session::BindVsync, "BindDisplayVsyncEvent"},
             {262, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayVsyncEvent"},
             {263, &INx2Vi2Session::BindChange, "BindDisplayRefreshRateEvent"},
@@ -2156,29 +1993,41 @@ public:
             {270, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayBufferMaxResolutionEvent"},
             {271, &INx2Vi2Session::BindChange, "BindDisplayModeCapabilityEvent"},
             {272, &INx2Vi2Session::UnbindNativeEvent, "UnbindDisplayModeCapabilityEvent"},
-            {101, &INx2Vi2Session::OpenDisplay, "OpenDisplay"},
-            {102, &INx2Vi2Session::CloseDisplay, "CloseDisplay"},
             {103, &INx2Vi2Session::QueryDisplayRefreshRate, "QueryDisplayRefreshRate"},
             {104, &INx2Vi2Session::QueryDisplayHdrStatus, "QueryDisplayHdrStatus"},
             {105, &INx2Vi2Session::QueryDisplayHdrPaperWhite, "QueryDisplayHdrPaperWhite"},
-            {201, &INx2Vi2Session::RegisterClientState, "RegisterClientState"},
-            {202, &INx2Vi2Session::UnregisterClientState, "UnregisterClientState"},
             {212, &INx2Vi2Session::GetLayerBufferBits, "GetLayerBufferBits"},
             {106, &INx2Vi2Session::GetBufferMaxResolution, "GetBufferMaxResolution"},
             {228, &INx2Vi2Session::CancelClientBuffer, "CancelClientBuffer"},
             {229, &INx2Vi2Session::PresentClientBuffer, "PresentClientBuffer"},
             {13, &INx2Vi2Session::StubReplyZeroed, "Unknown13"},
             {51, &INx2Vi2Session::StubReplyZeroed, "Unknown51"},
+            {101, &INx2Vi2Session::StubReplyZeroed, "Unknown101"},
+            {102, &INx2Vi2Session::StubReplyZeroed, "Unknown102"},
             {107, &INx2Vi2Session::StubReplyZeroed, "Unknown107"},
             {108, &INx2Vi2Session::StubReplyZeroed, "Unknown108"},
             {111, &INx2Vi2Session::StubReplyZeroed, "Unknown111"},
             {112, &INx2Vi2Session::StubReplyZeroed, "Unknown112"},
             {113, &INx2Vi2Session::StubReplyZeroed, "Unknown113"},
+            {201, &INx2Vi2Session::StubReplyZeroed, "Unknown201"},
+            {202, &INx2Vi2Session::StubReplyZeroed, "Unknown202"},
             {230, &INx2Vi2Session::StubReplyZeroed, "Unknown230"},
             {231, &INx2Vi2Session::StubReplyZeroed, "Unknown231"},
             {232, &INx2Vi2Session::StubReplyZeroed, "Unknown232"},
             {251, &INx2Vi2Session::StubReplyZeroed, "Unknown251"},
             {252, &INx2Vi2Session::StubReplyZeroed, "Unknown252"},
+            {261, &INx2Vi2Session::StubReplyZeroed, "Unknown261"},
+            {262, &INx2Vi2Session::StubReplyZeroed, "Unknown262"},
+            {263, &INx2Vi2Session::StubReplyZeroed, "Unknown263"},
+            {264, &INx2Vi2Session::StubReplyZeroed, "Unknown264"},
+            {265, &INx2Vi2Session::StubReplyZeroed, "Unknown265"},
+            {266, &INx2Vi2Session::StubReplyZeroed, "Unknown266"},
+            {267, &INx2Vi2Session::StubReplyZeroed, "Unknown267"},
+            {268, &INx2Vi2Session::StubReplyZeroed, "Unknown268"},
+            {269, &INx2Vi2Session::StubReplyZeroed, "Unknown269"},
+            {270, &INx2Vi2Session::StubReplyZeroed, "Unknown270"},
+            {271, &INx2Vi2Session::StubReplyZeroed, "Unknown271"},
+            {272, &INx2Vi2Session::StubReplyZeroed, "Unknown272"},
             {301, &INx2Vi2Session::StubReplyZeroed, "Unknown301"},
             {302, &INx2Vi2Session::StubReplyZeroed, "Unknown302"},
             {351, &INx2Vi2Session::StubReplyZeroed, "Unknown351"},
@@ -2348,10 +2197,6 @@ private:
             frames_ahead = 0;
         }
         const auto entered = std::chrono::steady_clock::now();
-        const u32 recorder = w[18] - 1;
-        if (recorder < m_recorded.size()) {
-            m_recorded[recorder] = {.arrived = system.CoreTiming().GetClockTicks()};
-        }
         m_host_while_suspended = frames_ahead != 0;
         if (frames_ahead == 1 || (frames_ahead == -1 && !WaitForFrame(~w[22], w[24], true))) {
             LOG_DEBUG(Service, "nx2:vi2 present #{} fence ({}, {:#x}), waiting for ({}, {:#x}); now {:#x}",
@@ -2409,9 +2254,6 @@ private:
             PaceToVblank(w[12]);
         }
         const auto paced = std::chrono::steady_clock::now();
-        if (recorder < m_recorded.size()) {
-            m_recorded[recorder].shown = system.CoreTiming().GetClockTicks();
-        }
         VideoCommon::Nx2Spikes::OnPresent(entered, waited, composited, paced);
         Nx2Sampler::NotePresent();
         if (const auto* const process = system.ApplicationProcess(); process != nullptr) {
@@ -3130,111 +2972,14 @@ private:
         TipcReplyWords(ctx, {7});
     }
 
-    void GetRecordedTimestamps(HLERequestContext& ctx) {
-        const auto* w = ctx.CommandBuffer();
-        const u32 recorder = w[5];
-        const u64 bits = u64{w[6]} | (u64{w[7]} << 32);
-        static const bool answer = [] {
-            const char* value = std::getenv("EDEN_NX2_VI2_TIMESTAMPS");
-            return value == nullptr || value[0] != '0';
-        }();
-        if (!m_logged_recorded_timestamps) {
-            m_logged_recorded_timestamps = true;
-            LOG_INFO(Service, "nx2:vi2 53 recorder {} checkpoints {:#x}{}", recorder, bits,
-                     answer ? "" : " (EDEN_NX2_VI2_TIMESTAMPS=0: no times)");
-        }
-        std::vector<u64> ticks;
-        bool pending = answer;
-        if (answer && recorder < m_recorded.size() && m_recorded[recorder].shown != 0) {
-            for (u32 bit = 0; bit < 64; ++bit) {
-                if ((bits >> bit) & 1) {
-                    ticks.push_back(bit < 4 ? m_recorded[recorder].arrived
-                                            : m_recorded[recorder].shown);
-                }
-            }
-            m_recorded[recorder] = {};
-            pending = false;
-        }
-        const std::size_t size = (std::min)(
-            ticks.size() * sizeof(u64), ctx.GetWriteBufferSize() / sizeof(u64) * sizeof(u64));
-        if (size != 0) {
-            ctx.WriteBuffer(ticks.data(), size);
-        }
-        TipcReplyWords(ctx, {static_cast<u32>(size), 0, pending ? 1U : 0U});
-    }
-
-    void GetNotificationEvent(HLERequestContext& ctx) {
-        if (!m_notification_event) {
-            m_notification_event =
-                m_context.CreateEvent(fmt::format("nx2:vi2:Notify{}", m_events.size()));
-            m_events.push_back(m_notification_event);
-        }
-        for (const u32 bits : m_notifications) {
-            if (bits != 0) {
-                m_notification_event->Signal(system.Kernel());
-                break;
-            }
-        }
+    void ReturnEvent(HLERequestContext& ctx) {
+        LOG_WARNING(Service, "(STUBBED) nx2:vi2 TIPC {} [2]={:#x} [3]={:#x}, returning an event",
+                    ctx.GetCommand(), ctx.CommandBuffer()[2], ctx.CommandBuffer()[3]);
+        auto* event = m_context.CreateEvent(fmt::format("nx2:vi2:Event{}", m_events.size()));
+        m_events.push_back(event);
         IPC::ResponseBuilder rb{ctx, 2, 1, 0};
         rb.Push(ResultSuccess);
-        rb.PushCopyObjects(ctx, m_notification_event->GetReadableEvent());
-    }
-
-    void GetNotifications(HLERequestContext& ctx) {
-        const std::size_t size = (std::min)(static_cast<std::size_t>(ctx.GetWriteBufferSize()),
-                                            sizeof(m_notifications));
-        if (size != 0) {
-            ctx.WriteBuffer(m_notifications.data(), size);
-        }
-        if (size >= sizeof(m_notifications)) {
-            m_notifications.fill(0);
-            if (m_notification_event) {
-                m_notification_event->Clear(system.Kernel());
-            }
-        }
-        TipcReplyWords(ctx, {});
-    }
-
-    void OpenDisplay(HLERequestContext& ctx) {
-        m_display_notification = ctx.CommandBuffer()[4];
-        StubReplyZeroed(ctx);
-    }
-
-    void CloseDisplay(HLERequestContext& ctx) {
-        Notify(m_display_notification);
-        StubReplyZeroed(ctx);
-    }
-
-    void RegisterClientState(HLERequestContext& ctx) {
-        const auto* w = ctx.CommandBuffer();
-        const u64 token = u64{w[2]} | (u64{w[3]} << 32);
-        if (token != 0 && w[4] < m_notifications.size() * 32 &&
-            w[5] < m_notifications.size() * 32 && w[4] != w[5]) {
-            m_clients[token] = w[4];
-        }
-        StubReplyZeroed(ctx);
-    }
-
-    void UnregisterClientState(HLERequestContext& ctx) {
-        const auto* w = ctx.CommandBuffer();
-        const u64 token = u64{w[2]} | (u64{w[3]} << 32);
-        if (const auto client = m_clients.find(token); client != m_clients.end()) {
-            LOG_INFO(Service, "nx2:vi2 client {:#x} retired, notification {}", token,
-                     client->second);
-            Notify(client->second);
-            m_clients.erase(client);
-        }
-        StubReplyZeroed(ctx);
-    }
-
-    void Notify(u32 index) {
-        if (index >= m_notifications.size() * 32) {
-            return;
-        }
-        m_notifications[index / 32] |= 1U << (index % 32);
-        if (m_notification_event) {
-            m_notification_event->Signal(system.Kernel());
-        }
+        rb.PushCopyObjects(ctx, event->GetReadableEvent());
     }
 
     void AcquireNativeEvent(HLERequestContext& ctx) {
@@ -3356,16 +3101,6 @@ private:
     KernelHelpers::ServiceContext m_context;
     std::shared_ptr<Nx2NativeObjects> m_objects;
     std::vector<Kernel::KEvent*> m_events;
-    Kernel::KEvent* m_notification_event{};
-    std::array<u32, 32> m_notifications{};
-    std::map<u64, u32> m_clients;
-    u32 m_display_notification{};
-    struct RecordedPresent {
-        u64 arrived{};
-        u64 shown{};
-    };
-    std::array<RecordedPresent, 64> m_recorded{};
-    bool m_logged_recorded_timestamps{};
     std::array<Kernel::KEvent*, 8> m_native_events{};
     struct VsyncState {
         std::mutex mutex;

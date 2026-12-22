@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
 #include "common/assert.h"
 #include "common/logging.h"
 #include "core/core.h"
@@ -25,22 +24,11 @@ MiiEdit::MiiEdit(Core::System& system_, std::shared_ptr<Applet> applet_,
 MiiEdit::~MiiEdit() = default;
 
 void MiiEdit::Initialize() {
-    std::shared_ptr<IStorage> storage = PopInData();
+
+    const std::shared_ptr<IStorage> storage = PopInData();
     ASSERT(storage != nullptr);
 
-    auto applet_input_data = storage->GetData();
-    if (applet_input_data.size() == sizeof(CommonArguments)) {
-        CommonArguments candidate{};
-        std::memcpy(&candidate, applet_input_data.data(), sizeof(CommonArguments));
-        if (candidate.arguments_version <= CommonArgumentVersion::Version3 &&
-            static_cast<u32>(candidate.size) == sizeof(CommonArguments)) {
-            common_args = candidate;
-            storage = PopInData();
-            ASSERT(storage != nullptr);
-            applet_input_data = storage->GetData();
-        }
-    }
-
+    const auto applet_input_data = storage->GetData();
     ASSERT(applet_input_data.size() >= sizeof(MiiEditAppletInputCommon));
 
     std::memcpy(&applet_input_common, applet_input_data.data(), sizeof(MiiEditAppletInputCommon));
@@ -62,20 +50,14 @@ void MiiEdit::Initialize() {
         std::memcpy(&applet_input_v4, applet_input_data.data() + sizeof(MiiEditAppletInputCommon),
                     sizeof(MiiEditAppletInputV4));
         break;
-    default: {
+    default:
         UNIMPLEMENTED_MSG("Unknown MiiEditAppletVersion={} with size={}",
                           applet_input_common.version, applet_input_data.size());
-        const std::size_t payload_size =
-            applet_input_data.size() > sizeof(MiiEditAppletInputCommon)
-                ? (std::min)(applet_input_data.size() - sizeof(MiiEditAppletInputCommon),
-                             sizeof(MiiEditAppletInputV4))
-                : 0;
-        if (payload_size > 0) {
-            std::memcpy(&applet_input_v4,
-                        applet_input_data.data() + sizeof(MiiEditAppletInputCommon), payload_size);
-        }
+        ASSERT(applet_input_data.size() >=
+               sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
+        std::memcpy(&applet_input_v4, applet_input_data.data() + sizeof(MiiEditAppletInputCommon),
+                    sizeof(MiiEditAppletInputV4));
         break;
-    }
     }
 
     manager = system.ServiceManager().GetService<Mii::IStaticService>("mii:e")->GetMiiManager();
@@ -83,7 +65,6 @@ void MiiEdit::Initialize() {
         manager = std::make_shared<Mii::MiiManager>();
     }
     manager->Initialize(metadata);
-    initialized = true;
 }
 
 Result MiiEdit::GetStatus() const {
