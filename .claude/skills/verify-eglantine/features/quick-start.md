@@ -54,9 +54,10 @@ Selectors and object names:
 - Quick settings page: `quickTheme`, `quickLanguage`, `quickGraphicsPath`, `quickConsoleMode`, `quickGraphicsHint`, `quickProfileName`, `quickProfileError`.
 - Games page: `quickGameFolders` (each custom folder row has its own checkable state for subfolder scanning), `quickAddGameFolder`, `quickGamesSummary`, `quickGamesProgress`, `quickGames`.
 - Controllers page: `quickController`, `quickRefreshControllers`, `quickControllerHint`.
+- Firmware & keys page: `quickStartContentPage`, `quickKeysStatus`, `quickFirmwareStatus`, `quickInstallKeys`, `quickInstallFirmwareFolder`, `quickInstallFirmwareZip`.
 - Finish page: `quickSummary`.
 
-The tests apply the production Fusion style, palette (`UISettings::MakePalette`) and `widgets.qss` resource, then capture `quickstart-welcome.png`, `quickstart-import.png`, `quickstart-import-done.png`, `quickstart-settings.png`, `quickstart-games.png`, `quickstart-controllers.png`, `quickstart-finish.png`, the five `quickstart-theme-<id>.png` theme checks, and `quickstart.txt` in `EGLANTINE_UI_EVIDENCE_DIR`.
+The tests apply the production Fusion style, palette (`UISettings::MakePalette`) and `widgets.qss` resource, then capture `quickstart-welcome.png`, `quickstart-import.png`, `quickstart-import-done.png`, `quickstart-settings.png`, `quickstart-games.png`, `quickstart-controllers.png`, `quickstart-content.png`, `quickstart-content-installed.png`, `quickstart-finish.png`, the five `quickstart-theme-<id>.png` theme checks, and `quickstart.txt` in `EGLANTINE_UI_EVIDENCE_DIR`.
 
 ## Production wiring
 

@@ -112,6 +112,11 @@ struct FakeState {
         {QStringLiteral("sdl:pro"), QStringLiteral("Pro Controller")}};
     QString active_controller{QStringLiteral("keyboard_only")};
     QString profile_name{QStringLiteral("Eglantine")};
+    bool keys_installed{};
+    bool firmware_installed{};
+    int install_keys_calls{};
+    int install_firmware_folder_calls{};
+    int install_firmware_zip_calls{};
     QStringList previews;
     int apply_calls{};
     QuickStartResult applied;
@@ -167,6 +172,24 @@ QuickStartSetup MakeSetup(FakeState& state) {
     setup.controllers = [&state] { return state.controllers; };
     setup.active_controller = [&state] { return state.active_controller; };
     setup.profile_name = [&state] { return state.profile_name; };
+    setup.keys_present = [&state] { return state.keys_installed; };
+    setup.firmware_version = [&state] {
+        return state.firmware_installed ? QStringLiteral("23.0.0") : QString{};
+    };
+    setup.install_keys = [&state](QWidget*) {
+        ++state.install_keys_calls;
+        state.keys_installed = true;
+        state.games.push_back({QStringLiteral("Switch 1 Game"),
+                               QStringLiteral("/games/imported/switch1.nsp"), QPixmap{}});
+    };
+    setup.install_firmware_folder = [&state](QWidget*) {
+        ++state.install_firmware_folder_calls;
+        state.firmware_installed = true;
+    };
+    setup.install_firmware_zip = [&state](QWidget*) {
+        ++state.install_firmware_zip_calls;
+        state.firmware_installed = true;
+    };
     setup.preview_theme = [&state](const QString& id) {
         state.previews.push_back(id);
         ApplyTheme(id.toStdString());
@@ -234,7 +257,7 @@ void QuickStartUiTest::wizardAppliesSettingsAndNavigates() {
     QVERIFY(next != nullptr);
     QVERIFY(back != nullptr);
     QVERIFY(steps != nullptr);
-    QCOMPARE(steps->count(), 6);
+    QCOMPARE(steps->count(), 7);
     QVERIFY(!back->isEnabled());
 
     QTest::mouseClick(next, Qt::LeftButton);
@@ -311,11 +334,27 @@ void QuickStartUiTest::wizardAppliesSettingsAndNavigates() {
 
     QTest::mouseClick(next, Qt::LeftButton);
     QCOMPARE(PageIndex(&dialog), 5);
+    QCOMPARE(Label(&dialog, "quickKeysStatus")->text(), QStringLiteral("Not installed"));
+    QCOMPARE(Label(&dialog, "quickFirmwareStatus")->text(), QStringLiteral("Not installed"));
+    SaveScreenshot(&dialog, QStringLiteral("quickstart-content.png"));
+    QTest::mouseClick(Button(&dialog, "quickInstallKeys"), Qt::LeftButton);
+    QCOMPARE(state.install_keys_calls, 1);
+    QCOMPARE(Label(&dialog, "quickKeysStatus")->text(), QStringLiteral("Installed"));
+    QVERIFY(List(&dialog, "quickGames")->count() == 4);
+    QTest::mouseClick(Button(&dialog, "quickInstallFirmwareFolder"), Qt::LeftButton);
+    QCOMPARE(state.install_firmware_folder_calls, 1);
+    QCOMPARE(Label(&dialog, "quickFirmwareStatus")->text(), QStringLiteral("23.0.0"));
+    SaveScreenshot(&dialog, QStringLiteral("quickstart-content-installed.png"));
+
+    QTest::mouseClick(next, Qt::LeftButton);
+    QCOMPARE(PageIndex(&dialog), 6);
     QCOMPARE(next->text(), QStringLiteral("Finish"));
     auto* summary = Label(&dialog, "quickSummary");
     QVERIFY(summary->text().contains(QStringLiteral("Tester")));
     QVERIFY(summary->text().contains(QStringLiteral("Pro Controller")));
     QVERIFY(summary->text().contains(QStringLiteral("NVN (VTX-HLE)")));
+    QVERIFY(summary->text().contains(QStringLiteral("Decryption keys: Installed")));
+    QVERIFY(summary->text().contains(QStringLiteral("Firmware: 23.0.0")));
     SaveScreenshot(&dialog, QStringLiteral("quickstart-finish.png"));
 
     QTest::mouseClick(next, Qt::LeftButton);

@@ -71,6 +71,11 @@ struct QuickStartSetup {
     std::function<QList<QuickStartController>()> controllers;
     std::function<QString()> active_controller;
     std::function<QString()> profile_name;
+    std::function<bool()> keys_present;
+    std::function<QString()> firmware_version;
+    std::function<void(QWidget*)> install_keys;
+    std::function<void(QWidget*)> install_firmware_folder;
+    std::function<void(QWidget*)> install_firmware_zip;
     std::function<void(const QString&)> preview_theme;
     std::function<void(const QuickStartResult&)> apply;
 };
@@ -97,6 +102,7 @@ private:
     QWidget* BuildSettingsPage();
     QWidget* BuildGamesPage();
     QWidget* BuildControllersPage();
+    QWidget* BuildContentPage();
     QWidget* BuildFinishPage();
 
     void SetPage(int index);
@@ -108,6 +114,7 @@ private:
     void ValidateProfile();
     void RefreshEmulators();
     void RefreshControllers();
+    void RefreshContentStatus();
     void RefreshSummary();
     void SetImportBusy(bool busy);
     void StartImport();
@@ -151,6 +158,7 @@ private:
 
     QListWidget* game_folders{};
     QListWidget* games{};
+    QLabel* keys_hint{};
     QLabel* games_summary{};
     QProgressBar* games_progress{};
     QPushButton* add_folder_button{};
@@ -158,6 +166,12 @@ private:
     QComboBox* controller_combo{};
     QPushButton* refresh_controllers_button{};
     QLabel* controller_hint{};
+
+    QLabel* keys_status{};
+    QLabel* firmware_status{};
+    QPushButton* install_keys_button{};
+    QPushButton* install_firmware_folder_button{};
+    QPushButton* install_firmware_zip_button{};
 
     QLabel* summary{};
 };

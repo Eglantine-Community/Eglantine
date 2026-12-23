@@ -829,6 +829,32 @@ void MainWindow::ShowQuickStart() {
         return QString::fromStdString(Common::StringFromFixedZeroTerminatedBuffer(
             reinterpret_cast<const char*>(profile.username.data()), profile.username.size()));
     };
+    setup.keys_present = [] { return ContentManager::AreKeysPresent(); };
+    setup.firmware_version = [this] {
+        if (!FirmwareManager::CheckFirmwarePresence(*QtCommon::system)) {
+            return QString{};
+        }
+        const auto [firmware, result] = FirmwareManager::GetFirmwareVersion(*QtCommon::system);
+        if (result.IsError()) {
+            return QString{};
+        }
+        return QString::fromStdString(firmware.display_version.data());
+    };
+    setup.install_keys = [this](QWidget* parent) {
+        QtCommon::Content::InstallKeys(parent);
+        game_list->PopulateAsync(UISettings::values.game_dirs);
+        OnCheckFirmwareDecryption(false);
+    };
+    setup.install_firmware_folder = [this](QWidget* parent) {
+        QtCommon::Content::InstallFirmware(parent);
+        game_list->PopulateAsync(UISettings::values.game_dirs);
+        OnCheckFirmwareDecryption(false);
+    };
+    setup.install_firmware_zip = [this](QWidget* parent) {
+        QtCommon::Content::InstallFirmwareZip(parent);
+        game_list->PopulateAsync(UISettings::values.game_dirs);
+        OnCheckFirmwareDecryption(false);
+    };
     setup.preview_theme = [this](const QString& theme_id) {
         UISettings::values.theme = theme_id.toStdString();
         UpdateUITheme();
