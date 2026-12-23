@@ -629,11 +629,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         BootGame(
             QString::fromStdString(hbl_path),
             LibraryAppletParameters(0x010000000000100Dull, Service::AM::AppletId::QLaunch));
+    } else if (lp.quickstart) {
+        ShowQuickStart();
     } else if (UISettings::values.start_in_home_menu.GetValue()) {
         StartInHomeMenu();
-    }
-
-    if (!UISettings::values.quickstart_completed.GetValue() && lp.filepath.empty()) {
+    } else if (!UISettings::values.quickstart_completed.GetValue()) {
         ShowQuickStart();
     }
 }

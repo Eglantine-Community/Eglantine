@@ -47,6 +47,7 @@ struct LaunchParams {
     bool launch_hlaunch = false;
     bool launch_qlaunch = false;
     bool launch_setup = false;
+    bool quickstart = false;
 };
 
 const char* LaunchShortcutLongOption(const char* arg) noexcept;
