@@ -169,6 +169,21 @@ struct Values {
                                            Category::UiGeneral};
 #endif
 
+    Setting<bool> custom_window_decoration{
+        linkage,
+#ifdef Q_OS_MACOS
+        false,
+#else
+        true,
+#endif
+        "custom_window_decoration",
+        Category::UiGeneral,
+        Settings::Specialization::Default,
+        true,
+        true,
+        static_cast<Settings::BasicSetting*>(nullptr),
+        Settings::RestartRequirement::Emulator};
+
     Setting<bool> enable_discord_presence{linkage, true, "enable_discord_presence", Category::Ui};
 
     Setting<bool> show_console{linkage, false, "showConsole", Category::Ui};

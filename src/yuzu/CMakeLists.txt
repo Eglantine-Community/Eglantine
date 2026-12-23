@@ -240,6 +240,10 @@ add_executable(yuzu
     util/overlay_dialog.cpp
     util/overlay_dialog.h
     util/overlay_dialog.ui
+    util/title_bar.cpp
+    util/title_bar.h
+    util/window_decoration.cpp
+    util/window_decoration.h
     util/sequence_dialog/sequence_dialog.cpp
     util/sequence_dialog/sequence_dialog.h
     util/url_request_interceptor.cpp
@@ -578,8 +582,32 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME qt-ui-tests COMMAND qt-ui-tests)
     set_tests_properties(qt-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     create_target_directory_groups(qt-ui-tests)
+    add_executable(titlebar-ui-tests
+        tests/title_bar_ui.cpp
+        tests/title_bar_ui.h
+        util/title_bar.cpp
+        util/title_bar.h
+        util/window_decoration.cpp
+        util/window_decoration.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
+    )
+    target_link_libraries(titlebar-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(titlebar-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME titlebar-ui-tests COMMAND titlebar-ui-tests)
+    set_tests_properties(titlebar-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    create_target_directory_groups(titlebar-ui-tests)
     if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         target_compile_options(qt-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(titlebar-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>

@@ -11,6 +11,7 @@ seam and the gaps that need a new in-process test.
 | Per-game settings | **Emulation > Configure Current Game...** | `AskRestart` seam and per-game `QtConfig` paths; full dialog needs a game file | [per-game-settings.md](./per-game-settings.md) |
 | Performance GPU and shader pages | **Emulation > Configure... > Performance** | Snapshot comparison seam, `nx2_switches` fingerprint; widget page needs Vulkan records | [performance-gpu-settings.md](./performance-gpu-settings.md) |
 | Game list | Main window game list | Main window actions and `UIGameList` config keys; full window needs a game directory | [game-list.md](./game-list.md) |
+| Custom title bar | Main window decoration | Covered by `titlebar-ui-tests` (`TitleBarUiTest`) | [title-bar.md](./title-bar.md) |
 | Controller configuration | **Emulation > Configure... > Controls** | `ConfigureInput` / `Controls` config section; full dialog needs HID and input subsystems | [controller-configuration.md](./controller-configuration.md) |
 
 Start with [settings-restart-prompt.md](./settings-restart-prompt.md) because it
