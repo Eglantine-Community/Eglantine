@@ -11,15 +11,14 @@ SettingsCard {
     property var playerPage: null
 
     width: parent ? parent.width : implicitWidth
-    spacing: 6
-    title: qsTr("Console")
+    spacing: 0
 
     RowLayout {
         width: parent.width
-        spacing: 8
+        spacing: 6
 
         Text {
-            text: qsTr("Console Mode")
+            text: qsTr("Mode")
             color: theme.disabledText
             font.pixelSize: Math.max(9, theme.fontSize - 2)
         }
@@ -46,16 +45,6 @@ SettingsCard {
             }
         }
 
-        Item {
-            Layout.fillWidth: true
-            Layout.preferredWidth: 1
-        }
-    }
-
-    RowLayout {
-        width: parent.width
-        spacing: 6
-
         SettingsCheckBox {
             width: 86
             text: qsTr("Vibration")
@@ -68,6 +57,7 @@ SettingsCard {
         }
 
         SettingsButton {
+            Layout.preferredWidth: 68
             text: qsTr("Configure")
             onClicked: {
                 if (root.consoleInput) {
@@ -77,7 +67,7 @@ SettingsCard {
         }
 
         SettingsCheckBox {
-            width: 66
+            width: 68
             text: qsTr("Motion")
             checked: root.consoleInput ? root.consoleInput.motionEnabled : false
             onToggled: {
@@ -88,6 +78,7 @@ SettingsCard {
         }
 
         SettingsButton {
+            Layout.preferredWidth: 68
             text: qsTr("Configure")
             onClicked: {
                 if (root.consoleInput) {
@@ -95,16 +86,6 @@ SettingsCard {
                 }
             }
         }
-
-        Item {
-            Layout.fillWidth: true
-            Layout.preferredWidth: 1
-        }
-    }
-
-    RowLayout {
-        width: parent.width
-        spacing: 6
 
         Text {
             text: qsTr("Connected")
@@ -124,7 +105,7 @@ SettingsCard {
                     required property int index
 
                     width: 20
-                    height: 32
+                    height: 30
 
                     Column {
                         width: parent.width
@@ -168,6 +149,7 @@ SettingsCard {
         }
 
         SettingsButton {
+            Layout.preferredWidth: 68
             text: qsTr("Defaults")
             enabled: root.playerPage !== null
             onClicked: {
@@ -181,6 +163,7 @@ SettingsCard {
         }
 
         SettingsButton {
+            Layout.preferredWidth: 64
             text: qsTr("Clear")
             enabled: root.playerPage !== null
             onClicked: {
