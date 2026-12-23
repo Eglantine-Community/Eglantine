@@ -51,12 +51,33 @@ public:
     }
 
     [[nodiscard]] bool IsRegionCpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
+        if (FitsSingleWord(query_cpu_addr, query_size)) {
+            const size_t page = query_cpu_addr >> HIGHER_PAGE_BITS;
+            const Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr;
+            if (manager == nullptr) {
+                return true;
+            }
+            const size_t word = (query_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+            return (manager->Span(Type::CPU)[word] &
+                    WordMask(query_cpu_addr, query_size)) != 0;
+        }
         return IteratePages<true>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             return manager->IsRegionModified(Type::CPU, offset, size);
         });
     }
 
     [[nodiscard]] bool IsRegionUnmodified(VAddr query_cpu_addr, u64 query_size) noexcept {
+        if (FitsSingleWord(query_cpu_addr, query_size)) {
+            const size_t page = query_cpu_addr >> HIGHER_PAGE_BITS;
+            const Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr;
+            if (manager == nullptr) {
+                return true;
+            }
+            const size_t word = (query_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+            const u64 bits = manager->Span(Type::CPU)[word] |
+                             manager->Span(Type::Untracked)[word];
+            return (bits & WordMask(query_cpu_addr, query_size)) == 0;
+        }
         return !IteratePages<false>(query_cpu_addr, query_size,
                                     [](const Manager* manager, u64 offset, size_t size) {
                                         return !manager->IsRegionUnmodified(offset, size);
