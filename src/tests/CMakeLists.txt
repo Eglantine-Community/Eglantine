@@ -75,6 +75,8 @@ add_executable(tests
     common/page_table.cpp
     common/progress_counter.cpp
     common/param_package.cpp
+    common/profile_migration.cpp
+    frontend_common/profile_import.cpp
     common/log_ring.cpp
     common/range_map.cpp
     common/range_set_subtract.cpp

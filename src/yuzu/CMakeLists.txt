@@ -234,7 +234,6 @@ add_executable(yuzu
 
     yuzu.qrc
     yuzu.rc
-    migration_dialog.h migration_dialog.cpp
     nup_dialogs.h nup_dialogs.cpp
     music_extract_dialog.h music_extract_dialog.cpp
     shader_warm_dialog.h shader_warm_dialog.cpp
