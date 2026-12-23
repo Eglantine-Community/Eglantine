@@ -2445,6 +2445,66 @@ TEST_CASE("nvn memory: a copy into one level keeps loading the other levels from
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }
 
+TEST_CASE("nvn memory: a guest write into layer padding keeps a copied level", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool allow_import = GENERATE(true, false);
+    constexpr u32 SIZE = 64;
+    constexpr u32 LEVEL = 2;
+    constexpr u32 LEVEL_SIZE = SIZE >> LEVEL;
+    constexpr u64 OFFSET = 0x10000;
+    constexpr size_t LAYER_BYTES = 0x6000;
+    constexpr size_t TEXEL_BYTES = 0x5400;
+    Rig rig{*vulkan, allow_import};
+    std::memset(rig.texture_bytes + OFFSET, 0x11, 2 * LAYER_BYTES);
+    rig.context.CreateTexture(
+        MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, LEVEL_SIZE, LEVEL_SIZE));
+    VC::TextureDesc array =
+        MakeTexture(11, Rig::TEXTURE_POOL, OFFSET, NVN_FORMAT_RGBA8, SIZE, SIZE);
+    array.target = 4;
+    array.depth = 2;
+    array.levels = LEVEL + 1;
+    REQUIRE(Nvn::ComputeTextureLayout({.target = array.target, .format = array.format, .flags = 0,
+                                       .samples = 0, .width = SIZE, .height = SIZE,
+                                       .depth = array.depth, .levels = array.levels, .stride = 0,
+                                       .pkg_block_h = 0})
+                .layer_size == LAYER_BYTES);
+    rig.context.CreateTexture(array);
+    const auto read = [&](u32 level) {
+        const u32 size = SIZE >> level;
+        VC::CopyBufferTexturePayload copy = CopyToBuffer(Rig::BUFFER_POOL_VA, 11, size, size);
+        copy.texture.level = level;
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer, copy);
+        Run(rig.context, rig.seq, std::move(list));
+        return std::vector<u8>(rig.readback, rig.readback + static_cast<size_t>(size) * size * 4);
+    };
+
+    VC::CopyTextureToTexturePayload copy{};
+    copy.src = {.serial = 10};
+    copy.dst = {.serial = 11, .level = LEVEL};
+    copy.src_region = {0, 0, 0, LEVEL_SIZE, LEVEL_SIZE, 1};
+    copy.dst_region = copy.src_region;
+    std::vector<u64> list;
+    Push(list, VC::Op::ClearTexture,
+         ClearColor(10, LEVEL_SIZE, LEVEL_SIZE, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+    Push(list, VC::Op::CopyTextureToTexture, copy);
+    Run(rig.context, rig.seq, std::move(list));
+
+    std::memset(rig.texture_bytes + OFFSET, 0x22, static_cast<size_t>(SIZE) * SIZE * 4);
+    for (const size_t layer : {size_t{0}, size_t{1}}) {
+        std::memset(rig.texture_bytes + OFFSET + layer * LAYER_BYTES + TEXEL_BYTES, 0x33,
+                    LAYER_BYTES - TEXEL_BYTES);
+    }
+    rig.PresentNothing(4);
+    CHECK(AllTexels(read(0), 0x22, 0x22, 0x22, 0x22));
+    CHECK(AllTexels(read(LEVEL), 255, 0, 0, 255));
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+}
+
 TEST_CASE("nvn memory: compressed textures upload and copy without unsupported ops", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {

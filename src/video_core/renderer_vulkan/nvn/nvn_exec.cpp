@@ -2506,22 +2506,21 @@ bool Recorder::HostEnsureAttachmentContents(Storage& s) {
 
 namespace {
 
-u64 HashGuestLevel(const UploadPlan& plan, u32 level, const u8* data, u64 size) {
-    std::vector<u64> offsets;
-    offsets.reserve(plan.pieces.size());
-    for (const UploadPiece& piece : plan.pieces) {
-        offsets.push_back(piece.guest_offset);
-    }
-    std::ranges::sort(offsets);
+u64 HashGuestLevel(const Storage& s, const UploadPlan& plan, u32 level, const u8* data, u64 size) {
+    const u32 block_bytes = FormatBlockInfo(s.desc.format).bytes;
     u64 hash = 0;
     for (const UploadPiece& piece : plan.pieces) {
         if (piece.level != level || piece.guest_offset >= size) {
             continue;
         }
-        const auto next = std::ranges::upper_bound(offsets, piece.guest_offset);
-        const u64 end = next == offsets.end() ? size : (std::min)(*next, size);
+        const u64 available = size - piece.guest_offset;
+        const u64 used = plan.linear
+                             ? available
+                             : Tegra::Texture::CalculateSize(true, block_bytes, piece.cols,
+                                                             piece.rows, piece.slices,
+                                                             piece.tile_h, piece.tile_d);
         hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(data + piece.guest_offset),
-                                          static_cast<size_t>(end - piece.guest_offset), hash);
+                                          static_cast<size_t>((std::min)(used, available)), hash);
     }
     return hash;
 }
@@ -2556,7 +2555,7 @@ void Recorder::NoteGpuWrite(Storage& s) {
         if (data) {
             s.gpu_level_hashes.resize(s.levels);
             s.gpu_level_hashes[*write_level] =
-                HashGuestLevel(PlanStorageUpload(s, size), *write_level, data, size);
+                HashGuestLevel(s, PlanStorageUpload(s, size), *write_level, data, size);
         } else {
             gpu_levels = 0;
         }
@@ -2898,7 +2897,7 @@ void Recorder::UploadStorage(Storage& s) {
     if (data) {
         for (u32 levels = gpu_levels; levels != 0; levels &= levels - 1) {
             const u32 level = static_cast<u32>(std::countr_zero(levels));
-            if (HashGuestLevel(plan, level, data, size) != s.gpu_level_hashes[level]) {
+            if (HashGuestLevel(s, plan, level, data, size) != s.gpu_level_hashes[level]) {
                 gpu_levels &= ~(u32{1} << level);
             }
         }
