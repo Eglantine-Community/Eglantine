@@ -54,6 +54,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, sink_id, tr("Output Engine:"), QString());
     INSERT(Settings, audio_output_device_id, tr("Output Device:"), QString());
     INSERT(Settings, audio_input_device_id, tr("Input Device:"), QString());
+    INSERT(Settings, low_audio_latency, tr("Low audio latency (SDL3)"),
+           tr("Asks the audio driver for 256-frame buffers, about 5 ms, instead of its default.\n"
+              "Only the SDL3 output engine uses this, and drivers may keep a longer period.\n"
+              "Turn it off if audio crackles."));
     INSERT(Settings, audio_muted, tr("Mute audio"), QString());
     INSERT(Settings, volume, tr("Volume:"), QString());
     INSERT(Settings, dump_audio_commands, QString(), QString());
