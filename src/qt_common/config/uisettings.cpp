@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <QColor>
 #include <QPalette>
 #include <QSettings>
 #include "common/fs/fs.h"

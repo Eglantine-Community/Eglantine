@@ -8121,6 +8121,10 @@ void MainWindow::UpdateUITheme() {
         }
     }
 
+    if (title_bar) {
+        title_bar->RefreshTheme();
+    }
+
 #ifdef _WIN32
     const bool titlebar_dark =
         qGray(window.rgb()) < qGray(palette.color(QPalette::WindowText).rgb());

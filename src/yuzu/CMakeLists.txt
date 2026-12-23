@@ -103,6 +103,7 @@ add_executable(yuzu
     qml/ConfigureUi.qml
     qml/ConfigureWeb.qml
     qml/ConsoleInputBar.qml
+    qml/TitleBar.qml
     qml/PerformanceFeatureRow.qml
     qml/PerformanceVendorPage.qml
     qml/InputBindingButton.qml
@@ -597,6 +598,8 @@ if (YUZU_QT_UI_TESTS)
     add_executable(titlebar-ui-tests
         tests/title_bar_ui.cpp
         tests/title_bar_ui.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
         util/title_bar.cpp
         util/title_bar.h
         util/window_decoration.cpp
@@ -606,12 +609,12 @@ if (YUZU_QT_UI_TESTS)
     )
     target_link_libraries(titlebar-ui-tests PRIVATE
         common frontend_common qt_common input_common
-        Qt6::Widgets Qt6::Test)
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
     if (UNIX AND NOT APPLE)
         target_link_libraries(titlebar-ui-tests PRIVATE Qt6::DBus)
     endif()
     add_test(NAME titlebar-ui-tests COMMAND titlebar-ui-tests)
-    set_tests_properties(titlebar-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(titlebar-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(titlebar-ui-tests)
     if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         target_compile_options(qt-ui-tests PRIVATE
