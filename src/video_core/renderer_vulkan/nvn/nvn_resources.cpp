@@ -68,7 +68,7 @@ bool IsLayered(TexTarget target) {
 
 [[nodiscard]] bool DeferDirectPoolBacking(u32 flags, u64 size,
                                           bool host_import_available) noexcept {
-    if ((flags & (PoolFlag::Compressible | PoolFlag::ShaderCode | PoolFlag::GpuNoAccess)) != 0) {
+    if ((flags & (PoolFlag::Compressible | PoolFlag::GpuNoAccess)) != 0) {
         return true;
     }
     if (size >= (u64{16} << 20)) {
