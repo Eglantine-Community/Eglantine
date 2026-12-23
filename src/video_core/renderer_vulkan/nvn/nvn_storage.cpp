@@ -1555,6 +1555,7 @@ void Context::Impl::NotifyHostWriteNow(u64 address, u64 size) {
         if (storage.sparse || it->first + storage.layout.size > exact_end) {
             continue;
         }
+        storage.gpu_levels = 0;
         storage.force_upload = true;
         storage.force_check = true;
     }
@@ -1570,6 +1571,7 @@ void Context::Impl::NotifyTextureWrittenNow(u64 texture_serial) {
         storage.sparse->MarkAllDirty();
         return;
     }
+    storage.gpu_levels = 0;
     storage.force_upload = true;
     storage.force_check = true;
 }

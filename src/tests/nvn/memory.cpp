@@ -2398,11 +2398,14 @@ TEST_CASE("nvn memory: a copy into one level keeps loading the other levels from
     copy.dst = {.serial = 11, .level = 1};
     copy.src_region = {0, 0, 0, SIZE / 2, SIZE / 2, 1};
     copy.dst_region = copy.src_region;
-    std::vector<u64> list;
-    Push(list, VC::Op::ClearTexture, ClearColor(10, SIZE / 2, SIZE / 2, 1.0f, 0.0f, 0.0f, 1.0f),
-         0xF);
-    Push(list, VC::Op::CopyTextureToTexture, copy);
-    Run(rig.context, rig.seq, std::move(list));
+    const auto write_level = [&] {
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture,
+             ClearColor(10, SIZE / 2, SIZE / 2, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+        Push(list, VC::Op::CopyTextureToTexture, copy);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+    write_level();
 
     for (const u8 value : {u8{0x22}, u8{0x33}}) {
         std::memset(rig.texture_bytes + OFFSET, value, LEVEL_BYTES);
@@ -2419,6 +2422,19 @@ TEST_CASE("nvn memory: a copy into one level keeps loading the other levels from
     CHECK(rig.texture_bytes[OFFSET + LEVEL_BYTES + 1] == 0x00);
     CHECK(AllTexels(read(0), 0x44, 0x44, 0x44, 0x44));
     CHECK(AllTexels(read(1), 255, 0, 0, 255));
+
+    const auto replace = [&](u8 value, const auto& notify) {
+        write_level();
+        CHECK(AllTexels(read(1), 255, 0, 0, 255));
+        std::memset(rig.texture_bytes + OFFSET, value, 2 * LEVEL_BYTES);
+        notify();
+        CHECK(AllTexels(read(0), value, value, value, value));
+        CHECK(AllTexels(read(1), value, value, value, value));
+    };
+    replace(0x55, [&] {
+        rig.context.NotifyHostWrite(Rig::TEXTURE_POOL_VA + OFFSET, 2 * LEVEL_BYTES);
+    });
+    replace(0x66, [&] { rig.context.NotifyTextureWritten(11); });
     CHECK(rig.context.Stats().ops_failed == 0);
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }
