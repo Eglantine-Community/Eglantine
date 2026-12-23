@@ -119,6 +119,8 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: theme.window
+        bottomLeftRadius: 8
+        bottomRightRadius: 8
     }
 
     component Heading: Text {
