@@ -143,6 +143,8 @@ struct Values {
 
     Setting<bool> check_for_updates{linkage, true, "check_for_updates", Category::UiGeneral};
 
+    Setting<bool> quickstart_completed{linkage, true, "quickstart_completed", Category::UiGeneral};
+
     Setting<Settings::UpdateChannel> update_channel{linkage, Settings::UpdateChannel::Unset,
                                                     "update_channel", Category::UiGeneral};
     Setting<Settings::UpdateVariant> update_variant{linkage, Settings::UpdateVariant::Auto,
@@ -166,8 +168,6 @@ struct Values {
                                           false,
                                           static_cast<Settings::BasicSetting*>(nullptr),
                                           Settings::RestartRequirement::Emulator};
-    Setting<bool> gui_hide_backend_warning{linkage, false, "gui_hide_backend_warning",
-                                           Category::UiGeneral};
 #endif
 
     Setting<bool> custom_window_decoration{

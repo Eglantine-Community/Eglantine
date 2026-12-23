@@ -34,6 +34,7 @@ void SettingsTheme::Update(const QPalette& palette) {
     font_family_ = font.family();
     font_size_ = font.pixelSize() > 0 ? font.pixelSize() : QFontInfo(font).pixelSize();
     dark_mode_ = qGray(window_.rgb()) < qGray(window_text_.rgb());
+    ++revision_;
 
     emit changed();
 }
