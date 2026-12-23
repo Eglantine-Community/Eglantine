@@ -132,7 +132,8 @@
         "libice6",
         "libjpeg-turbo8",
         "clang",
-        "lld"
+        "lld",
+        "make"
       ]
     },
     "pacman": {
