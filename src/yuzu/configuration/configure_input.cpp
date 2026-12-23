@@ -16,7 +16,6 @@
 #include "hid_core/hid_core.h"
 #include "qt_common/qt_compat.h"
 #include "ui_configure_input.h"
-#include "ui_configure_input_advanced.h"
 #include "ui_configure_input_player.h"
 #include "yuzu/configuration/configure_camera.h"
 #include "yuzu/configuration/configure_debug_controller.h"
@@ -135,9 +134,6 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem,
 
     advanced = new ConfigureInputAdvanced(hid_core, this);
 
-    QHBoxLayout* advancedLayout = new QHBoxLayout(ui->tabAdvanced);
-    advancedLayout->addWidget(advanced);
-
     connect(advanced, &ConfigureInputAdvanced::CallDebugControllerDialog,
             [this, input_subsystem, &hid_core, is_powered_on] {
                 CallConfigureDialog<ConfigureDebugController>(
@@ -193,7 +189,7 @@ void ConfigureInput::PropagatePlayerNumberChanged(size_t player_index, bool chec
 QList<QWidget*> ConfigureInput::GetSubTabs() const {
     return {
         ui->tabPlayer1, ui->tabPlayer2, ui->tabPlayer3, ui->tabPlayer4,  ui->tabPlayer5,
-        ui->tabPlayer6, ui->tabPlayer7, ui->tabPlayer8, ui->tabAdvanced,
+        ui->tabPlayer6, ui->tabPlayer7, ui->tabPlayer8, static_cast<QWidget*>(advanced),
     };
 }
 
