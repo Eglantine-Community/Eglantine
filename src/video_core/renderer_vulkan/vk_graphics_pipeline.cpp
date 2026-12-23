@@ -1851,10 +1851,6 @@ bool GraphicsPipeline::BindSeparateSet(const SeparateArrayRefs& refs) {
 
 bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
                                              Tegra::MemoryManager& memory) {
-    static const bool refresh_enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_HANDLE_REFRESH");
-        return value == nullptr || value[0] != '0';
-    }();
     delta_handle_refresh.clear();
     delta_program_refresh.clear();
     if (memory.GetNativeSyncpointShim() != delta_handle_shim) {
@@ -1866,7 +1862,7 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
             if (std::memcmp(word.ptr, &word.value, sizeof(word.value)) == 0) {
                 continue;
             }
-            if (!refresh_enabled || word.view_index == InvalidDeltaHandleSlot ||
+            if (word.view_index == InvalidDeltaHandleSlot ||
                 delta_handle_refresh.size() >= MaxDeltaHandleRefresh) {
                 delta_handle_refresh.clear();
                 delta_program_refresh.clear();
@@ -1901,7 +1897,7 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
                 const u16 sampler_index = program < delta_handle_program_samplers[stage].size()
                                               ? delta_handle_program_samplers[stage][program]
                                               : InvalidDeltaHandleSlot;
-                if (!refresh_enabled || view_index == InvalidDeltaHandleSlot ||
+                if (view_index == InvalidDeltaHandleSlot ||
                     view_index >= delta_views.size() ||
                     delta_program_refresh.size() >= MaxDeltaHandleRefresh) {
                     delta_handle_refresh.clear();
