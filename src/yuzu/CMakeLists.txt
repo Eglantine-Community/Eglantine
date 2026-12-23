@@ -93,6 +93,7 @@ add_executable(yuzu
     qml/ConfigureGraphicsExtensions.qml
     qml/ConfigureGpu.qml
     qml/ConfigureHotkeys.qml
+    qml/ConfigureInputAdvanced.qml
     qml/ConfigureNetwork.qml
     qml/ConfigureProfileManager.qml
     qml/ConfigureRam.qml
@@ -120,7 +121,6 @@ add_executable(yuzu
     configuration/configure_input.ui
     configuration/configure_input_advanced.cpp
     configuration/configure_input_advanced.h
-    configuration/configure_input_advanced.ui
     configuration/configure_input_per_game.cpp
     configuration/configure_input_per_game.h
     configuration/configure_input_per_game.ui

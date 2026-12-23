@@ -29,6 +29,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ConfigureGraphicsExtensions.qml">qml/ConfigureGraphicsExtensions.qml</file>
         <file alias="ConfigureGpu.qml">qml/ConfigureGpu.qml</file>
         <file alias="ConfigureHotkeys.qml">qml/ConfigureHotkeys.qml</file>
+        <file alias="ConfigureInputAdvanced.qml">qml/ConfigureInputAdvanced.qml</file>
         <file alias="ConfigureNetwork.qml">qml/ConfigureNetwork.qml</file>
         <file alias="ConfigureProfileManager.qml">qml/ConfigureProfileManager.qml</file>
         <file alias="ConfigureRam.qml">qml/ConfigureRam.qml</file>
