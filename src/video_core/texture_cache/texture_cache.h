@@ -3654,8 +3654,6 @@ void TextureCache<P>::InvalidateScale(Image& image) {
         slot_image_views.erase(image_view_id);
         ++image_view_removal_serial;
     }
-    image.image_view_ids.clear();
-    image.image_view_infos.clear();
     for (size_t c : active_channel_ids) {
         auto& channel_info = channel_storage[c];
 
@@ -3663,11 +3661,17 @@ void TextureCache<P>::InvalidateScale(Image& image) {
         if constexpr (ENABLE_VALIDATION) {
             std::ranges::fill(channel_info.graphics_image_table.bound_ids, CORRUPT_ID);
             std::ranges::fill(channel_info.compute_image_table.bound_ids, CORRUPT_ID);
-        }
+            channel_info.graphics_image_table.Invalidate();
+            channel_info.compute_image_table.Invalidate();
+        } else
 #endif
-        channel_info.graphics_image_table.Invalidate();
-        channel_info.compute_image_table.Invalidate();
+        {
+            channel_info.graphics_image_table.InvalidateViews(image_view_ids);
+            channel_info.compute_image_table.InvalidateViews(image_view_ids);
+        }
     }
+    image.image_view_ids.clear();
+    image.image_view_infos.clear();
     has_deleted_images = true;
 }
 
@@ -5208,6 +5212,21 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         slot_image_views.erase(image_view_id);
         ++image_view_removal_serial;
     }
+    for (size_t c : active_channel_ids) {
+        auto& channel_info = channel_storage[c];
+#ifndef NDEBUG
+        if constexpr (ENABLE_VALIDATION) {
+            std::ranges::fill(channel_info.graphics_image_table.bound_ids, CORRUPT_ID);
+            std::ranges::fill(channel_info.compute_image_table.bound_ids, CORRUPT_ID);
+            channel_info.graphics_image_table.Invalidate();
+            channel_info.compute_image_table.Invalidate();
+        } else
+#endif
+        {
+            channel_info.graphics_image_table.InvalidateViews(image_view_ids);
+            channel_info.compute_image_table.InvalidateViews(image_view_ids);
+        }
+    }
     const bool retained = RetainPendingImageDownloads(image_id, slot_images[image_id],
                                                       uncommitted_downloads, committed_downloads);
     if (retained) {
@@ -5228,17 +5247,6 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     if (alloc_images.empty()) {
         image_allocs_table.erase(alloc_it);
         slot_image_allocs.erase(alloc_id);
-    }
-    for (size_t c : active_channel_ids) {
-        auto& channel_info = channel_storage[c];
-#ifndef NDEBUG
-        if constexpr (ENABLE_VALIDATION) {
-            std::ranges::fill(channel_info.graphics_image_table.bound_ids, CORRUPT_ID);
-            std::ranges::fill(channel_info.compute_image_table.bound_ids, CORRUPT_ID);
-        }
-#endif
-        channel_info.graphics_image_table.Invalidate();
-        channel_info.compute_image_table.Invalidate();
     }
     has_deleted_images = true;
 }
