@@ -54,7 +54,9 @@
 #include "yuzu/game/game_list.h"
 #include "yuzu/music_extract_dialog.h"
 #include "yuzu/nup_dialogs.h"
+#include "yuzu/quick_start_dialog.h"
 #include "yuzu/shader_warm_dialog.h"
+#include "yuzu/user_data_migration.h"
 #include <QScopedValueRollback>
 #include <QStyleHints>
 #ifdef YUZU_ENABLE_MCP
@@ -112,6 +114,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -135,9 +138,11 @@
 #include <QProcessEnvironment>
 #include <QProgressDialog>
 #include <QSaveFile>
+#include <QSet>
 #include <QScreen>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QThread>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
@@ -147,6 +152,7 @@
 
 #include "qt_common/config/shared_translation.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/game_list/game_list_p.h"
 
 #include "qt_common/abstract/frontend.h"
 
@@ -183,6 +189,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/fs/fs.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
+#include "common/param_package.h"
 #include "common/savestate/archive.h"
 #include "common/scm_rev.h"
 #include "common/scope_exit.h"
@@ -218,6 +225,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/drivers/virtual_amiibo.h"
+#include "input_common/main.h"
 
 #include "video_core/gpu.h"
 #include "video_core/pipeline_cache_backups.h"
@@ -446,11 +454,17 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
       input_subsystem{std::make_shared<InputCommon::InputSubsystem>()} {
     UserDataMigrator::RecoverPendingImport();
+    const bool first_launch = !Common::FS::Exists(
+        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "qt-config.ini");
     QtCommon::Init(this);
 
     Common::FS::CreateEdenPaths();
     Common::CreateDriverShaderCacheFolder();
     this->config = std::make_unique<QtConfig>();
+    if (first_launch) {
+        UISettings::values.quickstart_completed.SetValue(false);
+        config->SaveAllValues();
+    }
 
     Common::Log::Filter filter;
     filter.ParseFilterString(Settings::values.log_filter.GetValue());
@@ -581,6 +595,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     UpdateUITheme();
 
+    if (!UISettings::values.quickstart_completed.GetValue()) {
+        ShowQuickStart();
+    }
+
     Core::LaunchParams lp{};
     if (QStringList args = QApplication::arguments(); args.size() >= 2) {
         QList<QByteArray> qba{};
@@ -621,6 +639,409 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     } else if (UISettings::values.start_in_home_menu.GetValue()) {
         StartInHomeMenu();
     }
+}
+
+void MainWindow::OnQuickStart() {
+    if (emulation_running || boot_in_progress) {
+        return;
+    }
+    ShowQuickStart();
+}
+
+void MainWindow::ShowQuickStart() {
+    if (emulation_running || boot_in_progress || !game_list || !input_subsystem) {
+        return;
+    }
+
+    QuickStartSetup setup;
+    setup.version = QString::fromStdString(Common::BuildDisplayName());
+    setup.emulators = [this] {
+        QList<QuickStartEmulator> found;
+        for (std::size_t i = 0; i < legacy_emus.size(); ++i) {
+            const Emulator& emu = legacy_emus[i];
+            const std::string path = emu.get_user_dir();
+            std::error_code ec;
+            if (!std::filesystem::is_directory(path, ec)) {
+                continue;
+            }
+            found.push_back({static_cast<int>(i), emu.name(),
+                             QString::fromStdString(Common::FS::PathToUTF8String(path))});
+        }
+        return found;
+    };
+    setup.import_emulator = [this](int index, MigrationWorker::MigrationStrategy strategy,
+                                   bool clear_shaders,
+                                   std::function<void(bool, const QString&)> done) {
+        if (index < 0 || index >= static_cast<int>(legacy_emus.size())) {
+            done(false, tr("The selected emulator is no longer available."));
+            return;
+        }
+        auto* thread = new QThread(this);
+        auto* worker = new MigrationWorker(legacy_emus[static_cast<std::size_t>(index)],
+                                           clear_shaders, strategy);
+        worker->moveToThread(thread);
+        connect(thread, &QThread::started, worker, &MigrationWorker::process);
+        connect(worker, &MigrationWorker::finished, this,
+                [this, thread, done](const QString& message, const std::string&) {
+                    thread->quit();
+                    ReloadAfterImport();
+                    UISettings::values.quickstart_completed.SetValue(false);
+                    config->SaveAllValues();
+                    done(true, message);
+                });
+        connect(worker, &MigrationWorker::error, this,
+                [thread, done](const QString& message) {
+                    thread->quit();
+                    done(false, message);
+                });
+        connect(worker, &MigrationWorker::finished, worker, &QObject::deleteLater);
+        connect(worker, &MigrationWorker::error, worker, &QObject::deleteLater);
+        connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+        thread->start();
+    };
+    setup.game_folders = [this] {
+        QList<QuickStartFolder> folders;
+        for (const auto& game_dir : UISettings::values.game_dirs) {
+            QuickStartFolder folder;
+            folder.path = QString::fromStdString(game_dir.path);
+            folder.deep_scan = game_dir.deep_scan;
+            if (game_dir.path == std::string("SDMC")) {
+                folder.label = tr("System SD card (SDMC)");
+                folder.built_in = true;
+            } else if (game_dir.path == std::string("UserNAND")) {
+                folder.label = tr("User NAND (UserNAND)");
+                folder.built_in = true;
+            } else if (game_dir.path == std::string("SysNAND")) {
+                folder.label = tr("System NAND (SysNAND)");
+                folder.built_in = true;
+            } else {
+                folder.label = QDir::toNativeSeparators(QString::fromStdString(game_dir.path));
+            }
+            folders.push_back(std::move(folder));
+        }
+        return folders;
+    };
+    setup.add_game_folder = [this](const QString& folder) {
+        const std::string path = folder.toStdString();
+        UISettings::GameDir game_dir{path, false, true};
+        if (UISettings::values.game_dirs.contains(game_dir)) {
+            return;
+        }
+        UISettings::values.game_dirs.append(game_dir);
+        config->SaveAllValues();
+        game_list->PopulateAsync(UISettings::values.game_dirs);
+    };
+    setup.set_game_folder_deep_scan = [this](const QString& folder, bool deep_scan) {
+        const std::string path = folder.toStdString();
+        auto& dirs = UISettings::values.game_dirs;
+        const auto existing = std::find_if(dirs.begin(), dirs.end(), [&path](const auto& dir) {
+            return dir.path == path;
+        });
+        if (existing == dirs.end() || existing->deep_scan == deep_scan) {
+            return;
+        }
+        existing->deep_scan = deep_scan;
+        config->SaveAllValues();
+        game_list->PopulateAsync(UISettings::values.game_dirs);
+    };
+    setup.games = [this] {
+        QList<QuickStartGame> result;
+        const QStandardItemModel* model = game_list->GetModel();
+        if (model == nullptr) {
+            return result;
+        }
+        QSet<QString> seen;
+        std::function<void(const QStandardItem*)> walk = [&](const QStandardItem* item) {
+            if (item == nullptr) {
+                return;
+            }
+            const auto type = item->data(GameListItem::TypeRole).value<GameListItemType>();
+            if (type == GameListItemType::Game) {
+                const QString path = item->data(GameListItemPath::FullPathRole).toString();
+                if (path.isEmpty() || seen.contains(path)) {
+                    return;
+                }
+                seen.insert(path);
+                QuickStartGame game;
+                game.title = item->data(GameListItemPath::TitleRole).toString();
+                game.path = path;
+                game.icon = item->data(Qt::DecorationRole).value<QPixmap>();
+                result.push_back(std::move(game));
+                return;
+            }
+            if (type == GameListItemType::Favorites || type == GameListItemType::AddDir) {
+                return;
+            }
+            for (int i = 0; i < item->rowCount(); ++i) {
+                if (const QStandardItem* child = item->child(i, 0)) {
+                    walk(child);
+                }
+            }
+        };
+        const QStandardItem* root = model->invisibleRootItem();
+        for (int i = 0; i < root->rowCount(); ++i) {
+            if (const QStandardItem* child = root->child(i, 0)) {
+                walk(child);
+            }
+        }
+        std::sort(result.begin(), result.end(),
+                  [](const QuickStartGame& left, const QuickStartGame& right) {
+                      return left.title.localeAwareCompare(right.title) < 0;
+                  });
+        return result;
+    };
+    setup.games_scanning = [this] { return game_list->IsPopulating(); };
+    setup.controllers = [this] {
+        QList<QuickStartController> controllers;
+        for (const auto& device : input_subsystem->GetInputDevices()) {
+            const auto engine = device.Get("engine", "");
+            if (engine == "any") {
+                continue;
+            }
+            if (engine == "keyboard") {
+                controllers.push_back(
+                    {QStringLiteral("keyboard_only"), tr("Keyboard only")});
+            } else if (engine == "mouse") {
+                controllers.push_back(
+                    {QStringLiteral("keyboard_mouse"), tr("Keyboard and mouse")});
+            } else {
+                controllers.push_back(
+                    {QString::fromStdString(device.Serialize()),
+                     QString::fromStdString(device.Get("display", "Unknown"))});
+            }
+        }
+        return controllers;
+    };
+    setup.active_controller = [this] {
+        if (!input_subsystem) {
+            return QStringLiteral("keyboard_only");
+        }
+        const auto& player = Settings::values.players.GetValue()[0];
+        const auto devices = input_subsystem->GetInputDevices();
+        bool has_mouse = false;
+        QString matched = QStringLiteral("keyboard_only");
+        const auto inspect = [&](const std::string& serialized) {
+            if (serialized.empty()) {
+                return false;
+            }
+            Common::ParamPackage param{serialized};
+            const auto engine = param.Get("engine", "");
+            if (engine.empty() || engine == "keyboard") {
+                return false;
+            }
+            if (engine == "mouse") {
+                has_mouse = true;
+                return false;
+            }
+            for (const auto& device : devices) {
+                if (device.Get("engine", "") != engine) {
+                    continue;
+                }
+                const auto guid = param.Get("guid", "");
+                const auto guid2 = param.Get("guid2", "");
+                const bool guid_match = device.Get("guid", "") == guid ||
+                                        device.Get("guid2", "") == guid ||
+                                        (!guid2.empty() && device.Get("guid", "") == guid2);
+                if (guid_match && device.Get("port", 0) == param.Get("port", 0)) {
+                    matched = QString::fromStdString(device.Serialize());
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (const auto& button : player.buttons) {
+            if (inspect(button)) {
+                return matched;
+            }
+        }
+        for (const auto& analog : player.analogs) {
+            if (inspect(analog)) {
+                return matched;
+            }
+        }
+        if (has_mouse) {
+            matched = QStringLiteral("keyboard_mouse");
+        }
+        return matched;
+    };
+    setup.profile_name = [this] {
+        auto& manager = QtCommon::system->GetProfileManager();
+        const auto user = manager.GetUser(Settings::values.current_user.GetValue());
+        if (!user) {
+            return QString{};
+        }
+        Service::Account::ProfileBase profile{};
+        if (!manager.GetProfileBase(*user, profile)) {
+            return QString{};
+        }
+        return QString::fromStdString(Common::StringFromFixedZeroTerminatedBuffer(
+            reinterpret_cast<const char*>(profile.username.data()), profile.username.size()));
+    };
+    setup.preview_theme = [this](const QString& theme_id) {
+        UISettings::values.theme = theme_id.toStdString();
+        UpdateUITheme();
+        game_list->ApplyThemeBackgroundColor(qApp->palette().color(QPalette::AlternateBase));
+        emit UpdateThemedIcons();
+    };
+    setup.apply = [this](const QuickStartResult& result) { ApplyQuickStartResult(result); };
+
+    auto dialog = std::make_unique<QuickStartDialog>(this, std::move(setup));
+    connect(game_list, &GameList::PopulatingStarted, dialog.get(), &QuickStartDialog::RefreshGames);
+    connect(game_list, &GameList::PopulatingCompleted, dialog.get(), &QuickStartDialog::RefreshGames);
+    const int result = dialog->exec();
+    if (result != QDialog::Accepted) {
+        OnLanguageChanged(QString::fromStdString(UISettings::values.language.GetValue()));
+    }
+    UISettings::values.quickstart_completed.SetValue(true);
+    config->SaveAllValues();
+}
+
+void MainWindow::ReloadAfterImport() {
+    const auto old_theme = UISettings::values.theme;
+    const bool old_discord = UISettings::values.enable_discord_presence.GetValue();
+    const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
+#ifdef YUZU_ENABLE_MCP
+    const bool old_mcp_enabled = Settings::values.enable_mcp_server.GetValue();
+    const u16 old_mcp_port = Settings::values.mcp_port.GetValue();
+    const std::string old_mcp_token = Settings::values.mcp_token.GetValue();
+    const bool old_mcp_writes = Settings::values.mcp_allow_writes.GetValue();
+#endif
+
+    config->ReloadAllValues();
+    Common::FS::CreateEdenPaths();
+    Core::Crypto::KeyManager::Instance().ReloadKeys();
+    QtCommon::provider->ClearAllEntries();
+    QtCommon::SetupContentProviders();
+
+    auto& profile_manager = QtCommon::system->GetProfileManager();
+    profile_manager.ResetUserSaveFile();
+    if (profile_manager.GetUserCount() == 0) {
+        profile_manager.CreateNewUser(Common::UUID::MakeRandom(), "Eglantine");
+        profile_manager.WriteUserSaveFile();
+    }
+    Settings::values.current_user = std::clamp<s32>(
+        Settings::values.current_user.GetValue(), 0,
+        static_cast<s32>(profile_manager.GetUserCount() - 1));
+
+    QtCommon::system->HIDCore().ReloadInputDevices();
+    QtCommon::system->ApplySettings();
+    controller_dialog->refreshConfiguration();
+
+    if (old_theme != UISettings::values.theme) {
+        UpdateUITheme();
+        game_list->ApplyThemeBackgroundColor(qApp->palette().color(QPalette::AlternateBase));
+        emit UpdateThemedIcons();
+    }
+    if (UISettings::values.enable_discord_presence.GetValue() != old_discord) {
+        SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
+    }
+    if (UISettings::values.enable_gamemode.GetValue() != old_gamemode) {
+        SetGamemodeEnabled(UISettings::values.enable_gamemode.GetValue());
+    }
+#ifdef YUZU_ENABLE_MCP
+    ApplyMcpSettings(old_mcp_enabled, old_mcp_port, old_mcp_token, old_mcp_writes);
+#endif
+    SetGameListMode(UISettings::values.game_list_mode.GetValue());
+    UpdateStatusButtons();
+    QtCommon::Game::ResetMetadata(false);
+    game_list->PopulateAsync(UISettings::values.game_dirs);
+    OnCheckFirmwareDecryption(false);
+}
+
+void MainWindow::ApplyQuickStartResult(const QuickStartResult& result) {
+    UISettings::values.theme = result.theme;
+    UISettings::values.language = result.language;
+    Settings::values.graphics_path.SetValue(result.graphics_path);
+    Settings::values.use_docked_mode.SetValue(result.console_mode);
+
+    if (!result.profile_name.isEmpty()) {
+        auto& manager = QtCommon::system->GetProfileManager();
+        const auto user = manager.GetUser(Settings::values.current_user.GetValue());
+        if (user) {
+            manager.SetProfileUsername(*user, result.profile_name.toStdString());
+            manager.WriteUserSaveFile();
+        }
+    }
+    if (!result.controller_id.isEmpty()) {
+        ApplyQuickStartController(result.controller_id);
+    }
+
+    UISettings::values.quickstart_completed.SetValue(true);
+    config->SaveAllValues();
+    QtCommon::system->ApplySettings();
+    UpdateStatusButtons();
+    OnLanguageChanged(QString::fromStdString(result.language));
+    controller_dialog->refreshConfiguration();
+}
+
+void MainWindow::ApplyQuickStartController(const QString& device_id) {
+    if (device_id.isEmpty() || !input_subsystem) {
+        return;
+    }
+    Settings::values.players.SetGlobal(true);
+    auto& player = Settings::values.players.GetValue()[0];
+    for (auto& button : player.buttons) {
+        button.clear();
+    }
+    for (auto& analog : player.analogs) {
+        analog.clear();
+    }
+    for (auto& motion : player.motions) {
+        motion.clear();
+    }
+
+    const auto apply_keyboard = [&player] {
+        for (std::size_t i = 0; i < player.buttons.size(); ++i) {
+            player.buttons[i] =
+                InputCommon::GenerateKeyboardParam(QtConfig::default_buttons[i]);
+        }
+        for (std::size_t i = 0; i < player.analogs.size(); ++i) {
+            const auto& keys = QtConfig::default_analogs[i];
+            player.analogs[i] = InputCommon::GenerateAnalogParamFromKeys(
+                keys[0], keys[1], keys[2], keys[3], QtConfig::default_stick_mod[i], 0.5f);
+        }
+        for (std::size_t i = 0; i < player.motions.size(); ++i) {
+            player.motions[i] =
+                InputCommon::GenerateKeyboardParam(QtConfig::default_motions[i]);
+        }
+    };
+    const auto apply_device = [&](const Common::ParamPackage& device) {
+        for (const auto& [index, param] : input_subsystem->GetButtonMappingForDevice(device)) {
+            if (static_cast<std::size_t>(index) < player.buttons.size()) {
+                player.buttons[index] = param.Serialize();
+            }
+        }
+        for (const auto& [index, param] : input_subsystem->GetAnalogMappingForDevice(device)) {
+            if (static_cast<std::size_t>(index) < player.analogs.size()) {
+                player.analogs[index] = param.Serialize();
+            }
+        }
+        for (const auto& [index, param] : input_subsystem->GetMotionMappingForDevice(device)) {
+            if (static_cast<std::size_t>(index) < player.motions.size()) {
+                player.motions[index] = param.Serialize();
+            }
+        }
+    };
+
+    if (device_id == QStringLiteral("keyboard_only")) {
+        apply_keyboard();
+    } else if (device_id == QStringLiteral("keyboard_mouse")) {
+        apply_keyboard();
+        for (const auto& device : input_subsystem->GetInputDevices()) {
+            if (device.Get("engine", "") == "mouse") {
+                apply_device(device);
+                break;
+            }
+        }
+    } else {
+        for (const auto& device : input_subsystem->GetInputDevices()) {
+            if (QString::fromStdString(device.Serialize()) == device_id) {
+                apply_device(device);
+                break;
+            }
+        }
+    }
+    QtCommon::SetupHID();
 }
 
 void MainWindow::StartInHomeMenu() {
@@ -2224,6 +2645,7 @@ void MainWindow::InitializeMenuIcons() {
         {ui->action_Open_UserHandbook, "book-open"},
         {ui->action_Check_For_Updates, "circle-fading-arrow-up"},
         {ui->action_Version_Manager, "layers"},
+        {ui->action_Quick_Start, "sparkles"},
         {ui->action_About, "info"},
         {ui->action_Eden_Dependencies, "package"},
         {ui->action_Restore_Previous_Version, "undo-2"},
@@ -2456,6 +2878,7 @@ void MainWindow::ConnectMenuEvents() {
 #endif
     });
 #endif
+    connect_menu(ui->action_Quick_Start, &MainWindow::OnQuickStart);
     connect_menu(ui->action_About, &MainWindow::OnAbout);
     connect_menu(ui->action_Eden_Dependencies, &MainWindow::OnEdenDependencies);
     connect_menu(ui->action_Data_Manager, &MainWindow::OnDataDialog);
@@ -2519,6 +2942,7 @@ void MainWindow::UpdateMenuState() {
     ui->action_Firmware_From_Folder->setEnabled(!emulation_running);
     ui->action_Firmware_From_ZIP->setEnabled(!emulation_running);
     ui->action_Install_Keys->setEnabled(!emulation_running);
+    ui->action_Quick_Start->setEnabled(!emulation_running && !boot_in_progress);
 
     for (QAction* action : applet_actions) {
         action->setEnabled(is_firmware_available && !emulation_running);
@@ -7547,56 +7971,6 @@ static QString WriteKdeDecorationScheme(const UISettings::Theme& theme, const QP
 }
 #endif
 
-static QPalette MakePresetPalette(const UISettings::Theme& theme) {
-    const bool dark = theme.dark;
-    const auto color = [dark, branded = theme.branded](QRgb neutral_dark, QRgb neutral_light,
-                                                       QRgb rose_dark, QRgb rose_light) {
-        return QColor(branded ? (dark ? rose_dark : rose_light)
-                              : (dark ? neutral_dark : neutral_light));
-    };
-
-    const auto window = color(0x2a2e32, 0xeff0f1, 0x140c10, 0xfff8fa);
-    const auto base = color(0x1b1e20, 0xffffff, 0x1e1217, 0xfffdfd);
-    const auto text = color(0xeff0f1, 0x232629, 0xfff3f7, 0x2c1821);
-    const auto border = color(0x525960, 0xc0c6cb, 0x9a697b, 0xdbaebd);
-    const auto accent = color(0x3daee9, 0x0076ad, 0xff8fab, 0xc2185b);
-    const auto disabled_text = color(0x90979e, 0x6d767e, 0xdab5c2, 0x815967);
-
-    QPalette palette;
-    palette.setColor(QPalette::Window, window);
-    palette.setColor(QPalette::Base, base);
-    palette.setColor(QPalette::AlternateBase, color(0x232629, 0xf5f6f7, 0x2a151d, 0xfde8ee));
-    palette.setColor(QPalette::Button, color(0x383e44, 0xfcfcfc, 0x3a2029, 0xfffdfd));
-    palette.setColor(QPalette::WindowText, text);
-    palette.setColor(QPalette::Text, text);
-    palette.setColor(QPalette::ButtonText, text);
-    palette.setColor(QPalette::BrightText, Qt::white);
-    palette.setColor(QPalette::PlaceholderText, disabled_text);
-    palette.setColor(QPalette::ToolTipBase, base);
-    palette.setColor(QPalette::ToolTipText, text);
-    palette.setColor(QPalette::Light, color(0x474e55, 0xffffff, 0x522d3b, 0xffffff));
-    palette.setColor(QPalette::Midlight, color(0x3b4147, 0xf6f7f8, 0x482833, 0xf0d2dc));
-    palette.setColor(QPalette::Mid, border);
-    palette.setColor(QPalette::Dark, color(0x171a1c, 0x92999f, 0x0e070a, 0xb48193));
-    palette.setColor(QPalette::Shadow, color(0x101214, 0x6a737b, 0x090405, 0x815967));
-    palette.setColor(QPalette::Highlight, accent);
-    palette.setColor(QPalette::HighlightedText, color(0x171a1c, 0xffffff, 0x140c10, 0xffffff));
-    palette.setColor(QPalette::Link, accent);
-    palette.setColor(QPalette::LinkVisited, color(0xc5a4ee, 0x694798, 0xffabc0, 0x9e1b48));
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    palette.setColor(QPalette::Accent, accent);
-#endif
-
-    palette.setColor(QPalette::Disabled, QPalette::WindowText, disabled_text);
-    palette.setColor(QPalette::Disabled, QPalette::Text, disabled_text);
-    palette.setColor(QPalette::Disabled, QPalette::ButtonText, disabled_text);
-    palette.setColor(QPalette::Disabled, QPalette::Button, window);
-    palette.setColor(QPalette::Disabled, QPalette::Highlight, border);
-    palette.setColor(QPalette::Disabled, QPalette::HighlightedText, base);
-
-    return palette;
-}
-
 static void MakeMenuTranslucent(QMenu* menu) {
     if (!menu->testAttribute(Qt::WA_TranslucentBackground)) {
         menu->setAttribute(Qt::WA_TranslucentBackground);
@@ -7612,7 +7986,7 @@ void MainWindow::UpdateUITheme() {
                                                   : theme.dark ? Qt::ColorScheme::Dark
                                                                : Qt::ColorScheme::Light);
 #endif
-    const QPalette preset_palette = use_system ? QPalette{} : MakePresetPalette(theme);
+    const QPalette preset_palette = use_system ? QPalette{} : UISettings::MakePalette(theme);
 #ifdef Q_OS_LINUX
     const bool kde_desktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP")
                                  .contains(QStringLiteral("KDE"), Qt::CaseInsensitive);
@@ -7645,7 +8019,7 @@ void MainWindow::UpdateUITheme() {
         if ((preference == 1 && !palette_dark) || (preference == 2 && palette_dark)) {
             auto fallback = theme;
             fallback.dark = preference == 1;
-            qApp->setPalette(MakePresetPalette(fallback));
+            qApp->setPalette(UISettings::MakePalette(fallback));
         }
     }
 #endif

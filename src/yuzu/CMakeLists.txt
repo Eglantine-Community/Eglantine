@@ -246,6 +246,7 @@ add_executable(yuzu
     data_widget.ui
     ryujinx_dialog.h ryujinx_dialog.cpp ryujinx_dialog.ui
     main_window.h main_window.cpp main.ui
+    quick_start_dialog.h quick_start_dialog.cpp
     recommended_settings_dialog.h recommended_settings_dialog.cpp
 
     configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp configuration/system/new_user_dialog.ui
@@ -566,8 +567,30 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME qt-ui-tests COMMAND qt-ui-tests)
     set_tests_properties(qt-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     create_target_directory_groups(qt-ui-tests)
+    add_executable(quickstart-ui-tests
+        tests/quick_start_ui.cpp
+        tests/quick_start_ui.h
+        quick_start_dialog.cpp
+        quick_start_dialog.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
+    )
+    target_link_libraries(quickstart-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(quickstart-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME quickstart-ui-tests COMMAND quickstart-ui-tests)
+    set_tests_properties(quickstart-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    create_target_directory_groups(quickstart-ui-tests)
     if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         target_compile_options(qt-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(quickstart-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>

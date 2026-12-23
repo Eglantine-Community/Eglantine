@@ -37,7 +37,6 @@
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
 #include "yuzu/hotkeys.h"
-#include "yuzu/user_data_migration.h"
 
 #ifdef __unix__
 #include <QDBusObjectPath>
@@ -80,6 +79,7 @@ class ConfigurePostProcessing;
 enum class GameListOpenTarget;
 enum class DumpRomFSTarget;
 class GameListPlaceholder;
+struct QuickStartResult;
 
 class QtAmiiboSettingsDialog;
 class QtControllerSelectorDialog;
@@ -410,6 +410,7 @@ private slots:
     void OnInstallFirmwareFromZIP();
     void OnInstallDecryptionKeys();
     void OnAbout();
+    void OnQuickStart();
     void OnEdenDependencies();
     void OnDataDialog();
     void OnToggleFilterBar();
@@ -466,6 +467,10 @@ private slots:
 
 private:
     void OpenConfigureDialog(bool select_profiles);
+    void ShowQuickStart();
+    void ReloadAfterImport();
+    void ApplyQuickStartResult(const QuickStartResult& result);
+    void ApplyQuickStartController(const QString& device_id);
     void RestartEmulator();
     bool LaunchRestartedInstance();
     bool PrepareNxWrite();

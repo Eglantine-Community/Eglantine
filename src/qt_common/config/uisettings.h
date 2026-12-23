@@ -16,6 +16,7 @@
 #include <vector>
 #include <QByteArray>
 #include <QMetaType>
+#include <QPalette>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -71,6 +72,7 @@ inline constexpr char system_theme[] = "system";
 inline constexpr char default_theme[] = "system";
 extern const std::array<Theme, 5> themes;
 const Theme& GetTheme(std::string_view id);
+QPalette MakePalette(const Theme& theme);
 
 struct GameDir {
     std::string path;
@@ -111,6 +113,7 @@ struct Values {
                                                            true};
 
     Setting<bool> first_start{linkage, true, "firstStart", Category::Ui};
+    Setting<bool> quickstart_completed{linkage, true, "quickstart_completed", Category::UiGeneral};
     std::set<u64> skipped_recommended_settings;
     Setting<bool> pause_when_in_background{linkage,
                                            false,
