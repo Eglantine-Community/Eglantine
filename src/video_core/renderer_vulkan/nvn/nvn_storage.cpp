@@ -315,7 +315,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         return;
     }
     Pool& pool = *pool_it->second;
-    const bool watching = s.origin == StorageOrigin::Gpu;
+    const bool watching = s.origin == StorageOrigin::Gpu && !s.HasGuestLevels();
     if (watching && ((pool.flags & PoolFlag::CpuNoAccess) != 0 || pool.IsVirtual())) {
         return;
     }

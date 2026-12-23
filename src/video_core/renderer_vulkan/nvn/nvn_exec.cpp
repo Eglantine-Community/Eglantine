@@ -1033,6 +1033,7 @@ private:
     size_t next_record{0};
     bool finished{false};
     bool track_writes{true};
+    std::optional<u32> write_level;
 
     u64 chunk_used{};
     u64 chunk_size{};
@@ -2286,6 +2287,7 @@ bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled)
     }
     if (!s.contents_valid) {
         s.contents_valid = true;
+        s.gpu_levels = 0;
         impl.NoteBindlessStorageChanged(s);
         if (!will_overwrite) {
             UploadStorage(s);
@@ -2509,6 +2511,19 @@ void Recorder::NoteGpuWrite(Storage& s) {
         return;
     }
     const bool linear_wb = ShouldWriteBackLinear(impl, s);
+    const bool keeps_guest_levels =
+        write_level.has_value() && s.levels > 1 && s.levels <= 32 && !linear_wb && !s.sparse &&
+        !s.host.needs_transcode && !s.host.guest_layout_differs && s.contents_valid &&
+        (s.origin == StorageOrigin::Cpu || s.HasGuestLevels()) &&
+        CpuReadablePoolOf(impl, s) != nullptr;
+    const u32 all_levels = ~u32{0} >> (32 - (std::min)(s.levels, 32u));
+    u32 gpu_levels = 0;
+    if (keeps_guest_levels) {
+        gpu_levels = (s.HasGuestLevels() ? s.gpu_levels : 0) | (u32{1} << *write_level);
+        if (gpu_levels == all_levels) {
+            gpu_levels = 0;
+        }
+    }
     if (linear_wb) {
         s.gpu_guest_sig = 0;
         s.gpu_guest_sig_valid = false;
@@ -2534,7 +2549,10 @@ void Recorder::NoteGpuWrite(Storage& s) {
         }
     }
     s.origin = StorageOrigin::Gpu;
-    s.coherency_unhashed = false;
+    s.gpu_levels = gpu_levels;
+    if (gpu_levels == 0) {
+        s.coherency_unhashed = false;
+    }
     if (!std::exchange(s.contents_valid, true)) {
         impl.NoteBindlessStorageChanged(s);
     }
@@ -2838,7 +2856,13 @@ void Recorder::UploadStorage(Storage& s) {
     if (!defer_guest && !data) {
         return;
     }
-    const UploadPlan plan = PlanStorageUpload(s, size);
+    UploadPlan plan = PlanStorageUpload(s, size);
+    const u32 gpu_levels = s.HasGuestLevels() && s.contents_valid ? s.gpu_levels : 0;
+    if (gpu_levels != 0) {
+        std::erase_if(plan.pieces, [&](const UploadPiece& piece) {
+            return (gpu_levels >> piece.level & 1) != 0;
+        });
+    }
     if (plan.unsupported) {
         if (s.host.guest_layout_differs) {
             impl.stats.depth_upload_unsupported.fetch_add(1, std::memory_order_relaxed);
@@ -2866,7 +2890,7 @@ void Recorder::UploadStorage(Storage& s) {
     const auto log_planned = std::chrono::steady_clock::now();
     if (cpu_visible) {
         const auto begin = std::chrono::steady_clock::now();
-        const bool tracked_upload = upload_tracked_pool != 0;
+        const bool tracked_upload = upload_tracked_pool != 0 && gpu_levels == 0;
         if (tracked_upload) {
             s.guest_hash = 0;
             s.sample_hash = 0;
@@ -2995,7 +3019,8 @@ void Recorder::UploadStorage(Storage& s) {
     if (!std::exchange(s.contents_valid, true)) {
         impl.NoteBindlessStorageChanged(s);
     }
-    s.origin = cpu_visible ? StorageOrigin::Cpu : StorageOrigin::Gpu;
+    s.origin = cpu_visible && gpu_levels == 0 ? StorageOrigin::Cpu : StorageOrigin::Gpu;
+    s.gpu_levels = gpu_levels;
     s.linear_writeback_seq = 0;
     s.watch_valid = false;
     s.unchanged_checks = 0;
@@ -6441,8 +6466,10 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
     if (same) {
         PrepareImages({{src, VK_IMAGE_LAYOUT_GENERAL}});
     } else {
+        write_level = dst_level;
         PrepareImages({{src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
                        {dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+        write_level.reset();
     }
     const VkImageLayout src_layout =
         same ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;

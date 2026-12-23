@@ -2364,6 +2364,56 @@ TEST_CASE("nvn memory: FlushTextureToGuest writes a GPU-written texture into its
     REQUIRE_FALSE(rig.context.FlushTextureToGuest(999));
 }
 
+TEST_CASE("nvn memory: a copy into one level keeps loading the other levels from the guest",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool allow_import = GENERATE(true, false);
+    constexpr u32 SIZE = 64;
+    constexpr u64 OFFSET = 0x10000;
+    constexpr size_t LEVEL_BYTES = static_cast<size_t>(SIZE) * SIZE * 4;
+    Rig rig{*vulkan, allow_import};
+    std::memset(rig.texture_bytes + OFFSET, 0x11, 2 * LEVEL_BYTES);
+    rig.context.CreateTexture(
+        MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, SIZE / 2, SIZE / 2));
+    VC::TextureDesc streamed =
+        MakeTexture(11, Rig::TEXTURE_POOL, OFFSET, NVN_FORMAT_RGBA8, SIZE, SIZE);
+    streamed.levels = 2;
+    rig.context.CreateTexture(streamed);
+    const auto read = [&](u32 level) {
+        const u32 size = SIZE >> level;
+        VC::CopyBufferTexturePayload copy = CopyToBuffer(Rig::BUFFER_POOL_VA, 11, size, size);
+        copy.texture.level = level;
+        std::memset(rig.readback, 0xCD, LEVEL_BYTES);
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer, copy);
+        Run(rig.context, rig.seq, std::move(list));
+        return std::vector<u8>(rig.readback, rig.readback + static_cast<size_t>(size) * size * 4);
+    };
+
+    VC::CopyTextureToTexturePayload copy{};
+    copy.src = {.serial = 10};
+    copy.dst = {.serial = 11, .level = 1};
+    copy.src_region = {0, 0, 0, SIZE / 2, SIZE / 2, 1};
+    copy.dst_region = copy.src_region;
+    std::vector<u64> list;
+    Push(list, VC::Op::ClearTexture, ClearColor(10, SIZE / 2, SIZE / 2, 1.0f, 0.0f, 0.0f, 1.0f),
+         0xF);
+    Push(list, VC::Op::CopyTextureToTexture, copy);
+    Run(rig.context, rig.seq, std::move(list));
+
+    for (const u8 value : {u8{0x22}, u8{0x33}}) {
+        std::memset(rig.texture_bytes + OFFSET, value, LEVEL_BYTES);
+        rig.PresentNothing(4);
+        CHECK(AllTexels(read(0), value, value, value, value));
+        CHECK(AllTexels(read(1), 255, 0, 0, 255));
+    }
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+}
+
 TEST_CASE("nvn memory: compressed textures upload and copy without unsupported ops", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
