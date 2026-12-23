@@ -2284,6 +2284,7 @@ VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
     u64 size = 256;
     VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
     const u8* source = nullptr;
+    Common::ScratchBuffer<u8> split_bytes;
     if (texture != nullptr) {
         const VC::TextureDesc& desc = texture->desc;
         const u64 bytes =
@@ -2292,6 +2293,9 @@ VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
         if (const auto it = impl.pools.find(desc.pool_serial); it != impl.pools.end() && bytes != 0) {
             const u64 guest = it->second->address + desc.pool_offset;
             source = impl.GuestPointer(guest, bytes);
+            if (source == nullptr) {
+                source = impl.GuestBytes(*it->second, desc.pool_offset, bytes, split_bytes);
+            }
             if (source != nullptr) {
                 address = guest;
                 size = bytes;
