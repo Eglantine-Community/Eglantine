@@ -1,0 +1,228 @@
+# Modernization Roadmap
+
+This roadmap is the working plan for the `refactor/modern-cpp` series. It is not
+authorization to make unrelated behavior changes. Each phase should land in
+small, reviewable commits with tests and documentation updated in the same
+change.
+
+## Target architecture
+
+- **Language:** C++26 with Clang as the only supported compiler family.
+  - Linux, Android, FreeBSD and other Unix targets use `clang` / `clang++`.
+  - Windows remains supported through `clang-cl` and the MSVC ABI, using Visual
+    Studio headers, libraries and linker with Ninja.
+  - macOS stays supported with AppleClang/Clang where it satisfies the baseline.
+  - Keep compatibility with every platform currently supported, but remove GCC,
+    MSVC `cl.exe` and MinGW/MSYS2/llvm-mingw compiler paths. Keep platform code
+    needed by the remaining Clang targets.
+- **Build:** CMake + CPM, modern target-based CMake, `CMAKE_CXX_EXTENSIONS OFF`,
+  and C++26 module support where the toolchain matrix allows it.
+- **CPU:** ScarletNX AOT is the only CPU backend. Remove Dynarmic, NCE fallback
+  paths that ScarletNX supersedes, CPU backend selection, and Dynarmic-only
+  dependencies/tests/docs.
+- **GPU:** Vulkan only. Remove OpenGL, GLSL/GLASM emitters, GLAD and GL
+  presentation paths. Make NVN/NVN-HLE the primary graphics path and emit SPIR-V
+  directly. Keep the legacy emulated-GPU path only until NVN/SPIR-V reaches
+  parity and Amberlith coverage proves removal is safe.
+- **Graphics policy:** Use ScarletNX's driver-bug and extension-ban list as the
+  reference for Vulkan feature gating, driver workarounds and retest cases.
+  Check generated or changed SPIR-V shaders with
+  [ucas](https://github.com/scarletnx/ucas).
+- **UI/frontend:** QML/Qt Quick frontend, independent from the emulator core.
+  Define a versioned IPC/service boundary for SwipC, `.svc` table mapping,
+  Android compatibility and future xspe/Pi frontends. Do not couple core code
+  directly to Qt or another frontend.
+- **Validation:** Amberlith is the GPU/NVN verification gate. Existing Catch2
+  tests, CI, comment lint, stack lint and prove-fix rules remain mandatory.
+
+## Current baseline findings
+
+- Root build is C++20 with GNU extensions (`gnu++20`) and retains GCC, MSVC and
+  MinGW branches.
+- `src/yuzu`, `src/yuzu_cmd`, `yuzu` targets and `YUZU_*` identifiers remain
+  alongside `eglantine`, `eden-cli` and `eden-room` output names.
+- Dynarmic is vendored in `src/dynarmic`; `src/core/arm/dynarmic` and fallback
+  logic for ScarletNX still exist.
+- OpenGL remains in `src/video_core/renderer_opengl`,
+  `src/shader_recompiler/backend/{glsl,glasm}`, `ENABLE_OPENGL` and GLAD.
+- QML is partially adopted; many settings dialogs and applets remain Qt Widgets
+  `.ui` classes.
+- Frontends link directly into `core`; the core/frontend IPC boundary is not yet
+  established.
+- CPM entries contain local/CI version drift and duplicate variants:
+  OpenSSL, SDL3, sirit, Boost headers and FFmpeg CI packages.
+- Legacy macro and polyfill helpers remain in `src/common`, including enum-flag
+  macros, padding macros and standard-library fallbacks.
+
+## Phase 0 — Decisions, references and gates
+
+1. Record ADRs for:
+   - Clang-only baseline, including `clang-cl` on Windows;
+   - C++26/module policy;
+   - Windows platform scope and removal of MSVC/MinGW toolchains;
+   - Deferred A32/32-bit guest support decision; define explicit failure behavior
+     while only ScarletNX is available;
+   - NVN/SPIR-V scope and the parity gate for removing legacy GPU paths;
+   - frontend/core boundary, IPC and `.svc` table ownership.
+2. Keep/update references in `AGENTS.md`:
+   - ScarletNX SVC, NVN and NN hook references;
+   - ScarletNX driver-bug list;
+   - NVIDIA Windows WDDM/escape ABI reference;
+   - ucas SPIR-V validation requirement.
+3. Establish CI gates before deletions:
+   - Clang Linux build and tests;
+   - Android Clang build;
+   - Windows `clang-cl` build;
+   - Amberlith baseline for graphics/NVN;
+   - PGO/performance check where relevant;
+   - comment lint, stack lint and formal checks already in the repository.
+4. Create a single machine-readable extension-ban/ScarletNX assumption source
+   that runtime, tests and docs consume.
+
+**Exit:** agreed target matrix and a green reference build.
+
+## Phase 1 — Toolchain and build cleanup
+
+- Move CMake to C++26, extensions off, Clang detection with correct `clang-cl`
+  handling (`CMAKE_CXX_COMPILER_ID` plus simulated ABI/frontend variant, not
+  treating `MSVC` as a second compiler mode).
+- Remove GCC, MSVC and MinGW/MSYS2 branches, flags, macros, scripts and CI jobs:
+  - delete `llvm-mingw` artifacts and MinGW PGO jobs;
+  - keep Windows through `clang-cl` only;
+  - remove Windows-only workarounds that existed only for MSVC/MinGW.
+- Rework/replace Windows PGO under `clang-cl` or explicitly defer it.
+- Normalize `cpmfile.json`:
+  - one canonical version per dependency;
+  - explicit CI/platform artifact overrides only where needed;
+  - remove dead duplicates and hash/version drift.
+- Split root `CMakeLists.txt` into focused modules; remove obsolete compiler
+  branches, warning suppressions and stale docs/options.
+- Keep CMake + CPM; remove old copied CMake machinery from `externals/cmake-modules`
+  once replaced.
+
+**Exit:** clean C++26 Clang build on every currently supported platform
+(Linux x86_64/aarch64, Android, Windows `clang-cl`, macOS and FreeBSD where
+currently supported); no GCC/MSVC/MinGW toolchain paths in the build.
+
+## Phase 2 — CPU: ScarletNX AOT only
+
+- Make ScarletNX mandatory and the only CPU backend.
+- Remove `src/dynarmic`, `src/core/arm/dynarmic`, superseded NCE paths,
+  `DYNARMIC_*` options/tests/docs/CI, backend-selection settings and fallback
+  logic.
+- Remove Dynarmic-only dependencies after auditing any remaining users
+  (`xbyak`, `oaknut`, `biscuit`, `lagoon`, related CPM entries).
+- Define explicit failure behavior for unsupported cases instead of silently
+  falling back to Dynarmic:
+  - A32/32-bit guest modes: support decision is deferred; fail explicitly for now
+    rather than keeping Dynarmic as an implicit fallback;
+  - single-core/debugger/no-fastmem/reactive-flushing configurations;
+  - unsupported host architectures.
+- Migrate settings and save-state CPU fields safely; preserve compatibility
+  where required.
+- Update CPU settings UI, CLI, docs, skills and tests for a single backend.
+
+**Exit:** no Dynarmic symbols or dependencies in the build; ScarletNX tests,
+boots and Amberlith/NVN checks pass.
+
+## Phase 3 — GPU, shaders and graphics policy
+
+- Remove `ENABLE_OPENGL`, `renderer_opengl`, `shader_recompiler` GLSL/GLASM
+  backends, GLAD, OpenGL-specific filters/config/tests/docs.
+- Consolidate renderer and presentation on Vulkan; keep the null renderer only
+  if headless CI still needs it.
+- Make NVN/NVN-HLE the primary path and structure shader emission around direct
+  SPIR-V. Keep legacy emulated-GPU lowering until NVN is actually stable; remove
+  it only after a recorded stability/parity gate with Amberlith coverage passes.
+- Add driver-bug handling driven by the ScarletNX driver-bug list:
+  - feature/extension bans and preferences with driver/version ranges;
+  - retest cases and override settings;
+  - no unreferenced ad-hoc bans.
+- Run changed/generated SPIR-V through ucas before marking it validated; report
+  the exact statement and proof kind, and distinguish sampled evidence from
+  proof.
+- Use Amberlith graphics/NVN suites as the regression gate for GPU changes.
+- Keep direct-GPU work as a separate later track behind a documented boundary.
+
+**Exit:** Vulkan-only build, NVN/SPIR-V checks green, Amberlith scores
+unchanged or improved.
+
+## Phase 4 — QML, frontend boundary, SwipC/IPC and `.svc` table
+
+- Finish QML migration: replace remaining Qt Widgets dialogs, settings and
+  applets with QML/Qt Quick; remove QtWidgets dependency after parity.
+- Split emulator core from frontends with a versioned interface. Qt/QML, CLI,
+  Android and future Pi/xspe frontends should consume the same boundary.
+- Define the IPC/service contract for SwipC and a generated `.svc` table map;
+  bind the SVC/NVN/NN references from `AGENTS.md` into tests/contracts.
+- Keep Android compatibility through the same boundary, not frontend hooks.
+- Treat xspe and Pi support as future consumers of the boundary; do not guess
+  their internal APIs before their contracts are pinned.
+
+**Exit:** frontend can be built or replaced independently; no direct frontend
+dependency on core internals; IPC/service table tests pass.
+
+## Phase 5 — Modern C++ cleanup
+
+### Rules
+
+- Clang + C++26 only; no new compatibility shims or backend-specific hacks.
+- No new function-like macros unless they are required for diagnostics or ABI
+  declaration generation. Prefer `constexpr`/`consteval`, inline functions,
+  templates, concepts, `enum class` operator helpers and standard library
+  types.
+- No new C-style macros, raw ownership, C arrays, `std::bind`, custom polyfills
+  or sentinel error channels when a modern standard facility expresses the same
+  semantics.
+- Preserve binary/ABI layouts and hot-path performance; add `static_assert`s and
+  benchmarks where relevant.
+
+### Cleanup work
+
+- Audit and remove legacy macros in `src/common/common_funcs.h` and similar:
+  `DECLARE_ENUM_FLAG_OPERATORS`, `YUZU_NON_COPYABLE`, `YUZU_NON_MOVEABLE`,
+  `CONCAT2`/`DO_CONCAT2`, padding macros and standard-library fallbacks.
+- Replace old idioms in touched code:
+  - `std::span`/`std::string_view` for borrowable views;
+  - `std::array` instead of C arrays;
+  - `<bit>`, `std::bit_cast`, `<concepts>`, `<ranges>`, scoped enums,
+    `constexpr`/`consteval` and `[[nodiscard]]`;
+  - `std::optional`/`std::expected` for explicit fallible returns;
+  - `std::jthread`/`std::stop_token` for stoppable workers;
+  - fmt/std::format layering instead of manual string building/snprintf;
+  - RAII/standard ownership instead of raw new/delete.
+- Remove obsolete polyfills and platform compatibility code after their last
+  users go away.
+- Consolidate exception/RTTI policy per layer instead of scattered
+  `-fno-exceptions`/`-fno-rtti` target flags.
+- Work leaf-first: `common` utilities → `shader_recompiler` → `video_core` →
+  `core` → frontends.
+- Add a ratchet-style static check for new function-like macros/C-style
+  patterns, plus scoped `clang-tidy` checks on leaf targets. Update
+  `docs/policies/Coding.mdx` and hooks/CI accordingly.
+
+**Exit:** new rules enforced, legacy helpers deleted file-by-file, no regression
+in tests/Amberlith/benchmarks.
+
+## Phase 6 — Branding and deletion pass
+
+- Rename remaining `src/yuzu`, `src/yuzu_cmd`, `YUZU_*` options/macros and target
+  names to Eglantine consistently (`eglantine`, `eglantine-cli`,
+  `eglantine-room`, etc.) with temporary compatibility aliases only where user
+  configs/scripts need them.
+- Delete dead options, docs, files, scripts and compatibility branches exposed by
+  earlier phases.
+- Regenerate profiles/baselines for the final Clang/C++26 build.
+
+**Exit:** one consistent brand and no obsolete toolchain/backend references.
+
+## Execution rules
+
+- One concern per branch/commit; keep builds green at every step.
+- Update docs in the same change as behavior/settings/commands/options.
+- Use `ROADMAP.md` phases as the order of work; do not start deferred
+  architecture work (frontend independence, legacy emulated-GPU removal, direct
+  GPU) without a separate recorded decision.
+- For every removal, prove the replacement path with build, tests and, for
+  graphics/NVN, Amberlith. For shader changes, include ucas output. For game
+  fixes, follow the project's `prove-fix` rules.
