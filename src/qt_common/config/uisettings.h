@@ -165,8 +165,6 @@ struct Values {
                                           false,
                                           static_cast<Settings::BasicSetting*>(nullptr),
                                           Settings::RestartRequirement::Emulator};
-    Setting<bool> gui_hide_backend_warning{linkage, false, "gui_hide_backend_warning",
-                                           Category::UiGeneral};
 #endif
 
     Setting<bool> enable_discord_presence{linkage, true, "enable_discord_presence", Category::Ui};
