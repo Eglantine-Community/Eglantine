@@ -15,7 +15,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRegion>
-#include <QStyle>
 #include <QWindow>
 
 #include "qt_common/config/uisettings.h"
@@ -81,10 +80,6 @@ protected:
             path.addRect(QRectF(rect()));
         }
         painter.fillPath(path, palette().color(QPalette::Window));
-        if (rounded) {
-            painter.setPen(QPen(palette().color(QPalette::Mid), 1));
-            painter.drawPath(path);
-        }
     }
 
 private:
@@ -202,6 +197,13 @@ void AttachRoundedBackground(QWidget* window) {
     background->lower();
 }
 
+void PrepareWindow(QWidget* window) {
+    if (window != nullptr && UsesClientSideRoundedCorners() &&
+        UISettings::values.custom_window_decoration.GetValue()) {
+        window->setAttribute(Qt::WA_TranslucentBackground, true);
+    }
+}
+
 void ApplyRoundedCorners(QWidget* window) {
     if (window == nullptr) {
         return;
@@ -273,6 +275,7 @@ bool WindowDecoration::CanDecorate(QWidget* window) const {
 
 void WindowDecoration::Decorate(QWidget* window) {
     window->setProperty(DecorationProperty, true);
+    WindowChrome::PrepareWindow(window);
     window->setWindowFlag(Qt::FramelessWindowHint, true);
 
     WindowChrome::AttachRoundedBackground(window);

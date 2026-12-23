@@ -11,6 +11,7 @@ class QEvent;
 namespace WindowChrome {
 bool HandleResizeEvent(QWidget* window, QEvent* event);
 void AttachRoundedBackground(QWidget* window);
+void PrepareWindow(QWidget* window);
 void ApplyRoundedCorners(QWidget* window);
 }
 

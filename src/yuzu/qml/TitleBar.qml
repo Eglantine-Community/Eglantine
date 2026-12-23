@@ -24,16 +24,6 @@ Item {
         color: theme.window
         topLeftRadius: titleBar.maximized ? 0 : 8
         topRightRadius: titleBar.maximized ? 0 : 8
-        border.width: 1
-        border.color: theme.mid
-    }
-
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: 1
-        color: theme.window
     }
 
     MouseArea {
