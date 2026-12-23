@@ -24,6 +24,11 @@ Item {
     readonly property bool importing: quickStart.importing
     readonly property bool profileValid: profileError.length === 0
 
+    function iconUrl(name) {
+        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(theme.text))
+                + "&rev=" + theme.revision;
+    }
+
     function indexFor(options, value) {
         for (let i = 0; i < options.length; ++i) {
             if (options[i].value === value) {
@@ -206,7 +211,7 @@ Item {
                                 Layout.preferredWidth: 14
                                 Layout.preferredHeight: 14
                                 sourceSize: Qt.size(width, height)
-                                source: "image://themeicon/" + modelData.icon + "?rev=" + theme.revision
+                                source: root.iconUrl(modelData.icon)
                             }
                             Text {
                                 Layout.fillWidth: true
@@ -242,7 +247,7 @@ Item {
                                     Layout.preferredWidth: 40
                                     Layout.preferredHeight: 40
                                     sourceSize: Qt.size(width, height)
-                                    source: "image://themeicon/sparkles?rev=" + theme.revision
+                                    source: root.iconUrl("sparkles")
                                 }
                                 ColumnLayout {
                                     Heading {
@@ -289,7 +294,7 @@ Item {
                                         Layout.preferredWidth: 16
                                         Layout.preferredHeight: 16
                                         sourceSize: Qt.size(width, height)
-                                        source: "image://themeicon/" + modelData.icon + "?rev=" + theme.revision
+                                        source: root.iconUrl(modelData.icon)
                                     }
                                     Body {
                                         text: modelData.text
@@ -698,7 +703,7 @@ Item {
                                 Layout.preferredWidth: 28
                                 Layout.preferredHeight: 28
                                 sourceSize: Qt.size(width, height)
-                                source: "image://themeicon/checked?rev=" + theme.revision
+                                source: root.iconUrl("checked")
                             }
                             Heading {
                                 text: qsTr("You're all set")
