@@ -677,8 +677,8 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
         return full(FullDraw::NoCandidate);
     }
     const auto& draw_state = maxwell3d->draw_manager.draw_state;
-    if (is_indirect || generated || draw.is_indexed != is_indexed ||
-        draw.maxwell3d != maxwell3d || draw.topology != draw_state.topology ||
+    if (is_indirect || generated || draw.maxwell3d != maxwell3d ||
+        draw.topology != draw_state.topology ||
         !draw_state.inline_index_draw_indexes.empty() ||
         frame_dump.Capturing() || RecordingSampledTextures() ||
         VideoCommon::ResourceTrace::Sampling()) {
