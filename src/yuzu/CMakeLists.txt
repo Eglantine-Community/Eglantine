@@ -97,6 +97,7 @@ add_executable(yuzu
     qml/ConfigureRam.qml
     qml/ConfigureShaders.qml
     qml/ConfigureSystem.qml
+    qml/ConfigureUi.qml
     qml/ConfigureWeb.qml
     qml/PerformanceFeatureRow.qml
     qml/PerformanceVendorPage.qml
@@ -166,7 +167,6 @@ add_executable(yuzu
     configuration/configure_touch_widget.h
     configuration/configure_ui.cpp
     configuration/configure_ui.h
-    configuration/configure_ui.ui
     configuration/configure_hd_rumble.cpp
     configuration/configure_hd_rumble.h
     configuration/configure_vibration.cpp
