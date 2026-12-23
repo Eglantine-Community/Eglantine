@@ -434,6 +434,9 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
 #ifdef __unix__
     INSERT(UISettings, gui_force_x11, tr("Force X11 as Graphics Backend"), QString());
 #endif
+    INSERT(UISettings, check_legacy_paths, tr("Check legacy paths for user data"),
+           tr("Looks for saves and settings from older Eglantine installations when migrating "
+              "user data."));
 
 
 
