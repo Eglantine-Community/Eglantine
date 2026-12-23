@@ -24,6 +24,20 @@ When the user asks, you may create local commits, open pull requests, or file is
 - Use `.claude/skills/delete-comment/SKILL.md` when auditing or deleting existing comments.
 - HLE behaviour taken from Switchbrew or libnx is indexed in `docs/developer/switchbrew.mdx`. Look there before searching the web, and add an entry when new code relies on Switchbrew.
 
+## ScarletNX references
+
+Use these as the primary Switch 2/NX2 HLE references before adding or changing hooks. Check the linked family page for the hook's status and `xspe` source location; the pages are generated from a pinned `xspe` commit, so verify current upstream status when it matters.
+
+- SVCs (`svc #imm`): [horizon SVC hooks](https://scarletnx.github.io/manual/xspe-hooks/horizon-svc/svc.html).
+- NVN functions by family: [horizon NVN hooks](https://scarletnx.github.io/manual/xspe-hooks/horizon-nvn/).
+- NN/SDK/C-library functions by family: [horizon NN hooks](https://scarletnx.github.io/manual/xspe-hooks/horizon-nn/).
+
+## GPU and shader references
+
+- [ScarletNX driver bugs](https://scarletnx.github.io/manual/driver-bugs/) is the working driver-bug and extension-ban list, combining manual Eden findings with ScarletNX/Claudio findings. Check it before enabling a Vulkan extension or feature, changing device feature selection, or adding a driver workaround. Preserve the listed driver/version range, retest case, and override setting when acting on an entry.
+- [NVIDIA Windows WDDM and private escape ABI](https://github.com/nvdriver/nvdriver-windows/blob/177706e14b54c97f4031c9c4fc9e92f5b670ed4f/src/common/abi/src/wddm.rs#L157) contains reverse-engineered `NvAdminDevice`/escape wire constants and layouts for NVIDIA Windows drivers. Use it for Windows NVIDIA direct-GPU or driver-ABI work; treat versioned layouts as specific to the recorded driver until verified on the target driver.
+- Every generated SPIR-V shader you create or change must be run through [ucas](https://github.com/scarletnx/ucas) before the change is called validated. Use its `simplify`/`spirv_simplify` workflow on the generated SPIR-V assembly (see its README and skill) and report the result. Quote the statement that ran and the proof kind; a sampled result is evidence, not proof.
+
 ## Fixed means proven
 
 - Do not call a game bug fixed because the log is clean, the tests pass or one screenshot looks right. Follow `.claude/skills/prove-fix/SKILL.md` and give the verdict of `tools/nx2/prove_fix.py` with its GPU, driver and OS. Without one, say "untested" or "could not reproduce".
