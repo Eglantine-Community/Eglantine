@@ -7,14 +7,17 @@ import QtQuick.Controls.Basic as C
 Item {
     id: root
 
-    property int revision: 0
-
     signal minimizeRequested()
     signal maximizeRequested()
     signal closeRequested()
     signal moveRequested()
 
     implicitHeight: Math.max(30, theme.fontSize + 18)
+
+    function iconUrl(name) {
+        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(theme.text))
+                + "&rev=" + theme.revision;
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -45,7 +48,7 @@ Item {
             width: 16
             height: 16
             sourceSize: Qt.size(width, height)
-            source: titleBar.hasWindowIcon ? "image://themeicon/window-icon?rev=" + root.revision : ""
+            source: titleBar.hasWindowIcon ? "image://themeicon/window-icon?rev=" + theme.revision : ""
             visible: status === Image.Ready
         }
 
@@ -87,7 +90,7 @@ Item {
                     width: 16
                     height: 16
                     sourceSize: Qt.size(width, height)
-                    source: "image://themeicon/" + button.glyph + "?rev=" + root.revision
+                    source: root.iconUrl(button.glyph)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                 }

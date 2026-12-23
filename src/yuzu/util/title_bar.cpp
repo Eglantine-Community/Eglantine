@@ -87,9 +87,6 @@ TitleBar::TitleBar(QWidget* window, QWidget* parent)
 
 void TitleBar::RefreshTheme() {
     theme_->Update(qApp->palette());
-    if (QQuickItem* root = rootObject()) {
-        root->setProperty("revision", root->property("revision").toInt() + 1);
-    }
 }
 
 bool TitleBar::eventFilter(QObject* watched, QEvent* event) {
