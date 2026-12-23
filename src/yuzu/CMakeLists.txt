@@ -270,7 +270,6 @@ add_executable(yuzu
 
     yuzu.qrc
     yuzu.rc
-    migration_dialog.h migration_dialog.cpp
     nup_dialogs.h nup_dialogs.cpp
     music_extract_dialog.h music_extract_dialog.cpp
     shader_warm_dialog.h shader_warm_dialog.cpp
@@ -578,6 +577,13 @@ if (TARGET eglantine_nxformat)
     endif()
 endif()
 create_target_directory_groups(yuzu)
+
+if (YUZU_TESTS)
+    add_test(NAME eglantine-launch-info
+             COMMAND ${CMAKE_COMMAND}
+                     -DEGLANTINE=$<TARGET_FILE:yuzu>
+                     -P ${CMAKE_SOURCE_DIR}/src/tests/qt_launch_info/check.cmake)
+endif()
 
 if (YUZU_QT_UI_TESTS)
     add_executable(qt-ui-tests

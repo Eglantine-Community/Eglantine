@@ -19,6 +19,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QQuickWidget>
 #include <QStringList>
@@ -30,6 +31,7 @@
 #include <QVariant>
 #include <QVariantMap>
 #include <QVBoxLayout>
+#include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -263,6 +265,16 @@ std::string State::Fingerprint() const {
         fingerprint += '\n';
     }
     return fingerprint;
+}
+
+bool State::CreateSwitchFile() {
+    const auto path = SwitchFilePath();
+    std::error_code error;
+    if (std::filesystem::exists(path, error)) {
+        return true;
+    }
+    std::filesystem::create_directories(path.parent_path(), error);
+    return std::ofstream{path, std::ios::app}.good();
 }
 
 void State::Apply() const {

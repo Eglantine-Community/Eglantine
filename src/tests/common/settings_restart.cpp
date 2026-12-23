@@ -35,8 +35,8 @@ TEST_CASE("Restart requirements classify settings by restart scope", "[settings]
     CHECK(settings->gpu_accuracy.Restart() == RestartRequirement::None);
     CHECK(settings->log_filter.Restart() == RestartRequirement::None);
     CHECK(settings->enable_mcp_server.Restart() == RestartRequirement::None);
-    CHECK(settings->mcp_bind_address.Restart() == RestartRequirement::None);
     CHECK(settings->mcp_port.Restart() == RestartRequirement::None);
+    CHECK(settings->mcp_address.Restart() == RestartRequirement::None);
 
     CHECK(settings->private_driver_shader_cache.Restart() == RestartRequirement::Emulator);
     CHECK(settings->driver_shader_cache_size.Restart() == RestartRequirement::Emulator);

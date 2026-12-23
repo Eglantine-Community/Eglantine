@@ -31,6 +31,7 @@
 #include "core/hle/service/nx2_frame_interval_driver.h"
 #include "core/hle/service/nx2_oot_time.h"
 #include "core/perf_stats.h"
+#include "video_core/nx2_spikes.h"
 
 namespace Core::NvnHle::Hle {
 namespace {
@@ -752,6 +753,7 @@ void nvnQueuePresentTexture(Call& c) {
             Common::FrameStats::Cause::GuestPace,
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(paced - entered).count()));
         Common::FrameStats::OnPresent(entered);
+        VideoCommon::Nx2Spikes::OnPresent(entered, entered, entered, paced);
         Common::DiagRequest::Poll(entered);
         Core::PerfStats& perf = c.system->GetPerfStats();
         perf.EndSystemFrame();

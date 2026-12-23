@@ -192,6 +192,17 @@ TEST_CASE("NVN short Mario Kart queues can feed a pending fence earlier", "[nvn]
     CHECK(BusySubmitDelayUs(false, 4) == 4000);
 }
 
+TEST_CASE("NVN an idle GPU gets the next piece sooner", "[nvn][mkw]") {
+    using Vulkan::Nvn::IdleSubmitDue;
+    CHECK_FALSE(IdleSubmitDue(1999, 2000, false, false));
+    CHECK(IdleSubmitDue(2000, 2000, false, false));
+    CHECK_FALSE(IdleSubmitDue(2999, 2000, true, false));
+    CHECK(IdleSubmitDue(3000, 2000, true, false));
+    CHECK_FALSE(IdleSubmitDue(2999, 2000, false, true));
+    CHECK(IdleSubmitDue(3000, 2000, false, true));
+    CHECK_FALSE(IdleSubmitDue(100000, 0, false, false));
+}
+
 TEST_CASE("NVN early submits maintain overlap without frequent splits of passes and shadows",
           "[nvn][mkw]") {
     using Vulkan::Nvn::CoalescedEarlySubmitDue;

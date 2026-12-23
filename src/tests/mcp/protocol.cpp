@@ -162,6 +162,19 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
     REQUIRE_FALSE(Protocol::IsAllowedHost("192.168.1.5:6544", "127.0.0.1"));
     REQUIRE_FALSE(Protocol::IsAllowedOrigin("http://192.168.1.5:6544", "127.0.0.1"));
 
+    options.allow_remote_hosts = true;
+    Protocol remote{registry, options, {}};
+    req.headers["host"] = "192.168.1.20:6544";
+    REQUIRE(p.Handle(req).status == 403);
+    REQUIRE(remote.Handle(req).status == 200);
+    req.headers["origin"] = "http://evil.example";
+    REQUIRE(remote.Handle(req).status == 403);
+    req.headers.erase("origin");
+    req.headers.erase("authorization");
+    REQUIRE(remote.Handle(req).status == 401);
+    req.headers["authorization"] = "Bearer secret";
+    req.headers["host"] = "127.0.0.1:6544";
+
     HttpRequest get = req;
     get.method = "GET";
     REQUIRE(p.Handle(get).status == 405);
@@ -411,4 +424,18 @@ TEST_CASE("MCP env_switches only lists the emulator's own variables", "[mcp]") {
     REQUIRE(env->handler(ctx, json{{"prefix", ""}}).is_error);
     REQUIRE(env->handler(ctx, json{{"prefix", "PATH"}}).is_error);
     REQUIRE_FALSE(env->handler(ctx, json{{"prefix", "EDEN_NX2_"}}).is_error);
+}
+
+TEST_CASE("MCP listening addresses", "[mcp]") {
+    for (const char* address : {"127.0.0.1", "127.1.2.3", "::1", "localhost"}) {
+        CHECK(IsLoopbackAddress(address));
+    }
+    for (const char* address : {"", "0.0.0.0", "::", "192.168.1.20", "127.0.0.1.evil.example",
+                                "127.0.0", "127.0.0.256", "127.0.0.1.", "example.com"}) {
+        CHECK_FALSE(IsLoopbackAddress(address));
+    }
+    CHECK(EndpointUrl("127.0.0.1", 6544, "/mcp") == "http://127.0.0.1:6544/mcp");
+    CHECK(EndpointUrl("0.0.0.0", 6544, "/mcp") == "http://127.0.0.1:6544/mcp");
+    CHECK(EndpointUrl("::", 7000, "/") == "http://[::1]:7000/");
+    CHECK(EndpointUrl("192.168.1.20", 6544, "/") == "http://192.168.1.20:6544/");
 }

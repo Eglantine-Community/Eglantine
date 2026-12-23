@@ -200,6 +200,7 @@ struct Values {
                                        Specialization::Scalar | Specialization::Percentage,
                                        true,
                                        true};
+    SwitchableSetting<bool> low_audio_latency{linkage, false, "low_audio_latency", Category::Audio};
     Setting<bool, false> audio_muted{
                                      linkage, false, "audio_muted", Category::Audio, Specialization::Default, true, true};
     Setting<bool, false> dump_audio_commands{
@@ -413,6 +414,13 @@ struct Values {
                                                     Specialization::Default,
                                                     true,
                                                     true};
+    SwitchableSetting<Upscaler> upscaler{linkage,
+                                         Upscaler::Auto,
+                                         "upscaler",
+                                         Category::Renderer,
+                                         Specialization::Default,
+                                         true,
+                                         true};
     SwitchableSetting<int, true> fsr_sharpening_slider{linkage,
 #ifdef __ANDROID__
                                                        0,
@@ -1057,6 +1065,15 @@ struct Values {
                           false,
                           nullptr,
                           RestartRequirement::None};
+    Setting<std::string> mcp_address{linkage,
+                                     std::string{"127.0.0.1"},
+                                     "mcp_address",
+                                     Category::Debugging,
+                                     Specialization::Default,
+                                     true,
+                                     false,
+                                     nullptr,
+                                     RestartRequirement::None};
     Setting<bool> mcp_allow_writes{linkage,
                                    false,
                                    "mcp_allow_writes",
@@ -1075,15 +1092,6 @@ struct Values {
                                    false,
                                    nullptr,
                                    RestartRequirement::None};
-    Setting<std::string> mcp_bind_address{linkage,
-                                          std::string{"127.0.0.1"},
-                                          "mcp_bind_address",
-                                          Category::Debugging,
-                                          Specialization::Default,
-                                          true,
-                                          false,
-                                          nullptr,
-                                          RestartRequirement::None};
     Setting<bool> mcp_debug_server{linkage, false, "mcp_debug_server", Category::Debugging};
     Setting<u16> mcp_debug_server_port{linkage, 6545, "mcp_debug_server_port",
                                        Category::Debugging};

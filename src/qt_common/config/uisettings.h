@@ -16,6 +16,7 @@
 #include <vector>
 #include <QByteArray>
 #include <QMetaType>
+#include <QPalette>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -112,6 +113,7 @@ struct Values {
                                                            true};
 
     Setting<bool> first_start{linkage, true, "firstStart", Category::Ui};
+    Setting<bool> quickstart_completed{linkage, true, "quickstart_completed", Category::UiGeneral};
     std::set<u64> skipped_recommended_settings;
     Setting<bool> pause_when_in_background{linkage,
                                            false,
@@ -143,7 +145,6 @@ struct Values {
 
     Setting<bool> check_for_updates{linkage, true, "check_for_updates", Category::UiGeneral};
 
-    Setting<bool> quickstart_completed{linkage, true, "quickstart_completed", Category::UiGeneral};
 
     Setting<Settings::UpdateChannel> update_channel{linkage, Settings::UpdateChannel::Unset,
                                                     "update_channel", Category::UiGeneral};

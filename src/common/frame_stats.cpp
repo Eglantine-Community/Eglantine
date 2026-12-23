@@ -26,6 +26,25 @@ const char* Env() {
                                                                                               : value;
 }
 
+double NanosecondsPerTick() {
+#if defined(__x86_64__) || defined(_M_X64)
+    if (Env() == nullptr) {
+        return 0.0;
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    const u64 first = Detail::Ticks();
+    auto now = begin;
+    while (now - begin < std::chrono::milliseconds{20}) {
+        now = std::chrono::steady_clock::now();
+    }
+    const u64 last = Detail::Ticks();
+    return std::chrono::duration<double, std::nano>(now - begin).count() /
+           static_cast<double>(last - first);
+#else
+    return 1.0;
+#endif
+}
+
 constexpr size_t CauseCount = static_cast<size_t>(Cause::Count);
 constexpr u32 WindowPresents = 600;
 
@@ -109,6 +128,7 @@ void FlushWindow(State& state) {
 namespace Detail {
 std::atomic<u64> g_present_count{};
 const bool g_enabled = Env() != nullptr;
+const double g_ns_per_tick = NanosecondsPerTick();
 std::array<std::atomic<u64>, CauseCount> g_stall_ns{};
 }
 

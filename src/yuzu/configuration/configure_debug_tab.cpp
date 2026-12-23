@@ -49,7 +49,7 @@ ConfigureDebugTab::ConfigureDebugTab(const Core::System& system_, QWidget* paren
     show_reset_renhdrum_ = InputCommon::IsRenHDrumBuilt();
     reset_renhdrum_enabled_ = Settings::values.hd_rumble_warn_count.GetValue() != 0;
     mcp_enabled_ = Settings::values.enable_mcp_server.GetValue();
-    mcp_bind_address_ = QString::fromStdString(Settings::values.mcp_bind_address.GetValue());
+    mcp_bind_address_ = QString::fromStdString(Settings::values.mcp_address.GetValue());
     mcp_port_ = Settings::values.mcp_port.GetValue();
     mcp_allow_writes_ = Settings::values.mcp_allow_writes.GetValue();
     mcp_token_ = QString::fromStdString(Settings::values.mcp_token.GetValue());
@@ -263,7 +263,7 @@ void ConfigureDebugTab::ApplyConfiguration() {
 
 #ifdef YUZU_ENABLE_MCP
     Settings::values.enable_mcp_server = mcp_enabled_;
-    Settings::values.mcp_bind_address = ListenAddress(mcp_bind_address_).toStdString();
+    Settings::values.mcp_address = ListenAddress(mcp_bind_address_).toStdString();
     Settings::values.mcp_port = static_cast<u16>(mcp_port_);
     Settings::values.mcp_allow_writes = mcp_allow_writes_;
     Settings::values.mcp_token = mcp_token_.toStdString();

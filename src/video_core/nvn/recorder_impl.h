@@ -379,6 +379,8 @@ struct DeviceObject : Object {};
 struct QueueObject : Object {
     u32 index = 0;
     std::atomic<u64> last_seq{0};
+    size_t last_expanded_words = 4096;
+    u64 expand_submit_count = 0;
 };
 
 struct MemoryPoolObject : SinkObject {
@@ -580,9 +582,9 @@ private:
     }
 
     struct Spare {
+        static constexpr size_t Limit = 3;
         std::mutex mutex;
-        std::unique_ptr<std::vector<u64>> table;
-        u64 revision = 0;
+        std::vector<std::pair<u64, std::unique_ptr<std::vector<u64>>>> tables;
     };
     std::shared_ptr<Spare> spare{std::make_shared<Spare>()};
     std::shared_ptr<const std::vector<u64>> snapshot;
@@ -694,6 +696,7 @@ struct Recorder::Impl {
 
     std::atomic<UniformSnapshotMode> uniform_snapshot{UniformSnapshotMode::Off};
     std::atomic<bool> batch_command_copies{false};
+    std::atomic<bool> list_waits_recorded{false};
     u64 binding_queues{};
     UniformSnapshotPools snapshot_pools;
     UniformSnapshotCpuPages snapshot_cpu;
@@ -701,8 +704,9 @@ struct Recorder::Impl {
     UniformSnapshotTotals snapshot_totals;
     u64 snapshot_submissions = 0;
     u64 snapshot_ns = 0;
-    size_t last_expanded_words = 4096;
-    u64 expand_submit_count = 0;
+    std::array<u64, 1024> expanded_refs{};
+    u64 collect_ns = 0;
+    void AppendRefsLocked(std::vector<u64>& refs, const std::vector<u64>& added);
     std::chrono::steady_clock::time_point snapshot_log_time{};
     void CaptureUniformsLocked(Submission& submission);
 
@@ -719,6 +723,7 @@ struct Recorder::Impl {
     std::map<u64, ListEntry> lists;
     Common::unordered_map<u64, ListLookup> lists_by_handle;
     const std::shared_ptr<RecordedWordPool> recorded_word_pool;
+    const std::shared_ptr<RecordedWordPool> expanded_word_pool;
     std::map<u64, u64> synthetic_lru;
     u64 lru_clock = 0;
     u64 synthetic_count = 0;
@@ -759,9 +764,9 @@ struct Recorder::Impl {
     u64 AnonymousSamplerSerial(const SamplerDesc& desc);
 
     [[nodiscard]] ListLookup FindListLocked(u64 handle, u64 presents);
-    bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
+    bool ExpandLocked(const ListLookup& lookup, std::vector<u64>& out, std::vector<Action>& actions,
                       std::vector<u64>& refs, u32 depth, u64 presents,
-                      UniformBindingCollector* uniforms);
+                      UniformBindingCollector* uniforms, size_t expected_words);
     void ResolveDeferred(u64* record);
     u64 FinishSubmitLocked(QueueObject& queue, Submission&& submission,
                            std::vector<Action>&& actions, std::vector<u64>&& refs);

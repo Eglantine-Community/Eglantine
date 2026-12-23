@@ -9,6 +9,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <new>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -767,7 +768,7 @@ public:
     }
     void HostSubmitUploadPiece() override {
         SubmitPiece(false);
-        impl.FlushSubmitBatch();
+        impl.FlushSubmitBatchAsync();
         ++early_pieces;
         impl.stats.early_submits.fetch_add(1, std::memory_order_relaxed);
         if (Debug::Timeline()) {
@@ -1116,8 +1117,12 @@ void Recorder::EndSegment(bool flush_shadows) {
         const u32 end = flight.gpu_prof->StampSegment(segment.cmd);
         flight.gpu_prof->Add(segment.prof_begin, end, GpuProf::Tag{.kind = GpuProf::Kind::Segment});
     }
-    CommandStream::Drain();
-    segment.cmd.End();
+    if (impl.async_submit && CommandStream::Active() && &command_dispatch != &impl.dld) {
+        impl.DeferEndCommandBuffer(segment.raw);
+    } else {
+        CommandStream::Drain();
+        segment.cmd.End();
+    }
     segment.ended = true;
     in_segment_end = false;
 }
@@ -1151,6 +1156,8 @@ void Recorder::Abort() {
             segment.ended = true;
         }
     }
+    CommandStream::Drain();
+    void(impl.SettleDeferredSubmits());
     std::erase_if(impl.submit_batch.entries,
                   [&](const Context::Impl::SubmitBatch::Entry& e) { return e.flight_seq == flight.seq; });
     if (std::ranges::none_of(impl.submit_batch.entries,
@@ -6624,7 +6631,7 @@ void Recorder::Suspend() {
         SubmitAtEventWait(entries.size(), impl.gpu_submitted_seq.load(std::memory_order_relaxed),
                           impl.gpu_completed_seq.load(std::memory_order_relaxed)) &&
         std::ranges::any_of(entries, [](const auto& entry) { return entry.has_gpu_work; })) {
-        impl.FlushSubmitBatch();
+        impl.FlushSubmitBatchAsync();
     }
     if (Debug::Timeline()) {
         Debug::TimelineEvent("event_wait", flight.seq);
@@ -8540,7 +8547,7 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     if (impl.submit_batch.batching && binary_signals.empty() && !impl.submit_batch.entries.empty()) {
         impl.submit_batch.marks.push_back({&flight, *queue.timeline, segments.back().signal_value});
         if (has_sync_fence && impl.mario_kart_world) {
-            impl.FlushSubmitBatch();
+            impl.FlushSubmitBatchAsync();
         }
     } else {
         impl.MarkSubmitted(flight, *queue.timeline, segments.back().signal_value);
@@ -8715,6 +8722,10 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
     if (count != 0) {
         impl.last_replay_submit_semaphore = *queue.timeline;
         impl.last_replay_submit_value = segments.back().signal_value;
+        impl.gpu_idle_seen = false;
+        if (Debug::Timeline()) {
+            Debug::TimelineEvent("submit", flight.seq, fmt::format("cmds={}", count));
+        }
     }
     if (impl.options.on_queue_submit) {
         impl.options.on_queue_submit();
@@ -8773,6 +8784,8 @@ void Recorder::MaybeSubmitEarly() {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
+    const u64 idle_us =
+        impl.mario_kart_world && impl.mkw_coalesce_early_submit ? impl.early_idle_us : 0;
     if (ready != std::chrono::steady_clock::time_point{}) {
         const auto age = std::chrono::duration_cast<std::chrono::microseconds>(now - ready);
         const u64 submitted = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
@@ -8782,9 +8795,10 @@ void Recorder::MaybeSubmitEarly() {
             impl.device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY) {
             interval = (std::min<u64>)(interval, 2ULL * config.early_first_us);
         }
-        if (ReadyBatchDue(static_cast<u64>(age.count()), submitted, completed,
-                          config.early_first_us, interval)) {
-            impl.FlushSubmitBatch();
+        const u64 age_us = static_cast<u64>(age.count());
+        if (ReadyBatchDue(age_us, submitted, completed, config.early_first_us, interval) ||
+            (idle_us != 0 && age_us >= config.early_first_us && impl.ReplayGpuIdle(now))) {
+            impl.FlushSubmitBatchAsync();
             return;
         }
     }
@@ -8794,7 +8808,10 @@ void Recorder::MaybeSubmitEarly() {
     const u64 elapsed = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::microseconds>(now - piece_start).count());
     const u64 normal_us = early_pieces == 0 ? config.early_first_us : config.early_interval_us;
-    if (impl.mkw_coalesce_early_submit) {
+    const bool idle_split =
+        IdleSubmitDue(elapsed, idle_us, draw.PassOpen(), draw.HasShadows()) &&
+        impl.ReplayGpuIdle(now);
+    if (!idle_split && impl.mkw_coalesce_early_submit) {
         const u64 done = impl.gpu_completed_seq.load(std::memory_order_relaxed);
         const u64 busy_until = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
         if (done < busy_until && busy_until < flight.seq &&
@@ -8805,7 +8822,7 @@ void Recorder::MaybeSubmitEarly() {
                                      draw.PassOpen(), draw.HasShadows())) {
             return;
         }
-    } else {
+    } else if (!idle_split) {
         if (elapsed < normal_us) {
             return;
         }
@@ -8814,11 +8831,11 @@ void Recorder::MaybeSubmitEarly() {
         }
     }
     SubmitPiece(false);
-    impl.FlushSubmitBatch();
+    impl.FlushSubmitBatchAsync();
     ++early_pieces;
     impl.stats.early_submits.fetch_add(1, std::memory_order_relaxed);
     if (Debug::Timeline()) {
-        Debug::TimelineEvent("piece", flight.seq);
+        Debug::TimelineEvent("piece", flight.seq, idle_split ? "idle" : "");
     }
 }
 
@@ -8845,6 +8862,14 @@ public:
         if (submission.uniform_snapshot) {
             impl.uniform_snapshots.Leave(submission.seq,
                                          submission.uniform_snapshot->completed_seq);
+        }
+        if (impl.async_release && CommandStream::Active()) {
+            if (auto* const released = new (std::nothrow) VC::Submission{std::move(submission)}) {
+                CommandStream::Defer(
+                    [](void* object, void*) { delete static_cast<VC::Submission*>(object); },
+                    released, nullptr);
+                CommandStream::Kick();
+            }
         }
     }
 
@@ -8998,124 +9023,128 @@ bool Context::Impl::CanRestoreFrom(const Storage& source, const Storage& target)
     return PlanOverlapCopy(source, target, plan) && plan.covers_whole_destination;
 }
 
-void Context::Impl::FlushSubmitBatch() {
-    CommandStream::Drain();
-    if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
-        return;
-    }
+std::unique_ptr<Context::Impl::SubmitJob> Context::Impl::TakeSubmitBatch() {
+    auto job = std::make_unique<SubmitJob>();
     submit_batch.ready_since = {};
-    auto entries = std::move(submit_batch.entries);
-    auto marks = std::move(submit_batch.marks);
+    job->entries = std::move(submit_batch.entries);
+    job->marks = std::move(submit_batch.marks);
+    job->prior_semaphore = last_replay_submit_semaphore;
+    job->prior_value = last_replay_submit_value;
     submit_batch.entries.clear();
     submit_batch.marks.clear();
-    try {
-        if (!entries.empty()) {
-            std::vector<VkCommandBuffer> all_cmds;
-            all_cmds.reserve(entries.size());
-            std::vector<VkSubmitInfo> submits;
-            submits.reserve(entries.size());
-            const auto [sparse_wait, sparse_value] = SparseSubmitWait();
-            u64 max_seq = 0;
-            size_t first = 0;
-            while (first < entries.size()) {
-                size_t last = first;
-                max_seq = (std::max)(max_seq, entries[first].flight_seq);
-                all_cmds.push_back(entries[first].cmd);
-                while (last + 1 < entries.size()) {
-                    const SubmitBatch::Entry& prev = entries[last];
-                    const SubmitBatch::Entry& next = entries[last + 1];
-                    if (prev.queue_timeline == next.queue_timeline && prev.signal_count == 1 &&
-                        next.wait_semaphores.empty() &&
-                        next.queue_signal_value >= prev.queue_signal_value) {
-                        ++last;
-                        max_seq = (std::max)(max_seq, next.flight_seq);
-                        all_cmds.push_back(next.cmd);
-                    } else {
-                        break;
-                    }
-                }
-                SubmitBatch::Entry& head = entries[first];
-                const SubmitBatch::Entry& tail = entries[last];
-                if (sparse_wait != VK_NULL_HANDLE) {
-                    head.wait_semaphores.push_back(sparse_wait);
-                    head.wait_values.push_back(sparse_value);
-                    head.wait_stages.push_back(ALL_STAGES);
-                }
-                head.timeline = {
-                    .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
-                    .pNext = nullptr,
-                    .waitSemaphoreValueCount = static_cast<u32>(head.wait_values.size()),
-                    .pWaitSemaphoreValues = head.wait_values.data(),
-                    .signalSemaphoreValueCount = tail.signal_count,
-                    .pSignalSemaphoreValues = tail.signal_values.data(),
-                };
-                submits.push_back(VkSubmitInfo{
-                    .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                    .pNext = &head.timeline,
-                    .waitSemaphoreCount = static_cast<u32>(head.wait_semaphores.size()),
-                    .pWaitSemaphores = head.wait_semaphores.data(),
-                    .pWaitDstStageMask = head.wait_stages.data(),
-                    .commandBufferCount = static_cast<u32>(last - first + 1),
-                    .pCommandBuffers = &all_cmds[first],
-                    .signalSemaphoreCount = tail.signal_count,
-                    .pSignalSemaphores = tail.signals.data(),
-                });
-                first = last + 1;
-            }
-            {
-                const Common::FrameStats::Scope submit_stall{
-                    Common::FrameStats::Cause::QueueSubmit};
-                std::scoped_lock lock{submit_mutex};
-                VkResult result = queue.Submit(submits);
-                if (const u64 from = options.simulate_device_loss_from_seq;
-                    from != 0 && max_seq >= from) {
-                    result = VK_ERROR_DEVICE_LOST;
-                }
-                if (result == VK_ERROR_DEVICE_LOST) {
-                    NoteDeviceLost("queue submit");
-                }
-                vk::Check(result);
-            }
-            u64 max_gpu_seq = 0;
-            for (const SubmitBatch::Entry& entry : entries) {
-                if (entry.flight) {
-                    entry.flight->gpu_submitted_value =
-                        (std::max)(entry.flight->gpu_submitted_value, entry.queue_signal_value);
-                }
-                if (entry.has_gpu_work) {
-                    max_gpu_seq = (std::max)(max_gpu_seq, entry.flight_seq);
-                }
-            }
-            if (max_gpu_seq != 0) {
-                u64 cur = gpu_submitted_seq.load(std::memory_order_relaxed);
-                while (cur < max_gpu_seq && !gpu_submitted_seq.compare_exchange_weak(
-                                                cur, max_gpu_seq, std::memory_order_release,
-                                                std::memory_order_relaxed)) {
-                }
-            }
-            last_replay_submit_semaphore = entries.back().queue_timeline;
-            last_replay_submit_value = entries.back().queue_signal_value;
-            if (options.on_queue_submit) {
-                options.on_queue_submit();
-            }
-        }
-    } catch (...) {
-        for (const SubmitBatch::Entry& entry : entries) {
-            if (entry.flight) {
-                entry.flight->failed = true;
-            }
-        }
-        for (const SubmitBatch::Mark& mark : marks) {
-            if (mark.flight) {
-                FailFlight(*mark.flight);
-            }
-        }
-        throw;
+    return job;
+}
+
+void Context::Impl::PrepareSubmitJob(SubmitJob& job) {
+    if (job.entries.empty()) {
+        return;
     }
-    if (!marks.empty()) {
+    auto& entries = job.entries;
+    job.cmds.reserve(entries.size());
+    job.submits.reserve(entries.size());
+    const auto [sparse_wait, sparse_value] = SparseSubmitWait();
+    size_t first = 0;
+    while (first < entries.size()) {
+        size_t last = first;
+        job.cmds.push_back(entries[first].cmd);
+        while (last + 1 < entries.size()) {
+            const SubmitBatch::Entry& prev = entries[last];
+            const SubmitBatch::Entry& next = entries[last + 1];
+            if (prev.queue_timeline == next.queue_timeline && prev.signal_count == 1 &&
+                next.wait_semaphores.empty() &&
+                next.queue_signal_value >= prev.queue_signal_value) {
+                ++last;
+                job.cmds.push_back(next.cmd);
+            } else {
+                break;
+            }
+        }
+        SubmitBatch::Entry& head = entries[first];
+        const SubmitBatch::Entry& tail = entries[last];
+        if (sparse_wait != VK_NULL_HANDLE) {
+            head.wait_semaphores.push_back(sparse_wait);
+            head.wait_values.push_back(sparse_value);
+            head.wait_stages.push_back(ALL_STAGES);
+        }
+        head.timeline = {
+            .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .waitSemaphoreValueCount = static_cast<u32>(head.wait_values.size()),
+            .pWaitSemaphoreValues = head.wait_values.data(),
+            .signalSemaphoreValueCount = tail.signal_count,
+            .pSignalSemaphoreValues = tail.signal_values.data(),
+        };
+        job.submits.push_back(VkSubmitInfo{
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .pNext = &head.timeline,
+            .waitSemaphoreCount = static_cast<u32>(head.wait_semaphores.size()),
+            .pWaitSemaphores = head.wait_semaphores.data(),
+            .pWaitDstStageMask = head.wait_stages.data(),
+            .commandBufferCount = static_cast<u32>(last - first + 1),
+            .pCommandBuffers = &job.cmds[first],
+            .signalSemaphoreCount = tail.signal_count,
+            .pSignalSemaphores = tail.signals.data(),
+        });
+        first = last + 1;
+    }
+    last_replay_submit_semaphore = entries.back().queue_timeline;
+    last_replay_submit_value = entries.back().queue_signal_value;
+    gpu_idle_seen = false;
+}
+
+void Context::Impl::RestoreLastSubmit(const SubmitJob& job) {
+    last_replay_submit_semaphore = job.prior_semaphore;
+    last_replay_submit_value = job.prior_value;
+    gpu_idle_seen = false;
+}
+
+void Context::Impl::RunSubmitJob(SubmitJob& job) {
+    if (!job.entries.empty()) {
+        u64 max_seq = 0;
+        u64 max_gpu_seq = 0;
+        for (const SubmitBatch::Entry& entry : job.entries) {
+            max_seq = (std::max)(max_seq, entry.flight_seq);
+            if (entry.has_gpu_work) {
+                max_gpu_seq = (std::max)(max_gpu_seq, entry.flight_seq);
+            }
+        }
+        {
+            const Common::FrameStats::Scope submit_stall{Common::FrameStats::Cause::QueueSubmit};
+            std::scoped_lock lock{submit_mutex};
+            VkResult result = queue.Submit(job.submits);
+            if (const u64 from = options.simulate_device_loss_from_seq;
+                from != 0 && max_seq >= from) {
+                result = VK_ERROR_DEVICE_LOST;
+            }
+            if (result == VK_ERROR_DEVICE_LOST) {
+                NoteDeviceLost("queue submit");
+            }
+            vk::Check(result);
+        }
+        for (const SubmitBatch::Entry& entry : job.entries) {
+            if (entry.flight) {
+                entry.flight->gpu_submitted_value =
+                    (std::max)(entry.flight->gpu_submitted_value, entry.queue_signal_value);
+            }
+        }
+        if (max_gpu_seq != 0) {
+            u64 cur = gpu_submitted_seq.load(std::memory_order_relaxed);
+            while (cur < max_gpu_seq && !gpu_submitted_seq.compare_exchange_weak(
+                                            cur, max_gpu_seq, std::memory_order_release,
+                                            std::memory_order_relaxed)) {
+            }
+        }
+        if (Debug::Timeline()) {
+            Debug::TimelineEvent("submit", max_seq, fmt::format("cmds={}", job.cmds.size()));
+        }
+        if (options.on_queue_submit) {
+            options.on_queue_submit();
+        }
+    }
+    if (!job.marks.empty()) {
         {
             std::scoped_lock lock{state_mutex};
-            for (const SubmitBatch::Mark& mark : marks) {
+            for (const SubmitBatch::Mark& mark : job.marks) {
                 if (mark.flight) {
                     mark.flight->semaphore = mark.semaphore;
                     mark.flight->value = mark.value;
@@ -9127,7 +9156,157 @@ void Context::Impl::FlushSubmitBatch() {
     }
 }
 
+void Context::Impl::NoteEncodeError(VkResult result) noexcept {
+    VkResult expected = VK_SUCCESS;
+    encode_error.compare_exchange_strong(expected, result, std::memory_order_acq_rel);
+}
+
+void Context::Impl::DeferEndCommandBuffer(VkCommandBuffer cmd) {
+    CommandStream::Defer(
+        [](void* self, void* raw) {
+            auto& context = *static_cast<Impl*>(self);
+            const VkResult result =
+                context.dld.vkEndCommandBuffer(static_cast<VkCommandBuffer>(raw));
+            if (result != VK_SUCCESS) {
+                context.NoteEncodeError(result);
+            }
+        },
+        this, cmd);
+}
+
+void Context::Impl::RunDeferredSubmit(std::unique_ptr<SubmitJob> job) noexcept {
+    if (encode_error.load(std::memory_order_acquire) == VK_SUCCESS) {
+        try {
+            RunSubmitJob(*job);
+            return;
+        } catch (const vk::Exception& exception) {
+            NoteEncodeError(exception.GetResult());
+        } catch (...) {
+            NoteEncodeError(VK_ERROR_UNKNOWN);
+        }
+    }
+    job->next = std::move(failed_submits);
+    failed_submits = std::move(job);
+}
+
+void Context::Impl::FailSubmitJob(SubmitJob& job) {
+    for (const SubmitBatch::Entry& entry : job.entries) {
+        if (entry.flight) {
+            entry.flight->failed = true;
+        }
+    }
+    for (const SubmitBatch::Mark& mark : job.marks) {
+        if (!mark.flight) {
+            continue;
+        }
+        if (mark.flight->gpu_submitted_value != 0 &&
+            !device_lost.load(std::memory_order_acquire)) {
+            const VkSemaphoreWaitInfo wait_info{
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .semaphoreCount = 1,
+                .pSemaphores = &mark.semaphore,
+                .pValues = &mark.flight->gpu_submitted_value,
+            };
+            void(dld.vkWaitSemaphores(logical, &wait_info, 5'000'000'000ull));
+        }
+        FailFlight(*mark.flight);
+    }
+}
+
+VkResult Context::Impl::SettleDeferredSubmits() {
+    async_submits_pending = false;
+    const VkResult error = encode_error.exchange(VK_SUCCESS, std::memory_order_acq_rel);
+    if (error == VK_SUCCESS) {
+        return VK_SUCCESS;
+    }
+    if (error == VK_ERROR_DEVICE_LOST) {
+        NoteDeviceLost("deferred queue submit");
+    }
+    std::unique_ptr<SubmitJob> oldest;
+    while (failed_submits) {
+        auto next = std::move(failed_submits->next);
+        failed_submits->next = std::move(oldest);
+        oldest = std::move(failed_submits);
+        failed_submits = std::move(next);
+    }
+    if (oldest) {
+        RestoreLastSubmit(*oldest);
+    }
+    while (oldest) {
+        FailSubmitJob(*oldest);
+        oldest = std::move(oldest->next);
+    }
+    FailSubmitJob(*TakeSubmitBatch());
+    return error;
+}
+
+void Context::Impl::FlushSubmitBatch() {
+    CommandStream::Drain();
+    vk::Check(SettleDeferredSubmits());
+    if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
+        return;
+    }
+    const auto job = TakeSubmitBatch();
+    try {
+        PrepareSubmitJob(*job);
+        RunSubmitJob(*job);
+    } catch (...) {
+        RestoreLastSubmit(*job);
+        FailSubmitJob(*job);
+        throw;
+    }
+}
+
+void Context::Impl::FlushSubmitBatchAsync() {
+    if (!async_submit || !CommandStream::Active() ||
+        encode_error.load(std::memory_order_acquire) != VK_SUCCESS) {
+        FlushSubmitBatch();
+        return;
+    }
+    if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
+        return;
+    }
+    auto job = TakeSubmitBatch();
+    try {
+        PrepareSubmitJob(*job);
+    } catch (...) {
+        CommandStream::Drain();
+        RestoreLastSubmit(*job);
+        FailSubmitJob(*job);
+        throw;
+    }
+    async_submits_pending = true;
+    CommandStream::Defer(
+        [](void* self, void* raw) {
+            static_cast<Impl*>(self)->RunDeferredSubmit(
+                std::unique_ptr<SubmitJob>{static_cast<SubmitJob*>(raw)});
+        },
+        this, job.release());
+    CommandStream::Kick();
+}
+
+bool Context::Impl::ReplayGpuIdle(std::chrono::steady_clock::time_point now) {
+    if (gpu_idle_seen) {
+        return true;
+    }
+    if (last_replay_submit_semaphore == VK_NULL_HANDLE ||
+        now - gpu_idle_polled < std::chrono::microseconds{200}) {
+        return false;
+    }
+    gpu_idle_polled = now;
+    u64 reached = 0;
+    gpu_idle_seen = dld.vkGetSemaphoreCounterValue(logical, last_replay_submit_semaphore,
+                                                   &reached) == VK_SUCCESS &&
+                    reached >= last_replay_submit_value;
+    return gpu_idle_seen;
+}
+
 bool Context::Impl::DependenciesKnown(const VC::Submission& submission, u64* missing) const {
+    if (!submission.may_wait_sync) {
+        return true;
+    }
     std::unordered_set<u64> local;
     for (const std::vector<u64>& list : submission.lists) {
         size_t index = 0;

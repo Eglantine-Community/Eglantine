@@ -22,6 +22,7 @@
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/raw_coverage_layout.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
+#include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
@@ -67,7 +68,9 @@ bool IsLayered(TexTarget target) {
 
 [[nodiscard]] bool DeferDirectPoolBacking(u32 flags, u64 size,
                                           bool host_import_available) noexcept {
-    if ((flags & (PoolFlag::Compressible | PoolFlag::ShaderCode | PoolFlag::GpuNoAccess)) != 0) {
+    static const bool back_compressible = std::getenv("EDEN_NX2_TRY_BACK_COMPRESSIBLE") != nullptr;
+    if ((flags & (back_compressible ? PoolFlag::GpuNoAccess
+                                    : (PoolFlag::Compressible | PoolFlag::GpuNoAccess))) != 0) {
         return true;
     }
     if (size >= (u64{16} << 20)) {
@@ -1408,10 +1411,25 @@ void Context::Impl::DestroyNow(u64 serial) {
         pools.erase(it);
         sparse_users_dirty = true;
         after = (std::max)(after, pool->last_use_seq);
-        pool->released.store(true, std::memory_order_relaxed);
-        UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
-        for (Pool::SplitRun& run : pool->split_runs) {
-            UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+        const bool overlaps_live_pool =
+            std::any_of(pools.begin(), pools.end(), [&](const auto& entry) {
+                const Pool& other = *entry.second;
+                return other.address < pool->address + pool->size &&
+                       pool->address < other.address + other.size;
+            });
+        if (!overlaps_live_pool) {
+            for (auto& [owner_queue, draw] : draw_contexts) {
+                static_cast<void>(owner_queue);
+                draw->ForgetGpuWrites(pool->address, pool->size);
+            }
+        }
+        {
+            std::scoped_lock backing_lock{backing_mutex};
+            pool->released.store(true, std::memory_order_relaxed);
+            UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
+            for (Pool::SplitRun& run : pool->split_runs) {
+                UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+            }
         }
         if (!pool->split_runs.empty()) {
             split_alias_generation.fetch_add(1, std::memory_order_release);

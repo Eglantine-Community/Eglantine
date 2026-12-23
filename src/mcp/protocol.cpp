@@ -5,8 +5,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
-#include <cctype>
+#include <charconv>
 #include <random>
+#include <string_view>
 
 #include <fmt/format.h>
 
@@ -53,6 +54,44 @@ std::optional<std::string> HttpRequest::Header(const std::string& lowercase_name
         return std::nullopt;
     }
     return it->second;
+}
+
+bool IsLoopbackAddress(std::string_view address) {
+    if (address == "localhost" || address == "::1") {
+        return true;
+    }
+    size_t octets = 0;
+    unsigned first = 0;
+    while (true) {
+        const size_t dot = address.find('.');
+        const std::string_view part = address.substr(0, dot);
+        unsigned value = 0;
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), value);
+        if (part.empty() || error != std::errc{} || end != part.data() + part.size() ||
+            value > 255) {
+            return false;
+        }
+        if (octets++ == 0) {
+            first = value;
+        }
+        if (dot == std::string_view::npos) {
+            return octets == 4 && first == 127;
+        }
+        address.remove_prefix(dot + 1);
+    }
+}
+
+std::string EndpointUrl(std::string_view bind_address, u16 port, std::string_view path) {
+    std::string_view host = bind_address;
+    if (host.empty() || host == "0.0.0.0") {
+        host = "127.0.0.1";
+    } else if (host == "::") {
+        host = "::1";
+    }
+    if (host.find(':') != std::string_view::npos) {
+        return fmt::format("http://[{}]:{}{}", host, port, path);
+    }
+    return fmt::format("http://{}:{}{}", host, port, path);
 }
 
 Protocol::Protocol(const ToolRegistry& registry_, ProtocolOptions options_,
@@ -123,7 +162,7 @@ HttpResponse Protocol::Handle(const HttpRequest& request) {
         return Empty(404);
     }
     if (const auto host = request.Header("host");
-        host && !IsAllowedHost(*host, options.bind_address)) {
+        host && !options.allow_remote_hosts && !IsAllowedHost(*host)) {
         LOG_WARNING(Debug_MCP, "Rejected request for host {}", *host);
         return Empty(403);
     }

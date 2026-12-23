@@ -49,6 +49,7 @@ public:
     void Apply() const;
     [[nodiscard]] std::string Fingerprint() const;
     [[nodiscard]] static std::filesystem::path SwitchFilePath();
+    [[nodiscard]] static bool CreateSwitchFile();
 
 signals:
     void Changed();
