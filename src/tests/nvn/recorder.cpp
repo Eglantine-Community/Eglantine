@@ -1485,6 +1485,65 @@ TEST_CASE("NVN expanded command storage stays with the submitted work",
     CHECK(late.lists.front().front() == 7);
 }
 
+TEST_CASE("NVN nested submissions retain each serial once and keep their word storage",
+          "[nvn][recorder][nvn-word-recycle]") {
+    constexpr u32 TEXTURES = 12;
+    constexpr u64 TARGET = SCRATCH + 0x1000;
+    Fixture f;
+    auto& r = f.recorder;
+    r.SetCommandListBatching(true);
+    REQUIRE(r.QueueInitialize(Obj(3)));
+    std::vector<u64> serials;
+    std::vector<u64> children;
+    for (u32 i = 0; i < TEXTURES; ++i) {
+        REQUIRE(r.TextureInitialize(Obj(20 + i), MakeTextureDesc(), Fixture::POOL, 0x4000));
+        serials.push_back(f.sink.textures.back().serial);
+        children.push_back(f.Record(0x10000 + u64{i} * 0x10000, [&] {
+            for (const u32 texture : {i, 0U, TEXTURES - 1 - i}) {
+                f.memory.Put(TARGET, Obj(20 + std::min(texture, i)));
+                r.SetRenderTargets(Fixture::CMD, 1, TARGET, 0, 0, 0);
+            }
+            for (u32 draw = 0; draw < 512; ++draw) {
+                r.DrawArrays(Fixture::CMD, 4, i * 512 + draw, 3, 1, 0);
+            }
+        }, 0x10000));
+    }
+    std::sort(serials.begin(), serials.end());
+    const u64 large = f.Record(0, [&] {
+        r.CallCommands(Fixture::CMD, children);
+        r.CallCommands(Fixture::CMD, children);
+    });
+    const u64 small = f.Record(0x2000, [&] {
+        r.CallCommands(Fixture::CMD, std::array{children.front()});
+    });
+    const auto submit = [&](u64 queue, u64 handle) {
+        const u64 seq = r.QueueSubmitCommands(queue, std::array{handle});
+        REQUIRE(seq != 0);
+        return seq;
+    };
+    submit(Fixture::QUEUE, large);
+    const std::vector<u64> expected = f.sink.submissions.front().lists.front();
+    CHECK(std::ranges::count(Ops(expected), Op::Draw) == 2 * TEXTURES * 512);
+    CHECK(f.sink.submissions.front().retained_serials == serials);
+    f.sink.submissions.clear();
+
+    submit(Fixture::QUEUE, large);
+    const u64* const storage = f.sink.submissions.front().lists.front().data();
+    f.sink.submissions.clear();
+    for (u32 frame = 0; frame < 3; ++frame) {
+        submit(Obj(3), small);
+        const u64 seq = submit(Fixture::QUEUE, large);
+        REQUIRE(f.sink.submissions.size() == 2);
+        CHECK(f.sink.submissions[0].retained_serials.size() == 1);
+        CHECK(f.sink.submissions[0].lists.front().capacity() < expected.size());
+        CHECK(f.sink.submissions[1].lists.front() == expected);
+        CHECK(f.sink.submissions[1].lists.front().data() == storage);
+        CHECK(f.sink.submissions[1].retained_serials == serials);
+        f.sink.Complete(seq);
+        f.sink.submissions.clear();
+    }
+}
+
 TEST_CASE("NVN direct integer bindings match ordinary recording", "[nvn][recorder][nvn-scalar]") {
     constexpr u64 cmd = Fixture::CMD;
     constexpr u64 address = 0x5a'1234'0000;

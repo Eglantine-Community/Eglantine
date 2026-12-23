@@ -984,6 +984,7 @@ void Recorder::WaitSync(u64 cmd_va, u64 sync_va) {
     if (sync->fence_seq.load() == SYNC_SIGNALED_WITHOUT_FENCE) {
         return;
     }
+    impl->list_waits_recorded.store(true, std::memory_order_release);
     impl->Emit<WaitSyncPayload>(*cb, Op::WaitSync)->sync_serial = sync->serial;
     impl->AddRef(*cb, sync->serial);
 }

@@ -7,6 +7,7 @@
 #include <array>
 #include <mutex>
 
+#include "common/frame_stats.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/uniform_snapshot.h"
 #include "video_core/nvn_draw_probe.h"
@@ -484,6 +485,7 @@ std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
     if (ranges.empty()) {
         return nullptr;
     }
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::GuestSnapshotCopy};
     std::shared_ptr<UniformSnapshot> snapshot = Recycler().Acquire();
     snapshot->completed_seq = completed_seq;
     u64 total = 0;
