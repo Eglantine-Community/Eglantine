@@ -611,7 +611,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         lp = Core::ParseLaunchParams(*QtCommon::system, args_cstr.size(), args_cstr.data(), nullptr);
     }
 
-    MaybeStartMcpServer(lp.mcp_enable, lp.mcp_port, lp.mcp_allow_writes);
+    MaybeStartMcpServer(lp.mcp_enable, lp.mcp_address, lp.mcp_port, lp.mcp_allow_writes);
 
     if (!lp.filepath.empty() || lp.fullscreen) {
         ui->action_Fullscreen->setChecked(lp.fullscreen);
@@ -927,6 +927,7 @@ void MainWindow::ReloadAfterImport() {
     const bool old_discord = UISettings::values.enable_discord_presence.GetValue();
     const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
 #ifdef YUZU_ENABLE_MCP
+    const std::string old_mcp_address = Settings::values.mcp_address.GetValue();
     const bool old_mcp_enabled = Settings::values.enable_mcp_server.GetValue();
     const u16 old_mcp_port = Settings::values.mcp_port.GetValue();
     const std::string old_mcp_token = Settings::values.mcp_token.GetValue();
@@ -965,7 +966,8 @@ void MainWindow::ReloadAfterImport() {
         SetGamemodeEnabled(UISettings::values.enable_gamemode.GetValue());
     }
 #ifdef YUZU_ENABLE_MCP
-    ApplyMcpSettings(old_mcp_enabled, old_mcp_port, old_mcp_token, old_mcp_writes);
+    ApplyMcpSettings(old_mcp_enabled, old_mcp_address, old_mcp_port, old_mcp_token,
+                     old_mcp_writes);
 #endif
     SetGameListMode(UISettings::values.game_list_mode.GetValue());
     UpdateStatusButtons();
@@ -1088,9 +1090,11 @@ void MainWindow::StartInHomeMenu() {
 }
 
 void MainWindow::MaybeStartMcpServer([[maybe_unused]] bool cli_enable,
+                                     [[maybe_unused]] std::optional<std::string> cli_address,
                                      [[maybe_unused]] std::optional<u16> cli_port,
                                      [[maybe_unused]] bool cli_allow_writes) {
 #ifdef YUZU_ENABLE_MCP
+    mcp_cli_address = std::move(cli_address);
     mcp_cli_port = cli_port;
     mcp_cli_allow_writes = cli_allow_writes;
     SetupMcpMenu();
@@ -1109,6 +1113,8 @@ void MainWindow::StartMcpServer() {
         return;
     }
     Mcp::ServerConfig mcp_config;
+    mcp_config.bind_address =
+        mcp_cli_address.value_or(Settings::values.mcp_address.GetValue());
     mcp_config.port = mcp_cli_port.value_or(Settings::values.mcp_port.GetValue());
     mcp_config.allow_writes = mcp_cli_allow_writes || Settings::values.mcp_allow_writes.GetValue();
     mcp_config.bearer_token = Settings::values.mcp_token.GetValue();
@@ -1152,11 +1158,15 @@ void MainWindow::StopMcpServer() {
     mcp_stopping = false;
 }
 
-void MainWindow::ApplyMcpSettings(bool old_enabled, u16 old_port, const std::string& old_token,
-                                  bool old_writes) {
+void MainWindow::ApplyMcpSettings(bool old_enabled, const std::string& old_address, u16 old_port,
+                                  const std::string& old_token, bool old_writes) {
     const bool enabled = Settings::values.enable_mcp_server.GetValue();
+    const bool address_changed = Settings::values.mcp_address.GetValue() != old_address;
     const bool port_changed = Settings::values.mcp_port.GetValue() != old_port;
     const bool token_changed = Settings::values.mcp_token.GetValue() != old_token;
+    if (address_changed) {
+        mcp_cli_address.reset();
+    }
     if (port_changed) {
         mcp_cli_port.reset();
     }
@@ -1171,12 +1181,18 @@ void MainWindow::ApplyMcpSettings(bool old_enabled, u16 old_port, const std::str
     } else if (!old_enabled && enabled) {
         StartMcpServer();
     } else if ((mcp_server || (enabled && !mcp_last_error.empty())) &&
-               (port_changed || token_changed)) {
+               (address_changed || port_changed || token_changed)) {
         StopMcpServer();
         StartMcpServer();
     }
     UpdateMcpMenu();
     UpdateMcpStatusLabel();
+}
+
+QString MainWindow::McpUrl(const char* path) const {
+    return QString::fromStdString(Mcp::EndpointUrl(
+        mcp_cli_address.value_or(Settings::values.mcp_address.GetValue()),
+        mcp_cli_port.value_or(Settings::values.mcp_port.GetValue()), path));
 }
 
 void MainWindow::SetupMcpMenu() {
@@ -1229,19 +1245,13 @@ void MainWindow::SetupMcpMenu() {
     connect(mcp_routes_menu, &QMenu::aboutToShow, this, &MainWindow::PopulateMcpRoutesMenu);
 
     mcp_menu->addSeparator();
-    const auto url = [this] {
-        const u16 port = mcp_cli_port.value_or(Settings::values.mcp_port.GetValue());
-        return QStringLiteral("http://127.0.0.1:%1/mcp").arg(port);
-    };
-    connect(mcp_menu->addAction(tr("Open Dashboard")), &QAction::triggered, this, [this] {
-        const u16 port = mcp_cli_port.value_or(Settings::values.mcp_port.GetValue());
-        QDesktopServices::openUrl(QUrl{QStringLiteral("http://127.0.0.1:%1/").arg(port)});
-    });
+    connect(mcp_menu->addAction(tr("Open Dashboard")), &QAction::triggered, this,
+            [this] { QDesktopServices::openUrl(QUrl{McpUrl("/")}); });
     connect(mcp_menu->addAction(tr("Copy Connection URL")), &QAction::triggered, this,
-            [url] { QGuiApplication::clipboard()->setText(url()); });
-    connect(mcp_menu->addAction(tr("Copy Claude Code Command")), &QAction::triggered, this, [url] {
+            [this] { QGuiApplication::clipboard()->setText(McpUrl("/mcp")); });
+    connect(mcp_menu->addAction(tr("Copy Claude Code Command")), &QAction::triggered, this, [this] {
         QGuiApplication::clipboard()->setText(
-            QStringLiteral("claude mcp add --transport http eglantine %1").arg(url()));
+            QStringLiteral("claude mcp add --transport http eglantine %1").arg(McpUrl("/mcp")));
     });
 }
 
@@ -5960,6 +5970,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 #endif
 #ifdef YUZU_ENABLE_MCP
     const bool old_mcp_enabled = Settings::values.enable_mcp_server.GetValue();
+    const std::string old_mcp_address = Settings::values.mcp_address.GetValue();
     const u16 old_mcp_port = Settings::values.mcp_port.GetValue();
     const std::string old_mcp_token = Settings::values.mcp_token.GetValue();
     const bool old_mcp_writes = Settings::values.mcp_allow_writes.GetValue();
@@ -6039,7 +6050,8 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     }
     InitializeHotkeys();
 #ifdef YUZU_ENABLE_MCP
-    ApplyMcpSettings(old_mcp_enabled, old_mcp_port, old_mcp_token, old_mcp_writes);
+    ApplyMcpSettings(old_mcp_enabled, old_mcp_address, old_mcp_port, old_mcp_token,
+                     old_mcp_writes);
 #endif
 
     if (UISettings::values.theme != old_theme) {

@@ -603,12 +603,14 @@ private:
     bool close_confirming = false;
     bool restart_pending = false;
 
-    void MaybeStartMcpServer(bool cli_enable, std::optional<u16> cli_port, bool cli_allow_writes);
+    void MaybeStartMcpServer(bool cli_enable, std::optional<std::string> cli_address,
+                             std::optional<u16> cli_port, bool cli_allow_writes);
 #ifdef YUZU_ENABLE_MCP
     void StartMcpServer();
     void StopMcpServer();
-    void ApplyMcpSettings(bool old_enabled, u16 old_port, const std::string& old_token,
-                          bool old_writes);
+    void ApplyMcpSettings(bool old_enabled, const std::string& old_address, u16 old_port,
+                          const std::string& old_token, bool old_writes);
+    [[nodiscard]] QString McpUrl(const char* path) const;
     void SetupMcpMenu();
     void UpdateMcpMenu();
     void UpdateMcpStatusLabel();
@@ -621,6 +623,7 @@ private:
     std::unique_ptr<QtMcpHost> mcp_host;
     std::unique_ptr<Mcp::Server> mcp_server;
     bool mcp_stopping = false;
+    std::optional<std::string> mcp_cli_address;
     std::optional<u16> mcp_cli_port;
     bool mcp_cli_allow_writes = false;
     std::string mcp_last_error;

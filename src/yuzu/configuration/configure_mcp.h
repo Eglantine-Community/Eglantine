@@ -27,6 +27,7 @@ private:
     void UpdateEnabledState();
 
     QCheckBox* enable = nullptr;
+    QLineEdit* address = nullptr;
     QSpinBox* port = nullptr;
     QCheckBox* writes = nullptr;
     QLineEdit* token = nullptr;

@@ -25,6 +25,7 @@ Options are:
 | `-x`, `--filter` | `<filter>` | Set the debug log filter, overriding the configured filter. |
 | `--mcp` | — | Start the built-in MCP server. |
 | `--mcp-port` | `<port>` | Set the MCP server port; implies `--mcp`. The default port is `6544`. |
+| `--mcp-address` | `<address>` | Set the MCP server's listening address; implies `--mcp`. The default is `127.0.0.1`, which accepts only programs on this computer. `0.0.0.0` accepts other computers and requires a saved MCP token. |
 | `--mcp-allow-writes` | — | Allow MCP clients to send input and write memory. |
 | `--pack-nup` | `<dump> [output.nup]` | Pack a loose dump and its updates and DLC into a NUP file, then exit. |
 | `--unpack-nup` | `<file.nup> [output-directory]` | Extract a NUP file into a loose dump, then exit. |

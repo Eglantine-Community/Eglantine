@@ -22,7 +22,7 @@ ConfigureMcp::ConfigureMcp(QWidget* parent) : QWidget(parent) {
 
     auto* intro = new QLabel(
         tr("A local server that lets AI agents and scripts drive and inspect the emulator (Model "
-           "Context Protocol). Only programs on this computer can connect."),
+           "Context Protocol). By default only programs on this computer can connect."),
         group);
     intro->setWordWrap(true);
     group_layout->addWidget(intro);
@@ -33,6 +33,13 @@ ConfigureMcp::ConfigureMcp(QWidget* parent) : QWidget(parent) {
     details = new QWidget(group);
     auto* form = new QFormLayout(details);
     form->setContentsMargins(0, 0, 0, 0);
+    address = new QLineEdit(details);
+    address->setPlaceholderText(QStringLiteral("127.0.0.1"));
+    address->setToolTip(
+        tr("127.0.0.1 accepts only this computer. 0.0.0.0 accepts any computer that can reach this "
+           "one, and needs a token. The connection is not encrypted, so use it only on a network "
+           "you trust."));
+    form->addRow(tr("Listening address:"), address);
     port = new QSpinBox(details);
     port->setRange(1, 65535);
     form->addRow(tr("Port:"), port);
@@ -40,7 +47,7 @@ ConfigureMcp::ConfigureMcp(QWidget* parent) : QWidget(parent) {
     form->addRow(writes);
     token = new QLineEdit(details);
     token->setEchoMode(QLineEdit::Password);
-    token->setPlaceholderText(tr("Optional: clients must send it as a bearer token"));
+    token->setPlaceholderText(tr("Clients must send it as a bearer token"));
     form->addRow(tr("Token:"), token);
     group_layout->addWidget(details);
 
@@ -83,6 +90,7 @@ ConfigureMcp::~ConfigureMcp() = default;
 
 void ConfigureMcp::SetConfiguration() {
     enable->setChecked(Settings::values.enable_mcp_server.GetValue());
+    address->setText(QString::fromStdString(Settings::values.mcp_address.GetValue()));
     port->setValue(Settings::values.mcp_port.GetValue());
     writes->setChecked(Settings::values.mcp_allow_writes.GetValue());
     token->setText(QString::fromStdString(Settings::values.mcp_token.GetValue()));
@@ -98,6 +106,10 @@ void ConfigureMcp::UpdateEnabledState() {
 
 void ConfigureMcp::ApplyConfiguration() {
     Settings::values.enable_mcp_server = enable->isChecked();
+    const QString listen_address = address->text().trimmed();
+    Settings::values.mcp_address = listen_address.isEmpty()
+                                       ? Settings::values.mcp_address.GetDefault()
+                                       : listen_address.toStdString();
     Settings::values.mcp_port = static_cast<u16>(port->value());
     Settings::values.mcp_allow_writes = writes->isChecked();
     Settings::values.mcp_token = token->text().toStdString();

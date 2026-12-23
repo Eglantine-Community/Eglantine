@@ -866,6 +866,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #ifdef YUZU_ENABLE_MCP
     if (lp.mcp_enable) {
         Mcp::ServerConfig mcp_config;
+        mcp_config.bind_address =
+            lp.mcp_address.value_or(Settings::values.mcp_address.GetValue());
         mcp_config.port = lp.mcp_port.value_or(Settings::values.mcp_port.GetValue());
         mcp_config.allow_writes = lp.mcp_allow_writes || Settings::values.mcp_allow_writes.GetValue();
         mcp_config.bearer_token = Settings::values.mcp_token.GetValue();

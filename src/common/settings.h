@@ -1065,6 +1065,15 @@ struct Values {
                           false,
                           nullptr,
                           RestartRequirement::None};
+    Setting<std::string> mcp_address{linkage,
+                                     std::string{"127.0.0.1"},
+                                     "mcp_address",
+                                     Category::Debugging,
+                                     Specialization::Default,
+                                     true,
+                                     false,
+                                     nullptr,
+                                     RestartRequirement::None};
     Setting<bool> mcp_allow_writes{linkage,
                                    false,
                                    "mcp_allow_writes",
