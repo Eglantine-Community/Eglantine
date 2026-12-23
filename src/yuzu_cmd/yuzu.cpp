@@ -272,6 +272,7 @@ struct SdlState {
 
 constexpr int kRestartExitCode = 75;
 static std::atomic_bool restart_requested{false};
+static std::atomic_bool guest_exit_requested{false};
 static std::atomic_bool savestate_apply_failed{false};
 
 struct RestartHandoff {
@@ -813,7 +814,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
     }
 
-    state->system.RegisterExitCallback([] {});
+    state->system.RegisterExitCallback([] { guest_exit_requested = true; });
 
     state->system.RegisterExecuteProgramCallback([system = &state->system](std::size_t program_index) {
         RestartHandoff handoff{
@@ -1444,7 +1445,7 @@ extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     if (savestate_apply_failed) {
         return SDL_APP_FAILURE;
     }
-    if (restart_requested) {
+    if (restart_requested || guest_exit_requested) {
         return SDL_APP_SUCCESS;
     }
     return state->emu_window && state->emu_window->IsOpen() ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
