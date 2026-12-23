@@ -2742,8 +2742,12 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     const u32 layer_count = linear ? 1 : s.layers;
     const u32 level_count = linear ? 1 : s.levels;
     const u64 region_alignment = std::lcm(u64{64}, u64{block.bytes});
+    const u32 gpu_levels = s.HasGuestLevels() ? s.gpu_levels : 0;
     for (u32 layer = 0; layer < layer_count; ++layer) {
         for (u32 level = 0; level < level_count; ++level) {
+            if (gpu_levels != 0 && (gpu_levels >> level & 1) == 0) {
+                continue;
+            }
             Piece piece{};
             piece.level = level;
             piece.layer = layer;
@@ -2906,7 +2910,11 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             mirror_page.checked = 0;
         }
     }
+    if (gpu_levels != 0 && std::exchange(s.contents_valid, false)) {
+        NoteBindlessStorageChanged(s);
+    }
     s.origin = StorageOrigin::Cpu;
+    s.gpu_levels = 0;
     s.linear_writeback_seq = 0;
     s.guest_hash = HashGuestBytes(storage_bytes, storage_size);
     s.sample_hash = SampleGuestBytes(storage_bytes, storage_size, mario_kart_world);

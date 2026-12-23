@@ -2410,6 +2410,15 @@ TEST_CASE("nvn memory: a copy into one level keeps loading the other levels from
         CHECK(AllTexels(read(0), value, value, value, value));
         CHECK(AllTexels(read(1), 255, 0, 0, 255));
     }
+
+    const std::vector<u8> loaded(LEVEL_BYTES, 0x44);
+    std::memcpy(rig.texture_bytes + OFFSET, loaded.data(), loaded.size());
+    REQUIRE(rig.context.FlushTextureToGuest(11));
+    CHECK(std::memcmp(rig.texture_bytes + OFFSET, loaded.data(), loaded.size()) == 0);
+    CHECK(rig.texture_bytes[OFFSET + LEVEL_BYTES] == 0xFF);
+    CHECK(rig.texture_bytes[OFFSET + LEVEL_BYTES + 1] == 0x00);
+    CHECK(AllTexels(read(0), 0x44, 0x44, 0x44, 0x44));
+    CHECK(AllTexels(read(1), 255, 0, 0, 255));
     CHECK(rig.context.Stats().ops_failed == 0);
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }
