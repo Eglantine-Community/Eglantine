@@ -36,7 +36,7 @@ exposes it through `NvnSink()`. The core never sees the Vulkan types.
 |---|---|
 | caller (guest) | `Sink` calls only enqueue a command and, for `Submit`/`Present`, an `InFlight` entry (both under one mutex, so global order is preserved). |
 | `NvnReplay` | Owns every host object (pools, textures, queue state, sync table). Processes guest commands in order, builds command buffers and submits to `device.GetGraphicsQueue()` holding `scheduler.submit_mutex` (as `PresentManager` does). |
-| `NvnEncode` | Records batches of Vulkan commands in order on behalf of replay. The replay thread owns the command pool and handles submission. |
+| `NvnEncode` | Records batches of Vulkan commands in order on behalf of replay, ends non-present command buffers and runs deferred queue submissions in the same order. Also releases replayed `Submission` objects. |
 | `NvnComplete` | Takes `InFlight` entries in seq order, waits for the timeline value, writes mirror ranges back, recycles resources, calls the completion callback in seq order and then publishes `completed_seq` for `Wait`. |
 
 `Sink::Wait(seq)` waits for `completed_seq >= seq`, i.e. for the callback of `seq` to have returned.
@@ -45,9 +45,20 @@ The workers take no guest locks.
 For non-present work, replay can prepare the next draw while the driver records the previous
 commands. The stream copies temporary arguments into a bounded ring. Each command either joins
 that stream or waits for earlier commands and runs inline. Unknown extension chains and oversized
-payloads use the inline path. Replay joins the worker before ending a command buffer, accessing
-its pool, passing a raw handle to an external recorder or releasing a failed submission. The
+payloads use the inline path. Replay joins the worker before passing a raw handle to an external
+recorder, waiting for a flight, submitting synchronously or releasing a failed submission. The
 worker drains and exits with the replay thread. If the worker cannot start, replay records inline.
+
+`FlushSubmitBatchAsync` puts a prepared batch in the stream after its commands, so
+`vkEndCommandBuffer` and `vkQueueSubmit` run on `NvnEncode` in recording order, under
+`submit_mutex`. Early pieces, event-wait flushes and the Mario Kart World fence flush use it.
+`FlushSubmitBatch` stays synchronous and joins the worker first: presents, immediate submits,
+sparse binds, waits, texture flushes and the idle replay use it. A flight is marked submitted only
+after its `vkQueueSubmit` returned. Each command buffer has its own `VkCommandPool`, so replay can
+begin one while the worker records another. After a failure in the worker, later deferred batches
+are not submitted; replay fails their flights at its next flush, abort or idle point
+(`SettleDeferredSubmits`). `EDEN_NX2_NVN_ASYNC_SUBMIT=0` restores the shared pool and submission on
+replay, and `EDEN_NX2_NVN_ASYNC_RELEASE=0` destroys `Submission` objects on replay.
 
 ### Lifecycle across boots (`core/hle/nvn/hle_runtime.*`, tests `src/tests/nvn/lifecycle.cpp`)
 
@@ -2515,7 +2526,15 @@ each cache exact:
   `[nvn] early submits: N ...` at shutdown. With default coalescing, the third and later
   early submissions wait at least 3,500 microseconds per piece. Open passes and live shadows
   retain their longer threshold. Mario Kart World also waits up to 8 ms per piece while the
-  GPU is still processing an earlier submission.
+  GPU is still processing an earlier submission. When the timeline shows that the GPU finished
+  everything replay handed over, Mario Kart World submits after `EDEN_NX2_NVN_EARLY_IDLE_US`
+  (2,000 µs, 0 turns it off), or 1.5 times that inside a pass or with live shadows, and sends a
+  ready batch after the first-piece delay. In the timeline log, `piece` marks the hand-off and
+  `submit` a finished `vkQueueSubmit`, which can come after `rec_end`.
+- **Core placement.** On Windows hybrid CPUs with at least six performance cores, Mario Kart World
+  reserves the last performance core for the replay thread (`Common::ReserveReplayCore`). Threads
+  that asked for performance cores move to the others, and `NvnEncode` runs on the efficiency
+  cores. `EDEN_NX2_REPLAY_CORE=0` turns it off. Other titles keep the default placement.
 - **Graphics pipelines.** Each draw context keeps 512 sets of four entries. The hash selects
   a set, then replay compares the programs, targets and fixed state and validates the shader
   queries. A shader generation change clears graphics and compute entries together.

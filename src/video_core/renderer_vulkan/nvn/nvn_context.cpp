@@ -203,6 +203,15 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
         no_import != nullptr && no_import[0] != '0') {
         options.allow_host_import = false;
     }
+    if (const char* value = std::getenv("EDEN_NX2_NVN_ASYNC_SUBMIT")) {
+        async_submit = value[0] != '0';
+    }
+    if (const char* value = std::getenv("EDEN_NX2_NVN_ASYNC_RELEASE")) {
+        async_release = value[0] != '0';
+    }
+    if (const char* value = std::getenv("EDEN_NX2_NVN_EARLY_IDLE_US")) {
+        early_idle_us = std::strtoull(value, nullptr, 10);
+    }
     vma = device.CreateThreadSafeAllocator();
     allocator = std::make_unique<MemoryAllocator>(device, vma);
     vma_device_strict = options.vma_device_strict.value_or(Debug::Get().try_vma_device_strict);
@@ -392,6 +401,9 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
         Common::SetCurrentThreadName("NvnReplay");
         CommandStream stream{dld};
         ReplayMain();
+        if (replay_core_reserved) {
+            Common::ReserveReplayCore(false);
+        }
     });
     if (options.background_backing) {
         backing_thread = std::thread([this] {
@@ -795,6 +807,7 @@ Context::Impl::~Impl() {
     game_dlss.clear();
     allocator.reset();
     command_buffer_allocations.clear();
+    segment_command_pools.clear();
     command_pool.reset();
     if (vma) {
         vmaDestroyAllocator(vma);
@@ -886,6 +899,35 @@ void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight)
     work_cv.notify_one();
 }
 
+void Context::Impl::PlaceReplayThreads(bool reserve) {
+    if (const char* value = std::getenv("EDEN_NX2_REPLAY_CORE")) {
+        reserve = reserve && std::strtol(value, nullptr, 10) != 0;
+    }
+    if (reserve == replay_core_reserved || !Common::ReserveReplayCore(reserve)) {
+        return;
+    }
+    replay_core_reserved = reserve;
+    if (reserve) {
+        Common::SetCurrentThreadToReplayCore();
+        LOG_INFO(Render_Vulkan, "[nvn] replay has a performance core to itself, command encoding "
+                                "runs on the efficiency cores (EDEN_NX2_REPLAY_CORE=0 turns it off)");
+    } else {
+        Common::SetCurrentThreadToAllCores();
+    }
+    if (CommandStream::Active()) {
+        CommandStream::Defer(
+            [](void* efficiency, void*) {
+                if (efficiency != nullptr) {
+                    Common::SetCurrentThreadToEfficiencyCores();
+                } else {
+                    Common::SetCurrentThreadToAllCores();
+                }
+            },
+            reserve ? this : nullptr, nullptr);
+        CommandStream::Kick();
+    }
+}
+
 void Context::Impl::ReplayMain() {
     submit_batch.batching = true;
     SCOPE_EXIT {
@@ -896,7 +938,8 @@ void Context::Impl::ReplayMain() {
         }
     };
     for (;;) {
-        if (!submit_batch.entries.empty() || !submit_batch.marks.empty()) {
+        if (!submit_batch.entries.empty() || !submit_batch.marks.empty() ||
+            async_submits_pending) {
             bool idle_wait = false;
             {
                 std::scoped_lock lock{state_mutex};
@@ -996,6 +1039,7 @@ void Context::Impl::Dispatch(Command& command) {
                          "[nvn] Mario Kart World: "
                          "exact buffer lookup cache and lazy raw mirror invalidation active");
             }
+            impl.PlaceReplayThreads(impl.mario_kart_world);
             impl.mkw_coalesce_early_submit =
                 c.title_id != 0 && std::getenv("EDEN_NX2_NVN_EARLY_SUBMIT_US") == nullptr &&
                 std::getenv("EDEN_NX2_NVN_EARLY_FIRST_US") == nullptr &&
@@ -1335,6 +1379,7 @@ bool Context::Impl::WaitCompleted(u64 seq, std::chrono::milliseconds timeout) {
 }
 
 void Context::Impl::WaitFlight(u64 seq) {
+    CommandStream::Drain();
     VkSemaphore semaphore = VK_NULL_HANDLE;
     u64 value = 0;
     {
@@ -1362,6 +1407,7 @@ void Context::Impl::WaitFlight(u64 seq) {
 }
 
 void Context::Impl::WaitPreviousFlights(u64 seq) {
+    CommandStream::Drain();
     std::vector<VkSemaphore> semaphores;
     std::vector<u64> values;
     {
@@ -1440,7 +1486,9 @@ QueueState& Context::Impl::GetQueue(u32 index) {
 }
 
 VkCommandBuffer Context::Impl::AcquireCommandBuffer() {
-    CommandStream::Drain();
+    if (!async_submit) {
+        CommandStream::Drain();
+    }
     {
         std::scoped_lock lock{free_commands_mutex};
         if (!free_command_buffers.empty()) {
@@ -1448,6 +1496,16 @@ VkCommandBuffer Context::Impl::AcquireCommandBuffer() {
             free_command_buffers.pop_back();
             return buffer;
         }
+    }
+    if (async_submit) {
+        segment_command_pools.push_back(device.GetLogical().CreateCommandPool({
+            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+            .queueFamilyIndex = device.GetGraphicsFamily(),
+        }));
+        command_buffer_allocations.push_back(segment_command_pools.back().Allocate(1));
+        return command_buffer_allocations.back()[0];
     }
     command_buffer_allocations.push_back(command_pool.Allocate(1));
     return command_buffer_allocations.back()[0];
