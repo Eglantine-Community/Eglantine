@@ -127,6 +127,19 @@ public:
     }
 
     void MarkRegionAsGpuModified(VAddr dirty_cpu_addr, u64 query_size) noexcept {
+        if (FitsSingleWord(dirty_cpu_addr, query_size)) {
+            const size_t page = dirty_cpu_addr >> HIGHER_PAGE_BITS;
+            const Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr;
+            if (manager != nullptr) {
+                const size_t word = (dirty_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+                const u64 dirty = manager->Span(Type::GPU)[word] &
+                                  ~manager->Span(Type::Untracked)[word];
+                const u64 mask = WordMask(dirty_cpu_addr, query_size);
+                if ((dirty & mask) == mask) {
+                    return;
+                }
+            }
+        }
         ++gpu_epoch;
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::GPU, true, manager->cpu_addr + offset, size);

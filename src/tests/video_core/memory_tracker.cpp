@@ -168,6 +168,21 @@ TEST_CASE("MemoryTracker: Rasterizer counting", "[video_core]") {
     REQUIRE(rasterizer.Count() == 0);
 }
 
+TEST_CASE("MemoryTracker: repeated GPU writes keep the epoch when already marked",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, PAGE * 2);
+    tracker.MarkRegionAsGpuModified(c + PAGE, PAGE);
+    const u64 gpu_epoch = tracker.GpuEpoch();
+    REQUIRE(tracker.IsRegionGpuModified(c + PAGE, PAGE));
+    tracker.MarkRegionAsGpuModified(c + PAGE, PAGE);
+    REQUIRE(tracker.GpuEpoch() == gpu_epoch);
+    tracker.MarkRegionAsGpuModified(c, PAGE * 2);
+    REQUIRE(tracker.GpuEpoch() != gpu_epoch);
+    REQUIRE(tracker.IsRegionGpuModified(c, PAGE * 2));
+}
+
 TEST_CASE("MemoryTracker: host writes keep page protection until a guest write claims it",
           "[video_core][memory_tracker]") {
     RasterizerInterface rasterizer;
