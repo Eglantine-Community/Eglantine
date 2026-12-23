@@ -11,135 +11,136 @@ SettingsCard {
     property var playerPage: null
 
     width: parent ? parent.width : implicitWidth
-    spacing: 8
+    spacing: 6
     title: qsTr("Console")
 
     RowLayout {
         width: parent.width
-        spacing: 12
+        spacing: 8
 
-        Column {
-            Layout.alignment: Qt.AlignTop
-            spacing: 6
+        Text {
+            text: qsTr("Console Mode")
+            color: theme.disabledText
+            font.pixelSize: Math.max(9, theme.fontSize - 2)
+        }
 
-            Text {
-                text: qsTr("Console Mode")
-                color: theme.disabledText
-                font.pixelSize: Math.max(9, theme.fontSize - 2)
-            }
-
-            Row {
-                spacing: 10
-
-                SettingsRadioButton {
-                    text: qsTr("Docked")
-                    checked: root.consoleInput ? root.consoleInput.consoleDocked : true
-                    enabled: root.consoleInput ? !root.consoleInput.consoleModeLocked : false
-                    onClicked: {
-                        if (root.consoleInput) {
-                            root.consoleInput.consoleDocked = true;
-                        }
-                    }
-                }
-
-                SettingsRadioButton {
-                    text: qsTr("Handheld")
-                    checked: root.consoleInput ? !root.consoleInput.consoleDocked : false
-                    enabled: root.consoleInput ? !root.consoleInput.consoleModeLocked : false
-                    onClicked: {
-                        if (root.consoleInput) {
-                            root.consoleInput.consoleDocked = false;
-                        }
-                    }
+        SettingsRadioButton {
+            text: qsTr("Docked")
+            checked: root.consoleInput ? root.consoleInput.consoleDocked : true
+            enabled: root.consoleInput ? !root.consoleInput.consoleModeLocked : false
+            onClicked: {
+                if (root.consoleInput) {
+                    root.consoleInput.consoleDocked = true;
                 }
             }
         }
 
-        Column {
-            Layout.alignment: Qt.AlignTop
-            spacing: 6
-
-            SettingsCheckBox {
-                width: 110
-                text: qsTr("Vibration")
-                checked: root.consoleInput ? root.consoleInput.vibrationEnabled : false
-                onToggled: {
-                    if (root.consoleInput) {
-                        root.consoleInput.vibrationEnabled = checked;
-                    }
-                }
-            }
-
-            SettingsButton {
-                text: qsTr("Configure")
-                onClicked: {
-                    if (root.consoleInput) {
-                        root.consoleInput.openVibrationDialog();
-                    }
+        SettingsRadioButton {
+            text: qsTr("Handheld")
+            checked: root.consoleInput ? !root.consoleInput.consoleDocked : false
+            enabled: root.consoleInput ? !root.consoleInput.consoleModeLocked : false
+            onClicked: {
+                if (root.consoleInput) {
+                    root.consoleInput.consoleDocked = false;
                 }
             }
         }
 
-        Column {
-            Layout.alignment: Qt.AlignTop
-            spacing: 6
-
-            SettingsCheckBox {
-                width: 110
-                text: qsTr("Motion")
-                checked: root.consoleInput ? root.consoleInput.motionEnabled : false
-                onToggled: {
-                    if (root.consoleInput) {
-                        root.consoleInput.motionEnabled = checked;
-                    }
-                }
-            }
-
-            SettingsButton {
-                text: qsTr("Configure")
-                onClicked: {
-                    if (root.consoleInput) {
-                        root.consoleInput.openMotionDialog();
-                    }
-                }
-            }
-        }
-
-        Column {
+        Item {
             Layout.fillWidth: true
             Layout.preferredWidth: 1
-            Layout.alignment: Qt.AlignTop
-            spacing: 4
+        }
+    }
 
-            Text {
-                text: qsTr("Connected Controllers")
-                color: theme.disabledText
-                font.pixelSize: Math.max(9, theme.fontSize - 2)
+    RowLayout {
+        width: parent.width
+        spacing: 6
+
+        SettingsCheckBox {
+            width: 86
+            text: qsTr("Vibration")
+            checked: root.consoleInput ? root.consoleInput.vibrationEnabled : false
+            onToggled: {
+                if (root.consoleInput) {
+                    root.consoleInput.vibrationEnabled = checked;
+                }
             }
+        }
 
-            Row {
-                spacing: 4
+        SettingsButton {
+            text: qsTr("Configure")
+            onClicked: {
+                if (root.consoleInput) {
+                    root.consoleInput.openVibrationDialog();
+                }
+            }
+        }
 
-                Repeater {
-                    model: 8
+        SettingsCheckBox {
+            width: 66
+            text: qsTr("Motion")
+            checked: root.consoleInput ? root.consoleInput.motionEnabled : false
+            onToggled: {
+                if (root.consoleInput) {
+                    root.consoleInput.motionEnabled = checked;
+                }
+            }
+        }
 
-                    delegate: Column {
-                        id: connectedDelegate
+        SettingsButton {
+            text: qsTr("Configure")
+            onClicked: {
+                if (root.consoleInput) {
+                    root.consoleInput.openMotionDialog();
+                }
+            }
+        }
 
-                        required property int index
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+        }
+    }
+
+    RowLayout {
+        width: parent.width
+        spacing: 6
+
+        Text {
+            text: qsTr("Connected")
+            color: theme.disabledText
+            font.pixelSize: Math.max(9, theme.fontSize - 2)
+        }
+
+        Row {
+            spacing: 2
+
+            Repeater {
+                model: 8
+
+                delegate: Item {
+                    id: connectedDelegate
+
+                    required property int index
+
+                    width: 20
+                    height: 32
+
+                    Column {
+                        width: parent.width
                         spacing: 0
 
                         Text {
-                            width: 26
+                            width: parent.width
                             horizontalAlignment: Text.AlignHCenter
                             text: connectedDelegate.index + 1
                             color: theme.text
-                            font.pixelSize: theme.fontSize
+                            font.pixelSize: Math.max(9, theme.fontSize - 3)
                         }
 
                         Item {
-                            width: 26
-                            height: 24
+                            width: parent.width
+                            height: 20
 
                             SettingsCheckBox {
                                 anchors.centerIn: parent
@@ -161,30 +162,30 @@ SettingsCard {
             }
         }
 
-        Column {
-            Layout.alignment: Qt.AlignBottom
-            spacing: 6
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+        }
 
-            SettingsButton {
-                text: qsTr("Defaults")
-                enabled: root.playerPage !== null
-                onClicked: {
-                    if (root.playerPage) {
-                        root.playerPage.RestoreDefaults();
-                    }
-                    if (root.consoleInput) {
-                        root.consoleInput.restoreConsoleDefaults();
-                    }
+        SettingsButton {
+            text: qsTr("Defaults")
+            enabled: root.playerPage !== null
+            onClicked: {
+                if (root.playerPage) {
+                    root.playerPage.RestoreDefaults();
+                }
+                if (root.consoleInput) {
+                    root.consoleInput.restoreConsoleDefaults();
                 }
             }
+        }
 
-            SettingsButton {
-                text: qsTr("Clear")
-                enabled: root.playerPage !== null
-                onClicked: {
-                    if (root.playerPage) {
-                        root.playerPage.ClearAll();
-                    }
+        SettingsButton {
+            text: qsTr("Clear")
+            enabled: root.playerPage !== null
+            onClicked: {
+                if (root.playerPage) {
+                    root.playerPage.ClearAll();
                 }
             }
         }
