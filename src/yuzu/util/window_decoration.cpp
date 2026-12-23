@@ -61,13 +61,19 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
+        const bool rounded = !window->isMaximized() && !window->isFullScreen();
         QPainterPath path;
-        if (window->isMaximized() || window->isFullScreen()) {
-            path.addRect(QRectF(rect()));
+        if (rounded) {
+            path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                                TitleBarCornerRadius, TitleBarCornerRadius);
         } else {
-            path.addRoundedRect(QRectF(rect()), TitleBarCornerRadius, TitleBarCornerRadius);
+            path.addRect(QRectF(rect()));
         }
         painter.fillPath(path, palette().color(QPalette::Window));
+        if (rounded) {
+            painter.setPen(QPen(palette().color(QPalette::Mid), 1));
+            painter.drawPath(path);
+        }
     }
 
 private:
