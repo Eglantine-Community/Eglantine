@@ -87,6 +87,8 @@ add_executable(yuzu
     configuration/configure_graphics_extensions.h
     configuration/configure_graphics_extensions.ui
     configuration/configure_performance.cpp
+    configuration/settings_search.cpp
+    configuration/settings_search.h
     configuration/configure_performance.h
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
@@ -555,6 +557,10 @@ if (YUZU_QT_UI_TESTS)
     add_executable(qt-ui-tests
         tests/settings_restart_ui.cpp
         tests/settings_restart_ui.h
+        tests/settings_search_ui.cpp
+        tests/settings_search_ui.h
+        configuration/settings_search.cpp
+        configuration/settings_search.h
         configuration/configuration_shared.cpp
         configuration/configuration_shared.h
     )

@@ -11,6 +11,7 @@
 #include <utility>
 #include <QScreen>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QTabWidget>
 #include "common/logging.h"
 #include "common/settings.h"
@@ -39,6 +40,7 @@
 #include "yuzu/configuration/configure_system.h"
 #include "yuzu/configuration/configure_ui.h"
 #include "yuzu/configuration/configure_web.h"
+#include "yuzu/configuration/settings_search.h"
 #include "yuzu/hotkeys.h"
 
 ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
@@ -111,6 +113,12 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
             });
     connect(ui->selectorList, &QListWidget::currentRowChanged, ui->categoryStack,
             &QStackedWidget::setCurrentIndex);
+    search = new SettingsSearch(ui->searchEdit, ui->selectorList, ui->categoryStack);
+    connect(new QShortcut(QKeySequence::Find, this), &QShortcut::activated, ui->searchEdit,
+            [edit = ui->searchEdit] {
+                edit->setFocus(Qt::ShortcutFocusReason);
+                edit->selectAll();
+            });
 
     if (system.IsPoweredOn()) {
         QPushButton* apply_button = ui->buttonBox->addButton(QDialogButtonBox::Apply);
@@ -198,6 +206,7 @@ void ConfigureDialog::changeEvent(QEvent* event) {
 }
 
 void ConfigureDialog::RetranslateUI() {
+    search->Clear();
     ui->retranslateUi(this);
     PopulateSelectionList();
 }

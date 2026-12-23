@@ -44,6 +44,7 @@ class ConfigureUi;
 class ConfigureWeb;
 
 class HotkeyRegistry;
+class SettingsSearch;
 
 namespace Performance {
 class State;
@@ -94,6 +95,7 @@ private:
     void RequestRestart(const Settings::RestartChanges& changes);
 
     std::unique_ptr<Ui::ConfigureDialog> ui;
+    SettingsSearch* search{};
     HotkeyRegistry& registry;
     int profiles_category{};
     int profiles_index{};

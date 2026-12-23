@@ -73,6 +73,11 @@ restart-prompt flow:
 - `QtConfig::SaveAllValues()` persists a changed restart-required setting in
   the isolated `qt-config.ini` before a restart action.
 
+`src/yuzu/tests/settings_search_ui.cpp` compiles the production `SettingsSearch` from
+`src/yuzu/configuration/settings_search.cpp` against a small set of pages. It checks matching by
+name, tooltip and page, opening a result with the keyboard (category, nested tab, scrolling and
+focus), skipping hidden settings, and restoring the page on Escape.
+
 The verification skill lives at `.claude/skills/verify-eglantine/SKILL.md` with
 helpers in `.claude/skills/verify-eglantine/scripts/` and a feature map in
 `.claude/skills/verify-eglantine/features/`. Set
