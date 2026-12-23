@@ -329,6 +329,8 @@ add_library(video_core STATIC
     ${NVN_TRANSLATION_EPOCH_SOURCE}
     renderer_vulkan/nvn/nvn_pool_mirror.cpp
     renderer_vulkan/nvn/nvn_pool_mirror.h
+    renderer_vulkan/nvn/nvn_present_chain.cpp
+    renderer_vulkan/nvn/nvn_present_chain.h
     renderer_vulkan/nvn/nvn_rescale.cpp
     renderer_vulkan/nvn/nvn_rescale.h
     renderer_vulkan/nvn/nvn_resources.cpp

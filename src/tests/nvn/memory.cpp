@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -2849,9 +2850,12 @@ TEST_CASE("NVN window filters change actual presented pixels on every title and 
         GENERATE(Settings::MarioKartWorldProgramId, Settings::OcarinaOfTimeProgramId);
     const u32 source_format = GENERATE(0x25u, 0x38u);
     const auto saved_filter = Settings::values.scaling_filter.GetValue();
+    const auto saved_aa = Settings::values.anti_aliasing.GetValue();
     SCOPE_EXIT {
         Settings::values.scaling_filter.SetValue(saved_filter);
+        Settings::values.anti_aliasing.SetValue(saved_aa);
     };
+    Settings::values.anti_aliasing.SetValue(Settings::AntiAliasing::None);
     auto target = std::make_unique<FilterReadbackTarget>(*vulkan, format);
     auto* readback = target.get();
     Rig rig(*vulkan, false, POOL_CPU_CACHED, {}, {}, {}, {}, std::move(target));
@@ -2899,6 +2903,307 @@ TEST_CASE("NVN window filters change actual presented pixels on every title and 
     CHECK(capture(ScalingFilter::Bilinear) == bilinear);
 }
 
+TEST_CASE("NVN presentation anti-aliasing changes only the cropped picture with every filter path",
+          "[nvn][present-chain][present-filter]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Settings::AntiAliasing;
+    using Settings::ScalingFilter;
+    const u32 source_format = GENERATE(0x25u, 0x38u);
+    const auto frame_format = GENERATE(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB);
+    const u32 window_origin = GENERATE(0u, 1u);
+    constexpr u32 SOURCE = 64;
+    constexpr u32 OUTPUT = 48;
+    constexpr s32 CROP = 8;
+    auto target = std::make_unique<FilterReadbackTarget>(*vulkan, frame_format, OUTPUT, OUTPUT);
+    auto* readback = target.get();
+    Rig rig(*vulkan, false, POOL_CPU_CACHED, {}, {}, {}, {}, std::move(target));
+    const auto saved_filter = Settings::values.scaling_filter.GetValue();
+    const auto saved_aa = Settings::values.anti_aliasing.GetValue();
+    SCOPE_EXIT {
+        Settings::values.scaling_filter.SetValue(saved_filter);
+        Settings::values.anti_aliasing.SetValue(saved_aa);
+    };
+    std::vector<u8> pixels(SOURCE * SOURCE * 4);
+    for (u32 y = 0; y < SOURCE; ++y) {
+        for (u32 x = 0; x < SOURCE; ++x) {
+            u8* pixel = pixels.data() + (y * SOURCE + x) * 4;
+            const bool in_crop = x >= CROP && x < CROP + OUTPUT && y >= CROP && y < CROP + OUTPUT;
+            const u8 level = x * 2 > y * 3 ? 255 : 0;
+            pixel[0] = in_crop ? level : 255;
+            pixel[1] = in_crop ? level : 0;
+            pixel[2] = in_crop ? level : 0;
+            pixel[3] = 255;
+        }
+    }
+    auto source = MakeStorage(NVN_FORMAT_RGBA8, SOURCE, SOURCE, 1, PixelFormat::A8B8G8R8_UNORM,
+                              VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const auto swizzled = SwizzleLevel0(source, pixels, 4, SOURCE, SOURCE);
+    std::memcpy(rig.texture_bytes, swizzled.data(), swizzled.size());
+    rig.context.CreateTexture(MakeTexture(10, Rig::TEXTURE_POOL, 0, source_format, SOURCE, SOURCE));
+    const auto capture = [&](ScalingFilter filter, AntiAliasing anti_aliasing) {
+        Settings::values.scaling_filter.SetValue(filter);
+        Settings::values.anti_aliasing.SetValue(anti_aliasing);
+        auto future = readback->Next();
+        rig.context.Present({.seq = ++rig.seq,
+                             .queue = 0,
+                             .texture_serial = 10,
+                             .present_interval = 1,
+                             .crop = {.x = CROP, .y = CROP, .width = OUTPUT, .height = OUTPUT},
+                             .window_origin = window_origin});
+        REQUIRE(future.wait_for(20s) == std::future_status::ready);
+        auto result = future.get();
+        REQUIRE(rig.context.Wait(rig.seq, 20s));
+        REQUIRE(rig.context.Stats().ops_failed == 0);
+        return result;
+    };
+    for (const auto filter :
+         {ScalingFilter::NearestNeighbor, ScalingFilter::Bilinear, ScalingFilter::ScaleForce,
+          ScalingFilter::Lanczos, ScalingFilter::Fsr}) {
+        const auto plain = capture(filter, AntiAliasing::None);
+        for (const auto anti_aliasing : {AntiAliasing::Fxaa, AntiAliasing::Smaa}) {
+            INFO("filter " << static_cast<u32>(filter) << " anti-aliasing "
+                           << static_cast<u32>(anti_aliasing) << " source " << source_format
+                           << " frame " << frame_format << " origin " << window_origin);
+            const auto smooth = capture(filter, anti_aliasing);
+            CHECK(smooth != plain);
+            u32 far_off = 0;
+            u32 coloured = 0;
+            for (size_t i = 0; i < smooth.size(); i += 4) {
+                far_off += std::abs(static_cast<int>(smooth[i + 1]) - plain[i + 1]) > 200;
+                coloured += std::abs(static_cast<int>(smooth[i]) - smooth[i + 1]) > 8;
+            }
+            CHECK(far_off <= OUTPUT);
+            CHECK(coloured == 0);
+            CHECK(capture(filter, anti_aliasing) == smooth);
+        }
+        CHECK(capture(filter, AntiAliasing::None) == plain);
+    }
+}
+
+#ifdef HAS_LSFG
+
+namespace {
+
+struct PresentedFrame {
+    bool generated{};
+    u32 index{};
+    u32 count{};
+};
+
+class FrameGenTarget final : public Nvn::PresentTarget {
+public:
+    explicit FrameGenTarget(HeadlessVulkan& vk) : vulkan{vk} {}
+
+    void Attach(Vulkan::MemoryAllocator& allocator) override {
+        using namespace Vulkan;
+        const auto& device = *vulkan.device;
+        pass = CreateWrappedRenderPass(device, FORMAT, VK_IMAGE_LAYOUT_UNDEFINED);
+        for (u32 index = 0; index < frames.size(); ++index) {
+            Frame& frame = frames[index];
+            frame.width = 160;
+            frame.height = 90;
+            frame.index = index;
+            frame.format = FORMAT;
+            frame.image = allocator.CreateImage({
+                .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                .imageType = VK_IMAGE_TYPE_2D,
+                .format = FORMAT,
+                .extent = {frame.width, frame.height, 1},
+                .mipLevels = 1,
+                .arrayLayers = 1,
+                .samples = VK_SAMPLE_COUNT_1_BIT,
+                .tiling = VK_IMAGE_TILING_OPTIMAL,
+                .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            });
+            frame.image_view = CreateWrappedImageView(device, frame.image, FORMAT);
+            frame.storage_view = CreateWrappedImageView(device, frame.image, FORMAT);
+            frame.framebuffer = CreateWrappedFramebuffer(device, pass, frame.image_view,
+                                                         {frame.width, frame.height});
+            frame.render_ready = device.GetLogical().CreateSemaphore({
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+            });
+            free_frames.push_back(&frame);
+        }
+    }
+
+    Vulkan::Frame* AcquireFrame() override {
+        Vulkan::Frame* const frame = TryAcquireFrame();
+        if (frame == nullptr) {
+            throw std::runtime_error("no free frame");
+        }
+        return frame;
+    }
+
+    Vulkan::Frame* TryAcquireFrame() override {
+        if (free_frames.empty()) {
+            return nullptr;
+        }
+        Vulkan::Frame* const frame = free_frames.back();
+        free_frames.pop_back();
+        frame->is_generated = false;
+        frame->generation_index = 0;
+        frame->generation_count = 0;
+        return frame;
+    }
+
+    void ReleaseFrame(Vulkan::Frame* frame) override {
+        free_frames.push_back(frame);
+    }
+
+    void PresentFrame(Vulkan::Frame* frame) override {
+        using namespace Vulkan;
+        const auto& device = *vulkan.device;
+        const auto fence =
+            device.GetLogical().CreateFence({.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO});
+        const VkSemaphore ready = *frame->render_ready;
+        const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        const VkSubmitInfo submit{
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .waitSemaphoreCount = 1,
+            .pWaitSemaphores = &ready,
+            .pWaitDstStageMask = &wait_stage,
+        };
+        {
+            std::scoped_lock lock{vulkan.submit_mutex};
+            vk::Check(device.GetGraphicsQueue().Submit(submit, *fence));
+        }
+        vk::Check(fence.Wait());
+        {
+            std::scoped_lock lock{mutex};
+            presented.push_back(
+                {frame->is_generated, frame->generation_index, frame->generation_count});
+        }
+        condition.notify_all();
+        free_frames.push_back(frame);
+    }
+
+    void Detach() override {
+        free_frames.clear();
+        for (Vulkan::Frame& frame : frames) {
+            frame = {};
+        }
+        pass = {};
+    }
+
+    s32 FrameFormat() const override {
+        return static_cast<s32>(FORMAT);
+    }
+
+    size_t MaxExtraFrames() const override {
+        return 6;
+    }
+
+    std::vector<PresentedFrame> Take() {
+        std::unique_lock lock{mutex};
+        condition.wait_for(lock, 20s, [this] {
+            return !presented.empty() && !presented.back().generated;
+        });
+        return std::exchange(presented, {});
+    }
+
+private:
+    static constexpr VkFormat FORMAT = VK_FORMAT_R8G8B8A8_UNORM;
+
+    HeadlessVulkan& vulkan;
+    std::array<Vulkan::Frame, 3> frames{};
+    std::vector<Vulkan::Frame*> free_frames;
+    Vulkan::vk::RenderPass pass;
+    std::mutex mutex;
+    std::condition_variable condition;
+    std::vector<PresentedFrame> presented;
+};
+
+}
+
+TEST_CASE("NVN presents generated frames before the real one and never waits for a free frame",
+          "[nvn][frame-gen]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const VkFormatProperties properties =
+        vulkan->device->GetPhysical().GetFormatProperties(VK_FORMAT_R8G8B8A8_UNORM);
+    if ((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) == 0) {
+        SKIP("no storage support for the frame format");
+    }
+    const bool saved_enabled = Settings::values.frame_gen.GetValue();
+    const auto saved_type = Settings::values.frame_gen_type.GetValue();
+    const u32 saved_multiplier = Settings::values.frame_gen_multiplier.GetValue();
+    const u32 saved_rate = Settings::values.frame_gen_target_rate.GetValue();
+    SCOPE_EXIT {
+        Settings::values.frame_gen.SetValue(saved_enabled);
+        Settings::values.frame_gen_type.SetValue(saved_type);
+        Settings::values.frame_gen_multiplier.SetValue(saved_multiplier);
+        Settings::values.frame_gen_target_rate.SetValue(saved_rate);
+    };
+    Settings::values.frame_gen.SetValue(false);
+    Settings::values.frame_gen_type.SetValue(Settings::FrameGenType::Fsr3);
+    Settings::values.frame_gen_target_rate.SetValue(0);
+
+    auto target = std::make_unique<FrameGenTarget>(*vulkan);
+    auto* presents = target.get();
+    Rig rig(*vulkan, false, POOL_CPU_CACHED, {}, {}, {}, {}, std::move(target));
+    constexpr u32 WIDTH = 32;
+    constexpr u32 HEIGHT = 24;
+    const auto source = MakeStorage(NVN_FORMAT_RGBA8, WIDTH, HEIGHT, 1, PixelFormat::A8B8G8R8_UNORM,
+                                    VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const auto bytes = SwizzleLevel0(source, Gradient(WIDTH, HEIGHT, 63), 4, WIDTH, HEIGHT);
+    std::memcpy(rig.texture_bytes, bytes.data(), bytes.size());
+    rig.context.CreateTexture(
+        MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, WIDTH, HEIGHT));
+    auto next_present = std::chrono::steady_clock::now();
+    const auto present = [&] {
+        next_present = std::max(next_present + 20ms, std::chrono::steady_clock::now());
+        std::this_thread::sleep_until(next_present);
+        rig.context.Present(
+            {.seq = ++rig.seq, .queue = 0, .texture_serial = 10, .present_interval = 1});
+        REQUIRE(rig.context.Wait(rig.seq, 20s));
+        REQUIRE(rig.context.Stats().ops_failed == 0);
+        return presents->Take();
+    };
+    const auto until = [&](size_t wanted) {
+        const auto deadline = std::chrono::steady_clock::now() + 20s;
+        std::vector<PresentedFrame> result = present();
+        while (result.size() != wanted && std::chrono::steady_clock::now() < deadline) {
+            result = present();
+        }
+        return result;
+    };
+
+    REQUIRE(present().size() == 1);
+
+    Settings::values.frame_gen.SetValue(true);
+    Settings::values.frame_gen_multiplier.SetValue(2);
+    const auto doubled = until(2);
+    REQUIRE(doubled.size() == 2);
+    CHECK(doubled[0].generated);
+    CHECK(doubled[0].index == 0);
+    CHECK(doubled[0].count == 1);
+    CHECK_FALSE(doubled[1].generated);
+
+    Settings::values.frame_gen_multiplier.SetValue(4);
+    const auto limited = until(3);
+    REQUIRE(limited.size() == 3);
+    CHECK(limited[0].generated);
+    CHECK(limited[1].generated);
+    CHECK(limited[1].index == 1);
+    CHECK(limited[1].count == 3);
+    CHECK_FALSE(limited[2].generated);
+
+    Settings::values.frame_gen.SetValue(false);
+    const auto plain = present();
+    REQUIRE(plain.size() == 1);
+    CHECK_FALSE(plain[0].generated);
+}
+
+#endif
+
 TEST_CASE("NVN presentation area filter averages the cropped picture",
           "[nvn][screenshot][present-filter]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -2913,9 +3218,12 @@ TEST_CASE("NVN presentation area filter averages the cropped picture",
     auto* readback = target.get();
     Rig rig(*vulkan, false, POOL_CPU_CACHED, {}, {}, {}, {}, std::move(target));
     const auto saved_filter = Settings::values.scaling_filter.GetValue();
+    const auto saved_aa = Settings::values.anti_aliasing.GetValue();
     SCOPE_EXIT {
         Settings::values.scaling_filter.SetValue(saved_filter);
+        Settings::values.anti_aliasing.SetValue(saved_aa);
     };
+    Settings::values.anti_aliasing.SetValue(Settings::AntiAliasing::None);
     std::array<u8, SOURCE * SOURCE * 4> pixels{};
     for (u32 y = 0; y < SOURCE; ++y) {
         for (u32 x = 0; x < SOURCE; ++x) {
@@ -2959,6 +3267,73 @@ TEST_CASE("NVN presentation area filter averages the cropped picture",
     }
 }
 
+TEST_CASE("NVN bicubic reduction keeps flat colour, stays in the crop and keeps edges sharp",
+          "[nvn][screenshot][present-filter]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 SOURCE = 32;
+    constexpr u32 CROP = 30;
+    constexpr u32 OUTPUT = 28;
+    auto target = std::make_unique<FilterReadbackTarget>(*vulkan, VK_FORMAT_R8G8B8A8_UNORM, OUTPUT,
+                                                         OUTPUT);
+    auto* readback = target.get();
+    Rig rig(*vulkan, false, POOL_CPU_CACHED, {}, {}, {}, {}, std::move(target));
+    const auto saved_filter = Settings::values.scaling_filter.GetValue();
+    const auto saved_aa = Settings::values.anti_aliasing.GetValue();
+    SCOPE_EXIT {
+        Settings::values.scaling_filter.SetValue(saved_filter);
+        Settings::values.anti_aliasing.SetValue(saved_aa);
+    };
+    Settings::values.anti_aliasing.SetValue(Settings::AntiAliasing::None);
+    std::array<u8, SOURCE * SOURCE * 4> pixels{};
+    for (u32 y = 0; y < SOURCE; ++y) {
+        for (u32 x = 0; x < SOURCE; ++x) {
+            const bool in_crop = x >= 1 && x <= CROP && y >= 1 && y <= CROP;
+            u8* pixel = pixels.data() + (y * SOURCE + x) * 4;
+            pixel[0] = in_crop ? 0 : 255;
+            pixel[1] = in_crop ? 100 : 255;
+            pixel[2] = in_crop && x > CROP / 2 ? 200 : 40;
+            pixel[3] = 255;
+        }
+    }
+    auto source = MakeStorage(NVN_FORMAT_RGBA8, SOURCE, SOURCE, 1, PixelFormat::A8B8G8R8_UNORM,
+                              VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const auto swizzled = SwizzleLevel0(source, pixels, 4, SOURCE, SOURCE);
+    std::memcpy(rig.texture_bytes, swizzled.data(), swizzled.size());
+    rig.context.CreateTexture(
+        MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, SOURCE, SOURCE));
+    Settings::values.scaling_filter.SetValue(Settings::ScalingFilter::ScaleForce);
+    auto ready = readback->Next();
+    rig.context.Present({.seq = ++rig.seq,
+                         .queue = 0,
+                         .texture_serial = 10,
+                         .present_interval = 1,
+                         .crop = {.x = 1, .y = 1, .width = CROP, .height = CROP}});
+    REQUIRE(ready.wait_for(20s) == std::future_status::ready);
+    const auto filtered = ready.get();
+    REQUIRE(rig.context.Wait(rig.seq, 20s));
+    REQUIRE(filtered.size() == OUTPUT * OUTPUT * 4);
+    for (u32 y = 0; y < OUTPUT; ++y) {
+        u32 between = 0;
+        for (u32 x = 0; x < OUTPUT; ++x) {
+            const u8* pixel = filtered.data() + (y * OUTPUT + x) * 4;
+            CHECK(pixel[0] <= 1);
+            CHECK(std::abs(static_cast<int>(pixel[1]) - 100) <= 1);
+            CHECK(pixel[3] == 255);
+            between += pixel[2] > 60 && pixel[2] < 180;
+            if (x < OUTPUT / 2 - 3) {
+                CHECK(std::abs(static_cast<int>(pixel[2]) - 40) <= 1);
+            }
+            if (x > OUTPUT / 2 + 2) {
+                CHECK(std::abs(static_cast<int>(pixel[2]) - 200) <= 1);
+            }
+        }
+        CHECK(between <= 1);
+    }
+}
+
 TEST_CASE("NVN aligned area reduction preserves crop and transfer functions",
           "[nvn][screenshot][present-filter]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -2975,9 +3350,12 @@ TEST_CASE("NVN aligned area reduction preserves crop and transfer functions",
     auto* readback = target.get();
     Rig rig(*vulkan, false, POOL_CPU_CACHED, {}, {}, {}, {}, std::move(target));
     const auto saved_filter = Settings::values.scaling_filter.GetValue();
+    const auto saved_aa = Settings::values.anti_aliasing.GetValue();
     SCOPE_EXIT {
         Settings::values.scaling_filter.SetValue(saved_filter);
+        Settings::values.anti_aliasing.SetValue(saved_aa);
     };
+    Settings::values.anti_aliasing.SetValue(Settings::AntiAliasing::None);
 
     std::array<u8, SOURCE * SOURCE * 4> pixels{};
     for (u32 y = 0; y < SOURCE; ++y) {
@@ -3049,7 +3427,7 @@ TEST_CASE("MKW window filters process a saved gameplay image at display resoluti
         Settings::values.scaling_filter.SetValue(saved_filter);
         Settings::values.anti_aliasing.SetValue(saved_aa);
     };
-    Settings::values.anti_aliasing.SetValue(Settings::AntiAliasing::Fxaa);
+    Settings::values.anti_aliasing.SetValue(Settings::AntiAliasing::None);
     const u32 source_format = GENERATE(0x25u, 0x38u);
     const std::filesystem::path directory =
         std::filesystem::path(output) / (source_format == 0x25 ? "unorm" : "srgb");

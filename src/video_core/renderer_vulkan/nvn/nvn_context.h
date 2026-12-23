@@ -40,6 +40,10 @@ public:
 
     virtual Frame* AcquireFrame() = 0;
 
+    virtual Frame* TryAcquireFrame() {
+        return nullptr;
+    }
+
     virtual void PresentFrame(Frame* frame) = 0;
 
     virtual void ReleaseFrame(Frame* frame) {

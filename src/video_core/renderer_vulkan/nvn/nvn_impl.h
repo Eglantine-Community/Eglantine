@@ -58,6 +58,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_frame_gen.h"
 #include "video_core/renderer_vulkan/nvn/nvn_host_import.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
+#include "video_core/renderer_vulkan/nvn/nvn_present_chain.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_writes.h"
@@ -94,7 +95,6 @@ class SparsePagePool;
 struct DrawResources;
 struct TextureViews;
 class DrawContext;
-class PresentChain;
 
 namespace VC = VideoCommon::Nvn;
 
@@ -1337,7 +1337,8 @@ struct Context::Impl {
     WindowFilter window_filter;
     WindowFilter area_filter;
     WindowFilter aligned_area_filter;
-
+    WindowFilter bicubic_reduction_filter;
+    std::unique_ptr<PresentChain> present_chain;
 
     std::unique_ptr<CounterEngine> counters_engine;
     std::atomic<CounterEngine*> counters_published{nullptr};
