@@ -228,7 +228,7 @@ public:
     }
 
     [[nodiscard]] bool CanImportHostMemory() const noexcept {
-        return host_importer.Usable();
+        return host_importer.CanImport();
     }
 
     [[nodiscard]] uintptr_t HostImportChunkSize() const {

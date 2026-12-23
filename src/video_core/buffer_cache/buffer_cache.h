@@ -1694,8 +1694,9 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         }();
         if (bank_candidate &&
             (*channel_state->uniform_buffer_sizes)[stage][index] == 0x10000 &&
+            runtime.CanImportHostMemory() &&
             VideoCommon::Nx2Knob::Live(import_start, VideoCommon::Nx2Knob::HostImport) &&
-            runtime.CanImportHostMemory() && !Nx2Knob::FreshBuffersOn() && !is_gpu_modified()) {
+            !Nx2Knob::FreshBuffersOn() && !is_gpu_modified()) {
             static std::atomic<u64> imported{0}, copied{0}, no_span{0}, no_import{0};
             const u8* const host_ptr = device_memory.GetSpan(device_addr, size);
             const bool bound = [&] {
