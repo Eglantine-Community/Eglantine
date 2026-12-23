@@ -194,12 +194,22 @@ bool IsTextureBuffer(const Texture& texture) {
            texture.host.format != VK_FORMAT_UNDEFINED;
 }
 
+bool SamplesStencil(const Texture& texture) {
+    if (!texture.storage || !texture.storage->host.depth || !texture.storage->host.stencil) {
+        return false;
+    }
+    constexpr u8 STENCIL_MODE = static_cast<u8>(VC::NVNtextureDepthStencilMode::STENCIL);
+    return texture.desc.stencil ||
+           (texture.desc.view.set_dsmode && texture.desc.view.dsmode == STENCIL_MODE);
+}
+
 TextureInfo InfoOfTexture(const Texture& texture) {
     const s32 target = texture.desc.view.set_target ? texture.desc.view.target : texture.desc.target;
     TextureInfo info;
     info.type = TypeOfTarget(target);
     info.format = ShaderFormatOf(texture.host.pixel_format);
-    info.is_integer = VideoCore::Surface::IsPixelFormatInteger(texture.host.pixel_format);
+    info.is_integer = VideoCore::Surface::IsPixelFormatInteger(texture.host.pixel_format) ||
+                      SamplesStencil(texture);
     return info;
 }
 
@@ -847,11 +857,7 @@ const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
     key.format = s.host.bc_standin ? StandinViewFormat(texture.host, s.host) : texture.host.format;
     key.aspect = s.aspect;
     if (s.host.depth && s.host.stencil) {
-        constexpr u8 STENCIL_MODE = static_cast<u8>(VC::NVNtextureDepthStencilMode::STENCIL);
-        const bool want_stencil =
-            texture.desc.stencil ||
-            (texture.desc.view.set_dsmode && texture.desc.view.dsmode == STENCIL_MODE);
-        key.aspect = want_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+        key.aspect = SamplesStencil(texture) ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
     }
     key.base_level = (std::min)(level_base, s.levels - 1);
     key.levels = texture.desc.view.set_levels && texture.desc.view.nlevels != 0
