@@ -193,14 +193,14 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
 
     ProtocolOptions remote_options;
     remote_options.bind_address = "0.0.0.0";
-    Protocol remote{registry, remote_options, {}};
+    Protocol remote_bind{registry, remote_options, {}};
     HttpRequest remote_req = Post(json{{"jsonrpc", "2.0"},
                                        {"id", 1},
                                        {"method", "initialize"},
                                        {"params", {{"protocolVersion", "2025-06-18"}}}});
     remote_req.headers["host"] = "192.168.1.5:6544";
     remote_req.headers["origin"] = "http://192.168.1.5:6544";
-    REQUIRE(remote.Handle(remote_req).status == 200);
+    REQUIRE(remote_bind.Handle(remote_req).status == 200);
 }
 
 TEST_CASE("MCP tools/list and tools/call", "[mcp]") {

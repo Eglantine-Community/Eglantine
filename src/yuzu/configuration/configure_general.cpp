@@ -20,6 +20,7 @@
 #include <QVariant>
 #include <QVBoxLayout>
 #ifdef ENABLE_UPDATE_CHECKER
+#include <QComboBox>
 #include <QGroupBox>
 #include "common/scm_rev.h"
 #include "frontend_common/update_checker.h"
