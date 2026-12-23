@@ -307,6 +307,7 @@ public:
         return !delta_handle_refresh.empty();
     }
     bool ApplyDeltaHandleRefresh();
+    [[nodiscard]] bool CanReuseOwnDeltaState() const noexcept;
 
     bool TakeDeltaStateFrom(const GraphicsPipeline& other);
     bool ConfigureDelta(bool is_indexed);
@@ -458,6 +459,18 @@ private:
     bool delta_via_header_index{};
     bool delta_blacklist_images{};
     u64 delta_handle_shim{};
+    struct DeltaValidity {
+        u64 map_serial{};
+        u64 syncpoint_shim{};
+        u64 removal_serial{};
+        u64 scale_epoch{};
+        u64 binding_generation{};
+        const void* sampler_table{};
+        u64 sampler_changes{};
+        u64 feedback_serial{};
+        bool feedback_replaced{};
+    };
+    DeltaValidity delta_validity{};
     std::vector<VideoCommon::ImageViewInOut> delta_views;
     std::vector<VideoCommon::SamplerId> delta_samplers;
     std::vector<VideoCommon::ImageViewInOut> delta_draw_views;

@@ -1616,6 +1616,17 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             configured_stages = Spec::enabled_stages;
             delta_via_header_index = via_header_index;
             delta_blacklist_images = Spec::has_images;
+            delta_validity = {
+                .map_serial = gpu_memory->GetMapSerial(),
+                .syncpoint_shim = gpu_memory->GetNativeSyncpointShim(),
+                .removal_serial = texture_cache.ImageViewRemovalSerial(),
+                .scale_epoch = texture_cache.ScaleEpoch(),
+                .binding_generation = texture_cache.GraphicsBindingGeneration(),
+                .sampler_table = texture_cache.GraphicsSamplerTableKey(),
+                .sampler_changes = texture_cache.GraphicsSamplerTableChanges(),
+                .feedback_serial = texture_cache.FeedbackSerial(),
+                .feedback_replaced = texture_cache.FeedbackReplaced(),
+            };
             delta_views_valid = true;
         }
     }
@@ -1945,6 +1956,22 @@ bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
     return true;
 }
 
+bool GraphicsPipeline::CanReuseOwnDeltaState() const noexcept {
+    if (!IsBuilt() || IsRejected() || !TakesDeltaDraws() || gpu_memory == nullptr ||
+        !delta_views_valid) {
+        return false;
+    }
+    return delta_validity.map_serial == gpu_memory->GetMapSerial() &&
+           delta_validity.syncpoint_shim == gpu_memory->GetNativeSyncpointShim() &&
+           delta_validity.removal_serial == texture_cache.ImageViewRemovalSerial() &&
+           delta_validity.scale_epoch == texture_cache.ScaleEpoch() &&
+           delta_validity.binding_generation == texture_cache.GraphicsBindingGeneration() &&
+           delta_validity.sampler_table == texture_cache.GraphicsSamplerTableKey() &&
+           delta_validity.sampler_changes == texture_cache.GraphicsSamplerTableChanges() &&
+           delta_validity.feedback_serial == texture_cache.FeedbackSerial() &&
+           delta_validity.feedback_replaced == texture_cache.FeedbackReplaced();
+}
+
 bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
     if (delta_blocker != DeltaBlocker::None || other.delta_blocker != DeltaBlocker::None ||
         depth_feedback != VideoCommon::DepthFeedback::None ||
@@ -1979,6 +2006,7 @@ bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
     delta_handle_words_ready = other.delta_handle_words_ready;
     delta_via_header_index = other.delta_via_header_index;
     delta_blacklist_images = other.delta_blacklist_images;
+    delta_validity = other.delta_validity;
     delta_handle_shim = other.delta_handle_shim;
     delta_handle_programs = other.delta_handle_programs;
     delta_handle_program_values = other.delta_handle_program_values;

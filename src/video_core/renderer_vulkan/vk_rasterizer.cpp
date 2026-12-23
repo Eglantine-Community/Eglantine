@@ -700,8 +700,10 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
             return full(FullDraw::StateChanged);
         }
         if (next != pipeline) {
-            if (!next->TakeDeltaStateFrom(*pipeline)) {
-                return full(FullDraw::StateChanged);
+            if (!next->CanReuseOwnDeltaState()) {
+                if (!next->TakeDeltaStateFrom(*pipeline)) {
+                    return full(FullDraw::StateChanged);
+                }
             }
             pipeline = next;
         }
