@@ -19,7 +19,8 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: theme.window
-        radius: titleBar.maximized ? 0 : 8
+        topLeftRadius: titleBar.maximized ? 0 : 8
+        topRightRadius: titleBar.maximized ? 0 : 8
     }
 
     MouseArea {
@@ -80,10 +81,16 @@ Item {
                 radius: 6
                 color: button.down ? theme.mid : (button.hovered ? theme.midlight : "transparent")
             }
-            contentItem: Image {
-                source: "image://themeicon/" + button.glyph + "?rev=" + root.revision
-                sourceSize: Qt.size(14, 14)
-                fillMode: Image.PreserveAspectFit
+            contentItem: Item {
+                Image {
+                    anchors.centerIn: parent
+                    width: 16
+                    height: 16
+                    sourceSize: Qt.size(width, height)
+                    source: "image://themeicon/" + button.glyph + "?rev=" + root.revision
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                }
             }
         }
 
