@@ -874,6 +874,7 @@ struct Context::Impl {
         std::atomic<u64> astc_bc_encodes{};
         std::atomic<u64> untile_gpu_uploads{};
         std::atomic<u64> untile_gpu_direct{};
+        std::atomic<u64> sparse_imported_tiles{};
         std::atomic<u64> untile_gpu_bytes{};
         std::atomic<u64> untile_cpu_fallbacks{};
         std::atomic<u64> upload_bytes{};

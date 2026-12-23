@@ -557,9 +557,10 @@ switch2-recomp's "GPU untile"): the emulated path's `block_linear_unswizzle_3d_b
 bytes, as elements of the largest power of two up to 16 bytes that divides a row (what
 `UnswizzleTexture` does), and writes the CPU path's linear rows into a device-local buffer that
 the CPU path's regions copy into the image. The pool's bytes are read in place, at the command's
-execution, where the GPU has them: an imported pool (storage shadows over it are flushed first) or
+execution, where the GPU has them: an imported pool (storage shadows over it are flushed first), an
+imported run of a split mirror with no pending mirror write in the range (`FindImportedRange`), or
 a GPU-only pool's device-local buffer (its initial upload done first; host writes are pushed into
-it, GPU writes land there). Mirrors, virtual pools, and storages whose last GOBs lie past their
+it, GPU writes land there). Other mirrors, virtual pools, and storages whose last GOBs lie past their
 bytes copy the tiled bytes into staging (zero-padded, 1 MiB slices on the decode workers) first.
 Before its pipeline is
 built (`NvnUntileInit`), for decoded formats and for levels beyond the shader's 32-bit addressing
@@ -701,6 +702,18 @@ graphics pipeline restores all dynamic groups, including after masked clears. Id
 descriptor registrations preserve snapshot storage. Retirement compacts survivors in
 place before invoking release callbacks, which may append more retirements. Staging-buffer
 reuse remains deferred pending a separate lifetime and retention design.
+
+**Sparse uploads from imported memory (2026-12-23).** `Recorder::UploadSparseImported` runs before
+the staged tile upload. A dirty color tile whose physical pool is write-tracked and whose 64 KiB lie
+in one imported range is read by the GPU in place: untiled into the scratch buffer and copied, or
+transcoded straight from ASTC. Its snapshot records the tracked generation instead of a hash.
+Batches cover at most 512 tiles of one buffer. Every other tile (untracked, across two imported
+runs, misaligned, pending mirror writes, depth, decoded formats) stays in the list for the staged
+path, which waits for its staging slots only when it still has bulk work. AMD's two-pass ASTC path
+is unchanged. `sparse_imported` in the state line counts the tiles. The regression test uploads and
+remaps tiles from a contiguous and a split pool, and a dense texture from both. Mario Kart World
+does not reach this path: its sparse pools (flags 0x18c) have no imported backing, so its tiles still
+take the staged path.
 
 **Tiny BC copies and coarse initialization (2026-11-14 live investigation).** A game copy
 may end at a tiny ASTC mip edge while its BC stand-in destination does not end at a 4x4

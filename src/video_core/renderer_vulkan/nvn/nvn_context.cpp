@@ -2277,6 +2277,8 @@ ContextStats Context::Stats() const {
         .virtual_unresolved = s.virtual_unresolved.load(relaxed),
         .virtual_sparse_binds = s.virtual_sparse_binds.load(relaxed),
         .sparse_write_pool_checks = s.sparse_write_pool_checks.load(relaxed),
+        .sparse_imported_tiles = s.sparse_imported_tiles.load(relaxed),
+        .untile_gpu_direct = s.untile_gpu_direct.load(relaxed),
         .texels_flushed = s.texels_flushed.load(relaxed),
         .ops_unsupported = s.ops_unsupported.load(relaxed),
         .ops_failed = s.ops_failed.load(relaxed),
@@ -2748,7 +2750,7 @@ std::string Context::DescribeState() const {
         "cpu check/trusted/pages/change={}/{}/{}/{} pages_rehashed={} "
         "hash_ms={} hash_MB={} (compressed {} dynamic {}) decode_ms={} decode_MB={} alias_xfer={} "
         "alias_seen={} virt={} astc gpu/fallback/bc={}/{}/{} untile gpu/direct/fallback={}/{}/{} "
-        "untile_gpu_MB={} storage_cache(MB/superseded/aged/pressure_evicted)={}/{}/{}/{})",
+        "untile_gpu_MB={} sparse_imported={} storage_cache(MB/superseded/aged/pressure_evicted)={}/{}/{}/{})",
         s.storages_created.load(), s.storages_reused.load(), s.storages_evicted.load(),
         s.storages_recycled.load(), s.pools_split_imported.load(), s.split_runs.load(),
         s.uploads.load(), s.upload_bytes.load() >> 20, s.cpu_checks.load(),
@@ -2760,6 +2762,7 @@ std::string Context::DescribeState() const {
         s.astc_cpu_fallbacks.load(), s.astc_bc_encodes.load(), s.untile_gpu_uploads.load(),
         s.untile_gpu_direct.load(),
         s.untile_cpu_fallbacks.load(), s.untile_gpu_bytes.load() >> 20,
+        s.sparse_imported_tiles.load(),
         s.storage_cache_bytes.load() >> 20, s.storages_superseded_evicted.load(),
         s.storages_aged_evicted.load(), s.storages_pressure_evicted.load());
     if (const LineGuardStats& g = *impl->line_guard_stats;

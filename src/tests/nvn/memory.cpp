@@ -5282,3 +5282,111 @@ TEST_CASE("nvn memory: Compressible CpuNoAccess pool defers VkBuffer backing unt
         CHECK(stats.ops_unsupported == 0);
     }
 }
+
+TEST_CASE("NVN tracked textures upload straight from imported guest memory",
+          "[nvn][mkw][sparse][imported-upload]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan || !vulkan->device->IsExtExternalMemoryHostSupported() ||
+        !vulkan->device->IsSparseResidencyImageSupported(VK_IMAGE_TYPE_2D) ||
+        !vulkan->device->CanUseUnbackedSparseImages()) {
+        SKIP("needs host memory import and sparse residency images");
+    }
+    const bool split = GENERATE(false, true);
+    CAPTURE(split);
+    constexpr u64 PHYSICAL_POOL = 5;
+    constexpr u64 VIRTUAL_POOL = 6;
+    constexpr u64 READBACK_POOL = 7;
+    constexpr u64 PHYSICAL_VA = 0x3000'0000;
+    constexpr u64 READBACK_VA = 0x2000'0000;
+    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u64 TILE = 64_KiB;
+    constexpr u64 SIZE = 4_MiB;
+    constexpr u64 FIRST_RUN = 17 * TILE;
+    constexpr u32 SIDE = 256;
+    FakeMemory backing;
+    if (split) {
+        backing.Add(PHYSICAL_VA, FIRST_RUN);
+        backing.Add(PHYSICAL_VA + FIRST_RUN, SIZE - FIRST_RUN);
+    } else {
+        backing.Add(PHYSICAL_VA, SIZE);
+    }
+    u8* const readback = backing.Add(READBACK_VA, 1_MiB);
+    TrackedMemory tracked{backing};
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                         {.early_submit = false,
+                          .try_storage_vram = false,
+                          .mirror_hash_tracked = true});
+    context.SetGuestMemory(&tracked);
+    context.SetTitleId(Settings::MarioKartWorldProgramId);
+    context.CreatePool({.serial = PHYSICAL_POOL, .guest_address = PHYSICAL_VA, .size = SIZE,
+                        .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = READBACK_POOL, .guest_address = READBACK_VA, .size = 1_MiB,
+                        .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = VIRTUAL_POOL, .guest_address = VIRTUAL_VA, .size = 64_MiB,
+                        .flags = POOL_VIRTUAL});
+    u64 seq = 0;
+
+    const auto put_tile = [&](u64 tile, u8 seed) {
+        std::vector<u8> texels(TILE);
+        for (u32 i = 0; i < texels.size(); ++i) {
+            texels[i] = static_cast<u8>(i * 31 + (i >> 8) * 7 + seed);
+        }
+        std::vector<u8> guest(TILE);
+        Tegra::Texture::SwizzleTexture(guest, texels, 1, SIDE, SIDE, 1, 5, 0, 0, true);
+        tracked.CpuWriteBytes(PHYSICAL_VA + tile * TILE, guest.data(), TILE);
+        return texels;
+    };
+    const auto a = put_tile(2, 11);
+    const auto b = put_tile(16, 57);
+    const auto c = put_tile(20, 101);
+    VC::TextureDesc desc = MakeTexture(10, VIRTUAL_POOL, 0, 0x01, 8192, 8192);
+    desc.flags = 0x20;
+    context.CreateTexture(desc);
+    context.MapVirtual(VIRTUAL_POOL, {{0, PHYSICAL_POOL, 2 * TILE, TILE},
+                                      {TILE, PHYSICAL_POOL, 16 * TILE, TILE},
+                                      {2 * TILE, PHYSICAL_POOL, 20 * TILE, TILE}});
+    const auto read = [&](u32 tile) {
+        VC::CopyBufferTexturePayload copy{};
+        copy.buffer = READBACK_VA;
+        copy.texture = {.serial = 10};
+        copy.region = {static_cast<s32>(tile * SIDE), 0, 0, SIDE, SIDE, 1};
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer, copy);
+        Run(context, seq, std::move(list));
+        return std::vector<u8>(readback, readback + TILE);
+    };
+    CHECK((read(0) == a));
+    CHECK((read(1) == b));
+    CHECK((read(2) == c));
+    if (split && context.Stats().pools_split_imported == 0) {
+        SKIP("the device did not import the split pool");
+    }
+    CHECK(context.Stats().sparse_imported_tiles == 3);
+    CHECK(context.Stats().uploads == 3);
+
+    const auto d = put_tile(21, 201);
+    context.MapVirtual(VIRTUAL_POOL, {{2 * TILE, PHYSICAL_POOL, 21 * TILE, TILE}});
+    CHECK((read(2) == d));
+    CHECK((read(0) == a));
+    CHECK(context.Stats().sparse_imported_tiles == 4);
+
+    constexpr u32 WIDTH = 256;
+    constexpr u32 HEIGHT = 128;
+    constexpr u64 DENSE = 2_MiB;
+    const auto source = MakeStorage(NVN_FORMAT_RGBA8, WIDTH, HEIGHT, 1,
+                                    PixelFormat::A8B8G8R8_UNORM, VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const u64 direct = context.Stats().untile_gpu_direct;
+    context.CreateTexture(
+        MakeTexture(11, PHYSICAL_POOL, DENSE, NVN_FORMAT_RGBA8, WIDTH, HEIGHT));
+    for (const u8 seed : {u8{63}, u8{64}}) {
+        const auto expected = Gradient(WIDTH, HEIGHT, seed);
+        const auto bytes = SwizzleLevel0(source, expected, 4, WIDTH, HEIGHT);
+        tracked.CpuWriteBytes(PHYSICAL_VA + DENSE, bytes.data(), bytes.size());
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(READBACK_VA, 11, WIDTH, HEIGHT));
+        Run(context, seq, std::move(list));
+        CHECK((std::vector<u8>(readback, readback + expected.size()) == expected));
+    }
+    CHECK(context.Stats().untile_gpu_direct == direct + 2);
+    CHECK(context.Stats().ops_failed == 0);
+}

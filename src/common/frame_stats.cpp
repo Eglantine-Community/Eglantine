@@ -130,6 +130,13 @@ std::atomic<u64> g_present_count{};
 const bool g_enabled = Env() != nullptr;
 const double g_ns_per_tick = NanosecondsPerTick();
 std::array<std::atomic<u64>, CauseCount> g_stall_ns{};
+std::atomic<u64> g_present_crop{};
+}
+
+void NotePresentCrop(u32 width, u32 height) {
+    if (Detail::g_enabled) {
+        Detail::g_present_crop.store(u64{width} << 32 | height, std::memory_order_relaxed);
+    }
 }
 
 void OnPresent(std::chrono::steady_clock::time_point now) {
@@ -157,7 +164,7 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
                 for (const char* name : CauseNames) {
                     state.csv << ',' << name;
                 }
-                state.csv << '\n';
+                state.csv << ",crop_width,crop_height\n";
             } else {
                 LOG_ERROR(Core, "[framestats] cannot open {}", env);
             }
@@ -189,7 +196,8 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
         for (size_t i = 0; i < CauseCount; ++i) {
             state.csv << ',' << delta[i] / 1000;
         }
-        state.csv << '\n';
+        const u64 crop = Detail::g_present_crop.load(std::memory_order_relaxed);
+        state.csv << ',' << (crop >> 32) << ',' << static_cast<u32>(crop) << '\n';
         if (state.presents % 8 == 0 || dt_us > 33'333) {
             state.csv.flush();
         }

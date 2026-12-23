@@ -400,6 +400,7 @@ void nvnWindowSetCrop(Call& c) {
     const s32 width = c.args.NextS32();
     const s32 height = c.args.NextS32();
     c.rec.WindowSetCrop(window, VideoCommon::Nvn::PresentCrop{x, y, width, height});
+    Common::FrameStats::NotePresentCrop(static_cast<u32>(width), static_cast<u32>(height));
     std::scoped_lock lock{c.runtime.window_mutex};
     if (const auto it = c.runtime.windows.find(window); it != c.runtime.windows.end()) {
         it->second.crop[0] = x;

@@ -174,6 +174,8 @@ struct ContextStats {
     u64 virtual_unresolved{};
     u64 virtual_sparse_binds{};
     u64 sparse_write_pool_checks{};
+    u64 sparse_imported_tiles{};
+    u64 untile_gpu_direct{};
     u64 driver_bank_uploads{};
     u64 handle_bank_uploads{};
     u64 pipeline_state_reuses{};
