@@ -720,6 +720,7 @@ public:
         DAddr device_addr{};
         u64 map_serial{};
         size_t memory_id{};
+        u64 size_word{};
         u32 binding_size{};
         u8 flags{};
         bool single_range{};

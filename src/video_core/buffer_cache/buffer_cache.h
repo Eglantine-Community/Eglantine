@@ -3976,13 +3976,18 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
                                            (table_pointer ? 4u : 0u));
     const u64 map_serial = gpu_memory->GetMapSerial();
     const size_t memory_id = gpu_memory->GetID();
+    const bool table_read_only = table_pointer && !is_written;
+    const u64 size_word =
+        native_pointer || table_read_only ? 0 : gpu_memory->Read<u64>(ssbo_addr + 8);
     const size_t cache_slot =
-        (((gpu_addr >> 4) ^ (gpu_addr >> 20) ^ (u64{cache_flags} * 0x9e3779b9ULL)) &
+        (((gpu_addr >> 4) ^ (gpu_addr >> 20) ^ (u64{cache_flags} * 0x9e3779b9ULL) ^
+          (size_word * 0x9e3779b97f4a7c15ULL)) &
          (ResolvedStorageAddrCacheSize - 1));
-    if (native_pointer || table_pointer) {
+    {
         const auto& entry = resolved_storage_addr_cache[cache_slot];
         if (entry.valid && entry.gpu_addr == gpu_addr && entry.map_serial == map_serial &&
-            entry.memory_id == memory_id && entry.flags == cache_flags) {
+            entry.memory_id == memory_id && entry.flags == cache_flags &&
+            entry.size_word == size_word) {
             return Binding{
                 .device_addr = entry.device_addr,
                 .gpu_addr = entry.aligned_gpu_addr,
@@ -3997,13 +4002,12 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     u32 size = [&]() {
         const u32 memory_layout_size = static_cast<u32>((std::min)(
             u64{gpu_memory->GetMemoryLayoutSize(gpu_addr)}, u64{(std::numeric_limits<u32>::max)()}));
-        if (table_pointer && !is_written) {
+        if (table_read_only) {
             const u64 reach = (std::min)(runtime.GetMaxStorageBufferRange(), u64{256_MiB + 64_KiB});
             const u32 limit = static_cast<u32>(reach - (std::min)(reach, u64{64_KiB}));
             return StorageBufferSize(memory_layout_size, 0, native_pointer, table_pointer,
                                      is_written, limit);
         }
-        const u64 size_word = native_pointer ? 0 : gpu_memory->Read<u64>(ssbo_addr + 8);
         return StorageBufferSize(memory_layout_size, size_word, native_pointer, table_pointer,
                                  is_written);
     }();
@@ -4039,19 +4043,18 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         .buffer_id = BufferId{},
         .single_range = single_range,
     };
-    if (native_pointer || table_pointer) {
-        resolved_storage_addr_cache[cache_slot] = ResolvedStorageAddrCacheEntry{
-            .gpu_addr = gpu_addr,
-            .aligned_gpu_addr = aligned_gpu_addr,
-            .device_addr = *aligned_device_addr,
-            .map_serial = map_serial,
-            .memory_id = memory_id,
-            .binding_size = binding_size,
-            .flags = cache_flags,
-            .single_range = single_range,
-            .valid = true,
-        };
-    }
+    resolved_storage_addr_cache[cache_slot] = ResolvedStorageAddrCacheEntry{
+        .gpu_addr = gpu_addr,
+        .aligned_gpu_addr = aligned_gpu_addr,
+        .device_addr = *aligned_device_addr,
+        .map_serial = map_serial,
+        .memory_id = memory_id,
+        .size_word = size_word,
+        .binding_size = binding_size,
+        .flags = cache_flags,
+        .single_range = single_range,
+        .valid = true,
+    };
     return binding;
 }
 
