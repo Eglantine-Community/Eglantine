@@ -89,6 +89,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         {"hlaunch", no_argument, 0, 0x108},
         {"qlaunch", no_argument, 0, 0x109},
         {"setup", no_argument, 0, 0x10a},
+        {"quickstart", no_argument, 0, 0x10b},
         {0, 0, 0, 0},
         // clang-format on
     };
@@ -187,6 +188,9 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 break;
             case 0x10a:
                 p.launch_setup = true;
+                break;
+            case 0x10b:
+                p.quickstart = true;
                 break;
             case 'i': {
                 p.input_profile = std::string(optarg);
@@ -330,6 +334,7 @@ void ApplyLaunchParams(LaunchParams const& lp) noexcept {
             "--qlaunch             Qt frontend: open the Home Menu (QLaunch)\n"
             "--hlaunch             Qt frontend: open the homebrew menu (hbl.nsp)\n"
             "--setup               Qt frontend: open the initial setup applet\n"
+            "--quickstart          Qt frontend: open the Quick Start guide\n"
             "--mcp                 Start the built-in MCP server (loopback only)\n"
             "--mcp-port <port>     MCP server port (default 6544), implies --mcp\n"
             "--mcp-allow-writes    Let MCP clients send input and write memory\n"
