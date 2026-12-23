@@ -30,9 +30,10 @@ code is not migrated twice.
   struct-of-arrays where hot, explicit transform/update steps, compile-time or
   table dispatch, and no unnecessary virtual hierarchy or RTTI. Keep idiomatic
   Qt/QML and external ABI boundaries as they need to be.
-- **CPU:** ScarletNX AOT is the only CPU backend. Remove Dynarmic, NCE fallback
-  paths that ScarletNX supersedes, CPU backend selection, and Dynarmic-only
-  dependencies/tests/docs.
+- **CPU:** ScarletNX AOT is the target CPU backend. Dynarmic stays until
+  ScarletNX is stable enough to replace it; only then remove Dynarmic, NCE
+  fallback paths that ScarletNX supersedes, CPU backend selection, and
+  Dynarmic-only dependencies/tests/docs.
 - **GPU:** Vulkan only. Remove OpenGL, GLSL/GLASM emitters, GLAD and GL
   presentation paths. Make NVN/NVN-HLE the primary graphics path and emit SPIR-V
   directly. Keep the legacy emulated-GPU path until NVN is actually stable and
@@ -75,10 +76,9 @@ code is not migrated twice.
    - Clang-only baseline, including `clang-cl` on Windows;
    - C++26/module policy;
    - Windows/platform scope and removal of MSVC/MinGW toolchains;
-   - deferred A32/32-bit guest support decision and explicit failure behavior
-     while only ScarletNX is available;
-   - NVN/SPIR-V scope and the stability/parity gate for removing legacy GPU
-     paths;
+   - deferred A32/32-bit guest support decision;
+   - ScarletNX stability criteria and the gate for removing Dynarmic;
+   - NVN/SPIR-V scope and the stability gate for removing legacy GPU paths;
    - frontend/core boundary, IPC and `.svc` table ownership;
    - data-oriented design migration rules, scope and measurements.
 2. Keep/update references in `AGENTS.md`:
@@ -188,7 +188,30 @@ tests/Amberlith/benchmarks.
 With a clean codebase, remove code that will not survive the target
 architecture.
 
-### CPU: ScarletNX AOT only
+### CPU: stabilise ScarletNX, then remove Dynarmic
+
+**Gate: do not remove Dynarmic until ScarletNX is stable.** Until that gate is
+recorded as passed, keep Dynarmic in the build as the existing fallback and do
+not delete its options, tests, dependencies or `src/dynarmic` sources. Freeze
+Dynarmic feature work to bug fixes needed for current users.
+
+ScarletNX stability criteria (record results before the removal commit):
+
+- boots and runs the supported workload matrix on every currently supported
+  platform the CPU supports, on Clang builds, with no regressions in save
+  states, CPU tests, NVN/Amberlith runs and representative game boot
+  benchmarks;
+- unsupported cases are either implemented or explicitly approved for
+  retirement with a clear user-facing error; no silent fallback is allowed
+  without an ADR update;
+- A32/32-bit guest support decision is resolved (deferred for now; current
+  expectation is keep Dynarmic until this is settled or explicitly retired);
+- single-core/debugger/no-fastmem/reactive-flushing and unsupported host
+  architectures have an explicit behavior decision;
+- performance is equal or better on the agreed benchmark set, with cold-cache
+  and warmed-cache measurements recorded.
+
+After the gate passes:
 
 - Make ScarletNX mandatory and the only CPU backend.
 - Remove `src/dynarmic`, `src/core/arm/dynarmic`, superseded NCE paths,
@@ -196,12 +219,7 @@ architecture.
   logic.
 - Remove Dynarmic-only dependencies after auditing any remaining users
   (`xbyak`, `oaknut`, `biscuit`, `lagoon`, related CPM entries).
-- Define explicit failure behavior for unsupported cases instead of silently
-  falling back to Dynarmic:
-  - A32/32-bit guest modes: support decision is deferred; fail explicitly for now
-    rather than keeping Dynarmic as an implicit fallback;
-  - single-core/debugger/no-fastmem/reactive-flushing configurations;
-  - unsupported host architectures.
+- Define explicit failure behavior for any remaining unsupported cases.
 - Migrate settings and save-state CPU fields safely; preserve compatibility
   where required.
 - Update CPU settings UI, CLI, docs, skills and tests for a single backend.
@@ -215,6 +233,8 @@ architecture.
 - Make NVN/NVN-HLE the primary path and structure shader emission around direct
   SPIR-V. Keep legacy emulated-GPU lowering until NVN is actually stable; remove
   it only after a recorded stability/parity gate with Amberlith coverage passes.
+  Do not remove legacy emulated-GPU code while NVN still depends on it as a
+  fallback or before the gate is recorded.
 - Add driver-bug handling driven by the ScarletNX driver-bug list:
   - feature/extension bans and preferences with driver/version ranges;
   - retest cases and override settings;
@@ -227,6 +247,51 @@ architecture.
 
 **Exit:** no Dynarmic or OpenGL paths in the build; Vulkan-only NVN/SPIR-V path
 green on Amberlith.
+
+
+## Build-time workstream
+
+Build speed is a continuous budget, not a cleanup phase. Measure cold, warmed
+and incremental builds with Ninja stats, `-ftime-trace`, ClangBuildAnalyzer,
+ccache/sccache stats and link timing on Linux Clang; set targets before and
+after each optimization.
+
+- **Use fast linkers by default where supported:** enable lld (and mold where
+  applicable) for Clang, avoid LTO/ICF except release/PGO profiles, and keep
+  linker choice in presets.
+- **Get the largest compile reduction from deletions:** OpenGL and later Dynarmic
+  are large compilation trees. Removing OpenGL is a normal Phase 3 win; Dynarmic
+  removal and its build-time win wait for the ScarletNX stability gate.
+- **Make caches effective:** one canonical Clang/CMake flag set, stable ccache/
+  sccache keys across worktrees, prewarmed CI caches, optional remote cache,
+  and no avoidable path/macro churn between configurations. Cache CPM downloads
+  and prebuild stable third-party artifacts instead of rebuilding bundled
+  deps per job where possible.
+- **Cut header fan-out:** move heavy third-party headers (nlohmann, Boost,
+  httplib, FFmpeg, Qt where avoidable) out of public headers, use forward
+  declarations/opaque boundaries, split monolithic headers, and add
+  `include-what-you-use`/clang-tidy include checks on leaf targets.
+- **Precompile/import stable layers:** benchmark `target_precompile_headers`
+  for stable third-party/Qt headers and C++26 modules/`import std` after the
+  baseline exists; prefer modules over PCH where they reduce rebuild fan-out.
+- **Reduce template and instantiation cost:** explicit instantiation for heavy
+  templates, compile third-party shims once, keep heavy template code out of
+  headers included by many TUs, and avoid recompiling identical translation
+  units across targets.
+- **CMake hygiene:** prefer presets and explicit source lists, avoid
+  configuration-time downloads/globs in the normal path, isolate generated
+  headers such as `scm_rev` to one dependency, use target-level flags instead of
+  global flag changes, and keep tests/docs/frontends out of the default build
+  graph unless requested.
+- **Keep parallelism healthy:** avoid single giant translation units and
+  oversubscribed link steps; use unity builds only for isolated third-party
+  libraries when measured safe.
+- **CI speed:** cancel stale runs, skip build jobs for docs-only changes, restore
+  and save caches, and split independent platform/test jobs without duplicating
+  full builds.
+
+**Exit:** tracked build-time budgets improve on the agreed benchmark builds with
+no correctness or cache-hit regressions.
 
 ## Phase 4 — Data-oriented design migration
 
