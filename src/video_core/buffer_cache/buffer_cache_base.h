@@ -155,6 +155,15 @@ public:
     std::array<Binding, NUM_VERTEX_BUFFERS> vertex_buffers;
     std::array<std::array<Binding, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_buffers;
     std::array<std::array<Binding, NUM_STORAGE_BUFFERS>, NUM_STAGES> storage_buffers;
+    struct StorageHandleCache {
+        GPUVAddr address{};
+        const u8* gpu_ptr{};
+        const u8* size_ptr{};
+        u64 map_serial{};
+        size_t memory_id{};
+    };
+    std::array<std::array<StorageHandleCache, NUM_STORAGE_BUFFERS>, NUM_STAGES>
+        storage_handle_cache{};
     std::array<std::array<TextureBufferBinding, NUM_TEXTURE_BUFFERS>, NUM_STAGES> texture_buffers;
     std::array<Binding, NUM_TRANSFORM_FEEDBACK_BUFFERS> transform_feedback_buffers;
     Binding count_buffer_binding;
@@ -162,6 +171,7 @@ public:
 
     std::array<Binding, NUM_COMPUTE_UNIFORM_BUFFERS> compute_uniform_buffers;
     std::array<Binding, NUM_COMPUTE_STORAGE_BUFFERS> compute_storage_buffers;
+    std::array<StorageHandleCache, NUM_COMPUTE_STORAGE_BUFFERS> compute_storage_handle_cache{};
     std::array<TextureBufferBinding, NUM_TEXTURE_BUFFERS> compute_texture_buffers;
 
     std::array<u32, NUM_STAGES> enabled_uniform_buffer_masks{};
@@ -899,7 +909,8 @@ private:
 
     [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                                bool native_pointer = false,
-                                               bool table_pointer = false) const;
+                                               bool table_pointer = false,
+                                               const u64* words = nullptr) const;
 
     [[nodiscard]] TextureBufferBinding GetTextureBufferBinding(GPUVAddr gpu_addr, u32 size,
                                                                PixelFormat format);

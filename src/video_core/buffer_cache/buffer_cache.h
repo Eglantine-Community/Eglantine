@@ -767,9 +767,37 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
     const bool native_pointer = maxwell3d->GetNativeMacroEngine().native_turing &&
                                 !IsNvnGraphicsStorageDescriptor(stage, cbuf_index, cbuf_offset,
                                                                indirect_offset);
+    const bool table_pointer = indirect_offset != ~0U;
+    const u64 map_serial = gpu_memory->GetMapSerial();
+    const size_t memory_id = gpu_memory->GetID();
+    const bool need_size_word = !native_pointer && !(table_pointer && !is_written);
+    auto& words_cache = channel_state->storage_handle_cache[stage][ssbo_index];
+    if (words_cache.address != ssbo_addr || words_cache.map_serial != map_serial ||
+        words_cache.memory_id != memory_id) {
+        words_cache.address = ssbo_addr;
+        words_cache.map_serial = map_serial;
+        words_cache.memory_id = memory_id;
+        words_cache.gpu_ptr = gpu_memory->GetPointer(ssbo_addr);
+        words_cache.size_ptr = need_size_word ? gpu_memory->GetPointer(ssbo_addr + 8) : nullptr;
+    } else if (need_size_word && words_cache.size_ptr == nullptr) {
+        words_cache.size_ptr = gpu_memory->GetPointer(ssbo_addr + 8);
+    }
+    u64 raw_words[2]{};
+    if (words_cache.gpu_ptr != nullptr) {
+        std::memcpy(&raw_words[0], words_cache.gpu_ptr, sizeof(raw_words[0]));
+    } else {
+        raw_words[0] = gpu_memory->Read<u64>(ssbo_addr);
+    }
+    if (need_size_word && raw_words[0] != 0) {
+        if (words_cache.size_ptr != nullptr) {
+            std::memcpy(&raw_words[1], words_cache.size_ptr, sizeof(raw_words[1]));
+        } else {
+            raw_words[1] = gpu_memory->Read<u64>(ssbo_addr + 8);
+        }
+    }
     Binding& slot = channel_state->storage_buffers[stage][ssbo_index];
     Binding next = StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer,
-                                        indirect_offset != ~0U);
+                                        table_pointer, raw_words);
     if (slot.buffer_id && slot.buffer_id != NULL_BUFFER_ID &&
         slot.device_addr == next.device_addr && slot.gpu_addr == next.gpu_addr &&
         slot.size == next.size && slot.map_serial == next.map_serial) {
@@ -3964,8 +3992,9 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 
 template <class P>
 Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
-                                             bool native_pointer, bool table_pointer) const {
-    const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);
+                                             bool native_pointer, bool table_pointer,
+                                             const u64* words) const {
+    const GPUVAddr gpu_addr = words != nullptr ? words[0] : gpu_memory->Read<u64>(ssbo_addr);
 
     if (gpu_addr == 0) {
         return NULL_BINDING;
@@ -3977,8 +4006,10 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     const u64 map_serial = gpu_memory->GetMapSerial();
     const size_t memory_id = gpu_memory->GetID();
     const bool table_read_only = table_pointer && !is_written;
-    const u64 size_word =
-        native_pointer || table_read_only ? 0 : gpu_memory->Read<u64>(ssbo_addr + 8);
+    const u64 size_word = native_pointer || table_read_only
+                              ? 0
+                              : (words != nullptr ? words[1]
+                                                  : gpu_memory->Read<u64>(ssbo_addr + 8));
     const size_t cache_slot =
         (((gpu_addr >> 4) ^ (gpu_addr >> 20) ^ (u64{cache_flags} * 0x9e3779b9ULL) ^
           (size_word * 0x9e3779b97f4a7c15ULL)) &
