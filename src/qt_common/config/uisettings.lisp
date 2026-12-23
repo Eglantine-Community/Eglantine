@@ -61,6 +61,10 @@
   :label "firstStart"
   :category "Ui")
 
+(defsetting "quickstart_completed" :type "bool"
+  :default t
+  :category "UiGeneral")
+
 (defmember "std::set<u64> skipped_recommended_settings")
 
 (defsetting "pause_when_in_background" :type "bool"

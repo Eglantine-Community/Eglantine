@@ -1,0 +1,31 @@
+# First Launch and Quick Start
+
+On a fresh Eglantine configuration, the desktop app opens the **Quick Start** window before the main window. It walks through the setup steps that normally need several configuration pages, then saves the choices when you press **Finish**.
+
+Open it again at any time from **Help → Quick Start...**. It is disabled while a game is running.
+
+## Pages
+
+1. **Welcome** shows the current version and explains what Eglantine is.
+2. **Import data** lists other emulators found on the computer and imports their saves, installed content, game folders and settings. Existing Eglantine data is kept in sibling backup directories before the destination is replaced; the import is staged, verified and guarded by a recovery journal.
+   - **Copy** leaves the other emulator's directory untouched.
+   - **Move** imports the data and keeps a backup of both the old emulator directory and the previous Eglantine directory.
+   - **Share folder** links Eglantine's data directory to the other emulator's directory. Both apps then read and write the same data, so shader cache clearing is unavailable.
+   - **Clear shader cache** is on by default for Copy and Move. Shaders from another emulator or an older build can be stale.
+   - Eglantine checks `Eden`, `Lichii`, `Yuzu`, `Sudachi`, `Suyu` and `Citron` directories. Unrelated folders are not listed.
+3. **Quick settings** sets the interface theme, language, graphics path, console mode and user profile name. The theme can also be chosen on the Welcome page.
+   - **Graphics path** offers **Emulated GPU** and **NVN (VTX-HLE)**. Switch 1 games always use the emulated GPU; the graphics path takes effect the next time a game starts.
+   - Changing the theme previews it immediately. Closing or skipping the window restores the previous theme unless you press **Finish**.
+4. **Games** lists the active game folders and the games discovered by the game list scan. Use **Add Folder...** to add another folder. Every custom folder has its own checkbox in the list: check it to scan that folder's subdirectories, or uncheck it to scan only the top level. The scan runs in the background and updates the list when it finishes.
+5. **Controllers** chooses the Player 1 input device. Detected controllers are listed next to **Keyboard only** and **Keyboard and mouse**. Use **Refresh devices** after connecting a controller while Eglantine is running. Detailed button remapping remains in **Emulation → Configure → Controls**.
+6. **All set** summarizes the choices before **Finish** saves them.
+
+Keys and firmware are not required by the Quick Start. Install them from **Tools** if you use features or games that need them.
+
+## Skipping and reopening
+
+**Skip setup**, Escape and closing the window leave the Quick Start without applying the settings pages. Folders added and imports already started from the Quick Start are kept. The Quick Start does not appear again automatically after it is closed or finished.
+
+## Data safety
+
+Imports write into staging directories beside the destination, verify every file, then swap the staged directory into place. Previous Eglantine data is moved to an `.eglantine-import-<id>.backup` directory beside the destination; in Move mode the old emulator directory is moved to a matching backup beside the original path. If Eglantine stops during an import, the next launch recovers the unfinished journal before reading configuration or user data.
