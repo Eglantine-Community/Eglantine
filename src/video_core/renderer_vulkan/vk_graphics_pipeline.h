@@ -307,7 +307,7 @@ public:
         return !delta_handle_refresh.empty();
     }
     bool ApplyDeltaHandleRefresh();
-    [[nodiscard]] bool CanReuseOwnDeltaState() const noexcept;
+    [[nodiscard]] bool CanReuseOwnDeltaState(u32* reject = nullptr) const noexcept;
 
     bool TakeDeltaStateFrom(const GraphicsPipeline& other);
     bool ConfigureDelta(bool is_indexed);

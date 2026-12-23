@@ -1956,20 +1956,34 @@ bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
     return true;
 }
 
-bool GraphicsPipeline::CanReuseOwnDeltaState() const noexcept {
-    if (!IsBuilt() || IsRejected() || !TakesDeltaDraws() || gpu_memory == nullptr ||
-        !delta_views_valid) {
+bool GraphicsPipeline::CanReuseOwnDeltaState(u32* reject) const noexcept {
+    u32 index = 0;
+    const auto fail = [&](bool condition) {
+        const u32 bit = 1u << index++;
+        if (!condition) {
+            if (reject != nullptr) {
+                *reject |= bit;
+            }
+            return true;
+        }
+        return false;
+    };
+    if (fail(IsBuilt()) || fail(!IsRejected()) || fail(TakesDeltaDraws()) ||
+        fail(gpu_memory != nullptr) || fail(delta_views_valid)) {
         return false;
     }
-    return delta_validity.map_serial == gpu_memory->GetMapSerial() &&
-           delta_validity.syncpoint_shim == gpu_memory->GetNativeSyncpointShim() &&
-           delta_validity.removal_serial == texture_cache.ImageViewRemovalSerial() &&
-           delta_validity.scale_epoch == texture_cache.ScaleEpoch() &&
-           delta_validity.binding_generation == texture_cache.GraphicsBindingGeneration() &&
-           delta_validity.sampler_table == texture_cache.GraphicsSamplerTableKey() &&
-           delta_validity.sampler_changes == texture_cache.GraphicsSamplerTableChanges() &&
-           delta_validity.feedback_serial == texture_cache.FeedbackSerial() &&
-           delta_validity.feedback_replaced == texture_cache.FeedbackReplaced();
+    if (fail(delta_validity.map_serial == gpu_memory->GetMapSerial()) ||
+        fail(delta_validity.syncpoint_shim == gpu_memory->GetNativeSyncpointShim()) ||
+        fail(delta_validity.removal_serial == texture_cache.ImageViewRemovalSerial()) ||
+        fail(delta_validity.scale_epoch == texture_cache.ScaleEpoch()) ||
+        fail(delta_validity.binding_generation == texture_cache.GraphicsBindingGeneration()) ||
+        fail(delta_validity.sampler_table == texture_cache.GraphicsSamplerTableKey()) ||
+        fail(delta_validity.sampler_changes == texture_cache.GraphicsSamplerTableChanges()) ||
+        fail(delta_validity.feedback_serial == texture_cache.FeedbackSerial()) ||
+        fail(delta_validity.feedback_replaced == texture_cache.FeedbackReplaced())) {
+        return false;
+    }
+    return true;
 }
 
 bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {

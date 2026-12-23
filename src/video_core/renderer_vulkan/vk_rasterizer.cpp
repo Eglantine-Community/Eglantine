@@ -693,17 +693,29 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
         }
         if (!pipeline->TakesDeltaDraws()) {
             ++fast_draw_stats.delta_blockers[static_cast<size_t>(pipeline->DeltaDrawBlocker())];
+            ++fast_draw_stats.state_break_reasons[0];
             return full(FullDraw::StateChanged);
         }
         GraphicsPipeline* const next = pipeline_cache.CurrentGraphicsPipeline(is_indexed);
         if (next == nullptr) {
+            ++fast_draw_stats.state_break_reasons[1];
             return full(FullDraw::StateChanged);
         }
         if (next != pipeline) {
-            if (!next->CanReuseOwnDeltaState()) {
+            u32 reject = 0;
+            if (!next->CanReuseOwnDeltaState(&reject)) {
+                if (reject != 0) {
+                    const u32 index = std::countr_zero(reject);
+                    if (index < fast_draw_stats.own_delta_rejects.size()) {
+                        ++fast_draw_stats.own_delta_rejects[index];
+                    }
+                }
                 if (!next->TakeDeltaStateFrom(*pipeline)) {
+                    ++fast_draw_stats.state_break_reasons[2];
                     return full(FullDraw::StateChanged);
                 }
+            } else {
+                ++fast_draw_stats.own_delta_hits;
             }
             pipeline = next;
         }
@@ -880,6 +892,27 @@ void RasterizerVulkan::ReportFastDraws() {
              static_cast<double>(stats.delta_writes) / seconds,
              static_cast<double>(stats.delta_binds) / seconds,
              static_cast<double>(stats.delta_both) / seconds);
+    static constexpr std::array<const char*, 16> own_reject_names{
+        "not-baseline", "rejected", "not-delta", "no-memory", "views",
+        "map",          "syncpoint", "removal",   "scale",     "binding",
+        "sampler-key",  "sampler",  "feedback",  "feedback-replaced", "unused-14",
+        "unused-15"};
+    std::string own_rejects;
+    for (size_t i = 0; i < stats.own_delta_rejects.size(); ++i) {
+        if (stats.own_delta_rejects[i] != 0) {
+            own_rejects += fmt::format(" {} {:.0f}", own_reject_names[i],
+                                       static_cast<double>(stats.own_delta_rejects[i]) / seconds);
+        }
+    }
+    LOG_INFO(Render_Vulkan, "Fast draw own delta per second: {:.0f} hits, rejects:{}",
+             static_cast<double>(stats.own_delta_hits) / seconds,
+             own_rejects.empty() ? std::string{" none"} : own_rejects);
+    LOG_INFO(Render_Vulkan,
+             "Fast draw state breaks per second: {:.0f} old pipeline, {:.0f} no next, "
+             "{:.0f} handoff rejected",
+             static_cast<double>(stats.state_break_reasons[0]) / seconds,
+             static_cast<double>(stats.state_break_reasons[1]) / seconds,
+             static_cast<double>(stats.state_break_reasons[2]) / seconds);
     if (fast_draw_verify) {
         LOG_INFO(Render_Vulkan,
                  "Fast draw verify per second: {:.0f} checked, {:.0f} pipeline mismatches, {:.0f} "
