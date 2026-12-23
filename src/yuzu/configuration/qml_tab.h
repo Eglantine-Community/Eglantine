@@ -36,12 +36,16 @@ protected:
     }
 
     void changeEvent(QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
 private:
     void RefreshPalette();
+    void LoadPendingQml();
 
     SettingsTheme theme_;
     std::unique_ptr<QQuickWidget> view_;
+    QUrl source_;
+    bool loaded_{};
 };
 
 }

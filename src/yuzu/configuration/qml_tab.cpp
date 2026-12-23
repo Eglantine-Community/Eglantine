@@ -32,7 +32,23 @@ void QmlTab::Expose(const QString& name, QObject* object) {
 }
 
 void QmlTab::LoadQml(const QUrl& source) {
-    view_->setSource(source);
+    source_ = source;
+    if (isVisible()) {
+        LoadPendingQml();
+    }
+}
+
+void QmlTab::LoadPendingQml() {
+    if (loaded_ || source_.isEmpty()) {
+        return;
+    }
+    loaded_ = true;
+    view_->setSource(source_);
+}
+
+void QmlTab::showEvent(QShowEvent* event) {
+    LoadPendingQml();
+    Tab::showEvent(event);
 }
 
 void QmlTab::RefreshPalette() {
