@@ -168,12 +168,13 @@ QuickStartDialog::QuickStartDialog(QWidget* parent, QuickStartSetup setup_)
         const char* text;
         const char* icon;
     };
-    constexpr std::array<StepLabel, 6> step_labels{{
+    constexpr std::array<StepLabel, 7> step_labels{{
         {QT_TR_NOOP("Welcome"), "sparkles"},
         {QT_TR_NOOP("Import data"), "upload"},
         {QT_TR_NOOP("Quick settings"), "settings"},
         {QT_TR_NOOP("Games"), "layout-grid"},
         {QT_TR_NOOP("Controllers"), "gamepad-2"},
+        {QT_TR_NOOP("Firmware & keys"), "key-round"},
         {QT_TR_NOOP("All set"), "checked"},
     }};
     for (const auto& step : step_labels) {
@@ -190,6 +191,7 @@ QuickStartDialog::QuickStartDialog(QWidget* parent, QuickStartSetup setup_)
     stack->addWidget(BuildSettingsPage());
     stack->addWidget(BuildGamesPage());
     stack->addWidget(BuildControllersPage());
+    stack->addWidget(BuildContentPage());
     stack->addWidget(BuildFinishPage());
     body->addWidget(stack, 1);
     outer->addLayout(body, 1);
@@ -557,6 +559,12 @@ QWidget* QuickStartDialog::BuildGamesPage() {
     auto* folders_hint = MakeBody(tr("Check a folder to scan its subfolders."), page);
     folders_hint->setObjectName(QStringLiteral("quickStartHint"));
     layout->addWidget(folders_hint);
+    keys_hint = MakeBody(
+        tr("Switch 1 game files need decryption keys. Install them on the Firmware & keys page "
+           "if Switch 1 games do not appear."),
+        page);
+    keys_hint->setObjectName(QStringLiteral("quickStartHint"));
+    layout->addWidget(keys_hint);
 
     auto* summary_row = new QHBoxLayout;
     games_summary = MakeBody(QString{}, page);
@@ -636,6 +644,81 @@ QWidget* QuickStartDialog::BuildControllersPage() {
 
     connect(refresh_controllers_button, &QPushButton::clicked, this,
             &QuickStartDialog::RefreshControllers);
+    return page;
+}
+
+QWidget* QuickStartDialog::BuildContentPage() {
+    auto* page = new QWidget(this);
+    page->setObjectName(QStringLiteral("quickStartContentPage"));
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+
+    layout->addWidget(MakeHeading(tr("Firmware and keys (optional)"), page));
+    layout->addWidget(MakeSubtitle(
+        tr("Switch 2 games do not need keys or firmware. Install them only if you want to use "
+           "Switch 1 games or features that need them."),
+        page));
+
+    auto* status_group = new QGroupBox(tr("Status"), page);
+    auto* status_form = new QFormLayout(status_group);
+    status_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    keys_status = MakeBody(QString{}, status_group);
+    keys_status->setObjectName(QStringLiteral("quickKeysStatus"));
+    status_form->addRow(tr("Decryption keys"), keys_status);
+    firmware_status = MakeBody(QString{}, status_group);
+    firmware_status->setObjectName(QStringLiteral("quickFirmwareStatus"));
+    firmware_status->setWordWrap(true);
+    status_form->addRow(tr("Firmware"), firmware_status);
+    layout->addWidget(status_group);
+
+    auto* actions_group = new QGroupBox(tr("Install"), page);
+    auto* actions_layout = new QVBoxLayout(actions_group);
+    actions_layout->setSpacing(8);
+    install_keys_button = new QPushButton(tr("Install Decryption Keys..."), actions_group);
+    install_keys_button->setObjectName(QStringLiteral("quickInstallKeys"));
+    install_keys_button->setAutoDefault(false);
+    install_keys_button->setIcon(QtCommon::Icons::Get(QStringLiteral("key-round")));
+    actions_layout->addWidget(install_keys_button);
+    install_firmware_folder_button =
+        new QPushButton(tr("Install Firmware from Folder..."), actions_group);
+    install_firmware_folder_button->setObjectName(QStringLiteral("quickInstallFirmwareFolder"));
+    install_firmware_folder_button->setAutoDefault(false);
+    install_firmware_folder_button->setIcon(QtCommon::Icons::Get(QStringLiteral("folder")));
+    actions_layout->addWidget(install_firmware_folder_button);
+    install_firmware_zip_button =
+        new QPushButton(tr("Install Firmware from ZIP..."), actions_group);
+    install_firmware_zip_button->setObjectName(QStringLiteral("quickInstallFirmwareZip"));
+    install_firmware_zip_button->setAutoDefault(false);
+    install_firmware_zip_button->setIcon(QtCommon::Icons::Get(QStringLiteral("file-archive")));
+    actions_layout->addWidget(install_firmware_zip_button);
+    layout->addWidget(actions_group);
+
+    auto* note = MakeBody(
+        tr("You can also install or change these later from the Tools menu."), page);
+    note->setObjectName(QStringLiteral("quickStartHint"));
+    layout->addWidget(note);
+    layout->addStretch(1);
+
+    connect(install_keys_button, &QPushButton::clicked, this, [this] {
+        if (setup.install_keys) {
+            setup.install_keys(this);
+            RefreshContentStatus();
+            RefreshGames();
+        }
+    });
+    connect(install_firmware_folder_button, &QPushButton::clicked, this, [this] {
+        if (setup.install_firmware_folder) {
+            setup.install_firmware_folder(this);
+            RefreshContentStatus();
+        }
+    });
+    connect(install_firmware_zip_button, &QPushButton::clicked, this, [this] {
+        if (setup.install_firmware_zip) {
+            setup.install_firmware_zip(this);
+            RefreshContentStatus();
+        }
+    });
     return page;
 }
 
@@ -769,6 +852,8 @@ void QuickStartDialog::SetPage(int index) {
     } else if (index == 4) {
         RefreshControllers();
     } else if (index == 5) {
+        RefreshContentStatus();
+    } else if (index == 6) {
         RefreshSummary();
     }
     UpdateFooter();
@@ -892,6 +977,9 @@ void QuickStartDialog::RefreshGames() {
             item->setIcon(QIcon(game.icon));
         }
     }
+    if (keys_hint) {
+        keys_hint->setVisible(!(setup.keys_present && setup.keys_present()));
+    }
     if (scanning) {
         games_summary->setText(tr("Scanning for games..."));
     } else if (found.isEmpty()) {
@@ -932,27 +1020,39 @@ void QuickStartDialog::RefreshControllers() {
     }
 }
 
+void QuickStartDialog::RefreshContentStatus() {
+    if (!keys_status || !firmware_status) {
+        return;
+    }
+    const bool keys = setup.keys_present && setup.keys_present();
+    keys_status->setText(keys ? tr("Installed") : tr("Not installed"));
+    const QString firmware = setup.firmware_version ? setup.firmware_version() : QString{};
+    firmware_status->setText(firmware.isEmpty() ? tr("Not installed") : firmware);
+}
+
 void QuickStartDialog::RefreshSummary() {
     if (!summary || !theme_combo) {
         return;
     }
-    const QString theme_name = theme_combo->currentText();
-    const QString language_name = language_combo->currentText();
-    const QString path_name = graphics_path_combo->currentText();
-    const QString mode_name = console_mode_combo->currentText();
-    const QString profile_name = profile_name_edit->text().trimmed();
     const QList<QuickStartFolder> folders =
         setup.game_folders ? setup.game_folders() : QList<QuickStartFolder>{};
     const QList<QuickStartGame> found = setup.games ? setup.games() : QList<QuickStartGame>{};
-    const QString controller_name = controller_combo->currentText();
-    summary->setText(tr("Theme: %1\nLanguage: %2\nGraphics path: %3\nConsole mode: %4\n"
-                        "Profile: %5\nGame folders: %6\nGames discovered: %7\n"
-                        "Player 1 controller: %8")
-                         .arg(theme_name, language_name, path_name, mode_name, profile_name)
-                         .arg(folders.size())
-                         .arg(found.size())
-                         .arg(controller_name));
+    const bool keys = setup.keys_present && setup.keys_present();
+    const QString firmware = setup.firmware_version ? setup.firmware_version() : QString{};
+    QStringList lines;
+    lines << tr("Theme: %1").arg(theme_combo->currentText());
+    lines << tr("Language: %1").arg(language_combo->currentText());
+    lines << tr("Graphics path: %1").arg(graphics_path_combo->currentText());
+    lines << tr("Console mode: %1").arg(console_mode_combo->currentText());
+    lines << tr("Profile: %1").arg(profile_name_edit->text().trimmed());
+    lines << tr("Game folders: %1").arg(folders.size());
+    lines << tr("Games discovered: %1").arg(found.size());
+    lines << tr("Player 1 controller: %1").arg(controller_combo->currentText());
+    lines << tr("Decryption keys: %1").arg(keys ? tr("Installed") : tr("Not installed"));
+    lines << tr("Firmware: %1").arg(firmware.isEmpty() ? tr("Not installed") : firmware);
+    summary->setText(lines.join(QLatin1Char('\n')));
 }
+
 void QuickStartDialog::RefreshFromSettings() {
     if (!theme_combo) {
         return;
@@ -988,6 +1088,7 @@ void QuickStartDialog::RefreshFromSettings() {
     UpdateGraphicsHint();
     ValidateProfile();
     RefreshControllers();
+    RefreshContentStatus();
     RefreshGames();
     UpdateFooter();
 }
