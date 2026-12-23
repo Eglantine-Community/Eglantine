@@ -607,7 +607,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     SetUnhandledExceptionFilter(WriteCrashDump);
 #endif
     Nx2Sampler::StartFromEnvironment();
-    SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "240");
+    SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "1000");
     SdlState* state = new SdlState();
     *appstate = state;
 
