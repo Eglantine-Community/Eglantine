@@ -11,18 +11,22 @@
 #include <functional>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QUrl>
 #include <QVBoxLayout>
+#include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
@@ -259,6 +263,16 @@ std::string State::Fingerprint() const {
         fingerprint += '\n';
     }
     return fingerprint;
+}
+
+bool State::CreateSwitchFile() {
+    const auto path = SwitchFilePath();
+    std::error_code error;
+    if (std::filesystem::exists(path, error)) {
+        return true;
+    }
+    std::filesystem::create_directories(path.parent_path(), error);
+    return std::ofstream{path, std::ios::app}.good();
 }
 
 void State::Apply() const {
@@ -682,6 +696,23 @@ ConfigureGpu::ConfigureGpu(Performance::State& state,
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(pages);
     layout->addWidget(scroll, 1);
+
+    auto* const file_row = new QHBoxLayout;
+    auto* const open_file = new QPushButton(tr("Open nx2_switches.txt"));
+    open_file->setToolTip(tr("Opens the saved switch file in your text editor. Add your own lines "
+                             "outside the block that this page manages; they apply at the next "
+                             "start."));
+    connect(open_file, &QPushButton::clicked, this, [this] {
+        const QString path =
+            QString::fromStdString(Common::FS::PathToUTF8String(State::SwitchFilePath()));
+        if (!State::CreateSwitchFile() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+            QMessageBox::warning(this, tr("Open nx2_switches.txt"),
+                                 tr("Could not open %1.").arg(path));
+        }
+    });
+    file_row->addWidget(open_file);
+    file_row->addStretch(1);
+    layout->addLayout(file_row);
 
     connect(vendor_combo, &QComboBox::currentIndexChanged, pages, &QStackedWidget::setCurrentIndex);
     const int start = static_cast<int>(std::find(platforms.begin(), platforms.end(), detected) -
