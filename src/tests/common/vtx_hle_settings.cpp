@@ -75,10 +75,10 @@ TEST_CASE("VTX-HLE settings: settings with a reader on the HLE path are never li
     }
 }
 
-TEST_CASE("VTX-HLE settings: presentation passes and frame generation are not applied yet",
+TEST_CASE("VTX-HLE settings: presentation passes are not applied yet",
           "[settings][vtxhle]") {
-    for (const std::string_view key : {"anti_aliasing", "post_shader_enabled", "post_shader_chain",
-                                       "frame_gen", "frame_gen_type"}) {
+    for (const std::string_view key : {"anti_aliasing", "post_shader_enabled",
+                                       "post_shader_chain"}) {
         INFO(key);
         const Entry* const entry = Find(key);
         REQUIRE(entry != nullptr);

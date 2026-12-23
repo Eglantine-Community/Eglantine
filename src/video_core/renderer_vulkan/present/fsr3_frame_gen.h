@@ -7,17 +7,17 @@
 #pragma once
 
 #include <array>
-#include <optional>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
-#include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan {
 
 class Device;
+class PassRecorder;
 class Scheduler;
 
 class Fsr3FrameGen {
@@ -26,9 +26,13 @@ public:
                           VkExtent2D extent, VkFormat format, bool full_resolution_motion = false);
     ~Fsr3FrameGen();
 
+    void Process(const Device& device, PassRecorder& recorder, VkImage current_frame,
+                 VkImageView current_view, u64 frame_count);
     void Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
                  VkImageView current_view, u64 frame_count);
 
+    void Generate(const Device& device, PassRecorder& recorder, VkImage destination,
+                  VkImageView destination_storage_view, float blend_factor, float flow_scale);
     void Generate(const Device& device, Scheduler& scheduler, VkImage destination,
                   VkImageView destination_storage_view, float blend_factor, float flow_scale);
 
@@ -76,8 +80,10 @@ private:
 
     vk::DescriptorPool m_desc_pool;
     vk::DescriptorSets m_flow_desc_sets;
-    std::optional<DescriptorPool> m_interp_pool;
-    DescriptorAllocator m_interp_allocator;
+    vk::DescriptorPool m_interp_pool;
+    vk::DescriptorSets m_interp_sets;
+    std::vector<std::pair<VkImageView, VkDescriptorSet>> m_interp_targets;
+    u32 m_interp_next{};
 
     vk::Image m_history_image;
     vk::ImageView m_history_view;
@@ -95,6 +101,7 @@ private:
     bool m_flow_valid{};
 
     bool m_flow_descriptors_initialized{};
+    VkDescriptorSet InterpDescriptorSet(const Device& device, VkImageView destination_view);
 };
 
 }

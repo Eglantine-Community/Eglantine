@@ -37,14 +37,20 @@ TEST_CASE("NVN frame gen: the support gate classifies every frame generation typ
           "[nvn][frame-gen]") {
     for (const FrameGenType type : Types) {
         INFO("type " << FrameGenTypeName(type));
+#ifdef HAS_LSFG
+        CHECK(FrameGenTypeSupported(type));
+        CHECK(ClassifyPresentFrameGen(true, type) == PresentFrameGenAction::Interpolate);
+#else
         CHECK_FALSE(FrameGenTypeSupported(type));
-        CHECK(ClassifyPresentFrameGen(false, type) == PresentFrameGenAction::Off);
         CHECK(ClassifyPresentFrameGen(true, type) == PresentFrameGenAction::NotApplied);
+#endif
+        CHECK(ClassifyPresentFrameGen(false, type) == PresentFrameGenAction::Off);
         CHECK(PresentFrameNeedsStorage(false, false, type) == false);
         CHECK(PresentFrameNeedsStorage(true, false, type) == true);
         CHECK(PresentFrameNeedsStorage(false, true, type) == FrameGenTypeSupported(type));
         CHECK(PresentFrameNeedsStorage(true, true, type) == true);
     }
+    CHECK_FALSE(FrameGenTypeSupported(static_cast<FrameGenType>(7)));
     CHECK(ClassifyPresentFrameGen(true, static_cast<FrameGenType>(7)) ==
           PresentFrameGenAction::NotApplied);
     CHECK(ClassifyPresentFrameGen(false, static_cast<FrameGenType>(7)) ==

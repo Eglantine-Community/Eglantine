@@ -40,6 +40,18 @@ public:
 
     virtual Frame* AcquireFrame() = 0;
 
+    virtual Frame* AcquireGeneratedFrame() {
+        return TryAcquireGeneratedFrame();
+    }
+
+    virtual Frame* TryAcquireGeneratedFrame() {
+        return AcquireFrame();
+    }
+
+    virtual Frame* AcquireFrame(bool generated) {
+        return generated ? AcquireGeneratedFrame() : AcquireFrame();
+    }
+
     virtual void PresentFrame(Frame* frame) = 0;
 
     virtual void ReleaseFrame(Frame* frame) {

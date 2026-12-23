@@ -42,6 +42,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
+#include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_viewport.h"
 #include "video_core/renderer_vulkan/present/filters.h"
@@ -7875,15 +7876,27 @@ void Recorder::WarnUnsupportedPresentPasses(bool applied_filter) {
 
 void Recorder::GenerateFrames(size_t count, const Frame& frame, std::vector<Frame*>& generated) {
     count = (std::min)({count, impl.present_target->MaxExtraFrames(), MaxPresentSignals - 1});
+    const Settings::FrameGenType type = Settings::values.frame_gen_type.GetValue();
+    const bool needs_storage =
+        type != Settings::FrameGenType::ApexNr &&
+        PresentFrameNeedsStorage(false, Settings::values.frame_gen.GetValue(), type);
+    const size_t first_generated = generated.size();
     for (size_t generation = 0; generation < count; ++generation) {
-        Frame* extra = impl.present_target->AcquireFrame();
-        if (extra->width != frame.width || extra->height != frame.height ||
-            extra->format != frame.format || !extra->storage_view) {
+        Frame* extra = impl.present_target->AcquireFrame(true);
+        if (extra == nullptr) {
+            break;
+        }
+        if (!extra->image || extra->width != frame.width || extra->height != frame.height ||
+            extra->format != frame.format || (needs_storage && !extra->storage_view)) {
             impl.present_target->ReleaseFrame(extra);
             break;
         }
         generated.push_back(extra);
         extra->source_encoding = frame.source_encoding;
+        extra->is_generated = true;
+        extra->generation_index = static_cast<u32>(generation);
+        extra->generation_count = static_cast<u32>(count);
+        extra->light_frame_arrival = {};
         const VkImageMemoryBarrier to_general{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -7904,6 +7917,10 @@ void Recorder::GenerateFrames(size_t count, const Frame& frame, std::vector<Fram
         };
         Cmd().PipelineBarrier(ALL_STAGES, ALL_STAGES, 0, to_general);
         impl.present_frame_gen->GenerateInto(impl.device, *extra, generation);
+    }
+    const u32 actual = static_cast<u32>(generated.size() - first_generated);
+    for (size_t i = first_generated; i < generated.size(); ++i) {
+        generated[i]->generation_count = actual;
     }
 }
 
@@ -7928,6 +7945,9 @@ GpuProf::Tag Recorder::ProfTexture(GpuProf::Kind kind, u64 serial, u32 count) co
 bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>& generated,
                              const VideoCommon::Nvn::PresentCrop& window_crop,
                              u32 window_origin) {
+    frame.is_generated = false;
+    frame.generation_index = 0;
+    frame.generation_count = 0;
     VideoCommon::NvnDrawProbe::OnPresent();
     impl.NoteDebugCapturePresent();
     if (impl.vtxcov_diag) {
@@ -8223,6 +8243,14 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     }
 
     if (impl.present_frame_gen) {
+        if (impl.present_recorder) {
+            impl.present_recorder->Bind(Cmd(), flight.seq, &flight.keepalive);
+        }
+        SCOPE_EXIT {
+            if (impl.present_recorder) {
+                impl.present_recorder->Unbind();
+            }
+        };
         PresentRecording recording{
             .cmdbuf = Cmd(),
             .seq = flight.seq,
@@ -8239,6 +8267,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
             impl.present_target->MaxExtraFrames());
         segments.back().cmd.ForgetComputePipeline();
         GenerateFrames(generated_count, frame, generated);
+        segments.back().cmd.ForgetComputePipeline();
     }
 
     struct CaptureSchedule {

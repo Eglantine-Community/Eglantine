@@ -14,7 +14,7 @@ namespace {
 constexpr Reason Emulated = Reason::EmulatedGpuOnly;
 constexpr Reason NotYet = Reason::NotYetSupported;
 
-constexpr std::array<Entry, 20> UNAPPLIED{{
+constexpr std::array<Entry, 18> UNAPPLIED{{
     {"gpu_accuracy", Emulated},
     {"dma_accuracy", Emulated},
     {"gpu_fence_behavior", Emulated},
@@ -33,8 +33,6 @@ constexpr std::array<Entry, 20> UNAPPLIED{{
     {"anti_aliasing", NotYet},
     {"post_shader_enabled", NotYet},
     {"post_shader_chain", NotYet},
-    {"frame_gen", NotYet},
-    {"frame_gen_type", NotYet},
 }};
 
 }

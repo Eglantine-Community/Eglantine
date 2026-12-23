@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "video_core/renderer_vulkan/present/fsr3_frame_gen.h"
+#include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -292,10 +293,10 @@ void Fsr3FrameGen::CreatePipelines(const Device& device) {
     m_flow_desc_sets = CreateWrappedDescriptorSets(m_desc_pool, {*m_flow_desc_layout});
 }
 
-void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
+void Fsr3FrameGen::Process(const Device& device, PassRecorder& recorder, VkImage current_frame,
                            VkImageView, u64 frame_count) {
     if (!m_has_history) {
-        scheduler.Record([this, current_frame](vk::CommandBuffer cmdbuf) {
+        recorder.Record([this, current_frame](vk::CommandBuffer cmdbuf) {
             CopyImageToTwo(cmdbuf, current_frame, *m_history_image, *m_current_image, m_extent);
             DiscardForComputeWrite(cmdbuf, *m_motion_image);
         });
@@ -344,7 +345,7 @@ void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage c
         .block_size = 2.0f,
     };
 
-    scheduler.Record([this, constants, current_frame, flow_w, flow_h](vk::CommandBuffer cmdbuf) {
+    recorder.Record([this, constants, current_frame, flow_w, flow_h](vk::CommandBuffer cmdbuf) {
         CopyImageToImage(cmdbuf, *m_current_image, *m_history_image, m_extent);
         CopyImageToImage(cmdbuf, current_frame, *m_current_image, m_extent);
 
@@ -367,19 +368,37 @@ void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage c
     m_flow_valid = true;
 }
 
-void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage destination,
-                            VkImageView destination_storage_view, float blend_factor,
-                            float flow_scale) {
-    if (!m_has_history || !m_flow_valid) {
-        return;
-    }
+void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
+                           VkImageView current_view, u64 frame_count) {
+    PassRecorder recorder{scheduler};
+    Process(device, recorder, current_frame, current_view, frame_count);
+}
 
-    if (!m_interp_pool) {
-        m_interp_pool.emplace(device, scheduler);
-        m_interp_allocator = m_interp_pool->Allocator(device, scheduler, *m_interp_desc_layout,
-                                                      DescriptorBankInfo{.textures = 3, .images = 1});
+VkDescriptorSet Fsr3FrameGen::InterpDescriptorSet(const Device& device,
+                                                  VkImageView destination_view) {
+    for (const auto& [view, set] : m_interp_targets) {
+        if (view == destination_view) {
+            return set;
+        }
     }
-    const VkDescriptorSet set = m_interp_allocator.Commit();
+    if (!m_interp_pool) {
+        const std::array pool_sizes{
+            VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64 * 3},
+            VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
+        };
+        m_interp_pool = device.GetLogical().CreateDescriptorPool(VkDescriptorPoolCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets = 64,
+            .poolSizeCount = static_cast<u32>(pool_sizes.size()),
+            .pPoolSizes = pool_sizes.data(),
+        });
+        const std::vector<VkDescriptorSetLayout> layouts(64, *m_interp_desc_layout);
+        m_interp_sets = CreateWrappedDescriptorSets(m_interp_pool, layouts);
+    }
+    if (m_interp_next >= m_interp_sets.size()) {
+        return VK_NULL_HANDLE;
+    }
+    const VkDescriptorSet set = m_interp_sets[m_interp_next++];
     std::vector<VkDescriptorImageInfo> image_infos;
     image_infos.reserve(4);
     std::vector<VkWriteDescriptorSet> updates{
@@ -389,7 +408,7 @@ void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage 
     };
 
     const VkDescriptorImageInfo dest_info{
-        .imageView = destination_storage_view,
+        .imageView = destination_view,
         .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
     };
     updates.push_back(VkWriteDescriptorSet{
@@ -401,6 +420,21 @@ void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage 
         .pImageInfo = &dest_info,
     });
     device.GetLogical().UpdateDescriptorSets(updates, {});
+    m_interp_targets.emplace_back(destination_view, set);
+    return set;
+}
+
+void Fsr3FrameGen::Generate(const Device& device, PassRecorder& recorder, VkImage destination,
+                            VkImageView destination_storage_view, float blend_factor,
+                            float flow_scale) {
+    if (!m_has_history || !m_flow_valid) {
+        return;
+    }
+
+    const VkDescriptorSet set = InterpDescriptorSet(device, destination_storage_view);
+    if (set == VK_NULL_HANDLE) {
+        return;
+    }
 
     const u32 out_w = m_extent.width;
     const u32 out_h = m_extent.height;
@@ -413,7 +447,8 @@ void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage 
         .flow_scale = flow_scale,
     };
 
-    scheduler.Record([this, constants, out_w, out_h, set, destination](vk::CommandBuffer cmdbuf) {
+    recorder.Record([this, constants, out_w, out_h, set,
+                     destination](vk::CommandBuffer cmdbuf) {
         DiscardForComputeWrite(cmdbuf, destination);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *m_interp_pipeline);
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *m_interp_pipe_layout, 0,
@@ -421,6 +456,13 @@ void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage 
         cmdbuf.PushConstants(*m_interp_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
         cmdbuf.Dispatch((out_w + 15) / 16, (out_h + 15) / 16, 1);
     });
+}
+
+void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage destination,
+                            VkImageView destination_storage_view, float blend_factor,
+                            float flow_scale) {
+    PassRecorder recorder{scheduler};
+    Generate(device, recorder, destination, destination_storage_view, blend_factor, flow_scale);
 }
 
 }

@@ -86,8 +86,8 @@ feature. Pure state/planning/layout tests run on CPU.
   fixture and skip without a Vulkan device.
 - `src/tests/nvn/frame_gen.cpp`: `[nvn][frame-gen]` and `[nvn]`. Frame
   generation support gate, type names, warning dedup, storage gating and the
-  `PresentFrameGen` attach/process/submit/no-op generation contract. The GPU
-  cases use the shared fixture and skip without a Vulkan device.
+  `PresentFrameGen` attach/process/submit contract. The GPU cases use the
+  shared fixture and skip without a Vulkan device.
 - `src/tests/nvn/game_dlss.cpp`: `[nvn][game-dlss]` and `[nvn]`. Request
   defaults, DLSS fallback copy and FSR1 upscale through `EvaluateDlss` on both
   devices; the Streamline `Evaluate`/`FreeViewport` case skips on Linux where
@@ -188,7 +188,7 @@ with `[nvn]`.
 | Module | Status | Missing | Next test |
 | --- | --- | --- | --- |
 | `nvn_upscale.cpp` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD Ryzen 7 9800X3D RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | FSR1, 1:1 copy, clipping, NDSR sRGB decode and movie network pass; the `bilinear (FSR unavailable)` fallback is not forced and DLSS evaluation needs `EGLANTINE_STREAMLINE` | Add a driver/input that refuses FSR to reach the bilinear fallback; evaluate Streamline DLSS on a Windows build |
-| `nvn_frame_gen.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD Ryzen 7 9800X3D RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | Current `Attach`, `Process`, `GenerateInto`, `RenderSubmitStart/End` are no-op stubs; tests prove the gate, warning dedup and zero extra frames | Add GPU generated-frame readback when a frame generation implementation lands |
+| `nvn_frame_gen.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD Ryzen 7 9800X3D RADV RAPHAEL_MENDOCINO (Mesa 26.3.2); HLE smoke on RX 5700 XT RADV 26.2.5 presented FSR3 and Apex NR generated frames | Generated-frame image readback and lossless scaling smoke on the HLE present path | Add a headless HLE present test with generated-frame readback |
 | `nvn_game_dlss.*` | `cpu-only` for the request defaults and `skipped` for Streamline `Evaluate`/`FreeViewport` on both devices; the DLSS fallback through `EvaluateDlss` is `verified` on both | `nvn_game_dlss.cpp` compiles only with `ENABLE_NVIDIA_DLSS` (Windows x86_64 with clang-cl or MSVC, `EGLANTINE_STREAMLINE`); Linux skips both Streamline calls with that reason | Run `[nvn][game-dlss]` on a Windows Streamline build and check mode/preset selection and fallback |
 | `nvn_mesh_indirect.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `MeshIndirectGpu::Convert` compares 1D and 3D commands, zero and maximum groups, offsets, strides and a seeded bulk table against a CPU reference | `-`; `Convert` returns early for `draws == 0` (#1071) |
 | `nvn_quad_indirect.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `QuadIndirectGpu` generated index buffer and `Convert` compare zero, partial and maximum-clamped counts and seeded bulk commands against a CPU reference | `-` |

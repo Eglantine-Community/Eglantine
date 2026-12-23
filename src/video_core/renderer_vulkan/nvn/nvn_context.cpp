@@ -32,6 +32,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/present/fsr3.h"
+#include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/present/sgsr.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
@@ -61,7 +62,7 @@ public:
         render_pass = CreatePresentRenderPass(device, render_pass_format);
     }
 
-    Frame* AcquireFrame() override {
+    void UpdateLayout() {
         const auto layout = window.GetFramebufferLayout();
         if (frame_layout.width != 0 &&
             (layout.width != frame_layout.width || layout.height != frame_layout.height ||
@@ -74,10 +75,17 @@ public:
             render_pass = CreatePresentRenderPass(device, format);
             render_pass_format = format;
         }
+    }
+
+    Frame* PrepareFrame(Frame* frame) {
+        if (frame == nullptr) {
+            return nullptr;
+        }
+        const auto layout = frame_layout;
+        const VkFormat format = present_manager.FrameFormat();
         const bool storage = PresentFrameNeedsStorage(
             VideoCore::Upscaler::Effective() == Settings::Upscaler::Dlaa,
             Settings::values.frame_gen.GetValue(), Settings::values.frame_gen_type.GetValue());
-        Frame* frame = present_manager.GetRenderFrame();
         if (!frame->image || frame->format != format || frame->width != layout.width ||
             frame->height != layout.height || present_manager.NeedsStorage(frame, storage)) {
             try {
@@ -94,6 +102,16 @@ public:
             }
         }
         return frame;
+    }
+
+    Frame* AcquireFrame() override {
+        UpdateLayout();
+        return PrepareFrame(present_manager.GetRenderFrame());
+    }
+
+    Frame* AcquireGeneratedFrame() override {
+        UpdateLayout();
+        return PrepareFrame(present_manager.TryGetRenderFrame());
     }
 
     void ReleaseFrame(Frame* frame) override {
@@ -207,6 +225,13 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     allocator = std::make_unique<MemoryAllocator>(device, vma);
     vma_device_strict = options.vma_device_strict.value_or(Debug::Get().try_vma_device_strict);
     allocator->TrackSpills(&spills, vma_device_strict);
+    if (present_frame_gen) {
+        present_recorder = std::make_unique<PassRecorder>(PassRecorder::ReplayHooks{
+            .wait_completed = [this](u64 seq) { WaitFlight(seq); },
+            .wait_previous = [this](u64 seq) { WaitPreviousFlights(seq); },
+        });
+        present_frame_gen->Attach(*allocator, *present_recorder);
+    }
     if (vma_device_strict) {
         LOG_INFO(Render_Vulkan, "[nvn] device-local allocations: strict (EDEN_NX2_TRY_VMA_DEVICE_STRICT), "
                                 "over the budget they stay device-local, host memory last");
@@ -776,6 +801,7 @@ Context::Impl::~Impl() {
     queues.clear();
     importer.reset();
     present_frame_gen.reset();
+    present_recorder.reset();
     present_scratch = {};
     window_filter = {};
     area_filter = {};

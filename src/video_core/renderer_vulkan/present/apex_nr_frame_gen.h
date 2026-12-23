@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <optional>
 
 #include "common/common_types.h"
@@ -15,12 +16,15 @@
 namespace Vulkan {
 
 class Device;
+class PassRecorder;
 class Scheduler;
 struct Frame;
 
 class ApexNrFrameGen {
 public:
     ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator, Scheduler& scheduler,
+                   VkExtent2D extent, VkFormat format);
+    ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator, PassRecorder& recorder,
                    VkExtent2D extent, VkFormat format);
     ~ApexNrFrameGen();
 
@@ -54,11 +58,13 @@ private:
         }
     };
 
+    void Initialize(const Device& device);
     OwnedImage CreateColorImage(const Device& device, VkExtent2D extent, VkFormat format);
     OwnedImage CreateDepthImage(const Device& device, VkExtent2D extent);
 
+    std::unique_ptr<PassRecorder> owned_recorder;
+    PassRecorder& recorder;
     MemoryAllocator& memory_allocator;
-    Scheduler& scheduler;
     VkExtent2D extent;
     VkFormat format;
     VkFormat image_format;

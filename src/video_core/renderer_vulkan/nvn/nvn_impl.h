@@ -76,6 +76,7 @@ class HostMemory;
 namespace Vulkan {
 class FSR;
 class FSR3;
+class PassRecorder;
 class SGSR;
 class WindowAdaptPass;
 namespace Dlss {
@@ -746,6 +747,7 @@ struct Context::Impl {
     std::unique_ptr<MemoryAllocator> allocator;
     std::shared_ptr<::Vulkan::FSR> upscaler_fsr;
     std::unique_ptr<::Vulkan::FSR> final_fsr;
+    std::unique_ptr<::Vulkan::PassRecorder> present_recorder;
     std::unique_ptr<PresentFrameGen> present_frame_gen;
     std::optional<VkExtent2D> upscaler_fsr_extent;
     std::optional<VkExtent2D> final_fsr_extent;

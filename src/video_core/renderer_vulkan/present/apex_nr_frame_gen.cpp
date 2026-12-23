@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <array>
+#include <vector>
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -87,7 +89,20 @@ void CopyOrBlit(vk::CommandBuffer cmdbuf, VkImage source, VkFormat source_format
 
 ApexNrFrameGen::ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator_,
                                Scheduler& scheduler_, VkExtent2D extent_, VkFormat format_)
-    : memory_allocator{memory_allocator_}, scheduler{scheduler_}, extent{extent_}, format{format_} {
+    : owned_recorder{std::make_unique<PassRecorder>(scheduler_)},
+      recorder{*owned_recorder}, memory_allocator{memory_allocator_}, extent{extent_},
+      format{format_} {
+    Initialize(device);
+}
+
+ApexNrFrameGen::ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator_,
+                               PassRecorder& recorder_, VkExtent2D extent_, VkFormat format_)
+    : recorder{recorder_}, memory_allocator{memory_allocator_}, extent{extent_},
+      format{format_} {
+    Initialize(device);
+}
+
+void ApexNrFrameGen::Initialize(const Device& device) {
     auto& provider = VideoCore::FrameGen::ApexNr::Provider::Instance();
     const auto provider_dir = VideoCore::FrameGen::ApexNr::FindProviderDirectory();
     const auto cache_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "apex-nr";
@@ -106,8 +121,8 @@ ApexNrFrameGen::ApexNrFrameGen(const Device& device, MemoryAllocator& memory_all
     for (size_t i = 0; i < max_generations; ++i) {
         outputs[i] = CreateColorImage(device, extent, image_format);
     }
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([this](vk::CommandBuffer cmdbuf) {
+    recorder.RequestOutsideRenderPassOperationContext();
+    recorder.Record([this](vk::CommandBuffer cmdbuf) {
         std::vector<VkImageMemoryBarrier> barriers;
         barriers.reserve(max_generations + 1);
         barriers.push_back(MakeImageBarrier(*depth.image, depth.aspect, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -133,13 +148,17 @@ ApexNrFrameGen::ApexNrFrameGen(const Device& device, MemoryAllocator& memory_all
                              VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_MEMORY_WRITE_BIT,
                              VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT));
     });
-    scheduler.Finish();
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([this](vk::CommandBuffer cmdbuf) {
+    if (!recorder.IsReplay()) {
+        recorder.Finish();
+    }
+    recorder.RequestOutsideRenderPassOperationContext();
+    recorder.Record([this](vk::CommandBuffer cmdbuf) {
         feature = VideoCore::FrameGen::ApexNr::Provider::Instance().CreateFeature(
             *cmdbuf, extent, image_format, extent, false);
     });
-    scheduler.Finish();
+    if (!recorder.IsReplay()) {
+        recorder.Finish();
+    }
     if (feature == nullptr) {
         LOG_WARNING(Render_Vulkan, "Apex NR could not create its frame generation feature");
         valid = false;
@@ -217,7 +236,7 @@ void ApexNrFrameGen::Process(const Device& device, Frame& frame, u64 frame_count
     if (!valid || !flow) {
         return;
     }
-    flow->Process(device, scheduler, *frame.image, *frame.storage_view, frame_count);
+    flow->Process(device, recorder, *frame.image, *frame.storage_view, frame_count);
     if (!generate || generations == 0) {
         pending_reset = true;
         return;
@@ -236,8 +255,8 @@ void ApexNrFrameGen::Process(const Device& device, Frame& frame, u64 frame_count
     const OwnedImage* depth_ptr = &depth;
     Fsr3FrameGen* flow_ptr = &*flow;
     const VkExtent2D image_extent = extent;
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([this, &device, source, source_format, generations, reset, output_ptr,
+    recorder.RequestOutsideRenderPassOperationContext();
+    recorder.Record([this, &device, source, source_format, generations, reset, output_ptr,
                       backbuffer_ptr, depth_ptr, flow_ptr,
                       image_extent](vk::CommandBuffer cmdbuf) {
         const std::array<VkImageMemoryBarrier, 2> copy_start{
@@ -319,8 +338,8 @@ void ApexNrFrameGen::GenerateInto(const Device& device, Frame& destination, size
     const VkImage target = *destination.image;
     const VkFormat target_format = destination.format;
     const VkExtent2D image_extent = extent;
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([source, target, target_format, image_extent, this](vk::CommandBuffer cmdbuf) {
+    recorder.RequestOutsideRenderPassOperationContext();
+    recorder.Record([source, target, target_format, image_extent, this](vk::CommandBuffer cmdbuf) {
         const std::array<VkImageMemoryBarrier, 2> start{
             MakeImageBarrier(source, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL,
                              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_MEMORY_WRITE_BIT,

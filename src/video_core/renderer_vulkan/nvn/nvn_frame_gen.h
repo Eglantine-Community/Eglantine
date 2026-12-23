@@ -18,6 +18,7 @@
 
 namespace Vulkan {
 class Device;
+class FrameGen;
 class MemoryAllocator;
 class PassRecorder;
 struct Frame;
@@ -94,6 +95,8 @@ public:
 
 private:
     NotAppliedWarning not_applied_warning;
+    PassRecorder* recorder{};
+    std::unique_ptr<FrameGen> frame_gen;
 };
 
 }
