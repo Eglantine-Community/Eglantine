@@ -162,8 +162,8 @@ SettingsPage {
         spacing: 8
 
         Item {
-            Layout.preferredWidth: 242
-            Layout.maximumWidth: 242
+            Layout.preferredWidth: 230
+            Layout.maximumWidth: 230
             Layout.fillHeight: true
 
             Column {
@@ -362,21 +362,8 @@ SettingsPage {
                     spacing: 4
 
                     InputBindingButton {
-                        visible: page.buttonVisible[16] ?? false
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        label: qsTr("SL")
-                        text: page.buttonTexts[16] ?? ""
-                        onClicked: page.configureButton(16)
-                        onMenuRequested: function(globalX, globalY) {
-                            page.showButtonMenu(16, globalX, globalY);
-                        }
-                    }
-
-                    InputBindingButton {
                         visible: page.buttonVisible[17] ?? false
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
+                        Layout.preferredWidth: 62
                         label: qsTr("SR")
                         text: page.buttonTexts[17] ?? ""
                         onClicked: page.configureButton(17)
@@ -386,9 +373,19 @@ SettingsPage {
                     }
 
                     InputBindingButton {
+                        visible: page.buttonVisible[16] ?? false
+                        Layout.preferredWidth: 62
+                        label: qsTr("SL")
+                        text: page.buttonTexts[16] ?? ""
+                        onClicked: page.configureButton(16)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(16, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
                         visible: page.showLeftShoulder
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
+                        Layout.preferredWidth: 62
                         label: page.gameCubeLayout ? qsTr("L") : qsTr("ZL")
                         text: page.buttonTexts[8] ?? ""
                         sliderVisible: visible
@@ -402,8 +399,7 @@ SettingsPage {
 
                     InputBindingButton {
                         visible: page.showLeftShoulder
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
+                        Layout.preferredWidth: 62
                         label: qsTr("L")
                         text: page.buttonTexts[6] ?? ""
                         enabled: page.buttonEnabled[6] ?? true
@@ -413,10 +409,14 @@ SettingsPage {
                         }
                     }
 
-                    InputBindingButton {
-                        visible: page.buttonVisible[11] ?? false
+                    Item {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
+                    }
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[11] ?? false
+                        Layout.preferredWidth: 62
                         label: qsTr("Minus")
                         text: page.buttonTexts[11] ?? ""
                         onClicked: page.configureButton(11)
@@ -427,8 +427,7 @@ SettingsPage {
 
                     InputBindingButton {
                         visible: page.buttonVisible[10] ?? false
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
+                        Layout.preferredWidth: 62
                         label: page.gameCubeLayout ? qsTr("Start / Pause") : qsTr("Plus")
                         text: page.buttonTexts[10] ?? ""
                         onClicked: page.configureButton(10)
@@ -437,10 +436,25 @@ SettingsPage {
                         }
                     }
 
-                    InputBindingButton {
-                        visible: page.showRightShoulder
+                    Item {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
+                    }
+
+                    InputBindingButton {
+                        visible: page.showRightShoulder
+                        Layout.preferredWidth: 62
+                        label: page.gameCubeLayout ? qsTr("Z") : qsTr("R")
+                        text: page.buttonTexts[7] ?? ""
+                        onClicked: page.configureButton(7)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(7, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.showRightShoulder
+                        Layout.preferredWidth: 62
                         label: page.gameCubeLayout ? qsTr("R") : qsTr("ZR")
                         text: page.buttonTexts[9] ?? ""
                         sliderVisible: visible
@@ -453,38 +467,24 @@ SettingsPage {
                     }
 
                     InputBindingButton {
-                        visible: page.showRightShoulder
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        label: page.gameCubeLayout ? qsTr("Z") : qsTr("R")
-                        text: page.buttonTexts[7] ?? ""
-                        onClicked: page.configureButton(7)
-                        onMenuRequested: function(globalX, globalY) {
-                            page.showButtonMenu(7, globalX, globalY);
-                        }
-                    }
-
-                    InputBindingButton {
-                        visible: page.buttonVisible[20] ?? false
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        label: qsTr("SL")
-                        text: page.buttonTexts[20] ?? ""
-                        onClicked: page.configureButton(20)
-                        onMenuRequested: function(globalX, globalY) {
-                            page.showButtonMenu(20, globalX, globalY);
-                        }
-                    }
-
-                    InputBindingButton {
                         visible: page.buttonVisible[21] ?? false
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
+                        Layout.preferredWidth: 62
                         label: qsTr("SR")
                         text: page.buttonTexts[21] ?? ""
                         onClicked: page.configureButton(21)
                         onMenuRequested: function(globalX, globalY) {
                             page.showButtonMenu(21, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[20] ?? false
+                        Layout.preferredWidth: 62
+                        label: qsTr("SL")
+                        text: page.buttonTexts[20] ?? ""
+                        onClicked: page.configureButton(20)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(20, globalX, globalY);
                         }
                     }
                 }
@@ -556,8 +556,8 @@ SettingsPage {
         }
 
         Item {
-            Layout.preferredWidth: 255
-            Layout.maximumWidth: 255
+            Layout.preferredWidth: 244
+            Layout.maximumWidth: 244
             Layout.fillHeight: true
 
             Column {
