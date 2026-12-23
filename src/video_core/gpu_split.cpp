@@ -1056,6 +1056,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         u64 last_store = read_position;
         back_quiet.store(false, std::memory_order_seq_cst);
         const bool plain_replay = direct_loop && !verify_repeats;
+        const bool plain_profile = !Nx2Profile::Enabled() || Nx2Profile::LightProfile();
         while (read_position != available) {
             const size_t index = read_position & RingMask;
             const u64* const entry = ring_data + index;
@@ -1067,7 +1068,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
             const size_t words =
                 std::min<u64>(available - read_position, RingWords - index);
             size_t size;
-            if (plain_replay && (!Nx2Profile::Enabled() || Nx2Profile::LightProfile())) {
+            if (plain_replay && plain_profile) {
                 switch (kind) {
                 case Kind::Wrap:
                     size = 0;
