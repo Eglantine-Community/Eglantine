@@ -47,6 +47,7 @@
 #endif
 
 #include "main_window.h"
+#include "util/window_decoration.h"
 
 #ifdef ENABLE_UPDATE_CHECKER
 #include "updater/tester_build_launcher.h"
@@ -307,6 +308,7 @@ int main(int argc, char* argv[]) {
 
     QApplication app(argc, argv);
     QApplication::setStyle(QStringLiteral("Fusion"));
+    WindowDecoration::Install();
 #ifdef Q_OS_LINUX
     ApplyDesktopInterfaceFont();
 #endif

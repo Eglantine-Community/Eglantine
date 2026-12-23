@@ -73,6 +73,7 @@ class QHBoxLayout;
 class WaitTreeWidget;
 class PerformanceOverlay;
 class ShaderStatusOverlay;
+class TitleBar;
 #ifdef HAS_RESHADE
 class ConfigurePostProcessing;
 #endif
@@ -318,6 +319,8 @@ private:
     void closeEvent(QCloseEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
+
+    void SetupWindowDecoration();
 
     std::string CreateTASFramesString(
         std::array<size_t, InputCommon::TasInput::PLAYER_NUMBER> frames) const;
@@ -589,6 +592,9 @@ private:
     QElapsedTimer session_timer;
     QColor theme_window_color;
     bool updating_theme = false;
+    TitleBar* title_bar = nullptr;
+    QWidget* menu_bar_container = nullptr;
+    bool custom_window_decoration = false;
 
     QString m_fpsSuffix{};
 

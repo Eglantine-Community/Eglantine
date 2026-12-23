@@ -1,0 +1,282 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "title_bar_ui.h"
+
+#include <array>
+#include <filesystem>
+#include <memory>
+
+#include <QApplication>
+#include <QDialog>
+#include <QDir>
+#include <QFile>
+#include <QIcon>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPalette>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextStream>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include "common/fs/path_util.h"
+#include "qt_common/config/uisettings.h"
+#include "yuzu/util/title_bar.h"
+#include "yuzu/util/window_decoration.h"
+
+namespace {
+
+QString EvidenceDir() {
+    return qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
+}
+
+void AppendEvidence(const QString& name, const QString& text) {
+    const QString directory = EvidenceDir();
+    if (directory.isEmpty()) {
+        return;
+    }
+    QDir{}.mkpath(directory);
+    QFile file{directory + QStringLiteral("/") + name};
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+        return;
+    }
+    QTextStream stream{&file};
+    stream << text << Qt::endl;
+}
+
+void SaveScreenshot(QWidget* widget, const QString& name) {
+    const QString directory = EvidenceDir();
+    if (directory.isEmpty() || widget == nullptr) {
+        return;
+    }
+    QCoreApplication::processEvents();
+    QDir{}.mkpath(directory);
+    widget->grab().save(directory + QStringLiteral("/") + name);
+}
+
+void ApplyTheme(const std::string& theme_id) {
+    const auto& theme = UISettings::GetTheme(theme_id);
+    const QPalette palette = UISettings::MakePalette(theme);
+    qApp->setPalette(palette);
+    QFile stylesheet(QStringLiteral(":/appearance/widgets.qss"));
+    if (!stylesheet.open(QFile::ReadOnly)) {
+        return;
+    }
+    QString rules = QString::fromUtf8(stylesheet.readAll());
+    const bool dark_check_ink = qGray(palette.color(QPalette::HighlightedText).rgb()) < 128;
+    rules.replace(QStringLiteral("@check-ink@"),
+                  dark_check_ink ? QStringLiteral("dark") : QStringLiteral("light"));
+    rules.replace(QStringLiteral("@menu-bar-background@"),
+                  palette.color(QPalette::Window).name());
+    rules.replace(QStringLiteral("@gpu-accurate-background@"), QStringLiteral("transparent"));
+    rules.replace(QStringLiteral("@gpu-accurate-border@"), QStringLiteral("none"));
+    rules.replace(QStringLiteral("@gpu-accurate-text@"), QStringLiteral("palette(button-text)"));
+    rules.replace(QStringLiteral("@gpu-fast-background@"), QStringLiteral("transparent"));
+    rules.replace(QStringLiteral("@gpu-fast-border@"), QStringLiteral("none"));
+    rules.replace(QStringLiteral("@gpu-fast-text@"), QStringLiteral("palette(button-text)"));
+    qApp->setStyleSheet(rules);
+}
+
+struct TitleBarWindow {
+    std::unique_ptr<QWidget> window;
+    TitleBar* title_bar{};
+};
+
+std::unique_ptr<TitleBarWindow> MakeWindow() {
+    auto fixture = std::make_unique<TitleBarWindow>();
+    fixture->window = std::make_unique<QWidget>();
+    fixture->window->setWindowTitle(QStringLiteral("Eglantine"));
+    fixture->window->setWindowIcon(QIcon(QStringLiteral(":/img/eglantine.ico")));
+    auto* layout = new QVBoxLayout(fixture->window.get());
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    fixture->title_bar = new TitleBar(fixture->window.get());
+    layout->addWidget(fixture->title_bar);
+    layout->addWidget(new QLabel(QStringLiteral("Content")));
+    fixture->window->resize(720, 240);
+    fixture->window->show();
+    QCoreApplication::processEvents();
+    return fixture;
+}
+
+QToolButton* FindButton(QWidget* window, const char* name) {
+    return window->findChild<QToolButton*>(QString::fromLatin1(name));
+}
+
+}
+
+void TitleBarUiTest::titleFollowsWindowTitle() {
+    auto fixture = MakeWindow();
+    auto* title = fixture->window->findChild<QLabel*>(QStringLiteral("titleBarTitle"));
+    QVERIFY(title != nullptr);
+    QCOMPARE(title->text(), QStringLiteral("Eglantine"));
+
+    fixture->window->setWindowTitle(QStringLiteral("Eglantine | Game"));
+    QCoreApplication::processEvents();
+    QCOMPARE(title->text(), QStringLiteral("Eglantine | Game"));
+}
+
+void TitleBarUiTest::windowButtonsAreAccessible() {
+    auto fixture = MakeWindow();
+    for (const char* name : {"titleBarMinimizeButton", "titleBarMaximizeButton",
+                             "titleBarCloseButton"}) {
+        auto* button = FindButton(fixture->window.get(), name);
+        QVERIFY2(button != nullptr, name);
+        QVERIFY2(!button->accessibleName().isEmpty(), name);
+        QVERIFY2(!button->icon().isNull(), name);
+    }
+    QCOMPARE(FindButton(fixture->window.get(), "titleBarMaximizeButton")->accessibleName(),
+             QStringLiteral("Maximize"));
+}
+
+void TitleBarUiTest::maximizeButtonReflectsWindowState() {
+    auto fixture = MakeWindow();
+    auto* maximize = FindButton(fixture->window.get(), "titleBarMaximizeButton");
+    QVERIFY(maximize != nullptr);
+
+    QTest::mouseClick(maximize, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(fixture->window->isMaximized());
+    QCOMPARE(maximize->accessibleName(), QStringLiteral("Restore"));
+
+    QTest::mouseClick(maximize, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!fixture->window->isMaximized());
+    QCOMPARE(maximize->accessibleName(), QStringLiteral("Maximize"));
+}
+
+void TitleBarUiTest::closeButtonClosesWindow() {
+    auto fixture = MakeWindow();
+    auto* close = FindButton(fixture->window.get(), "titleBarCloseButton");
+    QVERIFY(close != nullptr);
+
+    QTest::mouseClick(close, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!fixture->window->isVisible());
+}
+
+void TitleBarUiTest::titleBarRendersInEveryTheme() {
+    constexpr std::array themes{
+        "system", "default_light", "default_dark", "eglantine_light", "eglantine_dark",
+    };
+    auto fixture = MakeWindow();
+    for (const char* theme : themes) {
+        ApplyTheme(theme);
+        QCoreApplication::processEvents();
+        const QPixmap grab = fixture->title_bar->grab();
+        QVERIFY2(!grab.isNull(), theme);
+        SaveScreenshot(fixture->window.get(),
+                       QStringLiteral("title-bar-%1.png").arg(QString::fromLatin1(theme)));
+        AppendEvidence(QStringLiteral("title-bar.txt"),
+                       QStringLiteral("%1: %2x%3")
+                           .arg(QString::fromLatin1(theme))
+                           .arg(grab.width())
+                           .arg(grab.height()));
+    }
+}
+
+void TitleBarUiTest::dialogGetsCustomDecoration() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    QDialog dialog;
+    dialog.setWindowTitle(QStringLiteral("Decoration Test"));
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("Content")));
+    const int original_top = layout->contentsMargins().top();
+    dialog.resize(420, 160);
+    dialog.show();
+    QCoreApplication::processEvents();
+
+    QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
+    const auto title_bars = dialog.findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly);
+    QCOMPARE(title_bars.size(), 1);
+    TitleBar* title_bar = title_bars.first();
+    QCOMPARE(title_bar->width(), dialog.width());
+    QCOMPARE(dialog.layout()->contentsMargins().top(), original_top + title_bar->height());
+    QVERIFY(!dialog.mask().isEmpty());
+
+    auto* title = dialog.findChild<QLabel*>(QStringLiteral("titleBarTitle"));
+    QVERIFY(title != nullptr);
+    QCOMPARE(title->text(), QStringLiteral("Decoration Test"));
+
+    auto* maximize = dialog.findChild<QToolButton*>(QStringLiteral("titleBarMaximizeButton"));
+    QVERIFY(maximize != nullptr);
+    QVERIFY(!maximize->isVisible());
+    auto* close = dialog.findChild<QToolButton*>(QStringLiteral("titleBarCloseButton"));
+    QVERIFY(close != nullptr);
+    QVERIFY(close->isVisible());
+
+    SaveScreenshot(&dialog, QStringLiteral("decorated-dialog.png"));
+}
+
+void TitleBarUiTest::fixedSizeDialogGrowsForTitleBar() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    QDialog dialog;
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("Small")));
+    dialog.setFixedSize(240, 120);
+    dialog.show();
+    QCoreApplication::processEvents();
+
+    const auto title_bars = dialog.findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly);
+    QCOMPARE(title_bars.size(), 1);
+    QVERIFY(dialog.height() >= 120 + title_bars.first()->height());
+}
+
+void TitleBarUiTest::framelessAndSkippedWindowsKeepNativeDecoration() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+
+    QDialog frameless;
+    frameless.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    new QVBoxLayout(&frameless);
+    frameless.show();
+    QCoreApplication::processEvents();
+    QVERIFY(frameless.findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly).isEmpty());
+
+    QDialog skipped;
+    skipped.setProperty("eglantineSkipWindowDecoration", true);
+    new QVBoxLayout(&skipped);
+    skipped.show();
+    QCoreApplication::processEvents();
+    QVERIFY(skipped.findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly).isEmpty());
+}
+
+void TitleBarUiTest::decoratedDialogClosesFromTitleBar() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    QDialog dialog;
+    new QVBoxLayout(&dialog);
+    dialog.show();
+    QCoreApplication::processEvents();
+
+    auto* close = dialog.findChild<QToolButton*>(QStringLiteral("titleBarCloseButton"));
+    QVERIFY(close != nullptr);
+    QTest::mouseClick(close, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!dialog.isVisible());
+}
+
+int main(int argc, char** argv) {
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) {
+        return 1;
+    }
+    qputenv("XDG_CONFIG_HOME", (scratch.path() + QStringLiteral("/config")).toUtf8());
+    qputenv("XDG_DATA_HOME", (scratch.path() + QStringLiteral("/data")).toUtf8());
+    qputenv("XDG_CACHE_HOME", (scratch.path() + QStringLiteral("/cache")).toUtf8());
+    qputenv("HOME", scratch.path().toUtf8());
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+    std::error_code error;
+    std::filesystem::current_path(scratch.path().toStdString(), error);
+    Common::FS::CreateEdenPaths();
+
+    QApplication app{argc, argv};
+    TitleBarUiTest test;
+    return QTest::qExec(&test, argc, argv);
+}

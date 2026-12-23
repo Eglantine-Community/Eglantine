@@ -134,6 +134,15 @@
     :paired nil
     :restart "Emulator"))
 
+(defsetting "custom_window_decoration" :type "bool"
+  :default (cpp-cond ("defined(Q_OS_MACOS)" nil) (t t))
+  :category "UiGeneral"
+  :specialization ("Default")
+  :save t
+  :runtime-modifiable t
+  :paired nil
+  :restart "Emulator")
+
 (defsetting "enable_discord_presence" :type "bool"
   :default t
   :category "Ui")

@@ -253,6 +253,29 @@ QMenuBar::item:selected {
     background: palette(midlight);
 }
 
+QWidget#titleBar {
+    background-color: @menu-bar-background@;
+}
+
+QLabel#titleBarTitle {
+    color: palette(window-text);
+    font-weight: 600;
+}
+
+QToolButton[titleBarButton="true"] {
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+}
+
+QToolButton[titleBarButton="true"]:hover {
+    background: palette(midlight);
+}
+
+QToolButton[titleBarButton="true"]:pressed {
+    background: palette(mid);
+}
+
 QMenu {
     background: palette(window);
     border: 1px solid palette(mid);
