@@ -487,10 +487,6 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     OnCheckFirmwareDecryption(false);
 
-#ifdef __unix__
-    OnCheckGraphicsBackend();
-#endif
-
     QtCommon::Content::FixProfiles();
 
     if (Settings::values.use_dev_keys.GetValue()) {
@@ -7089,57 +7085,6 @@ void MainWindow::OnCheckFirmwareDecryption(bool prompt) {
     UpdateMenuState();
 }
 
-#ifdef __unix__
-void MainWindow::OnCheckGraphicsBackend() {
-    const QString platformName = QGuiApplication::platformName();
-    const QByteArray qtPlatform = qgetenv("QT_QPA_PLATFORM");
-
-    if (platformName == QStringLiteral("xcb") || qtPlatform == "xcb")
-        return;
-
-    const bool isWayland =
-        platformName.startsWith(QStringLiteral("wayland"), Qt::CaseInsensitive) ||
-        qtPlatform.startsWith("wayland");
-    if (!isWayland)
-        return;
-
-    const bool currently_hidden = UISettings::values.gui_hide_backend_warning.GetValue();
-    if (currently_hidden)
-        return;
-
-    QMessageBox msgbox(this);
-    msgbox.setWindowTitle(tr("Wayland Detected!"));
-    msgbox.setText(
-        tr("Wayland is the default backend. If it causes performance problems or graphical "
-           "bugs, you can force X11 (through XWayland) instead.\n\n"
-           "Force X11 for future launches?"));
-    msgbox.setIcon(QMessageBox::Information);
-
-    QPushButton* waylandButton =
-        msgbox.addButton(tr("Continue with Wayland"), QMessageBox::AcceptRole);
-    QPushButton* x11Button = msgbox.addButton(tr("Use X11"), QMessageBox::ActionRole);
-    msgbox.setDefaultButton(waylandButton);
-    msgbox.setEscapeButton(waylandButton);
-
-    QCheckBox* cb = new QCheckBox(tr("Don't show again"), &msgbox);
-    cb->setChecked(currently_hidden);
-    msgbox.setCheckBox(cb);
-
-    msgbox.exec();
-
-    const bool hide = cb->isChecked();
-    if (hide != currently_hidden) {
-        UISettings::values.gui_hide_backend_warning.SetValue(hide);
-    }
-
-    if (msgbox.clickedButton() == x11Button) {
-        UISettings::values.gui_force_x11.SetValue(true);
-        GraphicsBackend::SetForceX11(true);
-        QMessageBox::information(this, tr("Restart Required"),
-                                 tr("Restart Eglantine to apply the X11 backend."));
-    }
-}
-#endif
 
 bool MainWindow::CheckFirmwarePresence() {
     return FirmwareManager::CheckFirmwarePresence(*QtCommon::system.get());

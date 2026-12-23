@@ -128,10 +128,7 @@
     :save t
     :runtime-modifiable nil
     :paired nil
-    :restart "Emulator")
-  (defsetting "gui_hide_backend_warning" :type "bool"
-    :default nil
-    :category "UiGeneral"))
+    :restart "Emulator"))
 
 (defsetting "enable_discord_presence" :type "bool"
   :default t
