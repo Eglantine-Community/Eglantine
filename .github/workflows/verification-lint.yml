@@ -27,6 +27,7 @@ jobs:
       - name: Test the checks
         run: |
           python3 -I tools/test_stack_lint.py
+          python3 -I tools/test_checkout_guard.py
           python3 -I tools/test_formal_coverage.py
           python3 -I tools/nx2/test_prove_fix.py
 
