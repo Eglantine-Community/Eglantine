@@ -241,7 +241,7 @@ void GpuSplit::WaitForSpace(size_t words) {
         if (consumed_cache >= target) {
             return;
         }
-        if (spins < 4096) {
+        if (spins < 1024 && target - consumed_cache <= 2048) {
             Pause();
         } else {
             SleepForBack(target);
@@ -307,7 +307,7 @@ void GpuSplit::Drain(DrainSite site) {
             if (consumed_cache == write_position && !hook_requested.load(std::memory_order_relaxed)) {
                 hook_requested.store(true, std::memory_order_release);
             }
-            if (spins < 16384) {
+            if (spins < 1024) {
                 Pause();
             } else {
                 SleepForBack(write_position, true);
@@ -358,7 +358,7 @@ bool GpuSplit::WaitFor(u64 target, DrainSite site) {
 }
 
 void GpuSplit::Backoff(u32 spins, u64 target) {
-    if (spins < 16384) {
+    if (spins < 1024 && consumed_cache < target && target - consumed_cache <= 2048) {
         Pause();
         return;
     }
