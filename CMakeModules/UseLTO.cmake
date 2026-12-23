@@ -1,11 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2025 crueter
 # SPDX-License-Identifier: LGPL-3.0-or-later
 
-## UseLTO ##
-
-# Enable Interprocedural Optimization (IPO).
-# Self-explanatory.
-
 option(ENABLE_LTO "Enable Link-Time Optimization (LTO)" OFF)
 
 if (ENABLE_LTO)
