@@ -303,6 +303,10 @@ public:
     [[nodiscard]] bool DeltaHandleWordsValidated() const noexcept {
         return delta_handle_words_ready;
     }
+    [[nodiscard]] bool HasPendingHandleRefresh() const noexcept {
+        return !delta_handle_refresh.empty();
+    }
+    bool ApplyDeltaHandleRefresh();
 
     bool TakeDeltaStateFrom(const GraphicsPipeline& other);
     bool ConfigureDelta(bool is_indexed);
@@ -437,14 +441,22 @@ private:
     bool delta_mismatch{};
     std::array<bool, NUM_STAGES> configured_stages{};
     std::array<u32, NUM_STAGES> handle_constant_buffers{};
+    static constexpr u16 InvalidDeltaHandleSlot = ~u16{0};
+    static constexpr size_t MaxDeltaHandleRefresh = 32;
     struct DeltaHandleWord {
         const u8* ptr;
+        GPUVAddr address;
         u32 value;
+        u16 view_index;
+        u16 sampler_index;
     };
     std::vector<DeltaHandleWord> delta_handle_words;
+    std::vector<u16> delta_handle_refresh;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_programs;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_program_values;
     bool delta_handle_words_ready{};
+    bool delta_via_header_index{};
+    bool delta_blacklist_images{};
     u64 delta_handle_shim{};
     std::vector<VideoCommon::ImageViewInOut> delta_views;
     std::vector<VideoCommon::SamplerId> delta_samplers;

@@ -1117,7 +1117,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     boost::container::small_vector<DeltaHandleWord, 32> built_handle_words;
     bool built_handle_words_ready = true;
     const u64 built_handle_shim = gpu_memory->GetNativeSyncpointShim();
-    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value) {
+    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value, u16 view_index,
+                                        u16 sampler_index,
+                                        const u8* const known_ptr = nullptr) {
         if (!built_handle_words_ready) {
             return;
         }
@@ -1128,14 +1130,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             return;
         }
         const GPUVAddr offset = word_addr & Core::Memory::YUZU_PAGEMASK;
-        const u8* ptr = offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
-                            ? gpu_memory->GetPointer(word_addr)
-                            : nullptr;
+        const u8* ptr = nullptr;
+        if (offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE) {
+            ptr = known_ptr != nullptr ? known_ptr : gpu_memory->GetPointer(word_addr);
+        }
         if (ptr == nullptr) {
             built_handle_words_ready = false;
             return;
         }
-        built_handle_words.push_back({ptr, value});
+        built_handle_words.push_back({ptr, word_addr, value, view_index, sampler_index});
     };
     bool reuse_sampled = false;
     if (use_sampled_memo && sampled_bindings.entries.size() == num_textures) {
@@ -1151,12 +1154,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     }
     const bool resolve_sampled = !reuse_sampled || verify_sampled;
     if (!resolve_sampled) {
-        for (const auto& entry : sampled_bindings.entries) {
+        for (size_t i = 0; i < sampled_bindings.entries.size(); ++i) {
+            const auto& entry = sampled_bindings.entries[i];
             if (entry.handle == nullptr) {
                 built_handle_words_ready = false;
                 break;
             }
-            built_handle_words.push_back({entry.handle, entry.input.value});
+            const u16 index =
+                i < InvalidDeltaHandleSlot ? static_cast<u16>(i) : InvalidDeltaHandleSlot;
+            record_handle_word(entry.input.address, entry.input.value, index, index);
         }
     }
     if (use_sampled_memo) {
@@ -1193,26 +1199,34 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
         const bool cache_handles{
             VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
-        const auto read_word{[&](GPUVAddr word_addr) -> u32 {
+        const auto read_word{[&](GPUVAddr word_addr, u16 view_index, u16 sampler_index) -> u32 {
             if (!cache_handles) {
                 const u32 value = gpu_memory->Read<u32>(word_addr);
-                record_handle_word(word_addr, value);
+                record_handle_word(word_addr, value, view_index, sampler_index);
                 return value;
             }
             const u32 value{gpu_memory->ReadU32(word_addr, handle_page)};
+            const GPUVAddr page_offset = word_addr & Core::Memory::YUZU_PAGEMASK;
+            const u8* const cached_ptr =
+                handle_page.pointer != nullptr &&
+                        handle_page.page == word_addr - page_offset &&
+                        page_offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
+                    ? handle_page.pointer + page_offset
+                    : nullptr;
             if (VideoCommon::Nx2Perf::Verify()) [[unlikely]] {
                 const u32 expected{gpu_memory->Read<u32>(word_addr)};
                 if (value != expected) {
                     LOG_ERROR(Render_Vulkan, "Nx2Perf handle_page_cache: {:#x} read {:#x}, not {:#x}",
                               word_addr, value, expected);
-                    record_handle_word(word_addr, expected);
+                    record_handle_word(word_addr, expected, view_index, sampler_index, cached_ptr);
                     return expected;
                 }
             }
-            record_handle_word(word_addr, value);
+            record_handle_word(word_addr, value, view_index, sampler_index, cached_ptr);
             return value;
         }};
-        const auto read_handle{[&](const auto& desc, u32 index) {
+        const auto read_handle{[&](const auto& desc, u32 index, u16 view_index,
+                                   u16 sampler_index) {
             if (desc.handle_program != ~0U) {
                 const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
                     return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
@@ -1243,14 +1257,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                     const u32 second_offset{desc.secondary_cbuf_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                  second_offset};
-                    const u32 lhs_raw{read_word(addr) << desc.shift_left};
-                    const u32 rhs_raw{read_word(separate_addr)
-                                      << desc.secondary_shift_left};
+                    const u32 lhs_raw{read_word(addr, InvalidDeltaHandleSlot, InvalidDeltaHandleSlot)
+                                      << desc.shift_left};
+                    const u32 rhs_raw{
+                        read_word(separate_addr, InvalidDeltaHandleSlot, InvalidDeltaHandleSlot)
+                        << desc.secondary_shift_left};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            const u32 word = read_word(addr);
+            const u32 word = read_word(addr, view_index, sampler_index);
             if (remember_sampled) {
                 sampled_inputs.push_back({addr, cbufs[desc.cbuf_index].address, word,
                                           static_cast<u8>(stage),
@@ -1357,7 +1373,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         };
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
-                const auto handle{read_handle(desc, index)};
+                const u16 view_index = views.size() < InvalidDeltaHandleSlot
+                                           ? static_cast<u16>(views.size())
+                                           : InvalidDeltaHandleSlot;
+                const auto handle{read_handle(desc, index, view_index, InvalidDeltaHandleSlot)};
                 views.push_back({
                     .index = handle.first,
                     .blacklist = blacklist,
@@ -1398,7 +1417,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                 continue;
             }
             for (u32 index = 0; index < desc.count; ++index) {
-                const auto handle{read_handle(desc, index)};
+                const u16 view_index = views.size() < InvalidDeltaHandleSlot
+                                           ? static_cast<u16>(views.size())
+                                           : InvalidDeltaHandleSlot;
+                const u16 sampler_index = samplers.size() < InvalidDeltaHandleSlot
+                                              ? static_cast<u16>(samplers.size())
+                                              : InvalidDeltaHandleSlot;
+                const auto handle{read_handle(desc, index, view_index, sampler_index)};
                 views.push_back({handle.first});
 
                 if (handle.second != last_sampler_handle) {
@@ -1571,6 +1596,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         }
     }
     if (std::exchange(capture_delta, false) && delta_blocker == DeltaBlocker::None) {
+        delta_handle_refresh.clear();
         const auto same_view = [](const VideoCommon::ImageViewInOut& lhs,
                                   const VideoCommon::ImageViewInOut& rhs) {
             return lhs.index == rhs.index && lhs.id == rhs.id;
@@ -1588,6 +1614,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             delta_views.assign(views.begin(), views.end());
             delta_samplers.assign(samplers.begin(), samplers.end());
             configured_stages = Spec::enabled_stages;
+            delta_via_header_index = via_header_index;
+            delta_blacklist_images = Spec::has_images;
             delta_views_valid = true;
         }
     }
@@ -1804,14 +1832,26 @@ bool GraphicsPipeline::BindSeparateSet(const SeparateArrayRefs& refs) {
 
 bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
                                              Tegra::MemoryManager& memory) {
+    static const bool refresh_enabled = [] {
+        const char* value = std::getenv("EDEN_NX2_HANDLE_REFRESH");
+        return value == nullptr || value[0] != '0';
+    }();
+    delta_handle_refresh.clear();
     if (memory.GetNativeSyncpointShim() != delta_handle_shim) {
         return false;
     }
     if (delta_handle_words_ready) {
-        for (const DeltaHandleWord& word : delta_handle_words) {
-            if (std::memcmp(word.ptr, &word.value, sizeof(word.value)) != 0) {
+        for (u32 i = 0; i < delta_handle_words.size(); ++i) {
+            const DeltaHandleWord& word = delta_handle_words[i];
+            if (std::memcmp(word.ptr, &word.value, sizeof(word.value)) == 0) {
+                continue;
+            }
+            if (!refresh_enabled || word.view_index == InvalidDeltaHandleSlot ||
+                delta_handle_refresh.size() >= MaxDeltaHandleRefresh) {
+                delta_handle_refresh.clear();
                 return false;
             }
+            delta_handle_refresh.push_back(static_cast<u16>(i));
         }
     }
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
@@ -1827,15 +1867,81 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
         for (const u32 program : delta_handle_programs[stage]) {
             if (program >= info.handle_programs.size() || program >= handle_caches[stage].size() ||
                 program >= delta_handle_program_values[stage].size()) {
+                delta_handle_refresh.clear();
                 return false;
             }
             const u32 raw = handle_caches[stage][program].Evaluate(
                 info, program, memory, cbuf_address, device.GetStorageBufferAlignment(), 0);
             if (raw != delta_handle_program_values[stage][program]) {
+                delta_handle_refresh.clear();
                 return false;
             }
         }
     }
+    return true;
+}
+
+bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
+    if (delta_handle_refresh.empty()) {
+        return true;
+    }
+    boost::container::small_vector<VideoCommon::ImageViewInOut, MaxDeltaHandleRefresh> changed;
+    boost::container::small_vector<u16, MaxDeltaHandleRefresh> changed_indices;
+    boost::container::small_vector<std::pair<u16, VideoCommon::SamplerId>, MaxDeltaHandleRefresh>
+        samplers;
+    std::array<u32, MaxDeltaHandleRefresh> values{};
+    const bool prepared = [&]() -> bool {
+        for (size_t i = 0; i < delta_handle_refresh.size(); ++i) {
+            const DeltaHandleWord& word = delta_handle_words[delta_handle_refresh[i]];
+            const u8* const ptr = gpu_memory->GetPointer(word.address);
+            if (ptr == nullptr) {
+                return false;
+            }
+            std::memcpy(&values[i], ptr, sizeof(u32));
+            if (word.view_index >= delta_views.size()) {
+                return false;
+            }
+            const auto [tic, tsc] = TexturePair(values[i], delta_via_header_index);
+            const VideoCommon::ImageViewInOut& view = delta_views[word.view_index];
+            if (view.index != tic) {
+                VideoCommon::ImageViewInOut next = view;
+                next.index = tic;
+                next.id = {};
+                changed.push_back(next);
+                changed_indices.push_back(word.view_index);
+            }
+            if (word.sampler_index != InvalidDeltaHandleSlot) {
+                if (word.sampler_index >= delta_samplers.size()) {
+                    return false;
+                }
+                const VideoCommon::SamplerId sampler = texture_cache.GetSamplerId(tsc, false);
+                if (sampler != delta_samplers[word.sampler_index]) {
+                    samplers.emplace_back(word.sampler_index, sampler);
+                }
+            }
+        }
+        if (!changed.empty()) {
+            texture_cache.FillImageViews(changed, false, delta_blacklist_images, false);
+            if (texture_cache.SamplesRenderTarget(changed)) {
+                return false;
+            }
+        }
+        return true;
+    }();
+    if (!prepared) {
+        delta_handle_refresh.clear();
+        return false;
+    }
+    for (size_t i = 0; i < changed.size(); ++i) {
+        delta_views[changed_indices[i]] = changed[i];
+    }
+    for (const auto& [index, sampler] : samplers) {
+        delta_samplers[index] = sampler;
+    }
+    for (size_t i = 0; i < delta_handle_refresh.size(); ++i) {
+        delta_handle_words[delta_handle_refresh[i]].value = values[i];
+    }
+    delta_handle_refresh.clear();
     return true;
 }
 
@@ -1869,7 +1975,10 @@ bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
     delta_samplers = other.delta_samplers;
     configured_stages = other.configured_stages;
     delta_handle_words = other.delta_handle_words;
+    delta_handle_refresh.clear();
     delta_handle_words_ready = other.delta_handle_words_ready;
+    delta_via_header_index = other.delta_via_header_index;
+    delta_blacklist_images = other.delta_blacklist_images;
     delta_handle_shim = other.delta_handle_shim;
     delta_handle_programs = other.delta_handle_programs;
     delta_handle_program_values = other.delta_handle_program_values;
