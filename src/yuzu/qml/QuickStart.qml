@@ -119,8 +119,6 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: theme.window
-        bottomLeftRadius: 8
-        bottomRightRadius: 8
     }
 
     component Heading: Text {
@@ -178,7 +176,10 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 16
+        anchors.bottomMargin: 16
         spacing: 12
 
         RowLayout {
