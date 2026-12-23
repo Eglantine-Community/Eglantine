@@ -69,6 +69,13 @@ For Ocarina of Time, `EDEN_NX2_OOT_AA=0` replaces the game's anti-aliasing pass 
 
 VSync controls synchronization with display refresh and can affect tearing and perceived smoothness. Frame pacing also depends on the game, GPU workload, and queues, so a high average FPS does not guarantee even frame times. Change one setting at a time, test the same scene, and compare frame-time consistency as well as FPS.
 
+### Above 60 FPS
+
+There are two ways to go above 60 FPS on NVN (VTX-HLE):
+
+- **Frame Generation** shows generated frames between the game's own. The game keeps its speed and timing, so this works in every game, and it is the only way in Mario Kart World, which advances in whole steps of 1/60 second.
+- **Frame Pacing Mode** at 90 FPS or 120 FPS lets a game that presents on every display refresh run at that rate. A game that measures the time between frames keeps its normal speed. A game that assumes 60 FPS runs too fast; go back to **Auto** for it. The setting does not change games that run at 30 FPS, Mario Kart World, or video playback.
+
 Vulkan releases the free presentation frame queue while waiting for the selected frame's fence so
 the presenter can return other frames. NVN replay uses pending-write masks to skip unchanged
 pool mirrors during pass preparation. `EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS=0` restores per-owner

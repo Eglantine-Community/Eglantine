@@ -452,7 +452,6 @@ void nvnWindowGetNumActiveTextures(Call& c) {
     c.ret.SetU32(it != c.runtime.windows.end() ? it->second.active_count : 0);
 }
 
-constexpr u64 DisplayPeriodNs = 16'666'667;
 constexpr u64 OnDisplay = ~u64{0};
 
 u64 HostNanoseconds(const Call& c) {
@@ -605,9 +604,14 @@ PresentPaceInputs PaceInputsFor(Call& c, s32 present_interval) {
                               process->GetProgramId() == Settings::MarioKartWorldProgramId &&
                               process->IsMkwDynamicFpsPatchApplied() &&
                               !Settings::values.mkw_30fps.GetValue();
+    const bool fixed_step =
+        process == nullptr || process->GetProgramId() == Settings::MarioKartWorldProgramId;
+    const s32 interval = AdaptivePresentInterval(present_interval, mkw_adaptive, video);
+    const u32 cap = Settings::FrameRateCap();
     return {
-        .present_interval = AdaptivePresentInterval(present_interval, mkw_adaptive, video),
-        .frame_rate_cap = Settings::FrameRateCap(),
+        .present_interval = interval,
+        .display_hz = EmulatedDisplayHz(cap, interval, fixed_step, video),
+        .frame_rate_cap = cap,
         .use_speed_limit = Settings::values.use_speed_limit.GetValue(),
         .speed_limit_percent = Settings::SpeedLimit(),
         .video_framerate = Settings::values.use_video_framerate.GetValue() && video,
@@ -714,7 +718,9 @@ void nvnQueuePresentTexture(Call& c) {
             ++state.presents;
             const u64 now = HostNanoseconds(c);
             const u64 period = ScaledDisplayPeriodNs(
-                DisplayPeriodNs * static_cast<u64>(std::max(pace.present_interval, 0)), pace);
+                DisplayPeriodNs(pace.display_hz) *
+                    static_cast<u64>(std::max(pace.present_interval, 0)),
+                pace);
             const u64 display = state.last_display_ns == 0 ? now : std::max(state.last_display_ns + period, now);
             if (state.displayed_slot >= 0 && state.displayed_slot != slot &&
                 state.displayed_slot < 4) {

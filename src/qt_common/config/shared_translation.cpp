@@ -255,7 +255,9 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "(VTX-HLE) and ASTC recompression is BC3; needs a restart."));
     INSERT(Settings, frame_pacing_mode, tr("Frame Pacing Mode (Vulkan only)"),
            tr("Controls how the emulator manages frame pacing to reduce stuttering and make the "
-              "frame rate smoother and more consistent."));
+              "frame rate smoother and more consistent.\nWith NVN (VTX-HLE), 90 FPS and 120 FPS let "
+              "games that run at 60 FPS go higher. Games that tie their speed to the frame rate run "
+              "too fast; use Frame Generation for those and for Mario Kart World."));
     INSERT(Settings, vram_usage_mode, tr("VRAM Usage Mode:"),
            tr("Selects whether the emulator should prefer to conserve memory or make maximum usage "
               "of available video memory for performance.\nAggressive mode may impact performance "

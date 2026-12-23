@@ -1024,7 +1024,10 @@ waits, it does not limit the frame rate, so no code change was made and the defa
 - *Frame Rate Cap* (`frame_pacing_mode`) and the speed limit: `PacePresent` (`functions_window.cpp`)
   on the guest's present, the rules in `core/hle/nvn/present_pacing.h` (`PlanPresentPacing`, the
   same as `Nx2Gsv::PaceToVblank`: the swap interval's period at the speed limit, never shorter than
-  the cap's; Auto leaves it to `SpeedLimiter`). Replay frames skip the swapchain's renderer tick
+  the cap's; Auto leaves it to `SpeedLimiter`). A cap above 60 raises the emulated display rate
+  (`EmulatedDisplayHz`), both for that period and for the slot period in `QueuePresentTexture`, when the
+  game presents at interval 1. Mario Kart World stays at 60: its main loop counts 1 or 2 whole steps of
+  1/60 s per frame (`+0x214` of the framework object), so a faster display would only speed it up. Replay frames skip the swapchain's renderer tick
   (`renderer_paced = false`), which is where the emulated GPU applies the cap. *Speed Limit %*
   (also its Turbo and Slow modes, `Settings::SpeedLimit()`): the single-core `SpeedLimiter` as
   before, and in every mode the display's slot period is scaled by 100 / limit
