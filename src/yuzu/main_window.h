@@ -73,6 +73,7 @@ class QHBoxLayout;
 class WaitTreeWidget;
 class PerformanceOverlay;
 class ShaderStatusOverlay;
+class TitleBar;
 #ifdef HAS_RESHADE
 class ConfigurePostProcessing;
 #endif
@@ -282,6 +283,9 @@ private:
     void UpdateMenuState();
 
     void SetupPrepareForSleep();
+    void ShowQuickStart();
+    void ApplyQuickStartResult(const QuickStartResult& result);
+    void ApplyQuickStartController(const QString& device_id);
 
     void PreventOSSleep();
     void AllowOSSleep();
@@ -319,6 +323,8 @@ private:
     void resizeEvent(QResizeEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
 
+    void SetupWindowDecoration();
+
     std::string CreateTASFramesString(
         std::array<size_t, InputCommon::TasInput::PLAYER_NUMBER> frames) const;
 
@@ -355,6 +361,7 @@ private slots:
     void OnMenuReportCompatibility();
     void OnOpenModsPage();
     void OnOpenUserHandbook();
+    void OnQuickStart();
 
     void OnGameListLoadFile(QString game_path, u64 program_id);
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
@@ -410,7 +417,6 @@ private slots:
     void OnInstallFirmwareFromZIP();
     void OnInstallDecryptionKeys();
     void OnAbout();
-    void OnQuickStart();
     void OnEdenDependencies();
     void OnDataDialog();
     void OnToggleFilterBar();
@@ -467,10 +473,7 @@ private slots:
 
 private:
     void OpenConfigureDialog(bool select_profiles);
-    void ShowQuickStart();
     void ReloadAfterImport();
-    void ApplyQuickStartResult(const QuickStartResult& result);
-    void ApplyQuickStartController(const QString& device_id);
     void RestartEmulator();
     bool LaunchRestartedInstance();
     bool PrepareNxWrite();
@@ -589,6 +592,9 @@ private:
     QElapsedTimer session_timer;
     QColor theme_window_color;
     bool updating_theme = false;
+    TitleBar* title_bar = nullptr;
+    QWidget* menu_bar_container = nullptr;
+    bool custom_window_decoration = false;
 
     QString m_fpsSuffix{};
 

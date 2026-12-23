@@ -145,6 +145,7 @@ struct Values {
 
     Setting<bool> check_for_updates{linkage, true, "check_for_updates", Category::UiGeneral};
 
+
     Setting<Settings::UpdateChannel> update_channel{linkage, Settings::UpdateChannel::Unset,
                                                     "update_channel", Category::UiGeneral};
     Setting<Settings::UpdateVariant> update_variant{linkage, Settings::UpdateVariant::Auto,
@@ -169,6 +170,21 @@ struct Values {
                                           static_cast<Settings::BasicSetting*>(nullptr),
                                           Settings::RestartRequirement::Emulator};
 #endif
+
+    Setting<bool> custom_window_decoration{
+        linkage,
+#ifdef Q_OS_MACOS
+        false,
+#else
+        true,
+#endif
+        "custom_window_decoration",
+        Category::UiGeneral,
+        Settings::Specialization::Default,
+        true,
+        true,
+        static_cast<Settings::BasicSetting*>(nullptr),
+        Settings::RestartRequirement::Emulator};
 
     Setting<bool> enable_discord_presence{linkage, true, "enable_discord_presence", Category::Ui};
 

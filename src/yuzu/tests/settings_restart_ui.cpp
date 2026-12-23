@@ -25,7 +25,6 @@
 #include "qt_common/config/qt_config.h"
 #include "qt_common/config/uisettings.h"
 #include "settings_restart_ui.h"
-#include "settings_search_ui.h"
 #include "yuzu/configuration/configuration_shared.h"
 
 namespace {
@@ -313,18 +312,6 @@ int main(int argc, char** argv) {
     Common::FS::CreateEdenPaths();
 
     QApplication app{argc, argv};
-    SettingsRestartUiTest restart_test;
-    SettingsSearchUiTest search_test;
-    const auto run = [&](QObject& test, const QObject& other) {
-        for (int i = 1; i < argc; ++i) {
-            const QByteArray slot = QByteArray{argv[i]} + "()";
-            if (other.metaObject()->indexOfSlot(slot.constData()) >= 0) {
-                return 0;
-            }
-        }
-        return QTest::qExec(&test, argc, argv);
-    };
-    const int restart_result = run(restart_test, search_test);
-    const int search_result = run(search_test, restart_test);
-    return restart_result != 0 ? restart_result : search_result;
+    SettingsRestartUiTest test;
+    return QTest::qExec(&test, argc, argv);
 }

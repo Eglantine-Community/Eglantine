@@ -155,6 +155,7 @@ Server::Server(Core::System& system_, Host& host_, ServerConfig config_)
     ProtocolOptions options;
     options.server_version = Common::g_build_fullname;
     options.instructions = kInstructions;
+    options.bind_address = config.bind_address;
 
     const auto run_tool = [this](const char* name, const nlohmann::json& args, ToolContext& ctx) {
         const Tool* tool = registry.Find(name);
@@ -375,7 +376,7 @@ std::string Server::Start() {
             return false;
         }
         if (const auto origin = req.get_header_value("Origin");
-            !origin.empty() && !Protocol::IsAllowedOrigin(origin)) {
+            !origin.empty() && !Protocol::IsAllowedOrigin(origin, config.bind_address)) {
             res.status = 403;
             return false;
         }

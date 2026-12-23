@@ -35,55 +35,26 @@
       <number>12</number>
      </property>
      <item>
-      <layout class="QVBoxLayout" name="selectorLayout">
-       <property name="spacing">
-        <number>8</number>
+      <widget class="QListWidget" name="selectorList">
+       <property name="horizontalScrollBarPolicy">
+        <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
        </property>
-       <item>
-        <widget class="QLineEdit" name="searchEdit">
-         <property name="maximumSize">
-          <size>
-           <width>144</width>
-           <height>16777215</height>
-          </size>
-         </property>
-         <property name="toolTip">
-          <string>Find a setting on any page (Ctrl+F)</string>
-         </property>
-         <property name="accessibleName">
-          <string>Search settings</string>
-         </property>
-         <property name="placeholderText">
-          <string>Search settings</string>
-         </property>
-         <property name="clearButtonEnabled">
-          <bool>true</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QListWidget" name="selectorList">
-         <property name="horizontalScrollBarPolicy">
-          <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
-         </property>
-         <property name="spacing">
-          <number>2</number>
-         </property>
-         <property name="minimumSize">
-          <size>
-           <width>144</width>
-           <height>0</height>
-          </size>
-         </property>
-         <property name="maximumSize">
-          <size>
-           <width>144</width>
-           <height>16777215</height>
-          </size>
-         </property>
-        </widget>
-       </item>
-      </layout>
+       <property name="spacing">
+        <number>2</number>
+       </property>
+       <property name="minimumSize">
+        <size>
+         <width>144</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>144</width>
+         <height>16777215</height>
+        </size>
+       </property>
+      </widget>
      </item>
      <item>
       <widget class="QStackedWidget" name="categoryStack">

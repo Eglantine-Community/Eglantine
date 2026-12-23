@@ -1095,6 +1095,8 @@ struct Values {
     Setting<bool> mcp_debug_server{linkage, false, "mcp_debug_server", Category::Debugging};
     Setting<u16> mcp_debug_server_port{linkage, 6545, "mcp_debug_server_port",
                                        Category::Debugging};
+    Setting<std::string> mcp_debug_server_bind_address{
+        linkage, std::string{"127.0.0.1"}, "mcp_debug_server_bind_address", Category::Debugging};
     SwitchableSetting<std::string> program_args{linkage,
                                                 std::string(),
                                                 "program_args",

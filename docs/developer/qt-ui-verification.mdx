@@ -37,17 +37,13 @@ QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests -functions
 `ctest --test-dir build -R qt-ui-tests --output-on-failure` also runs the
 target when `YUZU_QT_UI_TESTS` is enabled.
 
-The same option builds `quickstart-ui-tests` (`src/yuzu/tests/quick_start_ui.cpp`),
-which drives the first-launch `QuickStartDialog` pages, import state, theme
-preview restore, game-list refresh and settings save path in its own isolated
+The same option builds `titlebar-ui-tests` (`src/yuzu/tests/title_bar_ui.cpp`),
+which drives the custom QML title bar and decorated dialogs in an isolated
 temporary directory:
 
 ```sh
-QT_QPA_PLATFORM=offscreen ./build/bin/quickstart-ui-tests
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/titlebar-ui-tests
 ```
-
-See `.claude/skills/verify-eglantine/features/quick-start.md` for selectors and
-evidence files.
 
 The test executable creates a temporary directory for the run, sets
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `HOME`, and the working
@@ -72,11 +68,6 @@ restart-prompt flow:
 - A game-only change does not prompt when no game is running.
 - `QtConfig::SaveAllValues()` persists a changed restart-required setting in
   the isolated `qt-config.ini` before a restart action.
-
-`src/yuzu/tests/settings_search_ui.cpp` compiles the production `SettingsSearch` from
-`src/yuzu/configuration/settings_search.cpp` against a small set of pages. It checks matching by
-name, tooltip and page, opening a result with the keyboard (category, nested tab, scrolling and
-focus), skipping hidden settings, and restoring the page on Escape.
 
 The verification skill lives at `.claude/skills/verify-eglantine/SKILL.md` with
 helpers in `.claude/skills/verify-eglantine/scripts/` and a feature map in

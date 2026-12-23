@@ -253,6 +253,25 @@ QMenuBar::item:selected {
     background: palette(midlight);
 }
 
+QLabel#titleBarTitle {
+    color: palette(window-text);
+    font-weight: 600;
+}
+
+QToolButton[titleBarButton="true"] {
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+}
+
+QToolButton[titleBarButton="true"]:hover {
+    background: palette(midlight);
+}
+
+QToolButton[titleBarButton="true"]:pressed {
+    background: palette(mid);
+}
+
 QMenu {
     background: palette(window);
     border: 1px solid palette(mid);
@@ -475,6 +494,8 @@ QLabel#settingsFooterNote {
 QStatusBar {
     background: palette(alternate-base);
     border-top: 1px solid palette(midlight);
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
     padding: 3px 5px;
 }
 

@@ -157,6 +157,10 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
     REQUIRE(Protocol::IsAllowedHost("[::1]:6544"));
     REQUIRE_FALSE(Protocol::IsAllowedHost("localhost.evil.example"));
     REQUIRE_FALSE(Protocol::IsAllowedHost("127.0.0.1.evil.example:6544"));
+    REQUIRE(Protocol::IsAllowedHost("192.168.1.5:6544", "0.0.0.0"));
+    REQUIRE(Protocol::IsAllowedOrigin("http://192.168.1.5:6544", "0.0.0.0"));
+    REQUIRE_FALSE(Protocol::IsAllowedHost("192.168.1.5:6544", "127.0.0.1"));
+    REQUIRE_FALSE(Protocol::IsAllowedOrigin("http://192.168.1.5:6544", "127.0.0.1"));
 
     options.allow_remote_hosts = true;
     Protocol remote{registry, options, {}};
@@ -186,6 +190,17 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
     HttpRequest wrong_path = req;
     wrong_path.path = "/other";
     REQUIRE(p.Handle(wrong_path).status == 404);
+
+    ProtocolOptions remote_options;
+    remote_options.bind_address = "0.0.0.0";
+    Protocol remote{registry, remote_options, {}};
+    HttpRequest remote_req = Post(json{{"jsonrpc", "2.0"},
+                                       {"id", 1},
+                                       {"method", "initialize"},
+                                       {"params", {{"protocolVersion", "2025-06-18"}}}});
+    remote_req.headers["host"] = "192.168.1.5:6544";
+    remote_req.headers["origin"] = "http://192.168.1.5:6544";
+    REQUIRE(remote.Handle(remote_req).status == 200);
 }
 
 TEST_CASE("MCP tools/list and tools/call", "[mcp]") {

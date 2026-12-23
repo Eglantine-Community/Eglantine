@@ -16,49 +16,11 @@
 
 Launch Eglantine with a fresh configuration. The Quick Start window opens before the main window. Use **Next** and **Back**, or click a step in the sidebar. **Add Folder...** opens the game-folder chooser. **Import data** runs the selected emulator import. **Finish** saves the choices. Reopen with **Help → Quick Start...**.
 
-## Driving it with quickstart-ui-tests
+## Driving it
 
-Build the dedicated target with the Qt UI tests option enabled:
-
-```sh
-cmake -S . -B build -DYUZU_QT_UI_TESTS=ON
-cmake --build build --target quickstart-ui-tests
-QT_QPA_PLATFORM=offscreen \
-  EGLANTINE_UI_EVIDENCE_DIR=/tmp/eglantine-quickstart-ui \
-  ./build/bin/quickstart-ui-tests
-```
-
-The executable creates its own temporary `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and working directory before calling `Common::FS::CreateEdenPaths()`, so it never reads or writes the user's real Eglantine or legacy emulator data. Focused functions:
-
-```sh
-QT_QPA_PLATFORM=offscreen ./build/bin/quickstart-ui-tests \
-  wizardAppliesSettingsAndNavigates
-QT_QPA_PLATFORM=offscreen ./build/bin/quickstart-ui-tests \
-  importShowsBusyAndErrorStates
-QT_QPA_PLATFORM=offscreen ./build/bin/quickstart-ui-tests \
-  cancelRestoresThemePreview
-QT_QPA_PLATFORM=offscreen ./build/bin/quickstart-ui-tests \
-  gamesRefreshShowsScanningAndResults
-QT_QPA_PLATFORM=offscreen ./build/bin/quickstart-ui-tests \
-  configReloadReplacesListValues
-QT_QPA_PLATFORM=offscreen ./build/bin/quickstart-ui-tests \
-  themePreviewsApplyAcrossThemes
-```
-
-Selectors and object names:
-
-- Dialog: `quickStartDialog`, title `Quick Start`.
-- Sidebar: `quickStartSteps`, seven rows. Pages: `quickStartPages`.
-- Navigation: `quickStartBackButton`, `quickStartNextButton` (text `Finish` on the final page), `quickStartSkipButton`.
-- Import page: `quickImportEmulator`, `quickImportStrategy`, `quickImportClearShaders`, `quickImportHint`, `quickImportEmpty`, `quickImportButton`, `quickImportProgress`, `quickImportStatus`.
-- Welcome page: `welcomeHeading`, `welcomeVersion`, `quickWelcomeTheme` (synchronized with `quickTheme`).
-- Quick settings page: `quickTheme`, `quickLanguage`, `quickGraphicsPath`, `quickConsoleMode`, `quickGraphicsHint`, `quickProfileName`, `quickProfileError`.
-- Games page: `quickGameFolders` (each custom folder row has its own checkable state for subfolder scanning), `quickAddGameFolder`, `quickGamesSummary`, `quickGamesProgress`, `quickGames`.
-- Controllers page: `quickController`, `quickRefreshControllers`, `quickControllerHint`.
-- Firmware & keys page: `quickStartContentPage`, `quickKeysStatus`, `quickFirmwareStatus`, `quickInstallKeys`, `quickInstallFirmwareFolder`, `quickInstallFirmwareZip`.
-- Finish page: `quickSummary`.
-
-The tests apply the production Fusion style, palette (`UISettings::MakePalette`) and `widgets.qss` resource, then capture `quickstart-welcome.png`, `quickstart-import.png`, `quickstart-import-done.png`, `quickstart-settings.png`, `quickstart-games.png`, `quickstart-controllers.png`, `quickstart-content.png`, `quickstart-content-installed.png`, `quickstart-finish.png`, the five `quickstart-theme-<id>.png` theme checks, and `quickstart.txt` in `EGLANTINE_UI_EVIDENCE_DIR`.
+The QML Quick Start dialog has no dedicated widget test target. Open it with
+`--quickstart` (or a fresh configuration) and verify the pages, import state,
+theme preview restore, game list refresh and settings save path.
 
 ## Production wiring
 

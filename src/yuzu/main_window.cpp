@@ -34,7 +34,9 @@
 #include "main_window.h"
 #include "network/network.h"
 #include "qt_common/discord/discord.h"
+#include "qt_common/game_list/game_list_p.h"
 #include "qt_common/icons.h"
+#include "quick_start_dialog.h"
 #include "ui_main.h"
 
 #include "debugger/console.h"
@@ -95,6 +97,8 @@
 #include "util/clickable_label.h"
 #include "util/controller_navigation.h"
 #include "util/overlay_dialog.h"
+#include "util/title_bar.h"
+#include "util/window_decoration.h"
 
 #include "multiplayer/state.h"
 #ifdef YUZU_ENABLE_MCP
@@ -317,6 +321,40 @@ public:
     }
 };
 
+class MaximizedWorkAreaFilter final : public QObject, public QAbstractNativeEventFilter {
+public:
+    explicit MaximizedWorkAreaFilter(QWidget* window) : QObject{window}, window{window} {
+        qApp->installNativeEventFilter(this);
+    }
+
+    bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override {
+        if (type != "windows_generic_MSG") {
+            return false;
+        }
+        auto* msg = static_cast<MSG*>(message);
+        if (msg->message != WM_GETMINMAXINFO ||
+            msg->hwnd != reinterpret_cast<HWND>(window->winId())) {
+            return false;
+        }
+        auto* info = reinterpret_cast<MINMAXINFO*>(msg->lParam);
+        const HMONITOR monitor = MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO monitor_info{};
+        monitor_info.cbSize = sizeof(monitor_info);
+        if (!GetMonitorInfoW(monitor, &monitor_info)) {
+            return false;
+        }
+        info->ptMaxPosition.x = monitor_info.rcWork.left - monitor_info.rcMonitor.left;
+        info->ptMaxPosition.y = monitor_info.rcWork.top - monitor_info.rcMonitor.top;
+        info->ptMaxSize.x = monitor_info.rcWork.right - monitor_info.rcWork.left;
+        info->ptMaxSize.y = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+        *result = 0;
+        return true;
+    }
+
+private:
+    QWidget* window;
+};
+
 struct TitlebarFilter final : QObject {
     bool dark;
     explicit TitlebarFilter(bool is_dark) : QObject(qApp), dark(is_dark) {}
@@ -454,12 +492,12 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
       input_subsystem{std::make_shared<InputCommon::InputSubsystem>()} {
     UserDataMigrator::RecoverPendingImport();
-    const bool first_launch = !Common::FS::Exists(
-        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "qt-config.ini");
     QtCommon::Init(this);
 
     Common::FS::CreateEdenPaths();
     Common::CreateDriverShaderCacheFolder();
+    const bool first_launch = !Common::FS::Exists(
+        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "qt-config.ini");
     this->config = std::make_unique<QtConfig>();
     if (first_launch) {
         UISettings::values.quickstart_completed.SetValue(false);
@@ -495,6 +533,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         new GameplayKeyFilter(this);
     }
 #endif
+    SetupWindowDecoration();
     UpdateUITheme();
 
     SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
@@ -595,10 +634,6 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     UpdateUITheme();
 
-    if (!UISettings::values.quickstart_completed.GetValue()) {
-        ShowQuickStart();
-    }
-
     Core::LaunchParams lp{};
     if (QStringList args = QApplication::arguments(); args.size() >= 2) {
         QList<QByteArray> qba{};
@@ -638,6 +673,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
             LibraryAppletParameters(0x010000000000100Dull, Service::AM::AppletId::QLaunch));
     } else if (UISettings::values.start_in_home_menu.GetValue()) {
         StartInHomeMenu();
+    }
+
+    if (lp.filepath.empty() &&
+        (lp.quickstart || !UISettings::values.quickstart_completed.GetValue())) {
+        QTimer::singleShot(0, this, &MainWindow::ShowQuickStart);
     }
 }
 
@@ -1745,7 +1785,7 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
         web_applet->resize(layout.screen.GetWidth() / scale_ratio,
                            layout.screen.GetHeight() / scale_ratio);
         web_applet->move(layout.screen.left / scale_ratio,
-                         (layout.screen.top / scale_ratio) + menuBar()->height());
+                         (layout.screen.top / scale_ratio) + ui->menubar->height());
         web_applet->setZoomFactor(static_cast<qreal>(layout.screen.GetWidth() / scale_ratio) /
                                   static_cast<qreal>(Layout::ScreenUndocked::Width));
 
@@ -2378,7 +2418,9 @@ void MainWindow::SetDefaultUIGeometry() {
 }
 
 void MainWindow::RestoreUIState() {
-    setWindowFlags(windowFlags() & ~Qt::FramelessWindowHint);
+    if (!custom_window_decoration) {
+        setWindowFlags(windowFlags() & ~Qt::FramelessWindowHint);
+    }
     restoreGeometry(UISettings::values.geometry);
     if (isFullScreen()) {
         showNormal();
@@ -2916,6 +2958,7 @@ void MainWindow::ConnectMenuEvents() {
 #endif
     connect_menu(ui->action_Quick_Start, &MainWindow::OnQuickStart);
     connect_menu(ui->action_About, &MainWindow::OnAbout);
+    connect_menu(ui->action_Quick_Start, &MainWindow::OnQuickStart);
     connect_menu(ui->action_Eden_Dependencies, &MainWindow::OnEdenDependencies);
     connect_menu(ui->action_Data_Manager, &MainWindow::OnDataDialog);
 }
@@ -5712,6 +5755,9 @@ void MainWindow::ShowFullscreen() {
         fullscreen_window = this;
         UISettings::values.geometry = saveGeometry();
         ui->menubar->hide();
+        if (title_bar) {
+            title_bar->hide();
+        }
         statusBar()->hide();
     } else {
         fullscreen_window = render_window;
@@ -5754,6 +5800,9 @@ void MainWindow::HideFullscreen() {
         restoreGeometry(UISettings::values.geometry);
         statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
         ui->menubar->show();
+        if (title_bar) {
+            title_bar->show();
+        }
     } else {
         render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
     }
@@ -5808,7 +5857,7 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
 
     const bool show_status_bar = ui->action_Show_Status_Bar->isChecked();
     const auto status_bar_height = (single_window && show_status_bar) ? statusBar()->height() : 0;
-    const auto menu_bar_height = single_window ? menuBar()->height() : 0;
+    const auto menu_bar_height = single_window ? ui->menubar->height() : 0;
     const auto extra_height = menu_bar_height + status_bar_height;
 
     auto* current_screen = this->screen();
@@ -5848,7 +5897,7 @@ void MainWindow::ResetWindowSizePhysical(u32 width, u32 height) {
     const QRect available = screen ? screen->availableGeometry() : QRect();
     const QSize decoration = (target->frameGeometry().size() - target->size()).expandedTo(QSize(0, 0));
     const int ui_height = single_window
-                              ? menuBar()->height() + (ui->action_Show_Status_Bar->isChecked()
+                              ? ui->menubar->height() + (ui->action_Show_Status_Bar->isChecked()
                                                            ? statusBar()->height()
                                                            : 0)
                               : 0;
@@ -5882,7 +5931,7 @@ void MainWindow::FitWindowToDisplay() {
     const QRect available = screen->availableGeometry();
     const QSize decoration = (target->frameGeometry().size() - target->size()).expandedTo(QSize(0, 0));
     const int extra_height = single_window
-                                 ? menuBar()->height() + (ui->action_Show_Status_Bar->isChecked()
+                                 ? ui->menubar->height() + (ui->action_Show_Status_Bar->isChecked()
                                                               ? statusBar()->height()
                                                               : 0)
                                  : 0;
@@ -7754,7 +7803,43 @@ bool MainWindow::ConfirmClose() {
 
 static void MakeMenuTranslucent(QMenu* menu);
 
+void MainWindow::SetupWindowDecoration() {
+#ifdef Q_OS_MACOS
+    return;
+#else
+    if (!UISettings::values.custom_window_decoration.GetValue()) {
+        return;
+    }
+    custom_window_decoration = true;
+#ifdef _WIN32
+    new MaximizedWorkAreaFilter(this);
+#endif
+    title_bar = new TitleBar(this, this);
+    menu_bar_container = new QWidget(this);
+    auto* layout = new QVBoxLayout(menu_bar_container);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(title_bar);
+    layout->addWidget(ui->menubar);
+    setMenuWidget(menu_bar_container);
+    ui->menubar->show();
+    setWindowFlag(Qt::FramelessWindowHint, true);
+    WindowChrome::AttachRoundedBackground(this);
+    WindowChrome::ApplyRoundedCorners(this);
+#endif
+}
+
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (custom_window_decoration) {
+        auto* widget = qobject_cast<QWidget*>(watched);
+        if (widget != nullptr && widget->window() == this &&
+            !QApplication::activeModalWidget() && WindowChrome::HandleResizeEvent(this, event)) {
+            return true;
+        }
+        if (watched == this && event->type() == QEvent::WindowStateChange) {
+            WindowChrome::ApplyRoundedCorners(this);
+        }
+    }
     if (watched == error_applet && event->type() == QEvent::Close) {
         event->ignore();
         QTimer::singleShot(0, this, &QWidget::close);
@@ -7847,6 +7932,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 }
 
 void MainWindow::resizeEvent(QResizeEvent* event) {
+    if (custom_window_decoration) {
+        WindowChrome::ApplyRoundedCorners(this);
+    }
     emit sizeChanged(event->size());
 }
 
@@ -8133,6 +8221,10 @@ void MainWindow::UpdateUITheme() {
         if (auto* menu = qobject_cast<QMenu*>(widget)) {
             MakeMenuTranslucent(menu);
         }
+    }
+
+    if (title_bar) {
+        title_bar->RefreshTheme();
     }
 
 #ifdef _WIN32

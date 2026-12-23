@@ -13,7 +13,7 @@ if (YUZU_USE_BUNDLED_QT AND LINUX)
     set(CMAKE_BUILD_RPATH "${CMAKE_BINARY_DIR}/bin/lib/")
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Qml Quick QuickWidgets QuickControls2)
 
 add_executable(yuzu
     Info.plist
@@ -43,68 +43,95 @@ add_executable(yuzu
     configuration/configure.ui
     configuration/configure_applets.cpp
     configuration/configure_applets.h
-    configuration/configure_applets.ui
     configuration/configure_audio.cpp
     configuration/configure_audio.h
-    configuration/configure_audio.ui
     configuration/configure_camera.cpp
     configuration/configure_camera.h
     configuration/configure_camera.ui
     configuration/configure_cpu.cpp
     configuration/configure_cpu.h
-    configuration/configure_cpu.ui
-    configuration/configure_cpu_debug.cpp
-    configuration/configure_cpu_debug.h
-    configuration/configure_cpu_debug.ui
-    configuration/configure_debug.cpp
-    configuration/configure_debug.h
-    configuration/configure_debug.ui
     configuration/configure_debug_controller.cpp
     configuration/configure_debug_controller.h
     configuration/configure_debug_controller.ui
     configuration/configure_debug_tab.cpp
     configuration/configure_debug_tab.h
-    configuration/configure_debug_tab.ui
     configuration/configure_dialog.cpp
     configuration/configure_dialog.h
     configuration/configure_filesystem.cpp
     configuration/configure_filesystem.h
-    configuration/configure_filesystem.ui
     configuration/configure_general.cpp
     configuration/configure_general.h
-    configuration/configure_general.ui
     configuration/configure_graphics.cpp
     configuration/configure_graphics.h
     configuration/nvidia_dlss_panel.cpp
     configuration/nvidia_dlss_panel.h
-    configuration/configure_graphics.ui
     configuration/configure_frame_generation.cpp
     configuration/configure_frame_generation.h
     configuration/configure_graphics_advanced.cpp
     configuration/configure_graphics_advanced.h
-    configuration/configure_graphics_advanced.ui
     configuration/configure_graphics_extensions.cpp
     configuration/configure_graphics_extensions.h
-    configuration/configure_graphics_extensions.ui
     configuration/configure_performance.cpp
-    configuration/settings_search.cpp
-    configuration/settings_search.h
     configuration/configure_performance.h
+    configuration/configure_search.cpp
+    configuration/configure_search.h
+    configuration/qml_tab.cpp
+    configuration/qml_tab.h
+    configuration/setting_row.cpp
+    configuration/setting_row.h
+    configuration/settings_theme.cpp
+    configuration/settings_theme.h
+    qml/ConfigureApplets.qml
+    qml/ConfigureAudio.qml
+    qml/ConfigureCpu.qml
+    qml/ConfigureDebugTab.qml
+    qml/ConfigureFilesystem.qml
+    qml/ConfigureFrameGeneration.qml
+    qml/ConfigureGeneral.qml
+    qml/ConfigureGraphics.qml
+    qml/ConfigureGraphicsAdvanced.qml
+    qml/ConfigureGraphicsExtensions.qml
+    qml/ConfigureGpu.qml
+    qml/ConfigureHotkeys.qml
+    qml/ConfigureInputAdvanced.qml
+    qml/ConfigureInputPlayer.qml
+    qml/ConfigureNetwork.qml
+    qml/ConfigureProfileManager.qml
+    qml/ConfigureRam.qml
+    qml/ConfigureShaders.qml
+    qml/ConfigureSystem.qml
+    qml/ConfigureUi.qml
+    qml/ConfigureWeb.qml
+    qml/ConsoleInputBar.qml
+    qml/TitleBar.qml
+    qml/QuickStart.qml
+    qml/PerformanceFeatureRow.qml
+    qml/PerformanceVendorPage.qml
+    qml/InputBindingButton.qml
+    qml/SettingRow.qml
+    qml/SettingsButton.qml
+    qml/SettingsCard.qml
+    qml/SettingsCheckBox.qml
+    qml/SettingsComboBox.qml
+    qml/SettingsPage.qml
+    qml/SettingsRadioButton.qml
+    qml/SettingsSearchField.qml
+    qml/SettingsSearchResults.qml
+    qml/SettingsSlider.qml
+    qml/SettingsSpinBox.qml
+    qml/SettingsTextField.qml
+    qml/SettingsToolTip.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
-    configuration/configure_hotkeys.ui
     configuration/configure_input.cpp
     configuration/configure_input.h
-    configuration/configure_input.ui
     configuration/configure_input_advanced.cpp
     configuration/configure_input_advanced.h
-    configuration/configure_input_advanced.ui
     configuration/configure_input_per_game.cpp
     configuration/configure_input_per_game.h
     configuration/configure_input_per_game.ui
     configuration/configure_input_player.cpp
     configuration/configure_input_player.h
-    configuration/configure_input_player.ui
     configuration/configure_input_player_widget.cpp
     configuration/configure_input_player_widget.h
     configuration/configure_input_profile_dialog.cpp
@@ -126,16 +153,13 @@ add_executable(yuzu
     configuration/configure_per_game_addons.ui
     configuration/configure_profile_manager.cpp
     configuration/configure_profile_manager.h
-    configuration/configure_profile_manager.ui
     configuration/configure_ringcon.cpp
     configuration/configure_ringcon.h
     configuration/configure_ringcon.ui
     configuration/configure_network.cpp
     configuration/configure_network.h
-    configuration/configure_network.ui
     configuration/configure_system.cpp
     configuration/configure_system.h
-    configuration/configure_system.ui
     configuration/configure_tas.cpp
     configuration/configure_tas.h
     configuration/configure_tas.ui
@@ -148,7 +172,6 @@ add_executable(yuzu
     configuration/configure_touch_widget.h
     configuration/configure_ui.cpp
     configuration/configure_ui.h
-    configuration/configure_ui.ui
     configuration/configure_hd_rumble.cpp
     configuration/configure_hd_rumble.h
     configuration/configure_vibration.cpp
@@ -156,7 +179,6 @@ add_executable(yuzu
     configuration/configure_vibration.ui
     configuration/configure_web.cpp
     configuration/configure_web.h
-    configuration/configure_web.ui
     configuration/input_profiles.cpp
     configuration/input_profiles.h
     configuration/shared_widget.cpp
@@ -184,6 +206,12 @@ add_executable(yuzu
     loading_screen.h
 
     main.cpp
+
+    quick_start.h
+    quick_start_dialog.cpp
+    quick_start_dialog.h
+    quick_start_model.cpp
+    quick_start_model.h
 
     multiplayer/chat_room.cpp
     multiplayer/chat_room.h
@@ -223,6 +251,12 @@ add_executable(yuzu
     util/overlay_dialog.cpp
     util/overlay_dialog.h
     util/overlay_dialog.ui
+    util/theme_icon_provider.cpp
+    util/theme_icon_provider.h
+    util/title_bar.cpp
+    util/title_bar.h
+    util/window_decoration.cpp
+    util/window_decoration.h
     util/sequence_dialog/sequence_dialog.cpp
     util/sequence_dialog/sequence_dialog.h
     util/url_request_interceptor.cpp
@@ -248,7 +282,6 @@ add_executable(yuzu
     data_widget.ui
     ryujinx_dialog.h ryujinx_dialog.cpp ryujinx_dialog.ui
     main_window.h main_window.cpp main.ui
-    quick_start_dialog.h quick_start_dialog.cpp
     recommended_settings_dialog.h recommended_settings_dialog.cpp
 
     configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp configuration/system/new_user_dialog.ui
@@ -457,13 +490,12 @@ endif()
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
 
 if (ENABLE_MCP_SERVER)
-    target_sources(yuzu PRIVATE mcp_host_qt.cpp mcp_host_qt.h
-        configuration/configure_mcp.cpp configuration/configure_mcp.h)
+    target_sources(yuzu PRIVATE mcp_host_qt.cpp mcp_host_qt.h)
     target_link_libraries(yuzu PRIVATE mcp)
     target_compile_definitions(yuzu PRIVATE YUZU_ENABLE_MCP)
 endif()
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
-target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Charts Qt6::Concurrent)
+target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Charts Qt6::Concurrent)
 target_link_libraries(yuzu PRIVATE ZLIB::ZLIB)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (ENABLE_OPENGL)
@@ -505,7 +537,7 @@ if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
         if (MINGW)
             set(YUZU_WINDEPLOYQT_EXTRA_ARGS --exclude-plugins qglib)
         endif()
-        add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "$<TARGET_FILE:yuzu>" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 1 ${YUZU_WINDEPLOYQT_EXTRA_ARGS})
+        add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "$<TARGET_FILE:yuzu>" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 1 ${YUZU_WINDEPLOYQT_EXTRA_ARGS})
     else()
         message(WARNING "windeployqt not found: copy the Qt DLLs next to the executable yourself")
     endif()
@@ -557,10 +589,6 @@ if (YUZU_QT_UI_TESTS)
     add_executable(qt-ui-tests
         tests/settings_restart_ui.cpp
         tests/settings_restart_ui.h
-        tests/settings_search_ui.cpp
-        tests/settings_search_ui.h
-        configuration/settings_search.cpp
-        configuration/settings_search.h
         configuration/configuration_shared.cpp
         configuration/configuration_shared.h
     )
@@ -573,30 +601,36 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME qt-ui-tests COMMAND qt-ui-tests)
     set_tests_properties(qt-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     create_target_directory_groups(qt-ui-tests)
-    add_executable(quickstart-ui-tests
-        tests/quick_start_ui.cpp
-        tests/quick_start_ui.h
-        quick_start_dialog.cpp
-        quick_start_dialog.h
+    add_executable(titlebar-ui-tests
+        tests/title_bar_ui.cpp
+        tests/title_bar_ui.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
+        util/title_bar.cpp
+        util/title_bar.h
+        util/window_decoration.cpp
+        util/window_decoration.h
         yuzu.qrc
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
     )
-    target_link_libraries(quickstart-ui-tests PRIVATE
+    target_link_libraries(titlebar-ui-tests PRIVATE
         common frontend_common qt_common input_common
-        Qt6::Widgets Qt6::Test)
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
     if (UNIX AND NOT APPLE)
-        target_link_libraries(quickstart-ui-tests PRIVATE Qt6::DBus)
+        target_link_libraries(titlebar-ui-tests PRIVATE Qt6::DBus)
     endif()
-    add_test(NAME quickstart-ui-tests COMMAND quickstart-ui-tests)
-    set_tests_properties(quickstart-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    create_target_directory_groups(quickstart-ui-tests)
+    add_test(NAME titlebar-ui-tests COMMAND titlebar-ui-tests)
+    set_tests_properties(titlebar-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(titlebar-ui-tests)
     if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         target_compile_options(qt-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
-        target_compile_options(quickstart-ui-tests PRIVATE
+        target_compile_options(titlebar-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>

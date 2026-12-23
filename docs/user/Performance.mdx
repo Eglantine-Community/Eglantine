@@ -252,9 +252,9 @@ pointer away restores the overlay's normal appearance.
 
 ## Performance tab and NX2 switches
 
-The **Performance** tab in configuration has **Shaders**, **GPU**, and **RAM** pages. The GPU page presents hardware-specific switches, their status, and explanations; use the detected GPU's recommendations rather than selecting another vendor's options. The GPU page saves its switches to `nx2_switches.txt`, and they take effect after restarting the emulator. When a change to this page is applied, Eglantine prompts you to restart now or later. Choosing Later keeps the saved change for the next emulator start. The **Shaders** and **RAM** pages instead save ordinary settings to the configuration file, like the rest of the configuration; the driver shader cache options also prompt for an emulator restart. `nx2_switches.txt` is in the emulator's user configuration directory. An environment variable with the same name overrides the file for that launch.
+The **Performance** tab in configuration has **Shaders**, **GPU**, and **RAM** pages. The GPU page presents hardware-specific switches, their status, and explanations; use the detected GPU's recommendations rather than selecting another vendor's options. It also has **Open nx2_switches.txt**, which creates the file if needed and opens it in the default editor for flags without a control. The GPU page saves its switches to `nx2_switches.txt`, and they take effect after restarting the emulator. When a change to this page is applied, Eglantine prompts you to restart now or later. Choosing Later keeps the saved change for the next emulator start. The **Shaders** and **RAM** pages instead save ordinary settings to the configuration file, like the rest of the configuration; the driver shader cache options also prompt for an emulator restart. `nx2_switches.txt` is in the emulator's user configuration directory. An environment variable with the same name overrides the file for that launch.
 
-The following NX2 switches are verified in the current source:
+The following NX2 switches are verified in the current source. Use **Open nx2_switches.txt** on the **Performance > GPU** page to open the user switches file in the default editor (it is created if missing) and add flags without a control by hand.
 
 | Switch | Meaning and caution |
 | --- | --- |

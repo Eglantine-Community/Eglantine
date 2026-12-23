@@ -479,6 +479,14 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
 #ifdef __unix__
     INSERT(UISettings, gui_force_x11, tr("Force X11 as Graphics Backend"), QString());
 #endif
+    INSERT(UISettings, check_legacy_paths, tr("Check legacy paths for user data"),
+           tr("Looks for saves and settings from older Eglantine installations when migrating "
+              "user data."));
+    INSERT(UISettings, quickstart_completed, tr("Quick Start completed"),
+           tr("Shows the Quick Start guide on the next launch when unchecked."));
+    INSERT(UISettings, custom_window_decoration, tr("Use the custom window title bar"),
+           tr("Draws the title bar in the app theme instead of the system one.\n"
+              "Requires a restart."));
 
 
 
