@@ -2423,6 +2423,12 @@ TEST_CASE("nvn memory: a copy into one level keeps loading the other levels from
     CHECK(AllTexels(read(0), 0x44, 0x44, 0x44, 0x44));
     CHECK(AllTexels(read(1), 255, 0, 0, 255));
 
+    write_level();
+    std::memset(rig.texture_bytes + OFFSET + LEVEL_BYTES, 0x77, LEVEL_BYTES / 4);
+    rig.PresentNothing(4);
+    CHECK(AllTexels(read(0), 0x44, 0x44, 0x44, 0x44));
+    CHECK(AllTexels(read(1), 0x77, 0x77, 0x77, 0x77));
+
     const auto replace = [&](u8 value, const auto& notify) {
         write_level();
         CHECK(AllTexels(read(1), 255, 0, 0, 255));

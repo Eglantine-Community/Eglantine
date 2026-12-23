@@ -2504,6 +2504,30 @@ bool Recorder::HostEnsureAttachmentContents(Storage& s) {
     return true;
 }
 
+namespace {
+
+u64 HashGuestLevel(const UploadPlan& plan, u32 level, const u8* data, u64 size) {
+    std::vector<u64> offsets;
+    offsets.reserve(plan.pieces.size());
+    for (const UploadPiece& piece : plan.pieces) {
+        offsets.push_back(piece.guest_offset);
+    }
+    std::ranges::sort(offsets);
+    u64 hash = 0;
+    for (const UploadPiece& piece : plan.pieces) {
+        if (piece.level != level || piece.guest_offset >= size) {
+            continue;
+        }
+        const auto next = std::ranges::upper_bound(offsets, piece.guest_offset);
+        const u64 end = next == offsets.end() ? size : (std::min)(*next, size);
+        hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(data + piece.guest_offset),
+                                          static_cast<size_t>(end - piece.guest_offset), hash);
+    }
+    return hash;
+}
+
+}
+
 void Recorder::NoteGpuWrite(Storage& s) {
     if (Storage* const owner = s.scale_owner) {
         NoteGpuWrite(*owner);
@@ -2521,6 +2545,19 @@ void Recorder::NoteGpuWrite(Storage& s) {
     if (keeps_guest_levels) {
         gpu_levels = (s.HasGuestLevels() ? s.gpu_levels : 0) | (u32{1} << *write_level);
         if (gpu_levels == all_levels) {
+            gpu_levels = 0;
+        }
+    }
+    if (gpu_levels != 0) {
+        const Pool& pool = *CpuReadablePoolOf(impl, s);
+        const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
+        Common::ScratchBuffer<u8> scratch;
+        const u8* const data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
+        if (data) {
+            s.gpu_level_hashes.resize(s.levels);
+            s.gpu_level_hashes[*write_level] =
+                HashGuestLevel(PlanStorageUpload(s, size), *write_level, data, size);
+        } else {
             gpu_levels = 0;
         }
     }
@@ -2857,7 +2894,15 @@ void Recorder::UploadStorage(Storage& s) {
         return;
     }
     UploadPlan plan = PlanStorageUpload(s, size);
-    const u32 gpu_levels = s.HasGuestLevels() && s.contents_valid ? s.gpu_levels : 0;
+    u32 gpu_levels = s.HasGuestLevels() && s.contents_valid ? s.gpu_levels : 0;
+    if (data) {
+        for (u32 levels = gpu_levels; levels != 0; levels &= levels - 1) {
+            const u32 level = static_cast<u32>(std::countr_zero(levels));
+            if (HashGuestLevel(plan, level, data, size) != s.gpu_level_hashes[level]) {
+                gpu_levels &= ~(u32{1} << level);
+            }
+        }
+    }
     if (gpu_levels != 0) {
         std::erase_if(plan.pieces, [&](const UploadPiece& piece) {
             return (gpu_levels >> piece.level & 1) != 0;

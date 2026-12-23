@@ -384,6 +384,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
 
     StorageOrigin origin{StorageOrigin::None};
     u32 gpu_levels{0};
+    std::vector<u64> gpu_level_hashes;
     [[nodiscard]] bool HasGuestLevels() const {
         return origin == StorageOrigin::Gpu && gpu_levels != 0;
     }
