@@ -143,6 +143,8 @@ add_library(
     scm_rev.h
     scope_exit.h
     spin_recursive_mutex.h
+    srw_shared_mutex.cpp
+    srw_shared_mutex.h
     scratch_buffer.h
     settings.cpp
     settings.h
