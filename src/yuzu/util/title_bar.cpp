@@ -3,6 +3,7 @@
 
 #include "yuzu/util/title_bar.h"
 
+#include <QGuiApplication>
 #include <QQuickItem>
 #include <QQmlContext>
 #include <QUrl>
@@ -82,6 +83,8 @@ TitleBar::TitleBar(QWidget* window, QWidget* parent)
         setFixedHeight(qRound(root->implicitHeight()));
     }
     window_->installEventFilter(this);
+    connect(qApp, &QGuiApplication::paletteChanged, this,
+            [this](const QPalette& palette) { theme_->Update(palette); });
     RefreshTheme();
 }
 
