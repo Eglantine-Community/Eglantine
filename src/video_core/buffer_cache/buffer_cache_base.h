@@ -683,6 +683,7 @@ public:
         u32 size{};
         bool valid{};
         bool usage_marked{};
+        bool written_marked{};
         u64 cpu_epoch{};
         u64 gpu_epoch{};
         u64 tick{};

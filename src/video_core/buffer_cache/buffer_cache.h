@@ -2111,8 +2111,11 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
             BindMemoNoteUsage(*memo, UsageSerial(buffer));
         }
 
-        if (is_written) {
+        if (is_written && (!memo_hit || memo == nullptr || !memo->written_marked)) {
             MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
+            if (memo_hit && memo != nullptr) {
+                memo->written_marked = true;
+            }
         }
 
         if constexpr (NEEDS_BIND_STORAGE_INDEX) {
@@ -3355,6 +3358,7 @@ bool BufferCache<P>::BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer
             memo.usage_serial = usage_serial;
             memo.usage_serial_init = true;
             memo.usage_marked = false;
+            memo.written_marked = false;
         }
         Nx2Profile::Add(Nx2Profile::Counter::BindMemoHits, 1);
         if (!Nx2Perf::Verify()) {
