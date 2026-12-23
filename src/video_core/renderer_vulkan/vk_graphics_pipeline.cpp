@@ -1858,9 +1858,7 @@ bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info& lhs = stage_infos[stage];
         const Shader::Info& rhs = other.stage_infos[stage];
-        if (lhs.constant_buffer_descriptors != rhs.constant_buffer_descriptors ||
-            lhs.storage_buffers_descriptors != rhs.storage_buffers_descriptors ||
-            lhs.texture_buffer_descriptors != rhs.texture_buffer_descriptors ||
+        if (lhs.texture_buffer_descriptors != rhs.texture_buffer_descriptors ||
             lhs.image_buffer_descriptors != rhs.image_buffer_descriptors ||
             lhs.texture_descriptors != rhs.texture_descriptors ||
             lhs.image_descriptors != rhs.image_descriptors) {
@@ -1870,7 +1868,6 @@ bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
     delta_views = other.delta_views;
     delta_samplers = other.delta_samplers;
     configured_stages = other.configured_stages;
-    handle_constant_buffers = other.handle_constant_buffers;
     delta_handle_words = other.delta_handle_words;
     delta_handle_words_ready = other.delta_handle_words_ready;
     delta_handle_shim = other.delta_handle_shim;
