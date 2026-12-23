@@ -213,6 +213,17 @@ people's agents and their subagents. To compare two builds, copy `build/bin/eden
 }
 ```
 
+Agents other than Claude Code only meet the git hooks, and a new clone has none because
+`core.hooksPath` is a per-clone setting. On a machine, `python3 -I tools/checkout-guard.py install`
+creates a git template directory at `$XDG_DATA_HOME/eglantine-checkout-guard/template` (default
+`~/.local/share/eglantine-checkout-guard/template`), keeps a copy of the guard and the existing
+checkout's path beside it, and sets the global git setting `init.templateDir` to that template. The
+setting applies to every new clone on the machine, but the template hook acts only on clones of
+Eglantine: it fails the clone with the usual message and the paths of the existing checkout and the
+new folder. Cloning any other repository is unaffected and silent. `install` refuses to overwrite a
+different `init.templateDir`. `python3 -I tools/checkout-guard.py uninstall` unsets
+`init.templateDir` if it points to the template and removes the directory.
+
 If you want an extra checkout yourself, set `EGLANTINE_ALLOW_CHECKOUT=1`. Agents must not set it.
 
 ## Formatting and spelling
