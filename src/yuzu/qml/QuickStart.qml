@@ -282,7 +282,7 @@ Item {
                         Card {
                             Repeater {
                                 model: [
-                                    { icon: "upload", text: qsTr("Import saves and settings from another emulator") },
+                                    { icon: "download", text: qsTr("Import saves and settings from another emulator") },
                                     { icon: "settings", text: qsTr("Choose a theme, language and graphics path") },
                                     { icon: "layout-grid", text: qsTr("Add your game folders") },
                                     { icon: "gamepad-2", text: qsTr("Set up Player 1's controller") }
