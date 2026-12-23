@@ -1018,8 +1018,7 @@ bool TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool 
             return false;
         }
         auto& image = slot_images[slot_image_views[entry.view.id].image_id];
-        if (True(image.flags & (ImageFlagBits::CpuModified | ImageFlagBits::Alias |
-                                ImageFlagBits::SparseTilesUnmapped))) {
+        if (SamplingChangesImage(image)) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailImage, 1);
             return false;
         }
