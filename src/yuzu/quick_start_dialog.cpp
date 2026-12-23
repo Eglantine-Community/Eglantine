@@ -31,7 +31,8 @@ QuickStartDialog::QuickStartDialog(QWidget* parent, QuickStartSetup setup)
     view = new QQuickWidget(this);
     view->setObjectName(QStringLiteral("quickStartView"));
     view->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    view->setClearColor(palette().color(QPalette::Window));
+    view->setAttribute(Qt::WA_TranslucentBackground);
+    view->setClearColor(Qt::transparent);
     view->engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{this});
     view->rootContext()->setContextProperty(QStringLiteral("theme"), theme);
     view->rootContext()->setContextProperty(QStringLiteral("quickStart"), model.get());
@@ -43,10 +44,8 @@ QuickStartDialog::QuickStartDialog(QWidget* parent, QuickStartSetup setup)
 
     connect(model.get(), &QuickStartModel::finished, this, &QDialog::accept);
     connect(model.get(), &QuickStartModel::skipped, this, [this] { QDialog::reject(); });
-    connect(qApp, &QGuiApplication::paletteChanged, this, [this](const QPalette& palette) {
-        theme->Update(palette);
-        view->setClearColor(palette.color(QPalette::Window));
-    });
+    connect(qApp, &QGuiApplication::paletteChanged, this,
+            [this](const QPalette& palette) { theme->Update(palette); });
 
     resize(880, 640);
 }
