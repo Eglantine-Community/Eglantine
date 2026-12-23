@@ -23,7 +23,9 @@ and packaging formats.
   toolchain on Android, AppleClang on macOS, and `clang-cl` on Windows.
 - Windows has one supported build path: `clang-cl` against the MSVC ABI, with
   Visual Studio headers, libraries and linker. Keep Windows platform code and
-  helper scripts that set up that environment.
+  helper scripts that set up that environment. The version manager may fall
+  back to `cl.exe` only when rebuilding a historical commit whose own build
+  files predate clang-cl; the current tree always rejects it.
 - Remove MSVC `cl.exe`, MinGW, MSYS2 and llvm-mingw compiler branches, flags,
   packaging, PGO jobs and documentation. Do not remove platform code needed by
   clang-cl or Unix Clang targets.
