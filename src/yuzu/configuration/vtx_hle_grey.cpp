@@ -94,10 +94,10 @@ void VtxHleGrey::Apply(Tracked& tracked) const {
 QString VtxHleGrey::ReasonText(Settings::VtxHle::Reason reason) {
     switch (reason) {
     case Settings::VtxHle::Reason::EmulatedGpuOnly:
-        return tr("Emulated GPU only (not used by VTX-HLE).\n"
+        return tr("Emulated GPU only (not used by NVN).\n"
                   "Switch 1 games and the Emulated GPU path still use it.");
     case Settings::VtxHle::Reason::NotYetSupported:
-        return tr("Not yet supported on VTX-HLE.\n"
+        return tr("Not yet supported on NVN (VTX-HLE).\n"
                   "The Emulated GPU path applies it.");
     }
     return {};
@@ -108,7 +108,7 @@ QString VtxHleGrey::LabelSuffix(Settings::VtxHle::Reason reason) {
     case Settings::VtxHle::Reason::EmulatedGpuOnly:
         return tr(" (Emulated GPU only)");
     case Settings::VtxHle::Reason::NotYetSupported:
-        return tr(" (not yet supported on VTX-HLE)");
+        return tr(" (not yet supported on NVN)");
     }
     return {};
 }

@@ -417,7 +417,7 @@ TEST_CASE("Debug control fails running requests when their renderer stops",
     }
     const auto stopped = WaitCapture(capture, 1s);
     REQUIRE(stopped);
-    REQUIRE(stopped->error == "the VTX-HLE (NVN) renderer stopped before the request finished");
+    REQUIRE(stopped->error == "the NVN (VTX-HLE) renderer stopped before the request finished");
     REQUIRE(stopped->consumer == NVN);
     const auto stopped_read = WaitGpuRead(read, 1s);
     REQUIRE(stopped_read);
