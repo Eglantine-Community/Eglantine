@@ -321,7 +321,8 @@ if(LINUX)
     target_link_libraries(tests PRIVATE SDL3::SDL3)
     foreach(function WasInit GetAudioPlaybackDevices GetAudioDeviceName OpenAudioDeviceStream
                      AddEventWatch RemoveEventWatch DestroyAudioStream
-                     ResumeAudioStreamDevice PauseAudioStreamDevice GetAudioStreamFormat)
+                     ResumeAudioStreamDevice PauseAudioStreamDevice GetAudioStreamFormat
+                     GetAudioStreamDevice GetAudioDeviceFormat)
         target_link_options(tests PRIVATE "-Wl,--wrap=SDL_${function}")
     endforeach()
 endif()
