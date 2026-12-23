@@ -5360,6 +5360,21 @@ TEST_CASE("nvn memory: Compressible CpuNoAccess pool defers VkBuffer backing unt
         REQUIRE(impl.pool_bytes.load() == SMALL_BYTES + LARGE_BYTES);
     }
 
+    SECTION("ShaderCode pool is backed with the raw global memory table") {
+        Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                {.allow_host_import = false, .background_backing = false});
+        constexpr u64 POOL_BYTES = 1_MiB;
+        impl.CreatePoolNow({.serial = 1,
+                            .guest_address = 0x5000'0000,
+                            .size = POOL_BYTES,
+                            .flags = Nvn::PoolFlag::CpuNoAccess | Nvn::PoolFlag::ShaderCode});
+        const auto& raw = impl.RawGlobalMemoryTable();
+        const auto pool = impl.pools.at(1);
+        REQUIRE_FALSE(pool->pending.load());
+        REQUIRE(pool->backing == Nvn::Pool::Backing::DeviceLocal);
+        REQUIRE(std::ranges::find(raw.pool_serials, u64{1}) != raw.pool_serials.end());
+    }
+
     SECTION("Texture operations do not back Compressible pool while ClearBuffer does") {
         constexpr u64 BUF_POOL_VA = 0x3000'0000;
         constexpr u64 TEX_POOL_VA = 0x4000'0000;

@@ -793,6 +793,7 @@ struct Context::Impl {
     std::unordered_map<u64, bool> program_decodes_srgb;
     vk::Queue queue;
     vk::CommandPool command_pool;
+    std::vector<vk::CommandPool> segment_command_pools;
 
     std::atomic<VC::GuestMemory*> guest{nullptr};
     std::atomic<u32> device_window_origin{0};
@@ -1030,6 +1031,7 @@ struct Context::Impl {
     VkBufferUsageFlags pool_usage{POOL_BUFFER_USAGE};
 
     bool mario_kart_world{};
+    bool replay_core_reserved{};
     bool limited_amd_vram{};
     bool mkw_lazy_raw{true};
     bool storage_snapshot{};
@@ -1047,6 +1049,12 @@ struct Context::Impl {
     bool mkw_coalesce_early_submit{};
     VkSemaphore last_replay_submit_semaphore{VK_NULL_HANDLE};
     u64 last_replay_submit_value{};
+    bool async_submit{true};
+    bool async_release{true};
+    u64 early_idle_us{2000};
+    bool gpu_idle_seen{};
+    std::chrono::steady_clock::time_point gpu_idle_polled{};
+    [[nodiscard]] bool ReplayGpuIdle(std::chrono::steady_clock::time_point now);
     struct SparseBindFlight {
         u64 value{};
         std::shared_ptr<const Storage> storage;
@@ -1512,6 +1520,7 @@ struct Context::Impl {
 
     void Enqueue(Command&& command, std::shared_ptr<InFlight> flight);
     void ReplayMain();
+    void PlaceReplayThreads(bool reserve);
     void CompleteMain();
     void Dispatch(Command& command);
     void RetireCompleted();
@@ -1543,7 +1552,29 @@ struct Context::Impl {
         std::chrono::steady_clock::time_point ready_since{};
         bool batching{false};
     } submit_batch;
+    struct SubmitJob {
+        std::vector<SubmitBatch::Entry> entries;
+        std::vector<SubmitBatch::Mark> marks;
+        std::vector<VkCommandBuffer> cmds;
+        std::vector<VkSubmitInfo> submits;
+        std::unique_ptr<SubmitJob> next;
+        VkSemaphore prior_semaphore{VK_NULL_HANDLE};
+        u64 prior_value{};
+    };
+    std::atomic<VkResult> encode_error{VK_SUCCESS};
+    std::unique_ptr<SubmitJob> failed_submits;
+    bool async_submits_pending{};
     void FlushSubmitBatch();
+    void FlushSubmitBatchAsync();
+    void DeferEndCommandBuffer(VkCommandBuffer cmd);
+    void NoteEncodeError(VkResult result) noexcept;
+    [[nodiscard]] std::unique_ptr<SubmitJob> TakeSubmitBatch();
+    void PrepareSubmitJob(SubmitJob& job);
+    void RunSubmitJob(SubmitJob& job);
+    void RunDeferredSubmit(std::unique_ptr<SubmitJob> job) noexcept;
+    void FailSubmitJob(SubmitJob& job);
+    void RestoreLastSubmit(const SubmitJob& job);
+    [[nodiscard]] VkResult SettleDeferredSubmits();
     void NoteDeviceLost(const char* where);
     void NoteIfDeviceLost(const char* where);
     void DescribeDeviceFault();

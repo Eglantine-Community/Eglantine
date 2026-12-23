@@ -235,7 +235,7 @@ jobs:
               throw "build/release/bin/$exe was not produced"
             }
           }
-          windeployqt --release --no-translations build/release/bin/eglantine.exe
+          windeployqt --release --no-translations --qmldir src/yuzu/qml build/release/bin/eglantine.exe
 
       # The artifact is the bin folder itself: GitHub zips artifacts on download, and uploading a
       # zip gave a zip inside a zip. The release job zips it once for the release.
@@ -417,7 +417,8 @@ jobs:
             test -f nxformat.dll
           fi
           windeployqt6 --no-translations --no-compiler-runtime --no-opengl-sw \
-            --no-system-dxc-compiler --no-system-d3d-compiler --exclude-plugins qglib eglantine.exe
+            --no-system-dxc-compiler --no-system-d3d-compiler --exclude-plugins qglib \
+            --qmldir ../../../src/yuzu/qml eglantine.exe
           deps() {
             objdump -p "$1" | awk '/DLL Name:/ {print $3}' | while read -r dll; do
               [ -z "$dll" ] && continue

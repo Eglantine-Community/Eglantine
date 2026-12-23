@@ -27,6 +27,7 @@
 #include "common/assert.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
+#include "common/game_ids.h"
 #include "common/literals.h"
 #include "common/memory_detect.h"
 #include <ranges>
@@ -1658,6 +1659,7 @@ void Device::RemoveUnsuitableExtensions() {
         extensions.mesh_shader = false;
     } else if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::Auto &&
                mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY &&
+               Settings::GetCurrentProgramID() == Common::GameIds::MarioKartWorldProgramId &&
                std::getenv("EGLANTINE_AMD_NATIVE_MESH") != nullptr) {
         LOG_INFO(Render_Vulkan, "AMD diagnostic: keeping native task/mesh shaders for NVN");
     } else if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::Auto &&

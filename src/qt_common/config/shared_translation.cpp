@@ -54,6 +54,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, sink_id, tr("Output Engine:"), QString());
     INSERT(Settings, audio_output_device_id, tr("Output Device:"), QString());
     INSERT(Settings, audio_input_device_id, tr("Input Device:"), QString());
+    INSERT(Settings, low_audio_latency, tr("Low audio latency (SDL3)"),
+           tr("Asks the audio driver for 256-frame buffers, about 5 ms, instead of its default.\n"
+              "Only the SDL3 output engine uses this, and drivers may keep a longer period.\n"
+              "Turn it off if audio crackles."));
     INSERT(Settings, audio_muted, tr("Mute audio"), QString());
     INSERT(Settings, volume, tr("Volume:"), QString());
     INSERT(Settings, dump_audio_commands, QString(), QString());
@@ -474,8 +478,15 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(UISettings, enable_gamemode, tr("Enable Gamemode"), QString());
 #ifdef __unix__
     INSERT(UISettings, gui_force_x11, tr("Force X11 as Graphics Backend"), QString());
-    INSERT(UISettings, gui_hide_backend_warning, QString(), QString());
 #endif
+    INSERT(UISettings, check_legacy_paths, tr("Check legacy paths for user data"),
+           tr("Looks for saves and settings from older Eglantine installations when migrating "
+              "user data."));
+    INSERT(UISettings, quickstart_completed, tr("Quick Start completed"),
+           tr("Shows the Quick Start guide on the next launch when unchecked."));
+    INSERT(UISettings, custom_window_decoration, tr("Use the custom window title bar"),
+           tr("Draws the title bar in the app theme instead of the system one.\n"
+              "Requires a restart."));
 
 
 

@@ -75,6 +75,8 @@ add_executable(tests
     common/page_table.cpp
     common/progress_counter.cpp
     common/param_package.cpp
+    common/profile_migration.cpp
+    frontend_common/profile_import.cpp
     common/log_ring.cpp
     common/range_map.cpp
     common/range_set_subtract.cpp
@@ -82,6 +84,7 @@ add_executable(tests
     common/scratch_buffer.cpp
     common/slot_vector.cpp
     common/undefined_fix.cpp
+    common/thread_worker.cpp
     common/unique_function.cpp
     common/zstd_compression.cpp
     core/core_timing.cpp
@@ -175,6 +178,7 @@ add_executable(tests
     video_core/shader_attributes.cpp
     video_core/nx2_present.cpp
     video_core/indirect_reset.cpp
+    video_core/object_pool.cpp
     video_core/ocarina_upscale.cpp
     input_common/calibration_configuration_job.cpp
     input_common/input_engine.cpp
@@ -317,7 +321,8 @@ if(LINUX)
     target_link_libraries(tests PRIVATE SDL3::SDL3)
     foreach(function WasInit GetAudioPlaybackDevices GetAudioDeviceName OpenAudioDeviceStream
                      AddEventWatch RemoveEventWatch DestroyAudioStream
-                     ResumeAudioStreamDevice PauseAudioStreamDevice GetAudioStreamFormat)
+                     ResumeAudioStreamDevice PauseAudioStreamDevice GetAudioStreamFormat
+                     GetAudioStreamDevice GetAudioDeviceFormat)
         target_link_options(tests PRIVATE "-Wl,--wrap=SDL_${function}")
     endforeach()
 endif()

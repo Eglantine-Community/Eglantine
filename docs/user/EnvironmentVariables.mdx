@@ -18,7 +18,7 @@ The **Performance > GPU** page writes its switches to `nx2_switches.txt` instead
 | `EDEN_JIT_CODE_CACHE_MB` | `32`–`1024`, MiB per core | Performance > RAM > Cache > JIT code cache size per core | Hosts with configurable cache size (not ARM64, Solaris, NetBSD, DragonFly BSD, OpenBSD) | Clamped to 32–1024. Hosts with a fixed cache always use 128 MiB. |
 | `EDEN_JIT_COMPILE_ORIGIN` | `1` enables; `0` or unset disables | General → Debug → Enable JIT Compile Diagnostics | All platforms using Dynarmic | Takes effect when a game starts. |
 | `EDEN_NX2_AUTO_STUB` | Any value (presence; use `1`) | General → Debug → Enable Auto-Stub | All platforms | Only the variable's presence is checked, so `EDEN_NX2_AUTO_STUB=0` also turns auto-stubbing on. Unset it to turn it off. |
-| `EDEN_NX2_DEBUG_SERVER` | `<port>` or `<host>:<port>` | General → Debug → MCP → Start Debug Session Automatically and Debug server port | Desktop settings; server code is shared | Takes precedence over the saved setting. Only loopback hosts are accepted. See [NX2 Debug MCP](../nx2/debug-mcp.mdx). |
+| `EDEN_NX2_DEBUG_SERVER` | `<port>` or `<host>:<port>` | General → Debug → MCP → Start Debug Session Automatically, Listen address and Debug server port | Desktop settings; server code is shared | Takes precedence over the saved settings. Any numeric IP address is accepted, including `0.0.0.0` for all interfaces. See [NX2 Debug MCP](../nx2/debug-mcp.mdx). |
 | `EDEN_NX2_NVN_HLE` | `0` forces off; any other value forces on | Graphics → Graphics path | All platforms; setting exposed on desktop | Takes precedence over the saved graphics path. A value other than `0` selects VTX-HLE (NVN) even when the setting is Emulated GPU. |
 | `EDEN_NX2_TEMPORAL_SHARPEN` | `off` or a numeric sharpness in stops | Graphics → RCAS Sharpness | All platforms with temporal upscaling | Overrides the slider for the temporal upscaler and DLSS replacement paths only. `off` disables sharpening. |
 | `EDEN_TEST_FORCE_LEGACY_VERTEX` | Any value (presence; use `1`) | Graphics → Advanced → Force Maxwell lowering for vertex shaders | All platforms | Test-only alias. Presence enables the force; `=0` also enables it. |
@@ -33,7 +33,7 @@ The **Performance > GPU** page writes its switches to `nx2_switches.txt` instead
 
 ## Performance > GPU launch arguments
 
-These variables correspond to checkboxes on the **Performance > GPU** page and the lines it writes to `nx2_switches.txt`.
+These variables correspond to checkboxes on the **Performance > GPU** page and the lines it writes to `nx2_switches.txt`. **Open nx2_switches.txt** on that page opens the file in your text editor, creating it if needed. Lines you add outside the managed block are kept when you save the page.
 
 | Variable | Value | Checkbox | Platforms | Notes |
 | --- | --- | --- | --- | --- |
@@ -64,4 +64,4 @@ Bits not listed here are set through `Debug Knobs` only. See [Debug Knobs](../Se
 
 ## Other variables
 
-Variables that are not tied to a settings-window control — diagnostics, dumps, tuning experiments, and test switches — are documented where they apply: [Debug Guidelines](../Debug.mdx), [NX2 Debug MCP](../nx2/debug-mcp.mdx), [GPU Troubleshooting](./GpuTroubleshooting.mdx), [Performance](./Performance.mdx), [NX2 Benchmarks](../nx2/benchmarks.mdx), and [NVN Verification](../developer/nvn-verification.mdx).
+Variables that are not tied to a settings-window control — diagnostics, dumps, tuning experiments, and test switches — are listed in [Launch Arguments and Environment Flags](../EnvFlags.mdx). Many are described where they apply: [Debug Guidelines](../Debug.mdx), [NX2 Debug MCP](../nx2/debug-mcp.mdx), [GPU Troubleshooting](./GpuTroubleshooting.mdx), [Performance](./Performance.mdx), [NX2 Benchmarks](../nx2/benchmarks.mdx), and [NVN Verification](../developer/nvn-verification.mdx).
