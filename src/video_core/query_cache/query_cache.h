@@ -310,8 +310,14 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
              : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) &&
         is_fence;
     const u16 settle_slot = static_cast<u16>(Tegra::Nx2AsyncReportSlot(cpu_addr));
-    auto operation_fn = [this, query_base = query, pointer, query_location, is_synced,
-                         settle_slot] {
+    const u64 operation_data = static_cast<u64>(query_location.raw) |
+                               (static_cast<u64>(settle_slot) << 32) |
+                               (static_cast<u64>(is_synced) << 48);
+    auto operation_fn = [this, operation_data] {
+        const QueryLocation query_location{
+            .raw = static_cast<u32>(operation_data)};
+        const u16 settle_slot = static_cast<u16>(operation_data >> 32);
+        const bool is_synced = ((operation_data >> 48) & 1) != 0;
         struct Settle {
             u16 slot;
             ~Settle() {
@@ -320,6 +326,10 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             }
         } const settle{settle_slot};
         std::unique_lock result_lock{cache_mutex};
+        QueryBase* const query_base = impl->ObtainQuery(query_location);
+        if (query_base == nullptr) {
+            return;
+        }
         if (True(query_base->flags & QueryFlagBits::IsInvalidated)) {
             Tegra::Nx2SemaphoreWaiters::Get().Note(
                 query_base->guest_address, static_cast<u32>(query_base->value),
@@ -341,6 +351,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         query_base->value += op_streamer->GetAmendValue();
         op_streamer->SetAccumulationValue(query_base->value);
         const DAddr query_cpu_addr = query_base->guest_address;
+        u8* const pointer = impl->device_memory.template GetPointer<u8>(query_cpu_addr);
         const bool write_result = !HostQueryReadbackEnabled() ||
             False(query_base->flags &
                   (QueryFlagBits::IsHostReadPublished | QueryFlagBits::IsRewritten));
@@ -370,7 +381,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             impl->pending_unregister.push_back(query_location);
         }
     };
-    static_assert(sizeof(operation_fn) <= 32,
+    static_assert(sizeof(operation_fn) <= 16,
                   "CounterReport operation lambda should fit in std::function SBO");
     std::function<void()> operation(std::move(operation_fn));
     Tegra::Nx2SemaphoreWaiters::Get().Note(cpu_addr, payload,
