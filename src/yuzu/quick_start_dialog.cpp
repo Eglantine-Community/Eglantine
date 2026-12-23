@@ -14,6 +14,7 @@
 #include <QVBoxLayout>
 
 #include "yuzu/configuration/settings_theme.h"
+#include "yuzu/util/title_bar.h"
 #include "yuzu/quick_start_model.h"
 #include "yuzu/util/theme_icon_provider.h"
 
@@ -39,7 +40,7 @@ QuickStartDialog::QuickStartDialog(QWidget* parent, QuickStartSetup setup)
     view->setSource(QUrl{QStringLiteral("qrc:/qml/QuickStart.qml")});
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, 0, 0, TitleBarCornerRadius);
     layout->addWidget(view);
 
     connect(model.get(), &QuickStartModel::finished, this, &QDialog::accept);
