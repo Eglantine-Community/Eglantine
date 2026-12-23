@@ -3,47 +3,13 @@
 
 #include "yuzu/util/title_bar.h"
 
-#include <QGuiApplication>
-#include <QImage>
-#include <QPalette>
-#include <QPixmap>
-#include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQmlContext>
 #include <QUrl>
 #include <QWindow>
 
-#include "qt_common/icons.h"
 #include "yuzu/configuration/settings_theme.h"
-
-namespace {
-
-class ThemeIconProvider final : public QQuickImageProvider {
-public:
-    explicit ThemeIconProvider(QWidget* window)
-        : QQuickImageProvider{QQuickImageProvider::Image}, window_{window} {}
-
-    QImage requestImage(const QString& id, QSize* size, const QSize& requested) override {
-        const QString name = id.section(QLatin1Char('?'), 0, 0);
-        const int pixels = requested.isValid() && requested.width() > 0 ? requested.width() : 16;
-        QPixmap pixmap;
-        if (name == QStringLiteral("window-icon")) {
-            pixmap = window_->windowIcon().pixmap(QSize{pixels, pixels});
-        } else {
-            pixmap = QtCommon::Icons::Pixmap(
-                name, pixels, QGuiApplication::palette().color(QPalette::Text));
-        }
-        if (size != nullptr) {
-            *size = pixmap.size();
-        }
-        return pixmap.toImage();
-    }
-
-private:
-    QWidget* window_;
-};
-
-}
+#include "yuzu/util/theme_icon_provider.h"
 
 TitleBarController::TitleBarController(QWidget* window, QObject* parent)
     : QObject{parent}, window_{window} {}

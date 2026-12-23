@@ -30,6 +30,7 @@ class SettingsTheme : public QObject {
     Q_PROPERTY(QColor link READ link NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY changed)
     Q_PROPERTY(int fontSize READ fontSize NOTIFY changed)
+    Q_PROPERTY(int revision READ revision NOTIFY changed)
     Q_PROPERTY(bool isDark READ isDark NOTIFY changed)
 
 public:
@@ -55,6 +56,7 @@ public:
     [[nodiscard]] QColor link() const { return link_; }
     [[nodiscard]] QString fontFamily() const { return font_family_; }
     [[nodiscard]] int fontSize() const { return font_size_; }
+    [[nodiscard]] int revision() const { return revision_; }
     [[nodiscard]] bool isDark() const { return dark_mode_; }
 
 signals:
@@ -79,5 +81,6 @@ private:
     QColor link_;
     QString font_family_;
     int font_size_{13};
+    int revision_{};
     bool dark_mode_{};
 };

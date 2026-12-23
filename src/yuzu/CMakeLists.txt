@@ -104,6 +104,7 @@ add_executable(yuzu
     qml/ConfigureWeb.qml
     qml/ConsoleInputBar.qml
     qml/TitleBar.qml
+    qml/QuickStart.qml
     qml/PerformanceFeatureRow.qml
     qml/PerformanceVendorPage.qml
     qml/InputBindingButton.qml
@@ -206,6 +207,12 @@ add_executable(yuzu
 
     main.cpp
 
+    quick_start.h
+    quick_start_dialog.cpp
+    quick_start_dialog.h
+    quick_start_model.cpp
+    quick_start_model.h
+
     multiplayer/chat_room.cpp
     multiplayer/chat_room.h
     multiplayer/chat_room.ui
@@ -244,6 +251,8 @@ add_executable(yuzu
     util/overlay_dialog.cpp
     util/overlay_dialog.h
     util/overlay_dialog.ui
+    util/theme_icon_provider.cpp
+    util/theme_icon_provider.h
     util/title_bar.cpp
     util/title_bar.h
     util/window_decoration.cpp
@@ -273,7 +282,6 @@ add_executable(yuzu
     data_widget.ui
     ryujinx_dialog.h ryujinx_dialog.cpp ryujinx_dialog.ui
     main_window.h main_window.cpp main.ui
-    quick_start_dialog.h quick_start_dialog.cpp
     recommended_settings_dialog.h recommended_settings_dialog.cpp
 
     configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp configuration/system/new_user_dialog.ui
@@ -600,6 +608,8 @@ if (YUZU_QT_UI_TESTS)
         tests/title_bar_ui.h
         configuration/settings_theme.cpp
         configuration/settings_theme.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
         util/title_bar.cpp
         util/title_bar.h
         util/window_decoration.cpp
