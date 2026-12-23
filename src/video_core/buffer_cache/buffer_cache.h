@@ -1842,9 +1842,23 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                             first_offset + check_size, Core::DEVICE_PAGESIZE));
                         const u32 all_pages = page_count >= 32 ? ~u32{0}
                                                                : (u32{1} << page_count) - 1;
-                        equal = (shadow->initialized_mask & all_pages) == all_pages &&
-                                !memory_tracker.IsRegionCpuModified(device_addr, check_size) &&
-                                BufferBytesEqual(shadow_bytes.data(), base_ptr, check_size);
+                        const bool initialized =
+                            (shadow->initialized_mask & all_pages) == all_pages;
+                        const bool unmodified =
+                            initialized &&
+                            memory_tracker.IsRegionUnmodified(device_addr, check_size);
+                        equal = unmodified ||
+                                (initialized &&
+                                 BufferBytesEqual(shadow_bytes.data(), base_ptr, check_size));
+                        if (Nx2Perf::Verify() && unmodified &&
+                            !BufferBytesEqual(shadow_bytes.data(), base_ptr, check_size)) {
+                            static std::atomic<u32> logged{};
+                            if (logged.fetch_add(1, std::memory_order_relaxed) < 64) {
+                                LOG_ERROR(HW_GPU,
+                                          "Nx2Perf bank compare: unmodified tracker range {:#x}+{:#x} differed from shadow",
+                                          device_addr, check_size);
+                            }
+                        }
                     }
                     if (!equal) {
                         u32 offset_in_bank = 0;

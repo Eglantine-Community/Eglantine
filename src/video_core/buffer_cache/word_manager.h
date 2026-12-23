@@ -274,6 +274,20 @@ struct WordManager {
         return result;
     }
 
+    [[nodiscard]] bool IsRegionUnmodified(u64 offset, u64 size) const noexcept {
+        const std::span<const u64> cpu_words = Span(Type::CPU);
+        const std::span<const u64> untracked_words = Span(Type::Untracked);
+        bool modified = false;
+        IterateWords(offset, size, [&](size_t index, u64 mask) {
+            if (((cpu_words[index] | untracked_words[index]) & mask) != 0) {
+                modified = true;
+                return true;
+            }
+            return false;
+        });
+        return !modified;
+    }
+
     [[nodiscard]] std::pair<u64, u64> ModifiedRegion(Type type, u64 offset, u64 size) const noexcept {
         const std::span<const u64> state_words = Span(type);
         const std::span<const u64> untracked_words = Span(Type::Untracked);

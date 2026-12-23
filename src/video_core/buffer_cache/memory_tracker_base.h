@@ -56,6 +56,13 @@ public:
         });
     }
 
+    [[nodiscard]] bool IsRegionUnmodified(VAddr query_cpu_addr, u64 query_size) noexcept {
+        return !IteratePages<false>(query_cpu_addr, query_size,
+                                    [](const Manager* manager, u64 offset, size_t size) {
+                                        return !manager->IsRegionUnmodified(offset, size);
+                                    });
+    }
+
     [[nodiscard]] bool IsRegionGpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
         if (FitsSingleWord(query_cpu_addr, query_size)) {
             return !IsWordClean<Type::GPU>(query_cpu_addr, query_size);

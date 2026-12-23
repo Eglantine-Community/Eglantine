@@ -168,6 +168,24 @@ TEST_CASE("MemoryTracker: Rasterizer counting", "[video_core]") {
     REQUIRE(rasterizer.Count() == 0);
 }
 
+TEST_CASE("MemoryTracker: unmodified range query follows CPU and cached writes",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, PAGE * 2);
+    REQUIRE(tracker.IsRegionUnmodified(c, PAGE * 2));
+    tracker.MarkRegionAsHostModified(c, PAGE);
+    REQUIRE_FALSE(tracker.IsRegionUnmodified(c, PAGE * 2));
+    tracker.ForEachUploadRange(c, PAGE, [](u64, u64) {});
+    REQUIRE(tracker.IsRegionUnmodified(c, PAGE * 2));
+    tracker.CachedCpuWrite(c + PAGE, PAGE);
+    REQUIRE_FALSE(tracker.IsRegionUnmodified(c, PAGE * 2));
+    tracker.FlushCachedWrites();
+    tracker.ForEachUploadRange(c, PAGE, [](u64, u64) {});
+    tracker.ForEachUploadRange(c + PAGE, PAGE, [](u64, u64) {});
+    REQUIRE(tracker.IsRegionUnmodified(c, PAGE * 2));
+}
+
 TEST_CASE("MemoryTracker: repeated GPU writes keep the epoch when already marked",
           "[video_core][memory_tracker]") {
     RasterizerInterface rasterizer;
