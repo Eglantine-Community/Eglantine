@@ -2910,8 +2910,8 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             mirror_page.checked = 0;
         }
     }
-    if (gpu_levels != 0 && std::exchange(s.contents_valid, false)) {
-        NoteBindlessStorageChanged(s);
+    if (gpu_levels != 0) {
+        s.force_upload = true;
     }
     s.origin = StorageOrigin::Cpu;
     s.gpu_levels = 0;
