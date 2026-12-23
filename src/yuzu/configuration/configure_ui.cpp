@@ -270,7 +270,7 @@ void ConfigureUi::RebuildRowOptions() {
     for (int pass = 0; pass < 2; ++pass) {
         row1_options_.clear();
         row1_values_.clear();
-        for (size_t i = 0; i < row_text_names_.size(); ++i) {
+        for (qsizetype i = 0; i < row_text_names_.size(); ++i) {
             if (i == 4 || static_cast<int>(i) == row2_text_id_) {
                 continue;
             }
@@ -296,7 +296,7 @@ void ConfigureUi::RebuildRowOptions() {
     for (int pass = 0; pass < 2; ++pass) {
         row2_options_.clear();
         row2_values_.clear();
-        for (size_t i = 0; i < row_text_names_.size(); ++i) {
+        for (qsizetype i = 0; i < row_text_names_.size(); ++i) {
             if (static_cast<int>(i) == row1_text_id_) {
                 continue;
             }
@@ -362,7 +362,7 @@ void ConfigureUi::UpdateWidthText() {
 
 void ConfigureUi::ApplyConfiguration() {
     if (current_theme_index_ >= 0 &&
-        static_cast<size_t>(current_theme_index_) < theme_ids_.size()) {
+        static_cast<qsizetype>(current_theme_index_) < theme_ids_.size()) {
         UISettings::values.theme = theme_ids_[current_theme_index_].toStdString();
     } else {
         UISettings::values.theme.clear();
@@ -407,7 +407,7 @@ void ConfigureUi::UpdateScreenshotInfo(Settings::AspectRatio ratio,
 }
 
 void ConfigureUi::selectLanguage(int index) {
-    if (index < 0 || static_cast<size_t>(index) >= language_locales_.size() ||
+    if (index < 0 || static_cast<qsizetype>(index) >= language_locales_.size() ||
         index == current_language_index_) {
         return;
     }
@@ -454,7 +454,7 @@ void ConfigureUi::browseScreenshotPath() {
 }
 
 void ConfigureUi::setCurrentThemeIndex(int index) {
-    if (index < 0 || static_cast<size_t>(index) >= theme_ids_.size() ||
+    if (index < 0 || static_cast<qsizetype>(index) >= theme_ids_.size() ||
         current_theme_index_ == index) {
         return;
     }
