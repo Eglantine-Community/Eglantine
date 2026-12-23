@@ -1670,7 +1670,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             if (!has_host_buffer) {
                 return false;
             }
-            return uniform_buffer_alignment > 1 && (offset % uniform_buffer_alignment) != 0;
+            return uniform_buffer_alignment > 1 &&
+                   (offset & (uniform_buffer_alignment - 1)) != 0;
         }
     }();
     static const char bank_mode = [] {
@@ -1816,12 +1817,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 if (shadow->last_draw_ticket != native_indirect_uniform_draw_ticket) {
                     shadow->last_draw_ticket = native_indirect_uniform_draw_ticket;
                     const u32 check_size = (std::min<u32>)(size, 0x10000U);
-                    const u8* const base_ptr = device_memory.template GetPointer<u8>(device_addr);
-                    const bool contiguous =
-                        base_ptr != nullptr &&
-                        (check_size <= Core::DEVICE_PAGESIZE ||
-                         base_ptr + (check_size - 1) ==
-                             device_memory.template GetPointer<u8>(device_addr + check_size - 1));
+                    const u8* const base_ptr = device_memory.GetSpan(device_addr, check_size);
+                    const bool contiguous = base_ptr != nullptr;
                     bool equal = false;
                     if (contiguous) {
                         const u64 first_offset = device_addr & Core::DEVICE_PAGEMASK;
@@ -2199,7 +2196,8 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
                 if (!has_host_buffer) {
                     return false;
                 }
-                return uniform_buffer_alignment > 1 && (offset % uniform_buffer_alignment) != 0;
+                return uniform_buffer_alignment > 1 &&
+                   (offset & (uniform_buffer_alignment - 1)) != 0;
             }
         }();
         const bool use_fast_buffer =

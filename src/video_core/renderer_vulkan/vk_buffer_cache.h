@@ -238,7 +238,8 @@ public:
     bool TryBindImportedUniformBuffer(const u8* host_ptr, u32 size,
                                       std::span<const u8> chunk = {}) {
         const u64 alignment = device.GetUniformBufferAlignment();
-        if (alignment > 1 && (reinterpret_cast<uintptr_t>(host_ptr) & 0xfff) % alignment != 0) {
+        if (alignment > 1 &&
+            ((reinterpret_cast<uintptr_t>(host_ptr) & 0xfff) & (alignment - 1)) != 0) {
             return false;
         }
         HostImporter::Ref ref;
