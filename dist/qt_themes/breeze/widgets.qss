@@ -253,10 +253,6 @@ QMenuBar::item:selected {
     background: palette(midlight);
 }
 
-QWidget#titleBar {
-    background-color: @menu-bar-background@;
-}
-
 QLabel#titleBarTitle {
     color: palette(window-text);
     font-weight: 600;
@@ -498,6 +494,8 @@ QLabel#settingsFooterNote {
 QStatusBar {
     background: palette(alternate-base);
     border-top: 1px solid palette(midlight);
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
     padding: 3px 5px;
 }
 

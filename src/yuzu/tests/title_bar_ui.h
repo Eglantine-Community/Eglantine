@@ -18,4 +18,5 @@ private slots:
     void fixedSizeDialogGrowsForTitleBar();
     void framelessAndSkippedWindowsKeepNativeDecoration();
     void decoratedDialogClosesFromTitleBar();
+    void roundedCornersFollowTheme();
 };

@@ -9,6 +9,8 @@
 class QLabel;
 class QToolButton;
 
+inline constexpr int TitleBarCornerRadius = 8;
+
 class TitleBar : public QWidget {
     Q_OBJECT
 
@@ -16,6 +18,7 @@ public:
     explicit TitleBar(QWidget* window, QWidget* parent = nullptr);
 
 protected:
+    void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;

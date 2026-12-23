@@ -12,8 +12,10 @@
 #include <QLayout>
 #include <QMainWindow>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPainterPath>
 #include <QRegion>
+#include <QStyle>
 #include <QWindow>
 
 #include "qt_common/config/uisettings.h"
@@ -29,12 +31,48 @@
 
 namespace {
 constexpr char DecorationProperty[] = "eglantineWindowDecoration";
+constexpr char BackgroundName[] = "windowRoundedBackground";
 constexpr int WindowResizeMargin = 5;
-constexpr int CornerRadius = 8;
 constexpr int DwmWindowCornerPreference = 33;
 constexpr int DwmRoundCorner = 2;
 
 bool resize_cursor_active{};
+
+bool UsesClientSideRoundedCorners() {
+    return QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
+}
+
+class RoundedWindowBackground final : public QWidget {
+public:
+    explicit RoundedWindowBackground(QWidget* window) : QWidget{window}, window{window} {
+        setObjectName(QString::fromLatin1(BackgroundName));
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        window->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (watched == window && event->type() == QEvent::Resize) {
+            setGeometry(window->rect());
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QPainterPath path;
+        if (window->isMaximized() || window->isFullScreen()) {
+            path.addRect(QRectF(rect()));
+        } else {
+            path.addRoundedRect(QRectF(rect()), TitleBarCornerRadius, TitleBarCornerRadius);
+        }
+        painter.fillPath(path, palette().color(QPalette::Window));
+    }
+
+private:
+    QWidget* window;
+};
 }
 
 namespace WindowChrome {
@@ -138,6 +176,15 @@ bool HandleResizeEvent(QWidget* window, QEvent* event) {
     }
 }
 
+void AttachRoundedBackground(QWidget* window) {
+    if (window == nullptr) {
+        return;
+    }
+    auto* background = new RoundedWindowBackground(window);
+    background->setGeometry(window->rect());
+    background->lower();
+}
+
 void ApplyRoundedCorners(QWidget* window) {
     if (window == nullptr) {
         return;
@@ -147,12 +194,17 @@ void ApplyRoundedCorners(QWidget* window) {
     DwmSetWindowAttribute(reinterpret_cast<HWND>(window->winId()), DwmWindowCornerPreference,
                           &preference, sizeof(preference));
 #else
+    if (UsesClientSideRoundedCorners()) {
+        window->setAttribute(Qt::WA_TranslucentBackground, true);
+        window->update();
+        return;
+    }
     if (window->isMaximized() || window->isFullScreen()) {
         window->clearMask();
         return;
     }
     QPainterPath path;
-    path.addRoundedRect(QRectF(window->rect()), CornerRadius, CornerRadius);
+    path.addRoundedRect(QRectF(window->rect()), TitleBarCornerRadius, TitleBarCornerRadius);
     window->setMask(QRegion(path.toFillPolygon().toPolygon()));
 #endif
 }
@@ -206,6 +258,7 @@ void WindowDecoration::Decorate(QWidget* window) {
     window->setProperty(DecorationProperty, true);
     window->setWindowFlag(Qt::FramelessWindowHint, true);
 
+    WindowChrome::AttachRoundedBackground(window);
     auto* title_bar = new TitleBar(window, window);
     const int bar_height = title_bar->sizeHint().height();
 

@@ -8,6 +8,8 @@
 #include <QIcon>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QStyle>
 #include <QToolButton>
 #include <QWindow>
@@ -137,6 +139,22 @@ void TitleBar::ToggleMaximize() {
     } else {
         window_widget->showMaximized();
     }
+}
+
+void TitleBar::paintEvent(QPaintEvent*) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const int radius =
+        (!window()->isMaximized() && !window()->isFullScreen()) ? TitleBarCornerRadius : 0;
+    QPainterPath path;
+    path.moveTo(0, height());
+    path.lineTo(0, radius);
+    path.quadTo(0, 0, radius, 0);
+    path.lineTo(width() - radius, 0);
+    path.quadTo(width(), 0, width(), radius);
+    path.lineTo(width(), height());
+    path.closeSubpath();
+    painter.fillPath(path, palette().color(QPalette::Window));
 }
 
 void TitleBar::mousePressEvent(QMouseEvent* event) {

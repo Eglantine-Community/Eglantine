@@ -7419,6 +7419,7 @@ void MainWindow::SetupWindowDecoration() {
     setMenuWidget(menu_bar_container);
     ui->menubar->show();
     setWindowFlag(Qt::FramelessWindowHint, true);
+    WindowChrome::AttachRoundedBackground(this);
     WindowChrome::ApplyRoundedCorners(this);
 #endif
 }

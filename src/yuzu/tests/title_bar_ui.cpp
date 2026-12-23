@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QIcon>
+#include <QImage>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPalette>
@@ -258,6 +259,38 @@ void TitleBarUiTest::decoratedDialogClosesFromTitleBar() {
     QTest::mouseClick(close, Qt::LeftButton);
     QCoreApplication::processEvents();
     QVERIFY(!dialog.isVisible());
+}
+
+void TitleBarUiTest::roundedCornersFollowTheme() {
+    ApplyTheme("default_dark");
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    QDialog dialog;
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(QStringLiteral("Content")));
+    dialog.resize(400, 200);
+    dialog.show();
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+
+    const auto title_bars = dialog.findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly);
+    QCOMPARE(title_bars.size(), 1);
+    TitleBar* title_bar = title_bars.first();
+
+    QImage title_image(title_bar->size(), QImage::Format_ARGB32_Premultiplied);
+    title_image.fill(Qt::magenta);
+    title_bar->render(&title_image, QPoint(), QRegion(), QWidget::DrawChildren);
+    QCOMPARE(title_image.pixelColor(0, 0), QColor(Qt::magenta));
+    QCOMPARE(title_image.pixelColor(title_bar->width() - 1, 0), QColor(Qt::magenta));
+    QVERIFY(title_image.pixelColor(title_bar->width() / 2, title_bar->height() / 2) !=
+            QColor(Qt::magenta));
+
+    QImage window_image(dialog.size(), QImage::Format_ARGB32_Premultiplied);
+    window_image.fill(Qt::magenta);
+    dialog.render(&window_image, QPoint(), QRegion(), QWidget::DrawChildren);
+    QCOMPARE(window_image.pixelColor(0, dialog.height() - 1), QColor(Qt::magenta));
+    QCOMPARE(window_image.pixelColor(dialog.width() - 1, dialog.height() - 1), QColor(Qt::magenta));
+    QVERIFY(window_image.pixelColor(dialog.width() / 2, dialog.height() / 2) != QColor(Qt::magenta));
 }
 
 int main(int argc, char** argv) {
