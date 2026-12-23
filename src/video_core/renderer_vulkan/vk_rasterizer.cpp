@@ -1391,7 +1391,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
         Profile::Scope scope{Profile::Zone::PipelineLookup};
         return pipeline_cache.CurrentGraphicsPipeline(is_indexed);
     }()};
-    const bool verify_views = verify_pipeline != nullptr && verify_pipeline == pipeline;
+    bool verify_views = verify_pipeline != nullptr && verify_pipeline == pipeline;
     if (verify_pipeline != nullptr) {
         ++fast_draw_stats.verified;
         fast_draw_stats.pipeline_mismatches += verify_pipeline != pipeline ? 1 : 0;
@@ -1573,6 +1573,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
     if (delta_pipeline && delta_pipeline->HasPendingHandleRefresh() &&
         !delta_pipeline->ApplyDeltaHandleRefresh()) {
         delta_pipeline = nullptr;
+        verify_views = false;
     }
 
     const DrawPath path = delta_pipeline && !verify_pipeline ? DrawPath::Delta : DrawPath::Full;
