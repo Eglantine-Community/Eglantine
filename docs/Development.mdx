@@ -35,6 +35,20 @@ ctest --test-dir build --output-on-failure
 
 Configure with `-DDYNARMIC_TESTS=ON` to include the Dynarmic tests and replay tools in the default build.
 
+To run every unit test faster, split them over four processes:
+
+```sh
+python3 -I tools/run-tests.py
+```
+
+Every test still runs once. The script compares the names of the tests that ran with the names
+listed, and fails if a part fails, crashes, times out, repeats a test or leaves one out. If you
+use Catch2's `--shard-count` by hand, also pass `--order decl`: the default order is shuffled
+differently in each process, so the parts overlap and skip tests. For a failed part it
+prints the command that reruns only that part. On Linux with systemd each part has a memory limit
+(`--memory-gib`, 3 GiB by default). `--parts` changes the number of processes, and a tag such as
+`"[nvn]"` limits the run to matching tests.
+
 To run a Catch2 test by tag directly:
 
 ```sh

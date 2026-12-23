@@ -55,7 +55,7 @@ lives under `docs/`. The site rebuild runs through
 
 ## Switch 2 (NX2) work
 
-- Build: `ninja -C build -j$(nproc) yuzu eden-cli tests` (`bin/eglantine` is the Qt app, `bin/eden-cli` the SDL one used for unattended runs). Lowering tests: `./build/bin/tests "[ampere]"`.
+- Build: `ninja -C build -j$(nproc) yuzu eden-cli tests` (`bin/eglantine` is the Qt app, `bin/eden-cli` the SDL one used for unattended runs). All unit tests: `python3 -I tools/run-tests.py` (four parallel parts). Lowering tests: `./build/bin/tests "[ampere]"`.
 - Skills under `.claude/skills/`: `nx2-shader-triage` (rejected native shaders, lowering, visual bugs) and `nx2-lab-automation` (booting a game hidden, scripted keys, frame capture with `tools/nx2/lab_ctl.py`).
 - Bound every unattended emulator run (`lab_ctl.py launch --max-seconds`, then `lab_ctl.py stop`): a forgotten hidden instance holds the user's GPU.
 - Live debug server (Qt setting **Start Debug Session Automatically** / `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545`, adapter `tools/nx2/debug_mcp.py`): status, screenshots, log tail, frame captures, shader rejects, guest memory reads and input on a running game, without a relaunch. The Qt setting starts the server at game boot; check the port/log before saying it is unavailable. See `docs/nx2/debug-mcp.md`. Prefer a live experiment or live switch over asking the user for a restart or new build; do not propose a relaunch when a live switch can test the hypothesis. Restore every hash, skip and switch you change, and never start or stop an emulator the user launched.
