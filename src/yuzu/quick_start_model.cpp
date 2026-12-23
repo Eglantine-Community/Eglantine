@@ -59,7 +59,7 @@ QString QuickStartModel::version() const {
 QVariantList QuickStartModel::steps() const {
     return {
         QVariantMap{{QStringLiteral("name"), tr("Welcome")}, {QStringLiteral("icon"), QStringLiteral("sparkles")}},
-        QVariantMap{{QStringLiteral("name"), tr("Import data")}, {QStringLiteral("icon"), QStringLiteral("upload")}},
+        QVariantMap{{QStringLiteral("name"), tr("Import data")}, {QStringLiteral("icon"), QStringLiteral("download")}},
         QVariantMap{{QStringLiteral("name"), tr("Quick settings")}, {QStringLiteral("icon"), QStringLiteral("settings")}},
         QVariantMap{{QStringLiteral("name"), tr("Games")}, {QStringLiteral("icon"), QStringLiteral("layout-grid")}},
         QVariantMap{{QStringLiteral("name"), tr("Controllers")}, {QStringLiteral("icon"), QStringLiteral("gamepad-2")}},
