@@ -33,6 +33,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ConfigureRam.qml">qml/ConfigureRam.qml</file>
         <file alias="ConfigureShaders.qml">qml/ConfigureShaders.qml</file>
         <file alias="ConfigureSystem.qml">qml/ConfigureSystem.qml</file>
+        <file alias="ConfigureUi.qml">qml/ConfigureUi.qml</file>
         <file alias="ConfigureWeb.qml">qml/ConfigureWeb.qml</file>
         <file alias="PerformanceFeatureRow.qml">qml/PerformanceFeatureRow.qml</file>
         <file alias="PerformanceVendorPage.qml">qml/PerformanceVendorPage.qml</file>
