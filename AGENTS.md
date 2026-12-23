@@ -15,6 +15,12 @@ When the user asks, you may create local commits, open pull requests, or file is
 - Do not reassign, close, overwrite or comment over another owner's active claim/branch/PR. Do not post duplicate claims, reviews or automated comments.
 - Items in a Project that are drafts, `watchlist` leads or `child_of_bundle` rows are not claimable until promoted to a real `Ready` issue.
 
+## Merging a PR
+
+- Fetch the exact commit before testing (`git fetch origin pull/<n>/head`). It stays available when the PR is closed or its fork is deleted.
+- Re-read the PR's state and head right before merging. If it was closed or its head moved, stop and ask the user.
+- If the user says to merge a closed PR anyway, merge that commit with `--no-ff` so its author is kept, and comment the merge commit on the PR.
+
 ## Comments and decision records
 
 - Code comments are banned by `docs/adr/0001-code-comments-are-banned.mdx` and the [coding policy](docs/policies/Coding.mdx#comments). Only SPDX/license headers, formatter/linter directives and attributions of code taken from other projects (`Adapted from <url>`, with that project's SPDX lines in the file header) are allowed.
