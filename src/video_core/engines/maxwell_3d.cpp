@@ -2320,7 +2320,7 @@ void Maxwell3D::FrontCallMethodRun(Core::System& system, VideoCommon::GpuSplit& 
     DEBUG_ASSERT(count <= methods_pending &&
                  (incrementing ? method + count : method + 1) <= MacroRegistersStart);
     auto &fs = front && front->lean ? *front : Front(system, split);
-    if (incrementing && count >= 3 && fast_maxwell3d && !fs.verify &&
+    if (incrementing && count >= 2 && fast_maxwell3d && !fs.verify &&
         VideoCommon::GpuSplit::WritePipeEnabled() && fs.unknown_count == 0) {
         for (u32 i = 0; i < count;) {
             const auto eligible = [&](u32 index) {

@@ -736,7 +736,7 @@ void GpuSplit::StateMethodRun(Tegra::Engines::EngineInterface* engine, u32 metho
         return;
     }
     DEBUG_ASSERT(count <= 64);
-    if (count < 4 || !WritePipeEnabled() ||
+    if (count < 2 || !WritePipeEnabled() ||
         MethodKind(engine, method, false) != Kind::StateMethod) {
         for (u32 i = 0; i < count; ++i) {
             Method(engine, method + i, arguments[i], true, nullptr, effect);
