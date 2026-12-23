@@ -260,7 +260,7 @@ void WindowDecoration::Decorate(QWidget* window) {
 
     WindowChrome::AttachRoundedBackground(window);
     auto* title_bar = new TitleBar(window, window);
-    const int bar_height = title_bar->sizeHint().height();
+    const int bar_height = title_bar->height();
 
     QMargins margins = window->layout()->contentsMargins();
     margins.setTop(margins.top() + bar_height);
@@ -281,7 +281,7 @@ void WindowDecoration::UpdateTitleBarGeometry(QWidget* window) {
         return;
     }
     TitleBar* title_bar = title_bars.first();
-    title_bar->setGeometry(0, 0, window->width(), title_bar->sizeHint().height());
+    title_bar->setGeometry(0, 0, window->width(), title_bar->height());
     title_bar->raise();
 }
 

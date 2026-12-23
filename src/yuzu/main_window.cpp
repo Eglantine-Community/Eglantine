@@ -7692,55 +7692,6 @@ static QString WriteKdeDecorationScheme(const UISettings::Theme& theme, const QP
 }
 #endif
 
-static QPalette MakePresetPalette(const UISettings::Theme& theme) {
-    const bool dark = theme.dark;
-    const auto color = [dark, branded = theme.branded](QRgb neutral_dark, QRgb neutral_light,
-                                                       QRgb rose_dark, QRgb rose_light) {
-        return QColor(branded ? (dark ? rose_dark : rose_light)
-                              : (dark ? neutral_dark : neutral_light));
-    };
-
-    const auto window = color(0x2a2e32, 0xeff0f1, 0x140c10, 0xfff8fa);
-    const auto base = color(0x1b1e20, 0xffffff, 0x1e1217, 0xfffdfd);
-    const auto text = color(0xeff0f1, 0x232629, 0xfff3f7, 0x2c1821);
-    const auto border = color(0x525960, 0xc0c6cb, 0x9a697b, 0xdbaebd);
-    const auto accent = color(0x3daee9, 0x0076ad, 0xff8fab, 0xc2185b);
-    const auto disabled_text = color(0x90979e, 0x6d767e, 0xdab5c2, 0x815967);
-
-    QPalette palette;
-    palette.setColor(QPalette::Window, window);
-    palette.setColor(QPalette::Base, base);
-    palette.setColor(QPalette::AlternateBase, color(0x232629, 0xf5f6f7, 0x2a151d, 0xfde8ee));
-    palette.setColor(QPalette::Button, color(0x383e44, 0xfcfcfc, 0x3a2029, 0xfffdfd));
-    palette.setColor(QPalette::WindowText, text);
-    palette.setColor(QPalette::Text, text);
-    palette.setColor(QPalette::ButtonText, text);
-    palette.setColor(QPalette::BrightText, Qt::white);
-    palette.setColor(QPalette::PlaceholderText, disabled_text);
-    palette.setColor(QPalette::ToolTipBase, base);
-    palette.setColor(QPalette::ToolTipText, text);
-    palette.setColor(QPalette::Light, color(0x474e55, 0xffffff, 0x522d3b, 0xffffff));
-    palette.setColor(QPalette::Midlight, color(0x3b4147, 0xf6f7f8, 0x482833, 0xf0d2dc));
-    palette.setColor(QPalette::Mid, border);
-    palette.setColor(QPalette::Dark, color(0x171a1c, 0x92999f, 0x0e070a, 0xb48193));
-    palette.setColor(QPalette::Shadow, color(0x101214, 0x6a737b, 0x090405, 0x815967));
-    palette.setColor(QPalette::Highlight, accent);
-    palette.setColor(QPalette::HighlightedText, color(0x171a1c, 0xffffff, 0x140c10, 0xffffff));
-    palette.setColor(QPalette::Link, accent);
-    palette.setColor(QPalette::LinkVisited, color(0xc5a4ee, 0x694798, 0xffabc0, 0x9e1b48));
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    palette.setColor(QPalette::Accent, accent);
-#endif
-
-    palette.setColor(QPalette::Disabled, QPalette::WindowText, disabled_text);
-    palette.setColor(QPalette::Disabled, QPalette::Text, disabled_text);
-    palette.setColor(QPalette::Disabled, QPalette::ButtonText, disabled_text);
-    palette.setColor(QPalette::Disabled, QPalette::Button, window);
-    palette.setColor(QPalette::Disabled, QPalette::Highlight, border);
-    palette.setColor(QPalette::Disabled, QPalette::HighlightedText, base);
-
-    return palette;
-}
 
 static void MakeMenuTranslucent(QMenu* menu) {
     if (!menu->testAttribute(Qt::WA_TranslucentBackground)) {
@@ -7757,7 +7708,7 @@ void MainWindow::UpdateUITheme() {
                                                   : theme.dark ? Qt::ColorScheme::Dark
                                                                : Qt::ColorScheme::Light);
 #endif
-    const QPalette preset_palette = use_system ? QPalette{} : MakePresetPalette(theme);
+    const QPalette preset_palette = use_system ? QPalette{} : UISettings::MakePalette(theme);
 #ifdef Q_OS_LINUX
     const bool kde_desktop = qEnvironmentVariable("XDG_CURRENT_DESKTOP")
                                  .contains(QStringLiteral("KDE"), Qt::CaseInsensitive);
@@ -7790,7 +7741,7 @@ void MainWindow::UpdateUITheme() {
         if ((preference == 1 && !palette_dark) || (preference == 2 && palette_dark)) {
             auto fallback = theme;
             fallback.dark = preference == 1;
-            qApp->setPalette(MakePresetPalette(fallback));
+            qApp->setPalette(UISettings::MakePalette(fallback));
         }
     }
 #endif
@@ -7866,6 +7817,10 @@ void MainWindow::UpdateUITheme() {
         if (auto* menu = qobject_cast<QMenu*>(widget)) {
             MakeMenuTranslucent(menu);
         }
+    }
+
+    if (title_bar) {
+        title_bar->RefreshTheme();
     }
 
 #ifdef _WIN32

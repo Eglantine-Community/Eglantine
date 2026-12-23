@@ -16,10 +16,10 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPalette>
+#include <QQuickItem>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextStream>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "common/fs/path_util.h"
@@ -102,58 +102,80 @@ std::unique_ptr<TitleBarWindow> MakeWindow() {
     return fixture;
 }
 
-QToolButton* FindButton(QWidget* window, const char* name) {
-    return window->findChild<QToolButton*>(QString::fromLatin1(name));
+TitleBar* FindTitleBar(QWidget* window) {
+    return window->findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly).value(0);
+}
+
+QQuickItem* FindItem(QWidget* window, const char* name) {
+    TitleBar* const title_bar = FindTitleBar(window);
+    if (title_bar == nullptr || title_bar->rootObject() == nullptr) {
+        return nullptr;
+    }
+    return title_bar->rootObject()->findChild<QQuickItem*>(QString::fromLatin1(name));
+}
+
+void ClickItem(TitleBar* title_bar, QQuickItem* item) {
+    if (title_bar == nullptr || item == nullptr) {
+        return;
+    }
+    const QPointF scene = item->mapToScene(QPointF{item->width() / 2, item->height() / 2});
+    QTest::mouseClick(title_bar, Qt::LeftButton, Qt::NoModifier, scene.toPoint());
 }
 
 }
 
 void TitleBarUiTest::titleFollowsWindowTitle() {
     auto fixture = MakeWindow();
-    auto* title = fixture->window->findChild<QLabel*>(QStringLiteral("titleBarTitle"));
+    auto* title = FindItem(fixture->window.get(), "titleBarTitle");
     QVERIFY(title != nullptr);
-    QCOMPARE(title->text(), QStringLiteral("Eglantine"));
+    QCOMPARE(title->property("text").toString(), QStringLiteral("Eglantine"));
 
     fixture->window->setWindowTitle(QStringLiteral("Eglantine | Game"));
     QCoreApplication::processEvents();
-    QCOMPARE(title->text(), QStringLiteral("Eglantine | Game"));
+    QCOMPARE(title->property("text").toString(), QStringLiteral("Eglantine | Game"));
 }
 
 void TitleBarUiTest::windowButtonsAreAccessible() {
     auto fixture = MakeWindow();
     for (const char* name : {"titleBarMinimizeButton", "titleBarMaximizeButton",
                              "titleBarCloseButton"}) {
-        auto* button = FindButton(fixture->window.get(), name);
+        auto* button = FindItem(fixture->window.get(), name);
         QVERIFY2(button != nullptr, name);
-        QVERIFY2(!button->accessibleName().isEmpty(), name);
-        QVERIFY2(!button->icon().isNull(), name);
+        QVERIFY2(!button->property("description").toString().isEmpty(), name);
+        QVERIFY2(button->isVisible(), name);
     }
-    QCOMPARE(FindButton(fixture->window.get(), "titleBarMaximizeButton")->accessibleName(),
+    QCOMPARE(FindItem(fixture->window.get(), "titleBarMaximizeButton")
+                 ->property("description")
+                 .toString(),
              QStringLiteral("Maximize"));
 }
 
 void TitleBarUiTest::maximizeButtonReflectsWindowState() {
     auto fixture = MakeWindow();
-    auto* maximize = FindButton(fixture->window.get(), "titleBarMaximizeButton");
+    TitleBar* const title_bar = FindTitleBar(fixture->window.get());
+    QVERIFY(title_bar != nullptr);
+    auto* maximize = FindItem(fixture->window.get(), "titleBarMaximizeButton");
     QVERIFY(maximize != nullptr);
 
-    QTest::mouseClick(maximize, Qt::LeftButton);
+    ClickItem(title_bar, maximize);
     QCoreApplication::processEvents();
     QVERIFY(fixture->window->isMaximized());
-    QCOMPARE(maximize->accessibleName(), QStringLiteral("Restore"));
+    QCOMPARE(maximize->property("description").toString(), QStringLiteral("Restore"));
 
-    QTest::mouseClick(maximize, Qt::LeftButton);
+    ClickItem(title_bar, maximize);
     QCoreApplication::processEvents();
     QVERIFY(!fixture->window->isMaximized());
-    QCOMPARE(maximize->accessibleName(), QStringLiteral("Maximize"));
+    QCOMPARE(maximize->property("description").toString(), QStringLiteral("Maximize"));
 }
 
 void TitleBarUiTest::closeButtonClosesWindow() {
     auto fixture = MakeWindow();
-    auto* close = FindButton(fixture->window.get(), "titleBarCloseButton");
+    TitleBar* const title_bar = FindTitleBar(fixture->window.get());
+    auto* close = FindItem(fixture->window.get(), "titleBarCloseButton");
+    QVERIFY(title_bar != nullptr);
     QVERIFY(close != nullptr);
 
-    QTest::mouseClick(close, Qt::LeftButton);
+    ClickItem(title_bar, close);
     QCoreApplication::processEvents();
     QVERIFY(!fixture->window->isVisible());
 }
@@ -198,14 +220,14 @@ void TitleBarUiTest::dialogGetsCustomDecoration() {
     QCOMPARE(dialog.layout()->contentsMargins().top(), original_top + title_bar->height());
     QVERIFY(!dialog.mask().isEmpty());
 
-    auto* title = dialog.findChild<QLabel*>(QStringLiteral("titleBarTitle"));
-    QVERIFY(title != nullptr);
-    QCOMPARE(title->text(), QStringLiteral("Decoration Test"));
+    auto* title_item = FindItem(&dialog, "titleBarTitle");
+    QVERIFY(title_item != nullptr);
+    QCOMPARE(title_item->property("text").toString(), QStringLiteral("Decoration Test"));
 
-    auto* maximize = dialog.findChild<QToolButton*>(QStringLiteral("titleBarMaximizeButton"));
+    auto* maximize = FindItem(&dialog, "titleBarMaximizeButton");
     QVERIFY(maximize != nullptr);
     QVERIFY(!maximize->isVisible());
-    auto* close = dialog.findChild<QToolButton*>(QStringLiteral("titleBarCloseButton"));
+    auto* close = FindItem(&dialog, "titleBarCloseButton");
     QVERIFY(close != nullptr);
     QVERIFY(close->isVisible());
 
@@ -254,9 +276,9 @@ void TitleBarUiTest::decoratedDialogClosesFromTitleBar() {
     dialog.show();
     QCoreApplication::processEvents();
 
-    auto* close = dialog.findChild<QToolButton*>(QStringLiteral("titleBarCloseButton"));
+    auto* close = FindItem(&dialog, "titleBarCloseButton");
     QVERIFY(close != nullptr);
-    QTest::mouseClick(close, Qt::LeftButton);
+    ClickItem(FindTitleBar(&dialog), close);
     QCoreApplication::processEvents();
     QVERIFY(!dialog.isVisible());
 }

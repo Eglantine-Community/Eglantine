@@ -3,44 +3,65 @@
 
 #pragma once
 
-#include <QPoint>
-#include <QWidget>
+#include <QObject>
+#include <QQuickWidget>
+#include <QString>
 
-class QLabel;
-class QToolButton;
+class QWidget;
+class SettingsTheme;
 
 inline constexpr int TitleBarCornerRadius = 8;
 
-class TitleBar : public QWidget {
+class TitleBarController : public QObject {
+    Q_OBJECT
+
+    Q_PROPERTY(QString title READ title NOTIFY changed)
+    Q_PROPERTY(bool maximized READ maximized NOTIFY changed)
+    Q_PROPERTY(bool hasWindowIcon READ hasWindowIcon NOTIFY changed)
+    Q_PROPERTY(bool canMinimize READ canMinimize CONSTANT)
+    Q_PROPERTY(bool canMaximize READ canMaximize CONSTANT)
+    Q_PROPERTY(bool canClose READ canClose CONSTANT)
+
+public:
+    explicit TitleBarController(QWidget* window, QObject* parent = nullptr);
+
+    [[nodiscard]] QString title() const;
+    [[nodiscard]] bool maximized() const;
+    [[nodiscard]] bool hasWindowIcon() const;
+    [[nodiscard]] bool canMinimize() const;
+    [[nodiscard]] bool canMaximize() const;
+    [[nodiscard]] bool canClose() const;
+
+    Q_INVOKABLE void minimize();
+    Q_INVOKABLE void toggleMaximize();
+    Q_INVOKABLE void close();
+    Q_INVOKABLE void startMove();
+
+    void NotifyChanged();
+
+signals:
+    void changed();
+
+private:
+    QWidget* window_;
+};
+
+class TitleBar : public QQuickWidget {
     Q_OBJECT
 
 public:
     explicit TitleBar(QWidget* window, QWidget* parent = nullptr);
 
+    void RefreshTheme();
+    [[nodiscard]] TitleBarController* Controller() const {
+        return controller_;
+    }
+
 protected:
-    void paintEvent(QPaintEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
-    void mouseDoubleClickEvent(QMouseEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    QToolButton* CreateButton(const QString& icon_name, const QString& text);
-    int IconPixels(const QString& icon_name) const;
-    void UpdateTitleText();
-    void UpdateWindowIcon();
-    void UpdateMaximizeButton();
-    void ToggleMaximize();
-
-    QWidget* window_widget{};
-    QLabel* icon_label{};
-    QLabel* title_label{};
-    QToolButton* minimize_button{};
-    QToolButton* maximize_button{};
-    QToolButton* close_button{};
-    bool dragging{};
-    bool can_maximize{};
-    QPoint drag_offset;
+    QWidget* window_;
+    SettingsTheme* theme_;
+    TitleBarController* controller_;
 };

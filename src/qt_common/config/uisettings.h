@@ -71,6 +71,7 @@ inline constexpr char system_theme[] = "system";
 inline constexpr char default_theme[] = "system";
 extern const std::array<Theme, 5> themes;
 const Theme& GetTheme(std::string_view id);
+QPalette MakePalette(const Theme& theme);
 
 struct GameDir {
     std::string path;
