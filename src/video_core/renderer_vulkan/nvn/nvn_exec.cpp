@@ -2511,29 +2511,6 @@ bool Recorder::HostEnsureAttachmentContents(Storage& s) {
     return true;
 }
 
-namespace {
-
-u64 HashGuestLevel(const Storage& s, const UploadPlan& plan, u32 level, const u8* data, u64 size) {
-    const u32 block_bytes = FormatBlockInfo(s.desc.format).bytes;
-    u64 hash = 0;
-    for (const UploadPiece& piece : plan.pieces) {
-        if (piece.level != level || piece.guest_offset >= size) {
-            continue;
-        }
-        const u64 available = size - piece.guest_offset;
-        const u64 used = plan.linear
-                             ? available
-                             : Tegra::Texture::CalculateSize(true, block_bytes, piece.cols,
-                                                             piece.rows, piece.slices,
-                                                             piece.tile_h, piece.tile_d);
-        hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(data + piece.guest_offset),
-                                          static_cast<size_t>((std::min)(used, available)), hash);
-    }
-    return hash;
-}
-
-}
-
 void Recorder::NoteGpuWrite(Storage& s) {
     if (Storage* const owner = s.scale_owner) {
         NoteGpuWrite(*owner);

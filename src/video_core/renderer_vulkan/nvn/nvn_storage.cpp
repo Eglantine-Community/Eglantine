@@ -2859,7 +2859,21 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     }
     download.Invalidate();
     const std::span<const u8> mapped = download.Mapped();
+    u32 rewritten_levels = 0;
+    if (gpu_levels != 0) {
+        const UploadPlan plan = PlanStorageUpload(s, storage_size);
+        for (u32 levels = gpu_levels; levels != 0; levels &= levels - 1) {
+            const u32 level = static_cast<u32>(std::countr_zero(levels));
+            if (HashGuestLevel(s, plan, level, storage_bytes, storage_size) !=
+                s.gpu_level_hashes[level]) {
+                rewritten_levels |= u32{1} << level;
+            }
+        }
+    }
     for (const Piece& piece : pieces) {
+        if (gpu_levels != 0 && (rewritten_levels >> piece.level & 1) != 0) {
+            continue;
+        }
         const u64 linear_size = static_cast<u64>(piece.cols) * piece.rows * piece.slices * block.bytes;
         if (piece.guest_offset >= storage_size || piece.buffer_offset + linear_size > mapped.size()) {
             continue;
