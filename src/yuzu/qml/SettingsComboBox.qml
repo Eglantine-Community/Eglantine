@@ -20,6 +20,7 @@ Item {
                                            : placeholder
 
     signal activated(int index)
+    signal popupAboutToOpen()
 
     focus: true
     activeFocusOnTab: true
@@ -30,6 +31,7 @@ Item {
         if (!enabled || options.length === 0) {
             return;
         }
+        popupAboutToOpen();
         highlightedIndex = currentIndex >= 0 && currentIndex < options.length ? currentIndex : 0;
         popup.open();
         optionList.positionViewAtIndex(highlightedIndex, ListView.Contain);
