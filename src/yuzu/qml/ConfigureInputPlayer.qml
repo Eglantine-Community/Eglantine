@@ -7,59 +7,95 @@ import QtQuick.Layouts
 SettingsPage {
     id: pageRoot
 
-    spacing: 10
+    spacing: 8
 
-    SettingsCard {
-        title: page.playerName
-        spacing: 6
+    readonly property real mainHeight: Math.max(
+        360, pageRoot.height - 24 - topRow.height
+             - (consoleBar.visible ? consoleBar.height : 0)
+             - (consoleBar.visible ? pageRoot.spacing * 2 : pageRoot.spacing))
 
-        RowLayout {
-            width: parent.width
-            spacing: 8
+    function analogAt(index) {
+        const list = page.analogData;
+        if (index < list.length) {
+            return list[index];
+        }
+        return {
+            directionTexts: [],
+            modifierText: "",
+            controllerMode: true,
+            deadzone: 0,
+            modifierRange: 50,
+            range: 95
+        };
+    }
 
-            SettingsCheckBox {
-                visible: page.connectedCheckable
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
-                text: qsTr("Connect Controller")
-                checked: page.connected
-                onToggled: page.setConnected(checked)
-            }
+    RowLayout {
+        id: topRow
 
-            Text {
-                visible: !page.connectedCheckable
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
-                text: qsTr("Connect Controller")
-                color: theme.text
-                font.pixelSize: theme.fontSize
-            }
+        width: parent.width
+        spacing: 8
 
-            Text {
-                text: qsTr("Controller Type:")
-                color: theme.text
-                font.pixelSize: theme.fontSize
-            }
+        Item {
+            Layout.preferredWidth: 285
+            Layout.maximumWidth: 285
+            implicitHeight: connectCard.implicitHeight
 
-            SettingsComboBox {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                options: page.controllerTypes
-                currentIndex: page.controllerTypeIndex
-                onActivated: function(index) {
-                    page.setControllerType(index);
+            SettingsCard {
+                id: connectCard
+
+                width: parent.width
+                title: qsTr("Connect Controller")
+                spacing: 4
+
+            RowLayout {
+                width: parent.width
+                spacing: 8
+
+                SettingsCheckBox {
+                    visible: page.connectedCheckable
+                    Layout.preferredWidth: 90
+                    Layout.maximumWidth: 90
+                    text: qsTr("Connected")
+                    checked: page.connected
+                    onToggled: page.setConnected(checked)
+                }
+
+                Text {
+                    visible: !page.connectedCheckable
+                    Layout.preferredWidth: 90
+                    Layout.maximumWidth: 90
+                    text: qsTr("Connected")
+                    color: theme.text
+                    font.pixelSize: theme.fontSize
+                }
+
+                SettingsComboBox {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    options: page.controllerTypes
+                    currentIndex: page.controllerTypeIndex
+                    onActivated: function(index) {
+                        page.setControllerType(index);
+                    }
                 }
             }
-
-            Text {
-                text: qsTr("Input Device:")
-                color: theme.text
-                font.pixelSize: theme.fontSize
             }
+        }
+
+        Item {
+            Layout.preferredWidth: 235
+            Layout.maximumWidth: 235
+            implicitHeight: inputDeviceCard.implicitHeight
+
+            SettingsCard {
+                id: inputDeviceCard
+
+                width: parent.width
+                title: qsTr("Input Device")
+                spacing: 4
 
             SettingsComboBox {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
+                width: parent.width
                 options: page.devices
                 currentIndex: page.deviceIndex
                 onPopupAboutToOpen: page.refreshDevices()
@@ -67,294 +103,243 @@ SettingsPage {
                     page.activateDevice(index);
                 }
             }
+            }
         }
 
-        RowLayout {
-            width: parent.width
-            spacing: 6
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            implicitHeight: profileCard.implicitHeight
 
-            Text {
-                text: qsTr("Profile:")
-                color: theme.text
-                font.pixelSize: theme.fontSize
-            }
+            SettingsCard {
+                id: profileCard
 
-            SettingsComboBox {
-                Layout.preferredWidth: 190
-                Layout.maximumWidth: 190
-                options: page.profileOptions
-                currentIndex: page.profileIndex
-                onActivated: function(index) {
-                    page.loadProfile(index);
+                width: parent.width
+                title: qsTr("Profile")
+                spacing: 4
+
+            RowLayout {
+                width: parent.width
+                spacing: 4
+
+                SettingsComboBox {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    options: page.profileOptions
+                    currentIndex: page.profileIndex
+                    onActivated: function(index) {
+                        page.loadProfile(index);
+                    }
+                }
+
+                SettingsButton {
+                    Layout.preferredWidth: 68
+                    text: qsTr("Save")
+                    onClicked: page.saveProfile()
+                }
+
+                SettingsButton {
+                    Layout.preferredWidth: 68
+                    text: qsTr("New")
+                    onClicked: page.newProfile()
+                }
+
+                SettingsButton {
+                    Layout.preferredWidth: 68
+                    text: qsTr("Delete")
+                    onClicked: page.deleteProfile()
                 }
             }
-
-            SettingsButton {
-                text: qsTr("Save")
-                onClicked: page.saveProfile()
-            }
-
-            SettingsButton {
-                text: qsTr("New")
-                onClicked: page.newProfile()
-            }
-
-            SettingsButton {
-                text: qsTr("Delete")
-                onClicked: page.deleteProfile()
-            }
-
-            Item {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
             }
         }
     }
 
     RowLayout {
+        id: mainRow
+
         width: parent.width
-        spacing: 10
+        height: pageRoot.mainHeight
+        spacing: 8
 
         Item {
-            Layout.fillWidth: true
-            Layout.preferredWidth: 1
-            implicitHeight: leftColumn.implicitHeight
+            Layout.preferredWidth: 242
+            Layout.maximumWidth: 242
+            Layout.fillHeight: true
 
             Column {
                 id: leftColumn
 
                 width: parent.width
-                spacing: 10
+                spacing: 8
 
                 SettingsCard {
                     width: parent.width
-                    title: qsTr("Controller Preview")
-                    spacing: 6
+                    title: page.gameCubeLayout ? qsTr("Control Stick") : qsTr("Left Stick")
+                    spacing: 4
 
-                    Image {
-                        id: controllerPreview
-
+                    GridLayout {
                         width: parent.width
-                        height: 130
-                        sourceSize.width: Math.max(1, Math.round(width))
-                        sourceSize.height: Math.max(1, Math.round(height))
-                        source: "image://controllerPreview/" + page.previewRevision
-                        cache: false
-                        smooth: true
+                        columns: 2
+                        columnSpacing: 4
+                        rowSpacing: 4
+
+                        Repeater {
+                            model: [
+                                { dir: 2, label: qsTr("Left") },
+                                { dir: 0, label: qsTr("Up") },
+                                { dir: 1, label: qsTr("Down") },
+                                { dir: 3, label: qsTr("Right") }
+                            ]
+
+                            delegate: InputBindingButton {
+                                id: leftStickDirection
+
+                                required property var modelData
+
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                label: leftStickDirection.modelData.label
+                                text: pageRoot.analogAt(0).directionTexts[leftStickDirection.modelData.dir]
+                                      ?? ""
+                                onClicked: page.configureAnalogButton(
+                                    0, leftStickDirection.modelData.dir)
+                                onMenuRequested: function(globalX, globalY) {
+                                    page.showAnalogMenu(0, leftStickDirection.modelData.dir,
+                                                        globalX, globalY);
+                                }
+                            }
+                        }
                     }
 
                     RowLayout {
                         width: parent.width
-                        spacing: 8
+                        spacing: 4
 
                         InputBindingButton {
-                            visible: page.showMotionLeft
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            label: qsTr("Motion 1")
-                            text: page.motionTexts.length > 0 ? page.motionTexts[0] : ""
-                            onClicked: page.configureMotion(0)
+                            label: qsTr("Pressed")
+                            text: page.buttonTexts[4] ?? ""
+                            enabled: page.buttonEnabled[4] ?? true
+                            onClicked: page.configureButton(4)
                             onMenuRequested: function(globalX, globalY) {
-                                page.showMotionMenu(0, globalX, globalY);
+                                page.showButtonMenu(4, globalX, globalY);
                             }
                         }
 
                         InputBindingButton {
-                            visible: page.showMotionRight
+                            visible: !pageRoot.analogAt(0).controllerMode
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            label: qsTr("Motion 2")
-                            text: page.motionTexts.length > 1 ? page.motionTexts[1] : ""
-                            onClicked: page.configureMotion(1)
+                            label: qsTr("Modifier")
+                            text: pageRoot.analogAt(0).modifierText ?? ""
+                            onClicked: page.configureModifier(0)
                             onMenuRequested: function(globalX, globalY) {
-                                page.showMotionMenu(1, globalX, globalY);
+                                page.showModifierMenu(0, globalX, globalY);
                             }
                         }
 
-                        InputBindingButton {
-                            visible: page.showMousePanning
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: qsTr("Mouse Panning")
-                            text: qsTr("Configure")
-                            onClicked: page.openMousePanningDialog()
+                        Column {
+                            visible: pageRoot.analogAt(0).controllerMode
+                            Layout.preferredWidth: 84
+                            Layout.maximumWidth: 84
+                            spacing: 0
+
+                            Text {
+                                text: qsTr("Range")
+                                color: theme.disabledText
+                                font.pixelSize: Math.max(9, theme.fontSize - 2)
+                            }
+
+                            SettingsSpinBox {
+                                width: parent.width
+                                from: 25
+                                to: 150
+                                suffix: "%"
+                                value: pageRoot.analogAt(0).range ?? 95
+                                onValueModified: function(newValue) {
+                                    page.setAnalogRange(0, newValue);
+                                }
+                            }
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                        spacing: 0
+                        visible: pageRoot.analogAt(0).controllerMode
+
+                        Text {
+                            text: qsTr("Deadzone: %1%").replace(
+                                      "%1", pageRoot.analogAt(0).deadzone ?? 0)
+                            color: theme.disabledText
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        }
+
+                        SettingsSlider {
+                            width: parent.width
+                            from: 0
+                            to: 100
+                            value: pageRoot.analogAt(0).deadzone ?? 0
+                            onMoved: page.setAnalogDeadzone(0, value)
+                        }
+                    }
+
+                    Column {
+                        width: parent.width
+                        spacing: 0
+                        visible: !pageRoot.analogAt(0).controllerMode
+
+                        Text {
+                            text: qsTr("Modifier Range: %1%").replace(
+                                      "%1", pageRoot.analogAt(0).modifierRange ?? 50)
+                            color: theme.disabledText
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        }
+
+                        SettingsSlider {
+                            width: parent.width
+                            from: 0
+                            to: 100
+                            value: pageRoot.analogAt(0).modifierRange ?? 50
+                            onMoved: page.setAnalogModifierRange(0, value)
                         }
                     }
                 }
 
                 SettingsCard {
                     width: parent.width
-                    title: qsTr("Sticks")
-                    spacing: 6
+                    title: qsTr("D-Pad")
+                    spacing: 4
+                    visible: page.showDpad
 
                     GridLayout {
                         width: parent.width
                         columns: 2
-                        columnSpacing: 12
-                        rowSpacing: 6
+                        columnSpacing: 4
+                        rowSpacing: 4
 
                         Repeater {
-                            model: page.analogData
+                            model: [
+                                { button: 12, label: qsTr("Left") },
+                                { button: 13, label: qsTr("Up") },
+                                { button: 15, label: qsTr("Down") },
+                                { button: 14, label: qsTr("Right") }
+                            ]
 
-                            delegate: Column {
-                                id: analogSection
+                            delegate: InputBindingButton {
+                                id: dpadButton
 
                                 required property var modelData
-                                required property int index
 
-                                visible: analogSection.index === 0 ? page.showLeftStick
-                                                                   : page.showRightStick
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 1
-                                spacing: 4
-
-                                Text {
-                                    text: analogSection.index === 0
-                                          ? (page.gameCubeLayout ? qsTr("Control Stick")
-                                                                 : qsTr("Left Stick"))
-                                          : (page.gameCubeLayout ? qsTr("C-Stick")
-                                                                 : qsTr("Right Stick"))
-                                    color: theme.text
-                                    font.pixelSize: theme.fontSize
-                                    font.bold: true
-                                }
-
-                                RowLayout {
-                                    width: parent.width
-                                    spacing: 4
-
-                                    Repeater {
-                                        model: 4
-
-                                        delegate: InputBindingButton {
-                                            id: directionButton
-
-                                            required property int index
-
-                                            Layout.fillWidth: true
-                                            Layout.preferredWidth: 1
-                                            label: directionButton.index === 0 ? qsTr("Up")
-                                                   : directionButton.index === 1 ? qsTr("Down")
-                                                   : directionButton.index === 2 ? qsTr("Left")
-                                                                                  : qsTr("Right")
-                                            text: analogSection.modelData.directionTexts[directionButton.index]
-                                                  ?? ""
-                                            onClicked: page.configureAnalogButton(
-                                                analogSection.index, directionButton.index)
-                                            onMenuRequested: function(globalX, globalY) {
-                                                page.showAnalogMenu(analogSection.index,
-                                                                    directionButton.index,
-                                                                    globalX, globalY);
-                                            }
-                                        }
-                                    }
-                                }
-
-                                RowLayout {
-                                    width: parent.width
-                                    spacing: 4
-
-                                    InputBindingButton {
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        label: qsTr("Pressed")
-                                        text: page.buttonTexts[analogSection.index === 0 ? 4 : 5] ?? ""
-                                        enabled: page.buttonEnabled[analogSection.index === 0 ? 4 : 5] ?? true
-                                        onClicked: page.configureButton(
-                                            analogSection.index === 0 ? 4 : 5)
-                                        onMenuRequested: function(globalX, globalY) {
-                                            page.showButtonMenu(
-                                                analogSection.index === 0 ? 4 : 5,
-                                                globalX, globalY);
-                                        }
-                                    }
-
-                                    InputBindingButton {
-                                        visible: !analogSection.modelData.controllerMode
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        label: qsTr("Modifier")
-                                        text: analogSection.modelData.modifierText ?? ""
-                                        onClicked: page.configureModifier(analogSection.index)
-                                        onMenuRequested: function(globalX, globalY) {
-                                            page.showModifierMenu(analogSection.index,
-                                                                  globalX, globalY);
-                                        }
-                                    }
-                                }
-
-                                RowLayout {
-                                    width: parent.width
-                                    spacing: 6
-                                    visible: analogSection.modelData.controllerMode
-
-                                    Column {
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        spacing: 0
-
-                                        Text {
-                                            text: qsTr("Deadzone: %1%").replace(
-                                                      "%1", analogSection.modelData.deadzone ?? 0)
-                                            color: theme.disabledText
-                                            font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                        }
-
-                                        SettingsSlider {
-                                            width: parent.width
-                                            from: 0
-                                            to: 100
-                                            value: analogSection.modelData.deadzone ?? 0
-                                            onMoved: page.setAnalogDeadzone(analogSection.index,
-                                                                            value)
-                                        }
-                                    }
-
-                                    Column {
-                                        Layout.preferredWidth: 88
-                                        Layout.maximumWidth: 88
-                                        spacing: 0
-
-                                        Text {
-                                            text: qsTr("Range")
-                                            color: theme.disabledText
-                                            font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                        }
-
-                                        SettingsSpinBox {
-                                            width: parent.width
-                                            from: 25
-                                            to: 150
-                                            suffix: "%"
-                                            value: analogSection.modelData.range ?? 95
-                                            onValueModified: function(newValue) {
-                                                page.setAnalogRange(analogSection.index,
-                                                                    newValue);
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Column {
-                                    width: parent.width
-                                    spacing: 0
-                                    visible: !analogSection.modelData.controllerMode
-
-                                    Text {
-                                        text: qsTr("Modifier Range: %1%").replace(
-                                                  "%1", analogSection.modelData.modifierRange ?? 50)
-                                        color: theme.disabledText
-                                        font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                    }
-
-                                    SettingsSlider {
-                                        width: parent.width
-                                        from: 0
-                                        to: 100
-                                        value: analogSection.modelData.modifierRange ?? 50
-                                        onMoved: page.setAnalogModifierRange(
-                                            analogSection.index, value)
-                                    }
+                                label: dpadButton.modelData.label
+                                text: page.buttonTexts[dpadButton.modelData.button] ?? ""
+                                onClicked: page.configureButton(dpadButton.modelData.button)
+                                onMenuRequested: function(globalX, globalY) {
+                                    page.showButtonMenu(dpadButton.modelData.button,
+                                                        globalX, globalY);
                                 }
                             }
                         }
@@ -364,90 +349,256 @@ SettingsPage {
         }
 
         Item {
-            Layout.preferredWidth: 435
-            Layout.maximumWidth: 435
-            implicitHeight: rightColumn.implicitHeight
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            Layout.fillHeight: true
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[16] ?? false
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: qsTr("SL")
+                        text: page.buttonTexts[16] ?? ""
+                        onClicked: page.configureButton(16)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(16, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[17] ?? false
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: qsTr("SR")
+                        text: page.buttonTexts[17] ?? ""
+                        onClicked: page.configureButton(17)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(17, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.showLeftShoulder
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: page.gameCubeLayout ? qsTr("L") : qsTr("ZL")
+                        text: page.buttonTexts[8] ?? ""
+                        sliderVisible: visible
+                        sliderValue: page.zlThreshold
+                        onClicked: page.configureButton(8)
+                        onSliderMoved: page.setTriggerThreshold(8, value)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(8, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.showLeftShoulder
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: qsTr("L")
+                        text: page.buttonTexts[6] ?? ""
+                        enabled: page.buttonEnabled[6] ?? true
+                        onClicked: page.configureButton(6)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(6, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[11] ?? false
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: qsTr("Minus")
+                        text: page.buttonTexts[11] ?? ""
+                        onClicked: page.configureButton(11)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(11, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[10] ?? false
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: page.gameCubeLayout ? qsTr("Start / Pause") : qsTr("Plus")
+                        text: page.buttonTexts[10] ?? ""
+                        onClicked: page.configureButton(10)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(10, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.showRightShoulder
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: page.gameCubeLayout ? qsTr("R") : qsTr("ZR")
+                        text: page.buttonTexts[9] ?? ""
+                        sliderVisible: visible
+                        sliderValue: page.zrThreshold
+                        onClicked: page.configureButton(9)
+                        onSliderMoved: page.setTriggerThreshold(9, value)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(9, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.showRightShoulder
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: page.gameCubeLayout ? qsTr("Z") : qsTr("R")
+                        text: page.buttonTexts[7] ?? ""
+                        onClicked: page.configureButton(7)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(7, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[20] ?? false
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: qsTr("SL")
+                        text: page.buttonTexts[20] ?? ""
+                        onClicked: page.configureButton(20)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(20, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[21] ?? false
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        label: qsTr("SR")
+                        text: page.buttonTexts[21] ?? ""
+                        onClicked: page.configureButton(21)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(21, globalX, globalY);
+                        }
+                    }
+                }
+
+                Image {
+                    id: controllerPreview
+
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 120
+                    sourceSize.width: Math.max(1, Math.round(width))
+                    sourceSize.height: Math.max(1, Math.round(height))
+                    source: "image://controllerPreview/" + page.previewRevision
+                    cache: false
+                    smooth: true
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: page.showMotionLeft || page.showMotionRight
+                             || (page.buttonVisible[18] ?? false)
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                    }
+
+                    InputBindingButton {
+                        visible: page.showMotionLeft
+                        Layout.preferredWidth: 120
+                        label: qsTr("Motion 1")
+                        text: page.motionTexts.length > 0 ? page.motionTexts[0] : ""
+                        onClicked: page.configureMotion(0)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showMotionMenu(0, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.showMotionRight
+                        Layout.preferredWidth: 120
+                        label: qsTr("Motion 2")
+                        text: page.motionTexts.length > 1 ? page.motionTexts[1] : ""
+                        onClicked: page.configureMotion(1)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showMotionMenu(1, globalX, globalY);
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.buttonVisible[18] ?? false
+                        Layout.preferredWidth: 120
+                        label: qsTr("Home")
+                        text: page.buttonTexts[18] ?? ""
+                        enabled: page.buttonEnabled[18] ?? true
+                        onClicked: page.configureButton(18)
+                        onMenuRequested: function(globalX, globalY) {
+                            page.showButtonMenu(18, globalX, globalY);
+                        }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                    }
+                }
+            }
+        }
+
+        Item {
+            Layout.preferredWidth: 255
+            Layout.maximumWidth: 255
+            Layout.fillHeight: true
 
             Column {
                 id: rightColumn
 
                 width: parent.width
-                spacing: 10
+                spacing: 8
 
                 SettingsCard {
                     width: parent.width
-                    title: qsTr("Face Buttons & D-Pad")
-                    spacing: 5
-                    visible: page.showDpad || page.showFaceButtons
+                    title: qsTr("Face Buttons")
+                    spacing: 4
+                    visible: page.showFaceButtons
 
-                    RowLayout {
+                    GridLayout {
                         width: parent.width
-                        spacing: 8
+                        columns: 2
+                        columnSpacing: 4
+                        rowSpacing: 4
 
-                        GridLayout {
-                            visible: page.showDpad
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            columns: 2
-                            columnSpacing: 4
-                            rowSpacing: 4
+                        Repeater {
+                            model: [
+                                { button: 2, label: qsTr("X") },
+                                { button: 0, label: qsTr("A") },
+                                { button: 3, label: qsTr("Y") },
+                                { button: 1, label: qsTr("B") }
+                            ]
 
-                            Repeater {
-                                model: [
-                                    { button: 13, label: qsTr("Up") },
-                                    { button: 15, label: qsTr("Down") },
-                                    { button: 12, label: qsTr("Left") },
-                                    { button: 14, label: qsTr("Right") }
-                                ]
+                            delegate: InputBindingButton {
+                                id: faceButton
 
-                                delegate: InputBindingButton {
-                                    id: dpadButton
+                                required property var modelData
 
-                                    required property var modelData
-
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
-                                    label: dpadButton.modelData.label
-                                    text: page.buttonTexts[dpadButton.modelData.button] ?? ""
-                                    onClicked: page.configureButton(dpadButton.modelData.button)
-                                    onMenuRequested: function(globalX, globalY) {
-                                        page.showButtonMenu(dpadButton.modelData.button,
-                                                            globalX, globalY);
-                                    }
-                                }
-                            }
-                        }
-
-                        GridLayout {
-                            visible: page.showFaceButtons
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            columns: 2
-                            columnSpacing: 4
-                            rowSpacing: 4
-
-                            Repeater {
-                                model: [
-                                    { button: 0, label: qsTr("A") },
-                                    { button: 1, label: qsTr("B") },
-                                    { button: 2, label: qsTr("X") },
-                                    { button: 3, label: qsTr("Y") }
-                                ]
-
-                                delegate: InputBindingButton {
-                                    id: faceButton
-
-                                    required property var modelData
-
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
-                                    label: faceButton.modelData.label
-                                    text: page.buttonTexts[faceButton.modelData.button] ?? ""
-                                    onClicked: page.configureButton(faceButton.modelData.button)
-                                    onMenuRequested: function(globalX, globalY) {
-                                        page.showButtonMenu(faceButton.modelData.button,
-                                                            globalX, globalY);
-                                    }
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                label: faceButton.modelData.label
+                                text: page.buttonTexts[faceButton.modelData.button] ?? ""
+                                onClicked: page.configureButton(faceButton.modelData.button)
+                                onMenuRequested: function(globalX, globalY) {
+                                    page.showButtonMenu(faceButton.modelData.button,
+                                                        globalX, globalY);
                                 }
                             }
                         }
@@ -456,110 +607,40 @@ SettingsPage {
 
                 SettingsCard {
                     width: parent.width
-                    title: qsTr("Shoulder & System Buttons")
-                    spacing: 5
-                    visible: page.showLeftShoulder || page.showRightShoulder
-                             || page.buttonVisible[10] || page.buttonVisible[11]
-                             || page.buttonVisible[18]
+                    title: page.gameCubeLayout ? qsTr("C-Stick") : qsTr("Right Stick")
+                    spacing: 4
+                    visible: page.showRightStick
 
-                    RowLayout {
+                    GridLayout {
                         width: parent.width
-                        spacing: 4
+                        columns: 2
+                        columnSpacing: 4
+                        rowSpacing: 4
 
-                        InputBindingButton {
-                            visible: page.showLeftShoulder
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: qsTr("L")
-                            text: page.buttonTexts[6] ?? ""
-                            enabled: page.buttonEnabled[6] ?? true
-                            onClicked: page.configureButton(6)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(6, globalX, globalY);
-                            }
-                        }
+                        Repeater {
+                            model: [
+                                { dir: 2, label: qsTr("Left") },
+                                { dir: 0, label: qsTr("Up") },
+                                { dir: 1, label: qsTr("Down") },
+                                { dir: 3, label: qsTr("Right") }
+                            ]
 
-                        InputBindingButton {
-                            visible: page.showLeftShoulder
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: page.gameCubeLayout ? qsTr("L") : qsTr("ZL")
-                            text: page.buttonTexts[8] ?? ""
-                            onClicked: page.configureButton(8)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(8, globalX, globalY);
-                            }
-                        }
+                            delegate: InputBindingButton {
+                                id: rightStickDirection
 
-                        InputBindingButton {
-                            visible: (page.showRightShoulder) && (page.buttonVisible[20] ?? false)
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: qsTr("SL")
-                            text: page.buttonTexts[20] ?? ""
-                            onClicked: page.configureButton(20)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(20, globalX, globalY);
-                            }
-                        }
+                                required property var modelData
 
-                        InputBindingButton {
-                            visible: (page.showRightShoulder) && (page.buttonVisible[21] ?? false)
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: qsTr("SR")
-                            text: page.buttonTexts[21] ?? ""
-                            onClicked: page.configureButton(21)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(21, globalX, globalY);
-                            }
-                        }
-
-                        InputBindingButton {
-                            visible: (page.showLeftShoulder) && (page.buttonVisible[16] ?? false)
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: qsTr("SL")
-                            text: page.buttonTexts[16] ?? ""
-                            onClicked: page.configureButton(16)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(16, globalX, globalY);
-                            }
-                        }
-
-                        InputBindingButton {
-                            visible: (page.showLeftShoulder) && (page.buttonVisible[17] ?? false)
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: qsTr("SR")
-                            text: page.buttonTexts[17] ?? ""
-                            onClicked: page.configureButton(17)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(17, globalX, globalY);
-                            }
-                        }
-
-                        InputBindingButton {
-                            visible: page.showRightShoulder
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: page.gameCubeLayout ? qsTr("Z") : qsTr("R")
-                            text: page.buttonTexts[7] ?? ""
-                            onClicked: page.configureButton(7)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(7, globalX, globalY);
-                            }
-                        }
-
-                        InputBindingButton {
-                            visible: page.showRightShoulder
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: page.gameCubeLayout ? qsTr("R") : qsTr("ZR")
-                            text: page.buttonTexts[9] ?? ""
-                            onClicked: page.configureButton(9)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(9, globalX, globalY);
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                label: rightStickDirection.modelData.label
+                                text: pageRoot.analogAt(1).directionTexts[rightStickDirection.modelData.dir]
+                                      ?? ""
+                                onClicked: page.configureAnalogButton(
+                                    1, rightStickDirection.modelData.dir)
+                                onMenuRequested: function(globalX, globalY) {
+                                    page.showAnalogMenu(1, rightStickDirection.modelData.dir,
+                                                        globalX, globalY);
+                                }
                             }
                         }
                     }
@@ -571,101 +652,112 @@ SettingsPage {
                         InputBindingButton {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            label: page.gameCubeLayout ? qsTr("Start / Pause") : qsTr("Plus")
-                            text: page.buttonTexts[10] ?? ""
-                            visible: page.buttonVisible[10] ?? false
-                            onClicked: page.configureButton(10)
+                            label: qsTr("Pressed")
+                            text: page.buttonTexts[5] ?? ""
+                            enabled: page.buttonEnabled[5] ?? true
+                            onClicked: page.configureButton(5)
                             onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(10, globalX, globalY);
+                                page.showButtonMenu(5, globalX, globalY);
                             }
                         }
 
                         InputBindingButton {
+                            visible: !pageRoot.analogAt(1).controllerMode
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            label: qsTr("Minus")
-                            text: page.buttonTexts[11] ?? ""
-                            visible: page.buttonVisible[11] ?? false
-                            onClicked: page.configureButton(11)
+                            label: qsTr("Modifier")
+                            text: pageRoot.analogAt(1).modifierText ?? ""
+                            onClicked: page.configureModifier(1)
                             onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(11, globalX, globalY);
+                                page.showModifierMenu(1, globalX, globalY);
                             }
                         }
 
-                        InputBindingButton {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            label: qsTr("Home")
-                            text: page.buttonTexts[18] ?? ""
-                            enabled: page.buttonEnabled[18] ?? true
-                            visible: page.buttonVisible[18] ?? false
-                            onClicked: page.configureButton(18)
-                            onMenuRequested: function(globalX, globalY) {
-                                page.showButtonMenu(18, globalX, globalY);
+                        Column {
+                            visible: pageRoot.analogAt(1).controllerMode
+                            Layout.preferredWidth: 84
+                            Layout.maximumWidth: 84
+                            spacing: 0
+
+                            Text {
+                                text: qsTr("Range")
+                                color: theme.disabledText
+                                font.pixelSize: Math.max(9, theme.fontSize - 2)
+                            }
+
+                            SettingsSpinBox {
+                                width: parent.width
+                                from: 25
+                                to: 150
+                                suffix: "%"
+                                value: pageRoot.analogAt(1).range ?? 95
+                                onValueModified: function(newValue) {
+                                    page.setAnalogRange(1, newValue);
+                                }
                             }
                         }
                     }
 
-                    RowLayout {
+                    Column {
                         width: parent.width
-                        spacing: 8
+                        spacing: 0
+                        visible: pageRoot.analogAt(1).controllerMode
 
-                        Column {
-                            visible: page.showLeftShoulder
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            spacing: 0
-
-                            Text {
-                                text: qsTr("ZL Threshold: %1%").replace("%1", page.zlThreshold)
-                                color: theme.disabledText
-                                font.pixelSize: Math.max(9, theme.fontSize - 2)
-                            }
-
-                            SettingsSlider {
-                                width: parent.width
-                                from: 0
-                                to: 100
-                                value: page.zlThreshold
-                                onMoved: page.setTriggerThreshold(8, value)
-                            }
+                        Text {
+                            text: qsTr("Deadzone: %1%").replace(
+                                      "%1", pageRoot.analogAt(1).deadzone ?? 0)
+                            color: theme.disabledText
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
                         }
 
-                        Column {
-                            visible: page.showRightShoulder
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            spacing: 0
-
-                            Text {
-                                text: qsTr("ZR Threshold: %1%").replace("%1", page.zrThreshold)
-                                color: theme.disabledText
-                                font.pixelSize: Math.max(9, theme.fontSize - 2)
-                            }
-
-                            SettingsSlider {
-                                width: parent.width
-                                from: 0
-                                to: 100
-                                value: page.zrThreshold
-                                onMoved: page.setTriggerThreshold(9, value)
-                            }
+                        SettingsSlider {
+                            width: parent.width
+                            from: 0
+                            to: 100
+                            value: pageRoot.analogAt(1).deadzone ?? 0
+                            onMoved: page.setAnalogDeadzone(1, value)
                         }
                     }
-                }
 
-                ConsoleInputBar {
-                    width: parent.width
-                    visible: page.consoleInput !== null
-                    consoleInput: page.consoleInput
-                    playerPage: page
+                    Column {
+                        width: parent.width
+                        spacing: 0
+                        visible: !pageRoot.analogAt(1).controllerMode
+
+                        Text {
+                            text: qsTr("Modifier Range: %1%").replace(
+                                      "%1", pageRoot.analogAt(1).modifierRange ?? 50)
+                            color: theme.disabledText
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        }
+
+                        SettingsSlider {
+                            width: parent.width
+                            from: 0
+                            to: 100
+                            value: pageRoot.analogAt(1).modifierRange ?? 50
+                            onMoved: page.setAnalogModifierRange(1, value)
+                        }
+                    }
+
+                    InputBindingButton {
+                        visible: page.showMousePanning
+                        width: parent.width
+                        label: qsTr("Mouse Panning")
+                        text: qsTr("Configure")
+                        onClicked: page.openMousePanningDialog()
+                    }
                 }
             }
         }
     }
 
-    Item {
-        width: 1
-        height: 4
+    ConsoleInputBar {
+        id: consoleBar
+
+        width: parent.width
+        visible: page.consoleInput !== null
+        consoleInput: page.consoleInput
+        playerPage: page
     }
 }
