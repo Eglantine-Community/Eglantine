@@ -87,7 +87,7 @@ public:
             if (Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr) {
                 const size_t word = (dirty_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
                 const u64 mask = WordMask(dirty_cpu_addr, query_size);
-                if ((manager->Span(Type::Untracked)[word] & mask) == mask) {
+                if ((manager->ClaimedWord(word) & mask) == mask) {
                     u64& cpu = manager->Span(Type::CPU)[word];
                     u64& cached = manager->Span(Type::CachedCPU)[word];
                     if ((cpu & ~cached & mask) != mask) {
@@ -102,6 +102,21 @@ public:
         ++cpu_epoch;
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::CPU, true, manager->cpu_addr + offset, size);
+        });
+    }
+
+    void MarkRegionAsHostModified(VAddr dirty_cpu_addr, u64 query_size) {
+        ++cpu_epoch;
+        if (FitsSingleWord(dirty_cpu_addr, query_size)) {
+            const size_t page = dirty_cpu_addr >> HIGHER_PAGE_BITS;
+            if (Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr) {
+                const size_t word = (dirty_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+                manager->MarkHostModifiedWord(word, WordMask(dirty_cpu_addr, query_size));
+                return;
+            }
+        }
+        IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
+            manager->MarkHostModified(offset, size);
         });
     }
 

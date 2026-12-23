@@ -1077,7 +1077,7 @@ bool RasterizerVulkan::TryNx2IndirectReset() {
             run.uploaded =
                 buffer_cache.InlineMemory(run.cpu_addr, run_bytes, std::span{pattern_bytes, run_bytes});
             if (!run.uploaded && !defer) {
-                buffer_cache.WriteMemory(run.cpu_addr, run_bytes);
+                buffer_cache.HostWriteMemory(run.cpu_addr, run_bytes);
             }
         }
     }
@@ -3094,7 +3094,7 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
     }
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         std::scoped_lock lock{buffer_cache.mutex};
-        buffer_cache.WriteMemory(addr, size);
+        buffer_cache.HostWriteMemory(addr, size);
     }
     if ((True(which & VideoCommon::CacheType::QueryCache))) {
         query_cache.InvalidateRegion(addr, size);
@@ -3128,7 +3128,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
             std::scoped_lock lock{buffer_cache.mutex};
             for (const auto& [addr, size] : sequences) {
                 if (gpu_written.Any(addr, size)) {
-                    buffer_cache.WriteMemory(addr, size);
+                    buffer_cache.HostWriteMemory(addr, size);
                 }
             }
         }
@@ -3139,7 +3139,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
         std::scoped_lock lock{buffer_cache.mutex};
         lock_probe.Acquired();
         for (const auto& [addr, size] : sequences) {
-            buffer_cache.WriteMemory(addr, size);
+            buffer_cache.HostWriteMemory(addr, size);
         }
     }
     if (any(query_cache.page_filter)) {
@@ -3220,7 +3220,7 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
     }
     {
         std::scoped_lock lock{buffer_cache.mutex};
-        buffer_cache.WriteMemory(addr, size);
+        buffer_cache.HostWriteMemory(addr, size);
     }
     pipeline_cache.InvalidateRegion(addr, size);
 }
@@ -3234,7 +3234,7 @@ void RasterizerVulkan::OnCacheInvalidations(std::span<const std::pair<DAddr, u64
         buffer_cache.ClaimCpuWrites(ranges);
         for (const auto& [addr, size] : ranges) {
             if (addr != 0 && size != 0) {
-                buffer_cache.WriteMemory(addr, size);
+                buffer_cache.HostWriteMemory(addr, size);
             }
         }
     }
@@ -3261,7 +3261,7 @@ bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
         const DAddr page_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
         if (buffer_cache.IsRegionGpuModified(page_begin, page_end - page_begin)) return false;
         texture_cache.WriteMemory(addr, size, "TryCacheInvalidation");
-        buffer_cache.WriteMemory(addr, size);
+        buffer_cache.HostWriteMemory(addr, size);
     }
     pipeline_cache.InvalidateRegion(addr, size);
     return true;
@@ -3278,7 +3278,7 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
     }
     {
         std::scoped_lock lock{buffer_cache.mutex};
-        buffer_cache.WriteMemory(addr, size, false);
+        buffer_cache.HostWriteMemory(addr, size, false);
     }
     pipeline_cache.OnCacheInvalidation(addr, size);
 }
@@ -3848,7 +3848,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
         buffer_cache.Nx2NoteListHostWrite(*cpu_addr, copy_size, memory);
         uploaded = buffer_cache.InlineMemory(*cpu_addr, copy_size, memory);
         if (!uploaded && !defer) {
-            buffer_cache.WriteMemory(*cpu_addr, copy_size);
+            buffer_cache.HostWriteMemory(*cpu_addr, copy_size);
         }
     }
     query_cache.InvalidateRegion(*cpu_addr, copy_size);

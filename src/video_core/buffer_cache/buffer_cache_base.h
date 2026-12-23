@@ -264,6 +264,8 @@ public:
 
     void WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data = true);
 
+    void HostWriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data = true);
+
     void CachedWriteMemory(DAddr device_addr, u64 size);
 
     void ClearDownload(DAddr base_addr, u64 size);
@@ -737,6 +739,8 @@ public:
     u64 buffer_deletions = 0;
 
 private:
+    void WriteMemoryImpl(DAddr device_addr, u64 size, bool keep_page_gpu_data, bool host_origin);
+
     template <typename Mask, typename Func>
     static void ForEachEnabledBit(Mask enabled_mask, Func&& func) {
         for (u32 index = 0; enabled_mask != 0; ++index, enabled_mask >>= 1) {

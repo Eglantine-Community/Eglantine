@@ -213,6 +213,17 @@ void BufferCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size
 
 template <class P>
 void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data) {
+    WriteMemoryImpl(device_addr, size, keep_page_gpu_data, false);
+}
+
+template <class P>
+void BufferCache<P>::HostWriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data) {
+    WriteMemoryImpl(device_addr, size, keep_page_gpu_data, true);
+}
+
+template <class P>
+void BufferCache<P>::WriteMemoryImpl(DAddr device_addr, u64 size, bool keep_page_gpu_data,
+                                     bool host_origin) {
     Nx2NoteListHostWrite(device_addr, size);
     const DAddr page_begin = Common::AlignDown(device_addr, DEVICE_PAGESIZE);
     const DAddr page_end = Common::AlignUp(device_addr + size, DEVICE_PAGESIZE);
@@ -242,7 +253,11 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu
             DownloadMemory(page_begin, page_end - page_begin);
         }
     }
-    memory_tracker.MarkRegionAsCpuModified(device_addr, size);
+    if (host_origin) {
+        memory_tracker.MarkRegionAsHostModified(device_addr, size);
+    } else {
+        memory_tracker.MarkRegionAsCpuModified(device_addr, size);
+    }
     MarkVertexBuffersStale(device_addr, size);
     last_synced_count = 0;
 }
@@ -1877,7 +1892,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                                 std::memcpy(shadow_dst, ptr, chunk_size);
                                 shadow->initialized_mask |= page_bit;
                                 if (!already_cpu_modified) {
-                                    memory_tracker.MarkRegionAsCpuModified(cur_addr, chunk_size);
+                                    memory_tracker.MarkRegionAsHostModified(cur_addr, chunk_size);
                                     last_synced_count = 0;
                                 }
                             }
@@ -3892,7 +3907,7 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
         const DAddr begin = buffer.CpuAddr();
         downloaded_ranges.ForEachInRange(begin, buffer.SizeBytes(),
                                          [&](DAddr lower, DAddr upper) {
-                                             memory_tracker.MarkRegionAsCpuModified(
+                                             memory_tracker.MarkRegionAsHostModified(
                                                  lower, upper - lower);
                                          });
         downloaded_ranges.Subtract(begin, buffer.SizeBytes());

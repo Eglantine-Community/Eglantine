@@ -168,6 +168,53 @@ TEST_CASE("MemoryTracker: Rasterizer counting", "[video_core]") {
     REQUIRE(rasterizer.Count() == 0);
 }
 
+TEST_CASE("MemoryTracker: host writes keep page protection until a guest write claims it",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, PAGE * 2);
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.Count(c + PAGE) == 1);
+    const size_t calls_before_host = rasterizer.UpdateCalls();
+
+    tracker.MarkRegionAsHostModified(c, PAGE);
+    REQUIRE(tracker.IsRegionCpuModified(c, PAGE));
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host);
+
+    bool uploaded = false;
+    tracker.ForEachUploadRange(c, PAGE, [&](u64 offset, u64 size) {
+        uploaded = true;
+        REQUIRE(offset == c);
+        REQUIRE(size == PAGE);
+    });
+    REQUIRE(uploaded);
+    REQUIRE_FALSE(tracker.IsRegionCpuModified(c, PAGE));
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host);
+
+    tracker.MarkRegionAsHostModified(c, PAGE);
+    tracker.UnmarkRegionAsCpuModified(c, PAGE);
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host);
+
+    tracker.MarkRegionAsHostModified(c, PAGE);
+    tracker.MarkRegionAsCpuModified(c, PAGE);
+    REQUIRE(rasterizer.Count(c) == 0);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host + 1);
+
+    uploaded = false;
+    tracker.ForEachUploadRange(c, PAGE, [&](u64 offset, u64 size) {
+        uploaded = true;
+        REQUIRE(offset == c);
+        REQUIRE(size == PAGE);
+    });
+    REQUIRE(uploaded);
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host + 2);
+    REQUIRE(tracker.CleanWordsHold(c, WORD));
+}
+
 TEST_CASE("MemoryTracker: Basic range", "[video_core]") {
     RasterizerInterface rasterizer;
     std::optional<MemoryTracker> memory_track(rasterizer);
