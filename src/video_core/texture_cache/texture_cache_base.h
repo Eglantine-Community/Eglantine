@@ -298,6 +298,10 @@ public:
         return slot_image_views.Contains(id);
     }
 
+    [[nodiscard]] u64 ImageViewSerial(ImageViewId id) const noexcept {
+        return slot_image_views.Contains(id) ? slot_image_views[id].serial : 0;
+    }
+
     [[nodiscard]] u64 FrameTick() const noexcept {
         return frame_tick;
     }

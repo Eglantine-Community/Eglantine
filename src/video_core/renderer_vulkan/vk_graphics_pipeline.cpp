@@ -1609,9 +1609,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         if (texture_cache.FeedbackReplaced()) {
             delta_views_valid = false;
             delta_views.clear();
+            delta_view_serials.clear();
             delta_samplers.clear();
         } else {
             delta_views.assign(views.begin(), views.end());
+            delta_view_serials.resize(delta_views.size());
+            for (size_t i = 0; i < delta_views.size(); ++i) {
+                delta_view_serials[i] = texture_cache.ImageViewSerial(delta_views[i].id);
+            }
             delta_samplers.assign(samplers.begin(), samplers.end());
             configured_stages = Spec::enabled_stages;
             delta_via_header_index = via_header_index;
@@ -1621,11 +1626,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                 .syncpoint_shim = gpu_memory->GetNativeSyncpointShim(),
                 .removal_serial = texture_cache.ImageViewRemovalSerial(),
                 .scale_epoch = texture_cache.ScaleEpoch(),
-                .binding_generation = texture_cache.GraphicsBindingGeneration(),
                 .sampler_table = texture_cache.GraphicsSamplerTableKey(),
                 .sampler_changes = texture_cache.GraphicsSamplerTableChanges(),
-                .feedback_serial = texture_cache.FeedbackSerial(),
-                .feedback_replaced = texture_cache.FeedbackReplaced(),
             };
             delta_views_valid = true;
         }
@@ -1956,7 +1958,7 @@ bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
     return true;
 }
 
-bool GraphicsPipeline::CanReuseOwnDeltaState(u32* reject) const noexcept {
+bool GraphicsPipeline::CanReuseOwnDeltaState(u32* reject) noexcept {
     u32 index = 0;
     const auto fail = [&](bool condition) {
         const u32 bit = 1u << index++;
@@ -1973,14 +1975,28 @@ bool GraphicsPipeline::CanReuseOwnDeltaState(u32* reject) const noexcept {
         return false;
     }
     if (fail(delta_validity.map_serial == gpu_memory->GetMapSerial()) ||
-        fail(delta_validity.syncpoint_shim == gpu_memory->GetNativeSyncpointShim()) ||
-        fail(delta_validity.removal_serial == texture_cache.ImageViewRemovalSerial()) ||
-        fail(delta_validity.scale_epoch == texture_cache.ScaleEpoch()) ||
-        fail(delta_validity.binding_generation == texture_cache.GraphicsBindingGeneration()) ||
-        fail(delta_validity.sampler_table == texture_cache.GraphicsSamplerTableKey()) ||
-        fail(delta_validity.sampler_changes == texture_cache.GraphicsSamplerTableChanges()) ||
-        fail(delta_validity.feedback_serial == texture_cache.FeedbackSerial()) ||
-        fail(delta_validity.feedback_replaced == texture_cache.FeedbackReplaced())) {
+        fail(delta_validity.syncpoint_shim == gpu_memory->GetNativeSyncpointShim())) {
+        return false;
+    }
+    const u64 removal_serial = texture_cache.ImageViewRemovalSerial();
+    if (delta_validity.removal_serial != removal_serial) {
+        bool valid = delta_view_serials.size() == delta_views.size();
+        for (size_t i = 0; valid && i < delta_views.size(); ++i) {
+            valid = delta_view_serials[i] == texture_cache.ImageViewSerial(delta_views[i].id);
+        }
+        if (fail(valid)) {
+            return false;
+        }
+        delta_validity.removal_serial = removal_serial;
+    } else {
+        ++index;
+    }
+    if (fail(delta_validity.scale_epoch == texture_cache.ScaleEpoch())) {
+        return false;
+    }
+    ++index;
+    if (fail(delta_validity.sampler_table == texture_cache.GraphicsSamplerTableKey()) ||
+        fail(delta_validity.sampler_changes == texture_cache.GraphicsSamplerTableChanges())) {
         return false;
     }
     return true;
@@ -2013,6 +2029,7 @@ bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
         }
     }
     delta_views = other.delta_views;
+    delta_view_serials = other.delta_view_serials;
     delta_samplers = other.delta_samplers;
     configured_stages = other.configured_stages;
     delta_handle_words = other.delta_handle_words;
