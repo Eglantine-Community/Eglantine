@@ -59,9 +59,13 @@ The toolchain phase implements the decisions in
 - The clang-cl compiler-rt builtins archive is renamed from `llvm-mingw` to
   `clang_rt_builtins`; it is still downloaded on Windows clang-cl because the
   Visual Studio LLVM component does not guarantee a builtins archive.
+- Windows configure also rejects GNU-frontend Clang/MinGW/MSYS2 toolchains, not
+  just `cl.exe`; the version-manager updater uses Clang on Linux and refuses a
+  current commit whose clang-cl component is missing while keeping historical
+  `cl.exe` fallback for old commits.
 - CI and presets select Clang explicitly, keep Linux standard/PGO builds and
-  tests on Clang 23 with lld, and remove the MinGW/MSYS2 PGO job while Windows
-  PGO is deferred.
+  tests on Clang 23 with lld, install the LLVM sanitizer/profile runtime, and
+  remove the MinGW/MSYS2 PGO job while Windows PGO is deferred.
 - `YUZU_TESTS` defaults off so tests are requested explicitly; presets build
   applications by default and provide a `release-tests` preset.
 - The build compiles with `-std=c++26`; the `Maxwell3D`/`KeplerCompute`
@@ -92,3 +96,8 @@ On the Linux test host:
   `nvn/vulkan.cpp:1751` failure passed on this run.
 - Comment lint, stack lint, formal coverage and the `tools/` Python test suites
   pass; `git diff --check` and shell/Python syntax checks pass.
+- The Qt and CLI release targets also link under C++26: `yuzu` and `yuzu-cmd`
+  build with Clang 23.1.6 and Qt 6.12.1, producing `eglantine` and `eden-cli`.
+- Windows, macOS, Android, FreeBSD and Nix builds cannot be executed on this
+  Linux host; their build files and CI workflows were validated structurally
+  (YAML/JSON/shell parsing and CMake logic review) rather than compiled.

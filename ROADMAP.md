@@ -107,14 +107,18 @@ code is not migrated twice.
   handling (`CMAKE_CXX_COMPILER_ID` plus simulated ABI/frontend variant, not
   treating `MSVC` as a second compiler mode).
 - Remove GCC, MSVC and MinGW/MSYS2 branches, flags, macros, scripts and CI jobs:
-  - delete `llvm-mingw` artifacts and MinGW PGO jobs;
+  - delete MinGW compiler toolchain artifacts and MinGW PGO jobs; keep the
+    compiler-rt builtins archive clang-cl links under `clang_rt_builtins`;
   - keep Windows through `clang-cl` only;
   - remove Windows-only workarounds that existed only for MSVC/MinGW.
 - Rework/replace Windows PGO under `clang-cl` or explicitly defer it.
 - Normalize `cpmfile.json`:
-  - one canonical version per dependency;
-  - explicit CI/platform artifact overrides only where needed;
-  - remove dead duplicates and hash/version drift.
+  - one canonical version per source dependency;
+  - explicit CI/platform artifact overrides only where needed, named and
+    documented beside the source entry (prebuilt OpenSSL, SDL3, sirit and
+    FFmpeg tags follow their artifact repositories until rebuilt);
+  - remove dead duplicates and hash/version drift from source entries, and
+    align target versions when the corresponding prebuilt artifacts are rebuilt.
 - Split root `CMakeLists.txt` into focused modules; remove obsolete compiler
   branches, warning suppressions and stale docs/options.
 - Keep CMake + CPM; remove old copied CMake machinery from

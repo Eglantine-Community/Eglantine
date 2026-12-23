@@ -81,10 +81,10 @@ EOF2
 
 Windows packages are in-place zip files: extract and run `eglantine.exe`, or `eden-cli.exe` from a terminal.
 
-| Build Type | Standard | PGO (Recommended) | Notes |
-| --- | --- | --- | --- |
+| Build Type | Standard | Notes |
+| --- | --- | --- |
 EOF2
-    row 'amd64 / x86_64 (clang-cl)' "$w_clang_cl" '' 'Built with clang-cl'
+    printf '| %s | %s | %s |\n' 'amd64 / x86_64 (clang-cl)' "$w_clang_cl" 'Built with clang-cl'
     printf '\n'
   fi
 

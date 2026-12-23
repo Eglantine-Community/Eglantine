@@ -27,8 +27,9 @@ and packaging formats.
   back to `cl.exe` only when rebuilding a historical commit whose own build
   files predate clang-cl; the current tree always rejects it.
 - Remove MSVC `cl.exe`, MinGW, MSYS2 and llvm-mingw compiler branches, flags,
-  packaging, PGO jobs and documentation. Do not remove platform code needed by
-  clang-cl or Unix Clang targets.
+  packaging, PGO jobs and documentation; keep the compiler-rt builtins archive
+  clang-cl links under `clang_rt_builtins`. Do not remove platform code needed
+  by clang-cl or Unix Clang targets.
 - Windows PGO is deferred. Standard Windows releases build with clang-cl until
   a clang-cl-compatible profile workflow is implemented and verified; MinGW
   PGO jobs are removed rather than carried forward.

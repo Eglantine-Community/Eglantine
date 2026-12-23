@@ -58,7 +58,7 @@ jobs:
             libva-dev libvdpau-dev spirv-tools spirv-headers libusb-1.0-0-dev \
             libboost-dev libboost-fiber-dev libboost-context-dev \
             libopus-dev libasound2-dev ccache catch2 \
-            "clang-$LLVM_VERSION" "lld-$LLVM_VERSION"
+            "clang-$LLVM_VERSION" "lld-$LLVM_VERSION" "libclang-rt-$LLVM_VERSION-dev"
           "clang-$LLVM_VERSION" --version
 
       # Informational only: the x64 backend picks AVX-512 code paths from the host CPU, and

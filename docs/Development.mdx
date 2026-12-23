@@ -21,14 +21,17 @@ Follow the [AI policy](./policies/AI). You may ask an agent to commit, open a pu
 Configure and build a release configuration with CMake and Ninja:
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 cmake --build build --parallel
 ```
 
-For a change that affects tests, enable test targets when configuring. `YUZU_TESTS` defaults to `BUILD_TESTING`; building production binaries in CI disables both.
+For a change that affects tests, enable test targets when configuring. `YUZU_TESTS` defaults to `OFF`; building production binaries in CI disables both. The `release-tests` preset configures a separate test build.
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DBUILD_TESTING=ON -DYUZU_TESTS=ON
 cmake --build build --target tests --parallel
 ctest --test-dir build --output-on-failure
 ```
@@ -63,7 +66,9 @@ leave its private temporary directory behind.
 For Qt Widgets tests, enable the separate target when configuring:
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DYUZU_TESTS=ON -DYUZU_QT_UI_TESTS=ON
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DBUILD_TESTING=ON -DYUZU_TESTS=ON -DYUZU_QT_UI_TESTS=ON
 cmake --build build --target qt-ui-tests --parallel
 QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests
 ```

@@ -10,10 +10,11 @@ if (NOT CMAKE_C_COMPILER_ID MATCHES "^(Clang|AppleClang)$" OR
         "on Unix, AppleClang on macOS, or clang-cl on Windows.")
 endif()
 
-if (MSVC AND NOT CXX_CLANG_CL)
+if (WIN32 AND NOT CXX_CLANG_CL)
     message(FATAL_ERROR
-        "MSVC cl.exe is not supported. Configure with clang-cl and Visual Studio's "
-        "C++ Clang tools component.")
+        "Windows builds require clang-cl with the MSVC ABI. Configure with clang-cl "
+        "and Visual Studio's C++ Clang tools component; cl.exe, MinGW, MSYS2 and "
+        "llvm-mingw toolchains are not supported.")
 endif()
 
 set(CMAKE_CXX_STANDARD 26)
