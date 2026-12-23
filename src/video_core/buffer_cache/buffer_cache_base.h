@@ -860,7 +860,7 @@ private:
     [[nodiscard]] bool BindMemoEnabled() const;
     [[nodiscard]] bool BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                    DAddr device_addr, u32 size, u32 offset, const char* kind,
-                                   size_t stage, u32 index);
+                                   size_t stage, u32 index, bool ignore_gpu_modified = false);
     template <typename B>
     [[nodiscard]] static u32 UsageSerial(const B& buffer) noexcept {
         if constexpr (requires { buffer.usage_serial; }) {

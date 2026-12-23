@@ -2070,9 +2070,9 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
                                    ? &storage_bind_memo[stage][index]
                                    : nullptr;
         const bool memo_hit =
-            memo != nullptr && !is_written &&
+            memo != nullptr &&
             BindMemoHit(*memo, buffer, binding.buffer_id, binding.device_addr, binding.size,
-                        buffer.Offset(binding.device_addr), "storage", stage, index);
+                        buffer.Offset(binding.device_addr), "storage", stage, index, is_written);
         const u64 cpu_epoch = memory_tracker.CpuEpoch();
         if (!memo_hit) {
             TouchBuffer(buffer, binding.buffer_id);
@@ -2085,9 +2085,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
         const u32 offset = buffer.Offset(binding.device_addr);
         if (!memo_hit) {
             buffer.MarkUsage(offset, size);
-            if (memo != nullptr && is_written) {
-                memo->valid = false;
-            } else if (memo != nullptr) {
+            if (memo != nullptr) {
                 BindMemoNote(*memo, binding.buffer_id, binding.device_addr, size, cpu_epoch,
                              UsageSerial(buffer));
                 BindMemoNoteUsage(*memo, UsageSerial(buffer));
@@ -3309,7 +3307,7 @@ bool BufferCache<P>::BindMemoEnabled() const {
 template <class P>
 bool BufferCache<P>::BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                  DAddr device_addr, u32 size, u32 offset, const char* kind,
-                                 size_t stage, u32 index) {
+                                 size_t stage, u32 index, bool ignore_gpu_modified) {
     if constexpr (IS_OPENGL) {
         return false;
     } else {
@@ -3326,7 +3324,8 @@ bool BufferCache<P>::BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer
         const u64 gpu_epoch = memory_tracker.GpuEpoch();
         if (memo.cpu_epoch != cpu_epoch || memo.gpu_epoch != gpu_epoch) {
             if (memory_tracker.IsRegionCpuModified(device_addr, size) ||
-                memory_tracker.IsRegionGpuModified(device_addr, size)) {
+                (!ignore_gpu_modified &&
+                 memory_tracker.IsRegionGpuModified(device_addr, size))) {
                 Nx2Profile::Add(Nx2Profile::Counter::BindMemoMisses, 1);
                 return false;
             }
