@@ -1231,6 +1231,7 @@ void BufferCache<P>::WriteDownloadedMemory(DAddr device_addr, const u8* data, u6
     const auto write = [this](DAddr address, const u8* source, size_t length) {
         device_memory.WriteBlockUnsafe(address, source, length);
     };
+    downloaded_ranges.Add(device_addr, size);
     PendingWrites().Write(device_addr,
                           std::span<const u8>{data, static_cast<size_t>(size)}, nullptr,
                           nullptr, write);
@@ -3888,7 +3889,13 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 
     if (!do_not_mark) {
         Buffer& buffer = slot_buffers[buffer_id];
-        memory_tracker.MarkRegionAsCpuModified(buffer.CpuAddr(), buffer.SizeBytes());
+        const DAddr begin = buffer.CpuAddr();
+        downloaded_ranges.ForEachInRange(begin, buffer.SizeBytes(),
+                                         [&](DAddr lower, DAddr upper) {
+                                             memory_tracker.MarkRegionAsCpuModified(
+                                                 lower, upper - lower);
+                                         });
+        downloaded_ranges.Subtract(begin, buffer.SizeBytes());
         last_synced_count = 0;
     }
 

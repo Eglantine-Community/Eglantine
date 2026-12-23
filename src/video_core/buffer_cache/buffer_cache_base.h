@@ -1046,6 +1046,7 @@ private:
     Common::RangeSet<DAddr> cpu_read_ranges;
     bool download_cpu_read_ranges{};
     Common::RangeSet<DAddr> gpu_modified_ranges;
+    Common::RangeSet<DAddr> downloaded_ranges;
     PageFilter inline_gpu_write_filter;
     static bool InlineLockFilterEnabled() {
         static constexpr bool enabled = true;
