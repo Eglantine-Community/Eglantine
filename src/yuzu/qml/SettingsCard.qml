@@ -15,6 +15,7 @@ Item {
     implicitHeight: (titleText.visible ? titleText.y + titleText.height + 8 : 10)
                     + cardColumn.implicitHeight + 12
     height: implicitHeight
+    readonly property real chromeHeight: cardColumn.y + 12
 
     Rectangle {
         anchors.fill: parent

@@ -92,6 +92,7 @@ add_executable(yuzu
     qml/ConfigureGraphicsAdvanced.qml
     qml/ConfigureGraphicsExtensions.qml
     qml/ConfigureGpu.qml
+    qml/ConfigureHotkeys.qml
     qml/ConfigureNetwork.qml
     qml/ConfigureProfileManager.qml
     qml/ConfigureRam.qml
@@ -114,7 +115,6 @@ add_executable(yuzu
     qml/SettingsToolTip.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
-    configuration/configure_hotkeys.ui
     configuration/configure_input.cpp
     configuration/configure_input.h
     configuration/configure_input.ui
