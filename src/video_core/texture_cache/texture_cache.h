@@ -1153,14 +1153,20 @@ void TextureCache<P>::ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> v
             continue;
         }
         const ImageId image_id = image_view.image_id;
-        const auto& source = slot_images[image_id];
-        const GPUVAddr gpu_addr = source.gpu_addr;
-        const bool rescaled = source.IsRescaled();
+        const GPUVAddr gpu_addr = image_view.gpu_addr;
         bool is_target = depth_snapshot && image_id == rt_depth_image_id;
-        for (u32 index = 0; index < rt_count; ++index) {
-            is_target |= rt_addrs[index] == gpu_addr;
+        if (!depth_snapshot) {
+            for (u32 index = 0; index < rt_count; ++index) {
+                is_target |= rt_addrs[index] == gpu_addr;
+            }
         }
-        if (!is_target || (!depth_snapshot && rescaled) || source.info.num_samples != 1 ||
+        if (!is_target) {
+            last_non_target_view = view.id;
+            continue;
+        }
+        const auto& source = slot_images[image_id];
+        const bool rescaled = source.IsRescaled();
+        if ((!depth_snapshot && rescaled) || source.info.num_samples != 1 ||
             (depth_snapshot && VideoCore::Surface::GetFormatType(source.info.format) !=
                                    VideoCore::Surface::SurfaceType::Depth)) {
             last_non_target_view = view.id;
