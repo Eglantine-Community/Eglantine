@@ -1827,7 +1827,11 @@ wrong objects. After MacNativeGames' TotK layer (MIT; `CREDITS.md`):
   because not CPU-written lately or GPU-written, ranges, KiB, ms on the submit threads, GPU-written runs
   known; `[nvn] uniform snapshot replay: ...` drops by GPU writes / CPU-signalled waits / raw stores,
   layers, writes tracked); TSV rows "uniform snapshot: ...". Cost of the CPU-written test: one write
-  fault per bound uniform page per frame the CPU writes it (as a pool mirror's tracked pages). Test:
+  fault per bound uniform page per frame the CPU writes it (as a pool mirror's tracked pages).
+- **Unwatched pages**: a page rewritten within `UNIFORM_SNAPSHOT_QUICK_REWRITE` (4) presents of being
+  armed, four times in a row, stops being write-protected for 48 to 55 presents and counts as CPU-written
+  meanwhile, so it is always copied. When that time is over it is armed again and has to earn it
+  again. GPU write history still excludes its pages. Only trackers with `SupportsDisarmWritten` do this. Test:
   `tests/nvn/uniform_snapshot.cpp` (capture and merge, CPU-written and GPU-history filters).
 
 ## Report output directory and debug switch cost
