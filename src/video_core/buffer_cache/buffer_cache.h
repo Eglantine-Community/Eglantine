@@ -866,9 +866,38 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
         }
         ssbo_addr = holder + indirect_offset;
     }
+    const bool native_pointer = kepler_compute->IsDlssDispatch();
+    const bool table_pointer = indirect_offset != ~0U;
+    const u64 map_serial = gpu_memory->GetMapSerial();
+    const size_t memory_id = gpu_memory->GetID();
+    const bool need_size_word = !native_pointer && !(table_pointer && !is_written);
+    auto& words_cache = channel_state->compute_storage_handle_cache[ssbo_index];
+    if (words_cache.address != ssbo_addr || words_cache.map_serial != map_serial ||
+        words_cache.memory_id != memory_id) {
+        words_cache.address = ssbo_addr;
+        words_cache.map_serial = map_serial;
+        words_cache.memory_id = memory_id;
+        words_cache.gpu_ptr = gpu_memory->GetPointer(ssbo_addr);
+        words_cache.size_ptr = need_size_word ? gpu_memory->GetPointer(ssbo_addr + 8) : nullptr;
+    } else if (need_size_word && words_cache.size_ptr == nullptr) {
+        words_cache.size_ptr = gpu_memory->GetPointer(ssbo_addr + 8);
+    }
+    u64 raw_words[2]{};
+    if (words_cache.gpu_ptr != nullptr) {
+        std::memcpy(&raw_words[0], words_cache.gpu_ptr, sizeof(raw_words[0]));
+    } else {
+        raw_words[0] = gpu_memory->Read<u64>(ssbo_addr);
+    }
+    if (need_size_word && raw_words[0] != 0) {
+        if (words_cache.size_ptr != nullptr) {
+            std::memcpy(&raw_words[1], words_cache.size_ptr, sizeof(raw_words[1]));
+        } else {
+            raw_words[1] = gpu_memory->Read<u64>(ssbo_addr + 8);
+        }
+    }
     Binding& slot = channel_state->compute_storage_buffers[ssbo_index];
-    Binding next = StorageBufferBinding(ssbo_addr, cbuf_index, is_written,
-                                        kepler_compute->IsDlssDispatch(), indirect_offset != ~0U);
+    Binding next = StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer,
+                                        table_pointer, raw_words);
     if (slot.buffer_id && slot.buffer_id != NULL_BUFFER_ID &&
         slot.device_addr == next.device_addr && slot.gpu_addr == next.gpu_addr &&
         slot.size == next.size && slot.map_serial == next.map_serial) {
