@@ -772,8 +772,9 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
                                         indirect_offset != ~0U);
     if (slot.buffer_id && slot.buffer_id != NULL_BUFFER_ID &&
         slot.device_addr == next.device_addr && slot.gpu_addr == next.gpu_addr &&
-        slot.size == next.size) {
+        slot.size == next.size && slot.map_serial == next.map_serial) {
         next.buffer_id = slot.buffer_id;
+        next.single_range = next.single_range || slot.single_range;
     }
     slot = next;
     return (slot.buffer_id != NULL_BUFFER_ID);
@@ -842,8 +843,9 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
                                         kepler_compute->IsDlssDispatch(), indirect_offset != ~0U);
     if (slot.buffer_id && slot.buffer_id != NULL_BUFFER_ID &&
         slot.device_addr == next.device_addr && slot.gpu_addr == next.gpu_addr &&
-        slot.size == next.size) {
+        slot.size == next.size && slot.map_serial == next.map_serial) {
         next.buffer_id = slot.buffer_id;
+        next.single_range = next.single_range || slot.single_range;
     }
     slot = next;
 }
@@ -3984,6 +3986,7 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
             return Binding{
                 .device_addr = entry.device_addr,
                 .gpu_addr = entry.aligned_gpu_addr,
+                .map_serial = map_serial,
                 .size = entry.binding_size,
                 .buffer_id = BufferId{},
                 .single_range = entry.single_range,
@@ -4031,6 +4034,7 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     const Binding binding{
         .device_addr = *aligned_device_addr,
         .gpu_addr = aligned_gpu_addr,
+        .map_serial = map_serial,
         .size = binding_size,
         .buffer_id = BufferId{},
         .single_range = single_range,
