@@ -142,6 +142,10 @@ add_library(
     ${CMAKE_CURRENT_BINARY_DIR}/scm_rev.cpp
     scm_rev.h
     scope_exit.h
+    helper_team.cpp
+    helper_team.h
+    slim_mutex.cpp
+    slim_mutex.h
     spin_recursive_mutex.h
     scratch_buffer.h
     settings.cpp

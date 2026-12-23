@@ -40,7 +40,8 @@ exposes it through `NvnSink()`. The core never sees the Vulkan types.
 | `NvnComplete` | Takes `InFlight` entries in seq order, waits for the timeline value, writes mirror ranges back, recycles resources, calls the completion callback in seq order and then publishes `completed_seq` for `Wait`. |
 
 `Sink::Wait(seq)` waits for `completed_seq >= seq`, i.e. for the callback of `seq` to have returned.
-The workers take no guest locks.
+The workers take no guest locks. On the guest side, up to three `NvnExpand` helpers assist the submitting
+thread with command list expansion (see Replay recording cost); they never touch host objects.
 
 For non-present work, replay can prepare the next draw while the driver records the previous
 commands. The stream copies temporary arguments into a bounded ring. Each command either joins
@@ -2566,6 +2567,13 @@ each cache exact:
   `BindBuffers` / `BindHandles` / `PushConstantsOp` bump; the arena copy is reused by the draws in
   between (it was a 4 KiB + 2.4 KiB memset and refill per stage and draw). Compute banks are still
   built per dispatch.
+- **Parallel list expansion** (`recorder.cpp`, `Common::HelperTeam`): the submitting thread and the
+  `NvnExpand` helpers expand the command lists of one submission together, and the results are joined
+  in list order, so the replay sees the same stream as with one thread. The caller always takes part
+  and returns only when every helper has finished. `EDEN_NX2_NVN_EXPAND_HELPERS` (0 to 8) sets the
+  helper count; the default is a quarter of the hardware threads, at most three. Test: `[nvn-expand]`.
+- **Recorder locks** are `Common::SlimSharedMutex`: an SRW lock on Windows, `std::shared_mutex`
+  elsewhere.
 - **Guest side** (`recorder.cpp`): `Submission::{texture,sampler}_pool_snapshot` are `IdSnapshot`s
   sharing the recorder's immutable table (it was copied at every submit), deferred bind arrays are
   read through the host pointer, and the expansion vector is reserved. Texture-pool registrations
