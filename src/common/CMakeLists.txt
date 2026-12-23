@@ -93,6 +93,8 @@ add_library(
     free_region_manager.h
     fs/file.cpp
     fs/file.h
+    fs/file_lock.cpp
+    fs/file_lock.h
     fs/fs.cpp
     fs/fs.h
     fs/fs_paths.h
@@ -101,6 +103,8 @@ add_library(
     fs/fs_util.h
     fs/path_util.cpp
     fs/path_util.h
+    fs/profile_migration.cpp
+    fs/profile_migration.h
     hash.h
     heap_tracker.cpp
     heap_tracker.h
@@ -269,6 +273,7 @@ if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_sources(common PRIVATE boost_throw_exception.cpp)
     target_compile_options(common PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     target_compile_options(common_exception_boundary PRIVATE -fexceptions)
+    set_property(SOURCE fs/profile_migration.cpp APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
 target_link_libraries(common PRIVATE common_exception_boundary)
 

@@ -406,7 +406,8 @@ static Settings::UpdateChannel ToSettingsChannel(UpdateChecker::Channel channel)
 
 MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
-      input_subsystem{std::make_shared<InputCommon::InputSubsystem>()}, user_data_migrator{this} {
+      input_subsystem{std::make_shared<InputCommon::InputSubsystem>()} {
+    UserDataMigrator::RecoverPendingImport();
     QtCommon::Init(this);
 
     Common::FS::CreateEdenPaths();
