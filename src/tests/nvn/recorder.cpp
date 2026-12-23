@@ -1587,6 +1587,8 @@ TEST_CASE("NVN direct integer bindings match ordinary recording", "[nvn][recorde
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindTexture, cmd, {8, 0, handle}));
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindUniformBuffer, cmd, {3, ~u64{0}}));
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {16, address, size}));
+            CHECK(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {16, 0, 0}));
+            CHECK(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {31, 0, 0}));
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {1, SCRATCH + 4092}));
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {2, SCRATCH}));
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {state, 6}));

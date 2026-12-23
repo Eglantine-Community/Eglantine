@@ -27,6 +27,23 @@
 #include "video_core/renderer_vulkan/nvn/nvn_sampler_aniso.h"
 
 namespace Vulkan::Nvn {
+
+bool CanBindAsTypedPlaceholder(const Storage& s, Shader::TextureType type, bool is_image,
+                               bool maintenance5) {
+    if (is_image || s.type != VK_IMAGE_TYPE_2D || s.layers != 1 ||
+        s.samples != VK_SAMPLE_COUNT_1_BIT || s.host.depth || s.host.stencil) {
+        return false;
+    }
+    const bool row = type == Shader::TextureType::Color1D && maintenance5;
+    const bool volume = type == Shader::TextureType::Color3D;
+    const bool cube = type == Shader::TextureType::ColorCube ||
+                      type == Shader::TextureType::ColorArrayCube;
+    if (!row && !volume && !cube) {
+        return false;
+    }
+    return row || volume || s.extent.width == s.extent.height;
+}
+
 namespace {
 
 constexpr u64 MAX_UNIFORM_RANGE = 65536;
@@ -1732,16 +1749,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     } else {
                         const bool row = binding.type == Shader::TextureType::Color1D &&
                                          impl.device.IsKhrMaintenance5Supported();
-                        const bool typed_target =
-                            row || binding.type == Shader::TextureType::Color3D ||
-                            binding.type == Shader::TextureType::ColorCube ||
-                            binding.type == Shader::TextureType::ColorArrayCube;
-                        if (typed_target && !is_image && s.type == VK_IMAGE_TYPE_2D &&
-                            s.levels == 1 && s.layers == 1 &&
-                            (row || binding.type == Shader::TextureType::Color3D ||
-                             s.extent.width == s.extent.height) &&
-                            s.layers == 1 && s.samples == VK_SAMPLE_COUNT_1_BIT &&
-                            !s.host.depth && !s.host.stencil) {
+                        if (CanBindAsTypedPlaceholder(s, binding.type, is_image,
+                                                      impl.device.IsKhrMaintenance5Supported())) {
                             const bool cube = !row && binding.type != Shader::TextureType::Color3D;
                             const auto target = row    ? DrawResources::RetypeTarget::Row
                                                 : cube ? DrawResources::RetypeTarget::Cube
