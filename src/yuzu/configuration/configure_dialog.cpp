@@ -15,6 +15,7 @@
 #include <QKeyEvent>
 #include <QPalette>
 #include <QPointer>
+#include <QPushButton>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWidget>

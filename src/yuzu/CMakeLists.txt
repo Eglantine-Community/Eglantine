@@ -94,6 +94,7 @@ add_executable(yuzu
     qml/ConfigureGpu.qml
     qml/ConfigureHotkeys.qml
     qml/ConfigureInputAdvanced.qml
+    qml/ConfigureInputPlayer.qml
     qml/ConfigureNetwork.qml
     qml/ConfigureProfileManager.qml
     qml/ConfigureRam.qml
@@ -101,16 +102,20 @@ add_executable(yuzu
     qml/ConfigureSystem.qml
     qml/ConfigureUi.qml
     qml/ConfigureWeb.qml
+    qml/ConsoleInputBar.qml
     qml/PerformanceFeatureRow.qml
     qml/PerformanceVendorPage.qml
+    qml/InputBindingButton.qml
     qml/SettingRow.qml
     qml/SettingsButton.qml
     qml/SettingsCard.qml
     qml/SettingsCheckBox.qml
     qml/SettingsComboBox.qml
     qml/SettingsPage.qml
+    qml/SettingsRadioButton.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
+    qml/SettingsSlider.qml
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
@@ -118,7 +123,6 @@ add_executable(yuzu
     configuration/configure_hotkeys.h
     configuration/configure_input.cpp
     configuration/configure_input.h
-    configuration/configure_input.ui
     configuration/configure_input_advanced.cpp
     configuration/configure_input_advanced.h
     configuration/configure_input_per_game.cpp
@@ -126,7 +130,6 @@ add_executable(yuzu
     configuration/configure_input_per_game.ui
     configuration/configure_input_player.cpp
     configuration/configure_input_player.h
-    configuration/configure_input_player.ui
     configuration/configure_input_player_widget.cpp
     configuration/configure_input_player_widget.h
     configuration/configure_input_profile_dialog.cpp
