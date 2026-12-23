@@ -18,6 +18,7 @@
 #include "common/logging.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
+#include "video_core/nvn/nvn_types.h"
 #include "video_core/nvn/shader/nvn_handle_program.h"
 #include "video_core/pathdiff.h"
 #include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
@@ -846,8 +847,10 @@ const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
     key.format = s.host.bc_standin ? StandinViewFormat(texture.host, s.host) : texture.host.format;
     key.aspect = s.aspect;
     if (s.host.depth && s.host.stencil) {
-        const bool want_stencil = texture.desc.stencil ||
-                                  (texture.desc.view.set_dsmode && texture.desc.view.dsmode == 2);
+        constexpr u8 STENCIL_MODE = static_cast<u8>(VC::NVNtextureDepthStencilMode::STENCIL);
+        const bool want_stencil =
+            texture.desc.stencil ||
+            (texture.desc.view.set_dsmode && texture.desc.view.dsmode == STENCIL_MODE);
         key.aspect = want_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
     }
     key.base_level = (std::min)(level_base, s.levels - 1);
