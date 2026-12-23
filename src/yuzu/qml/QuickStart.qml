@@ -24,49 +24,33 @@ Item {
     readonly property bool importing: quickStart.importing
     readonly property bool profileValid: profileError.length === 0
 
-    function themeIndex() {
-        for (let i = 0; i < quickStart.themes.length; ++i) {
-            if (quickStart.themes[i].value === root.selectedTheme) {
+    function indexFor(options, value) {
+        for (let i = 0; i < options.length; ++i) {
+            if (options[i].value === value) {
                 return i;
             }
         }
         return 0;
+    }
+
+    function themeIndex() {
+        return indexFor(quickStart.themes, root.selectedTheme);
     }
 
     function languageIndex() {
-        for (let i = 0; i < quickStart.languages.length; ++i) {
-            if (quickStart.languages[i].value === root.selectedLanguage) {
-                return i;
-            }
-        }
-        return 0;
+        return indexFor(quickStart.languages, root.selectedLanguage);
     }
 
     function graphicsPathIndex() {
-        for (let i = 0; i < quickStart.graphicsPaths.length; ++i) {
-            if (quickStart.graphicsPaths[i].value === root.selectedGraphicsPath) {
-                return i;
-            }
-        }
-        return 0;
+        return indexFor(quickStart.graphicsPaths, root.selectedGraphicsPath);
     }
 
     function consoleModeIndex() {
-        for (let i = 0; i < quickStart.consoleModes.length; ++i) {
-            if (quickStart.consoleModes[i].value === root.selectedConsoleMode) {
-                return i;
-            }
-        }
-        return 0;
+        return indexFor(quickStart.consoleModes, root.selectedConsoleMode);
     }
 
     function controllerIndex() {
-        for (let i = 0; i < quickStart.controllers.length; ++i) {
-            if (quickStart.controllers[i].value === root.selectedController) {
-                return i;
-            }
-        }
-        return 0;
+        return indexFor(quickStart.controllers, root.selectedController);
     }
 
     function graphicsHint() {
@@ -115,8 +99,6 @@ Item {
             quickStart.refreshControllers();
         } else if (root.page === 5) {
             quickStart.refreshContent();
-        } else if (root.page === 6) {
-            summary.text = root.summaryLines();
         }
     }
 
@@ -212,6 +194,7 @@ Item {
                         enabled: !root.importing
                         implicitHeight: 32
                         flat: true
+                        hoverEnabled: true
                         background: Rectangle {
                             radius: 7
                             color: index === root.page ? theme.highlight
@@ -248,7 +231,6 @@ Item {
                 currentIndex: root.page
 
                 PageScroll {
-                    id: welcomePage
                     ColumnLayout {
                         width: parent.width
                         spacing: 12
@@ -271,16 +253,15 @@ Item {
                                     }
                                     RowLayout {
                                         Body {
+                                            Layout.preferredWidth: 80
                                             text: qsTr("Theme")
                                         }
-                                        C.ComboBox {
-                                            id: welcomeTheme
-                                            Layout.preferredWidth: 200
-                                            model: quickStart.themes
-                                            textRole: "text"
+                                        SettingsComboBox {
+                                            Layout.preferredWidth: 220
+                                            options: quickStart.themes
                                             currentIndex: root.themeIndex()
-                                            onActivated: {
-                                                root.selectedTheme = quickStart.themes[currentIndex].value;
+                                            onActivated: index => {
+                                                root.selectedTheme = quickStart.themes[index].value;
                                                 quickStart.previewTheme(root.selectedTheme);
                                             }
                                         }
@@ -311,7 +292,6 @@ Item {
                                         source: "image://themeicon/" + modelData.icon + "?rev=" + theme.revision
                                     }
                                     Body {
-                                        Layout.fillWidth: true
                                         text: modelData.text
                                     }
                                 }
@@ -328,7 +308,6 @@ Item {
                 }
 
                 PageScroll {
-                    id: importPage
                     ColumnLayout {
                         width: parent.width
                         spacing: 12
@@ -345,46 +324,44 @@ Item {
                         }
                         Card {
                             visible: quickStart.emulators.length > 0
-                            C.ComboBox {
-                                id: importSource
-                                Layout.fillWidth: true
-                                model: quickStart.emulators
-                                textRole: "text"
-                                enabled: !quickStart.importing && !quickStart.importDone
-                                onActivated: root.importEmulatorIndex = quickStart.emulators[currentIndex].value
+                            Body {
+                                text: qsTr("Emulator")
                             }
-                            RowLayout {
-                                Body {
-                                    text: qsTr("Method")
-                                }
-                                C.ComboBox {
-                                    id: importMethod
-                                    Layout.fillWidth: true
-                                    model: [
-                                        { text: qsTr("Copy"), value: 0 },
-                                        { text: qsTr("Move"), value: 1 },
-                                        { text: qsTr("Share folder"), value: 2 }
-                                    ]
-                                    textRole: "text"
-                                    enabled: !quickStart.importing && !quickStart.importDone
-                                    onActivated: {
-                                        root.importStrategy = model[currentIndex].value;
-                                        quickStart.setImportStrategy(root.importStrategy);
-                                    }
+                            SettingsComboBox {
+                                Layout.fillWidth: true
+                                options: quickStart.emulators
+                                currentIndex: 0
+                                enabled: !quickStart.importing && !quickStart.importDone
+                                onActivated: index => root.importEmulatorIndex = quickStart.emulators[index].value
+                            }
+                            Body {
+                                text: qsTr("Method")
+                            }
+                            SettingsComboBox {
+                                Layout.fillWidth: true
+                                options: [
+                                    { text: qsTr("Copy"), value: 0 },
+                                    { text: qsTr("Move"), value: 1 },
+                                    { text: qsTr("Share folder"), value: 2 }
+                                ]
+                                currentIndex: root.importStrategy
+                                enabled: !quickStart.importing && !quickStart.importDone
+                                onActivated: index => {
+                                    root.importStrategy = index;
+                                    quickStart.setImportStrategy(index);
                                 }
                             }
                             Hint {
-                                Layout.fillWidth: true
                                 text: quickStart.importHint
                             }
-                            C.CheckBox {
+                            SettingsCheckBox {
                                 text: qsTr("Clear shader cache")
                                 checked: root.clearShaders
                                 enabled: quickStart.clearShadersEnabled
                                 onToggled: root.clearShaders = checked
                             }
                             RowLayout {
-                                C.Button {
+                                SettingsButton {
                                     text: quickStart.importing ? qsTr("Importing...") : qsTr("Import data")
                                     enabled: !quickStart.importing && !quickStart.importDone && quickStart.emulators.length > 0
                                     onClicked: quickStart.startImport(root.importEmulatorIndex, root.importStrategy, root.clearShaders)
@@ -400,7 +377,6 @@ Item {
                                 }
                             }
                             Hint {
-                                Layout.fillWidth: true
                                 text: quickStart.importStatus
                             }
                         }
@@ -411,7 +387,6 @@ Item {
                 }
 
                 PageScroll {
-                    id: settingsPage
                     ColumnLayout {
                         width: parent.width
                         spacing: 12
@@ -426,54 +401,45 @@ Item {
                             Body {
                                 text: qsTr("Theme")
                             }
-                            C.ComboBox {
-                                id: themeCombo
+                            SettingsComboBox {
                                 Layout.fillWidth: true
-                                model: quickStart.themes
-                                textRole: "text"
+                                options: quickStart.themes
                                 currentIndex: root.themeIndex()
-                                onActivated: {
-                                    root.selectedTheme = quickStart.themes[currentIndex].value;
+                                onActivated: index => {
+                                    root.selectedTheme = quickStart.themes[index].value;
                                     quickStart.previewTheme(root.selectedTheme);
                                 }
                             }
                             Body {
                                 text: qsTr("Language")
                             }
-                            C.ComboBox {
-                                id: languageCombo
+                            SettingsComboBox {
                                 Layout.fillWidth: true
-                                model: quickStart.languages
-                                textRole: "text"
+                                options: quickStart.languages
                                 currentIndex: root.languageIndex()
-                                onActivated: root.selectedLanguage = quickStart.languages[currentIndex].value
+                                onActivated: index => root.selectedLanguage = quickStart.languages[index].value
                             }
                         }
                         Card {
                             Body {
                                 text: qsTr("Graphics path")
                             }
-                            C.ComboBox {
-                                id: graphicsPathCombo
+                            SettingsComboBox {
                                 Layout.fillWidth: true
-                                model: quickStart.graphicsPaths
-                                textRole: "text"
+                                options: quickStart.graphicsPaths
                                 currentIndex: root.graphicsPathIndex()
-                                onActivated: root.selectedGraphicsPath = quickStart.graphicsPaths[currentIndex].value
+                                onActivated: index => root.selectedGraphicsPath = quickStart.graphicsPaths[index].value
                             }
                             Body {
                                 text: qsTr("Console mode")
                             }
-                            C.ComboBox {
-                                id: consoleModeCombo
+                            SettingsComboBox {
                                 Layout.fillWidth: true
-                                model: quickStart.consoleModes
-                                textRole: "text"
+                                options: quickStart.consoleModes
                                 currentIndex: root.consoleModeIndex()
-                                onActivated: root.selectedConsoleMode = quickStart.consoleModes[currentIndex].value
+                                onActivated: index => root.selectedConsoleMode = quickStart.consoleModes[index].value
                             }
                             Hint {
-                                Layout.fillWidth: true
                                 text: root.graphicsHint()
                             }
                         }
@@ -510,7 +476,6 @@ Item {
                 }
 
                 PageScroll {
-                    id: gamesPage
                     ColumnLayout {
                         width: parent.width
                         spacing: 10
@@ -523,11 +488,13 @@ Item {
                         }
                         RowLayout {
                             Body {
-                                Layout.fillWidth: true
                                 font.bold: true
                                 text: qsTr("Game folders")
                             }
-                            C.Button {
+                            Item {
+                                Layout.fillWidth: true
+                            }
+                            SettingsButton {
                                 text: qsTr("Add Folder...")
                                 onClicked: quickStart.addGameFolder()
                             }
@@ -541,13 +508,13 @@ Item {
                             border.color: theme.mid
                             C.ScrollView {
                                 anchors.fill: parent
-                                anchors.margins: 4
+                                anchors.margins: 6
                                 clip: true
                                 ColumnLayout {
                                     width: parent.width
                                     Repeater {
                                         model: quickStart.gameFolders
-                                        delegate: C.CheckBox {
+                                        delegate: SettingsCheckBox {
                                             required property var modelData
                                             Layout.fillWidth: true
                                             text: modelData.label
@@ -571,7 +538,6 @@ Item {
                         }
                         RowLayout {
                             Body {
-                                Layout.fillWidth: true
                                 text: quickStart.gamesSummary
                             }
                             C.BusyIndicator {
@@ -591,7 +557,7 @@ Item {
                             border.color: theme.mid
                             C.ScrollView {
                                 anchors.fill: parent
-                                anchors.margins: 4
+                                anchors.margins: 6
                                 clip: true
                                 ListView {
                                     id: gamesList
@@ -602,8 +568,6 @@ Item {
                                         height: 34
                                         RowLayout {
                                             anchors.fill: parent
-                                            anchors.leftMargin: 6
-                                            anchors.rightMargin: 6
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: modelData.title
@@ -627,7 +591,6 @@ Item {
                 }
 
                 PageScroll {
-                    id: controllersPage
                     ColumnLayout {
                         width: parent.width
                         spacing: 12
@@ -642,23 +605,20 @@ Item {
                             Body {
                                 text: qsTr("Player 1 device")
                             }
-                            C.ComboBox {
-                                id: controllerCombo
+                            SettingsComboBox {
                                 Layout.fillWidth: true
-                                model: quickStart.controllers
-                                textRole: "text"
+                                options: quickStart.controllers
                                 currentIndex: root.controllerIndex()
-                                onActivated: root.selectedController = quickStart.controllers[currentIndex].value
+                                onActivated: index => root.selectedController = quickStart.controllers[index].value
                             }
                             Hint {
-                                Layout.fillWidth: true
                                 text: qsTr("Controllers are detected when you open this page. If you connected one while Eglantine is running, refresh the list.")
                             }
                             RowLayout {
                                 Item {
                                     Layout.fillWidth: true
                                 }
-                                C.Button {
+                                SettingsButton {
                                     text: qsTr("Refresh devices")
                                     onClicked: quickStart.refreshControllers()
                                 }
@@ -671,7 +631,6 @@ Item {
                 }
 
                 PageScroll {
-                    id: contentPage
                     ColumnLayout {
                         width: parent.width
                         spacing: 12
@@ -689,7 +648,6 @@ Item {
                                     text: qsTr("Decryption keys")
                                 }
                                 Body {
-                                    Layout.fillWidth: true
                                     text: quickStart.keysPresent ? qsTr("Installed") : qsTr("Not installed")
                                 }
                             }
@@ -699,23 +657,22 @@ Item {
                                     text: qsTr("Firmware")
                                 }
                                 Body {
-                                    Layout.fillWidth: true
                                     text: quickStart.firmwareVersion.length > 0 ? quickStart.firmwareVersion : qsTr("Not installed")
                                 }
                             }
                         }
                         Card {
-                            C.Button {
+                            SettingsButton {
                                 Layout.fillWidth: true
                                 text: qsTr("Install Decryption Keys...")
                                 onClicked: quickStart.installKeys()
                             }
-                            C.Button {
+                            SettingsButton {
                                 Layout.fillWidth: true
                                 text: qsTr("Install Firmware from Folder...")
                                 onClicked: quickStart.installFirmwareFolder()
                             }
-                            C.Button {
+                            SettingsButton {
                                 Layout.fillWidth: true
                                 text: qsTr("Install Firmware from ZIP...")
                                 onClicked: quickStart.installFirmwareZip()
@@ -731,7 +688,6 @@ Item {
                 }
 
                 PageScroll {
-                    id: finishPage
                     ColumnLayout {
                         width: parent.width
                         spacing: 12
@@ -745,7 +701,6 @@ Item {
                                 source: "image://themeicon/checked?rev=" + theme.revision
                             }
                             Heading {
-                                Layout.fillWidth: true
                                 text: qsTr("You're all set")
                             }
                         }
@@ -754,7 +709,6 @@ Item {
                         }
                         Card {
                             Text {
-                                id: summary
                                 Layout.fillWidth: true
                                 color: theme.text
                                 font.pixelSize: theme.fontSize
@@ -775,7 +729,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            C.Button {
+            SettingsButton {
                 text: qsTr("Skip setup")
                 visible: root.page < root.lastPage
                 enabled: !root.importing
@@ -784,12 +738,12 @@ Item {
             Item {
                 Layout.fillWidth: true
             }
-            C.Button {
+            SettingsButton {
                 text: qsTr("Back")
                 enabled: !root.importing && root.page > 0
                 onClicked: root.goTo(root.page - 1)
             }
-            C.Button {
+            SettingsButton {
                 text: root.page === root.lastPage ? qsTr("Finish") : qsTr("Next")
                 enabled: !root.importing && (root.page !== 2 || root.profileValid)
                 onClicked: {
