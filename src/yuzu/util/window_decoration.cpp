@@ -64,8 +64,19 @@ protected:
         const bool rounded = !window->isMaximized() && !window->isFullScreen();
         QPainterPath path;
         if (rounded) {
-            path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-                                TitleBarCornerRadius, TitleBarCornerRadius);
+            const qreal radius = TitleBarCornerRadius;
+            const QRectF area = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+            path.moveTo(area.topLeft());
+            path.lineTo(area.topRight());
+            path.lineTo(area.right(), area.bottom() - radius);
+            path.arcTo(QRectF(area.right() - 2 * radius, area.bottom() - 2 * radius,
+                             2 * radius, 2 * radius),
+                       0, -90);
+            path.lineTo(area.left() + radius, area.bottom());
+            path.arcTo(QRectF(area.left(), area.bottom() - 2 * radius,
+                             2 * radius, 2 * radius),
+                       270, -90);
+            path.closeSubpath();
         } else {
             path.addRect(QRectF(rect()));
         }
