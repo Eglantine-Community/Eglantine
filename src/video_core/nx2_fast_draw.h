@@ -58,9 +58,18 @@ inline void SetEnabledForTest(bool on) {
 }
 
 inline std::atomic<bool> g_dynamic_vertex_input{false};
+inline std::atomic<u32> g_fast_draw_loaded_generics{~0U};
 
 [[nodiscard]] inline bool DynamicVertexInput() {
     return g_dynamic_vertex_input.load(std::memory_order_relaxed);
+}
+
+[[nodiscard]] inline u32 LoadedGenerics() {
+    return g_fast_draw_loaded_generics.load(std::memory_order_relaxed);
+}
+
+inline void SetLoadedGenerics(u32 mask) {
+    g_fast_draw_loaded_generics.store(mask, std::memory_order_relaxed);
 }
 
 enum class DynamicStateFeature : u32 {
@@ -85,6 +94,10 @@ inline void SetDynamicStateFeatures(u32 features) {
 
 inline void SetDynamicStateFeaturesForTest(u32 features) {
     g_dynamic_state_features.store(features, std::memory_order_relaxed);
+}
+
+inline void SetLoadedGenericsForTest(u32 mask) {
+    g_fast_draw_loaded_generics.store(mask, std::memory_order_relaxed);
 }
 
 inline void SetDynamicVertexInputForTest(bool on) {
@@ -175,6 +188,12 @@ struct Delta {
 };
 
 inline Delta g_delta;
+
+inline void ResetDelta() noexcept {
+    g_delta.num_writes = 0;
+    g_delta.num_device_writes = 0;
+    g_delta.binds.fill(0);
+}
 
 inline bool AppendRange(std::array<u64, Delta::MaxWrites>& begins,
                         std::array<u64, Delta::MaxWrites>& ends, u32& count, u64 begin, u64 end) {

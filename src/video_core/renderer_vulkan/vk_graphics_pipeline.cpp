@@ -501,6 +501,18 @@ ConfigureFuncPtr FindSpec(const std::array<VkShaderModule, NUM_STAGES>& modules,
     return GraphicsPipeline::MakeConfigureSpecFunc<Spec>();
 }
 
+template <typename Spec, typename... Specs>
+std::array<bool, NUM_STAGES> FindSpecStages(
+    const std::array<VkShaderModule, NUM_STAGES>& modules,
+    const std::array<Shader::Info, NUM_STAGES>& stage_infos) {
+    if constexpr (sizeof...(Specs) > 0) {
+        if (!Passes<Spec>(modules, stage_infos)) {
+            return FindSpecStages<Specs...>(modules, stage_infos);
+        }
+    }
+    return Spec::enabled_stages;
+}
+
 struct SimpleVertexFragmentSpec {
     static constexpr std::array<bool, 5> enabled_stages{true, false, false, false, true};
     static constexpr bool has_storage_buffers = false;
@@ -639,6 +651,14 @@ GraphicsPipeline::GraphicsPipeline(
         num_image_elements += Shader::NumDescriptors(info->image_descriptors);
         num_descriptor_entries += NumDescriptorEntries(stage_infos[stage]);
         has_render_area_push_constants |= info->uses_render_area;
+    }
+    if (!stage_infos[0].is_task && !stage_infos[0].is_mesh) {
+        loaded_generics = 0;
+        for (u32 i = 0; i < Maxwell::NumVertexAttributes; ++i) {
+            if (stage_infos[0].loads.Generic(i)) {
+                loaded_generics |= 1u << i;
+            }
+        }
     }
     direct_sampled_bindings = num_textures != 0 && num_textures <= 32 &&
                               num_image_elements == num_textures &&
@@ -925,6 +945,8 @@ GraphicsPipeline::GraphicsPipeline(
         }
     }};
     configure_func = ConfigureFunc(modules, stage_infos);
+    configured_stages = FindSpecStages<SimpleVertexSpec, SimpleVertexFragmentSpec, SimpleStorageSpec,
+                                       SimpleImageSpec, DefaultSpec>(modules, stage_infos);
     build_task = std::move(func);
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
@@ -1151,6 +1173,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                    (sampled_binding_misses & 15) == 0);
     u32 last_sampler_handle = ~0U;
     VideoCommon::SamplerId last_sampler{};
+    Tegra::MemoryManager::ReadPageCache handle_page{};
     const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
         buffer_cache.UnbindGraphicsStorageBuffers(stage);
@@ -1168,7 +1191,6 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             return true;
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
-        Tegra::MemoryManager::ReadPageCache handle_page{};
         const bool cache_handles{
             VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
         const auto read_word{[&](GPUVAddr word_addr) -> u32 {
@@ -1814,6 +1836,50 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
             }
         }
     }
+    return true;
+}
+
+bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
+    if (delta_blocker != DeltaBlocker::None || other.delta_blocker != DeltaBlocker::None ||
+        depth_feedback != VideoCommon::DepthFeedback::None ||
+        other.depth_feedback != VideoCommon::DepthFeedback::None || !other.delta_views_valid ||
+        !other.TakesDeltaDraws() || !IsBuilt() || IsRejected() || mesh_emulation.has_value() ||
+        other.mesh_emulation.has_value() || IsMeshPipeline() != other.IsMeshPipeline() ||
+        separate_set_layout || other.separate_set_layout ||
+        uses_push_descriptor != other.uses_push_descriptor ||
+        uses_descriptor_buffer != other.uses_descriptor_buffer ||
+        num_image_elements != other.num_image_elements || num_textures != other.num_textures ||
+        num_descriptor_entries != other.num_descriptor_entries) {
+        return false;
+    }
+    if (configured_stages != other.configured_stages) {
+        return false;
+    }
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        const Shader::Info& lhs = stage_infos[stage];
+        const Shader::Info& rhs = other.stage_infos[stage];
+        if (lhs.constant_buffer_descriptors != rhs.constant_buffer_descriptors ||
+            lhs.storage_buffers_descriptors != rhs.storage_buffers_descriptors ||
+            lhs.texture_buffer_descriptors != rhs.texture_buffer_descriptors ||
+            lhs.image_buffer_descriptors != rhs.image_buffer_descriptors ||
+            lhs.texture_descriptors != rhs.texture_descriptors ||
+            lhs.image_descriptors != rhs.image_descriptors) {
+            return false;
+        }
+    }
+    delta_views = other.delta_views;
+    delta_samplers = other.delta_samplers;
+    configured_stages = other.configured_stages;
+    handle_constant_buffers = other.handle_constant_buffers;
+    delta_handle_words = other.delta_handle_words;
+    delta_handle_words_ready = other.delta_handle_words_ready;
+    delta_handle_shim = other.delta_handle_shim;
+    delta_handle_programs = other.delta_handle_programs;
+    delta_handle_program_values = other.delta_handle_program_values;
+    delta_views_valid = true;
+    capture_delta = false;
+    verify_delta = false;
+    delta_mismatch = false;
     return true;
 }
 

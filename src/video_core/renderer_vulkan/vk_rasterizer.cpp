@@ -665,7 +665,10 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
                                                      bool generated) {
     namespace FastDraw = VideoCommon::Nx2FastDraw;
     const ReusableDraw draw = std::exchange(reusable_draw, ReusableDraw{});
-    const FastDraw::Delta delta = std::exchange(FastDraw::g_delta, FastDraw::Delta{});
+    const FastDraw::Delta& delta = FastDraw::g_delta;
+    SCOPE_EXIT {
+        FastDraw::ResetDelta();
+    };
     const auto full = [&](FullDraw reason) -> GraphicsPipeline* {
         ++fast_draw_stats.full[static_cast<size_t>(reason)];
         return nullptr;
@@ -681,13 +684,27 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
         VideoCommon::ResourceTrace::Sampling()) {
         return full(FullDraw::Kind);
     }
+    GraphicsPipeline* pipeline = draw.pipeline;
     if (draw.serial != FastDraw::Serial()) {
         const u32 last_break = FastDraw::g_last_break.load(std::memory_order_relaxed);
         ++fast_draw_stats.breaks[last_break & 0xff];
         if (const u32 method = last_break >> 8; method < Tegra::Engines::Maxwell3D::Regs::NUM_REGS) {
             ++fast_draw_stats.break_methods[method];
         }
-        return full(FullDraw::StateChanged);
+        if (!pipeline->TakesDeltaDraws()) {
+            ++fast_draw_stats.delta_blockers[static_cast<size_t>(pipeline->DeltaDrawBlocker())];
+            return full(FullDraw::StateChanged);
+        }
+        GraphicsPipeline* const next = pipeline_cache.CurrentGraphicsPipeline(is_indexed);
+        if (next == nullptr) {
+            return full(FullDraw::StateChanged);
+        }
+        if (next != pipeline) {
+            if (!next->TakeDeltaStateFrom(*pipeline)) {
+                return full(FullDraw::StateChanged);
+            }
+            pipeline = next;
+        }
     }
     if (draw.map_serial != gpu_memory->GetMapSerial()) {
         ++fast_draw_stats.breaks[static_cast<size_t>(FastDraw::Reason::Map)];
@@ -700,20 +717,20 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
         scheduler.BoundGraphicsPipeline() != draw.pipeline) {
         return full(FullDraw::RenderPass);
     }
-    if (!draw.pipeline->TakesDeltaDraws()) {
-        ++fast_draw_stats.delta_blockers[static_cast<size_t>(draw.pipeline->DeltaDrawBlocker())];
+    if (!pipeline->TakesDeltaDraws()) {
+        ++fast_draw_stats.delta_blockers[static_cast<size_t>(pipeline->DeltaDrawBlocker())];
         return full(FullDraw::DeltaPipeline);
     }
-    const auto& handles = draw.pipeline->HandleConstantBuffers();
+    const auto& handles = pipeline->HandleConstantBuffers();
     for (size_t stage = 0; stage < handles.size(); ++stage) {
         if ((delta.binds[stage] & handles[stage]) != 0) {
             return full(FullDraw::HandleBind);
         }
     }
-    if (!draw.pipeline->ValidateDeltaHandles(*maxwell3d, *gpu_memory)) {
+    if (!pipeline->ValidateDeltaHandles(*maxwell3d, *gpu_memory)) {
         return full(FullDraw::HandleData);
     }
-    if (!draw.pipeline->DeltaHandleWordsValidated()) {
+    if (!pipeline->DeltaHandleWordsValidated()) {
         for (size_t stage = 0; stage < handles.size() && !delta.Empty(); ++stage) {
             if (delta.num_writes == 0) {
                 continue;
@@ -742,7 +759,7 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
     } else {
         ++fast_draw_stats.delta_binds;
     }
-    return draw.pipeline;
+    return pipeline;
 }
 
 void RasterizerVulkan::NoteResolvedDraw(GraphicsPipeline* pipeline, bool is_indexed,
@@ -1277,7 +1294,13 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
         fast_draw_stats = {};
     }
     fast_draw_verify = fast_draw_on && FastDraw::VerifyEnabled();
-    const u64 fast_draw_start = fast_draw_on ? Profile::Now() : 0;
+    static const bool fast_draw_stats_requested = [] {
+        const char* value = std::getenv("EDEN_NX2_FAST_DRAW_STATS");
+        return value != nullptr && value[0] == '1';
+    }();
+    const bool measure_prepare =
+        fast_draw_on && (Profile::Enabled() || fast_draw_verify || fast_draw_stats_requested);
+    const u64 fast_draw_start = measure_prepare ? Profile::Now() : 0;
     {
         Profile::Scope scope{Profile::Zone::FlushWork};
         FlushWork();
@@ -1341,6 +1364,9 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
     if (!pipeline) {
         report_failure("no pipeline");
         return;
+    }
+    if (fast_draw_on) {
+        FastDraw::SetLoadedGenerics(pipeline->LoadedGenerics());
     }
     if (!is_indexed && TryNx2IndirectReset()) {
         submitted = true;
@@ -1509,7 +1535,6 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
     SCOPE_EXIT {
         buffer_cache.Nx2CollectListCopies(false);
     };
-
     const DrawPath path = delta_pipeline && !verify_pipeline ? DrawPath::Delta : DrawPath::Full;
     if (path == DrawPath::Delta) {
         if (Profile::Scope scope{Profile::Zone::Configure}; !pipeline->ConfigureDelta(is_indexed)) {
@@ -1623,9 +1648,11 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& dra
     TraceNormalTarget("submitted", pipeline);
     if (fast_draw_on) {
         NoteResolvedDraw(pipeline, is_indexed, is_indirect, use_generated_indices);
-        const size_t path_index = static_cast<size_t>(path);
-        fast_draw_stats.prepare_ns[path_index] += Profile::Now() - fast_draw_start;
-        ++fast_draw_stats.prepare_draws[path_index];
+        if (measure_prepare) {
+            const size_t path_index = static_cast<size_t>(path);
+            fast_draw_stats.prepare_ns[path_index] += Profile::Now() - fast_draw_start;
+            ++fast_draw_stats.prepare_draws[path_index];
+        }
     }
     static u32 native_capture_count{};
     if (maxwell3d->GetNativeMacroEngine().native_turing &&
@@ -2852,7 +2879,7 @@ void RasterizerVulkan::NoteWriterDeps(const ComputePipeline& pipeline) {
 }
 
 void RasterizerVulkan::SubmitNx2ListCopies() {
-    if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick()) && !scheduler.DeferFlush()) {
+    if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick(), true) && !scheduler.DeferFlush()) {
         VideoCommon::Nx2Profile::FlushOriginTag tag{VideoCommon::Nx2Profile::FlushOrigin::ListCopy};
         scheduler.Flush();
     }
@@ -3130,6 +3157,10 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
             }
         }
     };
+    static thread_local VideoCommon::DeferredPageCaching deferred;
+    const bool defer = VideoCommon::t_deferred_page_caching == nullptr &&
+                       !VideoCommon::GpuSplit::OwnsScheduler();
+    bool gpu_modified{};
     {
         VideoCommon::Nx2DrawStats::LockTimer lock_probe{VideoCommon::Nx2DrawStats::Site::LockCpuWrite};
         const auto lock_start = spikes ? SpikeClock::now() : SpikeClock::time_point{};
@@ -3138,11 +3169,25 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
             lock_wait += SpikeClock::now() - lock_start;
         }
         lock_probe.Acquired();
-        if (buffer_cache.OnCPUWrite(addr, size)) {
-            Tegra::Nx2NoteDeferredCodeWrite(addr, size);
-            finish();
-            return true;
+        if (defer) {
+            VideoCommon::t_deferred_page_caching = &deferred;
         }
+        gpu_modified = buffer_cache.OnCPUWrite(addr, size);
+        if (defer) {
+            VideoCommon::t_deferred_page_caching = nullptr;
+            if (!deferred.Empty()) {
+                device_memory.BeginDeferredCachedUpdates();
+            }
+        }
+    }
+    if (defer && !deferred.Empty()) {
+        deferred.ApplyAll();
+        device_memory.EndDeferredCachedUpdates();
+    }
+    if (gpu_modified) {
+        Tegra::Nx2NoteDeferredCodeWrite(addr, size);
+        finish();
+        return true;
     }
     {
         const auto lock_start = spikes ? SpikeClock::now() : SpikeClock::time_point{};

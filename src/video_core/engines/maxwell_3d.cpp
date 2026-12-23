@@ -499,6 +499,8 @@ std::array<u32, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
     mark_dynamic(MAXWELL3D_REG_INDEX(depth_test_enable), eds1);
     mark_dynamic(MAXWELL3D_REG_INDEX(depth_write_enabled), eds1);
     mark_dynamic(MAXWELL3D_REG_INDEX(depth_test_func), eds1);
+    mark_dynamic(MAXWELL3D_REG_INDEX(viewport_clip_control),
+                 compatible | feature_bit(Feature::DepthClampEnable));
     mark_dynamic(MAXWELL3D_REG_INDEX(depth_bounds_enable), eds1);
     mark_dynamic(MAXWELL3D_REG_INDEX(stencil_enable), eds1);
     mark_dynamic(MAXWELL3D_REG_INDEX(stencil_two_side_enable), eds1);
@@ -563,11 +565,28 @@ bool Maxwell3D::IsFastDrawVertexBuffer(u32 method) {
 
 bool Maxwell3D::IsFastDrawCompatibleChange(u32 method, u32 previous, u32 argument) {
     namespace FastDraw = VideoCommon::Nx2FastDraw;
-    if (!FastDraw::DynamicVertexInput()) {
-        return false;
+    if (method == MAXWELL3D_REG_INDEX(viewport_clip_control)) {
+        if (((previous >> 11) & 7) == ((argument >> 11) & 7)) {
+            return true;
+        }
+        if (!regs.viewport_scale_offset_enabled || !regs.zeta_enable) {
+            return true;
+        }
+        const auto& viewport = regs.viewports[0];
+        const auto [min_depth, max_depth] =
+            std::minmax(viewport.depth_range_near, viewport.depth_range_far);
+        return !(min_depth < max_depth && std::isfinite(min_depth) && std::isfinite(max_depth) &&
+                 (min_depth != 0.0f || max_depth != 1.0f));
     }
     constexpr u32 attributes = MAXWELL3D_REG_INDEX(vertex_attrib_format);
     if (method >= attributes && method < attributes + Regs::NumVertexAttributes) {
+        const u32 index = method - attributes;
+        if ((FastDraw::LoadedGenerics() & (1u << index)) == 0) {
+            return true;
+        }
+        if (!FastDraw::DynamicVertexInput()) {
+            return false;
+        }
         Regs::VertexAttribute before;
         Regs::VertexAttribute after;
         before.hex = previous;
@@ -579,19 +598,49 @@ bool Maxwell3D::IsFastDrawCompatibleChange(u32 method, u32 previous, u32 argumen
         return type_class[static_cast<u32>(before.type.Value())] ==
                type_class[static_cast<u32>(after.type.Value())];
     }
-    if (!FastDraw::DynamicBlendState()) {
+    if (!FastDraw::DynamicVertexInput()) {
         return false;
     }
     constexpr u32 blend_base = MAXWELL3D_REG_INDEX(blend);
     constexpr u32 blend_words = sizeof(regs.blend) / sizeof(u32);
     constexpr u32 per_target_base = MAXWELL3D_REG_INDEX(blend_per_target);
-    constexpr u32 per_target_words = sizeof(regs.blend_per_target) / (sizeof(u32));
-    constexpr u32 per_target_stride = sizeof(regs.blend_per_target[0]) / sizeof(u32);
+    constexpr u32 per_target_stride = (sizeof(regs.blend_per_target[0]) / sizeof(u32));
+    constexpr u32 per_target_words = Regs::NumRenderTargets * per_target_stride;
     const bool in_blend = method >= blend_base && method < blend_base + blend_words;
     const bool in_per_target =
         method >= per_target_base && method < per_target_base + per_target_words;
     const bool is_per_target_enabled = method == MAXWELL3D_REG_INDEX(blend_per_target_enabled);
     if (!in_blend && !in_per_target && !is_per_target_enabled) {
+        return false;
+    }
+    size_t active_attachments = 0;
+    for (size_t i = 0; i < regs.rt.size(); ++i) {
+        if (regs.rt[i].format != Tegra::RenderTargetFormat::NONE) {
+            active_attachments = i + 1;
+        }
+    }
+    if (active_attachments != 0) {
+        if (in_blend) {
+            constexpr u32 enable_word =
+                blend_base + offsetof(Regs::Blend, enable) / sizeof(u32);
+            if (method >= enable_word && method < enable_word + Regs::NumRenderTargets) {
+                if (method - enable_word >= active_attachments) {
+                    return true;
+                }
+            } else if (regs.blend_per_target_enabled != 0) {
+                return true;
+            }
+        } else if (in_per_target) {
+            if (!regs.blend_per_target_enabled) {
+                return true;
+            }
+            const size_t target = (method - per_target_base) / per_target_stride;
+            if (target >= active_attachments) {
+                return true;
+            }
+        }
+    }
+    if (!FastDraw::DynamicBlendState()) {
         return false;
     }
     using Factor = Regs::Blend::Factor;
@@ -1157,9 +1206,11 @@ size_t Maxwell3D::CallStateMethodRun(const u64* entry, size_t max_words, bool ta
                 if (fast_draw && previous != value) [[unlikely]] {
                     const u32 required = fast_table[method];
                     const u32 required_features = required & ~kFastDrawCompatible;
+                    const bool needs_features = (required & kFastDrawCompatible) == 0;
                     bool allowed = required != 0 &&
-                                   (required_features & active_features) == required_features;
-                    if (allowed && (required & kFastDrawCompatible) != 0) {
+                                   (!needs_features ||
+                                    (required_features & active_features) == required_features);
+                    if (allowed && !needs_features) {
                         allowed = IsFastDrawCompatibleChange(method, previous, value);
                     }
                     if (!allowed) {

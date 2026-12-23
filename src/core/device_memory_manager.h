@@ -169,6 +169,13 @@ public:
 
     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
 
+    void BeginDeferredCachedUpdates() {
+        deferred_cached_updates.fetch_add(1, std::memory_order_relaxed);
+    }
+    void EndDeferredCachedUpdates() {
+        deferred_cached_updates.fetch_sub(1, std::memory_order_release);
+    }
+
     void ArmReadTraps(DAddr addr, size_t size);
 
 private:
@@ -297,6 +304,7 @@ private:
     std::unique_ptr<CachedPages> cached_pages;
     Common::RangeMutex counter_guard;
     std::shared_mutex mapping_guard;
+    std::atomic<u32> deferred_cached_updates{};
 
 };
 

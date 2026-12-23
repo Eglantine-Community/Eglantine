@@ -1197,7 +1197,9 @@ constexpr u32 MAX_FRAME_GEN_MULTIPLIER = 4;
 
 [[nodiscard]] size_t FrameGenMaxGenerations();
 
-bool GetDebugKnobAt(u8 i);
+inline bool GetDebugKnobAt(u8 i) {
+    return (values.debug_knobs.GetValue() & (1 << (i & 0xF))) != 0;
+}
 
 void UpdateGPUAccuracy();
 bool IsGPULevelHigh();

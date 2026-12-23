@@ -701,10 +701,10 @@ public:
     [[nodiscard]] std::string Describe(u64 device_address) const;
 
     void OnWrite(u64 device_address, u32 value) {
-        Note(device_address, value, Event::Written);
         if (count.load(std::memory_order_acquire) == 0) {
             return;
         }
+        Note(device_address, value, Event::Written);
         bool latched = false;
         {
             std::scoped_lock lk{mutex};

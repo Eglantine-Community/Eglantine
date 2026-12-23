@@ -1850,7 +1850,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         if (cache_resolution) {
             const u64 mixed = descriptor.raw[0] ^ (descriptor.raw[1] >> 5) ^
                               (descriptor.raw[2] >> 17) ^ descriptor.raw[3];
-            const size_t slot = (mixed ^ (mixed >> 32)) & 255;
+            const size_t slot = (mixed ^ (mixed >> 32)) & 1023;
             resolved = &channel_state->resolved_image_entries[slot];
             if (resolved->id && resolved->memory_id == resolved_memory &&
                 resolved->map_serial == resolved_map && resolved->raw[0] == descriptor.raw[0] &&
@@ -1867,7 +1867,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
             if (!reuse_validity || compute) {
                 return IsValidEntry(*gpu_memory, descriptor);
             }
-            const size_t slot = ((descriptor.raw[1] >> 5) ^ descriptor.raw[2]) & 63;
+            const size_t slot = ((descriptor.raw[1] >> 5) ^ descriptor.raw[2]) & 255;
             auto& cached = channel_state->valid_image_entries[slot];
             const size_t memory_id = gpu_memory->GetID();
             const u64 map_serial = gpu_memory->GetMapSerial();
@@ -4309,6 +4309,26 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             copied_whole = true;
             break;
         }
+    }
+    // Adapted from https://github.com/zortos293/Lichii/commit/6bb6eb4bd8d32b3e995f62b0b4bab41891b82276
+    if (!can_rescale && !copied_whole && new_info.num_samples == 1 &&
+        new_info.type == ImageType::e2D) {
+        std::vector<u8> written(
+            static_cast<size_t>(new_info.resources.levels * new_info.resources.layers));
+        for (const JoinCopy& copy : join_copies_to_do) {
+            const Image& overlap = slot_images[copy.id];
+            if (copy.is_alias || True(overlap.flags & ImageFlagBits::CpuModified) ||
+                False(overlap.flags & ImageFlagBits::GpuModified) ||
+                overlap.info.type != ImageType::e2D || overlap.info.num_samples != 1 ||
+                overlap.info.resources.levels > new_info.resources.levels) {
+                continue;
+            }
+            const SubresourceBase base = new_image.TryFindBase(overlap.gpu_addr).value();
+            MarkSubresourcesWrittenWhole(
+                new_image, overlap,
+                MakeShrinkImageCopies(new_info, overlap.info, base, 1, 0), written);
+        }
+        copied_whole = std::ranges::all_of(written, [](u8 whole) { return whole != 0; });
     }
     const auto stale_guest_bytes = [&] {
         static constexpr bool enabled = true;

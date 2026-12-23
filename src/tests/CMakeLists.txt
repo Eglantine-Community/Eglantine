@@ -22,6 +22,8 @@ add_executable(tests
     core/kernel_finish_termination.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
+    video_core/readback_batch.cpp
+    video_core/kepler_upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
@@ -41,6 +43,7 @@ add_executable(tests
     video_core/split_write_tracker.cpp
     video_core/list_writer_trace.cpp
     video_core/list_copy_demand.cpp
+    video_core/list_page_copy.cpp
     video_core/buffer_dependency_trace.cpp
     video_core/nx2_written_pages.cpp
     video_core/frame_dump_schedule.cpp
@@ -107,6 +110,9 @@ add_executable(tests
     video_core/resource_trace.cpp
     video_core/framebuffer_limits.cpp
     video_core/texture_alias_ticks.cpp
+    video_core/buffer_lru_tick.cpp
+    video_core/join_whole_copy.cpp
+    video_core/fermi_2d_blit.cpp
     video_core/padded_square.cpp
     video_core/blit_dither.cpp
     video_core/texture_handles.cpp
@@ -139,6 +145,8 @@ add_executable(tests
     video_core/vertex_repack.cpp
     video_core/virtual_range_cache.cpp
     video_core/query_copy.cpp
+    video_core/query_stream.cpp
+    video_core/query_flush_race.cpp
     video_core/texture_readback.cpp
     video_core/ampere_lowering.cpp
     video_core/ampere_direct.cpp

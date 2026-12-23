@@ -176,6 +176,10 @@ public:
     [[nodiscard]] bool IsMeshPipeline() const noexcept {
         return stage_infos[0].is_task || stage_infos[0].is_mesh;
     }
+
+    [[nodiscard]] u32 LoadedGenerics() const noexcept {
+        return loaded_generics;
+    }
     [[nodiscard]] bool Nx2MayWriteMemory() const noexcept;
 
     [[nodiscard]] bool IsEmulatedMesh() const noexcept {
@@ -300,6 +304,7 @@ public:
         return delta_handle_words_ready;
     }
 
+    bool TakeDeltaStateFrom(const GraphicsPipeline& other);
     bool ConfigureDelta(bool is_indexed);
 
     void CaptureNextDelta(bool verify) noexcept {
@@ -445,6 +450,7 @@ private:
     std::vector<VideoCommon::SamplerId> delta_samplers;
     std::vector<VideoCommon::ImageViewInOut> delta_draw_views;
     bool has_render_area_push_constants{};
+    u32 loaded_generics{~0u};
 
     std::shared_ptr<const PipelineLayouts> layouts;
     VkDescriptorSetLayout descriptor_set_layout{};

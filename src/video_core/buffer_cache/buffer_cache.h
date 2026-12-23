@@ -24,6 +24,7 @@
 #include "common/range_sets.inc"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/download_coalesce.h"
+#include "video_core/buffer_cache/readback_batch.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/buffer_bytes_equal.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
@@ -132,11 +133,11 @@ void BufferCache<P>::TickFrame() {
         std::scoped_lock lock{nx2_list_mutex};
         const auto& stats = nx2_list_copy_stats;
         LOG_INFO(HW_GPU,
-                 "Command page copies last 600 frames: {} copies {} KiB, {} replaced unread; "
-                 "reads {} copied {} synced {} missed {} waited; {} pages {} retired; "
-                 "{} demand skipped {} promoted",
-                 stats.copies, stats.bytes >> 10, stats.replaced_unread, stats.copied,
-                 stats.synced, stats.misses, stats.waits, nx2_list_pages.size(),
+                 "Command page copies last 600 frames: {} copies {} KiB, {} replaced unread, "
+                 "{} superseded; reads {} copied {} synced {} missed {} waited; {} pages {} "
+                 "retired; {} demand skipped {} promoted",
+                 stats.copies, stats.bytes >> 10, stats.replaced_unread, stats.superseded,
+                 stats.copied, stats.synced, stats.misses, stats.waits, nx2_list_pages.size(),
                  nx2_retired_list_copies.size(), stats.demand_skipped, stats.demand_promoted);
         nx2_list_copy_stats = {};
     }
@@ -416,12 +417,19 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
         return;
     }
     auto download_staging = runtime.DownloadStagingBuffer(total_size_bytes);
-    for (Download& download : downloads) {
-        download.copy.dst_offset += download_staging.offset;
-        Buffer& buffer = slot_buffers[download.buffer_id];
-        buffer.MarkUsage(download.copy.src_offset, download.copy.size);
-        runtime.CopyBuffer(download_staging.buffer, buffer, std::span{&download.copy, 1}, true);
-    }
+    boost::container::small_vector<BufferCopy, 16> buffer_copies;
+    ForEachReadbackBatch(std::span{downloads}, &Download::buffer_id,
+                         [&](BufferId buffer_id, std::span<Download> batch) {
+                             Buffer& buffer = slot_buffers[buffer_id];
+                             buffer_copies.clear();
+                             for (Download& download : batch) {
+                                 download.copy.dst_offset += download_staging.offset;
+                                 buffer.MarkUsage(download.copy.src_offset, download.copy.size);
+                                 buffer_copies.push_back(download.copy);
+                             }
+                             runtime.CopyBuffer(download_staging.buffer, buffer, buffer_copies,
+                                                true);
+                         });
     runtime.Finish();
     const u8* const mapped_memory = download_staging.mapped_span.data();
     for (const Download& download : downloads) {
@@ -1632,7 +1640,25 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     bool gpu_modified = false;
     const auto is_gpu_modified = [&] {
         if (!reuse_gpu_query || !gpu_query_valid) {
-            gpu_modified = memory_tracker.IsRegionGpuModified(device_addr, size);
+            const u64 map_serial = gpu_memory != nullptr ? gpu_memory->GetMapSerial() : 0;
+            const u64 gpu_epoch = memory_tracker.GpuEpoch();
+            UniformGpuCheck& cached = uniform_gpu_check[stage][index];
+            if (cached.valid && cached.channel == channel_state &&
+                cached.device_addr == device_addr && cached.size == size &&
+                cached.map_serial == map_serial && cached.gpu_epoch == gpu_epoch) {
+                gpu_modified = cached.modified;
+            } else {
+                gpu_modified = memory_tracker.IsRegionGpuModified(device_addr, size);
+                cached = {
+                    .channel = channel_state,
+                    .device_addr = device_addr,
+                    .map_serial = map_serial,
+                    .gpu_epoch = gpu_epoch,
+                    .size = size,
+                    .modified = gpu_modified,
+                    .valid = true,
+                };
+            }
             gpu_query_valid = true;
         }
         return gpu_modified;
@@ -1651,6 +1677,10 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         const char* v = std::getenv("EDEN_NX2_BANK_REUPLOAD");
         return v != nullptr ? v[0] : '1';
     }();
+    const bool bank_candidate = has_host_buffer && size != 0 && gpu_memory != nullptr &&
+                                gpu_memory->UsesNativeTiling() &&
+                                ((*channel_state->uniform_buffer_sizes)[stage][index] == 0x10000 ||
+                                 bank_mode == '3');
     if constexpr (requires { runtime.CanImportHostMemory(); }) {
         static const bool import_start = [this] {
             const char* const value = std::getenv("EDEN_NX2_HOST_IMPORT");
@@ -1662,8 +1692,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             }
             return false;
         }();
-        if (has_host_buffer && size != 0 && gpu_memory != nullptr &&
-            gpu_memory->UsesNativeTiling() &&
+        if (bank_candidate &&
             (*channel_state->uniform_buffer_sizes)[stage][index] == 0x10000 &&
             VideoCommon::Nx2Knob::Live(import_start, VideoCommon::Nx2Knob::HostImport) &&
             runtime.CanImportHostMemory() && !Nx2Knob::FreshBuffersOn() && !is_gpu_modified()) {
@@ -1711,10 +1740,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             (host_ptr == nullptr ? no_span : no_import).fetch_add(1, std::memory_order_relaxed);
         }
     }
-    static constexpr bool compare_dirty_banks = true;
-    if (bank_mode != '0' && has_host_buffer && size != 0 && gpu_memory != nullptr &&
-        gpu_memory->UsesNativeTiling() &&
-        (bank_mode == '3' || (*channel_state->uniform_buffer_sizes)[stage][index] == 0x10000)) {
+    if (bank_candidate && bank_mode != '0') {
         static const bool once_per_frame =
             bank_mode != '2' && bank_mode != '3' &&
             Nx2Perf::On(Nx2Perf::Opt::BankOncePerFrame);
@@ -1803,6 +1829,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                         const u32 all_pages = page_count >= 32 ? ~u32{0}
                                                                : (u32{1} << page_count) - 1;
                         equal = (shadow->initialized_mask & all_pages) == all_pages &&
+                                !memory_tracker.IsRegionCpuModified(device_addr, check_size) &&
                                 BufferBytesEqual(shadow_bytes.data(), base_ptr, check_size);
                     }
                     if (!equal) {
@@ -1825,8 +1852,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                             const bool already_cpu_modified =
                                 memory_tracker.IsRegionCpuModified(cur_addr, chunk_size);
                             u8* const shadow_dst = shadow_bytes.data() + offset_in_bank;
-                            if (!page_initialized || (!compare_dirty_banks && already_cpu_modified) ||
-                                !BufferBytesEqual(shadow_dst, ptr, chunk_size)) {
+                            const bool changed =
+                                !page_initialized ||
+                                (!already_cpu_modified &&
+                                 !BufferBytesEqual(shadow_dst, ptr, chunk_size));
+                            if (changed) {
                                 if (check_late && page_initialized && !already_cpu_modified)
                                     [[unlikely]] {
                                     static std::atomic<u64> late_changes{};
@@ -2705,7 +2735,7 @@ void BufferCache<P>::Nx2NoteListWrite(BufferId buffer_id, DAddr device_addr, u64
 }
 
 template <class P>
-bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
+bool BufferCache<P>::Nx2CopyListPages(u64 tick, bool batch_compute) {
     if constexpr (IS_OPENGL) {
         return false;
     } else {
@@ -2714,6 +2744,16 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
         }
         std::ranges::sort(nx2_list_copy_requests, {}, &std::pair<BufferId, DAddr>::second);
         constexpr DAddr page_size = DAddr{1} << Tegra::Nx2WrittenPageBits;
+        using ListCopy = Nx2ListPageCopy<decltype(std::declval<Nx2Staging>().buffer)>;
+        constexpr bool has_batch = requires { runtime.CanBatchListPageCopies(); };
+        bool batch = false;
+        std::vector<ListCopy> copies;
+        if constexpr (has_batch) {
+            batch = batch_compute && runtime.CanBatchListPageCopies();
+            if (batch) {
+                copies.reserve(nx2_list_copy_requests.size());
+            }
+        }
         bool recorded = false;
         for (size_t i = 0; i < nx2_list_copy_requests.size(); ++i) {
             const DAddr page = nx2_list_copy_requests[i].second;
@@ -2744,11 +2784,19 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
                 continue;
             }
             std::optional<Nx2Staging> open_copy;
-            if (!nx2_writer_trace) {
+            Nx2ListPage* page_state = nullptr;
+            bool replaces = false;
+            {
                 std::scoped_lock lock{nx2_list_mutex};
                 const auto it = nx2_list_pages.find(page);
-                if (it != nx2_list_pages.end() && it->second.copy && it->second.copy_tick == tick) {
-                    open_copy = it->second.copy;
+                if (it != nx2_list_pages.end()) {
+                    page_state = &it->second;
+                    if (!nx2_writer_trace && page_state->copy &&
+                        page_state->copy_tick == tick) {
+                        open_copy = page_state->copy;
+                        replaces = begin - page <= page_state->copy_begin &&
+                                   end - page >= page_state->copy_end;
+                    }
                 }
             }
             const Nx2Staging staging =
@@ -2759,10 +2807,23 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
                 .size = end - begin,
             };
             buffer.MarkUsage(copy.src_offset, copy.size);
-            runtime.CopyBuffer(staging.buffer, buffer, std::span{&copy, 1}, true);
+            if (!recorded) {
+                runtime.PreCopyBarrier();
+            }
+            if constexpr (has_batch) {
+                if (batch) {
+                    if (const auto src = buffer.Handle(); src && staging.buffer) {
+                        copies.push_back({src, staging.buffer, copy,
+                                          page_state ? &page_state->record : nullptr, replaces});
+                    }
+                }
+            }
+            if (!batch) {
+                runtime.CopyBuffer(staging.buffer, buffer, std::span{&copy, 1}, false);
+            }
             recorded = true;
             std::scoped_lock lock{nx2_list_mutex};
-            Nx2ListPage& entry = nx2_list_pages[page];
+            Nx2ListPage& entry = page_state ? *page_state : nx2_list_pages[page];
             if (nx2_list_copy_log) {
                 ++nx2_list_copy_stats.copies;
                 nx2_list_copy_stats.bytes += copy.size;
@@ -2787,6 +2848,23 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
             entry.copy_time = Nx2Profile::Enabled() ? Nx2Profile::Now() : 0;
             entry.copy_begin = static_cast<u32>(begin - page);
             entry.copy_end = static_cast<u32>(end - page);
+            if constexpr (has_batch) {
+                if (!batch) {
+                    entry.record = {};
+                }
+            }
+        }
+        if (recorded) {
+            if constexpr (has_batch) {
+                if (batch) {
+                    const u64 superseded = runtime.CopyListPageBatch(std::move(copies));
+                    if (nx2_list_copy_log) {
+                        std::scoped_lock lock{nx2_list_mutex};
+                        nx2_list_copy_stats.superseded += superseded;
+                    }
+                }
+            }
+            runtime.PostCopyBarrier();
         }
         nx2_list_copy_requests.clear();
         std::erase_if(nx2_retired_list_copies, [this](auto& retired) {
@@ -3204,6 +3282,8 @@ void BufferCache<P>::ChangeRegister(BufferId buffer_id) {
         buffer_bytes += Common::AlignUp(size, 1024);
         total_used_memory += Common::AlignUp(size, 1024);
         buffer.setLRUID(lru_cache.Insert(buffer_id, frame_tick));
+        // Ported from https://github.com/zortos293/Lichii/commit/91f2160c8536fd1c1620ddac4887feaca5a7b2fc
+        buffer.setLruTick(frame_tick);
     } else {
         buffer_bytes -= Common::AlignUp(size, 1024);
         total_used_memory -= Common::AlignUp(size, 1024);
@@ -3644,12 +3724,19 @@ void BufferCache<P>::DownloadBuffersMemory(std::span<const BufferId> buffer_ids)
         return;
     }
     auto download_staging = runtime.DownloadStagingBuffer(total_size_bytes);
-    for (Download& download : downloads) {
-        download.copy.dst_offset += download_staging.offset;
-        Buffer& buffer = slot_buffers[download.buffer_id];
-        buffer.MarkUsage(download.copy.src_offset, download.copy.size);
-        runtime.CopyBuffer(download_staging.buffer, buffer, std::span{&download.copy, 1}, true);
-    }
+    boost::container::small_vector<BufferCopy, 16> buffer_copies;
+    ForEachReadbackBatch(std::span{downloads}, &Download::buffer_id,
+                         [&](BufferId buffer_id, std::span<Download> batch) {
+                             Buffer& buffer = slot_buffers[buffer_id];
+                             buffer_copies.clear();
+                             for (Download& download : batch) {
+                                 download.copy.dst_offset += download_staging.offset;
+                                 buffer.MarkUsage(download.copy.src_offset, download.copy.size);
+                                 buffer_copies.push_back(download.copy);
+                             }
+                             runtime.CopyBuffer(download_staging.buffer, buffer, buffer_copies,
+                                                true);
+                         });
     runtime.Finish();
     const u8* const mapped_memory = download_staging.mapped_span.data();
     for (const Download& download : downloads) {
