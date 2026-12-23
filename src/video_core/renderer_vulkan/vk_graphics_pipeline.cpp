@@ -642,6 +642,10 @@ GraphicsPipeline::GraphicsPipeline(
             handle_caches[stage].resize(info->handle_programs.size());
             delta_handle_program_values[stage].resize(info->handle_programs.size());
         }
+        delta_handle_program_views[stage].resize(info->handle_programs.size(),
+                                                 InvalidDeltaHandleSlot);
+        delta_handle_program_samplers[stage].resize(info->handle_programs.size(),
+                                                    InvalidDeltaHandleSlot);
         enabled_uniform_buffer_masks[stage] = info->constant_buffer_mask;
         std::ranges::copy(info->constant_buffer_used_sizes, uniform_buffer_sizes[stage].begin());
         num_image_elements += Shader::NumDescriptors(info->texture_buffer_descriptors);
@@ -1243,6 +1247,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                           device.GetStorageBufferAlignment(), index);
                 if (cacheable && desc.handle_program < delta_handle_program_values[stage].size()) {
                     delta_handle_program_values[stage][desc.handle_program] = raw;
+                    delta_handle_program_views[stage][desc.handle_program] = view_index;
+                    delta_handle_program_samplers[stage][desc.handle_program] = sampler_index;
                 }
                 return TexturePair(raw, via_header_index);
             }
@@ -1850,6 +1856,7 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
         return value == nullptr || value[0] != '0';
     }();
     delta_handle_refresh.clear();
+    delta_program_refresh.clear();
     if (memory.GetNativeSyncpointShim() != delta_handle_shim) {
         return false;
     }
@@ -1862,6 +1869,7 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
             if (!refresh_enabled || word.view_index == InvalidDeltaHandleSlot ||
                 delta_handle_refresh.size() >= MaxDeltaHandleRefresh) {
                 delta_handle_refresh.clear();
+                delta_program_refresh.clear();
                 return false;
             }
             delta_handle_refresh.push_back(static_cast<u16>(i));
@@ -1881,13 +1889,32 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
             if (program >= info.handle_programs.size() || program >= handle_caches[stage].size() ||
                 program >= delta_handle_program_values[stage].size()) {
                 delta_handle_refresh.clear();
+                delta_program_refresh.clear();
                 return false;
             }
             const u32 raw = handle_caches[stage][program].Evaluate(
                 info, program, memory, cbuf_address, device.GetStorageBufferAlignment(), 0);
             if (raw != delta_handle_program_values[stage][program]) {
-                delta_handle_refresh.clear();
-                return false;
+                const u16 view_index = program < delta_handle_program_views[stage].size()
+                                           ? delta_handle_program_views[stage][program]
+                                           : InvalidDeltaHandleSlot;
+                const u16 sampler_index = program < delta_handle_program_samplers[stage].size()
+                                              ? delta_handle_program_samplers[stage][program]
+                                              : InvalidDeltaHandleSlot;
+                if (!refresh_enabled || view_index == InvalidDeltaHandleSlot ||
+                    view_index >= delta_views.size() ||
+                    delta_program_refresh.size() >= MaxDeltaHandleRefresh) {
+                    delta_handle_refresh.clear();
+                    delta_program_refresh.clear();
+                    return false;
+                }
+                delta_program_refresh.push_back({
+                    .value = raw,
+                    .view_index = view_index,
+                    .sampler_index = sampler_index,
+                    .stage = static_cast<u16>(stage),
+                    .program = static_cast<u16>(program),
+                });
             }
         }
     }
@@ -1895,7 +1922,7 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
 }
 
 bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
-    if (delta_handle_refresh.empty()) {
+    if (delta_handle_refresh.empty() && delta_program_refresh.empty()) {
         return true;
     }
     boost::container::small_vector<VideoCommon::ImageViewInOut, MaxDeltaHandleRefresh> changed;
@@ -1904,6 +1931,30 @@ bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
         samplers;
     std::array<u32, MaxDeltaHandleRefresh> values{};
     const bool prepared = [&]() -> bool {
+        const auto add_refresh = [&](u32 value, u16 view_index, u16 sampler_index) {
+            if (view_index >= delta_views.size()) {
+                return false;
+            }
+            const auto [tic, tsc] = TexturePair(value, delta_via_header_index);
+            const VideoCommon::ImageViewInOut& view = delta_views[view_index];
+            if (view.index != tic) {
+                VideoCommon::ImageViewInOut next = view;
+                next.index = tic;
+                next.id = {};
+                changed.push_back(next);
+                changed_indices.push_back(view_index);
+            }
+            if (sampler_index != InvalidDeltaHandleSlot) {
+                if (sampler_index >= delta_samplers.size()) {
+                    return false;
+                }
+                const VideoCommon::SamplerId sampler = texture_cache.GetSamplerId(tsc, false);
+                if (sampler != delta_samplers[sampler_index]) {
+                    samplers.emplace_back(sampler_index, sampler);
+                }
+            }
+            return true;
+        };
         for (size_t i = 0; i < delta_handle_refresh.size(); ++i) {
             const DeltaHandleWord& word = delta_handle_words[delta_handle_refresh[i]];
             const u8* const ptr = gpu_memory->GetPointer(word.address);
@@ -1911,26 +1962,13 @@ bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
                 return false;
             }
             std::memcpy(&values[i], ptr, sizeof(u32));
-            if (word.view_index >= delta_views.size()) {
+            if (!add_refresh(values[i], word.view_index, word.sampler_index)) {
                 return false;
             }
-            const auto [tic, tsc] = TexturePair(values[i], delta_via_header_index);
-            const VideoCommon::ImageViewInOut& view = delta_views[word.view_index];
-            if (view.index != tic) {
-                VideoCommon::ImageViewInOut next = view;
-                next.index = tic;
-                next.id = {};
-                changed.push_back(next);
-                changed_indices.push_back(word.view_index);
-            }
-            if (word.sampler_index != InvalidDeltaHandleSlot) {
-                if (word.sampler_index >= delta_samplers.size()) {
-                    return false;
-                }
-                const VideoCommon::SamplerId sampler = texture_cache.GetSamplerId(tsc, false);
-                if (sampler != delta_samplers[word.sampler_index]) {
-                    samplers.emplace_back(word.sampler_index, sampler);
-                }
+        }
+        for (const PendingHandleProgramRefresh& entry : delta_program_refresh) {
+            if (!add_refresh(entry.value, entry.view_index, entry.sampler_index)) {
+                return false;
             }
         }
         if (!changed.empty()) {
@@ -1943,6 +1981,7 @@ bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
     }();
     if (!prepared) {
         delta_handle_refresh.clear();
+        delta_program_refresh.clear();
         return false;
     }
     for (size_t i = 0; i < changed.size(); ++i) {
@@ -1954,7 +1993,11 @@ bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
     for (size_t i = 0; i < delta_handle_refresh.size(); ++i) {
         delta_handle_words[delta_handle_refresh[i]].value = values[i];
     }
+    for (const PendingHandleProgramRefresh& entry : delta_program_refresh) {
+        delta_handle_program_values[entry.stage][entry.program] = entry.value;
+    }
     delta_handle_refresh.clear();
+    delta_program_refresh.clear();
     return true;
 }
 
@@ -2041,6 +2084,9 @@ bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
     delta_handle_shim = other.delta_handle_shim;
     delta_handle_programs = other.delta_handle_programs;
     delta_handle_program_values = other.delta_handle_program_values;
+    delta_handle_program_views = other.delta_handle_program_views;
+    delta_handle_program_samplers = other.delta_handle_program_samplers;
+    delta_program_refresh.clear();
     delta_views_valid = true;
     capture_delta = false;
     verify_delta = false;

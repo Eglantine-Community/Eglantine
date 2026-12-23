@@ -304,7 +304,7 @@ public:
         return delta_handle_words_ready;
     }
     [[nodiscard]] bool HasPendingHandleRefresh() const noexcept {
-        return !delta_handle_refresh.empty();
+        return !delta_handle_refresh.empty() || !delta_program_refresh.empty();
     }
     bool ApplyDeltaHandleRefresh();
     [[nodiscard]] bool CanReuseOwnDeltaState(u32* reject = nullptr) noexcept;
@@ -455,6 +455,16 @@ private:
     std::vector<u16> delta_handle_refresh;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_programs;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_program_values;
+    std::array<std::vector<u16>, NUM_STAGES> delta_handle_program_views;
+    std::array<std::vector<u16>, NUM_STAGES> delta_handle_program_samplers;
+    struct PendingHandleProgramRefresh {
+        u32 value{};
+        u16 view_index{};
+        u16 sampler_index{};
+        u16 stage{};
+        u16 program{};
+    };
+    std::vector<PendingHandleProgramRefresh> delta_program_refresh;
     bool delta_handle_words_ready{};
     bool delta_via_header_index{};
     bool delta_blacklist_images{};
