@@ -2284,6 +2284,15 @@ VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
     u64 size = 256;
     VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
     const u8* source = nullptr;
+    Common::ScratchBuffer<u8> split_bytes;
+    const auto find_view = [&](u64 at, u64 length) -> VkBufferView {
+        for (const TexelView& entry : texel_views) {
+            if (entry.address == at && entry.size == length && entry.format == format) {
+                return entry.view;
+            }
+        }
+        return VK_NULL_HANDLE;
+    };
     if (texture != nullptr) {
         const VC::TextureDesc& desc = texture->desc;
         const u64 bytes =
@@ -2292,6 +2301,12 @@ VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
         if (const auto it = impl.pools.find(desc.pool_serial); it != impl.pools.end() && bytes != 0) {
             const u64 guest = it->second->address + desc.pool_offset;
             source = impl.GuestPointer(guest, bytes);
+            if (source == nullptr) {
+                if (const VkBufferView view = find_view(guest, bytes); view != VK_NULL_HANDLE) {
+                    return view;
+                }
+                source = impl.GuestBytes(*it->second, desc.pool_offset, bytes, split_bytes);
+            }
             if (source != nullptr) {
                 address = guest;
                 size = bytes;
@@ -2301,10 +2316,8 @@ VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
             NoteFallback(true, DescReason::TexelBuffer);
         }
     }
-    for (const TexelView& entry : texel_views) {
-        if (entry.address == address && entry.size == size && entry.format == format) {
-            return entry.view;
-        }
+    if (const VkBufferView view = find_view(address, size); view != VK_NULL_HANDLE) {
+        return view;
     }
     u8* pointer = nullptr;
     const BufferRef copy = AllocArena(size, 256, &pointer);
