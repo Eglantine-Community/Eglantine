@@ -956,7 +956,11 @@ GraphicsPipeline::GraphicsPipeline(
         shader_notify->MarkShaderBuilding();
     }
     if (worker_thread) {
-        worker_thread->QueueWork([this] { RunBuild(); });
+        build_task_done = false;
+        worker_thread->QueueWork([this] {
+            RunBuild();
+            build_task_done.store(true, std::memory_order::release);
+        });
     } else {
         RunBuild();
     }
@@ -2676,14 +2680,14 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                       uses_render_area = render_area.uses_render_area,
                       render_area_data = render_area.words](vk::CommandBuffer cmdbuf) {
         const VkPipeline host_pipeline = Handle();
-        if (!host_pipeline) {
-            scheduler.SetGraphicsPipelineMissing(true);
-            return;
-        }
         if (bind_descriptor_buffer) {
             const VkDescriptorBufferBindingInfoEXT binding_info{
                 descriptor_buffer_ring.BindingInfo(descriptor_buffer_chunk)};
             cmdbuf.BindDescriptorBuffersEXT(binding_info);
+        }
+        if (!host_pipeline) {
+            scheduler.SetGraphicsPipelineMissing(true);
+            return;
         }
         if (bind_pipeline) {
             scheduler.SetGraphicsPipelineMissing(false);
@@ -3073,6 +3077,16 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
     }
     if (device.IsExtProvokingVertexSupported()) {
         provoking_vertex.pNext = std::exchange(rasterization_ci.pNext, &provoking_vertex);
+    }
+    VkPipelineRasterizationDepthClipStateCreateInfoEXT depth_clip{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .flags = 0,
+        .depthClipEnable =
+            static_cast<VkBool32>(dynamic.depth_clip_disabled == 0 ? VK_TRUE : VK_FALSE),
+    };
+    if (device.IsExtDepthClipEnableSupported()) {
+        depth_clip.pNext = std::exchange(rasterization_ci.pNext, &depth_clip);
     }
 
     const bool supports_alpha_output = fragment_has_color0_output;

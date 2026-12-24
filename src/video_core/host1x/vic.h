@@ -615,6 +615,7 @@ private:
     VicRegisters regs{};
 
     Common::ScratchBuffer<u8> swizzle_scratch;
+    Common::ScratchBuffer<u8> chroma_swizzle_scratch;
     Common::ScratchBuffer<Tegra::Host1x::Pixel> output_surface;
     Common::ScratchBuffer<Tegra::Host1x::Pixel> slot_surface;
     Common::ScratchBuffer<u8> luma_scratch;

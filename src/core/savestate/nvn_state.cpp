@@ -1037,7 +1037,7 @@ Result LoadMissing(Core::System& system, const LoadContext& ctx) {
         return Result::Success;
     }
     LOG_ERROR(Core, "Save state: the state has no NVNH section (written with the emulated GPU "
-                    "path, or by a build that did not save the VTX-HLE), but the VTX-HLE (NVN) "
+                    "path, or by a build that did not save the NVN path), but the NVN (VTX-HLE) "
                     "graphics path runs now");
     return Result::Unsupported;
 }

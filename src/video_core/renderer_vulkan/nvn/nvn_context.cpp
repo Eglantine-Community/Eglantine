@@ -74,26 +74,15 @@ public:
             render_pass = CreatePresentRenderPass(device, format);
             render_pass_format = format;
         }
-        const bool storage = PresentFrameNeedsStorage(
-            VideoCore::Upscaler::Effective() == Settings::Upscaler::Dlaa,
-            Settings::values.frame_gen.GetValue(), Settings::values.frame_gen_type.GetValue());
-        Frame* frame = present_manager.GetRenderFrame();
-        if (!frame->image || frame->format != format || frame->width != layout.width ||
-            frame->height != layout.height || present_manager.NeedsStorage(frame, storage)) {
-            try {
-                present_manager.RecreateFrame(frame, layout.width, layout.height, format, format,
-                                              *render_pass, storage, allocator);
-            } catch (...) {
-                frame->width = 0;
-                present_manager.ReturnFrame(frame);
-                throw;
-            }
-            if (allocator != nullptr &&
-                std::ranges::find(owned_frames, frame) == owned_frames.end()) {
-                owned_frames.push_back(frame);
-            }
+        return PrepareFrame(present_manager.GetRenderFrame());
+    }
+
+    Frame* TryAcquireFrame() override {
+        if (present_manager.FrameFormat() != render_pass_format) {
+            return nullptr;
         }
-        return frame;
+        Frame* const frame = present_manager.TryGetRenderFrame();
+        return frame != nullptr ? PrepareFrame(frame) : nullptr;
     }
 
     void ReleaseFrame(Frame* frame) override {
@@ -147,6 +136,34 @@ public:
     }
 
 private:
+    Frame* PrepareFrame(Frame* frame) {
+        const bool storage = PresentFrameNeedsStorage(
+            VideoCore::Upscaler::Effective() == Settings::Upscaler::Dlaa,
+            Settings::values.frame_gen.GetValue(), Settings::values.frame_gen_type.GetValue());
+        frame->light_frame_arrival = {};
+        frame->is_generated = false;
+        frame->generation_index = 0;
+        frame->generation_count = 0;
+        if (!frame->image || frame->format != render_pass_format ||
+            frame->width != frame_layout.width || frame->height != frame_layout.height ||
+            present_manager.NeedsStorage(frame, storage)) {
+            try {
+                present_manager.RecreateFrame(frame, frame_layout.width, frame_layout.height,
+                                              render_pass_format, render_pass_format, *render_pass,
+                                              storage, allocator);
+            } catch (...) {
+                frame->width = 0;
+                present_manager.ReturnFrame(frame);
+                throw;
+            }
+            if (allocator != nullptr &&
+                std::ranges::find(owned_frames, frame) == owned_frames.end()) {
+                owned_frames.push_back(frame);
+            }
+        }
+        return frame;
+    }
+
     const Device& device;
     PresentManager& present_manager;
     Core::Frontend::EmuWindow& window;
@@ -202,6 +219,15 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     if (const char* no_import = std::getenv("EDEN_NX2_NVN_NO_HOST_IMPORT");
         no_import != nullptr && no_import[0] != '0') {
         options.allow_host_import = false;
+    }
+    if (const char* value = std::getenv("EDEN_NX2_NVN_ASYNC_SUBMIT")) {
+        async_submit = value[0] != '0';
+    }
+    if (const char* value = std::getenv("EDEN_NX2_NVN_ASYNC_RELEASE")) {
+        async_release = value[0] != '0';
+    }
+    if (const char* value = std::getenv("EDEN_NX2_NVN_EARLY_IDLE_US")) {
+        early_idle_us = std::strtoull(value, nullptr, 10);
     }
     vma = device.CreateThreadSafeAllocator();
     allocator = std::make_unique<MemoryAllocator>(device, vma);
@@ -392,6 +418,9 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
         Common::SetCurrentThreadName("NvnReplay");
         CommandStream stream{dld};
         ReplayMain();
+        if (replay_core_reserved) {
+            Common::ReserveReplayCore(false);
+        }
     });
     if (options.background_backing) {
         backing_thread = std::thread([this] {
@@ -780,6 +809,8 @@ Context::Impl::~Impl() {
     window_filter = {};
     area_filter = {};
     aligned_area_filter = {};
+    bicubic_reduction_filter = {};
+    present_chain.reset();
 
     final_fsr.reset();
     upscaler_fsr.reset();
@@ -795,6 +826,7 @@ Context::Impl::~Impl() {
     game_dlss.clear();
     allocator.reset();
     command_buffer_allocations.clear();
+    segment_command_pools.clear();
     command_pool.reset();
     if (vma) {
         vmaDestroyAllocator(vma);
@@ -886,6 +918,35 @@ void Context::Impl::Enqueue(Command&& command, std::shared_ptr<InFlight> flight)
     work_cv.notify_one();
 }
 
+void Context::Impl::PlaceReplayThreads(bool reserve) {
+    if (const char* value = std::getenv("EDEN_NX2_REPLAY_CORE")) {
+        reserve = reserve && std::strtol(value, nullptr, 10) != 0;
+    }
+    if (reserve == replay_core_reserved || !Common::ReserveReplayCore(reserve)) {
+        return;
+    }
+    replay_core_reserved = reserve;
+    if (reserve) {
+        Common::SetCurrentThreadToReplayCore();
+        LOG_INFO(Render_Vulkan, "[nvn] replay has a performance core to itself, command encoding "
+                                "runs on the efficiency cores (EDEN_NX2_REPLAY_CORE=0 turns it off)");
+    } else {
+        Common::SetCurrentThreadToAllCores();
+    }
+    if (CommandStream::Active()) {
+        CommandStream::Defer(
+            [](void* efficiency, void*) {
+                if (efficiency != nullptr) {
+                    Common::SetCurrentThreadToEfficiencyCores();
+                } else {
+                    Common::SetCurrentThreadToAllCores();
+                }
+            },
+            reserve ? this : nullptr, nullptr);
+        CommandStream::Kick();
+    }
+}
+
 void Context::Impl::ReplayMain() {
     submit_batch.batching = true;
     SCOPE_EXIT {
@@ -896,7 +957,8 @@ void Context::Impl::ReplayMain() {
         }
     };
     for (;;) {
-        if (!submit_batch.entries.empty() || !submit_batch.marks.empty()) {
+        if (!submit_batch.entries.empty() || !submit_batch.marks.empty() ||
+            async_submits_pending) {
             bool idle_wait = false;
             {
                 std::scoped_lock lock{state_mutex};
@@ -996,6 +1058,7 @@ void Context::Impl::Dispatch(Command& command) {
                          "[nvn] Mario Kart World: "
                          "exact buffer lookup cache and lazy raw mirror invalidation active");
             }
+            impl.PlaceReplayThreads(impl.mario_kart_world);
             impl.mkw_coalesce_early_submit =
                 c.title_id != 0 && std::getenv("EDEN_NX2_NVN_EARLY_SUBMIT_US") == nullptr &&
                 std::getenv("EDEN_NX2_NVN_EARLY_FIRST_US") == nullptr &&
@@ -1335,6 +1398,7 @@ bool Context::Impl::WaitCompleted(u64 seq, std::chrono::milliseconds timeout) {
 }
 
 void Context::Impl::WaitFlight(u64 seq) {
+    CommandStream::Drain();
     VkSemaphore semaphore = VK_NULL_HANDLE;
     u64 value = 0;
     {
@@ -1362,6 +1426,7 @@ void Context::Impl::WaitFlight(u64 seq) {
 }
 
 void Context::Impl::WaitPreviousFlights(u64 seq) {
+    CommandStream::Drain();
     std::vector<VkSemaphore> semaphores;
     std::vector<u64> values;
     {
@@ -1440,7 +1505,9 @@ QueueState& Context::Impl::GetQueue(u32 index) {
 }
 
 VkCommandBuffer Context::Impl::AcquireCommandBuffer() {
-    CommandStream::Drain();
+    if (!async_submit) {
+        CommandStream::Drain();
+    }
     {
         std::scoped_lock lock{free_commands_mutex};
         if (!free_command_buffers.empty()) {
@@ -1448,6 +1515,16 @@ VkCommandBuffer Context::Impl::AcquireCommandBuffer() {
             free_command_buffers.pop_back();
             return buffer;
         }
+    }
+    if (async_submit) {
+        segment_command_pools.push_back(device.GetLogical().CreateCommandPool({
+            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+            .queueFamilyIndex = device.GetGraphicsFamily(),
+        }));
+        command_buffer_allocations.push_back(segment_command_pools.back().Allocate(1));
+        return command_buffer_allocations.back()[0];
     }
     command_buffer_allocations.push_back(command_pool.Allocate(1));
     return command_buffer_allocations.back()[0];
@@ -1888,7 +1965,8 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
 
 Context::Context(const Device& device, std::mutex& submit_mutex,
                  std::unique_ptr<PresentTarget> present, ContextOptions options)
-    : impl{std::make_unique<Impl>(device, submit_mutex, std::move(present), options)} {}
+    : impl{std::make_unique<Impl>(device, submit_mutex, std::move(present), options,
+                                  std::make_unique<PresentFrameGen>())} {}
 
 Context::~Context() = default;
 
@@ -2219,6 +2297,8 @@ ContextStats Context::Stats() const {
         .virtual_unresolved = s.virtual_unresolved.load(relaxed),
         .virtual_sparse_binds = s.virtual_sparse_binds.load(relaxed),
         .sparse_write_pool_checks = s.sparse_write_pool_checks.load(relaxed),
+        .sparse_imported_tiles = s.sparse_imported_tiles.load(relaxed),
+        .untile_gpu_direct = s.untile_gpu_direct.load(relaxed),
         .texels_flushed = s.texels_flushed.load(relaxed),
         .ops_unsupported = s.ops_unsupported.load(relaxed),
         .ops_failed = s.ops_failed.load(relaxed),
@@ -2690,7 +2770,7 @@ std::string Context::DescribeState() const {
         "cpu check/trusted/pages/change={}/{}/{}/{} pages_rehashed={} "
         "hash_ms={} hash_MB={} (compressed {} dynamic {}) decode_ms={} decode_MB={} alias_xfer={} "
         "alias_seen={} virt={} astc gpu/fallback/bc={}/{}/{} untile gpu/direct/fallback={}/{}/{} "
-        "untile_gpu_MB={} storage_cache(MB/superseded/aged/pressure_evicted)={}/{}/{}/{})",
+        "untile_gpu_MB={} sparse_imported={} storage_cache(MB/superseded/aged/pressure_evicted)={}/{}/{}/{})",
         s.storages_created.load(), s.storages_reused.load(), s.storages_evicted.load(),
         s.storages_recycled.load(), s.pools_split_imported.load(), s.split_runs.load(),
         s.uploads.load(), s.upload_bytes.load() >> 20, s.cpu_checks.load(),
@@ -2702,6 +2782,7 @@ std::string Context::DescribeState() const {
         s.astc_cpu_fallbacks.load(), s.astc_bc_encodes.load(), s.untile_gpu_uploads.load(),
         s.untile_gpu_direct.load(),
         s.untile_cpu_fallbacks.load(), s.untile_gpu_bytes.load() >> 20,
+        s.sparse_imported_tiles.load(),
         s.storage_cache_bytes.load() >> 20, s.storages_superseded_evicted.load(),
         s.storages_aged_evicted.load(), s.storages_pressure_evicted.load());
     if (const LineGuardStats& g = *impl->line_guard_stats;

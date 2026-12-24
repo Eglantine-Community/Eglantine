@@ -22,6 +22,7 @@
 #include "common/assert.h"
 #include "common/boot_counter.h"
 #include "common/cityhash.h"
+#include "common/frame_stats.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -315,7 +316,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         return;
     }
     Pool& pool = *pool_it->second;
-    const bool watching = s.origin == StorageOrigin::Gpu;
+    const bool watching = s.origin == StorageOrigin::Gpu && !s.HasGuestLevels();
     if (watching && ((pool.flags & PoolFlag::CpuNoAccess) != 0 || pool.IsVirtual())) {
         return;
     }
@@ -841,6 +842,8 @@ bool Context::Impl::EnsureImage(Storage& s) {
     if (s.smart_standin && !s.standin_pinned && s.origin == StorageOrigin::None) {
         ChooseSmartStandin(s);
     }
+    std::optional<Common::FrameStats::Scope> create_stall;
+    create_stall.emplace(Common::FrameStats::Cause::ImageCreate);
     try {
         const bool use_format_list =
             s.view_format_count != 0 && device.IsKhrImageFormatListSupported();
@@ -911,6 +914,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
                   exception.what());
         return false;
     }
+    create_stall.reset();
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     NoteBindlessLayoutDirty(s);
     NoteBindlessStorageChanged(s);
@@ -925,6 +929,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
         if (s.HasNewerTwin()) {
             trim_next_present = 0;
         } else {
+            const Common::FrameStats::Scope trim_stall{Common::FrameStats::Cause::ImageTrim};
             TrimStorageCache();
         }
         stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
@@ -1555,6 +1560,7 @@ void Context::Impl::NotifyHostWriteNow(u64 address, u64 size) {
         if (storage.sparse || it->first + storage.layout.size > exact_end) {
             continue;
         }
+        storage.gpu_levels = 0;
         storage.force_upload = true;
         storage.force_check = true;
     }
@@ -1570,6 +1576,7 @@ void Context::Impl::NotifyTextureWrittenNow(u64 texture_serial) {
         storage.sparse->MarkAllDirty();
         return;
     }
+    storage.gpu_levels = 0;
     storage.force_upload = true;
     storage.force_check = true;
 }
@@ -2742,8 +2749,12 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     const u32 layer_count = linear ? 1 : s.layers;
     const u32 level_count = linear ? 1 : s.levels;
     const u64 region_alignment = std::lcm(u64{64}, u64{block.bytes});
+    const u32 gpu_levels = s.HasGuestLevels() ? s.gpu_levels : 0;
     for (u32 layer = 0; layer < layer_count; ++layer) {
         for (u32 level = 0; level < level_count; ++level) {
+            if (gpu_levels != 0 && (gpu_levels >> level & 1) == 0) {
+                continue;
+            }
             Piece piece{};
             piece.level = level;
             piece.layer = layer;
@@ -2853,7 +2864,21 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     }
     download.Invalidate();
     const std::span<const u8> mapped = download.Mapped();
+    u32 rewritten_levels = 0;
+    if (gpu_levels != 0) {
+        const UploadPlan plan = PlanStorageUpload(s, storage_size);
+        for (u32 levels = gpu_levels; levels != 0; levels &= levels - 1) {
+            const u32 level = static_cast<u32>(std::countr_zero(levels));
+            if (HashGuestLevel(s, plan, level, storage_bytes, storage_size) !=
+                s.gpu_level_hashes[level]) {
+                rewritten_levels |= u32{1} << level;
+            }
+        }
+    }
     for (const Piece& piece : pieces) {
+        if (gpu_levels != 0 && (rewritten_levels >> piece.level & 1) != 0) {
+            continue;
+        }
         const u64 linear_size = static_cast<u64>(piece.cols) * piece.rows * piece.slices * block.bytes;
         if (piece.guest_offset >= storage_size || piece.buffer_offset + linear_size > mapped.size()) {
             continue;
@@ -2906,7 +2931,11 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             mirror_page.checked = 0;
         }
     }
+    if (gpu_levels != 0) {
+        s.force_upload = true;
+    }
     s.origin = StorageOrigin::Cpu;
+    s.gpu_levels = 0;
     s.linear_writeback_seq = 0;
     s.guest_hash = HashGuestBytes(storage_bytes, storage_size);
     s.sample_hash = SampleGuestBytes(storage_bytes, storage_size, mario_kart_world);

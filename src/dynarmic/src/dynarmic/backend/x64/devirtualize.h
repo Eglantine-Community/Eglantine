@@ -74,8 +74,6 @@ template<auto mfp>
 ArgCallback Devirtualize(mcl::class_type<decltype(mfp)>* this_) {
 #if defined(__APPLE__) || defined(__linux__)
     return DevirtualizeItanium<mfp>(this_);
-#elif defined(__MINGW64__)
-    return DevirtualizeItanium<mfp>(this_);
 #elif defined(_WIN32)
     return DevirtualizeWindows<mfp>(this_);
 #else

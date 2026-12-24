@@ -37,7 +37,7 @@ add_library(input_common STATIC
     main.h
 )
 
-if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+if (NOT MSVC)
     target_compile_options(input_common PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     set_property(SOURCE drivers/udp_client.cpp APPEND PROPERTY COMPILE_DEFINITIONS BOOST_ASIO_VERSION_NAMESPACE=eglantine_input_asio)
 endif()

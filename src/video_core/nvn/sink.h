@@ -140,6 +140,7 @@ struct Submission {
 
     u64 seq{};
     u32 queue{};
+    bool may_wait_sync{true};
     std::vector<std::vector<u64>> lists;
     std::weak_ptr<RecordedWordPool> word_pool;
     std::vector<u64> retained_serials;
