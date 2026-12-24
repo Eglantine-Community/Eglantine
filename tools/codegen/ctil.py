@@ -49,15 +49,17 @@ def top_level_forms(text):
 
 
 def extract(path, names):
-    found = {}
+    found = []
     for form in top_level_forms(path.read_text(encoding="utf-8")):
-        head = re.match(r"\(def[a-z]+\s+([^\s()]+)", form)
+        head = re.match(
+            r"\((?:eval-when\s+\([^()]*\)\s*\()?(?:def[a-z]+\s+)?([^\s()]+)", form
+        )
         if head and head.group(1) in names:
-            found[head.group(1)] = form
-    missing = sorted(set(names) - set(found))
+            found.append((head.group(1), form))
+    missing = sorted(set(names) - {name for name, _ in found})
     if missing:
         raise SystemExit(f"ctil.py: {path} no longer defines {', '.join(missing)}")
-    return "(in-package :core)\n" + "\n".join(found.values()) + "\n"
+    return "(in-package :core)\n" + "\n".join(form for _, form in found) + "\n"
 
 
 def main():
