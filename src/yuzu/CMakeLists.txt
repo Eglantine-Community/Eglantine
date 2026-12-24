@@ -128,6 +128,7 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/ConfigureTouchscreenAdvanced.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
     configuration/configure_input.cpp
@@ -175,7 +176,6 @@ add_executable(yuzu
     configuration/configure_touch_from_button.ui
     configuration/configure_touchscreen_advanced.cpp
     configuration/configure_touchscreen_advanced.h
-    configuration/configure_touchscreen_advanced.ui
     configuration/configure_touch_widget.h
     configuration/configure_ui.cpp
     configuration/configure_ui.h
