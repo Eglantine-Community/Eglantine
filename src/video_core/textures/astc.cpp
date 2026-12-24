@@ -363,13 +363,20 @@ void Decompress(std::span<const uint8_t> data, uint32_t width, uint32_t height, 
 
             std::array<u32, 4> words;
             std::memcpy(words.data(), block_data.data(), sizeof(words));
-            xspe_astc_block(words[0], words[1], words[2], words[3], block_width, block_height,
-                            srgb);
 
             const u32 decoded_width = (std::min)(block_width, width - x);
             const u32 decoded_height = (std::min)(block_height, height - y);
 
             const std::span<u8> out_row = output.subspan(depth_offset + (y * width + x) * 4);
+            if ((words[0] | words[1] | words[2] | words[3]) == 0) {
+                for (u32 h = 0; h < decoded_height; ++h) {
+                    std::memset(out_row.data() + h * width * 4, 0, decoded_width * 4);
+                }
+                continue;
+            }
+            xspe_astc_block(words[0], words[1], words[2], words[3], block_width, block_height,
+                            srgb);
+
             for (u32 h = 0; h < decoded_height; ++h) {
                 std::memcpy(out_row.data() + h * width * 4, xspe_tx_out + h * block_width,
                             decoded_width * 4);
