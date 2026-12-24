@@ -11,6 +11,7 @@
 #include "core/arm/arm_interface.h"
 #include "core/arm/scarletnx/scarletnx_api.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
+#include "core/arm/scarletnx/scarletnx_stack.h"
 
 namespace Core {
 
@@ -84,7 +85,7 @@ private:
 
     boost::context::detail::fcontext_t m_guest{};
     boost::context::detail::fcontext_t m_host{};
-    u8* m_stack{};
+    ScarletNxStack m_stack;
     bool m_resumable{};
     bool m_suspended_in_svc{};
     u64 m_suspended_thread_id{};

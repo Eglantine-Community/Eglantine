@@ -27,6 +27,7 @@
 #include "core/arm/nce/arm_nce.h"
 #endif
 #ifdef HAS_SCARLETNX
+#include "core/arm/scarletnx/arm_scarletnx_32.h"
 #include "core/arm/scarletnx/arm_scarletnx_64.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
 #endif
@@ -1199,7 +1200,11 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
     if (Core::ScarletNxProcess::ShouldUse(kernel.System(), *this)) {
         auto scarletnx = std::make_shared<Core::ScarletNxProcess>(kernel.System(), *this);
         for (auto& interface : interfaces) {
-            interface = std::make_unique<Core::ArmScarletNx64>(scarletnx);
+            if (this->Is64Bit()) {
+                interface = std::make_unique<Core::ArmScarletNx64>(scarletnx);
+            } else {
+                interface = std::make_unique<Core::ArmScarletNx32>(scarletnx);
+            }
         }
         LOG_INFO(Core_ARM, "Using ScarletNX for process {:016X} (native Sail)", m_program_id);
     } else

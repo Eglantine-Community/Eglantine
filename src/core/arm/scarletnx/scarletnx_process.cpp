@@ -589,6 +589,7 @@ ScarletNxProcess::~ScarletNxProcess() {
         snx_recompiled_free(module);
     }
     snx_recompiler_free(m_recompiler);
+    snx_arm_exec_free(m_exec32);
 }
 
 bool ScarletNxProcess::ShouldUse(System& system, const Kernel::KProcess& process) {
@@ -600,8 +601,6 @@ bool ScarletNxProcess::ShouldUse(System& system, const Kernel::KProcess& process
     };
     if (!process.IsApplication())
         return false;
-    if (!process.Is64Bit())
-        return fallback("requires an AArch64 application");
     if (!system.Kernel().IsMulticore())
         return fallback("requires multicore");
     if (system.DebuggerEnabled() || Settings::values.cpu_accuracy.GetValue() == Settings::CpuAccuracy::Debugging)
@@ -805,7 +804,30 @@ void ScarletNxProcess::Resolve(u64 pc) {
     }
 }
 
+SnxArmBlock ScarletNxProcess::FindBlock32(u32 pc, bool thumb) {
+    std::scoped_lock compile_lk{m_compile_mutex};
+    const auto range = GetCodeRange(pc & ~u32{3});
+    if (!range) {
+        return nullptr;
+    }
+    if (!m_exec32) {
+        char error[256];
+        m_exec32 = snx_arm_exec_new(error, sizeof(error));
+        if (!m_exec32) {
+            LOG_CRITICAL(Core_ARM, "ScarletNX has no A32 compiler: {}", error);
+            return nullptr;
+        }
+    }
+    const SnxArmExecRange code{range->addr, nullptr, range->size};
+    return snx_arm_exec_block(m_exec32, &code, 1, pc, thumb, m_arena);
+}
+
 void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
+    std::scoped_lock compile_lk{m_compile_mutex};
+    if (m_exec32) {
+        constexpr u64 MaxBlockBytes = 0x1000;
+        snx_arm_exec_forget(m_exec32, addr - std::min(addr, MaxBlockBytes), addr + size);
+    }
     std::scoped_lock lk{m_mutex};
     m_code_generation.fetch_add(1, std::memory_order_acq_rel);
     for (auto& [window, modules] : m_windows) {
@@ -833,6 +855,10 @@ void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
 }
 
 void ScarletNxProcess::ClearInstructionCache() {
+    std::scoped_lock compile_lk{m_compile_mutex};
+    if (m_exec32) {
+        snx_arm_exec_forget(m_exec32, 0, u64{1} << 32);
+    }
     std::scoped_lock lk{m_mutex};
     m_code_generation.fetch_add(1, std::memory_order_acq_rel);
     for (const auto& [window, modules] : m_windows) {

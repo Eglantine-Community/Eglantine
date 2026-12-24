@@ -23,6 +23,8 @@
 struct CPU;
 struct snx_recompiler;
 struct snx_recompiled;
+struct SnxArmCPU;
+struct SnxArmExec;
 
 namespace Kernel {
 class KProcess;
@@ -62,6 +64,7 @@ public:
 
     Function FindFunction(u64 pc, u64* generation = nullptr);
     void Resolve(u64 pc);
+    void (*FindBlock32(u32 pc, bool thumb))(SnxArmCPU*);
 
     void InvalidateCacheRange(u64 addr, u64 size);
     void ClearInstructionCache();
@@ -72,6 +75,7 @@ public:
 
 private:
     friend class ArmScarletNx64;
+    friend class ArmScarletNx32;
 
     struct CodeRange {
         u64 addr;
@@ -102,6 +106,7 @@ private:
     u8* m_arena{};
     const std::size_t m_compile_instruction_budget;
     snx_recompiler* m_recompiler{};
+    SnxArmExec* m_exec32{};
     std::unique_ptr<ScarletNxProfile> m_profile;
 
     std::mutex m_compile_mutex;

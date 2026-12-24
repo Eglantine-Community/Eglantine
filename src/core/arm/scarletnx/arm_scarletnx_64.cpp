@@ -6,15 +6,8 @@
 #include <cstring>
 #include <string_view>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sys/mman.h>
-#endif
-
 #include "common/assert.h"
 #include "common/cpu_features.h"
-#include "common/literals.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/arm/scarletnx/arm_scarletnx_64.h"
@@ -31,11 +24,7 @@ namespace Core {
 
 namespace {
 
-using namespace Common::Literals;
 namespace ctx = boost::context::detail;
-
-constexpr std::size_t StackSize = 32_MiB;
-constexpr std::size_t GuardSize = 64_KiB;
 
 bool SameContext(const Kernel::Svc::ThreadContext& a, const Kernel::Svc::ThreadContext& b,
                  bool in_svc) {
@@ -106,21 +95,11 @@ ArmScarletNx64::ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process)
         m_dispatch_cache = std::make_unique<ScarletNxDispatchCache>();
     }
 #ifdef _WIN32
-    m_stack = static_cast<u8*>(VirtualAlloc(nullptr, StackSize, MEM_RESERVE, PAGE_NOACCESS));
-    const auto stack = m_stack ? VirtualAlloc(m_stack + GuardSize, StackSize - GuardSize,
-                                              MEM_COMMIT, PAGE_READWRITE)
-                               : nullptr;
-    ASSERT_MSG(stack, "cannot allocate a guest stack");
     m_fault_scope.guest = this;
     m_fault_scope.abort_guest = [](void* guest) {
         static_cast<ArmScarletNx64*>(guest)->YieldToHost(HaltReason::PrefetchAbort, false, false);
         UNREACHABLE();
     };
-#else
-    void* const stack = mmap(nullptr, StackSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    ASSERT_MSG(stack != MAP_FAILED, "cannot allocate a guest stack");
-    m_stack = static_cast<u8*>(stack);
-    mprotect(m_stack, GuardSize, PROT_NONE);
 #endif
 
     m_cpu.mem = m_process->m_arena;
@@ -135,13 +114,7 @@ ArmScarletNx64::ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process)
     m_fault_scope.arena_size = ScarletNxProcess::ArenaSize;
 }
 
-ArmScarletNx64::~ArmScarletNx64() {
-#ifdef _WIN32
-    VirtualFree(m_stack, 0, MEM_RELEASE);
-#else
-    munmap(m_stack, StackSize);
-#endif
-}
+ArmScarletNx64::~ArmScarletNx64() = default;
 
 void ArmScarletNx64::Svc(CPU* cpu, u32 imm) {
     auto& self = From(cpu);
@@ -276,7 +249,7 @@ void ArmScarletNx64::YieldToHost(HaltReason reason, bool resumable, bool in_svc)
 }
 
 void ArmScarletNx64::ResetGuest() {
-    m_guest = ctx::make_fcontext(m_stack + StackSize, StackSize - GuardSize, &Entry);
+    m_guest = ctx::make_fcontext(m_stack.Top(), ScarletNxStack::Usable, &Entry);
     if (m_nvn_dispatch) {
         m_nvn_dispatch->Bind(m_cpu);
     } else {
