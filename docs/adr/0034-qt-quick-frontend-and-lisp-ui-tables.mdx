@@ -1,0 +1,68 @@
+---
+title: "ADR 0034: The Qt frontend moves to Qt Quick, with its tables declared in Lisp"
+sidebar_label: "0034 Qt Quick frontend"
+---
+
+# ADR 0034: The Qt frontend moves to Qt Quick, with its tables declared in Lisp
+
+- Status: Accepted
+- Date: 2026-12-24
+
+## Context
+
+The desktop frontend (`src/yuzu`, `src/qt_common`) is about 55,000 lines of
+Qt Widgets: hand-written widget trees, `.ui` forms and long C++ tables of
+labels, tooltips and key bindings. Contributors on the `QML-int-and-Search`
+branch had already moved the settings pages, the controls pages, the hotkey
+editor, the custom title bar and the first-launch wizard to QML views hosted in
+`QQuickWidget`s. Settings themselves are declared in Lisp (ADR 0024).
+
+## Decision
+
+Screens move from Qt Widgets to Qt Quick one at a time. A screen is a QML file
+under `src/yuzu/qml/`, listed in `yuzu.qrc` and in the `yuzu` target sources so
+that `lupdate` reads its `qsTr` strings. Its state and actions live in a C++
+`QObject` (a `ConfigurationShared::QmlTab` subclass for settings pages, a
+model such as `QuickStartModel` for dialogs) that the QML reads through
+properties and calls through `Q_INVOKABLE` methods. QML holds layout and
+behaviour; C++ holds state, validation and the calls into the emulator.
+
+While both kinds of screen exist, QML screens are hosted in `QQuickWidget`
+inside the existing windows. A Widgets screen is deleted in the same commit
+that makes its QML replacement complete; until then it stays, so no feature is
+lost in between. The screens still on Widgets are listed below.
+
+Data that is a table rather than behaviour is declared in Lisp and generated
+while CMake configures, through the readers in `tools/codegen/`:
+
+- Setting labels and tooltips are the `:text` and `:tooltip` options of the
+  `defsetting` and `defswitchable` forms in `src/common/settings.lisp` and
+  `src/qt_common/config/uisettings.lisp`. `tools/codegen/settings.py
+  --translations` writes them as `QCoreApplication::translate("ConfigurationShared",
+  ...)` calls that `shared_translation.cpp` includes. The generated files are
+  added to the inputs of the `translation` target, so `lupdate` still extracts
+  every string, in the same context as before. Entries whose text is computed
+  or differs per platform stay in `shared_translation.cpp`.
+
+Translations keep working because the generated C++ uses the same context and
+source strings as the hand-written entries it replaces.
+
+## Screens still on Qt Widgets
+
+The main window (menus, status bar, game list, grid and carousel views, home
+panels), the render window, the per-game properties dialog and its add-ons
+page, the controller, software keyboard, web, amiibo, profile select and error
+applets, the input sub-dialogs (motion and touch, touch-from-button, ring-con,
+vibration, HD rumble, mouse panning, camera, debug controller, TAS, input
+profiles), the multiplayer dialogs, the updater dialogs, the NUP and NX tools
+dialogs, the about, dependencies, data management, Ryujinx link, play time and
+overlay dialogs, and the loading screen.
+
+## Consequences
+
+- The `yuzu` target needs Qt Qml, Quick, QuickWidgets and QuickControls2, and
+  Linux CI installs `qt6-declarative-dev`.
+- QML UI tests run offscreen with `QT_QUICK_BACKEND=software`.
+- A Lisp table edit reconfigures the build, like a settings edit.
+- Running `lupdate` by hand on `src/` misses the generated translation files;
+  use the `translation` target (`GENERATE_QT_TRANSLATION=ON`).

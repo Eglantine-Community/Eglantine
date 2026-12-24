@@ -24,8 +24,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${declarative_codegen})
 
 generate_settings(src/common/settings.lisp common/settings_values.inc
-    --declarations "${DECLARATIVE_GENERATED_DIR}/common")
-generate_settings(src/qt_common/config/uisettings.lisp qt_common/config/uisettings_values.inc)
+    --declarations "${DECLARATIVE_GENERATED_DIR}/common"
+    --translations "${DECLARATIVE_GENERATED_DIR}/qt_common/config/settings_translations.inc")
+generate_settings(src/qt_common/config/uisettings.lisp qt_common/config/uisettings_values.inc
+    --translations "${DECLARATIVE_GENERATED_DIR}/qt_common/config/uisettings_translations.inc"
+    --scope UISettings)
+set(DECLARATIVE_QT_TRANSLATION_SOURCES
+    "${DECLARATIVE_GENERATED_DIR}/qt_common/config/settings_translations.inc"
+    "${DECLARATIVE_GENERATED_DIR}/qt_common/config/uisettings_translations.inc")
 generate_settings(src/android/app/src/main/jni/android_settings.lisp android_settings_values.inc)
 
 AddJsonPackage(NAME xspe DOWNLOAD_ONLY)

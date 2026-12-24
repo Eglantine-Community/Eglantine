@@ -372,6 +372,7 @@ if (ENABLE_QT_TRANSLATION)
 
     if (GENERATE_QT_TRANSLATION)
         get_target_property(SRCS yuzu SOURCES)
+        list(APPEND SRCS ${DECLARATIVE_QT_TRANSLATION_SOURCES})
         set_source_files_properties(${YUZU_QT_LANGUAGES}/en.ts PROPERTIES OUTPUT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/translations")
         if (WORKAROUND_BROKEN_LUPDATE)
             add_custom_command(OUTPUT ${YUZU_QT_LANGUAGES}/en.ts

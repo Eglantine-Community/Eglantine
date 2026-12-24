@@ -152,88 +152,109 @@
 (defmember "Linkage linkage{}")
 
 (defswitchable "cabinet_applet_mode" :type "AppletMode"
+  :text "Amiibo editor"
   :default (enum "LLE")
   :category "LibraryApplet")
 
 (defswitchable "controller_applet_mode" :type "AppletMode"
+  :text "Controller configuration"
   :default (enum "HLE")
   :category "LibraryApplet")
 
 (defsetting "data_erase_applet_mode" :type "AppletMode"
+  :text "Data erase"
   :default (enum "HLE")
   :category "LibraryApplet")
 
 (defswitchable "error_applet_mode" :type "AppletMode"
+  :text "Error"
   :default (enum "LLE")
   :category "LibraryApplet")
 
 (defsetting "net_connect_applet_mode" :type "AppletMode"
+  :text "Net connect"
   :default (enum "LLE")
   :category "LibraryApplet")
 
 (defswitchable "player_select_applet_mode" :type "AppletMode"
+  :text "Player select"
   :default (enum "LLE")
   :category "LibraryApplet")
 
 (defswitchable "swkbd_applet_mode" :type "AppletMode"
+  :text "Software keyboard"
   :default (enum "HLE")
   :category "LibraryApplet")
 
 (defswitchable "mii_edit_applet_mode" :type "AppletMode"
+  :text "Mii Edit"
   :default (enum "LLE")
   :category "LibraryApplet")
 
 (defswitchable "web_applet_mode" :type "AppletMode"
+  :text "Online web"
   :default (enum "HLE")
   :category "LibraryApplet")
 
 (defsetting "shop_applet_mode" :type "AppletMode"
+  :text "Shop"
   :default (enum "HLE")
   :category "LibraryApplet")
 
 (defswitchable "photo_viewer_applet_mode" :type "AppletMode"
+  :text "Photo viewer"
   :default (enum "LLE")
   :category "LibraryApplet")
 
 (defswitchable "offline_web_applet_mode" :type "AppletMode"
+  :text "Offline web"
   :default (enum "LLE")
   :category "LibraryApplet")
 
 (defsetting "login_share_applet_mode" :type "AppletMode"
+  :text "Login share"
   :default (enum "HLE")
   :category "LibraryApplet")
 
 (defsetting "wifi_web_auth_applet_mode" :type "AppletMode"
+  :text "Wifi web auth"
   :default (enum "HLE")
   :category "LibraryApplet")
 
 (defsetting "my_page_applet_mode" :type "AppletMode"
+  :text "My page"
   :default (enum "LLE")
   :category "LibraryApplet")
 
 (defswitchable "enable_overlay" :type "bool"
+  :text "Enable Overlay Applet"
+  :tooltip "Enables Horizon's built-in overlay applet. Press and hold the home button for 1 second to show it."
   :default nil
   :category "LibraryApplet")
 
 (defswitchable "sink_id" :type "AudioEngine"
+  :text "Output Engine:"
   :default (cpp-cond ("defined(__ANDROID__)" (enum "Sdl3")) (t (enum "Auto")))
   :label "output_engine"
   :category "Audio"
   :specialization ("RuntimeList"))
 
 (defswitchable "audio_output_device_id" :type "std::string"
+  :text "Output Device:"
   :default "auto"
   :label "output_device"
   :category "Audio"
   :specialization ("RuntimeList"))
 
 (defswitchable "audio_input_device_id" :type "std::string"
+  :text "Input Device:"
   :default "auto"
   :label "input_device"
   :category "Audio"
   :specialization ("RuntimeList"))
 
 (defswitchable "sound_index" :type "AudioMode"
+  :text "Sound Output Mode:"
   :ranged t
   :default (enum "Stereo")
   :category "SystemAudio"
@@ -242,6 +263,7 @@
   :runtime-modifiable t)
 
 (defswitchable "volume" :type "u8"
+  :text "Volume:"
   :ranged t
   :default 100
   :min 0 :max 200
@@ -251,6 +273,7 @@
   :runtime-modifiable t)
 
 (defsetting "audio_muted" :type "bool"
+  :text "Mute audio"
   :ranged nil
   :default nil
   :category "Audio"
@@ -266,10 +289,16 @@
   :save nil)
 
 (defswitchable "use_multi_core" :type "bool"
+  :text "Multicore CPU Emulation"
+  :tooltip "This option increases CPU emulation thread use from 1 to the maximum of 4.
+This is mainly a debug option and shouldn't be disabled."
   :default t
   :category "Core")
 
 (defswitchable "memory_layout_mode" :type "MemoryLayout"
+  :text "Memory Layout"
+  :tooltip "Increases the amount of emulated RAM.
+Doesn't affect performance/stability but may allow HD texture mods to load."
   :ranged t
   :default (enum "Memory_4Gb")
   :category "Core"
@@ -284,6 +313,10 @@
   :runtime-modifiable t)
 
 (defswitchable "speed_limit" :type "u16"
+  :text "Limit Speed Percent"
+  :tooltip "Controls the game's maximum rendering speed, but it's up to each game if it runs faster or not.
+200% for a 30 FPS game is 60 FPS, and for a 60 FPS game it will be 120 FPS.
+Disabling it means unlocking the framerate to the maximum your PC can reach."
   :ranged t
   :default 100
   :min 0 :max 9999
@@ -294,6 +327,8 @@
   :paired "use_speed_limit")
 
 (defswitchable "slow_speed_limit" :type "u16"
+  :text "Slow Speed"
+  :tooltip "When the Slow Speed hotkey is pressed, the speed will be limited to this percentage."
   :ranged t
   :default 50
   :min 0 :max 9999
@@ -303,6 +338,8 @@
   :runtime-modifiable t)
 
 (defswitchable "turbo_speed_limit" :type "u16"
+  :text "Turbo Speed"
+  :tooltip "When the Turbo Speed hotkey is pressed, the speed will be limited to this percentage."
   :ranged t
   :default 200
   :min 0 :max 9999
@@ -319,11 +356,18 @@
   :runtime-modifiable t)
 
 (defswitchable "sync_core_speed" :type "bool"
+  :text "Synchronize Core Speed"
+  :tooltip "Synchronizes CPU core speed with the game's maximum rendering speed to boost FPS without affecting game speed (animations, physics, etc.).
+Can help reduce stuttering at lower framerates."
   :default nil
   :category "Core"
   :specialization ("Default"))
 
 (defswitchable "save_states" :type "bool"
+  :text "Enable save states (experimental)"
+  :tooltip "Lets you save and load the whole emulated console at any moment.
+Takes effect when a game starts: restart the game after changing it.
+Uses some extra memory and CPU time while a game runs, even when you never save."
   :default nil
   :category "Core"
   :specialization ("Default")
@@ -331,12 +375,16 @@
   :runtime-modifiable nil)
 
 (defswitchable "cpu_backend" :type "CpuBackend"
+  :text "Backend:"
   :ranged t
   :default (cpp-cond ("defined(HAS_NCE)" (enum "Nce")) (t (enum "ScarletNx")))
   :min (enum "Nce") :max (enum "ScarletNx")
   :category "Cpu")
 
 (defswitchable "cpu_clock" :type "CpuClock"
+  :text "CPU Clocks"
+  :tooltip "Raises the clock the emulated CPU reports, which removes some FPS limiters.
+Weaker CPUs may see reduced performance, and certain games may behave improperly."
   :default (enum "Normal")
   :label "fast_cpu_time"
   :category "System"
@@ -352,6 +400,8 @@
   :runtime-modifiable t)
 
 (defswitchable "cpu_ticks" :type "u32"
+  :text "Custom CPU Ticks"
+  :tooltip "Set a custom value of CPU ticks. Higher values can increase performance, but may cause deadlocks. A range of 77-21000 is recommended."
   :ranged t
   :default 16000
   :min 77 :max 65535
@@ -362,6 +412,8 @@
   :paired "use_custom_cpu_ticks")
 
 (defswitchable "prefer_3d_vcache" :type "bool"
+  :text "Pin Emulation Threads to 3D V-Cache CCD"
+  :tooltip "On dual-CCD processors with asymmetric L3 cache (such as AMD Ryzen 9 X3D), pins emulated CPU and GPU threads to the 3D V-Cache CCD and offloads background shader/worker threads to the secondary CCD to prevent cross-CCD latency and cache thrashing."
   :default t
   :category "Cpu"
   :specialization ("Default")
@@ -369,17 +421,27 @@
   :runtime-modifiable t)
 
 (defswitchable "renderer_backend" :type "RendererBackend"
+  :text "API:"
+  :tooltip "Changes the output graphics API.
+Vulkan is recommended."
   :ranged t
   :default (enum "Vulkan")
   :label "backend"
   :category "Renderer")
 
 (defswitchable "vulkan_device" :type "u32"
+  :text "Device:"
+  :tooltip "This setting selects the GPU to use (Vulkan only)."
   :default 0
   :category "Renderer"
   :specialization ("RuntimeList"))
 
 (defswitchable "graphics_path" :type "GraphicsPath"
+  :text "Graphics path:"
+  :tooltip "Selects how Switch 2 games' graphics run.
+Emulated GPU (the default) emulates the console's GPU instruction by instruction.
+VTX-HLE (NVN) replays the game's own NVN graphics calls directly on Vulkan: much faster in the games it supports, but it does not apply every graphics setting (those are greyed out while it is selected).
+Switch 1 games, games without NVN and Vulkan devices that cannot run VTX-HLE always use the emulated GPU. Takes effect at the next game start."
   :default (enum "Emulated")
   :category "Renderer"
   :specialization ("Default")
@@ -387,6 +449,8 @@
   :runtime-modifiable nil)
 
 (defswitchable "nvn_in_pass_queries" :type "bool"
+  :text "Occlusion queries inside render passes"
+  :tooltip "Keeps the game's occlusion queries inside the GPU's render passes instead of ending the pass at each result: faster GPU work in games that use many occlusion queries, same picture. VTX-HLE only. Takes effect at the next game start."
   :default t
   :category "Renderer"
   :specialization ("Default")
@@ -394,6 +458,8 @@
   :runtime-modifiable nil)
 
 (defswitchable "nvn_pipeline_library" :type "bool"
+  :text "Fast-linked pipelines (no skipped draws while compiling)"
+  :tooltip "Draws whose shaders are still compiling use a quickly linked pipeline instead of being skipped: less pop-in and stutter in new areas, still under test. VTX-HLE only. Takes effect at the next game start."
   :default t
   :category "Renderer"
   :specialization ("Default")
@@ -401,6 +467,8 @@
   :runtime-modifiable nil)
 
 (defswitchable "nvn_sync_diet" :type "bool"
+  :text "Fewer GPU syncs between render passes"
+  :tooltip "Drops the two full GPU syncs each render pass carried at its start and end; the one barrier between passes stays, so the picture is the same. Slightly less GPU time per frame. VTX-HLE only. Takes effect at the next game start."
   :default t
   :category "Renderer"
   :specialization ("Default")
@@ -408,6 +476,8 @@
   :runtime-modifiable nil)
 
 (defswitchable "nvn_shader_refresh" :type "bool"
+  :text "Refresh shaders every minute"
+  :tooltip "Starts with fresh shaders and rebuilds them every 60 seconds while playing. Use to test black areas that appear after continued play. May cause brief stutters; draws wait for compilation. Existing disk caches are left untouched. VTX-HLE only. Takes effect at the next game start."
   :default nil
   :category "Renderer"
   :specialization ("Default")
@@ -417,10 +487,16 @@
 (defmember "ResolutionScalingInfo resolution_info{}")
 
 (defswitchable "resolution_setup" :type "ResolutionSetup"
+  :text "Resolution multiplier:"
+  :tooltip "Forces to render at a different resolution.
+Higher resolutions require more VRAM and bandwidth.
+Options lower than 1X can cause artifacts."
   :default (enum "Res1X")
   :category "Renderer")
 
 (defswitchable "nx2_render_target" :type "Nx2RenderTarget"
+  :text "Switch 2 render target:"
+  :tooltip "Nominal target for Switch 2 games. Eligible render targets scale relative to the console's nominal 1440p docked or 1080p handheld image. Dynamic resolution and lower-resolution effects remain proportional. Vulkan VTX-HLE only; the emulated GPU uses the resolution multiplier. Takes effect at the next game start."
   :default (enum "Legacy")
   :category "Renderer"
   :specialization ("Default")
@@ -430,6 +506,11 @@
   :restart "Game")
 
 (defswitchable "vsync_mode" :type "VSyncMode"
+  :text "VSync Mode:"
+  :tooltip "FIFO (VSync) does not drop frames or exhibit tearing but is limited by the screen refresh rate.
+FIFO Relaxed allows tearing as it recovers from a slow down.
+Mailbox can have lower latency than FIFO and does not tear but may drop frames.
+Immediate (no synchronization) presents whatever is available and can exhibit tearing."
   :ranged t
   :default (enum "Fifo")
   :label "use_vsync"
@@ -439,6 +520,7 @@
   :runtime-modifiable t)
 
 (defswitchable "scaling_filter" :type "ScalingFilter"
+  :text "Window Adapting Filter:"
   :default (enum "ScaleForce")
   :category "Renderer"
   :specialization ("Default")
@@ -446,6 +528,9 @@
   :runtime-modifiable t)
 
 (defswitchable "fsr_sharpening_slider" :type "int"
+  :text "RCAS Sharpness:"
+  :tooltip "Strength of RCAS (AMD's contrast-adaptive sharpening) on the upscaler used in place of a game's DLSS (AMD FSR 3.1); 0% turns it off.
+Also sets the sharpening of the AMD FSR 1 and SGSR window adapting filters."
   :ranged t
   :default (cpp-cond ("defined(__ANDROID__)" 0) (t 25))
   :min 0 :max 200
@@ -455,10 +540,19 @@
   :runtime-modifiable t)
 
 (defswitchable "nvidia_dlss" :type "bool"
+  :text "Use NVIDIA DLSS in place of a game's DLSS or anti-aliasing"
+  :tooltip "Uses NVIDIA DLSS on GeForce RTX cards in place of a Switch 2 game's own DLSS, instead of AMD FSR 3.1, or in place of its own anti-aliasing / upscaling.
+Needs NVIDIA's Streamline loader, and NVIDIA DLSS unless the NVIDIA app has downloaded it; Eglantine does not ship NVIDIA's files. Use the download button below.
+Works in The Legend of Zelda: Ocarina of Time.
+Takes effect when a game starts."
   :default nil
   :category "Renderer")
 
 (defswitchable "nvidia_dlss_quality" :type "DlssQuality"
+  :text "NVIDIA DLSS Quality:"
+  :tooltip "Selects the NVIDIA DLSS upscaling quality mode:
+Performance, Balanced, Quality, or DLAA (native resolution anti-aliasing).
+In Ocarina of Time, DLAA renders 3D at full 1440p (Docked), while Quality, Balanced, and Performance upscale from 1080p to 1440p."
   :default (enum "Quality")
   :category "Renderer"
   :specialization ("Default")
@@ -466,6 +560,10 @@
   :runtime-modifiable t)
 
 (defswitchable "aspect_ratio" :type "AspectRatio"
+  :text "Aspect Ratio:"
+  :tooltip "Stretches the renderer to fit the specified aspect ratio.
+Most games only support 16:9, so modifications are required to get other ratios.
+Also controls the aspect ratio of captured screenshots."
   :ranged t
   :default (enum "R16_9")
   :category "Renderer"
@@ -474,6 +572,10 @@
   :runtime-modifiable t)
 
 (defswitchable "anti_aliasing" :type "AntiAliasing"
+  :text "Anti-Aliasing Method:"
+  :tooltip "The anti-aliasing method to use.
+SMAA offers the best quality.
+FXAA can produce a more stable picture in lower resolutions."
   :default (enum "Fxaa")
   :category "Renderer"
   :specialization ("Default")
@@ -495,6 +597,8 @@
   :runtime-modifiable t)
 
 (defswitchable "post_shader_enabled" :type "bool"
+  :text "Enable post-processing effects"
+  :tooltip "Applies post-processing effects to the final image."
   :default t
   :category "Renderer"
   :specialization ("Default")
@@ -502,6 +606,7 @@
   :runtime-modifiable t)
 
 (defswitchable "frame_gen" :type "bool"
+  :text "Enable Frame Generation"
   :default nil
   :category "Renderer"
   :specialization ("Default")
@@ -509,6 +614,7 @@
   :runtime-modifiable nil)
 
 (defswitchable "frame_gen_type" :type "FrameGenType"
+  :text "Frame Generation Type"
   :default (enum "Fsr3")
   :category "Renderer"
   :specialization ("Default")
@@ -517,6 +623,7 @@
   :paired "frame_gen")
 
 (defswitchable "frame_gen_multiplier" :type "u32"
+  :text "Frame Generation Multiplier"
   :ranged t
   :default 2
   :min 2 :max 4
@@ -527,6 +634,7 @@
   :paired "frame_gen")
 
 (defswitchable "frame_gen_target_rate" :type "u32"
+  :text "Target Frame Rate"
   :ranged t
   :default 0
   :min 0 :max 240
@@ -537,6 +645,7 @@
   :paired "frame_gen")
 
 (defswitchable "frame_gen_flow_scale_auto" :type "bool"
+  :text "Auto Flow Scale"
   :default t
   :category "Renderer"
   :specialization ("Default")
@@ -545,6 +654,7 @@
   :paired "frame_gen")
 
 (defswitchable "frame_gen_flow_scale" :type "u32"
+  :text "Flow Scale"
   :ranged t
   :default 75
   :min 25 :max 100
@@ -555,6 +665,7 @@
   :paired "frame_gen")
 
 (defswitchable "frame_gen_queue_target" :type "u32"
+  :text "Queue Target"
   :ranged t
   :default 0
   :min 0 :max 2
@@ -565,14 +676,22 @@
   :paired "frame_gen")
 
 (defswitchable "frame_gen_dump_flow" :type "bool"
+  :text "Dump Optical Flow"
   :default nil
   :category "Renderer")
 
 (defswitchable "use_asynchronous_gpu_emulation" :type "bool"
+  :text "Use asynchronous GPU emulation"
+  :tooltip "Uses an extra CPU thread for rendering.
+This option should always remain enabled."
   :default t
   :category "Renderer")
 
 (defswitchable "fullscreen_mode" :type "FullscreenMode"
+  :text "Fullscreen Mode:"
+  :tooltip "The method used to render the window in fullscreen.
+Borderless offers the best compatibility with the on-screen keyboard that some games request for input.
+Exclusive fullscreen may offer better performance and better Freesync/Gsync support."
   :ranged t
   :default (cpp-cond ("defined(_WIN32)" (enum "Borderless")) (t (enum "Exclusive")))
   :category "Renderer"
@@ -581,6 +700,8 @@
   :runtime-modifiable t)
 
 (defswitchable "fullscreen_on_launch" :type "bool"
+  :text "Automatically launches in fullscreen"
+  :tooltip "Switches to fullscreen automatically when a game starts."
   :default nil
   :category "Renderer")
 
@@ -609,6 +730,10 @@
   :runtime-modifiable t)
 
 (defswitchable "gpu_accuracy" :type "GpuAccuracy"
+  :text "GPU Mode:"
+  :tooltip "Controls the GPU emulation mode.
+Most games render fine with Fast, but Accurate is still required for some.
+Particles tend to only render correctly with Accurate mode."
   :ranged t
   :default (cpp-cond ("defined(__ANDROID__)" (enum "Low")) (t (enum "High")))
   :category "RendererAdvanced"
@@ -619,6 +744,10 @@
 (defmember "GpuAccuracy current_gpu_accuracy{GpuAccuracy::High}")
 
 (defswitchable "dma_accuracy" :type "DmaAccuracy"
+  :text "DMA Accuracy:"
+  :tooltip "Controls the DMA read mode.
+Unsafe is faster, while Safe is more stable and can fix issues in some games.
+Default follows the GPU Accuracy setting."
   :ranged t
   :default (enum "Default")
   :category "RendererAdvanced"
@@ -627,6 +756,12 @@
   :runtime-modifiable t)
 
 (defswitchable "gpu_fence_behavior" :type "GpuFenceBehavior"
+  :text "GPU Fence Behavior:"
+  :tooltip "Controls the GPU fence synchronization behavior.
+Immediate is the fastest option, but can introduce some issues.
+Balanced offers better compatibility and may fix issues in some games.
+Accurate further improves compatibility at the cost of some performance.
+Default follows the GPU Mode setting."
   :ranged t
   :default (enum "Default")
   :min (enum "Default") :max (enum "Accurate")
@@ -636,11 +771,17 @@
   :runtime-modifiable t)
 
 (defswitchable "vram_usage_mode" :type "VramUsageMode"
+  :text "VRAM Usage Mode:"
+  :tooltip "Selects whether the emulator should prefer to conserve memory or make maximum usage of available video memory for performance.
+Aggressive mode may impact performance of other applications such as recording software."
   :ranged t
   :default (enum "Conservative")
   :category "RendererAdvanced")
 
 (defswitchable "vram_reserve_mib" :type "int"
+  :text "VRAM Reserve (MiB):"
+  :tooltip "Video memory kept free of what the driver allows the emulator, in MiB.
+-1 is automatic: an eighth of it, at most 1024 MiB. Less reserve leaves more room for textures, but other programs and the driver may then need to page memory."
   :ranged t
   :default -1
   :min -1 :max 4096
@@ -648,20 +789,35 @@
   :specialization ("Countable"))
 
 (defswitchable "nvdec_emulation" :type "NvdecEmulation"
+  :text "NVDEC emulation:"
+  :tooltip "Specifies how videos should be decoded.
+It can either use the CPU or the GPU for decoding, or perform no decoding at all (black screen on videos).
+In most cases, GPU decoding provides the best performance."
   :default (cpp-cond ("defined(__ANDROID__)" (enum "Cpu")) (t (enum "Gpu")))
   :category "RendererAdvanced")
 
 (defswitchable "max_anisotropy" :type "AnisotropyMode"
+  :text "Anisotropic Filtering:"
+  :tooltip "Controls the quality of texture rendering at oblique angles.
+Safe to set at 16x on most GPUs."
   :ranged t
   :default (cpp-cond ("defined(__ANDROID__)" (enum "Default")) (t (enum "Automatic")))
   :category "RendererAdvanced")
 
 (defswitchable "accelerate_astc" :type "AstcDecodeMode"
+  :text "ASTC Decoding Method:"
+  :tooltip "This option controls how ASTC textures should be decoded.
+CPU: Use the CPU for decoding.
+GPU: Use the GPU's compute shaders to decode ASTC textures (recommended).
+CPU Asynchronously: Use the CPU to decode ASTC textures on demand. EliminatesASTC decoding
+stuttering but may present artifacts."
   :ranged t
   :default (enum "Gpu")
   :category "RendererAdvanced")
 
 (defswitchable "frame_pacing_mode" :type "FramePacingMode"
+  :text "Frame Pacing Mode (Vulkan only)"
+  :tooltip "Controls how the emulator manages frame pacing to reduce stuttering and make the frame rate smoother and more consistent."
   :ranged t
   :default (enum "Target_Auto")
   :min (enum "Target_Auto") :max (enum "Target_120")
@@ -671,15 +827,28 @@
   :runtime-modifiable t)
 
 (defswitchable "astc_recompression" :type "AstcRecompression"
+  :text "ASTC Recompression Method:"
+  :tooltip "Most GPUs lack support for ASTC textures and must decompress to anintermediate format: RGBA8.
+BC1/BC3: The intermediate format will be recompressed to BC1 or BC3 format,
+ saving VRAM but degrading image quality."
   :ranged t
   :default (enum "Bc3")
   :category "RendererAdvanced")
 
 (defswitchable "nvn_smart_bc" :type "bool"
+  :text "Smart BC stand-ins (VTX-HLE only)"
+  :tooltip "Holds each ASTC texture in the BC format its channels need: BC4 for luminance,
+BC5 for luminance and alpha, BC1 for opaque colour (half the VRAM of BC3) and
+BC3 for the rest. Off: BC3 everywhere. Applied when the graphics path is VTX-HLE
+and ASTC recompression is BC3; needs a restart."
   :default t
   :category "RendererAdvanced")
 
 (defswitchable "sync_memory_operations" :type "bool"
+  :text "Sync Memory Operations"
+  :tooltip "Ensures data consistency between compute and memory operations.
+This option fixes issues in games, but may degrade performance.
+Unreal Engine 4 games often see the most significant changes thereof."
   :default nil
   :category "RendererAdvanced"
   :specialization ("Default")
@@ -687,28 +856,51 @@
   :runtime-modifiable t)
 
 (defswitchable "renderer_force_max_clock" :type "bool"
+  :text "Force maximum clocks (Vulkan only)"
+  :tooltip "Runs work in the background while waiting for graphics commands to keep the GPU from lowering its clock speed."
   :default nil
   :label "force_max_clock"
   :category "RendererAdvanced")
 
 (defswitchable "use_disk_shader_cache" :type "bool"
+  :text "Use persistent pipeline cache"
+  :tooltip "Allows saving shaders to storage for faster loading on following game boots.
+Disabling it is only intended for debugging."
   :default t
   :category "RendererAdvanced")
 
 (defswitchable "use_vulkan_driver_pipeline_cache" :type "bool"
+  :text "Use Vulkan pipeline cache"
+  :tooltip "Enables GPU vendor-specific pipeline cache.
+This option can improve shader loading time significantly in cases where the Vulkan driver does not store pipeline cache files internally."
   :default t
   :category "RendererAdvanced"
   :specialization ("Default"))
 
 (defswitchable "mesh_shader_mode" :type "MeshShaderMode"
+  :text "Task/mesh shaders"
+  :tooltip "How the task and mesh shader geometry of Switch 2 games is drawn.
+Task/mesh shaders: the GPU's own task and mesh stages (VK_EXT_mesh_shader).
+Compute fallback: compute dispatches instead, for a driver that draws that geometry wrong or crashes.
+Auto: the compute fallback on AMD drivers, which lose the device with these task shaders, and the GPU's own stages elsewhere.
+GPUs without VK_EXT_mesh_shader always use the compute fallback.
+Takes effect when a game starts."
   :default (enum "Auto")
   :category "RendererAdvanced")
 
 (defswitchable "graphics_pipeline_library" :type "bool"
+  :text "Link pipelines from shared parts (experimental)"
+  :tooltip "Uses VK_EXT_graphics_pipeline_library: a new pipeline whose shaders another pipeline already compiled as parts is linked from them in a few milliseconds. Others compile whole, as with this off, and their parts compile in the background for the next one.
+Experimental: the gain is limited to pipelines new to the driver's cache, and shader modules are kept in memory for reuse.
+Needs fast linking support from the driver. Takes effect when a game starts."
   :default nil
   :category "RendererAdvanced")
 
 (defswitchable "force_maxwell_vertex" :type "bool"
+  :text "Force Maxwell lowering for vertex shaders"
+  :tooltip "Lowers native vertex programs from Ampere SASS to Maxwell before translating them, instead of using the direct Ampere frontend.
+The same lowering is used automatically for a vertex program whose direct translation is rejected or whose pipeline fails to build.
+Takes effect for shaders translated afterwards."
   :default nil
   :category "RendererAdvanced")
 
@@ -733,6 +925,10 @@
   :restart "Emulator")
 
 (defsetting "cold_hint_mode" :type "ColdHintMode"
+  :text "Release uploaded guest memory"
+  :tooltip "Hands the guest memory of textures and buffers already on the GPU back to the operating system (Mario Kart World: about 1.2 GB).
+When RAM is low: only marks it to be reclaimed first, and pages it out only while the system is short of memory.
+Always: pages it out every few seconds, which stalls rendering for tens to hundreds of milliseconds each time."
   :default (enum "WhenRamIsLow")
   :category "RendererMemory"
   :specialization ("Default")
@@ -740,42 +936,65 @@
   :runtime-modifiable t)
 
 (defswitchable "enable_compute_pipelines" :type "bool"
+  :text "Enable Compute Pipelines (Intel Vulkan Only)"
+  :tooltip "Required by some games.
+This setting only exists for Intel proprietary drivers and may crash if enabled.
+Compute pipelines are always enabled on all other drivers."
   :default nil
   :category "RendererAdvanced")
 
 (defswitchable "use_video_framerate" :type "bool"
+  :text "Sync to framerate of video playback"
+  :tooltip "Run the game at normal speed during video playback, even when the framerate is unlocked."
   :default nil
   :category "RendererAdvanced")
 
 (defswitchable "mkw_30fps" :type "bool"
+  :text "Mario Kart World: 30 FPS mode"
+  :tooltip "Forces the game to use its native 30 FPS mode at normal game speed. Takes effect after restarting the game."
   :default nil
   :category "RendererAdvanced")
 
 (defswitchable "mkw_dynamic_fps" :type "bool"
+  :text "Mario Kart World: dynamic FPS (experimental)"
+  :tooltip "Lets the game adjust between 30 and 60 FPS using whole-frame timing to maintain normal game speed. Takes effect after restarting the game and takes precedence over the 30 FPS mode."
   :default nil
   :category "RendererAdvanced")
 
 (defswitchable "hyrule_dynamic_fps" :type "bool"
+  :text "Hyrule Warriors: Age of Imprisonment: dynamic FPS (experimental)"
+  :tooltip "Drops to 30 FPS with the game's split-screen time step while the game runs below about 50 FPS, so heavy slowdowns don't slow down the game, and tries 60 FPS again every few seconds."
   :default nil
   :category "RendererAdvanced")
 
 (defswitchable "hyrule_30fps" :type "bool"
+  :text "Hyrule Warriors: Age of Imprisonment: 30 FPS mode"
+  :tooltip "Always runs at 30 FPS with the game's split-screen time step, at normal game speed. Takes precedence over dynamic FPS."
   :default nil
   :category "RendererAdvanced")
 
 (defswitchable "yoshi_sync_movie_submits" :type "bool"
+  :text "Yoshi: Synchronize GPU submissions during movies"
+  :tooltip "Prevents a green title movie when asynchronous GPU emulation is enabled."
   :default t
   :category "RendererAdvanced")
 
 (defswitchable "use_reactive_flushing" :type "bool"
+  :text "Enable Reactive Flushing"
+  :tooltip "Uses reactive flushing instead of predictive flushing, allowing more accurate memory syncing."
   :default (cpp-cond ("defined(__ANDROID__)" nil) (t t))
   :category "RendererAdvanced")
 
 (defswitchable "barrier_feedback_loops" :type "bool"
+  :text "Barrier feedback loops"
+  :tooltip "Improves rendering of transparency effects in specific games."
   :default t
   :category "RendererAdvanced")
 
 (defswitchable "enable_buffer_history" :type "bool"
+  :text "Enable buffer history"
+  :tooltip "Enables access to previous buffer states.
+This option may improve rendering quality and performance consistency in some games."
   :default nil
   :category "RendererAdvanced"
   :specialization ("Default")
@@ -791,6 +1010,8 @@
     :runtime-modifiable t))
 
 (defswitchable "gpu_clock" :type "GpuClock"
+  :text "GPU Clocks"
+  :tooltip "Makes the game believe GPU work finishes faster than it does, so it stops lowering resolution and render distance to fit the Switch's clocks."
   :default (enum "Boost")
   :label "fast_gpu_time"
   :category "System"
@@ -799,6 +1020,8 @@
   :runtime-modifiable t)
 
 (defswitchable "skip_cpu_inner_invalidation" :type "bool"
+  :text "Skip CPU Inner Invalidation"
+  :tooltip "Skips certain cache invalidations during memory updates, reducing CPU usage and improving latency. This may cause soft-crashes."
   :default nil
   :category "RendererHacks"
   :specialization ("Default")
@@ -806,10 +1029,14 @@
   :runtime-modifiable t)
 
 (defswitchable "async_presentation" :type "bool"
+  :text "Enable asynchronous presentation (Vulkan only)"
+  :tooltip "Slightly improves performance by moving presentation to a separate CPU thread."
   :default (cpp-cond ("defined(__ANDROID__)" t) (t nil))
   :category "RendererHacks")
 
 (defswitchable "fix_bloom_effects" :type "bool"
+  :text "Fix bloom effects"
+  :tooltip "Removes bloom in Burnout."
   :default nil
   :category "RendererHacks")
 
@@ -818,33 +1045,54 @@
   :category "RendererHacks")
 
 (defswitchable "use_asynchronous_shaders" :type "bool"
+  :text "Enable asynchronous shader compilation"
+  :tooltip "May reduce shader stutter."
   :default t
   :category "RendererHacks")
 
 (defswitchable "gpu_unswizzle_texture_size" :type "GpuUnswizzleSize"
+  :text "GPU Unswizzle Max Texture Size"
+  :tooltip "Sets the maximum size (MiB) for GPU-based texture unswizzling.
+While the GPU is faster for medium and large textures, the CPU may be more efficient for very small ones.
+Adjust this to find the balance between GPU acceleration and CPU overhead."
   :default (enum "Large")
   :category "RendererHacks"
   :specialization ("Default"))
 
 (defswitchable "gpu_unswizzle_stream_size" :type "GpuUnswizzle"
+  :text "GPU Unswizzle Stream Size"
+  :tooltip "Sets the maximum amount of texture data (in MiB) processed per frame.
+Higher values can reduce stutter during texture loading but may impact frame consistency."
   :default (enum "Medium")
   :category "RendererHacks"
   :specialization ("Default"))
 
 (defswitchable "gpu_unswizzle_chunk_size" :type "GpuUnswizzleChunk"
+  :text "GPU Unswizzle Chunk Size"
+  :tooltip "Determines the number of depth slices processed in a single dispatch.
+Increasing this can improve throughput on high-end GPUs but may cause TDR or driver timeouts on weaker hardware."
   :default (enum "Medium")
   :category "RendererHacks"
   :specialization ("Default"))
 
 (defswitchable "gpu_unswizzle_enabled" :type "bool"
+  :text "GPU Unswizzle"
+  :tooltip "Accelerates BCn 3D texture decoding using GPU compute.
+Disable if experiencing crashes or graphical glitches."
   :default nil
   :category "RendererHacks")
 
 (defswitchable "dyna_state" :type "ExtendedDynamicState"
+  :text "Extended Dynamic State"
+  :tooltip "Controls the number of features that can be used in Extended Dynamic State.
+Higher states allow for more features and can increase performance, but may cause additional graphical issues."
   :default (cpp-cond ("defined(__ANDROID__)" (enum "Disabled")) ("defined(__APPLE__)" (enum "Disabled")) (t (enum "EDS2")))
   :category "RendererExtensions")
 
 (defswitchable "sample_shading" :type "u32"
+  :text "Sample Shading"
+  :tooltip "Allows the fragment shader to execute per sample in a multi-sampled fragment instead of once per fragment. Improves graphics quality at the cost of performance.
+Higher values improve quality but degrade performance."
   :ranged t
   :default 0
   :min 0 :max 100
@@ -853,6 +1101,8 @@
   :specialization ("Scalar"))
 
 (defswitchable "vertex_input_dynamic_state" :type "bool"
+  :text "Vertex Input Dynamic State"
+  :tooltip "Enables vertex input dynamic state feature for better quality and performance."
   :default (cpp-cond ("defined(__ANDROID__)" nil) (t t))
   :category "RendererExtensions")
 
@@ -893,16 +1143,22 @@
   :runtime-modifiable t)
 
 (defswitchable "language_index" :type "Language"
+  :text "Language:"
+  :tooltip "This option can be overridden when region setting is auto-select"
   :ranged t
   :default (enum "EnglishAmerican")
   :category "System")
 
 (defswitchable "region_index" :type "Region"
+  :text "Region:"
+  :tooltip "The region of the console."
   :ranged t
   :default (enum "Usa")
   :category "System")
 
 (defswitchable "time_zone_index" :type "TimeZone"
+  :text "Time Zone:"
+  :tooltip "The time zone of the console."
   :ranged t
   :default (enum "Auto")
   :category "System")
@@ -923,6 +1179,9 @@
   :runtime-modifiable t)
 
 (defswitchable "custom_rtc" :type "s64"
+  :text "Custom RTC Date:"
+  :tooltip "This option allows to change the clock of the console.
+Can be used to manipulate time in games."
   :default 0
   :category "System"
   :specialization ("Time")
@@ -949,6 +1208,9 @@
   :restart "Game")
 
 (defswitchable "rng_seed" :type "u32"
+  :text "RNG Seed"
+  :tooltip "Controls the seed of the random number generator.
+Mainly used for speedrunning."
   :default 0
   :category "System"
   :specialization ("Hex")
@@ -958,6 +1220,8 @@
   :restart "Game")
 
 (defsetting "device_name" :type "std::string"
+  :text "Device Name"
+  :tooltip "The name of the console."
   :default "Eglantine"
   :category "System"
   :specialization ("Default")
@@ -969,6 +1233,10 @@
   :category "System")
 
 (defswitchable "use_docked_mode" :type "ConsoleMode"
+  :text "Console Mode:"
+  :tooltip "Selects if the console is in Docked or Handheld mode.
+Games will change their resolution, details and supported controllers and depending on this setting.
+Setting to Handheld can help improve performance for low end systems."
   :default (enum "Handheld")
   :category "System"
   :specialization ("Radio")
@@ -1323,6 +1591,8 @@
   :category "Debugging")
 
 (defswitchable "program_args" :type "std::string"
+  :text "Homebrew Args"
+  :tooltip "Command-line arguments passed to homebrew at launch (e.g. -noglsl)."
   :default (cxx "std::string()")
   :category "Debugging"
   :specialization ("Default")

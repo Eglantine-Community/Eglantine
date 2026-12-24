@@ -49,6 +49,9 @@
   :category "Ui")
 
 (defswitchable "confirm_before_stopping" :type "ConfirmStop"
+  :text "Confirm before stopping emulation"
+  :tooltip "Overrides prompts asking to confirm stopping the emulation.
+Enabling it bypasses such prompts and directly exits the emulation."
   :default (enum "Ask_Always")
   :label "confirmStop"
   :category "UiGeneral"
@@ -62,12 +65,16 @@
   :category "Ui")
 
 (defsetting "quickstart_completed" :type "bool"
+  :text "Quick Start completed"
+  :tooltip "Shows the Quick Start guide on the next launch when unchecked."
   :default t
   :category "UiGeneral")
 
 (defmember "std::set<u64> skipped_recommended_settings")
 
 (defsetting "pause_when_in_background" :type "bool"
+  :text "Pause when not in focus"
+  :tooltip "Pauses emulation when focusing on other windows."
   :default nil
   :label "pauseWhenInBackground"
   :category "UiGeneral"
@@ -76,6 +83,7 @@
   :runtime-modifiable t)
 
 (defsetting "mute_when_in_background" :type "bool"
+  :text "Mute audio when in background"
   :default nil
   :label "muteWhenInBackground"
   :category "UiAudio"
@@ -84,6 +92,8 @@
   :runtime-modifiable t)
 
 (defsetting "hide_mouse" :type "bool"
+  :text "Hide mouse on inactivity"
+  :tooltip "Hides the mouse after 2.5s of inactivity."
   :default t
   :label "hideInactiveMouse"
   :category "UiGeneral"
@@ -94,6 +104,8 @@
 (defmember "bool has_broken_vulkan = false")
 
 (defsetting "select_user_on_boot" :type "bool"
+  :text "Prompt for user profile on boot"
+  :tooltip "Useful if multiple people use the same PC."
   :default nil
   :category "UiGeneral"
   :specialization ("Default")
@@ -101,18 +113,30 @@
   :runtime-modifiable t)
 
 (defsetting "start_in_home_menu" :type "bool"
+  :text "Start in Home Menu"
+  :tooltip "Opens the firmware Home Menu in fullscreen when the emulator starts.
+Needs installed firmware and keys; without them the game list opens instead."
   :default nil
   :category "UiGeneral")
 
 (defsetting "check_for_updates" :type "bool"
+  :text "Automatically check for updates on launch"
+  :tooltip "Whether or not to check for updates upon startup."
   :default t
   :category "UiGeneral")
 
 (defsetting "update_channel" :type "Settings::UpdateChannel"
+  :text "Release channel"
+  :tooltip "Stable offers the releases of nx2.
+Nightly offers the daily builds of nx2-experimental, with the newest changes and more risk."
   :default (enum "Unset")
   :category "UiGeneral")
 
 (defsetting "update_variant" :type "Settings::UpdateVariant"
+  :text "Build type"
+  :tooltip "PGO builds are optimized using a profile of real games and are usually faster.
+When a release has no PGO build, the non-PGO one is used.
+Experimental builds compiled on this computer are always non-PGO."
   :default (enum "Auto")
   :category "UiGeneral")
 
@@ -121,6 +145,7 @@
   :category "Ui")
 
 (defswitchable "enable_gamemode" :type "bool"
+  :text "Enable Gamemode"
   :default (cpp-cond ("!defined(_MSC_VER)" t) (t nil))
   :category "UiGeneral")
 
@@ -135,6 +160,9 @@
     :restart "Emulator"))
 
 (defsetting "custom_window_decoration" :type "bool"
+  :text "Use the custom window title bar"
+  :tooltip "Draws the title bar in the app theme instead of the system one.
+Requires a restart."
   :default (cpp-cond ("defined(Q_OS_MACOS)" nil) (t t))
   :category "UiGeneral"
   :specialization ("Default")
@@ -408,6 +436,8 @@
   :category "Miscellaneous")
 
 (defsetting "check_legacy_paths" :type "bool"
+  :text "Check legacy paths for user data"
+  :tooltip "Looks for saves and settings from older Eglantine installations when migrating user data."
   :default t
   :category "UiGeneral")
 
