@@ -120,6 +120,9 @@ add_executable(yuzu
     qml/StatusBar.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
+    qml/InstallFiles.qml
+    qml/LimitableInput.qml
+    qml/SequenceDialog.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
     qml/SettingsSlider.qml
@@ -655,6 +658,8 @@ if (YUZU_QT_UI_TESTS)
         about_dialog.h
         deps_dialog.cpp
         deps_dialog.h
+        install_dialog.cpp
+        install_dialog.h
         ryujinx_dialog.cpp
         ryujinx_dialog.h
         configuration/configure_mouse_panning.cpp
@@ -667,8 +672,12 @@ if (YUZU_QT_UI_TESTS)
         configuration/settings_theme.h
         set_play_time_dialog.cpp
         set_play_time_dialog.h
+        util/limitable_input_dialog.cpp
+        util/limitable_input_dialog.h
         util/qml_dialog.cpp
         util/qml_dialog.h
+        util/sequence_dialog/sequence_dialog.cpp
+        util/sequence_dialog/sequence_dialog.h
         util/theme_icon_provider.cpp
         util/theme_icon_provider.h
         yuzu.qrc

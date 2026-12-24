@@ -59,19 +59,23 @@ on Escape and opening a submenu. It also covers the QML status bar items
 and the volume slider popup.
 
 `qml-dialogs-ui-tests` (`src/yuzu/tests/qml_dialogs_ui.cpp`) loads the QML
-about, dependencies, Ryujinx link, set play time, touchscreen, TAS and mouse
-panning dialogs. It checks the build text, that every dependency is listed
-with its link, that cancelling the Ryujinx link leaves both save folders
-alone, the hours, minutes and seconds split, clamping, the maximum play time
-error, OK and Escape. For the input dialogs it checks that the touchscreen
-values clamp to 99, Restore Defaults gives 15, 15 and 0 and Apply writes the
-settings; that the TAS "Pause execution during loads" box stays disabled and
-the checkboxes are applied; and that the mouse panning fields clamp to their
-declared ranges, restore their defaults, OK enables panning, and the right
-stick warning shows the deadzone and range. With `EGLANTINE_UI_EVIDENCE_DIR`
-set it saves `about.png`, `dependencies.png`, `ryujinx-link.png`,
-`set-play-time.png`, `touchscreen-advanced.png`, `tas.png` and
-`mouse-panning.png`.
+about, dependencies, Ryujinx link, set play time, touchscreen, TAS, mouse
+panning, hotkey sequence, limited text input and install-to-NAND dialogs. It
+checks the build text, that every dependency is listed with its link, that
+cancelling the Ryujinx link leaves both save folders alone, the hours, minutes
+and seconds split, clamping, the maximum play time error, OK and Escape. For
+the input dialogs it checks that the touchscreen values clamp to 99, Restore
+Defaults gives 15, 15 and 0 and Apply writes the settings; that the TAS "Pause
+execution during loads" box stays disabled and the checkboxes are applied; and
+that the mouse panning fields clamp to their declared ranges, restore their
+defaults, OK enables panning, and the right stick warning shows the deadzone
+and range. It also checks that the hotkey dialog keeps only the first
+non-modifier combination, that the limited input strips filesystem characters
+and enforces its length limits, and that the install dialog returns only
+checked files. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png`,
+`dependencies.png`, `ryujinx-link.png`, `set-play-time.png`,
+`touchscreen-advanced.png`, `tas.png`, `mouse-panning.png`, `sequence.png`,
+`limitable-input.png` and `install-files.png`.
 
 The test executable creates a temporary directory for the run, sets
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `HOME`, and the working

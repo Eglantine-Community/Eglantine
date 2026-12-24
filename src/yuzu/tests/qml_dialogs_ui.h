@@ -18,4 +18,7 @@ private slots:
     void touchscreenAdvancedRestoresAndApplies();
     void tasDialogLoadsAndApplies();
     void mousePanningClampsAndRestoresDefaults();
+    void sequenceDialogCapturesFirstCombination();
+    void limitableInputStripsInvalidCharacters();
+    void installDialogReturnsCheckedFiles();
 };

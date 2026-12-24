@@ -21,7 +21,10 @@
 #include "yuzu/configuration/configure_touchscreen_advanced.h"
 #include "yuzu/deps_dialog.h"
 #include "yuzu/ryujinx_dialog.h"
+#include "yuzu/install_dialog.h"
 #include "yuzu/set_play_time_dialog.h"
+#include "yuzu/util/limitable_input_dialog.h"
+#include "yuzu/util/sequence_dialog/sequence_dialog.h"
 
 namespace {
 
@@ -229,6 +232,73 @@ void QmlDialogsUiTest::mousePanningClampsAndRestoresDefaults() {
     ConfigureMousePanning warned{nullptr, nullptr, 0.2f, 0.9f};
     QVERIFY(warned.warning().contains(QStringLiteral("20%")));
     QVERIFY(warned.warning().contains(QStringLiteral("90%")));
+}
+
+void QmlDialogsUiTest::sequenceDialogCapturesFirstCombination() {
+    SequenceDialog dialog{nullptr};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Enter a hotkey"));
+    QVERIFY(dialog.GetSequence().isEmpty());
+    QVERIFY(!dialog.capture(Qt::Key_Control, Qt::ControlModifier, QString{}));
+    QVERIFY(dialog.GetSequence().isEmpty());
+    QVERIFY(dialog.capture(Qt::Key_F, Qt::ControlModifier, QStringLiteral("f")));
+    QCOMPARE(dialog.GetSequence(), QKeySequence(Qt::CTRL | Qt::Key_F));
+    QVERIFY(dialog.capture(Qt::Key_Exclam, Qt::ShiftModifier, QStringLiteral("!")));
+    QCOMPARE(dialog.GetSequence(), QKeySequence(Qt::Key_Exclam));
+    QVERIFY(dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("sequenceField")));
+    SaveScreenshot(&dialog, QStringLiteral("sequence.png"));
+    dialog.close();
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+}
+
+void QmlDialogsUiTest::limitableInputStripsInvalidCharacters() {
+    LimitableInputDialog dialog{nullptr, QStringLiteral("New Profile"),
+                                QStringLiteral("Enter a profile name:"), 2, 8,
+                                LimitableInputDialog::InputLimiter::Filesystem};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("New Profile"));
+    QVERIFY(!dialog.acceptable());
+    const QVariantMap result = dialog.edit(QStringLiteral("a/b:c"), 5);
+    QCOMPARE(result.value(QStringLiteral("text")).toString(), QStringLiteral("abc"));
+    QCOMPARE(result.value(QStringLiteral("cursor")).toInt(), 3);
+    QVERIFY(dialog.acceptable());
+    dialog.edit(QStringLiteral("a"), 1);
+    QVERIFY(!dialog.acceptable());
+    dialog.edit(QStringLiteral("abcdefghijk"), 11);
+    QCOMPARE(dialog.text(), QStringLiteral("abcdefgh"));
+    QQuickItem* invalid =
+        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("invalidLabel"));
+    QVERIFY(invalid != nullptr);
+    QVERIFY(invalid->isVisible());
+    SaveScreenshot(&dialog, QStringLiteral("limitable-input.png"));
+
+    LimitableInputDialog plain{nullptr, QStringLiteral("t"), QStringLiteral("l"), 0, 4,
+                               LimitableInputDialog::InputLimiter::None};
+    QCOMPARE(plain.edit(QStringLiteral("a/b"), 3).value(QStringLiteral("text")).toString(),
+             QStringLiteral("a/b"));
+}
+
+void QmlDialogsUiTest::installDialogReturnsCheckedFiles() {
+    const QStringList files{QStringLiteral("/games/a.nsp"), QStringLiteral("/games/b.xci")};
+    InstallDialog dialog{nullptr, files};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Install Files to NAND"));
+    QCOMPARE(dialog.GetFiles(), files);
+    QQuickItem* list =
+        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("fileList"));
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->property("count").toInt(), 2);
+    dialog.setChecked(0, false);
+    QCOMPARE(dialog.GetFiles(), QStringList{files[1]});
+    SaveScreenshot(&dialog, QStringLiteral("install-files.png"));
+    QTest::keyClick(&dialog, Qt::Key_Escape);
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
 }
 
 int main(int argc, char** argv) {
