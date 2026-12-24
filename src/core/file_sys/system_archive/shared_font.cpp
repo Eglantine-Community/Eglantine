@@ -32,10 +32,24 @@ VirtualFile PackBFTTF(std::span<const u8> data, const std::string& name) {
     return std::make_shared<VectorVfsFile>(std::move(bfttf), name);
 }
 
-VirtualFile PackTextFont(SharedFontType type, const std::string& name) {
-    const auto merged = Service::NS::MergeGlyphs(
+std::vector<u8> WithButtons(SharedFontType type) {
+    auto merged = Service::NS::MergeGlyphs(
         Font(type), Font(SharedFontType::NintendoExtended), Service::NS::BUTTON_GLYPHS);
-    return PackBFTTF(merged.empty() ? Font(type) : std::span<const u8>{merged}, name);
+    if (merged.empty()) {
+        merged.assign(Font(type).begin(), Font(type).end());
+    }
+    return merged;
+}
+
+VirtualFile PackTextFont(SharedFontType type, const std::string& name) {
+    return PackBFTTF(WithButtons(type), name);
+}
+
+VirtualFile PackStandardFont(const std::string& name) {
+    const auto font = WithButtons(SharedFontType::JapanUSEuropeStandard);
+    const auto merged = Service::NS::MergeFallbackGlyphs(
+        font, {eglantine_fallback_font, eglantine_fallback_font_size});
+    return PackBFTTF(merged.empty() ? font : merged, name);
 }
 
 }
@@ -52,7 +66,7 @@ VirtualDir FontNintendoExtension() {
 VirtualDir FontStandard() {
     return std::make_shared<VectorVfsDirectory>(
         std::vector<VirtualFile>{
-            PackTextFont(SharedFontType::JapanUSEuropeStandard, "nintendo_udsg-r_std_003.bfttf"),
+            PackStandardFont("nintendo_udsg-r_std_003.bfttf"),
         },
         std::vector<VirtualDir>{});
 }

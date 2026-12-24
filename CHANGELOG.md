@@ -7,8 +7,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 ## [Unreleased]
 
 - The free stand-ins for the console's shared fonts are now Noto Sans JP, SC, TC and KR, so
-  Japanese, Chinese and Korean text has glyphs without firmware. Polish, Czech, Turkish,
-  Vietnamese and some Greek and Cyrillic letters that the old fonts had are missing from them.
+  Japanese, Chinese and Korean text has glyphs without firmware. The full Noto Sans fills in
+  Latin, Greek and Cyrillic letters in the standard font.
   Delete the `fonts` folder in the cache directory to re-extract fonts extracted earlier.
 
 ## [1.1.0] - 2026-12-20

@@ -94,6 +94,23 @@ TEST_CASE("MergeGlyphs keeps every original glyph", "[core][font]") {
     }
 }
 
+TEST_CASE("MergeFallbackGlyphs fills only what the base lacks", "[core][font]") {
+    const auto standard = Font(SharedFontType::JapanUSEuropeStandard);
+    const std::span<const std::uint8_t> fallback{eglantine_fallback_font,
+                                                 eglantine_fallback_font_size};
+    const auto merged = Service::NS::MergeFallbackGlyphs(standard, fallback);
+    REQUIRE_FALSE(merged.empty());
+
+    CHECK(NumGlyphs(merged) > NumGlyphs(standard));
+    CHECK(Be16(Tables(merged).at("maxp"), 30) >= 1);
+    CHECK(Service::NS::MergeFallbackGlyphs(merged, fallback).empty());
+
+    const auto old_glyf = Tables(standard).at("glyf");
+    const auto new_glyf = Tables(merged).at("glyf");
+    REQUIRE(new_glyf.size() > old_glyf.size());
+    CHECK(std::equal(old_glyf.begin(), old_glyf.end(), new_glyf.begin()));
+}
+
 TEST_CASE("MergeGlyphs refuses what it cannot merge", "[core][font]") {
     const auto FONT_KOREAN = Font(SharedFontType::KoreanHangul);
     const auto FONT_EXTENDED = Font(SharedFontType::NintendoExtended);

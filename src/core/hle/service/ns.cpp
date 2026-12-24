@@ -1032,7 +1032,7 @@ std::optional<GlyphData> ReadGlyph(const Font& font, std::uint16_t id) {
     };
     const std::size_t begin = location(id);
     const std::size_t end = location(id + 1);
-    if (end < begin || end > glyf.size() || end - begin < 10) {
+    if (end < begin || end > glyf.size() || (end != begin && end - begin < 10)) {
         return std::nullopt;
     }
     const std::size_t metrics = Be16(hhea, 34);
@@ -1055,20 +1055,126 @@ std::optional<GlyphData> ReadGlyph(const Font& font, std::uint16_t id) {
 }
 
 struct GlyphLimits {
-    std::uint16_t points;
-    std::uint16_t contours;
-    std::uint16_t instructions;
+    std::uint16_t points{};
+    std::uint16_t contours{};
+    std::uint16_t components{};
+    std::uint16_t depth{};
 };
 
-std::optional<GlyphLimits> SimpleGlyphLimits(View outline) {
-    const std::int16_t contours = static_cast<std::int16_t>(Be16(outline, 0));
-    if (contours <= 0 || outline.size() < 12 + static_cast<std::size_t>(contours) * 2) {
+struct ImportedGlyph {
+    Bytes outline;
+    std::uint16_t advance;
+    std::int16_t lsb;
+    GlyphLimits limits;
+};
+
+struct GlyphImport {
+    const Font& donor;
+    std::size_t first_id;
+    std::vector<ImportedGlyph> glyphs;
+    std::map<std::uint16_t, std::uint16_t> ids;
+};
+
+std::optional<std::uint16_t> ImportGlyph(GlyphImport& imported, std::uint16_t donor_id,
+                                         int nesting = 0);
+
+bool CopySimpleOutline(View source, ImportedGlyph& glyph) {
+    const auto contours = static_cast<std::size_t>(Be16(source, 0));
+    const std::size_t length_at = 10 + contours * 2;
+    if (length_at + 2 > source.size()) {
+        return false;
+    }
+    const std::size_t points_at = length_at + 2 + Be16(source, length_at);
+    if (points_at > source.size()) {
+        return false;
+    }
+    if (contours != 0) {
+        glyph.limits.points = static_cast<std::uint16_t>(Be16(source, length_at - 2) + 1);
+        glyph.limits.contours = static_cast<std::uint16_t>(contours);
+    }
+    glyph.outline.assign(source.begin(), source.begin() + length_at);
+    Put16(glyph.outline, 0);
+    glyph.outline.insert(glyph.outline.end(), source.begin() + points_at, source.end());
+    return true;
+}
+
+bool CopyCompositeOutline(GlyphImport& imported, View source, ImportedGlyph& glyph, int nesting) {
+    constexpr std::uint16_t ArgsAreWords = 0x0001;
+    constexpr std::uint16_t HasScale = 0x0008;
+    constexpr std::uint16_t MoreComponents = 0x0020;
+    constexpr std::uint16_t HasXYScale = 0x0040;
+    constexpr std::uint16_t HasTransform = 0x0080;
+    constexpr std::uint16_t HasInstructions = 0x0100;
+
+    glyph.outline.assign(source.begin(), source.begin() + 10);
+    std::size_t at = 10;
+    std::uint16_t flags = 0;
+    do {
+        if (at + 4 > source.size()) {
+            return false;
+        }
+        flags = Be16(source, at);
+        std::size_t size = (flags & ArgsAreWords) != 0 ? 8 : 6;
+        if ((flags & HasScale) != 0) {
+            size += 2;
+        } else if ((flags & HasXYScale) != 0) {
+            size += 4;
+        } else if ((flags & HasTransform) != 0) {
+            size += 8;
+        }
+        if (at + size > source.size()) {
+            return false;
+        }
+        const auto component = ImportGlyph(imported, Be16(source, at + 2), nesting + 1);
+        if (!component) {
+            return false;
+        }
+        const GlyphLimits& child = imported.glyphs[*component - imported.first_id].limits;
+        glyph.limits.points = static_cast<std::uint16_t>(glyph.limits.points + child.points);
+        glyph.limits.contours = static_cast<std::uint16_t>(glyph.limits.contours + child.contours);
+        glyph.limits.components++;
+        glyph.limits.depth =
+            std::max(glyph.limits.depth, static_cast<std::uint16_t>(child.depth + 1));
+        Put16(glyph.outline, static_cast<std::uint32_t>(flags & ~HasInstructions));
+        Put16(glyph.outline, *component);
+        glyph.outline.insert(glyph.outline.end(), source.begin() + at + 4,
+                             source.begin() + at + size);
+        at += size;
+    } while ((flags & MoreComponents) != 0);
+    return true;
+}
+
+std::optional<std::uint16_t> ImportGlyph(GlyphImport& imported, std::uint16_t donor_id,
+                                         int nesting) {
+    if (const auto known = imported.ids.find(donor_id); known != imported.ids.end()) {
+        return known->second;
+    }
+    const auto source = ReadGlyph(imported.donor, donor_id);
+    if (!source || nesting > 8) {
         return std::nullopt;
     }
-    const std::size_t last_end = 10 + (static_cast<std::size_t>(contours) - 1) * 2;
-    const std::uint16_t points = static_cast<std::uint16_t>(Be16(outline, last_end) + 1);
-    const std::uint16_t instructions = Be16(outline, 10 + static_cast<std::size_t>(contours) * 2);
-    return GlyphLimits{points, static_cast<std::uint16_t>(contours), instructions};
+    ImportedGlyph glyph{{}, source->advance, source->lsb, {}};
+    if (!source->outline.empty()) {
+        const bool composite = static_cast<std::int16_t>(Be16(source->outline, 0)) < 0;
+        if (composite ? !CopyCompositeOutline(imported, source->outline, glyph, nesting)
+                      : !CopySimpleOutline(source->outline, glyph)) {
+            return std::nullopt;
+        }
+    }
+    const std::size_t id = imported.first_id + imported.glyphs.size();
+    if (id >= 0xffff) {
+        return std::nullopt;
+    }
+    imported.glyphs.push_back(std::move(glyph));
+    imported.ids.emplace(donor_id, static_cast<std::uint16_t>(id));
+    return static_cast<std::uint16_t>(id);
+}
+
+bool IsBlankIcon(const std::map<std::uint32_t, std::uint16_t>& map, std::uint32_t codepoint,
+                 std::uint16_t glyph) {
+    const auto space = map.find(' ');
+    return codepoint >= 0xe000 && codepoint <= 0xe1ff && space != map.end() &&
+           space->second == glyph;
 }
 
 bool CompatibleEmSize(std::uint16_t base, std::uint16_t donor) {
@@ -1102,43 +1208,28 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
         return {};
     }
 
-    const auto space = base_map->find(' ');
-    const std::uint16_t blank = space == base_map->end() ? 0 : space->second;
-
-    struct Added {
-        std::uint32_t codepoint;
-        GlyphData glyph;
-        GlyphLimits limits;
-    };
-    std::vector<Added> added;
+    const std::size_t old_glyphs = Be16(maxp, 4);
+    GlyphImport imported{*donor, old_glyphs, {}, {}};
+    std::vector<std::pair<std::uint32_t, std::uint16_t>> added;
     for (const std::uint32_t codepoint : codepoints) {
         const auto mapped = base_map->find(codepoint);
-        if (codepoint >= 0xffff || (mapped != base_map->end() && mapped->second != blank)) {
+        if (codepoint >= 0xffff ||
+            (mapped != base_map->end() && !IsBlankIcon(*base_map, codepoint, mapped->second))) {
             continue;
         }
         const auto found = donor_map->find(codepoint);
-        if (found == donor_map->end()) {
+        if (found == donor_map->end() || IsBlankIcon(*donor_map, codepoint, found->second)) {
             continue;
         }
-        const auto glyph = ReadGlyph(*donor, found->second);
-        if (!glyph) {
-            continue;
+        if (const auto id = ImportGlyph(imported, found->second)) {
+            added.emplace_back(codepoint, *id);
         }
-        const auto limits = SimpleGlyphLimits(glyph->outline);
-        if (!limits) {
-            continue;
-        }
-        added.push_back({codepoint, *glyph, *limits});
     }
     if (added.empty()) {
         return {};
     }
 
-    const std::size_t old_glyphs = Be16(maxp, 4);
-    const std::size_t new_glyphs = old_glyphs + added.size();
-    if (new_glyphs > 0xffff) {
-        return {};
-    }
+    const std::size_t new_glyphs = old_glyphs + imported.glyphs.size();
     const bool long_loca = Be16(head, 50) != 0;
     const View old_loca = base->Table("loca");
     if (old_loca.size() < (old_glyphs + 1) * (long_loca ? 4 : 2)) {
@@ -1153,8 +1244,8 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
     }
     glyf.resize((glyf.size() + 1) & ~std::size_t{1});
     offsets[old_glyphs] = static_cast<std::uint32_t>(glyf.size());
-    for (const auto& item : added) {
-        glyf.insert(glyf.end(), item.glyph.outline.begin(), item.glyph.outline.end());
+    for (const auto& item : imported.glyphs) {
+        glyf.insert(glyf.end(), item.outline.begin(), item.outline.end());
         glyf.resize((glyf.size() + 1) & ~std::size_t{1});
         offsets.push_back(static_cast<std::uint32_t>(glyf.size()));
     }
@@ -1163,7 +1254,7 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
         Put32(loca, offset);
     }
 
-    const auto widen = [&](View metrics, View header, std::uint16_t fallback_advance,
+    const auto widen = [&](View metrics, View header,
                            const auto& new_values) -> std::optional<Bytes> {
         const std::size_t long_count = Be16(header, 34);
         if (long_count == 0 || metrics.size() < long_count * 4) {
@@ -1187,16 +1278,16 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
             }
         }
         for (const auto& value : new_values) {
-            Put16(out, value.first ? value.first : fallback_advance);
+            Put16(out, value.first);
             Put16(out, static_cast<std::uint16_t>(value.second));
         }
         return out;
     };
     std::vector<std::pair<std::uint16_t, std::int16_t>> horizontal;
-    for (const auto& item : added) {
-        horizontal.emplace_back(item.glyph.advance, item.glyph.lsb);
+    for (const auto& item : imported.glyphs) {
+        horizontal.emplace_back(item.advance, item.lsb);
     }
-    const auto hmtx = widen(base->Table("hmtx"), hhea, 1024, horizontal);
+    const auto hmtx = widen(base->Table("hmtx"), hhea, horizontal);
     if (!hmtx) {
         return {};
     }
@@ -1207,16 +1298,15 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
             return {};
         }
         std::vector<std::pair<std::uint16_t, std::int16_t>> vertical(
-            added.size(), {Be16(head, 18), std::int16_t{0}});
-        vmtx = widen(base->Table("vmtx"), vhea, Be16(head, 18), vertical);
+            imported.glyphs.size(), {Be16(head, 18), std::int16_t{0}});
+        vmtx = widen(base->Table("vmtx"), vhea, vertical);
         if (!vmtx) {
             return {};
         }
     }
 
-    std::size_t next_glyph = old_glyphs;
-    for (const auto& item : added) {
-        (*base_map)[item.codepoint] = static_cast<std::uint16_t>(next_glyph++);
+    for (const auto& [codepoint, id] : added) {
+        (*base_map)[codepoint] = id;
     }
     const auto cmap = WriteCmap(*base_map);
     if (!cmap) {
@@ -1236,24 +1326,32 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
 
     Bytes new_maxp(maxp.begin(), maxp.end());
     Set16(new_maxp, 4, static_cast<std::uint32_t>(new_glyphs));
-    std::uint16_t max_points = Be16(maxp, 6);
-    std::uint16_t max_contours = Be16(maxp, 8);
-    std::uint16_t max_instructions = Be16(maxp, 26);
-    for (const auto& item : added) {
-        max_points = std::max(max_points, item.limits.points);
-        max_contours = std::max(max_contours, item.limits.contours);
-        max_instructions = std::max(max_instructions, item.limits.instructions);
+    const auto raise = [&](std::size_t at, std::uint16_t value) {
+        Set16(new_maxp, at, std::max(Be16(new_maxp, at), value));
+    };
+    Bytes new_bounds(head.begin() + 36, head.begin() + 44);
+    for (const auto& item : imported.glyphs) {
+        const bool composite = item.limits.components != 0;
+        raise(composite ? 10 : 6, item.limits.points);
+        raise(composite ? 12 : 8, item.limits.contours);
+        raise(28, item.limits.components);
+        raise(30, item.limits.depth);
+        for (std::size_t i = 0; !item.outline.empty() && i < 4; ++i) {
+            const auto bound = static_cast<std::int16_t>(Be16(new_bounds, i * 2));
+            const auto value = static_cast<std::int16_t>(Be16(item.outline, 2 + i * 2));
+            if (i < 2 ? value < bound : value > bound) {
+                Set16(new_bounds, i * 2, static_cast<std::uint16_t>(value));
+            }
+        }
     }
-    Set16(new_maxp, 6, max_points);
-    Set16(new_maxp, 8, max_contours);
-    Set16(new_maxp, 26, max_instructions);
+    std::ranges::copy(new_bounds, changed["head"].begin() + 36);
     changed["maxp"] = std::move(new_maxp);
 
     Bytes new_hhea(hhea.begin(), hhea.end());
     Set16(new_hhea, 34, static_cast<std::uint32_t>(new_glyphs));
     std::uint16_t advance_max = Be16(hhea, 10);
-    for (const auto& item : added) {
-        advance_max = std::max(advance_max, item.glyph.advance);
+    for (const auto& item : imported.glyphs) {
+        advance_max = std::max(advance_max, item.advance);
     }
     Set16(new_hhea, 10, advance_max);
     changed["hhea"] = std::move(new_hhea);
@@ -1310,6 +1408,22 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
     Set32(out, head_offset + 8, 0);
     Set32(out, head_offset + 8, 0xb1b0afba - Checksum(out));
     return out;
+}
+
+Bytes MergeFallbackGlyphs(View base_data, View donor_data) {
+    const auto donor = ParseFont(donor_data);
+    if (!donor) {
+        return {};
+    }
+    const auto donor_map = ReadCmap(donor->Table("cmap"));
+    if (!donor_map) {
+        return {};
+    }
+    std::vector<std::uint32_t> codepoints;
+    for (const auto& [codepoint, glyph] : *donor_map) {
+        codepoints.push_back(codepoint);
+    }
+    return MergeGlyphs(base_data, donor_data, codepoints);
 }
 
 }

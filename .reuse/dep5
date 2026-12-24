@@ -122,6 +122,7 @@ Comment: RenHDrum SDL3 HD Rumble patches, https://github.com/trzz1214/RenHDrum/t
 Files: */core/file_sys/system_archive/xspe_plfont.c
 Copyright: 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
            2019 yuzu Emulator Project
+           2022 The Noto Project Authors
 License: OFL-1.1 AND GPL-2.0-or-later
 Comment: Generated at configure time from the files xspe's cpmfile.json pins (docs/developer/shared-fonts.mdx);
          neither the files nor the generated C are in the source tree

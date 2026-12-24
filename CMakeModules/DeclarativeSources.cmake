@@ -120,7 +120,8 @@ function(generate_xspe_fonts output)
             "noto-sans-sc-subset/NotoSansSC-Subset.ttf"
             "noto-sans-tc-subset/NotoSansTC-Subset.ttf"
             "noto-sans-kr-subset/NotoSansKR-Subset.ttf"
-            "yuzu-oss-extension/font_nintendo_extended.cpp")
+            "yuzu-oss-extension/font_nintendo_extended.cpp"
+            "noto-sans/NotoSans-Regular.ttf")
         get_filename_component(key "${spec}" DIRECTORY)
         get_filename_component(name "${spec}" NAME)
         if(EGLANTINE_PL_FONT_DIR)
@@ -148,6 +149,9 @@ function(generate_xspe_fonts output)
     file(GLOB programs "${host}/bin/plfont" "${host}/bin/plfont.exe")
     list(GET programs 0 program)
 
+    set(plfont_fonts ${fonts})
+    list(POP_BACK plfont_fonts fallback)
+
     set(numeric "")
     if(MSVC)
         set(numeric --numeric)
@@ -155,8 +159,9 @@ function(generate_xspe_fonts output)
     generate_declarative("${DECLARATIVE_CODEGEN_DIR}/plfont.py"
         --plfont "${program}"
         --output "${DECLARATIVE_GENERATED_DIR}/${output}"
+        --fallback "${fallback}"
         ${numeric}
-        ${fonts})
+        ${plfont_fonts})
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         ${fonts}
         "${xspe_SOURCE_DIR}/tools/plfont/plfont.c"

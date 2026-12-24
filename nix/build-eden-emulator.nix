@@ -214,6 +214,7 @@ let
           "noto-sans-tc-subset"
           "noto-sans-kr-subset"
           "yuzu-oss-extension"
+          "noto-sans"
         ]
     );
 

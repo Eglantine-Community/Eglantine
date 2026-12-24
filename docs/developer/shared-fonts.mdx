@@ -17,12 +17,13 @@ The URL and SHA-512 of each file are in `cpmfile.json` of the pinned xspe.
 | `NotoSansTC-Subset.ttf` | Traditional Chinese | SIL Open Font License 1.1 |
 | `NotoSansKR-Subset.ttf` | Korean | SIL Open Font License 1.1 |
 | `font_nintendo_extended.cpp` | Nintendo extension (button icons) | GPL-2.0-or-later, copyright 2019 yuzu Emulator Project |
+| `NotoSans-Regular.ttf` | Characters the Japanese subset lacks, merged into Standard | SIL Open Font License 1.1 |
 
-The Noto Sans CJK subsets are copyright 2014-2021 Adobe, with Reserved Font Name "Source". The generator, `tools/plfont/plfont.c`, is part of xspe (GPL-3.0-or-later).
+The Noto Sans CJK subsets are copyright 2014-2021 Adobe, with Reserved Font Name "Source". Noto Sans is copyright 2022 The Noto Project Authors. The generator, `tools/plfont/plfont.c`, is part of xspe (GPL-3.0-or-later).
 
 ## Building without network access
 
-The files are downloaded into the CPM cache (`CPM_SOURCE_CACHE`, `.cache/cpm` by default). To build offline, put the five files in one folder and configure with `-DEGLANTINE_PL_FONT_DIR=<folder>`.
+The files are downloaded into the CPM cache (`CPM_SOURCE_CACHE`, `.cache/cpm` by default). To build offline, put the six files in one folder and configure with `-DEGLANTINE_PL_FONT_DIR=<folder>`.
 
 ## Extracted fonts
 
