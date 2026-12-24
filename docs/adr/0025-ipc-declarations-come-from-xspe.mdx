@@ -61,6 +61,15 @@ These declarations came from Eglantine's headers, so unlike the rest of xspe
 they are not verified on hardware. Some disagree in meaning with the `rc-`
 constants that xspe's own services use for the same value.
 
+The Vulkan headers come from xspe's registry too, so there is no
+`vulkan-headers` or `vulkan-utility-libraries` dependency. `.patch/xspe/0005`
+makes xspe's generator cover all of `vk.xml` and `video.xml`, and
+`tools/codegen/vulkan.py` writes `vulkan/` and `vk_video/` into
+`<build>/generated`. Compared with the Vulkan-Headers 1.4.367 release, constant
+and enumerator values, structure layouts, member types and function pointer
+signatures match. `vk_icd.h` and `vk_layer.h` are not in the registry and are
+not generated. Moving to a newer Vulkan version means regenerating the patch.
+
 ## Consequences
 
 - Updating the pin can rename commands, and the patches have to be rebased when

@@ -332,13 +332,6 @@
         "repo": "eden-emu/tzdb_to_nx",
         "version": "230326"
     },
-    "vulkan-headers": {
-        "hash": "d2846ea228415772645eea4b52a9efd33e6a563043dd3de059e798be6391a8f0ca089f455ae420ff22574939ed0f48ed7c6ff3d5a9987d5231dbf3b3f89b484b",
-        "min_version": "1.4.317",
-        "package": "VulkanHeaders",
-        "repo": "KhronosGroup/Vulkan-Headers",
-        "version": "v1.4.345"
-    },
     "vulkan-memory-allocator": {
         "find_args": "CONFIG",
         "hash": "deb5902ef8db0e329fbd5f3f4385eb0e26bdd9f14f3a2334823fb3fe18f36bc5d235d620d6e5f6fe3551ec3ea7038638899db8778c09f6d5c278f5ff95c3344b",
@@ -348,12 +341,6 @@
         ],
         "repo": "GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator",
         "version": "v3.3.0"
-    },
-    "vulkan-utility-libraries": {
-        "hash": "114f6b237a6dcba923ccc576befb5dea3f1c9b3a30de7dc741f234a831d1c2d52d8a224afb37dd57dffca67ac0df461eaaab6a5ab5e503b393f91c166680c3e1",
-        "package": "VulkanUtilityLibraries",
-        "repo": "KhronosGroup/Vulkan-Utility-Libraries",
-        "version": "v1.4.345"
     },
     "vulkan-validation-layers": {
         "artifact": "android-binaries-%NUMERIC_VERSION%.zip",

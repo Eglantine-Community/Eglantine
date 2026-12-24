@@ -55,6 +55,10 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/hos.py"
     --input "${xspe_SOURCE_DIR}/src/os/horizon/kernel/results.lisp"
     --output "${DECLARATIVE_GENERATED_DIR}/core/hle/results")
 
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/vulkan.py"
+    --xspe "${xspe_SOURCE_DIR}"
+    --output "${DECLARATIVE_GENERATED_DIR}")
+
 generate_declarative("${DECLARATIVE_CODEGEN_DIR}/nvn.py"
     --xspe "${xspe_SOURCE_DIR}"
     --functions "${PROJECT_SOURCE_DIR}/src/video_core/nvn/nvn_functions.inc"

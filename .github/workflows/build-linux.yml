@@ -187,8 +187,6 @@ jobs:
             -DYUZU_USE_BUNDLED_SDL3=ON
             -DYUZU_USE_BUNDLED_OPENSSL=ON
             -DYUZU_USE_BUNDLED_FFMPEG=ON
-            -DVulkanHeaders_FORCE_BUNDLED=ON
-            -DVulkanUtilityLibraries_FORCE_BUNDLED=ON
             -DENABLE_QT_TRANSLATION=ON
             "-DENABLE_UPDATE_CHECKER=$UPDATE_CHECKER"
             -DEGLANTINE_UPDATE_REPO=${{ github.repository }}

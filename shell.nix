@@ -34,8 +34,6 @@ pkgs.mkShellNoCC {
     zstd
     enet
     libopus
-    vulkan-headers
-    vulkan-utility-libraries
     spirv-tools
     spirv-headers
     vulkan-loader
