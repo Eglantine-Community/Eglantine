@@ -22,6 +22,7 @@
 #include "common/settings.h"
 #include "dep_hashes.h"
 #include "qml_dialogs_ui.h"
+#include "yuzu/tests/find_item.h"
 #include "yuzu/about_dialog.h"
 #include "yuzu/checklist_dialog.h"
 #include "yuzu/configuration/addon/mod_select_dialog.h"
@@ -73,7 +74,7 @@ void QmlDialogsUiTest::setPlayTimeLoadsAndSplitsTime() {
     QCOMPARE(dialog.minutes(), 25);
     QCOMPARE(dialog.seconds(), 7);
     QVERIFY(dialog.error().isEmpty());
-    QVERIFY(dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("hoursSpinBox")));
+    QVERIFY(FindItem(dialog.View()->rootObject(), QStringLiteral("hoursSpinBox")));
     SaveScreenshot(&dialog, QStringLiteral("set-play-time.png"));
 
     dialog.setHours(12);
@@ -91,6 +92,7 @@ void QmlDialogsUiTest::setPlayTimeClampsAndReportsMaximum() {
     QCOMPARE(dialog.minutes(), 59);
     dialog.setSeconds(-4);
     QCOMPARE(dialog.seconds(), 0);
+    dialog.setMinutes(0);
     dialog.setHours(SetPlayTimeDialog::MaxHours);
     QVERIFY(dialog.error().isEmpty());
     dialog.setMinutes(1);
@@ -114,7 +116,7 @@ void QmlDialogsUiTest::aboutShowsBuildAndAccepts() {
     QCOMPARE(dialog.windowTitle(), QStringLiteral("About Eglantine"));
     QVERIFY(!dialog.buildName().isEmpty());
     QVERIFY(dialog.buildDetails().contains(QStringLiteral(" | ")));
-    QVERIFY(dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("aboutLinks")));
+    QVERIFY(FindItem(dialog.View()->rootObject(), QStringLiteral("aboutLinks")));
     SaveScreenshot(&dialog, QStringLiteral("about.png"));
     QMetaObject::invokeMethod(&dialog, "accept");
     QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
@@ -136,7 +138,7 @@ void QmlDialogsUiTest::dependenciesListsEveryDependency() {
                  QString::fromUtf8(Common::dep_urls[static_cast<std::size_t>(i)]));
     }
     QQuickItem* list =
-        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("dependencyList"));
+        FindItem(dialog.View()->rootObject(), QStringLiteral("dependencyList"));
     QVERIFY(list != nullptr);
     QCOMPARE(list->property("count").toInt(), static_cast<int>(dependencies.size()));
     SaveScreenshot(&dialog, QStringLiteral("dependencies.png"));
@@ -156,8 +158,8 @@ void QmlDialogsUiTest::ryujinxLinkCancelLeavesSavesAlone() {
     RequireLoaded(dialog);
     QCOMPARE(dialog.windowTitle(), QStringLiteral("Ryujinx Link"));
     QQuickItem* root_item = dialog.View()->rootObject();
-    QVERIFY(root_item->findChild<QQuickItem*>(QStringLiteral("fromEdenButton")));
-    QVERIFY(root_item->findChild<QQuickItem*>(QStringLiteral("fromRyujinxButton")));
+    QVERIFY(FindItem(root_item, QStringLiteral("fromEdenButton")));
+    QVERIFY(FindItem(root_item, QStringLiteral("fromRyujinxButton")));
     SaveScreenshot(&dialog, QStringLiteral("ryujinx-link.png"));
     QTest::keyClick(&dialog, Qt::Key_Escape);
     QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
@@ -176,8 +178,8 @@ void QmlDialogsUiTest::touchscreenAdvancedRestoresAndApplies() {
     RequireLoaded(dialog);
     QCOMPARE(dialog.windowTitle(), QStringLiteral("Configure Touchscreen"));
     QQuickItem* root_item = dialog.View()->rootObject();
-    QVERIFY(root_item->findChild<QQuickItem*>(QStringLiteral("diameterXSpinBox")));
-    QVERIFY(root_item->findChild<QQuickItem*>(QStringLiteral("restoreDefaultsButton")));
+    QVERIFY(FindItem(root_item, QStringLiteral("diameterXSpinBox")));
+    QVERIFY(FindItem(root_item, QStringLiteral("restoreDefaultsButton")));
     QCOMPARE(dialog.diameterX(), 40);
     QCOMPARE(dialog.rotationAngle(), 7);
     SaveScreenshot(&dialog, QStringLiteral("touchscreen-advanced.png"));
@@ -205,7 +207,7 @@ void QmlDialogsUiTest::tasDialogLoadsAndApplies() {
     RequireLoaded(dialog);
     QCOMPARE(dialog.windowTitle(), QStringLiteral("TAS Configuration"));
     QQuickItem* root_item = dialog.View()->rootObject();
-    auto* pause = root_item->findChild<QQuickItem*>(QStringLiteral("tasPauseOnLoadCheckBox"));
+    auto* pause = FindItem(root_item, QStringLiteral("tasPauseOnLoadCheckBox"));
     QVERIFY(pause != nullptr);
     QVERIFY(!pause->isEnabled());
     QVERIFY(!dialog.tasEnabled());
@@ -261,7 +263,7 @@ void QmlDialogsUiTest::sequenceDialogCapturesFirstCombination() {
     QCOMPARE(dialog.GetSequence(), QKeySequence(Qt::CTRL | Qt::Key_F));
     QVERIFY(dialog.capture(Qt::Key_Exclam, Qt::ShiftModifier, QStringLiteral("!")));
     QCOMPARE(dialog.GetSequence(), QKeySequence(Qt::Key_Exclam));
-    QVERIFY(dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("sequenceField")));
+    QVERIFY(FindItem(dialog.View()->rootObject(), QStringLiteral("sequenceField")));
     SaveScreenshot(&dialog, QStringLiteral("sequence.png"));
     dialog.close();
     QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
@@ -285,7 +287,7 @@ void QmlDialogsUiTest::limitableInputStripsInvalidCharacters() {
     dialog.edit(QStringLiteral("abcdefghijk"), 11);
     QCOMPARE(dialog.text(), QStringLiteral("abcdefgh"));
     QQuickItem* invalid =
-        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("invalidLabel"));
+        FindItem(dialog.View()->rootObject(), QStringLiteral("invalidLabel"));
     QVERIFY(invalid != nullptr);
     QVERIFY(invalid->isVisible());
     SaveScreenshot(&dialog, QStringLiteral("limitable-input.png"));
@@ -305,7 +307,7 @@ void QmlDialogsUiTest::installDialogReturnsCheckedFiles() {
     QCOMPARE(dialog.windowTitle(), QStringLiteral("Install Files to NAND"));
     QCOMPARE(dialog.GetFiles(), files);
     QQuickItem* list =
-        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("fileList"));
+        FindItem(dialog.View()->rootObject(), QStringLiteral("fileList"));
     QVERIFY(list != nullptr);
     QCOMPARE(list->property("count").toInt(), 2);
     dialog.setChecked(0, false);
@@ -328,7 +330,7 @@ void QmlDialogsUiTest::checklistReturnsTicks() {
     RequireLoaded(dialog);
     QCOMPARE(dialog.Checked(), (QVector<bool>{false, false}));
     QQuickItem* list =
-        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("checklist"));
+        FindItem(dialog.View()->rootObject(), QStringLiteral("checklist"));
     QVERIFY(list != nullptr);
     QCOMPARE(list->property("count").toInt(), 2);
     dialog.setChecked(1, true);
@@ -367,7 +369,7 @@ void QmlDialogsUiTest::modSelectReturnsCheckedMods() {
     QCOMPARE(listed.size(), 3);
     QCOMPARE(listed[0].toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Alpha"));
     QCOMPARE(listed[2].toMap().value(QStringLiteral("name")).toString(), QStringLiteral("zeta"));
-    QVERIFY(dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("modCheck1")));
+    QVERIFY(FindItem(dialog.View()->rootObject(), QStringLiteral("modCheck1")));
     SaveScreenshot(&dialog, QStringLiteral("mod-select.png"));
 
     dialog.setChecked(1, false);
@@ -397,10 +399,10 @@ void QmlDialogsUiTest::messageDialogChoosesAndCancels() {
         QCOMPARE(dialog.iconName(), QStringLiteral("warning"));
         QCOMPARE(dialog.iconColor(), QStringLiteral("#d29922"));
         QObject* root = dialog.View()->rootObject();
-        QVERIFY(root->findChild<QQuickItem*>(QStringLiteral("messageButton0")));
-        QVERIFY(root->findChild<QQuickItem*>(QStringLiteral("messageButton2")));
-        QVERIFY(!root->findChild<QQuickItem*>(QStringLiteral("messageInput"))->isVisible());
-        QVERIFY(!root->findChild<QQuickItem*>(QStringLiteral("messageCheckBox"))->isVisible());
+        QVERIFY(FindItem(root, QStringLiteral("messageButton0")));
+        QVERIFY(FindItem(root, QStringLiteral("messageButton2")));
+        QVERIFY(!FindItem(root, QStringLiteral("messageInput"))->isVisible());
+        QVERIFY(!FindItem(root, QStringLiteral("messageCheckBox"))->isVisible());
         SaveScreenshot(&dialog, QStringLiteral("message-dialog.png"));
         dialog.click(proceed);
         QCOMPARE(dialog.ClickedButton(), proceed);
@@ -426,7 +428,7 @@ void QmlDialogsUiTest::passwordPromptReturnsInput() {
     QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
     RequireLoaded(dialog);
     QQuickItem* input =
-        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("messageInput"));
+        FindItem(dialog.View()->rootObject(), QStringLiteral("messageInput"));
     QVERIFY(input != nullptr);
     QVERIFY(input->isVisible());
     QCOMPARE(input->property("echoMode").toInt(), 2);
@@ -498,7 +500,7 @@ void QmlDialogsUiTest::messageBoxCheckBoxReportsState() {
     QVERIFY(QTest::qWaitForWindowExposed(&box, 1000));
     RequireLoaded(box);
     QQuickItem* check =
-        box.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("messageCheckBox"));
+        FindItem(box.View()->rootObject(), QStringLiteral("messageCheckBox"));
     QVERIFY(check != nullptr);
     QVERIFY(check->isVisible());
     QVERIFY(!box.IsChecked());
@@ -543,7 +545,7 @@ void QmlDialogsUiTest::messageBoxPromptsReturnInput() {
     QVERIFY(QTest::qWaitForWindowExposed(&items, 1000));
     RequireLoaded(items);
     QQuickItem* combo =
-        items.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("messageItemInput"));
+        FindItem(items.View()->rootObject(), QStringLiteral("messageItemInput"));
     QVERIFY(combo != nullptr);
     QVERIFY(combo->isVisible());
     QCOMPARE(combo->property("currentIndex").toInt(), 1);
@@ -584,7 +586,7 @@ void QmlDialogsUiTest::iconChoiceSkipsUnreadableImages() {
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
     RequireLoaded(dialog);
-    QVERIFY(dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("iconChoiceGrid")));
+    QVERIFY(FindItem(dialog.View()->rootObject(), QStringLiteral("iconChoiceGrid")));
     SaveScreenshot(&dialog, QStringLiteral("icon-choice.png"));
     dialog.setCurrentIndex(1);
     QCOMPARE(dialog.Selected(), 2);
@@ -598,13 +600,12 @@ void QmlDialogsUiTest::iconChoiceSkipsUnreadableImages() {
     key.show();
     QVERIFY(QTest::qWaitForWindowExposed(&key, 1000));
     QQuickItem* input =
-        key.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("messageInput"));
+        FindItem(key.View()->rootObject(), QStringLiteral("messageInput"));
     QVERIFY(input != nullptr);
     QCOMPARE(input->property("placeholderText").toString(), QStringLiteral("API key"));
     QCOMPARE(input->property("text").toString(), QStringLiteral("saved"));
     QVERIFY(!key.View()
-                 ->rootObject()
-                 ->findChild<QQuickItem*>(QStringLiteral("messageInputLabel"))
+                 ->FindItem(rootObject(), QStringLiteral("messageInputLabel"))
                  ->isVisible());
 }
 
