@@ -6,6 +6,7 @@
 
 #include "core/hle/service/aoc/purchase_event_manager.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/ec.h"
 
 namespace Service::AOC {
 
@@ -15,16 +16,16 @@ IPurchaseEventManager::IPurchaseEventManager(Core::System& system_)
     : ServiceFramework{system_, "IPurchaseEventManager"}, service_context{system,
                                                                           "IPurchaseEventManager"} {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&IPurchaseEventManager::SetDefaultDeliveryTarget>, "SetDefaultDeliveryTarget"},
-            {1, D<&IPurchaseEventManager::SetDeliveryTarget>, "SetDeliveryTarget"},
-            {2, D<&IPurchaseEventManager::GetPurchasedEvent>, "GetPurchasedEvent"},
-            {3, D<&IPurchaseEventManager::PopPurchasedProductInfo>, "PopPurchasedProductInfo"},
-            {4, D<&IPurchaseEventManager::PopPurchasedProductInfoWithUid>, "PopPurchasedProductInfoWithUid"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IPurchaseEventManager::SetDefaultDeliveryTarget>},
+            {1, D<&IPurchaseEventManager::SetDeliveryTarget>},
+            {2, D<&IPurchaseEventManager::GetPurchasedEvent>},
+            {3, D<&IPurchaseEventManager::PopPurchasedProductInfo>},
+            {4, D<&IPurchaseEventManager::PopPurchasedProductInfoWithUid>},
         };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ec::IPurchaseEventManager, functions);
 
     purchased_event = service_context.CreateEvent("IPurchaseEventManager:PurchasedEvent");
 }

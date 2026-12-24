@@ -15,6 +15,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/spl/spl.h"
 #include "core/hle/service/spl/spl_module.h"
+#include "core/hle/service/xspe/eglantine.h"
 
 namespace Service::SPL {
 
@@ -193,10 +194,10 @@ class CSRNG final : public Module::Interface {
 public:
     explicit CSRNG(Core::System& system_, std::shared_ptr<Module> module_)
         : Interface(system_, std::move(module_), "csrng") {
-        static const FunctionInfo functions[] = {
-            {0, &CSRNG::GenerateRandomBytes, "GenerateRandomBytes"},
+        static const HandlerBinding functions[] = {
+            {0, &CSRNG::GenerateRandomBytes},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::spl::CSRNG, functions);
     }
     ~CSRNG() override = default;
 };

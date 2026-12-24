@@ -29,6 +29,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/am/am_results.h"
 #include "core/loader/loader.h"
+#include "core/hle/service/xspe/aocsrv.h"
 
 namespace Service::AOC {
 
@@ -85,33 +86,29 @@ IAddOnContentManager::IAddOnContentManager(Core::System& system_)
     : ServiceFramework{system_, "aoc:u"}, add_on_content{AccumulateAOCTitleIDs(system)},
       service_context{system_, "aoc:u"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "CountAddOnContentByApplicationId"},
-        {1, nullptr, "ListAddOnContentByApplicationId"},
-        {2, D<&IAddOnContentManager::CountAddOnContent>, "CountAddOnContent"},
-        {3, D<&IAddOnContentManager::ListAddOnContent>, "ListAddOnContent"},
-        {4, nullptr, "GetAddOnContentBaseIdByApplicationId"},
-        {5, D<&IAddOnContentManager::GetAddOnContentBaseId>, "GetAddOnContentBaseId"},
-        {6, nullptr, "PrepareAddOnContentByApplicationId"},
-        {7, D<&IAddOnContentManager::PrepareAddOnContent>, "PrepareAddOnContent"},
-        {8, D<&IAddOnContentManager::GetAddOnContentListChangedEvent>, "GetAddOnContentListChangedEvent"},
-        {9, &IAddOnContentManager::StubReplyZeroed, "GetAddOnContentLostErrorCode"},
-        {10, D<&IAddOnContentManager::GetAddOnContentListChangedEventWithProcessId>, "GetAddOnContentListChangedEventWithProcessId"},
-        {11, D<&IAddOnContentManager::NotifyMountAddOnContent>, "NotifyMountAddOnContent"},
-        {12, D<&IAddOnContentManager::NotifyUnmountAddOnContent>, "NotifyUnmountAddOnContent"},
-        {13, &IAddOnContentManager::StubReplyZeroed, "IsAddOnContentMountedForDebug"},
-        {50, D<&IAddOnContentManager::CheckAddOnContentMountStatus>, "CheckAddOnContentMountStatus"},
-        {100, D<&IAddOnContentManager::CreateEcPurchasedEventManager>, "CreateEcPurchasedEventManager"},
-        {101, D<&IAddOnContentManager::CreatePermanentEcPurchasedEventManager>, "CreatePermanentEcPurchasedEventManager"},
-        {110, &IAddOnContentManager::StubReplyInterface, "CreateContentsServiceManager"},
-        {200, &IAddOnContentManager::StubReplyZeroed, "SetRequiredAddOnContentsOnContentsAvailabilityTransition"},
-        {300, &IAddOnContentManager::StubReplyZeroed, "SetupHostAddOnContent"},
-        {301, &IAddOnContentManager::StubReplyZeroed, "GetRegisteredAddOnContentPath"},
-        {302, &IAddOnContentManager::StubReplyZeroed, "UpdateCachedList"},
+    static const HandlerBinding functions[] = {
+        {2, D<&IAddOnContentManager::CountAddOnContent>},
+        {3, D<&IAddOnContentManager::ListAddOnContent>},
+        {5, D<&IAddOnContentManager::GetAddOnContentBaseId>},
+        {7, D<&IAddOnContentManager::PrepareAddOnContent>},
+        {8, D<&IAddOnContentManager::GetAddOnContentListChangedEvent>},
+        {9, &IAddOnContentManager::StubReplyZeroed},
+        {10, D<&IAddOnContentManager::GetAddOnContentListChangedEventWithProcessId>},
+        {11, D<&IAddOnContentManager::NotifyMountAddOnContent>},
+        {12, D<&IAddOnContentManager::NotifyUnmountAddOnContent>},
+        {13, &IAddOnContentManager::StubReplyZeroed},
+        {50, D<&IAddOnContentManager::CheckAddOnContentMountStatus>},
+        {100, D<&IAddOnContentManager::CreateEcPurchasedEventManager>},
+        {101, D<&IAddOnContentManager::CreatePermanentEcPurchasedEventManager>},
+        {110, &IAddOnContentManager::StubReplyInterface},
+        {200, &IAddOnContentManager::StubReplyZeroed},
+        {300, &IAddOnContentManager::StubReplyZeroed},
+        {301, &IAddOnContentManager::StubReplyZeroed},
+        {302, &IAddOnContentManager::StubReplyZeroed},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::aocsrv::detail::IAddOnContentManager, functions);
 
     aoc_change_event = service_context.CreateEvent("GetAddOnContentListChanged:Event");
 }

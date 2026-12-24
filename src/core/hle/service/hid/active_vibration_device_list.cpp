@@ -7,6 +7,7 @@
 #include "common/logging.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/hid/active_vibration_device_list.h"
+#include "core/hle/service/xspe/hid.h"
 #include "hid_core/hid_result.h"
 #include "hid_core/hid_util.h"
 #include "hid_core/resource_manager.h"
@@ -18,12 +19,12 @@ IActiveVibrationDeviceList::IActiveVibrationDeviceList(Core::System& system_,
                                                        std::shared_ptr<ResourceManager> resource)
     : ServiceFramework{system_, "IActiveVibrationDeviceList"}, resource_manager(resource) {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, C<&IActiveVibrationDeviceList::ActivateVibrationDevice>, "ActivateVibrationDevice"},
+        static const HandlerBinding functions[] = {
+            {0, C<&IActiveVibrationDeviceList::ActivateVibrationDevice>},
         };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::hid::IActiveVibrationDeviceList, functions);
 }
 
 IActiveVibrationDeviceList::~IActiveVibrationDeviceList() = default;

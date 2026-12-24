@@ -7,30 +7,20 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ldn/ldn_types.h"
 #include "core/hle/service/ldn/sf_service_monitor.h"
+#include "core/hle/service/xspe/lp2p.h"
 
 namespace Service::LDN {
 
 ISfServiceMonitor::ISfServiceMonitor(Core::System& system_)
     : ServiceFramework{system_, "ISfServiceMonitor"} {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, C<&ISfServiceMonitor::Initialize>, "Initialize"},
-            {256, nullptr, "AttachNetworkInterfaceStateChangeEvent"},
-            {264, nullptr, "GetNetworkInterfaceLastError"},
-            {272, nullptr, "GetRole"},
-            {280, nullptr, "GetAdvertiseData"},
-            {281, nullptr, "GetAdvertiseData2"},
-            {288, C<&ISfServiceMonitor::GetGroupInfo>, "GetGroupInfo"},
-            {296, nullptr, "GetGroupInfo2"},
-            {304, nullptr, "GetGroupOwner"},
-            {312, nullptr, "GetIpConfig"},
-            {320, nullptr, "GetLinkLevel"},
-            {328, nullptr, "AttachJoinEvent"},
-            {336, nullptr, "GetMembers"},
+        static const HandlerBinding functions[] = {
+            {0, C<&ISfServiceMonitor::Initialize>},
+            {288, C<&ISfServiceMonitor::GetGroupInfo>},
         };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::lp2p::detail::ISfServiceMonitor, functions);
 }
 
 ISfServiceMonitor::~ISfServiceMonitor() = default;

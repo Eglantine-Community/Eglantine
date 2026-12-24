@@ -15,6 +15,7 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/ptm/psm.h"
+#include "core/hle/service/xspe/psm.h"
 
 namespace Service::PTM {
 
@@ -23,16 +24,16 @@ public:
     explicit IPsmSession(Core::System& system_)
         : ServiceFramework{system_, "IPsmSession"}, service_context{system_, "IPsmSession"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IPsmSession::BindStateChangeEvent, "BindStateChangeEvent"},
-            {1, &IPsmSession::UnbindStateChangeEvent, "UnbindStateChangeEvent"},
-            {2, &IPsmSession::SetChargerTypeChangeEventEnabled, "SetChargerTypeChangeEventEnabled"},
-            {3, &IPsmSession::SetPowerSupplyChangeEventEnabled, "SetPowerSupplyChangeEventEnabled"},
-            {4, &IPsmSession::SetBatteryVoltageStateChangeEventEnabled, "SetBatteryVoltageStateChangeEventEnabled"},
+        static const HandlerBinding functions[] = {
+            {0, &IPsmSession::BindStateChangeEvent},
+            {1, &IPsmSession::UnbindStateChangeEvent},
+            {2, &IPsmSession::SetChargerTypeChangeEventEnabled},
+            {3, &IPsmSession::SetPowerSupplyChangeEventEnabled},
+            {4, &IPsmSession::SetBatteryVoltageStateChangeEventEnabled},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::psm::IPsmSession, functions);
 
         state_change_event = service_context.CreateEvent("IPsmSession::state_change_event");
     }
@@ -123,30 +124,17 @@ private:
 
 PSM::PSM(Core::System& system_) : ServiceFramework{system_, "psm"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &PSM::GetBatteryChargePercentage, "GetBatteryChargePercentage"},
-        {1, &PSM::GetChargerType, "GetChargerType"},
-        {2, nullptr, "EnableBatteryCharging"},
-        {3, nullptr, "DisableBatteryCharging"},
-        {4, nullptr, "IsBatteryChargingEnabled"},
-        {5, nullptr, "AcquireControllerPowerSupply"},
-        {6, nullptr, "ReleaseControllerPowerSupply"},
-        {7, &PSM::OpenSession, "OpenSession"},
-        {8, nullptr, "EnableEnoughPowerChargeEmulation"},
-        {9, nullptr, "DisableEnoughPowerChargeEmulation"},
-        {10, nullptr, "EnableFastBatteryCharging"},
-        {11, nullptr, "DisableFastBatteryCharging"},
-        {12, &PSM::GetBatteryVoltageState, "GetBatteryVoltageState"},
-        {13, nullptr, "GetRawBatteryChargePercentage"},
-        {14, nullptr, "IsEnoughPowerSupplied"},
-        {15, &PSM::GetBatteryAgePercentage, "GetBatteryAgePercentage"},
-        {16, nullptr, "GetBatteryChargeInfoEvent"},
-        {17, &PSM::GetBatteryChargeInfoFields, "GetBatteryChargeInfoFields"},
-        {18, nullptr, "GetBatteryChargeCalibratedEvent"},
+    static const HandlerBinding functions[] = {
+        {0, &PSM::GetBatteryChargePercentage},
+        {1, &PSM::GetChargerType},
+        {7, &PSM::OpenSession},
+        {12, &PSM::GetBatteryVoltageState},
+        {15, &PSM::GetBatteryAgePercentage},
+        {17, &PSM::GetBatteryChargeInfoFields},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::psm::IPsmServer, functions);
 }
 
 PSM::~PSM() = default;

@@ -11,6 +11,7 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/am/am_results.h"
 #include "core/hle/service/am/service/storage.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -19,26 +20,19 @@ IHomeMenuFunctions::IHomeMenuFunctions(Core::System& system_, std::shared_ptr<Ap
     : ServiceFramework{system_, "IHomeMenuFunctions"}, m_window_system{window_system},
       m_applet{std::move(applet)}, m_context{system, "IHomeMenuFunctions"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {10, D<&IHomeMenuFunctions::RequestToGetForeground>, "RequestToGetForeground"},
-        {11, D<&IHomeMenuFunctions::LockForeground>, "LockForeground"},
-        {12, D<&IHomeMenuFunctions::UnlockForeground>, "UnlockForeground"},
-        {20, D<&IHomeMenuFunctions::PopFromGeneralChannel>, "PopFromGeneralChannel"},
-        {21, D<&IHomeMenuFunctions::GetPopFromGeneralChannelEvent>, "GetPopFromGeneralChannelEvent"},
-        {30, nullptr, "GetHomeButtonWriterLockAccessor"},
-        {31, nullptr, "GetWriterLockAccessorEx"},
-        {40, D<&IHomeMenuFunctions::IsSleepEnabled>, "IsSleepEnabled"},
-        {41, D<&IHomeMenuFunctions::IsRebootEnabled>, "IsRebootEnabled"},
-        {50, nullptr, "LaunchSystemApplet"},
-        {51, nullptr, "LaunchStarter"},
-        {100, nullptr, "PopRequestLaunchApplicationForDebug"},
-        {110, D<&IHomeMenuFunctions::IsForceTerminateApplicationDisabledForDebug>, "IsForceTerminateApplicationDisabledForDebug"},
-        {200, nullptr, "LaunchDevMenu"},
-        {1000, nullptr, "SetLastApplicationExitReason"},
+    static const HandlerBinding functions[] = {
+        {10, D<&IHomeMenuFunctions::RequestToGetForeground>},
+        {11, D<&IHomeMenuFunctions::LockForeground>},
+        {12, D<&IHomeMenuFunctions::UnlockForeground>},
+        {20, D<&IHomeMenuFunctions::PopFromGeneralChannel>},
+        {21, D<&IHomeMenuFunctions::GetPopFromGeneralChannelEvent>},
+        {40, D<&IHomeMenuFunctions::IsSleepEnabled>},
+        {41, D<&IHomeMenuFunctions::IsRebootEnabled>},
+        {110, D<&IHomeMenuFunctions::IsForceTerminateApplicationDisabledForDebug>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IHomeMenuFunctions, functions);
 }
 
 IHomeMenuFunctions::~IHomeMenuFunctions() = default;

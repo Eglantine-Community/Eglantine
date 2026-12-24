@@ -42,6 +42,9 @@
 #include "core/internal_network/socket_proxy.h"
 #include "core/internal_network/sockets.h"
 #include "core/memory.h"
+#include "core/hle/service/xspe/anif.h"
+#include "core/hle/service/xspe/bsdsocket.h"
+#include "core/hle/service/xspe/socket.h"
 #include "network/network.h"
 
 namespace Service::Sockets {
@@ -2575,58 +2578,58 @@ BSD_USA::BSD_USA(Core::System& system_, const char* name, bool is_user_,
     : ServiceFramework{system_, name}, select_notifier{std::move(select_notifier_)},
       is_user{is_user_} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &BSD_USA::RegisterClient, "RegisterClient"},
-        {1, &BSD_USA::StartMonitoring, "StartMonitoring"},
-        {2, &BSD_USA::Socket, "Socket"},
-        {3, &BSD_USA::SocketExempt, "SocketExempt"},
-        {4, &BSD_USA::StubReplyZeroed, "Open"},
-        {5, &BSD_USA::Select, "Select"},
-        {6, &BSD_USA::Poll, "Poll"},
-        {7, &BSD_USA::StubReplyZeroed, "Sysctl"},
-        {8, &BSD_USA::Recv, "Recv"},
-        {9, &BSD_USA::RecvFrom, "RecvFrom"},
-        {10, &BSD_USA::Send, "Send"},
-        {11, &BSD_USA::SendTo, "SendTo"},
-        {12, &BSD_USA::Accept, "Accept"},
-        {13, &BSD_USA::Bind, "Bind"},
-        {14, &BSD_USA::Connect, "Connect"},
-        {15, &BSD_USA::GetPeerName, "GetPeerName"},
-        {16, &BSD_USA::GetSockName, "GetSockName"},
-        {17, &BSD_USA::GetSockOpt, "GetSockOpt"},
-        {18, &BSD_USA::Listen, "Listen"},
-        {19, &BSD_USA::StubReplyZeroed, "Ioctl"},
-        {20, &BSD_USA::Fcntl, "Fcntl"},
-        {21, &BSD_USA::SetSockOpt, "SetSockOpt"},
-        {22, &BSD_USA::Shutdown, "Shutdown"},
-        {23, &BSD_USA::StubReplyZeroed, "ShutdownAllSockets"},
-        {24, &BSD_USA::Write, "Write"},
-        {25, &BSD_USA::Read, "Read"},
-        {26, &BSD_USA::Close, "Close"},
-        {27, &BSD_USA::DuplicateSocket, "DuplicateSocket"},
-        {28, &BSD_USA::StubReplyZeroed, "GetResourceStatistics"},
-        {29, &BSD_USA::RecvMMsg, "RecvMMsg"},
-        {30, &BSD_USA::SendMMsg, "SendMMsg"},
-        {31, &BSD_USA::EventFd, "EventFd"},
-        {32, &BSD_USA::StubReplyZeroed, "RegisterResourceStatisticsName"},
-        {33, &BSD_USA::StubReplyZeroed, "RegisterClientShared"},
-        {34, &BSD_USA::StubReplyZeroed, "GetSocketStatistics"},
-        {35, &BSD_USA::StubReplyZeroed, "NifIoctl"},
-        {36, &BSD_USA::RegisterClient, "RegisterClientSwitch2"},
-        {37, &BSD_USA::StubReplyZeroed, "Unknown37"},
-        {38, &BSD_USA::StubReplyZeroed, "Unknown38"},
-        {39, &BSD_USA::StubReplyZeroed, "Unknown39"},
-        {40, &BSD_USA::StubReplyZeroed, "Unknown40"},
-        {41, &BSD_USA::StubReplyEvent, "Unknown41"},
-        {42, &BSD_USA::StubReplyZeroed, "Unknown42"},
-        {43, &BSD_USA::StubReplyZeroed, "Unknown43"},
-        {200, &BSD_USA::StubReplyZeroed, "SetThreadCoreMask"},
-        {201, &BSD_USA::StubReplyZeroed, "GetThreadCoreMask"},
-        {44, &BSD_USA::StubReplyZeroed, "Unknown44"},
+    static const HandlerBinding functions[] = {
+        {0, &BSD_USA::RegisterClient},
+        {1, &BSD_USA::StartMonitoring},
+        {2, &BSD_USA::Socket},
+        {3, &BSD_USA::SocketExempt},
+        {4, &BSD_USA::StubReplyZeroed},
+        {5, &BSD_USA::Select},
+        {6, &BSD_USA::Poll},
+        {7, &BSD_USA::StubReplyZeroed},
+        {8, &BSD_USA::Recv},
+        {9, &BSD_USA::RecvFrom},
+        {10, &BSD_USA::Send},
+        {11, &BSD_USA::SendTo},
+        {12, &BSD_USA::Accept},
+        {13, &BSD_USA::Bind},
+        {14, &BSD_USA::Connect},
+        {15, &BSD_USA::GetPeerName},
+        {16, &BSD_USA::GetSockName},
+        {17, &BSD_USA::GetSockOpt},
+        {18, &BSD_USA::Listen},
+        {19, &BSD_USA::StubReplyZeroed},
+        {20, &BSD_USA::Fcntl},
+        {21, &BSD_USA::SetSockOpt},
+        {22, &BSD_USA::Shutdown},
+        {23, &BSD_USA::StubReplyZeroed},
+        {24, &BSD_USA::Write},
+        {25, &BSD_USA::Read},
+        {26, &BSD_USA::Close},
+        {27, &BSD_USA::DuplicateSocket},
+        {28, &BSD_USA::StubReplyZeroed},
+        {29, &BSD_USA::RecvMMsg},
+        {30, &BSD_USA::SendMMsg},
+        {31, &BSD_USA::EventFd},
+        {32, &BSD_USA::StubReplyZeroed},
+        {33, &BSD_USA::StubReplyZeroed},
+        {34, &BSD_USA::StubReplyZeroed},
+        {35, &BSD_USA::StubReplyZeroed},
+        {36, &BSD_USA::RegisterClient},
+        {37, &BSD_USA::StubReplyZeroed},
+        {38, &BSD_USA::StubReplyZeroed},
+        {39, &BSD_USA::StubReplyZeroed},
+        {40, &BSD_USA::StubReplyZeroed},
+        {41, &BSD_USA::StubReplyEvent},
+        {42, &BSD_USA::StubReplyZeroed},
+        {43, &BSD_USA::StubReplyZeroed},
+        {200, &BSD_USA::StubReplyZeroed},
+        {201, &BSD_USA::StubReplyZeroed},
+        {44, &BSD_USA::StubReplyZeroed},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::socket::sf::IClient, functions);
 
     std::scoped_lock lock{proxy_binding_mutex};
     if (proxy_binding_count++ != 0) {
@@ -2661,44 +2664,39 @@ std::unique_lock<std::mutex> BSD_USA::LockService() noexcept {
 
 BSDCFG::BSDCFG(Core::System& system_, const char* name) : ServiceFramework{system_, name} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &BSDCFG::StubReplyZeroed, "SetIfUp"},
-        {1, &BSDCFG::StubReplyZeroed, "SetIfUpWithEvent"},
-        {2, &BSDCFG::StubReplyZeroed, "CancelIf"},
-        {3, &BSDCFG::StubReplyZeroed, "SetIfDown"},
-        {4, &BSDCFG::StubReplyZeroed, "GetIfState"},
-        {5, &BSDCFG::StubReplyZeroed, "DhcpRenew"},
-        {6, &BSDCFG::StubReplyZeroed, "AddStaticArpEntry"},
-        {7, &BSDCFG::StubReplyZeroed, "RemoveArpEntry"},
-        {8, &BSDCFG::StubReplyZeroed, "LookupArpEntry"},
-        {9, &BSDCFG::StubReplyZeroed, "LookupArpEntry2"},
-        {10, &BSDCFG::StubReplyZeroed, "ClearArpEntries"},
-        {11, &BSDCFG::StubReplyZeroed, "ClearArpEntries2"},
-        {12, &BSDCFG::StubReplyZeroed, "PrintArpEntries"},
-        {13, &BSDCFG::StubReplyZeroed, "Unknown13"},
-        {14, &BSDCFG::StubReplyZeroed, "Unknown14"},
-        {15, &BSDCFG::StubReplyZeroed, "Unknown15"},
-        {16, &BSDCFG::StubReplyZeroed, "Unknown16"},
-        {100, &BSDCFG::StubReplyZeroed, "Unknown100"},
-        {101, &BSDCFG::StubReplyZeroed, "Unknown101"},
-        {102, &BSDCFG::StubReplyZeroed, "Unknown102"},
-        {103, &BSDCFG::StubReplyZeroed, "Unknown103"},
-        {104, &BSDCFG::StubReplyZeroed, "Unknown104"},
+    static const HandlerBinding functions[] = {
+        {0, &BSDCFG::StubReplyZeroed},
+        {1, &BSDCFG::StubReplyZeroed},
+        {2, &BSDCFG::StubReplyZeroed},
+        {3, &BSDCFG::StubReplyZeroed},
+        {4, &BSDCFG::StubReplyZeroed},
+        {5, &BSDCFG::StubReplyZeroed},
+        {6, &BSDCFG::StubReplyZeroed},
+        {7, &BSDCFG::StubReplyZeroed},
+        {8, &BSDCFG::StubReplyZeroed},
+        {9, &BSDCFG::StubReplyZeroed},
+        {10, &BSDCFG::StubReplyZeroed},
+        {11, &BSDCFG::StubReplyZeroed},
+        {12, &BSDCFG::StubReplyZeroed},
+        {13, &BSDCFG::StubReplyZeroed},
+        {14, &BSDCFG::StubReplyZeroed},
+        {15, &BSDCFG::StubReplyZeroed},
+        {16, &BSDCFG::StubReplyZeroed},
+        {100, &BSDCFG::StubReplyZeroed},
+        {101, &BSDCFG::StubReplyZeroed},
+        {102, &BSDCFG::StubReplyZeroed},
+        {103, &BSDCFG::StubReplyZeroed},
+        {104, &BSDCFG::StubReplyZeroed},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::bsdsocket::cfg::ServerInterface, functions);
 }
 
 BSDCFG::~BSDCFG() = default;
 
 BSD_NU::BSD_NU(Core::System& system_) : ServiceFramework{system_, "bsd:nu"} {
-    // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "CreateUserService"},
-    };
-    // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::anif::detail::ISfUserServiceCreator);
 }
 
 BSD_NU::~BSD_NU() = default;

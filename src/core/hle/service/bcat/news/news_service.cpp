@@ -7,6 +7,7 @@
 #include "core/hle/service/bcat/news/news_service.h"
 #include "core/hle/service/bcat/news/news_storage.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/news.h"
 
 #include <cstring>
 
@@ -14,30 +15,23 @@ namespace Service::News {
 
 INewsService::INewsService(Core::System& system_) : ServiceFramework{system_, "INewsService"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {10100, D<&INewsService::PostLocalNews>, "PostLocalNews"},
-        {20100, D<&INewsService::SetPassphrase>, "SetPassphrase"},
-        {30100, D<&INewsService::GetSubscriptionStatus>, "GetSubscriptionStatus"},
-        {30101, D<&INewsService::GetTopicList>, "GetTopicList"},
-        {30110, D<&INewsService::GetTopicList>, "Unknown30110"},
-        {30200, D<&INewsService::IsSystemUpdateRequired>, "IsSystemUpdateRequired"},
-        {30201, D<&INewsService::IsSystemUpdateRequired>, "Unknown30201"},
-        {30210, D<&INewsService::IsSystemUpdateRequired>, "Unknown30210"},
-        {30300, nullptr, "RequestImmediateReception"},
-        {30400, nullptr, "DecodeArchiveFile"},
-        {30500, nullptr, "Unknown30500"},
-        {30900, nullptr, "Unknown30900"},
-        {30901, nullptr, "Unknown30901"},
-        {30902, nullptr, "Unknown30902"},
-        {40100, nullptr, "SetSubscriptionStatus"},
-        {40101, D<&INewsService::RequestAutoSubscription>, "RequestAutoSubscription"},
-        {40200, D<&INewsService::ClearStorage>, "ClearStorage"},
-        {40201, D<&INewsService::ClearSubscriptionStatusAll>, "ClearSubscriptionStatusAll"},
-        {90100, D<&INewsService::GetNewsDatabaseDump>, "GetNewsDatabaseDump"},
+    static const HandlerBinding functions[] = {
+        {10100, D<&INewsService::PostLocalNews>},
+        {20100, D<&INewsService::SetPassphrase>},
+        {30100, D<&INewsService::GetSubscriptionStatus>},
+        {30101, D<&INewsService::GetTopicList>},
+        {30110, D<&INewsService::GetTopicList>},
+        {30200, D<&INewsService::IsSystemUpdateRequired>},
+        {30201, D<&INewsService::IsSystemUpdateRequired>},
+        {30210, D<&INewsService::IsSystemUpdateRequired>},
+        {40101, D<&INewsService::RequestAutoSubscription>},
+        {40200, D<&INewsService::ClearStorage>},
+        {40201, D<&INewsService::ClearSubscriptionStatusAll>},
+        {90100, D<&INewsService::GetNewsDatabaseDump>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::news::detail::ipc::INewsService, functions);
 }
 
 INewsService::~INewsService() = default;

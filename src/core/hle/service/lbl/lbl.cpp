@@ -13,6 +13,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/sm/sm.h"
+#include "core/hle/service/xspe/lbl.h"
 
 namespace Service::LBL {
 
@@ -20,41 +21,39 @@ class LBL final : public ServiceFramework<LBL> {
 public:
     explicit LBL(Core::System& system_) : ServiceFramework{system_, "lbl"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &LBL::SaveCurrentSetting, "SaveCurrentSetting"},
-            {1, &LBL::LoadCurrentSetting, "LoadCurrentSetting"},
-            {2, &LBL::SetCurrentBrightnessSetting, "SetCurrentBrightnessSetting"},
-            {3, &LBL::GetCurrentBrightnessSetting, "GetCurrentBrightnessSetting"},
-            {4, nullptr, "ApplyCurrentBrightnessSettingToBacklight"},
-            {5, nullptr, "GetBrightnessSettingAppliedToBacklight"},
-            {6, &LBL::SwitchBacklightOn, "SwitchBacklightOn"},
-            {7, &LBL::SwitchBacklightOff, "SwitchBacklightOff"},
-            {8, &LBL::GetBacklightSwitchStatus, "GetBacklightSwitchStatus"},
-            {9, &LBL::EnableDimming, "EnableDimming"},
-            {10, &LBL::DisableDimming, "DisableDimming"},
-            {11, &LBL::IsDimmingEnabled, "IsDimmingEnabled"},
-            {12, &LBL::EnableAutoBrightnessControl, "EnableAutoBrightnessControl"},
-            {13, &LBL::DisableAutoBrightnessControl, "DisableAutoBrightnessControl"},
-            {14, &LBL::IsAutoBrightnessControlEnabled, "IsAutoBrightnessControlEnabled"},
-            {15, &LBL::SetAmbientLightSensorValue, "SetAmbientLightSensorValue"},
-            {16, &LBL::GetAmbientLightSensorValue, "GetAmbientLightSensorValue"},
-            {17, &LBL::SetBrightnessReflectionDelayLevel, "SetBrightnessReflectionDelayLevel"},
-            {18, &LBL::GetBrightnessReflectionDelayLevel, "GetBrightnessReflectionDelayLevel"},
-            {19, &LBL::SetCurrentBrightnessMapping, "SetCurrentBrightnessMapping"},
-            {20, &LBL::GetCurrentBrightnessMapping, "GetCurrentBrightnessMapping"},
-            {21, &LBL::SetCurrentAmbientLightSensorMapping, "SetCurrentAmbientLightSensorMapping"},
-            {22, &LBL::GetCurrentAmbientLightSensorMapping, "GetCurrentAmbientLightSensorMapping"},
-            {23, &LBL::IsAmbientLightSensorAvailable, "IsAmbientLightSensorAvailable"},
-            {24, &LBL::SetCurrentBrightnessSettingForVrMode, "SetCurrentBrightnessSettingForVrMode"},
-            {25, &LBL::GetCurrentBrightnessSettingForVrMode, "GetCurrentBrightnessSettingForVrMode"},
-            {26, &LBL::EnableVrMode, "EnableVrMode"},
-            {27, &LBL::DisableVrMode, "DisableVrMode"},
-            {28, &LBL::IsVrModeEnabled, "IsVrModeEnabled"},
-            {29, &LBL::IsAutoBrightnessControlSupported, "IsAutoBrightnessControlSupported"},
+        static const HandlerBinding functions[] = {
+            {0, &LBL::SaveCurrentSetting},
+            {1, &LBL::LoadCurrentSetting},
+            {2, &LBL::SetCurrentBrightnessSetting},
+            {3, &LBL::GetCurrentBrightnessSetting},
+            {6, &LBL::SwitchBacklightOn},
+            {7, &LBL::SwitchBacklightOff},
+            {8, &LBL::GetBacklightSwitchStatus},
+            {9, &LBL::EnableDimming},
+            {10, &LBL::DisableDimming},
+            {11, &LBL::IsDimmingEnabled},
+            {12, &LBL::EnableAutoBrightnessControl},
+            {13, &LBL::DisableAutoBrightnessControl},
+            {14, &LBL::IsAutoBrightnessControlEnabled},
+            {15, &LBL::SetAmbientLightSensorValue},
+            {16, &LBL::GetAmbientLightSensorValue},
+            {17, &LBL::SetBrightnessReflectionDelayLevel},
+            {18, &LBL::GetBrightnessReflectionDelayLevel},
+            {19, &LBL::SetCurrentBrightnessMapping},
+            {20, &LBL::GetCurrentBrightnessMapping},
+            {21, &LBL::SetCurrentAmbientLightSensorMapping},
+            {22, &LBL::GetCurrentAmbientLightSensorMapping},
+            {23, &LBL::IsAmbientLightSensorAvailable},
+            {24, &LBL::SetCurrentBrightnessSettingForVrMode},
+            {25, &LBL::GetCurrentBrightnessSettingForVrMode},
+            {26, &LBL::EnableVrMode},
+            {27, &LBL::DisableVrMode},
+            {28, &LBL::IsVrModeEnabled},
+            {29, &LBL::IsAutoBrightnessControlSupported},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::lbl::detail::ILblController, functions);
     }
 
 private:

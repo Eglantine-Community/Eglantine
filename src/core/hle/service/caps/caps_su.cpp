@@ -14,6 +14,7 @@
 #include "core/hle/service/caps/caps_types.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/xspe/capsrv.h"
 #include "video_core/renderer_base.h"
 
 namespace Service::Capture {
@@ -22,16 +23,16 @@ IScreenShotApplicationService::IScreenShotApplicationService(
     Core::System& system_, std::shared_ptr<AlbumManager> album_manager)
     : ServiceFramework{system_, "caps:su"}, manager{album_manager} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {32, C<&IScreenShotApplicationService::SetShimLibraryVersion>, "SetShimLibraryVersion"},
-        {201, &IScreenShotApplicationService::StubReplyZeroed, "SaveScreenShot"},
-        {203, C<&IScreenShotApplicationService::SaveScreenShotEx0>, "SaveScreenShotEx0"},
-        {205, C<&IScreenShotApplicationService::SaveScreenShotEx1>, "SaveScreenShotEx1"},
-        {210, &IScreenShotApplicationService::StubReplyZeroed, "SaveScreenShotEx2"},
+    static const HandlerBinding functions[] = {
+        {32, C<&IScreenShotApplicationService::SetShimLibraryVersion>},
+        {201, &IScreenShotApplicationService::StubReplyZeroed},
+        {203, C<&IScreenShotApplicationService::SaveScreenShotEx0>},
+        {205, C<&IScreenShotApplicationService::SaveScreenShotEx1>},
+        {210, &IScreenShotApplicationService::StubReplyZeroed},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::capsrv::sf::IScreenShotApplicationService, functions);
 }
 
 IScreenShotApplicationService::~IScreenShotApplicationService() = default;

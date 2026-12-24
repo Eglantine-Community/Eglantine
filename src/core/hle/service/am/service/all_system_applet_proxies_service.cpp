@@ -13,6 +13,7 @@
 #include "core/hle/service/am/service/overlay_applet_proxy.h"
 #include "core/hle/service/am/window_system.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -20,22 +21,19 @@ IAllSystemAppletProxiesService::IAllSystemAppletProxiesService(Core::System& sys
                                                                WindowSystem& window_system)
     : ServiceFramework{system_, "appletAE"}, m_window_system{window_system} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {100, D<&IAllSystemAppletProxiesService::OpenSystemAppletProxy>, "OpenSystemAppletProxy"},
-        {110, D<&IAllSystemAppletProxiesService::OpenSystemAppletProxy>, "OpenSystemAppletProxyEx"},
-        {200, D<&IAllSystemAppletProxiesService::OpenLibraryAppletProxyOld>, "OpenLibraryAppletProxyOld"},
-        {201, D<&IAllSystemAppletProxiesService::OpenLibraryAppletProxy>, "OpenLibraryAppletProxy"},
-        {300, D<&IAllSystemAppletProxiesService::OpenOverlayAppletProxy>, "OpenOverlayAppletProxy"},
-        {350, D<&IAllSystemAppletProxiesService::OpenSystemApplicationProxy>, "OpenSystemApplicationProxy"},
-        {400, nullptr, "CreateSelfLibraryAppletCreatorForDevelop"},
-        {410, nullptr, "GetSystemAppletControllerForDebug"},
-        {450, D<&IAllSystemAppletProxiesService::GetSystemProcessCommonFunctions>, "GetSystemProcessCommonFunctions"},
-        {460, D<&IAllSystemAppletProxiesService::GetAppletAlternativeFunctions>, "GetAppletAlternativeFunctions"},
-        {1000, nullptr, "GetDebugFunctions"},
+    static const HandlerBinding functions[] = {
+        {100, D<&IAllSystemAppletProxiesService::OpenSystemAppletProxy>},
+        {110, D<&IAllSystemAppletProxiesService::OpenSystemAppletProxy>},
+        {200, D<&IAllSystemAppletProxiesService::OpenLibraryAppletProxyOld>},
+        {201, D<&IAllSystemAppletProxiesService::OpenLibraryAppletProxy>},
+        {300, D<&IAllSystemAppletProxiesService::OpenOverlayAppletProxy>},
+        {350, D<&IAllSystemAppletProxiesService::OpenSystemApplicationProxy>},
+        {450, D<&IAllSystemAppletProxiesService::GetSystemProcessCommonFunctions>},
+        {460, D<&IAllSystemAppletProxiesService::GetAppletAlternativeFunctions>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IAllSystemAppletProxiesService, functions);
 }
 
 IAllSystemAppletProxiesService::~IAllSystemAppletProxiesService() = default;

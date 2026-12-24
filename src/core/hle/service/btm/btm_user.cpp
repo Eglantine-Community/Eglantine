@@ -8,17 +8,18 @@
 #include "core/hle/service/btm/btm_user.h"
 #include "core/hle/service/btm/btm_user_core.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/btm.h"
 
 namespace Service::BTM {
 
 IBtmUser::IBtmUser(Core::System& system_) : ServiceFramework{system_, "btm:u"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, C<&IBtmUser::GetCore>, "GetCore"},
+    static const HandlerBinding functions[] = {
+        {0, C<&IBtmUser::GetCore>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::btm::IBtmUser, functions);
 }
 
 IBtmUser::~IBtmUser() = default;

@@ -1,0 +1,23 @@
+# HLE IPC services
+
+Command numbers and names of HLE services come from the declarations described in [ADR 0025](../adr/0025-ipc-declarations-come-from-xspe). CMake writes them as `Service::Xspe` constants under `<build>/generated`.
+
+A service registers an interface and binds the commands it implements by number:
+
+```cpp
+static const HandlerBinding functions[] = {
+    {0, D<&ILibraryService::GetCount>},
+};
+RegisterHandlers(Xspe::nn::example::ILibraryService, functions);
+```
+
+`RegisterHandlers(interface)` alone declares a service with no implemented command, and `RegisterHandlersTipc` does the same for TIPC requests. A command that is declared but not bound is reported as unimplemented under its declared name.
+
+To add a command or an interface that xspe does not declare, edit `src/core/hle/service/xspe_overlay.lisp`:
+
+```lisp
+(defipc-interface "eglantine::example::ILibraryService")
+(defipc-command "eglantine::example::ILibraryService" 0 "GetCount")
+```
+
+Binding a number that no declaration names asserts when the service is created.

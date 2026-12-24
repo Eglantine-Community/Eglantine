@@ -15,6 +15,7 @@
 #include "core/hle/service/bcat/delivery_cache_progress_service.h"
 #include "core/hle/service/bcat/delivery_cache_storage_service.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/bcat.h"
 
 namespace Service::BCAT {
 
@@ -31,36 +32,15 @@ IBcatService::IBcatService(Core::System& system_, BcatBackend& backend_, u64 pro
           ProgressServiceBackend{system_, "Directory"},
       }} {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {10100, D<&IBcatService::RequestSyncDeliveryCache>, "RequestSyncDeliveryCache"},
-            {10101, D<&IBcatService::RequestSyncDeliveryCacheWithDirectoryName>, "RequestSyncDeliveryCacheWithDirectoryName"},
-            {10200, nullptr, "CancelSyncDeliveryCacheRequest"},
-            {20100, nullptr, "RequestSyncDeliveryCacheWithApplicationId"},
-            {20101, nullptr, "RequestSyncDeliveryCacheWithApplicationIdAndDirectoryName"},
-            {20300, nullptr, "GetDeliveryCacheStorageUpdateNotifier"},
-            {20301, nullptr, "RequestSuspendDeliveryTask"},
-            {20400, nullptr, "RegisterSystemApplicationDeliveryTask"},
-            {20401, nullptr, "UnregisterSystemApplicationDeliveryTask"},
-            {20410, nullptr, "SetSystemApplicationDeliveryTaskTimer"},
-            {30100, D<&IBcatService::SetPassphrase>, "SetPassphrase"},
-            {30101, nullptr, "Unknown30101"},
-            {30102, nullptr, "Unknown30102"},
-            {30200, nullptr, "RegisterBackgroundDeliveryTask"},
-            {30201, nullptr, "UnregisterBackgroundDeliveryTask"},
-            {30202, nullptr, "BlockDeliveryTask"},
-            {30203, nullptr, "UnblockDeliveryTask"},
-            {30210, nullptr, "SetDeliveryTaskTimer"},
-            {30300, D<&IBcatService::RegisterSystemApplicationDeliveryTasks>, "RegisterSystemApplicationDeliveryTasks"},
-            {90100, nullptr, "GetDeliveryTaskList"},
-            {90101, nullptr, "GetDeliveryTaskListForSystem"},
-            {90200, nullptr, "GetDeliveryList"},
-            {90201, D<&IBcatService::ClearDeliveryCacheStorage>, "ClearDeliveryCacheStorage"},
-            {90202, nullptr, "ClearDeliveryTaskSubscriptionStatus"},
-            {90300, nullptr, "GetPushNotificationLog"},
-            {90301, nullptr, "GetDeliveryCacheStorageUsage"},
+        static const HandlerBinding functions[] = {
+            {10100, D<&IBcatService::RequestSyncDeliveryCache>},
+            {10101, D<&IBcatService::RequestSyncDeliveryCacheWithDirectoryName>},
+            {30100, D<&IBcatService::SetPassphrase>},
+            {30300, D<&IBcatService::RegisterSystemApplicationDeliveryTasks>},
+            {90201, D<&IBcatService::ClearDeliveryCacheStorage>},
         };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::bcat::ipc::IBcatService, functions);
 }
 
 IBcatService::~IBcatService() = default;

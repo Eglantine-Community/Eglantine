@@ -12,6 +12,7 @@
 #include "core/hle/service/am/service/window_controller.h"
 #include "core/hle/service/am/window_system.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -20,19 +21,19 @@ IWindowController::IWindowController(Core::System& system_, std::shared_ptr<Appl
     : ServiceFramework{system_, "IWindowController"},
       m_window_system{window_system}, m_applet{std::move(applet)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &IWindowController::StubReplyInterface, "CreateWindow"},
-        {1,  D<&IWindowController::GetAppletResourceUserId>, "GetAppletResourceUserId"},
-        {2,  D<&IWindowController::GetAppletResourceUserIdOfCallerApplet>, "GetAppletResourceUserIdOfCallerApplet"},
-        {10, D<&IWindowController::AcquireForegroundRights>, "AcquireForegroundRights"},
-        {11, D<&IWindowController::ReleaseForegroundRights>, "ReleaseForegroundRights"},
-        {12, D<&IWindowController::RejectToChangeIntoBackground>, "RejectToChangeIntoBackground"},
-        {20, D<&IWindowController::SetAppletWindowVisibility>, "SetAppletWindowVisibility"},
-        {21, D<&IWindowController::SetAppletGpuTimeSlice>, "SetAppletGpuTimeSlice"},
+    static const HandlerBinding functions[] = {
+        {0, &IWindowController::StubReplyInterface},
+        {1, D<&IWindowController::GetAppletResourceUserId>},
+        {2, D<&IWindowController::GetAppletResourceUserIdOfCallerApplet>},
+        {10, D<&IWindowController::AcquireForegroundRights>},
+        {11, D<&IWindowController::ReleaseForegroundRights>},
+        {12, D<&IWindowController::RejectToChangeIntoBackground>},
+        {20, D<&IWindowController::SetAppletWindowVisibility>},
+        {21, D<&IWindowController::SetAppletGpuTimeSlice>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IWindowController, functions);
 }
 
 IWindowController::~IWindowController() = default;

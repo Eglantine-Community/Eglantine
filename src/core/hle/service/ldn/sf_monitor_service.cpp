@@ -7,20 +7,20 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ldn/ldn_types.h"
 #include "core/hle/service/ldn/sf_monitor_service.h"
+#include "core/hle/service/xspe/lp2p.h"
 
 namespace Service::LDN {
 
 ISfMonitorService::ISfMonitorService(Core::System& system_)
     : ServiceFramework{system_, "ISfMonitorService"} {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, C<&ISfMonitorService::Initialize>, "Initialize"},
-            {288, C<&ISfMonitorService::GetGroupInfo>, "GetGroupInfo"},
-            {320, nullptr, "GetLinkLevel"},
+        static const HandlerBinding functions[] = {
+            {0, C<&ISfMonitorService::Initialize>},
+            {288, C<&ISfMonitorService::GetGroupInfo>},
         };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::lp2p::monitor::detail::ISfMonitorService, functions);
 }
 
 ISfMonitorService::~ISfMonitorService() = default;

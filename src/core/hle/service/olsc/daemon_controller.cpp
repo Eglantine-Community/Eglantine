@@ -6,28 +6,27 @@
 
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/olsc/daemon_controller.h"
+#include "core/hle/service/xspe/olsc.h"
 
 namespace Service::OLSC {
 
 IDaemonController::IDaemonController(Core::System& system_)
     : ServiceFramework{system_, "IDaemonController"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IDaemonController::GetApplicationAutoTransferSetting>, "GetApplicationAutoTransferSetting"},
-        {1, D<&IDaemonController::SetApplicationAutoTransferSetting>, "SetApplicationAutoTransferSetting"},
-        {2, D<&IDaemonController::GetGlobalAutoUploadSetting>, "GetGlobalAutoUploadSetting"},
-        {3, D<&IDaemonController::SetGlobalAutoUploadSetting>, "SetGlobalAutoUploadSetting"},
-        {4, D<&IDaemonController::RunTransferTaskAutonomyRegistration>, "RunTransferTaskAutonomyRegistration"},
-        {5, D<&IDaemonController::GetGlobalAutoDownloadSetting>, "GetGlobalAutoDownloadSetting"},
-        {6, D<&IDaemonController::SetGlobalAutoDownloadSetting>, "SetGlobalAutoDownloadSetting"},
-        {10, nullptr, "CreateForbiddenSaveDataInidication"},
-        {11, D<&IDaemonController::StopAutonomyTaskExecution>, "StopAutonomyTaskExecution"},
-        {12, D<&IDaemonController::GetAutonomyTaskStatus>, "GetAutonomyTaskStatus"},
-        {13, nullptr, "Unknown13_20_0_0_Plus"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IDaemonController::GetApplicationAutoTransferSetting>},
+        {1, D<&IDaemonController::SetApplicationAutoTransferSetting>},
+        {2, D<&IDaemonController::GetGlobalAutoUploadSetting>},
+        {3, D<&IDaemonController::SetGlobalAutoUploadSetting>},
+        {4, D<&IDaemonController::RunTransferTaskAutonomyRegistration>},
+        {5, D<&IDaemonController::GetGlobalAutoDownloadSetting>},
+        {6, D<&IDaemonController::SetGlobalAutoDownloadSetting>},
+        {11, D<&IDaemonController::StopAutonomyTaskExecution>},
+        {12, D<&IDaemonController::GetAutonomyTaskStatus>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::olsc::srv::IDaemonController, functions);
 }
 
 IDaemonController::~IDaemonController() = default;

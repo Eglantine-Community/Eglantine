@@ -36,6 +36,8 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/ns/font_merge.h"
 #include "core/hle/service/ns/platform_service_manager.h"
+#include "core/hle/service/xspe/eglantine.h"
+#include "core/hle/service/xspe/pl.h"
 
 namespace Service::NS {
 
@@ -95,11 +97,11 @@ public:
                              std::vector<FontRegion> regions_)
         : ServiceFramework{system_, "nx2:pl:font"}, memory{memory_}, regions{std::move(regions_)} {
         memory->Open(kernel);
-        static const FunctionInfo functions[] = {
-            {0, &INx2FontService::GetFontData, "GetFontData"},
-            {1, &INx2FontService::GetFontDataSet, "GetFontDataSet"},
+        static const HandlerBinding functions[] = {
+            {0, &INx2FontService::GetFontData},
+            {1, &INx2FontService::GetFontDataSet},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::ns::INx2FontService, functions);
     }
 
     ~INx2FontService() override {
@@ -172,30 +174,21 @@ struct IPlatformServiceManager::Impl {
 IPlatformServiceManager::IPlatformServiceManager(Core::System& system_, const char* service_name_)
     : ServiceFramework{system_, service_name_}, impl{std::make_unique<Impl>()} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IPlatformServiceManager::RequestLoad>, "RequestLoad"},
-        {1, D<&IPlatformServiceManager::GetLoadState>, "GetLoadState"},
-        {2, D<&IPlatformServiceManager::GetSize>, "GetSize"},
-        {3, D<&IPlatformServiceManager::GetSharedMemoryAddressOffset>, "GetSharedMemoryAddressOffset"},
-        {4, D<&IPlatformServiceManager::GetSharedMemoryNativeHandle>, "GetSharedMemoryNativeHandle"},
-        {5, D<&IPlatformServiceManager::GetSharedFontInOrderOfPriority>, "GetSharedFontInOrderOfPriority"},
-        {6, D<&IPlatformServiceManager::GetSharedFontInOrderOfPriority>, "GetSharedFontInOrderOfPriorityForSystem"},
-        {100, nullptr, "RequestApplicationFunctionAuthorization"},
-        {101, nullptr, "RequestApplicationFunctionAuthorizationByProcessId"},
-        {102, nullptr, "RequestApplicationFunctionAuthorizationByApplicationId"},
-        {103, nullptr, "RefreshApplicationFunctionBlackListDebugRecord"},
-        {104, nullptr, "RequestApplicationFunctionAuthorizationByProgramId"},
-        {105, nullptr, "GetFunctionBlackListSystemVersionToAuthorize"},
-        {106, nullptr, "GetFunctionBlackListVersion"},
-        {1000, nullptr, "LoadNgWordDataForPlatformRegionChina"},
-        {1001, nullptr, "GetNgWordDataSizeForPlatformRegionChina"},
-        {2100, &IPlatformServiceManager::RequestLoadNxFont, "RequestLoadNxFont"},
-        {2000, &IPlatformServiceManager::GetBuiltInFontSharedMemory, "GetBuiltInFontSharedMemory (Switch 2)"},
-        {2010, &IPlatformServiceManager::GetBuiltInFontData, "GetBuiltInFontData (Switch 2)"},
-        {2020, &IPlatformServiceManager::GetBuiltInFontDataSet, "GetBuiltInFontDataSet (Switch 2)"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IPlatformServiceManager::RequestLoad>},
+        {1, D<&IPlatformServiceManager::GetLoadState>},
+        {2, D<&IPlatformServiceManager::GetSize>},
+        {3, D<&IPlatformServiceManager::GetSharedMemoryAddressOffset>},
+        {4, D<&IPlatformServiceManager::GetSharedMemoryNativeHandle>},
+        {5, D<&IPlatformServiceManager::GetSharedFontInOrderOfPriority>},
+        {6, D<&IPlatformServiceManager::GetSharedFontInOrderOfPriority>},
+        {2100, &IPlatformServiceManager::RequestLoadNxFont},
+        {2000, &IPlatformServiceManager::GetBuiltInFontSharedMemory},
+        {2010, &IPlatformServiceManager::GetBuiltInFontData},
+        {2020, &IPlatformServiceManager::GetBuiltInFontDataSet},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::pl::detail::IPlatformServiceManagerForSystem, functions);
 
     auto& fsc = system.GetFileSystemController();
 

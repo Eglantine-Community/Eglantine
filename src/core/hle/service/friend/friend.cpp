@@ -20,6 +20,10 @@
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nx2_stub_interface.h"
 #include "core/hle/service/server_manager.h"
+#include "core/hle/service/xspe/chat.h"
+#include "core/hle/service/xspe/eglantine.h"
+#include "core/hle/service/xspe/friends.h"
+#include "core/hle/service/xspe/nd.h"
 
 namespace Service::Friend {
 
@@ -28,123 +32,33 @@ public:
     explicit IFriendService(Core::System& system_)
         : ServiceFramework{system_, "IFriendService"}, service_context{system, "IFriendService"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IFriendService::GetCompletionEvent, "GetCompletionEvent"},
-            {1, &IFriendService::Cancel, "Cancel"},
-            {10100, nullptr, "GetFriendListIds"},
-            {10101, &IFriendService::GetFriendList, "GetFriendList"},
-            {10102, nullptr, "UpdateFriendInfo"},
-            {10110, nullptr, "GetFriendProfileImage"},
-            {10111, nullptr, "GetFriendProfileImageWithImageSize"},
-            {10120, &IFriendService::CheckFriendListAvailability, "CheckFriendListAvailability"},
-            {10121, nullptr, "EnsureFriendListAvailable"},
-            {10200, nullptr, "SendFriendRequestForApplication"},
-            {10211, nullptr, "AddFacedFriendRequestForApplication"},
-            {10400, &IFriendService::GetBlockedUserListIds, "GetBlockedUserListIds"},
-            {10420, &IFriendService::CheckBlockedUserListAvailability, "CheckBlockedUserListAvailability"},
-            {10421, nullptr, "EnsureBlockedUserListAvailable"},
-            {10500, nullptr, "GetProfileList"},
-            {10501, nullptr, "GetProfileListV2"},
-            {10600, nullptr, "DeclareOpenOnlinePlaySession"},
-            {10601, &IFriendService::DeclareCloseOnlinePlaySession, "DeclareCloseOnlinePlaySession"},
-            {10610, &IFriendService::UpdateUserPresence, "UpdateUserPresence"},
-            {10700, &IFriendService::GetPlayHistoryRegistrationKey, "GetPlayHistoryRegistrationKey"},
-            {10701, nullptr, "GetPlayHistoryRegistrationKeyWithNetworkServiceAccountId"},
-            {10702, nullptr, "AddPlayHistory"},
-            {11000, nullptr, "GetProfileImageUrl"},
-            {11001, nullptr, "GetProfileImageUrlV2"},
-            {20100, &IFriendService::GetFriendCount, "GetFriendCount"},
-            {20101, &IFriendService::GetNewlyFriendCount, "GetNewlyFriendCount"},
-            {20102, nullptr, "GetFriendDetailedInfo"},
-            {20103, nullptr, "SyncFriendList"},
-            {20104, &IFriendService::RequestSyncFriendList, "RequestSyncFriendList"},
-            {20105, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV1"},
-            {20106, nullptr, "UpdateFriendInfoForViewerV1"},
-            {20107, nullptr, "GetFriendDetailedInfoV2"},
-            {20108, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV2"},
-            {20109, nullptr, "UpdateFriendInfoForViewerV2"},
-            {20110, nullptr, "LoadFriendSettingV1"},
-            {20111, nullptr, "LoadFriendSettingV2"},
-            {20200, &IFriendService::GetReceivedFriendRequestCount, "GetReceivedFriendRequestCount"},
-            {20201, nullptr, "GetFriendRequestListV1"},
-            {20202, nullptr, "GetFriendRequestListV2"},
-            {20203, nullptr, "GetFriendRequestReceivedNotificationCount"},
-            {20300, nullptr, "GetFriendCandidateList"},
-            {20301, nullptr, "GetNintendoNetworkIdInfo"},
-            {20302, nullptr, "GetSnsAccountLinkage"},
-            {20303, nullptr, "GetSnsAccountProfile"},
-            {20304, nullptr, "GetSnsAccountFriendList"},
-            {20400, nullptr, "GetBlockedUserListV1"},
-            {20401, nullptr, "SyncBlockedUserList"},
-            {20402, nullptr, "GetBlockedUserListV2"},
-            {20500, nullptr, "GetProfileExtraListV1"},
-            {20501, nullptr, "GetRelationship"},
-            {20502, nullptr, "GetProfileExtraListV2"},
-            {20600, &IFriendService::GetUserPresenceView, "GetUserPresenceViewV1"},
-            {20601, &IFriendService::GetUserPresenceView, "GetUserPresenceViewV2"},
-            {20700, nullptr, "GetPlayHistoryListV1"},
-            {20701, &IFriendService::GetPlayHistoryStatistics, "GetPlayHistoryStatistics"},
-            {20702, nullptr, "GetPlayHistoryListV2"},
-            {20800, &IFriendService::LoadUserSetting, "LoadUserSettingV1"},
-            {20801, nullptr, "SyncUserSetting"},
-            {20802, &IFriendService::LoadUserSetting, "LoadUserSettingV2"},
-            {20900, &IFriendService::RequestListSummaryOverlayNotification, "RequestListSummaryOverlayNotification"},
-            {21000, nullptr, "GetExternalApplicationCatalog"},
-            {22000, nullptr, "GetReceivedFriendInvitationListV1"},
-            {22001, nullptr, "GetReceivedFriendInvitationDetailedInfoV1"},
-            {22002, nullptr, "GetReceivedFriendInvitationListV2"},
-            {22003, nullptr, "GetReceivedFriendInvitationDetailedInfoV2"},
-            {22010, &IFriendService::GetReceivedFriendInvitationCountCache, "GetReceivedFriendInvitationCountCache"},
-            {30100, nullptr, "DropFriendNewlyFlags"},
-            {30101, nullptr, "DeleteFriend"},
-            {30110, nullptr, "DropFriendNewlyFlag"},
-            {30120, nullptr, "ChangeFriendFavoriteFlag"},
-            {30121, nullptr, "ChangeFriendOnlineNotificationFlag"},
-            {30130, nullptr, "SetFriendNote"},
-            {30131, nullptr, "RequestUploadPendingNote"},
-            {30190, nullptr, "RequestSyncLocalUpdates"},
-            {30200, nullptr, "SendFriendRequest"},
-            {30201, nullptr, "SendFriendRequestWithApplicationInfoV1"},
-            {30202, nullptr, "CancelFriendRequest"},
-            {30203, nullptr, "AcceptFriendRequest"},
-            {30204, nullptr, "RejectFriendRequest"},
-            {30205, nullptr, "ReadFriendRequest"},
-            {30210, nullptr, "GetFacedFriendRequestRegistrationKey"},
-            {30211, nullptr, "AddFacedFriendRequest"},
-            {30212, nullptr, "CancelFacedFriendRequest"},
-            {30213, nullptr, "GetFacedFriendRequestProfileImage"},
-            {30214, nullptr, "GetFacedFriendRequestProfileImageFromPath"},
-            {30215, nullptr, "SendFriendRequestWithExternalApplicationCatalogId"},
-            {30216, nullptr, "ResendFacedFriendRequest"},
-            {30217, nullptr, "SendFriendRequestWithNintendoNetworkIdInfo"},
-            {30218, nullptr, "SendFriendRequestWithApplicationInfoV2"},
-            {30300, nullptr, "GetSnsAccountLinkPageUrl"},
-            {30301, nullptr, "UnlinkSnsAccount"},
-            {30400, nullptr, "BlockUser"},
-            {30401, nullptr, "BlockUserWithApplicationInfoV1"},
-            {30402, nullptr, "UnblockUser"},
-            {30403, nullptr, "BlockUserWithApplicationInfoV2"},
-            {30500, nullptr, "GetProfileExtraFromFriendCodeV1"},
-            {30501, nullptr, "GetProfileExtraFromFriendCodeV2"},
-            {30700, nullptr, "DeletePlayHistory"},
-            {30701, nullptr, "AddPlayHistoryWithApplication"},
-            {30810, nullptr, "ChangePresencePermission"},
-            {30811, nullptr, "ChangeFriendRequestReception"},
-            {30812, nullptr, "ChangePlayLogPermission"},
-            {30820, nullptr, "IssueFriendCode"},
-            {30830, nullptr, "ClearPlayLog"},
-            {30900, nullptr, "SendFriendInvitationV1"},
-            {30901, nullptr, "SendFriendInvitationV2"},
-            {30910, nullptr, "ReadFriendInvitation"},
-            {30911, nullptr, "ReadAllFriendInvitations"},
-            {31000, nullptr, "OpenUser"},
-            {40100, nullptr, "DeleteFriendListCache"},
-            {40400, nullptr, "DeleteBlockedUserListCache"},
-            {49900, nullptr, "DeleteNetworkServiceAccountCache"},
+        static const HandlerBinding functions[] = {
+            {0, &IFriendService::GetCompletionEvent},
+            {1, &IFriendService::Cancel},
+            {10101, &IFriendService::GetFriendList},
+            {10120, &IFriendService::CheckFriendListAvailability},
+            {10400, &IFriendService::GetBlockedUserListIds},
+            {10420, &IFriendService::CheckBlockedUserListAvailability},
+            {10601, &IFriendService::DeclareCloseOnlinePlaySession},
+            {10610, &IFriendService::UpdateUserPresence},
+            {10700, &IFriendService::GetPlayHistoryRegistrationKey},
+            {20100, &IFriendService::GetFriendCount},
+            {20101, &IFriendService::GetNewlyFriendCount},
+            {20104, &IFriendService::RequestSyncFriendList},
+            {20105, &IFriendService::GetFriendListForViewer},
+            {20108, &IFriendService::GetFriendListForViewer},
+            {20200, &IFriendService::GetReceivedFriendRequestCount},
+            {20600, &IFriendService::GetUserPresenceView},
+            {20601, &IFriendService::GetUserPresenceView},
+            {20701, &IFriendService::GetPlayHistoryStatistics},
+            {20800, &IFriendService::LoadUserSetting},
+            {20802, &IFriendService::LoadUserSetting},
+            {20900, &IFriendService::RequestListSummaryOverlayNotification},
+            {22010, &IFriendService::GetReceivedFriendInvitationCountCache},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::friends::detail::ipc::IFriendService, functions);
 
         completion_event = service_context.CreateEvent("IFriendService:CompletionEvent");
     }
@@ -376,14 +290,14 @@ public:
         : ServiceFramework{system_, "INotificationService"}, uuid{uuid_},
           service_context{system_, "INotificationService"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &INotificationService::GetEvent, "GetEvent"},
-            {1, &INotificationService::Clear, "Clear"},
-            {2, &INotificationService::Pop, "Pop"}
+        static const HandlerBinding functions[] = {
+            {0, &INotificationService::GetEvent},
+            {1, &INotificationService::Clear},
+            {2, &INotificationService::Pop},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::friends::detail::ipc::INotificationService, functions);
 
         notification_event = service_context.CreateEvent("INotificationService:NotifyEvent");
     }
@@ -499,11 +413,7 @@ public:
     explicit IServiceForApplication(Core::System& system_)
         : ServiceFramework{system_, "nd:app"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetReceivableNeighborInfoCountMax"},
-            {10, nullptr, "IsNeighborDetectionEnabled"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::friends::detail::ipc::IDaemonSuspendSessionService);
     }
 };
 
@@ -512,71 +422,32 @@ public:
     explicit IServiceForSystem(Core::System& system_)
         : ServiceFramework{system_, "nd:sys"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetReceivableNeighborInfoCountMax"},
-            {10, nullptr, "IsNeighborDetectionEnabled"},
-            {200, nullptr, "SetSystemData"},
-            {201, nullptr, "ClearSystemData"},
-            {203, nullptr, "GetReceivableNeighborInfoCountForSystem"},
-            {204, nullptr, "ReceiveNeighborInfoForSystem"},
-            {205, nullptr, "SetSender"},
-            {206, nullptr, "GetSender"},
-            {207, nullptr, "CreateScannerForSystem"},
-            {208, nullptr, "CreateReceiveEventHolderForSystem"},
-            {223, nullptr, "EnableNeighborDetection"},
-            {224, nullptr, "DisableNeighborDetection"},
-            {226, nullptr, "EnablePowerSave"},
-            {227, nullptr, "DisablePowerSave"},
-            {228, nullptr, "IsPowerSaveEnabled"},
-            {232, nullptr, "ClearBlockedUsers"},
-            {233, nullptr, "GetBlockedUserCount"},
-            {234, nullptr, "BlockUserByLocalUserId"},
-            {235, nullptr, "BlockUserByNetworkUserId"},
-            {236, nullptr, "UnblockUserByLocalUserId"},
-            {237, nullptr, "UnblockUserByNetworkUserId"},
-            {240, nullptr, "DeleteApplication"},
-            {250, nullptr, "InitializeApplicationInfo"},
-            {260, nullptr, "CreateAccountSystemSaveDataAccessSuppressor"},
-            {300, nullptr, "AddReceivedNeighborInfoForSystemForDebug"},
-            {301, nullptr, "GetSendDataForDebug"},
-            {302, nullptr, "ClearReceiveCounterForDebug"},
-            {303, nullptr, "GetNextReceiveCounterForDebug"},
-            {304, nullptr, "ListBlockedUsersForDebug"},
-            {305, nullptr, "RefreshSendDataIdForDebug"},
-            {306, nullptr, "ReloadFwdbgSettingsForDebug"},
-            {307, nullptr, "EnableApplicationForDebug"},
-            {308, nullptr, "GetNextReceiveCountersForDebug"},
-            {309, nullptr, "ListApplicationInfoForDebug"},
-            {310, nullptr, "SetApplicationDataForDebug"},
-            {400, nullptr, "GetNetworkUserId"},
-            {401, nullptr, "DeleteNetworkUserId"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nd::detail::IServiceForSystem);
     }
 };
 
 class IChatSession final : public ServiceFramework<IChatSession> {
 public:
     explicit IChatSession(Core::System& system_) : ServiceFramework{system_, "nx2:chat:u::0"} {
-        static const FunctionInfo functions[] = {
-            {1, &IChatSession::StubReplyEvent, "GetEvent (guessed)"},
-            {2, &IChatSession::StubReplyEvent, "AttachToRoomInfoChangedEvent"},
-            {3, &IChatSession::StubReplyEvent, "AttachToLocalCameraImageProcessingModeChangedEvent"},
-            {4, &IChatSession::StubReplyEvent, "AttachToLocalCameraZoomMagnificationChangedEvent"},
-            {10, &IChatSession::StubReplyZeroed, "StartLocalCameraStreaming"},
-            {11, &IChatSession::StubReplyZeroed, "StopLocalCameraStreaming"},
-            {20, &IChatSession::StubReplyZeroed, "StartRemoteCameraStreaming"},
-            {21, &IChatSession::StubReplyZeroed, "StopRemoteCameraStreaming"},
-            {30, &IChatSession::StubReplyZeroed, "CreateAudioStreamWorkBuffer"},
-            {31, &IChatSession::StubReplyZeroed, "DestroyAudioStreamWorkBuffer"},
-            {32, &IChatSession::StubReplyZeroed, "GetAudioStreamCapacityFrameCount"},
-            {33, &IChatSession::StubReplyZeroed, "StartAudioStreamRecording"},
-            {34, &IChatSession::StubReplyZeroed, "StopAudioStreamRecording"},
-            {35, &IChatSession::StubReplyZeroed, "GetAudioStreamFreeFrameCount"},
-            {36, &IChatSession::StubReplyZeroed, "GetAudioStreamFilledFrameCount"},
-            {37, &IChatSession::StubReplyZeroed, "ReadAudioStream"},
+        static const HandlerBinding functions[] = {
+            {1, &IChatSession::StubReplyEvent},
+            {2, &IChatSession::StubReplyEvent},
+            {3, &IChatSession::StubReplyEvent},
+            {4, &IChatSession::StubReplyEvent},
+            {10, &IChatSession::StubReplyZeroed},
+            {11, &IChatSession::StubReplyZeroed},
+            {20, &IChatSession::StubReplyZeroed},
+            {21, &IChatSession::StubReplyZeroed},
+            {30, &IChatSession::StubReplyZeroed},
+            {31, &IChatSession::StubReplyZeroed},
+            {32, &IChatSession::StubReplyZeroed},
+            {33, &IChatSession::StubReplyZeroed},
+            {34, &IChatSession::StubReplyZeroed},
+            {35, &IChatSession::StubReplyZeroed},
+            {36, &IChatSession::StubReplyZeroed},
+            {37, &IChatSession::StubReplyZeroed},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::chat::IUserShimScopedObject, functions);
     }
 };
 
@@ -585,37 +456,37 @@ class IUserLayoutCustomizationShimScopedObject final
 public:
     explicit IUserLayoutCustomizationShimScopedObject(Core::System& system_)
         : ServiceFramework{system_, "nx2:chat:IUserLayoutCustomizationShimScopedObject"} {
-        static const FunctionInfo functions[] = {
-            {0, &IUserLayoutCustomizationShimScopedObject::StubReplyZeroed, "Initialize"},
-            {1, &IUserLayoutCustomizationShimScopedObject::StubReplyEvent, "GetEvent (guessed)"},
-            {12, &IUserLayoutCustomizationShimScopedObject::StubReplyZeroed, "EndFullScreenWithLocalCameraAvailableSection"},
+        static const HandlerBinding functions[] = {
+            {0, &IUserLayoutCustomizationShimScopedObject::StubReplyZeroed},
+            {1, &IUserLayoutCustomizationShimScopedObject::StubReplyEvent},
+            {12, &IUserLayoutCustomizationShimScopedObject::StubReplyZeroed},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::friends::IUserLayoutCustomizationShimScopedObject, functions);
     }
 };
 
 class IChatService final : public ServiceFramework<IChatService> {
 public:
     explicit IChatService(Core::System& system_) : ServiceFramework{system_, "nx2:chat:u"} {
-        static const FunctionInfo functions[] = {
-            {0, &IChatService::OpenSession, "OpenSession"},
-            {1, &IChatService::OpenSession, "OpenSession (u32)"},
-            {2, &IChatService::OpenUserLayoutCustomizationShimScopedObject, "OpenUserLayoutCustomizationShimScopedObject"},
-            {3, &IChatService::OpenStubObject, "OpenVirtualCameraShimScopedObject"},
-            {4, &IChatService::OpenStubObject, "OpenUserSelectiveTalkShimScopedObject"},
-            {11, &IChatService::GetRoomInfo, "GetRoomInfo"},
-            {14, &IChatService::StubReplyZeroed, "GetLocalCameraImageProcessingMode"},
-            {15, &IChatService::StubReplyZeroed, "SetLocalCameraZoomMagnification"},
-            {16, &IChatService::StubReplyZeroed, "GetLocalCameraZoomMagnification"},
-            {21, &IChatService::StubReplyZeroed, "SetScreenSharingDisallowList"},
-            {22, &IChatService::StubReplyZeroed, "ClearScreenSharingDisallowList"},
-            {23, &IChatService::StubReplyZeroed, "SetScreenSharingMode"},
-            {40, &IChatService::StubReplyZeroed, "GetRealtimeAudioLevels"},
-            {51, &IChatService::StubReplyZeroed, "CalculateRequiredAudioStreamWorkBufferSize"},
-            {60, &IChatService::StubReplyZeroed, "SetSharingKey"},
-            {61, &IChatService::StubReplyZeroed, "ClearSharingKey"},
+        static const HandlerBinding functions[] = {
+            {0, &IChatService::OpenSession},
+            {1, &IChatService::OpenSession},
+            {2, &IChatService::OpenUserLayoutCustomizationShimScopedObject},
+            {3, &IChatService::OpenStubObject},
+            {4, &IChatService::OpenStubObject},
+            {11, &IChatService::GetRoomInfo},
+            {14, &IChatService::StubReplyZeroed},
+            {15, &IChatService::StubReplyZeroed},
+            {16, &IChatService::StubReplyZeroed},
+            {21, &IChatService::StubReplyZeroed},
+            {22, &IChatService::StubReplyZeroed},
+            {23, &IChatService::StubReplyZeroed},
+            {40, &IChatService::StubReplyZeroed},
+            {51, &IChatService::StubReplyZeroed},
+            {60, &IChatService::StubReplyZeroed},
+            {61, &IChatService::StubReplyZeroed},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::chat::IUserService, functions);
     }
 
 private:

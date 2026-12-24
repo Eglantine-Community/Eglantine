@@ -11,17 +11,17 @@
 #include "core/hle/service/vi/service_creator.h"
 #include "core/hle/service/vi/vi.h"
 #include "core/hle/service/vi/vi_types.h"
+#include "core/hle/service/xspe/visrv.h"
 
 namespace Service::VI {
 
 IApplicationRootService::IApplicationRootService(Core::System& system_,
                                                  std::shared_ptr<Container> container)
     : ServiceFramework{system_, "vi:u"}, m_container{std::move(container)} {
-    static const FunctionInfo functions[] = {
-        {0, C<&IApplicationRootService::GetDisplayService>, "GetDisplayService"},
-        {1, nullptr, "GetDisplayServiceWithProxyNameExchange"},
+    static const HandlerBinding functions[] = {
+        {0, C<&IApplicationRootService::GetDisplayService>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::visrv::sf::IApplicationRootService, functions);
 }
 
 IApplicationRootService::~IApplicationRootService() = default;

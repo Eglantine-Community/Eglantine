@@ -18,6 +18,7 @@
 #include "core/hle/service/am/service/system_applet_proxy.h"
 #include "core/hle/service/am/service/window_controller.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -26,23 +27,23 @@ ISystemAppletProxy::ISystemAppletProxy(Core::System& system_, std::shared_ptr<Ap
     : ServiceFramework{system_, "ISystemAppletProxy"},
       m_window_system{window_system}, m_process{process}, m_applet{std::move(applet)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&ISystemAppletProxy::GetCommonStateGetter>, "GetCommonStateGetter"},
-        {1, D<&ISystemAppletProxy::GetSelfController>, "GetSelfController"},
-        {2, D<&ISystemAppletProxy::GetWindowController>, "GetWindowController"},
-        {3, D<&ISystemAppletProxy::GetAudioController>, "GetAudioController"},
-        {4, D<&ISystemAppletProxy::GetDisplayController>, "GetDisplayController"},
-        {10, D<&ISystemAppletProxy::GetProcessWindingController>, "GetProcessWindingController"},
-        {11, D<&ISystemAppletProxy::GetLibraryAppletCreator>, "GetLibraryAppletCreator"},
-        {20, D<&ISystemAppletProxy::GetHomeMenuFunctions>, "GetHomeMenuFunctions"},
-        {21, D<&ISystemAppletProxy::GetGlobalStateController>, "GetGlobalStateController"},
-        {22, D<&ISystemAppletProxy::GetApplicationCreator>, "GetApplicationCreator"},
-        {23, D<&ISystemAppletProxy::GetAppletCommonFunctions>, "GetAppletCommonFunctions"},
-        {1000, D<&ISystemAppletProxy::GetDebugFunctions>, "GetDebugFunctions"},
+    static const HandlerBinding functions[] = {
+        {0, D<&ISystemAppletProxy::GetCommonStateGetter>},
+        {1, D<&ISystemAppletProxy::GetSelfController>},
+        {2, D<&ISystemAppletProxy::GetWindowController>},
+        {3, D<&ISystemAppletProxy::GetAudioController>},
+        {4, D<&ISystemAppletProxy::GetDisplayController>},
+        {10, D<&ISystemAppletProxy::GetProcessWindingController>},
+        {11, D<&ISystemAppletProxy::GetLibraryAppletCreator>},
+        {20, D<&ISystemAppletProxy::GetHomeMenuFunctions>},
+        {21, D<&ISystemAppletProxy::GetGlobalStateController>},
+        {22, D<&ISystemAppletProxy::GetApplicationCreator>},
+        {23, D<&ISystemAppletProxy::GetAppletCommonFunctions>},
+        {1000, D<&ISystemAppletProxy::GetDebugFunctions>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::ISystemAppletProxy, functions);
 }
 
 ISystemAppletProxy::~ISystemAppletProxy() = default;

@@ -18,6 +18,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/reporter.h"
+#include "core/hle/service/xspe/prepo.h"
 
 namespace Service::PlayReport {
 
@@ -27,14 +28,14 @@ public:
         : ServiceFramework{system_, "prepo:IAsyncContext"},
           service_context{system_, "prepo:IAsyncContext"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IAsyncContext::GetSystemEvent, "GetSystemEvent"},
-            {1, &IAsyncContext::Cancel, "Cancel"},
-            {2, &IAsyncContext::Done, "GetResult"},
-            {3, &IAsyncContext::Done, "GetResult"},
+        static const HandlerBinding functions[] = {
+            {0, &IAsyncContext::GetSystemEvent},
+            {1, &IAsyncContext::Cancel},
+            {2, &IAsyncContext::Done},
+            {3, &IAsyncContext::Done},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::prepo::detail::ipc::IAsyncContext, functions);
 
         completion_event = service_context.CreateEvent("prepo:IAsyncContext:CompletionEvent");
         completion_event->Signal(system.Kernel());
@@ -73,44 +74,27 @@ class PlayReport final : public ServiceFramework<PlayReport> {
 public:
     explicit PlayReport(const char* name, Core::System& system_) : ServiceFramework{system_, name} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {10100, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old>, "SaveReportOld"},
-            {10101, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old>, "SaveReportWithUserOld"},
-            {10102, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old2>, "SaveReportOld2"},
-            {10103, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old2>, "SaveReportWithUserOld2"},
-            {10104, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old3>, "SaveReportOld3"},
-            {10105, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old3>, "SaveReportWithUserOld3"},
-            {10106, &PlayReport::SaveReport<Core::Reporter::PlayReportType::New>, "SaveReport"},
-            {10107, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::New>, "SaveReportWithUser"},
-            {10200, &PlayReport::RequestImmediateTransmission, "RequestImmediateTransmission"},
-            {10300, &PlayReport::GetTransmissionStatus, "GetTransmissionStatus"},
-            {10400, &PlayReport::GetSystemSessionId, "GetSystemSessionId"},
-            {10500, &PlayReport::Unknown10500, "Unknown10500"},
-            {20100, &PlayReport::SaveSystemReportOld, "SaveSystemReport"},
-            {20101, &PlayReport::SaveSystemReportWithUserOld, "SaveSystemReportWithUser"},
-            {20102, &PlayReport::SaveSystemReport, "SaveSystemReport"},
-            {20103, &PlayReport::SaveSystemReportWithUser, "SaveSystemReportWithUser"},
-            {20200, nullptr, "SetOperationMode"},
-            {30100, nullptr, "ClearStorage"},
-            {30200, nullptr, "ClearStatistics"},
-            {30300, nullptr, "GetStorageUsage"},
-            {30400, nullptr, "GetStatistics"},
-            {30401, nullptr, "GetThroughputHistory"},
-            {30500, nullptr, "GetLastUploadError"},
-            {30600, nullptr, "GetApplicationUploadSummary"},
-            {40100, nullptr, "IsUserAgreementCheckEnabled"},
-            {40101, nullptr, "SetUserAgreementCheckEnabled"},
-            {50100, nullptr, "ReadAllApplicationReportFiles"},
-            {90100, nullptr, "ReadAllReportFiles"},
-            {90101, nullptr, "Unknown90101"},
-            {90102, nullptr, "Unknown90102"},
-            {90200, nullptr, "GetStatistics"},
-            {90201, nullptr, "GetThroughputHistory"},
-            {90300, nullptr, "GetLastUploadError"},
+        static const HandlerBinding functions[] = {
+            {10100, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old>},
+            {10101, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old>},
+            {10102, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old2>},
+            {10103, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old2>},
+            {10104, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old3>},
+            {10105, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old3>},
+            {10106, &PlayReport::SaveReport<Core::Reporter::PlayReportType::New>},
+            {10107, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::New>},
+            {10200, &PlayReport::RequestImmediateTransmission},
+            {10300, &PlayReport::GetTransmissionStatus},
+            {10400, &PlayReport::GetSystemSessionId},
+            {10500, &PlayReport::Unknown10500},
+            {20100, &PlayReport::SaveSystemReportOld},
+            {20101, &PlayReport::SaveSystemReportWithUserOld},
+            {20102, &PlayReport::SaveSystemReport},
+            {20103, &PlayReport::SaveSystemReportWithUser},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::prepo::detail::ipc::IPrepoService, functions);
     }
 
 private:

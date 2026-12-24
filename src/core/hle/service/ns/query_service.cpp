@@ -10,6 +10,7 @@
 #include "core/hle/service/ns/query_service.h"
 #include "core/hle/service/service.h"
 #include "core/launch_timestamp_cache.h"
+#include "core/hle/service/xspe/pdm.h"
 #include "frontend_common/play_time_manager.h"
 
 namespace Service::NS {
@@ -17,37 +18,15 @@ namespace Service::NS {
 IQueryService::IQueryService(Core::System& system_) : ServiceFramework{system_, "pdm:qry"},
     play_time_manager{std::make_unique<PlayTime::PlayTimeManager>()} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "QueryAppletEvent"},
-        {1, nullptr, "QueryPlayStatistics"},
-        {2, nullptr, "QueryPlayStatisticsByUserAccountId"},
-        {3, nullptr, "QueryPlayStatisticsByNetworkServiceAccountId"},
-        {4, nullptr, "QueryPlayStatisticsByApplicationId"},
-        {5, D<&IQueryService::QueryPlayStatisticsByApplicationIdAndUserAccountId>, "QueryPlayStatisticsByApplicationIdAndUserAccountId"},
-        {6, nullptr, "QueryPlayStatisticsByApplicationIdAndNetworkServiceAccountId"},
-        {7, nullptr, "QueryLastPlayTimeV0"},
-        {8, nullptr, "QueryPlayEvent"},
-        {9, nullptr, "GetAvailablePlayEventRange"},
-        {10, nullptr, "QueryAccountEvent"},
-        {11, nullptr, "QueryAccountPlayEvent"},
-        {12, nullptr, "GetAvailableAccountPlayEventRange"},
-        {13, nullptr, "QueryApplicationPlayStatisticsForSystemV0"},
-        {14, nullptr, "QueryRecentlyPlayedApplication"},
-        {15, nullptr, "GetRecentlyPlayedApplicationUpdateEvent"},
-        {16, nullptr, "QueryApplicationPlayStatisticsByUserAccountIdForSystemV0"},
-        {17, D<&IQueryService::QueryLastPlayTime>, "QueryLastPlayTime"},
-        {18, D<&IQueryService::QueryApplicationPlayStatisticsForSystem>, "QueryApplicationPlayStatisticsForSystem"},
-        {19, D<&IQueryService::QueryApplicationPlayStatisticsByUserAccountIdForSystem>, "QueryApplicationPlayStatisticsByUserAccountIdForSystem"},
-        { 30, nullptr, "Cmd30" },
-        { 31, nullptr, "Cmd31" },
-        { 100, nullptr, "Cmd100" },
-        { 110, nullptr, "Cmd110" },
-        { 118, nullptr, "Cmd118" },
-        { 119, nullptr, "Cmd119" },
+    static const HandlerBinding functions[] = {
+        {5, D<&IQueryService::QueryPlayStatisticsByApplicationIdAndUserAccountId>},
+        {17, D<&IQueryService::QueryLastPlayTime>},
+        {18, D<&IQueryService::QueryApplicationPlayStatisticsForSystem>},
+        {19, D<&IQueryService::QueryApplicationPlayStatisticsByUserAccountIdForSystem>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::pdm::detail::IQueryService, functions);
 }
 
 IQueryService::~IQueryService() = default;

@@ -9,37 +9,21 @@
 #include "core/hle/service/grc/grc.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/grcsrv.h"
 
 namespace Service::GRC {
 
 class GRC final : public ServiceFramework<GRC> {
 public:
     explicit GRC(Core::System& system_) : ServiceFramework{system_, "grc:c"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {1, nullptr, "OpenContinuousRecorder"},
-            {2, nullptr, "OpenGameMovieTrimmer"},
-            {3, nullptr, "OpenOffscreenRecorder"},
-            {101, nullptr, "CreateMovieMaker"},
-            {9903, nullptr, "SetOffscreenRecordingMarker"}
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::grcsrv::IGrcService);
     }
 };
 
 class GRC_D final : public ServiceFramework<GRC_D> {
 public:
     explicit GRC_D(Core::System& system_) : ServiceFramework{system_, "grc:d"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {1, nullptr, "Initialize"},
-            {2, nullptr, "Transfer"},
-            {3, nullptr, "Cmd3"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::grcsrv::IRemoteVideoTransfer);
     }
 };
 

@@ -22,6 +22,7 @@
 #include "core/hle/service/am/service/window_controller.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/nx2_stub_interface.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -30,26 +31,26 @@ IApplicationProxy::IApplicationProxy(Core::System& system_, std::shared_ptr<Appl
     : ServiceFramework{system_, "IApplicationProxy"},
       m_window_system{window_system}, m_process{process}, m_applet{std::move(applet)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IApplicationProxy::GetCommonStateGetter>, "GetCommonStateGetter"},
-        {1, D<&IApplicationProxy::GetSelfController>, "GetSelfController"},
-        {2, D<&IApplicationProxy::GetWindowController>, "GetWindowController"},
-        {3, D<&IApplicationProxy::GetAudioController>, "GetAudioController"},
-        {4, D<&IApplicationProxy::GetDisplayController>, "GetDisplayController"},
-        {10, D<&IApplicationProxy::GetProcessWindingController>, "GetProcessWindingController"},
-        {11, D<&IApplicationProxy::GetLibraryAppletCreator>, "GetLibraryAppletCreator"},
-        {20, D<&IApplicationProxy::GetApplicationFunctions>, "GetApplicationFunctions"},
-        {40, D<&IApplicationProxy::GetPerformanceFunctions>, "GetPerformanceFunctions"},
-        {50, &IApplicationProxy::GetNx2Interface, "Nx2Getter50"},
-        {60, D<&IApplicationProxy::GetGraphicsScalingParametersFunctions>, "GetGraphicsScalingParametersFunctions"},
-        {70, &IApplicationProxy::GetNx2Interface, "Nx2Getter70"},
-        {80, &IApplicationProxy::GetNx2Interface, "Nx2Getter80"},
-        {90, &IApplicationProxy::GetNx2Interface, "Nx2Getter90"},
-        {1000, D<&IApplicationProxy::GetDebugFunctions>, "GetDebugFunctions"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IApplicationProxy::GetCommonStateGetter>},
+        {1, D<&IApplicationProxy::GetSelfController>},
+        {2, D<&IApplicationProxy::GetWindowController>},
+        {3, D<&IApplicationProxy::GetAudioController>},
+        {4, D<&IApplicationProxy::GetDisplayController>},
+        {10, D<&IApplicationProxy::GetProcessWindingController>},
+        {11, D<&IApplicationProxy::GetLibraryAppletCreator>},
+        {20, D<&IApplicationProxy::GetApplicationFunctions>},
+        {40, D<&IApplicationProxy::GetPerformanceFunctions>},
+        {50, &IApplicationProxy::GetNx2Interface},
+        {60, D<&IApplicationProxy::GetGraphicsScalingParametersFunctions>},
+        {70, &IApplicationProxy::GetNx2Interface},
+        {80, &IApplicationProxy::GetNx2Interface},
+        {90, &IApplicationProxy::GetNx2Interface},
+        {1000, D<&IApplicationProxy::GetDebugFunctions>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IApplicationProxy, functions);
 }
 
 IApplicationProxy::~IApplicationProxy() = default;

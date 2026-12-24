@@ -13,6 +13,7 @@
 #include "core/hle/service/vi/manager_display_service.h"
 #include "core/hle/service/vi/system_display_service.h"
 #include "core/hle/service/vi/vi_results.h"
+#include "core/hle/service/xspe/visrv.h"
 #include "service_creator.h"
 
 namespace Service::VI {
@@ -22,33 +23,31 @@ IApplicationDisplayService::IApplicationDisplayService(Core::System& system_,
     : ServiceFramework{system_, "IApplicationDisplayService"},
       m_container{std::move(container)}, m_context{system, "IApplicationDisplayService"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {100, C<&IApplicationDisplayService::GetRelayService>, "GetRelayService"},
-        {101, C<&IApplicationDisplayService::GetSystemDisplayService>, "GetSystemDisplayService"},
-        {102, C<&IApplicationDisplayService::GetManagerDisplayService>, "GetManagerDisplayService"},
-        {103, C<&IApplicationDisplayService::GetIndirectDisplayTransactionService>, "GetIndirectDisplayTransactionService"},
-        {1000, C<&IApplicationDisplayService::ListDisplays>, "ListDisplays"},
-        {1010, C<&IApplicationDisplayService::OpenDisplay>, "OpenDisplay"},
-        {1011, C<&IApplicationDisplayService::OpenDefaultDisplay>, "OpenDefaultDisplay"},
-        {1020, C<&IApplicationDisplayService::CloseDisplay>, "CloseDisplay"},
-        {1101, C<&IApplicationDisplayService::SetDisplayEnabled>, "SetDisplayEnabled"},
-        {1102, C<&IApplicationDisplayService::GetDisplayResolution>, "GetDisplayResolution"},
-        {2020, C<&IApplicationDisplayService::OpenLayer>, "OpenLayer"},
-        {2021, C<&IApplicationDisplayService::CloseLayer>, "CloseLayer"},
-        {2030, C<&IApplicationDisplayService::CreateStrayLayer>, "CreateStrayLayer"},
-        {2031, C<&IApplicationDisplayService::DestroyStrayLayer>, "DestroyStrayLayer"},
-        {2101, C<&IApplicationDisplayService::SetLayerScalingMode>, "SetLayerScalingMode"},
-        {2102, C<&IApplicationDisplayService::ConvertScalingMode>, "ConvertScalingMode"},
-        {2103, C<&IApplicationDisplayService::Cmd2103>, "Cmd2103"},
-        {2450, C<&IApplicationDisplayService::GetIndirectLayerImageMap>, "GetIndirectLayerImageMap"},
-        {2451, nullptr, "GetIndirectLayerImageCropMap"},
-        {2460, C<&IApplicationDisplayService::GetIndirectLayerImageRequiredMemoryInfo>, "GetIndirectLayerImageRequiredMemoryInfo"},
-        {5202, C<&IApplicationDisplayService::GetDisplayVsyncEvent>, "GetDisplayVsyncEvent"},
-        {5203, nullptr, "GetDisplayVsyncEventForDebug"},
+    static const HandlerBinding functions[] = {
+        {100, C<&IApplicationDisplayService::GetRelayService>},
+        {101, C<&IApplicationDisplayService::GetSystemDisplayService>},
+        {102, C<&IApplicationDisplayService::GetManagerDisplayService>},
+        {103, C<&IApplicationDisplayService::GetIndirectDisplayTransactionService>},
+        {1000, C<&IApplicationDisplayService::ListDisplays>},
+        {1010, C<&IApplicationDisplayService::OpenDisplay>},
+        {1011, C<&IApplicationDisplayService::OpenDefaultDisplay>},
+        {1020, C<&IApplicationDisplayService::CloseDisplay>},
+        {1101, C<&IApplicationDisplayService::SetDisplayEnabled>},
+        {1102, C<&IApplicationDisplayService::GetDisplayResolution>},
+        {2020, C<&IApplicationDisplayService::OpenLayer>},
+        {2021, C<&IApplicationDisplayService::CloseLayer>},
+        {2030, C<&IApplicationDisplayService::CreateStrayLayer>},
+        {2031, C<&IApplicationDisplayService::DestroyStrayLayer>},
+        {2101, C<&IApplicationDisplayService::SetLayerScalingMode>},
+        {2102, C<&IApplicationDisplayService::ConvertScalingMode>},
+        {2103, C<&IApplicationDisplayService::Cmd2103>},
+        {2450, C<&IApplicationDisplayService::GetIndirectLayerImageMap>},
+        {2460, C<&IApplicationDisplayService::GetIndirectLayerImageRequiredMemoryInfo>},
+        {5202, C<&IApplicationDisplayService::GetDisplayVsyncEvent>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::visrv::sf::IApplicationDisplayService, functions);
 }
 
 IApplicationDisplayService::~IApplicationDisplayService() {

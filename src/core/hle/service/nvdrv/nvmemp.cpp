@@ -7,15 +7,16 @@
 #include "common/assert.h"
 #include "common/logging.h"
 #include "core/hle/service/nvdrv/nvmemp.h"
+#include "core/hle/service/xspe/eglantine.h"
 
 namespace Service::Nvidia {
 
 NVMEMP::NVMEMP(Core::System& system_) : ServiceFramework{system_, "nvmemp"} {
-    static const FunctionInfo functions[] = {
-        {0, &NVMEMP::Open, "Open"},
-        {1, &NVMEMP::GetAruid, "GetAruid"},
+    static const HandlerBinding functions[] = {
+        {0, &NVMEMP::Open},
+        {1, &NVMEMP::GetAruid},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::eglantine::nvdrv::NVMEMP, functions);
 }
 
 NVMEMP::~NVMEMP() = default;

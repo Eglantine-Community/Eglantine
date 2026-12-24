@@ -34,6 +34,8 @@
 #include "core/hle/service/nvdrv/nvmemp.h"
 #include "core/hle/service/nvnflinger/nvnflinger.h"
 #include "core/hle/service/server_manager.h"
+#include "core/hle/service/xspe/nns.h"
+#include "core/hle/service/xspe/nv.h"
 #include "frontend_common/firmware_manager.h"
 #include "video_core/gpu.h"
 #include "video_core/nx2.h"
@@ -59,17 +61,7 @@ public:
     explicit NVGEM_C(Core::System& system_)
         : ServiceFramework{system_, "nvgem:c"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "Initialize"},
-            {1, nullptr, "GetEventHandle"},
-            {2, nullptr, "ControlNotification"},
-            {3, nullptr, "SetNotificationPerm"},
-            {4, nullptr, "SetCoreDumpPerm"},
-            {5, nullptr, "GetAruid"},
-            {6, nullptr, "Reset"},
-            {7, nullptr, "GetAruid2"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nv::gemcontrol::INvGemControl);
     }
 };
 
@@ -78,14 +70,7 @@ public:
     explicit NVGEM_CD(Core::System& system_)
         : ServiceFramework{system_, "nvgem:cd"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "Initialize"},
-            {1, nullptr, "GetAruid"},
-            {2, nullptr, "ReadNextBlock"},
-            {3, nullptr, "GetNextBlockSize"},
-            {4, nullptr, "ReadNextBlock2"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nv::gemcoredump::INvGemCoreDump);
     }
 };
 
@@ -94,18 +79,7 @@ public:
     explicit NVDBG_D(Core::System& system_)
         : ServiceFramework{system_, "nvdbg:d"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "Open"},
-            {1, nullptr, "Ioctl"},
-            {2, nullptr, "Close"},
-            {4, nullptr, "QueryEvent"},
-            {9, nullptr, "DumpStatus"},
-            {10, nullptr, "InitializeDevtools"},
-            {11, nullptr, "Ioctl2"},
-            {12, nullptr, "Ioctl3"},
-            {13, nullptr, "SetConfiguration"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nns::nvdrv::INvDrvDebugSvcServices);
     }
 };
 

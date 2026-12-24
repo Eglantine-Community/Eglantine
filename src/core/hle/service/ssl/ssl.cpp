@@ -22,6 +22,7 @@
 #include "core/hle/service/ssl/ssl_backend.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/sockets.h"
+#include "core/hle/service/xspe/ssl.h"
 
 namespace Service::SSL {
 
@@ -77,49 +78,49 @@ public:
         : ServiceFramework{system_in, "ISslConnection"}, ssl_version{ssl_version_in},
           shared_data{shared_data_in}, backend{std::move(backend_in)} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&ISslConnection::SetSocketDescriptor>, "SetSocketDescriptor"},
-            {1, D<&ISslConnection::SetHostName>, "SetHostName"},
-            {2, D<&ISslConnection::SetVerifyOption>, "SetVerifyOption"},
-            {3, D<&ISslConnection::SetIoMode>, "SetIoMode"},
-            {4, D<&ISslConnection::GetSocketDescriptor>, "GetSocketDescriptor"},
-            {5, D<&ISslConnection::GetHostName>, "GetHostName"},
-            {6, &ISslConnection::StubReplyZeroed, "GetVerifyOption"},
-            {7, D<&ISslConnection::GetIoMode>, "GetIoMode"},
-            {8, D<&ISslConnection::DoHandshake>, "DoHandshake"},
-            {9, &ISslConnection::DoHandshakeGetServerCert, "DoHandshakeGetServerCert"},
-            {10, D<&ISslConnection::Read>, "Read"},
-            {11, D<&ISslConnection::Write>, "Write"},
-            {12, D<&ISslConnection::Pending>, "Pending"},
-            {13, D<&ISslConnection::Peek>, "Peek"},
-            {14, D<&ISslConnection::Poll>, "Poll"},
-            {15, D<&ISslConnection::GetVerifyCertError>, "GetVerifyCertError"},
-            {16, D<&ISslConnection::GetNeededServerCertBufferSize>, "GetNeededServerCertBufferSize"},
-            {17, D<&ISslConnection::SetSessionCacheMode>, "SetSessionCacheMode"},
-            {18, D<&ISslConnection::GetSessionCacheMode>, "GetSessionCacheMode"},
-            {19, D<&ISslConnection::FlushSessionCache>, "FlushSessionCache"},
-            {20, D<&ISslConnection::SetRenegotiationMode>, "SetRenegotiationMode"},
-            {21, D<&ISslConnection::GetRenegotiationMode>, "GetRenegotiationMode"},
-            {22, D<&ISslConnection::SetOption>, "SetOption"},
-            {23, D<&ISslConnection::GetOption>, "GetOption"},
-            {24, &ISslConnection::StubReplyZeroed, "GetVerifyCertErrors"},
-            {25, &ISslConnection::StubReplyZeroed, "GetCipherInfo"},
-            {26, D<&ISslConnection::SetNextAlpnProto>, "SetNextAlpnProto"},
-            {27, D<&ISslConnection::GetNextAlpnProto>, "GetNextAlpnProto"},
-            {28, &ISslConnection::StubReplyZeroed, "SetDtlsSocketDescriptor"},
-            {29, &ISslConnection::StubReplyZeroed, "GetDtlsHandshakeTimeout"},
-            {30, &ISslConnection::StubReplyZeroed, "SetPrivateOption"},
-            {31, &ISslConnection::StubReplyZeroed, "SetSrtpCiphers"},
-            {32, &ISslConnection::StubReplyZeroed, "GetSrtpCipher"},
-            {33, &ISslConnection::StubReplyZeroed, "ExportKeyingMaterial"},
-            {34, &ISslConnection::StubReplyZeroed, "SetIoTimeout"},
-            {35, &ISslConnection::StubReplyZeroed, "GetIoTimeout"},
-            {36, &ISslConnection::StubReplyZeroed, "Unknown36"},
-            {37, &ISslConnection::StubReplyZeroed, "Unknown37"},
+        static const HandlerBinding functions[] = {
+            {0, D<&ISslConnection::SetSocketDescriptor>},
+            {1, D<&ISslConnection::SetHostName>},
+            {2, D<&ISslConnection::SetVerifyOption>},
+            {3, D<&ISslConnection::SetIoMode>},
+            {4, D<&ISslConnection::GetSocketDescriptor>},
+            {5, D<&ISslConnection::GetHostName>},
+            {6, &ISslConnection::StubReplyZeroed},
+            {7, D<&ISslConnection::GetIoMode>},
+            {8, D<&ISslConnection::DoHandshake>},
+            {9, &ISslConnection::DoHandshakeGetServerCert},
+            {10, D<&ISslConnection::Read>},
+            {11, D<&ISslConnection::Write>},
+            {12, D<&ISslConnection::Pending>},
+            {13, D<&ISslConnection::Peek>},
+            {14, D<&ISslConnection::Poll>},
+            {15, D<&ISslConnection::GetVerifyCertError>},
+            {16, D<&ISslConnection::GetNeededServerCertBufferSize>},
+            {17, D<&ISslConnection::SetSessionCacheMode>},
+            {18, D<&ISslConnection::GetSessionCacheMode>},
+            {19, D<&ISslConnection::FlushSessionCache>},
+            {20, D<&ISslConnection::SetRenegotiationMode>},
+            {21, D<&ISslConnection::GetRenegotiationMode>},
+            {22, D<&ISslConnection::SetOption>},
+            {23, D<&ISslConnection::GetOption>},
+            {24, &ISslConnection::StubReplyZeroed},
+            {25, &ISslConnection::StubReplyZeroed},
+            {26, D<&ISslConnection::SetNextAlpnProto>},
+            {27, D<&ISslConnection::GetNextAlpnProto>},
+            {28, &ISslConnection::StubReplyZeroed},
+            {29, &ISslConnection::StubReplyZeroed},
+            {30, &ISslConnection::StubReplyZeroed},
+            {31, &ISslConnection::StubReplyZeroed},
+            {32, &ISslConnection::StubReplyZeroed},
+            {33, &ISslConnection::StubReplyZeroed},
+            {34, &ISslConnection::StubReplyZeroed},
+            {35, &ISslConnection::StubReplyZeroed},
+            {36, &ISslConnection::StubReplyZeroed},
+            {37, &ISslConnection::StubReplyZeroed},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ssl::sf::ISslConnection, functions);
 
         backend->SetVerifyOption(verify_option);
 
@@ -451,28 +452,21 @@ public:
     explicit ISslContext(Core::System& system_, SslVersion version, bool for_system)
         : ServiceFramework{system_, for_system ? "ISslContextForSystem" : "ISslContext"},
           ssl_version{version}, shared_data{std::make_shared<SslContextSharedData>()} {
-        static const FunctionInfo functions[] = {
-            {0, &ISslContext::SetOption, "SetOption"},
-            {1, &ISslContext::GetOption, "GetOption"},
-            {2, &ISslContext::CreateConnection, "CreateConnection"},
-            {3, &ISslContext::GetConnectionCount, "GetConnectionCount"},
-            {4, &ISslContext::ImportServerPki, "ImportServerPki"},
-            {5, &ISslContext::ImportClientPki, "ImportClientPki"},
-            {6, nullptr, "RemoveServerPki"},
-            {7, nullptr, "RemoveClientPki"},
-            {8, D<&ISslContext::RegisterInternalPki>, "RegisterInternalPki"},
-            {9, nullptr, "AddPolicyOid"},
-            {10, nullptr, "ImportCrl"},
-            {11, nullptr, "RemoveCrl"},
-            {12, nullptr, "ImportClientCertKeyPki"},
-            {13, nullptr, "GeneratePrivateKeyAndCert"},
+        static const HandlerBinding functions[] = {
+            {0, &ISslContext::SetOption},
+            {1, &ISslContext::GetOption},
+            {2, &ISslContext::CreateConnection},
+            {3, &ISslContext::GetConnectionCount},
+            {4, &ISslContext::ImportServerPki},
+            {5, &ISslContext::ImportClientPki},
+            {8, D<&ISslContext::RegisterInternalPki>},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ssl::sf::ISslContext, functions);
         if (for_system) {
-            static const FunctionInfo system_functions[] = {
-                {100, &ISslContext::CreateConnection, "CreateConnectionEx"},
+            static const HandlerBinding system_functions[] = {
+                {100, &ISslContext::CreateConnection},
             };
-            RegisterHandlers(system_functions);
+            RegisterHandlers(Xspe::nn::ssl::sf::ISslContext, system_functions);
         }
     }
 
@@ -574,21 +568,15 @@ public:
     explicit ISslService(Core::System& system_)
         : ServiceFramework{system_, "ssl"}, cert_store{system} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &ISslService::CreateContext, "CreateContext"},
-            {1, nullptr, "GetContextCount"},
-            {2, D<&ISslService::GetCertificates>, "GetCertificates"},
-            {3, D<&ISslService::GetCertificateBufSize>, "GetCertificateBufSize"},
-            {4, nullptr, "DebugIoctl"},
-            {5, &ISslService::SetInterfaceVersion, "SetInterfaceVersion"},
-            {6, nullptr, "FlushSessionCache"},
-            {7, nullptr, "SetDebugOption"},
-            {8, nullptr, "GetDebugOption"},
-            {8, nullptr, "ClearTls12FallbackFlag"},
+        static const HandlerBinding functions[] = {
+            {0, &ISslService::CreateContext},
+            {2, D<&ISslService::GetCertificates>},
+            {3, D<&ISslService::GetCertificateBufSize>},
+            {5, &ISslService::SetInterfaceVersion},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ssl::sf::ISslService, functions);
     }
 
 private:
@@ -642,25 +630,25 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
         explicit ISslServiceForSystem(Core::System& system_)
             : ServiceFramework{system_, "ssl:s"}, cert_store{system} {
             // clang-format off
-            static const FunctionInfo functions[] = {
-                {0, &ISslServiceForSystem::CreateContext, "CreateContext"},
-                {1, D<&ISslServiceForSystem::GetContextCount>, "GetContextCount"},
-                {2, D<&ISslServiceForSystem::GetCertificates>, "GetCertificates"},
-                {3, D<&ISslServiceForSystem::GetCertificateBufSize>, "GetCertificateBufSize"},
-                {4, D<&ISslServiceForSystem::DebugIoctl>, "DebugIoctl"},
-                {5, D<&ISslServiceForSystem::SetInterfaceVersion>, "SetInterfaceVersion"},
-                {6, D<&ISslServiceForSystem::FlushSessionCache>, "FlushSessionCache"},
-                {7, D<&ISslServiceForSystem::SetDebugOption>, "SetDebugOption"},
-                {8, D<&ISslServiceForSystem::GetDebugOption>, "GetDebugOption"},
-                {9, D<&ISslServiceForSystem::ClearTls12FallbackFlag>, "ClearTls12FallbackFlag"},
-                {100, &ISslServiceForSystem::CreateContext, "CreateContextForSystem"},
-                {101, D<&ISslServiceForSystem::SetThreadCoreMask>, "SetThreadCoreMask"},
-                {102, D<&ISslServiceForSystem::GetThreadCoreMask>, "GetThreadCoreMask"},
-                {103, D<&ISslServiceForSystem::VerifySignature>, "VerifySignature"}
+            static const HandlerBinding functions[] = {
+                {0, &ISslServiceForSystem::CreateContext},
+                {1, D<&ISslServiceForSystem::GetContextCount>},
+                {2, D<&ISslServiceForSystem::GetCertificates>},
+                {3, D<&ISslServiceForSystem::GetCertificateBufSize>},
+                {4, D<&ISslServiceForSystem::DebugIoctl>},
+                {5, D<&ISslServiceForSystem::SetInterfaceVersion>},
+                {6, D<&ISslServiceForSystem::FlushSessionCache>},
+                {7, D<&ISslServiceForSystem::SetDebugOption>},
+                {8, D<&ISslServiceForSystem::GetDebugOption>},
+                {9, D<&ISslServiceForSystem::ClearTls12FallbackFlag>},
+                {100, &ISslServiceForSystem::CreateContext},
+                {101, D<&ISslServiceForSystem::SetThreadCoreMask>},
+                {102, D<&ISslServiceForSystem::GetThreadCoreMask>},
+                {103, D<&ISslServiceForSystem::VerifySignature>},
             };
             // clang-format on
 
-            RegisterHandlers(functions);
+            RegisterHandlers(Xspe::nn::ssl::sf::ISslServiceForSystem, functions);
         };
 
         void CreateContext(HLERequestContext& ctx) {

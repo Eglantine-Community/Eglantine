@@ -15,6 +15,10 @@
 #include "core/hle/service/ngc/ngc.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/eglantine.h"
+#include "core/hle/service/xspe/ngc.h"
+#include "core/hle/service/xspe/ngct.h"
+#include "core/hle/service/xspe/streamplay.h"
 #include "frontend_common/firmware_manager.h"
 
 namespace Service::NGC {
@@ -23,13 +27,13 @@ class IService final : public ServiceFramework<IService> {
 public:
     explicit IService(Core::System& system_) : ServiceFramework{system_, "ngct:u"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IService::Match, "Match"},
-            {1, &IService::Filter, "Filter"},
+        static const HandlerBinding functions[] = {
+            {0, &IService::Match},
+            {1, &IService::Filter},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ngct::detail::IService, functions);
     }
 
 private:
@@ -65,17 +69,17 @@ class NgcServiceImpl final : public ServiceFramework<NgcServiceImpl> {
 public:
     explicit NgcServiceImpl(Core::System& system_) : ServiceFramework(system_, "ngc:u") {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &NgcServiceImpl::GetContentVersion, "GetContentVersion"},
-            {1, &NgcServiceImpl::Check, "Check"},
-            {2, &NgcServiceImpl::Mask, "Mask"},
-            {3, &NgcServiceImpl::Reload, "Reload"},
-            {4, &NgcServiceImpl::Check, "Check2"},
-            {5, &NgcServiceImpl::Mask, "Mask2"},
+        static const HandlerBinding functions[] = {
+            {0, &NgcServiceImpl::GetContentVersion},
+            {1, &NgcServiceImpl::Check},
+            {2, &NgcServiceImpl::Mask},
+            {3, &NgcServiceImpl::Reload},
+            {4, &NgcServiceImpl::Check},
+            {5, &NgcServiceImpl::Mask},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ngc::detail::IService, functions);
     }
 
 private:
@@ -148,20 +152,7 @@ private:
 class IServiceWithManagementApi final : public ServiceFramework<IServiceWithManagementApi> {
 public:
     explicit IServiceWithManagementApi(Core::System& system_) : ServiceFramework(system_, "ngct:s") {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0 , nullptr, "Match"},
-            {1 , nullptr, "Filter"},
-            {100, nullptr, "ConfigureAutoUpdateSetting"},
-            {101, nullptr, "RequestResourceUpdateCheck"},
-            {110, nullptr, "Reload"},
-            {111, nullptr, "IsReloadRequired"},
-            {112, nullptr, "TryAcquireReloadRequestNotifier"},
-            {120, nullptr, "CalculateContentFingerprint"},
-            {130, nullptr, "TryEnableTemporalPassThrough"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ngc::t::detail::IServiceWithManagementApi);
     }
 };
 
@@ -174,18 +165,13 @@ class IUserShimScopedObject final : public ServiceFramework<IUserShimScopedObjec
 public:
     explicit IUserShimScopedObject(Core::System& system_) : ServiceFramework(system_, "IUserShimScopedObject") {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {450, nullptr, "InitializeForSaveData"},
-            {451, nullptr, "FinalizeForSaveData"},
-            {452, D<&IUserShimScopedObject::OpenSaveData>, "OpenSaveData"},
-            {453, nullptr, "CloseSaveData"},
-            {454, D<&IUserShimScopedObject::ReadSaveSlot>, "ReadSaveSlot"},
-            {455, D<&IUserShimScopedObject::WriteSaveSlot>, "WriteSaveSlot"},
-            {456, nullptr, "FlushSaveSlot"},
-            {457, nullptr, "CommitSaveData"},
+        static const HandlerBinding functions[] = {
+            {452, D<&IUserShimScopedObject::OpenSaveData>},
+            {454, D<&IUserShimScopedObject::ReadSaveSlot>},
+            {455, D<&IUserShimScopedObject::WriteSaveSlot>},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::streamplay::IUserShimScopedObject, functions);
     }
 
     Result OpenSaveData(Account::Uid unk0, Out<SaveDataHandle> unk1) {
@@ -208,11 +194,11 @@ class IUserService final : public ServiceFramework<IUserService> {
 public:
     explicit IUserService(Core::System& system_) : ServiceFramework(system_, "stpl:u") {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0 , D<&IUserService::Cmd0>, "Cmd0"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IUserService::Cmd0>},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::streamplay::IUserService, functions);
     }
     Result Cmd0(u32 unk0, OutInterface<IUserShimScopedObject> out_interface) {
         LOG_WARNING(Service_NGC, "stubbed");
@@ -225,19 +211,12 @@ class ISystemShimScopedObject final : public ServiceFramework<ISystemShimScopedO
 public:
     explicit ISystemShimScopedObject(Core::System& system_) : ServiceFramework(system_, "ISystemShimScopedObject") {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {106, nullptr, "Cmd106"},
-            {107, nullptr, "Cmd107"},
-            {108, D<&ISystemShimScopedObject::Cmd108>, "Cmd108"},
-            {207, nullptr, "Cmd207"},
-            {208, D<&ISystemShimScopedObject::Cmd208>, "Cmd208"},
-            {209, nullptr, "Cmd209"},
-            {210, nullptr, "Cmd210"},
-            {211, nullptr, "Cmd211"},
-            {212, nullptr, "Cmd212"},
+        static const HandlerBinding functions[] = {
+            {108, D<&ISystemShimScopedObject::Cmd108>},
+            {208, D<&ISystemShimScopedObject::Cmd208>},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::ngc::ISystemShimScopedObject, functions);
     }
 
     Result Cmd108() {
@@ -255,11 +234,11 @@ class ISystemService final : public ServiceFramework<ISystemService> {
 public:
     explicit ISystemService(Core::System& system_) : ServiceFramework(system_, "stpl:sys") {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0 , D<&ISystemService::Cmd0>, "Cmd0"},
+        static const HandlerBinding functions[] = {
+            {0, D<&ISystemService::Cmd0>},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::ngc::ISystemService, functions);
     }
     Result Cmd0(OutInterface<ISystemShimScopedObject> out_interface) {
         LOG_WARNING(Service_NGC, "stubbed");

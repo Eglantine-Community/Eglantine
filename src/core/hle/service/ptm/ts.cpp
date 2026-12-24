@@ -9,6 +9,7 @@
 #include "core/core.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/ptm/ts.h"
+#include "core/hle/service/xspe/ts.h"
 
 namespace Service::PTM {
 
@@ -21,14 +22,12 @@ class ISession : public ServiceFramework<ISession> {
 public:
     explicit ISession(Core::System& system_) : ServiceFramework{system_, "ISession"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetTemperatureRange"},
-            {2, nullptr, "SetMeasurementMode"},
-            {4, &ISession::GetTemperature, "GetTemperature"},
+        static const HandlerBinding functions[] = {
+            {4, &ISession::GetTemperature},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ts::server::ISession, functions);
     }
 
 private:
@@ -43,16 +42,14 @@ private:
 
 TS::TS(Core::System& system_) : ServiceFramework{system_, "ts"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "GetTemperatureRange"},
-        {1, &TS::GetTemperature, "GetTemperature"},
-        {2, nullptr, "SetMeasurementMode"},
-        {3, &TS::GetTemperatureMilliC, "GetTemperatureMilliC"},
-        {4, &TS::OpenSession, "OpenSession"},
+    static const HandlerBinding functions[] = {
+        {1, &TS::GetTemperature},
+        {3, &TS::GetTemperatureMilliC},
+        {4, &TS::OpenSession},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ts::server::IMeasurementServer, functions);
 }
 
 TS::~TS() = default;

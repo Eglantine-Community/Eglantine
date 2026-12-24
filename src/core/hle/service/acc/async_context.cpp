@@ -8,20 +8,21 @@
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/acc/async_context.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/xspe/account.h"
 
 namespace Service::Account {
 IAsyncContext::IAsyncContext(Core::System& system_)
     : ServiceFramework{system_, "IAsyncContext"}, service_context{system_, "IAsyncContext"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &IAsyncContext::GetSystemEvent, "GetSystemEvent"},
-        {1, &IAsyncContext::Cancel, "Cancel"},
-        {2, &IAsyncContext::HasDone, "HasDone"},
-        {3, &IAsyncContext::GetResult, "GetResult"},
+    static const HandlerBinding functions[] = {
+        {0, &IAsyncContext::GetSystemEvent},
+        {1, &IAsyncContext::Cancel},
+        {2, &IAsyncContext::HasDone},
+        {3, &IAsyncContext::GetResult},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::account::detail::IAsyncContext, functions);
 
     completion_event = service_context.CreateEvent("IAsyncContext:CompletionEvent");
 }

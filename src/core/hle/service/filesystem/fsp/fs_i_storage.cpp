@@ -24,20 +24,17 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/filesystem/fsp/fs_i_storage.h"
 #include "core/hle/service/filesystem/fsp/fs_read_timing.h"
+#include "core/hle/service/xspe/fssrv.h"
 
 namespace Service::FileSystem {
 
 IStorage::IStorage(Core::System& system_, FileSys::VirtualFile backend_)
     : ServiceFramework{system_, "IStorage"}, backend(std::move(backend_)) {
-    static const FunctionInfo functions[] = {
-        {0, D<&IStorage::Read>, "Read"},
-        {1, nullptr, "Write"},
-        {2, nullptr, "Flush"},
-        {3, nullptr, "SetSize"},
-        {4, D<&IStorage::GetSize>, "GetSize"},
-        {5, nullptr, "OperateRange"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IStorage::Read>},
+        {4, D<&IStorage::GetSize>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::fssrv::sf::IStorage, functions);
 }
 
 Result IStorage::Read(

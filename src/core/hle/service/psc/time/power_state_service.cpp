@@ -6,6 +6,7 @@
 
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/psc/time/power_state_service.h"
+#include "core/hle/service/xspe/timesrv.h"
 
 namespace Service::PSC::Time {
 
@@ -15,13 +16,13 @@ IPowerStateRequestHandler::IPowerStateRequestHandler(
     , m_power_state_request_manager{power_state_request_manager}
 {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&IPowerStateRequestHandler::GetPowerStateRequestEventReadableHandle>, "GetPowerStateRequestEventReadableHandle"},
-            {1, D<&IPowerStateRequestHandler::GetAndClearPowerStateRequest>, "GetAndClearPowerStateRequest"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IPowerStateRequestHandler::GetPowerStateRequestEventReadableHandle>},
+            {1, D<&IPowerStateRequestHandler::GetAndClearPowerStateRequest>},
         };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::timesrv::detail::service::IPowerStateRequestHandler, functions);
 }
 
 Result IPowerStateRequestHandler::GetPowerStateRequestEventReadableHandle(

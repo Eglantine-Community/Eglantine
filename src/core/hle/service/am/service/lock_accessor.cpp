@@ -6,6 +6,7 @@
 
 #include "core/hle/service/am/service/lock_accessor.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -13,15 +14,15 @@ ILockAccessor::ILockAccessor(Core::System& system_)
     : ServiceFramework{system_, "ILockAccessor"}, m_context{system_, "ILockAccessor"},
       m_event{m_context} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {1, D<&ILockAccessor::TryLock>, "TryLock"},
-        {2, D<&ILockAccessor::Unlock>, "Unlock"},
-        {3, D<&ILockAccessor::GetEvent>, "GetEvent"},
-        {4, D<&ILockAccessor::IsLocked>, "IsLocked"},
+    static const HandlerBinding functions[] = {
+        {1, D<&ILockAccessor::TryLock>},
+        {2, D<&ILockAccessor::Unlock>},
+        {3, D<&ILockAccessor::GetEvent>},
+        {4, D<&ILockAccessor::IsLocked>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::ILockAccessor, functions);
 
     m_event.Signal(system.Kernel());
 }

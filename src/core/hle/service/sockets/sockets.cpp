@@ -12,6 +12,8 @@
 #include "core/hle/service/sockets/nsd.h"
 #include "core/hle/service/sockets/sfdnsres.h"
 #include "core/hle/service/sockets/sockets.h"
+#include "core/hle/service/xspe/anif.h"
+#include "core/hle/service/xspe/eth.h"
 
 namespace Service::Sockets {
 
@@ -19,18 +21,7 @@ class ETHC_C final : public ServiceFramework<ETHC_C> {
 public:
     explicit ETHC_C(Core::System& system_)
         : ServiceFramework{system_, "ethc:c"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "Initialize"},
-            {1, nullptr, "Cancel"},
-            {2, nullptr, "GetResult"},
-            {3, nullptr, "GetMediaList"},
-            {4, nullptr, "SetMediaType"},
-            {5, nullptr, "GetMediaType"},
-            {6, nullptr, "GetMacAddress"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::eth::sf::IEthInterface);
     }
 };
 
@@ -38,16 +29,7 @@ class ETHC_I final : public ServiceFramework<ETHC_I> {
 public:
     explicit ETHC_I(Core::System& system_)
         : ServiceFramework{system_, "ethc:i"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetReadableHandle"},
-            {1, nullptr, "Cancel"},
-            {2, nullptr, "GetResult"},
-            {3, nullptr, "GetInterfaceList"},
-            {4, nullptr, "GetInterfaceCount"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::eth::sf::IEthInterfaceGroup);
     }
 };
 
@@ -55,12 +37,7 @@ class ISfDriverServiceCreator final : public ServiceFramework<ISfDriverServiceCr
 public:
     explicit ISfDriverServiceCreator(Core::System& system_)
         : ServiceFramework{system_, "eth:nd"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "CreateDriverService"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::anif::detail::ISfDriverServiceCreator);
     }
 };
 

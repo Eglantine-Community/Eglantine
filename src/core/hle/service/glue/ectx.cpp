@@ -6,6 +6,7 @@
 
 #include "core/hle/service/glue/ectx.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/xspe/err.h"
 
 namespace Service::Glue {
 
@@ -13,12 +14,12 @@ class IContextRegistrar : public ServiceFramework<IContextRegistrar> {
 public:
     IContextRegistrar(Core::System& system_) : ServiceFramework{system_, "IContextRegistrar"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IContextRegistrar::Complete, "Complete"},
+        static const HandlerBinding functions[] = {
+            {0, &IContextRegistrar::Complete},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::err::context::IContextRegistrar, functions);
     }
 
     ~IContextRegistrar() override = default;
@@ -43,38 +44,23 @@ private:
 };
 
 ECTX_W::ECTX_W(Core::System& system_) : ServiceFramework{system_, "ectx:w"} {
-    // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "CreateContextRegistrar"},
-        {1, nullptr, "CommitContext"},
-        {2, nullptr, "RemoveContext"},
-    };
-    // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::err::context::IWriterForSystem);
 }
 ECTX_W::~ECTX_W() = default;
 
 ECTX_R::ECTX_R(Core::System& system_) : ServiceFramework{system_, "ectx:r"} {
-    // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "GetContextInfo"},
-        {1, nullptr, "PullContext"},
-        {2, nullptr, "ListContextDescriptorWithResultForDebug"},
-    };
-    // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::err::context::IReaderForSystem);
 }
 ECTX_R::~ECTX_R() = default;
 
 ECTX_AW::ECTX_AW(Core::System& system_) : ServiceFramework{system_, "ectx:aw"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &ECTX_AW::CreateContextRegistrar, "CreateContextRegistrar"},
-        {1, nullptr, "CommitContext"},
+    static const HandlerBinding functions[] = {
+        {0, &ECTX_AW::CreateContextRegistrar},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::err::context::IWriterForApplication, functions);
 }
 
 ECTX_AW::~ECTX_AW() = default;

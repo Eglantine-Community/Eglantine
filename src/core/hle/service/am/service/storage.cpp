@@ -9,17 +9,18 @@
 #include "core/hle/service/am/service/storage.h"
 #include "core/hle/service/am/service/storage_accessor.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
 IStorage::IStorage(Core::System& system_, std::shared_ptr<LibraryAppletStorage> impl)
     : ServiceFramework{system_, "IStorage"}, m_impl{std::move(impl)} {
-    static const FunctionInfo functions[] = {
-        {0, D<&IStorage::Open>, "Open"},
-        {1, D<&IStorage::OpenTransferStorage>, "OpenTransferStorage"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IStorage::Open>},
+        {1, D<&IStorage::OpenTransferStorage>},
     };
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IStorage, functions);
 }
 
 IStorage::IStorage(Core::System& system_, std::vector<u8>&& data)

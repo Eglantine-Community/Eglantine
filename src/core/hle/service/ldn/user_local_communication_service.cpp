@@ -15,6 +15,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
+#include "core/hle/service/xspe/ldn.h"
 #include "network/network.h"
 
 #undef CreateEvent
@@ -26,41 +27,38 @@ IUserLocalCommunicationService::IUserLocalCommunicationService(Core::System& sys
       service_context{system, "IUserLocalCommunicationService"},
       lan_discovery{} {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&IUserLocalCommunicationService::GetState>, "GetState"},
-            {1, D<&IUserLocalCommunicationService::GetNetworkInfo>, "GetNetworkInfo"},
-            {2, D<&IUserLocalCommunicationService::GetIpv4Address>, "GetIpv4Address"},
-            {3, D<&IUserLocalCommunicationService::GetDisconnectReason>, "GetDisconnectReason"},
-            {4, D<&IUserLocalCommunicationService::GetSecurityParameter>, "GetSecurityParameter"},
-            {5, D<&IUserLocalCommunicationService::GetNetworkConfig>, "GetNetworkConfig"},
-            {100, D<&IUserLocalCommunicationService::AttachStateChangeEvent>, "AttachStateChangeEvent"},
-            {101, D<&IUserLocalCommunicationService::GetNetworkInfoLatestUpdate>, "GetNetworkInfoLatestUpdate"},
-            {102, D<&IUserLocalCommunicationService::Scan>, "Scan"},
-            {103, D<&IUserLocalCommunicationService::ScanPrivate>, "ScanPrivate"},
-            {104, D<&IUserLocalCommunicationService::SetWirelessControllerRestriction>, "SetWirelessControllerRestriction"},
-            { 106, D<&IUserLocalCommunicationService::SetProtocol>, "SetProtocol" },
-            {200, D<&IUserLocalCommunicationService::OpenAccessPoint>, "OpenAccessPoint"},
-            {201, D<&IUserLocalCommunicationService::CloseAccessPoint>, "CloseAccessPoint"},
-            {202, D<&IUserLocalCommunicationService::CreateNetwork>, "CreateNetwork"},
-            {203, D<&IUserLocalCommunicationService::CreateNetworkPrivate>, "CreateNetworkPrivate"},
-            {204, D<&IUserLocalCommunicationService::DestroyNetwork>, "DestroyNetwork"},
-            {205, nullptr, "Reject"},
-            {206, D<&IUserLocalCommunicationService::SetAdvertiseData>, "SetAdvertiseData"},
-            {207, D<&IUserLocalCommunicationService::SetStationAcceptPolicy>, "SetStationAcceptPolicy"},
-            {208, D<&IUserLocalCommunicationService::AddAcceptFilterEntry>, "AddAcceptFilterEntry"},
-            {209, nullptr, "ClearAcceptFilter"},
-            {300, D<&IUserLocalCommunicationService::OpenStation>, "OpenStation"},
-            {301, D<&IUserLocalCommunicationService::CloseStation>, "CloseStation"},
-            {302, D<&IUserLocalCommunicationService::Connect>, "Connect"},
-            {303, nullptr, "ConnectPrivate"},
-            {304, D<&IUserLocalCommunicationService::Disconnect>, "Disconnect"},
-            {400, D<&IUserLocalCommunicationService::Initialize>, "Initialize"},
-            {401, D<&IUserLocalCommunicationService::Finalize>, "Finalize"},
-            {402, D<&IUserLocalCommunicationService::Initialize2>, "Initialize2"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IUserLocalCommunicationService::GetState>},
+            {1, D<&IUserLocalCommunicationService::GetNetworkInfo>},
+            {2, D<&IUserLocalCommunicationService::GetIpv4Address>},
+            {3, D<&IUserLocalCommunicationService::GetDisconnectReason>},
+            {4, D<&IUserLocalCommunicationService::GetSecurityParameter>},
+            {5, D<&IUserLocalCommunicationService::GetNetworkConfig>},
+            {100, D<&IUserLocalCommunicationService::AttachStateChangeEvent>},
+            {101, D<&IUserLocalCommunicationService::GetNetworkInfoLatestUpdate>},
+            {102, D<&IUserLocalCommunicationService::Scan>},
+            {103, D<&IUserLocalCommunicationService::ScanPrivate>},
+            {104, D<&IUserLocalCommunicationService::SetWirelessControllerRestriction>},
+            {106, D<&IUserLocalCommunicationService::SetProtocol>},
+            {200, D<&IUserLocalCommunicationService::OpenAccessPoint>},
+            {201, D<&IUserLocalCommunicationService::CloseAccessPoint>},
+            {202, D<&IUserLocalCommunicationService::CreateNetwork>},
+            {203, D<&IUserLocalCommunicationService::CreateNetworkPrivate>},
+            {204, D<&IUserLocalCommunicationService::DestroyNetwork>},
+            {206, D<&IUserLocalCommunicationService::SetAdvertiseData>},
+            {207, D<&IUserLocalCommunicationService::SetStationAcceptPolicy>},
+            {208, D<&IUserLocalCommunicationService::AddAcceptFilterEntry>},
+            {300, D<&IUserLocalCommunicationService::OpenStation>},
+            {301, D<&IUserLocalCommunicationService::CloseStation>},
+            {302, D<&IUserLocalCommunicationService::Connect>},
+            {304, D<&IUserLocalCommunicationService::Disconnect>},
+            {400, D<&IUserLocalCommunicationService::Initialize>},
+            {401, D<&IUserLocalCommunicationService::Finalize>},
+            {402, D<&IUserLocalCommunicationService::Initialize2>},
         };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ldn::detail::IUserLocalCommunicationService, functions);
 
     state_change_event =
         service_context.CreateEvent("IUserLocalCommunicationService:StateChangeEvent");

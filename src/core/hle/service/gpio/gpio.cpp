@@ -8,6 +8,7 @@
 #include "core/hle/service/gpio/gpio.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/gpio.h"
 
 namespace Service::GPIO {
 
@@ -16,10 +17,7 @@ public:
     explicit GPIO(Core::System& system_)
         : ServiceFramework{system_, "gpio"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "Cmd0"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::gpio::IManager);
     }
     ~GPIO() override = default;
 };

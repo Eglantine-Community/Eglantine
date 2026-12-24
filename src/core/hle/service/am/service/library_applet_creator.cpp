@@ -25,6 +25,7 @@
 #include "core/hle/service/am/window_system.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/sm/sm.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -203,16 +204,16 @@ ILibraryAppletCreator::ILibraryAppletCreator(Core::System& system_, std::shared_
                                              WindowSystem& window_system)
     : ServiceFramework{system_, "ILibraryAppletCreator"},
       m_window_system{window_system}, m_applet{std::move(applet)} {
-    static const FunctionInfo functions[] = {
-        {0, D<&ILibraryAppletCreator::CreateLibraryApplet>, "CreateLibraryApplet"},
-        {1, &ILibraryAppletCreator::StubReplyZeroed, "TerminateAllLibraryApplets"},
-        {2, &ILibraryAppletCreator::StubReplyZeroed, "AreAnyLibraryAppletsLeft"},
-        {3, D<&ILibraryAppletCreator::CreateLibraryAppletEx>, "CreateLibraryAppletEx"},
-        {10, D<&ILibraryAppletCreator::CreateStorage>, "CreateStorage"},
-        {11, D<&ILibraryAppletCreator::CreateTransferMemoryStorage>, "CreateTransferMemoryStorage"},
-        {12, D<&ILibraryAppletCreator::CreateHandleStorage>, "CreateHandleStorage"},
+    static const HandlerBinding functions[] = {
+        {0, D<&ILibraryAppletCreator::CreateLibraryApplet>},
+        {1, &ILibraryAppletCreator::StubReplyZeroed},
+        {2, &ILibraryAppletCreator::StubReplyZeroed},
+        {3, D<&ILibraryAppletCreator::CreateLibraryAppletEx>},
+        {10, D<&ILibraryAppletCreator::CreateStorage>},
+        {11, D<&ILibraryAppletCreator::CreateTransferMemoryStorage>},
+        {12, D<&ILibraryAppletCreator::CreateHandleStorage>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::ILibraryAppletCreator, functions);
 }
 
 ILibraryAppletCreator::~ILibraryAppletCreator() = default;

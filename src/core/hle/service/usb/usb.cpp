@@ -11,6 +11,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/usb/usb.h"
+#include "core/hle/service/xspe/usb.h"
 #include "frontend_common/firmware_manager.h"
 
 namespace Service::USB {
@@ -18,38 +19,14 @@ namespace Service::USB {
 class IDsInterface final : public ServiceFramework<IDsInterface> {
 public:
     explicit IDsInterface(Core::System& system_) : ServiceFramework{system_, "IDsInterface"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "AddEndpoint"},
-            {1, nullptr, "GetSetupEvent"},
-            {2, nullptr, "GetSetupPacket"},
-            {3, nullptr, "Enable"},
-            {4, nullptr, "Disable"},
-            {5, nullptr, "CtrlIn"},
-            {6, nullptr, "CtrlOut"},
-            {7, nullptr, "GetCtrlInCompletionEvent"},
-            {8, nullptr, "GetCtrlInUrbReport"},
-            {9, nullptr, "GetCtrlOutCompletionEvent"},
-            {10, nullptr, "GetCtrlOutUrbReport"},
-            {11, nullptr, "CtrlStall"},
-            {12, nullptr, "AppendConfigurationData"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::ds::IDsInterface);
     }
 };
 
 class IDsRootSession final : public ServiceFramework<IDsRootSession> {
 public:
     explicit IDsRootSession(Core::System& system_) : ServiceFramework{system_, "usb:ds"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "OpenDsService"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::ds::IDsRootSession);
     }
 };
 
@@ -57,21 +34,7 @@ class IClientEpSession final : public ServiceFramework<IClientEpSession> {
 public:
     explicit IClientEpSession(Core::System& system_)
         : ServiceFramework{system_, "IClientEpSession"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "ReOpen"},
-            {1, nullptr, "Close"},
-            {2, nullptr, "GetCompletionEvent"},
-            {3, nullptr, "PopulateRing"},
-            {4, nullptr, "PostBufferAsync"},
-            {5, nullptr, "GetXferReport"},
-            {6, nullptr, "PostBufferMultiAsync"},
-            {7, nullptr, "CreateSmmuSpace"},
-            {8, nullptr, "ShareReportRing"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::hs::IClientEpSession);
     }
 };
 
@@ -79,62 +42,21 @@ class IClientIfSession final : public ServiceFramework<IClientIfSession> {
 public:
     explicit IClientIfSession(Core::System& system_)
         : ServiceFramework{system_, "IClientIfSession"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetStateChangeEvent"},
-            {1, nullptr, "SetInterface"},
-            {2, nullptr, "GetInterface"},
-            {3, nullptr, "GetAlternateInterface"},
-            {4, nullptr, "GetCurrentFrame"},
-            {5, nullptr, "CtrlXferAsync"},
-            {6, nullptr, "GetCtrlXferCompletionEvent"},
-            {7, nullptr, "GetCtrlXferReport"},
-            {8, nullptr, "ResetDevice"},
-            {9, nullptr, "OpenUsbEp"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::hs::IClientIfSession);
     }
 };
 
 class IClientRootSession final : public ServiceFramework<IClientRootSession> {
 public:
     explicit IClientRootSession(Core::System& system_) : ServiceFramework{system_, "usb:hs"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "BindClientProcess"},
-            {1, nullptr, "QueryAllInterfaces"},
-            {2, nullptr, "QueryAvailableInterfaces"},
-            {3, nullptr, "QueryAcquiredInterfaces"},
-            {4, nullptr, "CreateInterfaceAvailableEvent"},
-            {5, nullptr, "DestroyInterfaceAvailableEvent"},
-            {6, nullptr, "GetInterfaceStateChangeEvent"},
-            {7, nullptr, "AcquireUsbIf"},
-            {8, nullptr, "SetTestMode"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::hs::IClientRootSession);
     }
 };
 
 class IPdSession final : public ServiceFramework<IPdSession> {
 public:
     explicit IPdSession(Core::System& system_) : ServiceFramework{system_, "IPdSession"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "BindNoticeEvent"},
-            {1, nullptr, "UnbindNoticeEvent"},
-            {2, nullptr, "GetStatus"},
-            {3, nullptr, "GetNotice"},
-            {4, nullptr, "EnablePowerRequestNotice"},
-            {5, nullptr, "DisablePowerRequestNotice"},
-            {6, nullptr, "ReplyPowerRequest"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdSession);
     }
 };
 
@@ -142,12 +64,12 @@ class IPdManager final : public ServiceFramework<IPdManager> {
 public:
     explicit IPdManager(Core::System& system_) : ServiceFramework{system_, "usb:pd"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IPdManager::OpenSession, "OpenSession"},
+        static const HandlerBinding functions[] = {
+            {0, &IPdManager::OpenSession},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdManager, functions);
     }
 
 private:
@@ -164,21 +86,7 @@ class IPdCradleSession final : public ServiceFramework<IPdCradleSession> {
 public:
     explicit IPdCradleSession(Core::System& system_)
         : ServiceFramework{system_, "IPdCradleSession"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "SetCradleVdo"},
-            {1, nullptr, "GetCradleVdo"},
-            {2, nullptr, "ResetCradleUsbHub"},
-            {3, nullptr, "GetHostPdcFirmwareType"},
-            {4, nullptr, "GetHostPdcFirmwareRevision"},
-            {5, nullptr, "GetHostPdcManufactureId"},
-            {6, nullptr, "GetHostPdcDeviceId"},
-            {7, nullptr, "EnableCradleRecovery"},
-            {8, nullptr, "DisableCradleRecovery"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdCradleSession);
     }
 };
 
@@ -186,12 +94,12 @@ class IPdCradleManager final : public ServiceFramework<IPdCradleManager> {
 public:
     explicit IPdCradleManager(Core::System& system_) : ServiceFramework{system_, "usb:pd:c"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IPdCradleManager::OpenCradleSession, "OpenCradleSession"},
+        static const HandlerBinding functions[] = {
+            {0, &IPdCradleManager::OpenCradleSession},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdCradleManager, functions);
     }
 
 private:
@@ -207,56 +115,28 @@ private:
 class IPmMainService final : public ServiceFramework<IPmMainService> {
 public:
     explicit IPmMainService(Core::System& system_) : ServiceFramework{system_, "usb:pm"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetPowerEvent"},
-            {1, nullptr, "GetPowerState"},
-            {2, nullptr, "GetDataEvent"},
-            {3, nullptr, "GetDataRole"},
-            {4, nullptr, "SetDiagData"},
-            {5, nullptr, "GetDiagData"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::pm::IPmService);
     }
 };
 
 class IPdManufactureManager final : public ServiceFramework<IPdManufactureManager> {
 public:
     explicit IPdManufactureManager(Core::System& system_) : ServiceFramework{system_, "usb:pd:m"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "OpenManufactureSession"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdManufactureManager);
     }
 };
 
 class IQdbManager final : public ServiceFramework<IQdbManager> {
 public:
     explicit IQdbManager(Core::System& system_) : ServiceFramework{system_, "usb:qdb"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "ImportQuirkDevices"},
-            {1, nullptr, "HasQuirk"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::qdb::IQdbManager);
     }
 };
 
 class IPmObserverService final : public ServiceFramework<IPmObserverService> {
 public:
     explicit IPmObserverService(Core::System& system_) : ServiceFramework{system_, "usb:obsv"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetTopologyChangeEvent"},
-            {1, nullptr, "GetFlattenedTopology"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::usb::pm::IPmObserverService);
     }
 };
 

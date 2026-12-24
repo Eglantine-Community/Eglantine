@@ -17,6 +17,7 @@
 #include "core/hle/service/jit/jit_context.h"
 #include "core/hle/service/server_manager.h"
 #include "core/memory.h"
+#include "core/hle/service/xspe/jitsrv.h"
 
 namespace Service::JIT {
 
@@ -39,15 +40,15 @@ public:
     {
 
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, C<&IJitEnvironment::GenerateCode>, "GenerateCode"},
-            {1, C<&IJitEnvironment::Control>, "Control"},
-            {1000, C<&IJitEnvironment::LoadPlugin>, "LoadPlugin"},
-            {1001, C<&IJitEnvironment::GetCodeAddress>, "GetCodeAddress"},
+        static const HandlerBinding functions[] = {
+            {0, C<&IJitEnvironment::GenerateCode>},
+            {1, C<&IJitEnvironment::Control>},
+            {1000, C<&IJitEnvironment::LoadPlugin>},
+            {1001, C<&IJitEnvironment::GetCodeAddress>},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::jitsrv::IJitEnvironment, functions);
 
         configuration.user_rx_memory.size = user_rx.GetSize();
         configuration.user_rx_memory.offset = user_rx.GetAddress();
@@ -230,12 +231,12 @@ class JITU final : public ServiceFramework<JITU> {
 public:
     explicit JITU(Core::System& system_) : ServiceFramework{system_, "jit:u"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, C<&JITU::CreateJitEnvironment>, "CreateJitEnvironment"},
+        static const HandlerBinding functions[] = {
+            {0, C<&JITU::CreateJitEnvironment>},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::jitsrv::IJitService, functions);
     }
 
 private:

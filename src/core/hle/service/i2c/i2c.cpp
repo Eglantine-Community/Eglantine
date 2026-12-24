@@ -12,6 +12,7 @@
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/server_manager.h"
+#include "core/hle/service/xspe/i2c.h"
 
 namespace Service::I2C {
 
@@ -20,16 +21,10 @@ public:
     explicit I2CSession(Core::System& system_)
         : ServiceFramework{system_, "I2CSession"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "SendOld"},
-            {1, nullptr, "ReceiveOld"},
-            {2, nullptr, "ExecuteCommandListOld"},
-            {10, C<&I2CSession::Send>, "Send"},
-            {11, nullptr, "Receive"},
-            {12, nullptr, "ExecuteCommandList"},
-            {13, nullptr, "SetRetryPolicy"},
+        static const HandlerBinding functions[] = {
+            {10, C<&I2CSession::Send>},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::i2c::ISession, functions);
     }
     ~I2CSession() override = default;
     Result Send(InBuffer<BufferAttr_HipcMapAlias> in_data, u32 transaction_option) {
@@ -48,14 +43,14 @@ public:
     explicit I2C(Core::System& system_)
         : ServiceFramework{system_, "i2c"}
     {
-        static const FunctionInfo functions[] = {
-            {0, C<&I2C::OpenSessionForDev>, "OpenSessionForDev"},
-            {1, C<&I2C::OpenSession>, "OpenSession"},
-            {2, C<&I2C::HasDevice>, "HasDevice"},
-            {3, C<&I2C::HasDeviceForDev>, "HasDeviceForDev"},
-            {4, C<&I2C::OpenSession2>, "OpenSession2"},
+        static const HandlerBinding functions[] = {
+            {0, C<&I2C::OpenSessionForDev>},
+            {1, C<&I2C::OpenSession>},
+            {2, C<&I2C::HasDevice>},
+            {3, C<&I2C::HasDeviceForDev>},
+            {4, C<&I2C::OpenSession2>},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::i2c::IManager, functions);
     }
     ~I2C() override = default;
     Result OpenSessionForDev(OutInterface<I2CSession> out_session, s32 bus_idx, u32 slave_address, u32 addressing_mode, u32 speed_mode) {

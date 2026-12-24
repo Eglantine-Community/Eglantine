@@ -25,6 +25,7 @@
 #include "core/hle/service/nvdrv/nvdata.h"
 #include "core/hle/service/nvdrv/nvdrv.h"
 #include "core/hle/service/nvdrv/nvdrv_interface.h"
+#include "core/hle/service/xspe/nns.h"
 
 namespace Service::Nvidia {
 
@@ -297,24 +298,20 @@ void NVDRV::DumpGraphicsMemoryInfo(HLERequestContext& ctx) {
 
 NVDRV::NVDRV(Core::System& system_, std::shared_ptr<Module> nvdrv_, const char* name)
     : ServiceFramework{system_, name}, nvdrv{std::move(nvdrv_)} {
-    static const FunctionInfo functions[] = {
-        {0, &NVDRV::Open, "Open"},
-        {1, &NVDRV::Ioctl1, "Ioctl"},
-        {2, &NVDRV::Close, "Close"},
-        {3, &NVDRV::Initialize, "Initialize"},
-        {4, &NVDRV::QueryEvent, "QueryEvent"},
-        {5, nullptr, "MapSharedMem"},
-        {6, &NVDRV::GetStatus, "GetStatus"},
-        {7, nullptr, "SetAruidForTest"},
-        {8, &NVDRV::SetAruid, "SetAruid"},
-        {9, &NVDRV::DumpGraphicsMemoryInfo, "DumpGraphicsMemoryInfo"},
-        {10, nullptr, "InitializeDevtools"},
-        {11, &NVDRV::Ioctl2, "Ioctl2"},
-        {12, &NVDRV::Ioctl3, "Ioctl3"},
-        {13, &NVDRV::SetGraphicsFirmwareMemoryMarginEnabled,
-         "SetGraphicsFirmwareMemoryMarginEnabled"},
+    static const HandlerBinding functions[] = {
+        {0, &NVDRV::Open},
+        {1, &NVDRV::Ioctl1},
+        {2, &NVDRV::Close},
+        {3, &NVDRV::Initialize},
+        {4, &NVDRV::QueryEvent},
+        {6, &NVDRV::GetStatus},
+        {8, &NVDRV::SetAruid},
+        {9, &NVDRV::DumpGraphicsMemoryInfo},
+        {11, &NVDRV::Ioctl2},
+        {12, &NVDRV::Ioctl3},
+        {13, &NVDRV::SetGraphicsFirmwareMemoryMarginEnabled},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nns::nvdrv::INvDrvServices, functions);
 }
 
 NVDRV::~NVDRV() {

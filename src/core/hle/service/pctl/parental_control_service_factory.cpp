@@ -8,6 +8,7 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/pctl/parental_control_service.h"
 #include "core/hle/service/pctl/parental_control_service_factory.h"
+#include "core/hle/service/xspe/pctl.h"
 
 namespace Service::PCTL {
 
@@ -15,12 +16,11 @@ IParentalControlServiceFactory::IParentalControlServiceFactory(Core::System& sys
                                                                const char* name_,
                                                                Capability capability_)
     : ServiceFramework{system_, name_}, capability{capability_} {
-    static const FunctionInfo functions[] = {
-        {0, D<&IParentalControlServiceFactory::CreateService>, "CreateService"},
-        {1, D<&IParentalControlServiceFactory::CreateServiceWithoutInitialize>,
-         "CreateServiceWithoutInitialize"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IParentalControlServiceFactory::CreateService>},
+        {1, D<&IParentalControlServiceFactory::CreateServiceWithoutInitialize>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::pctl::detail::ipc::IParentalControlServiceFactory, functions);
 }
 
 IParentalControlServiceFactory::~IParentalControlServiceFactory() = default;

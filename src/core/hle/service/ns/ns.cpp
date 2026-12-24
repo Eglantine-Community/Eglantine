@@ -14,30 +14,15 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/server_manager.h"
+#include "core/hle/service/xspe/ns.h"
+#include "core/hle/service/xspe/pdm.h"
 
 namespace Service::NS {
 
 class INotifyService final : public ServiceFramework<INotifyService> {
 public:
     explicit INotifyService(Core::System& system_) : ServiceFramework{system_, "pdm:ntfy"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            { 0, nullptr, "NotifyAppletEvent" },
-            { 2, nullptr, "NotifyOperationModeChangeEvent" },
-            { 3, nullptr, "NotifyPowerStateChangeEvent" },
-            { 4, nullptr, "NotifyClearAllEvent" },
-            { 5, nullptr, "NotifyEventForDebug" },
-            { 6, nullptr, "SuspendUserAccountEventService" },
-            { 7, nullptr, "ResumeUserAccountEventService" },
-            { 8, nullptr, "NotifyLibraryAppletEvent" },
-            { 9, nullptr, "Cmd9" },
-            { 20, nullptr, "Cmd20" },
-            { 30, nullptr, "Cmd30" },
-            { 100, nullptr, "Cmd100" },
-            { 101, nullptr, "Cmd101" },
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::pdm::detail::INotifyService);
     }
 };
 
@@ -47,16 +32,13 @@ public:
     explicit IVulnerabilityManagerInterface(Core::System& system_)
         : ServiceFramework{system_, "ns:vm"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {1200, D<&IVulnerabilityManagerInterface::NeedsUpdateVulnerability>, "NeedsUpdateVulnerability"},
-            {1201, nullptr, "UpdateSafeSystemVersionForDebug"},
-            {1202, nullptr, "GetSafeSystemVersion"},
-            {3100, D<&IVulnerabilityManagerInterface::GetSafeSystemVersionCheckInfo>, "GetSafeSystemVersionCheckInfo"},
-            {3101, nullptr, "RequestUpdateSafeSystemVersionCheckInfo"},
-            {3102, D<&IVulnerabilityManagerInterface::ResetSafeSystemVersionCheckInfo>, "ResetSafeSystemVersionCheckInfo"},
+        static const HandlerBinding functions[] = {
+            {1200, D<&IVulnerabilityManagerInterface::NeedsUpdateVulnerability>},
+            {3100, D<&IVulnerabilityManagerInterface::GetSafeSystemVersionCheckInfo>},
+            {3102, D<&IVulnerabilityManagerInterface::ResetSafeSystemVersionCheckInfo>},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ns::detail::IVulnerabilityManagerInterface, functions);
     }
     ~IVulnerabilityManagerInterface() override = default;
 

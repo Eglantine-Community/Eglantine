@@ -6,6 +6,7 @@
 
 #include "core/hle/service/bcat/news/overwrite_event_holder.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/eglantine.h"
 
 namespace Service::News {
 
@@ -13,12 +14,12 @@ IOverwriteEventHolder::IOverwriteEventHolder(Core::System& system_)
     : ServiceFramework{system_, "IOverwriteEventHolder"}, service_context{system_,
                                                                           "IOverwriteEventHolder"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IOverwriteEventHolder::Get>, "Get"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IOverwriteEventHolder::Get>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::eglantine::bcat::IOverwriteEventHolder, functions);
     overwrite_event = service_context.CreateEvent("IOverwriteEventHolder::OverwriteEvent");
 }
 

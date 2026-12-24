@@ -13,6 +13,7 @@
 #include "core/hle/service/caps/caps_u.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/xspe/capsrv.h"
 
 namespace Service::Capture {
 
@@ -20,29 +21,28 @@ IAlbumApplicationService::IAlbumApplicationService(Core::System& system_,
                                                    std::shared_ptr<AlbumManager> album_manager)
     : ServiceFramework{system_, "caps:u"}, manager{album_manager} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {32, C<&IAlbumApplicationService::SetShimLibraryVersion>, "SetShimLibraryVersion"},
-        {102, C<&IAlbumApplicationService::GetAlbumFileList0AafeAruidDeprecated>, "GetAlbumFileList0AafeAruidDeprecated"},
-        {103, &IAlbumApplicationService::StubReplyZeroed, "DeleteAlbumFileByAruid"},
-        {104, &IAlbumApplicationService::StubReplyZeroed, "GetAlbumFileSizeByAruid"},
-        {105, &IAlbumApplicationService::StubReplyZeroed, "DeleteAlbumFileByAruidForDebug"},
-        {110, &IAlbumApplicationService::StubReplyZeroed, "LoadAlbumScreenShotImageByAruid"},
-        {120, &IAlbumApplicationService::StubReplyZeroed, "LoadAlbumScreenShotThumbnailImageByAruid"},
-        {130, &IAlbumApplicationService::StubReplyZeroed, "PrecheckToCreateContentsByAruid"},
-        {140, &IAlbumApplicationService::StubReplyZeroed, "GetAlbumFileList1AafeAruidDeprecated"},
-        {141, &IAlbumApplicationService::StubReplyZeroed, "GetAlbumFileList2AafeUidAruidDeprecated"},
-        {142, C<&IAlbumApplicationService::GetAlbumFileList3AaeAruid>, "GetAlbumFileList3AaeAruid"},
-        {143, &IAlbumApplicationService::StubReplyZeroed, "GetAlbumFileList4AaeUidAruid"},
-        {144, &IAlbumApplicationService::StubReplyZeroed, "GetAllAlbumFileList3AaeAruid"},
-        {145, &IAlbumApplicationService::StubReplyZeroed, "Unknown145"},
-        {146, &IAlbumApplicationService::StubReplyZeroed, "Unknown146"},
-        {147, &IAlbumApplicationService::StubReplyZeroed, "Unknown147"},
-        {148, &IAlbumApplicationService::StubReplyZeroed, "Unknown148"},
-        {60002, nullptr, "OpenAccessorSessionForApplication"},
+    static const HandlerBinding functions[] = {
+        {32, C<&IAlbumApplicationService::SetShimLibraryVersion>},
+        {102, C<&IAlbumApplicationService::GetAlbumFileList0AafeAruidDeprecated>},
+        {103, &IAlbumApplicationService::StubReplyZeroed},
+        {104, &IAlbumApplicationService::StubReplyZeroed},
+        {105, &IAlbumApplicationService::StubReplyZeroed},
+        {110, &IAlbumApplicationService::StubReplyZeroed},
+        {120, &IAlbumApplicationService::StubReplyZeroed},
+        {130, &IAlbumApplicationService::StubReplyZeroed},
+        {140, &IAlbumApplicationService::StubReplyZeroed},
+        {141, &IAlbumApplicationService::StubReplyZeroed},
+        {142, C<&IAlbumApplicationService::GetAlbumFileList3AaeAruid>},
+        {143, &IAlbumApplicationService::StubReplyZeroed},
+        {144, &IAlbumApplicationService::StubReplyZeroed},
+        {145, &IAlbumApplicationService::StubReplyZeroed},
+        {146, &IAlbumApplicationService::StubReplyZeroed},
+        {147, &IAlbumApplicationService::StubReplyZeroed},
+        {148, &IAlbumApplicationService::StubReplyZeroed},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::capsrv::sf::IAlbumApplicationService, functions);
 }
 
 IAlbumApplicationService::~IAlbumApplicationService() = default;

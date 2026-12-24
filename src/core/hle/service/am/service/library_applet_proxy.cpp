@@ -18,6 +18,7 @@
 #include "core/hle/service/am/service/self_controller.h"
 #include "core/hle/service/am/service/window_controller.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -26,23 +27,23 @@ ILibraryAppletProxy::ILibraryAppletProxy(Core::System& system_, std::shared_ptr<
     : ServiceFramework{system_, "ILibraryAppletProxy"},
       m_window_system{window_system}, m_process{process}, m_applet{std::move(applet)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&ILibraryAppletProxy::GetCommonStateGetter>, "GetCommonStateGetter"},
-        {1, D<&ILibraryAppletProxy::GetSelfController>, "GetSelfController"},
-        {2, D<&ILibraryAppletProxy::GetWindowController>, "GetWindowController"},
-        {3, D<&ILibraryAppletProxy::GetAudioController>, "GetAudioController"},
-        {4, D<&ILibraryAppletProxy::GetDisplayController>, "GetDisplayController"},
-        {10, D<&ILibraryAppletProxy::GetProcessWindingController>, "GetProcessWindingController"},
-        {11, D<&ILibraryAppletProxy::GetLibraryAppletCreator>, "GetLibraryAppletCreator"},
-        {20, D<&ILibraryAppletProxy::OpenLibraryAppletSelfAccessor>, "OpenLibraryAppletSelfAccessor"},
-        {21, D<&ILibraryAppletProxy::GetAppletCommonFunctions>, "GetAppletCommonFunctions"},
-        {22, D<&ILibraryAppletProxy::GetHomeMenuFunctions>, "GetHomeMenuFunctions"},
-        {23, D<&ILibraryAppletProxy::GetGlobalStateController>, "GetGlobalStateController"},
-        {1000, D<&ILibraryAppletProxy::GetDebugFunctions>, "GetDebugFunctions"},
+    static const HandlerBinding functions[] = {
+        {0, D<&ILibraryAppletProxy::GetCommonStateGetter>},
+        {1, D<&ILibraryAppletProxy::GetSelfController>},
+        {2, D<&ILibraryAppletProxy::GetWindowController>},
+        {3, D<&ILibraryAppletProxy::GetAudioController>},
+        {4, D<&ILibraryAppletProxy::GetDisplayController>},
+        {10, D<&ILibraryAppletProxy::GetProcessWindingController>},
+        {11, D<&ILibraryAppletProxy::GetLibraryAppletCreator>},
+        {20, D<&ILibraryAppletProxy::OpenLibraryAppletSelfAccessor>},
+        {21, D<&ILibraryAppletProxy::GetAppletCommonFunctions>},
+        {22, D<&ILibraryAppletProxy::GetHomeMenuFunctions>},
+        {23, D<&ILibraryAppletProxy::GetGlobalStateController>},
+        {1000, D<&ILibraryAppletProxy::GetDebugFunctions>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::ILibraryAppletProxy, functions);
 }
 
 ILibraryAppletProxy::~ILibraryAppletProxy() = default;

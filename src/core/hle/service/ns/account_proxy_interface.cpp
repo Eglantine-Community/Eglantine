@@ -5,18 +5,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/hle/service/ns/account_proxy_interface.h"
+#include "core/hle/service/xspe/ns.h"
 
 namespace Service::NS {
 
 IAccountProxyInterface::IAccountProxyInterface(Core::System& system_)
     : ServiceFramework{system_, "IAccountProxyInterface"} {
-    // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "CreateUserAccount"},
-    };
-    // clang-format on
-
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ns::detail::IAccountProxyInterface);
 }
 
 IAccountProxyInterface::~IAccountProxyInterface() = default;

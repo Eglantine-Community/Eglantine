@@ -8,6 +8,7 @@
 
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -17,12 +18,12 @@ public:
     explicit IGraphicsScalingParametersFunctions(Core::System& system_)
         : ServiceFramework{system_, "nx2:IGraphicsScalingParametersFunctions"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {10, D<&IGraphicsScalingParametersFunctions::GetGraphicsScalingParameters>, "GetGraphicsScalingParameters"},
-            {1050, D<&IGraphicsScalingParametersFunctions::SetGraphicsScaleChangedNotificationEnabled>, "SetGraphicsScaleChangedNotificationEnabled"},
+        static const HandlerBinding functions[] = {
+            {10, D<&IGraphicsScalingParametersFunctions::GetGraphicsScalingParameters>},
+            {1050, D<&IGraphicsScalingParametersFunctions::SetGraphicsScaleChangedNotificationEnabled>},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::am::service::IGraphicsScalingParametersFunctions, functions);
     }
 
 private:

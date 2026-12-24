@@ -8,6 +8,7 @@
 #include "core/core.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/psc/time/system_clock.h"
+#include "core/hle/service/xspe/timesrv.h"
 
 namespace Service::PSC::Time {
 
@@ -18,15 +19,15 @@ SystemClock::SystemClock(Core::System& system_, SystemClockCore& clock_core, boo
     , m_can_write_uninitialized_clock{can_write_uninitialized_clock}
 {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&SystemClock::GetCurrentTime>, "GetCurrentTime"},
-        {1, D<&SystemClock::SetCurrentTime>, "SetCurrentTime"},
-        {2, D<&SystemClock::GetSystemClockContext>, "GetSystemClockContext"},
-        {3, D<&SystemClock::SetSystemClockContext>, "SetSystemClockContext"},
-        {4, D<&SystemClock::GetOperationEventReadableHandle>, "GetOperationEventReadableHandle"},
+    static const HandlerBinding functions[] = {
+        {0, D<&SystemClock::GetCurrentTime>},
+        {1, D<&SystemClock::SetCurrentTime>},
+        {2, D<&SystemClock::GetSystemClockContext>},
+        {3, D<&SystemClock::SetSystemClockContext>},
+        {4, D<&SystemClock::GetOperationEventReadableHandle>},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::timesrv::detail::service::ISystemClock, functions);
 }
 
 Result SystemClock::GetCurrentTime(Out<s64> out_time) {

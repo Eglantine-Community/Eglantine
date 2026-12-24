@@ -22,6 +22,7 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/memory.h"
+#include "core/hle/service/xspe/eglantine.h"
 
 namespace Service::Audio {
 using HwacodParameter = std::array<u32, 72>;
@@ -36,12 +37,12 @@ public:
           context{system_, "IHwacodManager"} {
         transfer->Open(system.Kernel());
         event = context.CreateEvent("HwacodCompletion");
-        static const FunctionInfo functions[] = {
-            {0, &IHwacodManager::InitializeInstance, "InitializeInstance"},
-            {1, &IHwacodManager::FinalizeInstance, "FinalizeInstance"},
-            {10, &IHwacodManager::Execute, "Execute"},
+        static const HandlerBinding functions[] = {
+            {0, &IHwacodManager::InitializeInstance},
+            {1, &IHwacodManager::FinalizeInstance},
+            {10, &IHwacodManager::Execute},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::audio::IHwacodManager, functions);
     }
     ~IHwacodManager() override {
         for (auto& [id, state] : instances)
@@ -252,12 +253,12 @@ class IHwacodClient final : public ServiceFramework<IHwacodClient> {
 public:
     explicit IHwacodClient(Core::System& system_)
         : ServiceFramework{system_, "IHwacodClient"}, impl{system_} {
-        static const FunctionInfo functions[] = {
-            {0, &IHwacodClient::InstanceSize, "GetInstanceSize"},
-            {1, &IHwacodClient::TaskSize, "GetTaskBufferSize"},
-            {10, &IHwacodClient::OpenManager, "OpenManager"},
+        static const HandlerBinding functions[] = {
+            {0, &IHwacodClient::InstanceSize},
+            {1, &IHwacodClient::TaskSize},
+            {10, &IHwacodClient::OpenManager},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::audio::IHwacodClient, functions);
     }
 
 private:

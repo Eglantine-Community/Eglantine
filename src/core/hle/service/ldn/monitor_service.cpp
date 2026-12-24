@@ -7,25 +7,21 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ldn/ldn_results.h"
 #include "core/hle/service/ldn/monitor_service.h"
+#include "core/hle/service/xspe/ldn.h"
 
 namespace Service::LDN {
 
 IMonitorService::IMonitorService(Core::System& system_)
     : ServiceFramework{system_, "IMonitorService"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, C<&IMonitorService::GetStateForMonitor>, "GetStateForMonitor"},
-        {1, nullptr, "GetNetworkInfoForMonitor"},
-        {2, nullptr, "GetIpv4AddressForMonitor"},
-        {3, nullptr, "GetDisconnectReasonForMonitor"},
-        {4, nullptr, "GetSecurityParameterForMonitor"},
-        {5, nullptr, "GetNetworkConfigForMonitor"},
-        {100, C<&IMonitorService::InitializeMonitor>, "InitializeMonitor"},
-        {101, C<&IMonitorService::FinalizeMonitor>, "FinalizeMonitor"},
+    static const HandlerBinding functions[] = {
+        {0, C<&IMonitorService::GetStateForMonitor>},
+        {100, C<&IMonitorService::InitializeMonitor>},
+        {101, C<&IMonitorService::FinalizeMonitor>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ldn::detail::IMonitorService, functions);
 }
 
 IMonitorService::~IMonitorService() = default;

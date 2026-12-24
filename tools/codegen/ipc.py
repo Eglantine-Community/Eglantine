@@ -4,6 +4,7 @@
 
 import argparse
 import collections
+import json
 import re
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from output import write_if_changed
 from xspe import collect, merge_overlay
 
 IDENTIFIER = re.compile(r"[A-Za-z_]\w*\Z")
+KEYWORDS = {"class", "default", "delete", "friend", "new", "operator", "private", "public", "register"}
 
 
 def group_of(name):
@@ -23,7 +25,7 @@ def group_of(name):
 
 def emit_interface(interface):
     *namespaces, identifier = interface.name.split("::")
-    if not all(IDENTIFIER.match(part) for part in [*namespaces, identifier]):
+    if not all(IDENTIFIER.match(p) and p not in KEYWORDS for p in [*namespaces, identifier]):
         raise ValueError(f"{interface.name}: not usable as a C++ name")
     namespace = "::".join(["Service::Xspe", *namespaces])
     lines = [f"namespace {namespace} {{"]
@@ -32,7 +34,7 @@ def emit_interface(interface):
         commands = f"{identifier}Commands"
         lines.append(f"inline constexpr Command {commands}[] = {{")
         lines += [
-            f'    {{{number}, "{interface.commands[number]}"}},'
+            f"    {{{number}, {json.dumps(interface.commands[number])}}},"
             for number in sorted(interface.commands)
         ]
         lines.append("};")

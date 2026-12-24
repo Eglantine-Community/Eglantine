@@ -10,6 +10,7 @@
 #include "core/hle/service/audio/audio_renderer.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/savestate/service_state_blobs.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 using namespace AudioCore::Renderer;
@@ -24,24 +25,23 @@ IAudioRenderer::IAudioRenderer(Core::System& system_, std::shared_ptr<Manager> m
       impl{std::make_unique<Renderer>(system_, *manager, rendered_event)}, process_handle{
                                                                               process_handle_} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IAudioRenderer::GetSampleRate>, "GetSampleRate"},
-        {1, D<&IAudioRenderer::GetSampleCount>, "GetSampleCount"},
-        {2, D<&IAudioRenderer::GetMixBufferCount>, "GetMixBufferCount"},
-        {3, D<&IAudioRenderer::GetState>, "GetState"},
-        {4, D<&IAudioRenderer::RequestUpdate>, "RequestUpdate"},
-        {5, D<&IAudioRenderer::Start>, "Start"},
-        {6, D<&IAudioRenderer::Stop>, "Stop"},
-        {7, D<&IAudioRenderer::QuerySystemEvent>, "QuerySystemEvent"},
-        {8, D<&IAudioRenderer::SetRenderingTimeLimit>, "SetRenderingTimeLimit"},
-        {9, D<&IAudioRenderer::GetRenderingTimeLimit>, "GetRenderingTimeLimit"},
-        {10, D<&IAudioRenderer::RequestUpdateAuto>, "RequestUpdateAuto"},
-        {11, nullptr, "ExecuteAudioRendererRendering"},
-        {12, D<&IAudioRenderer::SetVoiceDropParameter>, "SetVoiceDropParameter"},
-        {13, D<&IAudioRenderer::GetVoiceDropParameter>, "GetVoiceDropParameter"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IAudioRenderer::GetSampleRate>},
+        {1, D<&IAudioRenderer::GetSampleCount>},
+        {2, D<&IAudioRenderer::GetMixBufferCount>},
+        {3, D<&IAudioRenderer::GetState>},
+        {4, D<&IAudioRenderer::RequestUpdate>},
+        {5, D<&IAudioRenderer::Start>},
+        {6, D<&IAudioRenderer::Stop>},
+        {7, D<&IAudioRenderer::QuerySystemEvent>},
+        {8, D<&IAudioRenderer::SetRenderingTimeLimit>},
+        {9, D<&IAudioRenderer::GetRenderingTimeLimit>},
+        {10, D<&IAudioRenderer::RequestUpdateAuto>},
+        {12, D<&IAudioRenderer::SetVoiceDropParameter>},
+        {13, D<&IAudioRenderer::GetVoiceDropParameter>},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::audio::detail::IAudioRenderer, functions);
 
     process_handle->Open(system_.Kernel());
     impl->Initialize(params, transfer_memory, transfer_memory_size, process_handle,

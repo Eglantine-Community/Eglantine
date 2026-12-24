@@ -7,6 +7,7 @@
 #include "core/core.h"
 #include "core/hle/service/psc/time/alarms.h"
 #include "core/hle/service/psc/time/manager.h"
+#include "core/hle/service/xspe/timesrv.h"
 
 namespace Service::PSC::Time {
 Alarm::Alarm(Core::System& system, KernelHelpers::ServiceContext& ctx, AlarmType type)
@@ -137,12 +138,12 @@ IAlarmService::IAlarmService(Core::System& system_, std::shared_ptr<TimeManager>
     , m_alarms{manager->m_alarms}
 {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &IAlarmService::CreateWakeupAlarm, "CreateWakeupAlarm"},
-        {1, &IAlarmService::CreateBackgroundTaskAlarm, "CreateBackgroundTaskAlarm"},
+    static const HandlerBinding functions[] = {
+        {0, &IAlarmService::CreateWakeupAlarm},
+        {1, &IAlarmService::CreateBackgroundTaskAlarm},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::timesrv::detail::service::IAlarmService, functions);
 }
 
 void IAlarmService::CreateWakeupAlarm(HLERequestContext& ctx) {
@@ -165,16 +166,14 @@ ISteadyClockAlarm::ISteadyClockAlarm(Core::System& system_, Alarms& alarms, Alar
     : ServiceFramework{system_, "ISteadyClockAlarm"}, m_ctx{system, "Psc:ISteadyClockAlarm"},
       m_alarms{alarms}, m_alarm{system, m_ctx, type} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0,  &ISteadyClockAlarm::GetAlarmEvent, "GetAlarmEvent"},
-        {1,  &ISteadyClockAlarm::Enable, "Enable"},
-        {2,  &ISteadyClockAlarm::Disable, "Disable"},
-        {3,  &ISteadyClockAlarm::IsEnabled, "IsEnabled"},
-        {10, nullptr, "CreateWakeLock"},
-        {11, nullptr, "DestroyWakeLock"},
+    static const HandlerBinding functions[] = {
+        {0, &ISteadyClockAlarm::GetAlarmEvent},
+        {1, &ISteadyClockAlarm::Enable},
+        {2, &ISteadyClockAlarm::Disable},
+        {3, &ISteadyClockAlarm::IsEnabled},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::timesrv::detail::service::ISteadyClockAlarm, functions);
 }
 
 void ISteadyClockAlarm::GetAlarmEvent(HLERequestContext& ctx) {

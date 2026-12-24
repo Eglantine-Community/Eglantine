@@ -7,16 +7,17 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/filesystem/fsp/fs_i_filesystem.h"
 #include "core/hle/service/filesystem/fsp/fs_i_multi_commit_manager.h"
+#include "core/hle/service/xspe/fssrv.h"
 
 namespace Service::FileSystem {
 
 IMultiCommitManager::IMultiCommitManager(Core::System& system_)
     : ServiceFramework{system_, "IMultiCommitManager"} {
-    static const FunctionInfo functions[] = {
-        {1, D<&IMultiCommitManager::Add>, "Add"},
-        {2, D<&IMultiCommitManager::Commit>, "Commit"},
+    static const HandlerBinding functions[] = {
+        {1, D<&IMultiCommitManager::Add>},
+        {2, D<&IMultiCommitManager::Commit>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::fssrv::sf::IMultiCommitManager, functions);
 }
 
 IMultiCommitManager::~IMultiCommitManager() = default;

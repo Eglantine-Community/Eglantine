@@ -11,6 +11,7 @@
 #include "core/hle/service/audio/audio_renderer_manager.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 
@@ -22,12 +23,12 @@ public:
         : ServiceFramework{system_, "nx2:aud:u"}, audio_out_manager{std::move(audio_out_manager_)},
           audio_renderer_manager{std::move(audio_renderer_manager_)} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {1, &IUserClientSession::GetAudioOutManager, "GetAudioOutManager (guessed)"},
-            {2, &IUserClientSession::GetAudioRendererManager, "GetAudioRendererManager (guessed)"},
+        static const HandlerBinding functions[] = {
+            {1, &IUserClientSession::GetAudioOutManager},
+            {2, &IUserClientSession::GetAudioRendererManager},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::audio::detail::INativeAudioManager, functions);
     }
 
 private:

@@ -31,6 +31,9 @@
 #include "core/hle/service/glue/glue_manager.h"
 #include "core/hle/service/server_manager.h"
 #include "core/loader/loader.h"
+#include "core/hle/service/xspe/account.h"
+#include "core/hle/service/xspe/dauth.h"
+#include "core/hle/service/xspe/olsc.h"
 
 namespace Service::Account {
 
@@ -76,40 +79,16 @@ public:
     explicit IManagerForSystemService(Core::System& system_, Common::UUID uuid)
         : ServiceFramework{system_, "IManagerForSystemService"}, account_id{uuid} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&IManagerForSystemService::CheckAvailability>, "CheckAvailability"},
-            {1, D<&IManagerForSystemService::GetAccountId>, "GetAccountId"},
-            {2, nullptr, "EnsureIdTokenCacheAsync"},
-            {3, D<&IManagerForSystemService::LoadIdTokenCacheDeprecated>, "LoadIdTokenCacheDeprecated"},
-            {4, D<&IManagerForSystemService::LoadIdTokenCache>, "LoadIdTokenCache"},
-            {100, nullptr, "SetSystemProgramIdentification"},
-            {101, nullptr, "RefreshNotificationTokenAsync"},
-            {110, nullptr, "GetServiceEntryRequirementCache"},
-            {111, nullptr, "InvalidateServiceEntryRequirementCache"},
-            {112, nullptr, "InvalidateTokenCache"},
-            {113, nullptr, "GetServiceEntryRequirementCacheForOnlinePlay"},
-            {120, nullptr, "GetNintendoAccountId"},
-            {121, nullptr, "CalculateNintendoAccountAuthenticationFingerprint"},
-            {130, nullptr, "GetNintendoAccountUserResourceCache"},
-            {131, nullptr, "RefreshNintendoAccountUserResourceCacheAsync"},
-            {132, nullptr, "RefreshNintendoAccountUserResourceCacheAsyncIfSecondsElapsed"},
-            {133, nullptr, "GetNintendoAccountVerificationUrlCache"},
-            {134, nullptr, "RefreshNintendoAccountVerificationUrlCache"},
-            {135, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsyncIfSecondsElapsed"},
-            {136, nullptr, "GetNintendoAccountUserResourceCache"},
-            {140, nullptr, "GetNetworkServiceLicenseCache"},
-            {141, nullptr, "RefreshNetworkServiceLicenseCacheAsync"},
-            {142, nullptr, "RefreshNetworkServiceLicenseCacheAsyncIfSecondsElapsed"},
-            {143, D<&IManagerForSystemService::GetNetworkServiceLicenseCacheEx>, "GetNetworkServiceLicenseCacheEx"},
-            {150, nullptr, "CreateAuthorizationRequest"},
-            {160, nullptr, "RequiresUpdateNetworkServiceAccountIdTokenCache"},
-            {161, nullptr, "RequireReauthenticationOfNetworkServiceAccount"},
-            {170, nullptr, "CreateDeviceHistoryRequest"},
-            {180, nullptr, "GetRequestForNintendoAccountReauthentication"}
+        static const HandlerBinding functions[] = {
+            {0, D<&IManagerForSystemService::CheckAvailability>},
+            {1, D<&IManagerForSystemService::GetAccountId>},
+            {3, D<&IManagerForSystemService::LoadIdTokenCacheDeprecated>},
+            {4, D<&IManagerForSystemService::LoadIdTokenCache>},
+            {143, D<&IManagerForSystemService::GetNetworkServiceLicenseCacheEx>},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::baas::IManagerForSystemService, functions);
     }
 
 private:
@@ -150,25 +129,7 @@ class IFloatingRegistrationRequest final : public ServiceFramework<IFloatingRegi
 public:
     explicit IFloatingRegistrationRequest(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IFloatingRegistrationRequest"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetSessionId"},
-            {12, nullptr, "GetAccountId"},
-            {13, nullptr, "GetLinkedNintendoAccountId"},
-            {14, nullptr, "GetNickname"},
-            {15, nullptr, "GetProfileImage"},
-            {16, nullptr, "GetProfileLargeImage"},
-            {21, nullptr, "LoadIdTokenCache"},
-            {100, nullptr, "RegisterUser"},
-            {101, nullptr, "RegisterUserWithUid"},
-            {102, nullptr, "RegisterNetworkServiceAccountAsync"},
-            {103, nullptr, "RegisterNetworkServiceAccountWithUidAsync"},
-            {110, nullptr, "SetSystemProgramIdentification"},
-            {111, nullptr, "EnsureIdTokenCacheAsync"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::baas::IFloatingRegistrationRequest);
     }
 };
 
@@ -177,61 +138,12 @@ public:
     explicit IAdministrator(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IAdministrator"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "CheckAvailability"},
-            {1, nullptr, "GetAccountId"},
-            {2, nullptr, "EnsureIdTokenCacheAsync"},
-            {3, nullptr, "LoadIdTokenCache"},
-            {100, nullptr, "SetSystemProgramIdentification"},
-            {101, nullptr, "RefreshNotificationTokenAsync"},
-            {110, nullptr, "GetServiceEntryRequirementCache"},
-            {111, nullptr, "InvalidateServiceEntryRequirementCache"},
-            {112, nullptr, "InvalidateTokenCache"},
-            {113, nullptr, "GetServiceEntryRequirementCacheForOnlinePlay"},
-            {120, nullptr, "GetNintendoAccountId"},
-            {121, nullptr, "CalculateNintendoAccountAuthenticationFingerprint"},
-            {130, nullptr, "GetNintendoAccountUserResourceCache"},
-            {131, nullptr, "RefreshNintendoAccountUserResourceCacheAsync"},
-            {132, nullptr, "RefreshNintendoAccountUserResourceCacheAsyncIfSecondsElapsed"},
-            {133, nullptr, "GetNintendoAccountVerificationUrlCache"},
-            {134, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsync"},
-            {135, nullptr, "RefreshNintendoAccountVerificationUrlCacheAsyncIfSecondsElapsed"},
-            {140, nullptr, "GetNetworkServiceLicenseCache"},
-            {141, nullptr, "RefreshNetworkServiceLicenseCacheAsync"},
-            {142, nullptr, "RefreshNetworkServiceLicenseCacheAsyncIfSecondsElapsed"},
-            {143, nullptr, "GetNetworkServiceLicenseCacheEx"},
-            {150, nullptr, "CreateAuthorizationRequest"},
-            {160, nullptr, "RequiresUpdateNetworkServiceAccountIdTokenCache"},
-            {161, nullptr, "RequireReauthenticationOfNetworkServiceAccount"},
-            {170, nullptr, "CreateDeviceHistoryRequest"},
-            {180, nullptr, "GetRequestForNintendoAccountReauthentication"},
-            {200, nullptr, "IsRegistered"},
-            {201, nullptr, "RegisterAsync"},
-            {202, nullptr, "UnregisterAsync"},
-            {203, nullptr, "DeleteRegistrationInfoLocally"},
-            {220, nullptr, "SynchronizeProfileAsync"},
-            {221, nullptr, "UploadProfileAsync"},
-            {222, nullptr, "SynchronizaProfileAsyncIfSecondsElapsed"},
-            {250, &IAdministrator::IsLinkedWithNintendoAccount, "IsLinkedWithNintendoAccount"},
-            {251, nullptr, "CreateProcedureToLinkWithNintendoAccount"},
-            {252, nullptr, "ResumeProcedureToLinkWithNintendoAccount"},
-            {255, nullptr, "CreateProcedureToUpdateLinkageStateOfNintendoAccount"},
-            {256, nullptr, "ResumeProcedureToUpdateLinkageStateOfNintendoAccount"},
-            {260, nullptr, "CreateProcedureToLinkNnidWithNintendoAccount"},
-            {261, nullptr, "ResumeProcedureToLinkNnidWithNintendoAccount"},
-            {280, nullptr, "ProxyProcedureToAcquireApplicationAuthorizationForNintendoAccount"},
-            {290, nullptr, "GetRequestForNintendoAccountUserResourceView"},
-            {300, nullptr, "TryRecoverNintendoAccountUserStateAsync"},
-            {400, nullptr, "IsServiceEntryRequirementCacheRefreshRequiredForOnlinePlay"},
-            {401, nullptr, "RefreshServiceEntryRequirementCacheForOnlinePlayAsync"},
-            {900, nullptr, "GetAuthenticationInfoForWin"},
-            {901, nullptr, "ImportAsyncForWin"},
-            {997, nullptr, "DebugUnlinkNintendoAccountAsync"},
-            {998, nullptr, "DebugSetAvailabilityErrorDetail"},
+        static const HandlerBinding functions[] = {
+            {250, &IAdministrator::IsLinkedWithNintendoAccount},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::baas::IAdministrator, functions);
     }
 
 private:
@@ -246,18 +158,7 @@ class IAuthorizationRequest final : public ServiceFramework<IAuthorizationReques
 public:
     explicit IAuthorizationRequest(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IAuthorizationRequest"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetSessionId"},
-            {10, nullptr, "InvokeWithoutInteractionAsync"},
-            {19, nullptr, "IsAuthorized"},
-            {20, nullptr, "GetAuthorizationCode"},
-            {21, nullptr, "GetIdToken"},
-            {22, nullptr, "GetState"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::nas::IAuthorizationRequest);
     }
 };
 
@@ -265,17 +166,7 @@ class IOAuthProcedure final : public ServiceFramework<IOAuthProcedure> {
 public:
     explicit IOAuthProcedure(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IOAuthProcedure"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "PrepareAsync"},
-            {1, nullptr, "GetRequest"},
-            {2, nullptr, "ApplyResponse"},
-            {3, nullptr, "ApplyResponseAsync"},
-            {10, nullptr, "Suspend"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::http::IOAuthProcedure);
     }
 };
 
@@ -283,22 +174,7 @@ class IOAuthProcedureForExternalNsa final : public ServiceFramework<IOAuthProced
 public:
     explicit IOAuthProcedureForExternalNsa(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IOAuthProcedureForExternalNsa"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "PrepareAsync"},
-            {1, nullptr, "GetRequest"},
-            {2, nullptr, "ApplyResponse"},
-            {3, nullptr, "ApplyResponseAsync"},
-            {10, nullptr, "Suspend"},
-            {100, nullptr, "GetAccountId"},
-            {101, nullptr, "GetLinkedNintendoAccountId"},
-            {102, nullptr, "GetNickname"},
-            {103, nullptr, "GetProfileImage"},
-            {104, nullptr, "GetProfileLargeImage"}
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::nas::IOAuthProcedureForExternalNsa);
     }
 };
 
@@ -307,25 +183,7 @@ class IOAuthProcedureForNintendoAccountLinkage final
 public:
     explicit IOAuthProcedureForNintendoAccountLinkage(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IOAuthProcedureForNintendoAccountLinkage"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "PrepareAsync"},
-            {1, nullptr, "GetRequest"},
-            {2, nullptr, "ApplyResponse"},
-            {3, nullptr, "ApplyResponseAsync"},
-            {10, nullptr, "Suspend"},
-            {100, nullptr, "GetRequestWithTheme"},
-            {101, nullptr, "IsNetworkServiceAccountReplaced"},
-            {199, nullptr, "GetUrlForIntroductionOfExtraMembership"},
-            {200, nullptr, "ApplyAsyncWithAuthorizedToken"},
-            {210, nullptr, "IsProfileAvailable"},
-            {220, nullptr, "RegisterUserAsyncWithoutProfile"},
-            {221, nullptr, "RegisterUserWithProfileAsync"},
-            {230, nullptr, "RegisterUserWithLargeImageProfileAsync"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::nas::IOAuthProcedureForNintendoAccountLinkage);
     }
 };
 
@@ -333,13 +191,7 @@ class INotifier final : public ServiceFramework<INotifier> {
 public:
     explicit INotifier(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "INotifier"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetSystemEvent"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::detail::INotifier);
     }
 };
 
@@ -349,28 +201,28 @@ public:
                             Common::UUID user_id_, ProfileManager& profile_manager_)
         : ServiceFramework{system_, name}, profile_manager{profile_manager_}, user_id{user_id_} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IProfileCommon::Get, "Get"},
-            {1, &IProfileCommon::GetBase, "GetBase"},
-            {10, &IProfileCommon::GetImageSize, "GetImageSize"},
-            {11, &IProfileCommon::LoadImage, "LoadImage"},
-            {20, &IProfileCommon::Unknown20, "Unknown20"},
-            {21, &IProfileCommon::Unknown21, "Unknown21"},
-            {30, &IProfileCommon::Unknown30, "Unknown30"}
+        static const HandlerBinding functions[] = {
+            {0, &IProfileCommon::Get},
+            {1, &IProfileCommon::GetBase},
+            {10, &IProfileCommon::GetImageSize},
+            {11, &IProfileCommon::LoadImage},
+            {20, &IProfileCommon::Unknown20},
+            {21, &IProfileCommon::Unknown21},
+            {30, &IProfileCommon::Unknown30},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::profile::IProfile, functions);
 
         if (editor_commands) {
             // clang-format off
-            static const FunctionInfo editor_functions[] = {
-                {100, &IProfileCommon::Store, "Store"},
-                {101, &IProfileCommon::StoreWithImage, "StoreWithImage"},
-                {110, &IProfileCommon::Unknown110, "Unknown110"}
+            static const HandlerBinding editor_functions[] = {
+                {100, &IProfileCommon::Store},
+                {101, &IProfileCommon::StoreWithImage},
+                {110, &IProfileCommon::Unknown110},
             };
             // clang-format on
 
-            RegisterHandlers(editor_functions);
+            RegisterHandlers(Xspe::nn::account::profile::IProfileEditor, editor_functions);
         }
     }
 
@@ -612,13 +464,7 @@ class ISessionObject final : public ServiceFramework<ISessionObject> {
 public:
     explicit ISessionObject(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "ISessionObject"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {999, nullptr, "Dummy"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::detail::ISessionObject);
     }
 };
 
@@ -626,20 +472,7 @@ class IGuestLoginRequest final : public ServiceFramework<IGuestLoginRequest> {
 public:
     explicit IGuestLoginRequest(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IGuestLoginRequest"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetSessionId"},
-            {11, nullptr, "Unknown"},
-            {12, nullptr, "GetAccountId"},
-            {13, nullptr, "GetLinkedNintendoAccountId"},
-            {14, nullptr, "GetNickname"},
-            {15, nullptr, "GetProfileImage"},
-            {16, nullptr, "GetProfileLargeImage"},
-            {21, nullptr, "LoadIdTokenCache"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::baas::IGuestLoginRequest);
     }
 };
 
@@ -678,21 +511,21 @@ public:
           ensure_token_id{std::make_shared<EnsureTokenIdCacheAsyncInterface>(system)},
           profile_manager{profile_manager_} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IManagerForApplication::CheckAvailability, "CheckAvailability"},
-            {1, &IManagerForApplication::GetAccountId, "GetAccountId"},
-            {2, &IManagerForApplication::EnsureIdTokenCacheAsync, "EnsureIdTokenCacheAsync"},
-            {3, &IManagerForApplication::LoadIdTokenCacheDeprecated, "LoadIdTokenCacheDeprecated"},
-            {4, &IManagerForApplication::LoadIdTokenCache, "LoadIdTokenCache"},
-            {130, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication, "GetNintendoAccountUserResourceCacheForApplication"},
-            {136, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication, "GetNintendoAccountUserResourceCache"},
-            {150, &IManagerForApplication::StubReplyInterface, "CreateAuthorizationRequest"},
-            {160, &IManagerForApplication::StoreOpenContext, "StoreOpenContext"},
-            {170, &IManagerForApplication::StubReplyInterface, "LoadNetworkServiceLicenseKindAsync"},
+        static const HandlerBinding functions[] = {
+            {0, &IManagerForApplication::CheckAvailability},
+            {1, &IManagerForApplication::GetAccountId},
+            {2, &IManagerForApplication::EnsureIdTokenCacheAsync},
+            {3, &IManagerForApplication::LoadIdTokenCacheDeprecated},
+            {4, &IManagerForApplication::LoadIdTokenCache},
+            {130, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication},
+            {136, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication},
+            {150, &IManagerForApplication::StubReplyInterface},
+            {160, &IManagerForApplication::StoreOpenContext},
+            {170, &IManagerForApplication::StubReplyInterface},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::baas::IManagerForApplication, functions);
     }
 
 private:
@@ -771,17 +604,7 @@ class IAsyncNetworkServiceLicenseKindContext final
 public:
     explicit IAsyncNetworkServiceLicenseKindContext(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IAsyncNetworkServiceLicenseKindContext"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetSystemEvent"},
-            {1, nullptr, "Cancel"},
-            {2, nullptr, "HasDone"},
-            {3, nullptr, "GetResult"},
-            {4, nullptr, "GetNetworkServiceLicenseKind"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::detail::IAsyncNetworkServiceLicenseKindContext);
     }
 };
 
@@ -790,55 +613,14 @@ class IOAuthProcedureForUserRegistration final
 public:
     explicit IOAuthProcedureForUserRegistration(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IOAuthProcedureForUserRegistration"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "PrepareAsync"},
-            {1, nullptr, "GetRequest"},
-            {2, nullptr, "ApplyResponse"},
-            {3, nullptr, "ApplyResponseAsync"},
-            {10, nullptr, "Suspend"},
-            {100, nullptr, "GetAccountId"},
-            {101, nullptr, "GetLinkedNintendoAccountId"},
-            {102, nullptr, "GetNickname"},
-            {103, nullptr, "GetProfileImage"},
-            {104, nullptr, "GetProfileLargeImage"},
-            {110, nullptr, "RegisterUserAsync"},
-            {111, nullptr, "GetUid"},
-            {200, nullptr, "ApplyResponseForUserCreationAsync"},
-            {205, nullptr, "SuspendAfterApplyResponse"},
-            {210, nullptr, "IsProfileAvailable"},
-            {220, nullptr, "RegisterUserAsyncWithoutProfile"},
-            {221, nullptr, "RegisterUserWithProfileAsync"},
-            {230, nullptr, "RegisterUserWithLargeImageProfileAsync"}
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::nas::IOAuthProcedureForUserRegistration);
     }
 };
 
 class DAUTH_O final : public ServiceFramework<DAUTH_O> {
 public:
     explicit DAUTH_O(Core::System& system_, Common::UUID) : ServiceFramework{system_, "dauth:o"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "EnsureAuthenticationTokenCacheAsync"},
-            {1, nullptr, "LoadAuthenticationTokenCache"},
-            {2, nullptr, "InvalidateAuthenticationTokenCache"},
-            {3, nullptr, "IsDeviceAuthenticationTokenCacheAvailable"},
-            {10, nullptr, "EnsureEdgeTokenCacheAsync"},
-            {11, nullptr, "LoadEdgeTokenCache"},
-            {12, nullptr, "InvalidateEdgeTokenCache"},
-            {13, nullptr, "IsEdgeTokenCacheAvailable"},
-            {20, nullptr, "EnsureApplicationAuthenticationCacheAsync"},
-            {21, nullptr, "LoadApplicationAuthenticationTokenCache"},
-            {22, nullptr, "LoadApplicationNetworkServiceClientConfigCache"},
-            {23, nullptr, "IsApplicationAuthenticationCacheAvailable"},
-            {24, nullptr, "InvalidateApplicationAuthenticationCache"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::dauth::detail::IService);
     }
 };
 
@@ -846,16 +628,7 @@ class IAsyncResult final : public ServiceFramework<IAsyncResult> {
 public:
     explicit IAsyncResult(Core::System& system_, Common::UUID)
         : ServiceFramework{system_, "IAsyncResult"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetResult"},
-            {1, nullptr, "Cancel"},
-            {2, nullptr, "IsAvailable"},
-            {3, nullptr, "GetSystemEvent"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::olsc::srv::IAsyncResult);
     }
 };
 
@@ -1211,16 +984,7 @@ class ACC_AA final : public Module::Interface {
 public:
     explicit ACC_AA(std::shared_ptr<Module> module_, std::shared_ptr<ProfileManager> profile_manager_, Core::System& system_)
         : Interface(std::move(module_), std::move(profile_manager_), system_, "acc:aa") {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "EnsureCacheAsync"},
-            {1, nullptr, "LoadCache"},
-            {2, nullptr, "GetDeviceAccountId"},
-            {50, nullptr, "RegisterNotificationTokenAsync"},
-            {51, nullptr, "UnregisterNotificationTokenAsync"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::IBaasAccessTokenAccessor);
     }
     ~ACC_AA() override = default;
 };
@@ -1230,73 +994,31 @@ public:
     explicit ACC_SU(std::shared_ptr<Module> module_, std::shared_ptr<ProfileManager> profile_manager_, Core::System& system_)
         : Interface(std::move(module_), std::move(profile_manager_), system_, "acc:su") {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &ACC_SU::GetUserCount, "GetUserCount"},
-            {1, &ACC_SU::GetUserExistence, "GetUserExistence"},
-            {2, &ACC_SU::ListAllUsers, "ListAllUsers"},
-            {3, &ACC_SU::ListOpenUsers, "ListOpenUsers"},
-            {4, &ACC_SU::GetLastOpenedUser, "GetLastOpenedUser"},
-            {5, &ACC_SU::GetProfile, "GetProfile"},
-            {6, nullptr, "GetProfileDigest"},
-            {50, &ACC_SU::IsUserRegistrationRequestPermitted, "IsUserRegistrationRequestPermitted"},
-            {51, &ACC_SU::TrySelectUserWithoutInteractionDeprecated, "TrySelectUserWithoutInteractionDeprecated"},
-            {52, &ACC_SU::TrySelectUserWithoutInteraction, "TrySelectUserWithoutInteraction"},
-            {60, &ACC_SU::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
-            {99, nullptr, "DebugActivateOpenContextRetention"},
-            {100, nullptr, "GetUserRegistrationNotifier"},
-            {101, nullptr, "GetUserStateChangeNotifier"},
-            {102, &ACC_SU::GetBaasAccountManagerForSystemService, "GetBaasAccountManagerForSystemService"},
-            {103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
-            {104, nullptr, "GetProfileUpdateNotifier"},
-            {105, nullptr, "CheckNetworkServiceAvailabilityAsync"},
-            {106, nullptr, "GetProfileSyncNotifier"},
-            {110, &ACC_SU::StoreSaveDataThumbnailSystem, "StoreSaveDataThumbnail"},
-            {111, nullptr, "ClearSaveDataThumbnail"},
-            {112, nullptr, "LoadSaveDataThumbnail"},
-            {113, nullptr, "GetSaveDataThumbnailExistence"},
-            {120, nullptr, "ListOpenUsersInApplication"},
-            {130, nullptr, "ActivateOpenContextRetention"},
-            {140, &ACC_SU::ListQualifiedUsers, "ListQualifiedUsers"},
-            {150, nullptr, "AuthenticateApplicationAsync"},
-            {151, nullptr, "EnsureSignedDeviceIdentifierCacheForNintendoAccountAsync"},
-            {152, nullptr, "LoadSignedDeviceIdentifierCacheForNintendoAccount"},
-            {190, nullptr, "GetUserLastOpenedApplication"},
-            {191, nullptr, "ActivateOpenContextHolder"},
-            {200, &ACC_SU::BeginUserRegistration, "BeginUserRegistration"},
-            {201, &ACC_SU::CompleteUserRegistration, "CompleteUserRegistration"},
-            {202, nullptr, "CancelUserRegistration"},
-            {203, &ACC_SU::DeleteUser, "DeleteUser"},
-            {204, &ACC_SU::SetUserPosition, "SetUserPosition"},
-            {205, &ACC_SU::GetProfileEditor, "GetProfileEditor"},
-            {206, nullptr, "CompleteUserRegistrationForcibly"},
-            {210, nullptr, "CreateFloatingRegistrationRequest"},
-            {211, nullptr, "CreateProcedureToRegisterUserWithNintendoAccount"},
-            {212, nullptr, "ResumeProcedureToRegisterUserWithNintendoAccount"},
-            {230, nullptr, "AuthenticateServiceAsync"},
-            {250, &ACC_SU::GetBaasAccountAdministrator, "GetBaasAccountAdministrator"},
-            {290, nullptr, "ProxyProcedureForGuestLoginWithNintendoAccount"},
-            {291, nullptr, "ProxyProcedureForFloatingRegistrationWithNintendoAccount"},
-            {299, nullptr, "SuspendBackgroundDaemon"},
-            {400, nullptr, "SetPinCode"},
-            {401, &ACC_SU::GetPinCodeLength, "GetPinCodeLength"},
-            {402, nullptr, "GetPinCode"},
-            {403, nullptr, "GetPinCodeParity"},
-            {404, nullptr, "VerifyPinCode"},
-            {405, nullptr, "IsPinCodeVerificationForbidden"},
-            {410, nullptr, "GetPinCodeErrorCount"},
-            {411, nullptr, "ResetPinCodeErrorCount"},
-            {412, nullptr, "IncrementPinCodeErrorCount"},
-            {900, nullptr, "SetUserUnqualifiedForDebug"},
-            {901, nullptr, "UnsetUserUnqualifiedForDebug"},
-            {902, nullptr, "ListUsersUnqualifiedForDebug"},
-            {910, nullptr, "RefreshFirmwareSettingsForDebug"},
-            {997, nullptr, "DebugInvalidateTokenCacheForUser"},
-            {998, nullptr, "DebugSetUserStateClose"},
-            {999, nullptr, "DebugSetUserStateOpen"},
+        static const HandlerBinding functions[] = {
+            {0, &ACC_SU::GetUserCount},
+            {1, &ACC_SU::GetUserExistence},
+            {2, &ACC_SU::ListAllUsers},
+            {3, &ACC_SU::ListOpenUsers},
+            {4, &ACC_SU::GetLastOpenedUser},
+            {5, &ACC_SU::GetProfile},
+            {50, &ACC_SU::IsUserRegistrationRequestPermitted},
+            {51, &ACC_SU::TrySelectUserWithoutInteractionDeprecated},
+            {52, &ACC_SU::TrySelectUserWithoutInteraction},
+            {60, &ACC_SU::ListOpenContextStoredUsers},
+            {102, &ACC_SU::GetBaasAccountManagerForSystemService},
+            {110, &ACC_SU::StoreSaveDataThumbnailSystem},
+            {140, &ACC_SU::ListQualifiedUsers},
+            {200, &ACC_SU::BeginUserRegistration},
+            {201, &ACC_SU::CompleteUserRegistration},
+            {203, &ACC_SU::DeleteUser},
+            {204, &ACC_SU::SetUserPosition},
+            {205, &ACC_SU::GetProfileEditor},
+            {250, &ACC_SU::GetBaasAccountAdministrator},
+            {401, &ACC_SU::GetPinCodeLength},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::IAccountServiceForAdministrator, functions);
     }
     ~ACC_SU() override = default;
 };
@@ -1306,36 +1028,29 @@ public:
     ACC_U0(std::shared_ptr<Module> module_, std::shared_ptr<ProfileManager> profile_manager_, Core::System& system_)
         : Interface(std::move(module_), std::move(profile_manager_), system_, "acc:u0") {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &ACC_U0::GetUserCount, "GetUserCount"},
-            {1, &ACC_U0::GetUserExistence, "GetUserExistence"},
-            {2, &ACC_U0::ListAllUsers, "ListAllUsers"},
-            {3, &ACC_U0::ListOpenUsers, "ListOpenUsers"},
-            {4, &ACC_U0::GetLastOpenedUser, "GetLastOpenedUser"},
-            {5, &ACC_U0::GetProfile, "GetProfile"},
-            {6, nullptr, "GetProfileDigest"},
-            {50, &ACC_U0::IsUserRegistrationRequestPermitted, "IsUserRegistrationRequestPermitted"},
-            {51, &ACC_U0::TrySelectUserWithoutInteractionDeprecated, "TrySelectUserWithoutInteractionDeprecated"},
-            {52, &ACC_U0::TrySelectUserWithoutInteraction, "TrySelectUserWithoutInteraction"},
-            {60, &ACC_U0::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
-            {99, nullptr, "DebugActivateOpenContextRetention"},
-            {100, &ACC_U0::InitializeApplicationInfo, "InitializeApplicationInfo"},
-            {101, &ACC_U0::GetBaasAccountManagerForApplication, "GetBaasAccountManagerForApplication"},
-            {102, nullptr, "AuthenticateApplicationAsync"},
-            {103, nullptr, "CheckNetworkServiceAvailabilityAsync"},
-            {110, &ACC_U0::StoreSaveDataThumbnailApplication, "StoreSaveDataThumbnail"},
-            {111, nullptr, "ClearSaveDataThumbnail"},
-            {120, nullptr, "CreateGuestLoginRequest"},
-            {130, nullptr, "LoadOpenContext"},
-            {131, &ACC_U0::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
-            {140, &ACC_U0::InitializeApplicationInfoRestricted, "InitializeApplicationInfoRestricted"},
-            {141, &ACC_U0::ListQualifiedUsers, "ListQualifiedUsers"},
-            {150, &ACC_U0::IsUserAccountSwitchLocked, "IsUserAccountSwitchLocked"},
-            {160, &ACC_U0::InitializeApplicationInfoV2, "InitializeApplicationInfoV2"},
+        static const HandlerBinding functions[] = {
+            {0, &ACC_U0::GetUserCount},
+            {1, &ACC_U0::GetUserExistence},
+            {2, &ACC_U0::ListAllUsers},
+            {3, &ACC_U0::ListOpenUsers},
+            {4, &ACC_U0::GetLastOpenedUser},
+            {5, &ACC_U0::GetProfile},
+            {50, &ACC_U0::IsUserRegistrationRequestPermitted},
+            {51, &ACC_U0::TrySelectUserWithoutInteractionDeprecated},
+            {52, &ACC_U0::TrySelectUserWithoutInteraction},
+            {60, &ACC_U0::ListOpenContextStoredUsers},
+            {100, &ACC_U0::InitializeApplicationInfo},
+            {101, &ACC_U0::GetBaasAccountManagerForApplication},
+            {110, &ACC_U0::StoreSaveDataThumbnailApplication},
+            {131, &ACC_U0::ListOpenContextStoredUsers},
+            {140, &ACC_U0::InitializeApplicationInfoRestricted},
+            {141, &ACC_U0::ListQualifiedUsers},
+            {150, &ACC_U0::IsUserAccountSwitchLocked},
+            {160, &ACC_U0::InitializeApplicationInfoV2},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::IAccountServiceForApplication, functions);
     }
     ~ACC_U0() override = default;
 };
@@ -1345,47 +1060,25 @@ public:
     ACC_U1(std::shared_ptr<Module> module_, std::shared_ptr<ProfileManager> profile_manager_, Core::System& system_)
         : Interface(std::move(module_), std::move(profile_manager_), system_, "acc:u1") {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &ACC_U1::GetUserCount, "GetUserCount"},
-            {1, &ACC_U1::GetUserExistence, "GetUserExistence"},
-            {2, &ACC_U1::ListAllUsers, "ListAllUsers"},
-            {3, &ACC_U1::ListOpenUsers, "ListOpenUsers"},
-            {4, &ACC_U1::GetLastOpenedUser, "GetLastOpenedUser"},
-            {5, &ACC_U1::GetProfile, "GetProfile"},
-            {6, nullptr, "GetProfileDigest"},
-            {50, &ACC_U1::IsUserRegistrationRequestPermitted, "IsUserRegistrationRequestPermitted"},
-            {51, &ACC_U1::TrySelectUserWithoutInteractionDeprecated, "TrySelectUserWithoutInteractionDeprecated"},
-            {52, &ACC_U1::TrySelectUserWithoutInteraction, "TrySelectUserWithoutInteraction"},
-            {60, &ACC_U1::ListOpenContextStoredUsers, "ListOpenContextStoredUsers"},
-            {99, nullptr, "DebugActivateOpenContextRetention"},
-            {100, nullptr, "GetUserRegistrationNotifier"},
-            {101, nullptr, "GetUserStateChangeNotifier"},
-            {102, &ACC_U1::GetBaasAccountManagerForSystemService, "GetBaasAccountManagerForSystemService"},
-            {103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
-            {104, nullptr, "GetProfileUpdateNotifier"},
-            {105, nullptr, "CheckNetworkServiceAvailabilityAsync"},
-            {106, nullptr, "GetProfileSyncNotifier"},
-            {110, &ACC_U1::StoreSaveDataThumbnailApplication, "StoreSaveDataThumbnail"},
-            {111, nullptr, "ClearSaveDataThumbnail"},
-            {112, nullptr, "LoadSaveDataThumbnail"},
-            {113, nullptr, "GetSaveDataThumbnailExistence"},
-            {120, nullptr, "ListOpenUsersInApplication"},
-            {130, nullptr, "ActivateOpenContextRetention"},
-            {140, &ACC_U1::ListQualifiedUsers, "ListQualifiedUsers"},
-            {150, nullptr, "AuthenticateApplicationAsync"},
-            {151, nullptr, "EnsureSignedDeviceIdentifierCacheForNintendoAccountAsync"},
-            {152, nullptr, "LoadSignedDeviceIdentifierCacheForNintendoAccount"},
-            {190, nullptr, "GetUserLastOpenedApplication"},
-            {191, nullptr, "ActivateOpenContextHolder"},
-            {401, &ACC_U1::GetPinCodeLength, "GetPinCodeLength"},
-            {402, nullptr, "GetPinCode"},
-            {997, nullptr, "DebugInvalidateTokenCacheForUser"},
-            {998, nullptr, "DebugSetUserStateClose"},
-            {999, nullptr, "DebugSetUserStateOpen"},
+        static const HandlerBinding functions[] = {
+            {0, &ACC_U1::GetUserCount},
+            {1, &ACC_U1::GetUserExistence},
+            {2, &ACC_U1::ListAllUsers},
+            {3, &ACC_U1::ListOpenUsers},
+            {4, &ACC_U1::GetLastOpenedUser},
+            {5, &ACC_U1::GetProfile},
+            {50, &ACC_U1::IsUserRegistrationRequestPermitted},
+            {51, &ACC_U1::TrySelectUserWithoutInteractionDeprecated},
+            {52, &ACC_U1::TrySelectUserWithoutInteraction},
+            {60, &ACC_U1::ListOpenContextStoredUsers},
+            {102, &ACC_U1::GetBaasAccountManagerForSystemService},
+            {110, &ACC_U1::StoreSaveDataThumbnailApplication},
+            {140, &ACC_U1::ListQualifiedUsers},
+            {401, &ACC_U1::GetPinCodeLength},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::IAccountServiceForSystemService, functions);
     }
     ~ACC_U1() override = default;
 };
@@ -1393,31 +1086,7 @@ public:
 class DAUTH_0 final : public ServiceFramework<DAUTH_0> {
 public:
     explicit DAUTH_0(Core::System& system_) : ServiceFramework{system_, "dauth:0"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "EnsureAuthenticationTokenCacheAsync"},
-            {1, nullptr, "LoadAuthenticationTokenCache"},
-            {2, nullptr, "InvalidateAuthenticationTokenCache"},
-            {3, nullptr, "IsDeviceAuthenticationTokenCacheAvailable"},
-            {10, nullptr, "EnsureEdgeTokenCacheAsync"},
-            {11, nullptr, "LoadEdgeTokenCache"},
-            {12, nullptr, "InvalidateEdgeTokenCache"},
-            {13, nullptr, "IsEdgeTokenCacheAvailable"},
-            {20, nullptr, "EnsureApplicationAuthenticationCacheAsync"},
-            {21, nullptr, "LoadApplicationAuthenticationTokenCache"},
-            {22, nullptr, "LoadApplicationNetworkServiceClientConfigCache"},
-            {23, nullptr, "IsApplicationAuthenticationCacheAvailable"},
-            {24, nullptr, "InvalidateApplicationAuthenticationCache"},
-            {30, nullptr, "EnsureGameCardAuthenticationCacheAsync"},
-            {31, nullptr, "LoadGameCardAuthenticationTokenCache"},
-            {32, nullptr, "IsGameCardAuthenticationCacheAvailable"},
-            {33, nullptr, "InvalidateGameCardAuthenticationCache"},
-            {1000, nullptr, "GetInactiveElicenseUsedEvent"},
-            {9000, nullptr, "ImportVirtualClientCertificate"},
-            {9010, nullptr, "DeleteVirtualClientCertificate"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::dauth::detail::IService);
     }
 };
 
@@ -1425,88 +1094,7 @@ class ACC_E final : public Module::Interface {
 public:
     explicit ACC_E(std::shared_ptr<Module> module_, std::shared_ptr<ProfileManager> profile_manager_, Core::System& system_)
         : Interface(std::move(module_), std::move(profile_manager_), system_, "acc:e") {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            { 0, nullptr, "GetUserCount"},
-            { 1, nullptr, "GetUserExistence"},
-            { 2, nullptr, "ListAllUsers"},
-            { 3, nullptr, "ListOpenUsers"},
-            { 4, nullptr, "GetLastOpenedUser"},
-            { 5, nullptr, "GetProfile"},
-            { 6, nullptr, "GetProfileDigest"},
-            { 50, nullptr, "IsUserRegistrationRequestPermitted"},
-            { 51, nullptr, "TrySelectUserWithoutInteractionDeprecated"},
-            { 52, nullptr, "TrySelectUserWithoutInteraction"},
-            { 99, nullptr, "DebugActivateOpenContextRetention"},
-            { 100, nullptr, "GetUserRegistrationNotifier"},
-            { 101, nullptr, "GetUserStateChangeNotifier"},
-            { 102, nullptr, "GetBaasAccountManagerForSystemService"},
-            { 103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
-            { 104, nullptr, "GetProfileUpdateNotifier"},
-            { 105, nullptr, "CheckNetworkServiceAvailabilityAsync"},
-            { 106, nullptr, "GetProfileSyncNotifier"},
-            { 110, nullptr, "StoreSaveDataThumbnail"},
-            { 111, nullptr, "ClearSaveDataThumbnail"},
-            { 112, nullptr, "LoadSaveDataThumbnail"},
-            { 113, nullptr, "GetSaveDataThumbnailExistence"},
-            { 120, nullptr, "ListOpenUsersInApplication"},
-            { 130, nullptr, "ActivateOpenContextRetention"},
-            { 140, nullptr, "ListQualifiedUsers"},
-            { 151, nullptr, "EnsureSignedDeviceIdentifierCacheForNintendoAccountAsync"},
-            { 152, nullptr, "LoadSignedDeviceIdentifierCacheForNintendoAccount"},
-            { 170, nullptr, "GetNasOp2MembershipStateChangeNotifier"},
-            { 191, nullptr, "UpdateNotificationReceiverInfo"},
-            { 200, nullptr, "BeginUserRegistration"},
-            { 201, nullptr, "CompleteUserRegistration"},
-            { 202, nullptr, "CancelUserRegistration"},
-            { 203, nullptr, "DeleteUser"},
-            { 204, nullptr, "SetUserPosition"},
-            { 205, nullptr, "GetProfileEditor"},
-            { 206, nullptr, "CompleteUserRegistrationForcibly"},
-            { 210, nullptr, "CreateFloatingRegistrationRequest"},
-            { 211, nullptr, "CreateProcedureToRegisterUserWithNintendoAccount"},
-            { 212, nullptr, "ResumeProcedureToRegisterUserWithNintendoAccount"},
-            { 213, nullptr, "CreateProcedureToCreateUserWithNintendoAccount"},
-            { 214, nullptr, "ResumeProcedureToCreateUserWithNintendoAccount"},
-            { 215, nullptr, "ResumeProcedureToCreateUserWithNintendoAccountAfterApplyResponse"},
-            { 230, nullptr, "AuthenticateServiceAsync"},
-            { 250, nullptr, "GetBaasAccountAdministrator"},
-            { 251, nullptr, "SynchronizeNetworkServiceAccountsSnapshotAsync"},
-            { 290, nullptr, "ProxyProcedureForGuestLoginWithNintendoAccount"},
-            { 291, nullptr, "ProxyProcedureForFloatingRegistrationWithNintendoAccount"},
-            { 292, nullptr, "ProxyProcedureForDeviceMigrationAuthenticatingOperatingUser"},
-            { 293, nullptr, "ProxyProcedureForDeviceMigrationDownload"},
-            { 299, nullptr, "SuspendBackgroundDaemon"},
-            { 350, nullptr, "CreateDeviceMigrationUserExportRequest"},
-            { 351, nullptr, "UploadNasCredential"},
-            { 352, nullptr, "CreateDeviceMigrationUserImportRequest"},
-            { 353, nullptr, "DeleteUserMigrationSaveData"},
-            { 400, nullptr, "SetPinCode"},
-            { 401, nullptr, "GetPinCodeLength"},
-            { 402, nullptr, "GetPinCode"},
-            { 403, nullptr, "GetPinCodeParity"},
-            { 404, nullptr, "VerifyPinCode"},
-            { 405, nullptr, "IsPinCodeVerificationForbidden"},
-            { 410, nullptr, "GetPinCodeErrorCount"},
-            { 411, nullptr, "ResetPinCodeErrorCount"},
-            { 412, nullptr, "IncrementPinCodeErrorCount"},
-            { 413, nullptr, "SetPinCodeErrorCount"},
-            { 420, nullptr, "SetStartPenaltyTime"},
-            { 421, nullptr, "GetStartPenaltyTime"},
-            { 900, nullptr, "SetUserUnqualifiedForDebug"},
-            { 901, nullptr, "UnsetUserUnqualifiedForDebug"},
-            { 902, nullptr, "ListUsersUnqualifiedForDebug"},
-            { 910, nullptr, "RefreshFirmwareSettingsForDebug"},
-            { 997, nullptr, "DebugInvalidateTokenCacheForUser"},
-            { 998, nullptr, "DebugSetUserStateClose"},
-            { 999, nullptr, "DebugSetUserStateOpen"},
-            { 1000, nullptr, "CreateIAccountEntityServiceForApplication"},
-            { 1100, nullptr, "CreateIUserStateManager"},
-            { 10050, nullptr, "IsUserRegistrationRequestPermittedForAccountPolicy"},
-            { 10105, nullptr, "CheckNetworkServiceAvailabilityAsyncForAccountPolicy"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::IAccountEntityServiceForAccountPolicy);
     }
 };
 
@@ -1514,42 +1102,7 @@ class ACC_E_U1 final : public Module::Interface {
 public:
     explicit ACC_E_U1(std::shared_ptr<Module> module_, std::shared_ptr<ProfileManager> profile_manager_, Core::System& system_)
         : Interface(std::move(module_), std::move(profile_manager_), system_, "acc:e:u1") {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetUserCount"},
-            {1, nullptr, "GetUserExistence"},
-            {2, nullptr, "ListAllUsers"},
-            {3, nullptr, "ListOpenUsers"},
-            {4, nullptr, "GetLastOpenedUser"},
-            {5, nullptr, "GetProfile"},
-            {6, nullptr, "GetProfileDigest"},
-            {50, nullptr, "IsUserRegistrationRequestPermitted"},
-            {51, nullptr, "TrySelectUserWithoutInteractionDeprecated"},
-            {99, nullptr, "DebugActivateOpenContextRetention"},
-            {100, nullptr, "GetUserRegistrationNotifier"},
-            {101, nullptr, "GetUserStateChangeNotifier"},
-            {102, nullptr, "GetBaasAccountManagerForSystemService"},
-            {103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
-            {104, nullptr, "GetProfileUpdateNotifier"},
-            {105, nullptr, "CheckNetworkServiceAvailabilityAsync"},
-            {106, nullptr, "GetProfileSyncNotifier"},
-            {110, nullptr, "StoreSaveDataThumbnail"},
-            {111, nullptr, "ClearSaveDataThumbnail"},
-            {112, nullptr, "LoadSaveDataThumbnail"},
-            {113, nullptr, "GetSaveDataThumbnailExistence"},
-            {120, nullptr, "ListOpenUsersInApplication"},
-            {130, nullptr, "ActivateOpenContextRetention"},
-            {140, nullptr, "ListQualifiedUsers"},
-            {151, nullptr, "EnsureSignedDeviceIdentifierCacheForNintendoAccountAsync"},
-            {152, nullptr, "LoadSignedDeviceIdentifierCacheForNintendoAccount"},
-            {170, nullptr, "GetNasOp2MembershipStateChangeNotifier"},
-            {191, nullptr, "UpdateNotificationReceiverInfo"},
-            {997, nullptr, "DebugInvalidateTokenCacheForUser"},
-            {998, nullptr, "DebugSetUserStateClose"},
-            {999, nullptr, "DebugSetUserStateOpen"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::IAccountServiceForSystemService);
     }
 };
 
@@ -1557,49 +1110,7 @@ class ACC_E_U2 final : public Module::Interface {
 public:
     explicit ACC_E_U2(std::shared_ptr<Module> module_, std::shared_ptr<ProfileManager> profile_manager_, Core::System& system_)
         : Interface(std::move(module_), std::move(profile_manager_), system_, "acc:e:u2") {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetUserCount"},
-            {1, nullptr, "GetUserExistence"},
-            {2, nullptr, "ListAllUsers"},
-            {3, nullptr, "ListOpenUsers"},
-            {4, nullptr, "GetLastOpenedUser"},
-            {5, nullptr, "GetProfile"},
-            {6, nullptr, "GetProfileDigest"},
-            {50, nullptr, "#IsUserRegistrationRequestPermitted"},
-            {51, nullptr, "TrySelectUserWithoutInteractionDeprecated"},
-            {52, nullptr, "TrySelectUserWithoutInteraction"},
-            {99, nullptr, "DebugActivateOpenContextRetention"},
-            {100, nullptr, "GetUserRegistrationNotifier"},
-            {101, nullptr, "GetUserStateChangeNotifier"},
-            {102, nullptr, "GetBaasAccountManagerForSystemService"},
-            {103, nullptr, "GetBaasUserAvailabilityChangeNotifier"},
-            {104, nullptr, "GetProfileUpdateNotifier"},
-            {105, nullptr, "CheckNetworkServiceAvailabilityAsync"},
-            {106, nullptr, "GetProfileSyncNotifier"},
-            {110, nullptr, "StoreSaveDataThumbnail"},
-            {111, nullptr, "ClearSaveDataThumbnail"},
-            {112, nullptr, "LoadSaveDataThumbnail"},
-            {113, nullptr, "GetSaveDataThumbnailExistence"},
-            {120, nullptr, "ListOpenUsersInApplication"},
-            {130, nullptr, "ActivateOpenContextRetention"},
-            {140, nullptr, "ListQualifiedUsers"},
-            {151, nullptr, "EnsureSignedDeviceIdentifierCacheForNintendoAccountAsync"},
-            {152, nullptr, "LoadSignedDeviceIdentifierCacheForNintendoAccount"},
-            {170, nullptr, "GetNasOp2MembershipStateChangeNotifier"},
-            {191, nullptr, "UpdateNotificationReceiverInfo"},
-            {205, nullptr, "GetProfileEditor"},
-            {401, nullptr, "GetPinCodeLength"},
-            {402, nullptr, "GetPinCode"},
-            {403, nullptr, "GetPinCodeParity"},
-            {404, nullptr, "VerifyPinCode"},
-            {405, nullptr, "IsPinCodeVerificationForbidden"},
-            {997, nullptr, "DebugInvalidateTokenCacheForUser"},
-            {998, nullptr, "DebugSetUserStateClose"},
-            {999, nullptr, "DebugSetUserStateOpen"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::account::IAccountServiceForAdministrator);
     }
 };
 

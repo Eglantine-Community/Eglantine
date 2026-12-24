@@ -8,6 +8,7 @@
 #include "core/hle/kernel/k_shared_memory.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/hid/applet_resource.h"
+#include "core/hle/service/xspe/hid.h"
 #include "hid_core/resource_manager.h"
 
 namespace Service::HID {
@@ -16,10 +17,10 @@ IAppletResource::IAppletResource(Core::System& system_, std::shared_ptr<Resource
                                  u64 applet_resource_user_id)
     : ServiceFramework{system_, "IAppletResource"}, aruid{applet_resource_user_id},
       resource_manager{resource} {
-    static const FunctionInfo functions[] = {
-        {0, C<&IAppletResource::GetSharedMemoryHandle>, "GetSharedMemoryHandle"},
+    static const HandlerBinding functions[] = {
+        {0, C<&IAppletResource::GetSharedMemoryHandle>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::hid::IAppletResource, functions);
 }
 
 IAppletResource::~IAppletResource() {

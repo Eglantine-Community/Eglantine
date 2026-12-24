@@ -9,6 +9,7 @@
 
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_readable_event.h"
+#include "core/hle/service/xspe/olsc.h"
 
 namespace Service::OLSC {
 
@@ -16,12 +17,12 @@ INativeHandleHolder::INativeHandleHolder(Core::System& system_)
     : ServiceFramework{system_, "INativeHandleHolder"}, service_context{system_, "OLSC"} {
     event = service_context.CreateEvent("OLSC::INativeHandleHolder");
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&INativeHandleHolder::GetNativeHandle>, "GetNativeHandle"},
+    static const HandlerBinding functions[] = {
+        {0, D<&INativeHandleHolder::GetNativeHandle>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::olsc::srv::INativeHandleHolder, functions);
 }
 
 INativeHandleHolder::~INativeHandleHolder() {

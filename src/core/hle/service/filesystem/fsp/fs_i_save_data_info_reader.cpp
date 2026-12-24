@@ -9,6 +9,7 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/filesystem/fsp/fs_i_save_data_info_reader.h"
 #include "core/hle/service/filesystem/save_data_controller.h"
+#include "core/hle/service/xspe/fssrv.h"
 
 namespace Service::FileSystem {
 
@@ -17,10 +18,10 @@ ISaveDataInfoReader::ISaveDataInfoReader(Core::System& system_,
                                          FileSys::SaveDataSpaceId space)
     : ServiceFramework{system_, "ISaveDataInfoReader"}, save_data_controller{
                                                             save_data_controller_} {
-    static const FunctionInfo functions[] = {
-        {0, D<&ISaveDataInfoReader::ReadSaveDataInfo>, "ReadSaveDataInfo"},
+    static const HandlerBinding functions[] = {
+        {0, D<&ISaveDataInfoReader::ReadSaveDataInfo>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::fssrv::sf::ISaveDataInfoReader, functions);
 
     FindAllSaves(space);
 }

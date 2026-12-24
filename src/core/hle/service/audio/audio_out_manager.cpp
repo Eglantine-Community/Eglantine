@@ -12,6 +12,7 @@
 #include "core/hle/service/audio/audio_out_manager.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/memory.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 using namespace AudioCore::AudioOut;
@@ -21,15 +22,15 @@ IAudioOutManager::IAudioOutManager(Core::System& system_)
     , impl(std::make_shared<AudioCore::AudioOut::Manager>(system_))
 {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IAudioOutManager::ListAudioOuts>, "ListAudioOuts"},
-        {1, D<&IAudioOutManager::OpenAudioOut>, "OpenAudioOut"},
-        {2, D<&IAudioOutManager::ListAudioOutsAuto>, "ListAudioOutsAuto"},
-        {3, D<&IAudioOutManager::OpenAudioOutAuto>, "OpenAudioOutAuto"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IAudioOutManager::ListAudioOuts>},
+        {1, D<&IAudioOutManager::OpenAudioOut>},
+        {2, D<&IAudioOutManager::ListAudioOutsAuto>},
+        {3, D<&IAudioOutManager::OpenAudioOutAuto>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::audio::detail::IAudioOutManager, functions);
 }
 
 IAudioOutManager::~IAudioOutManager() = default;

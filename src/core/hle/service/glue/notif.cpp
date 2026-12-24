@@ -13,6 +13,7 @@
 #include "core/hle/service/glue/notif.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
+#include "core/hle/service/xspe/notification.h"
 
 namespace Service::Glue {
 
@@ -122,17 +123,17 @@ std::vector<AlarmSetting>::iterator NotificationServiceImpl::GetAlarmFromId(Alar
 INotificationServicesForApplication::INotificationServicesForApplication(Core::System& system_)
     : ServiceFramework{system_, "notif:a"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {500, D<&INotificationServicesForApplication::RegisterAlarmSetting>, "RegisterAlarmSetting"},
-        {510, D<&INotificationServicesForApplication::UpdateAlarmSetting>, "UpdateAlarmSetting"},
-        {520, D<&INotificationServicesForApplication::ListAlarmSettings>, "ListAlarmSettings"},
-        {530, D<&INotificationServicesForApplication::LoadApplicationParameter>, "LoadApplicationParameter"},
-        {540, D<&INotificationServicesForApplication::DeleteAlarmSetting>, "DeleteAlarmSetting"},
-        {1000, D<&INotificationServicesForApplication::Initialize>, "Initialize"},
+    static const HandlerBinding functions[] = {
+        {500, D<&INotificationServicesForApplication::RegisterAlarmSetting>},
+        {510, D<&INotificationServicesForApplication::UpdateAlarmSetting>},
+        {520, D<&INotificationServicesForApplication::ListAlarmSettings>},
+        {530, D<&INotificationServicesForApplication::LoadApplicationParameter>},
+        {540, D<&INotificationServicesForApplication::DeleteAlarmSetting>},
+        {1000, D<&INotificationServicesForApplication::Initialize>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::notification::server::INotificationServicesForApplication, functions);
 }
 
 INotificationServicesForApplication::~INotificationServicesForApplication() = default;
@@ -178,12 +179,12 @@ public:
         : ServiceFramework{system_, "INotificationSystemEventAccessor"},
           service_context{system_, "INotificationSystemEventAccessor"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&INotificationSystemEventAccessor::GetSystemEvent>, "GetSystemEvent"},
+        static const HandlerBinding functions[] = {
+            {0, D<&INotificationSystemEventAccessor::GetSystemEvent>},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::notification::server::INotificationSystemEventAccessor, functions);
 
         notification_event =
             service_context.CreateEvent("INotificationSystemEventAccessor:NotificationEvent");
@@ -208,31 +209,19 @@ private:
 INotificationServices::INotificationServices(Core::System& system_)
     : ServiceFramework{system_, "notif:s"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {500, D<&INotificationServices::RegisterAlarmSetting>, "RegisterAlarmSetting"},
-        {510, D<&INotificationServices::UpdateAlarmSetting>, "UpdateAlarmSetting"},
-        {520, D<&INotificationServices::ListAlarmSettings>, "ListAlarmSettings"},
-        {530, D<&INotificationServices::LoadApplicationParameter>, "LoadApplicationParameter"},
-        {540, D<&INotificationServices::DeleteAlarmSetting>, "DeleteAlarmSetting"},
-        {1000, D<&INotificationServices::Initialize>, "Initialize"},
-        {1010, nullptr, "ListNotifications"},
-        {1020, nullptr, "DeleteNotification"},
-        {1030, nullptr, "ClearNotifications"},
-        {1040, D<&INotificationServices::OpenNotificationSystemEventAccessor>, "OpenNotificationSystemEventAccessor"},
-        {1500, nullptr, "SetNotificationPresentationSetting"},
-        {1510, D<&INotificationServices::GetNotificationPresentationSetting>, "GetNotificationPresentationSetting"},
-        {2000, nullptr, "GetAlarmSetting"},
-        {2001, nullptr, "GetAlarmSettingWithApplicationParameter"},
-        {2010, nullptr, "MuteAlarmSetting"},
-        {2020, nullptr, "IsAlarmSettingReady"},
-        {8000, nullptr, "RegisterAppletResourceUserId"},
-        {8010, nullptr, "UnregisterAppletResourceUserId"},
-        {8999, nullptr, "GetCurrentTime"},
-        {9000, nullptr, "GetAlarmSettingNextNotificationTime"},
+    static const HandlerBinding functions[] = {
+        {500, D<&INotificationServices::RegisterAlarmSetting>},
+        {510, D<&INotificationServices::UpdateAlarmSetting>},
+        {520, D<&INotificationServices::ListAlarmSettings>},
+        {530, D<&INotificationServices::LoadApplicationParameter>},
+        {540, D<&INotificationServices::DeleteAlarmSetting>},
+        {1000, D<&INotificationServices::Initialize>},
+        {1040, D<&INotificationServices::OpenNotificationSystemEventAccessor>},
+        {1510, D<&INotificationServices::GetNotificationPresentationSetting>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::notification::server::INotificationServices, functions);
 }
 
 INotificationServices::~INotificationServices() = default;

@@ -8,48 +8,25 @@
 #include "core/hle/service/olsc/native_handle_holder.h"
 #include "core/hle/service/olsc/stopper_object.h"
 #include "core/hle/service/olsc/transfer_task_list_controller.h"
+#include "core/hle/service/xspe/olsc.h"
 
 namespace Service::OLSC {
 
 ITransferTaskListController::ITransferTaskListController(Core::System& system_)
     : ServiceFramework{system_, "ITransferTaskListController"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "GetTransferTaskCountForOcean"},
-        {1, nullptr, "GetTransferTaskInfoForOcean"},
-        {2, nullptr, "ListTransferTaskInfoForOcean"},
-        {3, nullptr, "DeleteTransferTaskForOcean"},
-        {4, nullptr, "RaiseTransferTaskPriorityForOcean"},
-        {5, D<&ITransferTaskListController::GetTransferTaskEndEventNativeHandleHolder>, "GetTransferTaskEndEventNativeHandleHolder"},
-        {6, nullptr, "GetTransferTaskProgressForOcean"},
-        {7, nullptr, "GetTransferTaskLastResultForOcean"},
-        {8, D<&ITransferTaskListController::StopNextTransferTaskExecution>, "StopNextTransferTaskExecution"},
-        {9, D<&ITransferTaskListController::GetTransferTaskStartEventNativeHandleHolder>, "GetTransferTaskStartEventNativeHandleHolder"},
-        {10, nullptr, "SuspendTransferTaskForOcean"},
-        {11, nullptr, "GetCurrentTransferTaskInfoForOcean"},
-        {12, nullptr, "FindTransferTaskInfoForOcean"},
-        {13, nullptr, "CancelCurrentRepairTransferTask"},
-        {14, nullptr, "GetRepairTransferTaskProgress"},
-        {15, nullptr, "EnsureExecutableForRepairTransferTask"},
-        {16, D<&ITransferTaskListController::GetTransferTaskCount>, "GetTransferTaskCount"},
-        {17, nullptr, "GetTransferTaskInfo"},
-        {18, nullptr, "ListTransferTaskInfo"},
-        {19, nullptr, "DeleteTransferTask"},
-        {20, nullptr, "RaiseTransferTaskPriority"},
-        {21, D<&ITransferTaskListController::GetTransferTaskProgress>, "GetTransferTaskProgress"},
-        {22, nullptr, "GetTransferTaskLastResult"},
-        {23, nullptr, "SuspendTransferTask"},
-        {24, D<&ITransferTaskListController::GetCurrentTransferTaskInfo>, "GetCurrentTransferTaskInfo"},
-        {25, D<&ITransferTaskListController::FindTransferTaskInfo>, "FindTransferTaskInfo"},
-        {26, nullptr, "Unknown26"},
-        {27, nullptr, "Unknown27"},
-        {28, nullptr, "Unknown28"},
-        {29, nullptr, "Unknown29"},
-        {30, nullptr, "Unknown30"},
+    static const HandlerBinding functions[] = {
+        {5, D<&ITransferTaskListController::GetTransferTaskEndEventNativeHandleHolder>},
+        {8, D<&ITransferTaskListController::StopNextTransferTaskExecution>},
+        {9, D<&ITransferTaskListController::GetTransferTaskStartEventNativeHandleHolder>},
+        {16, D<&ITransferTaskListController::GetTransferTaskCount>},
+        {21, D<&ITransferTaskListController::GetTransferTaskProgress>},
+        {24, D<&ITransferTaskListController::GetCurrentTransferTaskInfo>},
+        {25, D<&ITransferTaskListController::FindTransferTaskInfo>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::olsc::srv::ITransferTaskListController, functions);
 }
 
 ITransferTaskListController::~ITransferTaskListController() = default;

@@ -12,6 +12,7 @@
 #include "core/hle/service/bcat/bcat_util.h"
 #include "core/hle/service/bcat/delivery_cache_directory_service.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/bcat.h"
 
 namespace Service::BCAT {
 
@@ -29,14 +30,14 @@ IDeliveryCacheDirectoryService::IDeliveryCacheDirectoryService(Core::System& sys
                                                                FileSys::VirtualDir root_)
     : ServiceFramework{system_, "IDeliveryCacheDirectoryService"}, root(std::move(root_)) {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IDeliveryCacheDirectoryService::Open>, "Open"},
-        {1, D<&IDeliveryCacheDirectoryService::Read>, "Read"},
-        {2, D<&IDeliveryCacheDirectoryService::GetCount>, "GetCount"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IDeliveryCacheDirectoryService::Open>},
+        {1, D<&IDeliveryCacheDirectoryService::Read>},
+        {2, D<&IDeliveryCacheDirectoryService::GetCount>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::bcat::detail::ipc::IDeliveryCacheDirectoryService, functions);
 }
 
 IDeliveryCacheDirectoryService::~IDeliveryCacheDirectoryService() = default;

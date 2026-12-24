@@ -7,17 +7,18 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/psc/pm_module.h"
 #include "core/hle/service/psc/pm_service.h"
+#include "core/hle/service/xspe/psc.h"
 
 namespace Service::PSC {
 
 IPmService::IPmService(Core::System& system_) : ServiceFramework{system_, "psc:m"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IPmService::GetPmModule>, "GetPmModule"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IPmService::GetPmModule>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::psc::sf::IPmService, functions);
 }
 
 IPmService::~IPmService() = default;

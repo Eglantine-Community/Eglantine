@@ -13,6 +13,7 @@
 #include "core/hle/service/am/applet.h"
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -21,12 +22,12 @@ public:
     explicit IPerformanceFunctions(Core::System& system_, std::shared_ptr<Applet> applet)
         : ServiceFramework{system_, "nx2:IPerformanceFunctions"}, m_applet{std::move(applet)} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&IPerformanceFunctions::IsCpuOverclockEnabled>, "IsCpuOverclockEnabled"},
-            {1, D<&IPerformanceFunctions::SetCpuOverclockEnabled>, "SetCpuOverclockEnabled"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IPerformanceFunctions::IsCpuOverclockEnabled>},
+            {1, D<&IPerformanceFunctions::SetCpuOverclockEnabled>},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::am::service::IPerformanceFunctions, functions);
     }
 
 private:

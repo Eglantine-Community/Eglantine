@@ -35,6 +35,7 @@
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/service.h"
 #include "core/memory.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 
@@ -118,17 +119,17 @@ public:
           service_context{system_, "nx2:auddmg:u:manager"},
           state_event{service_context.CreateEvent("nx2:auddmg:u:StateEvent")} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IUserSession::ListVirtualOutputDevices, "ListVirtualOutputDevices"},
-            {100, &IUserSession::GetDefaultVirtualOutputDevice, "GetDefaultVirtualOutputDevice"},
-            {300, &IUserSession::IsStreamFormatSupported, "IsVirtualOutputDeviceStreamFormatSupported"},
-            {401, &IUserSession::GetVirtualOutputDeviceProperties, "GetVirtualOutputDeviceProperties"},
-            {500, &IUserSession::AcquireStateChangeEvent, "AcquireVirtualOutputDeviceStateEvent (guessed)"},
-            {700, &IUserSession::AttachStream, "AttachStream"},
-            {800, &IUserSession::DetachStream, "DetachStream"},
+        static const HandlerBinding functions[] = {
+            {0, &IUserSession::ListVirtualOutputDevices},
+            {100, &IUserSession::GetDefaultVirtualOutputDevice},
+            {300, &IUserSession::IsStreamFormatSupported},
+            {401, &IUserSession::GetVirtualOutputDeviceProperties},
+            {500, &IUserSession::AcquireStateChangeEvent},
+            {700, &IUserSession::AttachStream},
+            {800, &IUserSession::DetachStream},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::audio::devmgr::IUserSession, functions);
     }
 
     ~IUserSession() override {
@@ -235,11 +236,11 @@ public:
     explicit IUserSessionManager(Core::System& system_)
         : ServiceFramework{system_, "nx2:auddmg:u"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IUserSessionManager::OpenUserSession, "OpenUserSession"},
+        static const HandlerBinding functions[] = {
+            {0, &IUserSessionManager::OpenUserSession},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::audio::devmgr::IUserSessionManager, functions);
     }
 
 private:
@@ -264,23 +265,23 @@ public:
           service_context{system_, "nx2:audsmx:u:stream"}, streams{std::move(streams_)},
           stream{std::move(stream_)} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IExternalStreamSession::OpenStream, "OpenStream"},
-            {1, &IExternalStreamSession::CloseStream, "CloseStream"},
-            {2, &IExternalStreamSession::GetStreamState, "GetStreamState"},
-            {3, &IExternalStreamSession::GetStreamGain, "GetStreamGain"},
-            {4, &IExternalStreamSession::SetStreamGain, "SetStreamGain"},
-            {5, &IExternalStreamSession::AcquireStateChangeEvent, "AcquireStreamStateChangeEvent"},
-            {6, &IExternalStreamSession::Succeed, "ReleaseStreamStateChangeEvent"},
-            {7, &IExternalStreamSession::AcquireDataEvent, "AcquireStreamDataEvent"},
-            {8, &IExternalStreamSession::Succeed, "ReleaseStreamDataEvent"},
-            {9, &IExternalStreamSession::ClockStream, "ClockStream"},
-            {10, &IExternalStreamSession::EchoFrames, "PrimeStream"},
-            {11, &IExternalStreamSession::EchoFrames, "PurgeStream"},
-            {12, &IExternalStreamSession::Succeed, "RenameStream"},
+        static const HandlerBinding functions[] = {
+            {0, &IExternalStreamSession::OpenStream},
+            {1, &IExternalStreamSession::CloseStream},
+            {2, &IExternalStreamSession::GetStreamState},
+            {3, &IExternalStreamSession::GetStreamGain},
+            {4, &IExternalStreamSession::SetStreamGain},
+            {5, &IExternalStreamSession::AcquireStateChangeEvent},
+            {6, &IExternalStreamSession::Succeed},
+            {7, &IExternalStreamSession::AcquireDataEvent},
+            {8, &IExternalStreamSession::Succeed},
+            {9, &IExternalStreamSession::ClockStream},
+            {10, &IExternalStreamSession::EchoFrames},
+            {11, &IExternalStreamSession::EchoFrames},
+            {12, &IExternalStreamSession::Succeed},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::audio::sysmix::IExternalStreamSession, functions);
         std::scoped_lock lk{streams->mutex};
         stream->state_event = service_context.CreateEvent("nx2:audsmx:u:StreamStateEvent");
         stream->data_event = service_context.CreateEvent("nx2:audsmx:u:StreamDataEvent");
@@ -462,13 +463,13 @@ public:
     explicit IUserSession(Core::System& system_)
         : ServiceFramework{system_, "nx2:audsmx:u:session"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {1, &IUserSession::CreateStream, "CreateStream"},
-            {2, &IUserSession::EngageStreams, "EngageStreams"},
-            {3, &IUserSession::DisengageStreams, "DisengageStreams"},
+        static const HandlerBinding functions[] = {
+            {1, &IUserSession::CreateStream},
+            {2, &IUserSession::EngageStreams},
+            {3, &IUserSession::DisengageStreams},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::audio::sysmix::IUserSession, functions);
         drain_timer = Core::Timing::CreateEvent(
             "nx2:audsmx:u drain",
             [streams = streams, &system = system, owner = session_id](
@@ -771,11 +772,11 @@ public:
     explicit IUserSessionManager(Core::System& system_)
         : ServiceFramework{system_, "nx2:audsmx:u"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IUserSessionManager::OpenUserSession, "OpenUserSession"},
+        static const HandlerBinding functions[] = {
+            {0, &IUserSessionManager::OpenUserSession},
         };
         // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::audio::sysmix::IUserSessionManager, functions);
     }
 
 private:

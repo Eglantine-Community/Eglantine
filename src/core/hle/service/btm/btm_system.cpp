@@ -9,17 +9,18 @@
 #include "core/hle/service/btm/btm_system_core.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/btm.h"
 
 namespace Service::BTM {
 
 IBtmSystem::IBtmSystem(Core::System& system_) : ServiceFramework{system_, "btm:sys"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, C<&IBtmSystem::GetCore>, "GetCore"},
+    static const HandlerBinding functions[] = {
+        {0, C<&IBtmSystem::GetCore>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::btm::IBtmSystem, functions);
 }
 
 IBtmSystem::~IBtmSystem() = default;

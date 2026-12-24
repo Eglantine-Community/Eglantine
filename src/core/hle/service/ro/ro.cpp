@@ -20,6 +20,7 @@
 #include "core/hle/service/ro/ro_types.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/ro.h"
 #ifdef HAS_NCE
 #include "core/arm/nce/patcher.h"
 #include "core/hle/kernel/k_shared_memory.h"
@@ -519,17 +520,17 @@ public:
           m_nrr_kind(nrr_kind) {
 
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0,  C<&RoInterface::MapManualLoadModuleMemory>, "MapManualLoadModuleMemory"},
-            {1,  C<&RoInterface::UnmapManualLoadModuleMemory>, "UnmapManualLoadModuleMemory"},
-            {2,  C<&RoInterface::RegisterModuleInfo>, "RegisterModuleInfo"},
-            {3,  C<&RoInterface::UnregisterModuleInfo>, "UnregisterModuleInfo"},
-            {4,  C<&RoInterface::RegisterProcessHandle>, "RegisterProcessHandle"},
-            {10, C<&RoInterface::RegisterProcessModuleInfo>, "RegisterProcessModuleInfo"},
+        static const HandlerBinding functions[] = {
+            {0, C<&RoInterface::MapManualLoadModuleMemory>},
+            {1, C<&RoInterface::UnmapManualLoadModuleMemory>},
+            {2, C<&RoInterface::RegisterModuleInfo>},
+            {3, C<&RoInterface::UnregisterModuleInfo>},
+            {4, C<&RoInterface::RegisterProcessHandle>},
+            {10, C<&RoInterface::RegisterProcessModuleInfo>},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ro::detail::IRoInterface, functions);
     }
 
     ~RoInterface() {
@@ -582,10 +583,7 @@ public:
     explicit IDebugMonitorInterface(Core::System& system_)
         : ServiceFramework{system_, "ro:dmnt"}
     {
-        static const FunctionInfo functions[] = {
-            { 0, nullptr, "GetProcessModuleInfo" },
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ro::detail::IDebugMonitorInterface);
     }
 };
 

@@ -11,22 +11,15 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/sm/sm.h"
+#include "core/hle/service/xspe/eglantine.h"
+#include "core/hle/service/xspe/fgm.h"
 
 namespace Service::FGM {
 
 class IRequest final : public ServiceFramework<IRequest> {
 public:
     explicit IRequest(Core::System& system_) : ServiceFramework{system_, "IRequest"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "Initialize"},
-            {1, nullptr, "Set"},
-            {2, nullptr, "Get"},
-            {3, nullptr, "Cancel"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::fgm::sf::IRequest);
     }
 };
 
@@ -34,12 +27,12 @@ class FGM final : public ServiceFramework<FGM> {
 public:
     explicit FGM(Core::System& system_, const char* name) : ServiceFramework{system_, name} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &FGM::Initialize, "Initialize"},
+        static const HandlerBinding functions[] = {
+            {0, &FGM::Initialize},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::fgm::FGM, functions);
     }
 
 private:
@@ -55,15 +48,7 @@ private:
 class FGM_DBG final : public ServiceFramework<FGM_DBG> {
 public:
     explicit FGM_DBG(Core::System& system_) : ServiceFramework{system_, "fgm:dbg"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "Initialize"},
-            {1, nullptr, "Read"},
-            {2, nullptr, "Cancel"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::fgm::sf::IDebugger);
     }
 };
 

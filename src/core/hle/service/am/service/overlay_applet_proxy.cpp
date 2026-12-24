@@ -13,6 +13,7 @@
 #include "core/hle/service/am/service/window_controller.h"
 #include "core/hle/service/am/service/debug_functions.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
     IOverlayAppletProxy::IOverlayAppletProxy(Core::System &system_, std::shared_ptr<Applet> applet,
@@ -20,22 +21,22 @@ namespace Service::AM {
         : ServiceFramework{system_, "IOverlayAppletProxy"},
           m_window_system{window_system}, m_process{process}, m_applet{std::move(applet)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IOverlayAppletProxy::GetCommonStateGetter>, "GetCommonStateGetter"},
-        {1, D<&IOverlayAppletProxy::GetSelfController>, "GetSelfController"},
-        {2, D<&IOverlayAppletProxy::GetWindowController>, "GetWindowController"},
-        {3, D<&IOverlayAppletProxy::GetAudioController>, "GetAudioController"},
-        {4, D<&IOverlayAppletProxy::GetDisplayController>, "GetDisplayController"},
-        {10, D<&IOverlayAppletProxy::GetProcessWindingController>, "GetProcessWindingController"},
-        {11, D<&IOverlayAppletProxy::GetLibraryAppletCreator>, "GetLibraryAppletCreator"},
-        {20, D<&IOverlayAppletProxy::GetOverlayFunctions>, "GetOverlayFunctions"},
-        {21, D<&IOverlayAppletProxy::GetAppletCommonFunctions>, "GetAppletCommonFunctions"},
-        {23, D<&IOverlayAppletProxy::GetGlobalStateController>, "GetGlobalStateController"},
-        {1000, D<&IOverlayAppletProxy::GetDebugFunctions>, "GetDebugFunctions"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IOverlayAppletProxy::GetCommonStateGetter>},
+        {1, D<&IOverlayAppletProxy::GetSelfController>},
+        {2, D<&IOverlayAppletProxy::GetWindowController>},
+        {3, D<&IOverlayAppletProxy::GetAudioController>},
+        {4, D<&IOverlayAppletProxy::GetDisplayController>},
+        {10, D<&IOverlayAppletProxy::GetProcessWindingController>},
+        {11, D<&IOverlayAppletProxy::GetLibraryAppletCreator>},
+        {20, D<&IOverlayAppletProxy::GetOverlayFunctions>},
+        {21, D<&IOverlayAppletProxy::GetAppletCommonFunctions>},
+        {23, D<&IOverlayAppletProxy::GetGlobalStateController>},
+        {1000, D<&IOverlayAppletProxy::GetDebugFunctions>},
     };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::am::service::IOverlayAppletProxy, functions);
     }
 
     IOverlayAppletProxy::~IOverlayAppletProxy() = default;

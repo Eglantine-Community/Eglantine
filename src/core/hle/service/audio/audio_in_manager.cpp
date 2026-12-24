@@ -11,6 +11,7 @@
 #include "core/hle/service/audio/audio_in.h"
 #include "core/hle/service/audio/audio_in_manager.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 using namespace AudioCore::AudioIn;
@@ -19,17 +20,17 @@ IAudioInManager::IAudioInManager(Core::System& system_)
     : ServiceFramework{system_, "audin:u"}, impl{std::make_shared<AudioCore::AudioIn::Manager>(
                                                 system_)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IAudioInManager::ListAudioIns>, "ListAudioIns"},
-        {1, D<&IAudioInManager::OpenAudioIn>, "OpenAudioIn"},
-        {2, D<&IAudioInManager::ListAudioIns>, "ListAudioInsAuto"},
-        {3, D<&IAudioInManager::OpenAudioIn>, "OpenAudioInAuto"},
-        {4, D<&IAudioInManager::ListAudioInsAutoFiltered>, "ListAudioInsAutoFiltered"},
-        {5, D<&IAudioInManager::OpenAudioInProtocolSpecified>, "OpenAudioInProtocolSpecified"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IAudioInManager::ListAudioIns>},
+        {1, D<&IAudioInManager::OpenAudioIn>},
+        {2, D<&IAudioInManager::ListAudioIns>},
+        {3, D<&IAudioInManager::OpenAudioIn>},
+        {4, D<&IAudioInManager::ListAudioInsAutoFiltered>},
+        {5, D<&IAudioInManager::OpenAudioInProtocolSpecified>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::audio::detail::IAudioInManager, functions);
 }
 
 IAudioInManager::~IAudioInManager() = default;

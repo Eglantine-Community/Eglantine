@@ -10,27 +10,23 @@
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/hle/service/ns/content_management_interface.h"
 #include "core/hle/service/ns/ns_types.h"
+#include "core/hle/service/xspe/ns.h"
 
 namespace Service::NS {
 
 IContentManagementInterface::IContentManagementInterface(Core::System& system_)
     : ServiceFramework{system_, "IContentManagementInterface"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {11, D<&IContentManagementInterface::CalculateApplicationOccupiedSize>, "CalculateApplicationOccupiedSize"},
-        {43, D<&IContentManagementInterface::CheckSdCardMountStatus>, "CheckSdCardMountStatus"},
-        {47, D<&IContentManagementInterface::GetTotalSpaceSize>, "GetTotalSpaceSize"},
-        {48, D<&IContentManagementInterface::GetFreeSpaceSize>, "GetFreeSpaceSize"},
-        {71, D<&IContentManagementInterface::GetUnknown71>, "Unknown71"},
-        {600, nullptr, "CountApplicationContentMeta"},
-        {601, nullptr, "ListApplicationContentMetaStatus"},
-        {605, nullptr, "ListApplicationContentMetaStatusWithRightsCheck"},
-        {607, nullptr, "IsAnyApplicationRunning"},
-        {608, nullptr, "Unknown608"},
+    static const HandlerBinding functions[] = {
+        {11, D<&IContentManagementInterface::CalculateApplicationOccupiedSize>},
+        {43, D<&IContentManagementInterface::CheckSdCardMountStatus>},
+        {47, D<&IContentManagementInterface::GetTotalSpaceSize>},
+        {48, D<&IContentManagementInterface::GetFreeSpaceSize>},
+        {71, D<&IContentManagementInterface::GetUnknown71>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ns::detail::IContentManagementInterface, functions);
 }
 
 IContentManagementInterface::~IContentManagementInterface() = default;

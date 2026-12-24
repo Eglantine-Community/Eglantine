@@ -8,6 +8,7 @@
 #include "core/hle/service/bcat/news/builtin_news.h"
 #include "core/hle/service/bcat/news/news_storage.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/eglantine.h"
 
 #include <algorithm>
 #include <cstring>
@@ -46,16 +47,16 @@ bool UpdateField(NewsRecord& rec, std::string_view column, s32 value, bool addit
 
 INewsDatabaseService::INewsDatabaseService(Core::System& system_)
     : ServiceFramework{system_, "INewsDatabaseService"} {
-    static const FunctionInfo functions[] = {
-        {0, D<&INewsDatabaseService::GetListV1>, "GetListV1"},
-        {1, D<&INewsDatabaseService::Count>, "Count"},
-        {2, D<&INewsDatabaseService::CountWithKey>, "CountWithKey"},
-        {3, D<&INewsDatabaseService::UpdateIntegerValue>, "UpdateIntegerValue"},
-        {4, D<&INewsDatabaseService::UpdateIntegerValueWithAddition>, "UpdateIntegerValueWithAddition"},
-        {5, D<&INewsDatabaseService::UpdateStringValue>, "UpdateStringValue"},
-        {1000, D<&INewsDatabaseService::GetList>, "GetList"},
+    static const HandlerBinding functions[] = {
+        {0, D<&INewsDatabaseService::GetListV1>},
+        {1, D<&INewsDatabaseService::Count>},
+        {2, D<&INewsDatabaseService::CountWithKey>},
+        {3, D<&INewsDatabaseService::UpdateIntegerValue>},
+        {4, D<&INewsDatabaseService::UpdateIntegerValueWithAddition>},
+        {5, D<&INewsDatabaseService::UpdateStringValue>},
+        {1000, D<&INewsDatabaseService::GetList>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::eglantine::bcat::INewsDatabaseService, functions);
 }
 
 INewsDatabaseService::~INewsDatabaseService() = default;

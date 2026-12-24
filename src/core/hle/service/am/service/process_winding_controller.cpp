@@ -10,6 +10,7 @@
 #include "core/hle/service/am/service/library_applet_accessor.h"
 #include "core/hle/service/am/service/process_winding_controller.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -17,19 +18,19 @@ IProcessWindingController::IProcessWindingController(Core::System& system_,
                                                      std::shared_ptr<Applet> applet)
     : ServiceFramework{system_, "IProcessWindingController"}, m_applet{std::move(applet)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IProcessWindingController::GetLaunchReason>, "GetLaunchReason"},
-        {11, D<&IProcessWindingController::OpenCallingLibraryApplet>, "OpenCallingLibraryApplet"},
-        {21, D<&IProcessWindingController::PushContext>, "PushContext"},
-        {22, D<&IProcessWindingController::PopContext>, "PopContext"},
-        {23, D<&IProcessWindingController::CancelWindingReservation>, "CancelWindingReservation"},
-        {30, D<&IProcessWindingController::WindAndDoReserved>, "WindAndDoReserved"},
-        {40, D<&IProcessWindingController::ReserveToStartAndWaitAndUnwindThis>, "ReserveToStartAndWaitAndUnwindThis"},
-        {41, D<&IProcessWindingController::ReserveToStartAndWait>, "ReserveToStartAndWait"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IProcessWindingController::GetLaunchReason>},
+        {11, D<&IProcessWindingController::OpenCallingLibraryApplet>},
+        {21, D<&IProcessWindingController::PushContext>},
+        {22, D<&IProcessWindingController::PopContext>},
+        {23, D<&IProcessWindingController::CancelWindingReservation>},
+        {30, D<&IProcessWindingController::WindAndDoReserved>},
+        {40, D<&IProcessWindingController::ReserveToStartAndWaitAndUnwindThis>},
+        {41, D<&IProcessWindingController::ReserveToStartAndWait>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IProcessWindingController, functions);
 }
 
 IProcessWindingController::~IProcessWindingController() = default;

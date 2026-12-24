@@ -11,6 +11,7 @@
 #include "core/hle/service/audio/hardware_opus_decoder_manager.h"
 #include "core/hle/service/audio/nx2_hwacod.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/codec.h"
 
 namespace Service::Audio {
 
@@ -19,21 +20,21 @@ using namespace AudioCore::OpusDecoder;
 IHardwareOpusDecoderManager::IHardwareOpusDecoderManager(Core::System& system_)
     : ServiceFramework{system_, "hwopus"}, system{system_}, impl{system} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoder>, "OpenHardwareOpusDecoder"},
-        {1, D<&IHardwareOpusDecoderManager::GetWorkBufferSize>, "GetWorkBufferSize"},
-        {2, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderForMultiStream>, "OpenOpusDecoderForMultiStream"},
-        {3, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStream>, "GetWorkBufferSizeForMultiStream"},
-        {4, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderEx>, "OpenHardwareOpusDecoderEx"},
-        {5, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeEx>, "GetWorkBufferSizeEx"},
-        {6, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderForMultiStreamEx>, "OpenHardwareOpusDecoderForMultiStreamEx"},
-        {7, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStreamEx>, "GetWorkBufferSizeForMultiStreamEx"},
-        {8, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeExEx>, "GetWorkBufferSizeExEx"},
-        {9, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStreamExEx>, "GetWorkBufferSizeForMultiStreamExEx"},
-        {100, &IHardwareOpusDecoderManager::OpenHwacodClient, "OpenHwacodClient"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoder>},
+        {1, D<&IHardwareOpusDecoderManager::GetWorkBufferSize>},
+        {2, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderForMultiStream>},
+        {3, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStream>},
+        {4, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderEx>},
+        {5, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeEx>},
+        {6, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderForMultiStreamEx>},
+        {7, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStreamEx>},
+        {8, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeExEx>},
+        {9, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStreamExEx>},
+        {100, &IHardwareOpusDecoderManager::OpenHwacodClient},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::codec::detail::IHardwareOpusDecoderManager, functions);
 }
 
 IHardwareOpusDecoderManager::~IHardwareOpusDecoderManager() = default;

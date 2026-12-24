@@ -8,6 +8,7 @@
 #include "core/core.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/psc/time/steady_clock.h"
+#include "core/hle/service/xspe/timesrv.h"
 
 namespace Service::PSC::Time {
 
@@ -19,17 +20,17 @@ SteadyClock::SteadyClock(Core::System& system_, std::shared_ptr<TimeManager> man
     , m_can_write_uninitialized_clock{can_write_uninitialized_clock}
 {
     // clang-format off
-         static const FunctionInfo functions[] = {
-        {0, D<&SteadyClock::GetCurrentTimePoint>, "GetCurrentTimePoint"},
-        {2, D<&SteadyClock::GetTestOffset>, "GetTestOffset"},
-        {3, D<&SteadyClock::SetTestOffset>, "SetTestOffset"},
-        {100, D<&SteadyClock::GetRtcValue>, "GetRtcValue"},
-        {101, D<&SteadyClock::IsRtcResetDetected>, "IsRtcResetDetected"},
-        {102, D<&SteadyClock::GetSetupResultValue>, "GetSetupResultValue"},
-        {200, D<&SteadyClock::GetInternalOffset>, "GetInternalOffset"},
-    };
+         static const HandlerBinding functions[] = {
+             {0, D<&SteadyClock::GetCurrentTimePoint>},
+             {2, D<&SteadyClock::GetTestOffset>},
+             {3, D<&SteadyClock::SetTestOffset>},
+             {100, D<&SteadyClock::GetRtcValue>},
+             {101, D<&SteadyClock::IsRtcResetDetected>},
+             {102, D<&SteadyClock::GetSetupResultValue>},
+             {200, D<&SteadyClock::GetInternalOffset>},
+         };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::timesrv::detail::service::ISteadyClock, functions);
 }
 
 Result SteadyClock::GetCurrentTimePoint(Out<SteadyClockTimePoint> out_time_point) {

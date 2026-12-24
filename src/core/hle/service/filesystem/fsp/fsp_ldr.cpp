@@ -5,19 +5,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/hle/service/filesystem/fsp/fsp_ldr.h"
+#include "core/hle/service/xspe/fssrv.h"
 
 namespace Service::FileSystem {
 
 FSP_LDR::FSP_LDR(Core::System& system_) : ServiceFramework{system_, "fsp:ldr"} {
-    // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "OpenCodeFileSystem"},
-        {1, nullptr, "IsArchivedProgram"},
-        {2, nullptr, "SetCurrentProcess"},
-    };
-    // clang-format on
-
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::fssrv::sf::IFileSystemProxyForLoader);
 }
 
 FSP_LDR::~FSP_LDR() = default;

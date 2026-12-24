@@ -7,20 +7,20 @@
 #include "core/core.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ns/document_interface.h"
+#include "core/hle/service/xspe/ns.h"
 
 namespace Service::NS {
 
 IDocumentInterface::IDocumentInterface(Core::System& system_)
     : ServiceFramework{system_, "IDocumentInterface"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {21, nullptr, "GetApplicationContentPath"},
-        {23, D<&IDocumentInterface::ResolveApplicationContentPath>, "ResolveApplicationContentPath"},
-        {92, D<&IDocumentInterface::GetRunningApplicationProgramId>, "GetRunningApplicationProgramId"},
+    static const HandlerBinding functions[] = {
+        {23, D<&IDocumentInterface::ResolveApplicationContentPath>},
+        {92, D<&IDocumentInterface::GetRunningApplicationProgramId>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ns::detail::IDocumentInterface, functions);
 }
 
 IDocumentInterface::~IDocumentInterface() = default;

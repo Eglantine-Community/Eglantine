@@ -12,6 +12,7 @@
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/server_manager.h"
+#include "core/hle/service/xspe/htc.h"
 
 namespace Service::TMA {
 
@@ -20,10 +21,7 @@ public:
     explicit HTC_TENV(Core::System& system_)
         : ServiceFramework{system_, "htc:tenv"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetServiceInterface"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::htc::tenv::IServiceManager);
     }
 };
 

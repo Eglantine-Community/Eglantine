@@ -8,6 +8,7 @@
 #include "core/hle/service/bcat/news/builtin_news.h"
 #include "core/hle/service/bcat/news/news_storage.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/eglantine.h"
 
 #include "common/logging.h"
 
@@ -26,14 +27,14 @@ std::string_view ToStringView(std::span<const char> buf) {
 
 INewsDataService::INewsDataService(Core::System& system_)
     : ServiceFramework{system_, "INewsDataService"} {
-    static const FunctionInfo functions[] = {
-        {0, D<&INewsDataService::Open>, "Open"},
-        {1, D<&INewsDataService::OpenWithNewsRecordV1>, "OpenWithNewsRecordV1"},
-        {2, D<&INewsDataService::Read>, "Read"},
-        {3, D<&INewsDataService::GetSize>, "GetSize"},
-        {1001, D<&INewsDataService::OpenWithNewsRecord>, "OpenWithNewsRecord"},
+    static const HandlerBinding functions[] = {
+        {0, D<&INewsDataService::Open>},
+        {1, D<&INewsDataService::OpenWithNewsRecordV1>},
+        {2, D<&INewsDataService::Read>},
+        {3, D<&INewsDataService::GetSize>},
+        {1001, D<&INewsDataService::OpenWithNewsRecord>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::eglantine::bcat::INewsDataService, functions);
 }
 
 INewsDataService::~INewsDataService() = default;

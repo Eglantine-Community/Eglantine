@@ -19,6 +19,7 @@
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
 #include "core/internal_network/wifi_scanner.h"
+#include "core/hle/service/xspe/nifm.h"
 #include "network/network.h"
 
 #include <atomic>
@@ -260,14 +261,14 @@ public:
     explicit IScanRequest(Core::System& system_)
         : ServiceFramework{system_, "IScanRequest"}, svc_ctx{system_, "IScanRequest"} {
 
-        static const FunctionInfo functions[] = {
-            {0, &IScanRequest::Submit, "Submit"},
-            {1, &IScanRequest::IsProcessing, "IsProcessing"},
-            {2, &IScanRequest::GetResult, "GetResult"},
-            {3, &IScanRequest::GetSystemEventReadableHandle, "GetSystemEventReadableHandle"},
-            {4, &IScanRequest::SetChannels, "SetChannels"},
+        static const HandlerBinding functions[] = {
+            {0, &IScanRequest::Submit},
+            {1, &IScanRequest::IsProcessing},
+            {2, &IScanRequest::GetResult},
+            {3, &IScanRequest::GetSystemEventReadableHandle},
+            {4, &IScanRequest::SetChannels},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nifm::detail::IScanRequest, functions);
 
         evt_scan_complete = CreateKEvent(svc_ctx, "IScanRequest:Complete");
         evt_processing = CreateKEvent(svc_ctx, "IScanRequest:Processing");
@@ -366,35 +367,18 @@ class IRequest final : public ServiceFramework<IRequest> {
 public:
     explicit IRequest(Core::System& system_)
         : ServiceFramework{system_, "IRequest"}, service_context{system_, "IRequest"} {
-        static const FunctionInfo functions[] = {
-            {0, &IRequest::GetRequestState, "GetRequestState"},
-            {1, &IRequest::GetResult, "GetResult"},
-            {2, &IRequest::GetSystemEventReadableHandles, "GetSystemEventReadableHandles"},
-            {3, &IRequest::Cancel, "Cancel"},
-            {4, &IRequest::Submit, "Submit"},
-            {5, nullptr, "SetRequirement"},
-            {6, &IRequest::SetRequirementPreset, "SetRequirementPreset"},
-            {8, nullptr, "SetPriority"},
-            {9, &IRequest::SetNetworkProfileId, "SetNetworkProfileId"},
-            {10, nullptr, "SetRejectable"},
-            {11, &IRequest::SetConnectionConfirmationOption, "SetConnectionConfirmationOption"},
-            {12, nullptr, "SetPersistent"},
-            {13, nullptr, "SetInstant"},
-            {14, nullptr, "SetSustainable"},
-            {15, nullptr, "SetRawPriority"},
-            {16, nullptr, "SetGreedy"},
-            {17, nullptr, "SetSharable"},
-            {18, nullptr, "SetRequirementByRevision"},
-            {19, nullptr, "GetRequirement"},
-            {20, nullptr, "GetRevision"},
-            {21, &IRequest::GetAppletInfo, "GetAppletInfo"},
-            {22, nullptr, "GetAdditionalInfo"},
-            {23, nullptr, "SetKeptInSleep"},
-            {24, nullptr, "RegisterSocketDescriptor"},
-            {25, nullptr, "UnregisterSocketDescriptor"},
-            {26, nullptr, "GetNetworkAccessStatus"},
+        static const HandlerBinding functions[] = {
+            {0, &IRequest::GetRequestState},
+            {1, &IRequest::GetResult},
+            {2, &IRequest::GetSystemEventReadableHandles},
+            {3, &IRequest::Cancel},
+            {4, &IRequest::Submit},
+            {6, &IRequest::SetRequirementPreset},
+            {9, &IRequest::SetNetworkProfileId},
+            {11, &IRequest::SetConnectionConfirmationOption},
+            {21, &IRequest::GetAppletInfo},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nifm::detail::IRequest, functions);
 
         event1 = CreateKEvent(service_context, "IRequest:Event1");
         event2 = CreateKEvent(service_context, "IRequest:Event2");
@@ -532,12 +516,7 @@ private:
 class INetworkProfile final : public ServiceFramework<INetworkProfile> {
 public:
     explicit INetworkProfile(Core::System& system_) : ServiceFramework{system_, "INetworkProfile"} {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "Update"},
-            {1, nullptr, "PersistOld"},
-            {2, nullptr, "Persist"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nifm::detail::INetworkProfile);
     }
 };
 
@@ -1095,60 +1074,37 @@ IGeneralService::IGeneralService(Core::System& system_)
     : ServiceFramework{system_, "IGeneralService"} {
     // clang-format off
 
-    static const FunctionInfo functions[] = {
-        {1, &IGeneralService::GetClientId, "GetClientId"},
-        {2, &IGeneralService::CreateScanRequest, "CreateScanRequest"},
-        {4, &IGeneralService::CreateRequest, "CreateRequest"},
-        {5, &IGeneralService::GetCurrentNetworkProfile, "GetCurrentNetworkProfile"},
-        {6, &IGeneralService::EnumerateNetworkInterfaces, "EnumerateNetworkInterfaces"},
-        {7, &IGeneralService::EnumerateNetworkProfiles, "EnumerateNetworkProfiles"},
-        {8, &IGeneralService::GetNetworkProfile, "GetNetworkProfile"},
-        {9, &IGeneralService::SetNetworkProfile, "SetNetworkProfile"},
-        {10, &IGeneralService::RemoveNetworkProfile, "RemoveNetworkProfile"},
-        {11, &IGeneralService::GetScanData, "GetScanDataOld"},
-        {12, &IGeneralService::GetCurrentIpAddress, "GetCurrentIpAddress"},
-        {13, nullptr, "GetCurrentAccessPointOld"},
-        {14, &IGeneralService::CreateTemporaryNetworkProfile, "CreateTemporaryNetworkProfile"},
-        {15, &IGeneralService::GetCurrentIpConfigInfo, "GetCurrentIpConfigInfo"},
-        {16, &IGeneralService::SetWirelessCommunicationEnabled, "SetWirelessCommunicationEnabled"},
-        {17, &IGeneralService::IsWirelessCommunicationEnabled, "IsWirelessCommunicationEnabled"},
-        {18, &IGeneralService::GetInternetConnectionStatus, "GetInternetConnectionStatus"},
-        {19, &IGeneralService::SetEthernetCommunicationEnabled, "SetEthernetCommunicationEnabled"},
-        {20, &IGeneralService::IsEthernetCommunicationEnabled, "IsEthernetCommunicationEnabled"},
-        {21, &IGeneralService::IsAnyInternetRequestAccepted, "IsAnyInternetRequestAccepted"},
-        {22, &IGeneralService::IsAnyForegroundRequestAccepted, "IsAnyForegroundRequestAccepted"},
-        {23, nullptr, "PutToSleep"},
-        {24, nullptr, "WakeUp"},
-        {25, &IGeneralService::GetSsidListVersion, "GetSsidListVersion"},
-        {26, nullptr, "SetExclusiveClient"},
-        {27, nullptr, "GetDefaultIpSetting"},
-        {28, nullptr, "SetDefaultIpSetting"},
-        {29, nullptr, "SetWirelessCommunicationEnabledForTest"},
-        {30, nullptr, "SetEthernetCommunicationEnabledForTest"},
-        {31, nullptr, "GetTelemetorySystemEventReadableHandle"},
-        {32, nullptr, "GetTelemetryInfo"},
-        {33, &IGeneralService::ConfirmSystemAvailability, "ConfirmSystemAvailability"},
-        {34, &IGeneralService::SetBackgroundRequestEnabled, "SetBackgroundRequestEnabled"},
-        {35, &IGeneralService::GetScanDataV2, "GetScanData"},
-        {36, &IGeneralService::GetCurrentAccessPoint, "GetCurrentAccessPoint"},
-        {37, nullptr, "Shutdown"},
-        {38, nullptr, "GetAllowedChannels"},
-        {39, nullptr, "NotifyApplicationSuspended"},
-        {40, nullptr, "SetAcceptableNetworkTypeFlag"},
-        {41, nullptr, "GetAcceptableNetworkTypeFlag"},
-        {42, nullptr, "NotifyConnectionStateChanged"},
-        {43, nullptr, "SetWowlDelayedWakeTime"},
-        {44, nullptr, "IsWiredConnectionAvailable"},
-        {45, nullptr, "IsNetworkEmulationFeatureEnabled"},
-        {46, nullptr, "SelectActiveNetworkEmulationProfileIdForDebug"},
-        {47, &IGeneralService::GetScanDataV3, "GetScanData"},
-        {50, nullptr, "IsRewriteFeatureEnabled"},
-        {51, nullptr, "CreateRewriteRule"},
-        {52, nullptr, "DestroyRewriteRule"}
+    static const HandlerBinding functions[] = {
+        {1, &IGeneralService::GetClientId},
+        {2, &IGeneralService::CreateScanRequest},
+        {4, &IGeneralService::CreateRequest},
+        {5, &IGeneralService::GetCurrentNetworkProfile},
+        {6, &IGeneralService::EnumerateNetworkInterfaces},
+        {7, &IGeneralService::EnumerateNetworkProfiles},
+        {8, &IGeneralService::GetNetworkProfile},
+        {9, &IGeneralService::SetNetworkProfile},
+        {10, &IGeneralService::RemoveNetworkProfile},
+        {11, &IGeneralService::GetScanData},
+        {12, &IGeneralService::GetCurrentIpAddress},
+        {14, &IGeneralService::CreateTemporaryNetworkProfile},
+        {15, &IGeneralService::GetCurrentIpConfigInfo},
+        {16, &IGeneralService::SetWirelessCommunicationEnabled},
+        {17, &IGeneralService::IsWirelessCommunicationEnabled},
+        {18, &IGeneralService::GetInternetConnectionStatus},
+        {19, &IGeneralService::SetEthernetCommunicationEnabled},
+        {20, &IGeneralService::IsEthernetCommunicationEnabled},
+        {21, &IGeneralService::IsAnyInternetRequestAccepted},
+        {22, &IGeneralService::IsAnyForegroundRequestAccepted},
+        {25, &IGeneralService::GetSsidListVersion},
+        {33, &IGeneralService::ConfirmSystemAvailability},
+        {34, &IGeneralService::SetBackgroundRequestEnabled},
+        {35, &IGeneralService::GetScanDataV2},
+        {36, &IGeneralService::GetCurrentAccessPoint},
+        {47, &IGeneralService::GetScanDataV3},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::nifm::detail::IGeneralService, functions);
 }
 
 IGeneralService::~IGeneralService() = default;
@@ -1157,11 +1113,11 @@ class NetworkInterface final : public ServiceFramework<NetworkInterface> {
 public:
     explicit NetworkInterface(const char* name, Core::System& system_)
         : ServiceFramework{system_, name} {
-        static const FunctionInfo functions[] = {
-            {4, &NetworkInterface::CreateGeneralServiceOld, "CreateGeneralServiceOld"},
-            {5, &NetworkInterface::CreateGeneralService, "CreateGeneralService"},
+        static const HandlerBinding functions[] = {
+            {4, &NetworkInterface::CreateGeneralServiceOld},
+            {5, &NetworkInterface::CreateGeneralService},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nifm::detail::IStaticService, functions);
     }
 
 private:

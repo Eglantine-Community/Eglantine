@@ -11,6 +11,8 @@
 #include "core/hle/service/ptm/ptm.h"
 #include "core/hle/service/ptm/ts.h"
 #include "core/hle/service/server_manager.h"
+#include "core/hle/service/xspe/eglantine.h"
+#include "core/hle/service/xspe/psm.h"
 
 namespace Service::PTM {
 
@@ -18,14 +20,7 @@ class PSM_MANU final : public ServiceFramework<PSM_MANU> {
 public:
     explicit PSM_MANU(Core::System& system_)
         : ServiceFramework{system_, "psm:manu"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "EnableVdd50StateControl"},
-            {1, nullptr, "DisableVdd50StateControl"},
-            {2, nullptr, "SetVdd50State"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::psm::IPsmManufactureServer);
     }
 };
 
@@ -33,12 +28,7 @@ class POWCTL final : public ServiceFramework<POWCTL> {
 public:
     explicit POWCTL(Core::System& system_)
         : ServiceFramework{system_, "powctl"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "OpenSession"},
-        };
-        // clang-format on
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::eglantine::ptm::POWCTL);
     }
 };
 

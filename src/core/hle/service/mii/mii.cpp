@@ -22,6 +22,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/set/system_settings_server.h"
 #include "core/hle/service/sm/sm.h"
+#include "core/hle/service/xspe/mii.h"
 
 namespace Service::Mii {
 
@@ -32,40 +33,40 @@ public:
         : ServiceFramework{system_, "IDatabaseService"}, manager{mii_manager}, is_system{
                                                                                    is_system_} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&IDatabaseService::IsUpdated>, "IsUpdated"},
-            {1, D<&IDatabaseService::IsFullDatabase>, "IsFullDatabase"},
-            {2, D<&IDatabaseService::GetCount>, "GetCount"},
-            {3, D<&IDatabaseService::Get>, "Get"},
-            {4, D<&IDatabaseService::Get1>, "Get1"},
-            {5, D<&IDatabaseService::UpdateLatest>, "UpdateLatest"},
-            {6, D<&IDatabaseService::BuildRandom>, "BuildRandom"},
-            {7, D<&IDatabaseService::BuildDefault>, "BuildDefault"},
-            {8, D<&IDatabaseService::Get2>, "Get2"},
-            {9, D<&IDatabaseService::Get3>, "Get3"},
-            {10, D<&IDatabaseService::UpdateLatest1>, "UpdateLatest1"},
-            {11, D<&IDatabaseService::FindIndex>, "FindIndex"},
-            {12, D<&IDatabaseService::Move>, "Move"},
-            {13, D<&IDatabaseService::AddOrReplace>, "AddOrReplace"},
-            {14, D<&IDatabaseService::Delete>, "Delete"},
-            {15, D<&IDatabaseService::DestroyFile>, "DestroyFile"},
-            {16, D<&IDatabaseService::DeleteFile>, "DeleteFile"},
-            {17, D<&IDatabaseService::Format>, "Format"},
-            {18, &IDatabaseService::StubReplyZeroed, "Import"},
-            {19, &IDatabaseService::StubReplyZeroed, "Export"},
-            {20, D<&IDatabaseService::IsBrokenDatabaseWithClearFlag>, "IsBrokenDatabaseWithClearFlag"},
-            {21, D<&IDatabaseService::GetIndex>, "GetIndex"},
-            {22, D<&IDatabaseService::SetInterfaceVersion>, "SetInterfaceVersion"},
-            {23, D<&IDatabaseService::Convert>, "Convert"},
-            {24, D<&IDatabaseService::ConvertCoreDataToCharInfo>, "ConvertCoreDataToCharInfo"},
-            {25, D<&IDatabaseService::ConvertCharInfoToCoreData>, "ConvertCharInfoToCoreData"},
-            {26,  D<&IDatabaseService::Append>, "Append"},
-            {27, &IDatabaseService::StubReplyZeroed, "Unknown27"},
-            {28, &IDatabaseService::StubReplyZeroed, "Unknown28"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IDatabaseService::IsUpdated>},
+            {1, D<&IDatabaseService::IsFullDatabase>},
+            {2, D<&IDatabaseService::GetCount>},
+            {3, D<&IDatabaseService::Get>},
+            {4, D<&IDatabaseService::Get1>},
+            {5, D<&IDatabaseService::UpdateLatest>},
+            {6, D<&IDatabaseService::BuildRandom>},
+            {7, D<&IDatabaseService::BuildDefault>},
+            {8, D<&IDatabaseService::Get2>},
+            {9, D<&IDatabaseService::Get3>},
+            {10, D<&IDatabaseService::UpdateLatest1>},
+            {11, D<&IDatabaseService::FindIndex>},
+            {12, D<&IDatabaseService::Move>},
+            {13, D<&IDatabaseService::AddOrReplace>},
+            {14, D<&IDatabaseService::Delete>},
+            {15, D<&IDatabaseService::DestroyFile>},
+            {16, D<&IDatabaseService::DeleteFile>},
+            {17, D<&IDatabaseService::Format>},
+            {18, &IDatabaseService::StubReplyZeroed},
+            {19, &IDatabaseService::StubReplyZeroed},
+            {20, D<&IDatabaseService::IsBrokenDatabaseWithClearFlag>},
+            {21, D<&IDatabaseService::GetIndex>},
+            {22, D<&IDatabaseService::SetInterfaceVersion>},
+            {23, D<&IDatabaseService::Convert>},
+            {24, D<&IDatabaseService::ConvertCoreDataToCharInfo>},
+            {25, D<&IDatabaseService::ConvertCharInfoToCoreData>},
+            {26, D<&IDatabaseService::Append>},
+            {27, &IDatabaseService::StubReplyZeroed},
+            {28, &IDatabaseService::StubReplyZeroed},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::mii::detail::IDatabaseService, functions);
 
         m_set_sys = system.ServiceManager().GetService<Service::Set::ISystemSettingsServer>(
             "set:sys", true);
@@ -305,12 +306,12 @@ IStaticService::IStaticService(Core::System& system_, const char* name_,
                                std::shared_ptr<MiiManager> mii_manager, bool is_system_)
     : ServiceFramework{system_, name_}, manager{mii_manager}, is_system{is_system_} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IStaticService::GetDatabaseService>, "GetDatabaseService"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IStaticService::GetDatabaseService>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::mii::detail::IStaticService, functions);
 }
 
 IStaticService::~IStaticService() = default;
@@ -332,25 +333,13 @@ class IImageDatabaseService final : public ServiceFramework<IImageDatabaseServic
 public:
     explicit IImageDatabaseService(Core::System& system_) : ServiceFramework{system_, "miiimg"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&IImageDatabaseService::Initialize>, "Initialize"},
-            {10, nullptr, "Reload"},
-            {11, D<&IImageDatabaseService::GetCount>, "GetCount"},
-            {12, nullptr, "IsEmpty"},
-            {13, nullptr, "IsFull"},
-            {14, nullptr, "GetAttribute"},
-            {15, nullptr, "LoadImage"},
-            {16, nullptr, "AddOrUpdateImage"},
-            {17, nullptr, "DeleteImages"},
-            {100, nullptr, "DeleteFile"},
-            {101, nullptr, "DestroyFile"},
-            {102, nullptr, "ImportFile"},
-            {103, nullptr, "ExportFile"},
-            {104, nullptr, "ForceInitialize"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IImageDatabaseService::Initialize>},
+            {11, D<&IImageDatabaseService::GetCount>},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::mii::detail::IImageDatabaseService, functions);
     }
 
 private:

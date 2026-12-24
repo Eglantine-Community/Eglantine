@@ -27,6 +27,8 @@
 #include "core/hle/service/ns/read_only_application_control_data_interface.h"
 #include "core/hle/service/set/settings_server.h"
 #include "core/hle/service/kernel_helpers.h"
+#include "core/hle/service/xspe/nim.h"
+#include "core/hle/service/xspe/ns.h"
 
 namespace Service::NS {
 
@@ -97,13 +99,13 @@ public:
         , data_offset{offset}
         , data_size{size}
     {
-        static const FunctionInfo functions[] = {
-            {0, D<&IAsyncValue::GetSize>, "GetSize"},
-            {1, D<&IAsyncValue::Get>, "Get"},
-            {2, D<&IAsyncValue::Cancel>, "Cancel"},
-            {3, D<&IAsyncValue::GetErrorContext>, "GetErrorContext"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IAsyncValue::GetSize>},
+            {1, D<&IAsyncValue::Get>},
+            {2, D<&IAsyncValue::Cancel>},
+            {3, D<&IAsyncValue::GetErrorContext>},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nim::detail::IAsyncValue, functions);
         completion_event = service_context.CreateEvent("IAsyncValue:Completion");
         completion_event->GetReadableEvent().Signal(system.Kernel());
     }
@@ -145,21 +147,19 @@ IReadOnlyApplicationControlDataInterface::IReadOnlyApplicationControlDataInterfa
     Core::System& system_)
     : ServiceFramework{system_, "IReadOnlyApplicationControlDataInterface"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData>, "GetApplicationControlData"},
-        {1, D<&IReadOnlyApplicationControlDataInterface::GetApplicationDesiredLanguage>, "GetApplicationDesiredLanguage"},
-        {2, D<&IReadOnlyApplicationControlDataInterface::ConvertApplicationLanguageToLanguageCode>, "ConvertApplicationLanguageToLanguageCode"},
-        {3, nullptr, "ConvertLanguageCodeToApplicationLanguage"},
-        {4, nullptr, "SelectApplicationDesiredLanguage"},
-        {5, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData2>, "GetApplicationControlData"},
-        {10, &IReadOnlyApplicationControlDataInterface::ListApplicationIcon, "ListApplicationIcon"},
-        {13, &IReadOnlyApplicationControlDataInterface::ListApplicationTitle, "ListApplicationTitle"},
-        {19, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"},
-        {23, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData>},
+        {1, D<&IReadOnlyApplicationControlDataInterface::GetApplicationDesiredLanguage>},
+        {2, D<&IReadOnlyApplicationControlDataInterface::ConvertApplicationLanguageToLanguageCode>},
+        {5, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData2>},
+        {10, &IReadOnlyApplicationControlDataInterface::ListApplicationIcon},
+        {13, &IReadOnlyApplicationControlDataInterface::ListApplicationTitle},
+        {19, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>},
+        {23, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ns::detail::IReadOnlyApplicationControlDataInterface, functions);
 }
 
 IReadOnlyApplicationControlDataInterface::~IReadOnlyApplicationControlDataInterface() = default;

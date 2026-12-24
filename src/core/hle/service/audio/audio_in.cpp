@@ -7,6 +7,7 @@
 #include "core/hle/service/audio/audio_in.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 using namespace AudioCore::AudioIn;
@@ -19,26 +20,26 @@ IAudioIn::IAudioIn(Core::System& system_, Manager& manager, size_t session_id,
                                                                                     manager, event,
                                                                                     session_id)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IAudioIn::GetAudioInState>, "GetAudioInState"},
-        {1, D<&IAudioIn::Start>, "Start"},
-        {2, D<&IAudioIn::Stop>, "Stop"},
-        {3, D<&IAudioIn::AppendAudioInBuffer>, "AppendAudioInBuffer"},
-        {4, D<&IAudioIn::RegisterBufferEvent>, "RegisterBufferEvent"},
-        {5, D<&IAudioIn::GetReleasedAudioInBuffers>, "GetReleasedAudioInBuffers"},
-        {6, D<&IAudioIn::ContainsAudioInBuffer>, "ContainsAudioInBuffer"},
-        {7, D<&IAudioIn::AppendAudioInBuffer>, "AppendUacInBuffer"},
-        {8, D<&IAudioIn::AppendAudioInBufferAuto>, "AppendAudioInBufferAuto"},
-        {9, D<&IAudioIn::GetReleasedAudioInBuffersAuto>, "GetReleasedAudioInBuffersAuto"},
-        {10, D<&IAudioIn::AppendAudioInBufferAuto>, "AppendUacInBufferAuto"},
-        {11, D<&IAudioIn::GetAudioInBufferCount>, "GetAudioInBufferCount"},
-        {12, D<&IAudioIn::SetDeviceGain>, "SetDeviceGain"},
-        {13, D<&IAudioIn::GetDeviceGain>, "GetDeviceGain"},
-        {14, D<&IAudioIn::FlushAudioInBuffers>, "FlushAudioInBuffers"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IAudioIn::GetAudioInState>},
+        {1, D<&IAudioIn::Start>},
+        {2, D<&IAudioIn::Stop>},
+        {3, D<&IAudioIn::AppendAudioInBuffer>},
+        {4, D<&IAudioIn::RegisterBufferEvent>},
+        {5, D<&IAudioIn::GetReleasedAudioInBuffers>},
+        {6, D<&IAudioIn::ContainsAudioInBuffer>},
+        {7, D<&IAudioIn::AppendAudioInBuffer>},
+        {8, D<&IAudioIn::AppendAudioInBufferAuto>},
+        {9, D<&IAudioIn::GetReleasedAudioInBuffersAuto>},
+        {10, D<&IAudioIn::AppendAudioInBufferAuto>},
+        {11, D<&IAudioIn::GetAudioInBufferCount>},
+        {12, D<&IAudioIn::SetDeviceGain>},
+        {13, D<&IAudioIn::GetDeviceGain>},
+        {14, D<&IAudioIn::FlushAudioInBuffers>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::audio::detail::IAudioIn, functions);
 
     process->Open(system.Kernel());
 

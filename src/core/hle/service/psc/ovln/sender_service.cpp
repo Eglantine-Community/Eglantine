@@ -7,17 +7,18 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/psc/ovln/sender.h"
 #include "core/hle/service/psc/ovln/sender_service.h"
+#include "core/hle/service/xspe/ovln.h"
 
 namespace Service::PSC {
 
 ISenderService::ISenderService(Core::System& system_) : ServiceFramework{system_, "ovln:snd"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&ISenderService::OpenSender>, "OpenSender"},
+    static const HandlerBinding functions[] = {
+        {0, D<&ISenderService::OpenSender>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ovln::ISenderService, functions);
 }
 
 ISenderService::~ISenderService() = default;

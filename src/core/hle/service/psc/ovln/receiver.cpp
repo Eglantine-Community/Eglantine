@@ -6,22 +6,23 @@
 
 #include "core/hle/service/psc/ovln/receiver.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/ovln.h"
 
 namespace Service::PSC {
 
 IReceiver::IReceiver(Core::System& system_)
     : ServiceFramework{system_, "IReceiver"}, service_context{system_, "IReceiver"} {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, D<&IReceiver::AddSource>, "AddSource"},
-            {1, D<&IReceiver::RemoveSource>, "RemoveSource"},
-            {2, D<&IReceiver::GetReceiveEventHandle>, "GetReceiveEventHandle"},
-            {3, D<&IReceiver::Receive>, "Receive"},
-            {4, D<&IReceiver::ReceiveWithTick>, "ReceiveWithTick"},
+        static const HandlerBinding functions[] = {
+            {0, D<&IReceiver::AddSource>},
+            {1, D<&IReceiver::RemoveSource>},
+            {2, D<&IReceiver::GetReceiveEventHandle>},
+            {3, D<&IReceiver::Receive>},
+            {4, D<&IReceiver::ReceiveWithTick>},
         };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ovln::IReceiver, functions);
 
     receive_event = service_context.CreateEvent("IReceiver::ReceiveEvent");
 }

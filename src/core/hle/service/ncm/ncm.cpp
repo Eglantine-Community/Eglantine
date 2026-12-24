@@ -18,6 +18,8 @@
 #include "core/hle/service/ncm/ncm.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/lr.h"
+#include "core/hle/service/xspe/ncm.h"
 
 namespace Service::NCM {
 
@@ -25,32 +27,7 @@ class ILocationResolver final : public ServiceFramework<ILocationResolver> {
 public:
     explicit ILocationResolver(Core::System& system_, FileSys::StorageId id)
         : ServiceFramework{system_, "ILocationResolver"}, storage{id} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "ResolveProgramPath"},
-            {1, nullptr, "RedirectProgramPath"},
-            {2, nullptr, "ResolveApplicationControlPath"},
-            {3, nullptr, "ResolveApplicationHtmlDocumentPath"},
-            {4, nullptr, "ResolveDataPath"},
-            {5, nullptr, "RedirectApplicationControlPath"},
-            {6, nullptr, "RedirectApplicationHtmlDocumentPath"},
-            {7, nullptr, "ResolveApplicationLegalInformationPath"},
-            {8, nullptr, "RedirectApplicationLegalInformationPath"},
-            {9, nullptr, "Refresh"},
-            {10, nullptr, "RedirectApplicationProgramPath"},
-            {11, nullptr, "ClearApplicationRedirection"},
-            {12, nullptr, "EraseProgramRedirection"},
-            {13, nullptr, "EraseApplicationControlRedirection"},
-            {14, nullptr, "EraseApplicationHtmlDocumentRedirection"},
-            {15, nullptr, "EraseApplicationLegalInformationRedirection"},
-            {16, nullptr, "ResolveProgramPathForDebug"},
-            {17, nullptr, "RedirectProgramPathForDebug"},
-            {18, nullptr, "RedirectApplicationProgramPathForDebug"},
-            {19, nullptr, "EraseProgramRedirectionForDebug"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::lr::ILocationResolver);
     }
 
 private:
@@ -61,22 +38,7 @@ class IRegisteredLocationResolver final : public ServiceFramework<IRegisteredLoc
 public:
     explicit IRegisteredLocationResolver(Core::System& system_)
         : ServiceFramework{system_, "IRegisteredLocationResolver"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "ResolveProgramPath"},
-            {1, nullptr, "RegisterProgramPath"},
-            {2, nullptr, "UnregisterProgramPath"},
-            {3, nullptr, "RedirectProgramPath"},
-            {4, nullptr, "ResolveHtmlDocumentPath"},
-            {5, nullptr, "RegisterHtmlDocumentPath"},
-            {6, nullptr, "UnregisterHtmlDocumentPath"},
-            {7, nullptr, "RedirectHtmlDocumentPath"},
-            {8, nullptr, "Refresh"},
-            {9, nullptr, "RefreshExcluding"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::lr::IRegisteredLocationResolver);
     }
 };
 
@@ -84,17 +46,7 @@ class IAddOnContentLocationResolver final : public ServiceFramework<IAddOnConten
 public:
     explicit IAddOnContentLocationResolver(Core::System& system_)
         : ServiceFramework{system_, "IAddOnContentLocationResolver"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "ResolveAddOnContentPath"},
-            {1, nullptr, "RegisterAddOnContentStorage"},
-            {2, nullptr, "UnregisterAllAddOnContentPath"},
-            {3, nullptr, "RefreshApplicationAddOnContent"},
-            {4, nullptr, "UnregisterApplicationAddOnContent"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::lr::IAddOnContentLocationResolver);
     }
 };
 
@@ -103,17 +55,17 @@ public:
     explicit IContentStorage(Core::System& system_, FileSys::StorageId id)
         : ServiceFramework{system_, "IContentStorage"}, storage{id} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IContentStorage::GeneratePlaceHolderId, "GeneratePlaceHolderId"},
-            {1, &IContentStorage::CreatePlaceHolder, "CreatePlaceHolder"},
-            {2, &IContentStorage::DeletePlaceHolder, "DeletePlaceHolder"},
-            {4, &IContentStorage::WritePlaceHolder, "WritePlaceHolder"},
-            {5, &IContentStorage::Register, "Register"},
-            {6, &IContentStorage::Delete, "Delete"},
+        static const HandlerBinding functions[] = {
+            {0, &IContentStorage::GeneratePlaceHolderId},
+            {1, &IContentStorage::CreatePlaceHolder},
+            {2, &IContentStorage::DeletePlaceHolder},
+            {4, &IContentStorage::WritePlaceHolder},
+            {5, &IContentStorage::Register},
+            {6, &IContentStorage::Delete},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ncm::IContentStorage, functions);
     }
 
 private:
@@ -260,15 +212,15 @@ public:
     explicit IContentMetaDatabase(Core::System& system_, FileSys::StorageId id)
         : ServiceFramework{system_, "IContentMetaDatabase"}, storage{id} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IContentMetaDatabase::Set, "Set"},
-            {2, &IContentMetaDatabase::Remove, "Remove"},
-            {8, &IContentMetaDatabase::Has, "Has"},
-            {15, &IContentMetaDatabase::Commit, "Commit"},
+        static const HandlerBinding functions[] = {
+            {0, &IContentMetaDatabase::Set},
+            {2, &IContentMetaDatabase::Remove},
+            {8, &IContentMetaDatabase::Has},
+            {15, &IContentMetaDatabase::Commit},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ncm::IContentMetaDatabase, functions);
     }
 
 private:
@@ -363,16 +315,7 @@ private:
 class LR final : public ServiceFramework<LR> {
 public:
     explicit LR(Core::System& system_) : ServiceFramework{system_, "lr"} {
-        // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "OpenLocationResolver"},
-            {1, nullptr, "OpenRegisteredLocationResolver"},
-            {2, nullptr, "RefreshLocationResolver"},
-            {3, nullptr, "OpenAddOnContentLocationResolver"},
-        };
-        // clang-format on
-
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::lr::ILocationResolverManager);
     }
 };
 
@@ -380,27 +323,13 @@ class NCM final : public ServiceFramework<NCM> {
 public:
     explicit NCM(Core::System& system_) : ServiceFramework{system_, "ncm"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "CreateContentStorage"},
-            {1, nullptr, "CreateContentMetaDatabase"},
-            {2, nullptr, "VerifyContentStorage"},
-            {3, nullptr, "VerifyContentMetaDatabase"},
-            {4, &NCM::OpenContentStorage, "OpenContentStorage"},
-            {5, &NCM::OpenContentMetaDatabase, "OpenContentMetaDatabase"},
-            {6, nullptr, "CloseContentStorageForcibly"},
-            {7, nullptr, "CloseContentMetaDatabaseForcibly"},
-            {8, nullptr, "CleanupContentMetaDatabase"},
-            {9, nullptr, "ActivateContentStorage"},
-            {10, nullptr, "InactivateContentStorage"},
-            {11, nullptr, "ActivateContentMetaDatabase"},
-            {12, nullptr, "InactivateContentMetaDatabase"},
-            {13, nullptr, "InvalidateRightsIdCache"},
-            {14, nullptr, "GetMemoryReport"},
-            {15, nullptr, "ActivateFsContentStorage"},
+        static const HandlerBinding functions[] = {
+            {4, &NCM::OpenContentStorage},
+            {5, &NCM::OpenContentMetaDatabase},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ncm::IContentManager, functions);
     }
 
 private:
@@ -432,10 +361,7 @@ public:
     explicit NCM_V(Core::System& system_)
         : ServiceFramework{system_, "ncm:v"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "GetSystemVersion"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::ncm::ISystemVersionManager);
     }
 };
 

@@ -8,6 +8,7 @@
 #include "core/hle/service/nvnflinger/binder.h"
 #include "core/hle/service/nvnflinger/hos_binder_driver.h"
 #include "core/hle/service/nvnflinger/hos_binder_driver_server.h"
+#include "core/hle/service/xspe/nns.h"
 
 namespace Service::Nvnflinger {
 
@@ -16,13 +17,13 @@ IHOSBinderDriver::IHOSBinderDriver(Core::System& system_,
                                    std::shared_ptr<SurfaceFlinger> surface_flinger)
     : ServiceFramework{system_, "IHOSBinderDriver"}, m_server(server),
       m_surface_flinger(surface_flinger) {
-    static const FunctionInfo functions[] = {
-        {0, C<&IHOSBinderDriver::TransactParcel>, "TransactParcel"},
-        {1, C<&IHOSBinderDriver::AdjustRefcount>, "AdjustRefcount"},
-        {2, C<&IHOSBinderDriver::GetNativeHandle>, "GetNativeHandle"},
-        {3, C<&IHOSBinderDriver::TransactParcelAuto>, "TransactParcelAuto"},
+    static const HandlerBinding functions[] = {
+        {0, C<&IHOSBinderDriver::TransactParcel>},
+        {1, C<&IHOSBinderDriver::AdjustRefcount>},
+        {2, C<&IHOSBinderDriver::GetNativeHandle>},
+        {3, C<&IHOSBinderDriver::TransactParcelAuto>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nns::hosbinder::IHOSBinderDriver, functions);
 }
 
 IHOSBinderDriver::~IHOSBinderDriver() = default;

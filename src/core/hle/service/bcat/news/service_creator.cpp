@@ -11,22 +11,23 @@
 #include "core/hle/service/bcat/news/overwrite_event_holder.h"
 #include "core/hle/service/bcat/news/service_creator.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/eglantine.h"
 
 namespace Service::News {
 
 IServiceCreator::IServiceCreator(Core::System& system_, u32 permissions_, const char* name_)
     : ServiceFramework{system_, name_}, permissions{permissions_} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IServiceCreator::CreateNewsService>, "CreateNewsService"},
-        {1, D<&IServiceCreator::CreateNewlyArrivedEventHolder>, "CreateNewlyArrivedEventHolder"},
-        {2, D<&IServiceCreator::CreateNewsDataService>, "CreateNewsDataService"},
-        {3, D<&IServiceCreator::CreateNewsDatabaseService>, "CreateNewsDatabaseService"},
-        {4, D<&IServiceCreator::CreateOverwriteEventHolder>, "CreateOverwriteEventHolder"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IServiceCreator::CreateNewsService>},
+        {1, D<&IServiceCreator::CreateNewlyArrivedEventHolder>},
+        {2, D<&IServiceCreator::CreateNewsDataService>},
+        {3, D<&IServiceCreator::CreateNewsDatabaseService>},
+        {4, D<&IServiceCreator::CreateOverwriteEventHolder>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::eglantine::bcat::INewsServiceCreator, functions);
 }
 
 IServiceCreator::~IServiceCreator() = default;

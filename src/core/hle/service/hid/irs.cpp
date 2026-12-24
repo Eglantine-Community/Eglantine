@@ -16,6 +16,7 @@
 #include "core/hle/service/hid/irs.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/memory.h"
+#include "core/hle/service/xspe/irsensor.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "hid_core/hid_result.h"
@@ -31,30 +32,30 @@ namespace Service::IRS {
 
 IRS::IRS(Core::System& system_) : ServiceFramework{system_, "irs"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {302, C<&IRS::ActivateIrsensor>, "ActivateIrsensor"},
-        {303, C<&IRS::DeactivateIrsensor>, "DeactivateIrsensor"},
-        {304, C<&IRS::GetIrsensorSharedMemoryHandle>, "GetIrsensorSharedMemoryHandle"},
-        {305, C<&IRS::StopImageProcessor>, "StopImageProcessor"},
-        {306, C<&IRS::RunMomentProcessor>, "RunMomentProcessor"},
-        {307, C<&IRS::RunClusteringProcessor>, "RunClusteringProcessor"},
-        {308, C<&IRS::RunImageTransferProcessor>, "RunImageTransferProcessor"},
-        {309, C<&IRS::GetImageTransferProcessorState>, "GetImageTransferProcessorState"},
-        {310, C<&IRS::RunTeraPluginProcessor>, "RunTeraPluginProcessor"},
-        {311, C<&IRS::GetNpadIrCameraHandle>, "GetNpadIrCameraHandle"},
-        {312, C<&IRS::RunPointingProcessor>, "RunPointingProcessor"},
-        {313, C<&IRS::SuspendImageProcessor>, "SuspendImageProcessor"},
-        {314, C<&IRS::CheckFirmwareVersion>, "CheckFirmwareVersion"},
-        {315, C<&IRS::SetFunctionLevel>, "SetFunctionLevel"},
-        {316, C<&IRS::RunImageTransferExProcessor>, "RunImageTransferExProcessor"},
-        {317, C<&IRS::RunIrLedProcessor>, "RunIrLedProcessor"},
-        {318, C<&IRS::StopImageProcessorAsync>, "StopImageProcessorAsync"},
-        {319, C<&IRS::ActivateIrsensorWithFunctionLevel>, "ActivateIrsensorWithFunctionLevel"},
+    static const HandlerBinding functions[] = {
+        {302, C<&IRS::ActivateIrsensor>},
+        {303, C<&IRS::DeactivateIrsensor>},
+        {304, C<&IRS::GetIrsensorSharedMemoryHandle>},
+        {305, C<&IRS::StopImageProcessor>},
+        {306, C<&IRS::RunMomentProcessor>},
+        {307, C<&IRS::RunClusteringProcessor>},
+        {308, C<&IRS::RunImageTransferProcessor>},
+        {309, C<&IRS::GetImageTransferProcessorState>},
+        {310, C<&IRS::RunTeraPluginProcessor>},
+        {311, C<&IRS::GetNpadIrCameraHandle>},
+        {312, C<&IRS::RunPointingProcessor>},
+        {313, C<&IRS::SuspendImageProcessor>},
+        {314, C<&IRS::CheckFirmwareVersion>},
+        {315, C<&IRS::SetFunctionLevel>},
+        {316, C<&IRS::RunImageTransferExProcessor>},
+        {317, C<&IRS::RunIrLedProcessor>},
+        {318, C<&IRS::StopImageProcessorAsync>},
+        {319, C<&IRS::ActivateIrsensorWithFunctionLevel>},
     };
     // clang-format on
 
     u8* raw_shared_memory = system.Kernel().GetIrsSharedMem().GetPointer();
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::irsensor::IIrSensorServer, functions);
     shared_memory = std::construct_at(reinterpret_cast<StatusManager*>(raw_shared_memory));
 
     npad_device = system.HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
@@ -364,16 +365,7 @@ Core::IrSensor::DeviceFormat& IRS::GetIrCameraSharedMemoryDeviceEntry(
 }
 
 IRS_SYS::IRS_SYS(Core::System& system_) : ServiceFramework{system_, "irs:sys"} {
-    // clang-format off
-    static const FunctionInfo functions[] = {
-        {500, nullptr, "SetAppletResourceUserId"},
-        {501, nullptr, "RegisterAppletResourceUserId"},
-        {502, nullptr, "UnregisterAppletResourceUserId"},
-        {503, nullptr, "EnableAppletToGetInput"},
-    };
-    // clang-format on
-
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::irsensor::IIrSensorSystemServer);
 }
 
 IRS_SYS::~IRS_SYS() = default;

@@ -15,6 +15,7 @@
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/savestate/service_state_blobs.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 using namespace AudioCore::Renderer;
@@ -26,31 +27,31 @@ IAudioDevice::IAudioDevice(Core::System& system_, u64 applet_resource_user_id, u
       event{service_context.CreateEvent(fmt::format("IAudioDeviceEvent-{}", device_num))},
       notification_event{service_context.CreateEvent(
           fmt::format("IAudioDeviceNotification-{}", device_num))} {
-    static const FunctionInfo functions[] = {
-        {0, D<&IAudioDevice::ListAudioDeviceName>, "ListAudioDeviceName"},
-        {1, D<&IAudioDevice::SetAudioDeviceOutputVolume>, "SetAudioDeviceOutputVolume"},
-        {2, D<&IAudioDevice::GetAudioDeviceOutputVolume>, "GetAudioDeviceOutputVolume"},
-        {3, D<&IAudioDevice::GetActiveAudioDeviceName>, "GetActiveAudioDeviceName"},
-        {4, D<&IAudioDevice::QueryAudioDeviceSystemEvent>, "QueryAudioDeviceSystemEvent"},
-        {5, D<&IAudioDevice::GetActiveChannelCount>, "GetActiveChannelCount"},
-        {6, D<&IAudioDevice::ListAudioDeviceNameAuto>, "ListAudioDeviceNameAuto"},
-        {7, D<&IAudioDevice::SetAudioDeviceOutputVolumeAuto>, "SetAudioDeviceOutputVolumeAuto"},
-        {8, D<&IAudioDevice::GetAudioDeviceOutputVolumeAuto>, "GetAudioDeviceOutputVolumeAuto"},
-        {9, &IAudioDevice::StubReplyZeroed, "Unknown9"},
-        {10, D<&IAudioDevice::GetActiveAudioDeviceNameAuto>, "GetActiveAudioDeviceNameAuto"},
-        {11, D<&IAudioDevice::QueryAudioDeviceInputEvent>, "QueryAudioDeviceInputEvent"},
-        {12, D<&IAudioDevice::QueryAudioDeviceOutputEvent>, "QueryAudioDeviceOutputEvent"},
-        {13, D<&IAudioDevice::GetActiveAudioDeviceName>, "GetActiveAudioOutputDeviceName"},
-        {14, D<&IAudioDevice::ListAudioOutputDeviceName>, "ListAudioOutputDeviceName"},
-        {15, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioInputDeviceNotification"},
-        {16, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioInputDeviceNotification"},
-        {17, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioOutputDeviceNotification"},
-        {18, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioOutputDeviceNotification"},
-        {19, D<&IAudioDevice::SetAudioDeviceOutputVolumeAutoTuneEnabled>, "SetAudioDeviceOutputVolumeAutoTuneEnabled"},
-        {20, D<&IAudioDevice::IsAudioDeviceOutputVolumeAutoTuneEnabled>, "IsAudioDeviceOutputVolumeAutoTuneEnabled"},
-        {21, &IAudioDevice::StubReplyZeroed, "IsActiveOutputDeviceEstimatedLowLatency"}
+    static const HandlerBinding functions[] = {
+        {0, D<&IAudioDevice::ListAudioDeviceName>},
+        {1, D<&IAudioDevice::SetAudioDeviceOutputVolume>},
+        {2, D<&IAudioDevice::GetAudioDeviceOutputVolume>},
+        {3, D<&IAudioDevice::GetActiveAudioDeviceName>},
+        {4, D<&IAudioDevice::QueryAudioDeviceSystemEvent>},
+        {5, D<&IAudioDevice::GetActiveChannelCount>},
+        {6, D<&IAudioDevice::ListAudioDeviceNameAuto>},
+        {7, D<&IAudioDevice::SetAudioDeviceOutputVolumeAuto>},
+        {8, D<&IAudioDevice::GetAudioDeviceOutputVolumeAuto>},
+        {9, &IAudioDevice::StubReplyZeroed},
+        {10, D<&IAudioDevice::GetActiveAudioDeviceNameAuto>},
+        {11, D<&IAudioDevice::QueryAudioDeviceInputEvent>},
+        {12, D<&IAudioDevice::QueryAudioDeviceOutputEvent>},
+        {13, D<&IAudioDevice::GetActiveAudioDeviceName>},
+        {14, D<&IAudioDevice::ListAudioOutputDeviceName>},
+        {15, D<&IAudioDevice::AcquireAudioDeviceNotification>},
+        {16, D<&IAudioDevice::ReleaseAudioDeviceNotification>},
+        {17, D<&IAudioDevice::AcquireAudioDeviceNotification>},
+        {18, D<&IAudioDevice::ReleaseAudioDeviceNotification>},
+        {19, D<&IAudioDevice::SetAudioDeviceOutputVolumeAutoTuneEnabled>},
+        {20, D<&IAudioDevice::IsAudioDeviceOutputVolumeAutoTuneEnabled>},
+        {21, &IAudioDevice::StubReplyZeroed},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::audio::detail::IAudioDevice, functions);
 
     event->Signal(system.Kernel());
 }

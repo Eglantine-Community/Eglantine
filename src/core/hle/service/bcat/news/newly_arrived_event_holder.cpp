@@ -6,6 +6,7 @@
 
 #include "core/hle/service/bcat/news/newly_arrived_event_holder.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/eglantine.h"
 
 namespace Service::News {
 
@@ -14,12 +15,12 @@ INewlyArrivedEventHolder::INewlyArrivedEventHolder(Core::System& system_)
                                                                  system_,
                                                                  "INewlyArrivedEventHolder"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&INewlyArrivedEventHolder::Get>, "Get"},
+    static const HandlerBinding functions[] = {
+        {0, D<&INewlyArrivedEventHolder::Get>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::eglantine::bcat::INewlyArrivedEventHolder, functions);
     arrived_event = service_context.CreateEvent("INewlyArrivedEventHolder::ArrivedEvent");
 }
 

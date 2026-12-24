@@ -6,18 +6,18 @@
 
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/psc/ovln/sender.h"
+#include "core/hle/service/xspe/ovln.h"
 
 namespace Service::PSC {
 
 ISender::ISender(Core::System& system_) : ServiceFramework{system_, "ISender"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&ISender::Send>, "Send"},
-        {1, nullptr, "GetUnreceivedMessageCount"},
+    static const HandlerBinding functions[] = {
+        {0, D<&ISender::Send>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ovln::ISender, functions);
 }
 
 ISender::~ISender() = default;

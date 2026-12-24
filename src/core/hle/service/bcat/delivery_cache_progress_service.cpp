@@ -7,6 +7,7 @@
 #include "core/hle/service/bcat/bcat_types.h"
 #include "core/hle/service/bcat/delivery_cache_progress_service.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/bcat.h"
 
 namespace Service::BCAT {
 
@@ -15,13 +16,13 @@ IDeliveryCacheProgressService::IDeliveryCacheProgressService(Core::System& syste
                                                              const DeliveryCacheProgressImpl& impl_)
     : ServiceFramework{system_, "IDeliveryCacheProgressService"}, event{event_}, impl{impl_} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IDeliveryCacheProgressService::GetEvent>, "Get"},
-        {1, D<&IDeliveryCacheProgressService::GetImpl>, "Get"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IDeliveryCacheProgressService::GetEvent>},
+        {1, D<&IDeliveryCacheProgressService::GetImpl>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::bcat::detail::ipc::IDeliveryCacheProgressService, functions);
 }
 
 IDeliveryCacheProgressService::~IDeliveryCacheProgressService() = default;

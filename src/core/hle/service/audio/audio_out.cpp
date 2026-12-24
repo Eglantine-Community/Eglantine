@@ -12,6 +12,7 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 using namespace AudioCore::AudioOut;
@@ -24,24 +25,24 @@ IAudioOut::IAudioOut(Core::System& system_, Manager& manager, size_t session_id,
       impl{std::make_shared<AudioCore::AudioOut::Out>(system_, manager, event, session_id)} {
 
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IAudioOut::GetAudioOutState>, "GetAudioOutState"},
-        {1, D<&IAudioOut::Start>, "Start"},
-        {2, D<&IAudioOut::Stop>, "Stop"},
-        {3, D<&IAudioOut::AppendAudioOutBuffer>, "AppendAudioOutBuffer"},
-        {4, D<&IAudioOut::RegisterBufferEvent>, "RegisterBufferEvent"},
-        {5, D<&IAudioOut::GetReleasedAudioOutBuffers>, "GetReleasedAudioOutBuffers"},
-        {6, D<&IAudioOut::ContainsAudioOutBuffer>, "ContainsAudioOutBuffer"},
-        {7, D<&IAudioOut::AppendAudioOutBufferAuto>, "AppendAudioOutBufferAuto"},
-        {8, D<&IAudioOut::GetReleasedAudioOutBuffersAuto>, "GetReleasedAudioOutBuffersAuto"},
-        {9, D<&IAudioOut::GetAudioOutBufferCount>, "GetAudioOutBufferCount"},
-        {10, D<&IAudioOut::GetAudioOutPlayedSampleCount>, "GetAudioOutPlayedSampleCount"},
-        {11, D<&IAudioOut::FlushAudioOutBuffers>, "FlushAudioOutBuffers"},
-        {12, D<&IAudioOut::SetAudioOutVolume>, "SetAudioOutVolume"},
-        {13, D<&IAudioOut::GetAudioOutVolume>, "GetAudioOutVolume"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IAudioOut::GetAudioOutState>},
+        {1, D<&IAudioOut::Start>},
+        {2, D<&IAudioOut::Stop>},
+        {3, D<&IAudioOut::AppendAudioOutBuffer>},
+        {4, D<&IAudioOut::RegisterBufferEvent>},
+        {5, D<&IAudioOut::GetReleasedAudioOutBuffers>},
+        {6, D<&IAudioOut::ContainsAudioOutBuffer>},
+        {7, D<&IAudioOut::AppendAudioOutBufferAuto>},
+        {8, D<&IAudioOut::GetReleasedAudioOutBuffersAuto>},
+        {9, D<&IAudioOut::GetAudioOutBufferCount>},
+        {10, D<&IAudioOut::GetAudioOutPlayedSampleCount>},
+        {11, D<&IAudioOut::FlushAudioOutBuffers>},
+        {12, D<&IAudioOut::SetAudioOutVolume>},
+        {13, D<&IAudioOut::GetAudioOutVolume>},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::audio::detail::IAudioOut, functions);
 
     process->Open(system.Kernel());
 }

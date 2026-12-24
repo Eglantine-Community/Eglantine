@@ -8,20 +8,20 @@
 #include "core/hle/service/ns/read_only_application_record_interface.h"
 #include "core/hle/service/ns/ns_types.h"
 #include "core/hle/service/ns/application_manager_interface.h"
+#include "core/hle/service/xspe/ns.h"
 
 namespace Service::NS {
 
 IReadOnlyApplicationRecordInterface::IReadOnlyApplicationRecordInterface(Core::System& system_)
     : ServiceFramework{system_, "IReadOnlyApplicationRecordInterface"} {
-    static const FunctionInfo functions[] = {
-        {0, D<&IReadOnlyApplicationRecordInterface::HasApplicationRecord>, "HasApplicationRecord"},
-        {1, nullptr, "NotifyApplicationFailure"},
-        {2, D<&IReadOnlyApplicationRecordInterface::IsDataCorruptedResult>, "IsDataCorruptedResult"},
-        {3, D<&IReadOnlyApplicationRecordInterface::ListApplicationRecord>, "ListApplicationRecord"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IReadOnlyApplicationRecordInterface::HasApplicationRecord>},
+        {2, D<&IReadOnlyApplicationRecordInterface::IsDataCorruptedResult>},
+        {3, D<&IReadOnlyApplicationRecordInterface::ListApplicationRecord>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ns::detail::IReadOnlyApplicationRecordInterface, functions);
 }
 
 IReadOnlyApplicationRecordInterface::~IReadOnlyApplicationRecordInterface() = default;

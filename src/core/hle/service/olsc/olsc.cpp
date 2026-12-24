@@ -9,6 +9,7 @@
 #include "core/hle/service/olsc/olsc_service_for_system_service.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/sprofile.h"
 
 namespace Service::OLSC {
 
@@ -17,10 +18,7 @@ public:
     explicit ISProfileBgAgentForSystemProcess(Core::System& system_)
         : ServiceFramework{system_, "spbg:sp"}
     {
-        static const FunctionInfo functions[] = {
-            { 100, nullptr, "OpenBgAgentController" },
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::sprofile::srv::ISProfileBgAgentForSystemProcess);
     }
 };
 

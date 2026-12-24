@@ -136,16 +136,20 @@ void ServiceFrameworkBase::StubReplyInterface(HLERequestContext& ctx) {
     ReturnNx2StubInterface(system, ctx, service_name);
 }
 
-void ServiceFrameworkBase::RegisterHandlersBase(const FunctionInfoBase* functions, std::size_t n) {
-    handlers.reserve(handlers.size() + n);
-    for (std::size_t i = 0; i < n; ++i)
-        handlers.emplace_hint(handlers.cend(), functions[i].expected_header, functions[i]);
+void ServiceFrameworkBase::DeclareCommands(HandlerTable& table, const Xspe::Interface& interface) {
+    table.reserve(table.size() + interface.commands.size());
+    for (const auto& command : interface.commands) {
+        table.try_emplace(command.id, FunctionInfoBase{command.id, nullptr, command.name});
+    }
 }
 
-void ServiceFrameworkBase::RegisterHandlersBaseTipc(const FunctionInfoBase* functions, std::size_t n) {
-    handlers_tipc.reserve(handlers_tipc.size() + n);
-    for (std::size_t i = 0; i < n; ++i)
-        handlers_tipc.emplace_hint(handlers_tipc.cend(), functions[i].expected_header, functions[i]);
+void ServiceFrameworkBase::BindHandler(HandlerTable& table, u32 command,
+                                       HandlerFnP<ServiceFrameworkBase> callback) {
+    const auto it = table.find(command);
+    ASSERT_MSG(it != table.end(), "handler bound to undeclared command {}", command);
+    if (it != table.end() && it->second.handler_callback == nullptr) {
+        it->second.handler_callback = callback;
+    }
 }
 
 void ServiceFrameworkBase::ReportUnimplementedFunction(HLERequestContext& ctx,

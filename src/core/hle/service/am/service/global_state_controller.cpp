@@ -7,6 +7,7 @@
 #include "core/hle/service/am/service/cradle_firmware_updater.h"
 #include "core/hle/service/am/service/global_state_controller.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -14,24 +15,17 @@ IGlobalStateController::IGlobalStateController(Core::System& system_)
     : ServiceFramework{system_, "IGlobalStateController"},
       m_context{system_, "IGlobalStateController"}, m_hdcp_authentication_failed_event{m_context} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "RequestToEnterSleep"},
-        {1, nullptr, "EnterSleep"},
-        {2, nullptr, "StartSleepSequence"},
-        {3, D<&IGlobalStateController::StartShutdownSequence>, "StartShutdownSequence"},
-        {4, D<&IGlobalStateController::StartRebootSequence>, "StartRebootSequence"},
-        {9, nullptr, "IsAutoPowerDownRequested"},
-        {10, D<&IGlobalStateController::LoadAndApplyIdlePolicySettings>, "LoadAndApplyIdlePolicySettings"},
-        {11, nullptr, "NotifyCecSettingsChanged"},
-        {12, nullptr, "SetDefaultHomeButtonLongPressTime"},
-        {13, nullptr, "UpdateDefaultDisplayResolution"},
-        {14, D<&IGlobalStateController::ShouldSleepOnBoot>, "ShouldSleepOnBoot"},
-        {15, D<&IGlobalStateController::GetHdcpAuthenticationFailedEvent>, "GetHdcpAuthenticationFailedEvent"},
-        {30, D<&IGlobalStateController::OpenCradleFirmwareUpdater>, "OpenCradleFirmwareUpdater"},
+    static const HandlerBinding functions[] = {
+        {3, D<&IGlobalStateController::StartShutdownSequence>},
+        {4, D<&IGlobalStateController::StartRebootSequence>},
+        {10, D<&IGlobalStateController::LoadAndApplyIdlePolicySettings>},
+        {14, D<&IGlobalStateController::ShouldSleepOnBoot>},
+        {15, D<&IGlobalStateController::GetHdcpAuthenticationFailedEvent>},
+        {30, D<&IGlobalStateController::OpenCradleFirmwareUpdater>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IGlobalStateController, functions);
 }
 
 Result IGlobalStateController::StartShutdownSequence() {

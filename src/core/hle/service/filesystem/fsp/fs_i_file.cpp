@@ -7,23 +7,22 @@
 #include "core/file_sys/errors.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/filesystem/fsp/fs_i_file.h"
+#include "core/hle/service/xspe/fssrv.h"
 
 namespace Service::FileSystem {
 
 IFile::IFile(Core::System& system_, FileSys::VirtualFile file_)
     : ServiceFramework{system_, "IFile"}, backend{std::make_unique<FileSys::Fsa::IFile>(file_)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IFile::Read>, "Read"},
-        {1, D<&IFile::Write>, "Write"},
-        {2, D<&IFile::Flush>, "Flush"},
-        {3, D<&IFile::SetSize>, "SetSize"},
-        {4, D<&IFile::GetSize>, "GetSize"},
-        {5, nullptr, "OperateRange"},
-        {6, nullptr, "OperateRangeWithBuffer"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IFile::Read>},
+        {1, D<&IFile::Write>},
+        {2, D<&IFile::Flush>},
+        {3, D<&IFile::SetSize>},
+        {4, D<&IFile::GetSize>},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::fssrv::sf::IFile, functions);
 }
 
 Result IFile::Read(

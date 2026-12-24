@@ -17,6 +17,7 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/service.h"
 #include "core/memory.h"
+#include "core/hle/service/xspe/hidbus.h"
 #include "hid_core/hid_types.h"
 #include "hid_core/hidbus/ringcon.h"
 #include "hid_core/hidbus/starlink.h"
@@ -29,25 +30,24 @@ Hidbus::Hidbus(Core::System& system_)
     : ServiceFramework{system_, "hidbus"}, service_context{system_, service_name} {
 
     // clang-format off
-    static const FunctionInfo functions[] = {
-            {1, C<&Hidbus::GetBusHandle>, "GetBusHandle"},
-            {2, C<&Hidbus::IsExternalDeviceConnected>, "IsExternalDeviceConnected"},
-            {3, C<&Hidbus::Initialize>, "Initialize"},
-            {4, C<&Hidbus::Finalize>, "Finalize"},
-            {5, C<&Hidbus::EnableExternalDevice>, "EnableExternalDevice"},
-            {6, C<&Hidbus::GetExternalDeviceId>, "GetExternalDeviceId"},
-            {7, C<&Hidbus::SendCommandAsync>, "SendCommandAsync"},
-            {8, C<&Hidbus::GetSendCommandAsynceResult>, "GetSendCommandAsynceResult"},
-            {9, C<&Hidbus::SetEventForSendCommandAsycResult>, "SetEventForSendCommandAsycResult"},
-            {10, C<&Hidbus::GetSharedMemoryHandle>, "GetSharedMemoryHandle"},
-            {11, C<&Hidbus::EnableJoyPollingReceiveMode>, "EnableJoyPollingReceiveMode"},
-            {12, C<&Hidbus::DisableJoyPollingReceiveMode>, "DisableJoyPollingReceiveMode"},
-            {13, nullptr, "GetPollingData"},
-            {14, C<&Hidbus::SetStatusManagerType>, "SetStatusManagerType"},
+    static const HandlerBinding functions[] = {
+        {1, C<&Hidbus::GetBusHandle>},
+        {2, C<&Hidbus::IsExternalDeviceConnected>},
+        {3, C<&Hidbus::Initialize>},
+        {4, C<&Hidbus::Finalize>},
+        {5, C<&Hidbus::EnableExternalDevice>},
+        {6, C<&Hidbus::GetExternalDeviceId>},
+        {7, C<&Hidbus::SendCommandAsync>},
+        {8, C<&Hidbus::GetSendCommandAsynceResult>},
+        {9, C<&Hidbus::SetEventForSendCommandAsycResult>},
+        {10, C<&Hidbus::GetSharedMemoryHandle>},
+        {11, C<&Hidbus::EnableJoyPollingReceiveMode>},
+        {12, C<&Hidbus::DisableJoyPollingReceiveMode>},
+        {14, C<&Hidbus::SetStatusManagerType>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::hidbus::IHidbusServer, functions);
 
     hidbus_update_event = Core::Timing::CreateEvent(
         "Hidbus::UpdateCallback",

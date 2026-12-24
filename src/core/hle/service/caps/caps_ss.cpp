@@ -9,6 +9,7 @@
 #include "core/hle/service/caps/caps_ss.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/xspe/capsrv.h"
 
 namespace Service::Capture {
 
@@ -16,18 +17,13 @@ IScreenShotService::IScreenShotService(Core::System& system_,
                                        std::shared_ptr<AlbumManager> album_manager)
     : ServiceFramework{system_, "caps:ss"}, manager{album_manager} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {201, nullptr, "SaveScreenShot"},
-        {202, nullptr, "SaveEditedScreenShot"},
-        {203, C<&IScreenShotService::SaveScreenShotEx0>, "SaveScreenShotEx0"},
-        {204, nullptr, "SaveEditedScreenShotEx0"},
-        {206, C<&IScreenShotService::SaveEditedScreenShotEx1>, "SaveEditedScreenShotEx1"},
-        {208, nullptr, "SaveScreenShotOfMovieEx1"},
-        {1000, nullptr, "Unknown1000"},
+    static const HandlerBinding functions[] = {
+        {203, C<&IScreenShotService::SaveScreenShotEx0>},
+        {206, C<&IScreenShotService::SaveEditedScreenShotEx1>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::capsrv::sf::IAlbumApplicationService, functions);
 }
 
 IScreenShotService::~IScreenShotService() = default;

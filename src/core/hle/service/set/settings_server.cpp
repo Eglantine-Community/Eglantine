@@ -16,6 +16,7 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/set/key_code_map.h"
 #include "core/hle/service/set/settings_server.h"
+#include "core/hle/service/xspe/settings.h"
 
 namespace Service::Set {
 namespace {
@@ -94,29 +95,29 @@ LanguageCode GetLanguageCodeFromIndex(std::size_t index) {
 
 ISettingsServer::ISettingsServer(Core::System& system_) : ServiceFramework{system_, "set"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, C<&ISettingsServer::GetLanguageCode>, "GetLanguageCode"},
-        {1, C<&ISettingsServer::GetAvailableLanguageCodes>, "GetAvailableLanguageCodes"},
-        {2, C<&ISettingsServer::MakeLanguageCode>, "MakeLanguageCode"},
-        {3, C<&ISettingsServer::GetAvailableLanguageCodeCount>, "GetAvailableLanguageCodeCount"},
-        {4, C<&ISettingsServer::GetRegionCode>, "GetRegionCode"},
-        {5, C<&ISettingsServer::GetAvailableLanguageCodes2>, "GetAvailableLanguageCodes2"},
-        {6, C<&ISettingsServer::GetAvailableLanguageCodeCount2>, "GetAvailableLanguageCodeCount2"},
-        {7, C<&ISettingsServer::GetKeyCodeMap>, "GetKeyCodeMap"},
-        {8, C<&ISettingsServer::GetQuestFlag>, "GetQuestFlag"},
-        {9, C<&ISettingsServer::GetKeyCodeMap2>, "GetKeyCodeMap2"},
-        {10, &ISettingsServer::StubReplyZeroed, "GetFirmwareVersionForDebug"},
-        {11, C<&ISettingsServer::GetDeviceNickName>, "GetDeviceNickName"},
-        {12, C<&ISettingsServer::GetKeyCodeMapByPort>, "GetKeyCodeMapByPort"},
-        {13, &ISettingsServer::StubReplyZeroed, "Unknown13"},
-        {14, &ISettingsServer::StubReplyZeroed, "Unknown14"},
-        {15, &ISettingsServer::StubReplyZeroed, "Unknown15"},
-        {16, &ISettingsServer::StubReplyZeroed, "Unknown16"},
-        {17, &ISettingsServer::StubReplyZeroed, "Unknown17"},
+    static const HandlerBinding functions[] = {
+        {0, C<&ISettingsServer::GetLanguageCode>},
+        {1, C<&ISettingsServer::GetAvailableLanguageCodes>},
+        {2, C<&ISettingsServer::MakeLanguageCode>},
+        {3, C<&ISettingsServer::GetAvailableLanguageCodeCount>},
+        {4, C<&ISettingsServer::GetRegionCode>},
+        {5, C<&ISettingsServer::GetAvailableLanguageCodes2>},
+        {6, C<&ISettingsServer::GetAvailableLanguageCodeCount2>},
+        {7, C<&ISettingsServer::GetKeyCodeMap>},
+        {8, C<&ISettingsServer::GetQuestFlag>},
+        {9, C<&ISettingsServer::GetKeyCodeMap2>},
+        {10, &ISettingsServer::StubReplyZeroed},
+        {11, C<&ISettingsServer::GetDeviceNickName>},
+        {12, C<&ISettingsServer::GetKeyCodeMapByPort>},
+        {13, &ISettingsServer::StubReplyZeroed},
+        {14, &ISettingsServer::StubReplyZeroed},
+        {15, &ISettingsServer::StubReplyZeroed},
+        {16, &ISettingsServer::StubReplyZeroed},
+        {17, &ISettingsServer::StubReplyZeroed},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::settings::ISettingsServer, functions);
 }
 
 ISettingsServer::~ISettingsServer() = default;

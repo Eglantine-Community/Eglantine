@@ -9,6 +9,7 @@
 #include "core/hle/service/mm/mm_u.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/sm/sm.h"
+#include "core/hle/service/xspe/mmnv.h"
 
 #include <vector>
 
@@ -51,19 +52,19 @@ class MM_U final : public ServiceFramework<MM_U> {
 public:
     explicit MM_U(Core::System& system_) : ServiceFramework{system_, "mm:u"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &MM_U::InitializeOld, "InitializeOld"},
-            {1, &MM_U::FinalizeOld, "FinalizeOld"},
-            {2, &MM_U::SetAndWaitOld, "SetAndWaitOld"},
-            {3, &MM_U::GetOld, "GetOld"},
-            {4, &MM_U::Initialize, "Initialize"},
-            {5, &MM_U::Finalize, "Finalize"},
-            {6, &MM_U::SetAndWait, "SetAndWait"},
-            {7, &MM_U::Get, "Get"},
+        static const HandlerBinding functions[] = {
+            {0, &MM_U::InitializeOld},
+            {1, &MM_U::FinalizeOld},
+            {2, &MM_U::SetAndWaitOld},
+            {3, &MM_U::GetOld},
+            {4, &MM_U::Initialize},
+            {5, &MM_U::Finalize},
+            {6, &MM_U::SetAndWait},
+            {7, &MM_U::Get},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::mmnv::IRequest, functions);
     }
 
 private:

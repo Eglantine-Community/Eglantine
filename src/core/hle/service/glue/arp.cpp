@@ -14,6 +14,7 @@
 #include "core/hle/service/glue/errors.h"
 #include "core/hle/service/glue/glue_manager.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/xspe/arp.h"
 
 namespace Service::Glue {
 
@@ -36,21 +37,15 @@ std::optional<u64> GetTitleIDForProcessID(Core::System& system, u64 process_id) 
 ARP_R::ARP_R(Core::System& system_, const ARPManager& manager_)
     : ServiceFramework{system_, "arp:r"}, manager{manager_} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &ARP_R::GetApplicationLaunchProperty, "GetApplicationLaunchProperty"},
-        {1, &ARP_R::GetApplicationLaunchPropertyWithApplicationId, "GetApplicationLaunchPropertyWithApplicationId"},
-        {2, &ARP_R::GetApplicationControlProperty, "GetApplicationControlProperty"},
-        {3, &ARP_R::GetApplicationControlPropertyWithApplicationId, "GetApplicationControlPropertyWithApplicationId"},
-        {4, nullptr, "GetApplicationInstanceUnregistrationNotifier"},
-        {5, nullptr, "ListApplicationInstanceId"},
-        {6, nullptr, "GetMicroApplicationInstanceId"},
-        {7, nullptr, "GetApplicationCertificate"},
-        {9998, nullptr, "GetPreomiaApplicationLaunchProperty"},
-        {9999, nullptr, "GetPreomiaApplicationControlProperty"},
+    static const HandlerBinding functions[] = {
+        {0, &ARP_R::GetApplicationLaunchProperty},
+        {1, &ARP_R::GetApplicationLaunchPropertyWithApplicationId},
+        {2, &ARP_R::GetApplicationControlProperty},
+        {3, &ARP_R::GetApplicationControlPropertyWithApplicationId},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::arp::detail::IReader, functions);
 }
 
 ARP_R::~ARP_R() = default;
@@ -166,14 +161,14 @@ public:
     explicit IRegistrar(Core::System& system_, IssuerFn&& issuer)
         : ServiceFramework{system_, "IRegistrar"}, issue_process_id{std::move(issuer)} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IRegistrar::Issue, "Issue"},
-            {1, &IRegistrar::SetApplicationLaunchProperty, "SetApplicationLaunchProperty"},
-            {2, &IRegistrar::SetApplicationControlProperty, "SetApplicationControlProperty"},
+        static const HandlerBinding functions[] = {
+            {0, &IRegistrar::Issue},
+            {1, &IRegistrar::SetApplicationLaunchProperty},
+            {2, &IRegistrar::SetApplicationControlProperty},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::arp::detail::IRegistrar, functions);
     }
 
 private:
@@ -246,14 +241,13 @@ private:
 ARP_W::ARP_W(Core::System& system_, ARPManager& manager_)
     : ServiceFramework{system_, "arp:w"}, manager{manager_} {
     // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &ARP_W::AcquireRegistrar, "AcquireRegistrar"},
-            {1, &ARP_W::UnregisterApplicationInstance , "UnregisterApplicationInstance "},
-            {2, nullptr, "AcquireUpdater"},
+        static const HandlerBinding functions[] = {
+            {0, &ARP_W::AcquireRegistrar},
+            {1, &ARP_W::UnregisterApplicationInstance},
         };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::arp::detail::IWriter, functions);
 }
 
 ARP_W::~ARP_W() = default;

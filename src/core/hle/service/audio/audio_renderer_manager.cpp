@@ -16,6 +16,7 @@
 #include "core/hle/service/audio/audio_renderer_manager.h"
 #include "core/hle/service/audio/errors.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/audio.h"
 
 namespace Service::Audio {
 
@@ -26,16 +27,16 @@ IAudioRendererManager::IAudioRendererManager(Core::System& system_)
     , impl(std::make_shared<AudioCore::Renderer::Manager>(system_))
 {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IAudioRendererManager::OpenAudioRenderer>, "OpenAudioRenderer"},
-        {1, D<&IAudioRendererManager::GetWorkBufferSize>, "GetWorkBufferSize"},
-        {2, D<&IAudioRendererManager::GetAudioDeviceService>, "GetAudioDeviceService"},
-        {3, &IAudioRendererManager::StubReplyInterface, "OpenAudioRendererForManualExecution"},
-        {4, D<&IAudioRendererManager::GetAudioDeviceServiceWithRevisionInfo>, "GetAudioDeviceServiceWithRevisionInfo"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IAudioRendererManager::OpenAudioRenderer>},
+        {1, D<&IAudioRendererManager::GetWorkBufferSize>},
+        {2, D<&IAudioRendererManager::GetAudioDeviceService>},
+        {3, &IAudioRendererManager::StubReplyInterface},
+        {4, D<&IAudioRendererManager::GetAudioDeviceServiceWithRevisionInfo>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::audio::detail::IAudioRendererManager, functions);
 }
 
 IAudioRendererManager::~IAudioRendererManager() = default;

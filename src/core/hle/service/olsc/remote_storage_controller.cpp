@@ -6,47 +6,22 @@
 
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/olsc/remote_storage_controller.h"
+#include "core/hle/service/xspe/olsc.h"
 
 namespace Service::OLSC {
 
 IRemoteStorageController::IRemoteStorageController(Core::System& system_)
     : ServiceFramework{system_, "IRemoteStorageController"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "GetSaveDataArchiveInfoBySaveDataId"},
-        {1, nullptr, "GetSaveDataArchiveInfoByApplicationId"},
-        {3, nullptr, "GetSaveDataArchiveCount"},
-        {6, nullptr, "CleanupSaveDataArchives"},
-        {7, nullptr, "CreateSaveDataArchiveCacheUpdationTask"},
-        {8, nullptr, "CreateSaveDataArchiveCacheUpdationForSpecifiedApplicationTask"},
-        {9, nullptr, "Delete"},
-        {10, nullptr, "GetSeriesInfo"},
-        {11, nullptr, "CreateDeleteDataTask"},
-        {12, nullptr, "DeleteSeriesInfo"},
-        {13, nullptr, "CreateRegisterNotificationTokenTask"},
-        {14, D<&IRemoteStorageController::GetDataNewnessByApplicationId>, "GetDataNewnessByApplicationId"},
-        {15, nullptr, "RegisterUploadSaveDataTransferTaskForAutonomyRegistration"},
-        {16, nullptr, "CreateCleanupToDeleteSaveDataArchiveInfoTask"},
-        {17, nullptr, "ListDataInfo"},
-        {18, D<&IRemoteStorageController::GetDataInfo>, "GetDataInfoV1"},
-        {19, nullptr, "GetDataInfoCacheUpdateNativeHandleHolder"},
-        {20, nullptr, "CreateSaveDataArchiveInfoCacheForSaveDataBackupUpdationTask"},
-        {21, nullptr, "ListSecondarySaves"},
-        {22, D<&IRemoteStorageController::GetSecondarySave>, "GetSecondarySave"},
-        {23, nullptr, "TouchSecondarySave"},
-        {24, nullptr, "GetSecondarySaveDataInfo"},
-        {25, nullptr, "RegisterDownloadSaveDataTransferTaskForAutonomyRegistration"},
-        {26, nullptr, "Unknown26"},
-        {27, D<&IRemoteStorageController::GetDataInfo>, "GetDataInfoV2"},
-        {28, nullptr, "Unknown28"},
-        {29, nullptr, "Unknown29"},
-        {800, nullptr, "Unknown800"},
-        {900, nullptr, "SetLoadedDataMissing"},
-        {901, nullptr, "Unknown901"},
+    static const HandlerBinding functions[] = {
+        {14, D<&IRemoteStorageController::GetDataNewnessByApplicationId>},
+        {18, D<&IRemoteStorageController::GetDataInfo>},
+        {22, D<&IRemoteStorageController::GetSecondarySave>},
+        {27, D<&IRemoteStorageController::GetDataInfo>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::olsc::srv::IRemoteStorageController, functions);
 }
 
 IRemoteStorageController::~IRemoteStorageController() = default;

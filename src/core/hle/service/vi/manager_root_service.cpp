@@ -12,21 +12,17 @@
 #include "core/hle/service/vi/service_creator.h"
 #include "core/hle/service/vi/vi.h"
 #include "core/hle/service/vi/vi_types.h"
+#include "core/hle/service/xspe/visrv.h"
 
 namespace Service::VI {
 
 IManagerRootService::IManagerRootService(Core::System& system_,
                                          std::shared_ptr<Container> container)
     : ServiceFramework{system_, "vi:m"}, m_container{std::move(container)} {
-    static const FunctionInfo functions[] = {
-        {2, C<&IManagerRootService::GetDisplayService>, "GetDisplayService"},
-        {3, nullptr, "GetDisplayServiceWithProxyNameExchange"},
-        {100, nullptr, "PrepareFatal"},
-        {101, nullptr, "ShowFatal"},
-        {102, nullptr, "DrawFatalRectangle"},
-        {103, nullptr, "DrawFatalText32"},
+    static const HandlerBinding functions[] = {
+        {2, C<&IManagerRootService::GetDisplayService>},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::visrv::sf::IManagerRootService, functions);
 }
 
 IManagerRootService::~IManagerRootService() = default;

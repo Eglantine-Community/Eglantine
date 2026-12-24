@@ -6,46 +6,22 @@
 
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ns/dynamic_rights_interface.h"
+#include "core/hle/service/xspe/ns.h"
 
 namespace Service::NS {
 
 IDynamicRightsInterface::IDynamicRightsInterface(Core::System& system_)
     : ServiceFramework{system_, "DynamicRightsInterface"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, nullptr, "RequestApplicationRightsOnServer"},
-        {1, nullptr, "RequestAssignRights"},
-        {4, nullptr, "DeprecatedRequestAssignRightsToResume"},
-        {5, D<&IDynamicRightsInterface::VerifyActivatedRightsOwners>, "VerifyActivatedRightsOwners"},
-        {6, nullptr, "DeprecatedGetApplicationRightsStatus"},
-        {7, nullptr, "RequestPrefetchForDynamicRights"},
-        {8, nullptr, "GetDynamicRightsState"},
-        {9, nullptr, "RequestApplicationRightsOnServerToResume"},
-        {10, nullptr, "RequestAssignRightsToResume"},
-        {11, nullptr, "GetActivatedRightsUsers"},
-        {12, nullptr, "GetApplicationRightsStatus"},
-        {13, D<&IDynamicRightsInterface::GetRunningApplicationStatus>, "GetRunningApplicationStatus"},
-        {14, nullptr, "SelectApplicationLicense"},
-        {15, nullptr, "RequestContentsAuthorizationToken"},
-        {16, nullptr, "QualifyUser"},
-        {17, nullptr, "QualifyUserWithProcessId"},
-        {18, D<&IDynamicRightsInterface::NotifyApplicationRightsCheckStart>, "NotifyApplicationRightsCheckStart"},
-        {19, nullptr, "UpdateUserList"},
-        {20, nullptr, "IsRightsLostUser"},
-        {21, nullptr, "SetRequiredAddOnContentsOnContentsAvailabilityTransition"},
-        {22, nullptr, "GetLimitedApplicationLicense"},
-        {23, nullptr, "GetLimitedApplicationLicenseUpgradableEvent"},
-        {24, nullptr, "NotifyLimitedApplicationLicenseUpgradableEventForDebug"},
-        {25, nullptr, "RequestProceedDynamicRightsState"},
-        {26, D<&IDynamicRightsInterface::HasAccountRestrictedRightsInRunningApplications>, "HasAccountRestrictedRightsInRunningApplications"},
-        {27, nullptr, "Unknown27"},
-        {28, nullptr, "Unknown28"},
-        {29, nullptr, "Unknown29"},
-        {30, nullptr, "Unknown30"},
+    static const HandlerBinding functions[] = {
+        {5, D<&IDynamicRightsInterface::VerifyActivatedRightsOwners>},
+        {13, D<&IDynamicRightsInterface::GetRunningApplicationStatus>},
+        {18, D<&IDynamicRightsInterface::NotifyApplicationRightsCheckStart>},
+        {26, D<&IDynamicRightsInterface::HasAccountRestrictedRightsInRunningApplications>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::ns::detail::IDynamicRightsInterface, functions);
 }
 
 IDynamicRightsInterface::~IDynamicRightsInterface() = default;

@@ -8,19 +8,20 @@
 #include "core/hle/service/am/library_applet_storage.h"
 #include "core/hle/service/am/service/storage_accessor.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
 IStorageAccessor::IStorageAccessor(Core::System& system_,
                                    std::shared_ptr<LibraryAppletStorage> impl)
     : ServiceFramework{system_, "IStorageAccessor"}, m_impl{std::move(impl)} {
-    static const FunctionInfo functions[] = {
-        {0, D<&IStorageAccessor::GetSize>, "GetSize"},
-        {10, D<&IStorageAccessor::Write>, "Write"},
-        {11, D<&IStorageAccessor::Read>, "Read"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IStorageAccessor::GetSize>},
+        {10, D<&IStorageAccessor::Write>},
+        {11, D<&IStorageAccessor::Read>},
     };
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IStorageAccessor, functions);
 }
 
 IStorageAccessor::~IStorageAccessor() = default;
@@ -44,12 +45,12 @@ Result IStorageAccessor::Read(OutBuffer<BufferAttr_HipcAutoSelect> out_buffer, s
 ITransferStorageAccessor::ITransferStorageAccessor(Core::System& system_,
                                                    std::shared_ptr<LibraryAppletStorage> impl)
     : ServiceFramework{system_, "ITransferStorageAccessor"}, m_impl{std::move(impl)} {
-    static const FunctionInfo functions[] = {
-        {0, D<&ITransferStorageAccessor::GetSize>, "GetSize"},
-        {1, D<&ITransferStorageAccessor::GetHandle>, "GetHandle"},
+    static const HandlerBinding functions[] = {
+        {0, D<&ITransferStorageAccessor::GetSize>},
+        {1, D<&ITransferStorageAccessor::GetHandle>},
     };
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::ITransferStorageAccessor, functions);
 }
 
 ITransferStorageAccessor::~ITransferStorageAccessor() = default;

@@ -31,6 +31,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/sm/sm.h"
 #include "core/hle/service/sm/sm_controller.h"
+#include "core/hle/service/xspe/sm.h"
 
 namespace Service::SM {
 
@@ -316,37 +317,19 @@ SM::SM(ServiceManager& service_manager_, Core::System& system_)
     , service_manager{service_manager_}
     , kernel{system_.Kernel()}
 {
-    RegisterHandlers({
-        {0, &SM::Initialize, "Initialize"},
-        {1, &SM::GetServiceCmif, "GetService"},
-        {2, &SM::RegisterServiceCmif, "RegisterService"},
-        {3, &SM::UnregisterService, "UnregisterService"},
-        {4, nullptr, "DetachClient"},
-        {65000, nullptr, "AtmosphereInstallMitm"},
-        {65001, nullptr, "AtmosphereUninstallMitm"},
-        {65002, nullptr, "Deprecated_AtmosphereAssociatePidTidForMitm"},
-        {65003, nullptr, "AtmosphereAcknowledgeMitmSession"},
-        {65004, nullptr, "AtmosphereHasMitm"},
-        {65005, nullptr, "AtmosphereWaitMitm"},
-        {65006, nullptr, "AtmosphereDeclareFutureMitm"},
-        {65100, &SM::AtmosphereHasService, "AtmosphereHasService"},
-        {65101, nullptr, "AtmosphereWaitService"},
+    RegisterHandlers(Xspe::nn::sm::detail::IUserInterface, {
+        {0, &SM::Initialize},
+        {1, &SM::GetServiceCmif},
+        {2, &SM::RegisterServiceCmif},
+        {3, &SM::UnregisterService},
+        {65100, &SM::AtmosphereHasService},
     });
-    RegisterHandlersTipc({
-        {0, &SM::Initialize, "Initialize"},
-        {1, &SM::GetServiceTipc, "GetService"},
-        {2, &SM::RegisterServiceTipc, "RegisterService"},
-        {3, &SM::UnregisterService, "UnregisterService"},
-        {4, nullptr, "DetachClient"},
-        {65000, nullptr, "AtmosphereInstallMitm"},
-        {65001, nullptr, "AtmosphereUninstallMitm"},
-        {65002, nullptr, "Deprecated_AtmosphereAssociatePidTidForMitm"},
-        {65003, nullptr, "AtmosphereAcknowledgeMitmSession"},
-        {65004, nullptr, "AtmosphereHasMitm"},
-        {65005, nullptr, "AtmosphereWaitMitm"},
-        {65006, nullptr, "AtmosphereDeclareFutureMitm"},
-        {65100, &SM::AtmosphereHasService, "AtmosphereHasService"},
-        {65101, nullptr, "AtmosphereWaitService"},
+    RegisterHandlersTipc(Xspe::nn::sm::detail::IUserInterface, {
+        {0, &SM::Initialize},
+        {1, &SM::GetServiceTipc},
+        {2, &SM::RegisterServiceTipc},
+        {3, &SM::UnregisterService},
+        {65100, &SM::AtmosphereHasService},
     });
 }
 

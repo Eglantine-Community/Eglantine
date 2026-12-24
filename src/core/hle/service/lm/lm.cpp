@@ -18,6 +18,7 @@
 #include "core/hle/service/lm/lm.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/lm.h"
 
 namespace Service::LM {
 enum class LogSeverity : u8 {
@@ -90,14 +91,14 @@ DECLARE_ENUM_FLAG_OPERATORS(LogPacketFlags);
 class ILogger final : public ServiceFramework<ILogger> {
 public:
     explicit ILogger(Core::System& system_) : ServiceFramework{system_, "ILogger"} {
-        static const FunctionInfo functions[] = {
-            {0, &ILogger::Log, "Log"},
-            {1, &ILogger::SetDestination, "SetDestination"},
-            {2, &ILogger::StubReplyZeroed, "TransmitHashedLog"},
-            {3, &ILogger::StubReplyZeroed, "DevNotify"},
-            {11, &ILogger::StubReplyInterface, "Unknown11"},
+        static const HandlerBinding functions[] = {
+            {0, &ILogger::Log},
+            {1, &ILogger::SetDestination},
+            {2, &ILogger::StubReplyZeroed},
+            {3, &ILogger::StubReplyZeroed},
+            {11, &ILogger::StubReplyInterface},
         };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::lm::ILogger, functions);
     }
 
 private:
@@ -339,12 +340,12 @@ class LM final : public ServiceFramework<LM> {
 public:
     explicit LM(Core::System& system_) : ServiceFramework{system_, "lm"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &LM::OpenLogger, "OpenLogger"},
+        static const HandlerBinding functions[] = {
+            {0, &LM::OpenLogger},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::lm::ILogService, functions);
     }
 
 private:
@@ -362,13 +363,7 @@ public:
     explicit LM_GET(Core::System& system_)
         : ServiceFramework{system_, "lm:get"}
     {
-        static const FunctionInfo functions[] = {
-            {0, nullptr, "StartLogging"},
-            {1, nullptr, "StopLogging"},
-            {2, nullptr, "GetLog"},
-            {100, nullptr, "CreateDevNotificationReceiver"},
-        };
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::lm::ILogGetter);
     }
 };
 

@@ -17,6 +17,7 @@
 #include "core/hle/service/am/service/library_applet_accessor.h"
 #include "core/hle/service/am/service/storage.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
@@ -58,35 +59,35 @@ ILibraryAppletAccessor::ILibraryAppletAccessor(Core::System& system_,
     : ServiceFramework{system_, "ILibraryAppletAccessor"}, m_broker{std::move(broker)},
       m_applet{std::move(applet)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&ILibraryAppletAccessor::GetAppletStateChangedEvent>, "GetAppletStateChangedEvent"},
-        {1, D<&ILibraryAppletAccessor::IsCompleted>, "IsCompleted"},
-        {10, D<&ILibraryAppletAccessor::Start>, "Start"},
-        {20, D<&ILibraryAppletAccessor::RequestExit>, "RequestExit"},
-        {25, D<&ILibraryAppletAccessor::Terminate>, "Terminate"},
-        {30, D<&ILibraryAppletAccessor::GetResult>, "GetResult"},
-        {50, &ILibraryAppletAccessor::StubReplyZeroed, "SetOutOfFocusApplicationSuspendingEnabled"},
-        {60, D<&ILibraryAppletAccessor::PresetLibraryAppletGpuTimeSliceZero>, "PresetLibraryAppletGpuTimeSliceZero"},
-        {70, &ILibraryAppletAccessor::StubReplyZeroed, "Unknown70"},
-        {80, &ILibraryAppletAccessor::StubReplyZeroed, "RequestForLibraryAppletToGetForeground"},
-        {81, &ILibraryAppletAccessor::StubReplyInterface, "GetCurrentChildLibraryApplet"},
-        {90, D<&ILibraryAppletAccessor::Unknown90>, "Unknown90"},
-        {100, D<&ILibraryAppletAccessor::PushInData>, "PushInData"},
-        {101, D<&ILibraryAppletAccessor::PopOutData>, "PopOutData"},
-        {102, &ILibraryAppletAccessor::StubReplyZeroed, "PushExtraStorage"},
-        {103, D<&ILibraryAppletAccessor::PushInteractiveInData>, "PushInteractiveInData"},
-        {104, D<&ILibraryAppletAccessor::PopInteractiveOutData>, "PopInteractiveOutData"},
-        {105, D<&ILibraryAppletAccessor::GetPopOutDataEvent>, "GetPopOutDataEvent"},
-        {106, D<&ILibraryAppletAccessor::GetPopInteractiveOutDataEvent>, "GetPopInteractiveOutDataEvent"},
-        {110, &ILibraryAppletAccessor::StubReplyZeroed, "NeedsToExitProcess"},
-        {120, D<&ILibraryAppletAccessor::GetLibraryAppletInfo>, "GetLibraryAppletInfo"},
-        {150, &ILibraryAppletAccessor::StubReplyZeroed, "RequestForAppletToGetForeground"},
-        {160, D<&ILibraryAppletAccessor::GetIndirectLayerConsumerHandle>, "GetIndirectLayerConsumerHandle"},
-        {170, D<&ILibraryAppletAccessor::Unknown170>, "Unknown170"},
+    static const HandlerBinding functions[] = {
+        {0, D<&ILibraryAppletAccessor::GetAppletStateChangedEvent>},
+        {1, D<&ILibraryAppletAccessor::IsCompleted>},
+        {10, D<&ILibraryAppletAccessor::Start>},
+        {20, D<&ILibraryAppletAccessor::RequestExit>},
+        {25, D<&ILibraryAppletAccessor::Terminate>},
+        {30, D<&ILibraryAppletAccessor::GetResult>},
+        {50, &ILibraryAppletAccessor::StubReplyZeroed},
+        {60, D<&ILibraryAppletAccessor::PresetLibraryAppletGpuTimeSliceZero>},
+        {70, &ILibraryAppletAccessor::StubReplyZeroed},
+        {80, &ILibraryAppletAccessor::StubReplyZeroed},
+        {81, &ILibraryAppletAccessor::StubReplyInterface},
+        {90, D<&ILibraryAppletAccessor::Unknown90>},
+        {100, D<&ILibraryAppletAccessor::PushInData>},
+        {101, D<&ILibraryAppletAccessor::PopOutData>},
+        {102, &ILibraryAppletAccessor::StubReplyZeroed},
+        {103, D<&ILibraryAppletAccessor::PushInteractiveInData>},
+        {104, D<&ILibraryAppletAccessor::PopInteractiveOutData>},
+        {105, D<&ILibraryAppletAccessor::GetPopOutDataEvent>},
+        {106, D<&ILibraryAppletAccessor::GetPopInteractiveOutDataEvent>},
+        {110, &ILibraryAppletAccessor::StubReplyZeroed},
+        {120, D<&ILibraryAppletAccessor::GetLibraryAppletInfo>},
+        {150, &ILibraryAppletAccessor::StubReplyZeroed},
+        {160, D<&ILibraryAppletAccessor::GetIndirectLayerConsumerHandle>},
+        {170, D<&ILibraryAppletAccessor::Unknown170>},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::ILibraryAppletAccessor, functions);
 }
 
 ILibraryAppletAccessor::~ILibraryAppletAccessor() = default;

@@ -9,6 +9,7 @@
 #include "core/hle/service/nfp/nfp.h"
 #include "core/hle/service/nfp/nfp_interface.h"
 #include "core/hle/service/server_manager.h"
+#include "core/hle/service/xspe/nfp.h"
 
 namespace Service::NFP {
 
@@ -16,37 +17,37 @@ class IUser final : public Interface {
 public:
     explicit IUser(Core::System& system_) : Interface(system_, "NFP:IUser") {
         // clang-format off
-        static const FunctionInfoTyped<IUser> functions[] = {
-            {0, &IUser::Initialize, "Initialize"},
-            {1, &IUser::Finalize, "Finalize"},
-            {2, &IUser::ListDevices, "ListDevices"},
-            {3, &IUser::StartDetection, "StartDetection"},
-            {4, &IUser::StopDetection, "StopDetection"},
-            {5, &IUser::Mount, "Mount"},
-            {6, &IUser::Unmount, "Unmount"},
-            {7, &IUser::OpenApplicationArea, "OpenApplicationArea"},
-            {8, &IUser::GetApplicationArea, "GetApplicationArea"},
-            {9, &IUser::SetApplicationArea, "SetApplicationArea"},
-            {10, &IUser::Flush, "Flush"},
-            {11, &IUser::Restore, "Restore"},
-            {12, &IUser::CreateApplicationArea, "CreateApplicationArea"},
-            {13, &IUser::GetTagInfo, "GetTagInfo"},
-            {14, &IUser::GetRegisterInfo, "GetRegisterInfo"},
-            {15, &IUser::GetCommonInfo, "GetCommonInfo"},
-            {16, &IUser::GetModelInfo, "GetModelInfo"},
-            {17, &IUser::AttachActivateEvent, "AttachActivateEvent"},
-            {18, &IUser::AttachDeactivateEvent, "AttachDeactivateEvent"},
-            {19, &IUser::GetState, "GetState"},
-            {20, &IUser::GetDeviceState, "GetDeviceState"},
-            {21, &IUser::GetNpadId, "GetNpadId"},
-            {22, &IUser::GetApplicationAreaSize, "GetApplicationAreaSize"},
-            {23, &IUser::AttachAvailabilityChangeEvent, "AttachAvailabilityChangeEvent"},
-            {24, &IUser::RecreateApplicationArea, "RecreateApplicationArea"},
-            {25, &IUser::StartDetection, "StartDetectionWithFilter"},
+        static const HandlerBindingTyped<IUser> functions[] = {
+            {0, &IUser::Initialize},
+            {1, &IUser::Finalize},
+            {2, &IUser::ListDevices},
+            {3, &IUser::StartDetection},
+            {4, &IUser::StopDetection},
+            {5, &IUser::Mount},
+            {6, &IUser::Unmount},
+            {7, &IUser::OpenApplicationArea},
+            {8, &IUser::GetApplicationArea},
+            {9, &IUser::SetApplicationArea},
+            {10, &IUser::Flush},
+            {11, &IUser::Restore},
+            {12, &IUser::CreateApplicationArea},
+            {13, &IUser::GetTagInfo},
+            {14, &IUser::GetRegisterInfo},
+            {15, &IUser::GetCommonInfo},
+            {16, &IUser::GetModelInfo},
+            {17, &IUser::AttachActivateEvent},
+            {18, &IUser::AttachDeactivateEvent},
+            {19, &IUser::GetState},
+            {20, &IUser::GetDeviceState},
+            {21, &IUser::GetNpadId},
+            {22, &IUser::GetApplicationAreaSize},
+            {23, &IUser::AttachAvailabilityChangeEvent},
+            {24, &IUser::RecreateApplicationArea},
+            {25, &IUser::StartDetection},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nfp::detail::IUser, functions);
     }
 };
 
@@ -54,39 +55,39 @@ class ISystem final : public Interface {
 public:
     explicit ISystem(Core::System& system_) : Interface(system_, "NFP:ISystem") {
         // clang-format off
-        static const FunctionInfoTyped<ISystem> functions[] = {
-            {0, &ISystem::InitializeSystem, "InitializeSystem"},
-            {1, &ISystem::FinalizeSystem, "FinalizeSystem"},
-            {2, &ISystem::ListDevices, "ListDevices"},
-            {3, &ISystem::StartDetection, "StartDetection"},
-            {4, &ISystem::StopDetection, "StopDetection"},
-            {5, &ISystem::Mount, "Mount"},
-            {6, &ISystem::Unmount, "Unmount"},
-            {10, &ISystem::Flush, "Flush"},
-            {11, &ISystem::Restore, "Restore"},
-            {12, &ISystem::CreateApplicationArea, "CreateApplicationArea"},
-            {13, &ISystem::GetTagInfo, "GetTagInfo"},
-            {14, &ISystem::GetRegisterInfo, "GetRegisterInfo"},
-            {15, &ISystem::GetCommonInfo, "GetCommonInfo"},
-            {16, &ISystem::GetModelInfo, "GetModelInfo"},
-            {17, &ISystem::AttachActivateEvent, "AttachActivateEvent"},
-            {18, &ISystem::AttachDeactivateEvent, "AttachDeactivateEvent"},
-            {19, &ISystem::GetState, "GetState"},
-            {20, &ISystem::GetDeviceState, "GetDeviceState"},
-            {21, &ISystem::GetNpadId, "GetNpadId"},
-            {23, &ISystem::AttachAvailabilityChangeEvent, "AttachAvailabilityChangeEvent"},
-            {25, &ISystem::StartDetection, "StartDetectionWithFilter"},
-            {100, &ISystem::Format, "Format"},
-            {101, &ISystem::GetAdminInfo, "GetAdminInfo"},
-            {102, &ISystem::GetRegisterInfoPrivate, "GetRegisterInfoPrivate"},
-            {103, &ISystem::SetRegisterInfoPrivate, "SetRegisterInfoPrivate"},
-            {104, &ISystem::DeleteRegisterInfo, "DeleteRegisterInfo"},
-            {105, &ISystem::DeleteApplicationArea, "DeleteApplicationArea"},
-            {106, &ISystem::ExistsApplicationArea, "ExistsApplicationArea"},
+        static const HandlerBindingTyped<ISystem> functions[] = {
+            {0, &ISystem::InitializeSystem},
+            {1, &ISystem::FinalizeSystem},
+            {2, &ISystem::ListDevices},
+            {3, &ISystem::StartDetection},
+            {4, &ISystem::StopDetection},
+            {5, &ISystem::Mount},
+            {6, &ISystem::Unmount},
+            {10, &ISystem::Flush},
+            {11, &ISystem::Restore},
+            {12, &ISystem::CreateApplicationArea},
+            {13, &ISystem::GetTagInfo},
+            {14, &ISystem::GetRegisterInfo},
+            {15, &ISystem::GetCommonInfo},
+            {16, &ISystem::GetModelInfo},
+            {17, &ISystem::AttachActivateEvent},
+            {18, &ISystem::AttachDeactivateEvent},
+            {19, &ISystem::GetState},
+            {20, &ISystem::GetDeviceState},
+            {21, &ISystem::GetNpadId},
+            {23, &ISystem::AttachAvailabilityChangeEvent},
+            {25, &ISystem::StartDetection},
+            {100, &ISystem::Format},
+            {101, &ISystem::GetAdminInfo},
+            {102, &ISystem::GetRegisterInfoPrivate},
+            {103, &ISystem::SetRegisterInfoPrivate},
+            {104, &ISystem::DeleteRegisterInfo},
+            {105, &ISystem::DeleteApplicationArea},
+            {106, &ISystem::ExistsApplicationArea},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nfp::detail::ISystem, functions);
     }
 };
 
@@ -94,51 +95,51 @@ class IDebug final : public Interface {
 public:
     explicit IDebug(Core::System& system_) : Interface(system_, "NFP:IDebug") {
         // clang-format off
-        static const FunctionInfoTyped<IDebug> functions[] = {
-            {0, &IDebug::InitializeDebug, "InitializeDebug"},
-            {1, &IDebug::FinalizeDebug, "FinalizeDebug"},
-            {2, &IDebug::ListDevices, "ListDevices"},
-            {3, &IDebug::StartDetection, "StartDetection"},
-            {4, &IDebug::StopDetection, "StopDetection"},
-            {5, &IDebug::Mount, "Mount"},
-            {6, &IDebug::Unmount, "Unmount"},
-            {7, &IDebug::OpenApplicationArea, "OpenApplicationArea"},
-            {8, &IDebug::GetApplicationArea, "GetApplicationArea"},
-            {9, &IDebug::SetApplicationArea, "SetApplicationArea"},
-            {10, &IDebug::Flush, "Flush"},
-            {11, &IDebug::Restore, "Restore"},
-            {12, &IDebug::CreateApplicationArea, "CreateApplicationArea"},
-            {13, &IDebug::GetTagInfo, "GetTagInfo"},
-            {14, &IDebug::GetRegisterInfo, "GetRegisterInfo"},
-            {15, &IDebug::GetCommonInfo, "GetCommonInfo"},
-            {16, &IDebug::GetModelInfo, "GetModelInfo"},
-            {17, &IDebug::AttachActivateEvent, "AttachActivateEvent"},
-            {18, &IDebug::AttachDeactivateEvent, "AttachDeactivateEvent"},
-            {19, &IDebug::GetState, "GetState"},
-            {20, &IDebug::GetDeviceState, "GetDeviceState"},
-            {21, &IDebug::GetNpadId, "GetNpadId"},
-            {22, &IDebug::GetApplicationAreaSize, "GetApplicationAreaSize"},
-            {23, &IDebug::AttachAvailabilityChangeEvent, "AttachAvailabilityChangeEvent"},
-            {24, &IDebug::RecreateApplicationArea, "RecreateApplicationArea"},
-            {25, &IDebug::StartDetection, "StartDetectionWithFilter"},
-            {100, &IDebug::Format, "Format"},
-            {101, &IDebug::GetAdminInfo, "GetAdminInfo"},
-            {102, &IDebug::GetRegisterInfoPrivate, "GetRegisterInfoPrivate"},
-            {103, &IDebug::SetRegisterInfoPrivate, "SetRegisterInfoPrivate"},
-            {104, &IDebug::DeleteRegisterInfo, "DeleteRegisterInfo"},
-            {105, &IDebug::DeleteApplicationArea, "DeleteApplicationArea"},
-            {106, &IDebug::ExistsApplicationArea, "ExistsApplicationArea"},
-            {200, &IDebug::GetAll, "GetAll"},
-            {201, &IDebug::SetAll, "SetAll"},
-            {202, &IDebug::FlushDebug, "FlushDebug"},
-            {203, &IDebug::BreakTag, "BreakTag"},
-            {204, &IDebug::ReadBackupData, "ReadBackupData"},
-            {205, &IDebug::WriteBackupData, "WriteBackupData"},
-            {206, &IDebug::WriteNtf, "WriteNtf"},
+        static const HandlerBindingTyped<IDebug> functions[] = {
+            {0, &IDebug::InitializeDebug},
+            {1, &IDebug::FinalizeDebug},
+            {2, &IDebug::ListDevices},
+            {3, &IDebug::StartDetection},
+            {4, &IDebug::StopDetection},
+            {5, &IDebug::Mount},
+            {6, &IDebug::Unmount},
+            {7, &IDebug::OpenApplicationArea},
+            {8, &IDebug::GetApplicationArea},
+            {9, &IDebug::SetApplicationArea},
+            {10, &IDebug::Flush},
+            {11, &IDebug::Restore},
+            {12, &IDebug::CreateApplicationArea},
+            {13, &IDebug::GetTagInfo},
+            {14, &IDebug::GetRegisterInfo},
+            {15, &IDebug::GetCommonInfo},
+            {16, &IDebug::GetModelInfo},
+            {17, &IDebug::AttachActivateEvent},
+            {18, &IDebug::AttachDeactivateEvent},
+            {19, &IDebug::GetState},
+            {20, &IDebug::GetDeviceState},
+            {21, &IDebug::GetNpadId},
+            {22, &IDebug::GetApplicationAreaSize},
+            {23, &IDebug::AttachAvailabilityChangeEvent},
+            {24, &IDebug::RecreateApplicationArea},
+            {25, &IDebug::StartDetection},
+            {100, &IDebug::Format},
+            {101, &IDebug::GetAdminInfo},
+            {102, &IDebug::GetRegisterInfoPrivate},
+            {103, &IDebug::SetRegisterInfoPrivate},
+            {104, &IDebug::DeleteRegisterInfo},
+            {105, &IDebug::DeleteApplicationArea},
+            {106, &IDebug::ExistsApplicationArea},
+            {200, &IDebug::GetAll},
+            {201, &IDebug::SetAll},
+            {202, &IDebug::FlushDebug},
+            {203, &IDebug::BreakTag},
+            {204, &IDebug::ReadBackupData},
+            {205, &IDebug::WriteBackupData},
+            {206, &IDebug::WriteNtf},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nfp::detail::IDebug, functions);
     }
 };
 
@@ -146,12 +147,12 @@ class IUserManager final : public ServiceFramework<IUserManager> {
 public:
     explicit IUserManager(Core::System& system_) : ServiceFramework{system_, "nfp:user"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IUserManager::CreateUserInterface, "CreateUserInterface"},
+        static const HandlerBinding functions[] = {
+            {0, &IUserManager::CreateUserInterface},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nfp::detail::IUserManager, functions);
     }
 
 private:
@@ -168,12 +169,12 @@ class ISystemManager final : public ServiceFramework<ISystemManager> {
 public:
     explicit ISystemManager(Core::System& system_) : ServiceFramework{system_, "nfp:sys"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &ISystemManager::CreateSystemInterface, "CreateSystemInterface"},
+        static const HandlerBinding functions[] = {
+            {0, &ISystemManager::CreateSystemInterface},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nfp::detail::ISystemManager, functions);
     }
 
 private:
@@ -190,12 +191,12 @@ class IDebugManager final : public ServiceFramework<IDebugManager> {
 public:
     explicit IDebugManager(Core::System& system_) : ServiceFramework{system_, "nfp:dbg"} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {0, &IDebugManager::CreateDebugInterface, "CreateDebugInterface"},
+        static const HandlerBinding functions[] = {
+            {0, &IDebugManager::CreateDebugInterface},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::nfp::detail::IDebugManager, functions);
     }
 
 private:

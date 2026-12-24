@@ -16,6 +16,7 @@
 #include "core/hle/service/psc/time/time_zone_service.h"
 #include "core/hle/service/set/system_settings_server.h"
 #include "core/hle/service/sm/sm.h"
+#include "core/hle/service/xspe/timesrv.h"
 
 namespace Service::Glue::Time {
 
@@ -31,24 +32,24 @@ TimeZoneService::TimeZoneService(
     , m_time_zone_binary{time_zone_binary}
 {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0,   D<&TimeZoneService::GetDeviceLocationName>, "GetDeviceLocationName"},
-        {1,   D<&TimeZoneService::SetDeviceLocationName>, "SetDeviceLocationName"},
-        {2,   D<&TimeZoneService::GetTotalLocationNameCount>, "GetTotalLocationNameCount"},
-        {3,   D<&TimeZoneService::LoadLocationNameList>, "LoadLocationNameList"},
-        {4,   D<&TimeZoneService::LoadTimeZoneRule>, "LoadTimeZoneRule"},
-        {5,   D<&TimeZoneService::GetTimeZoneRuleVersion>, "GetTimeZoneRuleVersion"},
-        {6,   D<&TimeZoneService::GetDeviceLocationNameAndUpdatedTime>, "GetDeviceLocationNameAndUpdatedTime"},
-        {7,   D<&TimeZoneService::SetDeviceLocationNameWithTimeZoneRule>, "SetDeviceLocationNameWithTimeZoneRule"},
-        {8,   D<&TimeZoneService::ParseTimeZoneBinary>, "ParseTimeZoneBinary"},
-        {20,  D<&TimeZoneService::GetDeviceLocationNameOperationEventReadableHandle>, "GetDeviceLocationNameOperationEventReadableHandle"},
-        {100, D<&TimeZoneService::ToCalendarTime>, "ToCalendarTime"},
-        {101, D<&TimeZoneService::ToCalendarTimeWithMyRule>, "ToCalendarTimeWithMyRule"},
-        {201, D<&TimeZoneService::ToPosixTime>, "ToPosixTime"},
-        {202, D<&TimeZoneService::ToPosixTimeWithMyRule>, "ToPosixTimeWithMyRule"},
+    static const HandlerBinding functions[] = {
+        {0, D<&TimeZoneService::GetDeviceLocationName>},
+        {1, D<&TimeZoneService::SetDeviceLocationName>},
+        {2, D<&TimeZoneService::GetTotalLocationNameCount>},
+        {3, D<&TimeZoneService::LoadLocationNameList>},
+        {4, D<&TimeZoneService::LoadTimeZoneRule>},
+        {5, D<&TimeZoneService::GetTimeZoneRuleVersion>},
+        {6, D<&TimeZoneService::GetDeviceLocationNameAndUpdatedTime>},
+        {7, D<&TimeZoneService::SetDeviceLocationNameWithTimeZoneRule>},
+        {8, D<&TimeZoneService::ParseTimeZoneBinary>},
+        {20, D<&TimeZoneService::GetDeviceLocationNameOperationEventReadableHandle>},
+        {100, D<&TimeZoneService::ToCalendarTime>},
+        {101, D<&TimeZoneService::ToCalendarTimeWithMyRule>},
+        {201, D<&TimeZoneService::ToPosixTime>},
+        {202, D<&TimeZoneService::ToPosixTimeWithMyRule>},
     };
     // clang-format on
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::timesrv::detail::service::ITimeZoneService, functions);
 
     m_set_sys = system.ServiceManager().GetService<Service::Set::ISystemSettingsServer>("set:sys", true);
 }

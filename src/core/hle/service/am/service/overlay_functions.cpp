@@ -6,36 +6,25 @@
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/am/applet_manager.h"
 #include "core/hle/service/am/window_system.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
     IOverlayFunctions::IOverlayFunctions(Core::System &system_, std::shared_ptr<Applet> applet)
         : ServiceFramework{system_, "IOverlayFunctions"}, m_applet{std::move(applet)} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IOverlayFunctions::BeginToWatchShortHomeButtonMessage>, "BeginToWatchShortHomeButtonMessage"},
-        {1, D<&IOverlayFunctions::EndToWatchShortHomeButtonMessage>, "EndToWatchShortHomeButtonMessage"},
-        {2, D<&IOverlayFunctions::GetApplicationIdForLogo>, "GetApplicationIdForLogo"},
-        {3, nullptr, "SetGpuTimeSliceBoost"},
-        {4, D<&IOverlayFunctions::SetAutoSleepTimeAndDimmingTimeEnabled>, "SetAutoSleepTimeAndDimmingTimeEnabled"},
-        {5, nullptr, "TerminateApplicationAndSetReason"},
-        {6, nullptr, "SetScreenShotPermissionGlobally"},
-        {10, nullptr, "StartShutdownSequenceForOverlay"},
-        {11, nullptr, "StartRebootSequenceForOverlay"},
-        {20, D<&IOverlayFunctions::SetHandlingHomeButtonShortPressedEnabled>, "SetHandlingHomeButtonShortPressedEnabled"},
-        {21, D<&IOverlayFunctions::SetHandlingTouchScreenInputEnabled>, "SetHandlingTouchScreenInputEnabled"},
-        {30, nullptr, "SetHealthWarningShowingState"},
-        {31, D<&IOverlayFunctions::IsHealthWarningRequired>, "IsHealthWarningRequired"},
-        {40, nullptr, "GetApplicationNintendoLogo"},
-        {41, nullptr, "GetApplicationStartupMovie"},
-        {50, nullptr, "SetGpuTimeSliceBoostForApplication"},
-        {60, nullptr, "Unknown60"},
-        {70, D<&IOverlayFunctions::Unknown70>, "Unknown70"},
-        {90, nullptr, "SetRequiresGpuResourceUse"},
-        {101, nullptr, "BeginToObserveHidInputForDevelop"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IOverlayFunctions::BeginToWatchShortHomeButtonMessage>},
+        {1, D<&IOverlayFunctions::EndToWatchShortHomeButtonMessage>},
+        {2, D<&IOverlayFunctions::GetApplicationIdForLogo>},
+        {4, D<&IOverlayFunctions::SetAutoSleepTimeAndDimmingTimeEnabled>},
+        {20, D<&IOverlayFunctions::SetHandlingHomeButtonShortPressedEnabled>},
+        {21, D<&IOverlayFunctions::SetHandlingTouchScreenInputEnabled>},
+        {31, D<&IOverlayFunctions::IsHealthWarningRequired>},
+        {70, D<&IOverlayFunctions::Unknown70>},
     };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::am::service::IOverlayFunctions, functions);
     }
 
     IOverlayFunctions::~IOverlayFunctions() = default;

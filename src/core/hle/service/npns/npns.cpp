@@ -12,6 +12,7 @@
 #include "core/hle/service/npns/npns.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/npns.h"
 
 namespace Service::NPNS {
 
@@ -21,77 +22,17 @@ public:
         : ServiceFramework{system_, "npns:s"}, service_context{system, "npns:s"},
           get_receive_event{service_context}, get_request_change_state_cancel_event{service_context} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {1, nullptr, "ListenAll"},
-            {2, C<&INpnsSystem::ListenTo>, "ListenTo"},
-            {3, nullptr, "Receive"},
-            {4, nullptr, "ReceiveRaw"},
-            {5, C<&INpnsSystem::GetReceiveEvent>, "GetReceiveEvent"},
-            {6, nullptr, "ListenUndelivered"},
-            {7, nullptr, "GetStateChangeEvent"},
-            {8, C<&INpnsSystem::ListenToByName>, "ListenToByName"},
-            {11, nullptr, "SubscribeTopic"},
-            {12, nullptr, "UnsubscribeTopic"},
-            {13, nullptr, "QueryIsTopicExist"},
-            {14, nullptr, "SubscribeTopicByAccount"},
-            {15, nullptr, "UnsubscribeTopicByAccount"},
-            {16, nullptr, "DownloadSubscriptionList"},
-            {21, nullptr, "CreateToken"},
-            {22, nullptr, "CreateTokenWithApplicationId"},
-            {23, nullptr, "DestroyToken"},
-            {24, nullptr, "DestroyTokenWithApplicationId"},
-            {25, nullptr, "QueryIsTokenValid"},
-            {26, nullptr, "ListenToMyApplicationId"},
-            {27, nullptr, "DestroyTokenAll"},
-            {28, nullptr, "CreateTokenWithName"},
-            {29, nullptr, "DestroyTokenWithName"},
-            {31, nullptr, "UploadTokenToBaaS"},
-            {32, nullptr, "DestroyTokenForBaaS"},
-            {33, nullptr, "CreateTokenForBaaS"},
-            {34, nullptr, "SetBaaSDeviceAccountIdList"},
-            {35, nullptr, "LinkNsaId"},
-            {36, nullptr, "UnlinkNsaId"},
-            {37, nullptr, "RelinkNsaId"},
-            {40, nullptr, "GetNetworkServiceAccountIdTokenRequestEvent"},
-            {41, nullptr, "TryPopNetworkServiceAccountIdTokenRequestUid"},
-            {42, nullptr, "SetNetworkServiceAccountIdTokenSuccess"},
-            {43, nullptr, "SetNetworkServiceAccountIdTokenFailure"},
-            {44, nullptr, "SetUidList"},
-            {45, nullptr, "PutDigitalTwinKeyValue"},
-            {51, nullptr, "DeleteDigitalTwinKeyValue"},
-            {101, nullptr, "Suspend"},
-            {102, nullptr, "Resume"},
-            {103, C<&INpnsSystem::GetState>, "GetState"},
-            {104, nullptr, "GetStatistics"},
-            {105, nullptr, "GetPlayReportRequestEvent"},
-            {106, C<&INpnsSystem::GetLastNotifiedTime>, "GetLastNotifiedTime"},
-            {107, nullptr, "SetLastNotifiedTime"},
-            {111, nullptr, "GetJid"},
-            {112, nullptr, "CreateJid"},
-            {113, nullptr, "DestroyJid"},
-            {114, nullptr, "AttachJid"},
-            {115, nullptr, "DetachJid"},
-            {120, nullptr, "CreateNotificationReceiver"},
-            {151, nullptr, "GetStateWithHandover"},
-            {152, nullptr, "GetStateChangeEventWithHandover"},
-            {153, nullptr, "GetDropEventWithHandover"},
-            {154, nullptr, "CreateTokenAsync"},
-            {155, nullptr, "CreateTokenAsyncWithApplicationId"},
-            {156, nullptr, "CreateTokenWithNameAsync"},
-            {161, C<&INpnsSystem::GetRequestChangeStateCancelEvent>, "GetRequestChangeStateCancelEvent"},
-            {162, nullptr, "RequestChangeStateForceTimedWithCancelEvent"},
-            {201, nullptr, "RequestChangeStateForceTimed"},
-            {202, nullptr, "RequestChangeStateForceAsync"},
-            {301, nullptr, "GetPassword"},
-            {302, nullptr, "GetAllImmigration"},
-            {303, nullptr, "GetNotificationHistories"},
-            {304, nullptr, "GetPersistentConnectionSummary"},
-            {305, nullptr, "GetDigitalTwinSummary"},
-            {306, nullptr, "GetDigitalTwinValue"},
+        static const HandlerBinding functions[] = {
+            {2, C<&INpnsSystem::ListenTo>},
+            {5, C<&INpnsSystem::GetReceiveEvent>},
+            {8, C<&INpnsSystem::ListenToByName>},
+            {103, C<&INpnsSystem::GetState>},
+            {106, C<&INpnsSystem::GetLastNotifiedTime>},
+            {161, C<&INpnsSystem::GetRequestChangeStateCancelEvent>},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::npns::INpnsSystem, functions);
     }
 
     ~INpnsSystem() override = default;
@@ -148,32 +89,13 @@ public:
     explicit INpnsUser(Core::System& system_)
         : ServiceFramework{system_, "npns:u"}, service_context{system, "npns:u"}, get_receive_event{service_context} {
         // clang-format off
-        static const FunctionInfo functions[] = {
-            {1, nullptr, "ListenAll"},
-            {2, nullptr, "ListenTo"},
-            {3, nullptr, "Receive"},
-            {4, nullptr, "ReceiveRaw"},
-            {5, C<&INpnsUser::GetReceiveEvent>, "GetReceiveEvent"},
-            {7, nullptr, "GetStateChangeEvent"},
-            {8, C<&INpnsUser::ListenToByName>, "ListenToByName"},
-            {21, nullptr, "CreateToken"},
-            {23, nullptr, "DestroyToken"},
-            {25, nullptr, "QueryIsTokenValid"},
-            {26, nullptr, "ListenToMyApplicationId"},
-            {101, nullptr, "Suspend"},
-            {102, nullptr, "Resume"},
-            {103, nullptr, "GetState"},
-            {104, nullptr, "GetStatistics"},
-            {111, nullptr, "GetJid"},
-            {120, nullptr, "CreateNotificationReceiver"},
-            {151, nullptr, "GetStateWithHandover"},
-            {152, nullptr, "GetStateChangeEventWithHandover"},
-            {153, nullptr, "GetDropEventWithHandover"},
-            {154, nullptr, "CreateTokenAsync"},
+        static const HandlerBinding functions[] = {
+            {5, C<&INpnsUser::GetReceiveEvent>},
+            {8, C<&INpnsUser::ListenToByName>},
         };
         // clang-format on
 
-        RegisterHandlers(functions);
+        RegisterHandlers(Xspe::nn::npns::INpnsUser, functions);
     }
 
 private:

@@ -12,46 +12,47 @@
 #include "core/hle/service/am/service/display_controller.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/vi/shared_buffer_manager.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
 IDisplayController::IDisplayController(Core::System& system_, std::shared_ptr<Applet> applet_)
     : ServiceFramework{system_, "IDisplayController"}, applet(std::move(applet_)) {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, &IDisplayController::StubReplyZeroed, "GetLastForegroundCaptureImage"},
-        {1, &IDisplayController::StubReplyZeroed, "UpdateLastForegroundCaptureImage"},
-        {2, &IDisplayController::StubReplyZeroed, "GetLastApplicationCaptureImage"},
-        {3, &IDisplayController::StubReplyZeroed, "GetCallerAppletCaptureImage"},
-        {4, &IDisplayController::StubReplyZeroed, "UpdateCallerAppletCaptureImage"},
-        {5, D<&IDisplayController::GetLastForegroundCaptureImageEx>, "GetLastForegroundCaptureImageEx"},
-        {6, &IDisplayController::StubReplyZeroed, "GetLastApplicationCaptureImageEx"},
-        {7, D<&IDisplayController::GetCallerAppletCaptureImageEx>, "GetCallerAppletCaptureImageEx"},
-        {8, D<&IDisplayController::TakeScreenShotOfOwnLayer>, "TakeScreenShotOfOwnLayer"},
-        {9, &IDisplayController::StubReplyZeroed, "CopyBetweenCaptureBuffers"},
-        {10, &IDisplayController::StubReplyEvent, "AcquireLastApplicationCaptureBuffer"},
-        {11, &IDisplayController::StubReplyZeroed, "ReleaseLastApplicationCaptureBuffer"},
-        {12, &IDisplayController::StubReplyEvent, "AcquireLastForegroundCaptureBuffer"},
-        {13, &IDisplayController::StubReplyZeroed, "ReleaseLastForegroundCaptureBuffer"},
-        {14, &IDisplayController::StubReplyEvent, "AcquireCallerAppletCaptureBuffer"},
-        {15, &IDisplayController::StubReplyZeroed, "ReleaseCallerAppletCaptureBuffer"},
-        {16, &IDisplayController::StubReplyEvent, "AcquireLastApplicationCaptureBufferEx"},
-        {17, &IDisplayController::StubReplyEvent, "AcquireLastForegroundCaptureBufferEx"},
-        {18, &IDisplayController::StubReplyEvent, "AcquireCallerAppletCaptureBufferEx"},
-        {19, &IDisplayController::StubReplyZeroed, "Unknown19"},
-        {20, D<&IDisplayController::ClearCaptureBuffer>, "ClearCaptureBuffer"},
-        {21, &IDisplayController::StubReplyZeroed, "ClearAppletTransitionBuffer"},
-        {22, D<&IDisplayController::AcquireLastApplicationCaptureSharedBuffer>, "AcquireLastApplicationCaptureSharedBuffer"},
-        {23, D<&IDisplayController::ReleaseLastApplicationCaptureSharedBuffer>, "ReleaseLastApplicationCaptureSharedBuffer"},
-        {24, D<&IDisplayController::AcquireLastForegroundCaptureSharedBuffer>, "AcquireLastForegroundCaptureSharedBuffer"},
-        {25, D<&IDisplayController::ReleaseLastForegroundCaptureSharedBuffer>, "ReleaseLastForegroundCaptureSharedBuffer"},
-        {26, D<&IDisplayController::AcquireCallerAppletCaptureSharedBuffer>, "AcquireCallerAppletCaptureSharedBuffer"},
-        {27, D<&IDisplayController::ReleaseCallerAppletCaptureSharedBuffer>, "ReleaseCallerAppletCaptureSharedBuffer"},
-        {28, &IDisplayController::StubReplyZeroed, "TakeScreenShotOfOwnLayerEx"},
+    static const HandlerBinding functions[] = {
+        {0, &IDisplayController::StubReplyZeroed},
+        {1, &IDisplayController::StubReplyZeroed},
+        {2, &IDisplayController::StubReplyZeroed},
+        {3, &IDisplayController::StubReplyZeroed},
+        {4, &IDisplayController::StubReplyZeroed},
+        {5, D<&IDisplayController::GetLastForegroundCaptureImageEx>},
+        {6, &IDisplayController::StubReplyZeroed},
+        {7, D<&IDisplayController::GetCallerAppletCaptureImageEx>},
+        {8, D<&IDisplayController::TakeScreenShotOfOwnLayer>},
+        {9, &IDisplayController::StubReplyZeroed},
+        {10, &IDisplayController::StubReplyEvent},
+        {11, &IDisplayController::StubReplyZeroed},
+        {12, &IDisplayController::StubReplyEvent},
+        {13, &IDisplayController::StubReplyZeroed},
+        {14, &IDisplayController::StubReplyEvent},
+        {15, &IDisplayController::StubReplyZeroed},
+        {16, &IDisplayController::StubReplyEvent},
+        {17, &IDisplayController::StubReplyEvent},
+        {18, &IDisplayController::StubReplyEvent},
+        {19, &IDisplayController::StubReplyZeroed},
+        {20, D<&IDisplayController::ClearCaptureBuffer>},
+        {21, &IDisplayController::StubReplyZeroed},
+        {22, D<&IDisplayController::AcquireLastApplicationCaptureSharedBuffer>},
+        {23, D<&IDisplayController::ReleaseLastApplicationCaptureSharedBuffer>},
+        {24, D<&IDisplayController::AcquireLastForegroundCaptureSharedBuffer>},
+        {25, D<&IDisplayController::ReleaseLastForegroundCaptureSharedBuffer>},
+        {26, D<&IDisplayController::AcquireCallerAppletCaptureSharedBuffer>},
+        {27, D<&IDisplayController::ReleaseCallerAppletCaptureSharedBuffer>},
+        {28, &IDisplayController::StubReplyZeroed},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IDisplayController, functions);
 }
 
 IDisplayController::~IDisplayController() = default;

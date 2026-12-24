@@ -14,18 +14,19 @@
 #include "core/hle/service/am/service/application_proxy_service.h"
 #include "core/hle/service/am/window_system.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
 IApplicationProxyService::IApplicationProxyService(Core::System& system_,
                                                    WindowSystem& window_system)
     : ServiceFramework{system_, "appletOE"}, m_window_system{window_system} {
-    static const FunctionInfo functions[] = {
-        {0, D<&IApplicationProxyService::OpenApplicationProxy>, "OpenApplicationProxy"},
-        {10, D<&IApplicationProxyService::OpenApplicationProxy>, "OpenApplicationProxy2"},
-        {2000, &IApplicationProxyService::StubReplyInterface, "OpenCompatApplicationFunctions"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IApplicationProxyService::OpenApplicationProxy>},
+        {10, D<&IApplicationProxyService::OpenApplicationProxy>},
+        {2000, &IApplicationProxyService::StubReplyInterface},
     };
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IApplicationProxyService, functions);
 }
 
 IApplicationProxyService::~IApplicationProxyService() = default;

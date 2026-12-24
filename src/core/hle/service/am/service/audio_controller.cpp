@@ -9,23 +9,24 @@
 
 #include "core/hle/service/am/service/audio_controller.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
 
 IAudioController::IAudioController(Core::System& system_)
     : ServiceFramework{system_, "IAudioController"} {
     // clang-format off
-    static const FunctionInfo functions[] = {
-        {0, D<&IAudioController::SetExpectedMasterVolume>, "SetExpectedMasterVolume"},
-        {1, D<&IAudioController::GetMainAppletExpectedMasterVolume>, "GetMainAppletExpectedMasterVolume"},
-        {2, D<&IAudioController::GetLibraryAppletExpectedMasterVolume>, "GetLibraryAppletExpectedMasterVolume"},
-        {3, D<&IAudioController::ChangeMainAppletMasterVolume>, "ChangeMainAppletMasterVolume"},
-        {4, D<&IAudioController::SetTransparentVolumeRate>, "SetTransparentVolumeRate"},
-        {5, &IAudioController::StubReplyZeroed, "Unknown5"},
+    static const HandlerBinding functions[] = {
+        {0, D<&IAudioController::SetExpectedMasterVolume>},
+        {1, D<&IAudioController::GetMainAppletExpectedMasterVolume>},
+        {2, D<&IAudioController::GetLibraryAppletExpectedMasterVolume>},
+        {3, D<&IAudioController::ChangeMainAppletMasterVolume>},
+        {4, D<&IAudioController::SetTransparentVolumeRate>},
+        {5, &IAudioController::StubReplyZeroed},
     };
     // clang-format on
 
-    RegisterHandlers(functions);
+    RegisterHandlers(Xspe::nn::am::service::IAudioController, functions);
 }
 
 IAudioController::~IAudioController() = default;
