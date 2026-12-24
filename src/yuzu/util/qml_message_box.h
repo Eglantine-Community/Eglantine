@@ -16,6 +16,7 @@ class QmlMessageBox : public QmlDialog {
 
     Q_PROPERTY(QString text READ text NOTIFY contentChanged)
     Q_PROPERTY(QString informativeText READ informativeText NOTIFY contentChanged)
+    Q_PROPERTY(QString detailedText READ detailedText NOTIFY contentChanged)
     Q_PROPERTY(QString iconName READ iconName NOTIFY contentChanged)
     Q_PROPERTY(bool richText READ richText NOTIFY contentChanged)
     Q_PROPERTY(QVariantList buttons READ buttons NOTIFY contentChanged)
@@ -32,6 +33,7 @@ public:
     void SetDefaultButton(int id);
     void SetEscapeButton(int id);
     void SetInformativeText(const QString& informative);
+    void SetDetailedText(const QString& detailed);
     void SetRichText(bool rich);
 
     int Exec();
@@ -46,6 +48,9 @@ public:
     }
     [[nodiscard]] QString informativeText() const {
         return informative_;
+    }
+    [[nodiscard]] QString detailedText() const {
+        return detailed_;
     }
     [[nodiscard]] QString iconName() const;
     [[nodiscard]] bool richText() const {
@@ -81,6 +86,7 @@ private:
     Icon icon_;
     QString text_;
     QString informative_;
+    QString detailed_;
     bool rich_{};
     std::vector<Button> buttons_;
     int default_{-1};

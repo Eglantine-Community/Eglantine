@@ -3,6 +3,7 @@
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as C
 
 Rectangle {
     id: root
@@ -15,7 +16,9 @@ Rectangle {
     })
     readonly property var iconStyle: iconStyles[messageBox.iconName]
 
-    implicitWidth: Math.min(560, Math.max(360, bodyText.implicitWidth + 96))
+    readonly property bool hasDetails: messageBox.detailedText.length > 0
+
+    implicitWidth: hasDetails ? 700 : Math.min(560, Math.max(360, bodyText.implicitWidth + 96))
     implicitHeight: layout.implicitHeight + 24
     color: theme.window
     focus: true
@@ -32,7 +35,7 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.fillHeight: true
+            Layout.fillHeight: !root.hasDetails
             spacing: 12
 
             Rectangle {
@@ -61,7 +64,7 @@ Rectangle {
                     id: bodyText
                     objectName: "messageText"
                     Layout.fillWidth: true
-                    Layout.maximumWidth: 460
+                    Layout.maximumWidth: root.hasDetails ? 620 : 460
                     text: messageBox.text
                     textFormat: messageBox.richText ? Text.RichText : Text.PlainText
                     color: theme.text
@@ -80,6 +83,37 @@ Rectangle {
                     color: theme.text
                     font.pixelSize: theme.fontSize
                     wrapMode: Text.WordWrap
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 380
+            visible: root.hasDetails
+            radius: 6
+            color: theme.base
+            border.width: 1
+            border.color: theme.mid
+
+            C.ScrollView {
+                anchors.fill: parent
+                anchors.margins: 4
+                clip: true
+
+                C.TextArea {
+                    objectName: "messageDetails"
+                    readOnly: true
+                    text: messageBox.detailedText
+                    color: theme.text
+                    selectionColor: theme.highlight
+                    selectedTextColor: theme.highlightedText
+                    font.pixelSize: theme.fontSize
+                    font.family: "monospace"
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                    background: null
                 }
             }
         }

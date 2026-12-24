@@ -40,6 +40,11 @@ void QmlMessageBox::SetInformativeText(const QString& informative) {
     emit contentChanged();
 }
 
+void QmlMessageBox::SetDetailedText(const QString& detailed) {
+    detailed_ = detailed;
+    emit contentChanged();
+}
+
 void QmlMessageBox::SetRichText(bool rich) {
     rich_ = rich;
     emit contentChanged();
