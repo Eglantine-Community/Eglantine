@@ -249,6 +249,7 @@ endif()
 generate_xspe_engine(codecs xspe_codecs src/common/codecs.lisp common/xspe_codecs.c
     --include common/codecs_memory.h
     --source lib/package.lisp
+    --source "${PROJECT_SOURCE_DIR}/src/common/xspe_no_plan.lisp"
     --source lib/util.lisp
     --source lib/hosts.lisp
     ${codec_plan}

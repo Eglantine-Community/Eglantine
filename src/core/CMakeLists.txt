@@ -747,6 +747,7 @@ generate_xspe_engine(pfs xspe_pfs src/core/file_sys/partition_filesystem.lisp co
     --include core/file_sys/pfs_memory.h
     --package lib
     --source lib/package.lisp
+    --source "${PROJECT_SOURCE_DIR}/src/common/xspe_no_plan.lisp"
     --source lib/util.lisp
     --extract os/horizon/loader/pfs.lisp
         at16 at32 at64 pfs-files-max pfs-strings-max pfs-entry-bytes pfs-count pfs-table-bytes pfs-entry
@@ -758,6 +759,7 @@ target_link_libraries(core PRIVATE core_constants)
 generate_xspe_engine(aes xspe_aes src/core/crypto/aes_engine.lisp core/crypto/xspe_aes.c
     --include core/crypto/aes_memory.h
     --source lib/package.lisp
+    --source "${PROJECT_SOURCE_DIR}/src/common/xspe_no_plan.lisp"
     --source lib/util.lisp
     --source lib/hosts.lisp
     --source core/crypto/aes-modes.lisp
