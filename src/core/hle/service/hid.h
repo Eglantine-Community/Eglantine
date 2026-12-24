@@ -21,7 +21,7 @@
 #include "core/hle/service/service.h"
 #include "hid_core/hid_types.h"
 #include "hid_core/hidbus/hidbus_base.h"
-#include "hid_core/irsensor/irs_types.h"
+#include "hid_core/irs_types.h"
 #include "hid_core/irsensor/processor_base.h"
 #include "hid_core/resources/npad/npad_types.h"
 #include "hid_core/resources/palma.h"
