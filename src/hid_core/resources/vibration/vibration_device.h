@@ -14,6 +14,7 @@
 
 namespace Core::HID {
 enum class DeviceIndex : u8;
+class EmulatedController;
 }
 
 namespace Service::HID {
@@ -26,7 +27,7 @@ public:
     Result Activate();
     Result Deactivate();
 
-    Result Mount(IAbstractedPad& abstracted_pad, Core::HID::DeviceIndex index,
+    Result Mount(Core::HID::EmulatedController& controller, Core::HID::DeviceIndex index,
                  NpadVibration* handler);
     Result Unmount();
 

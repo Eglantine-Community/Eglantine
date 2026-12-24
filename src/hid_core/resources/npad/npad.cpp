@@ -32,18 +32,6 @@ NPad::NPad(Core::HID::HIDCore& hid_core_, KernelHelpers::ServiceContext& service
     : hid_core{hid_core_}
     , service_context{service_context_}
     , npad_resource{hid_core_.kernel, service_context}
-    , abstracted_pads{{
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-        AbstractPad{hid_core_.kernel},
-    }}
 {
     for (std::size_t aruid_index = 0; aruid_index < AruidIndexMax; ++aruid_index) {
         for (std::size_t i = 0; i < controller_data[aruid_index].size(); ++i) {
@@ -57,9 +45,6 @@ NPad::NPad(Core::HID::HIDCore& hid_core_, KernelHelpers::ServiceContext& service
             };
             controller.callback_key = controller.device->SetCallback(engine_callback);
         }
-    }
-    for (std::size_t i = 0; i < abstracted_pads.size(); ++i) {
-        abstracted_pads[i].SetNpadId(IndexToNpadIdType(i));
     }
 }
 
@@ -402,7 +387,7 @@ void NPad::InitNewlyAddedController(Kernel::KernelCore& kernel, u64 aruid, Core:
     npad_resource.SignalStyleSetUpdateEvent(kernel, aruid, npad_id);
     WriteEmptyEntry(controller.shared_memory);
     hid_core.SetLastActiveController(npad_id);
-    abstracted_pads[NpadIdTypeToIndex(npad_id)].Update();
+    UpdateVibrationDevices(NpadIdTypeToIndex(npad_id));
 }
 
 void NPad::WriteEmptyEntry(NpadInternalState* npad) {
@@ -1126,11 +1111,6 @@ void NPad::SetNpadExternals(std::shared_ptr<AppletResource> resource,
     applet_resource_holder.input_mutex = input_mutex;
 
     vibration_handler.SetSettingsService(settings);
-
-    for (auto& abstract_pad : abstracted_pads) {
-        abstract_pad.SetExternals(&applet_resource_holder, nullptr, nullptr, nullptr, nullptr,
-                                  &vibration_handler, &hid_core);
-    }
 }
 
 NPad::NpadControllerData& NPad::GetControllerFromHandle(
@@ -1278,32 +1258,6 @@ NpadVibration* NPad::GetVibrationHandler() {
     return &vibration_handler;
 }
 
-std::vector<NpadVibrationBase*> NPad::GetAllVibrationDevices() {
-    std::vector<NpadVibrationBase*> vibration_devices;
-
-    for (auto& abstract_pad : abstracted_pads) {
-        auto* left_device = abstract_pad.GetVibrationDevice(Core::HID::DeviceIndex::Left);
-        auto* right_device = abstract_pad.GetVibrationDevice(Core::HID::DeviceIndex::Right);
-        auto* n64_device = abstract_pad.GetGCVibrationDevice();
-        auto* gc_device = abstract_pad.GetGCVibrationDevice();
-
-        if (left_device != nullptr) {
-            vibration_devices.emplace_back(left_device);
-        }
-        if (right_device != nullptr) {
-            vibration_devices.emplace_back(right_device);
-        }
-        if (n64_device != nullptr) {
-            vibration_devices.emplace_back(n64_device);
-        }
-        if (gc_device != nullptr) {
-            vibration_devices.emplace_back(gc_device);
-        }
-    }
-
-    return vibration_devices;
-}
-
 NpadVibrationBase* NPad::GetVibrationDevice(const Core::HID::VibrationDeviceHandle& handle) {
     if (IsVibrationHandleValid(handle).IsError()) {
         return nullptr;
@@ -1312,12 +1266,13 @@ NpadVibrationBase* NPad::GetVibrationDevice(const Core::HID::VibrationDeviceHand
     const auto npad_index = NpadIdTypeToIndex(static_cast<Core::HID::NpadIdType>(handle.npad_id));
     const auto style_inde = static_cast<Core::HID::NpadStyleIndex>(handle.npad_type);
     if (style_inde == Core::HID::NpadStyleIndex::GameCube) {
-        return abstracted_pads[npad_index].GetGCVibrationDevice();
+        return &vibration_devices[npad_index].gc;
     }
     if (style_inde == Core::HID::NpadStyleIndex::N64) {
-        return abstracted_pads[npad_index].GetN64VibrationDevice();
+        return &vibration_devices[npad_index].n64;
     }
-    return abstracted_pads[npad_index].GetVibrationDevice(handle.device_index);
+    auto& devices = vibration_devices[npad_index];
+    return handle.device_index == Core::HID::DeviceIndex::Right ? &devices.right : &devices.left;
 }
 
 NpadN64VibrationDevice* NPad::GetN64VibrationDevice(
@@ -1331,7 +1286,7 @@ NpadN64VibrationDevice* NPad::GetN64VibrationDevice(
     if (style_inde != Core::HID::NpadStyleIndex::N64) {
         return nullptr;
     }
-    return abstracted_pads[npad_index].GetN64VibrationDevice();
+    return &vibration_devices[npad_index].n64;
 }
 
 NpadVibrationDevice* NPad::GetNSVibrationDevice(const Core::HID::VibrationDeviceHandle& handle) {
@@ -1346,7 +1301,8 @@ NpadVibrationDevice* NPad::GetNSVibrationDevice(const Core::HID::VibrationDevice
         return nullptr;
     }
 
-    return abstracted_pads[npad_index].GetVibrationDevice(handle.device_index);
+    auto& devices = vibration_devices[npad_index];
+    return handle.device_index == Core::HID::DeviceIndex::Right ? &devices.right : &devices.left;
 }
 
 NpadGcVibrationDevice* NPad::GetGcVibrationDevice(const Core::HID::VibrationDeviceHandle& handle) {
@@ -1359,21 +1315,30 @@ NpadGcVibrationDevice* NPad::GetGcVibrationDevice(const Core::HID::VibrationDevi
     if (style_inde != Core::HID::NpadStyleIndex::GameCube) {
         return nullptr;
     }
-    return abstracted_pads[npad_index].GetGCVibrationDevice();
+    return &vibration_devices[npad_index].gc;
 }
 
-void NPad::UpdateHandheldAbstractState() {
+void NPad::UpdateHandheldVibrationDevices() {
     std::scoped_lock lock{mutex};
-    abstracted_pads[NpadIdTypeToIndex(Core::HID::NpadIdType::Handheld)].Update();
+    UpdateVibrationDevices(NpadIdTypeToIndex(Core::HID::NpadIdType::Handheld));
 }
 
-void NPad::EnableAppletToGetInput(u64 aruid) {
-    std::scoped_lock lock{mutex};
-    std::scoped_lock shared_lock{*applet_resource_holder.shared_mutex};
+void NPad::UpdateVibrationDevices(std::size_t npad_index) {
+    auto& controller = *hid_core.GetEmulatedController(IndexToNpadIdType(npad_index));
+    auto& devices = vibration_devices[npad_index];
 
-    for (auto& abstract_pad : abstracted_pads) {
-        abstract_pad.EnableAppletToGetInput(aruid);
+    if (!controller.IsConnected()) {
+        devices.left.Unmount();
+        devices.right.Unmount();
+        devices.gc.Unmount();
+        devices.n64.Unmount();
+        return;
     }
+
+    devices.left.Mount(controller, Core::HID::DeviceIndex::Left, &vibration_handler);
+    devices.right.Mount(controller, Core::HID::DeviceIndex::Right, &vibration_handler);
+    devices.gc.Mount(controller, 0, &vibration_handler);
+    devices.n64.Mount(controller, &vibration_handler);
 }
 
 }

@@ -40,13 +40,9 @@ Result NpadGcVibrationDevice::Deactivate() {
     return ResultSuccess;
 }
 
-Result NpadGcVibrationDevice::Mount(IAbstractedPad& abstracted_pad, u32 slot,
+Result NpadGcVibrationDevice::Mount(Core::HID::EmulatedController& controller, u32 slot,
                                     NpadVibration* handler) {
-    if (!abstracted_pad.internal_flags.is_connected) {
-        return ResultSuccess;
-    }
-
-    xcd_handle = abstracted_pad.xcd_handle;
+    xcd_handle = &controller;
     adapter_slot = slot;
     vibration_handler = handler;
     is_mounted = true;

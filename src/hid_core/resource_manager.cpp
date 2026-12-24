@@ -364,13 +364,7 @@ NpadGcVibrationDevice* ResourceManager::GetGcVibrationDevice(
 
 Result ResourceManager::SetAruidValidForVibration(u64 aruid, bool is_enabled) {
     std::scoped_lock lock{shared_mutex};
-    const bool has_changed = applet_resource->SetAruidValidForVibration(aruid, is_enabled);
-
-    if (has_changed) {
-        auto devices = npad->GetAllVibrationDevices();
-        for ([[maybe_unused]] auto* device : devices) {
-        }
-    }
+    applet_resource->SetAruidValidForVibration(aruid, is_enabled);
 
     auto* vibration_handler = npad->GetVibrationHandler();
     if (aruid != vibration_handler->GetSessionAruid()) {

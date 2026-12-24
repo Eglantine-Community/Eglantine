@@ -12,9 +12,12 @@
 #include "hid_core/resources/npad/npad_types.h"
 #include "hid_core/resources/vibration/vibration_base.h"
 
+namespace Core::HID {
+class EmulatedController;
+}
+
 namespace Service::HID {
 class NpadVibration;
-struct IAbstractedPad;
 
 class NpadN64VibrationDevice final : public NpadVibrationBase {
 public:
@@ -23,7 +26,7 @@ public:
     Result Activate() override;
     Result Deactivate() override;
 
-    Result Mount(IAbstractedPad& abstracted_pad, NpadVibration* handler);
+    Result Mount(Core::HID::EmulatedController& controller, NpadVibration* handler);
     Result Unmount();
 
     Result SendValueInBool(bool is_vibrating);

@@ -39,30 +39,6 @@ add_library(hid_core STATIC
     irsensor/processor_base.h
     irsensor/tera_plugin_processor.cpp
     irsensor/tera_plugin_processor.h
-    resources/abstracted_pad/abstract_battery_handler.cpp
-    resources/abstracted_pad/abstract_battery_handler.h
-    resources/abstracted_pad/abstract_button_handler.cpp
-    resources/abstracted_pad/abstract_button_handler.h
-    resources/abstracted_pad/abstract_ir_sensor_handler.cpp
-    resources/abstracted_pad/abstract_ir_sensor_handler.h
-    resources/abstracted_pad/abstract_led_handler.cpp
-    resources/abstracted_pad/abstract_led_handler.h
-    resources/abstracted_pad/abstract_mcu_handler.cpp
-    resources/abstracted_pad/abstract_mcu_handler.h
-    resources/abstracted_pad/abstract_nfc_handler.cpp
-    resources/abstracted_pad/abstract_nfc_handler.h
-    resources/abstracted_pad/abstract_pad.cpp
-    resources/abstracted_pad/abstract_pad.h
-    resources/abstracted_pad/abstract_pad_holder.cpp
-    resources/abstracted_pad/abstract_pad_holder.h
-    resources/abstracted_pad/abstract_palma_handler.cpp
-    resources/abstracted_pad/abstract_palma_handler.h
-    resources/abstracted_pad/abstract_properties_handler.cpp
-    resources/abstracted_pad/abstract_properties_handler.h
-    resources/abstracted_pad/abstract_sixaxis_handler.cpp
-    resources/abstracted_pad/abstract_sixaxis_handler.h
-    resources/abstracted_pad/abstract_vibration_handler.cpp
-    resources/abstracted_pad/abstract_vibration_handler.h
     resources/debug_pad/debug_pad.cpp
     resources/debug_pad/debug_pad.h
     resources/debug_pad/debug_pad_types.h

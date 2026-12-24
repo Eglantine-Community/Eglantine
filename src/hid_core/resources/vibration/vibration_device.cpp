@@ -40,12 +40,9 @@ Result NpadVibrationDevice::Deactivate() {
     return ResultSuccess;
 }
 
-Result NpadVibrationDevice::Mount(IAbstractedPad& abstracted_pad, Core::HID::DeviceIndex index,
-                                  NpadVibration* handler) {
-    if (!abstracted_pad.internal_flags.is_connected) {
-        return ResultSuccess;
-    }
-    xcd_handle = abstracted_pad.xcd_handle;
+Result NpadVibrationDevice::Mount(Core::HID::EmulatedController& controller,
+                                  Core::HID::DeviceIndex index, NpadVibration* handler) {
+    xcd_handle = &controller;
     device_index = index;
     vibration_handler = handler;
     is_mounted = true;
