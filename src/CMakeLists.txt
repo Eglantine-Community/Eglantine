@@ -108,7 +108,8 @@ if(CXX_CLANG OR CXX_APPLE)
     add_compile_options(
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-braced-scalar-init>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-private-field>
-        $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-nullability-completeness>)
+        $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-nullability-completeness>
+        $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-pass-failed>)
 endif()
 
 if(ARCHITECTURE_x86_64)
