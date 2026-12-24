@@ -703,9 +703,6 @@ bool SparseGuestSnapshot::TrackedWrite(const Pool& pool) const {
 
 void SparseBacking::CaptureOverwrites(Context::Impl& impl, const Storage& s,
                                       std::span<const u32> tiles) {
-    if (!share_ || tiles.empty()) {
-        return;
-    }
     std::array<SparseTileSource, 64> batch;
     while (!tiles.empty()) {
         auto sources = std::span{batch}.first((std::min)(batch.size(), tiles.size()));

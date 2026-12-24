@@ -266,17 +266,20 @@ after the drain:
   memory again. An image whose guest memory the CPU has written since is marked,
   so that it is not copied into newer textures over the same memory.
 - GPU-written sparse images: only the mapped tiles that are bound and current.
-  Tiles still waiting for an upload are read from guest memory again after the
-  load. A saved tile that gets no device memory on load counts as a block that
-  cannot be restored; the image's other tiles are restored anyway.
+  A tile the CPU wrote since its upload, or one still waiting for an upload, is
+  read from guest memory again after the load. A saved tile that gets no device
+  memory on load counts as a block that cannot be restored; the image's other
+  tiles are restored anyway.
 
 A fresh boot recreates pools, mappings and textures, then restores the contents.
 A texture block whose layout or host format no longer fits is skipped with a
-warning; any other block that cannot be restored fails the load. A same-boot load
-restores the same blocks over the live objects, because it marks all guest memory
-as written and sparse tiles would otherwise be read from there again. A block it
-cannot restore keeps its current contents, except that a sparse image short of
-device memory takes the tiles that fit.
+warning; any other block that cannot be restored fails the load. A same-boot
+load restores the same blocks over the live objects, because it marks all guest
+memory as written and sparse tiles would otherwise be read from there again. It
+first uploads the restored guest memory to every CPU-no-access pool, because the
+saved pages only cover what differed and the GPU may have written other pages
+since. A block it cannot restore keeps its current contents, except that a
+sparse image short of device memory takes the tiles that fit.
 
 ### Refused states
 
@@ -314,9 +317,7 @@ sync whenever new services, SVCs, or ioctls are added.
 ### Known gaps
 
 - VTX-HLE (`NVN`) states (`NVNH` v4) do not hold multisampled images, images
-  over 512 MiB, or images whose texture was destroyed. After a same-boot load, a
-  CPU-no-access pool page that matched guest memory in the save keeps what the GPU
-  wrote to it since.
+  over 512 MiB, or images whose texture was destroyed.
 - GPU-only backings, `nx2:gpu`-backed sparse blocks, and `nx2:gsv` decoder
   images with active GPU mappings are refused rather than serialized.
 - Switch 1 GPU macros are not saved when open GPU channels are present.

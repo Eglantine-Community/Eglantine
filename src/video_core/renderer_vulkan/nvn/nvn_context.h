@@ -261,6 +261,7 @@ public:
     bool CaptureVirtualMappings(std::vector<VideoCommon::Nvn::VirtualPoolMapping>& out) override;
     bool CaptureGpuContents(const VideoCommon::Nvn::GpuContentEmit& emit,
                             VideoCommon::Nvn::GpuContentStats& stats) override;
+    [[nodiscard]] bool ReloadCpuNoAccessPools() override;
     [[nodiscard]] VideoCommon::Nvn::GpuContentRestore RestoreGpuContents(
         const VideoCommon::Nvn::GpuContentHeader& header, std::span<const u8> bytes,
         std::string& reason) override;

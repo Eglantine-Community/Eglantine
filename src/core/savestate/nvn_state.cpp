@@ -1183,6 +1183,11 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                     s.recorder.lists, now.lists, s.recorder.synthetic_lists, now.synthetic_lists);
     }
     if (version >= 4) {
+        if (!recorder->ReloadCpuNoAccessPools()) {
+            LOG_WARNING(Core,
+                        "Save state: NVNH the CPU-no-access pools could not be reset to guest "
+                        "memory; pages the GPU wrote since the save may stay");
+        }
         if (RestoreGpuContents(s, *recorder) != Result::Success) {
             LOG_WARNING(Core, "Save state: NVNH the GPU contents that were not restored keep their "
                               "current state");

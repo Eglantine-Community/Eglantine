@@ -203,13 +203,21 @@ vk::Buffer Context::Impl::DownloadImageNow(const Storage& s,
     return download;
 }
 
-bool Context::Impl::CaptureSparseTilesNow(const Storage& s, u64 serial,
-                                          const VC::GpuContentEmit& emit,
+bool Context::Impl::CaptureSparseTilesNow(Storage& s, u64 serial, const VC::GpuContentEmit& emit,
                                           VC::GpuContentStats& content_stats) {
     const auto [aspect, block] = HostPlanes(s, s.host).front();
     std::vector<u32> tiles;
     std::vector<u32> tails;
     s.sparse->CurrentUnits(tiles, tails);
+    if (const auto pool = pools.find(s.pool_serial);
+        pool != pools.end() && (s.origin != StorageOrigin::Gpu || mario_kart_world)) {
+        for (const u32 id : tiles) {
+            VerifySparseTile(s, *pool->second, id);
+        }
+        tiles.clear();
+        tails.clear();
+        s.sparse->CurrentUnits(tiles, tails);
+    }
     ++content_stats.sparse_textures;
     content_stats.sparse_tiles += tiles.size();
     size_t tile = 0;
@@ -251,23 +259,36 @@ bool Context::Impl::CaptureSparseTilesNow(const Storage& s, u64 serial,
     return true;
 }
 
+std::vector<Pool*> Context::Impl::LoadedCpuNoAccessPools() const {
+    std::vector<Pool*> loaded;
+    for (const auto& [serial, pool] : pools) {
+        if ((pool->flags & PoolFlag::CpuNoAccess) != 0 &&
+            !pool->pending.load(std::memory_order_acquire) && !pool->upload_pending &&
+            pool->backing == Pool::Backing::DeviceLocal && pool->buffer) {
+            loaded.push_back(pool.get());
+        }
+    }
+    std::ranges::sort(loaded, {}, &Pool::serial);
+    return loaded;
+}
+
+bool Context::Impl::ReloadCpuNoAccessPoolsNow() {
+    FlushSubmitBatch();
+    std::vector<PoolUpload> ranges;
+    for (Pool* const pool : LoadedCpuNoAccessPools()) {
+        ranges.push_back({pool, 0, pool->size});
+    }
+    return ranges.empty() || UploadPoolRanges(ranges, true);
+}
+
 bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
                                           VC::GpuContentStats& content_stats) {
     FlushSubmitBatch();
     VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
     std::map<u64, ChangedRanges> changed;
-    std::vector<Pool*> gpu_pools;
-    for (const auto& [serial, pool] : pools) {
-        if ((pool->flags & PoolFlag::CpuNoAccess) != 0 &&
-            !pool->pending.load(std::memory_order_acquire) && !pool->upload_pending &&
-            pool->backing == Pool::Backing::DeviceLocal && pool->buffer) {
-            gpu_pools.push_back(pool.get());
-        }
-    }
-    std::ranges::sort(gpu_pools, {}, &Pool::serial);
     vk::Buffer download;
     std::vector<u8> guest_copy;
-    for (Pool* const pool : gpu_pools) {
+    for (Pool* const pool : LoadedCpuNoAccessPools()) {
         ++content_stats.pools;
         content_stats.pool_bytes += pool->size;
         for (u64 offset = 0; offset < pool->size; offset += VC::GPU_CONTENT_POOL_RANGE) {
@@ -749,6 +770,10 @@ bool Context::CaptureVirtualMappings(std::vector<VC::VirtualPoolMapping>& out) {
 
 bool Context::CaptureGpuContents(const VC::GpuContentEmit& emit, VC::GpuContentStats& stats) {
     return RunSaveStateJob([&] { return impl->CaptureGpuContentsNow(emit, stats); });
+}
+
+bool Context::ReloadCpuNoAccessPools() {
+    return RunSaveStateJob([&] { return impl->ReloadCpuNoAccessPoolsNow(); });
 }
 
 VC::GpuContentRestore Context::RestoreGpuContents(const VC::GpuContentHeader& header,

@@ -358,6 +358,7 @@ public:
         const RecorderSaveState& saved, size_t list_chunks,
         const std::function<bool(size_t, std::vector<u8>&)>& read_chunk, std::string& error);
     bool CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& stats);
+    [[nodiscard]] bool ReloadCpuNoAccessPools();
     [[nodiscard]] GpuContentRestore RestoreGpuContents(const GpuContentHeader& header,
                                                        std::span<const u8> bytes,
                                                        std::string& reason);

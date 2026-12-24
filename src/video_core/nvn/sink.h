@@ -304,6 +304,10 @@ public:
         return true;
     }
 
+    [[nodiscard]] virtual bool ReloadCpuNoAccessPools() {
+        return true;
+    }
+
     [[nodiscard]] virtual GpuContentRestore RestoreGpuContents(const GpuContentHeader& header,
                                                                std::span<const u8> bytes,
                                                                std::string& reason) {

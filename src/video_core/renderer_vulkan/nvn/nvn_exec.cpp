@@ -3354,7 +3354,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
     }
     if (will_overwrite) {
-        sparse.CaptureOverwrites(impl, s, uploads.tiles);
+        if (sparse.SharesPages()) {
+            sparse.CaptureOverwrites(impl, s, uploads.tiles);
+        }
         return;
     }
     if (uploads.tiles.empty() && uploads.tails.empty()) {

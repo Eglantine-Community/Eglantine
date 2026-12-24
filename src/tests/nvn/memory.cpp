@@ -2093,7 +2093,8 @@ TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]
     };
     const auto create = [&](Rig& rig) {
         rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
-        std::memset(rig.memory.Add(PHYSICAL_VA, 1_MiB), 0x11, 1_MiB);
+        u8* const physical = rig.memory.Add(PHYSICAL_VA, 1_MiB);
+        std::memset(physical, 0x11, 1_MiB);
         rig.context.CreatePool({.serial = PHYSICAL_POOL,
                                 .guest_address = PHYSICAL_VA,
                                 .size = 1_MiB,
@@ -2107,6 +2108,7 @@ TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]
         rig.context.CreateTexture(desc);
         rig.context.MapVirtual(VIRTUAL_POOL, {{0, PHYSICAL_POOL, 0x10000, TILE},
                                               {17 * TILE, PHYSICAL_POOL, 0x20000, TILE}});
+        return physical;
     };
     const auto copy_tile = [](Rig& rig, VC::Op op, u32 x, u32 y) {
         VC::CopyBufferTexturePayload copy{};
@@ -2138,7 +2140,7 @@ TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]
     };
 
     Rig rig{*vulkan, true};
-    create(rig);
+    u8* const physical = create(rig);
     REQUIRE(read_tile(rig, 1, 1) == guest);
     std::memcpy(rig.readback, drawn.data(), drawn.size());
     copy_tile(rig, VC::Op::CopyBufferToTexture, 0, 0);
@@ -2169,6 +2171,20 @@ TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]
     restore(fresh);
     CHECK(read_tile(fresh, 0, 0) == drawn);
     CHECK(read_tile(fresh, 1, 1) == guest);
+
+    std::memset(physical + 0x20000, 0x33, TILE);
+    size_t saved_tiles = 0;
+    REQUIRE(rig.context.CaptureGpuContents(
+        [&](const VC::GpuContentHeader& header, std::span<const u8> bytes) {
+            if (header.kind == VC::GpuContentKind::SparseTiles) {
+                VC::SparseTilesHeader units;
+                std::memcpy(&units, bytes.data(), sizeof(units));
+                saved_tiles += units.tiles;
+            }
+            return true;
+        },
+        stats));
+    CHECK(saved_tiles == 1);
 
     std::string reason;
     Block unbound = blocks[0];
@@ -6322,6 +6338,20 @@ TEST_CASE("nvn save state: GPU-only pool bytes, textures and mappings move to a 
             },
             stats));
         CHECK(AllTexels(rig.Read(10, SIZE, SIZE), 255, 0, 0, 255));
+
+        std::memset(rig.readback, 0xEE, pattern.size());
+        copy_buffer(rig, Rig::BUFFER_POOL_VA, GPU_VA + 0x20100);
+        copy_buffer(rig, Rig::BUFFER_POOL_VA, GPU_VA + 0x90000);
+        REQUIRE(rig.context.ReloadCpuNoAccessPools());
+        std::string pool_reason;
+        REQUIRE(rig.context.RestoreGpuContents(blocks[0].header, blocks[0].bytes, pool_reason) ==
+                VC::GpuContentRestore::Restored);
+        copy_buffer(rig, GPU_VA + 0x20100, Rig::BUFFER_POOL_VA);
+        CHECK(std::memcmp(rig.readback, pattern.data(), pattern.size()) == 0);
+        copy_buffer(rig, GPU_VA + 0x90000, Rig::BUFFER_POOL_VA);
+        CHECK(std::ranges::all_of(std::span{rig.readback, pattern.size()},
+                                  [](u8 value) { return value == 0; }));
+
         CHECK_FALSE(rig.context.CaptureGpuContents(
             [](const VC::GpuContentHeader&, std::span<const u8>) { return false; }, stats));
         rig.context.NotifyHostWrite(Rig::TEXTURE_POOL_VA, SIZE * SIZE * 4);

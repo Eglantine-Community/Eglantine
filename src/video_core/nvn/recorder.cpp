@@ -4797,6 +4797,10 @@ bool Recorder::CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& s
     return impl->sink.CaptureGpuContents(emit, stats);
 }
 
+bool Recorder::ReloadCpuNoAccessPools() {
+    return impl->sink.ReloadCpuNoAccessPools();
+}
+
 GpuContentRestore Recorder::RestoreGpuContents(const GpuContentHeader& header,
                                                std::span<const u8> bytes, std::string& reason) {
     return impl->sink.RestoreGpuContents(header, bytes, reason);

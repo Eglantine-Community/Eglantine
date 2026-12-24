@@ -1682,6 +1682,7 @@ struct Context::Impl {
     void MapVirtualNow(u64 pool_serial, const std::vector<VC::VirtualMapping>& mappings);
     [[nodiscard]] static bool VirtualRangeMapped(const Pool& virtual_pool, u64 offset, u64 size);
     void VerifySparse(Storage& s);
+    bool VerifySparseTile(Storage& s, const Pool& virtual_pool, u32 id);
     void NotifyCpuWriteNow(u64 address, u64 size, bool host_write = false);
     void FlushedRuns(Pool& pool, u64 begin, u64 size, std::vector<std::pair<u64, u64>>& runs);
     void NotifyHostWriteNow(u64 address, u64 size);
@@ -1709,6 +1710,8 @@ struct Context::Impl {
     [[nodiscard]] bool GuestRewroteGpuImage(Storage& s);
     void CaptureVirtualMappingsNow(std::vector<VC::VirtualPoolMapping>& out) const;
     bool CaptureGpuContentsNow(const VC::GpuContentEmit& emit, VC::GpuContentStats& content_stats);
+    [[nodiscard]] std::vector<Pool*> LoadedCpuNoAccessPools() const;
+    bool ReloadCpuNoAccessPoolsNow();
     VC::GpuContentRestore RestorePoolPagesNow(const VC::GpuContentHeader& header,
                                               std::span<const u8> bytes, std::string& reason);
     VC::GpuContentRestore RestoreTextureImageNow(const VC::GpuContentHeader& header,
@@ -1720,7 +1723,7 @@ struct Context::Impl {
     void RestoreGuestLevels(Storage& s, u32 gpu_levels);
     vk::Buffer DownloadImageNow(const Storage& s, std::span<const VkBufferImageCopy> regions,
                                 u64 size);
-    bool CaptureSparseTilesNow(const Storage& s, u64 serial, const VC::GpuContentEmit& emit,
+    bool CaptureSparseTilesNow(Storage& s, u64 serial, const VC::GpuContentEmit& emit,
                                VC::GpuContentStats& content_stats);
     void HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) const;
     void HintColdUploadedGuestRanges(u64 presents);

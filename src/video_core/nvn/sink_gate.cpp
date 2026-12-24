@@ -209,6 +209,11 @@ bool SinkGate::CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& s
     return target != nullptr && target->CaptureGpuContents(emit, stats);
 }
 
+bool SinkGate::ReloadCpuNoAccessPools() {
+    std::shared_lock lock{mutex};
+    return target != nullptr && target->ReloadCpuNoAccessPools();
+}
+
 GpuContentRestore SinkGate::RestoreGpuContents(const GpuContentHeader& header,
                                                std::span<const u8> bytes, std::string& reason) {
     std::shared_lock lock{mutex};

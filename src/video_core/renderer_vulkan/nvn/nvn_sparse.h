@@ -186,6 +186,9 @@ public:
     [[nodiscard]] bool Prepare(Context::Impl& impl, const Storage& s, Uploads& uploads,
                                std::shared_ptr<const Storage> retain = {});
 
+    [[nodiscard]] bool SharesPages() const noexcept {
+        return share_;
+    }
     void CaptureOverwrites(Context::Impl& impl, const Storage& s, std::span<const u32> tiles);
 
     [[nodiscard]] SparseGuestSnapshot& GuestSnapshot(u32 id) {
