@@ -128,10 +128,8 @@ add_library(audio_core STATIC
     renderer/effect/light_limiter.h
     renderer/effect/reverb.h
     renderer/effect/reverb.cpp
-    renderer/mix/mix_context.cpp
-    renderer/mix/mix_context.h
-    renderer/mix/mix_info.cpp
-    renderer/mix/mix_info.h
+    renderer/mix.cpp
+    renderer/mix.h
     renderer/memory/address_info.h
     renderer/memory/memory_pool_info.cpp
     renderer/memory/memory_pool_info.h

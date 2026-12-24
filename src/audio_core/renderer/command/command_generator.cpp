@@ -15,7 +15,7 @@
 #include "audio_core/renderer/effect/capture.h"
 #include "audio_core/renderer/effect/effect_context.h"
 #include "audio_core/renderer/effect/light_limiter.h"
-#include "audio_core/renderer/mix/mix_context.h"
+#include "audio_core/renderer/mix.h"
 #include "audio_core/renderer/performance/detail_aspect.h"
 #include "audio_core/renderer/performance/entry_aspect.h"
 #include "audio_core/renderer/sink.h"

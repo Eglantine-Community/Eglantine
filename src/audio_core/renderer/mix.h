@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -7,6 +10,7 @@
 #include <span>
 
 #include "audio_core/common.h"
+#include "audio_core/renderer/nodes.h"
 #include "common/common_types.h"
 
 namespace AudioCore::Renderer {
@@ -72,6 +76,48 @@ public:
     std::array<std::array<f32, MaxMixBuffers>, MaxMixBuffers> mix_volumes{};
     s32 dst_splitter_id{UnusedSplitterId};
     const bool long_size_pre_delay_supported;
+};
+
+}
+
+namespace AudioCore::Renderer {
+class SplitterContext;
+
+class MixContext {
+public:
+    void Initialize(std::span<MixInfo*> sorted_mix_infos, std::span<MixInfo> mix_infos, u32 count_,
+                    std::span<s32> effect_process_order_buffer, u32 effect_count,
+                    std::span<u8> node_states_workbuffer, u64 node_buffer_size,
+                    std::span<u8> edge_matrix_workbuffer, u64 edge_matrix_size);
+
+    MixInfo* GetSortedInfo(s32 index);
+
+    void SetSortedInfo(s32 index, MixInfo& mix_info);
+
+    MixInfo* GetInfo(s32 index);
+
+    MixInfo* GetFinalMixInfo();
+
+    s32 GetCount() const;
+
+    void UpdateDistancesFromFinalMix();
+
+    void SortInfo();
+
+    void CalcMixBufferOffset();
+
+    bool TSortInfo(const SplitterContext& splitter_context);
+
+    EdgeMatrix& GetEdgeMatrix();
+
+private:
+    std::span<MixInfo*> sorted_mix_infos{};
+    std::span<MixInfo> mix_infos{};
+    s32 count{};
+    std::span<s32> effect_process_order_buffer{};
+    u64 effect_count{};
+    NodeStates node_states{};
+    EdgeMatrix edge_matrix{};
 };
 
 }

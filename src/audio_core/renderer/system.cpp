@@ -26,7 +26,7 @@
 #include "audio_core/renderer/effect/effect_result_state.h"
 #include "audio_core/renderer/memory/memory_pool_info.h"
 #include "audio_core/renderer/memory/pool_mapper.h"
-#include "audio_core/renderer/mix/mix_info.h"
+#include "audio_core/renderer/mix.h"
 #include "audio_core/renderer/nodes.h"
 #include "audio_core/renderer/sink.h"
 #include "audio_core/renderer/system.h"
