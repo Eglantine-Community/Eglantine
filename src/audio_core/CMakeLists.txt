@@ -10,13 +10,8 @@ add_library(audio_core STATIC
     adsp/mailbox.h
     adsp/apps/audio_renderer.cpp
     adsp/apps/audio_renderer.h
-    adsp/apps/opus/opus_decoder.cpp
-    adsp/apps/opus/opus_decoder.h
-    adsp/apps/opus/opus_decode_object.cpp
-    adsp/apps/opus/opus_decode_object.h
-    adsp/apps/opus/opus_multistream_decode_object.cpp
-    adsp/apps/opus/opus_multistream_decode_object.h
-    adsp/apps/opus/shared_memory.h
+    adsp/apps/opus.cpp
+    adsp/apps/opus.h
     audio_core.cpp
     audio_core.h
     audio_event.h
