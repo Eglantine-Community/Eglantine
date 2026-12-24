@@ -21,7 +21,7 @@ add_library(frontend_common STATIC
     nx_archive.h nx_archive.cpp
     profile_import.cpp profile_import.h)
 
-if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+if (NOT MSVC)
     target_compile_options(frontend_common PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     set_property(SOURCE
         mod_manager.cpp

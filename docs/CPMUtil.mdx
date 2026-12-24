@@ -11,13 +11,21 @@ CPMUtil is a wrapper around CPM that reduces boilerplate and adds utility functi
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `CPMUTIL_FORCE_SYSTEM` | `OFF` | Prefer system packages and fail if one cannot be found. |
-| `CPMUTIL_FORCE_BUNDLED` | `ON` on MSVC, Android, and iOS; `OFF` elsewhere | Prefer bundled packages. |
+| `CPMUTIL_FORCE_BUNDLED` | `ON` on Windows, Android, and iOS; `OFF` elsewhere | Prefer bundled packages. |
 | `CPMUTIL_PATCH_DIR` | `${CPMUTIL_ROOT}/.patch` | Directory for package patches, stored under `<patch-dir>/<JSON-key>/`. |
 | `CPM_SOURCE_CACHE` | `${CPMUTIL_ROOT}/.cache/cpm` | Cache for downloaded dependencies. |
 
 `CPMUTIL_ROOT` is `${PROJECT_SOURCE_DIR}` in project mode. In CMake script mode, it defaults to `${CMAKE_SOURCE_DIR}` and can be set explicitly.
 
 CPMUtil uses `cpmfile.json` as its dependency manifest; the implementation does not read or generate a lockfile.
+
+`ci: true` entries name prebuilt per-platform artifact overrides for builds that set
+`YUZU_USE_BUNDLED_*` options or use the Windows/Android defaults. They are kept as
+explicit platform overrides next to the canonical source entry: `openssl-ci`
+with `openssl`, `sdl3-ci` with `sdl3`, `sirit-ci` with `sirit`, and the
+`ffmpeg-ci*` entries with `ffmpeg`. Local and system-package builds use the
+source entry; changing a prebuilt artifact requires a new release tag in the
+artifact repository rather than rewriting the source pin.
 
 ## About
 
