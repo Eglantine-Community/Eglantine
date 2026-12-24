@@ -657,6 +657,12 @@ if (YUZU_QT_UI_TESTS)
         deps_dialog.h
         ryujinx_dialog.cpp
         ryujinx_dialog.h
+        configuration/configure_mouse_panning.cpp
+        configuration/configure_mouse_panning.h
+        configuration/configure_tas.cpp
+        configuration/configure_tas.h
+        configuration/configure_touchscreen_advanced.cpp
+        configuration/configure_touchscreen_advanced.h
         configuration/settings_theme.cpp
         configuration/settings_theme.h
         set_play_time_dialog.cpp

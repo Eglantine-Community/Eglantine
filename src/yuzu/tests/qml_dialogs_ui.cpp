@@ -12,9 +12,13 @@
 #include <QVariantMap>
 
 #include "common/fs/path_util.h"
+#include "common/settings.h"
 #include "qml_dialogs_ui.h"
 #include "dep_hashes.h"
 #include "yuzu/about_dialog.h"
+#include "yuzu/configuration/configure_mouse_panning.h"
+#include "yuzu/configuration/configure_tas.h"
+#include "yuzu/configuration/configure_touchscreen_advanced.h"
 #include "yuzu/deps_dialog.h"
 #include "yuzu/ryujinx_dialog.h"
 #include "yuzu/set_play_time_dialog.h"
@@ -143,6 +147,88 @@ void QmlDialogsUiTest::ryujinxLinkCancelLeavesSavesAlone() {
     QVERIFY(std::filesystem::is_directory(eden));
     QVERIFY(std::filesystem::is_directory(ryu));
     QVERIFY(!std::filesystem::is_symlink(ryu));
+}
+
+void QmlDialogsUiTest::touchscreenAdvancedRestoresAndApplies() {
+    Settings::values.touchscreen.diameter_x = 40;
+    Settings::values.touchscreen.diameter_y = 41;
+    Settings::values.touchscreen.rotation_angle = 7;
+    ConfigureTouchscreenAdvanced dialog{nullptr};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Configure Touchscreen"));
+    QQuickItem* root_item = dialog.View()->rootObject();
+    QVERIFY(root_item->findChild<QQuickItem*>(QStringLiteral("diameterXSpinBox")));
+    QVERIFY(root_item->findChild<QQuickItem*>(QStringLiteral("restoreDefaultsButton")));
+    QCOMPARE(dialog.diameterX(), 40);
+    QCOMPARE(dialog.rotationAngle(), 7);
+    SaveScreenshot(&dialog, QStringLiteral("touchscreen-advanced.png"));
+
+    dialog.setDiameterY(500);
+    QCOMPARE(dialog.diameterY(), ConfigureTouchscreenAdvanced::MaxValue);
+    dialog.restoreDefaults();
+    QCOMPARE(dialog.diameterX(), 15);
+    QCOMPARE(dialog.diameterY(), 15);
+    QCOMPARE(dialog.rotationAngle(), 0);
+    dialog.setRotationAngle(3);
+    dialog.ApplyConfiguration();
+    QCOMPARE(Settings::values.touchscreen.diameter_x, 15U);
+    QCOMPARE(Settings::values.touchscreen.rotation_angle, 3U);
+    QTest::keyClick(dialog.View(), Qt::Key_Escape);
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+}
+
+void QmlDialogsUiTest::tasDialogLoadsAndApplies() {
+    Settings::values.tas_enable.SetValue(false);
+    Settings::values.tas_loop.SetValue(true);
+    ConfigureTasDialog dialog{nullptr};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("TAS Configuration"));
+    QQuickItem* root_item = dialog.View()->rootObject();
+    auto* pause = root_item->findChild<QQuickItem*>(QStringLiteral("tasPauseOnLoadCheckBox"));
+    QVERIFY(pause != nullptr);
+    QVERIFY(!pause->isEnabled());
+    QVERIFY(!dialog.tasEnabled());
+    QVERIFY(dialog.loopScript());
+    QVERIFY(!dialog.path().isEmpty());
+    SaveScreenshot(&dialog, QStringLiteral("tas.png"));
+
+    dialog.setTasEnabled(true);
+    dialog.setLoopScript(false);
+    dialog.ApplyConfiguration();
+    QVERIFY(Settings::values.tas_enable.GetValue());
+    QVERIFY(!Settings::values.tas_loop.GetValue());
+}
+
+void QmlDialogsUiTest::mousePanningClampsAndRestoresDefaults() {
+    Settings::values.mouse_enabled = false;
+    ConfigureMousePanning dialog{nullptr, nullptr, 0.0f, 1.0f};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QVERIFY(dialog.warning().isEmpty());
+    QCOMPARE(dialog.values().size(), 5);
+
+    dialog.setValue(0, 500);
+    QCOMPARE(dialog.values().at(0).toMap().value(QStringLiteral("value")).toInt(), 100);
+    dialog.setValue(2, -3);
+    QCOMPARE(dialog.values().at(2).toMap().value(QStringLiteral("value")).toInt(), 0);
+    dialog.restoreDefaults();
+    QCOMPARE(dialog.values().at(0).toMap().value(QStringLiteral("value")).toInt(),
+             static_cast<int>(Settings::values.mouse_panning_x_sensitivity.GetDefault()));
+    SaveScreenshot(&dialog, QStringLiteral("mouse-panning.png"));
+
+    dialog.setPanningEnabled(true);
+    dialog.confirm();
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
+    QVERIFY(Settings::values.mouse_panning.GetValue());
+
+    ConfigureMousePanning warned{nullptr, nullptr, 0.2f, 0.9f};
+    QVERIFY(warned.warning().contains(QStringLiteral("20%")));
+    QVERIFY(warned.warning().contains(QStringLiteral("90%")));
 }
 
 int main(int argc, char** argv) {
