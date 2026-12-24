@@ -108,6 +108,13 @@ public:
     bool ValidateRoutingForSaveState(std::span<const u8> data, std::string& error);
     bool RestoreRoutingForSaveState(std::span<const u8> data, std::string& error);
 
+    std::vector<u8> CaptureSinksForSaveState();
+    bool ValidateSinksForSaveState(std::span<const u8> data, std::string& error);
+    bool RestoreSinksForSaveState(std::span<const u8> data, std::string& error);
+
+    void HoldForSaveState(bool hold);
+    Result ResetForSaveState();
+
     void SetAdoptAttachedPools(bool adopt) {
         adopt_attached_pools = adopt;
         renew_effects = adopt;
@@ -158,6 +165,7 @@ private:
     u64 applet_resource_user_id{};
     PerformanceManager performance_manager{};
     std::span<u8> performance_workbuffer{};
+    AudioRendererParameterInternal init_params{};
     std::unique_ptr<u8[]> workbuffer{};
     u64 workbuffer_size{};
     std::span<u8> unk_2A8{};
@@ -179,6 +187,7 @@ private:
     f32 drop_voice_param{1.0f};
     bool adopt_attached_pools{};
     bool renew_effects{};
+    Result InitializeWorkbuffer();
     void ReplaySavedMixes();
     Result SortReplayedMixes();
     bool CheckVoicesForSaveState(const VoiceSaveState& in, std::string& error) const;
