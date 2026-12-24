@@ -154,7 +154,6 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
                               PAIR(GpuFenceBehavior, Balanced, tr("Balanced")),
                               PAIR(GpuFenceBehavior, Accurate, tr("Accurate")),
                           }});
-    translations->insert(
     translations->insert({Settings::EnumMetadata<Settings::CpuBackend>::Index(),
                           {
 #ifdef HAS_NCE

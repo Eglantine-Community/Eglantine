@@ -153,7 +153,7 @@ private:
     struct TranslationCache {
         const void* owner{};
         u64 generation{};
-        std::array<TranslationEntry, 4> slots{};
+        std::array<TranslationEntry, 4> entries{};
         u32 cursor{};
     };
     static inline thread_local TranslationCache t_cache{};

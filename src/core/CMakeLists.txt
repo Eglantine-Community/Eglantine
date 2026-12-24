@@ -741,7 +741,7 @@ target_compile_options(xspe_fonts PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
 target_link_libraries(core PRIVATE xspe_fonts)
 
 target_include_directories(core PRIVATE ${OPUS_INCLUDE_DIRS})
-target_link_libraries(core PUBLIC common PRIVATE audio_core hid_core network video_core nx_tzdb tz)
+target_link_libraries(core PUBLIC common tz PRIVATE audio_core hid_core network video_core nx_tzdb)
 
 generate_xspe_engine(pfs xspe_pfs src/core/file_sys/partition_filesystem.lisp core/file_sys/xspe_pfs.c
     --include core/file_sys/pfs_memory.h
