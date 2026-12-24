@@ -273,6 +273,10 @@ struct RecorderSaveState {
     std::vector<u32> slab_generations;
     u64 lru_clock{};
     u64 presents_stat{};
+
+    std::vector<VirtualPoolMapping> virtual_mappings;
+    bool gpu_contents{};
+    bool capture_failed{};
 };
 
 struct RecorderListStats {
@@ -286,6 +290,10 @@ struct RecorderListStats {
 
 [[nodiscard]] std::string CheckFreshRecorderSaveState(const RecorderSaveState& saved,
                                                       u64 binding_queues = 0);
+[[nodiscard]] std::string CheckVirtualMappings(const RecorderSaveState& saved);
+[[nodiscard]] std::string CheckGpuContent(const RecorderSaveState& saved,
+                                          const GpuContentHeader& header,
+                                          std::span<const u8> bytes);
 [[nodiscard]] bool CheckFreshListChunk(std::span<const u8> raw,
                                        std::unordered_set<u64>& seen_handles, std::string& error);
 
@@ -349,6 +357,11 @@ public:
     std::string ApplyFreshSaveState(
         const RecorderSaveState& saved, size_t list_chunks,
         const std::function<bool(size_t, std::vector<u8>&)>& read_chunk, std::string& error);
+    bool CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& stats);
+    [[nodiscard]] bool ReloadCpuNoAccessPools();
+    [[nodiscard]] GpuContentRestore RestoreGpuContents(const GpuContentHeader& header,
+                                                       std::span<const u8> bytes,
+                                                       std::string& reason);
 
     bool MemoryPoolInitialize(u64 pool_va, u64 storage_va, u64 size, u32 flags);
     void MemoryPoolFinalize(u64 pool_va);

@@ -205,6 +205,7 @@ add_executable(tests
     nvn/frame_gen.cpp
     nvn/game_dlss.cpp
     nvn/gpu_conversions.cpp
+    nvn/gpu_contents.cpp
     nvn/gpu_profile.cpp
     nvn/gpu_writes.cpp
     nvn/hle_cmdbuf.cpp
