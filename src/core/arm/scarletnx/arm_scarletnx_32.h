@@ -58,6 +58,7 @@ private:
     static void Coprocessor(SnxArmCPU* cpu, u32 word);
     static void Entry(boost::context::detail::transfer_t transfer);
     [[noreturn]] void Execute();
+    [[noreturn]] void Dispatch();
     SnxArmBlock Lookup(u32 pc, bool thumb);
     void YieldToHost(HaltReason reason);
 

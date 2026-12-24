@@ -105,6 +105,10 @@ void ArmScarletNx32::Execute() {
     }
 #endif
 
+    Dispatch();
+}
+
+YUZU_NO_INLINE void ArmScarletNx32::Dispatch() {
     while (true) {
         if (m_interrupt.exchange(false)) {
             YieldToHost(HaltReason::BreakLoop);
