@@ -22,6 +22,7 @@ QmlTab::QmlTab(std::shared_ptr<std::vector<Tab*>> group, QWidget* parent)
     view_->setClearColor(palette().color(QPalette::Window));
     view_->rootContext()->setContextProperty(QStringLiteral("theme"), &theme_);
     view_->rootContext()->setContextProperty(QStringLiteral("settingsPageWidget"), this);
+    view_->installEventFilter(this);
     RefreshPalette();
 }
 
@@ -46,9 +47,11 @@ void QmlTab::LoadPendingQml() {
     view_->setSource(source_);
 }
 
-void QmlTab::showEvent(QShowEvent* event) {
-    LoadPendingQml();
-    Tab::showEvent(event);
+bool QmlTab::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == view_.get() && event->type() == QEvent::Show) {
+        LoadPendingQml();
+    }
+    return Tab::eventFilter(watched, event);
 }
 
 void QmlTab::RefreshPalette() {
