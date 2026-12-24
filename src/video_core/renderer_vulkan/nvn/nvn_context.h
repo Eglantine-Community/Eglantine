@@ -257,6 +257,7 @@ public:
     void NotifyTextureWritten(u64 texture_serial) override;
     void NotifyEventCpu(u64 address, VideoCommon::Nvn::EventCpuChange change, u32 value) override;
     bool FlushTextureToGuest(u64 texture_serial) override;
+    [[nodiscard]] bool WaitsForGuest(std::chrono::nanoseconds timeout) override;
     bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) override;
     bool CaptureVirtualMappings(std::vector<VideoCommon::Nvn::VirtualPoolMapping>& out) override;
     bool CaptureGpuContents(const VideoCommon::Nvn::GpuContentEmit& emit,

@@ -3555,6 +3555,10 @@ bool RestoreListChunk(Recorder::Impl& im, std::span<const u8> raw, RecorderListS
 
 }
 
+bool Recorder::WaitsForGuest(std::chrono::nanoseconds timeout) {
+    return impl->sink.WaitsForGuest(timeout);
+}
+
 bool Recorder::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
     using std::chrono::duration_cast;
     using std::chrono::nanoseconds;

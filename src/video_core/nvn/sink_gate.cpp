@@ -190,6 +190,11 @@ bool SinkGate::FlushTextureToGuest(u64 texture_serial) {
     return target != nullptr && target->FlushTextureToGuest(texture_serial);
 }
 
+bool SinkGate::WaitsForGuest(std::chrono::nanoseconds timeout) {
+    std::shared_lock lock{mutex};
+    return target != nullptr && target->WaitsForGuest(timeout);
+}
+
 bool SinkGate::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
     std::shared_lock lock{mutex};
     if (target == nullptr) {

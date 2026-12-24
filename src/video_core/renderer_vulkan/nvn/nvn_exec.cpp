@@ -9219,6 +9219,10 @@ public:
 
     Step Advance(bool release) override;
 
+    [[nodiscard]] bool WaitsForEvent() const override {
+        return waits_for_event;
+    }
+
     [[nodiscard]] u64 Order() const override {
         return submission.seq;
     }
@@ -9232,11 +9236,13 @@ private:
     size_t word{0};
     bool list_noted{false};
     bool held_counted{false};
+    bool waits_for_event{false};
     size_t blocked_list{~size_t{0}};
     size_t blocked_word{~size_t{0}};
 };
 
 VC::StreamItem::Step SubmissionItem::Advance(bool release) {
+    waits_for_event = false;
     SCOPE_EXIT {
         flight->replay_processed.store(true, std::memory_order_release);
         impl.wait_cv.notify_all();
@@ -9296,6 +9302,7 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
             size_t stop = 0;
             if (!recorder->RecordList(list, word, stop, release)) {
                 word = stop;
+                waits_for_event = true;
                 recorder->Suspend();
                 if (blocked_list != list_index || blocked_word != word) {
                     blocked_list = list_index;
@@ -9707,6 +9714,7 @@ bool Context::Impl::DependenciesKnown(const VC::Submission& submission, u64* mis
 void Context::Impl::PumpStreams(bool release_old) {
     streams.Pump(release_old, VC::StreamScheduler::Clock::now());
     streams_pending.store(streams.Pending(), std::memory_order_relaxed);
+    streams_wait_for_event.store(streams.WaitsForEvent(), std::memory_order_relaxed);
 }
 
 void Context::Impl::ProcessSubmit(CmdSubmit&& submit) {

@@ -927,6 +927,10 @@ std::string BusyReason() {
     const u32 waiters = runtime.WaiterCount();
     const size_t wrapped = Bridge::Instance().OpenWrappedCalls();
     if (calls == 0 && waiters == 0 && wrapped == 0) {
+        VideoCommon::Nvn::Recorder* const recorder = LiveRecorder();
+        if (recorder != nullptr && !runtime.HasFailed() && recorder->WaitsForGuest(DrainTimeout)) {
+            return "the GPU waits for an event the game has not set yet";
+        }
         return {};
     }
     return fmt::format("{} guest threads are inside an NVN HLE call ({} asleep in a wait), {} "
