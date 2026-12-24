@@ -19,7 +19,6 @@ add_executable(yuzu
     Info.plist
     about_dialog.cpp
     about_dialog.h
-    aboutdialog.ui
     applets/qt_amiibo_settings.cpp
     applets/qt_amiibo_settings.h
     applets/qt_amiibo_settings.ui
@@ -115,6 +114,8 @@ add_executable(yuzu
     qml/SettingsComboBox.qml
     qml/SettingsPage.qml
     qml/SettingsRadioButton.qml
+    qml/About.qml
+    qml/SetPlayTime.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
     qml/SettingsSlider.qml
@@ -251,6 +252,8 @@ add_executable(yuzu
     util/overlay_dialog.cpp
     util/overlay_dialog.h
     util/overlay_dialog.ui
+    util/qml_dialog.cpp
+    util/qml_dialog.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
     util/title_bar.cpp
@@ -611,6 +614,32 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME quickstart-ui-tests COMMAND quickstart-ui-tests)
     set_tests_properties(quickstart-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(quickstart-ui-tests)
+    add_executable(qml-dialogs-ui-tests
+        tests/qml_dialogs_ui.cpp
+        tests/qml_dialogs_ui.h
+        about_dialog.cpp
+        about_dialog.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        set_play_time_dialog.cpp
+        set_play_time_dialog.h
+        util/qml_dialog.cpp
+        util/qml_dialog.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
+        ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
+    )
+    target_link_libraries(qml-dialogs-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(qml-dialogs-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME qml-dialogs-ui-tests COMMAND qml-dialogs-ui-tests)
+    set_tests_properties(qml-dialogs-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(qml-dialogs-ui-tests)
     add_executable(titlebar-ui-tests
         tests/title_bar_ui.cpp
         tests/title_bar_ui.h
@@ -641,6 +670,11 @@ if (YUZU_QT_UI_TESTS)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
         target_compile_options(quickstart-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(qml-dialogs-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>

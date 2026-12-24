@@ -50,6 +50,11 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/quickstart-ui-te
 See `.claude/skills/verify-eglantine/features/quick-start.md` for selectors and
 evidence files.
 
+`qml-dialogs-ui-tests` (`src/yuzu/tests/qml_dialogs_ui.cpp`) loads the QML
+about and set play time dialogs, checks the build text, the hours, minutes and
+seconds split, clamping, the maximum play time error, OK and Escape. With
+`EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png` and `set-play-time.png`.
+
 The test executable creates a temporary directory for the run, sets
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `HOME`, and the working
 directory inside it, then calls `Common::FS::CreateEdenPaths()`. Running the

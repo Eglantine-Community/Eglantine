@@ -51,6 +51,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="SettingsComboBox.qml">qml/SettingsComboBox.qml</file>
         <file alias="SettingsPage.qml">qml/SettingsPage.qml</file>
         <file alias="SettingsRadioButton.qml">qml/SettingsRadioButton.qml</file>
+        <file alias="About.qml">qml/About.qml</file>
+        <file alias="SetPlayTime.qml">qml/SetPlayTime.qml</file>
         <file alias="SettingsSearchField.qml">qml/SettingsSearchField.qml</file>
         <file alias="SettingsSearchResults.qml">qml/SettingsSearchResults.qml</file>
         <file alias="SettingsSlider.qml">qml/SettingsSlider.qml</file>
