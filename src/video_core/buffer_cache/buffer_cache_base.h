@@ -190,7 +190,6 @@ public:
 
     bool has_deleted_buffers = false;
 
-    std::array<u32, NUM_STAGES> dirty_uniform_buffers{};
     std::array<u32, NUM_STAGES> unresolved_uniform_buffers{
         ~u32{0}, ~u32{0}, ~u32{0}, ~u32{0}, ~u32{0},
     };
@@ -208,16 +207,6 @@ class BufferCache : public VideoCommon::ChannelSetupCaches<BufferCacheChannelInf
 #endif
     static constexpr u64 CACHING_PAGESIZE = u64{1} << CACHING_PAGEBITS;
 
-    static constexpr bool IS_OPENGL = P::IS_OPENGL;
-    static constexpr bool HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS =
-        P::HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS;
-    static constexpr bool HAS_FULL_INDEX_AND_PRIMITIVE_SUPPORT =
-        P::HAS_FULL_INDEX_AND_PRIMITIVE_SUPPORT;
-    static constexpr bool NEEDS_BIND_UNIFORM_INDEX = P::NEEDS_BIND_UNIFORM_INDEX;
-    static constexpr bool NEEDS_BIND_STORAGE_INDEX = P::NEEDS_BIND_STORAGE_INDEX;
-    static constexpr bool USE_MEMORY_MAPS = P::USE_MEMORY_MAPS;
-    static constexpr bool SEPARATE_IMAGE_BUFFERS_BINDINGS = P::SEPARATE_IMAGE_BUFFER_BINDINGS;
-    static constexpr bool USE_MEMORY_MAPS_FOR_UPLOADS = P::USE_MEMORY_MAPS_FOR_UPLOADS;
 
 #ifdef YUZU_LEGACY
     static constexpr s64 TARGET_THRESHOLD = 3_GiB;
@@ -356,10 +345,6 @@ public:
         }
         if (channel_state->enabled_uniform_buffer_masks != mask) {
             channel_state->fast_bound_uniform_buffers.fill(0);
-            if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
-                channel_state->dirty_uniform_buffers.fill(~u32{0});
-                channel_state->uniform_buffer_binding_sizes.fill({});
-            }
             channel_state->enabled_uniform_buffer_masks = mask;
         }
         channel_state->uniform_buffer_sizes = sizes;
@@ -858,12 +843,6 @@ private:
     void BindMemoNote(BindMemo& memo, BufferId buffer_id, DAddr device_addr, u32 size,
                       u64 cpu_epoch_before, u32 usage_serial);
     void BindMemoNoteUsage(BindMemo& memo, u32 usage_serial);
-
-    void UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
-                      std::span<BufferCopy> copies);
-
-    void ImmediateUploadMemory(Buffer& buffer, u64 largest_copy,
-                               std::span<const BufferCopy> copies);
 
     void MappedUploadMemory(Buffer& buffer, u64 total_size_bytes, std::span<BufferCopy> copies);
 
