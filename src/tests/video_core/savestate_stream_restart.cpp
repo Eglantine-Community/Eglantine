@@ -108,6 +108,7 @@ TEST_CASE("AV1 recovery waits for a shown key frame with its sequence header",
     REQUIRE(classify({0x0A, 0x01, 0x00, 0x32, 0x01, 0x00}) == VideoRecoveryPacket::Drop);
     REQUIRE(classify({0x0A, 0x01, 0x00, 0x1A, 0x01, 0x90}) == VideoRecoveryPacket::Drop);
     REQUIRE(classify({0x0A, 0x7F, 0x00, 0x32, 0x01, 0x10}) == VideoRecoveryPacket::Drop);
+    REQUIRE(classify({0x0A, 0x01, 0x18, 0x32, 0x00}) == VideoRecoveryPacket::Drop);
     REQUIRE(classify({0x0A, 0x80, 0x80}) == VideoRecoveryPacket::Drop);
     REQUIRE(classify({0x0E}) == VideoRecoveryPacket::Drop);
 }

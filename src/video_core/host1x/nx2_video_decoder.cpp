@@ -367,8 +367,8 @@ bool StartsWithAv1KeyFrame(std::span<const u8> data) {
             has_sequence = true;
             reduced_header = (payload[0] & 0x08) != 0;
         } else if (type == ObuFrameHeader || type == ObuFrame) {
-            const bool shown_key_frame = !payload.empty() && (payload[0] & 0xF0) == 0x10;
-            return has_sequence && (reduced_header || shown_key_frame);
+            return has_sequence && !payload.empty() &&
+                   (reduced_header || (payload[0] & 0xF0) == 0x10);
         }
         data = data.subspan(offset + static_cast<size_t>(size));
     }
