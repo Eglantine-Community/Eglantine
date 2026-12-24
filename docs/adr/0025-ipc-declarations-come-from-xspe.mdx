@@ -17,7 +17,7 @@ Lisp data (`defipc-interface`, `defipc-command`).
 ## Decision
 
 xspe is the source of truth for interface names, command numbers and command
-names. `cpmfile.json` pins it and CMake downloads it without building it.
+names. `cpmfile.json` pins it, with the patch below, and CMake downloads it without building it.
 While CMake configures, `tools/codegen/ipc.py` writes one C++ header per
 service family to `<build>/generated/core/hle/service/xspe`.
 
@@ -33,6 +33,14 @@ opaque structure is the generated type, and one with fields states
 `static_assert`. xspe declares only sizes and alignments, so fields stay
 handwritten, and structures with no xspe type keep their own assertions.
 Argument and reply layouts still come from the C++ handler signatures.
+
+`.patch/xspe` adds NVN types to xspe in the shape its `win32` layer uses:
+`defnvn-type` forms, and `:nvn-ret` and `:nvn-args` on each hook.
+`tools/codegen/nvn.py` writes `nvn_signatures.inc` and `nvn_enums.inc` from the
+patched tree. A hook's `:ret` and `:args` are authoritative: the configure
+fails if a named type disagrees with their arity or ABI class. Enumerator values
+and the named address types are Eglantine's, from VTX-HLE. The function IDs in
+`nvn_functions.inc` and the structures in `nvn_types.h` are not derived.
 
 ## Consequences
 

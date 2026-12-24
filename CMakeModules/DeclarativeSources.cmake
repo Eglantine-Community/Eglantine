@@ -35,4 +35,11 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/ipc.py"
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/core/hle/service/xspe_overlay.lisp")
 
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/nvn.py"
+    --xspe "${xspe_SOURCE_DIR}"
+    --functions "${PROJECT_SOURCE_DIR}/src/video_core/nvn/nvn_functions.inc"
+    --output "${DECLARATIVE_GENERATED_DIR}/video_core/nvn")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/video_core/nvn/nvn_functions.inc")
+
 include_directories("${DECLARATIVE_GENERATED_DIR}")

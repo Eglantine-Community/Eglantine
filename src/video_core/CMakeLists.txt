@@ -138,9 +138,7 @@ add_library(video_core STATIC
     memory_manager.h
     nvn/guest_layouts.h
     nvn/guest_memory.h
-    nvn/nvn_enums.inc
     nvn/nvn_functions.inc
-    nvn/nvn_signatures.inc
     nvn/nvn_types.h
     nvn/queue_sync.cpp
     nvn/queue_sync.h

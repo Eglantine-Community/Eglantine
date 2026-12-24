@@ -367,6 +367,9 @@
     },
     "xspe": {
         "hash": "3fe9b608d5f274fa55f29920750e3227ff077852d82583732a143f09983bdc144807f7cf2d13713c0bdb1f4c9bba66c66d9ee0afe25944ab62fb1f74295a87da",
+        "patches": [
+            "0001-describe-nvn-types.patch"
+        ],
         "repo": "scarletnx/xspe",
         "version": "a27bbb230807abf21deb96aa5e0e42188740684d"
     },

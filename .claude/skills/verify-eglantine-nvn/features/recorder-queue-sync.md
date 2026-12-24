@@ -11,8 +11,7 @@
   recorder; the recorder-side record contract is `record.h`
 - `src/video_core/nvn/uniform_snapshot.cpp`, `uniform_snapshot.h`
 - `src/video_core/nvn/guest_memory.h`, `guest_layouts.h`, `state_layouts.h`,
-  `nvn_types.h`, `nvn_enums.inc`, `nvn_functions.inc`,
-  `nvn_signatures.inc`, `timestamp_mode.cpp`, `timestamp_mode.h`
+  `nvn_types.h`, `nvn_functions.inc`, `.patch/xspe`, `timestamp_mode.cpp`, `timestamp_mode.h`
 - `src/video_core/nvn/tools/gen_nvn_functions.py`
 - `src/core/hle/nvn/hle_runtime.cpp` for boot lifetime around the recorder and
   sink gate
