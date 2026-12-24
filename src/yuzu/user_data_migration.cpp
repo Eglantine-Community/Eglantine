@@ -20,32 +20,20 @@
 #include "user_data_migration.h"
 #include "yuzu/migration_worker.h"
 #include "yuzu/util/qml_message_box.h"
+#include "yuzu/util/qml_progress_dialog.h"
 
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
-#include <QCloseEvent>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QLocale>
-#include <QProgressDialog>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
 namespace {
 
 namespace fs = std::filesystem;
-
-class CopyProgressDialog : public QProgressDialog {
-public:
-    using QProgressDialog::QProgressDialog;
-
-protected:
-    void reject() override {}
-    void closeEvent(QCloseEvent* event) override {
-        event->ignore();
-    }
-};
 
 struct CopyProgress {
     std::atomic<std::uintmax_t> total_bytes{0};
@@ -243,27 +231,28 @@ void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& 
         }
     }
 
-    CopyProgressDialog progress(QObject::tr("Copying data, this may take a while..."), QString(), 0,
-                                0, main_window);
-    progress.setWindowTitle(QObject::tr("Old data folders"));
+    QmlProgressDialog progress(main_window, QObject::tr("Old data folders"),
+                               QObject::tr("Copying data, this may take a while..."), QString(), 0,
+                               0);
     progress.setWindowModality(Qt::WindowModality::ApplicationModal);
-    progress.setAutoClose(false);
-    progress.setAutoReset(false);
+    progress.SetAutoClose(false);
+    progress.SetAutoReset(false);
+    progress.SetMinimumDuration(4000);
 
     CopyProgress state;
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, &progress, [&] {
         const std::uintmax_t total = state.total_bytes;
         if (total != 0) {
-            progress.setRange(0, 1000);
-            progress.setValue(static_cast<int>(state.copied_bytes * 1000 / total));
+            progress.SetRange(0, 1000);
+            progress.SetValue(static_cast<int>(state.copied_bytes * 1000 / total));
         }
     });
     timer.start(100);
 
     QFutureWatcher<QString> watcher;
     QObject::connect(&watcher, &QFutureWatcher<QString>::finished, &progress,
-                     &QProgressDialog::accept);
+                     &QmlProgressDialog::accept);
     watcher.setFuture(QtConcurrent::run(
         [&trees, &state, eden_dir] { return CopyTrees(trees, eden_dir, state); }));
     progress.exec();

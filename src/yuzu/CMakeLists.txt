@@ -766,6 +766,8 @@ if (YUZU_QT_UI_TESTS)
         util/sequence_dialog/sequence_dialog.h
         util/qml_message_box.cpp
         util/qml_message_box.h
+        util/qml_progress_dialog.cpp
+        util/qml_progress_dialog.h
         util/theme_icon_provider.cpp
         util/theme_icon_provider.h
         yuzu.qrc

@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <QFileDialog>
-#include <QProgressDialog>
 
 #include "libqt_common.h"
 #include "qt_common/abstract/frontend.h"
 #include "qt_common/abstract/progress.h"
 #include "qt_common/qt_common.h"
 #include "yuzu/util/qml_message_box.h"
+#include "yuzu/util/qml_progress_dialog.h"
 
 namespace QtCommon::Frontend {
 
@@ -39,63 +39,68 @@ StandardButton ShowMessage(Icon icon, const QString& title, const QString& text,
     return StandardButton(box.StandardButtonOf(box.Exec()));
 }
 
-WidgetsProgressDialog::WidgetsProgressDialog(const QString& labelText,
-                                             const QString& cancelButtonText, int minimum,
-                                             int maximum, QWidget* parent, Qt::WindowFlags f)
+QmlFrontendProgressDialog::QmlFrontendProgressDialog(const QString& labelText,
+                                                     const QString& cancelButtonText, int minimum,
+                                                     int maximum, QWidget* parent,
+                                                     Qt::WindowFlags f)
     : QtProgressDialog(labelText, cancelButtonText, minimum, maximum, parent, f),
-      m_dialog(new QProgressDialog(labelText, cancelButtonText, minimum, maximum, parent, f)) {
-    m_dialog->setAutoClose(false);
-    m_dialog->setAutoReset(false);
-    m_dialog->setMinimumDuration(100);
+      m_dialog(
+          new QmlProgressDialog(parent, QString{}, labelText, cancelButtonText, minimum, maximum)) {
+    if (f != Qt::WindowFlags{}) {
+        m_dialog->setWindowFlags(!(f & Qt::WindowType_Mask) ? f | Qt::Dialog : f);
+    }
+    m_dialog->SetAutoClose(false);
+    m_dialog->SetAutoReset(false);
+    m_dialog->SetMinimumDuration(100);
     m_dialog->setWindowModality(Qt::WindowModal);
 }
 
-bool WidgetsProgressDialog::wasCanceled() const {
-    return m_dialog->wasCanceled();
+bool QmlFrontendProgressDialog::wasCanceled() const {
+    return m_dialog->WasCanceled();
 }
 
-void WidgetsProgressDialog::setWindowModality(Qt::WindowModality modality) {
+void QmlFrontendProgressDialog::setWindowModality(Qt::WindowModality modality) {
     m_dialog->setWindowModality(modality);
 }
 
-void WidgetsProgressDialog::setMinimumDuration(int durationMs) {
-    m_dialog->setMinimumDuration(durationMs);
+void QmlFrontendProgressDialog::setMinimumDuration(int durationMs) {
+    m_dialog->SetMinimumDuration(durationMs);
 }
 
-void WidgetsProgressDialog::setAutoClose(bool autoClose) {
-    m_dialog->setAutoClose(autoClose);
+void QmlFrontendProgressDialog::setAutoClose(bool autoClose) {
+    m_dialog->SetAutoClose(autoClose);
 }
 
-void WidgetsProgressDialog::setAutoReset(bool autoReset) {
-    m_dialog->setAutoReset(autoReset);
+void QmlFrontendProgressDialog::setAutoReset(bool autoReset) {
+    m_dialog->SetAutoReset(autoReset);
 }
 
-void WidgetsProgressDialog::setTitle(QString title) {
+void QmlFrontendProgressDialog::setTitle(QString title) {
     m_dialog->setWindowTitle(title);
 }
 
-void WidgetsProgressDialog::setLabelText(QString text) {
-    m_dialog->setLabelText(text);
+void QmlFrontendProgressDialog::setLabelText(QString text) {
+    m_dialog->SetLabel(text);
 }
 
-void WidgetsProgressDialog::setMinimum(int min) {
-    m_dialog->setMinimum(min);
+void QmlFrontendProgressDialog::setMinimum(int min) {
+    m_dialog->SetMinimum(min);
 }
 
-void WidgetsProgressDialog::setMaximum(int max) {
-    m_dialog->setMaximum(max);
+void QmlFrontendProgressDialog::setMaximum(int max) {
+    m_dialog->SetMaximum(max);
 }
 
-void WidgetsProgressDialog::setValue(int value) {
-    m_dialog->setValue(value);
+void QmlFrontendProgressDialog::setValue(int value) {
+    m_dialog->SetValue(value);
 }
 
-bool WidgetsProgressDialog::close() {
+bool QmlFrontendProgressDialog::close() {
     m_dialog->close();
     return true;
 }
 
-void WidgetsProgressDialog::show() {
+void QmlFrontendProgressDialog::show() {
     m_dialog->show();
 }
 
@@ -103,15 +108,15 @@ std::unique_ptr<QtProgressDialog> newProgressDialog(const QString& labelText,
                                                     const QString& cancelButtonText, int minimum,
                                                     int maximum, Qt::WindowFlags f,
                                                     QWidget* parent) {
-    return std::make_unique<WidgetsProgressDialog>(
+    return std::make_unique<QmlFrontendProgressDialog>(
         labelText, cancelButtonText, minimum, maximum, parent ? parent : (QWidget*)rootObject, f);
 }
 
 QtProgressDialog* newProgressDialogPtr(const QString& labelText, const QString& cancelButtonText,
                                        int minimum, int maximum, Qt::WindowFlags f,
                                        QWidget* parent) {
-    return new WidgetsProgressDialog(labelText, cancelButtonText, minimum, maximum,
-                                     parent ? parent : (QWidget*)rootObject, f);
+    return new QmlFrontendProgressDialog(labelText, cancelButtonText, minimum, maximum,
+                                         parent ? parent : (QWidget*)rootObject, f);
 }
 
 int Choice(const QString& title, const QString& caption, const QStringList& options) {

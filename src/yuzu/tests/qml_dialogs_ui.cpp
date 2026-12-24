@@ -9,6 +9,7 @@
 #include <QColor>
 #include <QDir>
 #include <QImage>
+#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QSignalSpy>
@@ -36,6 +37,7 @@
 #include "yuzu/util/icon_choice_dialog.h"
 #include "yuzu/util/limitable_input_dialog.h"
 #include "yuzu/util/qml_message_box.h"
+#include "yuzu/util/qml_progress_dialog.h"
 #include "yuzu/util/sequence_dialog/sequence_dialog.h"
 
 namespace {
@@ -604,6 +606,64 @@ void QmlDialogsUiTest::iconChoiceSkipsUnreadableImages() {
                  ->rootObject()
                  ->findChild<QQuickItem*>(QStringLiteral("messageInputLabel"))
                  ->isVisible());
+}
+
+void QmlDialogsUiTest::progressDialogBehavesLikeQProgressDialog() {
+    {
+        QmlProgressDialog progress{
+            nullptr, QString{}, QStringLiteral("Installing"), QStringLiteral("Cancel"), 0, 3};
+        progress.setWindowModality(Qt::NonModal);
+        progress.SetAutoClose(true);
+        progress.SetAutoReset(true);
+        QCOMPARE(progress.value(), -1);
+        progress.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&progress, 1000));
+        RequireLoaded(progress);
+        SaveScreenshot(&progress, QStringLiteral("progress.png"));
+        progress.SetValue(progress.value() + 1);
+        progress.SetValue(progress.value() + 1);
+        progress.SetValue(progress.value() + 1);
+        QCOMPARE(progress.value(), 2);
+        QVERIFY(progress.isVisible());
+        progress.SetValue(progress.value() + 1);
+        QVERIFY(!progress.isVisible());
+        QCOMPARE(progress.value(), -1);
+        QVERIFY(!progress.WasCanceled());
+    }
+    {
+        auto* progress = new QmlProgressDialog{
+            nullptr, QString{}, QStringLiteral("Installing"), QStringLiteral("Cancel"), 0, 10};
+        progress->setAttribute(Qt::WA_DeleteOnClose, true);
+        QPointer<QmlProgressDialog> guard{progress};
+        progress->show();
+        QVERIFY(QTest::qWaitForWindowExposed(progress, 1000));
+        QSignalSpy spy{progress, &QmlProgressDialog::canceled};
+        QTest::keyClick(progress->View(), Qt::Key_Escape);
+        QCOMPARE(spy.count(), 1);
+        QVERIFY(progress->WasCanceled());
+        QVERIFY(!progress->isVisible());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!guard.isNull());
+        progress->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(guard.isNull());
+    }
+    {
+        QmlProgressDialog busy{
+            nullptr, QStringLiteral("Save State"), QStringLiteral("Saving state..."), QString{}, 0,
+            0};
+        busy.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&busy, 1000));
+        QTest::keyClick(busy.View(), Qt::Key_Escape);
+        QVERIFY(busy.isVisible());
+        QVERIFY(!busy.WasCanceled());
+        busy.SetRange(0, 1000);
+        busy.SetValue(500);
+        QCOMPARE(busy.maximum(), 1000);
+        QCOMPARE(busy.value(), 500);
+        busy.close();
+        QVERIFY(!busy.isVisible());
+    }
 }
 
 void QmlDialogsUiTest::lobbyModelFiltersAndSorts() {

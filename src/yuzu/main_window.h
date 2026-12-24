@@ -64,7 +64,7 @@ class ControllerDialog;
 class QLabel;
 class MultiplayerState;
 class QPushButton;
-class QProgressDialog;
+class QmlProgressDialog;
 class NupProgressDialog;
 class ShaderWarmDialog;
 class NxTools;
@@ -639,7 +639,7 @@ private:
 
     int current_savestate_slot = 1;
     QFutureWatcher<Core::SaveState::Result> savestate_watcher;
-    QProgressDialog* savestate_progress = nullptr;
+    QmlProgressDialog* savestate_progress = nullptr;
     std::atomic<bool> savestate_in_progress = false;
     bool savestate_delete_confirming = false;
     u64 emulation_stop_count = 0;
@@ -663,7 +663,7 @@ private:
 
     QTranslator translator;
 
-    QProgressDialog* install_progress = nullptr;
+    QmlProgressDialog* install_progress = nullptr;
     NupProgressDialog* nup_progress = nullptr;
     QFutureWatcher<FileSys::Nup::PackResult> nup_watcher;
     std::shared_ptr<std::atomic_bool> nup_cancel;

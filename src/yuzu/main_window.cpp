@@ -47,6 +47,8 @@
 #include "deps_dialog.h"
 #include "install_dialog.h"
 
+#include <QScopedValueRollback>
+#include <QStyleHints>
 #include "bootmanager.h"
 #include "loading_screen.h"
 #include "qt_common/util/vk.h"
@@ -59,8 +61,7 @@
 #include "yuzu/quick_start_dialog.h"
 #include "yuzu/shader_warm_dialog.h"
 #include "yuzu/user_data_migration.h"
-#include <QScopedValueRollback>
-#include <QStyleHints>
+#include "yuzu/util/qml_progress_dialog.h"
 #ifdef YUZU_ENABLE_MCP
 #include <atomic>
 #include <thread>
@@ -130,7 +131,6 @@
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
-#include <QProgressDialog>
 #include <QSaveFile>
 #include <QSet>
 #include <QScreen>
@@ -1688,10 +1688,13 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
     ui->action_Stop->setEnabled(false);
 
     {
-        QProgressDialog loading_progress(this);
-        loading_progress.setLabelText(tr("Loading Web Applet..."));
-        loading_progress.setRange(0, 3);
-        loading_progress.setValue(0);
+        QmlProgressDialog loading_progress(this, QString{}, tr("Loading Web Applet..."),
+                                           tr("Cancel"), 0, 3);
+        loading_progress.setWindowModality(Qt::NonModal);
+        loading_progress.SetAutoClose(true);
+        loading_progress.SetAutoReset(true);
+        loading_progress.SetMinimumDuration(4000);
+        loading_progress.SetValue(0);
 
         if (is_local && !Common::FS::Exists(main_url)) {
             loading_progress.show();
@@ -1705,7 +1708,7 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
             }
         }
 
-        loading_progress.setValue(1);
+        loading_progress.SetValue(1);
 
         if (is_local) {
             web_applet->LoadLocalWebPage(main_url, additional_args);
@@ -3266,11 +3269,12 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     FileSys::VirtualFile prepared_romfs;
     if (loader && loader->GetFileType() == Loader::FileType::DeconstructedRomDirectory) {
-        QProgressDialog progress(tr("Preparing game files..."), QString{}, 0, 0, this);
+        QmlProgressDialog progress(this, QString{}, tr("Preparing game files..."), QString{}, 0, 0);
         progress.setWindowModality(Qt::ApplicationModal);
         progress.setWindowFlag(Qt::WindowCloseButtonHint, false);
-        progress.setCancelButton(nullptr);
-        progress.setMinimumDuration(0);
+        progress.SetAutoClose(true);
+        progress.SetAutoReset(true);
+        progress.SetMinimumDuration(0);
         QFutureWatcher<FileSys::VirtualFile> watcher;
         QEventLoop loop;
         connect(&watcher, &QFutureWatcher<FileSys::VirtualFile>::finished, &loop,
@@ -3825,12 +3829,12 @@ void MainWindow::OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
     QDesktopServices::openUrl(QUrl::fromLocalFile(qpath));
 }
 
-static bool RomFSRawCopy(size_t total_size, size_t& read_size, QProgressDialog& dialog,
+static bool RomFSRawCopy(size_t total_size, size_t& read_size, QmlProgressDialog& dialog,
                          const FileSys::VirtualDir& src, const FileSys::VirtualDir& dest,
                          bool full) {
     if (src == nullptr || dest == nullptr || !src->IsReadable() || !dest->IsWritable())
         return false;
-    if (dialog.wasCanceled())
+    if (dialog.WasCanceled())
         return false;
 
     std::vector<u8> buffer(CopyBufferSize);
@@ -3846,7 +3850,7 @@ static bool RomFSRawCopy(size_t total_size, size_t& read_size, QProgressDialog& 
         }
 
         for (std::size_t i = 0; i < src_file->GetSize(); i += buffer.size()) {
-            if (dialog.wasCanceled()) {
+            if (dialog.WasCanceled()) {
                 dest_file->Resize(0);
                 return false;
             }
@@ -3856,7 +3860,7 @@ static bool RomFSRawCopy(size_t total_size, size_t& read_size, QProgressDialog& 
 
             if ((new_timestamp - last_timestamp) > 33ms) {
                 last_timestamp = new_timestamp;
-                dialog.setValue(
+                dialog.SetValue(
                     static_cast<int>((std::min)(read_size, total_size) * 100 / total_size));
                 QCoreApplication::processEvents();
             }
@@ -4103,11 +4107,11 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
         return;
     }
 
-    QProgressDialog progress(tr("Extracting RomFS..."), tr("Cancel"), 0, 100, this);
+    QmlProgressDialog progress(this, QString{}, tr("Extracting RomFS..."), tr("Cancel"), 0, 100);
     progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(100);
-    progress.setAutoClose(false);
-    progress.setAutoReset(false);
+    progress.SetMinimumDuration(100);
+    progress.SetAutoClose(false);
+    progress.SetAutoReset(false);
 
     size_t read_size = 0;
 
@@ -4248,7 +4252,7 @@ void MainWindow::OnMenuLoadFolder() {
 }
 
 void MainWindow::IncrementInstallProgress() {
-    install_progress->setValue(install_progress->value() + 1);
+    install_progress->SetValue(install_progress->value() + 1);
 }
 
 void MainWindow::OnMenuInstallToNAND() {
@@ -4296,7 +4300,11 @@ void MainWindow::OnMenuInstallToNAND() {
 
     ui->action_Install_File_NAND->setEnabled(false);
 
-    install_progress = new QProgressDialog(QString{}, tr("Cancel"), 0, total_size, this);
+    install_progress =
+        new QmlProgressDialog(this, QString{}, QString{}, tr("Cancel"), 0, total_size);
+    install_progress->setWindowModality(Qt::NonModal);
+    install_progress->SetAutoClose(true);
+    install_progress->SetAutoReset(true);
     install_progress->setWindowFlags(windowFlags() & ~Qt::WindowMaximizeButtonHint);
     install_progress->setAttribute(Qt::WA_DeleteOnClose, true);
     install_progress->setFixedWidth(installDialog.GetMinimumWidth() + 40);
@@ -4304,8 +4312,7 @@ void MainWindow::OnMenuInstallToNAND() {
 
     for (const QString& file : files) {
         install_progress->setWindowTitle(tr("%n file(s) remaining", "", remaining));
-        install_progress->setLabelText(
-            tr("Installing file \"%1\"...").arg(QFileInfo(file).fileName()));
+        install_progress->SetLabel(tr("Installing file \"%1\"...").arg(QFileInfo(file).fileName()));
 
         QFuture<ContentManager::InstallResult> future;
         ContentManager::InstallResult result;
@@ -4316,7 +4323,7 @@ void MainWindow::OnMenuInstallToNAND() {
             file.endsWith(QStringLiteral("xcz"), Qt::CaseInsensitive)) {
             const auto progress_callback = [this](size_t size, size_t progress) {
                 emit UpdateInstallProgress();
-                if (install_progress->wasCanceled()) {
+                if (install_progress->WasCanceled()) {
                     return true;
                 }
                 return false;
@@ -4418,7 +4425,7 @@ ContentManager::InstallResult MainWindow::InstallNCA(const QString& filename) {
 
     const auto progress_callback = [this](size_t size, size_t progress) {
         emit UpdateInstallProgress();
-        if (install_progress->wasCanceled()) {
+        if (install_progress->WasCanceled()) {
             return true;
         }
         return false;
@@ -5109,14 +5116,13 @@ void MainWindow::StartSaveStateTask(bool is_save, const std::filesystem::path& p
     UpdateMenuState();
 
     const QString busy_text = is_save ? tr("Saving state...") : tr("Loading state...");
-    savestate_progress = new QProgressDialog(busy_text, QString{}, 0, 0, this);
-    savestate_progress->setWindowTitle(is_save ? tr("Save State") : tr("Load State"));
+    savestate_progress = new QmlProgressDialog(this, is_save ? tr("Save State") : tr("Load State"),
+                                               busy_text, QString{}, 0, 0);
     savestate_progress->setWindowModality(Qt::NonModal);
     savestate_progress->setWindowFlag(Qt::WindowCloseButtonHint, false);
-    savestate_progress->setCancelButton(nullptr);
-    savestate_progress->setMinimumDuration(0);
-    savestate_progress->setAutoClose(false);
-    savestate_progress->setAutoReset(false);
+    savestate_progress->SetMinimumDuration(0);
+    savestate_progress->SetAutoClose(false);
+    savestate_progress->SetAutoReset(false);
     savestate_progress->show();
 
     ui->statusbar->showMessage(busy_text);

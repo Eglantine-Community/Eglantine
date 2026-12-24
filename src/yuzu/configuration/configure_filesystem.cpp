@@ -6,12 +6,12 @@
 
 #include "yuzu/configuration/configure_filesystem.h"
 #include "yuzu/util/qml_message_box.h"
+#include "yuzu/util/qml_progress_dialog.h"
 
 #include <filesystem>
 
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QProgressDialog>
 #include <QUrl>
 
 #include "common/fs/fs.h"
@@ -252,9 +252,11 @@ void ConfigureFilesystem::PromptSaveMigration(const QString& from_path, const QS
         return;
     }
 
-    QProgressDialog progress(tr("Migrating save data..."), tr("Cancel"), 0, 0, this);
+    QmlProgressDialog progress(this, QString{}, tr("Migrating save data..."), tr("Cancel"), 0, 0);
     progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(0);
+    progress.SetAutoClose(true);
+    progress.SetAutoReset(true);
+    progress.SetMinimumDuration(0);
     progress.show();
 
     if (!Common::FS::Exists(dest_save_dir)) {

@@ -90,7 +90,13 @@ chosen item, and that the number prompt clamps to its range. The SteamGridDB
 icon picker (`IconChoiceDialog`) is checked to skip images that do not decode,
 number the icons by their place in the search result and return the original
 index of the chosen one, and the API key prompt to show the saved key masked
-with its placeholder.
+with its placeholder. For `QmlProgressDialog`, which replaces every
+`QProgressDialog`, it checks the `QProgressDialog` rules the callers rely on:
+the value starts below the range, auto reset and auto close hide the dialog
+when the value reaches the maximum, Cancel or Escape hides it and sets
+`WasCanceled` without deleting a dialog marked delete-on-close (only `close()`
+does), a dialog without a cancel button ignores Escape but still closes from
+code, and the range can change after creation.
 For the public room browser model (`LobbyRoomModel`) it checks the default
 sort by game, sorting by players in both directions, the player count text
 and colour, the member lines, and the Hide Empty, Hide Full, search and Games
@@ -99,7 +105,8 @@ I Own filters. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png`,
 `touchscreen-advanced.png`, `tas.png`, `mouse-panning.png`, `sequence.png`,
 `limitable-input.png`, `install-files.png`, `checklist.png`,
 `icon-crop.png`, `mod-select.png`, `message-dialog.png`,
-`message-checkbox.png`, `message-item-prompt.png` and `icon-choice.png`.
+`message-checkbox.png`, `message-item-prompt.png`, `icon-choice.png` and
+`progress.png`.
 
 The updater screens (`UpdateAvailable.qml`, `VersionManager.qml`,
 `AddBranch.qml` and `TesterBuild.qml`) are built only with

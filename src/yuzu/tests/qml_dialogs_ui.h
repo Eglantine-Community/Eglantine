@@ -30,5 +30,6 @@ private slots:
     void messageBoxCheckBoxReportsState();
     void messageBoxPromptsReturnInput();
     void iconChoiceSkipsUnreadableImages();
+    void progressDialogBehavesLikeQProgressDialog();
     void lobbyModelFiltersAndSorts();
 };
