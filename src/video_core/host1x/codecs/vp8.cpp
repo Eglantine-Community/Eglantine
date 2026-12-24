@@ -4,9 +4,11 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
 #include <vector>
 
 #include "video_core/host1x/codecs/vp8.h"
+#include "video_core/host1x/codecs/xspe_nvdec.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/memory_manager.h"
 
@@ -37,28 +39,13 @@ std::optional<std::span<const u8>> VP8::ComposeFrame() {
     host1x.gmmu_manager.ReadBlock(regs.picture_info_offset.Address(), &current_context, sizeof(VP8PictureInfo));
     SetFrameDimensions(current_context.frame_width, current_context.frame_height);
 
-    const bool is_key_frame = current_context.key_frame == 1u;
     const auto bitstream_size = size_t(current_context.vld_buffer_size);
-    const size_t header_size = is_key_frame ? 10u : 3u;
+    const size_t header_size = xspe_nvdec_vp8_header(
+        current_context.key_frame == 1u, current_context.version & 7u,
+        current_context.first_part_size & 0x7ffffu, current_context.frame_width & 0x3fffu,
+        current_context.frame_height & 0x3fffu);
     frame_scratch.resize(header_size + bitstream_size);
-
-    frame_scratch[0] = is_key_frame ? 0u : 1u;
-    frame_scratch[0] |= u8((current_context.version & 7u) << 1u);
-    frame_scratch[0] |= u8(1u << 4u);
-
-    frame_scratch[0] |= u8((current_context.first_part_size & 7u) << 5u);
-    frame_scratch[1] = u8((current_context.first_part_size & 0x7f8u) >> 3u);
-    frame_scratch[2] = u8((current_context.first_part_size & 0x7f800u) >> 11u);
-
-    if (is_key_frame) {
-        frame_scratch[3] = 0x9du;
-        frame_scratch[4] = 0x01u;
-        frame_scratch[5] = 0x2au;
-        frame_scratch[6] = u8(current_context.frame_width & 0xff);
-        frame_scratch[7] = u8(((current_context.frame_width >> 8) & 0x3f));
-        frame_scratch[8] = u8(current_context.frame_height & 0xff);
-        frame_scratch[9] = u8(((current_context.frame_height >> 8) & 0x3f));
-    }
+    std::memcpy(frame_scratch.data(), xspe_nvdec_header, header_size);
 
     const u64 bitstream_offset = regs.frame_bitstream_offset.Address();
     host1x.gmmu_manager.ReadBlock(bitstream_offset, frame_scratch.data() + header_size, bitstream_size);

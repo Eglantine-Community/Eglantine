@@ -11,8 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from output import write_if_changed
-
-CODECS = ("bc.lisp", "astc.lisp")
+from sexp import TOKEN
 
 
 def core_files(cmake, source_root):
@@ -35,24 +34,60 @@ def core_files(cmake, source_root):
     return files
 
 
+def top_level_forms(text):
+    depth = 0
+    start = 0
+    for match in TOKEN.finditer(text):
+        if match.lastgroup == "open":
+            if depth == 0:
+                start = match.start()
+            depth += 1
+        elif match.lastgroup == "close":
+            depth -= 1
+            if depth == 0:
+                yield text[start : match.end()]
+
+
+def extract(path, names):
+    found = {}
+    for form in top_level_forms(path.read_text(encoding="utf-8")):
+        head = re.match(r"\(def[a-z]+\s+([^\s()]+)", form)
+        if head and head.group(1) in names:
+            found[head.group(1)] = form
+    missing = sorted(set(names) - set(found))
+    if missing:
+        raise SystemExit(f"ctil.py: {path} no longer defines {', '.join(missing)}")
+    return "(in-package :core)\n" + "\n".join(found.values()) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ctil", type=Path, required=True)
     parser.add_argument("--xspe", type=Path, required=True)
     parser.add_argument("--entries", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--engine", required=True)
+    parser.add_argument("--prefix", required=True)
+    parser.add_argument("--source", action="append", default=[])
+    parser.add_argument("--extract", nargs="+")
     args = parser.parse_args()
 
     source_root = args.xspe / "src"
     files = core_files(source_root / "files.cmake", source_root)
     if not files:
-        raise SystemExit("texfmt.py: no XSPE_LISP files in xspe's src/files.cmake")
-    files += [source_root / "lib" / "texfmt" / name for name in CODECS]
+        raise SystemExit("ctil.py: no XSPE_LISP files in xspe's src/files.cmake")
+    files += [source_root / name for name in args.source]
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    extracted = args.output.with_suffix(".extract.lisp")
+    if args.extract:
+        source, *names = args.extract
+        write_if_changed(extracted, extract(source_root / source, names))
+        files.append(extracted)
+
     emitted = args.output.with_suffix(".emit")
     subprocess.run(
-        [args.ctil, "--emit", emitted, "--engine", "texfmt", "--prefix", "xspe",
+        [args.ctil, "--emit", emitted, "--engine", args.engine, "--prefix", args.prefix,
          *files, args.entries],
         check=True,
     )

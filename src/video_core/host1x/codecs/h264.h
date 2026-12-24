@@ -23,38 +23,6 @@ class Host1x;
 
 namespace Decoders {
 
-class H264BitWriter {
-public:
-    H264BitWriter();
-    ~H264BitWriter();
-
-    void WriteU(s32 value, s32 value_sz);
-    void WriteSe(s32 value);
-    void WriteUe(u32 value);
-
-    void End();
-
-    void WriteBit(bool state);
-
-    void WriteScalingList(std::span<const u8> list, s32 start, s32 count);
-
-    [[nodiscard]] std::vector<u8>& GetByteArray();
-    [[nodiscard]] const std::vector<u8>& GetByteArray() const;
-
-private:
-    void WriteBits(s32 value, s32 bit_count);
-    void WriteExpGolombCodedInt(s32 value);
-    void WriteExpGolombCodedUInt(u32 value);
-    [[nodiscard]] s32 GetFreeBufferBits();
-    void Flush();
-
-    s32 buffer_size{8};
-
-    s32 buffer{};
-    s32 buffer_pos{};
-    std::vector<u8> byte_array;
-};
-
 class H264 final : public Decoder {
 public:
     explicit H264(Host1x::Host1x& host1x, const Host1x::NvdecCommon::NvdecRegisters& regs, s32 id);
@@ -78,9 +46,8 @@ public:
 
 private:
     H264DecoderContext current_context{};
-    std::array<u8, 64> scan_scratch;
     Common::ScratchBuffer<u8> frame_scratch;
-    bool is_first_frame{true};
+    std::vector<u8> last_header;
 };
 
 }

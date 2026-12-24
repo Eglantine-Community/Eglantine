@@ -85,6 +85,8 @@ add_library(video_core STATIC
     host1x/codecs/decoder.h
     host1x/codecs/h264.cpp
     host1x/codecs/h264.h
+    host1x/codecs/nvdec.lisp
+    host1x/codecs/xspe_nvdec.h
     host1x/codecs/vp8.cpp
     host1x/codecs/vp8.h
     host1x/codecs/vp9.cpp
@@ -514,7 +516,6 @@ add_library(video_core STATIC
     textures/bcn.cpp
     textures/bcn.h
     textures/texfmt.lisp
-    textures/xspe_texfmt.cpp
     textures/xspe_texfmt.h
     textures/decoders.cpp
     textures/decoders.h
@@ -672,13 +673,17 @@ target_link_libraries(video_core PUBLIC common core)
 target_link_libraries(video_core PRIVATE zstd::zstd ZLIB::ZLIB)
 target_link_libraries(video_core PUBLIC shader_recompiler stb gpu_logging)
 
-add_library(xspe_texfmt STATIC "${DECLARATIVE_GENERATED_DIR}/video_core/textures/xspe_texfmt.c")
-set_target_properties(xspe_texfmt PROPERTIES C_STANDARD 11)
-target_include_directories(xspe_texfmt PRIVATE
+add_library(xspe_engines STATIC
+    "${DECLARATIVE_GENERATED_DIR}/video_core/textures/xspe_texfmt.c"
+    "${DECLARATIVE_GENERATED_DIR}/video_core/host1x/codecs/xspe_nvdec.c"
+    xspe_trap.cpp)
+set_target_properties(xspe_engines PROPERTIES C_STANDARD 11)
+target_include_directories(xspe_engines PRIVATE
     "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
     "${xspe_SOURCE_DIR}/tools/btil/src")
-target_compile_options(xspe_texfmt PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
-target_link_libraries(video_core PRIVATE xspe_texfmt)
+target_compile_options(xspe_engines PRIVATE $<$<COMPILE_LANGUAGE:C>:$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>>)
+target_link_libraries(xspe_engines PRIVATE common)
+target_link_libraries(video_core PRIVATE xspe_engines)
 if (ENABLE_OPENGL)
     target_link_libraries(video_core PUBLIC glad)
 endif()

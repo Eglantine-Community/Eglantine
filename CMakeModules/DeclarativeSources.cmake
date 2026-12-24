@@ -79,12 +79,26 @@ execute_process(
 file(GLOB_RECURSE ctil_programs "${ctil_build}/ctil/ctil1" "${ctil_build}/ctil/ctil1.exe")
 list(GET ctil_programs 0 ctil_program)
 
-generate_declarative("${DECLARATIVE_CODEGEN_DIR}/texfmt.py"
-    --ctil "${ctil_program}"
-    --xspe "${xspe_SOURCE_DIR}"
-    --entries "${PROJECT_SOURCE_DIR}/src/video_core/textures/texfmt.lisp"
-    --output "${DECLARATIVE_GENERATED_DIR}/video_core/textures/xspe_texfmt.c")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${PROJECT_SOURCE_DIR}/src/video_core/textures/texfmt.lisp")
+function(generate_xspe_engine engine prefix entries output)
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/ctil.py"
+        --ctil "${ctil_program}"
+        --xspe "${xspe_SOURCE_DIR}"
+        --engine ${engine}
+        --prefix ${prefix}
+        --entries "${PROJECT_SOURCE_DIR}/${entries}"
+        --output "${DECLARATIVE_GENERATED_DIR}/${output}"
+        ${ARGN})
+    set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${PROJECT_SOURCE_DIR}/${entries}")
+endfunction()
+
+generate_xspe_engine(texfmt xspe src/video_core/textures/texfmt.lisp video_core/textures/xspe_texfmt.c
+    --source lib/texfmt/bc.lisp
+    --source lib/texfmt/astc.lisp)
+generate_xspe_engine(nvdec xspe_nvdec src/video_core/host1x/codecs/nvdec.lisp video_core/host1x/codecs/xspe_nvdec.c
+    --extract os/horizon/service/nvdrv.lisp
+        *nvdec-hdr-buf* *nvdec-rbsp* *nvdec-zig4* *nvdec-zig8*
+        nvdec-bw-bit nvdec-bw-bits nvdec-bw-ue nvdec-bw-se nvdec-bw-end nvdec-bw-scaling-list
+        nvdec-h264-nal-unit nvdec-h264-compose-ps nvdec-vp8-header)
 
 include_directories("${DECLARATIVE_GENERATED_DIR}")
