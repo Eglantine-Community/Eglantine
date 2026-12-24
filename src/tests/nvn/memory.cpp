@@ -1943,6 +1943,114 @@ TEST_CASE("nvn memory: a large sparse texture is bound and uploaded tile by tile
     CHECK(rig.context.Stats().sparse_write_pool_checks == checks + 1);
 }
 
+TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!vulkan->device->IsSparseResidencyImageSupported(VK_IMAGE_TYPE_2D) ||
+        !vulkan->device->CanUseUnbackedSparseImages()) {
+        SKIP("no sparse residency images");
+    }
+    constexpr u64 PHYSICAL_POOL = 5;
+    constexpr u64 VIRTUAL_POOL = 6;
+    constexpr u64 PHYSICAL_VA = 0x3000'0000;
+    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u32 NVN_FORMAT_R8 = 0x01;
+    constexpr u64 TILE = 0x10000;
+    constexpr size_t TEXELS = 256 * 256;
+    struct Block {
+        VC::GpuContentHeader header;
+        std::vector<u8> bytes;
+    };
+    const auto create = [&](Rig& rig) {
+        rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
+        std::memset(rig.memory.Add(PHYSICAL_VA, 1_MiB), 0x11, 1_MiB);
+        rig.context.CreatePool({.serial = PHYSICAL_POOL,
+                                .guest_address = PHYSICAL_VA,
+                                .size = 1_MiB,
+                                .flags = POOL_CPU_CACHED});
+        rig.context.CreatePool({.serial = VIRTUAL_POOL,
+                                .guest_address = VIRTUAL_VA,
+                                .size = 16_MiB,
+                                .flags = POOL_VIRTUAL});
+        VC::TextureDesc desc = MakeTexture(10, VIRTUAL_POOL, 0, NVN_FORMAT_R8, 4096, 2048);
+        desc.flags = 0x20;
+        rig.context.CreateTexture(desc);
+        rig.context.MapVirtual(VIRTUAL_POOL, {{0, PHYSICAL_POOL, 0x10000, TILE},
+                                              {17 * TILE, PHYSICAL_POOL, 0x20000, TILE}});
+    };
+    const auto copy_tile = [](Rig& rig, VC::Op op, u32 x, u32 y) {
+        VC::CopyBufferTexturePayload copy{};
+        copy.buffer = Rig::BUFFER_POOL_VA;
+        copy.texture = {.serial = 10, .level = 0, .layer = 0};
+        copy.region = {static_cast<s32>(x * 256), static_cast<s32>(y * 256), 0, 256, 256, 1};
+        std::vector<u64> list;
+        Push(list, op, copy);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+    const auto read_tile = [&](Rig& rig, u32 x, u32 y) {
+        std::memset(rig.readback, 0xCD, TEXELS);
+        copy_tile(rig, VC::Op::CopyTextureToBuffer, x, y);
+        return std::vector<u8>(rig.readback, rig.readback + TEXELS);
+    };
+    std::vector<u8> drawn(TEXELS);
+    for (size_t i = 0; i < drawn.size(); ++i) {
+        drawn[i] = static_cast<u8>(i * 31 + (i >> 8) * 7 + 1);
+    }
+    const std::vector<u8> guest(TEXELS, 0x11);
+    std::vector<Block> blocks;
+    const auto restore = [&](Rig& rig) {
+        std::string reason;
+        for (const Block& block : blocks) {
+            INFO(reason);
+            REQUIRE(rig.context.RestoreGpuContents(block.header, block.bytes, reason) ==
+                    VC::GpuContentRestore::Restored);
+        }
+    };
+
+    Rig rig{*vulkan, true};
+    create(rig);
+    REQUIRE(read_tile(rig, 1, 1) == guest);
+    std::memcpy(rig.readback, drawn.data(), drawn.size());
+    copy_tile(rig, VC::Op::CopyBufferToTexture, 0, 0);
+    REQUIRE(read_tile(rig, 0, 0) == drawn);
+    VC::GpuContentStats stats{};
+    REQUIRE(rig.context.CaptureGpuContents(
+        [&](const VC::GpuContentHeader& header, std::span<const u8> bytes) {
+            if (header.kind == VC::GpuContentKind::SparseTiles) {
+                blocks.push_back({header, {bytes.begin(), bytes.end()}});
+            }
+            return true;
+        },
+        stats));
+    REQUIRE(blocks.size() == 1);
+    CHECK(stats.sparse_textures == 1);
+    CHECK(stats.sparse_tiles == 2);
+    CHECK(stats.skipped_sparse == 0);
+
+    rig.context.MapVirtual(VIRTUAL_POOL, {{0, PHYSICAL_POOL, 0x10000, TILE},
+                                          {17 * TILE, PHYSICAL_POOL, 0x20000, TILE}});
+    rig.context.NotifyCpuWrite(PHYSICAL_VA, 1_MiB);
+    restore(rig);
+    CHECK(read_tile(rig, 0, 0) == drawn);
+    CHECK(read_tile(rig, 1, 1) == guest);
+
+    Rig fresh{*vulkan, true};
+    create(fresh);
+    restore(fresh);
+    CHECK(read_tile(fresh, 0, 0) == drawn);
+    CHECK(read_tile(fresh, 1, 1) == guest);
+
+    std::string reason;
+    Block outside = blocks[0];
+    const u32 bad_tile = 0xFFFF;
+    std::memcpy(outside.bytes.data() + sizeof(VC::SparseTilesHeader), &bad_tile, sizeof(bad_tile));
+    CHECK(fresh.context.RestoreGpuContents(outside.header, outside.bytes, reason) ==
+          VC::GpuContentRestore::Failed);
+    CHECK(fresh.context.Stats().ops_failed == 0);
+}
+
 TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw][sparse]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan || !vulkan->device->IsSparseResidencyImageSupported(VK_IMAGE_TYPE_2D) ||

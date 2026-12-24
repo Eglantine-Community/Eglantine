@@ -194,6 +194,14 @@ public:
     }
     [[nodiscard]] u32 NextVerifyTile();
     void MarkTileDirty(u32 id);
+    void MarkTailDirty(u32 layer);
+    void CurrentUnits(std::vector<u32>& tiles, std::vector<u32>& tails) const;
+    [[nodiscard]] bool TileBound(u32 id) const {
+        return id < tile_flags_.size() && (tile_flags_[id] & Bound) != 0;
+    }
+    [[nodiscard]] bool TailBound(u32 layer) const {
+        return layer < tail_flags_.size() && (tail_flags_[layer] & Bound) != 0;
+    }
 
     [[nodiscard]] u64 BoundBytes() const noexcept {
         return bound_pages_ * SparsePagePool::PageBytes;

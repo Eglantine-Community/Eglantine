@@ -18,6 +18,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
+#include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/texture_cache/decode_bc.h"
 
@@ -47,49 +48,80 @@ BlockInfo HostColorBlock(const Storage& s, const HostFormat& host) {
     return {VideoCommon::ConvertedBytesPerBlock(host.pixel_format), 1, 1};
 }
 
-std::optional<ImageRegions> RegionsOf(const Storage& s, const HostFormat& host) {
-    ImageRegions out;
-    const auto append = [&](VkImageAspectFlags aspect, const BlockInfo& block) {
-        const u64 alignment = std::lcm(u64{16}, u64{block.bytes});
-        for (u32 level = 0; level < s.levels; ++level) {
-            const u32 width = Mip(s.extent.width, level);
-            const u32 height = Mip(s.extent.height, level);
-            const u32 depth = s.type == VK_IMAGE_TYPE_3D ? Mip(s.extent.depth, level) : 1u;
-            out.size = (out.size + alignment - 1) / alignment * alignment;
-            out.regions.push_back({
-                .bufferOffset = out.size,
-                .bufferRowLength = 0,
-                .bufferImageHeight = 0,
-                .imageSubresource{
-                    .aspectMask = aspect,
-                    .mipLevel = level,
-                    .baseArrayLayer = 0,
-                    .layerCount = s.layers,
-                },
-                .imageOffset = {0, 0, 0},
-                .imageExtent = {width, height, depth},
-            });
-            out.size += u64{(width + block.width - 1) / block.width} *
-                        ((height + block.height - 1) / block.height) * depth * s.layers *
-                        block.bytes;
-        }
-    };
+std::vector<std::pair<VkImageAspectFlags, BlockInfo>> HostPlanes(const Storage& s,
+                                                                 const HostFormat& host) {
+    std::vector<std::pair<VkImageAspectFlags, BlockInfo>> planes;
     if (host.depth) {
         const bool half =
             host.format == VK_FORMAT_D16_UNORM || host.format == VK_FORMAT_D16_UNORM_S8_UINT;
-        append(VK_IMAGE_ASPECT_DEPTH_BIT, {half ? 2u : 4u, 1, 1});
+        planes.emplace_back(VK_IMAGE_ASPECT_DEPTH_BIT, BlockInfo{half ? 2u : 4u, 1, 1});
     }
     if (host.stencil) {
-        append(VK_IMAGE_ASPECT_STENCIL_BIT, {1, 1, 1});
+        planes.emplace_back(VK_IMAGE_ASPECT_STENCIL_BIT, BlockInfo{1, 1, 1});
     }
     if (!host.depth && !host.stencil) {
-        const BlockInfo block = HostColorBlock(s, host);
-        if (block.bytes == 0) {
-            return std::nullopt;
+        planes.emplace_back(VK_IMAGE_ASPECT_COLOR_BIT, HostColorBlock(s, host));
+    }
+    if (std::ranges::any_of(planes, [](const auto& plane) { return plane.second.bytes == 0; })) {
+        planes.clear();
+    }
+    return planes;
+}
+
+void AppendRegion(ImageRegions& out, VkImageAspectFlags aspect, const BlockInfo& block, u32 level,
+                  u32 layer, u32 layers, VkOffset3D offset, VkExtent3D extent) {
+    const u64 alignment = std::lcm(u64{16}, u64{block.bytes});
+    out.size = (out.size + alignment - 1) / alignment * alignment;
+    out.regions.push_back({
+        .bufferOffset = out.size,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource{
+            .aspectMask = aspect,
+            .mipLevel = level,
+            .baseArrayLayer = layer,
+            .layerCount = layers,
+        },
+        .imageOffset = offset,
+        .imageExtent = extent,
+    });
+    out.size += u64{(extent.width + block.width - 1) / block.width} *
+                ((extent.height + block.height - 1) / block.height) * extent.depth * layers *
+                block.bytes;
+}
+
+std::optional<ImageRegions> RegionsOf(const Storage& s, const HostFormat& host) {
+    const auto planes = HostPlanes(s, host);
+    if (planes.empty()) {
+        return std::nullopt;
+    }
+    ImageRegions out;
+    for (const auto& [aspect, block] : planes) {
+        for (u32 level = 0; level < s.levels; ++level) {
+            AppendRegion(out, aspect, block, level, 0, s.layers, {0, 0, 0},
+                         {Mip(s.extent.width, level), Mip(s.extent.height, level),
+                          s.type == VK_IMAGE_TYPE_3D ? Mip(s.extent.depth, level) : 1u});
         }
-        append(VK_IMAGE_ASPECT_COLOR_BIT, block);
     }
     return out;
+}
+
+void AppendSparseTile(ImageRegions& out, const Storage& s, VkImageAspectFlags aspect,
+                      const BlockInfo& block, u32 id) {
+    const SparseLayout& layout = s.sparse->Layout();
+    const SparseTileRef ref = layout.Tile(id);
+    const SparseRect rect = layout.TileRect(ref);
+    AppendRegion(out, aspect, block, ref.level, ref.layer, 1,
+                 {static_cast<s32>(rect.x), static_cast<s32>(rect.y), 0},
+                 {rect.width, rect.height, 1});
+}
+
+void AppendSparseTail(ImageRegions& out, const Storage& s, VkImageAspectFlags aspect,
+                      const BlockInfo& block, u32 layer) {
+    for (u32 level = static_cast<u32>(s.sparse->Layout().level.size()); level < s.levels; ++level) {
+        AppendRegion(out, aspect, block, level, layer, 1, {0, 0, 0},
+                     {Mip(s.extent.width, level), Mip(s.extent.height, level), 1});
+    }
 }
 
 void ImageBarrier(vk::CommandBuffer cmd, const Storage& s, VkImageLayout from, VkImageLayout to) {
@@ -152,6 +184,71 @@ void Context::Impl::CaptureVirtualMappingsNow(std::vector<VC::VirtualPoolMapping
         return std::pair{a.pool_serial, a.mapping.virtual_offset} <
                std::pair{b.pool_serial, b.mapping.virtual_offset};
     });
+}
+
+vk::Buffer Context::Impl::DownloadImageNow(const Storage& s,
+                                           std::span<const VkBufferImageCopy> regions, u64 size) {
+    vk::Buffer download =
+        CreateHostBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+    std::ranges::fill(download.Mapped(), u8{0});
+    download.Flush();
+    ImmediateSubmit([&](vk::CommandBuffer cmd) {
+        ImageBarrier(cmd, s, s.current_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        cmd.CopyImageToBuffer(*s.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *download, regions);
+        ImageBarrier(cmd, s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.current_layout);
+        MemoryBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+    });
+    download.Invalidate();
+    return download;
+}
+
+bool Context::Impl::CaptureSparseTilesNow(const Storage& s, u64 serial,
+                                          const VC::GpuContentEmit& emit,
+                                          VC::GpuContentStats& content_stats) {
+    const auto [aspect, block] = HostPlanes(s, s.host).front();
+    std::vector<u32> tiles;
+    std::vector<u32> tails;
+    s.sparse->CurrentUnits(tiles, tails);
+    ++content_stats.sparse_textures;
+    content_stats.sparse_tiles += tiles.size();
+    size_t tile = 0;
+    size_t tail = 0;
+    while (tile < tiles.size() || tail < tails.size()) {
+        ImageRegions regions;
+        VC::SparseTilesHeader units;
+        std::vector<u32> ids;
+        for (; tile < tiles.size() && regions.size < VC::GPU_CONTENT_SPARSE_BYTES; ++tile) {
+            AppendSparseTile(regions, s, aspect, block, tiles[tile]);
+            ids.push_back(tiles[tile]);
+            ++units.tiles;
+        }
+        for (; tile == tiles.size() && tail < tails.size() &&
+               regions.size < VC::GPU_CONTENT_SPARSE_BYTES;
+             ++tail) {
+            AppendSparseTail(regions, s, aspect, block, tails[tail]);
+            ids.push_back(tails[tail]);
+            ++units.tails;
+        }
+        const vk::Buffer download = DownloadImageNow(s, regions.regions, regions.size);
+        const size_t ids_size = ids.size() * sizeof(u32);
+        std::vector<u8> payload(sizeof(units) + ids_size + static_cast<size_t>(regions.size));
+        std::memcpy(payload.data(), &units, sizeof(units));
+        std::memcpy(payload.data() + sizeof(units), ids.data(), ids_size);
+        std::memcpy(payload.data() + sizeof(units) + ids_size, download.Mapped().data(),
+                    static_cast<size_t>(regions.size));
+        if (!emit({.kind = VC::GpuContentKind::SparseTiles,
+                   .host_format = static_cast<u32>(s.host.format),
+                   .serial = serial,
+                   .offset = s.pool_offset,
+                   .range = s.layout.size,
+                   .gpu_written = s.origin == StorageOrigin::Gpu ? 1u : 0u},
+                  payload)) {
+            return false;
+        }
+        content_stats.texture_bytes += regions.size;
+    }
+    return true;
 }
 
 bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
@@ -245,8 +342,8 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
     std::vector<std::pair<Storage*, u64>> ordered;
     for (const auto& [s, serial] : storages) {
         const auto pool_it = pools.find(s->pool_serial);
-        if (!s->image || !s->contents_valid || s->force_upload || pool_it == pools.end() ||
-            s->current_layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        if (!s->image || !s->contents_valid || (s->force_upload && !s->sparse) ||
+            pool_it == pools.end() || s->current_layout == VK_IMAGE_LAYOUT_UNDEFINED) {
             continue;
         }
         if (s->origin != StorageOrigin::Gpu) {
@@ -256,7 +353,7 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
                 continue;
             }
         }
-        if (s->sparse) {
+        if (s->sparse && HostPlanes(*s, s->host).size() != 1) {
             ++content_stats.skipped_sparse;
             continue;
         }
@@ -271,6 +368,12 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
                std::pair{b.first->gpu_write_gen, b.second};
     });
     for (const auto& [s, serial] : ordered) {
+        if (s->sparse) {
+            if (!CaptureSparseTilesNow(*s, serial, emit, content_stats)) {
+                return false;
+            }
+            continue;
+        }
         if (Rescale::NativeIsStale(s->scale_state) && !DownscaleNow(*s)) {
             return false;
         }
@@ -279,19 +382,7 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
             ++content_stats.skipped_large;
             continue;
         }
-        vk::Buffer image_download = CreateHostBuffer(
-            regions->size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
-        std::ranges::fill(image_download.Mapped(), u8{0});
-        image_download.Flush();
-        ImmediateSubmit([&](vk::CommandBuffer cmd) {
-            ImageBarrier(cmd, *s, s->current_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            cmd.CopyImageToBuffer(*s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *image_download,
-                                  regions->regions);
-            ImageBarrier(cmd, *s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s->current_layout);
-            MemoryBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                          VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
-        });
-        image_download.Invalidate();
+        const vk::Buffer image_download = DownloadImageNow(*s, regions->regions, regions->size);
         if (!emit({.kind = VC::GpuContentKind::TextureImage,
                    .host_format = static_cast<u32>(s->host.format),
                    .serial = serial,
@@ -407,6 +498,11 @@ VC::GpuContentRestore Context::Impl::RestoreTextureImageNow(const VC::GpuContent
                               regions->regions);
         ImageBarrier(cmd, s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
     });
+    NoteRestoredImage(s, header.gpu_written != 0);
+    return VC::GpuContentRestore::Restored;
+}
+
+void Context::Impl::NoteRestoredImage(Storage& s, bool gpu_written) {
     s.current_layout = VK_IMAGE_LAYOUT_GENERAL;
     s.contents_valid = true;
     s.force_upload = false;
@@ -414,7 +510,7 @@ VC::GpuContentRestore Context::Impl::RestoreTextureImageNow(const VC::GpuContent
     s.watch_valid = false;
     NoteBindlessLayoutDirty(s);
     NoteBindlessStorageChanged(s);
-    if (header.gpu_written != 0) {
+    if (gpu_written) {
         ArmGpuTakeover(s);
         s.gpu_write_gen = s.sync_gen = ++write_clock;
         if (const auto index = storage_index.find(s.pool_serial); index != storage_index.end()) {
@@ -424,6 +520,122 @@ VC::GpuContentRestore Context::Impl::RestoreTextureImageNow(const VC::GpuContent
             s.scale_state = Rescale::AfterNativeWrite();
         }
     }
+}
+
+VC::GpuContentRestore Context::Impl::RestoreSparseTilesNow(const VC::GpuContentHeader& header,
+                                                           std::span<const u8> bytes,
+                                                           std::string& reason) {
+    const auto it = textures.find(header.serial);
+    if (it == textures.end() || !it->second->storage) {
+        reason = fmt::format("texture {:#x} has no storage", header.serial);
+        return VC::GpuContentRestore::Failed;
+    }
+    Storage& s = *it->second->storage;
+    const auto planes = HostPlanes(s, s.host);
+    if (!s.sparse || planes.size() != 1 || s.pool_offset != header.offset ||
+        s.layout.size != header.range ||
+        s.host.format != static_cast<VkFormat>(header.host_format)) {
+        reason = fmt::format("sparse texture {:#x} is laid out differently now", header.serial);
+        return VC::GpuContentRestore::Skipped;
+    }
+    const auto [aspect, block] = planes.front();
+    VC::SparseTilesHeader units;
+    if (bytes.size() < sizeof(units)) {
+        reason = fmt::format("sparse texture {:#x} has no tile list", header.serial);
+        return VC::GpuContentRestore::Failed;
+    }
+    std::memcpy(&units, bytes.data(), sizeof(units));
+    const u64 count = u64{units.tiles} + units.tails;
+    if ((bytes.size() - sizeof(units)) / sizeof(u32) < count) {
+        reason = fmt::format("sparse texture {:#x} has a short tile list", header.serial);
+        return VC::GpuContentRestore::Failed;
+    }
+    std::vector<u32> ids(static_cast<size_t>(count));
+    std::memcpy(ids.data(), bytes.data() + sizeof(units), ids.size() * sizeof(u32));
+    const std::span<const u32> tiles = std::span<const u32>{ids}.first(units.tiles);
+    const std::span<const u32> tails = std::span<const u32>{ids}.subspan(units.tiles);
+    const SparseLayout& layout = s.sparse->Layout();
+    if (std::ranges::any_of(tiles, [&](u32 id) { return id >= layout.TileCount(); }) ||
+        std::ranges::any_of(tails, [&](u32 layer) { return layer >= layout.layers; })) {
+        reason = fmt::format("sparse texture {:#x} has tiles outside its layout", header.serial);
+        return VC::GpuContentRestore::Failed;
+    }
+    ImageRegions saved;
+    ImageRegions wanted;
+    std::vector<u32> bound_tiles;
+    const auto keep = [&](size_t first) {
+        wanted.regions.insert(wanted.regions.end(), saved.regions.begin() + first,
+                              saved.regions.end());
+    };
+    if (!EnsureImage(s) || !s.sparse) {
+        reason = fmt::format("sparse texture {:#x} has no image", header.serial);
+        return VC::GpuContentRestore::Failed;
+    }
+    SparseBacking::Uploads uploads;
+    if (s.sparse->HasWork() && !s.sparse->Prepare(*this, s, uploads)) {
+        reason = fmt::format("sparse texture {:#x} could not bind its tiles", header.serial);
+        return VC::GpuContentRestore::Failed;
+    }
+    for (const u32 id : tiles) {
+        const size_t first = saved.regions.size();
+        AppendSparseTile(saved, s, aspect, block, id);
+        if (s.sparse->TileBound(id)) {
+            keep(first);
+            bound_tiles.push_back(id);
+        }
+    }
+    for (const u32 layer : tails) {
+        const size_t first = saved.regions.size();
+        AppendSparseTail(saved, s, aspect, block, layer);
+        if (s.sparse->TailBound(layer)) {
+            keep(first);
+        }
+    }
+    const std::unordered_set<u32> saved_tiles{tiles.begin(), tiles.end()};
+    const std::unordered_set<u32> saved_tails{tails.begin(), tails.end()};
+    for (const u32 id : uploads.tiles) {
+        if (!saved_tiles.contains(id)) {
+            s.sparse->MarkTileDirty(id);
+        }
+    }
+    for (const u32 layer : uploads.tails) {
+        if (!saved_tails.contains(layer)) {
+            s.sparse->MarkTailDirty(layer);
+        }
+    }
+    const std::span<const u8> data = bytes.subspan(sizeof(units) + ids.size() * sizeof(u32));
+    if (data.size() != saved.size) {
+        s.sparse->MarkAllDirty();
+        reason = fmt::format("sparse texture {:#x} has {} bytes of tiles, not {}", header.serial,
+                             data.size(), saved.size);
+        return VC::GpuContentRestore::Failed;
+    }
+    const size_t zero_first = wanted.regions.size();
+    wanted.size = saved.size;
+    for (const u32 layer : uploads.zero_tails) {
+        if (!saved_tails.contains(layer)) {
+            AppendSparseTail(wanted, s, aspect, block, layer);
+        }
+    }
+    if (!wanted.regions.empty()) {
+        vk::Buffer staging =
+            CreateHostBuffer(wanted.size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload);
+        std::memcpy(staging.Mapped().data(), data.data(), data.size());
+        if (zero_first != wanted.regions.size()) {
+            std::ranges::fill(staging.Mapped().subspan(data.size()), u8{0});
+        }
+        staging.Flush();
+        ImmediateSubmit([&](vk::CommandBuffer cmd) {
+            ImageBarrier(cmd, s, s.current_layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            cmd.CopyBufferToImage(*staging, *s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                  wanted.regions);
+            ImageBarrier(cmd, s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+        });
+        s.current_layout = VK_IMAGE_LAYOUT_GENERAL;
+    }
+    s.sparse->CaptureOverwrites(*this, s, bound_tiles);
+    s.origin = header.gpu_written != 0 ? StorageOrigin::Gpu : StorageOrigin::Cpu;
+    NoteRestoredImage(s, header.gpu_written != 0);
     return VC::GpuContentRestore::Restored;
 }
 
@@ -464,9 +676,17 @@ VC::GpuContentRestore Context::RestoreGpuContents(const VC::GpuContentHeader& he
     reason = "the replay could not run the restore";
     VC::GpuContentRestore outcome = VC::GpuContentRestore::Failed;
     const bool ran = RunSaveStateJob([&] {
-        outcome = header.kind == VC::GpuContentKind::PoolPages
-                      ? impl->RestorePoolPagesNow(header, bytes, reason)
-                      : impl->RestoreTextureImageNow(header, bytes, reason);
+        switch (header.kind) {
+        case VC::GpuContentKind::PoolPages:
+            outcome = impl->RestorePoolPagesNow(header, bytes, reason);
+            break;
+        case VC::GpuContentKind::TextureImage:
+            outcome = impl->RestoreTextureImageNow(header, bytes, reason);
+            break;
+        case VC::GpuContentKind::SparseTiles:
+            outcome = impl->RestoreSparseTilesNow(header, bytes, reason);
+            break;
+        }
         return true;
     });
     return ran ? outcome : VC::GpuContentRestore::Failed;

@@ -262,10 +262,15 @@ after the drain:
 - GPU-written images in their host format, ordered by last GPU write so
   overlapping textures resolve as before. An image that was uploaded from a
   CPU-no-access pool is stored too when its bytes changed there.
+- GPU-written sparse images: only the bound tiles that are current. Tiles still
+  waiting for an upload are read from guest memory again after the load.
 
 A fresh boot recreates pools, mappings and textures, then restores the contents.
 A texture block whose layout or host format no longer fits is skipped with a
-warning; any other block that cannot be restored fails the load.
+warning; any other block that cannot be restored fails the load. A same-boot load
+restores the same blocks over the live objects, because it marks all guest memory
+as written and sparse tiles would otherwise be read from there again. A block it
+cannot restore keeps its current contents.
 
 ### Refused states
 
@@ -302,9 +307,10 @@ sync whenever new services, SVCs, or ioctls are added.
 
 ### Known gaps
 
-- VTX-HLE (`NVN`) states (`NVNH` v4) do not hold sparse images, multisampled
-  images, images over 512 MiB, or images whose texture was destroyed. A same-boot
-  load keeps the GPU's current pool and image contents.
+- VTX-HLE (`NVN`) states (`NVNH` v4) do not hold multisampled images, images
+  over 512 MiB, or images whose texture was destroyed. After a same-boot load, a
+  CPU-no-access pool page that matched guest memory in the save keeps what the GPU
+  wrote to it since.
 - GPU-only backings, `nx2:gpu`-backed sparse blocks, and `nx2:gsv` decoder
   images with active GPU mappings are refused rather than serialized.
 - Switch 1 GPU macros are not saved when open GPU channels are present.

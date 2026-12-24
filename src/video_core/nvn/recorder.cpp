@@ -4770,7 +4770,17 @@ std::string CheckGpuContent(const RecorderSaveState& saved, const GpuContentHead
         }
         return {};
     }
-    if (header.kind == GpuContentKind::TextureImage) {
+    if (header.kind == GpuContentKind::TextureImage || header.kind == GpuContentKind::SparseTiles) {
+        SparseTilesHeader units{};
+        if (header.kind == GpuContentKind::SparseTiles) {
+            if (bytes.size() < sizeof(units)) {
+                return fmt::format("invalid GPU contents of texture {:#x}", header.serial);
+            }
+            std::memcpy(&units, bytes.data(), sizeof(units));
+            if ((bytes.size() - sizeof(units)) / sizeof(u32) < u64{units.tiles} + units.tails) {
+                return fmt::format("invalid sparse tiles of texture {:#x}", header.serial);
+            }
+        }
         if (bytes.empty() || header.gpu_written > 1 ||
             header.standin_class >= GPU_CONTENT_STANDIN_CLASSES ||
             !std::ranges::binary_search(saved.objects, header.serial, {},

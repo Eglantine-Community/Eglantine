@@ -1706,6 +1706,13 @@ struct Context::Impl {
                                               std::span<const u8> bytes, std::string& reason);
     VC::GpuContentRestore RestoreTextureImageNow(const VC::GpuContentHeader& header,
                                                  std::span<const u8> bytes, std::string& reason);
+    VC::GpuContentRestore RestoreSparseTilesNow(const VC::GpuContentHeader& header,
+                                                std::span<const u8> bytes, std::string& reason);
+    void NoteRestoredImage(Storage& s, bool gpu_written);
+    vk::Buffer DownloadImageNow(const Storage& s, std::span<const VkBufferImageCopy> regions,
+                                u64 size);
+    bool CaptureSparseTilesNow(const Storage& s, u64 serial, const VC::GpuContentEmit& emit,
+                               VC::GpuContentStats& content_stats);
     void HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) const;
     void HintColdUploadedGuestRanges(u64 presents);
     u64 cold_hint_next_present{0};

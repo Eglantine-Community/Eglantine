@@ -330,9 +330,11 @@ Result WriteGpuContents(Archive& ar, VideoCommon::Nvn::Recorder& recorder) {
     }
     LOG_INFO(Core,
              "Save state: NVNH GPU contents: {} CPU-no-access pools ({} MiB, {} KiB differ from "
-             "guest memory), {} textures ({} MiB); {} MiB raw, {} MiB compressed, {} ms",
+             "guest memory), {} textures and {} sparse textures ({} tiles), {} MiB; {} MiB raw, {} "
+             "MiB compressed, {} ms",
              stats.pools, stats.pool_bytes >> 20, stats.pool_bytes_changed >> 10, stats.textures,
-             stats.texture_bytes >> 20, raw_bytes >> 20, compressed_bytes >> 20,
+             stats.sparse_textures, stats.sparse_tiles, stats.texture_bytes >> 20, raw_bytes >> 20,
+             compressed_bytes >> 20,
              std::chrono::duration_cast<std::chrono::milliseconds>(
                  std::chrono::steady_clock::now() - start)
                  .count());
@@ -1180,11 +1182,16 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                     "lists, {} -> {} synthetic); they are kept as they are now",
                     s.recorder.lists, now.lists, s.recorder.synthetic_lists, now.synthetic_lists);
     }
-    if (const u64 gpu_only = CountCpuNoAccessPools(s.recorder); gpu_only != 0) {
+    if (version >= 4) {
+        if (RestoreGpuContents(s, *recorder) != Result::Success) {
+            LOG_WARNING(Core, "Save state: NVNH the GPU contents that were not restored keep their "
+                              "current state");
+        }
+    } else if (const u64 gpu_only = CountCpuNoAccessPools(s.recorder); gpu_only != 0) {
         LOG_WARNING(Core,
-                    "Save state: NVNH {} CPU-no-access pools and the GPU-written images keep "
-                    "their current contents (only a fresh-boot load restores them)",
-                    gpu_only);
+                    "Save state: NVNH v{} state: {} CPU-no-access pools and the GPU-written images "
+                    "keep their current contents",
+                    version, gpu_only);
     }
     return Result::Success;
 }

@@ -15,6 +15,7 @@ namespace VideoCommon::Nvn {
 enum class GpuContentKind : u32 {
     PoolPages = 1,
     TextureImage = 2,
+    SparseTiles = 3,
 };
 
 enum class GpuContentRestore : u32 {
@@ -34,12 +35,19 @@ struct GpuContentHeader {
 };
 static_assert(sizeof(GpuContentHeader) == 40);
 
+struct SparseTilesHeader {
+    u32 tiles{};
+    u32 tails{};
+};
+
 struct GpuContentStats {
     u64 pools{};
     u64 pool_bytes{};
     u64 pool_bytes_changed{};
     u64 textures{};
     u64 texture_bytes{};
+    u64 sparse_textures{};
+    u64 sparse_tiles{};
     u64 skipped_sparse{};
     u64 skipped_multisampled{};
     u64 skipped_large{};
@@ -51,6 +59,7 @@ using GpuContentEmit = std::function<bool(const GpuContentHeader&, std::span<con
 inline constexpr u32 GPU_CONTENT_STANDIN_CLASSES = 4;
 inline constexpr u64 GPU_CONTENT_PAGE = 4096;
 inline constexpr u64 GPU_CONTENT_POOL_RANGE = u64{64} << 20;
+inline constexpr u64 GPU_CONTENT_SPARSE_BYTES = u64{64} << 20;
 inline constexpr u64 MAX_GPU_CONTENT_BYTES = u64{512} << 20;
 
 struct GpuContentRun {
