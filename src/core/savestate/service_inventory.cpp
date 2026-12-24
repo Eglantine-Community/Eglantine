@@ -93,6 +93,7 @@ struct SavedIpcRequest {
     u8 is_domain_request = 0;
     u8 has_unsupported_input = 0;
     u32 command_id = 0;
+    u64 call_id = 0;
     std::vector<u32> cmd_buf;
     std::vector<std::vector<u8>> buffer_x;
     std::vector<std::vector<u8>> buffer_a;
@@ -309,7 +310,7 @@ Result SerializeSnapshot(Archive& ar, ServiceInventorySnapshot& snapshot, u32 ve
         SerializeV1Snapshot(ar, snapshot);
         return ar.Ok() ? Result::Success : Result::Corrupt;
     }
-    if (version != Version) {
+    if (version != 3 && version != Version) {
         return Result::Unsupported;
     }
 
@@ -329,6 +330,9 @@ Result SerializeSnapshot(Archive& ar, ServiceInventorySnapshot& snapshot, u32 ve
         ar.Do(n.name);
         if (n.kind == static_cast<u8>(Service::CreationKind::IpcCommand)) {
             SerializeIpcRequest(ar, n.request);
+            if (version >= 4) {
+                ar.Do(n.request.call_id);
+            }
         }
         SerializeVector(ar, n.setup_commands, sizeof(u32) * 3,
                         [&](SavedIpcRequest& req) { SerializeIpcRequest(ar, req); });
@@ -410,6 +414,7 @@ SavedIpcRequest ConvertCapturedRequest(const Service::CapturedIpcRequest& src) {
     dst.is_domain_request = src.is_domain_request ? 1 : 0;
     dst.has_unsupported_input = src.has_unsupported_input ? 1 : 0;
     dst.command_id = src.command_id;
+    dst.call_id = src.call_id;
     dst.cmd_buf = src.cmd_buf;
     dst.buffer_x = src.buffer_x;
     dst.buffer_a = src.buffer_a;
@@ -423,6 +428,7 @@ Service::CapturedIpcRequest ToRuntimeRequest(const SavedIpcRequest& src) {
     dst.is_domain_request = src.is_domain_request != 0;
     dst.has_unsupported_input = src.has_unsupported_input != 0;
     dst.command_id = src.command_id;
+    dst.call_id = src.call_id;
     dst.cmd_buf = src.cmd_buf;
     dst.buffer_x = src.buffer_x;
     dst.buffer_a = src.buffer_a;
@@ -1450,6 +1456,7 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
     };
 
     for (const auto& n : snapshot.creation_nodes) {
+        Service::ReserveIpcCallIds(n.request.call_id);
         node_by_id.emplace(n.node_id, &n);
         std::shared_ptr<const Service::CreationNode> parent;
         if (n.parent_node_id != 0) {
@@ -1522,6 +1529,7 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
     struct CachedReplay {
         u32 parent_node_id;
         u32 setup_count;
+        u64 call_id;
         std::vector<u32> cmd_buf;
         std::vector<Kernel::KAutoObject*> move_objs;
         std::vector<Kernel::KAutoObject*> copy_objs;
@@ -1643,6 +1651,7 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                 std::find_if(replays.rbegin(), replays.rend(), [&](const CachedReplay& replay) {
                     return replay.parent_node_id == n.parent_node_id &&
                            replay.setup_count == n.parent_setup_count &&
+                           replay.call_id == n.request.call_id &&
                            replay.cmd_buf == n.request.cmd_buf &&
                            !replay.taken.contains(result_slot);
                 });
@@ -1658,6 +1667,7 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                 replays.push_back(CachedReplay{
                     .parent_node_id = n.parent_node_id,
                     .setup_count = n.parent_setup_count,
+                    .call_id = n.request.call_id,
                     .cmd_buf = n.request.cmd_buf,
                     .move_objs = {ctx.OutgoingMoveObjects().begin(),
                                   ctx.OutgoingMoveObjects().end()},

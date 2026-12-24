@@ -130,6 +130,15 @@ TEST_CASE("Audio decoder setup keeps one command per decoder", "[savestate]") {
     REQUIRE_FALSE(Service::SetupCommandReplaces("hid", request(0, 5), request(0, 5)));
 }
 
+TEST_CASE("New IPC call ids stay above the ones a loaded state used", "[savestate]") {
+    const u64 before = Service::NextIpcCallId();
+    REQUIRE(Service::NextIpcCallId() > before);
+    Service::ReserveIpcCallIds(before + 1000);
+    REQUIRE(Service::NextIpcCallId() == before + 1001);
+    Service::ReserveIpcCallIds(before);
+    REQUIRE(Service::NextIpcCallId() == before + 1002);
+}
+
 TEST_CASE("Moved and copied results of one replayed call are told apart", "[savestate]") {
     using Service::IpcResultKind;
     using Service::ReplayResultList;

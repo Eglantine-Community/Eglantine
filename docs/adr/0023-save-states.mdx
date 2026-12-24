@@ -148,9 +148,10 @@ service's transfer memory by then, so `SVCI` releases it before recreating the
 start with an empty Opus history after a load.
 
 When one IPC call returned several objects (such as `nx2:gsv` TIPC 204, or a
-session together with its event), each is a `CreationNode`. `SVCI` takes them
-from one replay, the newest one of that call whose object is still free,
-instead of invoking the command twice.
+session together with its event), each is a `CreationNode` with the same call id.
+`SVCI` takes them from one replay instead of invoking the command twice. States
+from `SVCI` v3 have no call ids; there it uses the newest replay of an identical
+request whose object is still free.
 
 Fresh-boot replay runs on `am`'s service thread (core 3) with
 `kernel.SetCurrentEmuThread` temporarily switched to the application's unstarted

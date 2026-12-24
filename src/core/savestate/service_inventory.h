@@ -13,7 +13,7 @@
 namespace Core::SaveState::ServiceInventory {
 
 inline constexpr u32 Tag = Common::SaveState::MakeTag("SVCI");
-inline constexpr u32 Version = 3;
+inline constexpr u32 Version = 4;
 
 Result Save(Core::System& system, Common::SaveState::Archive& ar);
 

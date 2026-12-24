@@ -343,6 +343,7 @@ CapturedIpcRequest CaptureIncomingRequest(
     req.is_tipc = saved_is_tipc;
     req.is_domain_request = saved_is_domain_req;
     req.command_id = saved_cmd_id;
+    req.call_id = NextIpcCallId();
 
     std::size_t used_words = saved_cmd_buf.size();
     while (used_words > 2 && saved_cmd_buf[used_words - 1] == 0) {

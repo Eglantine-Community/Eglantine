@@ -130,11 +130,15 @@ struct CapturedIpcRequest {
     bool is_domain_request = false;
     bool has_unsupported_input = false;
     u32 command_id = 0;
+    u64 call_id = 0;
     std::vector<u32> cmd_buf;
     std::vector<std::vector<u8>> buffer_x;
     std::vector<std::vector<u8>> buffer_a;
     std::vector<CapturedTransferMemory> transfer_memory;
 };
+
+[[nodiscard]] u64 NextIpcCallId();
+void ReserveIpcCallIds(u64 last_used);
 
 enum class CreationKind : u8 {
     NamedPort = 1,
