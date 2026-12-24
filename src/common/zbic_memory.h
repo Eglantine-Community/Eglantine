@@ -36,60 +36,67 @@ static inline const uint8_t* zbic_readable(uint32_t ea, uint32_t n) {
     return zbic_writable(ea, n);
 }
 
-static inline uint64_t zbic_read(uint32_t ea, uint32_t n) {
-    const uint8_t* p = zbic_readable(ea, n);
+static inline uint64_t zbic_read_slow(uint32_t ea, uint32_t n) {
     uint64_t value = 0;
     uint32_t i;
     for (i = 0; i < n; i++) {
-        const uint8_t* byte = p ? p + i : zbic_readable(ea + i, 1);
+        const uint8_t* byte = zbic_readable(ea + i, 1);
         value = value << 8 | (byte ? *byte : 0);
     }
     return value;
 }
 
-static inline void zbic_write(uint32_t ea, uint32_t n, uint64_t value) {
-    uint8_t* p = zbic_writable(ea, n);
-    uint32_t i;
-    if (!p) {
-        zbic_fault = 1;
-        return;
-    }
-    for (i = 0; i < n; i++) {
-        p[i] = (uint8_t)(value >> (8 * (n - 1 - i)));
-    }
+static inline void zbic_write_fault(void) {
+    zbic_fault = 1;
 }
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#define ZBIC_SWAP16 _byteswap_ushort
+#define ZBIC_SWAP32 _byteswap_ulong
+#define ZBIC_SWAP64 _byteswap_uint64
+#else
+#define ZBIC_SWAP16 __builtin_bswap16
+#define ZBIC_SWAP32 __builtin_bswap32
+#define ZBIC_SWAP64 __builtin_bswap64
+#endif
 
 static inline uint8_t xspe_zbic_host_mem_read8(uint32_t ea) {
-    return (uint8_t)zbic_read(ea, 1);
-}
-
-static inline uint16_t xspe_zbic_host_mem_read16(uint32_t ea) {
-    return (uint16_t)zbic_read(ea, 2);
-}
-
-static inline uint32_t xspe_zbic_host_mem_read32(uint32_t ea) {
-    return (uint32_t)zbic_read(ea, 4);
-}
-
-static inline uint64_t xspe_zbic_host_mem_read64(uint32_t ea) {
-    return zbic_read(ea, 8);
+    const uint8_t* p = zbic_readable(ea, 1);
+    return p ? *p : 0;
 }
 
 static inline void xspe_zbic_host_mem_write8(uint32_t ea, uint8_t value) {
-    zbic_write(ea, 1, value);
+    uint8_t* p = zbic_writable(ea, 1);
+    if (p) {
+        *p = value;
+    } else {
+        zbic_write_fault();
+    }
 }
 
-static inline void xspe_zbic_host_mem_write16(uint32_t ea, uint16_t value) {
-    zbic_write(ea, 2, value);
-}
+#define ZBIC_ACCESS(bits)                                                                          \
+    static inline uint##bits##_t xspe_zbic_host_mem_read##bits(uint32_t ea) {                      \
+        const uint8_t* p = zbic_readable(ea, bits / 8);                                            \
+        uint##bits##_t value;                                                                      \
+        if (!p) {                                                                                  \
+            return (uint##bits##_t)zbic_read_slow(ea, bits / 8);                                   \
+        }                                                                                          \
+        memcpy(&value, p, sizeof(value));                                                          \
+        return ZBIC_SWAP##bits(value);                                                             \
+    }                                                                                              \
+    static inline void xspe_zbic_host_mem_write##bits(uint32_t ea, uint##bits##_t value) {         \
+        uint8_t* p = zbic_writable(ea, bits / 8);                                                  \
+        if (!p) {                                                                                  \
+            zbic_write_fault();                                                                    \
+            return;                                                                                \
+        }                                                                                          \
+        value = ZBIC_SWAP##bits(value);                                                            \
+        memcpy(p, &value, sizeof(value));                                                          \
+    }
 
-static inline void xspe_zbic_host_mem_write32(uint32_t ea, uint32_t value) {
-    zbic_write(ea, 4, value);
-}
-
-static inline void xspe_zbic_host_mem_write64(uint32_t ea, uint64_t value) {
-    zbic_write(ea, 8, value);
-}
+ZBIC_ACCESS(16)
+ZBIC_ACCESS(32)
+ZBIC_ACCESS(64)
 
 static inline void xspe_zbic_host_mem_move(uint32_t dst, uint32_t src, uint32_t size) {
     uint8_t* to = zbic_writable(dst, size);
