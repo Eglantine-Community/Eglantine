@@ -11,8 +11,10 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMetaObject>
+#include <QVBoxLayout>
 #include <QWidget>
 
 #include "yuzu/util/qml_menu.h"
+#include "yuzu/util/qml_status_bar.h"
 
-#include "yuzu/main_menu.inc"
+#include "yuzu/main_window_ui.inc"

@@ -20,7 +20,7 @@ game for **Properties** or open **Emulation > Configure Current Game...**.
 ## Driving it with qt-ui-tests
 
 The main window menu actions are named `action_Tree_View`, `action_Grid_View`,
-and `action_Carousel_View` in `src/yuzu/main_menu.lisp`. Their handlers are
+and `action_Carousel_View` in `src/yuzu/main_window.lisp`. Their handlers are
 `MainWindow::SetTreeView`, `SetGridView`, and `SetCarouselView`, which call
 `MainWindow::SetGameListMode` and update
 `UISettings::values.game_list_mode`. The carousel exposes accessible names

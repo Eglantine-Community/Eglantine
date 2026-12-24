@@ -13,6 +13,7 @@
 
 #include "qml_menu_ui.h"
 #include "yuzu/util/qml_menu.h"
+#include "yuzu/util/qml_status_bar.h"
 
 namespace {
 
@@ -159,6 +160,69 @@ void QmlMenuUiTest::submenuOpensAndTriggersLeaf() {
     QCOMPARE(QmlMenu::Exec(&menu, host.mapToGlobal(QPoint{10, 10}), &host), leaf);
     QCOMPARE(triggered.count(), 1);
     QCOMPARE(parent_triggered.count(), 1);
+}
+
+void QmlMenuUiTest::statusItemsBehaveLikeWidgets() {
+    QWidget host;
+    auto* bar = new QmlStatusBar{&host};
+    StatusItem* button = bar->AddItem(StatusItem::Button, QStringLiteral("GPUStatusBarButton"),
+                                      QStringLiteral("gpu"));
+    StatusItem* label = bar->AddItem(StatusItem::Label, QStringLiteral("label"));
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host, 1000));
+    QCOMPARE(bar->status(), QQuickWidget::Ready);
+    QCOMPARE(bar->items().size(), 2);
+
+    QSignalSpy clicked{button, &StatusItem::clicked};
+    button->click();
+    QCOMPARE(clicked.count(), 1);
+    QVERIFY(!button->isChecked());
+    button->setCheckable(true);
+    button->click();
+    QVERIFY(button->isChecked());
+    button->setDisabled(true);
+    button->click();
+    QCOMPARE(clicked.count(), 2);
+
+    QSignalSpy menu{label, &StatusItem::customContextMenuRequested};
+    label->requestContextMenu(3, 4);
+    QCOMPARE(menu.count(), 1);
+    QCOMPARE(menu.first().first().toPoint(), QPoint(3, 4));
+
+    label->setText(QStringLiteral("60 FPS"));
+    QCOMPARE(label->text(), QStringLiteral("60 FPS"));
+    label->hide();
+    QVERIFY(label->isHidden());
+    label->clear();
+    QVERIFY(label->text().isEmpty());
+}
+
+void QmlMenuUiTest::statusBarMessagesExpire() {
+    QWidget host;
+    auto* bar = new QmlStatusBar{&host};
+    QSignalSpy changed{bar, &QmlStatusBar::messageChanged};
+    bar->showMessage(QStringLiteral("State saved"), 50);
+    QCOMPARE(bar->currentMessage(), QStringLiteral("State saved"));
+    QTRY_VERIFY_WITH_TIMEOUT(bar->currentMessage().isEmpty(), 1000);
+    QCOMPARE(changed.count(), 2);
+    bar->showMessage(QStringLiteral("Busy"));
+    QTest::qWait(80);
+    QCOMPARE(bar->currentMessage(), QStringLiteral("Busy"));
+}
+
+void QmlMenuUiTest::sliderPopupClampsAndEmits() {
+    QWidget host;
+    QmlSliderPopup popup{&host};
+    QCOMPARE(popup.status(), QQuickWidget::Ready);
+    popup.setMaximum(200);
+    QSignalSpy changed{&popup, &QmlSliderPopup::valueChanged};
+    popup.setValue(250);
+    QCOMPARE(popup.value(), 200);
+    popup.setValue(200);
+    QCOMPARE(changed.count(), 1);
+    popup.userSetValue(-5);
+    QCOMPARE(popup.value(), 0);
+    QCOMPARE(changed.count(), 2);
 }
 
 int main(int argc, char** argv) {

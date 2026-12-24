@@ -13,6 +13,7 @@
 
 class QAction;
 class QIcon;
+class QQmlEngine;
 class QMenu;
 class QMenuBar;
 class SettingsTheme;
@@ -23,6 +24,7 @@ namespace QmlMenu {
 [[nodiscard]] QChar Mnemonic(const QString& text);
 [[nodiscard]] QVariantList Entries(const QList<QAction*>& actions);
 [[nodiscard]] QString IconSource(const QIcon& icon);
+void InstallIconProvider(QQmlEngine* engine);
 
 QAction* Exec(QMenu* menu, const QPoint& global_pos, QWidget* parent = nullptr);
 

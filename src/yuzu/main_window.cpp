@@ -490,7 +490,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 #ifdef Q_OS_LINUX
     ui->menubar->setNativeMenuBar(false);
 #endif
-    statusBar()->hide();
+    ui->statusbar->hide();
 
     qApp->installEventFilter(this);
     SetupWindowDecoration();
@@ -553,7 +553,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     SetGameListMode(UISettings::values.game_list_mode.GetValue());
 
     ui->menubar->setCursor(QCursor());
-    statusBar()->setCursor(QCursor());
+    ui->statusbar->setCursor(QCursor());
 
     mouse_hide_timer.setInterval(default_mouse_hide_timeout);
     connect(&mouse_hide_timer, &QTimer::timeout, this, &MainWindow::HideMouseCursor);
@@ -1126,7 +1126,7 @@ void MainWindow::StartMcpServer() {
     if (const std::string error = mcp_server->Start(); !error.empty()) {
         mcp_last_error = error;
         mcp_server.reset();
-        statusBar()->showMessage(
+        ui->statusbar->showMessage(
             tr("MCP server failed to start: %1").arg(QString::fromStdString(error)), 15000);
         return;
     }
@@ -1218,7 +1218,7 @@ void MainWindow::SetupMcpMenu() {
     connect(mcp_debug_server_action, &QAction::toggled, this, [this](bool enabled) {
         Settings::values.mcp_debug_server.SetValue(enabled);
         if (emulation_running) {
-            statusBar()->showMessage(tr("The debug session setting applies at the next game start."),
+            ui->statusbar->showMessage(tr("The debug session setting applies at the next game start."),
                                      5000);
         }
     });
@@ -1343,7 +1343,7 @@ void MainWindow::PopulateMcpRoutesMenu() {
                     }
                     const auto r = call("route_record_start", {{"name", name.toStdString()}});
                     if (!show_error(r)) {
-                        statusBar()->showMessage(
+                        ui->statusbar->showMessage(
                             tr("Recording route \"%1\"... stop it in Tools > MCP Server > Routes")
                                 .arg(name),
                             8000);
@@ -1395,7 +1395,7 @@ void MainWindow::UpdateMcpStatusLabel() {
     if (!mcp_server) {
         mcp_status_label->setVisible(!mcp_last_error.empty());
         mcp_status_label->setText(tr("MCP failed"));
-        mcp_status_label->setStyleSheet(QStringLiteral("color: #e05555;"));
+        mcp_status_label->setTextColor(QColor{0xe0, 0x55, 0x55});
         mcp_status_label->setToolTip(QString::fromStdString(mcp_last_error));
         return;
     }
@@ -1435,9 +1435,9 @@ void MainWindow::UpdateMcpStatusLabel() {
         parts << tr("last: %1").arg(QString::fromStdString(a.last_tool));
     }
     mcp_status_label->setText(parts.join(QStringLiteral(" · ")));
-    mcp_status_label->setStyleSheet(a.recording ? QStringLiteral("color: #e05555;")
-                                    : active    ? QStringLiteral("color: #4aa3ff;")
-                                                : QString{});
+    mcp_status_label->setTextColor(a.recording ? QColor{0xe0, 0x55, 0x55}
+                                   : active    ? QColor{0x4a, 0xa3, 0xff}
+                                               : QColor{});
     QString tip = tr("MCP server %1\nClients: %2\nWrites: %3\nControl: %4\nTool calls: %5")
                       .arg(QString::fromStdString(s.url))
                       .arg(s.sessions)
@@ -1855,105 +1855,74 @@ void MainWindow::InitializeWidgets() {
     });
 
     multiplayer_state = new MultiplayerState(this, game_list->GetModel(), ui->action_Leave_Room,
-                                             ui->action_Show_Room, *QtCommon::system);
+                                             ui->action_Show_Room, ui->multiplayer_status_text,
+                                             ui->multiplayer_status_icon, *QtCommon::system);
     multiplayer_state->setVisible(false);
 
-    message_label = new QLabel();
-    message_label->setFrameStyle(QFrame::NoFrame);
-    message_label->setContentsMargins(4, 0, 4, 0);
-    message_label->setAlignment(Qt::AlignLeft);
-    statusBar()->addPermanentWidget(message_label, 1);
-
-    shader_building_label = new QLabel();
-    shader_building_label->setToolTip(tr("The amount of shaders currently being built"));
-    res_scale_label = new QLabel();
-    res_scale_label->setToolTip(tr("The current selected resolution scaling multiplier."));
-    emu_speed_label = new QLabel();
-    emu_speed_label->setToolTip(
-        tr("Current emulation speed. Values higher or lower than 100% "
-           "indicate emulation is running faster or slower than a Switch."));
-    game_fps_label = new QLabel();
-    game_fps_label->setToolTip(tr("How many frames per second the game is currently displaying. "
-                                  "This will vary from game to game and scene to scene."));
-    session_timer_label = new QLabel();
-    session_timer_label->setToolTip(tr("Elapsed time since the game started, including pauses."));
-    emu_frametime_label = new QLabel();
-    emu_frametime_label->setToolTip(
-        tr("Time taken to emulate a Switch frame, not counting framelimiting or v-sync. For "
-           "full-speed emulation this should be at most 16.67 ms."));
-
-    for (auto& label : {shader_building_label, res_scale_label, emu_speed_label, game_fps_label,
-                        session_timer_label, emu_frametime_label}) {
-        label->setVisible(false);
-        label->setFrameStyle(QFrame::NoFrame);
-        label->setContentsMargins(4, 0, 4, 0);
-        statusBar()->addPermanentWidget(label);
-    }
-
-    firmware_label = new QLabel();
-    firmware_label->setObjectName(QStringLiteral("FirmwareLabel"));
-    firmware_label->setVisible(false);
-    firmware_label->setContentsMargins(4, 0, 4, 0);
-    firmware_label->setFocusPolicy(Qt::NoFocus);
-    statusBar()->addPermanentWidget(firmware_label);
-
-    statusBar()->addPermanentWidget(multiplayer_state->GetStatusText(), 0);
-    statusBar()->addPermanentWidget(multiplayer_state->GetStatusIcon(), 0);
-
+    message_label = ui->message_label;
+    shader_building_label = ui->shader_building_label;
+    res_scale_label = ui->res_scale_label;
+    emu_speed_label = ui->emu_speed_label;
+    game_fps_label = ui->game_fps_label;
+    session_timer_label = ui->session_timer_label;
+    emu_frametime_label = ui->emu_frametime_label;
+    firmware_label = ui->firmware_label;
 #ifdef YUZU_ENABLE_MCP
-    mcp_status_label = new QLabel();
-    mcp_status_label->setObjectName(QStringLiteral("McpStatusLabel"));
-    mcp_status_label->setTextFormat(Qt::PlainText);
-    mcp_status_label->setFocusPolicy(Qt::NoFocus);
-    mcp_status_label->setContentsMargins(4, 0, 4, 0);
-    statusBar()->insertPermanentWidget(0, mcp_status_label);
+    mcp_status_label = ui->mcp_status_label;
 #endif
-
-    tas_label = new QLabel();
-    tas_label->setObjectName(QStringLiteral("TASlabel"));
-    tas_label->setFocusPolicy(Qt::NoFocus);
-    statusBar()->insertPermanentWidget(0, tas_label);
-
-    savestate_slot_label = new QLabel();
-    savestate_slot_label->setObjectName(QStringLiteral("SaveStateSlotLabel"));
-    savestate_slot_label->setFocusPolicy(Qt::NoFocus);
-    savestate_slot_label->setContentsMargins(4, 0, 4, 0);
-    savestate_slot_label->setToolTip(tr("Current save state slot"));
-    statusBar()->insertPermanentWidget(0, savestate_slot_label);
+    tas_label = ui->tas_label;
+    savestate_slot_label = ui->savestate_slot_label;
     UpdateSaveStateSlotLabel();
 
-    volume_popup = new QWidget(this);
-    volume_popup->setWindowFlags(Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint | Qt::Popup);
-    volume_popup->setLayout(new QVBoxLayout());
-    volume_popup->setMinimumWidth(200);
-
-    volume_slider = new QSlider(Qt::Horizontal);
-    volume_slider->setObjectName(QStringLiteral("volume_slider"));
+    volume_popup = new QmlSliderPopup(this);
+    volume_slider = volume_popup;
     volume_slider->setMaximum(200);
     volume_slider->setPageStep(5);
-    volume_popup->layout()->addWidget(volume_slider);
 
-    volume_button = new VolumeButton();
-    volume_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
-    volume_button->setFocusPolicy(Qt::NoFocus);
-    volume_button->setCheckable(true);
+    volume_button = ui->volume_button;
+#ifdef HAS_RESHADE
+    post_shader_status_button = ui->post_shader_status_button;
+#endif
+    aa_status_button = ui->aa_status_button;
+    filter_status_button = ui->filter_status_button;
+    dock_status_button = ui->dock_status_button;
+    graphics_path_button = ui->graphics_path_button;
+    gpu_accuracy_button = ui->gpu_accuracy_button;
+    renderer_status_button = ui->renderer_status_button;
+    refresh_button = ui->refresh_button;
     UpdateVolumeUI();
-    connect(volume_slider, &QSlider::valueChanged, this, [this](int percentage) {
+    connect(volume_slider, &QmlSliderPopup::valueChanged, this, [this](int percentage) {
         Settings::values.audio_muted = false;
         const auto volume = static_cast<u8>(percentage);
         Settings::values.volume.SetValue(volume);
         UpdateVolumeUI();
     });
-    connect(volume_button, &QPushButton::clicked, this, [&] {
+    connect(volume_button, &StatusItem::clicked, this, [this] {
         UpdateVolumeUI();
-        volume_popup->setVisible(!volume_popup->isVisible());
-        QRect rect = volume_button->geometry();
-        QPoint bottomLeft = statusBar()->mapToGlobal(rect.topLeft());
-        bottomLeft.setY(bottomLeft.y() - volume_popup->geometry().height());
-        volume_popup->setGeometry(QRect(bottomLeft, QSize(rect.width(), rect.height())));
+        if (volume_popup->isVisible()) {
+            volume_popup->hide();
+            return;
+        }
+        const QRect rect = volume_button->geometry();
+        volume_popup->PopupAbove(volume_button->mapToGlobal(QPoint{0, 0}), rect.width());
     });
-    volume_button->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(volume_button, &QPushButton::customContextMenuRequested,
+    volume_scroll_timer.setSingleShot(true);
+    connect(&volume_scroll_timer, &QTimer::timeout, this, [this] { volume_scroll_multiplier = 1; });
+    connect(volume_button, &StatusItem::wheelScrolled, this, [this](int angle_delta) {
+        const int num_degrees = angle_delta / 8;
+        const int num_steps = (num_degrees / 15) * volume_scroll_multiplier;
+        if (num_steps > 0) {
+            Settings::values.volume.SetValue(
+                (std::min)(200, Settings::values.volume.GetValue() + num_steps));
+        } else {
+            Settings::values.volume.SetValue(
+                (std::max)(0, Settings::values.volume.GetValue() + num_steps));
+        }
+        volume_scroll_multiplier = (std::min)(8, volume_scroll_multiplier * 2);
+        volume_scroll_timer.start(100);
+        UpdateVolumeUI();
+    });
+    connect(volume_button, &StatusItem::customContextMenuRequested,
             [this](const QPoint& menu_location) {
                 QMenu context_menu;
                 context_menu.addAction(
@@ -1968,25 +1937,16 @@ void MainWindow::InitializeWidgets() {
                 });
 
                 QmlMenu::Exec(&context_menu, volume_button->mapToGlobal(menu_location), this);
-                volume_button->repaint();
             });
-    connect(volume_button, &VolumeButton::VolumeChanged, this, &MainWindow::UpdateVolumeUI);
-
-    statusBar()->insertPermanentWidget(0, volume_button);
 
 #ifdef HAS_RESHADE
-    post_shader_status_button = new QPushButton();
-    post_shader_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
-    post_shader_status_button->setFocusPolicy(Qt::NoFocus);
-    post_shader_status_button->setCheckable(true);
-    connect(post_shader_status_button, &QPushButton::clicked, this, [this] {
+    connect(post_shader_status_button, &StatusItem::clicked, this, [this] {
         const bool enabled = Settings::values.post_shader_enabled.GetValue();
         Settings::values.post_shader_enabled.SetValue(!enabled);
         UpdatePostShaderText();
     });
     UpdatePostShaderText();
-    post_shader_status_button->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(post_shader_status_button, &QPushButton::customContextMenuRequested,
+    connect(post_shader_status_button, &StatusItem::customContextMenuRequested,
             [this](const QPoint& menu_location) {
                 QMenu context_menu;
 
@@ -2005,15 +1965,10 @@ void MainWindow::InitializeWidgets() {
 
                 QmlMenu::Exec(&context_menu, post_shader_status_button->mapToGlobal(menu_location),
                               this);
-                post_shader_status_button->repaint();
             });
-    statusBar()->insertPermanentWidget(0, post_shader_status_button);
 #endif
 
-    aa_status_button = new QPushButton();
-    aa_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
-    aa_status_button->setFocusPolicy(Qt::NoFocus);
-    connect(aa_status_button, &QPushButton::clicked, [&] {
+    connect(aa_status_button, &StatusItem::clicked, [&] {
         auto aa_mode = Settings::values.anti_aliasing.GetValue();
         aa_mode = Settings::AntiAliasing(u32(aa_mode) + 1);
         if (u32(aa_mode) > u32(Settings::EnumMetadata<Settings::AntiAliasing>::GetLast()))
@@ -2021,10 +1976,8 @@ void MainWindow::InitializeWidgets() {
         Settings::values.anti_aliasing.SetValue(aa_mode);
         UpdateAAText();
     });
-    aa_status_button->setCheckable(true);
     UpdateAAText();
-    aa_status_button->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(aa_status_button, &QPushButton::customContextMenuRequested,
+    connect(aa_status_button, &StatusItem::customContextMenuRequested,
             [this](const QPoint& menu_location) {
                 QMenu context_menu;
                 for (auto const& aa_text_pair : ConfigurationShared::anti_aliasing_texts_map) {
@@ -2034,19 +1987,12 @@ void MainWindow::InitializeWidgets() {
                     });
                 }
                 QmlMenu::Exec(&context_menu, aa_status_button->mapToGlobal(menu_location), this);
-                aa_status_button->repaint();
             });
-    statusBar()->insertPermanentWidget(0, aa_status_button);
 
-    filter_status_button = new QPushButton();
-    filter_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
-    filter_status_button->setFocusPolicy(Qt::NoFocus);
-    connect(filter_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleAdaptingFilter);
+    connect(filter_status_button, &StatusItem::clicked, this, &MainWindow::OnToggleAdaptingFilter);
     UpdateFilterText();
-    filter_status_button->setCheckable(true);
     filter_status_button->setChecked(true);
-    filter_status_button->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(filter_status_button, &QPushButton::customContextMenuRequested,
+    connect(filter_status_button, &StatusItem::customContextMenuRequested,
             [this](const QPoint& menu_location) {
                 QMenu context_menu;
                 for (auto const& filter_text_pair : ConfigurationShared::scaling_filter_texts_map) {
@@ -2057,18 +2003,11 @@ void MainWindow::InitializeWidgets() {
                 }
                 QmlMenu::Exec(&context_menu, filter_status_button->mapToGlobal(menu_location),
                               this);
-                filter_status_button->repaint();
             });
-    statusBar()->insertPermanentWidget(0, filter_status_button);
 
-    dock_status_button = new QPushButton();
-    dock_status_button->setObjectName(QStringLiteral("DockingStatusBarButton"));
-    dock_status_button->setFocusPolicy(Qt::NoFocus);
-    connect(dock_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleDockedMode);
-    dock_status_button->setCheckable(true);
+    connect(dock_status_button, &StatusItem::clicked, this, &MainWindow::OnToggleDockedMode);
     UpdateDockedButton();
-    dock_status_button->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(dock_status_button, &QPushButton::customContextMenuRequested,
+    connect(dock_status_button, &StatusItem::customContextMenuRequested,
             [this](const QPoint& menu_location) {
                 QMenu context_menu;
 
@@ -2080,20 +2019,11 @@ void MainWindow::InitializeWidgets() {
                     });
                 }
                 QmlMenu::Exec(&context_menu, dock_status_button->mapToGlobal(menu_location), this);
-                dock_status_button->repaint();
             });
-    statusBar()->insertPermanentWidget(0, dock_status_button);
 
-    graphics_path_button = new QPushButton();
-    graphics_path_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
-    graphics_path_button->setCheckable(true);
-    graphics_path_button->setFocusPolicy(Qt::NoFocus);
-    graphics_path_button->setToolTip(
-        tr("Graphics path for Switch 2 games. Takes effect at the next game start."));
-    connect(graphics_path_button, &QPushButton::clicked, this, &MainWindow::OnToggleGraphicsPath);
+    connect(graphics_path_button, &StatusItem::clicked, this, &MainWindow::OnToggleGraphicsPath);
     UpdateGraphicsPathButton();
-    graphics_path_button->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(graphics_path_button, &QPushButton::customContextMenuRequested,
+    connect(graphics_path_button, &StatusItem::customContextMenuRequested,
             [this](const QPoint& menu_location) {
                 QMenu context_menu;
                 for (auto const& pair : ConfigurationShared::graphics_path_texts_map) {
@@ -2104,18 +2034,11 @@ void MainWindow::InitializeWidgets() {
                 }
                 QmlMenu::Exec(&context_menu, graphics_path_button->mapToGlobal(menu_location),
                               this);
-                graphics_path_button->repaint();
             });
-    statusBar()->insertPermanentWidget(0, graphics_path_button);
 
-    gpu_accuracy_button = new QPushButton();
-    gpu_accuracy_button->setObjectName(QStringLiteral("GPUStatusBarButton"));
-    gpu_accuracy_button->setCheckable(true);
-    gpu_accuracy_button->setFocusPolicy(Qt::NoFocus);
-    connect(gpu_accuracy_button, &QPushButton::clicked, this, &MainWindow::OnToggleGpuAccuracy);
+    connect(gpu_accuracy_button, &StatusItem::clicked, this, &MainWindow::OnToggleGpuAccuracy);
     UpdateGPUAccuracyButton();
-    gpu_accuracy_button->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(gpu_accuracy_button, &QPushButton::customContextMenuRequested,
+    connect(gpu_accuracy_button, &StatusItem::customContextMenuRequested,
             [this](const QPoint& menu_location) {
                 QMenu context_menu;
 
@@ -2126,37 +2049,17 @@ void MainWindow::InitializeWidgets() {
                     });
                 }
                 QmlMenu::Exec(&context_menu, gpu_accuracy_button->mapToGlobal(menu_location), this);
-                gpu_accuracy_button->repaint();
             });
-    statusBar()->insertPermanentWidget(0, gpu_accuracy_button);
 
-    renderer_status_button = new QPushButton();
-    renderer_status_button->setObjectName(QStringLiteral("RendererStatusBarButton"));
-    renderer_status_button->setCheckable(true);
-    renderer_status_button->setFocusPolicy(Qt::NoFocus);
-    connect(renderer_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleGraphicsAPI);
+    connect(renderer_status_button, &StatusItem::clicked, this, &MainWindow::OnToggleGraphicsAPI);
     UpdateAPIText();
-    renderer_status_button->setCheckable(true);
     renderer_status_button->setChecked(Settings::values.renderer_backend.GetValue() ==
                                        Settings::RendererBackend::Vulkan);
-    statusBar()->insertPermanentWidget(0, renderer_status_button);
 
-    refresh_button = new QPushButton();
     refresh_button->setIcon(QtCommon::Icons::Get(QStringLiteral("view-refresh")));
-    refresh_button->setObjectName(QStringLiteral("RefreshButton"));
-    refresh_button->setFocusPolicy(Qt::NoFocus);
-    connect(refresh_button, &QPushButton::clicked, this, &MainWindow::OnGameListRefresh);
+    connect(refresh_button, &StatusItem::clicked, this, &MainWindow::OnGameListRefresh);
 
-    statusBar()->insertPermanentWidget(0, refresh_button);
-
-    for (auto* layout : statusBar()->findChildren<QHBoxLayout*>()) {
-        if (layout->indexOf(refresh_button) != -1) {
-            layout->setSpacing(4);
-            break;
-        }
-    }
-
-    statusBar()->setVisible(true);
+    ui->statusbar->setVisible(true);
 }
 
 void MainWindow::InitializeDebugWidgets() {
@@ -2256,7 +2159,7 @@ void MainWindow::InitializeHotkeys() {
             const QWidget* active = QApplication::activeWindow();
             if (emulation_running && !Core::SaveState::Enabled() &&
                 (active == this || active == render_window)) {
-                statusBar()->showMessage(SaveStatesDisabledText(), 5000);
+                ui->statusbar->showMessage(SaveStatesDisabledText(), 5000);
             }
         });
 
@@ -2274,7 +2177,7 @@ void MainWindow::InitializeHotkeys() {
                 if (action->isEnabled()) {
                     action->trigger();
                 } else if (emulation_running && !Core::SaveState::Enabled()) {
-                    statusBar()->showMessage(SaveStatesDisabledText(), 5000);
+                    ui->statusbar->showMessage(SaveStatesDisabledText(), 5000);
                 }
             },
             Qt::QueuedConnection);
@@ -2377,7 +2280,7 @@ void MainWindow::RestoreUIState() {
     game_list->SetFilterVisible(ui->action_Show_Filter_Bar->isChecked());
 
     ui->action_Show_Status_Bar->setChecked(UISettings::values.show_status_bar.GetValue());
-    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+    ui->statusbar->setVisible(ui->action_Show_Status_Bar->isChecked());
 
     ui->action_Show_Performance_Overlay->setChecked(
         UISettings::values.show_perf_overlay.GetValue());
@@ -3544,9 +3447,9 @@ void MainWindow::OnFreshSavestateLoaded(const std::shared_ptr<int>& token,
             this, tr("Error loading save state!"),
             tr("Failed to apply save state: %1\nEmulation cannot continue.").arg(msg));
     } else if (result == Core::SaveState::Result::Success) {
-        statusBar()->showMessage(tr("State loaded (%1)").arg(msg), 5000);
+        ui->statusbar->showMessage(tr("State loaded (%1)").arg(msg), 5000);
     } else {
-        statusBar()->showMessage(tr("Save state not applied: %1").arg(msg), 8000);
+        ui->statusbar->showMessage(tr("Save state not applied: %1").arg(msg), 8000);
     }
 }
 
@@ -4989,9 +4892,9 @@ void MainWindow::OnDeleteSaveSlot() {
     UpdateMenuState();
     ReplayQueuedGuestRequestSoon();
     if (removed) {
-        statusBar()->showMessage(tr("Deleted save state in slot %1.").arg(slot), 5000);
+        ui->statusbar->showMessage(tr("Deleted save state in slot %1.").arg(slot), 5000);
     } else {
-        statusBar()->showMessage(tr("Failed to delete save state in slot %1.").arg(slot), 8000);
+        ui->statusbar->showMessage(tr("Failed to delete save state in slot %1.").arg(slot), 8000);
     }
 }
 
@@ -5000,7 +4903,7 @@ void MainWindow::OnSaveState() {
         return;
     }
     if (!Core::SaveState::Enabled()) {
-        statusBar()->showMessage(SaveStatesDisabledText(), 5000);
+        ui->statusbar->showMessage(SaveStatesDisabledText(), 5000);
         return;
     }
     const u64 program_id = QtCommon::system->GetApplicationProcessProgramID();
@@ -5013,13 +4916,13 @@ void MainWindow::OnLoadState() {
         return;
     }
     if (!Core::SaveState::Enabled()) {
-        statusBar()->showMessage(SaveStatesDisabledText(), 5000);
+        ui->statusbar->showMessage(SaveStatesDisabledText(), 5000);
         return;
     }
     const u64 program_id = QtCommon::system->GetApplicationProcessProgramID();
     const auto path = SaveStateSlotPath(program_id, current_savestate_slot);
     if (!Common::FS::Exists(path)) {
-        statusBar()->showMessage(tr("No save state in slot %1.").arg(current_savestate_slot),
+        ui->statusbar->showMessage(tr("No save state in slot %1.").arg(current_savestate_slot),
                                  5000);
         return;
     }
@@ -5031,7 +4934,7 @@ void MainWindow::OnSaveStateAs() {
         return;
     }
     if (!Core::SaveState::Enabled()) {
-        statusBar()->showMessage(SaveStatesDisabledText(), 5000);
+        ui->statusbar->showMessage(SaveStatesDisabledText(), 5000);
         return;
     }
     const bool was_running = QtCommon::emu_thread->IsRunning();
@@ -5101,7 +5004,7 @@ void MainWindow::OnLoadStateFromFile() {
             return;
         }
         if (!Core::SaveState::Enabled()) {
-            statusBar()->showMessage(SaveStatesDisabledText(), 5000);
+            ui->statusbar->showMessage(SaveStatesDisabledText(), 5000);
             return;
         }
     }
@@ -5204,7 +5107,7 @@ void MainWindow::StartSaveStateTask(bool is_save, const std::filesystem::path& p
         } else {
             UpdateMenuState();
         }
-        statusBar()->showMessage(tr("Save state failed: could not create directory"), 8000);
+        ui->statusbar->showMessage(tr("Save state failed: could not create directory"), 8000);
         return;
     }
 
@@ -5230,7 +5133,7 @@ void MainWindow::StartSaveStateTask(bool is_save, const std::filesystem::path& p
     savestate_progress->setAutoReset(false);
     savestate_progress->show();
 
-    statusBar()->showMessage(busy_text);
+    ui->statusbar->showMessage(busy_text);
 
     savestate_watcher.setFuture(QtConcurrent::run([is_save, path, window = render_window] {
         if (is_save) {
@@ -5289,7 +5192,7 @@ void MainWindow::RunQueuedGuestRequest() {
 }
 
 void MainWindow::ShowSaveStateSaveFailed(const QString& text) {
-    statusBar()->showMessage(text, 8000);
+    ui->statusbar->showMessage(text, 8000);
     if (savestate_gui_test) {
         return;
     }
@@ -5334,9 +5237,9 @@ void MainWindow::FinishSaveStateTask() {
             ShowSaveStateSaveFailed(
                 tr("Cannot save state right now (%1). Try again in a moment.").arg(result_text));
         } else if (result == Core::SaveState::Result::Success) {
-            statusBar()->showMessage(tr("State saved (%1)").arg(result_text), 5000);
+            ui->statusbar->showMessage(tr("State saved (%1)").arg(result_text), 5000);
         } else if (result == Core::SaveState::Result::SyncFailed) {
-            statusBar()->showMessage(
+            ui->statusbar->showMessage(
                 tr("State saved, but durability could not be confirmed (%1).")
                     .arg(result_text),
                 8000);
@@ -5363,7 +5266,7 @@ void MainWindow::FinishSaveStateTask() {
     if (result == Core::SaveState::Result::Success) {
         savestate_in_progress = false;
         ResumeAfterSaveState(was_running);
-        statusBar()->showMessage(tr("State loaded (%1)").arg(result_text), 5000);
+        ui->statusbar->showMessage(tr("State loaded (%1)").arg(result_text), 5000);
         return;
     }
 
@@ -5418,7 +5321,7 @@ void MainWindow::FinishSaveStateTask() {
 
     savestate_in_progress = false;
     ResumeAfterSaveState(was_running);
-    statusBar()->showMessage(tr("Load state failed: %1").arg(result_text), 8000);
+    ui->statusbar->showMessage(tr("Load state failed: %1").arg(result_text), 8000);
 }
 
 bool MainWindow::ConfirmShutdownGame() {
@@ -5686,7 +5589,7 @@ void MainWindow::ShowFullscreen() {
         if (title_bar) {
             title_bar->hide();
         }
-        statusBar()->hide();
+        ui->statusbar->hide();
     } else {
         fullscreen_window = render_window;
         UISettings::values.renderwindow_geometry = render_window->saveGeometry();
@@ -5726,7 +5629,7 @@ void MainWindow::HideFullscreen() {
 
     if (window == this) {
         restoreGeometry(UISettings::values.geometry);
-        statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+        ui->statusbar->setVisible(ui->action_Show_Status_Bar->isChecked());
         ui->menubar->show();
         if (title_bar) {
             title_bar->show();
@@ -5784,7 +5687,7 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
     }
 
     const bool show_status_bar = ui->action_Show_Status_Bar->isChecked();
-    const auto status_bar_height = (single_window && show_status_bar) ? statusBar()->height() : 0;
+    const auto status_bar_height = (single_window && show_status_bar) ? ui->statusbar->height() : 0;
     const auto menu_bar_height = single_window ? ui->menubar->height() : 0;
     const auto extra_height = menu_bar_height + status_bar_height;
 
@@ -5826,7 +5729,7 @@ void MainWindow::ResetWindowSizePhysical(u32 width, u32 height) {
     const QSize decoration = (target->frameGeometry().size() - target->size()).expandedTo(QSize(0, 0));
     const int ui_height = single_window
                               ? ui->menubar->height() + (ui->action_Show_Status_Bar->isChecked()
-                                                           ? statusBar()->height()
+                                                           ? ui->statusbar->height()
                                                            : 0)
                               : 0;
     const auto fit = Layout::FitRequestedWindowSize(
@@ -5860,7 +5763,7 @@ void MainWindow::FitWindowToDisplay() {
     const QSize decoration = (target->frameGeometry().size() - target->size()).expandedTo(QSize(0, 0));
     const int extra_height = single_window
                                  ? ui->menubar->height() + (ui->action_Show_Status_Bar->isChecked()
-                                                              ? statusBar()->height()
+                                                              ? ui->statusbar->height()
                                                               : 0)
                                  : 0;
     const auto fit = Layout::FitWindowToDisplay(
@@ -6460,10 +6363,10 @@ void MainWindow::OnToggleStatusBar() {
     if (fullscreen_window == this) {
         const QSignalBlocker blocker{ui->action_Show_Status_Bar};
         ui->action_Show_Status_Bar->setChecked(!ui->action_Show_Status_Bar->isChecked());
-        statusBar()->setVisible(!statusBar()->isVisible());
+        ui->statusbar->setVisible(!ui->statusbar->isVisible());
         return;
     }
-    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+    ui->statusbar->setVisible(ui->action_Show_Status_Bar->isChecked());
 }
 
 void MainWindow::OnTogglePerfOverlay() {
@@ -8065,45 +7968,23 @@ void MainWindow::UpdateUITheme() {
     const bool dark_check_ink = qGray(palette.color(QPalette::HighlightedText).rgb()) < 128;
     const bool window_color_changed = theme_window_color != window;
     theme_window_color = window;
+    {
+        const bool badge_tint = theme.gpu_fast_color != 0 && theme.gpu_accurate_color != 0;
+        const std::string_view id = theme.id;
+        const QColor accurate_text = id == "default_dark"    ? QColor{Qt::white}
+                                     : id == "default_light" ? QColor{Qt::black}
+                                                             : QColor{};
+        ui->statusbar->SetBadgeColors(badge_tint ? QColor(theme.gpu_accurate_color) : QColor{},
+                                      badge_tint ? QColor(theme.gpu_fast_color) : QColor{},
+                                      accurate_text);
+        ui->statusbar->setRoundedBottom(custom_window_decoration);
+    }
     QFile stylesheet(QStringLiteral(":/appearance/widgets.qss"));
     if (stylesheet.open(QFile::ReadOnly)) {
         auto rules = QString::fromUtf8(stylesheet.readAll());
         rules.replace(QStringLiteral("@check-ink@"),
                       dark_check_ink ? QStringLiteral("dark") : QStringLiteral("light"));
         rules.replace(QStringLiteral("@menu-bar-background@"), window.name());
-        const bool has_badge_tint = theme.gpu_fast_color != 0 && theme.gpu_accurate_color != 0;
-        const std::string_view theme_id = theme.id;
-        const auto accurate_text = [&theme_id]() -> QString {
-            if (theme_id == "default_dark") {
-                return QStringLiteral("white");
-            }
-            if (theme_id == "default_light") {
-                return QStringLiteral("black");
-            }
-            return QStringLiteral("palette(button-text)");
-        }();
-        rules.replace(QStringLiteral("@gpu-accurate-text@"), accurate_text);
-        if (has_badge_tint) {
-            rules.replace(QStringLiteral("@gpu-accurate-background@"),
-                          QColor(theme.gpu_accurate_color).name());
-            rules.replace(QStringLiteral("@gpu-accurate-border@"), QStringLiteral("none"));
-            rules.replace(QStringLiteral("@gpu-fast-background@"),
-                          QColor(theme.gpu_fast_color).name());
-            rules.replace(QStringLiteral("@gpu-fast-border@"), QStringLiteral("none"));
-            rules.replace(QStringLiteral("@gpu-fast-text@"),
-                          QStringLiteral("palette(button-text)"));
-        } else {
-            rules.replace(QStringLiteral("@gpu-accurate-background@"),
-                          QStringLiteral("transparent"));
-            rules.replace(QStringLiteral("@gpu-accurate-border@"),
-                          QStringLiteral("2px solid palette(highlight)"));
-            rules.replace(QStringLiteral("@gpu-fast-background@"),
-                          QStringLiteral("palette(highlight)"));
-            rules.replace(QStringLiteral("@gpu-fast-border@"),
-                          QStringLiteral("2px solid transparent"));
-            rules.replace(QStringLiteral("@gpu-fast-text@"),
-                          QStringLiteral("palette(highlighted-text)"));
-        }
         if (qApp->styleSheet() != rules) {
             qApp->setStyleSheet(rules);
         }
@@ -8223,30 +8104,6 @@ Service::AM::FrontendAppletParameters MainWindow::LibraryAppletParameters(
         .applet_id = applet_id,
         .applet_type = Service::AM::AppletType::LibraryApplet,
     };
-}
-
-void VolumeButton::wheelEvent(QWheelEvent* event) {
-
-    int num_degrees = event->angleDelta().y() / 8;
-    int num_steps = (num_degrees / 15) * scroll_multiplier;
-
-    if (num_steps > 0) {
-        Settings::values.volume.SetValue(
-            (std::min)(200, Settings::values.volume.GetValue() + num_steps));
-    } else {
-        Settings::values.volume.SetValue(
-            (std::max)(0, Settings::values.volume.GetValue() + num_steps));
-    }
-
-    scroll_multiplier = (std::min)(MaxMultiplier, scroll_multiplier * 2);
-    scroll_timer.start(100);
-
-    emit VolumeChanged();
-    event->accept();
-}
-
-void VolumeButton::ResetMultiplier() {
-    scroll_multiplier = 1;
 }
 
 #ifdef main

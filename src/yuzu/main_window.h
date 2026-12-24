@@ -80,6 +80,8 @@ class ConfigurePostProcessing;
 enum class GameListOpenTarget;
 enum class DumpRomFSTarget;
 class GameListPlaceholder;
+class QmlSliderPopup;
+class StatusItem;
 struct QuickStartResult;
 
 class QtAmiiboSettingsDialog;
@@ -154,28 +156,6 @@ enum class EmulatedDirectoryTarget {
 namespace VkDeviceInfo {
 class Record;
 }
-
-class VolumeButton : public QPushButton {
-    Q_OBJECT
-public:
-    explicit VolumeButton(QWidget* parent = nullptr) : QPushButton(parent), scroll_multiplier(1) {
-        connect(&scroll_timer, &QTimer::timeout, this, &VolumeButton::ResetMultiplier);
-    }
-
-signals:
-    void VolumeChanged();
-
-protected:
-    void wheelEvent(QWheelEvent* event) override;
-
-private slots:
-    void ResetMultiplier();
-
-private:
-    int scroll_multiplier;
-    QTimer scroll_timer;
-    constexpr static int MaxMultiplier = 8;
-};
 
 class QAction;
 class QMenu;
@@ -567,27 +547,29 @@ private:
 
     std::vector<VkDeviceInfo::Record> vk_device_records;
 
-    QLabel* message_label = nullptr;
-    QLabel* shader_building_label = nullptr;
-    QLabel* res_scale_label = nullptr;
-    QLabel* emu_speed_label = nullptr;
-    QLabel* game_fps_label = nullptr;
-    QLabel* session_timer_label = nullptr;
-    QLabel* emu_frametime_label = nullptr;
-    QLabel* tas_label = nullptr;
-    QLabel* savestate_slot_label = nullptr;
-    QLabel* firmware_label = nullptr;
-    QPushButton* gpu_accuracy_button = nullptr;
-    QPushButton* graphics_path_button = nullptr;
-    QPushButton* renderer_status_button = nullptr;
-    QPushButton* refresh_button = nullptr;
-    QPushButton* dock_status_button = nullptr;
-    QPushButton* filter_status_button = nullptr;
-    QPushButton* aa_status_button = nullptr;
-    QPushButton* post_shader_status_button = nullptr;
-    VolumeButton* volume_button = nullptr;
-    QWidget* volume_popup = nullptr;
-    QSlider* volume_slider = nullptr;
+    StatusItem* message_label = nullptr;
+    StatusItem* shader_building_label = nullptr;
+    StatusItem* res_scale_label = nullptr;
+    StatusItem* emu_speed_label = nullptr;
+    StatusItem* game_fps_label = nullptr;
+    StatusItem* session_timer_label = nullptr;
+    StatusItem* emu_frametime_label = nullptr;
+    StatusItem* tas_label = nullptr;
+    StatusItem* savestate_slot_label = nullptr;
+    StatusItem* firmware_label = nullptr;
+    StatusItem* gpu_accuracy_button = nullptr;
+    StatusItem* graphics_path_button = nullptr;
+    StatusItem* renderer_status_button = nullptr;
+    StatusItem* refresh_button = nullptr;
+    StatusItem* dock_status_button = nullptr;
+    StatusItem* filter_status_button = nullptr;
+    StatusItem* aa_status_button = nullptr;
+    StatusItem* post_shader_status_button = nullptr;
+    StatusItem* volume_button = nullptr;
+    QmlSliderPopup* volume_popup = nullptr;
+    QmlSliderPopup* volume_slider = nullptr;
+    QTimer volume_scroll_timer;
+    int volume_scroll_multiplier = 1;
     QTimer status_bar_update_timer;
     QElapsedTimer session_timer;
     QColor theme_window_color;
@@ -622,7 +604,7 @@ private:
 
     QMenu* mcp_routes_menu = nullptr;
 
-    QLabel* mcp_status_label = nullptr;
+    StatusItem* mcp_status_label = nullptr;
     QTimer mcp_status_timer;
     std::unique_ptr<QtMcpHost> mcp_host;
     std::unique_ptr<Mcp::Server> mcp_server;

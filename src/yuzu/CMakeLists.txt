@@ -118,6 +118,8 @@ add_executable(yuzu
     qml/Dependencies.qml
     qml/MenuBar.qml
     qml/MenuPopup.qml
+    qml/SliderPopup.qml
+    qml/StatusBar.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
     qml/SettingsSearchField.qml
@@ -259,6 +261,8 @@ add_executable(yuzu
     util/qml_dialog.cpp
     util/qml_menu.cpp
     util/qml_menu.h
+    util/qml_status_bar.cpp
+    util/qml_status_bar.h
     util/qml_dialog.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
@@ -627,12 +631,14 @@ if (YUZU_QT_UI_TESTS)
         configuration/settings_theme.h
         util/qml_menu.cpp
         util/qml_menu.h
+        util/qml_status_bar.cpp
+        util/qml_status_bar.h
         yuzu.qrc
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
         ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
     )
     target_link_libraries(qml-menu-ui-tests PRIVATE
-        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::Test)
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
     add_test(NAME qml-menu-ui-tests COMMAND qml-menu-ui-tests)
     set_tests_properties(qml-menu-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(qml-menu-ui-tests)

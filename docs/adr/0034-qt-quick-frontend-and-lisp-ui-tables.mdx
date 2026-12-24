@@ -57,11 +57,15 @@ while CMake configures, through the readers in `tools/codegen/`:
   `buttonLabels` and `buttonGroup()` from it, and `ConfigureInputPlayer.qml`
   places the buttons.
 - The main window menus are `defaction`, `defmenu` and `defmenubar` forms in
-  `src/yuzu/main_menu.lisp`, with the window title, icon and size in
-  `defwindow`. `tools/codegen/main_menu.py` writes `Ui::MainWindow` with the
+  `src/yuzu/main_window.lisp`, with the window title, icon and size in
+  `defwindow`. `tools/codegen/main_window_ui.py` writes `Ui::MainWindow` with the
   same member names, setup and `retranslateUi` that `uic` produced from the old
   `main.ui`, in the same `MainWindow` translation context, so `main_window.cpp`
   and existing translations keep working.
+- The status bar entries are `defstatus` forms in the same file, in display
+  order: kind (label, button or icon), object name, checkable, initial
+  visibility, the stretching message slot, tooltip and an optional `#ifdef`
+  guard. They become `StatusItem` members of `Ui::MainWindow`.
 
 Translations keep working because the generated C++ uses the same context and
 source strings as the hand-written entries it replaces.
@@ -88,6 +92,15 @@ before Qt 6.8. `QmlMenu::Exec(menu, position)` replaces `QMenu::exec` for
 context menus: it emits `aboutToShow`/`aboutToHide`, triggers the chosen action,
 emits `triggered` on the menu chain and returns the action. On macOS the menus
 also go to a native `QMenuBar` for the global menu bar, as before.
+
+The status bar is `QmlStatusBar` drawing `StatusBar.qml`. Each `StatusItem`
+keeps the small part of the `QLabel`/`QPushButton` API that `MainWindow` used
+(`setText`, `setVisible`, `setChecked`, `setToolTip`, `mapToGlobal`, the
+`clicked` and `customContextMenuRequested` signals), so the status update code
+did not change. Temporary messages (`showMessage`) appear in the stretching
+slot. The volume slider is `QmlSliderPopup`, a popup window drawing
+`SliderPopup.qml` above the volume button. The GPU accuracy badge colours that
+the theme style sheet used to substitute are passed with `SetBadgeColors`.
 
 Small standalone dialogs derive from `QmlDialog` (`src/yuzu/util/qml_dialog.h`),
 a `QDialog` holding one `QQuickWidget` with the `theme` palette, the `themeicon`

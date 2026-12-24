@@ -39,17 +39,17 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/input_buttons.py"
     "${DECLARATIVE_GENERATED_DIR}/yuzu/configuration/input_buttons.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/yuzu/configuration/input_buttons.lisp")
-generate_declarative("${DECLARATIVE_CODEGEN_DIR}/main_menu.py"
-    "${PROJECT_SOURCE_DIR}/src/yuzu/main_menu.lisp"
-    "${DECLARATIVE_GENERATED_DIR}/yuzu/main_menu.inc")
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/main_window_ui.py"
+    "${PROJECT_SOURCE_DIR}/src/yuzu/main_window.lisp"
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/main_window_ui.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${PROJECT_SOURCE_DIR}/src/yuzu/main_menu.lisp")
+    "${PROJECT_SOURCE_DIR}/src/yuzu/main_window.lisp")
 set(DECLARATIVE_QT_TRANSLATION_SOURCES
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/settings_translations.inc"
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/uisettings_translations.inc"
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/ui_tables.inc"
     "${DECLARATIVE_GENERATED_DIR}/yuzu/configuration/input_buttons.inc"
-    "${DECLARATIVE_GENERATED_DIR}/yuzu/main_menu.inc")
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/main_window_ui.inc")
 generate_settings(src/android/app/src/main/jni/android_settings.lisp android_settings_values.inc)
 
 AddJsonPackage(NAME xspe DOWNLOAD_ONLY)

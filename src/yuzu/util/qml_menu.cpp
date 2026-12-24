@@ -61,7 +61,7 @@ void InstallEngine(QQuickWidget* view, SettingsTheme* theme, QObject* controller
     view->setResizeMode(QQuickWidget::SizeRootObjectToView);
     view->setClearColor(Qt::transparent);
     view->setAttribute(Qt::WA_TranslucentBackground);
-    view->engine()->addImageProvider(QStringLiteral("menuicon"), new MenuIconProvider);
+    QmlMenu::InstallIconProvider(view->engine());
     theme->Update(palette);
     view->rootContext()->setContextProperty(QStringLiteral("theme"), theme);
     view->rootContext()->setContextProperty(controller_name, controller);
@@ -122,6 +122,10 @@ QString IconSource(const QIcon& icon) {
         IconRegistry().insert(key, icon);
     }
     return QStringLiteral("image://menuicon/") + key;
+}
+
+void InstallIconProvider(QQmlEngine* engine) {
+    engine->addImageProvider(QStringLiteral("menuicon"), new MenuIconProvider);
 }
 
 QVariantList Entries(const QList<QAction*>& actions) {

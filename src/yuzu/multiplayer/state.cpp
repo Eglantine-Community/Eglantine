@@ -23,12 +23,15 @@
 #include "yuzu/multiplayer/lobby.h"
 #include "yuzu/multiplayer/message.h"
 #include "yuzu/multiplayer/state.h"
-#include "yuzu/util/clickable_label.h"
+#include "yuzu/util/qml_status_bar.h"
 
 MultiplayerState::MultiplayerState(QWidget* parent, QStandardItemModel* game_list_model_,
-                                   QAction* leave_room_, QAction* show_room_, Core::System& system_)
-    : QWidget(parent), game_list_model(game_list_model_), leave_room(leave_room_),
-      show_room(show_room_), system{system_} {
+                                   QAction* leave_room_, QAction* show_room_,
+                                   StatusItem* status_text_, StatusItem* status_icon_,
+                                   Core::System& system_)
+    : QWidget(parent), status_icon(status_icon_), status_text(status_text_),
+      game_list_model(game_list_model_), leave_room(leave_room_), show_room(show_room_),
+      system{system_} {
     if (auto member = Network::GetRoomMember().lock()) {
         state_callback_handle = member->BindOnStateChanged(
             [this](const Network::RoomMember::State& state) { emit NetworkStateChanged(state); });
@@ -47,11 +50,8 @@ MultiplayerState::MultiplayerState(QWidget* parent, QStandardItemModel* game_lis
         [this](const WebService::WebResult& result) { emit AnnounceFailed(result); });
     connect(this, &MultiplayerState::AnnounceFailed, this, &MultiplayerState::OnAnnounceFailed);
 
-    status_text = new ClickableLabel(this);
-    status_icon = new ClickableLabel(this);
-
-    connect(status_text, &ClickableLabel::clicked, this, &MultiplayerState::OnOpenNetworkRoom);
-    connect(status_icon, &ClickableLabel::clicked, this, &MultiplayerState::OnOpenNetworkRoom);
+    connect(status_text, &StatusItem::clicked, this, &MultiplayerState::OnOpenNetworkRoom);
+    connect(status_icon, &StatusItem::clicked, this, &MultiplayerState::OnOpenNetworkRoom);
 
     connect(static_cast<QApplication*>(QApplication::instance()), &QApplication::focusChanged, this,
             [this](QWidget* , QWidget* now) {

@@ -201,3 +201,40 @@
 (defaction "action_Prev_Save_Slot" :text "&Previous Slot")
 (defaction "action_Next_Save_Slot" :text "&Next Slot")
 (defaction "action_Delete_Save_Slot" :enabled nil :text "&Delete State in Current Slot")
+
+(defstatus "refresh_button" :kind button :object-name "RefreshButton")
+(defstatus "renderer_status_button" :kind button :object-name "RendererStatusBarButton"
+  :checkable t)
+(defstatus "gpu_accuracy_button" :kind button :object-name "GPUStatusBarButton" :checkable t
+  :role "gpu")
+(defstatus "graphics_path_button" :kind button :object-name "TogglableStatusBarButton"
+  :checkable t
+  :tooltip "Graphics path for Switch 2 games. Takes effect at the next game start.")
+(defstatus "dock_status_button" :kind button :object-name "DockingStatusBarButton" :checkable t)
+(defstatus "filter_status_button" :kind button :object-name "TogglableStatusBarButton"
+  :checkable t)
+(defstatus "aa_status_button" :kind button :object-name "TogglableStatusBarButton" :checkable t)
+(defstatus "post_shader_status_button" :kind button :object-name "TogglableStatusBarButton"
+  :checkable t :when "HAS_RESHADE")
+(defstatus "volume_button" :kind button :object-name "TogglableStatusBarButton" :checkable t)
+(defstatus "savestate_slot_label" :object-name "SaveStateSlotLabel"
+  :tooltip "Current save state slot")
+(defstatus "tas_label" :object-name "TASlabel")
+(defstatus "mcp_status_label" :object-name "McpStatusLabel" :when "YUZU_ENABLE_MCP")
+(defstatus "message_label" :stretch t)
+(defstatus "shader_building_label" :visible nil
+  :tooltip "The amount of shaders currently being built")
+(defstatus "res_scale_label" :visible nil
+  :tooltip "The current selected resolution scaling multiplier.")
+(defstatus "emu_speed_label" :visible nil
+  :tooltip "Current emulation speed. Values higher or lower than 100% indicate emulation is running faster or slower than a Switch.")
+(defstatus "game_fps_label" :visible nil
+  :tooltip "How many frames per second the game is currently displaying. This will vary from game to game and scene to scene.")
+(defstatus "session_timer_label" :visible nil
+  :tooltip "Elapsed time since the game started, including pauses.")
+(defstatus "emu_frametime_label" :visible nil
+  :tooltip "Time taken to emulate a Switch frame, not counting framelimiting or v-sync. For full-speed emulation this should be at most 16.67 ms.")
+(defstatus "firmware_label" :object-name "FirmwareLabel" :visible nil)
+(defstatus "multiplayer_status_text" :role "clickable"
+  :tooltip "Current connection status")
+(defstatus "multiplayer_status_icon" :kind icon :role "clickable")
