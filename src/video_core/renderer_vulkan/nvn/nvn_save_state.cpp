@@ -342,8 +342,9 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
     std::vector<std::pair<Storage*, u64>> ordered;
     for (const auto& [s, serial] : storages) {
         const auto pool_it = pools.find(s->pool_serial);
-        if (!s->image || !s->contents_valid || (s->force_upload && !s->sparse) ||
-            pool_it == pools.end() || s->current_layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        if (!s->image || !s->contents_valid ||
+            (s->force_upload && !s->sparse && !s->HasGuestLevels()) || pool_it == pools.end() ||
+            s->current_layout == VK_IMAGE_LAYOUT_UNDEFINED) {
             continue;
         }
         if (s->origin != StorageOrigin::Gpu) {
@@ -382,6 +383,19 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
             ++content_stats.skipped_large;
             continue;
         }
+        u32 gpu_levels = 0;
+        if (s->HasGuestLevels()) {
+            const std::vector<u64> hashes = GuestLevelHashes(*s);
+            for (u32 level = 0; level < hashes.size(); ++level) {
+                if ((s->gpu_levels >> level & 1) != 0 &&
+                    hashes[level] == s->gpu_level_hashes[level]) {
+                    gpu_levels |= u32{1} << level;
+                }
+            }
+            if (gpu_levels == 0) {
+                continue;
+            }
+        }
         const vk::Buffer image_download = DownloadImageNow(*s, regions->regions, regions->size);
         if (!emit({.kind = VC::GpuContentKind::TextureImage,
                    .host_format = static_cast<u32>(s->host.format),
@@ -389,7 +403,8 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
                    .offset = s->pool_offset,
                    .range = s->layout.size,
                    .gpu_written = s->origin == StorageOrigin::Gpu ? 1u : 0u,
-                   .standin_class = static_cast<u32>(s->standin_class)},
+                   .standin_class = static_cast<u32>(s->standin_class),
+                   .gpu_levels = gpu_levels},
                   image_download.Mapped().first(static_cast<size_t>(regions->size)))) {
             return false;
         }
@@ -499,7 +514,47 @@ VC::GpuContentRestore Context::Impl::RestoreTextureImageNow(const VC::GpuContent
         ImageBarrier(cmd, s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
     });
     NoteRestoredImage(s, header.gpu_written != 0);
+    RestoreGuestLevels(s, header.gpu_written != 0 ? header.gpu_levels : 0);
     return VC::GpuContentRestore::Restored;
+}
+
+std::vector<u64> Context::Impl::GuestLevelHashes(const Storage& s) const {
+    const auto it = pools.find(s.pool_serial);
+    if (it == pools.end() || !it->second || s.levels > 32) {
+        return {};
+    }
+    const Pool& pool = *it->second;
+    if ((pool.flags & PoolFlag::CpuNoAccess) != 0 || pool.IsVirtual() ||
+        s.pool_offset >= pool.size) {
+        return {};
+    }
+    const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
+    Common::ScratchBuffer<u8> scratch;
+    const u8* const data = GuestBytes(pool, s.pool_offset, size, scratch);
+    if (data == nullptr) {
+        return {};
+    }
+    const UploadPlan plan = PlanStorageUpload(s, size);
+    std::vector<u64> hashes(s.levels);
+    for (u32 level = 0; level < s.levels; ++level) {
+        hashes[level] = HashGuestLevel(s, plan, level, data, size);
+    }
+    return hashes;
+}
+
+void Context::Impl::RestoreGuestLevels(Storage& s, u32 gpu_levels) {
+    s.gpu_levels = 0;
+    s.gpu_level_hashes.clear();
+    if (gpu_levels == 0) {
+        return;
+    }
+    std::vector<u64> hashes = GuestLevelHashes(s);
+    if (hashes.empty()) {
+        return;
+    }
+    s.gpu_levels = gpu_levels & (~u32{0} >> (32 - s.levels));
+    s.gpu_level_hashes = std::move(hashes);
+    s.force_upload = s.gpu_levels != 0;
 }
 
 void Context::Impl::NoteRestoredImage(Storage& s, bool gpu_written) {
@@ -634,6 +689,7 @@ VC::GpuContentRestore Context::Impl::RestoreSparseTilesNow(const VC::GpuContentH
         s.current_layout = VK_IMAGE_LAYOUT_GENERAL;
     }
     s.sparse->CaptureOverwrites(*this, s, bound_tiles);
+    s.gpu_levels = 0;
     s.origin = header.gpu_written != 0 ? StorageOrigin::Gpu : StorageOrigin::Cpu;
     NoteRestoredImage(s, header.gpu_written != 0);
     return VC::GpuContentRestore::Restored;

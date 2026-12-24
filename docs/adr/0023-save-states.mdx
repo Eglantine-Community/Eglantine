@@ -261,7 +261,9 @@ after the drain:
   because the game may already use it for something else.
 - GPU-written images in their host format, ordered by last GPU write so
   overlapping textures resolve as before. An image that was uploaded from a
-  CPU-no-access pool is stored too when its bytes changed there.
+  CPU-no-access pool is stored too when its bytes changed there. An image the GPU
+  wrote only some levels of keeps that split: its other levels load from guest
+  memory again.
 - GPU-written sparse images: only the bound tiles that are current. Tiles still
   waiting for an upload are read from guest memory again after the load.
 

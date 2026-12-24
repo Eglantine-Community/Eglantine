@@ -1943,6 +1943,72 @@ TEST_CASE("nvn memory: a large sparse texture is bound and uploaded tile by tile
     CHECK(rig.context.Stats().sparse_write_pool_checks == checks + 1);
 }
 
+TEST_CASE("nvn save state: a texture written in one level keeps loading the others", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 SIZE = 64;
+    constexpr u64 OFFSET = 0x10000;
+    constexpr size_t LEVEL_BYTES = static_cast<size_t>(SIZE) * SIZE * 4;
+    const auto create = [&](Rig& rig) {
+        std::memset(rig.texture_bytes + OFFSET, 0x11, 2 * LEVEL_BYTES);
+        rig.context.CreateTexture(
+            MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, SIZE / 2, SIZE / 2));
+        VC::TextureDesc streamed =
+            MakeTexture(11, Rig::TEXTURE_POOL, OFFSET, NVN_FORMAT_RGBA8, SIZE, SIZE);
+        streamed.levels = 2;
+        rig.context.CreateTexture(streamed);
+    };
+    const auto read = [&](Rig& rig, u32 level) {
+        const u32 size = SIZE >> level;
+        VC::CopyBufferTexturePayload copy = CopyToBuffer(Rig::BUFFER_POOL_VA, 11, size, size);
+        copy.texture.level = level;
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer, copy);
+        Run(rig.context, rig.seq, std::move(list));
+        return std::vector<u8>(rig.readback, rig.readback + static_cast<size_t>(size) * size * 4);
+    };
+    std::vector<std::pair<VC::GpuContentHeader, std::vector<u8>>> blocks;
+    {
+        Rig rig{*vulkan, true};
+        create(rig);
+        VC::CopyTextureToTexturePayload copy{};
+        copy.src = {.serial = 10};
+        copy.dst = {.serial = 11, .level = 1};
+        copy.src_region = {0, 0, 0, SIZE / 2, SIZE / 2, 1};
+        copy.dst_region = copy.src_region;
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, ClearColor(10, SIZE / 2, SIZE / 2, 1.0f, 0.0f, 0.0f, 1.0f),
+             0xF);
+        Push(list, VC::Op::CopyTextureToTexture, copy);
+        Run(rig.context, rig.seq, std::move(list));
+        VC::GpuContentStats stats{};
+        REQUIRE(rig.context.CaptureGpuContents(
+            [&](const VC::GpuContentHeader& header, std::span<const u8> bytes) {
+                blocks.emplace_back(header, std::vector<u8>{bytes.begin(), bytes.end()});
+                return true;
+            },
+            stats));
+    }
+    REQUIRE(blocks.size() == 2);
+    Rig fresh{*vulkan, true};
+    create(fresh);
+    std::string reason;
+    for (const auto& [header, bytes] : blocks) {
+        CHECK(header.gpu_levels == (header.serial == 11 ? 2u : 0u));
+        REQUIRE(fresh.context.RestoreGpuContents(header, bytes, reason) ==
+                VC::GpuContentRestore::Restored);
+    }
+    CHECK(AllTexels(read(fresh, 0), 0x11, 0x11, 0x11, 0x11));
+    CHECK(AllTexels(read(fresh, 1), 255, 0, 0, 255));
+    std::memset(fresh.texture_bytes + OFFSET, 0x22, LEVEL_BYTES);
+    fresh.PresentNothing(4);
+    CHECK(AllTexels(read(fresh, 0), 0x22, 0x22, 0x22, 0x22));
+    CHECK(AllTexels(read(fresh, 1), 255, 0, 0, 255));
+    CHECK(fresh.context.Stats().ops_failed == 0);
+}
+
 TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {

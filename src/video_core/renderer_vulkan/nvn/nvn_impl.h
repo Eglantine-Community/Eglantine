@@ -1714,6 +1714,8 @@ struct Context::Impl {
     VC::GpuContentRestore RestoreSparseTilesNow(const VC::GpuContentHeader& header,
                                                 std::span<const u8> bytes, std::string& reason);
     void NoteRestoredImage(Storage& s, bool gpu_written);
+    [[nodiscard]] std::vector<u64> GuestLevelHashes(const Storage& s) const;
+    void RestoreGuestLevels(Storage& s, u32 gpu_levels);
     vk::Buffer DownloadImageNow(const Storage& s, std::span<const VkBufferImageCopy> regions,
                                 u64 size);
     bool CaptureSparseTilesNow(const Storage& s, u64 serial, const VC::GpuContentEmit& emit,

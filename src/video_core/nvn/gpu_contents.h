@@ -32,8 +32,10 @@ struct GpuContentHeader {
     u64 range{};
     u32 gpu_written{};
     u32 standin_class{};
+    u32 gpu_levels{};
+    u32 pad{};
 };
-static_assert(sizeof(GpuContentHeader) == 40);
+static_assert(sizeof(GpuContentHeader) == 48);
 
 struct SparseTilesHeader {
     u32 tiles{};
