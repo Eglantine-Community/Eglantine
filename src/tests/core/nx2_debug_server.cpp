@@ -751,6 +751,7 @@ TEST_CASE("NVN draw probe skips by stage hash and takes a census per full frame"
     const std::filesystem::path& directory = temp_dir.Path();
     const std::string dir = Common::FS::ToUTF8String(directory.generic_u8string());
     Probe::ArmDump(0xb0, dir);
+    Probe::OnPresent();
     REQUIRE_FALSE(Probe::DumpRequested(a).has_value());
     const auto ticket = Probe::DumpRequested(b);
     REQUIRE(ticket.has_value());
