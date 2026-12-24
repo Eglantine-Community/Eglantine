@@ -157,8 +157,7 @@ namespace {
 constexpr std::size_t PRE_4_0_0_MAX_ENTRIES = 0xF;
 constexpr std::size_t POST_4_0_0_MAX_ENTRIES = 0x40;
 
-constexpr Result ResultInvalidLanguage{ErrorModule::Settings, 625};
-constexpr Result ResultNullPointer{ErrorModule::Settings, 1261};
+#include "core/hle/results/set_cpp.inc"
 
 Result GetKeyCodeMapImpl(KeyCodeMap& out_key_code_map, KeyboardLayout keyboard_layout,
                          LanguageCode language_code) {

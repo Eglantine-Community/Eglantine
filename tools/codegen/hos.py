@@ -86,7 +86,30 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     forms = [f for f in read_file(args.input) if str(f[0]).startswith("defhos-")]
-    write_if_changed(args.output, "\n".join([BANNER, "", *emit_all(forms)]))
+    groups = [f for f in forms if f[0] == "defhos-results"]
+    if not groups:
+        write_if_changed(args.output, "\n".join([BANNER, "", *emit_all(forms)]))
+        return
+    names = [f"{group[1]}.inc" for group in groups]
+    if len(set(names)) != len(names):
+        raise ValueError(f"{args.input}: duplicate result group")
+    for name, group in zip(names, groups):
+        write_if_changed(args.output / name, "\n".join([BANNER, "", *map(line_of, group[2:])]) + "\n")
+    for stale in args.output.glob("*.inc"):
+        if stale.name not in names:
+            stale.unlink()
+
+
+def line_of(form):
+    head = form[0]
+    if head == "defhos-enum":
+        return "\n".join(emit(form))
+    if head not in ("defhos-result", "defhos-result-range"):
+        raise ValueError(f"unsupported form {head}")
+    _, name, module, *values = form
+    kind = "Result" if head == "defhos-result" else "ResultRange"
+    numbers = ", ".join(map(str, values))
+    return f"constexpr {kind} {name}{{ErrorModule::{module}, {numbers}}};"
 
 
 if __name__ == "__main__":

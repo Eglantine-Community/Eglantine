@@ -169,10 +169,7 @@ void LoopProcess(Core::System& system);
 
 namespace Service::BCAT {
 
-constexpr Result ResultInvalidArgument{ErrorModule::BCAT, 1};
-constexpr Result ResultFailedOpenEntity{ErrorModule::BCAT, 2};
-constexpr Result ResultEntityAlreadyOpen{ErrorModule::BCAT, 6};
-constexpr Result ResultNoOpenEntry{ErrorModule::BCAT, 7};
+#include "core/hle/results/bcat.inc"
 
 }
 

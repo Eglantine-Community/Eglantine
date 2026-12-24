@@ -245,7 +245,7 @@ void LoopProcess(Core::System& system) {
 
 namespace Service::AOC {
 
-constexpr Result ResultNoPurchasedProductInfoAvailable{ErrorModule::NIMShop, 400};
+#include "core/hle/results/aoc_cpp.inc"
 
 IPurchaseEventManager::IPurchaseEventManager(Core::System& system_)
     : ServiceFramework{system_, "IPurchaseEventManager"}, service_context{system,

@@ -53,8 +53,13 @@ for 64-bit processes, which `WaitIfEqual64` needs.
 The kernel's enumerations, constants and structures, and the supported version
 numbers, are `defhos-*` forms that `.patch/xspe/0003` adds to xspe.
 `tools/codegen/hos.py` writes them as `svc_types.inc` and `svc_version.inc`.
-These came from Eglantine's headers, so unlike the rest of xspe they are not
-verified on hardware.
+Result codes, result ranges and `ErrorModule` are declared the same way by
+`.patch/xspe/0004`, and each run of them in a header is an include from
+`<build>/generated/core/hle/results`.
+
+These declarations came from Eglantine's headers, so unlike the rest of xspe
+they are not verified on hardware. Some disagree in meaning with the `rc-`
+constants that xspe's own services use for the same value.
 
 ## Consequences
 

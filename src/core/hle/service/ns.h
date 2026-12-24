@@ -469,7 +469,7 @@ void LoopProcess(Core::System& system);
 
 namespace Service::NS {
 
-constexpr Result ResultApplicationLanguageNotFound{ErrorModule::NS, 300};
+#include "core/hle/results/ns.inc"
 
 }
 

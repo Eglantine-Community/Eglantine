@@ -1146,7 +1146,7 @@ static_assert(sizeof(ProfileDataRaw) == 0x650, "ProfileDataRaw has incorrect siz
 
 constexpr Result ERROR_TOO_MANY_USERS(ErrorModule::Account, u32(-1));
 constexpr Result ERROR_USER_ALREADY_EXISTS(ErrorModule::Account, u32(-2));
-constexpr Result ERROR_ARGUMENT_IS_NULL(ErrorModule::Account, 20);
+#include "core/hle/results/acc_cpp.inc"
 
 constexpr char ACC_SAVE_AVATORS_BASE_PATH[] = "system/save/8000000000000010/su/avators";
 

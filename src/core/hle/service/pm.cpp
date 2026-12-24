@@ -15,7 +15,7 @@ namespace Service::PM {
 
 namespace {
 
-constexpr Result ResultProcessNotFound{ErrorModule::PM, 1};
+#include "core/hle/results/pm_cpp.inc"
 [[maybe_unused]] constexpr Result ResultAlreadyStarted{ErrorModule::PM, 2};
 [[maybe_unused]] constexpr Result ResultNotTerminated{ErrorModule::PM, 3};
 [[maybe_unused]] constexpr Result ResultDebugHookInUse{ErrorModule::PM, 4};

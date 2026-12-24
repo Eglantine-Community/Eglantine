@@ -2719,7 +2719,7 @@ BSD_NU::~BSD_NU() = default;
 
 namespace Service::Sockets {
 
-constexpr Result ResultOverflow{ErrorModule::NSD, 6};
+#include "core/hle/results/sockets_cpp.inc"
 
 enum class ServerEnvironmentType : u8 {
     Dd,

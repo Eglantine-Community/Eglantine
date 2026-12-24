@@ -33,10 +33,7 @@
 
 namespace Service::SM {
 
-constexpr Result ResultInvalidClient(ErrorModule::SM, 2);
-constexpr Result ResultAlreadyRegistered(ErrorModule::SM, 4);
-constexpr Result ResultInvalidServiceName(ErrorModule::SM, 6);
-constexpr Result ResultNotRegistered(ErrorModule::SM, 7);
+#include "core/hle/results/sm_cpp.inc"
 
 ServiceManager::ServiceManager(Kernel::KernelCore& kernel_) : kernel{kernel_} {
     controller_interface = std::make_unique<Controller>(kernel.System());

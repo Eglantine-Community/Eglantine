@@ -244,9 +244,7 @@ struct PendingProfile {
     std::array<char, 0x41> passphrase{};
 };
 
-constexpr Result ResultPendingConnection{ErrorModule::NIFM, 111};
-constexpr Result ResultInvalidInput{ErrorModule::NIFM, 112};
-constexpr Result ResultNetworkCommunicationDisabled{ErrorModule::NIFM, 1111};
+#include "core/hle/results/nifm_cpp.inc"
 
 static std::mutex g_scan_mtx;
 static std::vector<Network::ScanData> g_last_scan_results;

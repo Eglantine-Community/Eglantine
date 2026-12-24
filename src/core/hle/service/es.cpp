@@ -13,8 +13,7 @@
 
 namespace Service::ES {
 
-constexpr Result ERROR_INVALID_ARGUMENT{ErrorModule::ETicket, 2};
-constexpr Result ERROR_INVALID_RIGHTS_ID{ErrorModule::ETicket, 3};
+#include "core/hle/results/es_cpp.inc"
 
 class ETicket final : public ServiceFramework<ETicket> {
 public:

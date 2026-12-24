@@ -1632,7 +1632,7 @@ Result Error::RequestExit() {
 
 namespace Service::AM::Frontend {
 
-constexpr Result ERROR_INVALID_PIN{ErrorModule::PCTL, 221};
+#include "core/hle/results/am_cpp.inc"
 
 static void LogCurrentStorage(Kernel::KernelCore& kernel, std::shared_ptr<Applet> applet, std::string_view prefix) {
     std::shared_ptr<IStorage> storage;

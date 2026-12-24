@@ -164,12 +164,7 @@ class SocketBase;
 
 namespace Service::SSL {
 
-constexpr Result ResultNoSocket{ErrorModule::SSLSrv, 103};
-constexpr Result ResultInvalidSocket{ErrorModule::SSLSrv, 106};
-constexpr Result ResultTimeout{ErrorModule::SSLSrv, 205};
-constexpr Result ResultInternalError{ErrorModule::SSLSrv, 999};
-
-constexpr Result ResultWouldBlock{ErrorModule::SSLSrv, 204};
+#include "core/hle/results/ssl.inc"
 
 class SSLConnectionBackend {
 public:

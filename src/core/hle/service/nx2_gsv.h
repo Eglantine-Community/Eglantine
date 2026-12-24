@@ -3676,7 +3676,7 @@ private:
             const bool accepted = m_inputs.Submit(std::move(input));
             m_ready->room.store(m_inputs.HasRoom(), std::memory_order_relaxed);
             if (!accepted) {
-                constexpr Result busy{ErrorModule::HwOpus, 3603};
+#include "core/hle/results/nx2_gsv.inc"
                 IPC::ResponseBuilder rb{ctx, 2};
                 rb.PushRaw<u32>(busy.raw);
                 return;
