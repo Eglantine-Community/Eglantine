@@ -261,7 +261,7 @@ struct GPU::Impl {
 
     void Start() {
         Settings::UpdateGPUAccuracy();
-        gpu_thread.StartThread(*renderer, renderer->Context(), scheduler,
+        gpu_thread.StartThread(*renderer, scheduler,
                                [this] { CancelSyncOperations(); });
     }
 
@@ -271,17 +271,6 @@ struct GPU::Impl {
         CancelSyncOperations();
         std::unique_lock lk{sync_mutex};
         sync_cv.notify_all();
-    }
-
-    void ObtainContext() {
-        if (!cpu_context) {
-            cpu_context = renderer->GetRenderWindow().CreateSharedContext();
-        }
-        cpu_context->MakeCurrent();
-    }
-
-    void ReleaseContext() {
-        cpu_context->DoneCurrent();
     }
 
     std::chrono::nanoseconds VideoClockNow() const {
@@ -525,8 +514,6 @@ struct GPU::Impl {
 
     const bool is_async;
 
-    std::unique_ptr<Core::Frontend::GraphicsContext> cpu_context;
-
     Tegra::Control::Scheduler scheduler;
     std::mutex channel_mutex;
     ::Common::unordered_map<s32, std::shared_ptr<Tegra::Control::ChannelState>> channels;
@@ -723,14 +710,6 @@ void GPU::NotifyShutdown() {
 
 void GPU::WaitForIdle() {
     impl->WaitForIdle();
-}
-
-void GPU::ObtainContext() {
-    impl->ObtainContext();
-}
-
-void GPU::ReleaseContext() {
-    impl->ReleaseContext();
 }
 
 void GPU::PushGPUEntries(s32 channel, Tegra::CommandList&& entries) {

@@ -205,9 +205,6 @@ public:
 
     void NotifyShutdown();
 
-    void ObtainContext();
-
-    void ReleaseContext();
 
     void PushGPUEntries(s32 channel, Tegra::CommandList&& entries);
 

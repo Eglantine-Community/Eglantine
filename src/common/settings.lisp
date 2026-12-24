@@ -77,7 +77,7 @@
 
 (defenum "VramUsageMode" "Conservative" "Aggressive")
 
-(defenum "RendererBackend" "OpenGL_GLSL" "Vulkan" "Null" "OpenGL_GLASM" "OpenGL_SPIRV")
+(defenum "RendererBackend" ("Vulkan" :value 1) ("Null" :value 2))
 
 (defenum "GpuAccuracy" "Low" "High")
 
@@ -370,7 +370,7 @@
 
 (defswitchable "renderer_backend" :type "RendererBackend"
   :ranged t
-  :default (cpp-cond ("defined(__sun__) || defined(__managarm__)" (enum "OpenGL_GLSL")) (t (enum "Vulkan")))
+  :default (enum "Vulkan")
   :label "backend"
   :category "Renderer")
 

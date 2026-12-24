@@ -19,7 +19,6 @@ struct VtxHleGrey::Tracked {
 
 VtxHleGrey::VtxHleGrey(bool game_running, QObject* parent)
     : QObject{parent}, selected{Settings::values.graphics_path.GetValue()},
-      vulkan{Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan},
       target_is_running_game{game_running} {}
 
 VtxHleGrey::~VtxHleGrey() = default;
@@ -29,9 +28,8 @@ void VtxHleGrey::Track(Widget* widget, const Settings::VtxHle::Entry& entry) {
     Apply(widgets.back());
 }
 
-void VtxHleGrey::SetPathSelection(Settings::GraphicsPath path, bool is_vulkan) {
+void VtxHleGrey::SetPathSelection(Settings::GraphicsPath path) {
     selected = path;
-    vulkan = is_vulkan;
     Refresh();
 }
 
@@ -50,7 +48,6 @@ void VtxHleGrey::Refresh() {
         .game_running = target_is_running_game,
         .running_hle = target_is_running_game && Core::NvnHle::HleRunning(),
         .selected = selected,
-        .vulkan = vulkan,
         .switch2_program = switch2_program,
         .environment = std::getenv("EDEN_NX2_NVN_HLE"),
     };

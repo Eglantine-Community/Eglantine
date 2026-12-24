@@ -106,8 +106,6 @@
 #include "yuzu/mcp_host_qt.h"
 #endif
 
-#define QT_NO_OPENGL
-
 #include <QAbstractButton>
 #include <QActionGroup>
 #include <QApplication>
@@ -517,11 +515,6 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
         QMessageBox::warning(this, tr("Broken Vulkan Installation Detected"),
                              tr("Vulkan initialization failed during boot."));
-#ifdef HAS_OPENGL
-        Settings::values.renderer_backend = Settings::RendererBackend::OpenGL_GLSL;
-#else
-        Settings::values.renderer_backend = Settings::RendererBackend::Null;
-#endif
 
         UpdateAPIText();
         renderer_status_button->setDisabled(true);
@@ -1652,25 +1645,6 @@ void MainWindow::InitializeWidgets() {
     renderer_status_button->setCheckable(true);
     renderer_status_button->setChecked(Settings::values.renderer_backend.GetValue() ==
                                        Settings::RendererBackend::Vulkan);
-    renderer_status_button->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(renderer_status_button, &QPushButton::customContextMenuRequested,
-            [this](const QPoint& menu_location) {
-                QMenu context_menu;
-
-                for (auto const& renderer_backend_pair :
-                     ConfigurationShared::renderer_backend_texts_map) {
-                    if (renderer_backend_pair.first == Settings::RendererBackend::Null) {
-                        continue;
-                    }
-                    context_menu.addAction(
-                        renderer_backend_pair.second, [this, renderer_backend_pair] {
-                            Settings::values.renderer_backend.SetValue(renderer_backend_pair.first);
-                            UpdateAPIText();
-                        });
-                }
-                context_menu.exec(renderer_status_button->mapToGlobal(menu_location));
-                renderer_status_button->repaint();
-            });
     statusBar()->insertPermanentWidget(0, renderer_status_button);
 
     refresh_button = new QPushButton();
@@ -2624,8 +2598,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
     if (QtCommon::emu_thread != nullptr)
         ShutdownGame();
 
-    if (!render_window->InitRenderTarget())
-        return false;
+    render_window->InitRenderTarget();
 
     QtCommon::system->SetFilesystem(QtCommon::vfs);
 
@@ -3568,8 +3541,6 @@ void MainWindow::OnGameListRemoveFile(u64 program_id, QtCommon::Game::GameListRe
                                       const std::string& game_path) {
     const QString question = [target] {
         switch (target) {
-        case QtCommon::Game::GameListRemoveTarget::GlShaderCache:
-            return tr("Delete OpenGL Transferable Shader Cache?");
         case QtCommon::Game::GameListRemoveTarget::VkShaderCache:
             return tr("Delete Vulkan Transferable Shader Cache?");
         case QtCommon::Game::GameListRemoveTarget::AllShaderCache:
@@ -3600,7 +3571,6 @@ void MainWindow::OnGameListRemoveFile(u64 program_id, QtCommon::Game::GameListRe
             "vulkan.mythos.bin");
         [[fallthrough]];
     }
-    case QtCommon::Game::GameListRemoveTarget::GlShaderCache:
         QtCommon::Game::RemoveTransferableShaderCache(program_id, target);
         break;
     case QtCommon::Game::GameListRemoveTarget::AllShaderCache:
@@ -5771,24 +5741,9 @@ void MainWindow::OnToggleAdaptingFilter() {
 void MainWindow::OnToggleGraphicsAPI() {
     auto api = Settings::values.renderer_backend.GetValue();
     switch (api) {
-#ifdef HAS_OPENGL
-    case Settings::RendererBackend::Vulkan:
-        api = Settings::RendererBackend::OpenGL_GLSL;
-        break;
-    case Settings::RendererBackend::OpenGL_GLSL:
-        api = Settings::RendererBackend::OpenGL_GLASM;
-        break;
-    case Settings::RendererBackend::OpenGL_GLASM:
-        api = Settings::RendererBackend::OpenGL_SPIRV;
-        break;
-    case Settings::RendererBackend::OpenGL_SPIRV:
-        api = Settings::RendererBackend::Null;
-        break;
-#else
     case Settings::RendererBackend::Vulkan:
         api = Settings::RendererBackend::Null;
         break;
-#endif
     case Settings::RendererBackend::Null:
         api = Settings::RendererBackend::Vulkan;
         break;

@@ -190,7 +190,6 @@ AstcRecompression GetAstcRecompression();
 u64 GetVramReserve(u64 budget);
 void SetAstcRecompressionOverride(std::optional<AstcRecompression> recompression);
 
-bool IsOpenGL();
 
 bool IsDockedMode();
 

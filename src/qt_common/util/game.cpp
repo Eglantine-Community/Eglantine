@@ -251,9 +251,8 @@ void RemoveTransferableShaderCache(u64 program_id, GameListRemoveTarget target) 
             dir,
             [&](const std::filesystem::directory_entry& entry) {
                 const std::string name = entry.path().filename().string();
-                if ((target == GameListRemoveTarget::GlShaderCache && name == "opengl.bin") ||
-                    (target == GameListRemoveTarget::VkShaderCache &&
-                     VideoCommon::IsVulkanPipelineCacheFile(name))) {
+                if (target == GameListRemoveTarget::VkShaderCache &&
+                    VideoCommon::IsVulkanPipelineCacheFile(name)) {
                     files.push_back(entry.path());
                 }
                 return true;

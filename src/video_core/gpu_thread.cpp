@@ -24,7 +24,6 @@
 #include "common/thread.h"
 #include "core/core.h"
 #include "core/det_mode.h"
-#include "core/frontend/graphics_context.h"
 #include "video_core/control/scheduler.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/gpu.h"
@@ -166,7 +165,6 @@ ThreadManager::ThreadManager(Core::System& system_)
 ThreadManager::~ThreadManager() = default;
 
 void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
-                                Core::Frontend::GraphicsContext& context,
                                 Tegra::Control::Scheduler& scheduler,
                                 std::function<void()> on_exit) {
     rasterizer = renderer.ReadRasterizer();
@@ -184,7 +182,6 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
         Common::SetCurrentThreadToPerformanceCores();
         system.RegisterHostThread();
 
-        auto current_context = context.Acquire();
         CommandDataContainer next;
         auto last_progress = std::chrono::steady_clock::now();
         namespace Profile = VideoCommon::Nx2Profile;

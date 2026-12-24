@@ -49,6 +49,12 @@ void Setting<CpuBackend, true>::LoadString(const std::string& input) {
     SetValue(GetDefault());
 }
 
+template <>
+void Setting<RendererBackend, true>::LoadString(const std::string& input) {
+    SetValue(input == ToString(RendererBackend::Null) ? RendererBackend::Null
+                                                      : RendererBackend::Vulkan);
+}
+
 #ifndef CANNOT_EXPLICITLY_INSTANTIATE
 #define SETTING(TYPE, RANGED) template class Setting<TYPE, RANGED>
 #define SWITCHABLE(TYPE, RANGED) template class SwitchableSetting<TYPE, RANGED>
@@ -534,18 +540,6 @@ void ToggleSlowMode() {
         SetSpeedMode(SpeedMode::Slow);
     else
         SetSpeedMode(SpeedMode::Standard);
-}
-
-bool IsOpenGL() {
-    const auto backend = Settings::values.renderer_backend.GetValue();
-    switch (backend) {
-    case RendererBackend::OpenGL_GLSL:
-    case RendererBackend::OpenGL_GLASM:
-    case RendererBackend::OpenGL_SPIRV:
-        return true;
-    default:
-        return false;
-    }
 }
 
 }

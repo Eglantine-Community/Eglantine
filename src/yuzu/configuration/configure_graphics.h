@@ -77,8 +77,7 @@ private:
 
     void RetrieveVulkanDevices();
 
-    const QString TranslateVSyncMode(VkPresentModeKHR mode,
-                                     Settings::RendererBackend backend) const;
+    const QString TranslateVSyncMode(VkPresentModeKHR mode) const;
 
     Settings::RendererBackend GetCurrentGraphicsBackend() const;
 

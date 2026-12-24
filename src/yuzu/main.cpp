@@ -305,8 +305,6 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setAttribute(Qt::AA_DisableWindowContextHelpButton);
 #endif
 
-    QCoreApplication::setAttribute(Qt::AA_DontCheckOpenGLContextThreadAffinity);
-
     QApplication app(argc, argv);
     QApplication::setStyle(QStringLiteral("Fusion"));
 #ifdef Q_OS_LINUX

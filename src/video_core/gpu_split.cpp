@@ -149,8 +149,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     }
     const bool safe_reads = Settings::IsDMALevelDefault() ? Settings::IsGPULevelHigh()
                                                           : Settings::IsDMALevelSafe();
-    const bool allowed = !safe_reads && !Settings::IsGPULevelHigh() &&
-                         Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
+    const bool allowed = !safe_reads && !Settings::IsGPULevelHigh();
     if (active && !allowed) {
         Drain();
         Stop();

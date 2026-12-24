@@ -686,7 +686,6 @@ Shader::Profile MakeReferenceProfile() {
     profile.support_demote_to_helper_invocation = true;
     profile.support_int64_atomics = true;
     profile.support_shared_int64_atomics = true;
-    profile.support_derivative_control = true;
     profile.support_native_ndc = true;
     profile.support_scaled_attributes = true;
     profile.support_multi_viewport = true;

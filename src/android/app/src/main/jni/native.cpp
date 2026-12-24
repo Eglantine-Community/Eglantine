@@ -444,14 +444,11 @@ void EmulationSession::ReloadDiskShaderCache(u64 program_id) {
 
     m_system.Pause();
     m_system.GPU().WaitForIdle();
-    m_system.GPU().ObtainContext();
 
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Prepare, 0, 0);
     m_system.Renderer().ReadRasterizer()->LoadDiskResources(program_id, std::stop_token{},
                                                             LoadDiskCacheProgress);
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Complete, 0, 0);
-
-    m_system.GPU().ReleaseContext();
 
     if (!was_paused)
         m_system.Run();

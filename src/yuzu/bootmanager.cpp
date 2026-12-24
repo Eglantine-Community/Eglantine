@@ -10,10 +10,6 @@
 #include <cstring>
 #include <string>
 
-#ifdef HAS_OPENGL
-#include <glad/glad.h>
-#endif
-
 #include <QtCore/qglobal.h>
 #include "common/settings_enums.h"
 
@@ -41,14 +37,8 @@
 #include <QScreen>
 #include <QSize>
 #include <QStringLiteral>
-#include <QSurfaceFormat>
 #include <QWindow>
 #include <QtCore/qobjectdefs.h>
-
-#ifdef HAS_OPENGL
-#include <QOffscreenSurface>
-#include <QOpenGLContext>
-#endif
 
 #include "common/scm_rev.h"
 #include "common/settings.h"
@@ -73,7 +63,6 @@
 
 class QObject;
 class QPaintEngine;
-class QSurface;
 
 constexpr int default_mouse_constrain_timeout = 10;
 constexpr int default_mouse_update_timeout = 5;
@@ -95,27 +84,10 @@ public:
     }
 };
 
-struct OpenGLRenderWidget : public RenderWidget {
-    explicit OpenGLRenderWidget(GRenderWindow* parent) : RenderWidget(parent) {
-        windowHandle()->setSurfaceType(QWindow::OpenGLSurface);
-    }
-
-    void SetContext(std::unique_ptr<Core::Frontend::GraphicsContext>&& context_) {
-        context = std::move(context_);
-    }
-
-private:
-    std::unique_ptr<Core::Frontend::GraphicsContext> context;
-};
-
 struct VulkanRenderWidget : public RenderWidget {
     explicit VulkanRenderWidget(GRenderWindow* parent) : RenderWidget(parent) {
         windowHandle()->setSurfaceType(QWindow::VulkanSurface);
     }
-};
-
-struct NullRenderWidget : public RenderWidget {
-    explicit NullRenderWidget(GRenderWindow* parent) : RenderWidget(parent) {}
 };
 
 GRenderWindow::GRenderWindow(MainWindow* parent,
@@ -130,9 +102,6 @@ GRenderWindow::GRenderWindow(MainWindow* parent,
     layout->setContentsMargins(0, 0, 0, 0);
     input_subsystem->Initialize();
     this->setMouseTracking(true);
-
-    strict_context_required = QGuiApplication::platformName() == QStringLiteral("wayland") ||
-                              QGuiApplication::platformName() == QStringLiteral("wayland-egl");
 
     connect(this, &GRenderWindow::FirstFrameDisplayed, parent, &MainWindow::OnLoadComplete);
     connect(this, &GRenderWindow::ExecuteProgramSignal, parent, &MainWindow::OnGuestExecuteProgram,
@@ -655,19 +624,10 @@ void GRenderWindow::resizeEvent(QResizeEvent* event) {
 }
 
 std::unique_ptr<Core::Frontend::GraphicsContext> GRenderWindow::CreateSharedContext() const {
-#ifdef HAS_OPENGL
-    if (Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLSL ||
-        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLASM ||
-        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV) {
-        auto c = static_cast<OpenGLSharedContext*>(main_context.get());
-        return std::make_unique<OpenGLSharedContext>(c->GetShareContext(),
-                                                     child_widget->windowHandle());
-    }
-#endif
     return std::make_unique<DummyContext>();
 }
 
-bool GRenderWindow::InitRenderTarget() {
+void GRenderWindow::InitRenderTarget() {
     ReleaseRenderTarget();
 
     {
@@ -676,21 +636,8 @@ bool GRenderWindow::InitRenderTarget() {
 
     first_frame = false;
 
-    switch (Settings::values.renderer_backend.GetValue()) {
-    case Settings::RendererBackend::OpenGL_GLSL:
-    case Settings::RendererBackend::OpenGL_GLASM:
-    case Settings::RendererBackend::OpenGL_SPIRV:
-        if (!InitializeOpenGL())
-            return false;
-        break;
-    case Settings::RendererBackend::Vulkan:
-        if (!InitializeVulkan())
-            return false;
-        break;
-    case Settings::RendererBackend::Null:
-        InitializeNull();
-        break;
-    }
+    child_widget = new VulkanRenderWidget(this);
+    child_widget->windowHandle()->create();
 
     window_info = QtCommon::GetWindowSystemInfo(child_widget->windowHandle());
 
@@ -708,12 +655,6 @@ bool GRenderWindow::InitRenderTarget() {
     OnMinimalClientAreaChangeRequest(GetActiveConfig().min_client_area_size);
     OnFramebufferSizeChanged();
     BackupGeometry();
-
-    if (Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLSL ||
-        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLASM ||
-        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV)
-        return LoadOpenGL();
-    return true;
 }
 
 void GRenderWindow::ReleaseRenderTarget() {
@@ -722,7 +663,6 @@ void GRenderWindow::ReleaseRenderTarget() {
         child_widget->deleteLater();
         child_widget = nullptr;
     }
-    main_context.reset();
 }
 
 void GRenderWindow::CaptureScreenshot(const QString& screenshot_path) {
@@ -771,95 +711,6 @@ bool GRenderWindow::IsLoadingComplete() const {
 
 void GRenderWindow::OnMinimalClientAreaChangeRequest(std::pair<u32, u32> minimal_size) {
     setMinimumSize(minimal_size.first, minimal_size.second);
-}
-
-bool GRenderWindow::InitializeOpenGL() {
-#ifdef HAS_OPENGL
-    if (!QOpenGLContext::supportsThreadedOpenGL()) {
-        QMessageBox::warning(this, tr("OpenGL not available!"),
-                             tr("OpenGL shared contexts are not supported."));
-        return false;
-    }
-
-    auto child = new OpenGLRenderWidget(this);
-    child_widget = child;
-    child_widget->windowHandle()->create();
-    auto context = std::make_shared<OpenGLSharedContext>(child->windowHandle());
-    main_context = context;
-    child->SetContext(
-        std::make_unique<OpenGLSharedContext>(context->GetShareContext(), child->windowHandle()));
-
-    return true;
-#else
-    QMessageBox::warning(this, tr("OpenGL not available!"),
-                         tr("Eglantine has not been compiled with OpenGL support."));
-    return false;
-#endif
-}
-
-bool GRenderWindow::InitializeVulkan() {
-    auto child = new VulkanRenderWidget(this);
-    child_widget = child;
-    child_widget->windowHandle()->create();
-    main_context = std::make_unique<DummyContext>();
-    return true;
-}
-
-void GRenderWindow::InitializeNull() {
-    child_widget = new NullRenderWidget(this);
-    main_context = std::make_unique<DummyContext>();
-}
-
-bool GRenderWindow::LoadOpenGL() {
-#ifdef HAS_OPENGL
-    auto context = CreateSharedContext();
-    auto scope = context->Acquire();
-    if (!gladLoadGL()) {
-        QtCommon::Frontend::Warning(
-            tr("Error while initializing OpenGL!"),
-            tr("Your GPU may not support OpenGL, or you do not have the latest graphics driver."));
-        return false;
-    }
-    const QString renderer =
-        QString::fromUtf8(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
-    if (!GLAD_GL_VERSION_4_6) {
-        QtCommon::Frontend::Warning(
-            tr("Error while initializing OpenGL 4.6!"),
-            tr("Your GPU may not support OpenGL 4.6, or you do not have the "
-            "latest graphics driver.<br><br>GL Renderer:<br>%1")
-                .arg(renderer));
-        return false;
-    }
-    if (QStringList missing_ext = GetUnsupportedGLExtensions(); !missing_ext.empty()) {
-        QtCommon::Frontend::Warning(
-            tr("Error while initializing OpenGL!"),
-            tr("Your GPU may not support one or more required OpenGL extensions. Please ensure you "
-               "have the latest graphics driver.<br><br>GL Renderer:<br>%1<br><br>Unsupported "
-               "extensions:<br>%2")
-                .arg(renderer, missing_ext.join(QStringLiteral("<br>"))));
-    }
-    return true;
-#else
-    QtCommon::Frontend::Warning(
-        tr("Error while initializing OpenGL!"),
-        tr("This build doesn't have OpenGL support."));
-    return false;
-#endif
-}
-
-QStringList GRenderWindow::GetUnsupportedGLExtensions() const {
-    QStringList missing_ext{};
-#ifdef HAS_OPENGL
-    if (!GLAD_GL_EXT_texture_compression_s3tc)
-        missing_ext.append(QStringLiteral("EXT_texture_compression_s3tc"));
-    if (!GLAD_GL_ARB_texture_compression_rgtc)
-        missing_ext.append(QStringLiteral("ARB_texture_compression_rgtc"));
-    if (!missing_ext.empty())
-        LOG_ERROR(Frontend, "GPU does not support all required extensions");
-    for (const QString& ext : missing_ext)
-        LOG_ERROR(Frontend, "Unsupported GL extension: {}", ext.toStdString());
-#endif
-    return missing_ext;
 }
 
 void GRenderWindow::showEvent(QShowEvent* event) {

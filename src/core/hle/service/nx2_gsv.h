@@ -4143,7 +4143,6 @@ private:
         if (Settings::GetDebugKnobAt(VideoCommon::Nx2Knob::SkipMkwMovieUpload) &&
             width == 640 && height == 360 && layout.format == Tegra::Host1x::Nx2PictureFormat::Nv12 &&
             system.GetApplicationProcessProgramID() == Settings::MarioKartWorldProgramId &&
-            Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan &&
             !Core::NvnHle::HleRunning()) {
             return {width, height};
         }

@@ -121,14 +121,6 @@ public:
         return m_current_frame;
     }
 
-    [[nodiscard]] Core::Frontend::GraphicsContext& Context() {
-        return *context;
-    }
-
-    [[nodiscard]] const Core::Frontend::GraphicsContext& Context() const {
-        return *context;
-    }
-
     [[nodiscard]] Core::Frontend::EmuWindow& GetRenderWindow() {
         return render_window;
     }

@@ -57,6 +57,7 @@ add_executable(tests
     common/container_hash.cpp
     common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
+    common/renderer_backend_settings.cpp
     common/event.cpp
     common/fibers.cpp
     common/game_presets.cpp

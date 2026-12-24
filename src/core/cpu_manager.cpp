@@ -337,10 +337,6 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
         return;
     }
 
-    if (!is_async_gpu && !is_multicore) {
-        system.GPU().ObtainContext();
-    }
-
     if (!is_multicore) {
         Core::Det::MarkCpuThread(system);
     }

@@ -472,7 +472,6 @@ std::vector<u8> StageCache::RuntimeKey(const Shader::RuntimeInfo& info,
     writer.Put(info.alpha_test_func.value_or(Shader::CompareFunction{}));
     writer.Put(info.alpha_test_reference);
     writer.Put(info.y_negate);
-    writer.Put(info.glasm_use_storage_buffers);
     writer.Put(info.xfb_count);
     for (u32 index = 0; index < info.xfb_count && index < info.xfb_varyings.size(); ++index) {
         const auto& varying = info.xfb_varyings[index];

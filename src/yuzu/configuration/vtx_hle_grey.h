@@ -23,7 +23,7 @@ public:
 
     void Track(Widget* widget, const Settings::VtxHle::Entry& entry);
 
-    void SetPathSelection(Settings::GraphicsPath path, bool vulkan);
+    void SetPathSelection(Settings::GraphicsPath path);
     void SetSwitch2Program(bool switch2_program);
     void SetTargetIsRunningGame(bool is_running_game);
 
@@ -45,7 +45,6 @@ private:
 
     std::vector<Tracked> widgets;
     Settings::GraphicsPath selected;
-    bool vulkan;
     bool switch2_program{true};
     bool target_is_running_game;
     bool active{};

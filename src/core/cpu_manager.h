@@ -46,10 +46,6 @@ public:
         is_multicore = is_multi;
     }
 
-    void SetAsyncGpu(bool is_async) {
-        is_async_gpu = is_async;
-    }
-
     void OnGpuReady() {
         gpu_barrier->Sync();
     }
@@ -118,7 +114,6 @@ private:
     std::chrono::steady_clock::time_point det_progress_since{};
     const char* det_last_path{"none"};
     std::size_t num_cores{};
-    bool is_async_gpu{};
     bool is_multicore{};
 };
 

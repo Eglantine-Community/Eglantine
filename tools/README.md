@@ -18,7 +18,6 @@ Tools for Eden and other subprojects. When adding new scripts please use `#!/bin
 - `generate_converters.py`: Generates converters for given formats of textures (C++ helper).
 - `codegen/`: Configure-time generators for settings, IPC, service constructors, SVCs and NVN tables, run by `CMakeModules/DeclarativeSources.cmake`.
 - `shellcheck.sh`: Ensure POSIX compliance (and syntax sanity) for all tools in this directory and subdirectories.
-- `llvmpipe-run.sh`: Sets environment variables needed to run any command (or Eden) with llvmpipe.
 - `optimize-assets.sh`: Optimizes PNG assets with OptiPng.
 - `update-cpm.sh`: Updates CPM.cmake to the latest version.
 - `update-icons.sh`: Rebuild all icons (macOS, Windows, bitmaps) based on the master SVG file (`dist/dev.eden_emu.eden.svg`)

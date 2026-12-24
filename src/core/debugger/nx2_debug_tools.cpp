@@ -169,10 +169,6 @@ const u8* GuestByte(Memory::Memory& memory, u64 address) {
     return (address >> 48) == 0 ? memory.GetPointerSilent(address) : nullptr;
 }
 
-bool IsVulkan() {
-    return Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
-}
-
 void RequireNvnHle(std::string_view what) {
     if (!NvnHle::HleRunning()) {
         throw std::runtime_error{fmt::format("{} needs the NVN (VTX-HLE) graphics path", what)};
@@ -233,7 +229,7 @@ json Status(ToolState& state, const json& params) {
         {"build", std::string{Common::g_build_fullname}},
         {"scm_rev", std::string{Common::g_scm_rev}},
         {"switch2", Settings::CurrentProgramIsSwitch2()},
-        {"renderer", IsVulkan() ? "vulkan" : "other"},
+        {"renderer", "vulkan"},
         {"powered_on", state.system.IsPoweredOn()},
         {"paused", state.system.IsPaused()},
         {"presents", after},
@@ -447,9 +443,6 @@ json CaptureFrameResult(const std::filesystem::path& directory, bool vtx_hle,
 namespace {
 
 json CaptureFrame(ToolState& state, const json& params) {
-    if (!IsVulkan()) {
-        throw std::runtime_error{"frame capture needs the Vulkan renderer"};
-    }
     const u64 id = ++state.captures;
     const auto directory =
         state.dump_directory / fmt::format("capture-{}-{:03}", state.session, id);
@@ -492,9 +485,6 @@ json CaptureFrame(ToolState& state, const json& params) {
 }
 
 json RejectShaders(ToolState&, const json& params) {
-    if (!IsVulkan()) {
-        throw std::runtime_error{"runtime rejection needs the Vulkan renderer"};
-    }
     std::vector<u64> hashes;
     for (const json& hash : params.value("hashes", json::array())) {
         hashes.push_back(ParseShaderHash(hash.get<std::string>()));
@@ -527,9 +517,6 @@ json AstcFusion(ToolState& state, const json& params) {
             throw std::runtime_error{"enable must be true or false (omit it to query)"};
         }
         enable = it->get<bool>();
-    }
-    if (!IsVulkan()) {
-        return AstcFusionReply(AstcFusionOutcome::NotVulkan, enable, {});
     }
     if (NvnHle::HleRunning()) {
         return AstcFusionReply(AstcFusionOutcome::VtxHle, enable, {});
@@ -669,9 +656,6 @@ json SearchMemory(ToolState& state, const json& params) {
 }
 
 json ReadGpuMemory(ToolState& state, const json& params) {
-    if (!IsVulkan()) {
-        throw std::runtime_error{"GPU memory reads need the Vulkan renderer"};
-    }
     const u64 address = AddressParam(params, "gpu_address");
     const u64 size = ReadSize(params, address);
     const std::string as = params.value("as", std::string{"hex"});
@@ -1195,9 +1179,6 @@ json AstcFusionReply(AstcFusionOutcome outcome, std::optional<bool> enable,
         {"graphics_path", path},
     };
     switch (outcome) {
-    case AstcFusionOutcome::NotVulkan:
-        reply["note"] = "ASTC fusion needs the Vulkan renderer.";
-        break;
     case AstcFusionOutcome::VtxHle:
         reply["note"] = "VTX-HLE is active: ASTC fusion belongs to the emulated GPU's texture "
                         "cache and does not apply to VTX-HLE textures; nothing was changed.";

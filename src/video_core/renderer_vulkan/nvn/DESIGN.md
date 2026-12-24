@@ -1969,8 +1969,7 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   `cooperative_matrix.h`, `.patch/sirit/**` and the sirit pin of `cpmfile.json`, so a forgotten
   `FORMAT_VERSION` bump cannot serve stale SPIR-V and a build that did not touch translation
   (new git revision, a change in another module) reuses the file. The list in the script is the
-  contract: a file that influences translated SPIR-V belongs there (the GLSL/GLASM text backends
-  under `shader_recompiler/backend/` are excluded: nothing in the SPIR-V path includes them).
+  contract: a file that influences translated SPIR-V belongs there.
   Settings and environment switches the recompiler reads (`TranslationSwitches`: loop safety
   setting, `EDEN_NX2_FP32_DENORM_PRESERVE`, `EDEN_NAN_OUTPUTS`, `EDEN_NX2_UNDEF_ZERO`,
   `EDEN_NX2_TENSOR`, `EDEN_NX2_RAW_COVERAGE` when on) are hashed at open, so another value gets

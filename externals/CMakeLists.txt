@@ -235,9 +235,6 @@ if (MSVC)
     add_subdirectory(getopt)
 endif()
 
-# Glad
-add_subdirectory(glad)
-
 # libusb
 if (ENABLE_LIBUSB)
     add_subdirectory(libusb)

@@ -196,11 +196,8 @@ struct System::Impl {
 
         frontend_applets.SetDefaultAppletsIfMissing();
 
-        auto const is_async_gpu = Settings::values.use_asynchronous_gpu_emulation.GetValue();
-
         kernel.SetMulticore(is_multicore);
         cpu_manager.SetMulticore(is_multicore);
-        cpu_manager.SetAsyncGpu(is_async_gpu);
     }
 
     void ReinitializeIfNecessary(System& system) {

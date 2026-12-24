@@ -249,7 +249,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
 #ifdef HAS_NCE
         patches == nullptr &&
 #endif
-        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan &&
         Settings::ResolveNvnHle().hle;
     const bool mkw_dynamic =
         mkw_vtx_pacing ? !mkw_30 : Settings::values.mkw_dynamic_fps.GetValue();
