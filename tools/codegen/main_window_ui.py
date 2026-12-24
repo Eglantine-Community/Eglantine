@@ -82,6 +82,7 @@ def generate(source):
     if window is None or bar is None:
         raise ValueError("defwindow and defmenubar are required")
     class_name, window_options = window
+    host = "host_window"
 
     def item_ref(item):
         if item == Sym("separator"):
@@ -138,19 +139,19 @@ def generate(source):
     out += [f"    QMenu* {name}{{}};" for name in menus]
     out += [
         "",
-        f"    void setupUi(QMainWindow* {class_name}) {{",
-        f"        if ({class_name}->objectName().isEmpty()) {{",
-        f"            {class_name}->setObjectName(QStringLiteral({cxx_string(class_name)}));",
+        f"    void setupUi(QMainWindow* {host}) {{",
+        f"        if ({host}->objectName().isEmpty()) {{",
+        f"            {host}->setObjectName(QStringLiteral({cxx_string(class_name)}));",
         "        }",
-        f"        {class_name}->resize({window_options.get('width', 1280)}, "
+        f"        {host}->resize({window_options.get('width', 1280)}, "
         f"{window_options.get('height', 720)});",
     ]
     if "icon" in window_options:
-        out.append(f"        {class_name}->setWindowIcon("
+        out.append(f"        {host}->setWindowIcon("
                    f"QIcon(QStringLiteral({cxx_string(window_options['icon'])})));")
-    out.append(f"        {class_name}->setDockNestingEnabled(true);")
+    out.append(f"        {host}->setDockNestingEnabled(true);")
     for name, options in actions.items():
-        out.append(f"        {name} = new QAction({class_name});")
+        out.append(f"        {name} = new QAction({host});")
         out.append(f"        {name}->setObjectName(QStringLiteral({cxx_string(name)}));")
         if flag(options, "checkable", False):
             out.append(f"        {name}->setCheckable(true);")
@@ -165,7 +166,7 @@ def generate(source):
             if role not in ROLES:
                 raise ValueError(f"defaction {name}: unknown menu role {role}")
             out.append(f"        {name}->setMenuRole(QAction::{role});")
-    out.append(f"        statusbar = new QmlStatusBar({class_name});")
+    out.append(f"        statusbar = new QmlStatusBar({host});")
     for name, options in status.items():
         kind_name = STATUS_KINDS[options.get("kind", "label")]
         object_name = options.get("object-name", name)
@@ -181,7 +182,7 @@ def generate(source):
             lines.append(f"        {name}->setVisible(false);")
         out += guarded(options, lines)
     out += [
-        f"        centralroot = new QWidget({class_name});",
+        f"        centralroot = new QWidget({host});",
         '        centralroot->setObjectName(QStringLiteral("centralroot"));',
         "        auto* rootLayout = new QVBoxLayout(centralroot);",
         "        rootLayout->setContentsMargins(0, 0, 0, 0);",
@@ -193,11 +194,11 @@ def generate(source):
         "        horizontalLayout->setContentsMargins(0, 0, 0, 0);",
         "        rootLayout->addWidget(centralwidget, 1);",
         "        rootLayout->addWidget(statusbar);",
-        f"        {class_name}->setCentralWidget(centralroot);",
-        f"        menubar = new QmlMenuBar({class_name});",
+        f"        {host}->setCentralWidget(centralroot);",
+        f"        menubar = new QmlMenuBar({host});",
     ]
     for name in order:
-        parent = parents.get(name, class_name)
+        parent = parents.get(name, host)
         out.append(f"        {name} = new QMenu({parent});")
         out.append(f"        {name}->setObjectName(QStringLiteral({cxx_string(name)}));")
     for name in order:
@@ -208,16 +209,16 @@ def generate(source):
     for item in bar["items"]:
         out.append(f"        menubar->addMenu({item});")
     out += [
-        f"        {class_name}->setMenuWidget(menubar);",
-        f"        retranslateUi({class_name});",
-        f"        QMetaObject::connectSlotsByName({class_name});",
+        f"        {host}->setMenuWidget(menubar);",
+        f"        retranslateUi({host});",
+        f"        QMetaObject::connectSlotsByName({host});",
         "    }",
         "",
-        f"    void retranslateUi(QMainWindow* {class_name}) {{",
+        f"    void retranslateUi(QMainWindow* {host}) {{",
     ]
     context = class_name
     if "title" in window_options:
-        out.append(f"        {class_name}->setWindowTitle("
+        out.append(f"        {host}->setWindowTitle("
                    f"{translated(context, window_options['title'])});")
     for name, options in actions.items():
         if "text" in options:
