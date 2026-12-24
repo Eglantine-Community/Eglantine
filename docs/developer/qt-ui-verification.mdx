@@ -80,6 +80,14 @@ image when moved, zoomed or recentred. With `EGLANTINE_UI_EVIDENCE_DIR` set it s
 `limitable-input.png`, `install-files.png`, `checklist.png` and
 `icon-crop.png`.
 
+The updater screens (`UpdateAvailable.qml`, `VersionManager.qml`,
+`AddBranch.qml` and `TesterBuild.qml`) are built only with
+`ENABLE_UPDATE_CHECKER` and depend on the tester build launcher, so this
+target does not load them. Check them by hand: open the Version Manager from
+the Help menu, add a branch, right-click it to remove it, and start a build to
+see the experimental build window with its stages, Details log and consent
+prompts.
+
 The test executable creates a temporary directory for the run, sets
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `HOME`, and the working
 directory inside it, then calls `Common::FS::CreateEdenPaths()`. Running the
