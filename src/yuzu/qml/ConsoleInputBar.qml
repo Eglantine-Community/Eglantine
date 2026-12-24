@@ -188,7 +188,7 @@ SettingsCard {
         }
 
         RowLayout {
-            id: extraButtonsRow
+            id: switch2StatusRow
             width: parent.width
             spacing: 6
 
@@ -236,7 +236,7 @@ SettingsCard {
         }
 
         RowLayout {
-            id: extraButtonsRow
+            id: switch2MouseRow
             width: parent.width
             spacing: 6
 
@@ -314,7 +314,7 @@ SettingsCard {
         }
 
         RowLayout {
-            id: extraButtonsRow
+            id: switch2ButtonsRow
             width: parent.width
             spacing: 6
 
@@ -354,7 +354,7 @@ SettingsCard {
             SettingsComboBox {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
-                options: extraButtonsRow.extraButtonOptions
+                options: switch2ButtonsRow.extraButtonOptions
                 currentIndex: root.consoleInput ? root.consoleInput.sw2GlAction : 0
                 onActivated: function(index) {
                     if (root.consoleInput) {
@@ -372,7 +372,7 @@ SettingsCard {
             SettingsComboBox {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
-                options: extraButtonsRow.extraButtonOptions
+                options: switch2ButtonsRow.extraButtonOptions
                 currentIndex: root.consoleInput ? root.consoleInput.sw2GrAction : 0
                 onActivated: function(index) {
                     if (root.consoleInput) {
@@ -390,7 +390,7 @@ SettingsCard {
             SettingsComboBox {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
-                options: extraButtonsRow.extraButtonOptions
+                options: switch2ButtonsRow.extraButtonOptions
                 currentIndex: root.consoleInput ? root.consoleInput.sw2CAction : 0
                 onActivated: function(index) {
                     if (root.consoleInput) {
