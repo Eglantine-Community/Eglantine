@@ -132,8 +132,7 @@ public:
                     std::vector<VideoCommon::Nvn::VirtualMapping>&& mappings) override {
         virtual_maps.emplace_back(pool_serial, std::move(mappings));
     }
-    bool CaptureVirtualMappings(
-        std::vector<VideoCommon::Nvn::VirtualPoolMapping>& out) override {
+    bool CaptureVirtualMappings(std::vector<VideoCommon::Nvn::VirtualPoolMapping>& out) override {
         out = live_mappings;
         return true;
     }

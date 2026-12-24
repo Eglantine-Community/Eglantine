@@ -4735,11 +4735,12 @@ std::string CheckVirtualMappings(const RecorderSaveState& saved) {
         const auto target = pools.find(serial);
         const auto physical = pools.find(mapping.physical_pool_serial);
         if (target == pools.end() || (target->second->flags & VirtualPoolFlag) == 0) {
-            return fmt::format("a virtual mapping names {:#x}, which is not a virtual pool", serial);
+            return fmt::format("a virtual mapping names {:#x}, which is not a virtual pool",
+                               serial);
         }
         if (physical == pools.end() || (physical->second->flags & VirtualPoolFlag) != 0) {
-            return fmt::format("virtual pool {:#x} maps {:#x}, which is not a physical pool", serial,
-                               mapping.physical_pool_serial);
+            return fmt::format("virtual pool {:#x} maps {:#x}, which is not a physical pool",
+                               serial, mapping.physical_pool_serial);
         }
         if (mapping.size == 0 || mapping.virtual_offset < last_end ||
             mapping.virtual_offset > target->second->size ||
@@ -4757,8 +4758,8 @@ std::string CheckVirtualMappings(const RecorderSaveState& saved) {
 std::string CheckGpuContent(const RecorderSaveState& saved, const GpuContentHeader& header,
                             std::span<const u8> bytes) {
     if (header.kind == GpuContentKind::PoolPages) {
-        const auto pool = std::ranges::find(saved.memory_pools, header.serial,
-                                            &RecorderSaveState::Pool::serial);
+        const auto pool =
+            std::ranges::find(saved.memory_pools, header.serial, &RecorderSaveState::Pool::serial);
         std::vector<GpuContentRun> runs;
         if (pool == saved.memory_pools.end() || (pool->flags & CpuNoAccessPoolFlag) == 0 ||
             (pool->flags & VirtualPoolFlag) != 0 || header.offset > pool->size ||

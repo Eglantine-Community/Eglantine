@@ -75,8 +75,8 @@ std::optional<ImageRegions> RegionsOf(const Storage& s) {
         }
     };
     if (s.host.depth) {
-        const bool half = s.host.format == VK_FORMAT_D16_UNORM ||
-                          s.host.format == VK_FORMAT_D16_UNORM_S8_UINT;
+        const bool half =
+            s.host.format == VK_FORMAT_D16_UNORM || s.host.format == VK_FORMAT_D16_UNORM_S8_UINT;
         append(VK_IMAGE_ASPECT_DEPTH_BIT, {half ? 2u : 4u, 1, 1});
     }
     if (s.host.stencil) {
@@ -129,9 +129,8 @@ void MemoryBarrier(vk::CommandBuffer cmd, VkPipelineStageFlags src_stage, VkAcce
 using ChangedRanges = std::vector<std::pair<u64, u64>>;
 
 bool Overlaps(const ChangedRanges& ranges, u64 begin, u64 end) {
-    return std::ranges::any_of(ranges, [&](const auto& range) {
-        return range.first < end && begin < range.second;
-    });
+    return std::ranges::any_of(
+        ranges, [&](const auto& range) { return range.first < end && begin < range.second; });
 }
 
 }
@@ -177,9 +176,9 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
         for (u64 offset = 0; offset < pool->size; offset += VC::GPU_CONTENT_POOL_RANGE) {
             const u64 size = (std::min)(VC::GPU_CONTENT_POOL_RANGE, pool->size - offset);
             if (!download) {
-                download = CreateHostBuffer(VC::GPU_CONTENT_POOL_RANGE,
-                                            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                            MemoryUsage::Download);
+                download =
+                    CreateHostBuffer(VC::GPU_CONTENT_POOL_RANGE, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                     MemoryUsage::Download);
             }
             ImmediateSubmit([&](vk::CommandBuffer cmd) {
                 MemoryBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
@@ -332,9 +331,8 @@ std::string Context::Impl::RestorePoolPagesNow(const VC::GpuContentHeader& heade
     u64 used = 0;
     for (const VC::GpuContentRun& run : runs) {
         std::memcpy(staging.Mapped().data() + used, run.bytes.data(), run.bytes.size());
-        copies.push_back({.srcOffset = used,
-                          .dstOffset = header.offset + run.offset,
-                          .size = run.bytes.size()});
+        copies.push_back(
+            {.srcOffset = used, .dstOffset = header.offset + run.offset, .size = run.bytes.size()});
         used += run.bytes.size();
     }
     staging.Flush();

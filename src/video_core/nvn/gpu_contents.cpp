@@ -76,8 +76,8 @@ bool DecodeChangedPages(std::span<const u8> payload, u64 range, std::vector<GpuC
         if (size > payload.size() - cursor) {
             return false;
         }
-        runs.push_back({begin, payload.subspan(static_cast<size_t>(cursor),
-                                               static_cast<size_t>(size))});
+        runs.push_back(
+            {begin, payload.subspan(static_cast<size_t>(cursor), static_cast<size_t>(size))});
         cursor += size;
         last_end = begin + size;
     }

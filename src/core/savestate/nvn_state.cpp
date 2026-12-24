@@ -303,8 +303,8 @@ Result WriteGpuContents(Archive& ar, VideoCommon::Nvn::Recorder& recorder) {
     VideoCommon::Nvn::GpuContentStats stats;
     const bool captured = recorder.CaptureGpuContents(
         [&](const VideoCommon::Nvn::GpuContentHeader& header, std::span<const u8> raw) {
-            const std::vector<u8> compressed = Common::Compression::CompressDataZSTD(
-                raw.data(), raw.size(), ListCompressionLevel);
+            const std::vector<u8> compressed =
+                Common::Compression::CompressDataZSTD(raw.data(), raw.size(), ListCompressionLevel);
             if (compressed.empty()) {
                 return false;
             }
@@ -557,6 +557,9 @@ std::string CheckTextureBindings(const Snapshot& s, u32 version) {
             return fmt::format("texture binding names view texture {:#x}", entry.serial);
         }
         const auto pool_it = pools.find(tex.pool_serial);
+        if (pool_it == pools.end() && !pool_table.contains(tex.pool_serial)) {
+            continue;
+        }
         if (pool_it == pools.end()) {
             return fmt::format("texture binding for serial {:#x} names missing memory pool {:#x}",
                                entry.serial, tex.pool_serial);
@@ -859,11 +862,11 @@ Result LoadFresh(Core::System& system, const Snapshot& s, u32 version, const Loa
     if (version >= 4) {
         RestoreGpuContents(s, recorder);
     } else {
-        LOG_WARNING(Core,
-                "Save state: NVNH fresh-boot load: Vulkan images are not saved, so textures the "
-                "GPU wrote (render targets, depth buffers, compute outputs) start from the bytes "
-                "guest memory holds; what the game redraws every frame is right after a frame or "
-                "two, a texture it rendered once and only samples since stays wrong");
+        LOG_WARNING(
+            Core, "Save state: NVNH fresh-boot load: Vulkan images are not saved, so textures the "
+                  "GPU wrote (render targets, depth buffers, compute outputs) start from the bytes "
+                  "guest memory holds; what the game redraws every frame is right after a frame or "
+                  "two, a texture it rendered once and only samples since stays wrong");
     }
     if (s.dlss_next_network_handle > 1) {
         LOG_INFO(Core, "Save state: NVNH DLSS networks restart their history (next handle {})",
@@ -936,7 +939,7 @@ Result DrainBeforeSave(Core::System& system) {
     const u64 completed = recorder->CompletedSeq();
     std::string reason;
     if (!recorder->WaitIdleForSaveState(DrainTimeout, reason)) {
-        LOG_ERROR(Core, "Save state: NVNH the NVN replay did not get idle within {} s: {}",
+        LOG_ERROR(Core, "Save state: NVNH the NVN replay made no progress for {} s: {}",
                   DrainTimeout.count(), reason);
         return Result::Unsupported;
     }
@@ -1072,7 +1075,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         std::string reason;
         const auto start = std::chrono::steady_clock::now();
         if (!recorder->WaitIdleForSaveState(DrainTimeout, reason)) {
-            LOG_ERROR(Core, "Save state: NVNH the NVN replay did not get idle within {} s: {}",
+            LOG_ERROR(Core, "Save state: NVNH the NVN replay made no progress for {} s: {}",
                       DrainTimeout.count(), reason);
             return Result::Unsupported;
         }

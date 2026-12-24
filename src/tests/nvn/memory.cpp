@@ -5789,9 +5789,13 @@ TEST_CASE("nvn save state: GPU-only pool bytes, textures and mappings move to a 
     VC::GpuContentStats stats;
     const auto create_pools = [](Rig& rig) {
         rig.memory.Add(GPU_VA, 1_MiB);
-        rig.context.CreatePool({.serial = GPU_POOL, .guest_address = GPU_VA, .size = 1_MiB,
+        rig.context.CreatePool({.serial = GPU_POOL,
+                                .guest_address = GPU_VA,
+                                .size = 1_MiB,
                                 .flags = POOL_CPU_NO_ACCESS});
-        rig.context.CreatePool({.serial = VIRTUAL_POOL, .guest_address = VIRTUAL_VA, .size = 4_MiB,
+        rig.context.CreatePool({.serial = VIRTUAL_POOL,
+                                .guest_address = VIRTUAL_VA,
+                                .size = 4_MiB,
                                 .flags = POOL_VIRTUAL});
     };
     const auto create_textures = [](Rig& rig) {
