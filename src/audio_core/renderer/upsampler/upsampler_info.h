@@ -5,7 +5,7 @@
 
 #include <array>
 
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "audio_core/renderer/upsampler/upsampler_state.h"
 #include "common/common_types.h"
 

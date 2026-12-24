@@ -12,7 +12,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "audio_core/device/audio_buffer.h"
 #include "audio_core/device/audio_buffers.h"
 #include "common/logging.h"

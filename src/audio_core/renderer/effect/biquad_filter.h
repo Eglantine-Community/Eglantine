@@ -8,7 +8,7 @@
 
 #include <array>
 
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "audio_core/renderer/effect/effect_info_base.h"
 #include "common/common_types.h"
 

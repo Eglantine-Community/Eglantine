@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "audio_core/audio_core.h"
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "audio_core/sink/sink_stream.h"
 #include "common/common_types.h"
 #include "common/fixed_point.h"

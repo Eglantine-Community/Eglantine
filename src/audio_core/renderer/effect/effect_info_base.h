@@ -5,7 +5,7 @@
 
 #include <array>
 
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/effect/effect_result_state.h"
 #include "audio_core/renderer/memory/address_info.h"

@@ -33,10 +33,7 @@ add_library(audio_core STATIC
     audio_manager.cpp
     audio_manager.h
     audio_renderer_parameter.h
-    common/common.h
-    common/feature_support.h
-    common/wave_buffer.h
-    common/workbuffer_allocator.h
+    common.h
     device/audio_buffer.h
     device/audio_buffers.h
     device/device_session.cpp

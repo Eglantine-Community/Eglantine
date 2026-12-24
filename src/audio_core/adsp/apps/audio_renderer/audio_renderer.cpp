@@ -12,7 +12,7 @@
 
 #include "audio_core/adsp/apps/audio_renderer/audio_renderer.h"
 #include "audio_core/audio_core.h"
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "audio_core/sink/sink.h"
 #include "common/logging.h"
 #include "common/thread.h"

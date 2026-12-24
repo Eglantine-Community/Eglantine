@@ -9,7 +9,7 @@
 #include <optional>
 #include <span>
 
-#include "audio_core/common/common.h"
+#include "audio_core/common.h"
 #include "audio_core/sink/sink.h"
 #include "common/scratch_buffer.h"
 #include "core/hle/service/audio_types.h"

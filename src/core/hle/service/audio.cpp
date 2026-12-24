@@ -8,7 +8,7 @@
 
 #include "audio_core/audio_core.h"
 #include "audio_core/audio_render_manager.h"
-#include "audio_core/common/feature_support.h"
+#include "audio_core/common.h"
 #include "audio_core/out/audio_out.h"
 #include "audio_core/out/audio_out_system.h"
 #include "common/settings.h"
