@@ -127,6 +127,7 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/ConfigureVibration.qml
     qml/ConfigureInputPerGame.qml
     qml/ConfigureCamera.qml
     qml/ConfigureTas.qml
@@ -183,7 +184,6 @@ add_executable(yuzu
     configuration/configure_hd_rumble.h
     configuration/configure_vibration.cpp
     configuration/configure_vibration.h
-    configuration/configure_vibration.ui
     configuration/configure_web.cpp
     configuration/configure_web.h
     configuration/input_profiles.cpp
