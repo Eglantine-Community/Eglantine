@@ -28,9 +28,15 @@ TEST_CASE("A host thread acting as a guest thread waits for a light lock", "[cor
     REQUIRE_FALSE(guest.IsDummyThread());
 
     Kernel::KLightLock light_lock{kernel};
+    const auto owner_is_suspended = [&] {
+        return (bootstrap.GetRawState() & Kernel::ThreadState::SuspendFlagMask) !=
+               Kernel::ThreadState{};
+    };
     std::atomic<bool> acquired{false};
     std::atomic<bool> owned{false};
     light_lock.Lock();
+    bootstrap.RequestSuspend(kernel, Kernel::SuspendType::System);
+    REQUIRE(owner_is_suspended());
     std::thread host{[&] {
         kernel.SetCurrentEmuThread(&guest);
         light_lock.Lock();
@@ -41,12 +47,19 @@ TEST_CASE("A host thread acting as a guest thread waits for a light lock", "[cor
         }
         kernel.SetCurrentEmuThread(nullptr);
     }};
-    std::this_thread::sleep_for(std::chrono::milliseconds{100});
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while (owner_is_suspended() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    CHECK_FALSE(owner_is_suspended());
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
     CHECK_FALSE(acquired);
     light_lock.Unlock();
+    CHECK(owner_is_suspended());
     host.join();
     CHECK(owned);
     CHECK_FALSE(light_lock.IsLocked());
+    bootstrap.Resume(kernel, Kernel::SuspendType::System);
 
     system.CoreTiming().ClearPendingEvents();
     kernel.Shutdown();
