@@ -111,7 +111,7 @@ ExperimentalBuildsPanel::ExperimentalBuildsPanel(QWidget* parent) : QWidget(pare
         }
     } else if ((Common::Switch::Get("EGLANTINE_TESTER_ROOT") != nullptr &&
                 *Common::Switch::Get("EGLANTINE_TESTER_ROOT") != '\0')) {
-        const auto reason = tr("Set by the EGLANTINE_TESTER_ROOT environment variable.");
+        const auto reason = tr("Set by the EGLANTINE_TESTER_ROOT switch.");
         for (QWidget* widget : {static_cast<QWidget*>(m_folder), static_cast<QWidget*>(m_browse)}) {
             widget->setEnabled(false);
             widget->setToolTip(reason);

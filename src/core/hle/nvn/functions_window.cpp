@@ -656,10 +656,10 @@ void WaitPresentDepth(Call& c, u64 seq) {
                 c.runtime.present_depth.emplace(*n);
                 LOG_INFO(Core, "[nvn] MAX_FRAMES_IN_FLIGHT: a present waits until at most {} "
                                "earlier present(s) are unfinished on the GPU (source: {})",
-                         *n, value == nullptr ? "default" : "environment");
+                         *n, value == nullptr ? "default" : "switch");
             } else if (value != nullptr) {
                 LOG_INFO(Core, "[nvn] MAX_FRAMES_IN_FLIGHT: extra GPU wait disabled by "
-                               "environment ('{}')",
+                               "switch ('{}')",
                          value);
             }
         }

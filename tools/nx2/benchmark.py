@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from debug_mcp import BUTTONS, Emulator, EmulatorError
 from benchmark_input import CAMERA, read_input
 from benchmark_capture import OVERLAY_CORNERS, OVERLAY_DEFAULT, OVERLAY_SECTIONS
+import switches
 import benchmark_mkw as mkw
 
 
@@ -698,7 +699,8 @@ def run_trial(args, capture_module, seed, case, name, variant, out, metadata, sh
                            out, args.overlay_layout, args.overlay_corner))
         cache = shared_cache if shared_cache is not None else scratch / "cache"
         cache.mkdir(parents=True, exist_ok=True)
-        env = benchmark_environment(scratch, cache, variant, capture_env)
+        env, settings = switches.split(benchmark_environment(scratch, cache, variant, capture_env))
+        command += settings
         check_idle(args.binary)
         deadline = time.monotonic() + max_seconds
         log_path = out / "emulator.log"

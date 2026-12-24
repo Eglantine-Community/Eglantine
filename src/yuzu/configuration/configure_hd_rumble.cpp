@@ -296,7 +296,7 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     body_col->addWidget(MakeCollapsible(tr("Other controllers"), others_host, false));
     body_col->addWidget(MakeNote(
         tr("Eglantine bundles RenHDrum on its own. You can supply your own build by pointing the "
-           "<code>RENHDRUM_LIBRARY</code> environment variable at it, or by dropping it next to the "
+           "<code>RENHDRUM_LIBRARY</code> switch (--set) at it, or by dropping it next to the "
            "emulator as %1. Using a different version of the library may make the settings not "
            "line up.")
             .arg(library_names)));

@@ -354,10 +354,10 @@ void RegisterSettingsTools(ToolRegistry& registry) {
     });
     registry.Add(Tool{
         .name = "env_switches",
-        .title = "Environment switches",
-        .description = "The emulator's EDEN_* environment variables, i.e. which EDEN_NX2_* "
-                       "diagnostics and workarounds are on. prefix narrows the list and must start "
-                       "with EDEN_; other variables are never returned.",
+        .title = "Launch switches",
+        .description = "The launch switches in effect (--set, the switch file and the config "
+                       "file), i.e. which EDEN_NX2_* diagnostics and workarounds are on. prefix "
+                       "narrows the list and must start with EDEN_ or EGLANTINE_.",
         .input_schema = {{"type", "object"},
                          {"properties",
                           {{"prefix", {{"type", "string"}, {"pattern", "^EDEN_"}}}}},
