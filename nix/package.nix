@@ -255,7 +255,7 @@ buildEdenEmulator (
     nativeBuildInputs = nativeDeps;
     buildInputs = deps;
 
-    stdenv = if isDarwin then pkgs.stdenv else llvmPackages_23.stdenv;
+    stdenv = if isDarwin && !pgo then pkgs.stdenv else llvmPackages_23.stdenv;
 
     extraNativeBuildInputs = pgoBintools;
 
