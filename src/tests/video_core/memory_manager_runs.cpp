@@ -14,7 +14,7 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "tests/core/system_test_context.h"
-#include "video_core/control/channel_state.h"
+#include "video_core/control.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_perf.h"

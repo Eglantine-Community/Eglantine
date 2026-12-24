@@ -24,7 +24,7 @@
 #include "common/thread.h"
 #include "core/core.h"
 #include "core/det_mode.h"
-#include "video_core/control/scheduler.h"
+#include "video_core/control.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"

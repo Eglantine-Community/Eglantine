@@ -30,7 +30,7 @@
 #include "common/settings.h"
 #include "common/slot_vector.h"
 #include "common/switches.h"
-#include "video_core/control/channel_state.h"
+#include "video_core/control.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/engines/kepler_compute.h"

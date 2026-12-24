@@ -48,7 +48,7 @@
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_logging/gpu_logging.h"
-#include "video_core/control/channel_state.h"
+#include "video_core/control.h"
 #include "video_core/native_query_trace.h"
 #include "video_core/indirect_reset.h"
 #include "video_core/engines/maxwell_3d.h"

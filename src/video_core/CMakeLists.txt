@@ -43,12 +43,8 @@ add_library(video_core STATIC
     cdma_pusher.h
     compatible_formats.cpp
     compatible_formats.h
-    control/channel_state.cpp
-    control/channel_state.h
-    control/channel_state_cache.cpp
-    control/channel_state_cache.h
-    control/scheduler.cpp
-    control/scheduler.h
+    control.cpp
+    control.h
     delayed_destruction_ring.h
     dirty_flags.cpp
     dirty_flags.h

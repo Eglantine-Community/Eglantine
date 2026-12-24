@@ -21,7 +21,7 @@
 #include "core/hle/service/nvdrv.h"
 #include "core/hle/service/sm.h"
 #include "core/savestate/gpu_state.h"
-#include "video_core/control/channel_state.h"
+#include "video_core/control.h"
 #include "video_core/gpu.h"
 #include "video_core/nx2.h"
 #include "video_core/savestate_channel.h"
