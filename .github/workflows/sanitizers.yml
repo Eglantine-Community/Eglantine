@@ -73,7 +73,7 @@ jobs:
           SKIP='^([^/]*\.md$|(docs|nix|LICENSES|\.claude)/'
           SKIP="$SKIP|\.github/(?!workflows/sanitizers\.yml$|sanitizer-controls/"
           SKIP="$SKIP|scripts/run_tests_separately\.py$))"
-          git diff --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
           tr '\0' '\n' < "$RUNNER_TEMP/changed"
           status=0
           grep -zqvP "$SKIP" "$RUNNER_TEMP/changed" || status=$?
