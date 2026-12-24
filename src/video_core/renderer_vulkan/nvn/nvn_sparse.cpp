@@ -581,15 +581,15 @@ void SparseBacking::MarkTailDirty(u32 layer) {
 }
 
 void SparseBacking::CurrentUnits(std::vector<u32>& tiles, std::vector<u32>& tails) const {
-    const auto collect = [](const std::vector<u8>& flags, std::vector<u32>& out) {
+    const auto collect = [](const std::vector<u8>& flags, u8 needed, std::vector<u32>& out) {
         for (size_t id = 0; id < flags.size(); ++id) {
-            if ((flags[id] & (Bound | Dirty)) == Bound) {
+            if ((flags[id] & (needed | Dirty)) == needed) {
                 out.push_back(static_cast<u32>(id));
             }
         }
     };
-    collect(tile_flags_, tiles);
-    collect(tail_flags_, tails);
+    collect(tile_flags_, Mapped | Bound, tiles);
+    collect(tail_flags_, persistent_tails_ ? Bound : Mapped | Bound, tails);
 }
 
 u32 SparseBacking::NextVerifyTile() {

@@ -264,8 +264,10 @@ after the drain:
   CPU-no-access pool is stored too when its bytes changed there. An image the GPU
   wrote only some levels of keeps that split: its other levels load from guest
   memory again.
-- GPU-written sparse images: only the bound tiles that are current. Tiles still
-  waiting for an upload are read from guest memory again after the load.
+- GPU-written sparse images: only the mapped tiles that are bound and current.
+  Tiles still waiting for an upload are read from guest memory again after the
+  load. A saved tile that gets no device memory on load counts as a block that
+  cannot be restored; the image's other tiles are restored anyway.
 
 A fresh boot recreates pools, mappings and textures, then restores the contents.
 A texture block whose layout or host format no longer fits is skipped with a

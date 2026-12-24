@@ -618,6 +618,7 @@ VC::GpuContentRestore Context::Impl::RestoreSparseTilesNow(const VC::GpuContentH
     ImageRegions saved;
     ImageRegions wanted;
     std::vector<u32> bound_tiles;
+    u32 unbound = 0;
     const auto keep = [&](size_t first) {
         wanted.regions.insert(wanted.regions.end(), saved.regions.begin() + first,
                               saved.regions.end());
@@ -637,6 +638,8 @@ VC::GpuContentRestore Context::Impl::RestoreSparseTilesNow(const VC::GpuContentH
         if (s.sparse->TileBound(id)) {
             keep(first);
             bound_tiles.push_back(id);
+        } else {
+            ++unbound;
         }
     }
     for (const u32 layer : tails) {
@@ -644,6 +647,8 @@ VC::GpuContentRestore Context::Impl::RestoreSparseTilesNow(const VC::GpuContentH
         AppendSparseTail(saved, s, aspect, block, layer);
         if (s.sparse->TailBound(layer)) {
             keep(first);
+        } else {
+            ++unbound;
         }
     }
     const std::unordered_set<u32> saved_tiles{tiles.begin(), tiles.end()};
@@ -692,6 +697,11 @@ VC::GpuContentRestore Context::Impl::RestoreSparseTilesNow(const VC::GpuContentH
     s.gpu_levels = 0;
     s.origin = header.gpu_written != 0 ? StorageOrigin::Gpu : StorageOrigin::Cpu;
     NoteRestoredImage(s, header.gpu_written != 0);
+    if (unbound != 0) {
+        reason = fmt::format("sparse texture {:#x} has no memory for {} of its {} tiles",
+                             header.serial, unbound, count);
+        return VC::GpuContentRestore::Failed;
+    }
     return VC::GpuContentRestore::Restored;
 }
 

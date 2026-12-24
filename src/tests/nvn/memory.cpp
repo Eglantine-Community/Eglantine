@@ -2109,6 +2109,15 @@ TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]
     CHECK(read_tile(fresh, 1, 1) == guest);
 
     std::string reason;
+    Block unbound = blocks[0];
+    const u32 unmapped_tile = 1;
+    std::memcpy(unbound.bytes.data() + sizeof(VC::SparseTilesHeader) + sizeof(u32), &unmapped_tile,
+                sizeof(unmapped_tile));
+    CHECK(fresh.context.RestoreGpuContents(unbound.header, unbound.bytes, reason) ==
+          VC::GpuContentRestore::Failed);
+    CHECK(reason.find("no memory for 1 of its 2 tiles") != std::string::npos);
+    CHECK(read_tile(fresh, 0, 0) == drawn);
+
     Block outside = blocks[0];
     const u32 bad_tile = 0xFFFF;
     std::memcpy(outside.bytes.data() + sizeof(VC::SparseTilesHeader), &bad_tile, sizeof(bad_tile));
