@@ -27,10 +27,10 @@ model such as `QuickStartModel` for dialogs) that the QML reads through
 properties and calls through `Q_INVOKABLE` methods. QML holds layout and
 behaviour; C++ holds state, validation and the calls into the emulator.
 
-While both kinds of screen exist, QML screens are hosted in `QQuickWidget`
-inside the existing windows. A Widgets screen is deleted in the same commit
-that makes its QML replacement complete; until then it stays, so no feature is
-lost in between. The screens still on Widgets are listed below.
+QML screens are hosted in `QQuickWidget` inside the existing windows. Each
+Widgets screen was deleted in the same commit that made its QML replacement
+complete, so no feature was lost in between. What remains on Widgets, and why,
+is listed below.
 
 Data that is a table rather than behaviour is declared in Lisp and generated
 while CMake configures, through the readers in `tools/codegen/`:
