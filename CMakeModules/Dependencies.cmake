@@ -59,7 +59,8 @@ if (Boost_ADDED)
     target_compile_options(boost_icl INTERFACE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-shadow>)
     target_compile_options(boost_asio INTERFACE
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
-        $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-implicit-fallthrough>)
+        $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-implicit-fallthrough>
+        $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-but-set-variable>)
 endif()
 
 AddJsonPackage(fmt)

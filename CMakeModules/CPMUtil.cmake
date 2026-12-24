@@ -157,30 +157,37 @@ endfunction()
 function(cpm_download url file)
     echo("Downloading ${url} to ${file}")
     list(LENGTH ARGN argn_len)
-    if(argn_len GREATER 0)
+    if (argn_len GREATER 0)
         list(GET ARGN 0 hash)
-        set(args EXPECTED_HASH SHA512=${hash})
-    else()
-        unset(args)
+        string(TOLOWER "${hash}" hash)
     endif()
 
-    foreach(i RANGE 5)
-        file(DOWNLOAD ${url} ${file}
-            ${args}
-            STATUS ret)
-
+    foreach(delay IN ITEMS 5 15 30 60 120 0)
+        file(DOWNLOAD "${url}" "${file}" STATUS ret)
         list(GET ret 0 code)
+        list(GET ret 1 reason)
+
         if (code EQUAL 0)
-            break()
+            if (argn_len EQUAL 0)
+                return()
+            endif()
+
+            file(SHA512 "${file}" actual_hash)
+            if (actual_hash STREQUAL hash)
+                return()
+            endif()
+
+            set(reason "SHA512 mismatch")
         endif()
 
-        echo_error("Download failed. Trying again in 5 seconds")
-        sleep(5)
+        file(REMOVE "${file}")
+        if (delay GREATER 0)
+            echo_error("Download failed (${reason}). Trying again in ${delay} seconds")
+            sleep(${delay})
+        endif()
     endforeach()
 
-    if (NOT code EQUAL 0)
-        fatal("Download for ${pkg_url} failed after 5 tries")
-    endif()
+    fatal("Download for ${url} failed after 6 tries: ${reason}")
 endfunction()
 
 macro(cpm_find_program)
