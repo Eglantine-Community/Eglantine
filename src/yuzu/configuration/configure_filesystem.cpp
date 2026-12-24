@@ -5,14 +5,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "yuzu/configuration/configure_filesystem.h"
+#include "yuzu/util/qml_message_box.h"
 
 #include <filesystem>
 
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QMessageBox>
 #include <QProgressDialog>
-#include <QPushButton>
 #include <QUrl>
 
 #include "common/fs/fs.h"
@@ -171,19 +170,16 @@ void ConfigureFilesystem::SetSaveDirectory() {
     const QString current_path = save_path_;
     const QString nand_path = nand_path_;
 
-    QMessageBox msg_box(this);
-    msg_box.setWindowTitle(tr("Save Data Directory"));
-    msg_box.setText(tr("Choose an action for the save data directory:"));
+    QmlMessageBox msg_box(this, QmlMessageBox::Icon::None, tr("Save Data Directory"),
+                          tr("Choose an action for the save data directory:"));
 
-    QPushButton* custom_button =
-        msg_box.addButton(tr("Set Custom Path"), QMessageBox::ActionRole);
-    QPushButton* reset_button =
-        msg_box.addButton(tr("Reset to NAND"), QMessageBox::ActionRole);
-    msg_box.addButton(QMessageBox::Cancel);
+    const int custom_button = msg_box.AddButton(tr("Set Custom Path"), QmlMessageBox::Role::Action);
+    const int reset_button = msg_box.AddButton(tr("Reset to NAND"), QmlMessageBox::Role::Action);
+    msg_box.AddButton(QmlMessageBox::Cancel);
 
-    msg_box.exec();
+    const int clicked = msg_box.Exec();
 
-    if (msg_box.clickedButton() == custom_button) {
+    if (clicked == custom_button) {
         QString new_path = QFileDialog::getExistingDirectory(
             this, tr("Select Save Data Directory..."), current_path);
 
@@ -199,7 +195,7 @@ void ConfigureFilesystem::SetSaveDirectory() {
             PromptSaveMigration(current_path, new_path);
             setSavePath(new_path);
         }
-    } else if (msg_box.clickedButton() == reset_button) {
+    } else if (clicked == reset_button) {
         if (current_path != nand_path) {
             PromptSaveMigration(current_path, nand_path);
             setSavePath(nand_path);
@@ -248,11 +244,11 @@ void ConfigureFilesystem::PromptSaveMigration(const QString& from_path, const QS
                       .arg(QString::fromStdU16String(dest_save_dir.u16string()));
     }
 
-    QMessageBox::StandardButton reply =
-        QMessageBox::question(this, tr("Migrate Save Data"), message,
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    QmlMessageBox::StandardButton reply =
+        QmlMessageBox::question(this, tr("Migrate Save Data"), message,
+                                QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::Yes);
 
-    if (reply != QMessageBox::Yes) {
+    if (reply != QmlMessageBox::Yes) {
         return;
     }
 
@@ -264,8 +260,8 @@ void ConfigureFilesystem::PromptSaveMigration(const QString& from_path, const QS
     if (!Common::FS::Exists(dest_save_dir)) {
         if (!Common::FS::CreateDirs(dest_save_dir)) {
             progress.close();
-            QMessageBox::warning(this, tr("Migration Failed"),
-                                 tr("Failed to create destination directory."));
+            QmlMessageBox::warning(this, tr("Migration Failed"),
+                                   tr("Failed to create destination directory."));
             return;
         }
     }
@@ -276,19 +272,19 @@ void ConfigureFilesystem::PromptSaveMigration(const QString& from_path, const QS
     progress.close();
 
     if (ec) {
-        QMessageBox::warning(
+        QmlMessageBox::warning(
             this, tr("Migration Failed"),
             tr("Failed to migrate save data:\n%1").arg(QString::fromStdString(ec.message())));
         return;
     }
 
-    QMessageBox::StandardButton delete_reply =
-        QMessageBox::question(this, tr("Migration Complete"),
-                              tr("Save data has been migrated successfully.\n\n"
-                                 "Would you like to delete the old save data?"),
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    QmlMessageBox::StandardButton delete_reply =
+        QmlMessageBox::question(this, tr("Migration Complete"),
+                                tr("Save data has been migrated successfully.\n\n"
+                                   "Would you like to delete the old save data?"),
+                                QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::No);
 
-    if (delete_reply == QMessageBox::Yes) {
+    if (delete_reply == QmlMessageBox::Yes) {
         Common::FS::RemoveDirRecursively(source_save_dir);
     }
 }

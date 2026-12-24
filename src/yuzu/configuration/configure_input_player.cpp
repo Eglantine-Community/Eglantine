@@ -14,10 +14,8 @@
 
 #include <QCoreApplication>
 #include <QDialog>
-#include <QInputDialog>
 #include <QKeyEvent>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -55,6 +53,7 @@ const std::array<std::string, ConfigureInputPlayer::ANALOG_SUB_BUTTONS_NUM>
 namespace {
 
 #include "yuzu/configuration/input_buttons.inc"
+#include "yuzu/util/qml_message_box.h"
 
 QString GetKeyName(int key_code) {
     switch (key_code) {
@@ -1059,11 +1058,13 @@ void ConfigureInputPlayer::configureAnalogButton(int analog_id, int sub_button_i
     }
     if (!map_analog_stick_accepted) {
         map_analog_stick_accepted =
-            QMessageBox::information(
-                this, tr("Map Analog Stick"),
-                tr("After pressing OK, first move your joystick horizontally, and then vertically.\n"
-                   "To invert the axes, first move your joystick vertically, and then horizontally."),
-                QMessageBox::Ok | QMessageBox::Cancel) == QMessageBox::Ok;
+            QmlMessageBox::information(this, tr("Map Analog Stick"),
+                                       tr("After pressing OK, first move your joystick "
+                                          "horizontally, and then vertically.\n"
+                                          "To invert the axes, first move your joystick "
+                                          "vertically, and then horizontally."),
+                                       QmlMessageBox::Ok | QmlMessageBox::Cancel) ==
+            QmlMessageBox::Ok;
         if (!map_analog_stick_accepted) {
             return;
         }
@@ -1236,9 +1237,11 @@ void ConfigureInputPlayer::showButtonMenu(int button_id, int global_x, int globa
         context_menu.addAction(tr("Set threshold"), [&] {
             const int button_threshold =
                 static_cast<int>(param.Get("threshold", 0.5f) * 100.0f);
-            const int new_threshold = QInputDialog::getInt(
-                this, tr("Set threshold"), tr("Choose a value between 0% and 100%"),
-                button_threshold, 0, 100);
+            const int new_threshold =
+                QmlMessageBox::GetInt(this, tr("Set threshold"),
+                                      tr("Choose a value between 0% and 100%"), button_threshold, 0,
+                                      100)
+                    .value_or(button_threshold);
             param.Set("threshold", new_threshold / 100.0f);
             if (button_id == Settings::NativeButton::ZL) {
                 zl_threshold_ = new_threshold;
@@ -1373,9 +1376,11 @@ void ConfigureInputPlayer::showMotionMenu(int motion_id, int global_x, int globa
     if (param.Has("motion")) {
         context_menu.addAction(tr("Set gyro threshold"), [&] {
             const int gyro_threshold = static_cast<int>(param.Get("threshold", 0.007f) * 1000.0f);
-            const int new_threshold = QInputDialog::getInt(
-                this, tr("Set threshold"), tr("Choose a value between 0% and 100%"),
-                gyro_threshold, 0, 100);
+            const int new_threshold =
+                QmlMessageBox::GetInt(this, tr("Set threshold"),
+                                      tr("Choose a value between 0% and 100%"), gyro_threshold, 0,
+                                      100)
+                    .value_or(gyro_threshold);
             param.Set("threshold", new_threshold / 1000.0f);
             emulated_controller->SetMotionParam(motion_id, param);
         });
@@ -1522,14 +1527,14 @@ void ConfigureInputPlayer::CreateProfile() {
         return;
     }
     if (!InputProfiles::IsProfileNameValid(profile_name.toStdString())) {
-        QMessageBox::critical(this, tr("Create Input Profile"),
-                              tr("The given profile name is not valid!"));
+        QmlMessageBox::critical(this, tr("Create Input Profile"),
+                                tr("The given profile name is not valid!"));
         return;
     }
     ApplyConfiguration();
     if (!profiles->CreateProfile(profile_name.toStdString(), player_index)) {
-        QMessageBox::critical(this, tr("Create Input Profile"),
-                              tr("Failed to create the input profile \"%1\"").arg(profile_name));
+        QmlMessageBox::critical(this, tr("Create Input Profile"),
+                                tr("Failed to create the input profile \"%1\"").arg(profile_name));
         UpdateInputProfiles();
         emit RefreshInputProfiles(player_index);
         return;
@@ -1546,8 +1551,8 @@ void ConfigureInputPlayer::DeleteProfile() {
         return;
     }
     if (!profiles->DeleteProfile(profile_name.toStdString())) {
-        QMessageBox::critical(this, tr("Delete Input Profile"),
-                              tr("Failed to delete the input profile \"%1\"").arg(profile_name));
+        QmlMessageBox::critical(this, tr("Delete Input Profile"),
+                                tr("Failed to delete the input profile \"%1\"").arg(profile_name));
         UpdateInputProfiles();
         emit RefreshInputProfiles(player_index);
         return;
@@ -1565,8 +1570,8 @@ void ConfigureInputPlayer::LoadProfile() {
     }
     ApplyConfiguration();
     if (!profiles->LoadProfile(profile_name.toStdString(), player_index)) {
-        QMessageBox::critical(this, tr("Load Input Profile"),
-                              tr("Failed to load the input profile \"%1\"").arg(profile_name));
+        QmlMessageBox::critical(this, tr("Load Input Profile"),
+                                tr("Failed to load the input profile \"%1\"").arg(profile_name));
         UpdateInputProfiles();
         emit RefreshInputProfiles(player_index);
         return;
@@ -1585,8 +1590,8 @@ void ConfigureInputPlayer::SaveProfile() {
                                                       Core::HID::NpadIdType::Handheld;
     const auto profile_player_index = is_handheld ? HANDHELD_INDEX : player_index;
     if (!profiles->SaveProfile(profile_name.toStdString(), profile_player_index)) {
-        QMessageBox::critical(this, tr("Save Input Profile"),
-                              tr("Failed to save the input profile \"%1\"").arg(profile_name));
+        QmlMessageBox::critical(this, tr("Save Input Profile"),
+                                tr("Failed to save the input profile \"%1\"").arg(profile_name));
         UpdateInputProfiles();
         emit RefreshInputProfiles(player_index);
         return;

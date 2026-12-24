@@ -9,6 +9,7 @@
 
 #include "yuzu/configuration/configure_profile_manager.h"
 #include "yuzu/util/qml_menu.h"
+#include "yuzu/util/qml_message_box.h"
 
 #include <algorithm>
 #include <iterator>
@@ -27,7 +28,6 @@
 #include <QImage>
 #include <QLabel>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPixmap>
@@ -240,7 +240,7 @@ void ConfigureProfileManager::showProfileMenu(int index, int global_x, int globa
 void ConfigureProfileManager::saveImage(QPixmap pixmap, Common::UUID uuid) {
     const auto image_path = GetImagePath(uuid);
     if (QFile::exists(image_path) && !QFile::remove(image_path)) {
-        QMessageBox::warning(
+        QmlMessageBox::warning(
             this, tr("Error deleting image"),
             tr("Error occurred attempting to overwrite previous image at: %1.").arg(image_path));
         return;
@@ -250,22 +250,22 @@ void ConfigureProfileManager::saveImage(QPixmap pixmap, Common::UUID uuid) {
         Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) / "system/save/8000000000000010"));
     const QFileInfo raw_info{raw_path};
     if (raw_info.exists() && !raw_info.isDir() && !QFile::remove(raw_path)) {
-        QMessageBox::warning(this, tr("Error deleting file"),
-                             tr("Unable to delete existing file: %1.").arg(raw_path));
+        QmlMessageBox::warning(this, tr("Error deleting file"),
+                               tr("Unable to delete existing file: %1.").arg(raw_path));
         return;
     }
 
     const QString absolute_dst_path = QFileInfo{image_path}.absolutePath();
     if (!QDir{raw_path}.mkpath(absolute_dst_path)) {
-        QMessageBox::warning(
+        QmlMessageBox::warning(
             this, tr("Error creating user image directory"),
             tr("Unable to create directory %1 for storing user images.").arg(absolute_dst_path));
         return;
     }
 
     if (!pixmap.save(image_path, "JPEG", 100)) {
-        QMessageBox::warning(this, tr("Error saving user image"),
-                             tr("Unable to save image to file"));
+        QmlMessageBox::warning(this, tr("Error saving user image"),
+                               tr("Unable to save image to file"));
         return;
     }
 }

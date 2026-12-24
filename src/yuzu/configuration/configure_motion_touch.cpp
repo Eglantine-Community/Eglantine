@@ -11,7 +11,6 @@
 #include <sstream>
 
 #include <QCloseEvent>
-#include <QMessageBox>
 #include <QRegularExpression>
 #include <QUrl>
 
@@ -22,6 +21,7 @@
 #include "input_common/main.h"
 #include "yuzu/configuration/configure_motion_touch.h"
 #include "yuzu/configuration/configure_touch_from_button.h"
+#include "yuzu/util/qml_message_box.h"
 
 CalibrationConfigurationDialog::CalibrationConfigurationDialog(QWidget* parent,
                                                                const std::string& host, u16 port)
@@ -166,23 +166,23 @@ void ConfigureMotionTouch::addServer() {
     const int port_number = server_port.toInt(&ok, 10);
 
     if (!ok) {
-        QMessageBox::warning(this, tr("Eglantine"), tr("Port number has invalid characters"));
+        QmlMessageBox::warning(this, tr("Eglantine"), tr("Port number has invalid characters"));
         return;
     }
     if (port_number < 0 || port_number > 65353) {
-        QMessageBox::warning(this, tr("Eglantine"), tr("Port has to be in range 0 and 65353"));
+        QmlMessageBox::warning(this, tr("Eglantine"), tr("Port has to be in range 0 and 65353"));
         return;
     }
     if (!re.match(server_address).hasMatch()) {
-        QMessageBox::warning(this, tr("Eglantine"), tr("IP address is not valid"));
+        QmlMessageBox::warning(this, tr("Eglantine"), tr("IP address is not valid"));
         return;
     }
     if (server_list.contains(server_string)) {
-        QMessageBox::warning(this, tr("Eglantine"), tr("This UDP server already exists"));
+        QmlMessageBox::warning(this, tr("Eglantine"), tr("This UDP server already exists"));
         return;
     }
     if (server_list.size() == 8) {
-        QMessageBox::warning(this, tr("Eglantine"), tr("Unable to add more than 8 servers"));
+        QmlMessageBox::warning(this, tr("Eglantine"), tr("Unable to add more than 8 servers"));
         return;
     }
 
@@ -257,13 +257,13 @@ void ConfigureMotionTouch::cancel() {
 void ConfigureMotionTouch::ShowUDPTestResult(bool result) {
     udp_test_in_progress = false;
     if (result) {
-        QMessageBox::information(this, tr("Test Successful"),
-                                 tr("Successfully received data from the server."));
+        QmlMessageBox::information(this, tr("Test Successful"),
+                                   tr("Successfully received data from the server."));
     } else {
-        QMessageBox::warning(this, tr("Test Failed"),
-                             tr("Could not receive valid data from the server.<br>Please verify "
-                                "that the server is set up correctly and "
-                                "the address and port are correct."));
+        QmlMessageBox::warning(this, tr("Test Failed"),
+                               tr("Could not receive valid data from the server.<br>Please verify "
+                                  "that the server is set up correctly and "
+                                  "the address and port are correct."));
     }
     emit testingChanged();
 }
@@ -284,9 +284,9 @@ void ConfigureMotionTouch::configureTouchFromButton() {
 
 bool ConfigureMotionTouch::CanCloseDialog() {
     if (udp_test_in_progress) {
-        QMessageBox::warning(this, tr("Eglantine"),
-                             tr("UDP Test or calibration configuration is in progress.<br>Please "
-                                "wait for them to finish."));
+        QmlMessageBox::warning(this, tr("Eglantine"),
+                               tr("UDP Test or calibration configuration is in progress.<br>Please "
+                                  "wait for them to finish."));
         return false;
     }
     return true;

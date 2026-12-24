@@ -8,7 +8,6 @@
 #include <memory>
 #include <QKeyEvent>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QQuickWidget>
 #include <QTimer>
@@ -25,6 +24,7 @@
 #include "yuzu/bootmanager.h"
 #include "yuzu/configuration/configure_ringcon.h"
 #include "yuzu/util/qml_menu.h"
+#include "yuzu/util/qml_message_box.h"
 
 const std::array<std::string, ConfigureRingController::ANALOG_SUB_BUTTONS_NUM>
     ConfigureRingController::analog_sub_buttons{{
@@ -281,7 +281,7 @@ void ConfigureRingController::enableRingController() {
     SetDriverState(tr("Not connected"), enable_text, enable_button_enabled);
 
     if (!Settings::values.enable_joycon_driver) {
-        QMessageBox::warning(this, dialog_title, tr("Direct Joycon driver is not enabled"));
+        QmlMessageBox::warning(this, dialog_title, tr("Direct Joycon driver is not enabled"));
         return;
     }
 
@@ -295,19 +295,20 @@ void ConfigureRingController::enableRingController() {
         is_ring_enabled = true;
         break;
     case Common::Input::DriverResult::NotSupported:
-        QMessageBox::warning(this, dialog_title,
-                             tr("The current mapped device doesn't support the ring controller"));
+        QmlMessageBox::warning(this, dialog_title,
+                               tr("The current mapped device doesn't support the ring controller"));
         break;
     case Common::Input::DriverResult::NoDeviceDetected:
-        QMessageBox::warning(this, dialog_title,
-                             tr("The current mapped device doesn't have a ring attached"));
+        QmlMessageBox::warning(this, dialog_title,
+                               tr("The current mapped device doesn't have a ring attached"));
         break;
     case Common::Input::DriverResult::InvalidHandle:
-        QMessageBox::warning(this, dialog_title, tr("The current mapped device is not connected"));
+        QmlMessageBox::warning(this, dialog_title,
+                               tr("The current mapped device is not connected"));
         break;
     default:
-        QMessageBox::warning(this, dialog_title,
-                             tr("Unexpected driver result %1").arg(static_cast<int>(result)));
+        QmlMessageBox::warning(this, dialog_title,
+                               tr("Unexpected driver result %1").arg(static_cast<int>(result)));
         break;
     }
     SetDriverState(sensor_text, tr("Enable"), true);

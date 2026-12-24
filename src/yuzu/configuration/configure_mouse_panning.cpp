@@ -4,12 +4,12 @@
 #include <algorithm>
 
 #include <QCoreApplication>
-#include <QMessageBox>
 #include <QUrl>
 #include <QVariantMap>
 
 #include "common/settings.h"
 #include "yuzu/configuration/configure_mouse_panning.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace {
 struct PanningField {
@@ -137,7 +137,7 @@ void ConfigureMousePanning::confirm() {
     if (Settings::values.mouse_enabled && enabled) {
         enabled = false;
         emit valuesChanged();
-        QMessageBox::critical(
+        QmlMessageBox::critical(
             this, tr("Emulated mouse is enabled"),
             tr("Real mouse input and mouse panning are incompatible. Please disable the "
                "emulated mouse in input advanced settings to allow mouse panning."));

@@ -14,7 +14,6 @@
 
 #include <QDir>
 #include <QFileDialog>
-#include <QMessageBox>
 #include <QUrl>
 #include <QVariant>
 #ifdef ENABLE_UPDATE_CHECKER
@@ -25,6 +24,7 @@
 #include "qt_common/config/uisettings.h"
 #include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
+#include "yuzu/util/qml_message_box.h"
 
 ConfigureGeneral::ConfigureGeneral(const Core::System& system_,
                                    std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
@@ -94,12 +94,12 @@ void ConfigureGeneral::SetResetCallback(std::function<void()> callback) {
 }
 
 void ConfigureGeneral::ResetDefaults() {
-    const auto answer = QMessageBox::question(
+    const auto answer = QmlMessageBox::question(
         this, tr("Eglantine"),
         tr("This reset all settings and remove all per-game configurations. This will not delete "
            "game directories, profiles, or input profiles. Proceed?"),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (answer == QMessageBox::No) {
+        QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::No);
+    if (answer == QmlMessageBox::No) {
         return;
     }
     UISettings::values.reset_to_defaults = true;
@@ -153,8 +153,8 @@ void ConfigureGeneral::addExternalContentDirectory() {
         normalized_path.append(QDir::separator());
     }
     if (external_directories_.contains(normalized_path)) {
-        QMessageBox::information(this, tr("Directory Already Added"),
-                                 tr("This directory is already in the list."));
+        QmlMessageBox::information(this, tr("Directory Already Added"),
+                                   tr("This directory is already in the list."));
         return;
     }
     external_directories_.append(normalized_path);

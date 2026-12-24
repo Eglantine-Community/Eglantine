@@ -5,10 +5,8 @@
 
 #include <QApplication>
 #include <QCursor>
-#include <QInputDialog>
 #include <QKeyEvent>
 #include <QKeySequence>
-#include <QMessageBox>
 #include <QQuickWidget>
 #include <QTimer>
 #include <QUrl>
@@ -19,6 +17,7 @@
 #include "core/frontend/framebuffer_layout.h"
 #include "input_common/main.h"
 #include "yuzu/configuration/configure_touch_from_button.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace {
 
@@ -186,7 +185,8 @@ void ConfigureTouchFromButton::SaveCurrentMapping() {
 
 void ConfigureTouchFromButton::newMapping() {
     const QString name =
-        QInputDialog::getText(this, tr("New Profile"), tr("Enter the name for the new profile."));
+        QmlMessageBox::GetText(this, tr("New Profile"), tr("Enter the name for the new profile."))
+            .value_or(QString{});
     if (name.isEmpty()) {
         return;
     }
@@ -205,8 +205,8 @@ void ConfigureTouchFromButton::deleteMapping() {
     const QString name =
         QString::fromStdString(touch_maps[static_cast<std::size_t>(selected_index)].name);
     const auto answer =
-        QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile %1?").arg(name));
-    if (answer != QMessageBox::Yes) {
+        QmlMessageBox::question(this, tr("Delete Profile"), tr("Delete profile %1?").arg(name));
+    if (answer != QmlMessageBox::Yes) {
         return;
     }
     touch_maps.erase(touch_maps.begin() + selected_index);
@@ -217,7 +217,8 @@ void ConfigureTouchFromButton::deleteMapping() {
 }
 
 void ConfigureTouchFromButton::renameMapping() {
-    const QString new_name = QInputDialog::getText(this, tr("Rename Profile"), tr("New name:"));
+    const QString new_name =
+        QmlMessageBox::GetText(this, tr("Rename Profile"), tr("New name:")).value_or(QString{});
     if (new_name.isEmpty()) {
         return;
     }

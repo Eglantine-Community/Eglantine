@@ -7,7 +7,6 @@
 #include <limits>
 #include <string>
 
-#include <QMessageBox>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
@@ -22,6 +21,7 @@
 namespace {
 
 #include "yuzu/configuration/hd_rumble_options.inc"
+#include "yuzu/util/qml_message_box.h"
 
 const std::vector<InputCommon::RenHDrumOption>& Options() {
     static const std::vector<InputCommon::RenHDrumOption> options =
@@ -333,7 +333,7 @@ void ConfigureHdRumble::enableRawInput() {
     Settings::values.enable_raw_input.SetValue(true);
     raw_input_offered = false;
     emit rawInputOfferedChanged();
-    QMessageBox::information(
+    QmlMessageBox::information(
         this, tr("HD Rumble"),
         tr("Turned on. Restart the emulator to feel the triggers.\n\nWhile this is "
            "on, games can't open their web pages (some manuals and logins). You can "
