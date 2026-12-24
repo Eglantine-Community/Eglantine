@@ -1266,6 +1266,29 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
             .has_secondary = true,
         };
     }
+    case IR::Opcode::SelectU32: {
+        const auto arm = [&](size_t index) -> std::optional<ConstBufferAddr> {
+            const IR::Inst* const source{inst->Arg(index).TryInstRecursive()};
+            return source ? TryGetConstBuffer(source, env, host_info, block) : std::nullopt;
+        };
+        std::optional pair{arm(1)};
+        std::optional word{arm(2)};
+        if (!pair || !word) {
+            return std::nullopt;
+        }
+        if (!pair->has_secondary) {
+            std::swap(pair, word);
+        }
+        if (!pair->has_secondary || pair->count > 1 || word->has_secondary || word->count > 1) {
+            return std::nullopt;
+        }
+        const bool is_primary{word->index == pair->index && word->offset == pair->offset &&
+                              word->shift_left == pair->shift_left};
+        const bool is_secondary{word->index == pair->secondary_index &&
+                                word->offset == pair->secondary_offset &&
+                                word->shift_left == pair->secondary_shift_left};
+        return is_primary || is_secondary ? pair : std::nullopt;
+    }
     case IR::Opcode::ShiftLeftLogical32: {
         const IR::Value shift{inst->Arg(1)};
         if (!shift.IsImmediate()) {
