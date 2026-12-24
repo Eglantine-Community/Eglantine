@@ -157,9 +157,17 @@ the URL so QML reloads them. Each port keeps the old C++ class name and public
 API as a controller of properties and invokable methods, so callers did not
 change, and names other code looks for (such as `VersionManagerDialog`, which
 `TesterBuild::HasVersionManager` searches the executable for) keep working.
-Message boxes, file pickers and input dialogs are still `QMessageBox`,
-`QFileDialog` and `QInputDialog`: they are platform dialogs, not screens of
-ours.
+Message boxes, prompts and progress dialogs are QML too. Every message box and
+every question, text, item or number prompt goes through `QmlMessageBox`
+(`src/yuzu/util/qml_message_box.h`, `MessageBox.qml`). That covers the ones in
+`src/yuzu` and the ones `src/qt_common` shows through the `QtCommon::Frontend`
+functions that `libqt_common.cpp` implements. `QmlMessageBox` keeps the
+`QMessageBox` button values and Qt's rules for the default and escape buttons,
+so callers that branch on the result behave as before. Progress goes through
+`QmlProgressDialog`, which follows the `QProgressDialog` auto-reset, auto-close
+and minimum-duration rules when a caller opts in. Standard button labels are
+translated in the `QmlMessageBox` context and laid out in a fixed order, not
+the platform's.
 
 QML strings are translated in the context of their QML file. Strings that moved
 from a `.ui` file whose form had a different name get a new context, so their
@@ -173,7 +181,7 @@ three QML views (`SettingsSidebar.qml`, `SettingsFrameTabs.qml`,
 is gone; `Builder` builds `SettingRow` objects for the QML pages. The per-game
 add-ons, tweaks, mod select, new user and avatar dialogs, the Updates page, the
 post-processing and DLSS dialogs are QML. Reusable pieces: `QmlMessageBox`
-(`MessageBox.qml`) for the restart prompt, `QmlProgressDialog` for downloads,
+(`MessageBox.qml`) for prompts such as the restart prompt, `QmlProgressDialog` for downloads,
 the same `ImageStoreProvider` for avatars, and `SettingsContextMenu.qml`. File and colour
 pickers stay native.
 
