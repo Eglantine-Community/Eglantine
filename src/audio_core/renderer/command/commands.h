@@ -20,5 +20,4 @@
 #include "audio_core/renderer/command/performance/performance.h"
 #include "audio_core/renderer/command/resample/downmix_6ch_to_2ch.h"
 #include "audio_core/renderer/command/resample/upsample.h"
-#include "audio_core/renderer/command/sink/circular_buffer.h"
-#include "audio_core/renderer/command/sink/device.h"
+#include "audio_core/renderer/command/sink.h"

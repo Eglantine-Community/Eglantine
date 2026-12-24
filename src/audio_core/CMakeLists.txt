@@ -98,10 +98,8 @@ add_library(audio_core STATIC
     renderer/command/resample/upsample.cpp
     renderer/command/resample/upsample.h
     renderer/dsp/xspe_dsp.h
-    renderer/command/sink/device.cpp
-    renderer/command/sink/device.h
-    renderer/command/sink/circular_buffer.cpp
-    renderer/command/sink/circular_buffer.h
+    renderer/command/sink.cpp
+    renderer/command/sink.h
     renderer/command/command_buffer.cpp
     renderer/command/command_buffer.h
     renderer/command/command_generator.cpp
