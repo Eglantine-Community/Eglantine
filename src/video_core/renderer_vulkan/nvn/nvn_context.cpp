@@ -2113,7 +2113,7 @@ bool Context::WaitsForGuest(std::chrono::nanoseconds timeout) {
     while (!impl->device_lost.load(std::memory_order_acquire)) {
         const u64 enqueued = impl->commands_enqueued.load(std::memory_order_acquire);
         if (impl->commands_dispatched.load(std::memory_order_acquire) >= enqueued) {
-            return impl->streams_pending.load(std::memory_order_relaxed) != 0;
+            return impl->streams_wait_for_event.load(std::memory_order_relaxed);
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             return false;

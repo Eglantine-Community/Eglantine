@@ -1157,6 +1157,7 @@ struct Context::Impl {
     std::unordered_map<u64, SyncPoint> syncs;
     VC::StreamScheduler streams{options.parked_timeout};
     std::atomic<size_t> streams_pending{0};
+    std::atomic<bool> streams_wait_for_event{false};
     VC::EventModel events{[this](u64 address) -> std::optional<u32> {
         VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
         u32 word = 0;

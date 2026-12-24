@@ -439,6 +439,7 @@ void RunParkedTimeoutUnderLoad(HeadlessVulkan& vulkan) {
     Push(waiting, VC::Op::WaitSync, VC::WaitSyncPayload{.sync_serial = 777});
     PushEnd(waiting);
     context.Submit(MakeSubmission(1, 1, std::move(waiting), {777}));
+    CHECK_FALSE(context.WaitsForGuest(10s));
     u64 seq = 2;
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < 1500ms) {
