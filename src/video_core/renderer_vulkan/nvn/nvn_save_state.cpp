@@ -376,13 +376,13 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
             }
             continue;
         }
-        if (Rescale::NativeIsStale(s->scale_state) && !DownscaleNow(*s)) {
-            return false;
-        }
         const std::optional<ImageRegions> regions = RegionsOf(*s, s->host);
         if (!regions || regions->size > VC::MAX_GPU_CONTENT_BYTES) {
             ++content_stats.skipped_large;
             continue;
+        }
+        if (Rescale::NativeIsStale(s->scale_state) && !DownscaleNow(*s)) {
+            return false;
         }
         u32 gpu_levels = 0;
         if (s->HasGuestLevels()) {
