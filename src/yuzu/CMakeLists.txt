@@ -29,7 +29,8 @@ add_executable(yuzu
     applets/qt_profile_select.h
     applets/qt_software_keyboard.cpp
     applets/qt_software_keyboard.h
-    applets/qt_software_keyboard.ui
+    applets/software_keyboard_model.cpp
+    applets/software_keyboard_model.h
     applets/qt_web_browser.cpp
     applets/qt_web_browser.h
     applets/qt_web_browser_scripts.h
@@ -179,6 +180,7 @@ add_executable(yuzu
     qml/ConfigureTas.qml
     qml/ConfigureMousePanning.qml
     qml/ConfigureTouchscreenAdvanced.qml
+    qml/SoftwareKeyboard.qml
     qml/ControllerSelector.qml
     qml/AmiiboSettings.qml
     qml/ProfileSelect.qml
@@ -759,6 +761,23 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME qml-dialogs-ui-tests COMMAND qml-dialogs-ui-tests)
     set_tests_properties(qml-dialogs-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(qml-dialogs-ui-tests)
+    add_executable(software-keyboard-ui-tests
+        tests/software_keyboard_ui.cpp
+        tests/software_keyboard_ui.h
+        applets/software_keyboard_model.cpp
+        applets/software_keyboard_model.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/overlay/overlay.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
+    )
+    target_link_libraries(software-keyboard-ui-tests PRIVATE
+        common core hid_core
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+    add_test(NAME software-keyboard-ui-tests COMMAND software-keyboard-ui-tests)
+    set_tests_properties(software-keyboard-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(software-keyboard-ui-tests)
     add_executable(titlebar-ui-tests
         tests/title_bar_ui.cpp
         tests/title_bar_ui.h
@@ -794,6 +813,11 @@ if (YUZU_QT_UI_TESTS)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
         target_compile_options(qml-dialogs-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(software-keyboard-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>

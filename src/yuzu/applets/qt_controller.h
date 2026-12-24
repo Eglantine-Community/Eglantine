@@ -46,8 +46,8 @@ class QtControllerSelectorDialog final : public QmlDialog {
     Q_PROPERTY(bool errorVisible READ errorVisible NOTIFY errorVisibleChanged)
     Q_PROPERTY(bool docked READ docked WRITE setDocked NOTIFY dockedChanged)
     Q_PROPERTY(bool dockedEnabled READ dockedEnabled NOTIFY dockedChanged)
-    Q_PROPERTY(bool vibrationEnabled READ vibrationEnabled WRITE setVibrationEnabled NOTIFY
-                   optionsChanged)
+    Q_PROPERTY(
+        bool vibrationEnabled READ vibrationEnabled WRITE setVibrationEnabled NOTIFY optionsChanged)
     Q_PROPERTY(bool motionEnabled READ motionEnabled WRITE setMotionEnabled NOTIFY optionsChanged)
 
 public:

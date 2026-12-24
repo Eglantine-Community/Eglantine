@@ -5,11 +5,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <thread>
 #include <QBuffer>
 #include <QByteArray>
 #include <QImage>
 #include <QUrl>
-#include <thread>
 #include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 

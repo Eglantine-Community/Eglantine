@@ -89,6 +89,21 @@ the Help menu, add a branch, right-click it to remove it, and start a build to
 see the experimental build window with its stages, Details log and consent
 prompts.
 
+`software-keyboard-ui-tests` (`src/yuzu/tests/software_keyboard_ui.cpp`) drives
+`SoftwareKeyboardModel`, the state behind the software keyboard applet, without
+an emulated system. The key layouts come from
+`src/yuzu/applets/software_keyboard.lisp`. The tests check that the generated
+table has all three layouts and 112 keys, typing up to the length limit,
+backspace, the L/R cursor buttons, OK and Cancel replies, one-shot shift and
+caps lock, keys disabled by the game's flags being skipped by D-pad navigation,
+the number pad optional symbol keys, and the inline keyboard replies (changed
+string, moved cursor, decided enter and cancel). It also loads
+`SoftwareKeyboard.qml` and clicks a key.
+
+```sh
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/software-keyboard-ui-tests
+```
+
 The test executable creates a temporary directory for the run, sets
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `HOME`, and the working
 directory inside it, then calls `Common::FS::CreateEdenPaths()`. Running the

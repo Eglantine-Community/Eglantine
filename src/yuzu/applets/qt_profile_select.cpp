@@ -41,7 +41,8 @@ public:
             icon.loadFromData(Core::Constants::ACCOUNT_BACKUP_JPEG.data(),
                               static_cast<u32>(Core::Constants::ACCOUNT_BACKUP_JPEG.size()));
         }
-        const QSize target = requested.isValid() && !requested.isEmpty() ? requested : QSize{64, 64};
+        const QSize target =
+            requested.isValid() && !requested.isEmpty() ? requested : QSize{64, 64};
         icon = icon.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         if (size) {
             *size = icon.size();
@@ -93,8 +94,7 @@ QtProfileSelectionDialog::QtProfileSelectionDialog(
     SetWindowTitle(parameters);
     SetDialogPurpose(parameters);
 
-    View()->engine()->addImageProvider(QStringLiteral("profileavatar"),
-                                       new ProfileAvatarProvider);
+    View()->engine()->addImageProvider(QStringLiteral("profileavatar"), new ProfileAvatarProvider);
     Expose(QStringLiteral("profiles"), this);
     LoadQml(QUrl{QStringLiteral("qrc:/qml/ProfileSelect.qml")});
     resize(550, 400);
