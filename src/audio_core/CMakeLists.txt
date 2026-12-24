@@ -34,13 +34,8 @@ add_library(audio_core STATIC
     in/audio_in.h
     in/audio_in_system.cpp
     in/audio_in_system.h
-    opus/hardware_opus.cpp
-    opus/hardware_opus.h
-    opus/decoder_manager.cpp
-    opus/decoder_manager.h
-    opus/decoder.cpp
-    opus/decoder.h
-    opus/parameters.h
+    opus.cpp
+    opus.h
     out/audio_out.cpp
     out/audio_out.h
     out/audio_out_system.cpp
