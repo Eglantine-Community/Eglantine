@@ -83,7 +83,7 @@ endif()
 
 # Oaknut
 if (ARCHITECTURE_arm64 OR DYNARMIC_TESTS)
-    AddJsonPackage(oaknut)
+    AddJsonPackage(NAME oaknut FORCE_BUNDLED_PACKAGE ON)
 endif()
 
 # biscuit

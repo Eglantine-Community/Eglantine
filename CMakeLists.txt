@@ -569,10 +569,6 @@ if (NOT YUZU_STATIC_ROOM)
         find_package(cpp-jwt)
     endif()
 
-    if (ARCHITECTURE_arm64 OR DYNARMIC_TESTS)
-        find_package(oaknut)
-    endif()
-
     if (NOT ANDROID)
         find_package(SDL3)
     endif()
