@@ -5,6 +5,7 @@
 
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -16,6 +17,8 @@ inline constexpr u32 Tag = Common::SaveState::MakeTag("SVCI");
 inline constexpr u32 Version = 3;
 
 Result Save(Core::System& system, Common::SaveState::Archive& ar);
+
+[[nodiscard]] std::string ServiceNameOfHandle(Core::System& system, u32 handle);
 
 Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
             const LoadContext& ctx);

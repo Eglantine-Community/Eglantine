@@ -1958,6 +1958,24 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
 
 }
 
+std::string ServiceNameOfHandle(Core::System& system, u32 handle) {
+    auto* process = system.ApplicationProcess();
+    if (process == nullptr) {
+        return "unknown";
+    }
+    Kernel::KScopedAutoObject object =
+        process->GetHandleTable().GetObjectWithoutPseudoHandle(system.Kernel(), handle);
+    if (object.IsNull()) {
+        return "unknown";
+    }
+    SessionEntry entry{};
+    TryInspectSessionLike(system, object.GetPointerUnsafe(), handle, entry);
+    if (!entry.handler_name.empty()) {
+        return entry.handler_name;
+    }
+    return entry.port_name.empty() ? "unknown" : entry.port_name;
+}
+
 Result Save(Core::System& system, Archive& ar) {
     auto* process = system.ApplicationProcess();
     if (process == nullptr) {

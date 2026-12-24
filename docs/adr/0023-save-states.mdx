@@ -273,8 +273,14 @@ are not lost.
 - Loading is refused when header checks fail, `CTIM` must advance a non-native
   host clock or finds missing non-service timing events, `PMAP`/`KRNL`/`SVCI`/
   `SVST`/`GPUS` detect incompatible layouts or changed non-restorable objects, a
-  same-boot load sees live pending IPC sync requests or missing non-thread
+  same-boot load still sees live pending IPC sync requests after 600 short runs
+  of the game or missing non-thread
   handles, or `SVST` sees syncpoints ahead on fresh boot or behind on rewind.
+
+Before a same-boot load, the game runs for a few milliseconds at a time until no
+thread waits inside an IPC request. Socket `Poll` and `Select` calls report a
+timeout during these runs, because a network thread can otherwise wait in them
+forever.
 
 ## Consequences
 
