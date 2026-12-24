@@ -1,0 +1,261 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "yuzu/configuration/settings_frame.h"
+
+#include <algorithm>
+#include <utility>
+
+#include <QDialog>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLayout>
+#include <QPalette>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWidget>
+#include <QScrollArea>
+#include <QStackedWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include "yuzu/configuration/configure_search.h"
+
+namespace ConfigurationShared {
+
+SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSearch* search_,
+                             bool apply_visible_)
+    : QObject(dialog_), dialog{dialog_}, search{search_}, apply_visible{apply_visible_} {
+    theme.Update(dialog->palette());
+
+    auto* root = new QVBoxLayout(dialog);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    auto* body = new QHBoxLayout;
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(0);
+    if (side_panel != nullptr) {
+        body->addWidget(side_panel);
+    } else {
+        sidebar = MakeView(QStringLiteral("qrc:/qml/SettingsSidebar.qml"), -1);
+        sidebar->setObjectName(QStringLiteral("settingsSidebar"));
+        sidebar->setFixedWidth(190);
+        body->addWidget(sidebar);
+    }
+
+    auto* right = new QVBoxLayout;
+    right->setContentsMargins(0, 0, 0, 0);
+    right->setSpacing(0);
+    tab_bar = MakeView(QStringLiteral("qrc:/qml/SettingsFrameTabs.qml"), 44);
+    tab_bar->setObjectName(QStringLiteral("settingsTabBar"));
+    right->addWidget(tab_bar);
+    stack = new QStackedWidget(dialog);
+    stack->setObjectName(QStringLiteral("settingsPages"));
+    right->addWidget(stack, 1);
+    body->addLayout(right, 1);
+    root->addLayout(body, 1);
+
+    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 56);
+    footer->setObjectName(QStringLiteral("settingsFooter"));
+    root->addWidget(footer);
+}
+
+SettingsFrame::~SettingsFrame() = default;
+
+QQuickWidget* SettingsFrame::MakeView(const QString& source, int height) {
+    auto* view = new QQuickWidget(dialog);
+    view->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view->setClearColor(dialog->palette().color(QPalette::Window));
+    view->rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    view->rootContext()->setContextProperty(QStringLiteral("frame"), this);
+    view->rootContext()->setContextProperty(QStringLiteral("settingsSearch"), search);
+    if (height > 0) {
+        view->setFixedHeight(height);
+    }
+    view->setSource(QUrl{source});
+    return view;
+}
+
+void SettingsFrame::RefreshPalette() {
+    const QPalette palette = dialog->palette();
+    theme.Update(palette);
+    for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
+        if (view != nullptr) {
+            view->setClearColor(palette.color(QPalette::Window));
+        }
+    }
+}
+
+void SettingsFrame::Retranslate() {
+    for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
+        if (view != nullptr) {
+            view->engine()->retranslate();
+        }
+    }
+}
+
+QWidget* SettingsFrame::Container(QWidget* page) {
+    if (const auto it = containers.find(page); it != containers.end()) {
+        return it->second;
+    }
+    QWidget* container = page;
+    if (qobject_cast<QScrollArea*>(page) == nullptr) {
+        auto* scroll = new QScrollArea(stack);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->viewport()->setBackgroundRole(QPalette::Window);
+        if (auto* layout = page->layout();
+            layout != nullptr && layout->sizeConstraint() == QLayout::SetDefaultConstraint) {
+            layout->setSizeConstraint(QLayout::SetMinimumSize);
+        }
+        scroll->setWidget(page);
+        container = scroll;
+        connect(page, &QObject::destroyed, scroll, &QObject::deleteLater);
+    }
+    connect(page, &QObject::destroyed, this, [this, page] { containers.erase(page); });
+    containers.emplace(page, container);
+    stack->addWidget(container);
+    return container;
+}
+
+void SettingsFrame::SetCategories(std::vector<Category> categories) {
+    category_list = std::move(categories);
+    for (const Category& category : category_list) {
+        for (const Tab& tab : category.tabs) {
+            if (tab.page != nullptr) {
+                Container(tab.page);
+            }
+        }
+    }
+    current_category =
+        std::clamp(current_category, 0, std::max(0, static_cast<int>(category_list.size()) - 1));
+    const int tab_count = category_list.empty()
+                              ? 0
+                              : static_cast<int>(category_list[current_category].tabs.size());
+    current_tab = std::clamp(current_tab, 0, std::max(0, tab_count - 1));
+    remembered_tabs.resize(category_list.size(), 0);
+    for (size_t i = 0; i < category_list.size(); ++i) {
+        const int count = static_cast<int>(category_list[i].tabs.size());
+        remembered_tabs[i] = std::clamp(remembered_tabs[i], 0, std::max(0, count - 1));
+    }
+    emit structureChanged();
+    ShowCurrent();
+}
+
+void SettingsFrame::SetFooterNote(const QString& note) {
+    footer_note = note;
+    emit structureChanged();
+}
+
+void SettingsFrame::ShowCurrent() {
+    if (current_category >= 0 && current_category < static_cast<int>(remembered_tabs.size())) {
+        remembered_tabs[static_cast<size_t>(current_category)] = current_tab;
+    }
+    if (QWidget* page = CurrentPage()) {
+        stack->setCurrentWidget(Container(page));
+    }
+    emit currentChanged();
+}
+
+void SettingsFrame::Select(int category, int tab) {
+    if (category < 0 || category >= static_cast<int>(category_list.size())) {
+        return;
+    }
+    const int tab_count = static_cast<int>(category_list[category].tabs.size());
+    if (tab < 0 || tab >= tab_count) {
+        tab = 0;
+    }
+    if (category == current_category && tab == current_tab) {
+        return;
+    }
+    current_category = category;
+    current_tab = tab;
+    ShowCurrent();
+}
+
+void SettingsFrame::SelectPage(QWidget* page) {
+    for (int category = 0; category < static_cast<int>(category_list.size()); ++category) {
+        const auto& tabs = category_list[category].tabs;
+        for (int tab = 0; tab < static_cast<int>(tabs.size()); ++tab) {
+            if (tabs[tab].page == page) {
+                Select(category, tab);
+                return;
+            }
+        }
+    }
+}
+
+QWidget* SettingsFrame::CurrentPage() const {
+    if (current_category < 0 || current_category >= static_cast<int>(category_list.size())) {
+        return nullptr;
+    }
+    const auto& tabs = category_list[current_category].tabs;
+    if (current_tab < 0 || current_tab >= static_cast<int>(tabs.size())) {
+        return nullptr;
+    }
+    return tabs[current_tab].page;
+}
+
+QRect SettingsFrame::SearchFieldRect() const {
+    QQuickItem* root = tab_bar->rootObject();
+    if (root == nullptr) {
+        return {};
+    }
+    auto* field = root->findChild<QQuickItem*>(QStringLiteral("settingsSearchField"));
+    if (field == nullptr || !field->isVisible()) {
+        return {};
+    }
+    const QRectF local = field->mapRectToScene(QRectF{0, 0, field->width(), field->height()});
+    const QPoint origin = tab_bar->mapTo(dialog, local.topLeft().toPoint());
+    return QRect{origin, local.size().toSize()};
+}
+
+QStringList SettingsFrame::categories() const {
+    QStringList names;
+    for (const Category& category : category_list) {
+        names.push_back(category.name);
+    }
+    return names;
+}
+
+QStringList SettingsFrame::tabs() const {
+    QStringList names;
+    if (current_category >= 0 && current_category < static_cast<int>(category_list.size())) {
+        for (const Tab& tab : category_list[current_category].tabs) {
+            names.push_back(tab.name);
+        }
+    }
+    return names;
+}
+
+void SettingsFrame::selectCategory(int category) {
+    if (category == current_category) {
+        return;
+    }
+    if (category < 0 || category >= static_cast<int>(category_list.size())) {
+        return;
+    }
+    current_category = category;
+    current_tab = remembered_tabs[static_cast<size_t>(category)];
+    ShowCurrent();
+}
+
+void SettingsFrame::selectTab(int tab) {
+    Select(current_category, tab);
+}
+
+void SettingsFrame::accept() {
+    dialog->accept();
+}
+
+void SettingsFrame::reject() {
+    dialog->reject();
+}
+
+void SettingsFrame::apply() {
+    emit applyRequested();
+}
+
+}

@@ -47,6 +47,10 @@ class QKeyEvent;
 class QResizeEvent;
 class SettingsSearch;
 
+namespace ConfigurationShared {
+class SettingsFrame;
+}
+
 class HotkeyRegistry;
 
 namespace Performance {
@@ -55,10 +59,6 @@ class State;
 
 namespace InputCommon {
 class InputSubsystem;
-}
-
-namespace Ui {
-class ConfigureDialog;
 }
 
 class ConfigureDialog : public QDialog {
@@ -99,15 +99,14 @@ private:
     void UpdateSearchColors();
     void UpdateSearchPopup();
     void ActivateSearchResult(int category, int tab, QObject* target);
-    void HighlightSearchTarget(QWidget* target);
     [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
     void RequestRestart(const Settings::RestartChanges& changes);
 
-    std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
     int profiles_category{};
     int profiles_index{};
     std::unique_ptr<SettingsSearch> search;
+    ConfigurationShared::SettingsFrame* frame{};
     std::unique_ptr<QQuickWidget> search_results;
 
     Core::System& system;

@@ -39,7 +39,6 @@ add_executable(yuzu
     bootmanager.h
     configuration/configuration_shared.cpp
     configuration/configuration_shared.h
-    configuration/configure.ui
     configuration/configure_applets.cpp
     configuration/configure_applets.h
     configuration/configure_audio.cpp
@@ -76,6 +75,8 @@ add_executable(yuzu
     configuration/qml_tab.h
     configuration/setting_row.cpp
     configuration/setting_row.h
+    configuration/settings_frame.cpp
+    configuration/settings_frame.h
     configuration/settings_theme.cpp
     configuration/settings_theme.h
     qml/ConfigureApplets.qml
@@ -147,6 +148,9 @@ add_executable(yuzu
     qml/LimitableInput.qml
     qml/SequenceDialog.qml
     qml/MessageBox.qml
+    qml/SettingsSidebar.qml
+    qml/SettingsFrameTabs.qml
+    qml/SettingsFooter.qml
     qml/PostProcessing.qml
     qml/ConfigureUpdates.qml
     qml/ProgressDialog.qml

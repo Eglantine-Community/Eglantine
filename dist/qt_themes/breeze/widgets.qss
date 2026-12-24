@@ -213,29 +213,6 @@ QHeaderView::section:last {
     border-top-right-radius: 9px;
 }
 
-QListWidget#selectorList {
-    background: palette(alternate-base);
-    border: 0;
-    border-radius: 12px;
-    padding: 8px;
-    outline: 0;
-}
-
-QListWidget#selectorList::item {
-    background: transparent;
-    border-radius: 8px;
-    padding: 0 10px;
-}
-
-QListWidget#selectorList::item:hover:!selected {
-    background: palette(midlight);
-}
-
-QListWidget#selectorList::item:selected {
-    background: palette(highlight);
-    color: palette(highlighted-text);
-}
-
 QMenuBar {
     background-color: @menu-bar-background@;
     color: palette(window-text);
@@ -480,15 +457,6 @@ ConfigureInputPlayer QAbstractSpinBox, ConfigureInputPlayer QLineEdit {
 ConfigureInputPlayer QPushButton {
     padding-left: 4px;
     padding-right: 4px;
-}
-
-QFrame#settingsFooter {
-    background: palette(alternate-base);
-    border-radius: 11px;
-}
-
-QLabel#settingsFooterNote {
-    color: palette(placeholder-text);
 }
 
 HomeCustomizePanel QToolButton,
