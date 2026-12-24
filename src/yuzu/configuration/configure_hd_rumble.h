@@ -64,4 +64,8 @@ private:
 
     QLabel* xbox_no_triggers{};
     int xbox_triggers_state{-1};
+    QSlider* sw2_jc2_gain_slider{};
+    QSpinBox* sw2_jc2_gain_spin{};
+    QSlider* sw2_pro2_gain_slider{};
+    QSpinBox* sw2_pro2_gain_spin{};
 };

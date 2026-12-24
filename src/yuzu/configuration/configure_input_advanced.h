@@ -34,6 +34,7 @@ signals:
     void CallMotionTouchConfigDialog();
     void CallRingControllerDialog();
     void CallCameraDialog();
+    void CallSwitch2ConfigDialog();
 
 private:
     void changeEvent(QEvent* event) override;

@@ -2897,7 +2897,7 @@ TEST_CASE("NVN compute: a pixel-only game barrier does not order dispatches",
                                });
         std::vector<u64> list;
         Dispatch(list, PROGRAM, SOURCE, 4096, 6);
-        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x12});
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x2});
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
         Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x28});
         BindCompute2(list, PROGRAM_COPY, SOURCE, DESTINATION, 4096);
@@ -2918,6 +2918,48 @@ TEST_CASE("NVN compute: a pixel-only game barrier does not order dispatches",
             StatRow(rig.context, "memory barriers recorded (ALL_COMMANDS, between replayed ops)");
     }
     CHECK(barriers[0] == barriers[1] + 1);
+}
+
+TEST_CASE("NVN compute: a cache invalidation orders dispatches",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 SOURCE = STORAGE_VA;
+    constexpr u64 DESTINATION = STORAGE_VA + 0x4000;
+    constexpr const char* WITHOUT_WAIT =
+        "game barriers outside a pass without a wait for earlier work (no "
+        "ORDER_PRIMITIVES/ORDER_INDIRECT_DATA; EDEN_NX2_TRY_DISPATCH_ORDER)";
+    u64 barriers[2]{};
+    for (const bool ordered_by_barriers : {false, true}) {
+        INFO("dispatch ordering by barriers " << ordered_by_barriers);
+        ShadowRig rig(*vulkan, Vulkan::Nvn::ContextOptions{
+                                   .early_submit = false,
+                                   .dispatch_order_by_barriers = ordered_by_barriers,
+                               });
+        std::vector<u64> list;
+        Dispatch(list, PROGRAM, SOURCE, 4096, 6);
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x20});
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x28});
+        BindCompute2(list, PROGRAM_COPY, SOURCE, DESTINATION, 4096);
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
+        rig.Run(1, std::move(list));
+
+        for (u32 i = 0; i < 6; ++i) {
+            INFO("word " << i);
+            REQUIRE(WordAt(rig.data, 0x1000 + i * 4) == 100 + i);
+            REQUIRE(WordAt(rig.data, 0x5000 + i * 4) == 101 + i);
+        }
+        REQUIRE(rig.context.Stats().ops_failed == 0);
+        CHECK(StatRow(rig.context, WITHOUT_WAIT) == 0);
+        CHECK(StatRow(rig.context, "dispatches after a dispatch with no barrier between (no game "
+                                   "barrier, no replay command; EDEN_NX2_TRY_DISPATCH_ORDER)") == 0);
+        barriers[ordered_by_barriers ? 1 : 0] =
+            StatRow(rig.context, "memory barriers recorded (ALL_COMMANDS, between replayed ops)");
+    }
+    CHECK(barriers[0] == barriers[1]);
 }
 
 TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open and stay exact",
@@ -3999,6 +4041,60 @@ TEST_CASE("NVN draw: pipeline reuse preserves changed vertex offsets", "[nvn][co
     REQUIRE(draw_column(4) == 1);
     REQUIRE(draw_column(0) == 3);
     REQUIRE(rig.context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("NVN draw: back-face culling keeps the same triangles for both window origins",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 PROGRAM_XY = 126;
+    constexpr u32 F32_MINUS_ONE = 0xbf800000;
+    VertexMirrorRig rig(*vulkan, false, false);
+    const std::array<Inst, 6> attribute_xy{{AldAttribute(0, 0x80), AldAttribute(1, 0x90),
+                                            AddImm(2, 255, 0), AddImm(3, 255, F32_ONE),
+                                            AstPositionWord, Exit}};
+    rig.context.CreateProgram(MakeVertexProgram(PROGRAM_XY, attribute_xy));
+    const std::array<u32, 12> triangles{
+        F32_MINUS_ONE, F32_MINUS_ONE, F32_ONE,       F32_MINUS_ONE, F32_MINUS_ONE, F32_ONE,
+        F32_MINUS_ONE, F32_MINUS_ONE, F32_MINUS_ONE, F32_ONE,       F32_ONE,       F32_MINUS_ONE};
+    for (u32 i = 0; i < triangles.size(); ++i) {
+        rig.SetVertex(i, triangles[i]);
+    }
+    const auto samples = [&](u32 first, u32 cull_face) {
+        std::vector<u64> list;
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_XY, 0x8000, 256);
+        const std::array<u32, 2> attributes{NVN_FORMAT_R32F, NVN_FORMAT_R32F | (4u << 8)};
+        Push(list, VC::Op::BindVertexAttribs, VC::BindVertexAttribsPayload{.first = 0, .count = 2},
+             {reinterpret_cast<const u8*>(attributes.data()), sizeof(attributes)});
+        const VC::VertexStreamState stream{.stride = 8, .divisor = 0};
+        Push(list, VC::Op::BindVertexStreams, VC::BindVertexStreamsPayload{.first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&stream), sizeof(stream)});
+        VertexMirrorRig::BindVertexBuffer(list, 0);
+        const u32 polygon =
+            VC::PolygonState::WithCullFace(VC::PolygonState::Defaults(), cull_face);
+        Push(list, VC::Op::BindState,
+             VC::BindStatePayload{.kind = static_cast<u32>(VC::StateKind::Polygon),
+                                  .size = sizeof(polygon)},
+             {reinterpret_cast<const u8*>(&polygon), sizeof(polygon)});
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw,
+             VC::DrawPayload{.mode = 4, .first = static_cast<s32>(first), .count = 3, .instance_count = 1});
+        return rig.SubmitAndCount(list, {PROGRAM_XY, 1, 2});
+    };
+    for (const u32 window_origin : {1u, 0u, 1u}) {
+        INFO("window origin " << window_origin);
+        rig.context.SetDeviceModes(window_origin, 1);
+        CHECK(samples(0, VC::STATE_FACE_NONE) > 0);
+        CHECK(samples(3, VC::STATE_FACE_NONE) > 0);
+        CHECK(samples(0, VC::STATE_FACE_BACK) > 0);
+        CHECK(samples(3, VC::STATE_FACE_BACK) == 0);
+        CHECK(samples(0, VC::STATE_FACE_FRONT) == 0);
+        CHECK(samples(3, VC::STATE_FACE_FRONT) > 0);
+    }
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    REQUIRE(rig.context.Stats().ops_unsupported == 0);
 }
 
 TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that sees guest writes",
