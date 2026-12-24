@@ -87,7 +87,7 @@ QImage TransparentStartupFrame(const QImage& source) {
 }
 
 LoadingScreen::LoadingScreen(QWidget* parent)
-    : QmlWidget(parent), previous_stage(VideoCore::LoadCallbackStage::Complete) {
+    : QmlPanel(parent), previous_stage(VideoCore::LoadCallbackStage::Complete) {
     setObjectName(QStringLiteral("loadingScreen"));
     setMinimumSize(Layout::MinimumSize::Width, Layout::MinimumSize::Height);
 

@@ -115,8 +115,7 @@ The updater, version manager and experimental build windows, the NUP and NX
 tools dialogs, the data manager, overlay, audio explorer, shader pre-compile,
 recommended settings, install, hotkey sequence and limited input dialogs and
 the boot loading screen are QML. Screens that live inside a widget window (the
-loading screen, the per-game recommended settings list) use `QmlWidget`, a
-`QQuickWidget` host that exposes `theme`, `host` and the `themeicon` provider.
+loading screen, the per-game recommended settings list) use `QmlPanel` too.
 Images built at runtime (game icons, NUP and NX icons) go through
 `ImageStoreProvider`, an in-memory image provider, with a `?r=N` revision in
 the URL so QML reloads them. Each port keeps the old C++ class name and public

@@ -169,7 +169,7 @@ void RecommendedSettingsModel::setAllChecked(bool checked) {
 
 RecommendedSettingsList::RecommendedSettingsList(const Settings::GamePreset& preset,
                                                  QWidget* parent)
-    : QmlWidget(parent), model{new RecommendedSettingsModel(preset, this)} {
+    : QmlPanel(parent), model{new RecommendedSettingsModel(preset, this)} {
     setObjectName(QStringLiteral("recommendedSettingsList"));
     connect(model, &RecommendedSettingsModel::selectionChanged, this,
             &RecommendedSettingsList::SelectionChanged);

@@ -7,6 +7,7 @@
 #include <QPalette>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QQuickWidget>
 #include <QVBoxLayout>
 
@@ -37,6 +38,14 @@ void QmlPanel::Expose(const QString& name, QObject* object) {
 
 void QmlPanel::LoadQml(const QUrl& source) {
     view->setSource(source);
+    if (QObject* root = view->rootObject()) {
+        const int width = root->property("implicitWidth").toInt();
+        const int height = root->property("implicitHeight").toInt();
+        if (width > 0 && height > 0) {
+            view->setMinimumSize(0, 0);
+            resize(width, height);
+        }
+    }
 }
 
 void QmlPanel::RefreshPalette() {

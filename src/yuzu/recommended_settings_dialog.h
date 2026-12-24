@@ -15,7 +15,7 @@
 #include <QVariantList>
 
 #include "yuzu/util/qml_dialog.h"
-#include "yuzu/util/qml_widget.h"
+#include "yuzu/util/qml_panel.h"
 
 class ControllerNavigation;
 
@@ -74,7 +74,7 @@ private:
     std::vector<Row> row_list;
 };
 
-class RecommendedSettingsList : public QmlWidget {
+class RecommendedSettingsList : public QmlPanel {
     Q_OBJECT
 
 public:

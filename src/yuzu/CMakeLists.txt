@@ -299,8 +299,6 @@ add_executable(yuzu
     util/qml_image_item.h
     util/qml_panel.cpp
     util/qml_panel.h
-    util/qml_widget.cpp
-    util/qml_widget.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
     util/title_bar.cpp

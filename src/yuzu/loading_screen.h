@@ -11,7 +11,7 @@
 #include <QString>
 #include <QtGlobal>
 
-#include "yuzu/util/qml_widget.h"
+#include "yuzu/util/qml_panel.h"
 
 #if !QT_CONFIG(movie)
 #define YUZU_QT_MOVIE_MISSING 1
@@ -31,7 +31,7 @@ class QByteArray;
 class QMovie;
 class QPropertyAnimation;
 
-class LoadingScreen : public QmlWidget {
+class LoadingScreen : public QmlPanel {
     Q_OBJECT
 
     Q_PROPERTY(QString titleText READ titleText NOTIFY contentChanged)
