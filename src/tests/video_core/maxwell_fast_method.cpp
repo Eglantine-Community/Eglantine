@@ -28,7 +28,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
-#include "video_core/renderer_null/null_rasterizer.h"
+#include "tests/video_core/null_rasterizer.h"
 
 namespace VideoCommon {
 

@@ -634,6 +634,10 @@ void PresentManager::CheckPresentationResult(VkResult result, const char* operat
 }
 
 void PresentManager::CopyToSwapchain(Frame* frame) {
+    if (!surface) {
+        DiscardFrame(frame);
+        return;
+    }
     bool recreate = surface_needs_recreation || swapchain.NeedsRecreation() ||
                     swapchain.GetWidth() != frame->width || swapchain.GetHeight() != frame->height;
     VkResult retry_result = VK_SUCCESS;
