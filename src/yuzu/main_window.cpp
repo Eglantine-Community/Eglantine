@@ -695,7 +695,7 @@ void MainWindow::ShowQuickStart() {
 
     QuickStartSetup setup;
     setup.version = QString::fromStdString(Common::BuildDisplayName());
-    setup.emulators = [this] {
+    setup.emulators = [] {
         QList<QuickStartEmulator> found;
         for (std::size_t i = 0; i < legacy_emus.size(); ++i) {
             const Emulator& emu = legacy_emus[i];
@@ -739,7 +739,7 @@ void MainWindow::ShowQuickStart() {
         connect(thread, &QThread::finished, thread, &QObject::deleteLater);
         thread->start();
     };
-    setup.game_folders = [this] {
+    setup.game_folders = [] {
         QList<QuickStartFolder> folders;
         for (const auto& game_dir : UISettings::values.game_dirs) {
             QuickStartFolder folder;
@@ -904,7 +904,7 @@ void MainWindow::ShowQuickStart() {
         }
         return matched;
     };
-    setup.profile_name = [this] {
+    setup.profile_name = [] {
         auto& manager = QtCommon::system->GetProfileManager();
         const auto user = manager.GetUser(Settings::values.current_user.GetValue());
         if (!user) {
@@ -918,7 +918,7 @@ void MainWindow::ShowQuickStart() {
             reinterpret_cast<const char*>(profile.username.data()), profile.username.size()));
     };
     setup.keys_present = [] { return ContentManager::AreKeysPresent(); };
-    setup.firmware_version = [this] {
+    setup.firmware_version = [] {
         if (!FirmwareManager::CheckFirmwarePresence(*QtCommon::system)) {
             return QString{};
         }
