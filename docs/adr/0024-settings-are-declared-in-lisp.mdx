@@ -26,6 +26,11 @@ Declaration order is member order, and member order is the order settings
 register with their `Linkage`, so non-setting members are declared in the same
 file with `defmember`.
 
+`settings.lisp` also declares the setting enums (`defenum`), the categories with
+their INI section names (`defcategory`), and the restart and specialization
+enums (`defplainenum`). The same generator writes them to `settings_enums.inc`,
+`settings_categories.inc` and `settings_sections.inc`.
+
 ## Consequences
 
 - Python 3 is needed to configure the build.

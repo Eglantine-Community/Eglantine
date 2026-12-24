@@ -7,6 +7,148 @@
 
 (defsettings :namespace "")
 
+(defcategory "Android" :section "Android")
+(defcategory "Audio" :section "Audio")
+(defcategory "Core" :section "Core")
+(defcategory "Cpu" :section "Cpu")
+(defcategory "Overlay" :section "Overlay")
+(defcategory "Renderer" :section "Renderer")
+(defcategory "RendererAdvanced" :section "Renderer")
+(defcategory "RendererHacks" :section "Renderer")
+(defcategory "RendererExtensions" :section "Renderer")
+(defcategory "RendererDebug" :section "Renderer")
+(defcategory "System" :section "System")
+(defcategory "SystemAudio" :section "System")
+(defcategory "DataStorage" :section "Data Storage")
+(defcategory "Debugging" :section "Debugging")
+(defcategory "DebuggingGraphics" :section "Debugging")
+(defcategory "GpuDriver" :section "GpuDriver")
+(defcategory "Miscellaneous" :section "Miscellaneous")
+(defcategory "Network" :section "Network")
+(defcategory "WebService" :section "WebService")
+(defcategory "AddOns" :section "DisabledAddOns")
+(defcategory "Controls" :section "Controls")
+(defcategory "Ui" :section "UI")
+(defcategory "UiAudio" :section "UiAudio")
+(defcategory "UiGeneral" :section "UI")
+(defcategory "UiLayout" :section "UILayout")
+(defcategory "UiGameList" :section "UIGameList")
+(defcategory "Screenshots" :section "Screenshots")
+(defcategory "Shortcuts" :section "Shortcuts")
+(defcategory "Multiplayer" :section "Multiplayer")
+(defcategory "Services" :section "Services")
+(defcategory "Paths" :section "Paths")
+(defcategory "LibraryApplet" :section "LibraryApplet")
+(defcategory "RendererMemory" :section "Renderer")
+
+(defplainenum "RestartRequirement" (:underlying "u8" :scoped t)
+  "None" "Game" "Emulator")
+
+(defplainenum "Specialization" (:underlying "u8" :scoped nil)
+  ("Default" :value 0) "Time" "Hex" "List" "RuntimeList" "Scalar" "Countable" "Paired" "Radio"
+  ("Percentage" :value (cxx "(1 << SpecializationAttributeOffset)")))
+
+(defenum "AudioEngine" ("Auto" :name "auto") ("Cubeb" :name "cubeb") ("Sdl3" :name "sdl3")
+  ("Null" :name "null"))
+
+(defenum "AudioMode" "Mono" "Stereo" "Surround")
+
+(defenum "Language" "Japanese" "EnglishAmerican" "French" "German" "Italian" "Spanish" "Chinese"
+  "Korean" "Dutch" "Portuguese" "Russian" "Taiwanese" "EnglishBritish" "FrenchCanadian"
+  "SpanishLatin" "ChineseSimplified" "ChineseTraditional" "PortugueseBrazilian" "Polish" "Thai")
+
+(defenum "Region" "Japan" "Usa" "Europe" "Australia" "China" "Korea" "Taiwan")
+
+(defenum "TimeZone" "Auto" "Default" "Cet" "Cst6Cdt" "Cuba" "Eet" "Egypt" "Eire" "Est" "Est5Edt"
+  "Gb" "GbEire" "Gmt" "GmtPlusZero" "GmtMinusZero" "GmtZero" "Greenwich" "Hongkong" "Hst" "Iceland"
+  "Iran" "Israel" "Jamaica" "Japan" "Kwajalein" "Libya" "Met" "Mst" "Mst7Mdt" "Navajo" "Nz"
+  "NzChat" "Poland" "Portugal" "Prc" "Pst8Pdt" "Roc" "Rok" "Singapore" "Turkey" "Uct" "Universal"
+  "Utc" "WSu" "Wet" "Zulu")
+
+(defenum "AnisotropyMode" "Automatic" "Default" "X2" "X4" "X8" "X16")
+
+(defenum "AstcDecodeMode" "Cpu" "Gpu" "CpuAsynchronous")
+
+(defenum "AstcRecompression" "Uncompressed" "Bc1" "Bc3")
+
+(defenum "FramePacingMode" "Target_Auto" "Target_30" "Target_60" "Target_90" "Target_120")
+
+(defenum "VSyncMode" "Immediate" "Mailbox" "Fifo" "FifoRelaxed")
+
+(defenum "VramUsageMode" "Conservative" "Aggressive")
+
+(defenum "RendererBackend" "OpenGL_GLSL" "Vulkan" "Null" "OpenGL_GLASM" "OpenGL_SPIRV")
+
+(defenum "GpuAccuracy" "Low" "High")
+
+(defenum "DmaAccuracy" "Default" "Unsafe" "Safe")
+
+(defenum "GpuFenceBehavior" "Default" "Immediate" "Balanced" "Accurate")
+
+(defenum "CpuBackend" ("Nce" :value 1) ("ScarletNx" :value 2))
+
+(defenum "CpuClock" "Normal" "Boost" "Overclock")
+
+(defenum "MemoryLayout" "Memory_4Gb" "Memory_6Gb" "Memory_8Gb" "Memory_10Gb" "Memory_12Gb")
+
+(defenum "ConfirmStop" "Ask_Always" "Ask_Based_On_Game" "Ask_Never")
+
+(defenum "FullscreenMode" "Borderless" "Exclusive")
+
+(defenum "NvdecEmulation" "Off" "Cpu" "Gpu")
+
+(defenum "ResolutionSetup" "Res1_4X" "Res1_2X" "Res3_4X" "Res1X" "Res5_4X" "Res3_2X" "Res2X"
+  "Res3X" "Res4X" "Res5X" "Res6X" "Res7X" "Res8X")
+
+(defenum "Nx2RenderTarget" "Legacy" "Target720p" "Target1080p" "Target1440p" "Target2160p")
+
+(defenum "ScalingFilter" "NearestNeighbor" "Bilinear" "Bicubic" "Gaussian" "Lanczos" "ScaleForce"
+  "Fsr" "Area" "ZeroTangent" "BSpline" "Mitchell" "Spline1" "Mmpx" "Sgsr" "SgsrEdge" "Fsr3")
+
+(defenum "AntiAliasing" "None" "Fxaa" "Smaa")
+
+(defenum "DlssQuality" "Performance" "Balanced" "Quality" "DLAA")
+
+(defenum "AspectRatio" "R16_9" "R4_3" "R21_9" "R16_10" "Stretch")
+
+(defenum "ConsoleMode" "Handheld" "Docked")
+
+(defenum "AppletMode" "HLE" "LLE" "Disabled")
+
+(defenum "SpirvOptimizeMode" "Never" "OnLoad" "Always")
+
+(defenum "GpuClock" "Normal" "Boost" "Overclock")
+
+(defenum "GpuUnswizzleSize" "VerySmall" "Small" "Normal" "Large" "VeryLarge")
+
+(defenum "GpuUnswizzle" "VeryLow" "Low" "Normal" "Medium" "High")
+
+(defenum "GpuUnswizzleChunk" "VeryLow" "Low" "Normal" "Medium" "High")
+
+(defenum "TemperatureUnits" "Celsius" "Fahrenheit")
+
+(defenum "ExtendedDynamicState" "Disabled" "EDS1" "EDS2" "EDS3")
+
+(defenum "GpuLogLevel" "Off" "Errors" "Standard" "Verbose" "All")
+
+(defenum "GameListMode" "TreeView" "GridView" "CarouselView")
+
+(defenum "SpeedMode" "Standard" "Turbo" "Slow")
+
+(defenum "FrameGenType" "Lsfg" "Fsr3")
+
+(defenum "GraphicsPath" "Hle" "Emulated")
+
+(defenum "Upscaler" "Auto" "Game" "Fsr" "Bilinear" "Dlss" "Dlaa")
+
+(defenum "ColdHintMode" "Off" "WhenRamIsLow" "Always")
+
+(defenum "MeshShaderMode" "Auto" "Native" "ComputeFallback")
+
+(defenum "UpdateChannel" "Unset" "Stable" "ReleaseCandidate" "Daily")
+
+(defenum "UpdateVariant" "Auto" "Standard" "Pgo")
+
 (defmember "Linkage linkage{}")
 
 (defswitchable "cabinet_applet_mode" :type "AppletMode"

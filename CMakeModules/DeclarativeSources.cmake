@@ -14,7 +14,7 @@ endfunction()
 
 function(generate_settings source output)
     generate_declarative("${DECLARATIVE_CODEGEN_DIR}/settings.py"
-        "${PROJECT_SOURCE_DIR}/${source}" "${DECLARATIVE_GENERATED_DIR}/${output}")
+        "${PROJECT_SOURCE_DIR}/${source}" "${DECLARATIVE_GENERATED_DIR}/${output}" ${ARGN})
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${PROJECT_SOURCE_DIR}/${source}")
 endfunction()
@@ -23,7 +23,8 @@ file(GLOB declarative_codegen CONFIGURE_DEPENDS "${DECLARATIVE_CODEGEN_DIR}/*.py
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${declarative_codegen})
 
-generate_settings(src/common/settings.lisp common/settings_values.inc)
+generate_settings(src/common/settings.lisp common/settings_values.inc
+    --declarations "${DECLARATIVE_GENERATED_DIR}/common")
 generate_settings(src/qt_common/config/uisettings.lisp qt_common/config/uisettings_values.inc)
 generate_settings(src/android/app/src/main/jni/android_settings.lisp android_settings_values.inc)
 

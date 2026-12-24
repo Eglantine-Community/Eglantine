@@ -298,69 +298,7 @@ float Volume() {
 }
 
 const char* TranslateCategory(Category category) {
-    switch (category) {
-    case Category::Android:
-        return "Android";
-    case Category::Audio:
-        return "Audio";
-    case Category::Core:
-        return "Core";
-    case Category::Cpu:
-        return "Cpu";
-    case Category::Overlay:
-        return "Overlay";
-    case Category::Renderer:
-    case Category::RendererAdvanced:
-    case Category::RendererHacks:
-    case Category::RendererDebug:
-    case Category::RendererExtensions:
-    case Category::RendererMemory:
-        return "Renderer";
-    case Category::System:
-    case Category::SystemAudio:
-        return "System";
-    case Category::DataStorage:
-        return "Data Storage";
-    case Category::Debugging:
-    case Category::DebuggingGraphics:
-        return "Debugging";
-    case Category::GpuDriver:
-        return "GpuDriver";
-    case Category::LibraryApplet:
-        return "LibraryApplet";
-    case Category::Miscellaneous:
-        return "Miscellaneous";
-    case Category::Network:
-        return "Network";
-    case Category::WebService:
-        return "WebService";
-    case Category::AddOns:
-        return "DisabledAddOns";
-    case Category::Controls:
-        return "Controls";
-    case Category::Ui:
-    case Category::UiGeneral:
-        return "UI";
-    case Category::UiAudio:
-        return "UiAudio";
-    case Category::UiLayout:
-        return "UILayout";
-    case Category::UiGameList:
-        return "UIGameList";
-    case Category::Screenshots:
-        return "Screenshots";
-    case Category::Shortcuts:
-        return "Shortcuts";
-    case Category::Multiplayer:
-        return "Multiplayer";
-    case Category::Services:
-        return "Services";
-    case Category::Paths:
-        return "Paths";
-    case Category::MaxEnum:
-        break;
-    }
-    return "Miscellaneous";
+#include "common/settings_sections.inc"
 }
 
 void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info) {
