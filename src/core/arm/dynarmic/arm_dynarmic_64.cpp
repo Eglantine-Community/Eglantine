@@ -19,6 +19,7 @@
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_64.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/arm/dynarmic/jit_block_journal.h"
 #include "core/arm/dynarmic/nvn_scalar_svc.h"
 #include "core/core_timing.h"
 #include "core/debugger/det_log.h"
@@ -479,16 +480,87 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
 HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
     m_running_thread = thread;
     m_jit->ClearExclusiveState();
+    const auto run = [this, thread] {
 #if defined(ARCHITECTURE_x86_64)
-    const bool use_scalar_svc =
-        m_uses_wall_clock && !m_cb->m_debugger_enabled && m_cb->m_process->IsSwitch2();
-    m_scalar_thread = use_scalar_svc ? thread : nullptr;
-    const auto reason = m_jit->Run();
-    m_scalar_thread = nullptr;
-    return TranslateHaltReason(reason);
+        const bool use_scalar_svc =
+            m_uses_wall_clock && !m_cb->m_debugger_enabled && m_cb->m_process->IsSwitch2();
+        m_scalar_thread = use_scalar_svc ? thread : nullptr;
+        const auto reason = m_jit->Run();
+        m_scalar_thread = nullptr;
+        return reason;
 #else
-    return TranslateHaltReason(m_jit->Run());
+        return m_jit->Run();
 #endif
+    };
+    if (m_gate == nullptr) {
+        return TranslateHaltReason(run());
+    }
+    while (true) {
+        while (m_gate->stalls.load(std::memory_order_acquire) != 0) {
+#if defined(__x86_64__) || defined(_M_X64)
+            _mm_pause();
+#endif
+        }
+        const Dynarmic::HaltReason hr = run();
+        if (hr != StallHalt) {
+            return TranslateHaltReason(hr & ~StallHalt);
+        }
+    }
+}
+
+void DynarmicCallbacks64::CompileBegin() {
+    StallGate* gate = m_parent.m_gate;
+    if (gate == nullptr) {
+        return;
+    }
+    gate->stalls.fetch_add(1, std::memory_order_acq_rel);
+    for (std::size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
+        if (core != m_parent.m_core_index) {
+            if (auto* arm = m_process->GetArmInterface(core)) {
+                arm->RequestStallHalt();
+            }
+        }
+    }
+}
+
+void DynarmicCallbacks64::CompileEnd() {
+    if (StallGate* gate = m_parent.m_gate) {
+        gate->stalls.fetch_sub(1, std::memory_order_acq_rel);
+    }
+}
+
+void DynarmicCallbacks64::BlockCompiled(u64 descriptor) {
+    if (JitBlockJournal* journal = m_parent.m_journal.get()) {
+        const u64 pc = descriptor & ((u64{1} << 56) - 1);
+        if (const auto word = MemoryReadCode(pc)) {
+            journal->Note(descriptor, *word);
+        }
+    }
+}
+
+bool ArmDynarmic64::CompileAhead() {
+    if (m_journal == nullptr) {
+        return false;
+    }
+    const auto block = m_journal->Next(m_journal_cursor);
+    if (!block) {
+        return false;
+    }
+    const auto word = m_cb->MemoryReadCode(block->descriptor & ((u64{1} << 56) - 1));
+    if (word != block->first_word) {
+        return true;
+    }
+    if (!m_jit->CompileAhead(block->descriptor)) {
+        --m_journal_cursor;
+        return false;
+    }
+    return true;
+}
+
+void ArmDynarmic64::RequestStallHalt() {
+    if (m_gate != nullptr) {
+        m_jit->HaltExecution(StallHalt);
+    }
 }
 
 HaltReason ArmDynarmic64::StepThread(Kernel::KThread* thread) {
@@ -525,11 +597,16 @@ void ArmDynarmic64::RewindBreakpointInstruction() {
     this->SetContext(m_breakpoint_context);
 }
 
-ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process, DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index)
+ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process, DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index,
+                             std::shared_ptr<JitBlockJournal> journal)
     : ArmInterface{uses_wall_clock}, m_system{system}, m_exclusive_monitor{exclusive_monitor}
     , m_cb(std::make_optional<DynarmicCallbacks64>(*this, process))
     , m_core_index{core_index}
+    , m_journal{std::move(journal)}
 {
+    if (uses_wall_clock && process->IsApplication()) {
+        m_gate = &process->GetStallGate();
+    }
     auto& page_table = process->GetPageTable().GetBasePageTable();
     auto& page_table_impl = page_table.GetImpl();
     if (!MakeJit(&page_table_impl, page_table.GetAddressSpaceWidth())) {

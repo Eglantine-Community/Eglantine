@@ -159,7 +159,7 @@ else()
         $<$<CXX_COMPILER_ID:Clang>:-fsized-deallocation>)
 endif()
 
-if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+if (NOT MSVC)
     target_compile_options(hid_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
 endif()
 

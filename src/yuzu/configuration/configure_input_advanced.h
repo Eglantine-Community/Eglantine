@@ -1,83 +1,83 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
 #include <array>
-#include <memory>
-#include <QWidget>
 
-class QCheckBox;
-class QColor;
-class QComboBox;
-class QKeySequenceEdit;
-class QPushButton;
-class QSlider;
-class QSpinBox;
+#include <QColor>
+#include <QVariantList>
+#include <QVariantMap>
 
-namespace Ui {
-class ConfigureInputAdvanced;
-}
+#include "yuzu/configuration/qml_tab.h"
 
 namespace Core::HID {
 class HIDCore;
 }
 
-class ConfigureInputAdvanced : public QWidget {
+class ConfigureInputAdvanced : public ConfigurationShared::QmlTab {
     Q_OBJECT
+
+    Q_PROPERTY(QVariantList playerColors READ playerColors NOTIFY playerColorsChanged)
+    Q_PROPERTY(QVariantMap options READ options NOTIFY optionsChanged)
+    Q_PROPERTY(bool cameraAvailable READ cameraAvailable CONSTANT)
+    Q_PROPERTY(bool isWindows READ isWindows CONSTANT)
+    Q_PROPERTY(bool sw2Available READ sw2Available CONSTANT)
+    Q_PROPERTY(QVariantMap sw2Settings READ sw2Settings NOTIFY sw2SettingsChanged)
 
 public:
     explicit ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QWidget* parent = nullptr);
     ~ConfigureInputAdvanced() override;
 
-    void ApplyConfiguration();
+    void ApplyConfiguration() override;
+    void SetConfiguration() override {}
     void ReloadSwitch2Controls();
+
+    [[nodiscard]] QVariantList playerColors() const;
+    [[nodiscard]] QVariantMap options() const {
+        return options_;
+    }
+    [[nodiscard]] bool cameraAvailable() const;
+    [[nodiscard]] bool isWindows() const;
+    [[nodiscard]] bool sw2Available() const;
+    [[nodiscard]] QVariantMap sw2Settings() const {
+        return sw2_settings_;
+    }
+
+    Q_INVOKABLE void chooseColor(int player_index, int button_index);
+    Q_INVOKABLE void setOption(const QString& key, bool value);
+    Q_INVOKABLE void setSw2Int(const QString& key, int value);
+    Q_INVOKABLE void setSw2Bool(const QString& key, bool value);
+    Q_INVOKABLE void openDebugControllerDialog();
+    Q_INVOKABLE void openTouchscreenConfigDialog();
+    Q_INVOKABLE void openMotionTouchConfigDialog();
+    Q_INVOKABLE void openRingControllerDialog();
+    Q_INVOKABLE void openCameraDialog();
+    Q_INVOKABLE void openSwitch2ConfigDialog();
 
 signals:
     void CallDebugControllerDialog();
-    void CallMouseConfigDialog();
     void CallTouchscreenConfigDialog();
     void CallMotionTouchConfigDialog();
     void CallRingControllerDialog();
     void CallCameraDialog();
     void CallSwitch2ConfigDialog();
+    void playerColorsChanged();
+    void optionsChanged();
+    void sw2SettingsChanged();
 
 private:
-    void changeEvent(QEvent* event) override;
-    void RetranslateUI();
-    void UpdateUIEnabled();
-
-    void OnControllerButtonClick(std::size_t player_idx, std::size_t button_idx);
-
     void LoadConfiguration();
 
-    std::unique_ptr<Ui::ConfigureInputAdvanced> ui;
-
     std::array<std::array<QColor, 4>, 8> controllers_colors;
-    std::array<std::array<QPushButton*, 4>, 8> controllers_color_buttons;
-    QComboBox* sw2_scan_mode_combo{};
-    QComboBox* sw2_pc_cursor_mode_combo{};
-    QCheckBox* sw2_pc_click_map_check{};
-    QCheckBox* sw2_pc_wasd_check{};
-    QKeySequenceEdit* sw2_wasd_up_edit{};
-    QKeySequenceEdit* sw2_wasd_down_edit{};
-    QKeySequenceEdit* sw2_wasd_left_edit{};
-    QKeySequenceEdit* sw2_wasd_right_edit{};
-    QSlider* sw2_mouse_sens_slider{};
-    QSpinBox* sw2_mouse_sens_spin{};
-    QSlider* sw2_liftoff_slider{};
-    QSpinBox* sw2_liftoff_spin{};
-    QCheckBox* sw2_smoothing_1000hz_check{};
-    QComboBox* sw2_stabilizer_combo{};
-    QComboBox* sw2_gyro_mode_combo{};
-    QCheckBox* sw2_horizon_lock_check{};
-    QCheckBox* sw2_djg_check{};
-    QSlider* sw2_weak_boost_slider{};
-    QSpinBox* sw2_weak_boost_spin{};
-    QSlider* sw2_jc2_strength_slider{};
-    QSpinBox* sw2_jc2_strength_spin{};
-    QSlider* sw2_pro2_strength_slider{};
-    QSpinBox* sw2_pro2_strength_spin{};
+    QVariantMap options_;
+    QVariantMap sw2_settings_;
 
     Core::HID::HIDCore& hid_core;
 };
