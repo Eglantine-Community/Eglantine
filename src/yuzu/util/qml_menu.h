@@ -122,6 +122,7 @@ public:
         return native_;
     }
     [[nodiscard]] QList<QAction*> actions() const;
+    void setVisible(bool visible) override;
 
     [[nodiscard]] QVariantList menus() const;
     [[nodiscard]] int openIndex() const {
@@ -136,8 +137,6 @@ signals:
     void menusChanged();
     void openIndexChanged();
     void hovered(QAction* action);
-
-    void setVisible(bool visible) override;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
