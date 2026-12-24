@@ -87,24 +87,8 @@ add_library(audio_core STATIC
     renderer/command/effect/multi_tap_biquad_filter.h
     renderer/command/effect/reverb.cpp
     renderer/command/effect/reverb.h
-    renderer/command/mix/clear_mix.cpp
-    renderer/command/mix/clear_mix.h
-    renderer/command/mix/copy_mix.cpp
-    renderer/command/mix/copy_mix.h
-    renderer/command/mix/depop_for_mix_buffers.cpp
-    renderer/command/mix/depop_for_mix_buffers.h
-    renderer/command/mix/depop_prepare.cpp
-    renderer/command/mix/depop_prepare.h
-    renderer/command/mix/mix.cpp
-    renderer/command/mix/mix.h
-    renderer/command/mix/mix_ramp.cpp
-    renderer/command/mix/mix_ramp.h
-    renderer/command/mix/mix_ramp_grouped.cpp
-    renderer/command/mix/mix_ramp_grouped.h
-    renderer/command/mix/volume.cpp
-    renderer/command/mix/volume.h
-    renderer/command/mix/volume_ramp.cpp
-    renderer/command/mix/volume_ramp.h
+    renderer/command/mix.cpp
+    renderer/command/mix.h
     renderer/command/performance/performance.cpp
     renderer/command/performance/performance.h
     renderer/command/resample/downmix_6ch_to_2ch.cpp
