@@ -2986,7 +2986,9 @@ void Recorder::UploadStorage(Storage& s) {
             if (exception.GetResult() != VK_ERROR_OUT_OF_DEVICE_MEMORY) {
                 throw;
             }
-            if (std::exchange(s.contents_valid, false)) {
+            if (gpu_levels != 0) {
+                s.force_upload = true;
+            } else if (std::exchange(s.contents_valid, false)) {
                 impl.NoteBindlessStorageChanged(s);
             }
             LogOnce(fmt::format("storage staging ({}x{}x{}, format {:#x}, {} bytes) failed: {}",
