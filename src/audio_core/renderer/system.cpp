@@ -131,6 +131,7 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
     process_handle = process_handle_;
     applet_resource_user_id = applet_resource_user_id_;
     session_id = session_id_;
+    audio_renderer.DiscardCommands(session_id, false);
 
     sample_rate = params.sample_rate;
     sample_count = params.sample_count;
@@ -144,8 +145,14 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
     process_handle->GetMemory().ZeroBlock(transfer_memory->GetSourceAddress(),
                                           transfer_memory_size);
 
-    workbuffer = std::make_unique<u8[]>(transfer_memory_size);
+    init_params = params;
     workbuffer_size = transfer_memory_size;
+    return InitializeWorkbuffer();
+}
+
+Result System::InitializeWorkbuffer() {
+    const AudioRendererParameterInternal& params = init_params;
+    workbuffer = std::make_unique<u8[]>(workbuffer_size);
 
     PoolMapper pool_mapper(process_handle, false);
     pool_mapper.InitializeSystemPool(memory_pool_info, workbuffer.get(), workbuffer_size);
@@ -449,6 +456,24 @@ void System::Stop() {
             LOG_WARNING(Service_Audio, "Timed out waiting for the renderer to terminate");
         }
     }
+}
+
+Result System::ResetForSaveState() {
+    std::scoped_lock l{lock};
+    audio_renderer.DiscardCommands(session_id, true);
+    if (retired_workbuffer == nullptr) {
+        retired_workbuffer = std::move(workbuffer);
+    }
+    PoolMapper pool_mapper(process_handle, false);
+    pool_mapper.Unmap(memory_pool_info);
+    behavior = {};
+    behavior.SetUserLibRevision(init_params.revision);
+    pending_mixes.clear();
+    adsp_behind = false;
+    render_start_tick = 0;
+    state = State::Stopped;
+    active = false;
+    return InitializeWorkbuffer();
 }
 
 std::vector<u8> System::CaptureRoutingForSaveState() {
@@ -808,6 +833,12 @@ bool System::IsActive() const {
 
 void System::SendCommandToDsp() {
     std::scoped_lock l{lock};
+
+    if (retired_workbuffer != nullptr) {
+        audio_renderer.ClearRemainCommandCount(session_id);
+        audio_renderer.DiscardCommands(session_id, false);
+        retired_workbuffer.reset();
+    }
 
     if (initialized) {
         if (active) {

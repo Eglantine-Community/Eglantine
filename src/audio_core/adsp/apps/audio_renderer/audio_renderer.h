@@ -68,6 +68,7 @@ public:
                           bool reset) noexcept;
     u32 GetRemainCommandCount(s32 session_id) const noexcept;
     void ClearRemainCommandCount(s32 session_id) noexcept;
+    void DiscardCommands(s32 session_id, bool discard) noexcept;
     u64 GetRenderingStartTick(s32 session_id) const noexcept;
 
 private:
@@ -83,6 +84,7 @@ private:
     std::jthread main_thread{};
     std::atomic<bool> running{};
     std::array<CommandBuffer, MaxRendererSessions> command_buffers{};
+    std::array<std::atomic<bool>, MaxRendererSessions> discard_commands{};
     std::array<CommandListProcessor, MaxRendererSessions> command_list_processors{};
     std::array<Sink::SinkStream*, MaxRendererSessions> streams{};
     u64 signalled_tick{0};
