@@ -82,8 +82,6 @@ enum class DumpRomFSTarget;
 class GameListPlaceholder;
 struct QuickStartResult;
 
-struct QuickStartResult;
-
 class QtAmiiboSettingsDialog;
 class QtControllerSelectorDialog;
 class QtProfileSelectionDialog;
@@ -419,7 +417,6 @@ private slots:
     void OnInstallFirmwareFromZIP();
     void OnInstallDecryptionKeys();
     void OnAbout();
-    void OnQuickStart();
     void OnEdenDependencies();
     void OnDataDialog();
     void OnToggleFilterBar();
@@ -476,10 +473,7 @@ private slots:
 
 private:
     void OpenConfigureDialog(bool select_profiles);
-    void ShowQuickStart();
     void ReloadAfterImport();
-    void ApplyQuickStartResult(const QuickStartResult& result);
-    void ApplyQuickStartController(const QString& device_id);
     void RestartEmulator();
     bool LaunchRestartedInstance();
     bool PrepareNxWrite();
