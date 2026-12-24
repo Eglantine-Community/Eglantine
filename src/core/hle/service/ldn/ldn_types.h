@@ -12,6 +12,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "network/network.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::LDN {
 
@@ -195,14 +196,14 @@ struct Ssid {
 static_assert(sizeof(Ssid) == 0x22, "Ssid is an invalid size");
 
 using Ipv4Address = std::array<u8, 4>;
-static_assert(sizeof(Ipv4Address) == 0x4, "Ipv4Address is an invalid size");
+XSPE_LAYOUT(Ipv4Address, Service::Xspe::nn::ldn::Ipv4Address);
 
 struct MacAddress {
     std::array<u8, 6> raw;
 
     friend bool operator==(const MacAddress& lhs, const MacAddress& rhs) = default;
 };
-static_assert(sizeof(MacAddress) == 0x6, "MacAddress is an invalid size");
+XSPE_LAYOUT(MacAddress, Service::Xspe::nn::ldn::MacAddress);
 
 struct MACAddressHash {
     size_t operator()(const MacAddress& address) const {
@@ -220,7 +221,7 @@ struct ScanFilter {
     INSERT_PADDING_BYTES(0x10);
     ScanFilterFlag flag;
 };
-static_assert(sizeof(ScanFilter) == 0x60, "ScanFilter is an invalid size");
+XSPE_LAYOUT(ScanFilter, Service::Xspe::nn::ldn::ScanFilter);
 
 struct CommonNetworkInfo {
     MacAddress bssid;
@@ -297,7 +298,7 @@ struct SecurityParameter {
     std::array<u8, 0x10> data;
     SessionId session_id;
 };
-static_assert(sizeof(SecurityParameter) == 0x20, "SecurityParameter is an invalid size");
+XSPE_LAYOUT(SecurityParameter, Service::Xspe::nn::ldn::SecurityParameter);
 
 struct NetworkConfig {
     IntentId intent_id;
@@ -307,7 +308,7 @@ struct NetworkConfig {
     u16 local_communication_version;
     INSERT_PADDING_BYTES(0xA);
 };
-static_assert(sizeof(NetworkConfig) == 0x20, "NetworkConfig is an invalid size");
+XSPE_LAYOUT(NetworkConfig, Service::Xspe::nn::ldn::NetworkConfig);
 
 struct AddressEntry {
     Ipv4Address ipv4_address;
@@ -331,7 +332,7 @@ struct CreateNetworkConfig {
     INSERT_PADDING_BYTES(0x4);
     NetworkConfig network_config;
 };
-static_assert(sizeof(CreateNetworkConfig) == 0x98, "CreateNetworkConfig is an invalid size");
+XSPE_LAYOUT(CreateNetworkConfig, Service::Xspe::nn::ldn::CreateNetworkConfig);
 
 #pragma pack(push, 4)
 struct CreateNetworkConfigPrivate {
@@ -342,8 +343,7 @@ struct CreateNetworkConfigPrivate {
     NetworkConfig network_config;
 };
 #pragma pack(pop)
-static_assert(sizeof(CreateNetworkConfigPrivate) == 0xB8,
-              "CreateNetworkConfigPrivate is an invalid size");
+XSPE_LAYOUT(CreateNetworkConfigPrivate, Service::Xspe::nn::ldn::CreateNetworkConfigPrivate);
 
 struct ConnectNetworkData {
     SecurityConfig security_config;
@@ -351,6 +351,6 @@ struct ConnectNetworkData {
     s32 local_communication_version;
     ConnectOption option;
 };
-static_assert(sizeof(ConnectNetworkData) == 0x7c, "ConnectNetworkData is an invalid size");
+XSPE_LAYOUT(ConnectNetworkData, Service::Xspe::nn::ldn::ConnectNetworkData);
 
 }

@@ -10,6 +10,7 @@
 #include "core/hle/service/am/am_types.h"
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/service.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace FileSys {
 enum class StorageId : u8;
@@ -29,7 +30,7 @@ struct LibraryAppletInfo {
     AppletId applet_id;
     LibraryAppletMode library_applet_mode;
 };
-static_assert(sizeof(LibraryAppletInfo) == 0x8, "LibraryAppletInfo has incorrect size.");
+XSPE_LAYOUT(LibraryAppletInfo, Service::Xspe::nn::am::service::LibraryAppletInfo);
 
 struct ErrorCode {
     u32 category;

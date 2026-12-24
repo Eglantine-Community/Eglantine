@@ -21,3 +21,5 @@ To add a command or an interface that xspe does not declare, edit `src/core/hle/
 ```
 
 Binding a number that no declaration names asserts when the service is created.
+
+For a structure that xspe declares as a type, write `XSPE_LAYOUT(MyType, Service::Xspe::nn::example::MyType);` from `core/hle/service/xspe/types.h` rather than a size literal.

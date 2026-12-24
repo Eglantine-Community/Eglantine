@@ -55,6 +55,17 @@ def collect(directories):
     return interfaces
 
 
+def collect_types(directories):
+    types = {}
+    for directory in directories:
+        for source in sorted(Path(directory).rglob("*.lisp")):
+            for form in read_file(source):
+                if isinstance(form, list) and form and form[0] == "defipc-type":
+                    if types.setdefault(form[1], form[2]) != form[2]:
+                        raise ValueError(f"{source}: {form[1]} is declared twice with two layouts")
+    return types
+
+
 PLACEHOLDER = re.compile(r"Cmd\d+\Z")
 
 

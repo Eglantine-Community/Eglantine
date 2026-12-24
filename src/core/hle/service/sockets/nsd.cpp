@@ -12,6 +12,7 @@
 #include "core/hle/service/xspe/nsd.h"
 
 #include "common/string_util.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::Sockets {
 
@@ -28,7 +29,7 @@ enum class ServerEnvironmentType : u8 {
 struct EnvironmentIdentifier {
     std::array<u8, 8> identifier;
 };
-static_assert(sizeof(EnvironmentIdentifier) == 0x8);
+XSPE_LAYOUT(EnvironmentIdentifier, Service::Xspe::nn::nsd::EnvironmentIdentifier);
 
 NSD::NSD(Core::System& system_, const char* name) : ServiceFramework{system_, name} {
     // clang-format off

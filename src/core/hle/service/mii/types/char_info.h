@@ -7,6 +7,7 @@
 #pragma once
 
 #include "core/hle/service/mii/mii_types.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::Mii {
 class StoreData;
@@ -126,7 +127,7 @@ private:
     u8 mole_y{};
     u8 padding{};
 };
-static_assert(sizeof(CharInfo) == 0x58, "CharInfo has incorrect size.");
+XSPE_LAYOUT(CharInfo, Service::Xspe::nn::mii::CharInfo);
 static_assert(std::has_unique_object_representations_v<CharInfo>,
               "All bits of CharInfo must contribute to its value.");
 

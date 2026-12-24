@@ -26,9 +26,13 @@ in the same syntax. The overlay can add interfaces and commands, and can name a
 command that xspe only numbers (`Cmd27`). The generator rejects any other
 redeclaration, so an entry has to be removed once xspe gains it.
 
-Argument and reply layouts still come from the C++ handler signatures. xspe's
-data types give only a size and an alignment, so Eglantine's structures stay
-handwritten.
+The `defipc-type` forms become `<build>/generated/core/hle/service/xspe/types.h`.
+Where Eglantine has a structure of the same name, its size comes from xspe: an
+opaque structure is the generated type, and one with fields states
+`XSPE_LAYOUT(OurType, Service::Xspe::nn::...)` instead of a hand-typed
+`static_assert`. xspe declares only sizes and alignments, so fields stay
+handwritten, and structures with no xspe type keep their own assertions.
+Argument and reply layouts still come from the C++ handler signatures.
 
 ## Consequences
 

@@ -17,6 +17,7 @@
 #include "common/swap.h"
 #include "common/uuid.h"
 #include "core/hle/result.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::Account {
 
@@ -29,7 +30,7 @@ using UserIDArray = std::array<Common::UUID, MAX_USERS>;
 struct Uid {
     std::array<u8, 0x10> unk0;
 };
-static_assert(sizeof(Uid) == 0x10);
+XSPE_LAYOUT(Uid, Service::Xspe::nn::account::Uid);
 
 struct UserData {
     INSERT_PADDING_WORDS_NOINIT(1);
@@ -60,7 +61,7 @@ struct ProfileBase {
         username.fill(0);
     }
 };
-static_assert(sizeof(ProfileBase) == 0x38, "ProfileBase is an invalid size");
+XSPE_LAYOUT(ProfileBase, Service::Xspe::nn::account::profile::ProfileBase);
 
 class ProfileManager {
 public:

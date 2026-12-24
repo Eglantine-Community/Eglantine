@@ -9,6 +9,7 @@
 #include "common/common_funcs.h"
 #include "common/uuid.h"
 #include "core/file_sys/romfs_factory.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::NS {
 
@@ -166,7 +167,7 @@ static_assert(sizeof(ContentPath) == 0x10, "ContentPath has incorrect size.");
 struct Uid {
     alignas(8) Common::UUID uuid;
 };
-static_assert(sizeof(Uid) == 0x10, "Uid has incorrect size.");
+XSPE_LAYOUT(Uid, Service::Xspe::nn::account::Uid);
 
 struct ApplicationDisplayData {
     std::array<char, 0x200> application_name;

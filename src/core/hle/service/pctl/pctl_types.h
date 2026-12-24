@@ -7,6 +7,7 @@
 #pragma once
 
 #include "common/common_funcs.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::PCTL {
 
@@ -63,7 +64,6 @@ struct PlayTimerRemainingTimeDisplayInfo {
     u64 unknown_08;
     u64 remaining_time;
 };
-static_assert(sizeof(PlayTimerRemainingTimeDisplayInfo) == 0x18,
-              "PlayTimerRemainingTimeDisplayInfo has incorrect size.");
+XSPE_LAYOUT(PlayTimerRemainingTimeDisplayInfo, Service::Xspe::nn::pctl::PlayTimerRemainingTimeDisplayInfo);
 
 }

@@ -21,6 +21,7 @@
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/psc/time/errors.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Core {
 class System;
@@ -44,7 +45,7 @@ struct SteadyClockTimePoint {
     s64 time_point;
     ClockSourceId clock_source_id;
 };
-static_assert(sizeof(SteadyClockTimePoint) == 0x18, "SteadyClockTimePoint has the wrong size!");
+XSPE_LAYOUT(SteadyClockTimePoint, Service::Xspe::nn::time::SteadyClockTimePoint);
 static_assert(std::is_trivial_v<ClockSourceId>);
 
 struct SystemClockContext {
@@ -53,7 +54,7 @@ struct SystemClockContext {
     s64 offset;
     SteadyClockTimePoint steady_time_point;
 };
-static_assert(sizeof(SystemClockContext) == 0x20, "SystemClockContext has the wrong size!");
+XSPE_LAYOUT(SystemClockContext, Service::Xspe::nn::time::SystemClockContext);
 static_assert(std::is_trivial_v<SystemClockContext>);
 
 struct CalendarTime {
@@ -64,7 +65,7 @@ struct CalendarTime {
     s8 minute;
     s8 second;
 };
-static_assert(sizeof(CalendarTime) == 0x8, "CalendarTime has the wrong size!");
+XSPE_LAYOUT(CalendarTime, Service::Xspe::nn::time::CalendarTime);
 
 struct CalendarAdditionalInfo {
     s32 day_of_week;
@@ -73,10 +74,10 @@ struct CalendarAdditionalInfo {
     s32 is_dst;
     s32 ut_offset;
 };
-static_assert(sizeof(CalendarAdditionalInfo) == 0x18, "CalendarAdditionalInfo has the wrong size!");
+XSPE_LAYOUT(CalendarAdditionalInfo, Service::Xspe::nn::time::sf::CalendarAdditionalInfo);
 
 using LocationName = std::array<char, 0x24>;
-static_assert(sizeof(LocationName) == 0x24, "LocationName has the wrong size!");
+XSPE_LAYOUT(LocationName, Service::Xspe::nn::time::LocationName);
 
 using RuleVersion = std::array<char, 0x10>;
 static_assert(sizeof(RuleVersion) == 0x10, "RuleVersion has the wrong size!");

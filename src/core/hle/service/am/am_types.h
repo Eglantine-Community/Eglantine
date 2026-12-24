@@ -8,6 +8,7 @@
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::AM {
 
@@ -231,7 +232,7 @@ static_assert(sizeof(AppletAttribute) == 0x80, "AppletAttribute has incorrect si
 struct DisplayVersion {
     std::array<char, 0x10> string;
 };
-static_assert(sizeof(DisplayVersion) == 0x10, "DisplayVersion has incorrect size.");
+XSPE_LAYOUT(DisplayVersion, Service::Xspe::nn::oe::DisplayVersion);
 
 struct ApplicationPlayStatistics {
     u64 application_id;

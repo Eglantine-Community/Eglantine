@@ -20,6 +20,7 @@
 #include "core/hle/service/xspe/ngct.h"
 #include "core/hle/service/xspe/streamplay.h"
 #include "frontend_common/firmware_manager.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::NGC {
 
@@ -85,11 +86,7 @@ public:
 private:
     static constexpr u32 NgcContentVersion = 1;
 
-    struct ProfanityFilterOption {
-        INSERT_PADDING_BYTES_NOINIT(0x20);
-    };
-    static_assert(sizeof(ProfanityFilterOption) == 0x20,
-                  "ProfanityFilterOption has incorrect size");
+    using ProfanityFilterOption = Service::Xspe::nn::ngc::detail::ProfanityFilterOption;
 
     void GetContentVersion(HLERequestContext& ctx) {
         LOG_INFO(Service_NGC, "(STUBBED) called");

@@ -29,6 +29,7 @@
 #include <thread>
 #include <common/settings.h>
 #include "common/container/unordered_map.h"
+#include "core/hle/service/xspe/types.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -114,7 +115,7 @@ struct IpAddressSetting {
     Network::IPv4Address subnet_mask{};
     Network::IPv4Address default_gateway{};
 };
-static_assert(sizeof(IpAddressSetting) == 0xD, "IpAddressSetting has incorrect size.");
+XSPE_LAYOUT(IpAddressSetting, Service::Xspe::nn::nifm::IpAddressSetting);
 
 constexpr Network::IPv4Address RoomSubnetMask{255, 255, 0, 0};
 constexpr std::string_view RoomNetworkName{"Emulator Room"};
@@ -131,7 +132,7 @@ struct DnsSetting {
     Network::IPv4Address primary_dns{};
     Network::IPv4Address secondary_dns{};
 };
-static_assert(sizeof(DnsSetting) == 0x9, "DnsSetting has incorrect size.");
+XSPE_LAYOUT(DnsSetting, Service::Xspe::nn::nifm::DnsSetting);
 
 struct AccessPointDataV3 {
     u8 ssid_len;

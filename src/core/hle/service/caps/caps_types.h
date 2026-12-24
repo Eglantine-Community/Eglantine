@@ -9,6 +9,7 @@
 #include <type_traits>
 #include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::Capture {
 
@@ -134,7 +135,7 @@ struct ApplicationAlbumEntry {
     INSERT_PADDING_BYTES(5);
     u8 unknown{1};
 };
-static_assert(sizeof(ApplicationAlbumEntry) == 0x20, "ApplicationAlbumEntry has incorrect size.");
+XSPE_LAYOUT(ApplicationAlbumEntry, Service::Xspe::nn::capsrv::ApplicationAlbumEntry);
 
 struct ApplicationAlbumFileEntry {
     ApplicationAlbumEntry entry{};
@@ -159,7 +160,7 @@ struct ScreenShotAttribute {
     u32 unknown_2;
     INSERT_PADDING_BYTES_NOINIT(0x30);
 };
-static_assert(sizeof(ScreenShotAttribute) == 0x40, "ScreenShotAttribute is an invalid size");
+XSPE_LAYOUT(ScreenShotAttribute, Service::Xspe::nn::capsrv::ScreenShotAttribute);
 static_assert(std::is_trivial_v<ScreenShotAttribute>,
               "ScreenShotAttribute type must be trivially copyable.");
 

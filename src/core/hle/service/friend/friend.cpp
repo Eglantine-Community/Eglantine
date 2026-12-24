@@ -24,6 +24,7 @@
 #include "core/hle/service/xspe/eglantine.h"
 #include "core/hle/service/xspe/friends.h"
 #include "core/hle/service/xspe/nd.h"
+#include "core/hle/service/xspe/types.h"
 
 namespace Service::Friend {
 
@@ -83,7 +84,7 @@ private:
         u8 arbitrary_app_played;
         u64 group_id;
     };
-    static_assert(sizeof(SizedFriendFilter) == 0x10, "SizedFriendFilter is an invalid size");
+    XSPE_LAYOUT(SizedFriendFilter, Service::Xspe::nn::friends::detail::ipc::SizedFriendFilter);
 
     struct FriendsUserSetting {
         Common::UUID uuid;
@@ -368,8 +369,7 @@ private:
             1);
         u64_le account_id;
     };
-    static_assert(sizeof(SizedNotificationInfo) == 0x10,
-                  "SizedNotificationInfo is an incorrect size");
+    XSPE_LAYOUT(SizedNotificationInfo, Service::Xspe::nn::friends::detail::ipc::SizedNotificationInfo);
 
     struct States {
         bool has_updated_friends;
