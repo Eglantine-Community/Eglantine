@@ -3,6 +3,7 @@
 
 #include "yuzu/configuration/configure_updates.h"
 
+#include <QQuickWidget>
 #include <QUrl>
 
 #include "common/scm_rev.h"
