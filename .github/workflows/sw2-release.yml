@@ -82,8 +82,9 @@ jobs:
     needs: [linux, windows, macos, android]
     if: >-
       always() &&
-      !contains(needs.*.result, 'failure') &&
-      !contains(needs.*.result, 'cancelled')
+      needs.linux.result == 'success' &&
+      needs.windows.result == 'success' &&
+      needs.android.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -144,13 +145,13 @@ jobs:
           done
           ls -la release-assets
 
-      - name: Generate Release 1 notes
+      - name: Generate Release 2 notes
         shell: bash
         run: |
           set -euo pipefail
           BASE="https://github.com/${REPO}/releases/download/${TAG}"
           cat > notes.md.tmpl <<'EOF'
-          # Eglantine Switch 2 Controllers, HD Rumble 2 & Mouse Mode — Release 1 (`__TAG__`)
+          # Eglantine Switch 2 Controllers, HD Rumble 2 & Mouse Mode — Release 2 (`__TAG__`)
 
           Built on **Eglantine v1.1.0 (`nx2-experimental`)** with full native **Nintendo Switch 2 BLE/USB controller support**, crackle-free **dual Joy-Con 2 HD Rumble 2**, fixed **Joy-Con 2 optical mouse mode + PC mouse fallback**, a live **1%–1000% Mouse Mode Sensitivity** slider in **Controls → Advanced**, **9-axis / 6-axis gyro**, and programmable **GL / GR / C** button remapping.
 
@@ -159,6 +160,7 @@ jobs:
           ## Highlights
 
           - **Native Switch 2 BLE & USB Controllers (Windows, Linux, macOS):** Built-in Rust + native platform bridge (`sw2_input_bridge`) for **Joy-Con 2 (L/R)**, **Joy-Con 2 Charging Grip**, **Pro Controller 2** (BLE & Wired USB), and **GameCube NSO** controllers — zero external driver tools required on default WinRT BLE, CoreBluetooth, or BlueZ.
+          - **New in Release 2:** Fixed Pro Controller 2 USB HD Rumble 2, which previously sent no rumble over a wired connection.
           - **Battle-Tested HD Rumble 2:** Non-blocking per-slot BLE & USB TX writers with identical `slot 0` / `slot 1` parity, safe Joy-Con 2 LRA ceiling (`<= 450 / 1023`), full Switch 2 vibration IPCs (`213`, `214`, `220 IsOunceVibrationDeviceMounted`), and live **HD Rumble 2 Weak Boost (0%–100%)** + separate **Joy-Con 2 / Pro Controller 2 Strength (0%–150%)** sliders.
           - **Fixed Joy-Con 2 Optical Mouse Mode & Seamless Exit:** SDK-verified `Nmouse` (`3130–3141`) and `Jcms` (`3110–3113`) HLE with fixed rail-orientation axis (`|accel_z|/norm`) and surface roughness detection, 1000 Hz interpolation, `Raw / Stable / VStable` stabilizers, automatic seamless return to normal controller mode when lifting the Joy-Con 2 or using sticks/D-pad, and uninterrupted Left & Right HD Rumble 2 during mouse mode.
           - **Built-In PC Mouse + WASD Mode:** Emulate a virtual Joy-Con 2 mouse directly with your host PC mouse inside the game window, with strict source isolation (`Auto`, `Physical Joy-Con 2 Only`, `PC Mouse Only`, `Off`) so laptop touchpads never interfere when using physical Joy-Con 2s.
@@ -313,6 +315,6 @@ jobs:
           gh release create "$TAG" release-assets/* \
             --repo "$REPO" \
             --target "$SHA" \
-            --title "Eglantine Switch 2 Edition — Release 1 ($TAG)" \
+            --title "Eglantine Switch 2 Edition — Release 2 ($TAG)" \
             --notes-file notes.md \
             --latest
