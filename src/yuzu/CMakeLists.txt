@@ -691,6 +691,11 @@ if (YUZU_QT_UI_TESTS)
         quick_start_model.h
         util/theme_icon_provider.cpp
         util/theme_icon_provider.h
+        tests/vma_impl.cpp
+        util/title_bar.cpp
+        util/title_bar.h
+        util/window_decoration.cpp
+        util/window_decoration.h
         yuzu.qrc
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
     )
@@ -770,6 +775,9 @@ if (YUZU_QT_UI_TESTS)
         util/qml_progress_dialog.h
         util/theme_icon_provider.cpp
         util/theme_icon_provider.h
+        tests/vma_impl.cpp
+        libqt_common.cpp
+        libqt_common.h
         yuzu.qrc
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
         ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
