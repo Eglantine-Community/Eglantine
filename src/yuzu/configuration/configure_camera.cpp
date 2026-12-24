@@ -16,7 +16,7 @@
 #include <QTimer>
 #include <QUrl>
 
-#include "common/logging/log.h"
+#include "common/logging.h"
 #include "common/settings.h"
 #include "input_common/drivers/camera.h"
 #include "input_common/main.h"
