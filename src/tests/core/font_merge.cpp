@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "core/file_sys/system_archive/xspe_plfont.h"
+#include "core/file_sys/system_archive.h"
 #include "core/hle/service/ns.h"
 
 namespace {

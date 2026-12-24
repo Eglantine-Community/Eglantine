@@ -33,7 +33,7 @@
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs.h"
-#include "core/file_sys/system_archive/system_archive.h"
+#include "core/file_sys/system_archive.h"
 #include "core/file_sys/vfs/vfs.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_process.h"

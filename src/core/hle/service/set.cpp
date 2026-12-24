@@ -21,7 +21,7 @@
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs.h"
-#include "core/file_sys/system_archive/system_archive.h"
+#include "core/file_sys/system_archive.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/filesystem_types.h"
 #include "core/hle/service/ipc_helpers.h"

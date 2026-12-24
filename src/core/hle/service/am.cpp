@@ -42,7 +42,7 @@
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/romfs_factory.h"
 #include "core/file_sys/savedata_factory.h"
-#include "core/file_sys/system_archive/system_archive.h"
+#include "core/file_sys/system_archive.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/frontend/applets/cabinet.h"
 #include "core/frontend/applets/controller.h"
