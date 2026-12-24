@@ -120,6 +120,10 @@ add_executable(yuzu
     qml/StatusBar.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
+    qml/OverlayDialog.qml
+    qml/DataManager.qml
+    qml/IconButton.qml
+    qml/SettingsTabBar.qml
     qml/InstallFiles.qml
     qml/LimitableInput.qml
     qml/SequenceDialog.qml
@@ -262,7 +266,6 @@ add_executable(yuzu
     util/limitable_input_dialog.h
     util/overlay_dialog.cpp
     util/overlay_dialog.h
-    util/overlay_dialog.ui
     util/qml_dialog.cpp
     util/qml_menu.cpp
     util/qml_menu.h
@@ -300,8 +303,7 @@ add_executable(yuzu
 
     deps_dialog.cpp deps_dialog.h
 
-    data_dialog.h data_dialog.cpp data_dialog.ui
-    data_widget.ui
+    data_dialog.h data_dialog.cpp
     ryujinx_dialog.h ryujinx_dialog.cpp
     main_window.h main_window.cpp main_window_ui.h
     recommended_settings_dialog.h recommended_settings_dialog.cpp
