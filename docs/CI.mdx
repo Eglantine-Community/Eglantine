@@ -59,7 +59,7 @@ The Windows and Linux daily packages include the experimental [ScarletNX CPU bac
 
 In Linux dailies, `setup-build` installs the same pinned Clang major version used by the main build for the ScarletNX archive; both standard and PGO Linux builds compile with that Clang and link with lld. macOS CI builds with ScarletNX disabled and uses the headers from the same OpenSSL installation as the linked libraries.
 
-The `sanitizers` workflow runs ASan + UBSan on pull requests and adds TSan on pushes, the weekly schedule, and manual dispatch, compiling the tests and the sanitizer positive controls with pinned Clang 23. The `dynarmic-tests` workflow also compiles Dynarmic's own test suite with pinned Clang 23.
+The `sanitizers` workflow runs ASan + UBSan on pull requests and on pushes to `nx2-experimental`, and adds TSan on pushes to `nx2`, the weekly schedule, and manual dispatch, compiling the tests and the sanitizer positive controls with pinned Clang 23. A sanitizer error ends the test process, so after a failure the job runs every test in its own process and lists all that fail in the job summary. Pushes to `nx2` and `nx2-experimental` each store its compiler cache at most once a day; pull requests only read it. `Sanitizers passed` reports on every pull request, also when only documentation or other files the tests cannot depend on changed and the builds are skipped, so it is the check to require for merging. The `dynarmic-tests` workflow also compiles Dynarmic's own test suite with pinned Clang 23.
 
 :::note[Package requirements]
 
