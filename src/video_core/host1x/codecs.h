@@ -1,21 +1,82 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
 #include <array>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <queue>
 #include <span>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
+#include "common/common_funcs.h"
 #include "common/common_types.h"
+#include "common/container/unordered_map.h"
 #include "common/scratch_buffer.h"
 #include "common/stream.h"
-#include "video_core/host1x/codecs/decoder.h"
 #include "video_core/host1x/codec_types.h"
+#include "video_core/host1x/ffmpeg.h"
 #include "video_core/host1x/nvdec_common.h"
+
+namespace Tegra {
+
+namespace Host1x {
+class Host1x;
+class FrameQueue;
+}
+
+class Decoder {
+public:
+    virtual ~Decoder();
+
+    void Decode();
+
+    bool UsingDecodeOrder() const {
+        return decode_api.UsingDecodeOrder();
+    }
+
+    [[nodiscard]] virtual std::string_view GetCurrentCodecName() const = 0;
+
+protected:
+    explicit Decoder(Host1x::Host1x& host1x, s32 id, const Host1x::NvdecCommon::NvdecRegisters& regs);
+
+    virtual std::optional<std::span<const u8>> ComposeFrame() = 0;
+    virtual std::tuple<u64, u64> GetProgressiveOffsets() = 0;
+    virtual std::tuple<u64, u64, u64, u64> GetInterlacedOffsets() = 0;
+    virtual bool IsInterlaced() = 0;
+
+    void SetFrameDimensions(s32 width, s32 height);
+
+    std::optional<FFmpeg::FrameDimensions> GetFrameDimensions() const {
+        return frame_dimensions;
+    }
+
+    FFmpeg::DecodeApi decode_api;
+    Host1x::Host1x& host1x;
+    const Host1x::NvdecCommon::NvdecRegisters& regs;
+    s32 id;
+    bool initialized : 1 = false;
+    bool vp9_hidden_frame : 1 = false;
+    std::optional<FFmpeg::FrameDimensions> frame_dimensions;
+};
+
+}
 
 namespace Tegra {
 
@@ -25,6 +86,89 @@ class Host1x;
 
 namespace Decoders {
 
+class H264 final : public Decoder {
+public:
+    explicit H264(Host1x::Host1x& host1x, const Host1x::NvdecCommon::NvdecRegisters& regs, s32 id);
+    ~H264() override;
+
+    H264(const H264&) = delete;
+    H264& operator=(const H264&) = delete;
+
+    H264(H264&&) = delete;
+    H264& operator=(H264&&) = delete;
+
+    [[nodiscard]] std::optional<std::span<const u8>> ComposeFrame() override;
+
+    std::tuple<u64, u64> GetProgressiveOffsets() override;
+    std::tuple<u64, u64, u64, u64> GetInterlacedOffsets() override;
+    bool IsInterlaced() override;
+
+    std::string_view GetCurrentCodecName() const override {
+        return "H264";
+    }
+
+private:
+    H264DecoderContext current_context{};
+    Common::ScratchBuffer<u8> frame_scratch;
+    std::vector<u8> last_header;
+};
+
+}
+}
+
+namespace Tegra {
+
+namespace Host1x {
+class Host1x;
+}
+
+namespace Decoders {
+enum class Vp8SurfaceIndex : u32 {
+    Last = 0,
+    Golden = 1,
+    AltRef = 2,
+    Current = 3,
+};
+
+class VP8 final : public Decoder {
+public:
+    explicit VP8(Host1x::Host1x& host1x, const Host1x::NvdecCommon::NvdecRegisters& regs, s32 id);
+    ~VP8() override;
+
+    VP8(const VP8&) = delete;
+    VP8& operator=(const VP8&) = delete;
+
+    VP8(VP8&&) = delete;
+    VP8& operator=(VP8&&) = delete;
+
+    [[nodiscard]] std::optional<std::span<const u8>> ComposeFrame() override;
+
+    std::tuple<u64, u64> GetProgressiveOffsets() override;
+    std::tuple<u64, u64, u64, u64> GetInterlacedOffsets() override;
+
+    bool IsInterlaced() override {
+        return false;
+    }
+
+    std::string_view GetCurrentCodecName() const override {
+        return "VP8";
+    }
+
+private:
+    VP8PictureInfo current_context{};
+    Common::ScratchBuffer<u8> frame_scratch;
+};
+
+}
+}
+
+namespace Tegra {
+
+namespace Host1x {
+class Host1x;
+}
+
+namespace Decoders {
 
 class VpxRangeEncoder {
 public:
@@ -181,4 +325,13 @@ private:
 };
 
 }
+}
+
+extern "C" {
+
+u64 xspe_nvdec_h264_parameter_sets(void);
+u8 xspe_nvdec_vp8_header(u32 key, u32 version, u32 first_part, u32 width, u32 height);
+
+extern thread_local u8 xspe_nvdec_pic[0x300];
+extern thread_local u8 xspe_nvdec_header[512];
 }

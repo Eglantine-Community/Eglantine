@@ -1,21 +1,201 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
 
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "video_core/host1x/codecs.h"
+
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <numeric>
 
 #include "common/alignment.h"
 #include "common/assert.h"
-#include "video_core/host1x/codecs/vp9.h"
+#include "common/settings.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/memory_manager.h"
+
+namespace Tegra {
+
+Decoder::Decoder(Host1x::Host1x& host1x_, s32 id_, const Host1x::NvdecCommon::NvdecRegisters& regs_)
+    : host1x(host1x_)
+    , regs{regs_}
+    , id{id_}
+{}
+
+Decoder::~Decoder() = default;
+
+void Decoder::SetFrameDimensions(s32 width, s32 height) {
+    if (width <= 0 || height <= 0) {
+        frame_dimensions.reset();
+        return;
+    }
+    frame_dimensions = FFmpeg::FrameDimensions{width, height};
+}
+
+void Decoder::Decode() {
+    if (!initialized) {
+        return;
+    }
+
+    const auto packet_data = ComposeFrame();
+    if (!packet_data) {
+        return;
+    }
+    FFmpeg::FrameOffsets offsets{};
+    offsets.hidden = vp9_hidden_frame;
+    offsets.interlaced = IsInterlaced();
+    if (offsets.interlaced) {
+        std::tie(offsets.luma, offsets.luma_bottom, std::ignore, std::ignore) =
+            GetInterlacedOffsets();
+    } else {
+        std::tie(offsets.luma, std::ignore) = GetProgressiveOffsets();
+    }
+
+    if (!decode_api.SendPacket(*packet_data, offsets, GetFrameDimensions())) {
+        return;
+    }
+
+    auto push = [&](u64 luma, std::shared_ptr<FFmpeg::Frame> frame) {
+        if (UsingDecodeOrder()) {
+            host1x.frame_queue.PushDecodeOrder(id, luma, std::move(frame));
+        } else {
+            host1x.frame_queue.PushPresentOrder(id, luma, std::move(frame));
+        }
+    };
+
+    while (auto result = decode_api.ReceiveFrame()) {
+        auto& [frame, frame_offsets] = *result;
+        if (!frame) {
+            continue;
+        }
+        if (frame_offsets.interlaced) {
+            auto frame_copy = frame;
+            push(frame_offsets.luma, std::move(frame));
+            push(frame_offsets.luma_bottom, std::move(frame_copy));
+        } else {
+            push(frame_offsets.luma, std::move(frame));
+        }
+    }
+}
+
+}
+
+namespace Tegra::Decoders {
+
+H264::H264(Host1x::Host1x& host1x_, const Host1x::NvdecCommon::NvdecRegisters& regs_, s32 id_)
+    : Decoder{host1x_, id_, regs_}
+{
+    initialized = decode_api.Initialize(Host1x::NvdecCommon::VideoCodec::H264);
+}
+
+H264::~H264() = default;
+
+std::tuple<u64, u64> H264::GetProgressiveOffsets() {
+    auto pic_idx{current_context.h264_parameter_set.curr_pic_idx};
+    auto luma{regs.surface_luma_offsets[pic_idx].Address() +
+              current_context.h264_parameter_set.luma_frame_offset.Address()};
+    auto chroma{regs.surface_chroma_offsets[pic_idx].Address() +
+                current_context.h264_parameter_set.chroma_frame_offset.Address()};
+    return {luma, chroma};
+}
+
+std::tuple<u64, u64, u64, u64> H264::GetInterlacedOffsets() {
+    auto pic_idx{current_context.h264_parameter_set.curr_pic_idx};
+    auto luma_top{regs.surface_luma_offsets[pic_idx].Address() +
+                  current_context.h264_parameter_set.luma_top_offset.Address()};
+    auto luma_bottom{regs.surface_luma_offsets[pic_idx].Address() +
+                     current_context.h264_parameter_set.luma_bot_offset.Address()};
+    auto chroma_top{regs.surface_chroma_offsets[pic_idx].Address() +
+                    current_context.h264_parameter_set.chroma_top_offset.Address()};
+    auto chroma_bottom{regs.surface_chroma_offsets[pic_idx].Address() +
+                       current_context.h264_parameter_set.chroma_bot_offset.Address()};
+    return {luma_top, luma_bottom, chroma_top, chroma_bottom};
+}
+
+bool H264::IsInterlaced() {
+    return current_context.h264_parameter_set.luma_top_offset.Address() != 0 ||
+           current_context.h264_parameter_set.luma_bot_offset.Address() != 0;
+}
+
+std::optional<std::span<const u8>> H264::ComposeFrame() {
+    host1x.gmmu_manager.ReadBlock(regs.picture_info_offset.Address(), &current_context, sizeof(H264DecoderContext));
+    const auto& params = current_context.h264_parameter_set;
+    SetFrameDimensions(static_cast<s32>(params.pic_width_in_mbs) * 16,
+                       static_cast<s32>(params.frame_height_in_mbs) * 16);
+
+    static_assert(sizeof(current_context) <= sizeof(xspe_nvdec_pic));
+    std::memcpy(xspe_nvdec_pic, &current_context, sizeof(current_context));
+    const size_t header_size = xspe_nvdec_h264_parameter_sets();
+    if (header_size == 0) {
+        return std::nullopt;
+    }
+    const std::span<const u8> header{xspe_nvdec_header, header_size};
+    const bool send_header = params.frame_number.Value() == 0 || !std::ranges::equal(header, last_header);
+    if (send_header) {
+        last_header.assign(header.begin(), header.end());
+    }
+    const size_t prefix_size = send_header ? header_size : 0;
+    frame_scratch.resize_destructive(prefix_size + current_context.stream_len);
+    std::memcpy(frame_scratch.data(), header.data(), prefix_size);
+    host1x.gmmu_manager.ReadBlock(regs.frame_bitstream_offset.Address(), frame_scratch.data() + prefix_size, current_context.stream_len);
+    return std::span<const u8>{frame_scratch};
+}
+
+}
+
+namespace Tegra::Decoders {
+VP8::VP8(Host1x::Host1x& host1x_, const Host1x::NvdecCommon::NvdecRegisters& regs_, s32 id_)
+    : Decoder{host1x_, id_, regs_}
+{
+    initialized = decode_api.Initialize(Host1x::NvdecCommon::VideoCodec::VP8);
+}
+
+VP8::~VP8() = default;
+
+std::tuple<u64, u64> VP8::GetProgressiveOffsets() {
+    auto luma{regs.surface_luma_offsets[static_cast<u32>(Vp8SurfaceIndex::Current)].Address()};
+    auto chroma{regs.surface_chroma_offsets[static_cast<u32>(Vp8SurfaceIndex::Current)].Address()};
+    return {luma, chroma};
+}
+
+std::tuple<u64, u64, u64, u64> VP8::GetInterlacedOffsets() {
+    auto luma_top{regs.surface_luma_offsets[static_cast<u32>(Vp8SurfaceIndex::Current)].Address()};
+    auto luma_bottom = regs.surface_luma_offsets[u32(Vp8SurfaceIndex::Current)].Address();
+    auto chroma_top = regs.surface_chroma_offsets[u32(Vp8SurfaceIndex::Current)].Address();
+    auto chroma_bottom = regs.surface_chroma_offsets[u32(Vp8SurfaceIndex::Current)].Address();
+    return {luma_top, luma_bottom, chroma_top, chroma_bottom};
+}
+
+std::optional<std::span<const u8>> VP8::ComposeFrame() {
+    host1x.gmmu_manager.ReadBlock(regs.picture_info_offset.Address(), &current_context, sizeof(VP8PictureInfo));
+    SetFrameDimensions(current_context.frame_width, current_context.frame_height);
+
+    const auto bitstream_size = size_t(current_context.vld_buffer_size);
+    const size_t header_size = xspe_nvdec_vp8_header(
+        current_context.key_frame == 1u, current_context.version & 7u,
+        current_context.first_part_size & 0x7ffffu, current_context.frame_width & 0x3fffu,
+        current_context.frame_height & 0x3fffu);
+    frame_scratch.resize(header_size + bitstream_size);
+    std::memcpy(frame_scratch.data(), xspe_nvdec_header, header_size);
+
+    const u64 bitstream_offset = regs.frame_bitstream_offset.Address();
+    host1x.gmmu_manager.ReadBlock(bitstream_offset, frame_scratch.data() + header_size, bitstream_size);
+    return std::span<const u8>{frame_scratch};
+}
+
+}
 
 namespace Tegra::Decoders {
 namespace {
@@ -160,7 +340,6 @@ static constexpr Vp9EntropyProbs default_probs{
     .class_0_hp{160, 160},
     .high_precision{128, 128},
 };
-
 
 [[nodiscard]] s32 CalcMinLog2TileCols(s32 frame_width) {
     const s32 sb64_cols = (frame_width + 63) / 64;
@@ -413,7 +592,6 @@ Vp9PictureInfo VP9::GetVp9PictureInfo() {
 
     vp9_info.seg_tree_probs = entropy_probs.mb_segment_tree_probs;
     vp9_info.seg_pred_probs = entropy_probs.segment_pred_probs;
-
 
     for (size_t i = 0; i < 4; i++) {
         vp9_info.frame_offsets[i] = regs.surface_luma_offsets[i].Address();

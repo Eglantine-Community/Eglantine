@@ -81,16 +81,9 @@ add_library(video_core STATIC
     fsr.h
     game_dlss_status.cpp
     game_dlss_status.h
-    host1x/codecs/decoder.cpp
-    host1x/codecs/decoder.h
-    host1x/codecs/h264.cpp
-    host1x/codecs/h264.h
-    host1x/codecs/nvdec.lisp
-    host1x/codecs/xspe_nvdec.h
-    host1x/codecs/vp8.cpp
-    host1x/codecs/vp8.h
-    host1x/codecs/vp9.cpp
-    host1x/codecs/vp9.h
+    host1x/codecs.cpp
+    host1x/codecs.h
+    host1x/nvdec.lisp
     host1x/codec_types.h
     host1x/ffmpeg.cpp
     host1x/ffmpeg.h
@@ -612,7 +605,7 @@ target_link_libraries(video_core PUBLIC shader_recompiler stb gpu_logging)
 add_library(xspe_engines STATIC
     "${DECLARATIVE_GENERATED_DIR}/audio_core/renderer/dsp/xspe_dsp.c"
     "${DECLARATIVE_GENERATED_DIR}/video_core/textures/xspe_texfmt.c"
-    "${DECLARATIVE_GENERATED_DIR}/video_core/host1x/codecs/xspe_nvdec.c")
+    "${DECLARATIVE_GENERATED_DIR}/video_core/host1x/xspe_nvdec.c")
 set_target_properties(xspe_engines PROPERTIES C_STANDARD 11)
 target_include_directories(xspe_engines PRIVATE
     "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
@@ -665,10 +658,7 @@ else()
     target_compile_options(video_core PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-sign-conversion>)
 
     set_property(SOURCE
-        host1x/codecs/decoder.cpp
-        host1x/codecs/h264.cpp
-        host1x/codecs/vp8.cpp
-        host1x/codecs/vp9.cpp
+        host1x/codecs.cpp
         host1x/ffmpeg.cpp
         host1x/control.cpp
         host1x/gpu_device_memory_manager.cpp

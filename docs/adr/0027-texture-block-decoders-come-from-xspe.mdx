@@ -25,7 +25,7 @@ working tables are thread-local, so that file's `pushnew` into
 `*ctil-tls-globals*` must stay. `bc_decoder` is removed.
 
 The same script copies the named H.264 and VP8 header functions out of xspe's
-`nvdrv.lisp` and compiles them with `src/video_core/host1x/codecs/nvdec.lisp`
+`nvdrv.lisp` and compiles them with `src/video_core/host1x/nvdec.lisp`
 into `xspe_nvdec.c`. Both outputs and `src/video_core/xspe_trap.cpp` form the
 `xspe_engines` library.
 

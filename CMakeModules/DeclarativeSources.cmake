@@ -119,7 +119,7 @@ endfunction()
 generate_xspe_engine(texfmt xspe src/video_core/textures/texfmt.lisp video_core/textures/xspe_texfmt.c
     --source lib/texfmt/bc.lisp
     --source lib/texfmt/astc.lisp)
-generate_xspe_engine(nvdec xspe_nvdec src/video_core/host1x/codecs/nvdec.lisp video_core/host1x/codecs/xspe_nvdec.c
+generate_xspe_engine(nvdec xspe_nvdec src/video_core/host1x/nvdec.lisp video_core/host1x/xspe_nvdec.c
     --extract os/horizon/service/nvdrv.lisp
         *nvdec-hdr-buf* *nvdec-rbsp* *nvdec-zig4* *nvdec-zig8*
         nvdec-bw-bit nvdec-bw-bits nvdec-bw-ue nvdec-bw-se nvdec-bw-end nvdec-bw-scaling-list
