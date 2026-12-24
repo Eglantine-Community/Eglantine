@@ -12,8 +12,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <openssl/evp.h>
+#include <zstd.h>
 
 #include "common/hex_util.h"
+#include "common/zbic_compression.h"
 #include "core/crypto/aes_util.h"
 #include "core/crypto/key_manager.h"
 #include "core/crypto/sha_util.h"
@@ -257,4 +259,30 @@ TEST_CASE("AES-CMAC matches RFC 4493", "[crypto]") {
     CHECK(mac(16) == Fixed<16>("070a16b46b4d4144f79bdd9dd04a287c"));
     CHECK(mac(40) == Fixed<16>("dfa66747de9ae63030ca32611497c827"));
     CHECK(mac(64) == Fixed<16>("51f0bebf7e3b9d92fc49741779363cfe"));
+}
+
+TEST_CASE("xspe decodes zstd frames and survives damaged ones", "[crypto][zstd]") {
+    for (const std::size_t size : {std::size_t{1}, std::size_t{1000}, std::size_t{1 << 20}}) {
+        auto input = Random(size, 7);
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            input[i] &= (i / 4096) % 2 != 0 ? 0xFF : 0x07;
+        }
+        std::vector<u8> packed(ZSTD_compressBound(size));
+        const std::size_t length =
+            ZSTD_compress(packed.data(), packed.size(), input.data(), input.size(), 19);
+        REQUIRE_FALSE(ZSTD_isError(length));
+        packed.resize(length);
+        std::vector<u8> out(size);
+        REQUIRE(Common::Compression::DecompressDataZSTDWithXspe(out, packed) ==
+                static_cast<int>(size));
+        CHECK(out == input);
+
+        const std::size_t stride = length / 200 + 1;
+        for (std::size_t at = 0; at < length; at += stride) {
+            auto damaged = packed;
+            damaged[at] ^= 0x5A;
+            CHECK(Common::Compression::DecompressDataZSTDWithXspe(out, damaged) <=
+                  static_cast<int>(size));
+        }
+    }
 }

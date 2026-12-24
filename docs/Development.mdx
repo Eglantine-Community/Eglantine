@@ -127,7 +127,7 @@ Render-pass creation uses attachment arrays sized for the color and depth/stenci
 
 If the driver rejects the optional packed depth/stencil conversion shader, the texture cache logs the reason once and uses its direct copy path for the rest of the session.
 
-The NCZ loader rejects invalid extents and block tables at open time. A failed block read returns a short read through the VFS and logs the block index and source offset when decoding or reading the payload fails.
+The NCZ loader rejects invalid extents and block tables at open time. A failed block read returns a short read through the VFS and logs the block index and source offset when decoding or reading the payload fails. Compressed NCZBLOCK blocks are decoded by xspe, then by libzstd if xspe refuses them (ADR 0033).
 
 The capture service skips screenshot filenames it cannot parse, and NvMap lookups return their usual missing-handle values directly. Firmware key copy failures return the frontend's copy error and log the filesystem error.
 

@@ -166,6 +166,7 @@ static inline void xspe_codecs_host_wmem_write64(uint64_t ea, uint64_t value) {
 }
 
 int32_t xspe_codecs_zbic(uint32_t src, uint32_t src_size, uint32_t dst, uint32_t dst_size);
+int32_t xspe_codecs_unzstd(uint32_t src, uint32_t src_size, uint32_t dst, uint32_t dst_size);
 int64_t xspe_codecs_lz4(uint32_t src, uint32_t src_size, uint32_t dst, uint32_t dst_size);
 
 static inline int codec_bind(uint8_t* dst, size_t dst_size, const uint8_t* src, size_t src_size) {
@@ -180,12 +181,14 @@ static inline int codec_bind(uint8_t* dst, size_t dst_size, const uint8_t* src, 
     return 1;
 }
 
-int xspe_codecs_zbic_run(uint8_t* dst, size_t dst_size, const uint8_t* src, size_t src_size) {
+int xspe_codecs_zbic_run(uint8_t* dst, size_t dst_size, const uint8_t* src, size_t src_size,
+                         int zstd) {
     int32_t written;
     if (!codec_bind(dst, dst_size, src, src_size)) {
         return -1;
     }
-    written = xspe_codecs_zbic(CODEC_SRC, codec_src_size, CODEC_DST, codec_dst_size);
+    written = (zstd ? xspe_codecs_unzstd : xspe_codecs_zbic)(CODEC_SRC, codec_src_size, CODEC_DST,
+                                                          codec_dst_size);
     return written < 0 || codec_fault ? -1 : written;
 }
 

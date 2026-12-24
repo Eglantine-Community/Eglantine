@@ -53,3 +53,17 @@ reads any `VfsFile` and streams solid NCZ of any size during installation.
 - OpenSSL rejects XTS encryption with two equal half keys. xspe's kernels do not.
 - Ciphertext stealing is not implemented: an XTS length must be a multiple of 16.
 - Key setup and CMAC hold one lock, because the compiled Lisp uses globals.
+
+## NCZ blocks
+
+NCZBLOCK blocks are decoded by xspe's Zstandard decoder
+(`DecompressDataZSTDWithXspe`), with libzstd as the fallback when it refuses a
+block: one above 1 GiB, or more than one frame. Solid NCZ streams stay on
+libzstd. In the measurements of ADR 0032 the compiled xspe decoder reaches about
+three quarters of libzstd's speed, and it decodes one block at a time.
+
+This is a known slowdown, accepted to keep NCZ decoding on xspe. A later
+benchmark with 1 MiB blocks measured 0.47 GB/s against libzstd's 0.67 GB/s at
+level 3, and 0.40 against 0.53 at level 19. The decoder also shares a lock with
+ZBIC decoding, so NCZ reads and NSO loading wait for each other. Removing the
+`DecompressDataZSTDWithXspe` call restores libzstd's speed.

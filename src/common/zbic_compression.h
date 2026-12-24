@@ -9,5 +9,6 @@
 namespace Common::Compression {
 
 [[nodiscard]] int DecompressDataZBIC(std::span<u8> dst, std::span<const u8> src);
+[[nodiscard]] int DecompressDataZSTDWithXspe(std::span<u8> dst, std::span<const u8> src);
 
 }
