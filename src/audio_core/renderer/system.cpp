@@ -31,7 +31,7 @@
 #include "audio_core/renderer/nodes/node_states.h"
 #include "audio_core/renderer/sink/sink_info_base.h"
 #include "audio_core/renderer/system.h"
-#include "audio_core/renderer/upsampler/upsampler_info.h"
+#include "audio_core/renderer/upsampler.h"
 #include "audio_core/renderer/voice/voice_channel_resource.h"
 #include "audio_core/renderer/voice/voice_info.h"
 #include "audio_core/renderer/voice/voice_state.h"

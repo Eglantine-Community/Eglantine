@@ -18,7 +18,7 @@
 
 #include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
 #include "audio_core/renderer/dsp/xspe_dsp.h"
-#include "audio_core/renderer/upsampler/upsampler_info.h"
+#include "audio_core/renderer/upsampler.h"
 #include "common/assert.h"
 
 namespace AudioCore::Renderer {

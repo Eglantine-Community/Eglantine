@@ -170,10 +170,8 @@ add_library(audio_core STATIC
     renderer/system.h
     renderer/system_manager.cpp
     renderer/system_manager.h
-    renderer/upsampler/upsampler_info.h
-    renderer/upsampler/upsampler_manager.cpp
-    renderer/upsampler/upsampler_manager.h
-    renderer/upsampler/upsampler_state.h
+    renderer/upsampler.cpp
+    renderer/upsampler.h
     renderer/voice/voice_channel_resource.h
     renderer/voice/voice_context.cpp
     renderer/voice/voice_context.h
