@@ -672,6 +672,7 @@ void RunEventCpuSignal(HeadlessVulkan& vulkan) {
     context.Submit(MakeSubmission(3, 1, std::move(counted)));
 
     REQUIRE(!context.Wait(2, 200ms));
+    CHECK(context.WaitsForGuest(10s));
     context.NotifyEventCpu(EQUAL_EVENT, VC::EventCpuChange::Write, 4);
     REQUIRE(!context.Wait(2, 100ms));
     context.NotifyEventCpu(EQUAL_EVENT, VC::EventCpuChange::Write, 5);
@@ -685,6 +686,7 @@ void RunEventCpuSignal(HeadlessVulkan& vulkan) {
     context.NotifyEventCpu(COUNT_EVENT, VC::EventCpuChange::Add, 1);
     REQUIRE(context.Wait(3, 20s));
     REQUIRE(Filled(data + 0x100, 0xBBBBBBBBu));
+    CHECK_FALSE(context.WaitsForGuest(10s));
 
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     REQUIRE(stats.waits_unsatisfied == 0);

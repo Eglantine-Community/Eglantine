@@ -2108,6 +2108,21 @@ bool Context::FlushTextureToGuest(u64 texture_serial) {
     return result.get();
 }
 
+bool Context::WaitsForGuest(std::chrono::nanoseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!impl->device_lost.load(std::memory_order_acquire)) {
+        const u64 enqueued = impl->commands_enqueued.load(std::memory_order_acquire);
+        if (impl->commands_dispatched.load(std::memory_order_acquire) >= enqueued) {
+            return impl->streams_pending.load(std::memory_order_relaxed) != 0;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
 bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     for (;;) {

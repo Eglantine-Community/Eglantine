@@ -337,6 +337,7 @@ public:
     void SetQueueFinishObserver(std::function<void(u64)> observer);
     void FlushDestroys();
 
+    [[nodiscard]] bool WaitsForGuest(std::chrono::nanoseconds timeout);
     bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason);
     [[nodiscard]] RecorderSaveState CaptureSaveState();
     [[nodiscard]] std::string CheckSaveState(const RecorderSaveState& saved);

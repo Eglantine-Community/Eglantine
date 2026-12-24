@@ -280,6 +280,11 @@ public:
         return {};
     }
 
+    [[nodiscard]] virtual bool WaitsForGuest(std::chrono::nanoseconds timeout) {
+        static_cast<void>(timeout);
+        return false;
+    }
+
     virtual bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
         static_cast<void>(timeout);
         static_cast<void>(reason);

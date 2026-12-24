@@ -196,9 +196,11 @@ output image are lost.
 ### GPU state and nvdrv replay (GPUS)
 
 Saving and same-boot validation drain the GPU thread (`DrainBeforeSave`) and
-refuse if channels do not go idle, ensuring queued semaphore releases and GPU
-writes reach guest memory before `PMEM` reads it and cannot overwrite restored
-state afterward.
+refuse if channels do not go idle. An NVN replay that waits for an event the
+paused game has not set yet can't go idle, so the game runs for a few
+milliseconds at a time until it has. The drain ensures queued semaphore releases
+and GPU writes reach guest memory before `PMEM` reads it and cannot overwrite
+restored state afterward.
 
 `IoctlJournal` records state-building `nvdrv` ioctls and compacts them in place
 (dropping matched unmaps/frees, closed fds, closed channel binds, and
