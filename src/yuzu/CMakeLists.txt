@@ -148,6 +148,8 @@ add_executable(yuzu
     qml/SequenceDialog.qml
     qml/MessageBox.qml
     qml/ModSelect.qml
+    qml/NewUser.qml
+    qml/ProfileAvatar.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
     qml/SettingsSlider.qml
@@ -301,6 +303,8 @@ add_executable(yuzu
     util/qml_image_item.h
     util/qml_panel.cpp
     util/qml_panel.h
+    util/qml_image_store.cpp
+    util/qml_image_store.h
     util/qml_message_box.cpp
     util/qml_message_box.h
     util/theme_icon_provider.cpp
@@ -335,7 +339,7 @@ add_executable(yuzu
     main_window.h main_window.cpp main_window_ui.h
     recommended_settings_dialog.h recommended_settings_dialog.cpp
 
-    configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp configuration/system/new_user_dialog.ui
+    configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp
     configuration/system/profile_avatar_dialog.h configuration/system/profile_avatar_dialog.cpp
     configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp
 
