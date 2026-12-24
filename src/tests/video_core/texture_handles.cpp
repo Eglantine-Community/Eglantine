@@ -305,6 +305,29 @@ TEST_CASE("A handle that drops one word on a run-time condition keeps both words
     }
 }
 
+TEST_CASE("A handle selected again on every loop iteration keeps the word the loop starts from",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.env.cbuf_values = {{{2, 0x248}, 0x123}, {{2, 0x5c0}, 0x24000000}};
+    shader.env.expected_handle = 0x123;
+    const auto word = [&](u32 offset) {
+        return shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{offset}});
+    };
+    const Value initial{word(0x248)};
+    const Value other{word(0x5c0)};
+    const Value condition{shader.Emit(Opcode::IEqual, {shader.Emit(Opcode::LaneId), Value{0U}})};
+    const Value handle{shader.Phi(initial, other)};
+    const Value shifted{shader.Emit(Opcode::ShiftLeftLogical32, {handle, Value{1U}})};
+    const Value selected{shader.Emit(Opcode::SelectU32, {condition, shifted, other})};
+    handle.Inst()->SetArg(1, selected);
+    auto& sample{shader.Sample(handle)};
+    shader.Run();
+    const auto& descriptor = shader.Descriptor(sample);
+    CHECK(descriptor.cbuf_index == 2);
+    CHECK(descriptor.cbuf_offset == 0x248);
+    CHECK_FALSE(descriptor.has_secondary);
+}
+
 TEST_CASE("Failed Phi handle subtrees discard their cached values",
           "[video_core][texture_handles]") {
     for (const bool nested : {false, true}) {

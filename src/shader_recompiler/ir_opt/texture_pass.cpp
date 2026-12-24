@@ -1233,6 +1233,29 @@ std::optional<u32> TryGetConstant(IR::Value& value, Environment& env) {
     return ReadCbufCached(env, index_number, offset_number);
 }
 
+bool IsStaticWordExpression(const IR::Value& value, int depth = 4) {
+    const IR::Value resolved{value.Resolve()};
+    if (resolved.IsImmediate()) {
+        return true;
+    }
+    if (depth == 0) {
+        return false;
+    }
+    const IR::Inst* const inst{resolved.InstRecursive()};
+    switch (inst->GetOpcode()) {
+    case IR::Opcode::GetCbufU32:
+        return inst->Arg(0).IsImmediate() && inst->Arg(1).IsImmediate();
+    case IR::Opcode::BitwiseAnd32:
+    case IR::Opcode::BitwiseOr32:
+    case IR::Opcode::ShiftLeftLogical32:
+    case IR::Opcode::ShiftRightLogical32:
+        return IsStaticWordExpression(inst->Arg(0), depth - 1) &&
+               IsStaticWordExpression(inst->Arg(1), depth - 1);
+    default:
+        return false;
+    }
+}
+
 std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
     switch (inst->GetOpcode()) {
     default:
@@ -1267,6 +1290,9 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
         };
     }
     case IR::Opcode::SelectU32: {
+        if (!IsStaticWordExpression(inst->Arg(1)) || !IsStaticWordExpression(inst->Arg(2))) {
+            return std::nullopt;
+        }
         const auto arm = [&](size_t index) -> std::optional<ConstBufferAddr> {
             const IR::Inst* const source{inst->Arg(index).TryInstRecursive()};
             return source ? TryGetConstBuffer(source, env, host_info, block) : std::nullopt;
