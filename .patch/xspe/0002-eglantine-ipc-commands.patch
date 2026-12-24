@@ -1,184 +1,6 @@
-diff --git a/src/os/horizon/service/am.lisp b/src/os/horizon/service/am.lisp
-index c523f81..01a35e9 100644
---- a/src/os/horizon/service/am.lisp
-+++ b/src/os/horizon/service/am.lisp
-@@ -2518,7 +2518,7 @@
-   :out-objects ((out-obj0 "nn::am::service::ISystemProcessCommonFunctions"))
-   (sysmisc-give out-obj0 "nn::am::service::ISystemProcessCommonFunctions"))
- 
--(defipc-command "nn::am::service::IAllSystemAppletProxiesService" 460 "Cmd460"
-+(defipc-command "nn::am::service::IAllSystemAppletProxiesService" 460 "GetAppletAlternativeFunctions"
-   :out-objects ((out-obj0 "nn::am::service::IAppletAlternativeFunctions"))
-   (sysmisc-give out-obj0 "nn::am::service::IAppletAlternativeFunctions"))
- 
-diff --git a/src/os/horizon/service/chat.lisp b/src/os/horizon/service/chat.lisp
-index 70e5d9b..2c0821c 100644
---- a/src/os/horizon/service/chat.lisp
-+++ b/src/os/horizon/service/chat.lisp
-@@ -52,9 +52,9 @@
-         (if (= h 0) rc-out-of-handles (progn (setq event h) rc-ok)))))
- 
- ;; UNVERIFIED: Switch 2 MLE stub
--(defipc-command "nn::chat::IUserService" 3 "Cmd3"
-+(defipc-command "nn::chat::IUserService" 3 "OpenVirtualCameraShimScopedObject"
-   rc-ok)
- 
- ;; UNVERIFIED: Switch 2 MLE stub
--(defipc-command "nn::chat::IUserShimScopedObject" 2 "Cmd2"
-+(defipc-command "nn::chat::IUserShimScopedObject" 2 "AttachToRoomInfoChangedEvent"
-   rc-ok)
-diff --git a/src/os/horizon/service/olsc.lisp b/src/os/horizon/service/olsc.lisp
-index addf4fb..61a5320 100644
---- a/src/os/horizon/service/olsc.lisp
-+++ b/src/os/horizon/service/olsc.lisp
-@@ -154,7 +154,7 @@
-   :outs ((out-raw (bytes #x1 1)))
-   (sysh-zero-out out-raw 1) rc-ok)
- 
--(defipc-command "nn::olsc::srv::IDaemonController" 13 "Cmd13"
-+(defipc-command "nn::olsc::srv::IDaemonController" 13 "Unknown13_20_0_0_Plus"
-   :out-objects ((out-obj0 "xspe::stub::IObject") (out-obj1 "xspe::stub::IObject"))
-   (si-seq (sysmisc-give out-obj0 "xspe::stub::IObject") (sysmisc-give out-obj1 "xspe::stub::IObject")))
- 
-@@ -364,7 +364,7 @@
-   :outs ((out-raw (bytes #x8 8)))
-   (sysh-zero-out out-raw 8) rc-ok)
- 
--(defipc-command "nn::olsc::srv::IOlscServiceForSystemService" 1000 "Cmd1000"
-+(defipc-command "nn::olsc::srv::IOlscServiceForSystemService" 1000 "UpdateIssueOld"
-   :buffers ((buf0 #x5))
-   :out-objects ((out-obj0 "xspe::stub::IObject"))
-   (sysmisc-give out-obj0 "xspe::stub::IObject"))
-@@ -541,7 +541,7 @@
-   :outs ((out-raw (bytes #x4 4)))
-   (sysmisc-zero-buf buf0 buf0-size) (sysh-zero-out out-raw 4) rc-ok)
- 
--(defipc-command "nn::olsc::srv::IRemoteStorageController" 27 "Cmd27"
-+(defipc-command "nn::olsc::srv::IRemoteStorageController" 27 "GetDataInfoV2"
-   :args ((in-raw (bytes #x8 8)))
-   :outs ((out-raw (bytes #x38 8)))
-   (sysh-zero-out out-raw 56) rc-ok)
-diff --git a/src/os/horizon/service/stubs/audio.lisp b/src/os/horizon/service/stubs/audio.lisp
-index 6aa6df8..cb1e953 100644
---- a/src/os/horizon/service/stubs/audio.lisp
-+++ b/src/os/horizon/service/stubs/audio.lisp
-@@ -164,31 +164,31 @@
- (defipc-command "nn::audio::detail::ISpatialDownmixOutputModeManager" 0 "Cmd0"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::devmgr::IUserSession" 0 "Cmd0"
-+(defipc-command "nn::audio::devmgr::IUserSession" 0 "ListVirtualOutputDevices"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::devmgr::IUserSession" 100 "Cmd100"
-+(defipc-command "nn::audio::devmgr::IUserSession" 100 "GetDefaultVirtualOutputDevice"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
- (defipc-command "nn::audio::devmgr::IUserSession" 200 "Cmd200"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::devmgr::IUserSession" 300 "Cmd300"
-+(defipc-command "nn::audio::devmgr::IUserSession" 300 "IsVirtualOutputDeviceStreamFormatSupported"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::devmgr::IUserSession" 401 "Cmd401"
-+(defipc-command "nn::audio::devmgr::IUserSession" 401 "GetVirtualOutputDeviceProperties"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::devmgr::IUserSession" 500 "Cmd500"
-+(defipc-command "nn::audio::devmgr::IUserSession" 500 "AcquireVirtualOutputDeviceStateEvent (guessed)"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
- (defipc-command "nn::audio::devmgr::IUserSession" 600 "Cmd600"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::devmgr::IUserSession" 700 "Cmd700"
-+(defipc-command "nn::audio::devmgr::IUserSession" 700 "AttachStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::devmgr::IUserSession" 800 "Cmd800"
-+(defipc-command "nn::audio::devmgr::IUserSession" 800 "DetachStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
- (defipc-command "nn::audio::devmgr::IUserSession" 900 "Cmd900"
-@@ -218,56 +218,56 @@
- (defipc-command "nn::audio::devmgr::IUserSession" 2301 "Cmd2301"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::devmgr::IUserSessionManager" 0 "Cmd0"
-+(defipc-command "nn::audio::devmgr::IUserSessionManager" 0 "OpenUserSession"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 0 "Cmd0"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 0 "OpenStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 1 "Cmd1"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 1 "CloseStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 2 "Cmd2"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 2 "GetStreamState"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 3 "Cmd3"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 3 "GetStreamGain"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 4 "Cmd4"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 4 "SetStreamGain"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 5 "Cmd5"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 5 "AcquireStreamStateChangeEvent"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 6 "Cmd6"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 6 "ReleaseStreamStateChangeEvent"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 7 "Cmd7"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 7 "AcquireStreamDataEvent"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 8 "Cmd8"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 8 "ReleaseStreamDataEvent"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 9 "Cmd9"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 9 "ClockStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 10 "Cmd10"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 10 "PrimeStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 11 "Cmd11"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 11 "PurgeStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IExternalStreamSession" 12 "Cmd12"
-+(defipc-command "nn::audio::sysmix::IExternalStreamSession" 12 "RenameStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IUserSession" 1 "Cmd1"
-+(defipc-command "nn::audio::sysmix::IUserSession" 1 "CreateStream"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IUserSession" 2 "Cmd2"
-+(defipc-command "nn::audio::sysmix::IUserSession" 2 "EngageStreams"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IUserSession" 3 "Cmd3"
-+(defipc-command "nn::audio::sysmix::IUserSession" 3 "DisengageStreams"
-   :unserved t :nosig t :firmware "0.0.0+")
- 
--(defipc-command "nn::audio::sysmix::IUserSessionManager" 0 "Cmd0"
-+(defipc-command "nn::audio::sysmix::IUserSessionManager" 0 "OpenUserSession"
-   :unserved t :nosig t :firmware "0.0.0+")
 diff --git a/src/os/horizon/service/stubs/eglantine.lisp b/src/os/horizon/service/stubs/eglantine.lisp
 new file mode 100644
-index 0000000..e7798ac
+index 00000000..e7798ace
 --- /dev/null
 +++ b/src/os/horizon/service/stubs/eglantine.lisp
 @@ -0,0 +1,918 @@
@@ -1101,7 +923,7 @@ index 0000000..e7798ac
 +(defipc-command "nn::vi2::IVi2Session" 358 "Unknown358" :unserved t :nosig t)
 +(defipc-command "nn::vi2::IVi2Session" 359 "Unknown359" :unserved t :nosig t)
 diff --git a/src/os/horizon/service/stubs/files.cmake b/src/os/horizon/service/stubs/files.cmake
-index 7fd79b6..95c8b5a 100644
+index 7fd79b68..95c8b5aa 100644
 --- a/src/os/horizon/service/stubs/files.cmake
 +++ b/src/os/horizon/service/stubs/files.cmake
 @@ -16,6 +16,7 @@ list(APPEND XSPE_LISP
@@ -1113,7 +935,7 @@ index 7fd79b6..95c8b5a 100644
      ${CMAKE_CURRENT_LIST_DIR}/friends.lisp
      ${CMAKE_CURRENT_LIST_DIR}/fssrv.lisp
 diff --git a/src/os/horizon/service/stubs/olsc.lisp b/src/os/horizon/service/stubs/olsc.lisp
-index efb6a3d..3c25b4d 100644
+index efb6a3d8..3c25b4d2 100644
 --- a/src/os/horizon/service/stubs/olsc.lisp
 +++ b/src/os/horizon/service/stubs/olsc.lisp
 @@ -58,7 +58,7 @@
@@ -1126,7 +948,7 @@ index efb6a3d..3c25b4d 100644
  
  (defipc-command "nn::olsc::srv::IOlscServiceForSystemService" 1014 "Cmd1014"
 diff --git a/src/os/horizon/service/stubs/pl.lisp b/src/os/horizon/service/stubs/pl.lisp
-index f480e1c..3daa22f 100644
+index f480e1c0..3daa22f4 100644
 --- a/src/os/horizon/service/stubs/pl.lisp
 +++ b/src/os/horizon/service/stubs/pl.lisp
 @@ -16,8 +16,8 @@
@@ -1141,7 +963,7 @@ index f480e1c..3daa22f 100644
 +(defipc-command "nn::pl::sharedresource::detail::IFontService" 1 "GetFontDataSet"
    :unserved t :nosig t :firmware "0.0.0+")
 diff --git a/src/os/horizon/service/stubs/wlan.lisp b/src/os/horizon/service/stubs/wlan.lisp
-index cf84080..edb02b4 100644
+index cf840804..edb02b43 100644
 --- a/src/os/horizon/service/stubs/wlan.lisp
 +++ b/src/os/horizon/service/stubs/wlan.lisp
 @@ -348,13 +348,13 @@
