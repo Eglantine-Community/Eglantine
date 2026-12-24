@@ -33,6 +33,7 @@
 #include "input_common/drivers/renhdrum_pad.h"
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
 #include "input_common/drivers/switch2_native.h"
+#include "sw2_input_bridge.h"
 #endif
 #include "yuzu/configuration/configure_hd_rumble.h"
 
@@ -295,6 +296,81 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
         add_sw2_btn(tr("Test Coin"), InputCommon::Sw2RumbleTestKind::ChimeCoin);
         body_col->addLayout(sw2_diag_row);
 
+        auto* sw2_find_row = new QHBoxLayout;
+        sw2_find_row->setSpacing(6);
+        sw2_find_row->addWidget(new QLabel(tr("Find Controller:")));
+        const std::array<QString, 3> find_labels{
+            tr("Pro Controller 2"),
+            tr("Joy-Con 2 (L)"),
+            tr("Joy-Con 2 (R)"),
+        };
+        for (std::size_t i = 0; i < sw2_finder_tiles.size(); ++i) {
+            auto& tile = sw2_finder_tiles[i];
+            tile.btn = new QPushButton(find_labels[i]);
+            tile.btn->setEnabled(false);
+            tile.ring_btn = new QPushButton(tr("Ring 5s"));
+            tile.ring_btn->setEnabled(false);
+            tile.ring_btn->setMaximumWidth(72);
+            tile.hold_timer = new QTimer(this);
+            tile.hold_timer->setSingleShot(true);
+            tile.hold_timer->setInterval(250);
+            connect(tile.btn, &QPushButton::pressed, this, [this, i] {
+                auto& t = sw2_finder_tiles[i];
+                if (!t.has_slot) {
+                    return;
+                }
+                t.holding = false;
+                t.hold_timer->start();
+            });
+            connect(tile.hold_timer, &QTimer::timeout, this, [this, i] {
+                auto& t = sw2_finder_tiles[i];
+                if (!t.has_slot) {
+                    return;
+                }
+                t.holding = true;
+                InputCommon::StartSwitch2FinderHold(t.slot);
+                RefreshSw2FinderTiles();
+            });
+            connect(tile.btn, &QPushButton::released, this, [this, i] {
+                auto& t = sw2_finder_tiles[i];
+                t.hold_timer->stop();
+                if (t.holding) {
+                    t.holding = false;
+                    InputCommon::StopSwitch2Finder();
+                } else if (t.has_slot) {
+                    InputCommon::StartSwitch2FinderTap(t.slot);
+                }
+                RefreshSw2FinderTiles();
+            });
+            connect(tile.ring_btn, &QPushButton::clicked, this, [this, i] {
+                auto& t = sw2_finder_tiles[i];
+                if (!t.has_slot) {
+                    return;
+                }
+                if (InputCommon::IsSwitch2FinderActive() &&
+                    InputCommon::GetSwitch2FinderTargetSlot() == t.slot) {
+                    InputCommon::StopSwitch2Finder();
+                } else {
+                    InputCommon::StartSwitch2FinderRing(t.slot, 5000u);
+                }
+                RefreshSw2FinderTiles();
+            });
+            sw2_find_row->addWidget(tile.btn);
+            sw2_find_row->addWidget(tile.ring_btn);
+        }
+        sw2_find_row->addStretch(1);
+        body_col->addLayout(sw2_find_row);
+        body_col->addWidget(MakeNote(
+            tr("Click a connected controller for a short vibrate pulse, press and hold (>250 ms) "
+               "for the audible HD Rumble 2 locating chirp, or click Ring 5s for a 5-second "
+               "hands-free chime.")));
+
+        sw2_finder_timer = new QTimer(this);
+        connect(sw2_finder_timer, &QTimer::timeout, this,
+                &ConfigureHdRumble::RefreshSw2FinderTiles);
+        sw2_finder_timer->start(500);
+        RefreshSw2FinderTiles();
+
         auto add_sw2_slider_row = [&](const QString& label_text, QSlider*& slider, QSpinBox*& spin,
                                       int max_val, int initial, auto setter) {
             auto* row = new QHBoxLayout;
@@ -444,7 +520,72 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     LoadConfiguration();
 }
 
-ConfigureHdRumble::~ConfigureHdRumble() = default;
+ConfigureHdRumble::~ConfigureHdRumble() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StopSwitch2Finder();
+#endif
+}
+
+void ConfigureHdRumble::RefreshSw2FinderTiles() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const auto infos = InputCommon::GetSwitch2DeviceInfos();
+    std::array<bool, 3> found_slot{false, false, false};
+    std::array<std::uint32_t, 3> matched_slot{0, 0, 0};
+    for (const auto& d : infos) {
+        if ((d.kind == SW2_KIND_PRO_CONTROLLER2 || d.kind == SW2_KIND_THIRD_PARTY_SW2) &&
+            !found_slot[0]) {
+            found_slot[0] = true;
+            matched_slot[0] = d.slot;
+        } else if (d.kind == SW2_KIND_JOYCON2_LEFT && !found_slot[1]) {
+            found_slot[1] = true;
+            matched_slot[1] = d.slot;
+        } else if (d.kind == SW2_KIND_JOYCON2_RIGHT && !found_slot[2]) {
+            found_slot[2] = true;
+            matched_slot[2] = d.slot;
+        }
+    }
+    const bool finder_active = InputCommon::IsSwitch2FinderActive();
+    const std::uint32_t finder_slot = InputCommon::GetSwitch2FinderTargetSlot();
+    const QString offline_css = QStringLiteral("color: rgba(128, 128, 128, 140);");
+    const QString active_css = QStringLiteral("font-weight: 600;");
+    for (std::size_t i = 0; i < sw2_finder_tiles.size(); ++i) {
+        auto& tile = sw2_finder_tiles[i];
+        if (tile.btn == nullptr || tile.ring_btn == nullptr) {
+            continue;
+        }
+        tile.has_slot = found_slot[i];
+        tile.slot = matched_slot[i];
+        if (!tile.has_slot) {
+            if (tile.holding) {
+                tile.holding = false;
+                if (tile.hold_timer != nullptr) {
+                    tile.hold_timer->stop();
+                }
+            }
+            tile.btn->setEnabled(false);
+            tile.ring_btn->setEnabled(false);
+            tile.btn->setStyleSheet(offline_css);
+            tile.ring_btn->setStyleSheet(offline_css);
+            tile.ring_btn->setText(tr("Ring 5s"));
+            const QString tip =
+                tr("Offline — connect this Switch 2 controller to locate it with HD Rumble 2.");
+            tile.btn->setToolTip(tip);
+            tile.ring_btn->setToolTip(tip);
+        } else {
+            const bool is_target = finder_active && finder_slot == tile.slot;
+            tile.btn->setEnabled(true);
+            tile.ring_btn->setEnabled(true);
+            tile.btn->setStyleSheet(is_target ? active_css : QString{});
+            tile.ring_btn->setStyleSheet(is_target ? active_css : QString{});
+            tile.ring_btn->setText(is_target ? tr("Stop") : tr("Ring 5s"));
+            tile.btn->setToolTip(
+                tr("Click briefly for a vibrate pulse, or hold (>250 ms) for an audible chirp."));
+            tile.ring_btn->setToolTip(is_target ? tr("Stop locating chirp")
+                                                : tr("Play a 5-second locating chirp"));
+        }
+    }
+#endif
+}
 
 namespace {
 
