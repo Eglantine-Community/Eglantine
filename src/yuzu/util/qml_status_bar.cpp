@@ -176,7 +176,13 @@ QmlStatusBar::QmlStatusBar(QWidget* parent)
     }
 }
 
-QmlStatusBar::~QmlStatusBar() = default;
+QmlStatusBar::~QmlStatusBar() {
+    for (const QPointer<StatusItem>& item : items_) {
+        if (item) {
+            item->disconnect(this);
+        }
+    }
+}
 
 StatusItem* QmlStatusBar::AddItem(StatusItem::Kind kind, const QString& name, const QString& role,
                                   bool stretch) {
