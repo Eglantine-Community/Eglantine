@@ -49,11 +49,11 @@ const std::array<std::string, ConfigureInputPlayer::ANALOG_SUB_BUTTONS_NUM>
         "left",
         "right",
     }};
+#include "yuzu/util/qml_message_box.h"
 
 namespace {
 
 #include "yuzu/configuration/input_buttons.inc"
-#include "yuzu/util/qml_message_box.h"
 
 QString GetKeyName(int key_code) {
     switch (key_code) {

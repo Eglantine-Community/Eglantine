@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <numeric>
 
+#include <QQuickWidget>
 #include <QUrl>
 #include <QVariantMap>
 

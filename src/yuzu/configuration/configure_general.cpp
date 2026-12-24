@@ -14,6 +14,7 @@
 
 #include <QDir>
 #include <QFileDialog>
+#include <QQuickWidget>
 #include <QUrl>
 #include <QVariant>
 #ifdef ENABLE_UPDATE_CHECKER

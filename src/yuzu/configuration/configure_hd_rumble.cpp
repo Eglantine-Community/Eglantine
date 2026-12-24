@@ -17,11 +17,11 @@
 #include "hid_core/hid_types.h"
 #include "input_common/drivers/renhdrum_pad.h"
 #include "yuzu/configuration/configure_hd_rumble.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace {
 
 #include "yuzu/configuration/hd_rumble_options.inc"
-#include "yuzu/util/qml_message_box.h"
 
 const std::vector<InputCommon::RenHDrumOption>& Options() {
     static const std::vector<InputCommon::RenHDrumOption> options =

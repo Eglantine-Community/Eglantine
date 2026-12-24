@@ -6,6 +6,7 @@
 #include <functional>
 
 #include <QList>
+#include <QMenu>
 #include <QPointer>
 #include <QQuickWidget>
 #include <QSet>
@@ -14,7 +15,6 @@
 class QAction;
 class QIcon;
 class QQmlEngine;
-class QMenu;
 class QMenuBar;
 class SettingsTheme;
 

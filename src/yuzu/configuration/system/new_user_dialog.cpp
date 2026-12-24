@@ -172,7 +172,7 @@ bool NewUserDialog::LoadAvatarData() {
         return false;
     }
 
-    QVector<QPixmap> images;
+    QVector<QPixmap> avatars;
     for (const auto& item : chara_dir->GetFiles()) {
         if (item->GetExtension() != "szs") {
             continue;
@@ -184,16 +184,16 @@ bool NewUserDialog::LoadAvatarData() {
         }
         QImage image(reinterpret_cast<const uchar*>(image_data.data()), 256, 256,
                      QImage::Format_RGBA8888);
-        images.append(QPixmap::fromImage(image));
+        avatars.append(QPixmap::fromImage(image));
     }
 
-    if (images.isEmpty()) {
-        QmlMessageBox::Warning(this, tr("No images found"),
-                             tr("No avatar images were found in the archive."));
+    if (avatars.isEmpty()) {
+        QmlMessageBox::Warning(this, tr("No avatars found"),
+                             tr("No avatar avatars were found in the archive."));
         return false;
     }
 
-    avatar_dialog->LoadImages(images);
+    avatar_dialog->LoadImages(avatars);
     return true;
 }
 
