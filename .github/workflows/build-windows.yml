@@ -48,7 +48,7 @@ permissions:
 # lying around. Users can still drop a different renhdrum.dll next to eglantine.exe, or point
 # RENHDRUM_LIBRARY at one.
 env:
-  RENHDRUM_VERSION: v0.5.0
+  RENHDRUM_VERSION: v0.8.0
 
 jobs:
   clang-cl:
@@ -132,6 +132,9 @@ jobs:
           $bin = (Get-ChildItem -Recurse -Filter sccache.exe (Join-Path $env:RUNNER_TEMP 'sccache')).DirectoryName
           $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
+      - name: Install Rust on Windows
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Install Vulkan SDK on Windows
         shell: pwsh
         run: ./tools/windows/install-vulkan-sdk.ps1
@@ -167,6 +170,12 @@ jobs:
           if (-not (Test-Path $clang)) { throw "$clang not found (Visual Studio LLVM component missing)" }
           & $clang --version
           "CLANG_CL=$(($clang -replace '\\', '/'))" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $msvcLink = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\link.exe'
+          if (-not (Test-Path $msvcLink)) {
+            $msvcLink = Join-Path $env:VCINSTALLDIR 'Tools\Llvm\x64\bin\lld-link.exe'
+          }
+          if (-not (Test-Path $msvcLink)) { throw "Neither MSVC link.exe nor lld-link.exe was found" }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$msvcLink" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       # The branch name is only ever read from the environment, never pasted into the script.
       - name: Configure
@@ -224,7 +233,7 @@ jobs:
       - name: Package Windows binary
         shell: pwsh
         run: |
-          foreach ($exe in 'eglantine.exe', 'eden-cli.exe') {
+          foreach ($exe in 'eglantine.exe', 'eden-cli.exe', 'sw2_input_bridge_core.dll') {
             if (-not (Test-Path "build/release/bin/$exe")) {
               throw "build/release/bin/$exe was not produced"
             }

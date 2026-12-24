@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -7,31 +10,31 @@
 #include "yuzu/configuration/configure_input_advanced.h"
 
 #include <algorithm>
+#include <array>
 
 #include <QColorDialog>
-#include <QUrl>
-#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
 
+#include "common/joycon2_mouse.h"
 #include "common/settings.h"
-#include "core/core.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
-#include "qt_common/qt_compat.h"
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/switch2_native.h"
+#endif
 
 ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QWidget* parent)
-    : QmlTab(nullptr, parent), hid_core{hid_core_} {
-    setAccessibleName(tr("Advanced"));
-
+    : ConfigurationShared::QmlTab(QStringLiteral("ConfigureInputAdvanced.qml"), parent),
+      hid_core{hid_core_} {
     LoadConfiguration();
-
-    Expose(QStringLiteral("page"), this);
-    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureInputAdvanced.qml")));
+    FinishQmlSetup();
 }
 
 ConfigureInputAdvanced::~ConfigureInputAdvanced() = default;
 
 bool ConfigureInputAdvanced::cameraAvailable() const {
-#if defined(YUZU_USE_QT_MULTIMEDIA)
+#ifdef YUZU_USE_QT_MULTIMEDIA
     return true;
 #else
     return false;
@@ -46,26 +49,36 @@ bool ConfigureInputAdvanced::isWindows() const {
 #endif
 }
 
+bool ConfigureInputAdvanced::sw2Available() const {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    return true;
+#else
+    return false;
+#endif
+}
+
 QVariantList ConfigureInputAdvanced::playerColors() const {
-    QVariantList players;
+    QVariantList out;
+    out.reserve(controllers_colors.size());
     for (const auto& player : controllers_colors) {
-        QVariantList colors;
-        for (const QColor& color : player) {
-            colors.push_back(color.name());
+        QVariantList buttons;
+        buttons.reserve(player.size());
+        for (const auto& color : player) {
+            buttons.push_back(color);
         }
-        players.push_back(colors);
+        out.push_back(buttons);
     }
-    return players;
+    return out;
 }
 
 void ConfigureInputAdvanced::chooseColor(int player_index, int button_index) {
-    if (player_index < 0 || button_index < 0
-        || static_cast<size_t>(player_index) >= controllers_colors.size()
-        || static_cast<size_t>(button_index) >= controllers_colors[0].size()) {
+    if (player_index < 0 || static_cast<std::size_t>(player_index) >= controllers_colors.size() ||
+        button_index < 0 ||
+        static_cast<std::size_t>(button_index) >= controllers_colors[0].size()) {
         return;
     }
-    auto& color = controllers_colors[static_cast<size_t>(player_index)]
-                                  [static_cast<size_t>(button_index)];
+    auto& color = controllers_colors[static_cast<std::size_t>(player_index)]
+                                    [static_cast<std::size_t>(button_index)];
     const QColor new_color = QColorDialog::getColor(color, this);
     if (!new_color.isValid()) {
         return;
@@ -80,6 +93,113 @@ void ConfigureInputAdvanced::setOption(const QString& key, bool value) {
     }
     options_.insert(key, value);
     emit optionsChanged();
+}
+
+void ConfigureInputAdvanced::setSw2Int(const QString& key, int value) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    int clamped = value;
+    if (key == QStringLiteral("bleScanMode")) {
+        clamped = std::clamp(value, 0, 2);
+        Settings::values.sw2_ble_scan_mode.SetValue(clamped);
+    } else if (key == QStringLiteral("pcCursorMode")) {
+        clamped = std::clamp(value, 0, 1);
+        Settings::values.switch2_pc_mouse_cursor_mode.SetValue(clamped);
+        Common::Input::JoyCon2MouseHub::Instance().SetPcCursorMode(
+            static_cast<Common::Input::PcMouseCursorMode>(clamped));
+    } else if (key == QStringLiteral("mouseSensitivity")) {
+        clamped = std::clamp(value, 1, 1000);
+        Settings::values.sw2_mouse_sensitivity.SetValue(clamped);
+        Common::Input::JoyCon2MouseHub::Instance().SetSensitivityPercent(clamped);
+    } else if (key == QStringLiteral("liftoffThreshold")) {
+        clamped = std::clamp(value, 100, 2500);
+        Settings::values.sw2_mouse_liftoff_threshold.SetValue(clamped);
+    } else if (key == QStringLiteral("stabilizer")) {
+        clamped = std::clamp(value, 0, 2);
+        Settings::values.sw2_mouse_stabilizer.SetValue(clamped);
+    } else if (key == QStringLiteral("gyroMode")) {
+        clamped = std::clamp(value, 0, 1);
+        Settings::values.sw2_gyro_mode.SetValue(clamped);
+    } else if (key == QStringLiteral("weakBoost")) {
+        clamped = std::clamp(value, 0, 100);
+        Settings::values.switch2_rumble_weak_boost.SetValue(clamped);
+    } else if (key == QStringLiteral("jc2Strength")) {
+        clamped = std::clamp(value, 0, 150);
+        Settings::values.switch2_jc2_rumble_strength.SetValue(clamped);
+    } else if (key == QStringLiteral("pro2Strength")) {
+        clamped = std::clamp(value, 0, 150);
+        Settings::values.switch2_pro2_rumble_strength.SetValue(clamped);
+    } else {
+        return;
+    }
+    if (sw2_settings_.contains(key) && sw2_settings_.value(key).toInt() == clamped) {
+        return;
+    }
+    sw2_settings_.insert(key, clamped);
+    InputCommon::ApplySwitch2LiveSettings();
+    emit sw2SettingsChanged();
+#else
+    (void)key;
+    (void)value;
+#endif
+}
+
+void ConfigureInputAdvanced::setSw2Bool(const QString& key, bool value) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (key == QStringLiteral("pcClickMap")) {
+        Settings::values.switch2_pc_mouse_click_map.SetValue(value);
+        Common::Input::JoyCon2MouseHub::Instance().SetPcClickMappingEnabled(value);
+    } else if (key == QStringLiteral("pcWasdStick")) {
+        Settings::values.switch2_pc_wasd_stick.SetValue(value);
+        Common::Input::JoyCon2MouseHub::Instance().SetPcWasdEnabled(value);
+    } else if (key == QStringLiteral("smoothing1000hz")) {
+        Settings::values.sw2_mouse_smoothing_1000hz.SetValue(value);
+    } else if (key == QStringLiteral("horizonLock")) {
+        Settings::values.sw2_gyro_horizon_lock.SetValue(value);
+    } else if (key == QStringLiteral("djgEnabled")) {
+        Settings::values.sw2_djg_enabled.SetValue(value);
+    } else {
+        return;
+    }
+    if (sw2_settings_.contains(key) && sw2_settings_.value(key).toBool() == value) {
+        return;
+    }
+    sw2_settings_.insert(key, value);
+    InputCommon::ApplySwitch2LiveSettings();
+    emit sw2SettingsChanged();
+#else
+    (void)key;
+    (void)value;
+#endif
+}
+
+void ConfigureInputAdvanced::ReloadSwitch2Controls() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    sw2_settings_ = {
+        {QStringLiteral("bleScanMode"),
+         std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2)},
+        {QStringLiteral("pcCursorMode"),
+         std::clamp(Settings::values.switch2_pc_mouse_cursor_mode.GetValue(), 0, 1)},
+        {QStringLiteral("pcClickMap"), Settings::values.switch2_pc_mouse_click_map.GetValue()},
+        {QStringLiteral("pcWasdStick"), Settings::values.switch2_pc_wasd_stick.GetValue()},
+        {QStringLiteral("mouseSensitivity"),
+         std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 1, 1000)},
+        {QStringLiteral("liftoffThreshold"),
+         std::clamp(Settings::values.sw2_mouse_liftoff_threshold.GetValue(), 100, 2500)},
+        {QStringLiteral("smoothing1000hz"), Settings::values.sw2_mouse_smoothing_1000hz.GetValue()},
+        {QStringLiteral("stabilizer"),
+         std::clamp(Settings::values.sw2_mouse_stabilizer.GetValue(), 0, 2)},
+        {QStringLiteral("gyroMode"), std::clamp(Settings::values.sw2_gyro_mode.GetValue(), 0, 1)},
+        {QStringLiteral("horizonLock"), Settings::values.sw2_gyro_horizon_lock.GetValue()},
+        {QStringLiteral("djgEnabled"), Settings::values.sw2_djg_enabled.GetValue()},
+        {QStringLiteral("weakBoost"),
+         std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100)},
+        {QStringLiteral("jc2Strength"),
+         std::clamp(Settings::values.switch2_jc2_rumble_strength.GetValue(), 0, 150)},
+        {QStringLiteral("pro2Strength"),
+         std::clamp(Settings::values.switch2_pro2_rumble_strength.GetValue(), 0, 150)},
+    };
+    emit sw2SettingsChanged();
+#endif
 }
 
 void ConfigureInputAdvanced::openDebugControllerDialog() {
@@ -102,10 +222,12 @@ void ConfigureInputAdvanced::openCameraDialog() {
     emit CallCameraDialog();
 }
 
+void ConfigureInputAdvanced::openSwitch2ConfigDialog() {
+    emit CallSwitch2ConfigDialog();
+}
+
 void ConfigureInputAdvanced::ApplyConfiguration() {
-    const auto option = [this](const QString& key) {
-        return options_.value(key).toBool();
-    };
+    const auto option = [this](const QString& key) { return options_.value(key).toBool(); };
 
     auto& players = Settings::values.players.GetValue();
     for (size_t player_idx = 0; player_idx < controllers_colors.size(); ++player_idx) {
@@ -170,6 +292,7 @@ void ConfigureInputAdvanced::LoadConfiguration() {
         {QStringLiteral("disableWgiXinput"), Settings::values.disable_wgi_xinput.GetValue()},
     };
 
+    ReloadSwitch2Controls();
     emit playerColorsChanged();
     emit optionsChanged();
 }
