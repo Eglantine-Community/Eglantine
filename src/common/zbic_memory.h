@@ -98,6 +98,8 @@ ZBIC_ACCESS(16)
 ZBIC_ACCESS(32)
 ZBIC_ACCESS(64)
 
+#include "common/zbic_kernels.h"
+
 static inline void xspe_zbic_host_mem_move(uint32_t dst, uint32_t src, uint32_t size) {
     uint8_t* to = zbic_writable(dst, size);
     const uint8_t* from = zbic_readable(src, size);
@@ -154,47 +156,6 @@ static inline void xspe_zbic_host_wmem_write64(uint64_t ea, uint64_t value) {
     (void)ea;
     (void)value;
     zbic_fault = 1;
-}
-
-static inline uint32_t xspe_zbic_host_code_commit_kern(const uint8_t* code, uint32_t size) {
-    (void)code;
-    (void)size;
-    return 0xFFFFFFFFu;
-}
-
-static inline uint32_t xspe_zbic_host_code_epoch_kern(void) {
-    return 0;
-}
-
-static inline uint32_t xspe_zbic_host_code_run_spans(uint32_t entry, uint32_t src, uint32_t src_size,
-                                                     uint32_t dst, uint32_t dst_size, uint32_t aux,
-                                                     uint32_t aux_size, const uint8_t* table,
-                                                     uint64_t* state) {
-    (void)entry;
-    (void)src;
-    (void)src_size;
-    (void)dst;
-    (void)dst_size;
-    (void)aux;
-    (void)aux_size;
-    (void)table;
-    (void)state;
-    return 0;
-}
-
-static inline uint32_t xspe_zbic_host_cpuid_ok(void) {
-    return 0;
-}
-
-static inline uint32_t xspe_zbic_host_cpuid(uint32_t leaf, uint32_t sub, uint32_t reg) {
-    (void)leaf;
-    (void)sub;
-    (void)reg;
-    return 0;
-}
-
-static inline uint64_t xspe_zbic_host_xgetbv0(void) {
-    return 0;
 }
 
 int32_t xspe_zbic_decompress(uint32_t src, uint32_t src_size, uint32_t dst, uint32_t dst_size);

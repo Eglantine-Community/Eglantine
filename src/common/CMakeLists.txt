@@ -213,17 +213,46 @@ add_library(
     net/ca_store.h net/net.h net/net.cpp
     container/unordered_map.h container/unordered_set.h)
 
+if (ANDROID)
+    set(zbic_processor "${ANDROID_ABI}")
+elseif (APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(zbic_processor "${CMAKE_OSX_ARCHITECTURES}")
+else()
+    set(zbic_processor "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+
+set(zbic_plan "")
+set(zbic_kernel_definition "")
+if (zbic_processor MATCHES "^(x86_64|amd64|AMD64)$")
+    set(zbic_isa x86)
+    set(zbic_kernel_definition ZBIC_KERNEL_X86)
+elseif (zbic_processor MATCHES "^(aarch64|arm64|ARM64|arm64-v8a)$")
+    set(zbic_isa a64)
+    set(zbic_kernel_definition ZBIC_KERNEL_A64)
+endif()
+if (zbic_kernel_definition)
+    set(zbic_plan_file "${DECLARATIVE_GENERATED_DIR}/common/zbic_kernels.lisp")
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/decomphw.py"
+        --ctil "${ctil_program}"
+        --xspe "${xspe_SOURCE_DIR}"
+        --isa ${zbic_isa}
+        --output "${zbic_plan_file}")
+    set(zbic_plan --source "${zbic_plan_file}")
+endif()
+
 generate_xspe_engine(zbic xspe_zbic src/common/zbic.lisp common/xspe_zbic.c
     --include common/zbic_memory.h
     --source lib/package.lisp
     --source lib/util.lisp
     --source lib/hosts.lisp
+    ${zbic_plan}
     --source lib/decomphw.lisp
     --source lib/inflate.lisp
     --source lib/zstd.lisp)
 
 add_library(xspe_common STATIC "${DECLARATIVE_GENERATED_DIR}/common/xspe_zbic.c")
 set_target_properties(xspe_common PROPERTIES C_STANDARD 11)
+target_compile_definitions(xspe_common PRIVATE ${zbic_kernel_definition})
 target_include_directories(xspe_common PRIVATE
     "${PROJECT_SOURCE_DIR}/src"
     "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
