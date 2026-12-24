@@ -53,7 +53,11 @@ static std::optional<u16> ParsePort(const char* text) {
 LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept {
     LaunchParams p{};
 
+#ifdef __GLIBC__
+    optind = 0;
+#else
     optind = 1;
+#endif
 
     int option_index = 0;
     static struct option long_options[] = {

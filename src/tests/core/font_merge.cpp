@@ -88,7 +88,8 @@ TEST_CASE("MergeGlyphs keeps every original glyph", "[core][font]") {
         const auto old_end = offset(original.at("loca"), long_loca, glyph + 1);
         const auto new_begin = offset(result.at("loca"), true, glyph);
         const auto new_end = offset(result.at("loca"), true, glyph + 1);
-        REQUIRE(new_end - new_begin == old_end - old_begin);
+        const std::size_t padding = glyph + 1 == glyphs ? old_glyf.size() % 2 : 0;
+        REQUIRE(new_end - new_begin == old_end - old_begin + padding);
         REQUIRE(std::equal(old_glyf.begin() + old_begin, old_glyf.begin() + old_end,
                            new_glyf.begin() + new_begin));
     }
