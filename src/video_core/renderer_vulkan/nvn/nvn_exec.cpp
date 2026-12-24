@@ -3354,7 +3354,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
     }
     if (will_overwrite) {
-        if (sparse.SharesPages()) {
+        if (sparse.SharesPages() || impl.mario_kart_world) {
             sparse.CaptureOverwrites(impl, s, uploads.tiles);
         }
         return;
