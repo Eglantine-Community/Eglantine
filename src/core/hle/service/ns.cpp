@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <boost/container/static_vector.hpp>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -931,24 +932,24 @@ std::optional<Bytes> WriteCmap(const std::map<std::uint32_t, std::uint16_t>& map
     struct Segment {
         std::uint32_t start;
         std::uint32_t end;
-        std::size_t first_index;
+        std::uint16_t delta;
     };
     std::vector<Segment> segments;
-    std::vector<std::uint16_t> glyphs;
     for (const auto& [codepoint, glyph] : map) {
         if (codepoint >= 0xffff) {
             continue;
         }
-        if (segments.empty() || segments.back().end + 1 != codepoint) {
-            segments.push_back({codepoint, codepoint, glyphs.size()});
+        const auto delta = static_cast<std::uint16_t>(glyph - codepoint);
+        if (segments.empty() || segments.back().end + 1 != codepoint ||
+            segments.back().delta != delta) {
+            segments.push_back({codepoint, codepoint, delta});
         } else {
             segments.back().end = codepoint;
         }
-        glyphs.push_back(glyph);
     }
-    segments.push_back({0xffff, 0xffff, glyphs.size()});
+    segments.push_back({0xffff, 0xffff, 1});
     const std::size_t count = segments.size();
-    const std::size_t length = 16 + count * 8 + glyphs.size() * 2;
+    const std::size_t length = 16 + count * 8;
     if (length > 0xffff || count > 0x7fff) {
         return std::nullopt;
     }
@@ -975,17 +976,10 @@ std::optional<Bytes> WriteCmap(const std::map<std::uint32_t, std::uint16_t>& map
         Put16(sub, segment.start);
     }
     for (const auto& segment : segments) {
-        Put16(sub, segment.start == 0xffff ? 1 : 0);
+        Put16(sub, segment.delta);
     }
     for (std::size_t i = 0; i < count; ++i) {
-        if (segments[i].start == 0xffff) {
-            Put16(sub, 0);
-        } else {
-            Put16(sub, static_cast<std::uint32_t>((count - i) * 2 + segments[i].first_index * 2));
-        }
-    }
-    for (const auto glyph : glyphs) {
-        Put16(sub, glyph);
+        Put16(sub, 0);
     }
     Bytes out;
     Put16(out, 0);
@@ -1077,6 +1071,10 @@ std::optional<GlyphLimits> SimpleGlyphLimits(View outline) {
     return GlyphLimits{points, static_cast<std::uint16_t>(contours), instructions};
 }
 
+bool CompatibleEmSize(std::uint16_t base, std::uint16_t donor) {
+    return std::abs(int{base} - int{donor}) * 32 <= int{base};
+}
+
 }
 
 Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t> codepoints) {
@@ -1094,7 +1092,7 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
     const View maxp = base->Table("maxp");
     const View hhea = base->Table("hhea");
     if (head.size() < 54 || maxp.size() < 32 || hhea.size() < 36 ||
-        Be16(head, 18) != Be16(donor->Table("head"), 18)) {
+        !CompatibleEmSize(Be16(head, 18), Be16(donor->Table("head"), 18))) {
         return {};
     }
 
@@ -1104,6 +1102,9 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
         return {};
     }
 
+    const auto space = base_map->find(' ');
+    const std::uint16_t blank = space == base_map->end() ? 0 : space->second;
+
     struct Added {
         std::uint32_t codepoint;
         GlyphData glyph;
@@ -1111,7 +1112,8 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
     };
     std::vector<Added> added;
     for (const std::uint32_t codepoint : codepoints) {
-        if (codepoint >= 0xffff || base_map->contains(codepoint)) {
+        const auto mapped = base_map->find(codepoint);
+        if (codepoint >= 0xffff || (mapped != base_map->end() && mapped->second != blank)) {
             continue;
         }
         const auto found = donor_map->find(codepoint);
@@ -1816,11 +1818,6 @@ constexpr u32 EXPECTED_RESULT{0x7f9a0218};
 constexpr u32 EXPECTED_MAGIC{0x36f81a1e};
 constexpr u64 SHARED_FONT_MEM_SIZE{0x1100000};
 constexpr FontRegion EMPTY_REGION{0, 0};
-
-constexpr std::array<u32, 24> BUTTON_GLYPHS{
-    0xE0A0, 0xE0A1, 0xE0A2, 0xE0A3, 0xE0A4, 0xE0A5, 0xE0A6, 0xE0A7, 0xE0A8, 0xE0A9, 0xE0B3, 0xE0B4,
-    0xE0E0, 0xE0E1, 0xE0E2, 0xE0E3, 0xE0E4, 0xE0E5, 0xE0E6, 0xE0E7, 0xE0E8, 0xE0E9, 0xE0EF, 0xE0F0,
-};
 
 static void DecryptSharedFont(const std::span<u32 const> input, std::span<u8> output, std::size_t& offset) {
     ASSERT(offset + (input.size() * sizeof(u32)) < SHARED_FONT_MEM_SIZE && "Shared fonts exceeds 17mb!");

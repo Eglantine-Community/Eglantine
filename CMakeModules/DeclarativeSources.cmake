@@ -108,4 +108,61 @@ generate_xspe_engine(audio xspe_audio src/audio_core/renderer/dsp/dsp.lisp audio
 set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/audio_core/renderer/dsp/dsp_state.lisp")
 
+set(EGLANTINE_PL_FONT_DIR "" CACHE PATH
+    "Folder holding the shared font files pinned in xspe's cpmfile.json; empty downloads them")
+
+function(generate_xspe_fonts output)
+    include("${xspe_SOURCE_DIR}/cmake/cpmfile.cmake")
+    file(READ "${xspe_SOURCE_DIR}/cpmfile.json" pins)
+    set(fonts "")
+    foreach(spec IN ITEMS
+            "noto-sans-jp-subset/NotoSansJP-Subset.ttf"
+            "noto-sans-sc-subset/NotoSansSC-Subset.ttf"
+            "noto-sans-tc-subset/NotoSansTC-Subset.ttf"
+            "noto-sans-kr-subset/NotoSansKR-Subset.ttf"
+            "yuzu-oss-extension/font_nintendo_extended.cpp")
+        get_filename_component(key "${spec}" DIRECTORY)
+        get_filename_component(name "${spec}" NAME)
+        if(EGLANTINE_PL_FONT_DIR)
+            set(font "${EGLANTINE_PL_FONT_DIR}/${name}")
+        else()
+            xspe_cpm_file("${pins}" ${key} font "the shared fonts cannot be generated")
+        endif()
+        if(NOT EXISTS "${font}")
+            message(FATAL_ERROR "Shared font file ${name} is missing. Connect to the network, "
+                "or set EGLANTINE_PL_FONT_DIR to a folder that holds it.")
+        endif()
+        list(APPEND fonts "${font}")
+    endforeach()
+
+    set(host "${PROJECT_BINARY_DIR}/plfont")
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -S "${DECLARATIVE_CODEGEN_DIR}/plfont_host" -B "${host}"
+            "-DPLFONT_SOURCE=${xspe_SOURCE_DIR}/tools/plfont/plfont.c"
+        OUTPUT_QUIET
+        COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" --build "${host}" --config RelWithDebInfo --target plfont
+        OUTPUT_QUIET
+        COMMAND_ERROR_IS_FATAL ANY)
+    file(GLOB programs "${host}/bin/plfont" "${host}/bin/plfont.exe")
+    list(GET programs 0 program)
+
+    set(numeric "")
+    if(MSVC)
+        set(numeric --numeric)
+    endif()
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/plfont.py"
+        --plfont "${program}"
+        --output "${DECLARATIVE_GENERATED_DIR}/${output}"
+        ${numeric}
+        ${fonts})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${fonts}
+        "${xspe_SOURCE_DIR}/tools/plfont/plfont.c"
+        "${DECLARATIVE_CODEGEN_DIR}/plfont_host/CMakeLists.txt")
+endfunction()
+
+generate_xspe_fonts(core/file_sys/system_archive/xspe_plfont.c)
+
 include_directories("${DECLARATIVE_GENERATED_DIR}")

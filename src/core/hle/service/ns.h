@@ -455,6 +455,11 @@ std::vector<std::uint8_t> MergeGlyphs(std::span<const std::uint8_t> base,
                                       std::span<const std::uint8_t> donor,
                                       std::span<const std::uint32_t> codepoints);
 
+inline constexpr std::array<std::uint32_t, 24> BUTTON_GLYPHS{
+    0xE0A0, 0xE0A1, 0xE0A2, 0xE0A3, 0xE0A4, 0xE0A5, 0xE0A6, 0xE0A7, 0xE0A8, 0xE0A9, 0xE0B3, 0xE0B4,
+    0xE0E0, 0xE0E1, 0xE0E2, 0xE0E3, 0xE0E4, 0xE0E5, 0xE0E6, 0xE0E7, 0xE0E8, 0xE0E9, 0xE0EF, 0xE0F0,
+};
+
 }
 
 namespace Core {
