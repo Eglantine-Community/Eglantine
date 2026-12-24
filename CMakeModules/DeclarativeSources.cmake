@@ -39,6 +39,11 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/input_buttons.py"
     "${DECLARATIVE_GENERATED_DIR}/yuzu/configuration/input_buttons.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/yuzu/configuration/input_buttons.lisp")
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/hd_rumble_options.py"
+    "${PROJECT_SOURCE_DIR}/src/yuzu/configuration/hd_rumble_options.lisp"
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/configuration/hd_rumble_options.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/yuzu/configuration/hd_rumble_options.lisp")
 generate_declarative("${DECLARATIVE_CODEGEN_DIR}/main_window_ui.py"
     "${PROJECT_SOURCE_DIR}/src/yuzu/main_window.lisp"
     "${DECLARATIVE_GENERATED_DIR}/yuzu/main_window_ui.inc")

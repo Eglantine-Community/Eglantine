@@ -127,6 +127,9 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/RenHDrumWarning.qml
+    qml/RenHDrumHardware.qml
+    qml/ConfigureHdRumble.qml
     qml/ConfigureVibration.qml
     qml/ConfigureInputPerGame.qml
     qml/ConfigureCamera.qml

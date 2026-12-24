@@ -65,6 +65,9 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="SettingsSpinBox.qml">qml/SettingsSpinBox.qml</file>
         <file alias="SettingsTextField.qml">qml/SettingsTextField.qml</file>
         <file alias="SettingsToolTip.qml">qml/SettingsToolTip.qml</file>
+        <file alias="RenHDrumWarning.qml">qml/RenHDrumWarning.qml</file>
+        <file alias="RenHDrumHardware.qml">qml/RenHDrumHardware.qml</file>
+        <file alias="ConfigureHdRumble.qml">qml/ConfigureHdRumble.qml</file>
         <file alias="ConfigureVibration.qml">qml/ConfigureVibration.qml</file>
         <file alias="ConfigureInputPerGame.qml">qml/ConfigureInputPerGame.qml</file>
         <file alias="ConfigureCamera.qml">qml/ConfigureCamera.qml</file>
