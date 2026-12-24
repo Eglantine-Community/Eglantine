@@ -181,6 +181,7 @@ add_executable(yuzu
     qml/ConfigureTas.qml
     qml/ConfigureMousePanning.qml
     qml/ConfigureTouchscreenAdvanced.qml
+    qml/ProfileSelect.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
     configuration/configure_input.cpp
