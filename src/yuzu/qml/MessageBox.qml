@@ -207,6 +207,10 @@ Rectangle {
                     focus: !root.hasInput && index === messageBox.defaultButton
                     highlighted: index === messageBox.defaultButton
                     onClicked: messageBox.click(index)
+                    Keys.onReturnPressed: messageBox.click(index)
+                    Keys.onEnterPressed: messageBox.click(index)
+                    Keys.onLeftPressed: nextItemInFocusChain(false).forceActiveFocus()
+                    Keys.onRightPressed: nextItemInFocusChain(true).forceActiveFocus()
                 }
             }
         }

@@ -9,7 +9,6 @@
 
 #include <QMainWindow>
 #include <QMap>
-#include <QMessageBox>
 #include <QString>
 #include <QStringList>
 #include "common/fs/fs_util.h"
@@ -20,6 +19,7 @@
 #include "qt_common/config/uisettings.h"
 #include "user_data_migration.h"
 #include "yuzu/migration_worker.h"
+#include "yuzu/util/qml_message_box.h"
 
 #include <algorithm>
 #include <atomic>
@@ -146,9 +146,9 @@ void UserDataMigrator::RecoverPendingImport() {
     try {
         Migration::Recover(state_dir);
     } catch (const std::exception& e) {
-        QMessageBox::critical(nullptr, QObject::tr("Import recovery"),
-                              QObject::tr("An unfinished import could not be recovered:\n%1")
-                                  .arg(QString::fromUtf8(e.what())));
+        QmlMessageBox::critical(nullptr, QObject::tr("Import recovery"),
+                                QObject::tr("An unfinished import could not be recovered:\n%1")
+                                    .arg(QString::fromUtf8(e.what())));
     }
 }
 
@@ -216,16 +216,16 @@ void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& 
             QStringLiteral("%1\n    %2\n").arg(it.key(), it.value().join(QStringLiteral(", ")));
     }
 
-    const auto answer = QMessageBox::question(
+    const auto answer = QmlMessageBox::question(
         main_window, QObject::tr("Old data folders"),
         QObject::tr("Eglantine is using data folders inside another emulator's folder:\n\n%1\n"
                     "Copy them into %2, replacing files already there, and use them from now on? "
                     "The old folders are left in place.\n\n"
                     "Choose No to keep the current folders; you won't be asked again.")
             .arg(listing, QString::fromStdString(Common::FS::PathToUTF8String(eden_dir))),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::Yes);
 
-    if (answer != QMessageBox::Yes) {
+    if (answer != QmlMessageBox::Yes) {
         UISettings::values.check_legacy_paths.SetValue(false);
         config.SaveAllValues();
         return;

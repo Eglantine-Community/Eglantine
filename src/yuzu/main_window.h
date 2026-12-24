@@ -21,7 +21,6 @@
 #include <QFutureWatcher>
 #include <QMainWindow>
 #include <QPointer>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QTimer>
 #include <QTranslator>
@@ -37,6 +36,7 @@
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
 #include "yuzu/hotkeys.h"
+#include "yuzu/util/qml_message_box.h"
 
 #ifdef __unix__
 #include <QDBusObjectPath>
@@ -504,9 +504,9 @@ private:
     bool CreateShortcutMessagesGUI(QWidget* parent, int imsg, const QString& game_title);
 
     bool question(QWidget* parent, const QString& title, const QString& text,
-                  QMessageBox::StandardButtons buttons =
-                      QMessageBox::StandardButtons(QMessageBox::Yes | QMessageBox::No),
-                  QMessageBox::StandardButton defaultButton = QMessageBox::NoButton);
+                  QmlMessageBox::StandardButtons buttons =
+                      QmlMessageBox::StandardButtons(QmlMessageBox::Yes | QmlMessageBox::No),
+                  QmlMessageBox::StandardButton defaultButton = QmlMessageBox::NoButton);
 
     std::unique_ptr<Ui::MainWindow> ui;
 

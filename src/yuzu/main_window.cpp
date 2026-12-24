@@ -129,7 +129,6 @@
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
@@ -563,8 +562,8 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     if (has_broken_vulkan) {
         UISettings::values.has_broken_vulkan = true;
 
-        QMessageBox::warning(this, tr("Broken Vulkan Installation Detected"),
-                             tr("Vulkan initialization failed during boot."));
+        QmlMessageBox::warning(this, tr("Broken Vulkan Installation Detected"),
+                               tr("Vulkan initialization failed during boot."));
 
         UpdateAPIText();
         renderer_status_button->setDisabled(true);
@@ -1292,8 +1291,8 @@ void MainWindow::PopulateMcpRoutesMenu() {
     const auto activity = mcp_server->GetSummary().activity;
     const auto show_error = [this](const Mcp::ToolResult& r) {
         if (r.is_error && !r.content.empty()) {
-            QMessageBox::warning(this, tr("Routes"),
-                                 QString::fromStdString(r.content[0].value("text", "")));
+            QmlMessageBox::warning(this, tr("Routes"),
+                                   QString::fromStdString(r.content[0].value("text", "")));
             return true;
         }
         return false;
@@ -1316,7 +1315,7 @@ void MainWindow::PopulateMcpRoutesMenu() {
                     for (const auto& step : s.value("steps", Mcp::json::array())) {
                         lines << QString::fromStdString(step.get<std::string>());
                     }
-                    QMessageBox::information(
+                    QmlMessageBox::information(
                         this, tr("Route saved"),
                         tr("Saved \"%1\": %2 checkpoints, %3 timed steps.\n\n%4")
                             .arg(QString::fromStdString(s.value("route", "")))
@@ -1327,15 +1326,13 @@ void MainWindow::PopulateMcpRoutesMenu() {
     } else {
         connect(mcp_routes_menu->addAction(tr("Record New Route...")), &QAction::triggered, this,
                 [this, show_error, call] {
-                    bool ok = false;
-                    const QString name =
-                        QInputDialog::getText(
-                            this, tr("Record Route"),
-                            tr("Route name (e.g. to_gameplay). Pause briefly on each screen before "
-                               "pressing; stop from this menu when done:"),
-                            QLineEdit::Normal, QStringLiteral("to_gameplay"), &ok)
-                            .trimmed();
-                    if (!ok || name.isEmpty()) {
+                    const std::optional<QString> entered = QmlMessageBox::GetText(
+                        this, tr("Record Route"),
+                        tr("Route name (e.g. to_gameplay). Pause briefly on each screen before "
+                           "pressing; stop from this menu when done:"),
+                        QStringLiteral("to_gameplay"));
+                    const QString name = entered.value_or(QString{}).trimmed();
+                    if (!entered || name.isEmpty()) {
                         return;
                     }
                     const auto r = call("route_record_start", {{"name", name.toStdString()}});
@@ -1374,9 +1371,9 @@ void MainWindow::PopulateMcpRoutesMenu() {
         });
         connect(sub->addAction(tr("Delete...")), &QAction::triggered, this,
                 [this, name, qname, call] {
-                    if (QMessageBox::question(this, tr("Delete Route"),
-                                              tr("Delete the route \"%1\"?").arg(qname)) ==
-                        QMessageBox::Yes) {
+                    if (QmlMessageBox::question(this, tr("Delete Route"),
+                                                tr("Delete the route \"%1\"?").arg(qname)) ==
+                        QmlMessageBox::Yes) {
                         call("route_list", {{"remove", name}, {"summary", true}});
                     }
                 });
@@ -1749,13 +1746,13 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
 
     QAction* exit_action = new QAction(tr("Disable Web Applet"), this);
     connect(exit_action, &QAction::triggered, this, [this] {
-        const auto result = QMessageBox::warning(
+        const auto result = QmlMessageBox::warning(
             this, tr("Disable Web Applet"),
             tr("Disabling the web applet can lead to undefined behavior and should only be used "
                "with Super Mario 3D All-Stars. Are you sure you want to disable the web "
                "applet?\n(This can be re-enabled in the Debug settings.)"),
-            QMessageBox::Yes | QMessageBox::No);
-        if (result == QMessageBox::Yes) {
+            QmlMessageBox::Yes | QmlMessageBox::No);
+        if (result == QmlMessageBox::Yes) {
             Settings::values.disable_web_applet = true;
             web_applet->SetFinished(true);
         }
@@ -3066,17 +3063,17 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         switch (result) {
         case Core::SystemResultStatus::ErrorGetLoader:
             LOG_CRITICAL(Frontend, "Failed to obtain loader for {}!", filename.toStdString());
-            QMessageBox::critical(this, tr("Error while loading ROM!"),
-                                  tr("The ROM format is not supported."));
+            QmlMessageBox::critical(this, tr("Error while loading ROM!"),
+                                    tr("The ROM format is not supported."));
             break;
         case Core::SystemResultStatus::ErrorVideoCore:
-            QMessageBox::critical(this, tr("An error occurred initializing the video core."),
-                                  tr("This is usually caused by outdated GPU drivers. "
-                                     "Please see the log for more details. See: "
-                                     "<a "
-                                     "href='https://docs.eglantine-emu.org/user/"
-                                     "HowToAccessLogs'>"
-                                     "How to access log files</a>."));
+            QmlMessageBox::critical(this, tr("An error occurred initializing the video core."),
+                                    tr("This is usually caused by outdated GPU drivers. "
+                                       "Please see the log for more details. See: "
+                                       "<a "
+                                       "href='https://docs.eglantine-emu.org/user/"
+                                       "HowToAccessLogs'>"
+                                       "How to access log files</a>."));
             break;
         default:
             if (result > Core::SystemResultStatus::ErrorLoader) {
@@ -3094,9 +3091,9 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
                         .arg(QString::fromStdString(
                             GetResultStatusString(static_cast<Loader::ResultStatus>(error_id))));
 
-                QMessageBox::critical(this, title, description);
+                QmlMessageBox::critical(this, title, description);
             } else {
-                QMessageBox::critical(
+                QmlMessageBox::critical(
                     this, tr("Error while loading ROM!"),
                     tr("An unknown error occurred. Please see the log for more details."));
             }
@@ -3130,22 +3127,22 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                           bool strict_savestate) {
 #ifdef EGLANTINE_NX_TOOLS
     if (nx_write_in_progress) {
-        QMessageBox::information(
+        QmlMessageBox::information(
             this, tr("NX Archive"),
             tr("Wait for the NX file operation to finish before starting a game."));
         return;
     }
 #endif
     if (nup_running && filename.toStdString() == nup_source_path) {
-        QMessageBox::information(this, tr("Conversion in Progress"),
-                                 tr("This game cannot be started while its dump is being "
-                                    "converted."));
+        QmlMessageBox::information(this, tr("Conversion in Progress"),
+                                   tr("This game cannot be started while its dump is being "
+                                      "converted."));
         return;
     }
     if (shader_warm_dialog && shader_warm_dialog->IsRunning()) {
-        QMessageBox::information(this, tr("Pre-compiling Shaders"),
-                                 tr("Games cannot be started while shaders are being "
-                                    "pre-compiled. Wait for it to finish or cancel it."));
+        QmlMessageBox::information(this, tr("Pre-compiling Shaders"),
+                                   tr("Games cannot be started while shaders are being "
+                                      "pre-compiled. Wait for it to finish or cancel it."));
         shader_warm_dialog->raise();
         shader_warm_dialog->activateWindow();
         return;
@@ -3295,8 +3292,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
             prepared_romfs = watcher.result();
         } catch (const std::exception& error) {
             LOG_ERROR(Frontend, "Loose RomFS preparation failed: {}", error.what());
-            QMessageBox::critical(this, tr("Unable to prepare game files"),
-                                  tr("Game preparation failed. See the log for details."));
+            QmlMessageBox::critical(this, tr("Unable to prepare game files"),
+                                    tr("Game preparation failed. See the log for details."));
             return;
         }
         if (close_pending) {
@@ -3439,7 +3436,7 @@ void MainWindow::OnFreshSavestateLoaded(const std::shared_ptr<int>& token,
         (strict && result != Core::SaveState::Result::Success)) {
         fresh_savestate_fatal_pending = true;
         ShutdownAfterFatalFreshLoad();
-        QMessageBox::critical(
+        QmlMessageBox::critical(
             this, tr("Error loading save state!"),
             tr("Failed to apply save state: %1\nEmulation cannot continue.").arg(msg));
     } else if (result == Core::SaveState::Result::Success) {
@@ -3825,8 +3822,8 @@ void MainWindow::OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
     const QString qpath = QString::fromStdString(Common::FS::PathToUTF8String(path));
     const QDir dir(qpath);
     if (!dir.exists()) {
-        QMessageBox::warning(this, tr("Error Opening %1 Folder").arg(open_target),
-                             tr("Folder does not exist!"));
+        QmlMessageBox::warning(this, tr("Error Opening %1 Folder").arg(open_target),
+                               tr("Folder does not exist!"));
         return;
     }
     LOG_INFO(Frontend, "Opening {} path for program_id={:016x}", open_target.toStdString(),
@@ -3911,8 +3908,8 @@ void MainWindow::OnGameListRemoveInstalledEntry(u64 program_id,
         }
     }();
 
-    if (!question(this, tr("Remove Entry"), entry_question, QMessageBox::Yes | QMessageBox::No,
-                  QMessageBox::No)) {
+    if (!question(this, tr("Remove Entry"), entry_question, QmlMessageBox::Yes | QmlMessageBox::No,
+                  QmlMessageBox::No)) {
         return;
     }
 
@@ -3952,8 +3949,8 @@ void MainWindow::OnGameListRemoveFile(u64 program_id, QtCommon::Game::GameListRe
         }
     }();
 
-    if (!MainWindow::question(this, tr("Remove File"), question, QMessageBox::Yes | QMessageBox::No,
-                              QMessageBox::No)) {
+    if (!MainWindow::question(this, tr("Remove File"), question,
+                              QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::No)) {
         return;
     }
 
@@ -3996,9 +3993,9 @@ void MainWindow::OnGameListSetPlayTime(u64 program_id) {
 }
 
 void MainWindow::OnGameListRemovePlayTimeData(u64 program_id) {
-    if (QMessageBox::question(this, tr("Remove Play Time Data"), tr("Reset play time?"),
-                              QMessageBox::Yes | QMessageBox::No,
-                              QMessageBox::No) != QMessageBox::Yes) {
+    if (QmlMessageBox::question(this, tr("Remove Play Time Data"), tr("Reset play time?"),
+                                QmlMessageBox::Yes | QmlMessageBox::No,
+                                QmlMessageBox::No) != QmlMessageBox::Yes) {
         return;
     }
 
@@ -4009,9 +4006,9 @@ void MainWindow::OnGameListRemovePlayTimeData(u64 program_id) {
 void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_path,
                                      DumpRomFSTarget target) {
     const auto failed = [this] {
-        QMessageBox::warning(this, tr("RomFS Extraction Failed!"),
-                             tr("There was an error copying the RomFS files or the user "
-                                "cancelled the operation."));
+        QmlMessageBox::warning(this, tr("RomFS Extraction Failed!"),
+                               tr("There was an error copying the RomFS files or the user "
+                                  "cancelled the operation."));
     };
 
     const auto loader = Loader::GetLoader(
@@ -4079,15 +4076,14 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
         return;
     }
 
-    bool ok = false;
     const QStringList selections{tr("Full"), tr("Skeleton")};
-    const auto res = QInputDialog::getItem(
+    const std::optional<int> res = QmlMessageBox::GetItem(
         this, tr("Select RomFS Dump Mode"),
         tr("Please select the how you would like the RomFS dumped.<br>Full will copy all of the "
            "files into the new directory while <br>skeleton will only create the directory "
            "structure."),
-        selections, 0, false, &ok);
-    if (!ok) {
+        selections, 0);
+    if (!res) {
         failed();
         QtCommon::vfs->DeleteDirectory(path);
         return;
@@ -4099,16 +4095,17 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
         return;
     }
 
-    const auto full = res == selections.constFirst();
+    const auto full = *res == 0;
 
     const auto minimum_free_space = romfs->GetSize() + 0x40000000;
 
     if (full && Common::FS::GetFreeSpaceSize(path) < minimum_free_space) {
-        QMessageBox::warning(this, tr("RomFS Extraction Failed!"),
-                             tr("There is not enough free space at %1 to extract the RomFS. Please "
-                                "free up space or select a different dump directory at "
-                                "Emulation > Configure > System > Filesystem > Dump Root")
-                                 .arg(QString::fromStdString(path)));
+        QmlMessageBox::warning(
+            this, tr("RomFS Extraction Failed!"),
+            tr("There is not enough free space at %1 to extract the RomFS. Please "
+               "free up space or select a different dump directory at "
+               "Emulation > Configure > System > Filesystem > Dump Root")
+                .arg(QString::fromStdString(path)));
         return;
     }
 
@@ -4122,8 +4119,8 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
 
     if (RomFSRawCopy(romfs->GetSize(), read_size, progress, extracted, out, full)) {
         progress.close();
-        QMessageBox::information(this, tr("RomFS Extraction Succeeded!"),
-                                 tr("The operation completed successfully."));
+        QmlMessageBox::information(this, tr("RomFS Extraction Succeeded!"),
+                                   tr("The operation completed successfully."));
         QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(path)));
     } else {
         progress.close();
@@ -4166,8 +4163,8 @@ void MainWindow::OnGameListOpenDirectory(const QString& directory) {
     const auto qt_path = QString::fromStdString(Common::FS::PathToUTF8String(fs_path));
 
     if (!Common::FS::IsDir(fs_path)) {
-        QMessageBox::critical(this, tr("Error Opening %1").arg(qt_path),
-                              tr("Folder does not exist!"));
+        QmlMessageBox::critical(this, tr("Error Opening %1").arg(qt_path),
+                                tr("Folder does not exist!"));
         return;
     }
 
@@ -4204,8 +4201,8 @@ void MainWindow::OnGameListOpenPerGameProperties(const std::string& file) {
     const auto loader = Loader::GetLoader(*QtCommon::system, v_file);
 
     if (loader == nullptr || loader->ReadProgramId(title_id) != Loader::ResultStatus::Success) {
-        QMessageBox::information(this, tr("Properties"),
-                                 tr("The game properties could not be loaded."));
+        QmlMessageBox::information(this, tr("Properties"),
+                                   tr("The game properties could not be loaded."));
         return;
     }
 
@@ -4250,8 +4247,9 @@ void MainWindow::OnMenuLoadFolder() {
     if (matching_main.size() == 1) {
         BootGame(dir.path() + QDir::separator() + matching_main[0], ApplicationAppletParameters());
     } else {
-        QMessageBox::warning(this, tr("Invalid Directory Selected"),
-                             tr("The directory you have selected does not contain a 'main' file."));
+        QmlMessageBox::warning(
+            this, tr("Invalid Directory Selected"),
+            tr("The directory you have selected does not contain a 'main' file."));
     }
 }
 
@@ -4369,7 +4367,7 @@ void MainWindow::OnMenuInstallToNAND() {
     install_progress->close();
 
     if (detected_base_install) {
-        QMessageBox::warning(
+        QmlMessageBox::warning(
             this, tr("Install Results"),
             tr("To avoid possible conflicts, we discourage users from installing base games to the "
                "NAND.\nPlease, only use this feature to install updates and DLC."));
@@ -4384,7 +4382,7 @@ void MainWindow::OnMenuInstallToNAND() {
         (failed_files.isEmpty() ? QString{}
                                 : tr("%n file(s) failed to install\n", "", failed_files.size()));
 
-    QMessageBox::information(this, tr("Install Results"), install_results);
+    QmlMessageBox::information(this, tr("Install Results"), install_results);
     Common::FS::RemoveDirRecursively(Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
                                      "game_list");
     game_list->PopulateAsync(UISettings::values.game_dirs);
@@ -4401,17 +4399,16 @@ ContentManager::InstallResult MainWindow::InstallNCA(const QString& filename) {
                                  tr("Game Update"),
                                  tr("Game DLC"),
                                  tr("Delta Title")};
-    bool ok;
-    const auto item = QInputDialog::getItem(
+    const std::optional<int> item = QmlMessageBox::GetItem(
         this, tr("Select NCA Install Type..."),
         tr("Please select the type of title you would like to install this NCA as:\n(In "
            "most instances, the default 'Game' is fine.)"),
-        tt_options, 5, false, &ok);
+        tt_options, 5);
 
-    auto index = tt_options.indexOf(item);
-    if (!ok || index == -1) {
-        QMessageBox::warning(this, tr("Failed to Install"),
-                             tr("The title type you selected for the NCA is invalid."));
+    auto index = static_cast<qsizetype>(item.value_or(-1));
+    if (!item || index == -1) {
+        QmlMessageBox::warning(this, tr("Failed to Install"),
+                               tr("The title type you selected for the NCA is invalid."));
         return ContentManager::InstallResult::Failure;
     }
 
@@ -4444,8 +4441,8 @@ void MainWindow::OnMenuRecentFile() {
     if (QFileInfo::exists(filename)) {
         BootGame(filename, ApplicationAppletParameters());
     } else {
-        QMessageBox::information(this, tr("File not found"),
-                                 tr("File \"%1\" not found").arg(filename));
+        QmlMessageBox::information(this, tr("File not found"),
+                                   tr("File \"%1\" not found").arg(filename));
 
         UISettings::values.recent_files.removeOne(filename);
         UpdateRecentFiles();
@@ -4500,7 +4497,7 @@ void MainWindow::RestartEmulator() {
         ShutdownGame();
     }
     if (!LaunchRestartedInstance()) {
-        QMessageBox::warning(
+        QmlMessageBox::warning(
             this, tr("Restart Failed"),
             tr("Could not start a new Eglantine process. Start Eglantine again after closing this "
                "window."));
@@ -4839,8 +4836,8 @@ bool MainWindow::ConfirmBootWithSaveState(u64 program_id, const QString& game_pa
         return false;
     }
     if (need_enable && !EnableSaveStatesForGame(program_id, game_path)) {
-        QMessageBox::warning(this, tr("Load Save State"),
-                             tr("Could not save per-game settings for this game."));
+        QmlMessageBox::warning(this, tr("Load Save State"),
+                               tr("Could not save per-game settings for this game."));
         return false;
     }
     return true;
@@ -5066,19 +5063,18 @@ void MainWindow::OnLoadStateFromFile() {
     if (!ReadSaveStateHeader(path, header, error)) {
         savestate_in_progress = false;
         UpdateMenuState();
-        QMessageBox::warning(this, tr("Load Save State"), error);
+        QmlMessageBox::warning(this, tr("Load Save State"), error);
         return;
     }
     const QString game_path = game_list->FindGamePathByProgramId(header.program_id);
     if (game_path.isEmpty()) {
         savestate_in_progress = false;
         UpdateMenuState();
-        QMessageBox::warning(
-            this, tr("Load Save State"),
-            tr("Could not find game %1 in the game list.")
-                .arg(QStringLiteral("%1")
-                         .arg(header.program_id, 16, 16, QLatin1Char('0'))
-                         .toUpper()));
+        QmlMessageBox::warning(this, tr("Load Save State"),
+                               tr("Could not find game %1 in the game list.")
+                                   .arg(QStringLiteral("%1")
+                                            .arg(header.program_id, 16, 16, QLatin1Char('0'))
+                                            .toUpper()));
         return;
     }
     const bool confirmed = ConfirmBootWithSaveState(
@@ -5192,8 +5188,8 @@ void MainWindow::ShowSaveStateSaveFailed(const QString& text) {
     if (savestate_gui_test) {
         return;
     }
-    auto* box = new QMessageBox(QMessageBox::Warning, tr("Save state not saved"), text,
-                                QMessageBox::Ok, this);
+    auto* box = new QmlMessageBox(this, QmlMessageBox::Icon::Warning, tr("Save state not saved"),
+                                  text, QmlMessageBox::Ok);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->open();
 }
@@ -5253,7 +5249,7 @@ void MainWindow::FinishSaveStateTask() {
         }
         ShutdownGame();
         UpdateMenuState();
-        QMessageBox::critical(
+        QmlMessageBox::critical(
             this, tr("Load State Failed"),
             tr("Failed to apply save state: %1\nEmulation will now stop.").arg(result_text));
         return;
@@ -5524,8 +5520,8 @@ void MainWindow::OnMenuReportCompatibility() {
 void MainWindow::OpenURL(const QUrl& url) {
     const bool open = QDesktopServices::openUrl(url);
     if (!open) {
-        QMessageBox::warning(this, tr("Error opening URL"),
-                             tr("Unable to open the URL \"%1\".").arg(url.toString()));
+        QmlMessageBox::warning(this, tr("Error opening URL"),
+                               tr("Unable to open the URL \"%1\".").arg(url.toString()));
     }
 }
 
@@ -6039,7 +6035,7 @@ void MainWindow::OnTasRecord() {
             is_tas_recording_dialog_active = true;
 
             bool answer = question(this, tr("TAS Recording"), tr("Overwrite file of player 1?"),
-                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+                                   QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::Yes);
 
             input_subsystem->GetTas()->SaveRecording(answer);
             is_tas_recording_dialog_active = false;
@@ -6062,9 +6058,9 @@ void MainWindow::OnToggleDockedMode() {
         QtCommon::system->HIDCore().GetEmulatedController(Core::HID::NpadIdType::Handheld);
 
     if (!is_docked && handheld->IsConnected()) {
-        QMessageBox::warning(this, tr("Invalid config detected"),
-                             tr("Handheld controller can't be used on docked mode. Pro "
-                                "controller will be selected."));
+        QmlMessageBox::warning(this, tr("Invalid config detected"),
+                               tr("Handheld controller can't be used on docked mode. Pro "
+                                  "controller will be selected."));
         handheld->Disconnect();
         player_1->SetNpadStyleIndex(Core::HID::NpadStyleIndex::Fullkey);
         player_1->Connect();
@@ -6215,12 +6211,13 @@ void MainWindow::OnLoadAmiibo() {
 
     if (virtual_amiibo->GetCurrentState() == InputCommon::VirtualAmiibo::State::TagNearby) {
         virtual_amiibo->CloseAmiibo();
-        QMessageBox::warning(this, tr("Amiibo"), tr("The current amiibo has been removed"));
+        QmlMessageBox::warning(this, tr("Amiibo"), tr("The current amiibo has been removed"));
         return;
     }
 
     if (virtual_amiibo->GetCurrentState() != InputCommon::VirtualAmiibo::State::WaitingForAmiibo) {
-        QMessageBox::warning(this, tr("Error"), tr("The current game is not looking for amiibos"));
+        QmlMessageBox::warning(this, tr("Error"),
+                               tr("The current game is not looking for amiibos"));
         return;
     }
 
@@ -6238,25 +6235,23 @@ void MainWindow::OnLoadAmiibo() {
 }
 
 bool MainWindow::question(QWidget* parent, const QString& title, const QString& text,
-                          QMessageBox::StandardButtons buttons,
-                          QMessageBox::StandardButton defaultButton) {
-    QMessageBox* box_dialog = new QMessageBox(parent);
-    box_dialog->setWindowTitle(title);
-    box_dialog->setText(text);
-    box_dialog->setStandardButtons(buttons);
-    box_dialog->setDefaultButton(defaultButton);
+                          QmlMessageBox::StandardButtons buttons,
+                          QmlMessageBox::StandardButton defaultButton) {
+    QmlMessageBox* box_dialog =
+        new QmlMessageBox(parent, QmlMessageBox::Icon::None, title, text, buttons);
+    box_dialog->SetDefaultButton(defaultButton);
 
     ControllerNavigation* controller_navigation =
         new ControllerNavigation(QtCommon::system->HIDCore(), box_dialog);
     connect(controller_navigation, &ControllerNavigation::TriggerKeyboardEvent,
             [box_dialog](Qt::Key key) {
                 QKeyEvent* event = new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier);
-                QCoreApplication::postEvent(box_dialog, event);
+                QCoreApplication::postEvent(box_dialog->View(), event);
             });
-    int res = box_dialog->exec();
+    const int res = box_dialog->Exec();
 
     controller_navigation->UnloadController();
-    return res == QMessageBox::Yes;
+    return box_dialog->StandardButtonOf(res) == QmlMessageBox::Yes;
 }
 
 void MainWindow::LoadAmiibo(const QString& filename) {
@@ -6264,22 +6259,22 @@ void MainWindow::LoadAmiibo(const QString& filename) {
     const QString title = tr("Error loading Amiibo data");
     if (virtual_amiibo->GetCurrentState() == InputCommon::VirtualAmiibo::State::TagNearby) {
         virtual_amiibo->CloseAmiibo();
-        QMessageBox::warning(this, tr("Amiibo"), tr("The current amiibo has been removed"));
+        QmlMessageBox::warning(this, tr("Amiibo"), tr("The current amiibo has been removed"));
         return;
     }
 
     switch (virtual_amiibo->LoadAmiibo(filename.toStdString())) {
     case InputCommon::VirtualAmiibo::Info::NotAnAmiibo:
-        QMessageBox::warning(this, title, tr("The selected file is not a valid amiibo"));
+        QmlMessageBox::warning(this, title, tr("The selected file is not a valid amiibo"));
         break;
     case InputCommon::VirtualAmiibo::Info::UnableToLoad:
-        QMessageBox::warning(this, title, tr("The selected file is already on use"));
+        QmlMessageBox::warning(this, title, tr("The selected file is already on use"));
         break;
     case InputCommon::VirtualAmiibo::Info::WrongDeviceState:
-        QMessageBox::warning(this, title, tr("The current game is not looking for amiibos"));
+        QmlMessageBox::warning(this, title, tr("The current game is not looking for amiibos"));
         break;
     case InputCommon::VirtualAmiibo::Info::Unknown:
-        QMessageBox::warning(this, title, tr("An unknown error occurred"));
+        QmlMessageBox::warning(this, title, tr("An unknown error occurred"));
         break;
     default:
         break;
@@ -6413,8 +6408,9 @@ bool MainWindow::PrepareNxWrite() {
         return false;
     }
     if (emulation_running || QtCommon::system->IsPoweredOn()) {
-        QMessageBox::information(this, tr("NX Archive"),
-                                 tr("Stop emulation before changing the archive or its sources."));
+        QmlMessageBox::information(
+            this, tr("NX Archive"),
+            tr("Stop emulation before changing the archive or its sources."));
         return false;
     }
     nx_write_in_progress = true;
@@ -6435,7 +6431,7 @@ void MainWindow::OnGameListConvertToNup(const std::string& game_path) {
     const QString convert_title = tr("Convert to NUP");
     const auto archive = FileSys::Nup::DefaultArchivePath(*root);
     if (std::filesystem::exists(archive)) {
-        QMessageBox::information(
+        QmlMessageBox::information(
             this, convert_title,
             tr("The target archive already exists:\n%1")
                 .arg(QString::fromStdString(Common::FS::PathToUTF8String(archive))));
@@ -6448,9 +6444,9 @@ void MainWindow::OnGameListConvertToNup(const std::string& game_path) {
     QString progress_title;
     QPixmap progress_icon;
     if (resume) {
-        if (QMessageBox::question(this, tr("Resume Conversion"),
-                                  tr("Resume the interrupted conversion?"),
-                                  QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes)
+        if (QmlMessageBox::question(this, tr("Resume Conversion"),
+                                    tr("Resume the interrupted conversion?"),
+                                    QmlMessageBox::Yes | QmlMessageBox::No) != QmlMessageBox::Yes)
             return;
     } else {
         u64 needed{};
@@ -6522,7 +6518,7 @@ void MainWindow::OnGameListConvertToNup(const std::string& game_path) {
                 nup_cancel.reset();
                 switch (result) {
                 case FileSys::Nup::PackResult::Success:
-                    QMessageBox::information(
+                    QmlMessageBox::information(
                         this, tr("Conversion Complete"),
                         delete_sources ? tr("The NUP was created and the loose folder was "
                                             "removed.")
@@ -6532,14 +6528,14 @@ void MainWindow::OnGameListConvertToNup(const std::string& game_path) {
                     break;
                 case FileSys::Nup::PackResult::Cancelled:
                     if (delete_sources)
-                        QMessageBox::information(this, tr("Conversion Cancelled"),
-                                                 tr("The conversion can be resumed by choosing "
-                                                    "Convert to NUP again."));
+                        QmlMessageBox::information(this, tr("Conversion Cancelled"),
+                                                   tr("The conversion can be resumed by choosing "
+                                                      "Convert to NUP again."));
                     break;
                 case FileSys::Nup::PackResult::InvalidSource:
                 case FileSys::Nup::PackResult::IoError:
-                    QMessageBox::critical(this, tr("Conversion Failed"),
-                                          QString::fromStdString(error));
+                    QmlMessageBox::critical(this, tr("Conversion Failed"),
+                                            QString::fromStdString(error));
                     break;
                 }
             },
@@ -6558,13 +6554,13 @@ void MainWindow::OnGameListPrepareShaderWarm(u64 program_id, const std::string& 
         shader_warm_dialog->close();
     }
     if (QtCommon::emu_thread != nullptr) {
-        QMessageBox::information(this, tr("Pre-compile Shaders"),
-                                 tr("Close the running game first."));
+        QmlMessageBox::information(this, tr("Pre-compile Shaders"),
+                                   tr("Close the running game first."));
         return;
     }
     if (nup_running && game_path == nup_source_path) {
-        QMessageBox::information(this, tr("Pre-compile Shaders"),
-                                 tr("This game is being converted. Try again when it is done."));
+        QmlMessageBox::information(this, tr("Pre-compile Shaders"),
+                                   tr("This game is being converted. Try again when it is done."));
         return;
     }
     auto path = std::filesystem::path{std::u8string{game_path.begin(), game_path.end()}};
@@ -6580,22 +6576,22 @@ void MainWindow::OnGameListPrepareShaderWarm(u64 program_id, const std::string& 
 void MainWindow::OnGameListDeleteShaderWarm(u64 program_id) {
     if (shader_warm_dialog && shader_warm_dialog->IsRunning() &&
         shader_warm_dialog->TitleId() == program_id) {
-        QMessageBox::information(this, tr("Delete Pre-compiled Shaders"),
-                                 tr("This game's shaders are being pre-compiled. Try again when "
-                                    "it is done."));
+        QmlMessageBox::information(this, tr("Delete Pre-compiled Shaders"),
+                                   tr("This game's shaders are being pre-compiled. Try again when "
+                                      "it is done."));
         shader_warm_dialog->raise();
         shader_warm_dialog->activateWindow();
         return;
     }
-    if (QMessageBox::question(this, tr("Delete Pre-compiled Shaders"),
-                              tr("Delete the pre-compiled shaders of this game? You can "
-                                 "pre-compile them again at any time."),
-                              QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) {
+    if (QmlMessageBox::question(this, tr("Delete Pre-compiled Shaders"),
+                                tr("Delete the pre-compiled shaders of this game? You can "
+                                   "pre-compile them again at any time."),
+                                QmlMessageBox::Yes | QmlMessageBox::No) != QmlMessageBox::Yes) {
         return;
     }
     std::string error;
     if (!DeleteShaderWarmFiles(program_id, error)) {
-        QMessageBox::critical(
+        QmlMessageBox::critical(
             this, tr("Delete Pre-compiled Shaders"),
             tr("The files could not be deleted: %1").arg(QString::fromStdString(error)));
     }
@@ -6618,8 +6614,8 @@ void MainWindow::OnGameListExtractNup(const std::string& game_path) {
     }
     const auto out_path = to_path(out_dir.toStdString());
     if (std::filesystem::exists(out_path)) {
-        QMessageBox::information(this, tr("Extract NUP"),
-                                 tr("The target directory already exists:\n%1").arg(out_dir));
+        QmlMessageBox::information(this, tr("Extract NUP"),
+                                   tr("The target directory already exists:\n%1").arg(out_dir));
         return;
     }
     const auto probed = FileSys::Nup::ProbeNupMetadata(archive);
@@ -6680,7 +6676,7 @@ void MainWindow::OnGameListExtractNup(const std::string& game_path) {
                 nup_cancel.reset();
                 switch (result) {
                 case FileSys::Nup::ExtractResult::Success:
-                    QMessageBox::information(
+                    QmlMessageBox::information(
                         this, tr("Extraction Complete"),
                         tr("The NUP was extracted. You can delete the NUP file if you no longer "
                            "need it."));
@@ -6690,8 +6686,8 @@ void MainWindow::OnGameListExtractNup(const std::string& game_path) {
                     break;
                 case FileSys::Nup::ExtractResult::InvalidSource:
                 case FileSys::Nup::ExtractResult::IoError:
-                    QMessageBox::critical(this, tr("Extraction Failed"),
-                                          QString::fromStdString(error));
+                    QmlMessageBox::critical(this, tr("Extraction Failed"),
+                                            QString::fromStdString(error));
                     break;
                 }
             },
@@ -6706,14 +6702,14 @@ void MainWindow::OnGameListExtractMusic(const std::string& game_path) {
     }
     FileSys::Music::SourceInfo info;
     if (!FileSys::Music::ScanMusic(game_path, info)) {
-        QMessageBox::warning(this, tr("Audio Explorer"),
-                             tr("No music could be found in this game. Only NUP archives and "
-                                "loose folder dumps are supported."));
+        QmlMessageBox::warning(this, tr("Audio Explorer"),
+                               tr("No music could be found in this game. Only NUP archives and "
+                                  "loose folder dumps are supported."));
         return;
     }
     if (info.stream_count == 0) {
-        QMessageBox::information(this, tr("Audio Explorer"),
-                                 tr("No music streams were found in this game."));
+        QmlMessageBox::information(this, tr("Audio Explorer"),
+                                   tr("No music streams were found in this game."));
         return;
     }
 
@@ -6798,7 +6794,7 @@ void MainWindow::OnGameListExtractMusic(const std::string& game_path) {
                         text += tr("\n%1 stream(s) could not be decoded - see manifest.csv.")
                                     .arg(summary.files_failed);
                     }
-                    QMessageBox::information(this, tr("Extraction Complete"), text);
+                    QmlMessageBox::information(this, tr("Extraction Complete"), text);
                     break;
                 }
                 case FileSys::Music::Result::Cancelled:
@@ -6806,8 +6802,8 @@ void MainWindow::OnGameListExtractMusic(const std::string& game_path) {
                 case FileSys::Music::Result::InvalidSource:
                 case FileSys::Music::Result::NoMusic:
                 case FileSys::Music::Result::IoError:
-                    QMessageBox::critical(this, tr("Extraction Failed"),
-                                          QString::fromStdString(error));
+                    QmlMessageBox::critical(this, tr("Extraction Failed"),
+                                            QString::fromStdString(error));
                     break;
                 }
             },
@@ -6886,8 +6882,8 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
                 nup_cancel.reset();
                 switch (result) {
                 case FileSys::Nup::EditResult::Success:
-                    QMessageBox::information(this, tr("Edit Complete"),
-                                             tr("The NUP metadata was updated."));
+                    QmlMessageBox::information(this, tr("Edit Complete"),
+                                               tr("The NUP metadata was updated."));
                     QtCommon::Game::ResetMetadata(false);
                     game_list->RefreshGameDirectory();
                     break;
@@ -6896,7 +6892,7 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
                     break;
                 case FileSys::Nup::EditResult::InvalidSource:
                 case FileSys::Nup::EditResult::IoError:
-                    QMessageBox::critical(this, tr("Edit Failed"), QString::fromStdString(error));
+                    QmlMessageBox::critical(this, tr("Edit Failed"), QString::fromStdString(error));
                     break;
                 }
             },
@@ -6914,14 +6910,14 @@ bool MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
     switch (result) {
     case FirmwareManager::ErrorFirmwareMissing:
         if (report_errors) {
-            QMessageBox::warning(this, tr("No firmware available"),
-                                 Lookup(FwCheckErrorFirmwareMissing));
+            QmlMessageBox::warning(this, tr("No firmware available"),
+                                   Lookup(FwCheckErrorFirmwareMissing));
         }
         return false;
     case FirmwareManager::ErrorFirmwareCorrupted:
         if (report_errors) {
-            QMessageBox::warning(this, tr("Firmware Corrupted"),
-                                 Lookup(FwCheckErrorFirmwareCorrupted));
+            QmlMessageBox::warning(this, tr("Firmware Corrupted"),
+                                   Lookup(FwCheckErrorFirmwareCorrupted));
         }
         return false;
     default:
@@ -6989,14 +6985,14 @@ bool MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
             return true;
         } else {
             if (report_errors) {
-                QMessageBox::warning(this, tr("Unknown applet"),
-                                     tr("Applet doesn't map to a known value."));
+                QmlMessageBox::warning(this, tr("Unknown applet"),
+                                       tr("Applet doesn't map to a known value."));
             }
         }
     } else {
         if (report_errors) {
-            QMessageBox::warning(this, tr("Record not found"),
-                                 tr("Applet not found. Please reinstall firmware."));
+            QmlMessageBox::warning(this, tr("Record not found"),
+                                   tr("Applet not found. Please reinstall firmware."));
         }
     }
     return false;
@@ -7078,7 +7074,7 @@ void MainWindow::OnCheckForUpdates() {
         return;
     }
     if (!UpdateChecker::BuildChannel()) {
-        QMessageBox::information(
+        QmlMessageBox::information(
             this, tr("Check for Updates"),
             tr("This build is not a tagged release or a daily build, so it does not check "
                "for updates."));
@@ -7103,23 +7099,23 @@ void MainWindow::OnEmulatorUpdateAvailable() {
         }
         switch (result.failure) {
         case UpdateChecker::Failure::RateLimited:
-            QMessageBox::warning(this, title,
-                                 tr("GitHub is limiting requests from your network right now. "
-                                    "Please try again later."));
+            QmlMessageBox::warning(this, title,
+                                   tr("GitHub is limiting requests from your network right now. "
+                                      "Please try again later."));
             break;
         case UpdateChecker::Failure::Http:
-            QMessageBox::warning(this, title,
-                                 tr("GitHub answered with HTTP error %1. Please try again later.")
-                                     .arg(result.status));
+            QmlMessageBox::warning(this, title,
+                                   tr("GitHub answered with HTTP error %1. Please try again later.")
+                                       .arg(result.status));
             break;
         case UpdateChecker::Failure::NotReleaseBuild:
-            QMessageBox::information(
+            QmlMessageBox::information(
                 this, title,
                 tr("This build is not a tagged release or a daily build, so it does not check "
                    "for updates."));
             break;
         default:
-            QMessageBox::warning(
+            QmlMessageBox::warning(
                 this, title,
                 tr("Could not reach GitHub. Check your internet connection and try again."));
             break;
@@ -7129,7 +7125,7 @@ void MainWindow::OnEmulatorUpdateAvailable() {
 
     if (!result.update) {
         if (manual) {
-            QMessageBox::information(
+            QmlMessageBox::information(
                 this, title,
                 tr("You are running the newest version on the %1 channel (%2).")
                     .arg(UpdateDialog::ChannelName(channel),
@@ -7581,15 +7577,14 @@ bool MainWindow::SelectRomFSDumpTarget(const FileSys::ContentProvider& installed
             }
         }
 
-        bool ok;
-        const auto res = QInputDialog::getItem(
+        const std::optional<int> res = QmlMessageBox::GetItem(
             this, tr("Select RomFS Dump Target"),
-            tr("Please select which RomFS you would like to dump."), list, 0, false, &ok);
-        if (!ok) {
+            tr("Please select which RomFS you would like to dump."), list, 0);
+        if (!res) {
             return false;
         }
 
-        title_index = list.indexOf(res);
+        title_index = static_cast<size_t>(*res);
     }
 
     const auto& [title_id, title_type, record_type] = *available_title_ids.nth(title_index);
@@ -7801,7 +7796,7 @@ bool MainWindow::ConfirmChangeGame() {
     return question(
         this, tr("Eglantine"),
         tr("Are you sure you want to stop the emulation? Any unsaved progress will be lost."),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::Yes);
 }
 
 bool MainWindow::ConfirmForceLockedExit() {

@@ -23,7 +23,6 @@
 #include <QFontMetrics>
 #include <QKeyEvent>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QProcess>
@@ -83,6 +82,7 @@
 #include "yuzu/shader_warm_dialog.h"
 #include "yuzu/util/controller_navigation.h"
 #include "yuzu/util/qml_menu.h"
+#include "yuzu/util/qml_message_box.h"
 #include "yuzu/util/theme_icon_provider.h"
 
 namespace {
@@ -1762,11 +1762,11 @@ void GameList::RefreshAddOnsRow(u64 program_id, const QString& path) {
 
 void GameList::SetHomeBackground(const QString& path) {
     if (!background->SetSource(path)) {
-        QMessageBox::warning(this, tr("Home Screen"),
-                             HomeBackground::IsVideo(path)
-                                 ? tr("Video backgrounds need a build with QtMultimedia.")
-                                 : tr("\"%1\" could not be loaded as a background.")
-                                       .arg(QFileInfo(path).fileName()));
+        QmlMessageBox::warning(this, tr("Home Screen"),
+                               HomeBackground::IsVideo(path)
+                                   ? tr("Video backgrounds need a build with QtMultimedia.")
+                                   : tr("\"%1\" could not be loaded as a background.")
+                                         .arg(QFileInfo(path).fileName()));
         return;
     }
 

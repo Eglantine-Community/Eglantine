@@ -33,7 +33,6 @@
 #include <QKeyEvent>
 #include <QLayout>
 #include <QList>
-#include <QMessageBox>
 #include <QScreen>
 #include <QSize>
 #include <QStringLiteral>

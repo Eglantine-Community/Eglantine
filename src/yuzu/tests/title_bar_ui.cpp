@@ -14,7 +14,6 @@
 #include <QIcon>
 #include <QImage>
 #include <QLabel>
-#include <QMessageBox>
 #include <QPalette>
 #include <QQuickItem>
 #include <QTemporaryDir>
