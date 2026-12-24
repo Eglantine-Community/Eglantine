@@ -27,8 +27,6 @@
 
 #include <QFile>
 
-#include <QMessageBox>
-
 #include <thread>
 #include <JlCompress.h>
 #include <QPainter>

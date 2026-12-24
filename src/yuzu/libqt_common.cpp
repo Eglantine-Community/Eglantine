@@ -1,25 +1,42 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <QAbstractButton>
 #include <QFileDialog>
-#include <QInputDialog>
-#include <QMessageBox>
 #include <QProgressDialog>
 
 #include "libqt_common.h"
 #include "qt_common/abstract/frontend.h"
 #include "qt_common/abstract/progress.h"
 #include "qt_common/qt_common.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace QtCommon::Frontend {
 
+namespace {
+
+QmlMessageBox::Icon ToQmlIcon(Icon icon) {
+    switch (icon) {
+    case Icon::Information:
+        return QmlMessageBox::Icon::Information;
+    case Icon::Warning:
+        return QmlMessageBox::Icon::Warning;
+    case Icon::Critical:
+        return QmlMessageBox::Icon::Critical;
+    case Icon::Question:
+        return QmlMessageBox::Icon::Question;
+    case Icon::NoIcon:
+        break;
+    }
+    return QmlMessageBox::Icon::None;
+}
+
+}
+
 StandardButton ShowMessage(Icon icon, const QString& title, const QString& text,
                            StandardButtons buttons, QObject* parent) {
-    QMessageBox* box =
-        new QMessageBox(QMessageBox::Icon(int(icon)), title, text,
-                        QMessageBox::StandardButtons(int(buttons)), (QWidget*)parent);
-    return StandardButton(box->exec());
+    QmlMessageBox box{qobject_cast<QWidget*>(parent), ToQmlIcon(icon), title, text,
+                      QmlMessageBox::StandardButtons::fromInt(buttons.toInt())};
+    return StandardButton(box.StandardButtonOf(box.Exec()));
 }
 
 WidgetsProgressDialog::WidgetsProgressDialog(const QString& labelText,
@@ -98,24 +115,23 @@ QtProgressDialog* newProgressDialogPtr(const QString& labelText, const QString& 
 }
 
 int Choice(const QString& title, const QString& caption, const QStringList& options) {
-    QMessageBox box(rootObject);
-    box.setText(caption);
-    box.setWindowTitle(title);
-
+    QmlMessageBox box{rootObject, QmlMessageBox::Icon::None, title, caption};
     for (const QString& opt : options) {
-        box.addButton(opt, QMessageBox::AcceptRole);
+        box.AddButton(opt, QmlMessageBox::Role::Accept);
     }
+    box.AddButton(QmlMessageBox::Cancel);
 
-    box.addButton(QMessageBox::Cancel);
-
-    box.exec();
-    auto button = box.clickedButton();
-    return options.indexOf(button->text());
+    const int clicked = box.Exec();
+    const QStringList texts = box.ButtonTexts();
+    if (clicked < 0 || clicked >= texts.size()) {
+        return -1;
+    }
+    return options.indexOf(texts[clicked]);
 }
 
 const QString GetTextInput(const QString& title, const QString& caption,
                            const QString& defaultText) {
-    return QInputDialog::getText(rootObject, title, caption, QLineEdit::Normal, defaultText);
+    return QmlMessageBox::GetText(rootObject, title, caption, defaultText).value_or(QString{});
 }
 
 }
