@@ -204,7 +204,7 @@ void PipelineCache::Impl::QueueSavedRecipe(Map& pending, const Key& key,
             SCOPE_EXIT {
                 if (portable) {
                     {
-                        std::scoped_lock lock{pipeline_mutex};
+                        std::scoped_lock pending_lock{pipeline_mutex};
                         --portable_pending;
                     }
                     portable_cv.notify_one();

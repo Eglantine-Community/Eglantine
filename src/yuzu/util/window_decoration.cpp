@@ -43,10 +43,10 @@ bool UsesClientSideRoundedCorners() {
 
 class RoundedWindowBackground final : public QWidget {
 public:
-    explicit RoundedWindowBackground(QWidget* window) : QWidget{window}, window{window} {
+    explicit RoundedWindowBackground(QWidget* target) : QWidget{target}, window{target} {
         setObjectName(QString::fromLatin1(BackgroundName));
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        window->installEventFilter(this);
+        target->installEventFilter(this);
     }
 
 protected:

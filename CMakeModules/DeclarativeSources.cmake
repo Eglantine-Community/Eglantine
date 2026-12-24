@@ -86,6 +86,12 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/video_core/nvn/nvn_functions.inc")
 
 set(ctil_build "${PROJECT_BINARY_DIR}/ctil")
+if (EXISTS "${ctil_build}/CMakeCache.txt")
+    load_cache("${ctil_build}" READ_WITH_PREFIX ctil_cached_ CMAKE_HOME_DIRECTORY)
+    if (NOT ctil_cached_CMAKE_HOME_DIRECTORY STREQUAL "${xspe_SOURCE_DIR}/tools/ctil/host")
+        file(REMOVE_RECURSE "${ctil_build}")
+    endif()
+endif()
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${xspe_SOURCE_DIR}/tools/ctil/host" -B "${ctil_build}"
     OUTPUT_QUIET
