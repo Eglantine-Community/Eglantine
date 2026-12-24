@@ -127,6 +127,7 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/ConfigureInputPerGame.qml
     qml/ConfigureCamera.qml
     qml/ConfigureTas.qml
     qml/ConfigureMousePanning.qml
@@ -139,7 +140,6 @@ add_executable(yuzu
     configuration/configure_input_advanced.h
     configuration/configure_input_per_game.cpp
     configuration/configure_input_per_game.h
-    configuration/configure_input_per_game.ui
     configuration/configure_input_player.cpp
     configuration/configure_input_player.h
     configuration/configure_input_player_widget.cpp
@@ -266,6 +266,8 @@ add_executable(yuzu
     util/qml_dialog.h
     util/qml_image_item.cpp
     util/qml_image_item.h
+    util/qml_panel.cpp
+    util/qml_panel.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
     util/title_bar.cpp
