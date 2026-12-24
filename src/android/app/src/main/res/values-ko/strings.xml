@@ -58,8 +58,6 @@
 
     <string name="use_sync_core">코어 속도 동기화</string>
     <string name="use_sync_core_description">코어 틱 속도를 최대 속도 백분율과 동기화하여 게임의 실제 속도를 변경하지 않고 성능을 향상시킵니다.</string>
-    <string name="cpuopt_unsafe_host_mmu">호스트 MMU 에뮬레이션 사용</string>
-    <string name="cpuopt_unsafe_host_mmu_description">이 최적화는 게스트 프로그램의 메모리 접근 속도를 높입니다. 활성화하면 게스트의 메모리 읽기/쓰기가 메모리에서 직접 수행되고 호스트의 MMU를 활용합니다. 비활성화하면 모든 메모리 접근에 소프트웨어 MMU 에뮬레이션을 사용하게 됩니다.</string>
     <!-- NVDEC Emulation -->
     <string name="nvdec_emulation">NVDEC 에뮬레이션</string>
     <string name="nvdec_emulation_none">없음</string>
@@ -313,7 +311,6 @@
     <string name="frame_limit_slider">속도 제한 비율</string>
     <string name="frame_limit_slider_description">에뮬레이션 속도의 제한 비율을 지정합니다. 100%가 정상 속도입니다. 값이 높거나 낮으면 속도 제한이 증가하거나 감소합니다.</string>
     <string name="cpu_backend">CPU 백엔드</string>
-    <string name="cpu_accuracy">CPU 정확도</string>
     <string name="value_with_units">%1$s%2$s</string>
 
     <!-- System settings strings -->
@@ -392,7 +389,6 @@
     <string name="renderer_api">API</string>
     <string name="renderer_debug">그래픽 디버깅</string>
     <string name="renderer_debug_description">그래픽 API를 느린 디버깅 모드로 설정합니다.</string>
-    <string name="fastmem">Fastmem</string>
 
     <string name="log">로깅</string>
     <string name="flush_by_line">디버그 로그를 줄별로 플러시</string>
@@ -678,9 +674,6 @@
     <string name="ratio_stretch">화면에 맞춤</string>
 
     <!-- CPU Accuracy -->
-    <string name="cpu_accuracy_accurate">정확함</string>
-    <string name="cpu_accuracy_unsafe">최적화 (안전하지 않음)</string>
-    <string name="cpu_accuracy_paranoid">최적화하지 않음</string>
     <!-- Gamepad Buttons -->
     <string name="gamepad_d_pad">십자키</string>
     <string name="gamepad_left_stick">L 스틱</string>

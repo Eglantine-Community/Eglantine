@@ -42,7 +42,6 @@ private:
     void changeEvent(QEvent* event) override;
     void RetranslateUI();
 
-    void UpdateGroup();
 
     void Setup(const ConfigurationShared::Builder& builder);
 
@@ -53,6 +52,4 @@ private:
     const ConfigurationShared::ComboboxTranslationMap& combobox_translations;
     std::vector<std::function<void(bool)>> apply_funcs{};
 
-    QComboBox* accuracy_combobox;
-    QComboBox* backend_combobox;
 };

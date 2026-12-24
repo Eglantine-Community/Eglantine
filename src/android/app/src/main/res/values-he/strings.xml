@@ -62,8 +62,6 @@
 
     <string name="use_sync_core">סנכרון מהירות ליבה</string>
     <string name="use_sync_core_description">סנכרן את מהירות הליבה לאחוז המהירות המרבי כדי לשפר ביצועים מבלי לשנות את מהירות המשחק בפועל.</string>
-    <string name="cpuopt_unsafe_host_mmu">הפעל אמולציית MMU מארח</string>
-    <string name="cpuopt_unsafe_host_mmu_description">אופטימיזציה זו מאיצה את גישת הזיכרון על ידי התוכנית האורחת. הפעלתה גורמת לכך שפעולות קריאה/כתיבה לזיכרון האורח מתבצעות ישירות לזיכרון ומשתמשות ב-MMU של המארח. השבתת זאת מאלצת את כל גישות הזיכרון להשתמש באמולציית MMU תוכנתית.</string>
     <string name="debug_knobs_description">לשימוש בפיתוח בלבד.</string>
     <!-- NVDEC Emulation -->
     <string name="nvdec_emulation">אמולציית NVDEC</string>
@@ -324,7 +322,6 @@
     <string name="frame_limit_slider">הגבל את אחוז המהירות</string>
     <string name="frame_limit_slider_description">מדייק את אחוז  מהירות האמולציה. 100% זה מהירות רגילה. ערכים גדולים או קטנים  יאיצו או יאטו את מהירות האמולציה.</string>
     <string name="cpu_backend">קצה האחורי של המעבד</string>
-    <string name="cpu_accuracy">דיוק המעבד</string>
     <string name="value_with_units">%1$s%2$s</string>
 
     <!-- System settings strings -->
@@ -402,7 +399,6 @@
     <string name="renderer_api">ממשק תוכנה</string>
     <string name="renderer_debug">דיבאגינג בגרפיקה</string>
     <string name="renderer_debug_description">קובע את ממשק התוכנה של הגרפיקות למצב דיבאגינג איטי.</string>
-    <string name="fastmem">Fastmem</string>
 
     <string name="log">רישום</string>
     <string name="flush_by_line">רוקן יומני ניפוי שגיאות לפי שורה</string>
@@ -623,9 +619,6 @@
     <string name="ratio_stretch">הרחב לגודל המסך</string>
 
     <!-- CPU Accuracy -->
-    <string name="cpu_accuracy_accurate">מדויק</string>
-    <string name="cpu_accuracy_unsafe">לא בטוח</string>
-    <string name="cpu_accuracy_paranoid">פראנואידי</string>
     <!-- Gamepad Buttons -->
     <string name="gamepad_d_pad">D-pad</string>
     <string name="gamepad_left_stick">ג׳ויסטיק שמאלי</string>

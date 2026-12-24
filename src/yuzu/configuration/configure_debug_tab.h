@@ -10,7 +10,6 @@
 #include <QWidget>
 
 class ConfigureDebug;
-class ConfigureCpuDebug;
 class ConfigureMcp;
 
 namespace Core {
@@ -41,7 +40,6 @@ private:
     std::unique_ptr<Ui::ConfigureDebugTab> ui;
 
     std::unique_ptr<ConfigureDebug> debug_tab;
-    std::unique_ptr<ConfigureCpuDebug> cpu_debug_tab;
 #ifdef YUZU_ENABLE_MCP
     std::unique_ptr<ConfigureMcp> mcp_tab;
 #endif

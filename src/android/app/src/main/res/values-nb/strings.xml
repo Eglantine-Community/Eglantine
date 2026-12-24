@@ -58,8 +58,6 @@
 
     <string name="use_sync_core">Synkroniser kjernespeed</string>
     <string name="use_sync_core_description">Synkroniser kjernens hastighet med maksimal hastighetsprosent for å forbedre ytelsen uten å endre spillets faktiske hastighet.</string>
-    <string name="cpuopt_unsafe_host_mmu">Aktiver verts-MMU-emulering</string>
-    <string name="cpuopt_unsafe_host_mmu_description">Denne optimaliseringen fremskynder minnetilgang av gjesteprogrammet. Hvis aktivert, utføres gjestens minnelesing/skriving direkte i minnet og bruker vertens MMU. Deaktivering tvinger alle minnetilganger til å bruke programvarebasert MMU-emulering.</string>
     <!-- NVDEC Emulation -->
     <string name="nvdec_emulation">NVDEC-emulering</string>
     <string name="nvdec_emulation_none">Ingen</string>
@@ -296,7 +294,6 @@
     <string name="frame_limit_enable_description">Begrenser emuleringshastigheten til en spesifisert prosentandel av normal hastighet.</string>
     <string name="frame_limit_slider">Hastighetsbegrensning i prosent</string>
     <string name="frame_limit_slider_description">Angir prosentandelen som skal begrense emuleringshastigheten. 100 % er normal hastighet. Høyere eller lavere verdier vil øke eller redusere hastighetsgrensen.</string>
-    <string name="cpu_accuracy">CPU-nøyaktighet</string>
     <!-- System settings strings -->
     <string name="device_name">Enhetsnavn</string>
     <string name="use_docked_mode">Dokket modus</string>
@@ -373,7 +370,6 @@
     <string name="renderer_api">API</string>
     <string name="renderer_debug">Grafikkfeilsøking</string>
     <string name="renderer_debug_description">Setter grafikk-API i feilsøkingsmodus</string>
-    <string name="fastmem">Raskt minne</string>
 
     <string name="log">Logging</string>
     <string name="flush_by_line">Tøm feilsøkingslogger per linje</string>
@@ -589,9 +585,6 @@
     <string name="ratio_stretch">Strekk til vindu</string>
 
     <!-- CPU Accuracy -->
-    <string name="cpu_accuracy_accurate">Nøyaktig</string>
-    <string name="cpu_accuracy_unsafe">Utrygt</string>
-    <string name="cpu_accuracy_paranoid">Paranoid (Langsom)</string>
     <!-- Gamepad Buttons -->
     <string name="gamepad_d_pad">D-pad</string>
     <string name="gamepad_left_stick">Venstre spak</string>

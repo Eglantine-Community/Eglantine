@@ -90,8 +90,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Takes effect when a game starts: restart the game after changing it.\n"
               "Uses some extra memory and CPU time while a game runs, even when you never save."));
 
-    INSERT(Settings, cpu_accuracy, tr("Accuracy:"),
-           tr("Change the accuracy of the emulated CPU (for debugging only)."));
     INSERT(Settings, cpu_backend, tr("Backend:"), QString());
 
     INSERT(Settings, cpu_clock, tr("CPU Clocks"),
@@ -108,37 +106,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "shader/worker threads to the secondary CCD to prevent cross-CCD latency and "
               "cache thrashing."));
     INSERT(Settings, cpu_backend, tr("Backend:"), QString());
-
-
-    INSERT(
-        Settings, cpuopt_unsafe_host_mmu, tr("Enable Host MMU Emulation (fastmem)"),
-        tr("This optimization speeds up memory accesses by the guest program.\nEnabling it causes "
-           "guest memory reads/writes to be done directly into memory and make use of Host's "
-           "MMU.\nDisabling this forces all memory accesses to use Software MMU Emulation."));
-    INSERT(
-        Settings, cpuopt_unsafe_unfuse_fma,
-        tr("Unfuse FMA (improve performance on CPUs without FMA)"),
-        tr("This option improves speed by reducing accuracy of fused-multiply-add instructions on "
-           "CPUs without native FMA support."));
-    INSERT(
-        Settings, cpuopt_unsafe_reduce_fp_error, tr("Faster FRSQRTE and FRECPE"),
-        tr("This option improves the speed of some approximate floating-point functions by using "
-           "less accurate native approximations."));
-    INSERT(Settings, cpuopt_unsafe_ignore_standard_fpcr,
-           tr("Faster ASIMD instructions (32 bits only)"),
-           tr("This option improves the speed of 32 bits ASIMD floating-point functions by running "
-              "with incorrect rounding modes."));
-    INSERT(Settings, cpuopt_unsafe_inaccurate_nan, tr("Inaccurate NaN handling"),
-           tr("This option improves speed by removing NaN checking.\nPlease note this also reduces "
-              "accuracy of certain floating-point instructions."));
-    INSERT(Settings, cpuopt_unsafe_fastmem_check, tr("Disable address space checks"),
-           tr("This option improves speed by eliminating a safety check before every memory "
-              "operation.\nDisabling it may allow arbitrary code execution."));
-    INSERT(
-        Settings, cpuopt_unsafe_ignore_global_monitor, tr("Ignore global monitor"),
-        tr("This option improves speed by relying only on the semantics of cmpxchg to ensure "
-           "safety of exclusive access instructions.\nPlease note this may result in deadlocks and "
-           "other race conditions."));
 
     INSERT(Settings, renderer_backend, tr("API:"),
            tr("Changes the output graphics API.\nVulkan is recommended."));
@@ -565,14 +532,6 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
                               PAIR(GpuFenceBehavior, Accurate, tr("Accurate")),
                           }});
     translations->insert(
-        {Settings::EnumMetadata<Settings::CpuAccuracy>::Index(),
-         {
-             PAIR(CpuAccuracy, Auto, tr("Auto")),
-             PAIR(CpuAccuracy, Accurate, tr("Accurate")),
-             PAIR(CpuAccuracy, Unsafe, tr("Unsafe")),
-             PAIR(CpuAccuracy, Paranoid, tr("Paranoid (disables most optimizations)")),
-             PAIR(CpuAccuracy, Debugging, tr("Debugging")),
-         }});
     translations->insert({Settings::EnumMetadata<Settings::CpuBackend>::Index(),
                           {
 #ifdef HAS_NCE

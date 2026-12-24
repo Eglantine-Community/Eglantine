@@ -134,7 +134,6 @@ abstract class SettingsItem(
         const val TYPE_FX_SHADER = 18
         const val TYPE_FX_BUTTON = 19
 
-        const val FASTMEM_COMBINED = "fastmem_combined"
         const val GPU_UNSWIZZLE_COMBINED = "gpu_unswizzle_combined"
 
         val emptySetting = object : AbstractSetting {
@@ -225,14 +224,6 @@ abstract class SettingsItem(
                     titleId = R.string.cpu_backend,
                     choicesId = R.array.cpuBackendArm64Names,
                     valuesId = R.array.cpuBackendArm64Values
-                )
-            )
-            put(
-                SingleChoiceSetting(
-                    IntSetting.CPU_ACCURACY,
-                    titleId = R.string.cpu_accuracy,
-                    choicesId = R.array.cpuAccuracyNames,
-                    valuesId = R.array.cpuAccuracyValues
                 )
             )
             put(
@@ -867,13 +858,6 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
-                    BooleanSetting.CPUOPT_UNSAFE_HOST_MMU,
-                    titleId = R.string.cpuopt_unsafe_host_mmu,
-                    descriptionId = R.string.cpuopt_unsafe_host_mmu_description
-                )
-            )
-            put(
-                SwitchSetting(
                     BooleanSetting.RENDERER_REACTIVE_FLUSHING,
                     titleId = R.string.renderer_reactive_flushing,
                     descriptionId = R.string.renderer_reactive_flushing_description
@@ -1077,40 +1061,6 @@ abstract class SettingsItem(
                     max = 4096
                 )
             )
-
-            val fastmem = object : AbstractBooleanSetting {
-                override fun getBoolean(needsGlobal: Boolean): Boolean =
-                    BooleanSetting.FASTMEM.getBoolean() &&
-                        BooleanSetting.FASTMEM_EXCLUSIVES.getBoolean()
-
-                override fun setBoolean(value: Boolean) {
-                    BooleanSetting.FASTMEM.setBoolean(value)
-                    BooleanSetting.FASTMEM_EXCLUSIVES.setBoolean(value)
-                }
-
-                override val key: String = FASTMEM_COMBINED
-                override val isRuntimeModifiable: Boolean = false
-                override val defaultValue: Boolean = true
-                override val isSwitchable: Boolean = true
-                override val pairedSettingKey: String = ""
-                override var global: Boolean
-                    get() {
-                        return BooleanSetting.FASTMEM.global &&
-                            BooleanSetting.FASTMEM_EXCLUSIVES.global
-                    }
-                    set(value) {
-                        BooleanSetting.FASTMEM.global = value
-                        BooleanSetting.FASTMEM_EXCLUSIVES.global = value
-                    }
-
-                override val isSaveable = true
-
-                override fun getValueAsString(needsGlobal: Boolean): String =
-                    getBoolean().toString()
-
-                override fun reset() = setBoolean(defaultValue)
-            }
-            put(SwitchSetting(fastmem, R.string.fastmem))
 
             put(
                 SingleChoiceSetting(

@@ -6,7 +6,6 @@
 
 #include <memory>
 #include "ui_configure_debug_tab.h"
-#include "yuzu/configuration/configure_cpu_debug.h"
 #include "yuzu/configuration/configure_debug.h"
 #include "yuzu/configuration/configure_debug_tab.h"
 #ifdef YUZU_ENABLE_MCP
@@ -15,12 +14,10 @@
 
 ConfigureDebugTab::ConfigureDebugTab(const Core::System& system_, QWidget* parent)
     : QWidget(parent), ui{std::make_unique<Ui::ConfigureDebugTab>()},
-      debug_tab{std::make_unique<ConfigureDebug>(system_, this)},
-      cpu_debug_tab{std::make_unique<ConfigureCpuDebug>(system_, this)} {
+      debug_tab{std::make_unique<ConfigureDebug>(system_, this)} {
     ui->setupUi(this);
 
     ui->tabWidget->addTab(debug_tab.get(), tr("Debug"));
-    ui->tabWidget->addTab(cpu_debug_tab.get(), tr("CPU"));
 #ifdef YUZU_ENABLE_MCP
     mcp_tab = std::make_unique<ConfigureMcp>(this);
     ui->tabWidget->addTab(mcp_tab.get(), tr("MCP"));
@@ -33,7 +30,6 @@ ConfigureDebugTab::~ConfigureDebugTab() = default;
 
 void ConfigureDebugTab::ApplyConfiguration() {
     debug_tab->ApplyConfiguration();
-    cpu_debug_tab->ApplyConfiguration();
 #ifdef YUZU_ENABLE_MCP
     mcp_tab->ApplyConfiguration();
 #endif

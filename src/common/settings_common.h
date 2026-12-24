@@ -22,8 +22,6 @@ enum class Category : u32 {
     Audio,
     Core,
     Cpu,
-    CpuDebug,
-    CpuUnsafe,
     Overlay,
     Renderer,
     RendererAdvanced,

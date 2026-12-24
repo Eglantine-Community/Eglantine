@@ -113,7 +113,6 @@ extern const std::array<Shortcut, 36> default_hotkeys;
 
 Q_DECLARE_METATYPE(UISettings::GameDir*);
 
-Q_DECLARE_METATYPE(Settings::CpuAccuracy);
 Q_DECLARE_METATYPE(Settings::GpuAccuracy);
 Q_DECLARE_METATYPE(Settings::DmaAccuracy);
 Q_DECLARE_METATYPE(Settings::FullscreenMode);

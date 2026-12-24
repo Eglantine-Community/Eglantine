@@ -10,7 +10,7 @@
   `RestartRequirement::Emulator` and prompts for an emulator restart.
 - **Performance > Shaders** contains compilation and cache settings, including
   driver shader cache options that also require an emulator restart.
-- **Performance > RAM** contains JIT code cache settings.
+- **Performance > RAM** contains memory settings.
 
 ## How to get to it (user POV)
 

@@ -31,11 +31,8 @@ ConfigureCpu::ConfigureCpu(const Core::System& system_,
 
     SetConfiguration();
 
-    connect(accuracy_combobox, qOverload<int>(&QComboBox::currentIndexChanged), this,
             &ConfigureCpu::UpdateGroup);
 
-    connect(backend_combobox, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            &ConfigureCpu::UpdateGroup);
 
 #if defined(HAS_NCE) || defined(HAS_SCARLETNX)
     ui->backend_group->setVisible(true);
@@ -46,10 +43,7 @@ ConfigureCpu::~ConfigureCpu() = default;
 
 void ConfigureCpu::SetConfiguration() {}
 void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
-    auto* accuracy_layout = ui->widget_accuracy->layout();
     auto* backend_layout = ui->widget_backend->layout();
-    auto* unsafe_layout = ui->unsafe_widget->layout();
-    std::map<u32, QWidget*> unsafe_hold{};
 
     std::vector<Settings::BasicSetting*> settings;
     const auto push = [&](Settings::Category category) {
@@ -59,12 +53,8 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
     };
 
     push(Settings::Category::Cpu);
-    push(Settings::Category::CpuUnsafe);
 
     for (const auto setting : settings) {
-        if (setting == &Settings::values.jit_code_cache_size) {
-            continue;
-        }
         auto* widget = builder.BuildWidget(setting, apply_funcs);
 
         if (widget == nullptr) {
@@ -75,30 +65,13 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
             continue;
         }
 
-        if (setting->Id() == Settings::values.cpu_accuracy.Id()) {
-            accuracy_layout->addWidget(widget);
-            accuracy_combobox = widget->combobox;
-        } else if (setting->Id() == Settings::values.cpu_backend.Id()) {
+        if (setting->Id() == Settings::values.cpu_backend.Id()) {
             backend_layout->addWidget(widget);
-            backend_combobox = widget->combobox;
         } else if (setting->Id() == Settings::values.cpu_ticks.Id() ||
                    setting->Id() == Settings::values.prefer_3d_vcache.Id()) {
             ui->general_layout->addWidget(widget);
-        } else {
-            unsafe_hold.insert({setting->Id(), widget});
         }
     }
-
-    for (const auto& [label, widget] : unsafe_hold) {
-        unsafe_layout->addWidget(widget);
-    }
-
-    UpdateGroup();
-}
-
-void ConfigureCpu::UpdateGroup() {
-    const u32 accuracy = accuracy_combobox->currentIndex();
-    ui->unsafe_group->setVisible(accuracy == (u32)Settings::CpuAccuracy::Unsafe);
 }
 
 void ConfigureCpu::ApplyConfiguration() {
