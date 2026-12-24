@@ -28,10 +28,10 @@ builds leave the option `OFF` and do not require `Qt6::Test`.
 Run the whole target or one focused test function:
 
 ```sh
-QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests
-QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests \
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/qt-ui-tests
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/qt-ui-tests \
   restartPromptShowsEmulatorRestartAndAccepts
-QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests -functions
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/qt-ui-tests -functions
 ```
 
 `ctest --test-dir build -R qt-ui-tests --output-on-failure` also runs the
@@ -103,11 +103,13 @@ restart-prompt flow:
 
 - `Settings::CaptureSettings` and `Settings::CompareSettings` classify
   emulator, game, and live settings.
-- `AskRestart` shows a real modal `QMessageBox` with title `Restart Required`,
-  `Restart Now` on `restartNowButton`, and default/escape `Later` on
-  `restartLaterButton`.
-- The test clicks the real buttons with `QTest::mouseClick`, sends Escape with
-  `QTest::keyClick`, and checks the returned `RestartChoice`.
+- `AskRestart` shows a real modal `QmlMessageBox` (`src/yuzu/util/qml_message_box.h`,
+  `src/yuzu/qml/MessageBox.qml`) named `restartRequiredDialog` with title
+  `Restart Required`, `Restart Now` on the QML button `restartNowButton`, and
+  default/escape `Later` on `restartLaterButton`.
+- The test finds the QML buttons by object name, clicks them in the dialog's
+  `QQuickWidget` with `QTest::mouseClick`, sends Escape with `QTest::keyClick`,
+  and checks the returned `RestartChoice`.
 - A game-only change does not prompt when no game is running.
 - `QtConfig::SaveAllValues()` persists a changed restart-required setting in
   the isolated `qt-config.ini` before a restart action.

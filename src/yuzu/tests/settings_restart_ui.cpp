@@ -6,12 +6,11 @@
 #include <memory>
 #include <string>
 
-#include <QAbstractButton>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
-#include <QMessageBox>
-#include <QPushButton>
+#include <QQuickItem>
+#include <QQuickWidget>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
@@ -26,6 +25,7 @@
 #include "qt_common/config/uisettings.h"
 #include "settings_restart_ui.h"
 #include "yuzu/configuration/configuration_shared.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace {
 
@@ -47,7 +47,7 @@ void AppendEvidence(const QString& name, const QString& text) {
     stream << text << Qt::endl;
 }
 
-void SavePromptScreenshot(QMessageBox* box, const QString& name) {
+void SavePromptScreenshot(QmlMessageBox* box, const QString& name) {
     const QString directory = EvidenceDir();
     if (directory.isEmpty() || box == nullptr) {
         return;
@@ -56,9 +56,9 @@ void SavePromptScreenshot(QMessageBox* box, const QString& name) {
     box->grab().save(directory + QStringLiteral("/") + name);
 }
 
-QMessageBox* FindVisibleMessageBox() {
+QmlMessageBox* FindVisibleMessageBox() {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
-        auto* box = qobject_cast<QMessageBox*>(widget);
+        auto* box = qobject_cast<QmlMessageBox*>(widget);
         if (box != nullptr && box->isVisible()) {
             return box;
         }
@@ -66,12 +66,9 @@ QMessageBox* FindVisibleMessageBox() {
     return nullptr;
 }
 
-QStringList ButtonTexts(const QMessageBox* box) {
-    QStringList texts;
-    for (const QAbstractButton* button : box->buttons()) {
-        texts.append(button->text());
-    }
-    return texts;
+QQuickItem* FindButton(QmlMessageBox* box, const QString& object_name) {
+    QQuickItem* const root = box->View()->rootObject();
+    return root != nullptr ? root->findChild<QQuickItem*>(object_name) : nullptr;
 }
 
 struct PromptObservation {
@@ -103,30 +100,31 @@ PromptObservation DrivePrompt(const Settings::RestartChanges& changes, bool game
                               bool press_escape = false) {
     PromptObservation observation;
     QTimer::singleShot(0, [&]() {
-        QMessageBox* const box = FindVisibleMessageBox();
+        QmlMessageBox* const box = FindVisibleMessageBox();
         if (box == nullptr) {
             return;
         }
         observation.found = true;
+        QTest::qWaitForWindowExposed(box, 1000);
         observation.object_name = box->objectName();
         observation.title = box->windowTitle();
         observation.text = box->text();
-        observation.buttons = ButtonTexts(box);
-        if (const QPushButton* const default_button = box->defaultButton()) {
-            observation.default_button_object = default_button->objectName();
-        }
+        observation.buttons = box->ButtonTexts();
+        observation.default_button_object = box->DefaultButtonObjectName();
         SavePromptScreenshot(box, screenshot);
         if (press_escape) {
-            QTest::keyClick(box, Qt::Key_Escape);
+            QTest::keyClick(box->View(), Qt::Key_Escape);
             return;
         }
-        auto* const button = box->findChild<QPushButton*>(button_object);
+        QQuickItem* const button = FindButton(box, button_object);
         if (button == nullptr) {
             return;
         }
         observation.clicked_button_object = button->objectName();
         observation.clicked = true;
-        QTest::mouseClick(button, Qt::LeftButton);
+        const QPointF center =
+            button->mapToScene(QPointF{button->width() / 2.0, button->height() / 2.0});
+        QTest::mouseClick(box->View(), Qt::LeftButton, Qt::NoModifier, center.toPoint());
     });
     const auto choice = ConfigurationShared::AskRestart(nullptr, changes, game_running);
     observation.result = RestartChoiceName(choice);

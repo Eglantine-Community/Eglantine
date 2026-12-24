@@ -85,6 +85,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="InstallFiles.qml">qml/InstallFiles.qml</file>
         <file alias="LimitableInput.qml">qml/LimitableInput.qml</file>
         <file alias="SequenceDialog.qml">qml/SequenceDialog.qml</file>
+        <file alias="MessageBox.qml">qml/MessageBox.qml</file>
         <file alias="SettingsSearchField.qml">qml/SettingsSearchField.qml</file>
         <file alias="SettingsSearchResults.qml">qml/SettingsSearchResults.qml</file>
         <file alias="SettingsSlider.qml">qml/SettingsSlider.qml</file>

@@ -146,6 +146,7 @@ add_executable(yuzu
     qml/InstallFiles.qml
     qml/LimitableInput.qml
     qml/SequenceDialog.qml
+    qml/MessageBox.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
     qml/SettingsSlider.qml
@@ -299,6 +300,8 @@ add_executable(yuzu
     util/qml_image_item.h
     util/qml_panel.cpp
     util/qml_panel.h
+    util/qml_message_box.cpp
+    util/qml_message_box.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
     util/title_bar.cpp
@@ -626,15 +629,25 @@ if (YUZU_QT_UI_TESTS)
         tests/settings_restart_ui.h
         configuration/configuration_shared.cpp
         configuration/configuration_shared.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        util/qml_dialog.cpp
+        util/qml_dialog.h
+        util/qml_message_box.cpp
+        util/qml_message_box.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
     )
     target_link_libraries(qt-ui-tests PRIVATE
         common frontend_common qt_common input_common
-        Qt6::Widgets Qt6::Test)
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
     if (UNIX AND NOT APPLE)
         target_link_libraries(qt-ui-tests PRIVATE Qt6::DBus)
     endif()
     add_test(NAME qt-ui-tests COMMAND qt-ui-tests)
-    set_tests_properties(qt-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(qt-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(qt-ui-tests)
     add_executable(quickstart-ui-tests
         tests/quick_start_ui.cpp

@@ -34,9 +34,9 @@ Use the existing `SettingsRestartUiTest` cases for the prompt and config save
 behavior:
 
 ```sh
-QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests \
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/qt-ui-tests \
   gameRestartPromptReturnsGameWhenRunning
-QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests \
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/qt-ui-tests \
   configSavePersistsChangedSetting
 ```
 

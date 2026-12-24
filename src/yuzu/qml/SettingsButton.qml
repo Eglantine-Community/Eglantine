@@ -20,8 +20,9 @@ C.Button {
         radius: 8
         color: root.down ? theme.mid
                          : (root.hovered ? theme.midlight : theme.button)
-        border.width: 1
-        border.color: root.hovered || root.visualFocus ? theme.highlight : theme.mid
+        border.width: root.highlighted ? 2 : 1
+        border.color: root.highlighted || root.hovered || root.visualFocus ? theme.highlight
+                                                                           : theme.mid
         opacity: root.enabled ? 1 : 0.5
     }
 
