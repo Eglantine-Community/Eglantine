@@ -18,6 +18,5 @@
 #include "audio_core/renderer/command/icommand.h"
 #include "audio_core/renderer/command/mix.h"
 #include "audio_core/renderer/command/performance.h"
-#include "audio_core/renderer/command/resample/downmix_6ch_to_2ch.h"
-#include "audio_core/renderer/command/resample/upsample.h"
+#include "audio_core/renderer/command/resample.h"
 #include "audio_core/renderer/command/sink.h"

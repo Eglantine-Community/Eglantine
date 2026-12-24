@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "audio_core/renderer/command/data_source/decode.h"
-#include "audio_core/renderer/command/resample/resample.h"
+#include "audio_core/renderer/command/resample.h"
 #include "audio_core/renderer/dsp/xspe_dsp.h"
 #include "common/fixed_point.h"
 #include "common/logging.h"

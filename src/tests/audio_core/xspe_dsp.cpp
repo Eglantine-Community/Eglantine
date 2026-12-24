@@ -6,7 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "audio_core/renderer/command/resample/resample.h"
+#include "audio_core/renderer/command/resample.h"
 #include "audio_core/renderer/dsp/xspe_dsp.h"
 
 namespace {

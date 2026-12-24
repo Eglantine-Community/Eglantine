@@ -91,12 +91,8 @@ add_library(audio_core STATIC
     renderer/command/mix.h
     renderer/command/performance.cpp
     renderer/command/performance.h
-    renderer/command/resample/downmix_6ch_to_2ch.cpp
-    renderer/command/resample/downmix_6ch_to_2ch.h
-    renderer/command/resample/resample.h
-    renderer/command/resample/resample.cpp
-    renderer/command/resample/upsample.cpp
-    renderer/command/resample/upsample.h
+    renderer/command/resample.cpp
+    renderer/command/resample.h
     renderer/dsp/xspe_dsp.h
     renderer/command/sink.cpp
     renderer/command/sink.h
