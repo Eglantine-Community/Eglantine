@@ -1186,7 +1186,18 @@ at Normal the difference of two reports is the GPU time between them and a repor
 with the title's own tick counter. For Switch 2, Boost and Overclock divide elapsed time since
 the first report of a frame by 4 and 16 respectively. The completion thread resets that origin
 when it retires a guest present, including headless presents. Splitting a frame across submissions
-or query blocks leaves the origin intact. The clock keeps boosted reports in order across offset
+or query blocks leaves the origin intact. Host GPU idle time between two segments of a frame is not
+counted: a console queues the whole frame before its GPU needs it, whereas here the GPU can drain
+while the replay translates a shader or waits for a pipeline. Counting that gap told Ocarina of Time
+that a 3 ms frame had taken 100 ms, and its dynamic resolution fell to 854x480 for the following
+seconds. Once a title has written a timestamp report, each segment is bracketed by two timestamps
+(`GpuSpanFlight`) and `FrameReportClock` leaves out the gaps between them since the origin. Command
+buffers overlap and complete out of the order they ran in, so `GpuBusyTimeline` keeps the union of
+their busy intervals; a single "busy until" mark lets one long submission hide every gap in another.
+Storage uploads of 256 KiB or more are left out the same way (`Recorder::PauseGpuSpan`): a console
+samples the title's ASTC and block-linear textures as they are, so untiling, decoding and encoding
+them is not work the title's own budget should pay for.
+`EDEN_NX2_NVN_TS_IDLE=count` restores the old behaviour. The clock keeps boosted reports in order across offset
 corrections. `legacy` writes `GPU::GetTicks()` when the flight completes, the GPU
 emulation path's clock: every report of a submission is identical, so two reports of one frame
 differ by 0. The mode affects only TIMESTAMP/TIMESTAMP_TOP, not occlusion counters or render

@@ -1743,9 +1743,9 @@ void Context::Impl::CompleteMain() {
                 }
             }
         }
-        if (flight->counters && counters_engine) {
-            counters_engine->Complete(*flight->counters, guest.load(std::memory_order_acquire),
-                                      report_clock);
+        if ((flight->counters || flight->gpu_spans) && counters_engine) {
+            counters_engine->Complete(flight->counters.get(), flight->gpu_spans.get(),
+                                      guest.load(std::memory_order_acquire), report_clock);
         }
         if (flight->is_present) {
             report_clock.EndFrame();

@@ -452,6 +452,7 @@ VTX-HLE runs the graphics API of a game directly. Some of these defaults depend 
 | `EDEN_NX2_NVN_EARLY_SUBMIT_US`, `EDEN_NX2_NVN_EARLY_FIRST_US`, `EDEN_NX2_NVN_EARLY_PASS_US` | Microseconds, default `1500` (`0` disables), `300` and `4000` | Early submission timing. Setting any of them turns off per-game submission grouping. |
 | `EDEN_NX2_NVN_LEGACY_FIRST_UPLOAD` | Off; any value except `0` enables | Uses the old first-upload path. |
 | `EDEN_NX2_NVN_TIMESTAMPS` | `real` (default) or `legacy` | How GPU timestamps are produced. |
+| `EDEN_NX2_NVN_TS_IDLE` | `count` counts it | Whether the time the GPU waits for the emulator is part of the GPU time a game reads. |
 | `EDEN_NX2_NVN_TS_OFFSET` | `global`, otherwise per window | How the timestamp offset is chosen. |
 | `EDEN_NX2_NVN_OUTPUT_DIR` | Directory, default `nvn` in the log directory | Where VTX-HLE output goes. |
 

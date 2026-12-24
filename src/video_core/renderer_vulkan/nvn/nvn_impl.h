@@ -542,6 +542,7 @@ struct InFlight {
     std::vector<std::shared_ptr<ShadowChunk>> scratch_shadows;
     std::vector<std::shared_ptr<vk::DescriptorPool>> descriptor_pools;
     std::unique_ptr<CounterFlight> counters;
+    std::unique_ptr<GpuSpanFlight> gpu_spans;
     std::unique_ptr<GpuProf::Flight> gpu_prof;
     std::unique_ptr<BcUploadTimes> bc_times;
 
