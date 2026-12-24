@@ -8,11 +8,8 @@ add_library(audio_core STATIC
     adsp/adsp.cpp
     adsp/adsp.h
     adsp/mailbox.h
-    adsp/apps/audio_renderer/audio_renderer.cpp
-    adsp/apps/audio_renderer/audio_renderer.h
-    adsp/apps/audio_renderer/command_buffer.h
-    adsp/apps/audio_renderer/command_list_processor.cpp
-    adsp/apps/audio_renderer/command_list_processor.h
+    adsp/apps/audio_renderer.cpp
+    adsp/apps/audio_renderer.h
     adsp/apps/opus/opus_decoder.cpp
     adsp/apps/opus/opus_decoder.h
     adsp/apps/opus/opus_decode_object.cpp

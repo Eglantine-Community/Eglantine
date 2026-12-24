@@ -13,8 +13,7 @@
 #include <type_traits>
 #include <span>
 
-#include "audio_core/adsp/apps/audio_renderer/audio_renderer.h"
-#include "audio_core/adsp/apps/audio_renderer/command_buffer.h"
+#include "audio_core/adsp/apps/audio_renderer.h"
 #include "audio_core/audio_core.h"
 #include "audio_core/audio_renderer_parameter.h"
 #include "audio_core/common.h"

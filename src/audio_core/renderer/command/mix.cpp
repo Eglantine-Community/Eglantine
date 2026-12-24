@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <limits>
 
-#include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
+#include "audio_core/adsp/apps/audio_renderer.h"
 #include "audio_core/common.h"
 #include "audio_core/renderer/voice/voice_state.h"
 #include "common/logging.h"

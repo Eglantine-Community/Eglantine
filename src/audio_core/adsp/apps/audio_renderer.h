@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -8,14 +11,91 @@
 
 #include <array>
 #include <memory>
+#include <span>
 #include <thread>
 
-#include "audio_core/adsp/apps/audio_renderer/command_buffer.h"
-#include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
 #include "audio_core/adsp/mailbox.h"
+#include "audio_core/common.h"
+#include "audio_core/renderer/command/command_list_header.h"
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
+
+namespace Kernel {
+class KProcess;
+}
+
+namespace AudioCore::ADSP::AudioRenderer {
+
+struct CommandBuffer {
+    CpuAddr buffer{};
+    u64 size{};
+    u64 time_limit{};
+    u64 applet_resource_user_id{};
+    Kernel::KProcess* process{};
+    bool reset_buffer{};
+    u32 remaining_command_count{};
+    u64 render_time_taken_us{};
+};
+
+}
+
+namespace Core {
+namespace Memory {
+class Memory;
+}
+class System;
+}
+
+namespace Kernel {
+class KProcess;
+}
+
+namespace AudioCore {
+namespace Sink {
+class SinkStream;
+}
+
+namespace Renderer {
+struct CommandListHeader;
+}
+
+namespace ADSP::AudioRenderer {
+
+class CommandListProcessor {
+public:
+    void Initialize(Core::System& system, Kernel::KProcess& process, CpuAddr buffer, u64 size,
+                    Sink::SinkStream* stream);
+
+    void SetProcessTimeMax(u64 time);
+
+    u32 GetRemainingCommandCount() const;
+
+    Sink::SinkStream* GetOutputSinkStream() const;
+
+    u64 Process(u32 session_id);
+
+    Core::System* system{};
+    Core::Memory::Memory* memory{};
+    Sink::SinkStream* stream{};
+    Renderer::CommandListHeader* header{};
+    u8* commands{};
+    u64 commands_buffer_size{};
+    u64 max_process_time{};
+    u32 command_count{};
+    u32 sample_count{};
+    u32 target_sample_rate{};
+    std::span<s32> mix_buffers{};
+    u32 buffer_count{};
+    u32 processed_command_count{};
+    u64 start_time{};
+    u64 current_processing_time{};
+    u64 end_time{};
+    std::string last_dump{};
+};
+
+}
+}
 
 namespace Core {
 class System;

@@ -3,7 +3,7 @@
 
 #include "audio_core/renderer/command/performance.h"
 
-#include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
+#include "audio_core/adsp/apps/audio_renderer.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 

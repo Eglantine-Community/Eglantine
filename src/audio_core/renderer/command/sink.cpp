@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <vector>
 
-#include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
+#include "audio_core/adsp/apps/audio_renderer.h"
 #include "audio_core/sink/sink.h"
 #include "core/memory.h"
 
