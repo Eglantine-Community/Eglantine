@@ -64,31 +64,3 @@ def collect_types(directories):
                     if types.setdefault(form[1], form[2]) != form[2]:
                         raise ValueError(f"{source}: {form[1]} is declared twice with two layouts")
     return types
-
-
-PLACEHOLDER = re.compile(r"Cmd\d+\Z")
-
-
-def merge_overlay(interfaces, overlay):
-    upstream = {name: set(interface.commands) for name, interface in interfaces.items()}
-    added = set()
-    for form in read_file(overlay):
-        if form[0] == "defipc-interface":
-            if form[1] in interfaces:
-                raise ValueError(f"{overlay}: xspe already declares {form[1]}")
-            interfaces[form[1]] = Interface(form[1])
-        elif form[0] == "defipc-command":
-            name, number, command = form[1], form[2], form[3]
-            if name not in interfaces:
-                raise ValueError(f"{overlay}: {command} names unknown interface {name}")
-            if (name, number) in added:
-                raise ValueError(f"{overlay}: {name} command {number} is declared twice")
-            if number in upstream.get(name, ()) and not PLACEHOLDER.match(interfaces[name].commands[number]):
-                raise ValueError(
-                    f"{overlay}: xspe already names {name} command {number} "
-                    f"{interfaces[name].commands[number]}, remove the local declaration"
-                )
-            added.add((name, number))
-            interfaces[name].commands[number] = command
-        else:
-            raise ValueError(f"{overlay}: unknown form {form[0]}")

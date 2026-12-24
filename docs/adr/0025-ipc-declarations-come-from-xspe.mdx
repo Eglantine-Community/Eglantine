@@ -21,10 +21,9 @@ names. `cpmfile.json` pins it, with the patches in `.patch/xspe`, and CMake down
 While CMake configures, `tools/codegen/ipc.py` writes one C++ header per
 service family to `<build>/generated/core/hle/service/xspe`.
 
-What xspe does not declare goes in `src/core/hle/service/xspe_overlay.lisp`,
-in the same syntax. The overlay can add interfaces and commands, and can name a
-command that xspe only numbers (`Cmd27`). The generator rejects any other
-redeclaration, so an entry has to be removed once xspe gains it.
+What xspe does not declare is added to xspe by a patch in `.patch/xspe`, in
+its own syntax, so there is one set of declarations. An interface keeps xspe's
+name. `eglantine::` names stand in only for interfaces that no source names.
 
 The `defipc-type` forms become `<build>/generated/core/hle/service/xspe/types.h`.
 Where Eglantine has a structure of the same name, its size comes from xspe: an
@@ -54,7 +53,7 @@ enum values or structures, so `svc_types.h` is still written by hand.
 
 ## Consequences
 
-- Updating the pin can rename commands, and can make a configure fail until
-  duplicated overlay entries are removed.
+- Updating the pin can rename commands, and the patches have to be rebased when
+  it changes the lines they touch.
 - Configuring needs the xspe archive, like any other dependency in
   `cpmfile.json`.

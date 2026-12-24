@@ -15,7 +15,7 @@
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/ptm.h"
 #include "core/hle/service/server_manager.h"
-#include "core/hle/service/xspe/eglantine.h"
+#include "core/hle/service/xspe/powctl.h"
 #include "core/hle/service/xspe/psm.h"
 #include "core/hle/service/xspe/ts.h"
 

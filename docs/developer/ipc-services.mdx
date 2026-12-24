@@ -38,12 +38,13 @@ The `.lisp` file next to the source describes the body:
 
 This is opt-in per class. A constructor that does anything besides registering stays in C++, as does one defined inline in a header.
 
-To add a command or an interface that xspe does not declare, edit `src/core/hle/service/xspe_overlay.lisp`:
+Declarations belong in xspe. To add a command or an interface that it does not declare, extend the patch `.patch/xspe/0002-eglantine-ipc-commands.patch`, which puts them in `src/os/horizon/service/stubs/eglantine.lisp` and renames xspe's placeholder (`CmdN`) commands where Eglantine knows the name:
 
 ```lisp
-(defipc-interface "eglantine::example::ILibraryService")
-(defipc-command "eglantine::example::ILibraryService" 0 "GetCount")
+(defipc-command "nn::example::ILibraryService" 27 "GetCount" :unserved t :nosig t)
 ```
+
+Use the interface's name from xspe whenever xspe has the interface. An `eglantine::` name is a stand-in for one that no source names.
 
 Binding a number that no declaration names asserts when the service is created.
 

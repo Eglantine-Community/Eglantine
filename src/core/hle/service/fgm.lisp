@@ -13,7 +13,7 @@
   :namespace "Service::FGM"
   :parameters ("Core::System& system_" "const char* name")
   :initializers ("ServiceFramework{system_, name}")
-  (register "eglantine::fgm::FGM"
+  (register "nn::fgm::sf::ISession"
     (0 "Initialize")))
 
 (defconstructor "FGM_DBG"

@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from output import write_if_changed
-from xspe import collect, collect_types, merge_overlay
+from xspe import collect, collect_types
 
 IDENTIFIER = re.compile(r"[A-Za-z_]\w*\Z")
 KEYWORDS = {"class", "default", "delete", "friend", "new", "operator", "private", "public", "register"}
@@ -101,11 +101,9 @@ def generate(interfaces):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--xspe", type=Path, required=True, help="xspe source tree")
-    parser.add_argument("--overlay", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     interfaces = collect([args.xspe / "src" / "os" / "horizon"])
-    merge_overlay(interfaces, args.overlay)
     headers = generate(interfaces)
     headers["types.h"] = emit_types(collect_types([args.xspe / "src" / "os" / "horizon"]))
     for name, text in headers.items():

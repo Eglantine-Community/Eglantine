@@ -1866,7 +1866,7 @@ public:
             {0, &INx2FontService::GetFontData},
             {1, &INx2FontService::GetFontDataSet},
         };
-        RegisterHandlers(Xspe::eglantine::ns::INx2FontService, functions);
+        RegisterHandlers(Xspe::nn::pl::sharedresource::detail::IFontService, functions);
     }
 
     ~INx2FontService() override {

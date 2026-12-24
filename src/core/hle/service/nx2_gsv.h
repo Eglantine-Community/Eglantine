@@ -98,7 +98,6 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/savestate/service_state_blobs.h"
-#include "core/hle/service/xspe/eglantine.h"
 #include "core/hle/service/xspe/gsv.h"
 #include "core/hle/service/xspe/vi2.h"
 
@@ -1882,7 +1881,7 @@ private:
 class INx2CameraSession final : public ServiceFramework<INx2CameraSession> {
 public:
     explicit INx2CameraSession(Core::System& system_) : ServiceFramework{system_, "nx2:camera"} {
-        RegisterHandlersTipc(Xspe::eglantine::nx2_gsv::INx2CameraSession, {
+        RegisterHandlersTipc(Xspe::nn::gsv::CameraSession, {
             {3, &INx2CameraSession::Stub},
             {21, &INx2CameraSession::Stub},
             {29, &INx2CameraSession::Stub},

@@ -13,7 +13,6 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/spl.h"
-#include "core/hle/service/xspe/eglantine.h"
 #include "core/hle/service/xspe/spl.h"
 
 namespace Service::SPL {
@@ -316,7 +315,7 @@ public:
         static const HandlerBinding functions[] = {
             {0, &CSRNG::GenerateRandomBytes},
         };
-        RegisterHandlers(Xspe::eglantine::spl::CSRNG, functions);
+        RegisterHandlers(Xspe::nn::spl::detail::IRandomInterface, functions);
     }
     ~CSRNG() override = default;
 };

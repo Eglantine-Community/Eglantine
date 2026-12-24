@@ -61,7 +61,7 @@
   :namespace "Service::NFC"
   :parameters ("Core::System& system_")
   :initializers ("ServiceFramework{system_, \"nfc:am\"}")
-  (register "eglantine::nfc::NFC_AM"
+  (register "nn::nfc::am::detail::IAmManager"
     (0 "CreateAmNfcInterface")))
 
 (defconstructor "NFC_MF_U"

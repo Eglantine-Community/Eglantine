@@ -34,7 +34,6 @@
 #include "core/hle/service/service.h"
 #include "core/hle/service/set.h"
 #include "core/hle/service/sm.h"
-#include "core/hle/service/xspe/eglantine.h"
 #include "core/hle/service/xspe/nfc.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"

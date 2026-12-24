@@ -26,7 +26,7 @@
   :namespace "Service::PTM"
   :parameters ("Core::System& system_")
   :initializers ("ServiceFramework{system_, \"powctl\"}")
-  (register "eglantine::ptm::POWCTL"))
+  (register "nn::powctl::IPowctlManager"))
 
 (defconstructor "ISession"
   :namespace "Service::PTM"

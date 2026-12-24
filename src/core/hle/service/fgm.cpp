@@ -9,7 +9,6 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/sm.h"
-#include "core/hle/service/xspe/eglantine.h"
 #include "core/hle/service/xspe/fgm.h"
 
 namespace Service::FGM {
