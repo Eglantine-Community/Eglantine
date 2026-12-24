@@ -127,6 +127,8 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/CalibrationConfiguration.qml
+    qml/ConfigureMotionTouch.qml
     qml/ConfigureRingcon.qml
     qml/RenHDrumWarning.qml
     qml/RenHDrumHardware.qml
@@ -156,7 +158,6 @@ add_executable(yuzu
     configuration/configure_mouse_panning.h
     configuration/configure_motion_touch.cpp
     configuration/configure_motion_touch.h
-    configuration/configure_motion_touch.ui
     configuration/configure_per_game.cpp
     configuration/configure_per_game.h
     configuration/configure_per_game.ui
