@@ -22,6 +22,7 @@
 
 #include <QGuiApplication>
 #include <QStringLiteral>
+#include <QWidget>
 #include "core/frontend/emu_window.h"
 #include "qt_common/util/meta.h"
 
