@@ -9,6 +9,7 @@
 
 add_executable(tests
     main.cpp
+    audio_core/effect_restore.cpp
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp

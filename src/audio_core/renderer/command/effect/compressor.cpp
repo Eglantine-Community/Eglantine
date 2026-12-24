@@ -137,10 +137,11 @@ void CompressorCommand::Process(const AudioRenderer::CommandListProcessor& proce
     auto state_{reinterpret_cast<CompressorInfo::State*>(state)};
 
     if (effect_enabled) {
-        if (parameter.state == CompressorInfo::ParameterState::Updating) {
-            SetCompressorEffectParameter(parameter, *state_);
-        } else if (parameter.state == CompressorInfo::ParameterState::Initialized) {
+        if (parameter.state == CompressorInfo::ParameterState::Initialized ||
+            state_->unk_20 == 0.0f) {
             InitializeCompressorEffect(parameter, *state_);
+        } else if (parameter.state == CompressorInfo::ParameterState::Updating) {
+            SetCompressorEffectParameter(parameter, *state_);
         }
     }
 

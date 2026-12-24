@@ -294,7 +294,9 @@ sync whenever new services, SVCs, or ioctls are added.
 - Non-idempotent waits, post-signal `WaitProcessWideKeyAtomic` mutex hand-offs,
   and host dummy threads in the application thread list cannot be saved.
 - `IAudioRenderer` DSP effect history (such as delay lines) starts empty on
-  restore.
+  restore. The first update after a load treats every effect as new, so its
+  work buffers are attached and its state is initialized again; the DSP also
+  initializes any enabled effect whose state is still empty.
 - Backing-hole skipping (`IsUntouched`) is Linux-only (`memfd` `SEEK_DATA`);
   other platforms read and write zeroed blocks normally.
 - Same-boot loads cannot recreate closed or altered GPU objects, `nvdrv` fds, or
