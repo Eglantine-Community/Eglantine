@@ -12,10 +12,10 @@ Full reference: `docs/nx2/debug-mcp.mdx`, `tools/nx2/catalog/README.md`.
 
 ## Rules
 
-- Only talk to an emulator the user launched with `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545` (or one you started via `lab_ctl.py launch --max-seconds`). Never start or stop the user's emulator.
+- Only talk to an emulator the user launched with `--set EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545` (or one you started via `lab_ctl.py launch --max-seconds`). Never start or stop the user's emulator.
 - Try a live experiment before asking for a new build or run.
 - Restore every hash you reject, every injected input and every memory write before finishing.
-- `write_memory` needs `EDEN_NX2_DEBUG_WRITE=1` on the emulator; leave it off unless needed.
+- `write_memory` needs `--set EDEN_NX2_DEBUG_WRITE=1` on the emulator; leave it off unless needed.
 
 ## Access
 

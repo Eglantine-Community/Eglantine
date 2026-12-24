@@ -24,7 +24,7 @@ Run the problematic game again with graphics debugging enabled. It can make the 
 
 ### GPU pass timing
 
-`EDEN_NX2_GPU_PASS_TIMING=1` writes Vulkan timestamps around each render pass and around compute
+`--set EDEN_NX2_GPU_PASS_TIMING=1` writes Vulkan timestamps around each render pass and around compute
 dispatches, texture copies, ASTC transcodes, buffer copies and presentation. Every two seconds the
 log gets a `GPU pass timing` line with the GPU milliseconds per second spent in render passes,
 grouped by render area and attachment count, and in each kind of work outside them. Divide by the

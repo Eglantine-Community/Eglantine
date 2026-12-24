@@ -147,7 +147,8 @@ Every NVN GPU test file uses the shared fixture; only
 `nvn_pipeline_library` for a device, saving and restoring the settings and
 `EDEN_NX2_NVN_HLE` when the device is destroyed. Tests that need raw-global,
 buffer device address or host import pass `.nvn_hle = true`, so they run in a
-plain `[nvn]` invocation without an environment variable.
+plain `[nvn]` invocation without a switch. Pass emulator switches to `tests`
+as `--set NAME=value`.
 
 To run one tag expression on every local device:
 

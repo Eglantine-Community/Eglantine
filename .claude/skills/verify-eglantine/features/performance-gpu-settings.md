@@ -28,7 +28,7 @@ The GPU page sets accessible name `GPU` and creates a `QFrame` named
 `performanceOptions` with a divider named `performanceOptionsDivider`. Each
 switch is a `QCheckBox` whose text comes from the feature title in
 `ConfigurePerformance`; status labels show `Recommended`, `Optional`,
-`Unsupported`, or `Set by environment`.
+`Unsupported`, or `Set by --set`.
 
 The snapshot seam is already covered by
 `SettingsRestartUiTest::snapshotClassifiesRestartRequirements()` and the
@@ -55,8 +55,8 @@ expected block under the isolated config directory. Keep the evidence copy of
   Vulkan device. On a machine with no detected graphics device the page shows a
   warning and may mark features unsupported; do not weaken assertions to hide
   hardware-dependent status.
-- An environment variable with the same name as a switch overrides the file for
-  that launch. Isolate environment variables when testing `State`.
+- `--set NAME=value` overrides the file for that launch. Start tests of `State`
+  without `--set`.
 - The `nx2_switches.txt` path is
   `$XDG_CONFIG_HOME/eglantine/nx2_switches.txt`; never write the user's real
   file during verification.

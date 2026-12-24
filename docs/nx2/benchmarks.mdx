@@ -267,9 +267,10 @@ images and videos before interpreting results.
 
 Define `variants` in the suite to replace the default matrix. Each variant
 selects a graphics path and can add `Renderer`, `Cpu`, `Core`, or `System` INI
-settings and NX2 environment overrides. The runner writes the INI keys with
-their default flags cleared. It owns the environment switches that select the
-graphics path, input, debug server, and capture.
+settings and NX2 switches under `env`, which the runner passes to `eden-cli`
+with `--set`. The runner writes the INI keys with their default flags cleared. It
+owns the switches that select the graphics path, input, debug server, and
+capture.
 
 ```json
 {

@@ -17,6 +17,7 @@ Options are:
 | `-m`, `--multiplayer` | `<nick>[:password]@<address>[:port]` | Connect to a multiplayer room with the given nickname, optional password, address, and port. |
 | `-p`, `--program` | `[arguments]` | Pass the following string as arguments to the executable. |
 | `-u`, `--user` | `<index-or-name>` | Select a user profile by index or username. |
+| `--set` | `<name>=<value>` | Set a [launch switch](./EnvironmentVariables.mdx) for this run. Repeatable. Also accepted by the Qt app. |
 | `-v`, `--version` | — | Output version information and exit. |
 | `-d`, `--debug` | `[port]` | Enable the GDB stub. An optional port can be supplied; otherwise the configured port is used. |
 | `-i`, `--input-profile` | `<name>` | Use the named input profile for player 0. |
@@ -48,7 +49,7 @@ Options are:
 
 The `--qlaunch`, `--hlaunch`, `--setup`, and `--quickstart` launch switches are Qt frontend shortcuts; they are not options for `eden-cli`. The single-dash forms (`-qlaunch`, `-hlaunch`, `-setup`) are still accepted so shortcuts created by older versions keep working. `--quickstart` opens the Quick Start guide on launch, even after it has been completed.
 
-Settings that can also be overridden with environment variables are listed in [Environment Variables](./EnvironmentVariables.mdx).
+Settings that can also be overridden for one run are listed in [Launch Switches](./EnvironmentVariables.mdx).
 
 :::note
 Shortcuts created before this fix stored `-qlaunch`, which the option parser split into the short options `-q -l -a -u nch`. Recreate the shortcut, or start the Qt app with `-f -- -qlaunch`, which passes the token through unchanged.

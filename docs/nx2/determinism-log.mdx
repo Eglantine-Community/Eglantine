@@ -102,7 +102,7 @@ p=0 tick=3611050 ns=115553600 hostwake sched=nx2:vi2 buffer release at=115600000
   commands and channel resumes it ran, `pend` whether channels still wait on semaphores, and
   `sp` the guest syncpoints it moved as `id:value` (hex), the values the guest sees from then on.
   `tick` is the guest tick the window ran at.
-- `hostwake` (only with `EDEN_NX2_DET_TRACE_HOST=1`): a host thread woke a guest thread on
+- `hostwake` (only with `--set EDEN_NX2_DET_TRACE_HOST=1`): a host thread woke a guest thread on
   `core`; `from` is the host thread (the host service process, `gpu`, or `host`), `running` a
   hex mask of the cores running a guest thread at that moment (a racy hint). With `running=0`
   guest time was frozen; otherwise the wake landed at a host-timed point of those threads.
@@ -170,7 +170,7 @@ processes (audio, FS, ldn, nvservices, bsdsocket, vi) answer requests on host th
 other guest thread can run, the single-core idle loop used to add 1000 ticks per pass, so guest
 time moved on by an amount that depended on how fast the host answered. Two runs then diverge at the first FS request.
 
-With `EDEN_NX2_DETERMINISTIC=1` (with `--singlecore` and the Vulkan renderer):
+With `--set EDEN_NX2_DETERMINISTIC=1` (with `--singlecore` and the Vulkan renderer):
 
 - A guest thread's synchronous request to a server that runs on host threads gets a fixed guest
   time for its reply when it is queued: now plus `EDEN_NX2_DETERMINISTIC_REPLY_US` (default 0).
