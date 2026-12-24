@@ -740,7 +740,9 @@ std::string SaveOpenOutOfScope(Core::System& system, Kernel::KProcess& process,
     default:
         return fmt::format("save data type {} is not supported", static_cast<u32>(attribute.type));
     }
-    if (attribute.type != FileSys::SaveDataType::Temporary &&
+    const bool created_on_open = attribute.type == FileSys::SaveDataType::Temporary &&
+                                 space == FileSys::SaveDataSpaceId::Temporary;
+    if (!created_on_open &&
         !system.GetFileSystemController().SaveDataExists(process.GetProcessId(), space,
                                                          attribute)) {
         return fmt::format("the save data (type {}, index {}) does not exist",
