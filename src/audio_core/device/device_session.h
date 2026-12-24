@@ -12,7 +12,7 @@
 #include "audio_core/common/common.h"
 #include "audio_core/sink/sink.h"
 #include "common/scratch_buffer.h"
-#include "core/hle/service/audio/errors.h"
+#include "core/hle/service/audio_types.h"
 
 namespace Core {
 class System;

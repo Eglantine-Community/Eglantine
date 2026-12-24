@@ -7,7 +7,7 @@
 #include "common/literals.h"
 
 #include "common/memory_detect.h"
-#include "core/hle/service/filesystem/filesystem.h"
+#include "core/hle/service/filesystem_types.h"
 #include "frontend_common/data_manager.h"
 #include "hid_core/hid_core.h"
 #include "network/network.h"

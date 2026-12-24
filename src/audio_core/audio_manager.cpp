@@ -13,7 +13,7 @@
 #include "common/thread.h"
 #include "core/core.h"
 #include "core/det_mode.h"
-#include "core/hle/service/audio/errors.h"
+#include "core/hle/service/audio_types.h"
 
 namespace AudioCore {
 

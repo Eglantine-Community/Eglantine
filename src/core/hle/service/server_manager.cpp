@@ -29,7 +29,7 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/savestate/enabled.h"
 #include "core/hle/service/server_manager.h"
-#include "core/hle/service/sm/sm.h"
+#include "core/hle/service/sm.h"
 
 namespace Service {
 

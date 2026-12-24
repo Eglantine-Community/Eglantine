@@ -14,7 +14,7 @@
 
 #include "audio_core/common/common.h"
 #include "common/common_types.h"
-#include "core/hle/service/audio/errors.h"
+#include "core/hle/service/audio_types.h"
 
 namespace AudioCore::Renderer {
 class BehaviorInfo {

@@ -22,8 +22,7 @@
 #include "common/thread.h"
 #include "core/hle/result.h"
 #include "core/hle/service/hle_ipc.h"
-#include "core/hle/service/os/multi_wait.h"
-#include "core/hle/service/os/mutex.h"
+#include "core/hle/service/os.h"
 
 namespace Core {
 class System;

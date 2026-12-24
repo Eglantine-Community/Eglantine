@@ -14,7 +14,7 @@
 #include "core/file_sys/system_archive/data/font_korean.h"
 #include "core/file_sys/system_archive/data/font_nintendo_extended.h"
 #include "core/file_sys/system_archive/data/font_standard.h"
-#include "core/hle/service/ns/font_merge.h"
+#include "core/hle/service/ns.h"
 
 namespace {
 

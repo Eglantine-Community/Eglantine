@@ -15,7 +15,7 @@
 #include <QStandardItemModel>
 
 #include "core/core.h"
-#include "core/hle/service/am/applet_manager.h"
+#include "core/hle/service/am.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "core/perf_stats.h"
 #include "hid_core/frontend/emulated_controller.h"

@@ -9,7 +9,7 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "core/file_sys/savedata_factory.h"
-#include "core/hle/service/am/am_types.h"
+#include "core/hle/service/am.h"
 #include "frontend_common/content_manager.h"
 #include "qt_common/abstract/frontend.h"
 #include "qt_common/config/uisettings.h"

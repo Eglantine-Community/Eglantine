@@ -54,7 +54,7 @@
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/submission_package.h"
-#include "core/hle/service/am/am_types.h"
+#include "core/hle/service/am.h"
 #include "core/loader/loader.h"
 #include "core/loader/nx.h"
 #include "qt_common/config/uisettings.h"

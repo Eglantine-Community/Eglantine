@@ -13,7 +13,7 @@
 #include "audio_core/common/common.h"
 #include "audio_core/device/audio_buffers.h"
 #include "audio_core/device/device_session.h"
-#include "core/hle/service/audio/errors.h"
+#include "core/hle/service/audio_types.h"
 
 namespace Core {
 class System;

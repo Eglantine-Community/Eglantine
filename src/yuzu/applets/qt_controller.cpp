@@ -12,7 +12,7 @@
 #include "common/settings_enums.h"
 #include "common/string_util.h"
 #include "core/core.h"
-#include "core/hle/service/sm/sm.h"
+#include "core/hle/service/sm.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "hid_core/hid_types.h"

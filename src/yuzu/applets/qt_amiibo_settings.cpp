@@ -11,8 +11,8 @@
 
 #include "common/assert.h"
 #include "common/string_util.h"
-#include "core/hle/service/nfc/common/device.h"
-#include "core/hle/service/nfp/nfp_result.h"
+#include "core/hle/service/nfc.h"
+#include "core/hle/service/nfp.h"
 #include "input_common/drivers/virtual_amiibo.h"
 #include "input_common/main.h"
 #include "ui_qt_amiibo_settings.h"

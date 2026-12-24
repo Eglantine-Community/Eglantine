@@ -23,7 +23,7 @@
 
 #include "common/common_types.h"
 #include "core/file_sys/vfs/vfs_types.h"
-#include "core/hle/service/os/event.h"
+#include "core/hle/service/os.h"
 #include "core/hle/service/kernel_helpers.h"
 
 namespace Core::Frontend {

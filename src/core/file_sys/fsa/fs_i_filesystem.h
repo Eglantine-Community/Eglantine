@@ -8,7 +8,7 @@
 #include "core/file_sys/fs_path.h"
 #include "core/file_sys/vfs/vfs_types.h"
 #include "core/hle/result.h"
-#include "core/hle/service/filesystem/filesystem.h"
+#include "core/hle/service/filesystem_types.h"
 
 namespace FileSys::Fsa {
 

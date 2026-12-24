@@ -16,7 +16,7 @@
 #include "common/string_util.h"
 #include "common/scm_rev.h"
 #include "core/core.h"
-#include "core/hle/service/acc/profile_manager.h"
+#include "core/hle/service/acc.h"
 #include "core/launch_params.h"
 
 #undef _UNICODE

@@ -198,9 +198,8 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "core/savestate/enabled.h"
 
 #include "core/hle/kernel/k_process.h"
-#include "core/hle/service/acc/profile_manager.h"
-#include "core/hle/service/am/applet_manager.h"
-#include "core/hle/service/am/frontend/applet_web_browser_types.h"
+#include "core/hle/service/acc.h"
+#include "core/hle/service/am.h"
 
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/common_funcs.h"

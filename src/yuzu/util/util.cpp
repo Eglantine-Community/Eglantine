@@ -13,7 +13,7 @@
 #include "applets/qt_profile_select.h"
 #include "common/fs/path_util.h"
 #include "core/frontend/applets/profile_select.h"
-#include "core/hle/service/acc/profile_manager.h"
+#include "core/hle/service/acc.h"
 #include "qt_common/qt_common.h"
 #include "yuzu/util/util.h"
 

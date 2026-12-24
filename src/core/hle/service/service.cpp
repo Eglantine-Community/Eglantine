@@ -46,7 +46,7 @@
 #include "core/savestate/enabled.h"
 #include "core/hle/service/unimplemented_registry.h"
 #include "core/hle/service/nx2_stub_interface.h"
-#include "core/hle/service/sm/sm.h"
+#include "core/hle/service/sm.h"
 #include "core/reporter.h"
 
 namespace Service {

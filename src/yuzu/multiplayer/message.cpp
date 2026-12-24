@@ -17,7 +17,7 @@
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/core.h"
-#include "core/hle/service/acc/profile_manager.h"
+#include "core/hle/service/acc.h"
 #include "yuzu/multiplayer/message.h"
 #include "yuzu/multiplayer/validation.h"
 
