@@ -799,16 +799,8 @@ struct KernelCore::Impl {
 
 thread_local ThreadLocalData KernelCore::Impl::tls_data{};
 
-KernelCore::KernelCore(Core::System& system) : impl{std::make_unique<Impl>(system, *this)} {}
-KernelCore::~KernelCore() = default;
-
 void KernelCore::SetMulticore(bool is_multicore) {
     impl->SetMulticore(is_multicore);
-}
-
-void KernelCore::Initialize() {
-    slab_heap_container = std::make_unique<SlabHeapContainer>();
-    impl->Initialize(*this);
 }
 
 void KernelCore::Shutdown() {
@@ -1367,6 +1359,14 @@ struct KernelCore::SlabHeapContainer {
     KSlabHeap<KEventInfo> event_info;
     KSlabHeap<KDebug> debug;
 };
+
+KernelCore::KernelCore(Core::System& system) : impl{std::make_unique<Impl>(system, *this)} {}
+KernelCore::~KernelCore() = default;
+
+void KernelCore::Initialize() {
+    slab_heap_container = std::make_unique<SlabHeapContainer>();
+    impl->Initialize(*this);
+}
 
 template <typename T>
 KSlabHeap<T>& KernelCore::SlabHeap() {

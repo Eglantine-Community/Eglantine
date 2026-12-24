@@ -273,8 +273,6 @@ const RenHDrumApi& Api() {
     return api;
 }
 
-constexpr Uint16 NintendoVendorId = 0x057E;
-constexpr Uint16 SonyVendorId = 0x054C;
 constexpr Uint16 MicrosoftVendorId = 0x045E;
 constexpr std::array<Uint8, 10> NeutralPacket{0x10, 0, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40};
 constexpr int DualSenseAudioMaxAttempts = 10;

@@ -478,13 +478,8 @@ if (APPLE)
 elseif(WIN32)
     target_link_libraries(yuzu PRIVATE Qt6::EntryPointPrivate)
     target_link_libraries(yuzu PRIVATE wintrust crypt32)
-    if(MSVC)
-        target_link_libraries(yuzu PRIVATE version.lib)
-        set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
-    elseif(MINGW)
-        set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "-Wl,--subsystem,windows")
-        target_link_libraries(yuzu PRIVATE dwmapi)
-    endif()
+    target_link_libraries(yuzu PRIVATE version.lib)
+    set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
 endif()
 
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
@@ -534,9 +529,6 @@ if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
     if (WINDEPLOYQT_EXECUTABLE)
         set(YUZU_EXE_DIR "$<TARGET_FILE_DIR:yuzu>")
         set(YUZU_WINDEPLOYQT_EXTRA_ARGS "")
-        if (MINGW)
-            set(YUZU_WINDEPLOYQT_EXTRA_ARGS --exclude-plugins qglib)
-        endif()
         add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "$<TARGET_FILE:yuzu>" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 1 ${YUZU_WINDEPLOYQT_EXTRA_ARGS})
     else()
         message(WARNING "windeployqt not found: copy the Qt DLLs next to the executable yourself")
@@ -559,7 +551,7 @@ if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
 endif()
 
-if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
+if (NOT MSVC)
     set_property(SOURCE startup_checks.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions)
 endif()
 
@@ -569,12 +561,6 @@ if (TARGET eglantine_nxformat)
     target_sources(yuzu PRIVATE nx_tools.h nx_tools.cpp)
     target_link_libraries(yuzu PRIVATE eglantine_nxformat)
     target_compile_definitions(yuzu PRIVATE EGLANTINE_NX_TOOLS)
-    if (MINGW)
-        target_sources(yuzu PRIVATE nx_tools_loader.cpp)
-        add_custom_command(TARGET yuzu POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${EGLANTINE_NXFORMAT_DLL}"
-                    "$<TARGET_FILE_DIR:yuzu>")
-    endif()
 endif()
 create_target_directory_groups(yuzu)
 
@@ -624,6 +610,26 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME titlebar-ui-tests COMMAND titlebar-ui-tests)
     set_tests_properties(titlebar-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(titlebar-ui-tests)
+    add_executable(qml-tab-ui-tests
+        tests/qml_tab_ui.cpp
+        tests/qml_tab_ui.h
+        configuration/configuration_shared.cpp
+        configuration/configuration_shared.h
+        configuration/qml_tab.cpp
+        configuration/qml_tab.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        yuzu.qrc
+    )
+    target_link_libraries(qml-tab-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(qml-tab-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME qml-tab-ui-tests COMMAND qml-tab-ui-tests)
+    set_tests_properties(qml-tab-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(qml-tab-ui-tests)
     if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         target_compile_options(qt-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
@@ -631,6 +637,11 @@ if (YUZU_QT_UI_TESTS)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
         target_compile_options(titlebar-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(qml-tab-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
