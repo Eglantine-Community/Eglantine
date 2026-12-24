@@ -170,6 +170,7 @@ void QmlMenuUiTest::statusItemsBehaveLikeWidgets() {
     StatusItem* button = bar->AddItem(StatusItem::Button, QStringLiteral("GPUStatusBarButton"),
                                       QStringLiteral("gpu"));
     StatusItem* label = bar->AddItem(StatusItem::Label, QStringLiteral("label"));
+    host.resize(640, 120);
     host.show();
     QVERIFY(QTest::qWaitForWindowExposed(&host, 1000));
     QCOMPARE(bar->status(), QQuickWidget::Ready);

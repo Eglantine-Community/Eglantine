@@ -327,6 +327,16 @@ void QmlMenuPopup::activate(int index) {
     closeAll();
 }
 
+static bool QtNotifies(const QMenu* leaf, const QMenu* ancestor) {
+    for (QWidget* widget = leaf != nullptr ? leaf->parentWidget() : nullptr;
+         qobject_cast<QMenu*>(widget) != nullptr; widget = widget->parentWidget()) {
+        if (widget == ancestor) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void QmlMenuPopup::FirePending() {
     const QPointer<QAction> action = pending_;
     const QList<QPointer<QMenu>> chain = pending_chain_;
@@ -337,7 +347,7 @@ void QmlMenuPopup::FirePending() {
     }
     action->activate(QAction::Trigger);
     for (qsizetype i = 1; i < chain.size(); ++i) {
-        if (chain[i] && action) {
+        if (chain[i] && action && !QtNotifies(chain.front(), chain[i])) {
             emit chain[i]->triggered(action);
         }
     }
