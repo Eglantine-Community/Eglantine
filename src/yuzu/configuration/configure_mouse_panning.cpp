@@ -53,10 +53,9 @@ QString Translate(const char* text) {
 }
 }
 
-ConfigureMousePanning::ConfigureMousePanning(QWidget* parent,
-                                             InputCommon::InputSubsystem* input_subsystem_,
+ConfigureMousePanning::ConfigureMousePanning(QWidget* parent, InputCommon::InputSubsystem*,
                                              float right_stick_deadzone, float right_stick_range)
-    : QmlDialog(parent), input_subsystem{input_subsystem_} {
+    : QmlDialog(parent) {
     setObjectName(QStringLiteral("configure_mouse_panning"));
     setWindowTitle(tr("Configure mouse panning"));
     SetConfiguration(right_stick_deadzone, right_stick_range);

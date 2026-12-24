@@ -31,8 +31,8 @@ QImage BlankFrame() {
 }
 }
 
-ConfigureCamera::ConfigureCamera(QWidget* parent, InputCommon::InputSubsystem* input_subsystem_)
-    : QmlDialog(parent), input_subsystem{input_subsystem_} {
+ConfigureCamera::ConfigureCamera(QWidget* parent, InputCommon::InputSubsystem*)
+    : QmlDialog(parent) {
     setObjectName(QStringLiteral("ConfigureCamera"));
     setWindowTitle(tr("Configure Infrared Camera"));
     DisplayCapturedFrame(0, BlankFrame());
@@ -107,7 +107,7 @@ void ConfigureCamera::previewCamera() {
 #endif
 }
 
-void ConfigureCamera::DisplayCapturedFrame(int requestId, const QImage& img) {
+void ConfigureCamera::DisplayCapturedFrame(int, const QImage& img) {
     LOG_INFO(Frontend, "ImageCaptured {} {}", img.width(), img.height());
     current_frame = img.scaled(320, 240, Qt::AspectRatioMode::IgnoreAspectRatio,
                                Qt::TransformationMode::SmoothTransformation);

@@ -360,7 +360,7 @@ void ConfigureRingController::SetPollingResult(const Common::ParamPackage& param
     input_setter = std::nullopt;
 }
 
-bool ConfigureRingController::IsInputAcceptable(const Common::ParamPackage& params) const {
+bool ConfigureRingController::IsInputAcceptable(const Common::ParamPackage&) const {
     return true;
 }
 

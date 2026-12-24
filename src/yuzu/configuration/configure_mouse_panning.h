@@ -50,7 +50,6 @@ private:
 
     void SetConfiguration(float right_stick_deadzone, float right_stick_range);
 
-    InputCommon::InputSubsystem* input_subsystem;
     bool enabled{};
     std::array<int, FieldCount> field_values{};
     QString warning_text;

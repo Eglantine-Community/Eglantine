@@ -60,11 +60,9 @@ private:
     void LoadConfiguration();
     void DisplayCapturedFrame(int requestId, const QImage& img);
 
-    InputCommon::InputSubsystem* input_subsystem;
-
-    bool is_virtual_camera{};
     int pending_snapshots{};
 #if YUZU_USE_QT_MULTIMEDIA
+    bool is_virtual_camera{};
     std::unique_ptr<QCamera> camera;
     std::unique_ptr<QImageCapture> camera_capture;
     std::unique_ptr<QMediaCaptureSession> capture_session;
