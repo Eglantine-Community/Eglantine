@@ -12,17 +12,6 @@
 
 namespace Service::PCTL {
 
-IParentalControlServiceFactory::IParentalControlServiceFactory(Core::System& system_,
-                                                               const char* name_,
-                                                               Capability capability_)
-    : ServiceFramework{system_, name_}, capability{capability_} {
-    static const HandlerBinding functions[] = {
-        {0, D<&IParentalControlServiceFactory::CreateService>},
-        {1, D<&IParentalControlServiceFactory::CreateServiceWithoutInitialize>},
-    };
-    RegisterHandlers(Xspe::nn::pctl::detail::ipc::IParentalControlServiceFactory, functions);
-}
-
 IParentalControlServiceFactory::~IParentalControlServiceFactory() = default;
 
 Result IParentalControlServiceFactory::CreateService(
@@ -42,3 +31,5 @@ Result IParentalControlServiceFactory::CreateServiceWithoutInitialize(
 }
 
 }
+
+#include "core/hle/service/pctl/parental_control_service_factory_ctors.inc"

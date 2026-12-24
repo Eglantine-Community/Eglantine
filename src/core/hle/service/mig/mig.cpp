@@ -15,9 +15,7 @@ namespace Service::Migration {
 
 class MIG_USR final : public ServiceFramework<MIG_USR> {
 public:
-    explicit MIG_USR(Core::System& system_) : ServiceFramework{system_, "mig:usr"} {
-        RegisterHandlers(Xspe::nn::migration::user::IService);
-    }
+    explicit MIG_USR(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -28,3 +26,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/mig/mig_ctors.inc"

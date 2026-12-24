@@ -12,18 +12,6 @@
 
 namespace Service::NS {
 
-IReadOnlyApplicationRecordInterface::IReadOnlyApplicationRecordInterface(Core::System& system_)
-    : ServiceFramework{system_, "IReadOnlyApplicationRecordInterface"} {
-    static const HandlerBinding functions[] = {
-        {0, D<&IReadOnlyApplicationRecordInterface::HasApplicationRecord>},
-        {2, D<&IReadOnlyApplicationRecordInterface::IsDataCorruptedResult>},
-        {3, D<&IReadOnlyApplicationRecordInterface::ListApplicationRecord>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ns::detail::IReadOnlyApplicationRecordInterface, functions);
-}
-
 IReadOnlyApplicationRecordInterface::~IReadOnlyApplicationRecordInterface() = default;
 
 Result IReadOnlyApplicationRecordInterface::HasApplicationRecord(
@@ -51,3 +39,5 @@ Result IReadOnlyApplicationRecordInterface::ListApplicationRecord(
 }
 
 }
+
+#include "core/hle/service/ns/read_only_application_record_interface_ctors.inc"

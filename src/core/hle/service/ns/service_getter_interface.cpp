@@ -21,27 +21,6 @@
 
 namespace Service::NS {
 
-IServiceGetterInterface::IServiceGetterInterface(Core::System& system_, const char* name)
-    : ServiceFramework{system_, name} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {7988, D<&IServiceGetterInterface::GetDynamicRightsInterface>},
-        {7989, D<&IServiceGetterInterface::GetReadOnlyApplicationControlDataInterface>},
-        {7991, D<&IServiceGetterInterface::GetReadOnlyApplicationRecordInterface>},
-        {7992, D<&IServiceGetterInterface::GetECommerceInterface>},
-        {7993, D<&IServiceGetterInterface::GetApplicationVersionInterface>},
-        {7994, D<&IServiceGetterInterface::GetFactoryResetInterface>},
-        {7995, D<&IServiceGetterInterface::GetAccountProxyInterface>},
-        {7996, D<&IServiceGetterInterface::GetApplicationManagerInterface>},
-        {7997, D<&IServiceGetterInterface::GetDownloadTaskInterface>},
-        {7998, D<&IServiceGetterInterface::GetContentManagementInterface>},
-        {7999, D<&IServiceGetterInterface::GetDocumentInterface>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ns::detail::IServiceGetterInterface, functions);
-}
-
 IServiceGetterInterface::~IServiceGetterInterface() = default;
 
 Result IServiceGetterInterface::GetDynamicRightsInterface(
@@ -122,3 +101,5 @@ Result IServiceGetterInterface::GetDocumentInterface(
 }
 
 }
+
+#include "core/hle/service/ns/service_getter_interface_ctors.inc"

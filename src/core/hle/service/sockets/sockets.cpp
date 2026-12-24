@@ -19,26 +19,17 @@ namespace Service::Sockets {
 
 class ETHC_C final : public ServiceFramework<ETHC_C> {
 public:
-    explicit ETHC_C(Core::System& system_)
-        : ServiceFramework{system_, "ethc:c"} {
-        RegisterHandlers(Xspe::nn::eth::sf::IEthInterface);
-    }
+    explicit ETHC_C(Core::System& system_);
 };
 
 class ETHC_I final : public ServiceFramework<ETHC_I> {
 public:
-    explicit ETHC_I(Core::System& system_)
-        : ServiceFramework{system_, "ethc:i"} {
-        RegisterHandlers(Xspe::nn::eth::sf::IEthInterfaceGroup);
-    }
+    explicit ETHC_I(Core::System& system_);
 };
 
 class ISfDriverServiceCreator final : public ServiceFramework<ISfDriverServiceCreator> {
 public:
-    explicit ISfDriverServiceCreator(Core::System& system_)
-        : ServiceFramework{system_, "eth:nd"} {
-        RegisterHandlers(Xspe::nn::anif::detail::ISfDriverServiceCreator);
-    }
+    explicit ISfDriverServiceCreator(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -68,3 +59,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/sockets/sockets_ctors.inc"

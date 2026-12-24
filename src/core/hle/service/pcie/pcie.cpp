@@ -16,23 +16,17 @@ namespace Service::PCIe {
 
 class ISession final : public ServiceFramework<ISession> {
 public:
-    explicit ISession(Core::System& system_) : ServiceFramework{system_, "ISession"} {
-        RegisterHandlers(Xspe::nn::pcie::detail::ISession);
-    }
+    explicit ISession(Core::System& system_);
 };
 
 class PCIE final : public ServiceFramework<PCIE> {
 public:
-    explicit PCIE(Core::System& system_) : ServiceFramework{system_, "pcie"} {
-        RegisterHandlers(Xspe::nn::pcie::detail::IManager);
-    }
+    explicit PCIE(Core::System& system_);
 };
 
 class PCIE_LOG final : public ServiceFramework<PCIE_LOG> {
 public:
-    explicit PCIE_LOG(Core::System& system_) : ServiceFramework{system_, "pcie:log"} {
-        RegisterHandlers(Xspe::nn::pcie::detail::ILoggedStateManager);
-    }
+    explicit PCIE_LOG(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -46,3 +40,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/pcie/pcie_ctors.inc"

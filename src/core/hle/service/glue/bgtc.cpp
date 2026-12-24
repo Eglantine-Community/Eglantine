@@ -12,16 +12,6 @@
 
 namespace Service::Glue {
 
-BGTC_T::BGTC_T(Core::System& system_) : ServiceFramework{system_, "bgtc:t"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {100, &BGTC_T::OpenTaskService},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::bgtc::ITaskService, functions);
-}
-
 BGTC_T::~BGTC_T() = default;
 
 void BGTC_T::OpenTaskService(HLERequestContext& ctx) {
@@ -32,16 +22,10 @@ void BGTC_T::OpenTaskService(HLERequestContext& ctx) {
     rb.PushIpcInterface<ITaskService>(ctx, system);
 }
 
-ITaskService::ITaskService(Core::System& system_) : ServiceFramework{system_, "ITaskService"} {
-    RegisterHandlers(Xspe::nn::bgtc::ITaskService);
-}
-
 ITaskService::~ITaskService() = default;
-
-BGTC_SC::BGTC_SC(Core::System& system_) : ServiceFramework{system_, "bgtc:sc"} {
-    RegisterHandlers(Xspe::nn::bgtc::IStateControlService);
-}
 
 BGTC_SC::~BGTC_SC() = default;
 
 }
+
+#include "core/hle/service/glue/bgtc_ctors.inc"

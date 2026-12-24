@@ -9,11 +9,8 @@
 
 namespace Service::OMM {
 
-IPowerStateInterface::IPowerStateInterface(Core::System& system_)
-    : ServiceFramework{system_, "spsm"} {
-    RegisterHandlers(Xspe::nn::spsm::detail::IPowerStateInterface);
-}
-
 IPowerStateInterface::~IPowerStateInterface() = default;
 
 }
+
+#include "core/hle/service/omm/power_state_interface_ctors.inc"

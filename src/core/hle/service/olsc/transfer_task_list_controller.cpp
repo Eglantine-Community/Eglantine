@@ -12,23 +12,6 @@
 
 namespace Service::OLSC {
 
-ITransferTaskListController::ITransferTaskListController(Core::System& system_)
-    : ServiceFramework{system_, "ITransferTaskListController"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {5, D<&ITransferTaskListController::GetTransferTaskEndEventNativeHandleHolder>},
-        {8, D<&ITransferTaskListController::StopNextTransferTaskExecution>},
-        {9, D<&ITransferTaskListController::GetTransferTaskStartEventNativeHandleHolder>},
-        {16, D<&ITransferTaskListController::GetTransferTaskCount>},
-        {21, D<&ITransferTaskListController::GetTransferTaskProgress>},
-        {24, D<&ITransferTaskListController::GetCurrentTransferTaskInfo>},
-        {25, D<&ITransferTaskListController::FindTransferTaskInfo>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::olsc::srv::ITransferTaskListController, functions);
-}
-
 ITransferTaskListController::~ITransferTaskListController() = default;
 
 Result ITransferTaskListController::GetTransferTaskEndEventNativeHandleHolder(
@@ -78,3 +61,5 @@ Result ITransferTaskListController::GetTransferTaskCount(Out<u32> out_count, u8 
 }
 
 }
+
+#include "core/hle/service/olsc/transfer_task_list_controller_ctors.inc"

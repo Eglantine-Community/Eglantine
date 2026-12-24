@@ -25,10 +25,7 @@ namespace Service::NCM {
 
 class ILocationResolver final : public ServiceFramework<ILocationResolver> {
 public:
-    explicit ILocationResolver(Core::System& system_, FileSys::StorageId id)
-        : ServiceFramework{system_, "ILocationResolver"}, storage{id} {
-        RegisterHandlers(Xspe::nn::lr::ILocationResolver);
-    }
+    explicit ILocationResolver(Core::System& system_, FileSys::StorageId id);
 
 private:
     [[maybe_unused]] FileSys::StorageId storage;
@@ -36,37 +33,17 @@ private:
 
 class IRegisteredLocationResolver final : public ServiceFramework<IRegisteredLocationResolver> {
 public:
-    explicit IRegisteredLocationResolver(Core::System& system_)
-        : ServiceFramework{system_, "IRegisteredLocationResolver"} {
-        RegisterHandlers(Xspe::nn::lr::IRegisteredLocationResolver);
-    }
+    explicit IRegisteredLocationResolver(Core::System& system_);
 };
 
 class IAddOnContentLocationResolver final : public ServiceFramework<IAddOnContentLocationResolver> {
 public:
-    explicit IAddOnContentLocationResolver(Core::System& system_)
-        : ServiceFramework{system_, "IAddOnContentLocationResolver"} {
-        RegisterHandlers(Xspe::nn::lr::IAddOnContentLocationResolver);
-    }
+    explicit IAddOnContentLocationResolver(Core::System& system_);
 };
 
 class IContentStorage final : public ServiceFramework<IContentStorage> {
 public:
-    explicit IContentStorage(Core::System& system_, FileSys::StorageId id)
-        : ServiceFramework{system_, "IContentStorage"}, storage{id} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IContentStorage::GeneratePlaceHolderId},
-            {1, &IContentStorage::CreatePlaceHolder},
-            {2, &IContentStorage::DeletePlaceHolder},
-            {4, &IContentStorage::WritePlaceHolder},
-            {5, &IContentStorage::Register},
-            {6, &IContentStorage::Delete},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ncm::IContentStorage, functions);
-    }
+    explicit IContentStorage(Core::System& system_, FileSys::StorageId id);
 
 private:
     void GeneratePlaceHolderId(HLERequestContext& ctx) {
@@ -209,19 +186,7 @@ private:
 
 class IContentMetaDatabase final : public ServiceFramework<IContentMetaDatabase> {
 public:
-    explicit IContentMetaDatabase(Core::System& system_, FileSys::StorageId id)
-        : ServiceFramework{system_, "IContentMetaDatabase"}, storage{id} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IContentMetaDatabase::Set},
-            {2, &IContentMetaDatabase::Remove},
-            {8, &IContentMetaDatabase::Has},
-            {15, &IContentMetaDatabase::Commit},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ncm::IContentMetaDatabase, functions);
-    }
+    explicit IContentMetaDatabase(Core::System& system_, FileSys::StorageId id);
 
 private:
     struct ContentMetaKey {
@@ -314,23 +279,12 @@ private:
 
 class LR final : public ServiceFramework<LR> {
 public:
-    explicit LR(Core::System& system_) : ServiceFramework{system_, "lr"} {
-        RegisterHandlers(Xspe::nn::lr::ILocationResolverManager);
-    }
+    explicit LR(Core::System& system_);
 };
 
 class NCM final : public ServiceFramework<NCM> {
 public:
-    explicit NCM(Core::System& system_) : ServiceFramework{system_, "ncm"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {4, &NCM::OpenContentStorage},
-            {5, &NCM::OpenContentMetaDatabase},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ncm::IContentManager, functions);
-    }
+    explicit NCM(Core::System& system_);
 
 private:
     void OpenContentStorage(HLERequestContext& ctx) {
@@ -358,11 +312,7 @@ private:
 
 class NCM_V final : public ServiceFramework<NCM_V> {
 public:
-    explicit NCM_V(Core::System& system_)
-        : ServiceFramework{system_, "ncm:v"}
-    {
-        RegisterHandlers(Xspe::nn::ncm::ISystemVersionManager);
-    }
+    explicit NCM_V(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -377,3 +327,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/ncm/ncm_ctors.inc"

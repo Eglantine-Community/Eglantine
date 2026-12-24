@@ -11,14 +11,6 @@
 
 namespace Service::Nvidia {
 
-NVMEMP::NVMEMP(Core::System& system_) : ServiceFramework{system_, "nvmemp"} {
-    static const HandlerBinding functions[] = {
-        {0, &NVMEMP::Open},
-        {1, &NVMEMP::GetAruid},
-    };
-    RegisterHandlers(Xspe::eglantine::nvdrv::NVMEMP, functions);
-}
-
 NVMEMP::~NVMEMP() = default;
 
 void NVMEMP::Open(HLERequestContext& ctx) {
@@ -30,3 +22,5 @@ void NVMEMP::GetAruid(HLERequestContext& ctx) {
 }
 
 }
+
+#include "core/hle/service/nvdrv/nvmemp_ctors.inc"

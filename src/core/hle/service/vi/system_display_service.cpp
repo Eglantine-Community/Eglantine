@@ -13,28 +13,6 @@
 
 namespace Service::VI {
 
-ISystemDisplayService::ISystemDisplayService(Core::System& system_,
-                                             std::shared_ptr<Container> container)
-    : ServiceFramework{system_, "ISystemDisplayService"}, m_container{std::move(container)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {2204, C<&ISystemDisplayService::GetLayerZ>},
-        {2205, C<&ISystemDisplayService::SetLayerZ>},
-        {2207, C<&ISystemDisplayService::SetLayerVisibility>},
-        {3000, C<&ISystemDisplayService::ListDisplayModes>},
-        {3200, C<&ISystemDisplayService::GetDisplayMode>},
-        {8225, C<&ISystemDisplayService::GetSharedBufferMemoryHandleId>},
-        {8250, C<&ISystemDisplayService::OpenSharedLayer>},
-        {8252, C<&ISystemDisplayService::ConnectSharedLayer>},
-        {8254, C<&ISystemDisplayService::AcquireSharedFrameBuffer>},
-        {8255, C<&ISystemDisplayService::PresentSharedFrameBuffer>},
-        {8256, C<&ISystemDisplayService::GetSharedFrameBufferAcquirableEvent>},
-        {8258, C<&ISystemDisplayService::CancelSharedFrameBuffer>},
-    };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::visrv::sf::ISystemDisplayService, functions);
-}
-
 ISystemDisplayService::~ISystemDisplayService() = default;
 
 Result ISystemDisplayService::GetLayerZ(Out<u64> out_z_value, u64 layer_id) {
@@ -143,3 +121,5 @@ Result ISystemDisplayService::CancelSharedFrameBuffer(u64 layer_id, s64 slot) {
 }
 
 }
+
+#include "core/hle/service/vi/system_display_service_ctors.inc"

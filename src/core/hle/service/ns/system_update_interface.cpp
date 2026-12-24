@@ -11,20 +11,6 @@
 
 namespace Service::NS {
 
-ISystemUpdateInterface::ISystemUpdateInterface(Core::System& system_)
-    : ServiceFramework{system_, "ns:su"}, service_context{system_, "ns:su"},
-      update_notification_event{service_context} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&ISystemUpdateInterface::GetBackgroundNetworkUpdateState>},
-        {1, D<&ISystemUpdateInterface::OpenSystemUpdateControl>},
-        {9, D<&ISystemUpdateInterface::GetSystemUpdateNotificationEventForContentDelivery>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ns::detail::ISystemUpdateInterface, functions);
-}
-
 ISystemUpdateInterface::~ISystemUpdateInterface() = default;
 
 Result ISystemUpdateInterface::GetBackgroundNetworkUpdateState(
@@ -49,3 +35,5 @@ Result ISystemUpdateInterface::GetSystemUpdateNotificationEventForContentDeliver
 }
 
 }
+
+#include "core/hle/service/ns/system_update_interface_ctors.inc"

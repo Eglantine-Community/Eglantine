@@ -514,24 +514,7 @@ private:
 
 class RoInterface : public ServiceFramework<RoInterface> {
 public:
-    explicit RoInterface(Core::System& system_, const char* name_, std::shared_ptr<RoContext> ro,
-                         NrrKind nrr_kind)
-        : ServiceFramework{system_, name_}, m_ro(ro), m_context_id(InvalidContextId),
-          m_nrr_kind(nrr_kind) {
-
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&RoInterface::MapManualLoadModuleMemory>},
-            {1, C<&RoInterface::UnmapManualLoadModuleMemory>},
-            {2, C<&RoInterface::RegisterModuleInfo>},
-            {3, C<&RoInterface::UnregisterModuleInfo>},
-            {4, C<&RoInterface::RegisterProcessHandle>},
-            {10, C<&RoInterface::RegisterProcessModuleInfo>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ro::detail::IRoInterface, functions);
-    }
+    explicit RoInterface(Core::System& system_, const char* name_, std::shared_ptr<RoContext> ro, NrrKind nrr_kind);
 
     ~RoInterface() {
         m_ro->UnregisterProcess(system.Kernel(), m_context_id);
@@ -580,11 +563,7 @@ private:
 
 class IDebugMonitorInterface final : public ServiceFramework<IDebugMonitorInterface> {
 public:
-    explicit IDebugMonitorInterface(Core::System& system_)
-        : ServiceFramework{system_, "ro:dmnt"}
-    {
-        RegisterHandlers(Xspe::nn::ro::detail::IDebugMonitorInterface);
-    }
+    explicit IDebugMonitorInterface(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -603,3 +582,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/ro/ro_ctors.inc"

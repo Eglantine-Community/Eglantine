@@ -16,74 +16,42 @@ namespace Service::WLAN {
 
 class ILocalManager final : public ServiceFramework<ILocalManager> {
 public:
-    explicit ILocalManager(Core::System& system_)
-        : ServiceFramework{system_, "wlan:lcl"}
-    {
-        RegisterHandlers(Xspe::nn::wlan::detail::ILocalManager);
-    }
+    explicit ILocalManager(Core::System& system_);
 };
 
 class ILocalGetFrame final : public ServiceFramework<ILocalGetFrame> {
 public:
-    explicit ILocalGetFrame(Core::System& system_)
-        : ServiceFramework{system_, "wlan:lg"}
-    {
-        RegisterHandlers(Xspe::nn::wlan::detail::ILocalGetFrame);
-    }
+    explicit ILocalGetFrame(Core::System& system_);
 };
 
 class ILocalGetActionFrame final : public ServiceFramework<ILocalGetActionFrame> {
 public:
-    explicit ILocalGetActionFrame(Core::System& system_)
-        : ServiceFramework{system_, "wlan:lga"}
-    {
-        RegisterHandlers(Xspe::nn::wlan::detail::ILocalGetActionFrame);
-    }
+    explicit ILocalGetActionFrame(Core::System& system_);
 };
 
 class ISocketGetFrame final : public ServiceFramework<ISocketGetFrame> {
 public:
-    explicit ISocketGetFrame(Core::System& system_)
-        : ServiceFramework{system_, "wlan:sg"}
-    {
-        RegisterHandlers(Xspe::nn::wlan::detail::ISocketGetFrame);
-    }
+    explicit ISocketGetFrame(Core::System& system_);
 };
 
 class ISocketManager final : public ServiceFramework<ISocketManager> {
 public:
-    explicit ISocketManager(Core::System& system_)
-        : ServiceFramework{system_, "wlan:soc"}
-    {
-        RegisterHandlers(Xspe::nn::wlan::detail::ISocketManager);
-    }
+    explicit ISocketManager(Core::System& system_);
 };
 
 class IDetectManager final : public ServiceFramework<IDetectManager> {
 public:
-    explicit IDetectManager(Core::System& system_)
-        : ServiceFramework{system_, "wlan:dtc"}
-    {
-        RegisterHandlers(Xspe::nn::wlan::detail::IDetectManager);
-    }
+    explicit IDetectManager(Core::System& system_);
 };
 
 class IPrivateServiceCreator final : public ServiceFramework<IPrivateServiceCreator> {
 public:
-    explicit IPrivateServiceCreator(Core::System& system_)
-        : ServiceFramework{system_, "wlan:p"}
-    {
-        RegisterHandlers(Xspe::nn::wlan::detail::IPrivateServiceCreator);
-    }
+    explicit IPrivateServiceCreator(Core::System& system_);
 };
 
 class ISfDriverServiceCreator final : public ServiceFramework<ISfDriverServiceCreator> {
 public:
-    explicit ISfDriverServiceCreator(Core::System& system_)
-        : ServiceFramework{system_, "wlan:nd"}
-    {
-        RegisterHandlers(Xspe::nn::anif::detail::ISfDriverServiceCreator);
-    }
+    explicit ISfDriverServiceCreator(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -100,3 +68,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/wlan/wlan_ctors.inc"

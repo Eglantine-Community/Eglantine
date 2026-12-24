@@ -16,23 +16,6 @@
 namespace Service::Audio {
 using namespace AudioCore::AudioIn;
 
-IAudioInManager::IAudioInManager(Core::System& system_)
-    : ServiceFramework{system_, "audin:u"}, impl{std::make_shared<AudioCore::AudioIn::Manager>(
-                                                system_)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IAudioInManager::ListAudioIns>},
-        {1, D<&IAudioInManager::OpenAudioIn>},
-        {2, D<&IAudioInManager::ListAudioIns>},
-        {3, D<&IAudioInManager::OpenAudioIn>},
-        {4, D<&IAudioInManager::ListAudioInsAutoFiltered>},
-        {5, D<&IAudioInManager::OpenAudioInProtocolSpecified>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::audio::detail::IAudioInManager, functions);
-}
-
 IAudioInManager::~IAudioInManager() = default;
 
 Result IAudioInManager::ListAudioIns(
@@ -130,3 +113,5 @@ Result IAudioInManager::OpenAudioInProtocolSpecified(
 }
 
 }
+
+#include "core/hle/service/audio/audio_in_manager_ctors.inc"

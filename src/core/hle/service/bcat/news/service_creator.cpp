@@ -15,21 +15,6 @@
 
 namespace Service::News {
 
-IServiceCreator::IServiceCreator(Core::System& system_, u32 permissions_, const char* name_)
-    : ServiceFramework{system_, name_}, permissions{permissions_} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IServiceCreator::CreateNewsService>},
-        {1, D<&IServiceCreator::CreateNewlyArrivedEventHolder>},
-        {2, D<&IServiceCreator::CreateNewsDataService>},
-        {3, D<&IServiceCreator::CreateNewsDatabaseService>},
-        {4, D<&IServiceCreator::CreateOverwriteEventHolder>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::eglantine::bcat::INewsServiceCreator, functions);
-}
-
 IServiceCreator::~IServiceCreator() = default;
 
 Result IServiceCreator::CreateNewsService(OutInterface<INewsService> out_interface) {
@@ -66,3 +51,5 @@ Result IServiceCreator::CreateOverwriteEventHolder(
 }
 
 }
+
+#include "core/hle/service/bcat/news/service_creator_ctors.inc"

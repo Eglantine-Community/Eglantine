@@ -13,6 +13,29 @@ RegisterHandlers(Xspe::nn::example::ILibraryService, functions);
 
 `RegisterHandlers(interface)` alone declares a service with no implemented command, and `RegisterHandlersTipc` does the same for TIPC requests. A command that is declared but not bound is reported as unimplemented under its declared name.
 
+## Constructors
+
+A constructor that only registers commands is declared in the class and filled in by Lisp. The class keeps the prototype:
+
+```cpp
+explicit ILibraryService(Core::System& system_);
+```
+
+The `.lisp` file next to the source describes the body:
+
+```lisp
+(defconstructor "ILibraryService"
+  :namespace "Service::Example"
+  :parameters ("Core::System& system_")
+  :initializers ("ServiceFramework{system_, \"example\"}")
+  (register "nn::example::ILibraryService"
+    (0 (d "GetCount"))))
+```
+
+`(d "Method")` and `(c "Method")` wrap the handler in `D<>` or `C<>`. A plain string binds `&ILibraryService::Method` directly. `register-tipc` binds TIPC requests, and `:table-class` names the owner of a `HandlerBindingTyped` table. `tools/codegen/ctors.py` writes the definitions to `<build>/generated`, and the source ends with `#include "core/hle/service/<path>_ctors.inc"`.
+
+This is opt-in per class. A constructor that does anything besides registering stays in C++, as does one defined inline in a header.
+
 To add a command or an interface that xspe does not declare, edit `src/core/hle/service/xspe_overlay.lisp`:
 
 ```lisp

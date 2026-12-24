@@ -22,85 +22,6 @@
 
 namespace Service::AM {
 
-ICommonStateGetter::ICommonStateGetter(Core::System& system_, std::shared_ptr<Applet> applet)
-    : ServiceFramework{system_, "ICommonStateGetter"}, m_applet{std::move(applet)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&ICommonStateGetter::GetEventHandle>},
-        {1, D<&ICommonStateGetter::ReceiveMessage>},
-        {2, &ICommonStateGetter::StubReplyZeroed},
-        {3, &ICommonStateGetter::StubReplyZeroed},
-        {4, &ICommonStateGetter::StubReplyZeroed},
-        {5, D<&ICommonStateGetter::GetOperationMode>},
-        {6, D<&ICommonStateGetter::GetPerformanceMode>},
-        {7, &ICommonStateGetter::StubReplyZeroed},
-        {8, D<&ICommonStateGetter::GetBootMode>},
-        {9, D<&ICommonStateGetter::GetCurrentFocusState>},
-        {10, D<&ICommonStateGetter::RequestToAcquireSleepLock>},
-        {11, D<&ICommonStateGetter::ReleaseSleepLock>},
-        {12, D<&ICommonStateGetter::ReleaseSleepLockTransiently>},
-        {13, D<&ICommonStateGetter::GetAcquiredSleepLockEvent>},
-        {14, &ICommonStateGetter::StubReplyZeroed},
-        {15, &ICommonStateGetter::StubReplyEvent},
-        {20, D<&ICommonStateGetter::PushToGeneralChannel>},
-        {30, D<&ICommonStateGetter::GetHomeButtonReaderLockAccessor>},
-        {31, D<&ICommonStateGetter::GetReaderLockAccessorEx>},
-        {32, D<&ICommonStateGetter::GetWriterLockAccessorEx>},
-        {40, &ICommonStateGetter::StubReplyZeroed},
-        {50, D<&ICommonStateGetter::IsVrModeEnabled>},
-        {51, D<&ICommonStateGetter::SetVrModeEnabled>},
-        {52, D<&ICommonStateGetter::SetLcdBacklighOffEnabled>},
-        {53, D<&ICommonStateGetter::BeginVrModeEx>},
-        {54, D<&ICommonStateGetter::EndVrModeEx>},
-        {55, D<&ICommonStateGetter::IsInControllerFirmwareUpdateSection>},
-        {59, &ICommonStateGetter::StubReplyZeroed},
-        {60, D<&ICommonStateGetter::GetDefaultDisplayResolution>},
-        {61, D<&ICommonStateGetter::GetDefaultDisplayResolutionChangeEvent>},
-        {62, D<&ICommonStateGetter::GetHdcpAuthenticationState>},
-        {63, D<&ICommonStateGetter::GetHdcpAuthenticationStateChangeEvent>},
-        {64, &ICommonStateGetter::StubReplyZeroed},
-        {65, &ICommonStateGetter::StubReplyZeroed},
-        {66, &ICommonStateGetter::SetCpuBoostMode},
-        {67, &ICommonStateGetter::StubReplyZeroed},
-        {68, D<&ICommonStateGetter::GetBuiltInDisplayType>},
-        {80, D<&ICommonStateGetter::PerformSystemButtonPressingIfInFocus>},
-        {90, &ICommonStateGetter::StubReplyZeroed},
-        {91, &ICommonStateGetter::StubReplyZeroed},
-        {100, D<&ICommonStateGetter::SetHandlingHomeButtonShortPressedEnabled>},
-        {110, &ICommonStateGetter::StubReplyInterface},
-        {120, D<&ICommonStateGetter::GetAppletLaunchedHistory>},
-        {130, D<&ICommonStateGetter::EnableStartupLogoDisappearedMessage>},
-        {200, D<&ICommonStateGetter::GetOperationModeSystemInfo>},
-        {300, D<&ICommonStateGetter::GetSettingsPlatformRegion>},
-        {310, &ICommonStateGetter::StubReplyZeroed},
-        {320, &ICommonStateGetter::StubReplyZeroed},
-        {400, &ICommonStateGetter::StubReplyZeroed},
-        {401, &ICommonStateGetter::StubReplyZeroed},
-        {500, &ICommonStateGetter::StubReplyZeroed},
-        {501, &ICommonStateGetter::StubReplyZeroed},
-        {502, &ICommonStateGetter::StubReplyZeroed},
-        {503, &ICommonStateGetter::StubReplyZeroed},
-        {600, &ICommonStateGetter::StubReplyZeroed},
-        {610, D<&ICommonStateGetter::Unknown610>},
-        {611, D<&ICommonStateGetter::Unknown611>},
-        {650, &ICommonStateGetter::StubReplyZeroed},
-        {651, &ICommonStateGetter::StubReplyZeroed},
-        {900, D<&ICommonStateGetter::SetRequestExitToLibraryAppletAtExecuteNextProgramEnabled>},
-        {910, &ICommonStateGetter::StubReplyZeroed},
-        {1000, D<&ICommonStateGetter::BeginVrMode3d>},
-        {1001, D<&ICommonStateGetter::EndVrMode3d>},
-        {1002, D<&ICommonStateGetter::IsVrModeEnabled3d>},
-        {1003, D<&ICommonStateGetter::GetVrLaboGoggleViewport>},
-        {1004, D<&ICommonStateGetter::GetPanelPhysicalSizeForSpecificTitle>},
-        {1005, D<&ICommonStateGetter::GetPanelResolutionForSpecificTitle>},
-        {2000, &ICommonStateGetter::StubReplyZeroed},
-        {2010, &ICommonStateGetter::StubReplyZeroed},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::ICommonStateGetter, functions);
-}
-
 ICommonStateGetter::~ICommonStateGetter() = default;
 
 Result ICommonStateGetter::GetEventHandle(OutCopyHandle<Kernel::KReadableEvent> out_event) {
@@ -441,3 +362,5 @@ Result ICommonStateGetter::GetPanelResolutionForSpecificTitle(Out<s32> out_width
 }
 
 }
+
+#include "core/hle/service/am/service/common_state_getter_ctors.inc"

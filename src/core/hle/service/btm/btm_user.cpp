@@ -12,16 +12,6 @@
 
 namespace Service::BTM {
 
-IBtmUser::IBtmUser(Core::System& system_) : ServiceFramework{system_, "btm:u"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, C<&IBtmUser::GetCore>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::btm::IBtmUser, functions);
-}
-
 IBtmUser::~IBtmUser() = default;
 
 Result IBtmUser::GetCore(OutInterface<IBtmUserCore> out_interface) {
@@ -32,3 +22,5 @@ Result IBtmUser::GetCore(OutInterface<IBtmUserCore> out_interface) {
 }
 
 }
+
+#include "core/hle/service/btm/btm_user_ctors.inc"

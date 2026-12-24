@@ -12,27 +12,6 @@
 
 namespace Service::PSC::Time {
 
-SteadyClock::SteadyClock(Core::System& system_, std::shared_ptr<TimeManager> manager,
-                         bool can_write_steady_clock, bool can_write_uninitialized_clock)
-    : ServiceFramework{system_, "ISteadyClock"}
-    , m_clock_core{manager->m_standard_steady_clock}
-    , m_can_write_steady_clock{can_write_steady_clock}
-    , m_can_write_uninitialized_clock{can_write_uninitialized_clock}
-{
-    // clang-format off
-         static const HandlerBinding functions[] = {
-             {0, D<&SteadyClock::GetCurrentTimePoint>},
-             {2, D<&SteadyClock::GetTestOffset>},
-             {3, D<&SteadyClock::SetTestOffset>},
-             {100, D<&SteadyClock::GetRtcValue>},
-             {101, D<&SteadyClock::IsRtcResetDetected>},
-             {102, D<&SteadyClock::GetSetupResultValue>},
-             {200, D<&SteadyClock::GetInternalOffset>},
-         };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::timesrv::detail::service::ISteadyClock, functions);
-}
-
 Result SteadyClock::GetCurrentTimePoint(Out<SteadyClockTimePoint> out_time_point) {
     SCOPE_EXIT {
         LOG_DEBUG(Service_Time, "called. out_time_point={}", *out_time_point);
@@ -115,3 +94,5 @@ Result SteadyClock::GetInternalOffset(Out<s64> out_internal_offset) {
 }
 
 }
+
+#include "core/hle/service/psc/time/steady_clock_ctors.inc"

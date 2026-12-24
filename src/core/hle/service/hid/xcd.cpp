@@ -9,10 +9,8 @@
 
 namespace Service::HID {
 
-XCD_SYS::XCD_SYS(Core::System& system_) : ServiceFramework{system_, "xcd:sys"} {
-    RegisterHandlers(Xspe::nn::xcd::detail::ISystemServer);
-}
-
 XCD_SYS::~XCD_SYS() = default;
 
 }
+
+#include "core/hle/service/hid/xcd_ctors.inc"

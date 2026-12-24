@@ -11,16 +11,6 @@
 
 namespace Service::PSC {
 
-IReceiverService::IReceiverService(Core::System& system_) : ServiceFramework{system_, "ovln:rcv"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IReceiverService::OpenReceiver>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ovln::IReceiverService, functions);
-}
-
 IReceiverService::~IReceiverService() = default;
 
 Result IReceiverService::OpenReceiver(Out<SharedPointer<IReceiver>> out_receiver) {
@@ -30,3 +20,5 @@ Result IReceiverService::OpenReceiver(Out<SharedPointer<IReceiver>> out_receiver
 }
 
 }
+
+#include "core/hle/service/psc/ovln/receiver_service_ctors.inc"

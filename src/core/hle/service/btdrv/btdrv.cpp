@@ -51,15 +51,7 @@ private:
 
 class IBluetoothDriver final : public ServiceFramework<IBluetoothDriver> {
 public:
-    explicit IBluetoothDriver(Core::System& system_) : ServiceFramework{system_, "btdrv"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {34, C<&IBluetoothDriver::EnableRadio>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::bluetooth::IBluetoothDriver, functions);
-    }
+    explicit IBluetoothDriver(Core::System& system_);
 
 private:
     Result EnableRadio() {
@@ -77,3 +69,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/btdrv/btdrv_ctors.inc"

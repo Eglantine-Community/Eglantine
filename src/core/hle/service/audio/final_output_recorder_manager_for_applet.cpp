@@ -9,11 +9,8 @@
 
 namespace Service::Audio {
 
-IFinalOutputRecorderManagerForApplet::IFinalOutputRecorderManagerForApplet(Core::System& system_)
-    : ServiceFramework{system_, "audrec:a"} {
-    RegisterHandlers(Xspe::nn::audio::detail::IFinalOutputRecorderManagerForApplet);
-}
-
 IFinalOutputRecorderManagerForApplet::~IFinalOutputRecorderManagerForApplet() = default;
 
 }
+
+#include "core/hle/service/audio/final_output_recorder_manager_for_applet_ctors.inc"

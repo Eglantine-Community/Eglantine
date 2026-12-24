@@ -200,22 +200,6 @@ std::shared_ptr<ILibraryAppletAccessor> CreateFrontendApplet(Core::System& syste
 
 }
 
-ILibraryAppletCreator::ILibraryAppletCreator(Core::System& system_, std::shared_ptr<Applet> applet,
-                                             WindowSystem& window_system)
-    : ServiceFramework{system_, "ILibraryAppletCreator"},
-      m_window_system{window_system}, m_applet{std::move(applet)} {
-    static const HandlerBinding functions[] = {
-        {0, D<&ILibraryAppletCreator::CreateLibraryApplet>},
-        {1, &ILibraryAppletCreator::StubReplyZeroed},
-        {2, &ILibraryAppletCreator::StubReplyZeroed},
-        {3, D<&ILibraryAppletCreator::CreateLibraryAppletEx>},
-        {10, D<&ILibraryAppletCreator::CreateStorage>},
-        {11, D<&ILibraryAppletCreator::CreateTransferMemoryStorage>},
-        {12, D<&ILibraryAppletCreator::CreateHandleStorage>},
-    };
-    RegisterHandlers(Xspe::nn::am::service::ILibraryAppletCreator, functions);
-}
-
 ILibraryAppletCreator::~ILibraryAppletCreator() = default;
 
 Result ILibraryAppletCreator::CreateLibraryApplet(
@@ -327,3 +311,5 @@ Result ILibraryAppletCreator::CreateHandleStorage(
 }
 
 }
+
+#include "core/hle/service/am/service/library_applet_creator_ctors.inc"

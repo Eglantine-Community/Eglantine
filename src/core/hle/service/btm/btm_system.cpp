@@ -13,16 +13,6 @@
 
 namespace Service::BTM {
 
-IBtmSystem::IBtmSystem(Core::System& system_) : ServiceFramework{system_, "btm:sys"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, C<&IBtmSystem::GetCore>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::btm::IBtmSystem, functions);
-}
-
 IBtmSystem::~IBtmSystem() = default;
 
 Result IBtmSystem::GetCore(OutInterface<IBtmSystemCore> out_interface) {
@@ -33,3 +23,5 @@ Result IBtmSystem::GetCore(OutInterface<IBtmSystemCore> out_interface) {
 }
 
 }
+
+#include "core/hle/service/btm/btm_system_ctors.inc"

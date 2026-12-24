@@ -11,16 +11,6 @@
 
 namespace Service::PSC {
 
-IPmService::IPmService(Core::System& system_) : ServiceFramework{system_, "psc:m"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IPmService::GetPmModule>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::psc::sf::IPmService, functions);
-}
-
 IPmService::~IPmService() = default;
 
 Result IPmService::GetPmModule(Out<SharedPointer<IPmModule>> out_module) {
@@ -30,3 +20,5 @@ Result IPmService::GetPmModule(Out<SharedPointer<IPmModule>> out_module) {
 }
 
 }
+
+#include "core/hle/service/psc/pm_service_ctors.inc"

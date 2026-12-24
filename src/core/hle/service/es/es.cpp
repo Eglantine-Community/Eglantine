@@ -240,18 +240,12 @@ private:
 
 class NDRM_LU final : public ServiceFramework<NDRM_LU> {
 public:
-    explicit NDRM_LU(Core::System& system_)
-        : ServiceFramework{system_, "ndrm:lu"} {
-        RegisterHandlers(Xspe::nn::ndrm::low::detail::INdrmLowUserInterface);
-    }
+    explicit NDRM_LU(Core::System& system_);
 };
 
 class NDRM_LA final : public ServiceFramework<NDRM_LA> {
 public:
-    explicit NDRM_LA(Core::System& system_)
-        : ServiceFramework{system_, "ndrm:la"} {
-        RegisterHandlers(Xspe::nn::ndrm::low::detail::INdrmLowAdminInterface);
-    }
+    explicit NDRM_LA(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -266,3 +260,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/es/es_ctors.inc"

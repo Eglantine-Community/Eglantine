@@ -19,22 +19,6 @@
 
 namespace Service::Capture {
 
-IScreenShotApplicationService::IScreenShotApplicationService(
-    Core::System& system_, std::shared_ptr<AlbumManager> album_manager)
-    : ServiceFramework{system_, "caps:su"}, manager{album_manager} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {32, C<&IScreenShotApplicationService::SetShimLibraryVersion>},
-        {201, &IScreenShotApplicationService::StubReplyZeroed},
-        {203, C<&IScreenShotApplicationService::SaveScreenShotEx0>},
-        {205, C<&IScreenShotApplicationService::SaveScreenShotEx1>},
-        {210, &IScreenShotApplicationService::StubReplyZeroed},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::capsrv::sf::IScreenShotApplicationService, functions);
-}
-
 IScreenShotApplicationService::~IScreenShotApplicationService() = default;
 
 Result IScreenShotApplicationService::SetShimLibraryVersion(ShimLibraryVersion library_version, ClientAppletResourceUserId aruid) {
@@ -98,3 +82,5 @@ void IScreenShotApplicationService::CaptureAndSaveScreenshot(AlbumReportOption r
 }
 
 }
+
+#include "core/hle/service/caps/caps_su_ctors.inc"

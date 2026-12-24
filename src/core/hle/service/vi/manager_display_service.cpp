@@ -11,21 +11,6 @@
 
 namespace Service::VI {
 
-IManagerDisplayService::IManagerDisplayService(Core::System& system_,
-                                               std::shared_ptr<Container> container)
-    : ServiceFramework{system_, "IManagerDisplayService"}, m_container{std::move(container)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {2010, C<&IManagerDisplayService::CreateManagedLayer>},
-        {2011, C<&IManagerDisplayService::DestroyManagedLayer>},
-        {6000, C<&IManagerDisplayService::AddToLayerStack>},
-        {6002, C<&IManagerDisplayService::SetLayerVisibility>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::visrv::sf::IManagerDisplayService, functions);
-}
-
 IManagerDisplayService::~IManagerDisplayService() = default;
 
 Result IManagerDisplayService::CreateSharedLayerSession(Kernel::KProcess* owner_process,
@@ -69,3 +54,5 @@ Result IManagerDisplayService::SetLayerVisibility(bool visible, u64 layer_id) {
 }
 
 }
+
+#include "core/hle/service/vi/manager_display_service_ctors.inc"

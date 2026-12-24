@@ -13,20 +13,6 @@
 
 namespace Service::BCAT {
 
-IDeliveryCacheStorageService::IDeliveryCacheStorageService(Core::System& system_,
-                                                           FileSys::VirtualDir root_)
-    : ServiceFramework{system_, "IDeliveryCacheStorageService"}, root(std::move(root_)) {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IDeliveryCacheStorageService::CreateFileService>},
-        {1, D<&IDeliveryCacheStorageService::CreateDirectoryService>},
-        {10, D<&IDeliveryCacheStorageService::EnumerateDeliveryCacheDirectory>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::bcat::detail::ipc::IDeliveryCacheStorageService, functions);
-}
-
 IDeliveryCacheStorageService::~IDeliveryCacheStorageService() = default;
 
 Result IDeliveryCacheStorageService::CreateFileService(
@@ -59,3 +45,5 @@ Result IDeliveryCacheStorageService::EnumerateDeliveryCacheDirectory(
 }
 
 }
+
+#include "core/hle/service/bcat/delivery_cache_storage_service_ctors.inc"

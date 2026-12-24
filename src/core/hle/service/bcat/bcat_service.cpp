@@ -25,24 +25,6 @@ static u64 GetCurrentBuildID(const Core::System::CurrentBuildProcessID& id) {
     return out;
 }
 
-IBcatService::IBcatService(Core::System& system_, BcatBackend& backend_, u64 program_id_)
-    : ServiceFramework{system_, "IBcatService"}, backend{backend_}, program_id{program_id_},
-      progress{{
-          ProgressServiceBackend{system_, "Normal"},
-          ProgressServiceBackend{system_, "Directory"},
-      }} {
-    // clang-format off
-        static const HandlerBinding functions[] = {
-            {10100, D<&IBcatService::RequestSyncDeliveryCache>},
-            {10101, D<&IBcatService::RequestSyncDeliveryCacheWithDirectoryName>},
-            {30100, D<&IBcatService::SetPassphrase>},
-            {30300, D<&IBcatService::RegisterSystemApplicationDeliveryTasks>},
-            {90201, D<&IBcatService::ClearDeliveryCacheStorage>},
-        };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::bcat::ipc::IBcatService, functions);
-}
-
 IBcatService::~IBcatService() = default;
 
 Result IBcatService::RequestSyncDeliveryCache(
@@ -111,3 +93,5 @@ const ProgressServiceBackend& IBcatService::GetProgressBackend(SyncType type) co
 }
 
 }
+
+#include "core/hle/service/bcat/bcat_service_ctors.inc"

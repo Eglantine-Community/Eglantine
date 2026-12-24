@@ -9,11 +9,8 @@
 
 namespace Service::OMM {
 
-IOperationModeManager::IOperationModeManager(Core::System& system_)
-    : ServiceFramework{system_, "omm"} {
-    RegisterHandlers(Xspe::nn::omm::detail::IOperationModeManager);
-}
-
 IOperationModeManager::~IOperationModeManager() = default;
 
 }
+
+#include "core/hle/service/omm/operation_mode_manager_ctors.inc"

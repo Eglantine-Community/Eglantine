@@ -20,15 +20,7 @@ enum class Location : u8 {
 
 class ISession : public ServiceFramework<ISession> {
 public:
-    explicit ISession(Core::System& system_) : ServiceFramework{system_, "ISession"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {4, &ISession::GetTemperature},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ts::server::ISession, functions);
-    }
+    explicit ISession(Core::System& system_);
 
 private:
     void GetTemperature(HLERequestContext& ctx) {
@@ -39,18 +31,6 @@ private:
         rb.Push(temperature);
     }
 };
-
-TS::TS(Core::System& system_) : ServiceFramework{system_, "ts"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {1, &TS::GetTemperature},
-        {3, &TS::GetTemperatureMilliC},
-        {4, &TS::OpenSession},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ts::server::IMeasurementServer, functions);
-}
 
 TS::~TS() = default;
 
@@ -86,3 +66,5 @@ void TS::OpenSession(HLERequestContext& ctx) {
 }
 
 }
+
+#include "core/hle/service/ptm/ts_ctors.inc"

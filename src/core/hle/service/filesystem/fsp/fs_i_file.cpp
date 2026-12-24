@@ -11,20 +11,6 @@
 
 namespace Service::FileSystem {
 
-IFile::IFile(Core::System& system_, FileSys::VirtualFile file_)
-    : ServiceFramework{system_, "IFile"}, backend{std::make_unique<FileSys::Fsa::IFile>(file_)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IFile::Read>},
-        {1, D<&IFile::Write>},
-        {2, D<&IFile::Flush>},
-        {3, D<&IFile::SetSize>},
-        {4, D<&IFile::GetSize>},
-    };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::fssrv::sf::IFile, functions);
-}
-
 Result IFile::Read(
     FileSys::ReadOption option, Out<s64> out_size, s64 offset,
     const OutBuffer<BufferAttr_HipcMapAlias | BufferAttr_HipcMapTransferAllowsNonSecure> out_buffer,
@@ -64,3 +50,5 @@ Result IFile::GetSize(Out<s64> out_size) {
 }
 
 }
+
+#include "core/hle/service/filesystem/fsp/fs_i_file_ctors.inc"

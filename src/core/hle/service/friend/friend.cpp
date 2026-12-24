@@ -410,84 +410,28 @@ Module::Interface::~Interface() = default;
 
 class IServiceForApplication final : public ServiceFramework<IServiceForApplication> {
 public:
-    explicit IServiceForApplication(Core::System& system_)
-        : ServiceFramework{system_, "nd:app"}
-    {
-        RegisterHandlers(Xspe::nn::friends::detail::ipc::IDaemonSuspendSessionService);
-    }
+    explicit IServiceForApplication(Core::System& system_);
 };
 
 class IServiceForSystem final : public ServiceFramework<IServiceForSystem> {
 public:
-    explicit IServiceForSystem(Core::System& system_)
-        : ServiceFramework{system_, "nd:sys"}
-    {
-        RegisterHandlers(Xspe::nn::nd::detail::IServiceForSystem);
-    }
+    explicit IServiceForSystem(Core::System& system_);
 };
 
 class IChatSession final : public ServiceFramework<IChatSession> {
 public:
-    explicit IChatSession(Core::System& system_) : ServiceFramework{system_, "nx2:chat:u::0"} {
-        static const HandlerBinding functions[] = {
-            {1, &IChatSession::StubReplyEvent},
-            {2, &IChatSession::StubReplyEvent},
-            {3, &IChatSession::StubReplyEvent},
-            {4, &IChatSession::StubReplyEvent},
-            {10, &IChatSession::StubReplyZeroed},
-            {11, &IChatSession::StubReplyZeroed},
-            {20, &IChatSession::StubReplyZeroed},
-            {21, &IChatSession::StubReplyZeroed},
-            {30, &IChatSession::StubReplyZeroed},
-            {31, &IChatSession::StubReplyZeroed},
-            {32, &IChatSession::StubReplyZeroed},
-            {33, &IChatSession::StubReplyZeroed},
-            {34, &IChatSession::StubReplyZeroed},
-            {35, &IChatSession::StubReplyZeroed},
-            {36, &IChatSession::StubReplyZeroed},
-            {37, &IChatSession::StubReplyZeroed},
-        };
-        RegisterHandlers(Xspe::nn::chat::IUserShimScopedObject, functions);
-    }
+    explicit IChatSession(Core::System& system_);
 };
 
 class IUserLayoutCustomizationShimScopedObject final
     : public ServiceFramework<IUserLayoutCustomizationShimScopedObject> {
 public:
-    explicit IUserLayoutCustomizationShimScopedObject(Core::System& system_)
-        : ServiceFramework{system_, "nx2:chat:IUserLayoutCustomizationShimScopedObject"} {
-        static const HandlerBinding functions[] = {
-            {0, &IUserLayoutCustomizationShimScopedObject::StubReplyZeroed},
-            {1, &IUserLayoutCustomizationShimScopedObject::StubReplyEvent},
-            {12, &IUserLayoutCustomizationShimScopedObject::StubReplyZeroed},
-        };
-        RegisterHandlers(Xspe::eglantine::friends::IUserLayoutCustomizationShimScopedObject, functions);
-    }
+    explicit IUserLayoutCustomizationShimScopedObject(Core::System& system_);
 };
 
 class IChatService final : public ServiceFramework<IChatService> {
 public:
-    explicit IChatService(Core::System& system_) : ServiceFramework{system_, "nx2:chat:u"} {
-        static const HandlerBinding functions[] = {
-            {0, &IChatService::OpenSession},
-            {1, &IChatService::OpenSession},
-            {2, &IChatService::OpenUserLayoutCustomizationShimScopedObject},
-            {3, &IChatService::OpenStubObject},
-            {4, &IChatService::OpenStubObject},
-            {11, &IChatService::GetRoomInfo},
-            {14, &IChatService::StubReplyZeroed},
-            {15, &IChatService::StubReplyZeroed},
-            {16, &IChatService::StubReplyZeroed},
-            {21, &IChatService::StubReplyZeroed},
-            {22, &IChatService::StubReplyZeroed},
-            {23, &IChatService::StubReplyZeroed},
-            {40, &IChatService::StubReplyZeroed},
-            {51, &IChatService::StubReplyZeroed},
-            {60, &IChatService::StubReplyZeroed},
-            {61, &IChatService::StubReplyZeroed},
-        };
-        RegisterHandlers(Xspe::nn::chat::IUserService, functions);
-    }
+    explicit IChatService(Core::System& system_);
 
 private:
     void OpenSession(HLERequestContext& ctx) {
@@ -544,3 +488,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/friend/friend_ctors.inc"

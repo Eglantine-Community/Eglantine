@@ -10,25 +10,6 @@
 
 namespace Service::OLSC {
 
-IDaemonController::IDaemonController(Core::System& system_)
-    : ServiceFramework{system_, "IDaemonController"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IDaemonController::GetApplicationAutoTransferSetting>},
-        {1, D<&IDaemonController::SetApplicationAutoTransferSetting>},
-        {2, D<&IDaemonController::GetGlobalAutoUploadSetting>},
-        {3, D<&IDaemonController::SetGlobalAutoUploadSetting>},
-        {4, D<&IDaemonController::RunTransferTaskAutonomyRegistration>},
-        {5, D<&IDaemonController::GetGlobalAutoDownloadSetting>},
-        {6, D<&IDaemonController::SetGlobalAutoDownloadSetting>},
-        {11, D<&IDaemonController::StopAutonomyTaskExecution>},
-        {12, D<&IDaemonController::GetAutonomyTaskStatus>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::olsc::srv::IDaemonController, functions);
-}
-
 IDaemonController::~IDaemonController() = default;
 
 Result IDaemonController::GetApplicationAutoTransferSetting(Out<bool> out_is_enabled,
@@ -104,3 +85,5 @@ Result IDaemonController::GetAutonomyTaskStatus(Out<u8> out_status, Common::UUID
 }
 
 }
+
+#include "core/hle/service/olsc/daemon_controller_ctors.inc"

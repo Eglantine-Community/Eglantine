@@ -14,31 +14,6 @@
 
 namespace Service::FileSystem {
 
-IFileSystem::IFileSystem(Core::System& system_, FileSys::VirtualDir dir_, SizeGetter size_getter_)
-    : ServiceFramework{system_, "IFileSystem"}, backend{std::make_unique<FileSys::Fsa::IFileSystem>(
-                                                    dir_)},
-      size_getter{std::move(size_getter_)} {
-    static const HandlerBinding functions[] = {
-        {0, D<&IFileSystem::CreateFile>},
-        {1, D<&IFileSystem::DeleteFile>},
-        {2, D<&IFileSystem::CreateDirectory>},
-        {3, D<&IFileSystem::DeleteDirectory>},
-        {4, D<&IFileSystem::DeleteDirectoryRecursively>},
-        {5, D<&IFileSystem::RenameFile>},
-        {6, D<&IFileSystem::RenameDirectory>},
-        {7, D<&IFileSystem::GetEntryType>},
-        {8, D<&IFileSystem::OpenFile>},
-        {9, D<&IFileSystem::OpenDirectory>},
-        {10, D<&IFileSystem::Commit>},
-        {11, D<&IFileSystem::GetFreeSpaceSize>},
-        {12, D<&IFileSystem::GetTotalSpaceSize>},
-        {13, D<&IFileSystem::CleanDirectoryRecursively>},
-        {14, D<&IFileSystem::GetFileTimeStampRaw>},
-        {16, D<&IFileSystem::GetFileSystemAttribute>},
-    };
-    RegisterHandlers(Xspe::nn::fssrv::sf::IFileSystem, functions);
-}
-
 Result IFileSystem::CreateFile(const InLargeData<FileSys::Sf::Path, BufferAttr_HipcPointer> path,
                                s32 option, s64 size) {
     LOG_DEBUG(Service_FS, "called. file={}, option={:#x}, size={:#08x}", path->str, option, size);
@@ -213,3 +188,5 @@ Result IFileSystem::GetFileSystemAttribute(Out<FileSys::FileSystemAttribute> out
 }
 
 }
+
+#include "core/hle/service/filesystem/fsp/fs_i_filesystem_ctors.inc"

@@ -58,89 +58,6 @@ FileSys::PatchManager::Metadata GetApplicationMetadata(Core::System& system, u64
 
 }
 
-IApplicationFunctions::IApplicationFunctions(Core::System& system_, std::shared_ptr<Applet> applet)
-    : ServiceFramework{system_, "IApplicationFunctions"}, m_applet{std::move(applet)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, &IApplicationFunctions::StubReplyZeroed},
-        {1, D<&IApplicationFunctions::PopLaunchParameter>},
-        {10, &IApplicationFunctions::StubReplyZeroed},
-        {11, &IApplicationFunctions::StubReplyZeroed},
-        {12, D<&IApplicationFunctions::CreateApplicationAndRequestToStart>},
-        {13, &IApplicationFunctions::StubReplyZeroed},
-        {14, &IApplicationFunctions::StubReplyZeroed},
-        {15, &IApplicationFunctions::StubReplyZeroed},
-        {20, D<&IApplicationFunctions::EnsureSaveData>},
-        {21, D<&IApplicationFunctions::GetDesiredLanguage>},
-        {22, D<&IApplicationFunctions::SetTerminateResult>},
-        {23, D<&IApplicationFunctions::GetDisplayVersion>},
-        {24, &IApplicationFunctions::StubReplyZeroed},
-        {25, D<&IApplicationFunctions::ExtendSaveData>},
-        {26, D<&IApplicationFunctions::GetSaveDataSize>},
-        {27, D<&IApplicationFunctions::CreateCacheStorage>},
-        {28, D<&IApplicationFunctions::GetSaveDataSizeMax>},
-        {29, D<&IApplicationFunctions::GetCacheStorageMax>},
-        {30, D<&IApplicationFunctions::BeginBlockingHomeButtonShortAndLongPressed>},
-        {31, D<&IApplicationFunctions::EndBlockingHomeButtonShortAndLongPressed>},
-        {32, D<&IApplicationFunctions::BeginBlockingHomeButton>},
-        {33, D<&IApplicationFunctions::EndBlockingHomeButton>},
-        {35, &IApplicationFunctions::StubReplyZeroed},
-        {36, &IApplicationFunctions::StubReplyZeroed},
-        {37, &IApplicationFunctions::StubReplyEvent},
-        {40, D<&IApplicationFunctions::NotifyRunning>},
-        {50, D<&IApplicationFunctions::GetPseudoDeviceId>},
-        {60, D<&IApplicationFunctions::SetMediaPlaybackStateForApplication>},
-        {65, D<&IApplicationFunctions::IsGamePlayRecordingSupported>},
-        {66, D<&IApplicationFunctions::InitializeGamePlayRecording>},
-        {67, D<&IApplicationFunctions::SetGamePlayRecordingState>},
-        {68, &IApplicationFunctions::StubReplyZeroed},
-        {70, &IApplicationFunctions::StubReplyZeroed},
-        {71, &IApplicationFunctions::StubReplyZeroed},
-        {72, &IApplicationFunctions::StubReplyZeroed},
-        {80, &IApplicationFunctions::StubReplyZeroed},
-        {90, D<&IApplicationFunctions::EnableApplicationCrashReport>},
-        {100, D<&IApplicationFunctions::InitializeApplicationCopyrightFrameBuffer>},
-        {101, D<&IApplicationFunctions::SetApplicationCopyrightImage>},
-        {102, D<&IApplicationFunctions::SetApplicationCopyrightVisibility>},
-        {110, D<&IApplicationFunctions::QueryApplicationPlayStatistics>},
-        {111, D<&IApplicationFunctions::QueryApplicationPlayStatisticsByUid>},
-        {112, &IApplicationFunctions::StubReplyZeroed},
-        {113, &IApplicationFunctions::StubReplyZeroed},
-        {120, D<&IApplicationFunctions::ExecuteProgram>},
-        {121, D<&IApplicationFunctions::ClearUserChannel>},
-        {122, D<&IApplicationFunctions::UnpopToUserChannel>},
-        {123, D<&IApplicationFunctions::GetPreviousProgramIndex>},
-        {124, &IApplicationFunctions::StubReplyZeroed},
-        {130, D<&IApplicationFunctions::GetGpuErrorDetectedSystemEvent>},
-        {131, &IApplicationFunctions::StubReplyZeroed},
-        {140, D<&IApplicationFunctions::GetFriendInvitationStorageChannelEvent>},
-        {141, D<&IApplicationFunctions::TryPopFromFriendInvitationStorageChannel>},
-        {150, D<&IApplicationFunctions::GetNotificationStorageChannelEvent>},
-        {151, &IApplicationFunctions::StubReplyInterface},
-        {160, D<&IApplicationFunctions::GetHealthWarningDisappearedSystemEvent>},
-        {170, &IApplicationFunctions::StubReplyZeroed},
-        {180, &IApplicationFunctions::StubReplyZeroed},
-        {181, &IApplicationFunctions::StubReplyZeroed},
-        {190, &IApplicationFunctions::StubReplyZeroed},
-        {200, &IApplicationFunctions::StubReplyZeroed},
-        {210, D<&IApplicationFunctions::GetOperationModeRefreshEvent>},
-        {220, &IApplicationFunctions::StubReplyZeroed},
-        {230, D<&IApplicationFunctions::IsTensorRtSupported>},
-        {300, &IApplicationFunctions::StubReplyInterface},
-        {310, &IApplicationFunctions::StubReplyZeroed},
-        {320, D<&IApplicationFunctions::Unknown320>},
-        {321, D<&IApplicationFunctions::Unknown321>},
-        {330, D<&IApplicationFunctions::Unknown330>},
-        {500, &IApplicationFunctions::StubReplyEvent},
-        {1000, &IApplicationFunctions::StubReplyInterface},
-        {1001, D<&IApplicationFunctions::PrepareForJit>},
-        {2000, &IApplicationFunctions::StubReplyZeroed},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IApplicationFunctions, functions);
-}
-
 IApplicationFunctions::~IApplicationFunctions() = default;
 
 Result IApplicationFunctions::PopLaunchParameter(Out<SharedPointer<IStorage>> out_storage,
@@ -598,3 +515,5 @@ Result IApplicationFunctions::PrepareForJit() {
 }
 
 }
+
+#include "core/hle/service/am/service/application_functions_ctors.inc"

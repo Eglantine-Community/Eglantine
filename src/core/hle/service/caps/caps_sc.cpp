@@ -9,11 +9,8 @@
 
 namespace Service::Capture {
 
-IScreenShotControlService::IScreenShotControlService(Core::System& system_)
-    : ServiceFramework{system_, "caps:sc"} {
-    RegisterHandlers(Xspe::nn::capsrv::sf::IScreenShotControlService);
-}
-
 IScreenShotControlService::~IScreenShotControlService() = default;
 
 }
+
+#include "core/hle/service/caps/caps_sc_ctors.inc"

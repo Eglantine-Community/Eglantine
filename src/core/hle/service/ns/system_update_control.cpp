@@ -10,11 +10,8 @@
 
 namespace Service::NS {
 
-ISystemUpdateControl::ISystemUpdateControl(Core::System& system_)
-    : ServiceFramework{system_, "ISystemUpdateControl"} {
-    RegisterHandlers(Xspe::nn::ns::detail::ISystemUpdateControl);
-}
-
 ISystemUpdateControl::~ISystemUpdateControl() = default;
 
 }
+
+#include "core/hle/service/ns/system_update_control_ctors.inc"

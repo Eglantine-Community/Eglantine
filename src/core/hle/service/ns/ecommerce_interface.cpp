@@ -9,11 +9,8 @@
 
 namespace Service::NS {
 
-IECommerceInterface::IECommerceInterface(Core::System& system_)
-    : ServiceFramework{system_, "IECommerceInterface"} {
-    RegisterHandlers(Xspe::nn::ns::detail::IECommerceInterface);
-}
-
 IECommerceInterface::~IECommerceInterface() = default;
 
 }
+
+#include "core/hle/service/ns/ecommerce_interface_ctors.inc"

@@ -15,16 +15,7 @@ namespace Service::MNPP {
 
 class MNPP_APP final : public ServiceFramework<MNPP_APP> {
 public:
-    explicit MNPP_APP(Core::System& system_) : ServiceFramework{system_, "mnpp:app"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &MNPP_APP::Cmd0},
-            {1, &MNPP_APP::Cmd1},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::mnpp::detail::ipc::IServiceForApplication, functions);
-    }
+    explicit MNPP_APP(Core::System& system_);
 
 private:
     void Cmd0(HLERequestContext& ctx) {
@@ -44,16 +35,12 @@ private:
 
 class MNPP_SYS final : public ServiceFramework<MNPP_SYS> {
 public:
-    explicit MNPP_SYS(Core::System& system_) : ServiceFramework{system_, "mnpp:sys"} {
-        RegisterHandlers(Xspe::nn::mnpp::detail::ipc::IServiceForSystem);
-    }
+    explicit MNPP_SYS(Core::System& system_);
 };
 
 class MNPP_WEB final : public ServiceFramework<MNPP_WEB> {
 public:
-    explicit MNPP_WEB(Core::System& system_) : ServiceFramework{system_, "mnpp:web"} {
-        RegisterHandlers(Xspe::nn::mnpp::detail::ipc::IServiceForWebBrowser);
-    }
+    explicit MNPP_WEB(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -66,3 +53,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/mnpp/mnpp_ctors.inc"

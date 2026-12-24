@@ -48,13 +48,7 @@ void GetApplicationPidGeneric(Kernel::KernelCore& kernel, HLERequestContext& ctx
 
 class BootMode final : public ServiceFramework<BootMode> {
 public:
-    explicit BootMode(Core::System& system_) : ServiceFramework{system_, "pm:bm"} {
-        static const HandlerBinding functions[] = {
-            {0, &BootMode::GetBootMode},
-            {1, &BootMode::SetMaintenanceBoot},
-        };
-        RegisterHandlers(Xspe::nn::pm::detail::IBootModeInterface, functions);
-    }
+    explicit BootMode(Core::System& system_);
 
 private:
     void GetBootMode(HLERequestContext& ctx) {
@@ -79,17 +73,7 @@ private:
 
 class DebugMonitor final : public ServiceFramework<DebugMonitor> {
 public:
-    explicit DebugMonitor(Core::System& system_) : ServiceFramework{system_, "pm:dmnt"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {2, &DebugMonitor::GetProcessId},
-            {4, &DebugMonitor::GetApplicationProcessId},
-            {65000, &DebugMonitor::AtmosphereGetProcessInfo},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::pm::detail::IDebugMonitorInterface, functions);
-    }
+    explicit DebugMonitor(Core::System& system_);
 
 private:
     void GetProcessId(HLERequestContext& ctx) {
@@ -161,13 +145,7 @@ private:
 
 class Info final : public ServiceFramework<Info> {
 public:
-    explicit Info(Core::System& system_) : ServiceFramework{system_, "pm:info"} {
-        static const HandlerBinding functions[] = {
-            {0, &Info::GetProgramId},
-            {65000, &Info::AtmosphereGetProcessId},
-        };
-        RegisterHandlers(Xspe::nn::pm::detail::IInformationInterface, functions);
-    }
+    explicit Info(Core::System& system_);
 
 private:
     void GetProgramId(HLERequestContext& ctx) {
@@ -213,15 +191,7 @@ private:
 
 class Shell final : public ServiceFramework<Shell> {
 public:
-    explicit Shell(Core::System& system_) : ServiceFramework{system_, "pm:shell"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {6, &Shell::GetApplicationProcessIdForShell},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::pm::detail::IShellInterface, functions);
-    }
+    explicit Shell(Core::System& system_);
 
 private:
     void GetApplicationProcessIdForShell(HLERequestContext& ctx) {
@@ -242,3 +212,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/pm/pm_ctors.inc"

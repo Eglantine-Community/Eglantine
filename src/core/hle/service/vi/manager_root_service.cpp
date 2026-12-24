@@ -16,15 +16,6 @@
 
 namespace Service::VI {
 
-IManagerRootService::IManagerRootService(Core::System& system_,
-                                         std::shared_ptr<Container> container)
-    : ServiceFramework{system_, "vi:m"}, m_container{std::move(container)} {
-    static const HandlerBinding functions[] = {
-        {2, C<&IManagerRootService::GetDisplayService>},
-    };
-    RegisterHandlers(Xspe::nn::visrv::sf::IManagerRootService, functions);
-}
-
 IManagerRootService::~IManagerRootService() = default;
 
 Result IManagerRootService::GetDisplayService(
@@ -35,3 +26,5 @@ Result IManagerRootService::GetDisplayService(
 }
 
 }
+
+#include "core/hle/service/vi/manager_root_service_ctors.inc"

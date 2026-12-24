@@ -27,82 +27,52 @@ namespace Service::Audio {
 
 class IAudioOutManagerForApplet final : public ServiceFramework<IAudioOutManagerForApplet> {
 public:
-    explicit IAudioOutManagerForApplet(Core::System& system_)
-        : ServiceFramework{system_, "audout:a"} {
-        RegisterHandlers(Xspe::nn::audio::detail::IAudioOutManagerForApplet);
-    }
+    explicit IAudioOutManagerForApplet(Core::System& system_);
 };
 
 class IAudioSnoopManager final : public ServiceFramework<IAudioSnoopManager> {
 public:
-    explicit IAudioSnoopManager(Core::System& system_)
-        : ServiceFramework{system_, "auddev"} {
-        RegisterHandlers(Xspe::nn::audio::detail::IAudioSnoopManager);
-    }
+    explicit IAudioSnoopManager(Core::System& system_);
 };
 
 class IAudioInManagerForApplet final : public ServiceFramework<IAudioInManagerForApplet> {
 public:
-    explicit IAudioInManagerForApplet(Core::System& system_)
-        : ServiceFramework{system_, "audin:a"} {
-        RegisterHandlers(Xspe::nn::audio::detail::IAudioInManagerForApplet);
-    }
+    explicit IAudioInManagerForApplet(Core::System& system_);
 };
 
 class IAudioRendererManagerForApplet final : public ServiceFramework<IAudioRendererManagerForApplet> {
 public:
-    explicit IAudioRendererManagerForApplet(Core::System& system_)
-        : ServiceFramework{system_, "audren:a"} {
-        RegisterHandlers(Xspe::nn::audio::detail::IAudioRendererManagerForApplet);
-    }
+    explicit IAudioRendererManagerForApplet(Core::System& system_);
 };
 
 class IAudioOutManagerForDebugger final : public ServiceFramework<IAudioOutManagerForDebugger> {
 public:
-    explicit IAudioOutManagerForDebugger(Core::System& system_)
-        : ServiceFramework{system_, "audout:d"} {
-        RegisterHandlers(Xspe::nn::audio::detail::IAudioOutManagerForDebugger);
-    }
+    explicit IAudioOutManagerForDebugger(Core::System& system_);
 };
 
 class IAudioInManagerForDebugger final : public ServiceFramework<IAudioInManagerForDebugger> {
 public:
-    explicit IAudioInManagerForDebugger(Core::System& system_)
-        : ServiceFramework{system_, "audin:d"} {
-        RegisterHandlers(Xspe::eglantine::audio::IAudioInManagerForDebugger);
-    }
+    explicit IAudioInManagerForDebugger(Core::System& system_);
 };
 
 class IFinalOutputRecorderManagerForDebugger final : public ServiceFramework<IFinalOutputRecorderManagerForDebugger> {
 public:
-    explicit IFinalOutputRecorderManagerForDebugger(Core::System& system_)
-        : ServiceFramework{system_, "audrec:d"} {
-        RegisterHandlers(Xspe::eglantine::audio::IFinalOutputRecorderManagerForDebugger);
-    }
+    explicit IFinalOutputRecorderManagerForDebugger(Core::System& system_);
 };
 
 class IAudioRendererManagerForDebugger final : public ServiceFramework<IAudioRendererManagerForDebugger> {
 public:
-    explicit IAudioRendererManagerForDebugger(Core::System& system_)
-        : ServiceFramework{system_, "audren:d"} {
-        RegisterHandlers(Xspe::eglantine::audio::IAudioRendererManagerForDebugger);
-    }
+    explicit IAudioRendererManagerForDebugger(Core::System& system_);
 };
 
 class IAudioSystemManagerForApplet final : public ServiceFramework<IAudioSystemManagerForApplet> {
 public:
-    explicit IAudioSystemManagerForApplet(Core::System& system_)
-        : ServiceFramework{system_, "aud:a"} {
-        RegisterHandlers(Xspe::nn::audio::detail::IAudioSystemManagerForApplet);
-    }
+    explicit IAudioSystemManagerForApplet(Core::System& system_);
 };
 
 class IAudioSystemManagerForDebugger final : public ServiceFramework<IAudioSystemManagerForDebugger> {
 public:
-    explicit IAudioSystemManagerForDebugger(Core::System& system_)
-        : ServiceFramework{system_, "aud:d"} {
-        RegisterHandlers(Xspe::nn::audio::detail::IAudioSystemManagerForDebugger);
-    }
+    explicit IAudioSystemManagerForDebugger(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -138,3 +108,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/audio/audio_ctors.inc"

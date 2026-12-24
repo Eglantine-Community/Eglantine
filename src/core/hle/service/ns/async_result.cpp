@@ -9,17 +9,6 @@
 
 namespace Service::NS {
 
-IAsyncResult::IAsyncResult(Core::System& system_, Service::Event* event_)
-    : ServiceFramework{system_, "nn::ns::detail::IAsyncResult"}, event{event_} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {1, D<&IAsyncResult::Cancel>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::nim::detail::IAsyncResult, functions);
-}
-
 IAsyncResult::~IAsyncResult() = default;
 
 Result IAsyncResult::Cancel() {
@@ -32,3 +21,5 @@ Result IAsyncResult::Cancel() {
 }
 
 }
+
+#include "core/hle/service/ns/async_result_ctors.inc"

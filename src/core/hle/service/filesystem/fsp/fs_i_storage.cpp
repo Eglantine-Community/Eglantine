@@ -28,15 +28,6 @@
 
 namespace Service::FileSystem {
 
-IStorage::IStorage(Core::System& system_, FileSys::VirtualFile backend_)
-    : ServiceFramework{system_, "IStorage"}, backend(std::move(backend_)) {
-    static const HandlerBinding functions[] = {
-        {0, D<&IStorage::Read>},
-        {4, D<&IStorage::GetSize>},
-    };
-    RegisterHandlers(Xspe::nn::fssrv::sf::IStorage, functions);
-}
-
 Result IStorage::Read(
     OutBuffer<BufferAttr_HipcMapAlias | BufferAttr_HipcMapTransferAllowsNonSecure> out_bytes,
     s64 offset, s64 length) {
@@ -107,3 +98,5 @@ Result IStorage::GetSize(Out<u64> out_size) {
 }
 
 }
+
+#include "core/hle/service/filesystem/fsp/fs_i_storage_ctors.inc"

@@ -19,27 +19,6 @@
 
 namespace Service::HID {
 
-IHidDebugServer::IHidDebugServer(Core::System& system_, std::shared_ptr<ResourceManager> resource,
-                                 std::shared_ptr<HidFirmwareSettings> settings)
-    : ServiceFramework{system_, "hid:dbg"}, resource_manager{resource}, firmware_settings{
-                                                                            settings} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {10, C<&IHidDebugServer::DeactivateTouchScreen>},
-        {11, C<&IHidDebugServer::SetTouchScreenAutoPilotState>},
-        {12, C<&IHidDebugServer::UnsetTouchScreenAutoPilotState>},
-        {13, C<&IHidDebugServer::GetTouchScreenConfiguration>},
-        {14, C<&IHidDebugServer::ProcessTouchScreenAutoTune>},
-        {15, C<&IHidDebugServer::ForceStopTouchScreenManagement>},
-        {16, C<&IHidDebugServer::ForceRestartTouchScreenManagement>},
-        {17, C<&IHidDebugServer::IsTouchScreenManaged>},
-        {91, C<&IHidDebugServer::DeactivateGesture>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::hid::IHidDebugServer, functions);
-}
-
 IHidDebugServer::~IHidDebugServer() = default;
 
 Result IHidDebugServer::DeactivateTouchScreen() {
@@ -165,3 +144,5 @@ std::shared_ptr<ResourceManager> IHidDebugServer::GetResourceManager() {
 }
 
 }
+
+#include "core/hle/service/hid/hid_debug_server_ctors.inc"

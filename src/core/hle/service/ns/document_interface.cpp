@@ -11,18 +11,6 @@
 
 namespace Service::NS {
 
-IDocumentInterface::IDocumentInterface(Core::System& system_)
-    : ServiceFramework{system_, "IDocumentInterface"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {23, D<&IDocumentInterface::ResolveApplicationContentPath>},
-        {92, D<&IDocumentInterface::GetRunningApplicationProgramId>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ns::detail::IDocumentInterface, functions);
-}
-
 IDocumentInterface::~IDocumentInterface() = default;
 
 Result IDocumentInterface::ResolveApplicationContentPath(ContentPath content_path) {
@@ -39,3 +27,5 @@ Result IDocumentInterface::GetRunningApplicationProgramId(Out<u64> out_program_i
 }
 
 }
+
+#include "core/hle/service/ns/document_interface_ctors.inc"

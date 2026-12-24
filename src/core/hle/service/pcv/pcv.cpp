@@ -17,37 +17,22 @@ namespace Service::PCV {
 
 class PCV final : public ServiceFramework<PCV> {
 public:
-    explicit PCV(Core::System& system_) : ServiceFramework{system_, "pcv"} {
-        RegisterHandlers(Xspe::nn::pcv::detail::IPcvService);
-    }
+    explicit PCV(Core::System& system_);
 };
 
 class PCV_ARB final : public ServiceFramework<PCV_ARB> {
 public:
-    explicit PCV_ARB(Core::System& system_) : ServiceFramework{system_, "pcv:arb"} {
-        RegisterHandlers(Xspe::nn::pcv::IArbitrationManager);
-    }
+    explicit PCV_ARB(Core::System& system_);
 };
 
 class PCV_IMM final : public ServiceFramework<PCV_IMM> {
 public:
-    explicit PCV_IMM(Core::System& system_) : ServiceFramework{system_, "pcv:imm"} {
-        RegisterHandlers(Xspe::nn::pcv::IImmediateManager);
-    }
+    explicit PCV_IMM(Core::System& system_);
 };
 
 class IClkrstSession final : public ServiceFramework<IClkrstSession> {
 public:
-    explicit IClkrstSession(Core::System& system_, DeviceCode device_code_)
-        : ServiceFramework{system_, "IClkrstSession"}, device_code(device_code_) {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {7, &IClkrstSession::SetClockRate},
-            {8, &IClkrstSession::GetClockRate},
-        };
-        // clang-format on
-        RegisterHandlers(Xspe::nn::clkrst::IClkrstSession, functions);
-    }
+    explicit IClkrstSession(Core::System& system_, DeviceCode device_code_);
 
 private:
     void SetClockRate(HLERequestContext& ctx) {
@@ -73,15 +58,7 @@ private:
 
 class CLKRST final : public ServiceFramework<CLKRST> {
 public:
-    explicit CLKRST(Core::System& system_, const char* name) : ServiceFramework{system_, name} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &CLKRST::OpenSession},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::clkrst::IClkrstManager, functions);
-    }
+    explicit CLKRST(Core::System& system_, const char* name);
 
 private:
     void OpenSession(HLERequestContext& ctx) {
@@ -99,9 +76,7 @@ private:
 
 class CLKRST_A final : public ServiceFramework<CLKRST_A> {
 public:
-    explicit CLKRST_A(Core::System& system_) : ServiceFramework{system_, "clkrst:a"} {
-        RegisterHandlers(Xspe::nn::clkrst::IArbitrationManager);
-    }
+    explicit CLKRST_A(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -117,3 +92,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/pcv/pcv_ctors.inc"

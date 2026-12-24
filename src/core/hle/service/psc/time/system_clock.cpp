@@ -12,24 +12,6 @@
 
 namespace Service::PSC::Time {
 
-SystemClock::SystemClock(Core::System& system_, SystemClockCore& clock_core, bool can_write_clock, bool can_write_uninitialized_clock)
-    : ServiceFramework{system_, "ISystemClock"}
-    , m_clock_core{clock_core}
-    , m_can_write_clock{can_write_clock}
-    , m_can_write_uninitialized_clock{can_write_uninitialized_clock}
-{
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&SystemClock::GetCurrentTime>},
-        {1, D<&SystemClock::SetCurrentTime>},
-        {2, D<&SystemClock::GetSystemClockContext>},
-        {3, D<&SystemClock::SetSystemClockContext>},
-        {4, D<&SystemClock::GetOperationEventReadableHandle>},
-    };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::timesrv::detail::service::ISystemClock, functions);
-}
-
 Result SystemClock::GetCurrentTime(Out<s64> out_time) {
     SCOPE_EXIT {
         LOG_DEBUG(Service_Time, "called. out_time={}", *out_time);
@@ -88,3 +70,5 @@ Result SystemClock::GetOperationEventReadableHandle(
 }
 
 }
+
+#include "core/hle/service/psc/time/system_clock_ctors.inc"

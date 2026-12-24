@@ -18,17 +18,6 @@
 
 namespace Service::AM {
 
-IApplicationProxyService::IApplicationProxyService(Core::System& system_,
-                                                   WindowSystem& window_system)
-    : ServiceFramework{system_, "appletOE"}, m_window_system{window_system} {
-    static const HandlerBinding functions[] = {
-        {0, D<&IApplicationProxyService::OpenApplicationProxy>},
-        {10, D<&IApplicationProxyService::OpenApplicationProxy>},
-        {2000, &IApplicationProxyService::StubReplyInterface},
-    };
-    RegisterHandlers(Xspe::nn::am::service::IApplicationProxyService, functions);
-}
-
 IApplicationProxyService::~IApplicationProxyService() = default;
 
 Result IApplicationProxyService::OpenApplicationProxy(
@@ -51,3 +40,5 @@ std::shared_ptr<Applet> IApplicationProxyService::GetAppletFromProcessId(Process
 }
 
 }
+
+#include "core/hle/service/am/service/application_proxy_service_ctors.inc"

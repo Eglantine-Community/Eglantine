@@ -9,11 +9,8 @@
 
 namespace Service::NS {
 
-IFactoryResetInterface::IFactoryResetInterface(Core::System& system_)
-    : ServiceFramework{system_, "IFactoryResetInterface"} {
-        RegisterHandlers(Xspe::nn::ns::detail::IFactoryResetInterface);
-}
-
 IFactoryResetInterface::~IFactoryResetInterface() = default;
 
 }
+
+#include "core/hle/service/ns/factory_reset_interface_ctors.inc"

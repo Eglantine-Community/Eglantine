@@ -21,25 +21,13 @@ namespace Service::NS {
 
 class INotifyService final : public ServiceFramework<INotifyService> {
 public:
-    explicit INotifyService(Core::System& system_) : ServiceFramework{system_, "pdm:ntfy"} {
-        RegisterHandlers(Xspe::nn::pdm::detail::INotifyService);
-    }
+    explicit INotifyService(Core::System& system_);
 };
 
 class IVulnerabilityManagerInterface final
     : public ServiceFramework<IVulnerabilityManagerInterface> {
 public:
-    explicit IVulnerabilityManagerInterface(Core::System& system_)
-        : ServiceFramework{system_, "ns:vm"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {1200, D<&IVulnerabilityManagerInterface::NeedsUpdateVulnerability>},
-            {3100, D<&IVulnerabilityManagerInterface::GetSafeSystemVersionCheckInfo>},
-            {3102, D<&IVulnerabilityManagerInterface::ResetSafeSystemVersionCheckInfo>},
-        };
-        // clang-format on
-        RegisterHandlers(Xspe::nn::ns::detail::IVulnerabilityManagerInterface, functions);
-    }
+    explicit IVulnerabilityManagerInterface(Core::System& system_);
     ~IVulnerabilityManagerInterface() override = default;
 
     Result NeedsUpdateVulnerability(Out<bool> out_needs_update_vulnerability) {
@@ -82,3 +70,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/ns/ns_ctors.inc"

@@ -15,16 +15,12 @@ namespace Service::EUPLD {
 
 class ErrorUploadContext final : public ServiceFramework<ErrorUploadContext> {
 public:
-    explicit ErrorUploadContext(Core::System& system_) : ServiceFramework{system_, "eupld:c"} {
-        RegisterHandlers(Xspe::nn::eupld::sf::IControl);
-    }
+    explicit ErrorUploadContext(Core::System& system_);
 };
 
 class ErrorUploadRequest final : public ServiceFramework<ErrorUploadRequest> {
 public:
-    explicit ErrorUploadRequest(Core::System& system_) : ServiceFramework{system_, "eupld:r"} {
-        RegisterHandlers(Xspe::nn::eupld::sf::IRequest);
-    }
+    explicit ErrorUploadRequest(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -36,3 +32,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/eupld/eupld_ctors.inc"

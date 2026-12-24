@@ -12,17 +12,6 @@
 
 namespace Service::FileSystem {
 
-IDirectory::IDirectory(Core::System& system_, FileSys::VirtualDir directory_,
-                       FileSys::OpenDirectoryMode mode)
-    : ServiceFramework{system_, "IDirectory"},
-      backend(std::make_unique<FileSys::Fsa::IDirectory>(directory_, mode)) {
-    static const HandlerBinding functions[] = {
-        {0, D<&IDirectory::Read>},
-        {1, D<&IDirectory::GetEntryCount>},
-    };
-    RegisterHandlers(Xspe::nn::fssrv::sf::IDirectory, functions);
-}
-
 Result IDirectory::Read(
     Out<s64> out_count,
     const OutArray<FileSys::DirectoryEntry, BufferAttr_HipcMapAlias> out_entries) {
@@ -38,3 +27,5 @@ Result IDirectory::GetEntryCount(Out<s64> out_count) {
 }
 
 }
+
+#include "core/hle/service/filesystem/fsp/fs_i_directory_ctors.inc"

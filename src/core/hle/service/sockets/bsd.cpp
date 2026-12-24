@@ -2662,43 +2662,10 @@ std::unique_lock<std::mutex> BSD_USA::LockService() noexcept {
     return {};
 }
 
-BSDCFG::BSDCFG(Core::System& system_, const char* name) : ServiceFramework{system_, name} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, &BSDCFG::StubReplyZeroed},
-        {1, &BSDCFG::StubReplyZeroed},
-        {2, &BSDCFG::StubReplyZeroed},
-        {3, &BSDCFG::StubReplyZeroed},
-        {4, &BSDCFG::StubReplyZeroed},
-        {5, &BSDCFG::StubReplyZeroed},
-        {6, &BSDCFG::StubReplyZeroed},
-        {7, &BSDCFG::StubReplyZeroed},
-        {8, &BSDCFG::StubReplyZeroed},
-        {9, &BSDCFG::StubReplyZeroed},
-        {10, &BSDCFG::StubReplyZeroed},
-        {11, &BSDCFG::StubReplyZeroed},
-        {12, &BSDCFG::StubReplyZeroed},
-        {13, &BSDCFG::StubReplyZeroed},
-        {14, &BSDCFG::StubReplyZeroed},
-        {15, &BSDCFG::StubReplyZeroed},
-        {16, &BSDCFG::StubReplyZeroed},
-        {100, &BSDCFG::StubReplyZeroed},
-        {101, &BSDCFG::StubReplyZeroed},
-        {102, &BSDCFG::StubReplyZeroed},
-        {103, &BSDCFG::StubReplyZeroed},
-        {104, &BSDCFG::StubReplyZeroed},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::bsdsocket::cfg::ServerInterface, functions);
-}
-
 BSDCFG::~BSDCFG() = default;
-
-BSD_NU::BSD_NU(Core::System& system_) : ServiceFramework{system_, "bsd:nu"} {
-    RegisterHandlers(Xspe::nn::anif::detail::ISfUserServiceCreator);
-}
 
 BSD_NU::~BSD_NU() = default;
 
 }
+
+#include "core/hle/service/sockets/bsd_ctors.inc"

@@ -12,20 +12,6 @@
 
 namespace Service::Nvnflinger {
 
-IHOSBinderDriver::IHOSBinderDriver(Core::System& system_,
-                                   std::shared_ptr<HosBinderDriverServer> server,
-                                   std::shared_ptr<SurfaceFlinger> surface_flinger)
-    : ServiceFramework{system_, "IHOSBinderDriver"}, m_server(server),
-      m_surface_flinger(surface_flinger) {
-    static const HandlerBinding functions[] = {
-        {0, C<&IHOSBinderDriver::TransactParcel>},
-        {1, C<&IHOSBinderDriver::AdjustRefcount>},
-        {2, C<&IHOSBinderDriver::GetNativeHandle>},
-        {3, C<&IHOSBinderDriver::TransactParcelAuto>},
-    };
-    RegisterHandlers(Xspe::nns::hosbinder::IHOSBinderDriver, functions);
-}
-
 IHOSBinderDriver::~IHOSBinderDriver() = default;
 
 Result IHOSBinderDriver::TransactParcel(s32 binder_id, u32 transaction_id,
@@ -73,3 +59,5 @@ Result IHOSBinderDriver::TransactParcelAuto(s32 binder_id, u32 transaction_id,
 }
 
 }
+
+#include "core/hle/service/nvnflinger/hos_binder_driver_ctors.inc"

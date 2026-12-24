@@ -51,18 +51,6 @@ Result CreateGuestApplication(SharedPointer<IApplicationAccessor>* out_applicati
 
 }
 
-IApplicationCreator::IApplicationCreator(Core::System& system_, WindowSystem& window_system)
-    : ServiceFramework{system_, "IApplicationCreator"}, m_window_system{window_system} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IApplicationCreator::CreateApplication>},
-        {10, D<&IApplicationCreator::CreateSystemApplication>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IApplicationCreator, functions);
-}
-
 IApplicationCreator::~IApplicationCreator() = default;
 
 Result IApplicationCreator::CreateApplication(
@@ -102,3 +90,5 @@ Result IApplicationCreator::CreateSystemApplication(
 }
 
 }
+
+#include "core/hle/service/am/service/application_creator_ctors.inc"

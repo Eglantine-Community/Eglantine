@@ -72,30 +72,7 @@ private:
 
 class PlayReport final : public ServiceFramework<PlayReport> {
 public:
-    explicit PlayReport(const char* name, Core::System& system_) : ServiceFramework{system_, name} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {10100, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old>},
-            {10101, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old>},
-            {10102, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old2>},
-            {10103, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old2>},
-            {10104, &PlayReport::SaveReport<Core::Reporter::PlayReportType::Old3>},
-            {10105, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::Old3>},
-            {10106, &PlayReport::SaveReport<Core::Reporter::PlayReportType::New>},
-            {10107, &PlayReport::SaveReportWithUser<Core::Reporter::PlayReportType::New>},
-            {10200, &PlayReport::RequestImmediateTransmission},
-            {10300, &PlayReport::GetTransmissionStatus},
-            {10400, &PlayReport::GetSystemSessionId},
-            {10500, &PlayReport::Unknown10500},
-            {20100, &PlayReport::SaveSystemReportOld},
-            {20101, &PlayReport::SaveSystemReportWithUserOld},
-            {20102, &PlayReport::SaveSystemReport},
-            {20103, &PlayReport::SaveSystemReportWithUser},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::prepo::detail::ipc::IPrepoService, functions);
-    }
+    explicit PlayReport(const char* name, Core::System& system_);
 
 private:
     template <Core::Reporter::PlayReportType Type>
@@ -273,3 +250,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/prepo/prepo_ctors.inc"

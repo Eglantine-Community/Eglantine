@@ -302,18 +302,6 @@ private:
     std::shared_ptr<Service::Set::ISystemSettingsServer> m_set_sys;
 };
 
-IStaticService::IStaticService(Core::System& system_, const char* name_,
-                               std::shared_ptr<MiiManager> mii_manager, bool is_system_)
-    : ServiceFramework{system_, name_}, manager{mii_manager}, is_system{is_system_} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IStaticService::GetDatabaseService>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::mii::detail::IStaticService, functions);
-}
-
 IStaticService::~IStaticService() = default;
 
 Result IStaticService::GetDatabaseService(
@@ -331,16 +319,7 @@ std::shared_ptr<MiiManager> IStaticService::GetMiiManager() {
 
 class IImageDatabaseService final : public ServiceFramework<IImageDatabaseService> {
 public:
-    explicit IImageDatabaseService(Core::System& system_) : ServiceFramework{system_, "miiimg"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, D<&IImageDatabaseService::Initialize>},
-            {11, D<&IImageDatabaseService::GetCount>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::mii::detail::IImageDatabaseService, functions);
-    }
+    explicit IImageDatabaseService(Core::System& system_);
 
 private:
     Result Initialize() {
@@ -369,3 +348,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/mii/mii_ctors.inc"

@@ -18,19 +18,7 @@ namespace Service::ERPT {
 
 class ErrorReportContext final : public ServiceFramework<ErrorReportContext> {
 public:
-    explicit ErrorReportContext(Core::System& system_) : ServiceFramework{system_, "erpt:c"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&ErrorReportContext::SubmitContext>},
-            {1, C<&ErrorReportContext::CreateReportV0>},
-            {5, D<&ErrorReportContext::UpdateAwakeTime>},
-            {11, C<&ErrorReportContext::CreateReportV1>},
-            {12, C<&ErrorReportContext::CreateReport>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::erpt::sf::IContext, functions);
-    }
+    explicit ErrorReportContext(Core::System& system_);
 
 private:
     Result SubmitContext(InBuffer<BufferAttr_HipcMapAlias> context_entry,
@@ -78,9 +66,7 @@ private:
 
 class ErrorReportSession final : public ServiceFramework<ErrorReportSession> {
 public:
-    explicit ErrorReportSession(Core::System& system_) : ServiceFramework{system_, "erpt:r"} {
-        RegisterHandlers(Xspe::nn::erpt::sf::ISession);
-    }
+    explicit ErrorReportSession(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -93,3 +79,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/erpt/erpt_ctors.inc"

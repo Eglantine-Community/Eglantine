@@ -9,11 +9,8 @@
 
 namespace Service::Set {
 
-IFirmwareDebugSettingsServer::IFirmwareDebugSettingsServer(Core::System& system_)
-    : ServiceFramework{system_, "set:fd"} {
-    RegisterHandlers(Xspe::nn::settings::IFirmwareDebugSettingsServer);
-}
-
 IFirmwareDebugSettingsServer::~IFirmwareDebugSettingsServer() = default;
 
 }
+
+#include "core/hle/service/set/firmware_debug_settings_server_ctors.inc"

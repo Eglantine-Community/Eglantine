@@ -52,85 +52,23 @@ public:
 
 class ISystem final : public NfcInterface {
 public:
-    explicit ISystem(Core::System& system_)
-        : NfcInterface{system_, "NFC::ISystem", BackendType::Nfc} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &NfcInterface::Initialize},
-            {1, &NfcInterface::Finalize},
-            {2, &NfcInterface::GetState},
-            {3, &NfcInterface::IsNfcEnabled},
-            {100, &NfcInterface::SetNfcEnabled},
-            {400, &NfcInterface::Initialize},
-            {401, &NfcInterface::Finalize},
-            {402, &NfcInterface::GetState},
-            {403, &NfcInterface::IsNfcEnabled},
-            {404, &NfcInterface::ListDevices},
-            {405, &NfcInterface::GetDeviceState},
-            {406, &NfcInterface::GetNpadId},
-            {407, &NfcInterface::AttachAvailabilityChangeEvent},
-            {408, &NfcInterface::StartDetection},
-            {409, &NfcInterface::StopDetection},
-            {410, &NfcInterface::GetTagInfo},
-            {411, &NfcInterface::AttachActivateEvent},
-            {412, &NfcInterface::AttachDeactivateEvent},
-            {500, &NfcInterface::SetNfcEnabled},
-            {1000, &NfcInterface::ReadMifare},
-            {1001, &NfcInterface::WriteMifare},
-            {1300, &NfcInterface::SendCommandByPassThrough},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nfc::detail::ISystem, functions);
-    }
+    explicit ISystem(Core::System& system_);
 };
 
 using MFInterface = NfcInterface;
 class MFIUser final : public MFInterface {
 public:
-    explicit MFIUser(Core::System& system_)
-        : MFInterface{system_, "NFC::MFInterface", BackendType::Mifare} {
-        // clang-format off
-        static const HandlerBindingTyped<MFIUser> functions[] = {
-            {0, &MFIUser::Initialize},
-            {1, &MFIUser::Finalize},
-            {2, &MFIUser::ListDevices},
-            {3, &MFIUser::StartDetection},
-            {4, &MFIUser::StopDetection},
-            {5, &MFIUser::ReadMifare},
-            {6, &MFIUser::WriteMifare},
-            {7, &MFIUser::GetTagInfo},
-            {8, &MFIUser::AttachActivateEvent},
-            {9, &MFIUser::AttachDeactivateEvent},
-            {10, &MFIUser::GetState},
-            {11, &MFIUser::GetDeviceState},
-            {12, &MFIUser::GetNpadId},
-            {13, &MFIUser::AttachAvailabilityChangeEvent},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nfc::mifare::detail::IUser, functions);
-    }
+    explicit MFIUser(Core::System& system_);
 };
 
 class IAm final : public ServiceFramework<IAm> {
 public:
-    explicit IAm(Core::System& system_) : ServiceFramework{system_, "NFC::IAm"} {
-        RegisterHandlers(Xspe::nn::nfc::am::detail::IAm);
-    }
+    explicit IAm(Core::System& system_);
 };
 
 class NFC_AM final : public ServiceFramework<NFC_AM> {
 public:
-    explicit NFC_AM(Core::System& system_) : ServiceFramework{system_, "nfc:am"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &NFC_AM::CreateAmNfcInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::eglantine::nfc::NFC_AM, functions);
-    }
+    explicit NFC_AM(Core::System& system_);
 
 private:
     void CreateAmNfcInterface(HLERequestContext& ctx) {
@@ -144,15 +82,7 @@ private:
 
 class NFC_MF_U final : public ServiceFramework<NFC_MF_U> {
 public:
-    explicit NFC_MF_U(Core::System& system_) : ServiceFramework{system_, "nfc:mf:u"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &NFC_MF_U::CreateUserNfcInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nfc::mifare::detail::IUserManager, functions);
-    }
+    explicit NFC_MF_U(Core::System& system_);
 
 private:
     void CreateUserNfcInterface(HLERequestContext& ctx) {
@@ -166,15 +96,7 @@ private:
 
 class NFC_U final : public ServiceFramework<NFC_U> {
 public:
-    explicit NFC_U(Core::System& system_) : ServiceFramework{system_, "nfc:user"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &NFC_U::CreateUserNfcInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nfc::detail::IUserManager, functions);
-    }
+    explicit NFC_U(Core::System& system_);
 
 private:
     void CreateUserNfcInterface(HLERequestContext& ctx) {
@@ -188,15 +110,7 @@ private:
 
 class NFC_SYS final : public ServiceFramework<NFC_SYS> {
 public:
-    explicit NFC_SYS(Core::System& system_) : ServiceFramework{system_, "nfc:sys"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &NFC_SYS::CreateSystemNfcInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nfc::detail::ISystemManager, functions);
-    }
+    explicit NFC_SYS(Core::System& system_);
 
 private:
     void CreateSystemNfcInterface(HLERequestContext& ctx) {
@@ -220,3 +134,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/nfc/nfc_ctors.inc"

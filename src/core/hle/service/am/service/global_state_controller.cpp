@@ -11,23 +11,6 @@
 
 namespace Service::AM {
 
-IGlobalStateController::IGlobalStateController(Core::System& system_)
-    : ServiceFramework{system_, "IGlobalStateController"},
-      m_context{system_, "IGlobalStateController"}, m_hdcp_authentication_failed_event{m_context} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {3, D<&IGlobalStateController::StartShutdownSequence>},
-        {4, D<&IGlobalStateController::StartRebootSequence>},
-        {10, D<&IGlobalStateController::LoadAndApplyIdlePolicySettings>},
-        {14, D<&IGlobalStateController::ShouldSleepOnBoot>},
-        {15, D<&IGlobalStateController::GetHdcpAuthenticationFailedEvent>},
-        {30, D<&IGlobalStateController::OpenCradleFirmwareUpdater>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IGlobalStateController, functions);
-}
-
 Result IGlobalStateController::StartShutdownSequence() {
     LOG_INFO(Service_AM, "called");
     system.Exit();
@@ -68,3 +51,5 @@ Result IGlobalStateController::OpenCradleFirmwareUpdater(
 }
 
 }
+
+#include "core/hle/service/am/service/global_state_controller_ctors.inc"

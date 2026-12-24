@@ -58,29 +58,17 @@ void EventInterface::FreeEvent(Kernel::KEvent* event) {
 
 class NVGEM_C final : public ServiceFramework<NVGEM_C> {
 public:
-    explicit NVGEM_C(Core::System& system_)
-        : ServiceFramework{system_, "nvgem:c"}
-    {
-        RegisterHandlers(Xspe::nv::gemcontrol::INvGemControl);
-    }
+    explicit NVGEM_C(Core::System& system_);
 };
 
 class NVGEM_CD final : public ServiceFramework<NVGEM_CD> {
 public:
-    explicit NVGEM_CD(Core::System& system_)
-        : ServiceFramework{system_, "nvgem:cd"}
-    {
-        RegisterHandlers(Xspe::nv::gemcoredump::INvGemCoreDump);
-    }
+    explicit NVGEM_CD(Core::System& system_);
 };
 
 class NVDBG_D final : public ServiceFramework<NVDBG_D> {
 public:
-    explicit NVDBG_D(Core::System& system_)
-        : ServiceFramework{system_, "nvdbg:d"}
-    {
-        RegisterHandlers(Xspe::nns::nvdrv::INvDrvDebugSvcServices);
-    }
+    explicit NVDBG_D(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -456,3 +444,5 @@ NvResult Module::QueryEvent(DeviceFD fd, u32 event_id, Kernel::KEvent*& event) {
 }
 
 }
+
+#include "core/hle/service/nvdrv/nvdrv_ctors.inc"

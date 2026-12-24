@@ -229,15 +229,7 @@ private:
 
 class JITU final : public ServiceFramework<JITU> {
 public:
-    explicit JITU(Core::System& system_) : ServiceFramework{system_, "jit:u"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&JITU::CreateJitEnvironment>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::jitsrv::IJitService, functions);
-    }
+    explicit JITU(Core::System& system_);
 
 private:
     Result CreateJitEnvironment(Out<SharedPointer<IJitEnvironment>> out_jit_environment,
@@ -276,3 +268,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/jit/jit_ctors.inc"

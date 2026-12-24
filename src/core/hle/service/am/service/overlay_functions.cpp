@@ -9,24 +9,6 @@
 #include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
-    IOverlayFunctions::IOverlayFunctions(Core::System &system_, std::shared_ptr<Applet> applet)
-        : ServiceFramework{system_, "IOverlayFunctions"}, m_applet{std::move(applet)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IOverlayFunctions::BeginToWatchShortHomeButtonMessage>},
-        {1, D<&IOverlayFunctions::EndToWatchShortHomeButtonMessage>},
-        {2, D<&IOverlayFunctions::GetApplicationIdForLogo>},
-        {4, D<&IOverlayFunctions::SetAutoSleepTimeAndDimmingTimeEnabled>},
-        {20, D<&IOverlayFunctions::SetHandlingHomeButtonShortPressedEnabled>},
-        {21, D<&IOverlayFunctions::SetHandlingTouchScreenInputEnabled>},
-        {31, D<&IOverlayFunctions::IsHealthWarningRequired>},
-        {70, D<&IOverlayFunctions::Unknown70>},
-    };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::am::service::IOverlayFunctions, functions);
-    }
-
     IOverlayFunctions::~IOverlayFunctions() = default;
 
     Result IOverlayFunctions::BeginToWatchShortHomeButtonMessage() {
@@ -127,3 +109,5 @@ namespace Service::AM {
         R_SUCCEED();
     }
 }
+
+#include "core/hle/service/am/service/overlay_functions_ctors.inc"

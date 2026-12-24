@@ -9,10 +9,8 @@
 
 namespace Service::FileSystem {
 
-FSP_LDR::FSP_LDR(Core::System& system_) : ServiceFramework{system_, "fsp:ldr"} {
-    RegisterHandlers(Xspe::nn::fssrv::sf::IFileSystemProxyForLoader);
-}
-
 FSP_LDR::~FSP_LDR() = default;
 
 }
+
+#include "core/hle/service/filesystem/fsp/fsp_ldr_ctors.inc"

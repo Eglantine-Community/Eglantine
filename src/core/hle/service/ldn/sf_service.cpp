@@ -9,10 +9,8 @@
 
 namespace Service::LDN {
 
-ISfService::ISfService(Core::System& system_) : ServiceFramework{system_, "ISfService"} {
-    RegisterHandlers(Xspe::nn::lp2p::detail::ISfService);
-}
-
 ISfService::~ISfService() = default;
 
 }
+
+#include "core/hle/service/ldn/sf_service_ctors.inc"

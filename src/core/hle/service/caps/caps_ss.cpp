@@ -13,19 +13,6 @@
 
 namespace Service::Capture {
 
-IScreenShotService::IScreenShotService(Core::System& system_,
-                                       std::shared_ptr<AlbumManager> album_manager)
-    : ServiceFramework{system_, "caps:ss"}, manager{album_manager} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {203, C<&IScreenShotService::SaveScreenShotEx0>},
-        {206, C<&IScreenShotService::SaveEditedScreenShotEx1>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::capsrv::sf::IAlbumApplicationService, functions);
-}
-
 IScreenShotService::~IScreenShotService() = default;
 
 Result IScreenShotService::SaveScreenShotEx0(
@@ -63,3 +50,5 @@ Result IScreenShotService::SaveEditedScreenShotEx1(
 }
 
 }
+
+#include "core/hle/service/caps/caps_ss_ctors.inc"

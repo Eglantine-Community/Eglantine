@@ -10,20 +10,6 @@
 
 namespace Service::NS {
 
-IDynamicRightsInterface::IDynamicRightsInterface(Core::System& system_)
-    : ServiceFramework{system_, "DynamicRightsInterface"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {5, D<&IDynamicRightsInterface::VerifyActivatedRightsOwners>},
-        {13, D<&IDynamicRightsInterface::GetRunningApplicationStatus>},
-        {18, D<&IDynamicRightsInterface::NotifyApplicationRightsCheckStart>},
-        {26, D<&IDynamicRightsInterface::HasAccountRestrictedRightsInRunningApplications>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ns::detail::IDynamicRightsInterface, functions);
-}
-
 IDynamicRightsInterface::~IDynamicRightsInterface() = default;
 
 Result IDynamicRightsInterface::NotifyApplicationRightsCheckStart() {
@@ -51,3 +37,5 @@ Result IDynamicRightsInterface::HasAccountRestrictedRightsInRunningApplications(
 }
 
 }
+
+#include "core/hle/service/ns/dynamic_rights_interface_ctors.inc"

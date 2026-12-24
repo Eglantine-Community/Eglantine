@@ -26,33 +26,6 @@
 
 namespace Service::AM {
 
-IApplicationProxy::IApplicationProxy(Core::System& system_, std::shared_ptr<Applet> applet,
-                                     Kernel::KProcess* process, WindowSystem& window_system)
-    : ServiceFramework{system_, "IApplicationProxy"},
-      m_window_system{window_system}, m_process{process}, m_applet{std::move(applet)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IApplicationProxy::GetCommonStateGetter>},
-        {1, D<&IApplicationProxy::GetSelfController>},
-        {2, D<&IApplicationProxy::GetWindowController>},
-        {3, D<&IApplicationProxy::GetAudioController>},
-        {4, D<&IApplicationProxy::GetDisplayController>},
-        {10, D<&IApplicationProxy::GetProcessWindingController>},
-        {11, D<&IApplicationProxy::GetLibraryAppletCreator>},
-        {20, D<&IApplicationProxy::GetApplicationFunctions>},
-        {40, D<&IApplicationProxy::GetPerformanceFunctions>},
-        {50, &IApplicationProxy::GetNx2Interface},
-        {60, D<&IApplicationProxy::GetGraphicsScalingParametersFunctions>},
-        {70, &IApplicationProxy::GetNx2Interface},
-        {80, &IApplicationProxy::GetNx2Interface},
-        {90, &IApplicationProxy::GetNx2Interface},
-        {1000, D<&IApplicationProxy::GetDebugFunctions>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IApplicationProxy, functions);
-}
-
 IApplicationProxy::~IApplicationProxy() = default;
 
 Result IApplicationProxy::GetPerformanceFunctions(
@@ -138,3 +111,5 @@ Result IApplicationProxy::GetApplicationFunctions(
 }
 
 }
+
+#include "core/hle/service/am/service/application_proxy_ctors.inc"

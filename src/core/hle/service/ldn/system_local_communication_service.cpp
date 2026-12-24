@@ -10,17 +10,6 @@
 
 namespace Service::LDN {
 
-ISystemLocalCommunicationService::ISystemLocalCommunicationService(Core::System& system_)
-    : ServiceFramework{system_, "ISystemLocalCommunicationService"} {
-    // clang-format off
-        static const HandlerBinding functions[] = {
-            {403, C<&ISystemLocalCommunicationService::InitializeSystem2>},
-        };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ldn::detail::ISystemLocalCommunicationService, functions);
-}
-
 ISystemLocalCommunicationService::~ISystemLocalCommunicationService() = default;
 
 Result ISystemLocalCommunicationService::InitializeSystem2() {
@@ -29,3 +18,5 @@ Result ISystemLocalCommunicationService::InitializeSystem2() {
 }
 
 }
+
+#include "core/hle/service/ldn/system_local_communication_service_ctors.inc"

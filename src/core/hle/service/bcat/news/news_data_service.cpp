@@ -25,18 +25,6 @@ std::string_view ToStringView(std::span<const char> buf) {
 
 }
 
-INewsDataService::INewsDataService(Core::System& system_)
-    : ServiceFramework{system_, "INewsDataService"} {
-    static const HandlerBinding functions[] = {
-        {0, D<&INewsDataService::Open>},
-        {1, D<&INewsDataService::OpenWithNewsRecordV1>},
-        {2, D<&INewsDataService::Read>},
-        {3, D<&INewsDataService::GetSize>},
-        {1001, D<&INewsDataService::OpenWithNewsRecord>},
-    };
-    RegisterHandlers(Xspe::eglantine::bcat::INewsDataService, functions);
-}
-
 INewsDataService::~INewsDataService() = default;
 
 bool INewsDataService::TryOpen(std::string_view key, std::string_view user) {
@@ -124,3 +112,5 @@ Result INewsDataService::GetSize(Out<s64> out_size) {
 }
 
 }
+
+#include "core/hle/service/bcat/news/news_data_service_ctors.inc"

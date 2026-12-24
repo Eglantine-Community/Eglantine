@@ -143,25 +143,6 @@ private:
     s32 data_size;
 };
 
-IReadOnlyApplicationControlDataInterface::IReadOnlyApplicationControlDataInterface(
-    Core::System& system_)
-    : ServiceFramework{system_, "IReadOnlyApplicationControlDataInterface"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData>},
-        {1, D<&IReadOnlyApplicationControlDataInterface::GetApplicationDesiredLanguage>},
-        {2, D<&IReadOnlyApplicationControlDataInterface::ConvertApplicationLanguageToLanguageCode>},
-        {5, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData2>},
-        {10, &IReadOnlyApplicationControlDataInterface::ListApplicationIcon},
-        {13, &IReadOnlyApplicationControlDataInterface::ListApplicationTitle},
-        {19, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>},
-        {23, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ns::detail::IReadOnlyApplicationControlDataInterface, functions);
-}
-
 IReadOnlyApplicationControlDataInterface::~IReadOnlyApplicationControlDataInterface() = default;
 
 Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData(
@@ -453,3 +434,5 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutB
 }
 
 }
+
+#include "core/hle/service/ns/read_only_application_control_data_interface_ctors.inc"

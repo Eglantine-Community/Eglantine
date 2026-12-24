@@ -11,19 +11,6 @@
 
 namespace Service::LDN {
 
-IMonitorService::IMonitorService(Core::System& system_)
-    : ServiceFramework{system_, "IMonitorService"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, C<&IMonitorService::GetStateForMonitor>},
-        {100, C<&IMonitorService::InitializeMonitor>},
-        {101, C<&IMonitorService::FinalizeMonitor>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ldn::detail::IMonitorService, functions);
-}
-
 IMonitorService::~IMonitorService() = default;
 
 Result IMonitorService::GetStateForMonitor(Out<State> out_state) {
@@ -43,3 +30,5 @@ Result IMonitorService::FinalizeMonitor() {
 }
 
 }
+
+#include "core/hle/service/ldn/monitor_service_ctors.inc"

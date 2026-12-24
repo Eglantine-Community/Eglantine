@@ -21,15 +21,7 @@ namespace Service::LDN {
 class IClientProcessMonitor final
     : public ServiceFramework<IClientProcessMonitor> {
 public:
-    explicit IClientProcessMonitor(Core::System& system_)
-        : ServiceFramework{system_, "IClientProcessMonitor"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, D<&IClientProcessMonitor::RegisterClient>},
-        };
-        // clang-format on
-        RegisterHandlers(Xspe::nn::ldn::detail::IClientProcessMonitor, functions);
-    }
+    explicit IClientProcessMonitor(Core::System& system_);
     ~IClientProcessMonitor() override = default;
 private:
     Result RegisterClient(ClientProcessId pid) {
@@ -40,14 +32,7 @@ private:
 
 class IMonitorServiceCreator final : public ServiceFramework<IMonitorServiceCreator> {
 public:
-    explicit IMonitorServiceCreator(Core::System& system_) : ServiceFramework{system_, "ldn:m"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&IMonitorServiceCreator::CreateMonitorService>},
-        };
-        // clang-format on
-        RegisterHandlers(Xspe::nn::ldn::detail::IMonitorServiceCreator, functions);
-    }
+    explicit IMonitorServiceCreator(Core::System& system_);
 
 private:
     Result CreateMonitorService(OutInterface<IMonitorService> out_interface) {
@@ -60,16 +45,7 @@ private:
 
 class ISystemServiceCreator final : public ServiceFramework<ISystemServiceCreator> {
 public:
-    explicit ISystemServiceCreator(Core::System& system_) : ServiceFramework{system_, "ldn:s"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&ISystemServiceCreator::CreateSystemLocalCommunicationService>},
-            {1, C<&ISystemServiceCreator::CreateClientProcessMonitor>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ldn::detail::ISystemServiceCreator, functions);
-    }
+    explicit ISystemServiceCreator(Core::System& system_);
 
 private:
     Result CreateSystemLocalCommunicationService(
@@ -91,16 +67,7 @@ private:
 
 class IUserServiceCreator final : public ServiceFramework<IUserServiceCreator> {
 public:
-    explicit IUserServiceCreator(Core::System& system_) : ServiceFramework{system_, "ldn:u"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, D<&IUserServiceCreator::CreateUserLocalCommunicationService>},
-            {1, D<&IUserServiceCreator::CreateClientProcessMonitor>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ldn::detail::IUserServiceCreator, functions);
-    }
+    explicit IUserServiceCreator(Core::System& system_);
 
 private:
     Result CreateUserLocalCommunicationService(
@@ -122,17 +89,7 @@ private:
 
 class ISfServiceCreator final : public ServiceFramework<ISfServiceCreator> {
 public:
-    explicit ISfServiceCreator(Core::System& system_, bool is_system_, const char* name_)
-        : ServiceFramework{system_, name_}, is_system{is_system_} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&ISfServiceCreator::CreateNetworkService>},
-            {8, C<&ISfServiceCreator::CreateNetworkServiceMonitor>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::lp2p::detail::ISfServiceCreator, functions);
-    }
+    explicit ISfServiceCreator(Core::System& system_, bool is_system_, const char* name_);
 
 private:
     Result CreateNetworkService(OutInterface<ISfService> out_interface, u32 input,
@@ -157,15 +114,7 @@ private:
 
 class ISfMonitorServiceCreator final : public ServiceFramework<ISfMonitorServiceCreator> {
 public:
-    explicit ISfMonitorServiceCreator(Core::System& system_) : ServiceFramework{system_, "lp2p:m"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&ISfMonitorServiceCreator::CreateMonitorService>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::lp2p::monitor::detail::ISfMonitorServiceCreator, functions);
-    }
+    explicit ISfMonitorServiceCreator(Core::System& system_);
 
 private:
     Result CreateMonitorService(OutInterface<ISfMonitorService> out_interface, u64 reserved_input) {
@@ -194,3 +143,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/ldn/ldn_ctors.inc"

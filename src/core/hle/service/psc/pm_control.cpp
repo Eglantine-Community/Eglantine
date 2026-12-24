@@ -9,10 +9,8 @@
 
 namespace Service::PSC {
 
-IPmControl::IPmControl(Core::System& system_) : ServiceFramework{system_, "psc:c"} {
-    RegisterHandlers(Xspe::nn::psc::sf::IPmControl);
-}
-
 IPmControl::~IPmControl() = default;
 
 }
+
+#include "core/hle/service/psc/pm_control_ctors.inc"

@@ -18,11 +18,7 @@ namespace Service::TMA {
 
 class HTC_TENV final : public ServiceFramework<HTC_TENV> {
 public:
-    explicit HTC_TENV(Core::System& system_)
-        : ServiceFramework{system_, "htc:tenv"}
-    {
-        RegisterHandlers(Xspe::nn::htc::tenv::IServiceManager);
-    }
+    explicit HTC_TENV(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -32,3 +28,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/tma/tma_ctors.inc"

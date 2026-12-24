@@ -10,18 +10,6 @@
 
 namespace Service::NS {
 
-IDownloadTaskInterface::IDownloadTaskInterface(Core::System& system_)
-    : ServiceFramework{system_, "IDownloadTaskInterface"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {707, D<&IDownloadTaskInterface::EnableAutoCommit>},
-        {708, D<&IDownloadTaskInterface::DisableAutoCommit>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ns::detail::IDownloadTaskInterface, functions);
-}
-
 IDownloadTaskInterface::~IDownloadTaskInterface() = default;
 
 Result IDownloadTaskInterface::EnableAutoCommit() {
@@ -34,3 +22,5 @@ Result IDownloadTaskInterface::DisableAutoCommit() {
 }
 
 }
+
+#include "core/hle/service/ns/download_task_interface_ctors.inc"

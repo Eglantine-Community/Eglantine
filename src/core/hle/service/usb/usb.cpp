@@ -18,59 +18,37 @@ namespace Service::USB {
 
 class IDsInterface final : public ServiceFramework<IDsInterface> {
 public:
-    explicit IDsInterface(Core::System& system_) : ServiceFramework{system_, "IDsInterface"} {
-        RegisterHandlers(Xspe::nn::usb::ds::IDsInterface);
-    }
+    explicit IDsInterface(Core::System& system_);
 };
 
 class IDsRootSession final : public ServiceFramework<IDsRootSession> {
 public:
-    explicit IDsRootSession(Core::System& system_) : ServiceFramework{system_, "usb:ds"} {
-        RegisterHandlers(Xspe::nn::usb::ds::IDsRootSession);
-    }
+    explicit IDsRootSession(Core::System& system_);
 };
 
 class IClientEpSession final : public ServiceFramework<IClientEpSession> {
 public:
-    explicit IClientEpSession(Core::System& system_)
-        : ServiceFramework{system_, "IClientEpSession"} {
-        RegisterHandlers(Xspe::nn::usb::hs::IClientEpSession);
-    }
+    explicit IClientEpSession(Core::System& system_);
 };
 
 class IClientIfSession final : public ServiceFramework<IClientIfSession> {
 public:
-    explicit IClientIfSession(Core::System& system_)
-        : ServiceFramework{system_, "IClientIfSession"} {
-        RegisterHandlers(Xspe::nn::usb::hs::IClientIfSession);
-    }
+    explicit IClientIfSession(Core::System& system_);
 };
 
 class IClientRootSession final : public ServiceFramework<IClientRootSession> {
 public:
-    explicit IClientRootSession(Core::System& system_) : ServiceFramework{system_, "usb:hs"} {
-        RegisterHandlers(Xspe::nn::usb::hs::IClientRootSession);
-    }
+    explicit IClientRootSession(Core::System& system_);
 };
 
 class IPdSession final : public ServiceFramework<IPdSession> {
 public:
-    explicit IPdSession(Core::System& system_) : ServiceFramework{system_, "IPdSession"} {
-        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdSession);
-    }
+    explicit IPdSession(Core::System& system_);
 };
 
 class IPdManager final : public ServiceFramework<IPdManager> {
 public:
-    explicit IPdManager(Core::System& system_) : ServiceFramework{system_, "usb:pd"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IPdManager::OpenSession},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdManager, functions);
-    }
+    explicit IPdManager(Core::System& system_);
 
 private:
     void OpenSession(HLERequestContext& ctx) {
@@ -84,23 +62,12 @@ private:
 
 class IPdCradleSession final : public ServiceFramework<IPdCradleSession> {
 public:
-    explicit IPdCradleSession(Core::System& system_)
-        : ServiceFramework{system_, "IPdCradleSession"} {
-        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdCradleSession);
-    }
+    explicit IPdCradleSession(Core::System& system_);
 };
 
 class IPdCradleManager final : public ServiceFramework<IPdCradleManager> {
 public:
-    explicit IPdCradleManager(Core::System& system_) : ServiceFramework{system_, "usb:pd:c"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IPdCradleManager::OpenCradleSession},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdCradleManager, functions);
-    }
+    explicit IPdCradleManager(Core::System& system_);
 
 private:
     void OpenCradleSession(HLERequestContext& ctx) {
@@ -114,30 +81,22 @@ private:
 
 class IPmMainService final : public ServiceFramework<IPmMainService> {
 public:
-    explicit IPmMainService(Core::System& system_) : ServiceFramework{system_, "usb:pm"} {
-        RegisterHandlers(Xspe::nn::usb::pm::IPmService);
-    }
+    explicit IPmMainService(Core::System& system_);
 };
 
 class IPdManufactureManager final : public ServiceFramework<IPdManufactureManager> {
 public:
-    explicit IPdManufactureManager(Core::System& system_) : ServiceFramework{system_, "usb:pd:m"} {
-        RegisterHandlers(Xspe::nn::usb::pd::detail::IPdManufactureManager);
-    }
+    explicit IPdManufactureManager(Core::System& system_);
 };
 
 class IQdbManager final : public ServiceFramework<IQdbManager> {
 public:
-    explicit IQdbManager(Core::System& system_) : ServiceFramework{system_, "usb:qdb"} {
-        RegisterHandlers(Xspe::nn::usb::qdb::IQdbManager);
-    }
+    explicit IQdbManager(Core::System& system_);
 };
 
 class IPmObserverService final : public ServiceFramework<IPmObserverService> {
 public:
-    explicit IPmObserverService(Core::System& system_) : ServiceFramework{system_, "usb:obsv"} {
-        RegisterHandlers(Xspe::nn::usb::pm::IPmObserverService);
-    }
+    explicit IPmObserverService(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -159,3 +118,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/usb/usb_ctors.inc"

@@ -9,11 +9,8 @@
 
 namespace Service::AM {
 
-IDebugFunctions::IDebugFunctions(Core::System& system_)
-    : ServiceFramework{system_, "IDebugFunctions"} {
-    RegisterHandlers(Xspe::nn::am::service::IDebugFunctions);
-}
-
 IDebugFunctions::~IDebugFunctions() = default;
 
 }
+
+#include "core/hle/service/am/service/debug_functions_ctors.inc"

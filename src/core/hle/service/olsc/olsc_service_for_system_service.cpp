@@ -13,22 +13,6 @@
 
 namespace Service::OLSC {
 
-IOlscServiceForSystemService::IOlscServiceForSystemService(Core::System& system_)
-    : ServiceFramework{system_, "olsc:s"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IOlscServiceForSystemService::GetTransferTaskListController>},
-        {1, D<&IOlscServiceForSystemService::GetRemoteStorageController>},
-        {2, D<&IOlscServiceForSystemService::GetDaemonController>},
-        {105, D<&IOlscServiceForSystemService::GetTransferTaskErrorInfo>},
-        {200, D<&IOlscServiceForSystemService::GetDataTransferPolicy>},
-        {10000, D<&IOlscServiceForSystemService::GetOlscServiceForSystemService>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::olsc::srv::IOlscServiceForSystemService, functions);
-}
-
 IOlscServiceForSystemService::~IOlscServiceForSystemService() = default;
 
 Result IOlscServiceForSystemService::GetTransferTaskListController(
@@ -88,3 +72,5 @@ Result IOlscServiceForSystemService::GetOlscServiceForSystemService(
 }
 
 }
+
+#include "core/hle/service/olsc/olsc_service_for_system_service_ctors.inc"

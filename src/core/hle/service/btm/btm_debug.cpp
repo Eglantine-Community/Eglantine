@@ -9,10 +9,8 @@
 
 namespace Service::BTM {
 
-IBtmDebug::IBtmDebug(Core::System& system_) : ServiceFramework{system_, "btm:dbg"} {
-    RegisterHandlers(Xspe::nn::btm::IBtmDebug);
-}
-
 IBtmDebug::~IBtmDebug() = default;
 
 }
+
+#include "core/hle/service/btm/btm_debug_ctors.inc"

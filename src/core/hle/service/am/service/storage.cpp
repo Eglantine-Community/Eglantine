@@ -13,16 +13,6 @@
 
 namespace Service::AM {
 
-IStorage::IStorage(Core::System& system_, std::shared_ptr<LibraryAppletStorage> impl)
-    : ServiceFramework{system_, "IStorage"}, m_impl{std::move(impl)} {
-    static const HandlerBinding functions[] = {
-        {0, D<&IStorage::Open>},
-        {1, D<&IStorage::OpenTransferStorage>},
-    };
-
-    RegisterHandlers(Xspe::nn::am::service::IStorage, functions);
-}
-
 IStorage::IStorage(Core::System& system_, std::vector<u8>&& data)
     : IStorage(system_, CreateStorage(std::move(data))) {}
 
@@ -47,3 +37,5 @@ std::vector<u8> IStorage::GetData() const {
 }
 
 }
+
+#include "core/hle/service/am/service/storage_ctors.inc"

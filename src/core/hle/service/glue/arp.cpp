@@ -34,20 +34,6 @@ std::optional<u64> GetTitleIDForProcessID(Core::System& system, u64 process_id) 
 }
 }
 
-ARP_R::ARP_R(Core::System& system_, const ARPManager& manager_)
-    : ServiceFramework{system_, "arp:r"}, manager{manager_} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, &ARP_R::GetApplicationLaunchProperty},
-        {1, &ARP_R::GetApplicationLaunchPropertyWithApplicationId},
-        {2, &ARP_R::GetApplicationControlProperty},
-        {3, &ARP_R::GetApplicationControlPropertyWithApplicationId},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::arp::detail::IReader, functions);
-}
-
 ARP_R::~ARP_R() = default;
 
 void ARP_R::GetApplicationLaunchProperty(HLERequestContext& ctx) {
@@ -158,18 +144,7 @@ class IRegistrar final : public ServiceFramework<IRegistrar> {
 public:
     using IssuerFn = std::function<Result(u64, ApplicationLaunchProperty, std::vector<u8>)>;
 
-    explicit IRegistrar(Core::System& system_, IssuerFn&& issuer)
-        : ServiceFramework{system_, "IRegistrar"}, issue_process_id{std::move(issuer)} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IRegistrar::Issue},
-            {1, &IRegistrar::SetApplicationLaunchProperty},
-            {2, &IRegistrar::SetApplicationControlProperty},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::arp::detail::IRegistrar, functions);
-    }
+    explicit IRegistrar(Core::System& system_, IssuerFn&& issuer);
 
 private:
     void Issue(HLERequestContext& ctx) {
@@ -238,18 +213,6 @@ private:
     std::vector<u8> control;
 };
 
-ARP_W::ARP_W(Core::System& system_, ARPManager& manager_)
-    : ServiceFramework{system_, "arp:w"}, manager{manager_} {
-    // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &ARP_W::AcquireRegistrar},
-            {1, &ARP_W::UnregisterApplicationInstance},
-        };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::arp::detail::IWriter, functions);
-}
-
 ARP_W::~ARP_W() = default;
 
 void ARP_W::AcquireRegistrar(HLERequestContext& ctx) {
@@ -297,3 +260,5 @@ void ARP_W::UnregisterApplicationInstance(HLERequestContext& ctx) {
 }
 
 }
+
+#include "core/hle/service/glue/arp_ctors.inc"

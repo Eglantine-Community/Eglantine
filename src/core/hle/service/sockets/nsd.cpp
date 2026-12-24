@@ -31,20 +31,6 @@ struct EnvironmentIdentifier {
 };
 XSPE_LAYOUT(EnvironmentIdentifier, Service::Xspe::nn::nsd::EnvironmentIdentifier);
 
-NSD::NSD(Core::System& system_, const char* name) : ServiceFramework{system_, name} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {11, &NSD::GetEnvironmentIdentifier},
-        {15, &NSD::SetChangeEnvironmentIdentifierDisabled},
-        {20, &NSD::Resolve},
-        {21, &NSD::ResolveEx},
-        {100, &NSD::GetApplicationServerEnvironmentType},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::nsd::detail::IManager, functions);
-}
-
 static std::string ResolveImpl(const std::string& fqdn_in) {
     LOG_WARNING(Service, "(STUBBED) called, fqdn_in={}", fqdn_in);
     return fqdn_in;
@@ -116,3 +102,5 @@ void NSD::GetApplicationServerEnvironmentType(HLERequestContext& ctx) {
 NSD::~NSD() = default;
 
 }
+
+#include "core/hle/service/sockets/nsd_ctors.inc"

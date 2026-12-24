@@ -15,16 +15,12 @@ namespace Service::GRC {
 
 class GRC final : public ServiceFramework<GRC> {
 public:
-    explicit GRC(Core::System& system_) : ServiceFramework{system_, "grc:c"} {
-        RegisterHandlers(Xspe::nn::grcsrv::IGrcService);
-    }
+    explicit GRC(Core::System& system_);
 };
 
 class GRC_D final : public ServiceFramework<GRC_D> {
 public:
-    explicit GRC_D(Core::System& system_) : ServiceFramework{system_, "grc:d"} {
-        RegisterHandlers(Xspe::nn::grcsrv::IRemoteVideoTransfer);
-    }
+    explicit GRC_D(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -36,3 +32,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/grc/grc_ctors.inc"

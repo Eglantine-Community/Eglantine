@@ -17,22 +17,6 @@
 namespace Service::Audio {
 using namespace AudioCore::AudioOut;
 
-IAudioOutManager::IAudioOutManager(Core::System& system_)
-    : ServiceFramework{system_, "audout:u"}
-    , impl(std::make_shared<AudioCore::AudioOut::Manager>(system_))
-{
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IAudioOutManager::ListAudioOuts>},
-        {1, D<&IAudioOutManager::OpenAudioOut>},
-        {2, D<&IAudioOutManager::ListAudioOutsAuto>},
-        {3, D<&IAudioOutManager::OpenAudioOutAuto>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::audio::detail::IAudioOutManager, functions);
-}
-
 IAudioOutManager::~IAudioOutManager() = default;
 
 Result IAudioOutManager::ListAudioOuts(
@@ -122,3 +106,5 @@ Result IAudioOutManager::SetAllAudioOutVolume(f32 volume) {
 }
 
 }
+
+#include "core/hle/service/audio/audio_out_manager_ctors.inc"

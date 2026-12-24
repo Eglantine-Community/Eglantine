@@ -11,16 +11,6 @@
 
 namespace Service::PSC {
 
-ISenderService::ISenderService(Core::System& system_) : ServiceFramework{system_, "ovln:snd"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&ISenderService::OpenSender>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ovln::ISenderService, functions);
-}
-
 ISenderService::~ISenderService() = default;
 
 Result ISenderService::OpenSender(Out<SharedPointer<ISender>> out_sender, u32 sender_id,
@@ -32,3 +22,5 @@ Result ISenderService::OpenSender(Out<SharedPointer<ISender>> out_sender, u32 se
 }
 
 }
+
+#include "core/hle/service/psc/ovln/sender_service_ctors.inc"

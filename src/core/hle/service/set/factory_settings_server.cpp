@@ -9,11 +9,8 @@
 
 namespace Service::Set {
 
-IFactorySettingsServer::IFactorySettingsServer(Core::System& system_)
-    : ServiceFramework{system_, "set:cal"} {
-    RegisterHandlers(Xspe::nn::settings::IFactorySettingsServer);
-}
-
 IFactorySettingsServer::~IFactorySettingsServer() = default;
 
 }
+
+#include "core/hle/service/set/factory_settings_server_ctors.inc"

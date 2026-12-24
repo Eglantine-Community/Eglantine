@@ -10,21 +10,6 @@
 
 namespace Service::PSC::Time {
 
-IPowerStateRequestHandler::IPowerStateRequestHandler(
-    Core::System& system_, PowerStateRequestManager& power_state_request_manager)
-    : ServiceFramework{system_, "time:p"}
-    , m_power_state_request_manager{power_state_request_manager}
-{
-    // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, D<&IPowerStateRequestHandler::GetPowerStateRequestEventReadableHandle>},
-            {1, D<&IPowerStateRequestHandler::GetAndClearPowerStateRequest>},
-        };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::timesrv::detail::service::IPowerStateRequestHandler, functions);
-}
-
 Result IPowerStateRequestHandler::GetPowerStateRequestEventReadableHandle(
     OutCopyHandle<Kernel::KReadableEvent> out_event) {
     LOG_DEBUG(Service_Time, "called.");
@@ -48,3 +33,5 @@ Result IPowerStateRequestHandler::GetAndClearPowerStateRequest(Out<bool> out_cle
 }
 
 }
+
+#include "core/hle/service/psc/time/power_state_service_ctors.inc"

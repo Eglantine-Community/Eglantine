@@ -9,10 +9,8 @@
 
 namespace Service::NS {
 
-IDevelopInterface::IDevelopInterface(Core::System& system_) : ServiceFramework{system_, "ns:dev"} {
-    RegisterHandlers(Xspe::eglantine::ns::IDevelopInterface);
-}
-
 IDevelopInterface::~IDevelopInterface() = default;
 
 }
+
+#include "core/hle/service/ns/develop_interface_ctors.inc"

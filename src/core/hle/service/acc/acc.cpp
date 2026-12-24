@@ -76,20 +76,7 @@ static void SanitizeJPEGImageSize(std::vector<u8>& image) {
 
 class IManagerForSystemService final : public ServiceFramework<IManagerForSystemService> {
 public:
-    explicit IManagerForSystemService(Core::System& system_, Common::UUID uuid)
-        : ServiceFramework{system_, "IManagerForSystemService"}, account_id{uuid} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, D<&IManagerForSystemService::CheckAvailability>},
-            {1, D<&IManagerForSystemService::GetAccountId>},
-            {3, D<&IManagerForSystemService::LoadIdTokenCacheDeprecated>},
-            {4, D<&IManagerForSystemService::LoadIdTokenCache>},
-            {143, D<&IManagerForSystemService::GetNetworkServiceLicenseCacheEx>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::account::baas::IManagerForSystemService, functions);
-    }
+    explicit IManagerForSystemService(Core::System& system_, Common::UUID uuid);
 
 private:
     Result CheckAvailability() {
@@ -127,24 +114,12 @@ private:
 
 class IFloatingRegistrationRequest final : public ServiceFramework<IFloatingRegistrationRequest> {
 public:
-    explicit IFloatingRegistrationRequest(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IFloatingRegistrationRequest"} {
-        RegisterHandlers(Xspe::nn::account::baas::IFloatingRegistrationRequest);
-    }
+    explicit IFloatingRegistrationRequest(Core::System& system_, Common::UUID);
 };
 
 class IAdministrator final : public ServiceFramework<IAdministrator> {
 public:
-    explicit IAdministrator(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IAdministrator"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {250, &IAdministrator::IsLinkedWithNintendoAccount},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::account::baas::IAdministrator, functions);
-    }
+    explicit IAdministrator(Core::System& system_, Common::UUID);
 
 private:
     void IsLinkedWithNintendoAccount(HLERequestContext& ctx) {
@@ -156,43 +131,28 @@ private:
 
 class IAuthorizationRequest final : public ServiceFramework<IAuthorizationRequest> {
 public:
-    explicit IAuthorizationRequest(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IAuthorizationRequest"} {
-        RegisterHandlers(Xspe::nn::account::nas::IAuthorizationRequest);
-    }
+    explicit IAuthorizationRequest(Core::System& system_, Common::UUID);
 };
 
 class IOAuthProcedure final : public ServiceFramework<IOAuthProcedure> {
 public:
-    explicit IOAuthProcedure(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IOAuthProcedure"} {
-        RegisterHandlers(Xspe::nn::account::http::IOAuthProcedure);
-    }
+    explicit IOAuthProcedure(Core::System& system_, Common::UUID);
 };
 
 class IOAuthProcedureForExternalNsa final : public ServiceFramework<IOAuthProcedureForExternalNsa> {
 public:
-    explicit IOAuthProcedureForExternalNsa(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IOAuthProcedureForExternalNsa"} {
-        RegisterHandlers(Xspe::nn::account::nas::IOAuthProcedureForExternalNsa);
-    }
+    explicit IOAuthProcedureForExternalNsa(Core::System& system_, Common::UUID);
 };
 
 class IOAuthProcedureForNintendoAccountLinkage final
     : public ServiceFramework<IOAuthProcedureForNintendoAccountLinkage> {
 public:
-    explicit IOAuthProcedureForNintendoAccountLinkage(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IOAuthProcedureForNintendoAccountLinkage"} {
-        RegisterHandlers(Xspe::nn::account::nas::IOAuthProcedureForNintendoAccountLinkage);
-    }
+    explicit IOAuthProcedureForNintendoAccountLinkage(Core::System& system_, Common::UUID);
 };
 
 class INotifier final : public ServiceFramework<INotifier> {
 public:
-    explicit INotifier(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "INotifier"} {
-        RegisterHandlers(Xspe::nn::account::detail::INotifier);
-    }
+    explicit INotifier(Core::System& system_, Common::UUID);
 };
 
 class IProfileCommon : public ServiceFramework<IProfileCommon> {
@@ -462,18 +422,12 @@ public:
 
 class ISessionObject final : public ServiceFramework<ISessionObject> {
 public:
-    explicit ISessionObject(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "ISessionObject"} {
-        RegisterHandlers(Xspe::nn::account::detail::ISessionObject);
-    }
+    explicit ISessionObject(Core::System& system_, Common::UUID);
 };
 
 class IGuestLoginRequest final : public ServiceFramework<IGuestLoginRequest> {
 public:
-    explicit IGuestLoginRequest(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IGuestLoginRequest"} {
-        RegisterHandlers(Xspe::nn::account::baas::IGuestLoginRequest);
-    }
+    explicit IGuestLoginRequest(Core::System& system_, Common::UUID);
 };
 
 class EnsureTokenIdCacheAsyncInterface final : public IAsyncContext {
@@ -505,28 +459,7 @@ protected:
 
 class IManagerForApplication final : public ServiceFramework<IManagerForApplication> {
 public:
-    explicit IManagerForApplication(Core::System& system_,
-                                    const std::shared_ptr<ProfileManager>& profile_manager_)
-        : ServiceFramework{system_, "IManagerForApplication"},
-          ensure_token_id{std::make_shared<EnsureTokenIdCacheAsyncInterface>(system)},
-          profile_manager{profile_manager_} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IManagerForApplication::CheckAvailability},
-            {1, &IManagerForApplication::GetAccountId},
-            {2, &IManagerForApplication::EnsureIdTokenCacheAsync},
-            {3, &IManagerForApplication::LoadIdTokenCacheDeprecated},
-            {4, &IManagerForApplication::LoadIdTokenCache},
-            {130, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication},
-            {136, &IManagerForApplication::GetNintendoAccountUserResourceCacheForApplication},
-            {150, &IManagerForApplication::StubReplyInterface},
-            {160, &IManagerForApplication::StoreOpenContext},
-            {170, &IManagerForApplication::StubReplyInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::account::baas::IManagerForApplication, functions);
-    }
+    explicit IManagerForApplication(Core::System& system_, const std::shared_ptr<ProfileManager>& profile_manager_);
 
 private:
     void CheckAvailability(HLERequestContext& ctx) {
@@ -602,34 +535,23 @@ private:
 class IAsyncNetworkServiceLicenseKindContext final
     : public ServiceFramework<IAsyncNetworkServiceLicenseKindContext> {
 public:
-    explicit IAsyncNetworkServiceLicenseKindContext(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IAsyncNetworkServiceLicenseKindContext"} {
-        RegisterHandlers(Xspe::nn::account::detail::IAsyncNetworkServiceLicenseKindContext);
-    }
+    explicit IAsyncNetworkServiceLicenseKindContext(Core::System& system_, Common::UUID);
 };
 
 class IOAuthProcedureForUserRegistration final
     : public ServiceFramework<IOAuthProcedureForUserRegistration> {
 public:
-    explicit IOAuthProcedureForUserRegistration(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IOAuthProcedureForUserRegistration"} {
-        RegisterHandlers(Xspe::nn::account::nas::IOAuthProcedureForUserRegistration);
-    }
+    explicit IOAuthProcedureForUserRegistration(Core::System& system_, Common::UUID);
 };
 
 class DAUTH_O final : public ServiceFramework<DAUTH_O> {
 public:
-    explicit DAUTH_O(Core::System& system_, Common::UUID) : ServiceFramework{system_, "dauth:o"} {
-        RegisterHandlers(Xspe::nn::dauth::detail::IService);
-    }
+    explicit DAUTH_O(Core::System& system_, Common::UUID);
 };
 
 class IAsyncResult final : public ServiceFramework<IAsyncResult> {
 public:
-    explicit IAsyncResult(Core::System& system_, Common::UUID)
-        : ServiceFramework{system_, "IAsyncResult"} {
-        RegisterHandlers(Xspe::nn::olsc::srv::IAsyncResult);
-    }
+    explicit IAsyncResult(Core::System& system_, Common::UUID);
 };
 
 void Module::Interface::GetUserCount(HLERequestContext& ctx) {
@@ -1085,9 +1007,7 @@ public:
 
 class DAUTH_0 final : public ServiceFramework<DAUTH_0> {
 public:
-    explicit DAUTH_0(Core::System& system_) : ServiceFramework{system_, "dauth:0"} {
-        RegisterHandlers(Xspe::nn::dauth::detail::IService);
-    }
+    explicit DAUTH_0(Core::System& system_);
 };
 
 class ACC_E final : public Module::Interface {
@@ -1133,3 +1053,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/acc/acc_ctors.inc"

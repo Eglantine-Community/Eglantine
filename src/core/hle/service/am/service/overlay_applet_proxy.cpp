@@ -16,29 +16,6 @@
 #include "core/hle/service/xspe/am.h"
 
 namespace Service::AM {
-    IOverlayAppletProxy::IOverlayAppletProxy(Core::System &system_, std::shared_ptr<Applet> applet,
-                                             Kernel::KProcess *process, WindowSystem &window_system)
-        : ServiceFramework{system_, "IOverlayAppletProxy"},
-          m_window_system{window_system}, m_process{process}, m_applet{std::move(applet)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IOverlayAppletProxy::GetCommonStateGetter>},
-        {1, D<&IOverlayAppletProxy::GetSelfController>},
-        {2, D<&IOverlayAppletProxy::GetWindowController>},
-        {3, D<&IOverlayAppletProxy::GetAudioController>},
-        {4, D<&IOverlayAppletProxy::GetDisplayController>},
-        {10, D<&IOverlayAppletProxy::GetProcessWindingController>},
-        {11, D<&IOverlayAppletProxy::GetLibraryAppletCreator>},
-        {20, D<&IOverlayAppletProxy::GetOverlayFunctions>},
-        {21, D<&IOverlayAppletProxy::GetAppletCommonFunctions>},
-        {23, D<&IOverlayAppletProxy::GetGlobalStateController>},
-        {1000, D<&IOverlayAppletProxy::GetDebugFunctions>},
-    };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::am::service::IOverlayAppletProxy, functions);
-    }
-
     IOverlayAppletProxy::~IOverlayAppletProxy() = default;
 
     Result IOverlayAppletProxy::GetCommonStateGetter(
@@ -119,3 +96,5 @@ namespace Service::AM {
         R_SUCCEED();
     }
 }
+
+#include "core/hle/service/am/service/overlay_applet_proxy_ctors.inc"

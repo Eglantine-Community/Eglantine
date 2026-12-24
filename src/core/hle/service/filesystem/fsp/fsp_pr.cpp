@@ -9,10 +9,8 @@
 
 namespace Service::FileSystem {
 
-FSP_PR::FSP_PR(Core::System& system_) : ServiceFramework{system_, "fsp:pr"} {
-    RegisterHandlers(Xspe::nn::fssrv::sf::IProgramRegistry);
-}
-
 FSP_PR::~FSP_PR() = default;
 
 }
+
+#include "core/hle/service/filesystem/fsp/fsp_pr_ctors.inc"

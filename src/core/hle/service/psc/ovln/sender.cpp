@@ -10,16 +10,6 @@
 
 namespace Service::PSC {
 
-ISender::ISender(Core::System& system_) : ServiceFramework{system_, "ISender"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&ISender::Send>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ovln::ISender, functions);
-}
-
 ISender::~ISender() = default;
 
 Result ISender::Send(const OverlayNotification& notification, MessageFlags flags) {
@@ -33,3 +23,5 @@ Result ISender::Send(const OverlayNotification& notification, MessageFlags flags
 }
 
 }
+
+#include "core/hle/service/psc/ovln/sender_ctors.inc"

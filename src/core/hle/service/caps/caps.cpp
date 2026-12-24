@@ -21,9 +21,7 @@ namespace Service::Capture {
 
 class IDecoderControlService final : public ServiceFramework<IDecoderControlService> {
 public:
-    explicit IDecoderControlService(Core::System& system_) : ServiceFramework{system_, "grc:d"} {
-        RegisterHandlers(Xspe::nn::grcsrv::IRemoteVideoTransfer);
-    }
+    explicit IDecoderControlService(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -43,3 +41,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/caps/caps_ctors.inc"

@@ -19,31 +19,6 @@
 
 namespace Service::AM {
 
-IApplicationAccessor::IApplicationAccessor(Core::System& system_, std::shared_ptr<Applet> applet,
-                                           WindowSystem& window_system)
-    : ServiceFramework{system_, "IApplicationAccessor"}, m_window_system(window_system),
-      m_applet(std::move(applet)) {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IApplicationAccessor::GetAppletStateChangedEvent>},
-        {10, D<&IApplicationAccessor::Start>},
-        {20, D<&IApplicationAccessor::RequestExit>},
-        {25, D<&IApplicationAccessor::Terminate>},
-        {30, D<&IApplicationAccessor::GetResult>},
-        {101, D<&IApplicationAccessor::RequestForApplicationToGetForeground>},
-        {112, D<&IApplicationAccessor::GetCurrentLibraryApplet>},
-        {121, D<&IApplicationAccessor::PushLaunchParameter>},
-        {122, D<&IApplicationAccessor::GetApplicationControlProperty>},
-        {130, D<&IApplicationAccessor::SetUsers>},
-        {131, D<&IApplicationAccessor::CheckRightsEnvironmentAvailable>},
-        {132, D<&IApplicationAccessor::GetNsRightsEnvironmentHandle>},
-        {150, D<&IApplicationAccessor::ReportApplicationExitTimeout>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IApplicationAccessor, functions);
-}
-
 IApplicationAccessor::~IApplicationAccessor() = default;
 
 Result IApplicationAccessor::Start() {
@@ -148,3 +123,5 @@ Result IApplicationAccessor::ReportApplicationExitTimeout() {
 }
 
 }
+
+#include "core/hle/service/am/service/application_accessor_ctors.inc"

@@ -18,18 +18,12 @@ namespace Service::PTM {
 
 class PSM_MANU final : public ServiceFramework<PSM_MANU> {
 public:
-    explicit PSM_MANU(Core::System& system_)
-        : ServiceFramework{system_, "psm:manu"} {
-        RegisterHandlers(Xspe::nn::psm::IPsmManufactureServer);
-    }
+    explicit PSM_MANU(Core::System& system_);
 };
 
 class POWCTL final : public ServiceFramework<POWCTL> {
 public:
-    explicit POWCTL(Core::System& system_)
-        : ServiceFramework{system_, "powctl"} {
-        RegisterHandlers(Xspe::eglantine::ptm::POWCTL);
-    }
+    explicit POWCTL(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -45,3 +39,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/ptm/ptm_ctors.inc"

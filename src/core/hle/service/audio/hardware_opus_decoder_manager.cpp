@@ -17,26 +17,6 @@ namespace Service::Audio {
 
 using namespace AudioCore::OpusDecoder;
 
-IHardwareOpusDecoderManager::IHardwareOpusDecoderManager(Core::System& system_)
-    : ServiceFramework{system_, "hwopus"}, system{system_}, impl{system} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoder>},
-        {1, D<&IHardwareOpusDecoderManager::GetWorkBufferSize>},
-        {2, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderForMultiStream>},
-        {3, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStream>},
-        {4, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderEx>},
-        {5, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeEx>},
-        {6, D<&IHardwareOpusDecoderManager::OpenHardwareOpusDecoderForMultiStreamEx>},
-        {7, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStreamEx>},
-        {8, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeExEx>},
-        {9, D<&IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStreamExEx>},
-        {100, &IHardwareOpusDecoderManager::OpenHwacodClient},
-    };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::codec::detail::IHardwareOpusDecoderManager, functions);
-}
-
 IHardwareOpusDecoderManager::~IHardwareOpusDecoderManager() = default;
 
 void IHardwareOpusDecoderManager::OpenHwacodClient(HLERequestContext& ctx) {
@@ -169,3 +149,5 @@ Result IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStreamExEx(
 }
 
 }
+
+#include "core/hle/service/audio/hardware_opus_decoder_manager_ctors.inc"

@@ -15,26 +15,6 @@
 
 namespace Service::AM {
 
-IHomeMenuFunctions::IHomeMenuFunctions(Core::System& system_, std::shared_ptr<Applet> applet,
-                                       WindowSystem& window_system)
-    : ServiceFramework{system_, "IHomeMenuFunctions"}, m_window_system{window_system},
-      m_applet{std::move(applet)}, m_context{system, "IHomeMenuFunctions"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {10, D<&IHomeMenuFunctions::RequestToGetForeground>},
-        {11, D<&IHomeMenuFunctions::LockForeground>},
-        {12, D<&IHomeMenuFunctions::UnlockForeground>},
-        {20, D<&IHomeMenuFunctions::PopFromGeneralChannel>},
-        {21, D<&IHomeMenuFunctions::GetPopFromGeneralChannelEvent>},
-        {40, D<&IHomeMenuFunctions::IsSleepEnabled>},
-        {41, D<&IHomeMenuFunctions::IsRebootEnabled>},
-        {110, D<&IHomeMenuFunctions::IsForceTerminateApplicationDisabledForDebug>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IHomeMenuFunctions, functions);
-}
-
 IHomeMenuFunctions::~IHomeMenuFunctions() = default;
 
 Result IHomeMenuFunctions::RequestToGetForeground() {
@@ -94,3 +74,5 @@ Result IHomeMenuFunctions::IsForceTerminateApplicationDisabledForDebug(
 }
 
 }
+
+#include "core/hle/service/am/service/home_menu_functions_ctors.inc"

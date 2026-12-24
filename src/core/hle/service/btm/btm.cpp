@@ -18,9 +18,7 @@ namespace Service::BTM {
 
 class IBtm final : public ServiceFramework<IBtm> {
 public:
-    explicit IBtm(Core::System& system_) : ServiceFramework{system_, "btm"} {
-        RegisterHandlers(Xspe::nn::btm::IBtm);
-    }
+    explicit IBtm(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -34,3 +32,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/btm/btm_ctors.inc"

@@ -13,24 +13,6 @@
 
 namespace Service::AM {
 
-IAppletCommonFunctions::IAppletCommonFunctions(Core::System& system_,
-                                               std::shared_ptr<Applet> applet_)
-    : ServiceFramework{system_, "IAppletCommonFunctions"}, applet{std::move(applet_)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {42, D<&IAppletCommonFunctions::SetDisplayMagnification>},
-        {50, D<&IAppletCommonFunctions::SetHomeButtonDoubleClickEnabled>},
-        {51, D<&IAppletCommonFunctions::GetHomeButtonDoubleClickEnabled>},
-        {70, D<&IAppletCommonFunctions::SetCpuBoostRequestPriority>},
-        {300, D<&IAppletCommonFunctions::GetCurrentApplicationId>},
-        {320, D<&IAppletCommonFunctions::SetGpuTimeSliceBoost>},
-        {350, D<&IAppletCommonFunctions::Unknown350>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IAppletCommonFunctions, functions);
-}
-
 IAppletCommonFunctions::~IAppletCommonFunctions() = default;
 
 Result IAppletCommonFunctions::SetHomeButtonDoubleClickEnabled(
@@ -80,3 +62,5 @@ Result IAppletCommonFunctions::Unknown350(Out<u16> out_unknown) {
 }
 
 }
+
+#include "core/hle/service/am/service/applet_common_functions_ctors.inc"

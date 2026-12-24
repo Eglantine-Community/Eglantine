@@ -13,27 +13,6 @@
 
 namespace Service::News {
 
-INewsService::INewsService(Core::System& system_) : ServiceFramework{system_, "INewsService"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {10100, D<&INewsService::PostLocalNews>},
-        {20100, D<&INewsService::SetPassphrase>},
-        {30100, D<&INewsService::GetSubscriptionStatus>},
-        {30101, D<&INewsService::GetTopicList>},
-        {30110, D<&INewsService::GetTopicList>},
-        {30200, D<&INewsService::IsSystemUpdateRequired>},
-        {30201, D<&INewsService::IsSystemUpdateRequired>},
-        {30210, D<&INewsService::IsSystemUpdateRequired>},
-        {40101, D<&INewsService::RequestAutoSubscription>},
-        {40200, D<&INewsService::ClearStorage>},
-        {40201, D<&INewsService::ClearSubscriptionStatusAll>},
-        {90100, D<&INewsService::GetNewsDatabaseDump>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::news::detail::ipc::INewsService, functions);
-}
-
 INewsService::~INewsService() = default;
 
 Result INewsService::PostLocalNews(InBuffer<BufferAttr_HipcAutoSelect> buffer_data) {
@@ -100,3 +79,5 @@ Result INewsService::GetNewsDatabaseDump() {
 }
 
 }
+
+#include "core/hle/service/bcat/news/news_service_ctors.inc"

@@ -18,22 +18,7 @@ namespace Service::NPNS {
 
 class INpnsSystem final : public ServiceFramework<INpnsSystem> {
 public:
-    explicit INpnsSystem(Core::System& system_)
-        : ServiceFramework{system_, "npns:s"}, service_context{system, "npns:s"},
-          get_receive_event{service_context}, get_request_change_state_cancel_event{service_context} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {2, C<&INpnsSystem::ListenTo>},
-            {5, C<&INpnsSystem::GetReceiveEvent>},
-            {8, C<&INpnsSystem::ListenToByName>},
-            {103, C<&INpnsSystem::GetState>},
-            {106, C<&INpnsSystem::GetLastNotifiedTime>},
-            {161, C<&INpnsSystem::GetRequestChangeStateCancelEvent>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::npns::INpnsSystem, functions);
-    }
+    explicit INpnsSystem(Core::System& system_);
 
     ~INpnsSystem() override = default;
 
@@ -86,17 +71,7 @@ private:
 
 class INpnsUser final : public ServiceFramework<INpnsUser> {
 public:
-    explicit INpnsUser(Core::System& system_)
-        : ServiceFramework{system_, "npns:u"}, service_context{system, "npns:u"}, get_receive_event{service_context} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {5, C<&INpnsUser::GetReceiveEvent>},
-            {8, C<&INpnsUser::ListenToByName>},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::npns::INpnsUser, functions);
-    }
+    explicit INpnsUser(Core::System& system_);
 
 private:
     Result ListenToByName(InBuffer<BufferAttr_HipcMapAlias> name_buffer) {
@@ -126,3 +101,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/npns/npns_ctors.inc"

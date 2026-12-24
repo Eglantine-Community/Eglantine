@@ -16,26 +16,6 @@
 
 namespace Service::AM {
 
-IWindowController::IWindowController(Core::System& system_, std::shared_ptr<Applet> applet,
-                                     WindowSystem& window_system)
-    : ServiceFramework{system_, "IWindowController"},
-      m_window_system{window_system}, m_applet{std::move(applet)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, &IWindowController::StubReplyInterface},
-        {1, D<&IWindowController::GetAppletResourceUserId>},
-        {2, D<&IWindowController::GetAppletResourceUserIdOfCallerApplet>},
-        {10, D<&IWindowController::AcquireForegroundRights>},
-        {11, D<&IWindowController::ReleaseForegroundRights>},
-        {12, D<&IWindowController::RejectToChangeIntoBackground>},
-        {20, D<&IWindowController::SetAppletWindowVisibility>},
-        {21, D<&IWindowController::SetAppletGpuTimeSlice>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IWindowController, functions);
-}
-
 IWindowController::~IWindowController() = default;
 
 Result IWindowController::GetAppletResourceUserId(Out<AppletResourceUserId> out_aruid) {
@@ -86,3 +66,5 @@ Result IWindowController::SetAppletGpuTimeSlice(s64 time_slice) {
 }
 
 }
+
+#include "core/hle/service/am/service/window_controller_ctors.inc"

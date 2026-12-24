@@ -15,15 +15,7 @@ namespace Service::APM {
 
 class ISession final : public ServiceFramework<ISession> {
 public:
-    explicit ISession(Core::System& system_, Controller& controller_)
-        : ServiceFramework{system_, "ISession"}, controller{controller_} {
-        static const HandlerBinding functions[] = {
-            {0, &ISession::SetPerformanceConfiguration},
-            {1, &ISession::GetPerformanceConfiguration},
-            {2, &ISession::SetCpuOverclockEnabled},
-        };
-        RegisterHandlers(Xspe::nn::apm::ISession, functions);
-    }
+    explicit ISession(Core::System& system_, Controller& controller_);
 
 private:
     void SetPerformanceConfiguration(HLERequestContext& ctx) {
@@ -65,17 +57,6 @@ private:
     Controller& controller;
 };
 
-APM::APM(Core::System& system_, std::shared_ptr<Module> apm_, Controller& controller_,
-         const char* name)
-    : ServiceFramework{system_, name}, apm(std::move(apm_)), controller{controller_} {
-    static const HandlerBinding functions[] = {
-        {0, &APM::OpenSession},
-        {1, &APM::GetPerformanceMode},
-        {6, &APM::IsCpuOverclockEnabled},
-    };
-    RegisterHandlers(Xspe::nn::apm::IManager, functions);
-}
-
 APM::~APM() = default;
 
 void APM::OpenSession(HLERequestContext& ctx) {
@@ -99,19 +80,6 @@ void APM::IsCpuOverclockEnabled(HLERequestContext& ctx) {
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
     rb.Push(false);
-}
-
-APM_Sys::APM_Sys(Core::System& system_, Controller& controller_)
-    : ServiceFramework{system_, "apm:sys"}, controller{controller_} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {1, &APM_Sys::GetPerformanceEvent},
-        {6, &APM_Sys::SetCpuBoostMode},
-        {7, &APM_Sys::GetCurrentPerformanceConfiguration},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::apm::ISystemManager, functions);
 }
 
 APM_Sys::~APM_Sys() = default;
@@ -146,3 +114,5 @@ void APM_Sys::GetCurrentPerformanceConfiguration(HLERequestContext& ctx) {
 }
 
 }
+
+#include "core/hle/service/apm/apm_interface_ctors.inc"

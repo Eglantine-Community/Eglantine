@@ -22,37 +22,27 @@ namespace Service::PSC {
 
 class PSC_L final : public ServiceFramework<PSC_L> {
 public:
-    explicit PSC_L(Core::System& system_) : ServiceFramework{system_, "psc:l"} {
-        RegisterHandlers(Xspe::nn::psc::sf::IPmStateLock);
-    }
+    explicit PSC_L(Core::System& system_);
 };
 
 class INS_R final : public ServiceFramework<INS_R> {
 public:
-    explicit INS_R(Core::System& system_) : ServiceFramework{system_, "ins:r"} {
-        RegisterHandlers(Xspe::nn::ins::IReceiverManager);
-    }
+    explicit INS_R(Core::System& system_);
 };
 
 class INS_S final : public ServiceFramework<INS_S> {
 public:
-    explicit INS_S(Core::System& system_) : ServiceFramework{system_, "ins:s"} {
-        RegisterHandlers(Xspe::nn::ins::ISenderManager);
-    }
+    explicit INS_S(Core::System& system_);
 };
 
 class HSHL_SYS final : public ServiceFramework<HSHL_SYS> {
 public:
-    explicit HSHL_SYS(Core::System& system_) : ServiceFramework{system_, "hshl:sys"} {
-        RegisterHandlers(Xspe::nn::hshl::IManager);
-    }
+    explicit HSHL_SYS(Core::System& system_);
 };
 
 class HSHL_SET final : public ServiceFramework<HSHL_SET> {
 public:
-    explicit HSHL_SET(Core::System& system_) : ServiceFramework{system_, "hshl:set"} {
-        RegisterHandlers(Xspe::nn::hshl::ISetterManager);
-    }
+    explicit HSHL_SET(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -78,3 +68,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/psc/psc_ctors.inc"

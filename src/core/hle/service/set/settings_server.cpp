@@ -93,33 +93,6 @@ LanguageCode GetLanguageCodeFromIndex(std::size_t index) {
     return available_language_codes.at(index);
 }
 
-ISettingsServer::ISettingsServer(Core::System& system_) : ServiceFramework{system_, "set"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, C<&ISettingsServer::GetLanguageCode>},
-        {1, C<&ISettingsServer::GetAvailableLanguageCodes>},
-        {2, C<&ISettingsServer::MakeLanguageCode>},
-        {3, C<&ISettingsServer::GetAvailableLanguageCodeCount>},
-        {4, C<&ISettingsServer::GetRegionCode>},
-        {5, C<&ISettingsServer::GetAvailableLanguageCodes2>},
-        {6, C<&ISettingsServer::GetAvailableLanguageCodeCount2>},
-        {7, C<&ISettingsServer::GetKeyCodeMap>},
-        {8, C<&ISettingsServer::GetQuestFlag>},
-        {9, C<&ISettingsServer::GetKeyCodeMap2>},
-        {10, &ISettingsServer::StubReplyZeroed},
-        {11, C<&ISettingsServer::GetDeviceNickName>},
-        {12, C<&ISettingsServer::GetKeyCodeMapByPort>},
-        {13, &ISettingsServer::StubReplyZeroed},
-        {14, &ISettingsServer::StubReplyZeroed},
-        {15, &ISettingsServer::StubReplyZeroed},
-        {16, &ISettingsServer::StubReplyZeroed},
-        {17, &ISettingsServer::StubReplyZeroed},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::settings::ISettingsServer, functions);
-}
-
 ISettingsServer::~ISettingsServer() = default;
 
 Result ISettingsServer::GetLanguageCode(Out<LanguageCode> out_language_code) {
@@ -275,3 +248,5 @@ Result ISettingsServer::GetKeyCodeMapByPort(OutLargeData<KeyCodeMap, BufferAttr_
 }
 
 }
+
+#include "core/hle/service/set/settings_server_ctors.inc"

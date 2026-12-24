@@ -9,10 +9,8 @@
 
 namespace Service::PSC {
 
-IPmModule::IPmModule(Core::System& system_) : ServiceFramework{system_, "IPmModule"} {
-        RegisterHandlers(Xspe::nn::psc::sf::IPmModule);
-}
-
 IPmModule::~IPmModule() = default;
 
 }
+
+#include "core/hle/service/psc/pm_module_ctors.inc"

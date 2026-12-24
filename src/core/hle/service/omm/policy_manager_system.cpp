@@ -9,11 +9,8 @@
 
 namespace Service::OMM {
 
-IPolicyManagerSystem::IPolicyManagerSystem(Core::System& system_)
-    : ServiceFramework{system_, "idle:sys"} {
-    RegisterHandlers(Xspe::nn::idle::detail::IPolicyManagerSystem);
-}
-
 IPolicyManagerSystem::~IPolicyManagerSystem() = default;
 
 }
+
+#include "core/hle/service/omm/policy_manager_system_ctors.inc"

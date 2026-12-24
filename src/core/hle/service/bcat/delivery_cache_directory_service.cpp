@@ -26,20 +26,6 @@ static BcatDigest DigestFile(const FileSys::VirtualFile& file) {
     return out;
 }
 
-IDeliveryCacheDirectoryService::IDeliveryCacheDirectoryService(Core::System& system_,
-                                                               FileSys::VirtualDir root_)
-    : ServiceFramework{system_, "IDeliveryCacheDirectoryService"}, root(std::move(root_)) {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IDeliveryCacheDirectoryService::Open>},
-        {1, D<&IDeliveryCacheDirectoryService::Read>},
-        {2, D<&IDeliveryCacheDirectoryService::GetCount>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::bcat::detail::ipc::IDeliveryCacheDirectoryService, functions);
-}
-
 IDeliveryCacheDirectoryService::~IDeliveryCacheDirectoryService() = default;
 
 Result IDeliveryCacheDirectoryService::Open(const DirectoryName& dir_name_raw) {
@@ -85,3 +71,5 @@ Result IDeliveryCacheDirectoryService::GetCount(Out<s32> out_count) {
 }
 
 }
+
+#include "core/hle/service/bcat/delivery_cache_directory_service_ctors.inc"

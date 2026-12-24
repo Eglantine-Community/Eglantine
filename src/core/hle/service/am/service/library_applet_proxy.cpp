@@ -22,30 +22,6 @@
 
 namespace Service::AM {
 
-ILibraryAppletProxy::ILibraryAppletProxy(Core::System& system_, std::shared_ptr<Applet> applet,
-                                         Kernel::KProcess* process, WindowSystem& window_system)
-    : ServiceFramework{system_, "ILibraryAppletProxy"},
-      m_window_system{window_system}, m_process{process}, m_applet{std::move(applet)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&ILibraryAppletProxy::GetCommonStateGetter>},
-        {1, D<&ILibraryAppletProxy::GetSelfController>},
-        {2, D<&ILibraryAppletProxy::GetWindowController>},
-        {3, D<&ILibraryAppletProxy::GetAudioController>},
-        {4, D<&ILibraryAppletProxy::GetDisplayController>},
-        {10, D<&ILibraryAppletProxy::GetProcessWindingController>},
-        {11, D<&ILibraryAppletProxy::GetLibraryAppletCreator>},
-        {20, D<&ILibraryAppletProxy::OpenLibraryAppletSelfAccessor>},
-        {21, D<&ILibraryAppletProxy::GetAppletCommonFunctions>},
-        {22, D<&ILibraryAppletProxy::GetHomeMenuFunctions>},
-        {23, D<&ILibraryAppletProxy::GetGlobalStateController>},
-        {1000, D<&ILibraryAppletProxy::GetDebugFunctions>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::ILibraryAppletProxy, functions);
-}
-
 ILibraryAppletProxy::~ILibraryAppletProxy() = default;
 
 Result ILibraryAppletProxy::GetAudioController(
@@ -136,3 +112,5 @@ Result ILibraryAppletProxy::GetGlobalStateController(
 }
 
 }
+
+#include "core/hle/service/am/service/library_applet_proxy_ctors.inc"

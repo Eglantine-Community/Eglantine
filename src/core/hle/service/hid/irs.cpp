@@ -364,10 +364,8 @@ Core::IrSensor::DeviceFormat& IRS::GetIrCameraSharedMemoryDeviceEntry(
     return shared_memory->device[camera_handle.npad_id];
 }
 
-IRS_SYS::IRS_SYS(Core::System& system_) : ServiceFramework{system_, "irs:sys"} {
-    RegisterHandlers(Xspe::nn::irsensor::IIrSensorSystemServer);
-}
-
 IRS_SYS::~IRS_SYS() = default;
 
 }
+
+#include "core/hle/service/hid/irs_ctors.inc"

@@ -11,17 +11,11 @@ namespace Service::Audio {
 
 class IFinalOutputRecorder final : public ServiceFramework<IFinalOutputRecorder> {
 public:
-    explicit IFinalOutputRecorder(Core::System& system_)
-        : ServiceFramework{system_, "IFinalOutputRecorder"} {
-        RegisterHandlers(Xspe::nn::audio::detail::IFinalOutputRecorder);
-    }
+    explicit IFinalOutputRecorder(Core::System& system_);
 };
-
-IFinalOutputRecorderManager::IFinalOutputRecorderManager(Core::System& system_)
-    : ServiceFramework{system_, "audrec:u"} {
-    RegisterHandlers(Xspe::nn::audio::detail::IFinalOutputRecorderManager);
-}
 
 IFinalOutputRecorderManager::~IFinalOutputRecorderManager() = default;
 
 }
+
+#include "core/hle/service/audio/final_output_recorder_manager_ctors.inc"

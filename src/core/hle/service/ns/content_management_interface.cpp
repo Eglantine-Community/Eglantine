@@ -14,21 +14,6 @@
 
 namespace Service::NS {
 
-IContentManagementInterface::IContentManagementInterface(Core::System& system_)
-    : ServiceFramework{system_, "IContentManagementInterface"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {11, D<&IContentManagementInterface::CalculateApplicationOccupiedSize>},
-        {43, D<&IContentManagementInterface::CheckSdCardMountStatus>},
-        {47, D<&IContentManagementInterface::GetTotalSpaceSize>},
-        {48, D<&IContentManagementInterface::GetFreeSpaceSize>},
-        {71, D<&IContentManagementInterface::GetUnknown71>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::ns::detail::IContentManagementInterface, functions);
-}
-
 IContentManagementInterface::~IContentManagementInterface() = default;
 
 Result IContentManagementInterface::CalculateApplicationOccupiedSize(
@@ -79,3 +64,5 @@ Result IContentManagementInterface::GetUnknown71(Out<u64> out_value_a, Out<u64> 
 }
 
 }
+
+#include "core/hle/service/ns/content_management_interface_ctors.inc"

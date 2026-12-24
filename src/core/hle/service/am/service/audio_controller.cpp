@@ -13,22 +13,6 @@
 
 namespace Service::AM {
 
-IAudioController::IAudioController(Core::System& system_)
-    : ServiceFramework{system_, "IAudioController"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IAudioController::SetExpectedMasterVolume>},
-        {1, D<&IAudioController::GetMainAppletExpectedMasterVolume>},
-        {2, D<&IAudioController::GetLibraryAppletExpectedMasterVolume>},
-        {3, D<&IAudioController::ChangeMainAppletMasterVolume>},
-        {4, D<&IAudioController::SetTransparentVolumeRate>},
-        {5, &IAudioController::StubReplyZeroed},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IAudioController, functions);
-}
-
 IAudioController::~IAudioController() = default;
 
 Result IAudioController::SetExpectedMasterVolume(f32 main_applet_volume,
@@ -73,3 +57,5 @@ Result IAudioController::SetTransparentVolumeRate(f32 transparent_volume_rate) {
 }
 
 }
+
+#include "core/hle/service/am/service/audio_controller_ctors.inc"

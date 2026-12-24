@@ -122,21 +122,6 @@ private:
     Kernel::KEvent* state_change_event;
 };
 
-PSM::PSM(Core::System& system_) : ServiceFramework{system_, "psm"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, &PSM::GetBatteryChargePercentage},
-        {1, &PSM::GetChargerType},
-        {7, &PSM::OpenSession},
-        {12, &PSM::GetBatteryVoltageState},
-        {15, &PSM::GetBatteryAgePercentage},
-        {17, &PSM::GetBatteryChargeInfoFields},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::psm::IPsmServer, functions);
-}
-
 PSM::~PSM() = default;
 
 void PSM::GetBatteryChargePercentage(HLERequestContext& ctx) {
@@ -238,3 +223,5 @@ void PSM::GetBatteryChargeInfoFields(HLERequestContext& ctx) {
 }
 
 }
+
+#include "core/hle/service/ptm/psm_ctors.inc"

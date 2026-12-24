@@ -16,56 +16,6 @@
 
 namespace Service::PCTL {
 
-IParentalControlService::IParentalControlService(Core::System& system_, Capability capability_,
-                                                 u64 program_id_)
-    : ServiceFramework{system_, "IParentalControlService"}, capability{capability_},
-      program_id{program_id_},
-      service_context{system_, "IParentalControlService"}, synchronization_event{service_context},
-      unlinked_event{service_context}, request_suspension_event{service_context} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {1, D<&IParentalControlService::Initialize>},
-        {1001, D<&IParentalControlService::CheckFreeCommunicationPermission>},
-        {1002, D<&IParentalControlService::ConfirmLaunchApplicationPermission>},
-        {1003, D<&IParentalControlService::ConfirmResumeApplicationPermission>},
-        {1004, D<&IParentalControlService::ConfirmSnsPostPermission>},
-        {1005, D<&IParentalControlService::ConfirmSystemSettingsPermission>},
-        {1006, D<&IParentalControlService::IsRestrictionTemporaryUnlocked>},
-        {1010, D<&IParentalControlService::IsRestrictedSystemSettingsEntered>},
-        {1013, D<&IParentalControlService::ConfirmStereoVisionPermission>},
-        {1017, D<&IParentalControlService::EndFreeCommunication>},
-        {1018, D<&IParentalControlService::IsFreeCommunicationAvailable>},
-        {1019, D<&IParentalControlService::ConfirmLaunchApplicationPermission>},
-        {1031, D<&IParentalControlService::IsRestrictionEnabled>},
-        {1032, D<&IParentalControlService::GetSafetyLevel>},
-        {1035, D<&IParentalControlService::GetCurrentSettings>},
-        {1039, D<&IParentalControlService::GetFreeCommunicationApplicationListCount>},
-        {1061, D<&IParentalControlService::ConfirmStereoVisionRestrictionConfigurable>},
-        {1062, D<&IParentalControlService::GetStereoVisionRestriction>},
-        {1063, D<&IParentalControlService::SetStereoVisionRestriction>},
-        {1064, D<&IParentalControlService::ResetConfirmedStereoVisionPermission>},
-        {1065, D<&IParentalControlService::IsStereoVisionPermitted>},
-        {1206, D<&IParentalControlService::GetPinCodeLength>},
-        {1403, D<&IParentalControlService::IsPairingActive>},
-        {1432, D<&IParentalControlService::GetSynchronizationEvent>},
-        {1451, D<&IParentalControlService::StartPlayTimer>},
-        {1452, D<&IParentalControlService::StopPlayTimer>},
-        {1453, D<&IParentalControlService::IsPlayTimerEnabled>},
-        {1454, D<&IParentalControlService::GetPlayTimerRemainingTime>},
-        {1455, D<&IParentalControlService::IsRestrictedByPlayTimer>},
-        {1456, D<&IParentalControlService::GetPlayTimerSettingsOld>},
-        {1457, D<&IParentalControlService::GetPlayTimerEventToRequestSuspension>},
-        {1458, D<&IParentalControlService::IsPlayTimerAlarmDisabled>},
-        {1459, D<&IParentalControlService::GetPlayTimerRemainingTimeDisplayInfo>},
-        {1460, D<&IParentalControlService::Unknown1460>},
-        {1473, D<&IParentalControlService::GetUnlinkedEvent>},
-        {145601, D<&IParentalControlService::GetPlayTimerSettings>},
-        {195101, D<&IParentalControlService::SetPlayTimerSettings>},
-    };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::pctl::detail::ipc::IParentalControlService, functions);
-}
-
 IParentalControlService::~IParentalControlService() = default;
 
 bool IParentalControlService::CheckFreeCommunicationPermissionImpl() const {
@@ -405,3 +355,5 @@ Result IParentalControlService::ResetConfirmedStereoVisionPermission() {
 }
 
 }
+
+#include "core/hle/service/pctl/parental_control_service_ctors.inc"

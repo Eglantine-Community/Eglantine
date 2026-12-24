@@ -19,42 +19,7 @@ namespace Service::LBL {
 
 class LBL final : public ServiceFramework<LBL> {
 public:
-    explicit LBL(Core::System& system_) : ServiceFramework{system_, "lbl"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &LBL::SaveCurrentSetting},
-            {1, &LBL::LoadCurrentSetting},
-            {2, &LBL::SetCurrentBrightnessSetting},
-            {3, &LBL::GetCurrentBrightnessSetting},
-            {6, &LBL::SwitchBacklightOn},
-            {7, &LBL::SwitchBacklightOff},
-            {8, &LBL::GetBacklightSwitchStatus},
-            {9, &LBL::EnableDimming},
-            {10, &LBL::DisableDimming},
-            {11, &LBL::IsDimmingEnabled},
-            {12, &LBL::EnableAutoBrightnessControl},
-            {13, &LBL::DisableAutoBrightnessControl},
-            {14, &LBL::IsAutoBrightnessControlEnabled},
-            {15, &LBL::SetAmbientLightSensorValue},
-            {16, &LBL::GetAmbientLightSensorValue},
-            {17, &LBL::SetBrightnessReflectionDelayLevel},
-            {18, &LBL::GetBrightnessReflectionDelayLevel},
-            {19, &LBL::SetCurrentBrightnessMapping},
-            {20, &LBL::GetCurrentBrightnessMapping},
-            {21, &LBL::SetCurrentAmbientLightSensorMapping},
-            {22, &LBL::GetCurrentAmbientLightSensorMapping},
-            {23, &LBL::IsAmbientLightSensorAvailable},
-            {24, &LBL::SetCurrentBrightnessSettingForVrMode},
-            {25, &LBL::GetCurrentBrightnessSettingForVrMode},
-            {26, &LBL::EnableVrMode},
-            {27, &LBL::DisableVrMode},
-            {28, &LBL::IsVrModeEnabled},
-            {29, &LBL::IsAutoBrightnessControlSupported},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::lbl::detail::ILblController, functions);
-    }
+    explicit LBL(Core::System& system_);
 
 private:
     enum class BacklightSwitchStatus : u32 {
@@ -344,3 +309,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/lbl/lbl_ctors.inc"

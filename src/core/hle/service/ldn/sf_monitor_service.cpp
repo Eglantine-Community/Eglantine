@@ -11,18 +11,6 @@
 
 namespace Service::LDN {
 
-ISfMonitorService::ISfMonitorService(Core::System& system_)
-    : ServiceFramework{system_, "ISfMonitorService"} {
-    // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&ISfMonitorService::Initialize>},
-            {288, C<&ISfMonitorService::GetGroupInfo>},
-        };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::lp2p::monitor::detail::ISfMonitorService, functions);
-}
-
 ISfMonitorService::~ISfMonitorService() = default;
 
 Result ISfMonitorService::Initialize(Out<u32> out_value) {
@@ -41,3 +29,5 @@ Result ISfMonitorService::GetGroupInfo(
 }
 
 }
+
+#include "core/hle/service/ldn/sf_monitor_service_ctors.inc"

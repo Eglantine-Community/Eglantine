@@ -15,18 +15,6 @@
 
 namespace Service::Capture {
 
-IAlbumControlService::IAlbumControlService(Core::System& system_,
-                                           std::shared_ptr<AlbumManager> album_manager)
-    : ServiceFramework{system_, "caps:c"}, manager{album_manager} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {33, C<&IAlbumControlService::SetShimLibraryVersion>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::capsrv::sf::ICaptureControllerService, functions);
-}
-
 IAlbumControlService::~IAlbumControlService() = default;
 
 Result IAlbumControlService::SetShimLibraryVersion(ShimLibraryVersion library_version,
@@ -37,3 +25,5 @@ Result IAlbumControlService::SetShimLibraryVersion(ShimLibraryVersion library_ve
 }
 
 }
+
+#include "core/hle/service/caps/caps_c_ctors.inc"

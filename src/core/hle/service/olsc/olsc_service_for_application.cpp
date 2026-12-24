@@ -10,19 +10,6 @@
 
 namespace Service::OLSC {
 
-IOlscServiceForApplication::IOlscServiceForApplication(Core::System& system_)
-    : ServiceFramework{system_, "olsc:u"} {
-    // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, D<&IOlscServiceForApplication::Initialize>},
-            {13, D<&IOlscServiceForApplication::GetSaveDataBackupSetting>},
-            {14, D<&IOlscServiceForApplication::SetSaveDataBackupSettingEnabled>},
-        };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::olsc::srv::IOlscServiceForApplication, functions);
-}
-
 IOlscServiceForApplication::~IOlscServiceForApplication() = default;
 
 Result IOlscServiceForApplication::Initialize(ClientProcessId process_id) {
@@ -45,3 +32,5 @@ Result IOlscServiceForApplication::SetSaveDataBackupSettingEnabled(bool enabled,
 }
 
 }
+
+#include "core/hle/service/olsc/olsc_service_for_application_ctors.inc"

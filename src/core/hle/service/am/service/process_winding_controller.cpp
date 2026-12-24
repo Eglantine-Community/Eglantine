@@ -14,25 +14,6 @@
 
 namespace Service::AM {
 
-IProcessWindingController::IProcessWindingController(Core::System& system_,
-                                                     std::shared_ptr<Applet> applet)
-    : ServiceFramework{system_, "IProcessWindingController"}, m_applet{std::move(applet)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IProcessWindingController::GetLaunchReason>},
-        {11, D<&IProcessWindingController::OpenCallingLibraryApplet>},
-        {21, D<&IProcessWindingController::PushContext>},
-        {22, D<&IProcessWindingController::PopContext>},
-        {23, D<&IProcessWindingController::CancelWindingReservation>},
-        {30, D<&IProcessWindingController::WindAndDoReserved>},
-        {40, D<&IProcessWindingController::ReserveToStartAndWaitAndUnwindThis>},
-        {41, D<&IProcessWindingController::ReserveToStartAndWait>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IProcessWindingController, functions);
-}
-
 IProcessWindingController::~IProcessWindingController() = default;
 
 Result IProcessWindingController::GetLaunchReason(
@@ -169,3 +150,5 @@ Result IProcessWindingController::ReserveToStartAndWait(
 }
 
 }
+
+#include "core/hle/service/am/service/process_winding_controller_ctors.inc"

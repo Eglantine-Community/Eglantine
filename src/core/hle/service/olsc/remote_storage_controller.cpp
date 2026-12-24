@@ -10,20 +10,6 @@
 
 namespace Service::OLSC {
 
-IRemoteStorageController::IRemoteStorageController(Core::System& system_)
-    : ServiceFramework{system_, "IRemoteStorageController"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {14, D<&IRemoteStorageController::GetDataNewnessByApplicationId>},
-        {18, D<&IRemoteStorageController::GetDataInfo>},
-        {22, D<&IRemoteStorageController::GetSecondarySave>},
-        {27, D<&IRemoteStorageController::GetDataInfo>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::olsc::srv::IRemoteStorageController, functions);
-}
-
 IRemoteStorageController::~IRemoteStorageController() = default;
 
 Result IRemoteStorageController::GetSecondarySave(Out<bool> out_has_secondary_save,
@@ -49,3 +35,5 @@ Result IRemoteStorageController::GetDataInfo(Out<std::array<u8, 0x38>> out_data,
 }
 
 }
+
+#include "core/hle/service/olsc/remote_storage_controller_ctors.inc"

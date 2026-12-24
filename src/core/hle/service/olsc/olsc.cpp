@@ -15,11 +15,7 @@ namespace Service::OLSC {
 
 class ISProfileBgAgentForSystemProcess final : public ServiceFramework<ISProfileBgAgentForSystemProcess> {
 public:
-    explicit ISProfileBgAgentForSystemProcess(Core::System& system_)
-        : ServiceFramework{system_, "spbg:sp"}
-    {
-        RegisterHandlers(Xspe::nn::sprofile::srv::ISProfileBgAgentForSystemProcess);
-    }
+    explicit ISProfileBgAgentForSystemProcess(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -31,3 +27,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/olsc/olsc_ctors.inc"

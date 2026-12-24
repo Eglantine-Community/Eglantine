@@ -45,20 +45,6 @@ bool UpdateField(NewsRecord& rec, std::string_view column, s32 value, bool addit
 
 }
 
-INewsDatabaseService::INewsDatabaseService(Core::System& system_)
-    : ServiceFramework{system_, "INewsDatabaseService"} {
-    static const HandlerBinding functions[] = {
-        {0, D<&INewsDatabaseService::GetListV1>},
-        {1, D<&INewsDatabaseService::Count>},
-        {2, D<&INewsDatabaseService::CountWithKey>},
-        {3, D<&INewsDatabaseService::UpdateIntegerValue>},
-        {4, D<&INewsDatabaseService::UpdateIntegerValueWithAddition>},
-        {5, D<&INewsDatabaseService::UpdateStringValue>},
-        {1000, D<&INewsDatabaseService::GetList>},
-    };
-    RegisterHandlers(Xspe::eglantine::bcat::INewsDatabaseService, functions);
-}
-
 INewsDatabaseService::~INewsDatabaseService() = default;
 
 Result INewsDatabaseService::Count(Out<s32> out_count, InBuffer<BufferAttr_HipcPointer> where) {
@@ -192,3 +178,5 @@ Result INewsDatabaseService::GetList(Out<s32> out_count,
 }
 
 }
+
+#include "core/hle/service/bcat/news/news_database_service_ctors.inc"

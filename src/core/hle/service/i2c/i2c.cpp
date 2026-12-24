@@ -18,14 +18,7 @@ namespace Service::I2C {
 
 class I2CSession final : public ServiceFramework<I2CSession> {
 public:
-    explicit I2CSession(Core::System& system_)
-        : ServiceFramework{system_, "I2CSession"}
-    {
-        static const HandlerBinding functions[] = {
-            {10, C<&I2CSession::Send>},
-        };
-        RegisterHandlers(Xspe::nn::i2c::ISession, functions);
-    }
+    explicit I2CSession(Core::System& system_);
     ~I2CSession() override = default;
     Result Send(InBuffer<BufferAttr_HipcMapAlias> in_data, u32 transaction_option) {
         LOG_WARNING(Service, "(stubbed) topt={}", transaction_option);
@@ -40,18 +33,7 @@ enum class I2CDevice : u32 {
 
 class I2C final : public ServiceFramework<I2C> {
 public:
-    explicit I2C(Core::System& system_)
-        : ServiceFramework{system_, "i2c"}
-    {
-        static const HandlerBinding functions[] = {
-            {0, C<&I2C::OpenSessionForDev>},
-            {1, C<&I2C::OpenSession>},
-            {2, C<&I2C::HasDevice>},
-            {3, C<&I2C::HasDeviceForDev>},
-            {4, C<&I2C::OpenSession2>},
-        };
-        RegisterHandlers(Xspe::nn::i2c::IManager, functions);
-    }
+    explicit I2C(Core::System& system_);
     ~I2C() override = default;
     Result OpenSessionForDev(OutInterface<I2CSession> out_session, s32 bus_idx, u32 slave_address, u32 addressing_mode, u32 speed_mode) {
         LOG_DEBUG(Service, "(stubbed)");
@@ -87,3 +69,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/i2c/i2c_ctors.inc"

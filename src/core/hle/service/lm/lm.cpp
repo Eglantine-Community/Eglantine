@@ -90,16 +90,7 @@ DECLARE_ENUM_FLAG_OPERATORS(LogPacketFlags);
 
 class ILogger final : public ServiceFramework<ILogger> {
 public:
-    explicit ILogger(Core::System& system_) : ServiceFramework{system_, "ILogger"} {
-        static const HandlerBinding functions[] = {
-            {0, &ILogger::Log},
-            {1, &ILogger::SetDestination},
-            {2, &ILogger::StubReplyZeroed},
-            {3, &ILogger::StubReplyZeroed},
-            {11, &ILogger::StubReplyInterface},
-        };
-        RegisterHandlers(Xspe::nn::lm::ILogger, functions);
-    }
+    explicit ILogger(Core::System& system_);
 
 private:
     void Log(HLERequestContext& ctx) {
@@ -338,15 +329,7 @@ private:
 
 class LM final : public ServiceFramework<LM> {
 public:
-    explicit LM(Core::System& system_) : ServiceFramework{system_, "lm"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &LM::OpenLogger},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::lm::ILogService, functions);
-    }
+    explicit LM(Core::System& system_);
 
 private:
     void OpenLogger(HLERequestContext& ctx) {
@@ -360,11 +343,7 @@ private:
 
 class LM_GET final : public ServiceFramework<LM_GET> {
 public:
-    explicit LM_GET(Core::System& system_)
-        : ServiceFramework{system_, "lm:get"}
-    {
-        RegisterHandlers(Xspe::nn::lm::ILogGetter);
-    }
+    explicit LM_GET(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -376,3 +355,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/lm/lm_ctors.inc"

@@ -23,28 +23,19 @@ namespace Service::HID {
 
 class IHidTemporaryServer final : public ServiceFramework<IHidTemporaryServer> {
 public:
-    explicit IHidTemporaryServer(Core::System& system_)
-    : ServiceFramework{system_, "hid:tmp"} {
-        RegisterHandlers(Xspe::nn::hid::IHidTemporaryServer);
-    }
+    explicit IHidTemporaryServer(Core::System& system_);
     ~IHidTemporaryServer() override = default;
 };
 
 class AHID_CD final : public ServiceFramework<AHID_CD> {
 public:
-    explicit AHID_CD(Core::System& system_)
-    : ServiceFramework{system_, "ahid:cd"} {
-        RegisterHandlers(Xspe::nn::ahid::IServerSession);
-    }
+    explicit AHID_CD(Core::System& system_);
     ~AHID_CD() override = default;
 };
 
 class AHID_HDR final : public ServiceFramework<AHID_HDR> {
 public:
-    explicit AHID_HDR(Core::System& system_)
-    : ServiceFramework{system_, "ahid:hdr"} {
-        RegisterHandlers(Xspe::nn::ahid::hdr::ISession);
-    }
+    explicit AHID_HDR(Core::System& system_);
     ~AHID_HDR() override = default;
 };
 
@@ -74,3 +65,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/hid/hid_ctors.inc"

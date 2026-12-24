@@ -296,24 +296,6 @@ void NVDRV::DumpGraphicsMemoryInfo(HLERequestContext& ctx) {
     rb.Push(ResultSuccess);
 }
 
-NVDRV::NVDRV(Core::System& system_, std::shared_ptr<Module> nvdrv_, const char* name)
-    : ServiceFramework{system_, name}, nvdrv{std::move(nvdrv_)} {
-    static const HandlerBinding functions[] = {
-        {0, &NVDRV::Open},
-        {1, &NVDRV::Ioctl1},
-        {2, &NVDRV::Close},
-        {3, &NVDRV::Initialize},
-        {4, &NVDRV::QueryEvent},
-        {6, &NVDRV::GetStatus},
-        {8, &NVDRV::SetAruid},
-        {9, &NVDRV::DumpGraphicsMemoryInfo},
-        {11, &NVDRV::Ioctl2},
-        {12, &NVDRV::Ioctl3},
-        {13, &NVDRV::SetGraphicsFirmwareMemoryMarginEnabled},
-    };
-    RegisterHandlers(Xspe::nns::nvdrv::INvDrvServices, functions);
-}
-
 NVDRV::~NVDRV() {
     if (is_initialized) {
         auto& container = nvdrv->GetContainer();
@@ -322,3 +304,5 @@ NVDRV::~NVDRV() {
 }
 
 }
+
+#include "core/hle/service/nvdrv/nvdrv_interface_ctors.inc"

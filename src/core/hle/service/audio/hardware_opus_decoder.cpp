@@ -12,27 +12,6 @@ namespace Service::Audio {
 
 using namespace AudioCore::OpusDecoder;
 
-IHardwareOpusDecoder::IHardwareOpusDecoder(Core::System& system_, HardwareOpus& hardware_opus)
-    : ServiceFramework{system_, "IHardwareOpusDecoder"},
-      impl{std::make_unique<AudioCore::OpusDecoder::OpusDecoder>(system_, hardware_opus)} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IHardwareOpusDecoder::DecodeInterleavedOld>},
-        {1, D<&IHardwareOpusDecoder::SetContext>},
-        {2, D<&IHardwareOpusDecoder::DecodeInterleavedForMultiStreamOld>},
-        {3, D<&IHardwareOpusDecoder::SetContextForMultiStream>},
-        {4, D<&IHardwareOpusDecoder::DecodeInterleavedWithPerfOld>},
-        {5, D<&IHardwareOpusDecoder::DecodeInterleavedForMultiStreamWithPerfOld>},
-        {6, D<&IHardwareOpusDecoder::DecodeInterleavedWithPerfAndResetOld>},
-        {7, D<&IHardwareOpusDecoder::DecodeInterleavedForMultiStreamWithPerfAndResetOld>},
-        {8, D<&IHardwareOpusDecoder::DecodeInterleaved>},
-        {9, D<&IHardwareOpusDecoder::DecodeInterleavedForMultiStream>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::codec::detail::IHardwareOpusDecoder, functions);
-}
-
 IHardwareOpusDecoder::~IHardwareOpusDecoder() = default;
 
 Result IHardwareOpusDecoder::Initialize(const OpusParametersEx& params,
@@ -147,3 +126,5 @@ Result IHardwareOpusDecoder::DecodeInterleavedForMultiStream(
 }
 
 }
+
+#include "core/hle/service/audio/hardware_opus_decoder_ctors.inc"

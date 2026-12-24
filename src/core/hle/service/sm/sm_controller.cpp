@@ -102,17 +102,8 @@ void Controller::SetPointerBufferSize(HLERequestContext& ctx) {
 }
 
 
-Controller::Controller(Core::System& system_) : ServiceFramework{system_, "IpcController"} {
-    static const HandlerBinding functions[] = {
-        {0, &Controller::ConvertCurrentObjectToDomain},
-        {2, &Controller::CloneCurrentObject},
-        {3, &Controller::QueryPointerBufferSize},
-        {4, &Controller::CloneCurrentObjectEx},
-        {5, &Controller::SetPointerBufferSize},
-    };
-    RegisterHandlers(Xspe::nn::sf::hipc::detail::IHipcManager, functions);
-}
-
 Controller::~Controller() = default;
 
 }
+
+#include "core/hle/service/sm/sm_controller_ctors.inc"

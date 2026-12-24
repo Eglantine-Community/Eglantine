@@ -22,23 +22,6 @@ namespace Service::Audio {
 
 using namespace AudioCore::Renderer;
 
-IAudioRendererManager::IAudioRendererManager(Core::System& system_)
-    : ServiceFramework{system_, "audren:u"}
-    , impl(std::make_shared<AudioCore::Renderer::Manager>(system_))
-{
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IAudioRendererManager::OpenAudioRenderer>},
-        {1, D<&IAudioRendererManager::GetWorkBufferSize>},
-        {2, D<&IAudioRendererManager::GetAudioDeviceService>},
-        {3, &IAudioRendererManager::StubReplyInterface},
-        {4, D<&IAudioRendererManager::GetAudioDeviceServiceWithRevisionInfo>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::audio::detail::IAudioRendererManager, functions);
-}
-
 IAudioRendererManager::~IAudioRendererManager() = default;
 
 Result IAudioRendererManager::OpenAudioRenderer(
@@ -117,3 +100,5 @@ Result IAudioRendererManager::GetAudioDeviceServiceWithRevisionInfo(
 }
 
 }
+
+#include "core/hle/service/audio/audio_renderer_manager_ctors.inc"

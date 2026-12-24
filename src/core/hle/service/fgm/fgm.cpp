@@ -18,22 +18,12 @@ namespace Service::FGM {
 
 class IRequest final : public ServiceFramework<IRequest> {
 public:
-    explicit IRequest(Core::System& system_) : ServiceFramework{system_, "IRequest"} {
-        RegisterHandlers(Xspe::nn::fgm::sf::IRequest);
-    }
+    explicit IRequest(Core::System& system_);
 };
 
 class FGM final : public ServiceFramework<FGM> {
 public:
-    explicit FGM(Core::System& system_, const char* name) : ServiceFramework{system_, name} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &FGM::Initialize},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::eglantine::fgm::FGM, functions);
-    }
+    explicit FGM(Core::System& system_, const char* name);
 
 private:
     void Initialize(HLERequestContext& ctx) {
@@ -47,9 +37,7 @@ private:
 
 class FGM_DBG final : public ServiceFramework<FGM_DBG> {
 public:
-    explicit FGM_DBG(Core::System& system_) : ServiceFramework{system_, "fgm:dbg"} {
-        RegisterHandlers(Xspe::nn::fgm::sf::IDebugger);
-    }
+    explicit FGM_DBG(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -63,3 +51,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/fgm/fgm_ctors.inc"

@@ -15,18 +15,6 @@
 
 namespace Service::HID {
 
-IActiveVibrationDeviceList::IActiveVibrationDeviceList(Core::System& system_,
-                                                       std::shared_ptr<ResourceManager> resource)
-    : ServiceFramework{system_, "IActiveVibrationDeviceList"}, resource_manager(resource) {
-    // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, C<&IActiveVibrationDeviceList::ActivateVibrationDevice>},
-        };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::hid::IActiveVibrationDeviceList, functions);
-}
-
 IActiveVibrationDeviceList::~IActiveVibrationDeviceList() = default;
 
 Result IActiveVibrationDeviceList::ActivateVibrationDevice(
@@ -55,3 +43,5 @@ Result IActiveVibrationDeviceList::ActivateVibrationDevice(
 }
 
 }
+
+#include "core/hle/service/hid/active_vibration_device_list_ctors.inc"

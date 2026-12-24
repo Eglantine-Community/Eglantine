@@ -9,11 +9,8 @@
 
 namespace Service::NS {
 
-IAccountProxyInterface::IAccountProxyInterface(Core::System& system_)
-    : ServiceFramework{system_, "IAccountProxyInterface"} {
-    RegisterHandlers(Xspe::nn::ns::detail::IAccountProxyInterface);
-}
-
 IAccountProxyInterface::~IAccountProxyInterface() = default;
 
 }
+
+#include "core/hle/service/ns/account_proxy_interface_ctors.inc"

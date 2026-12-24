@@ -13,21 +13,6 @@
 
 namespace Service::BCAT {
 
-IDeliveryCacheFileService::IDeliveryCacheFileService(Core::System& system_,
-                                                     FileSys::VirtualDir root_)
-    : ServiceFramework{system_, "IDeliveryCacheFileService"}, root(std::move(root_)) {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IDeliveryCacheFileService::Open>},
-        {1, D<&IDeliveryCacheFileService::Read>},
-        {2, D<&IDeliveryCacheFileService::GetSize>},
-        {3, D<&IDeliveryCacheFileService::GetDigest>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::bcat::detail::ipc::IDeliveryCacheFileService, functions);
-}
-
 IDeliveryCacheFileService::~IDeliveryCacheFileService() = default;
 
 Result IDeliveryCacheFileService::Open(const DirectoryName& dir_name_raw,
@@ -83,3 +68,5 @@ Result IDeliveryCacheFileService::GetDigest(Out<BcatDigest> out_digest) {
 }
 
 }
+
+#include "core/hle/service/bcat/delivery_cache_file_service_ctors.inc"

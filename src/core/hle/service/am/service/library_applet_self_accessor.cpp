@@ -42,40 +42,6 @@ AppletIdentityInfo GetCallerIdentity(Applet& applet) {
 
 }
 
-ILibraryAppletSelfAccessor::ILibraryAppletSelfAccessor(Core::System& system_,
-                                                       std::shared_ptr<Applet> applet)
-    : ServiceFramework{system_, "ILibraryAppletSelfAccessor"}, m_applet{std::move(applet)},
-      m_broker{m_applet->caller_applet_broker} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&ILibraryAppletSelfAccessor::PopInData>},
-        {1, D<&ILibraryAppletSelfAccessor::PushOutData>},
-        {2, D<&ILibraryAppletSelfAccessor::PopInteractiveInData>},
-        {3, D<&ILibraryAppletSelfAccessor::PushInteractiveOutData>},
-        {5, D<&ILibraryAppletSelfAccessor::GetPopInDataEvent>},
-        {6, D<&ILibraryAppletSelfAccessor::GetPopInteractiveInDataEvent>},
-        {10, D<&ILibraryAppletSelfAccessor::ExitProcessAndReturn>},
-        {11, D<&ILibraryAppletSelfAccessor::GetLibraryAppletInfo>},
-        {12, D<&ILibraryAppletSelfAccessor::GetMainAppletIdentityInfo>},
-        {13, D<&ILibraryAppletSelfAccessor::CanUseApplicationCore>},
-        {14, D<&ILibraryAppletSelfAccessor::GetCallerAppletIdentityInfo>},
-        {15, D<&ILibraryAppletSelfAccessor::GetMainAppletApplicationControlProperty>},
-        {16, D<&ILibraryAppletSelfAccessor::GetMainAppletStorageId>},
-        {17, D<&ILibraryAppletSelfAccessor::GetCallerAppletIdentityInfoStack>},
-        {19, D<&ILibraryAppletSelfAccessor::GetDesirableKeyboardLayout>},
-        {30, D<&ILibraryAppletSelfAccessor::UnpopInData>},
-        {50, D<&ILibraryAppletSelfAccessor::ReportVisibleError>},
-        {51, D<&ILibraryAppletSelfAccessor::ReportVisibleErrorWithErrorContext>},
-        {60, D<&ILibraryAppletSelfAccessor::GetMainAppletApplicationDesiredLanguage>},
-        {70, D<&ILibraryAppletSelfAccessor::GetCurrentApplicationId>},
-        {110, D<&ILibraryAppletSelfAccessor::GetMainAppletAvailableUsers>},
-        {150, D<&ILibraryAppletSelfAccessor::ShouldSetGpuTimeSliceManually>},
-        {160, D<&ILibraryAppletSelfAccessor::GetLibraryAppletInfoEx>},
-    };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::am::service::ILibraryAppletSelfAccessor, functions);
-}
-
 ILibraryAppletSelfAccessor::~ILibraryAppletSelfAccessor() = default;
 
 Result ILibraryAppletSelfAccessor::PopInData(Out<SharedPointer<IStorage>> out_storage) {
@@ -306,3 +272,5 @@ Result ILibraryAppletSelfAccessor::GetLibraryAppletInfoEx(
 }
 
 }
+
+#include "core/hle/service/am/service/library_applet_self_accessor_ctors.inc"

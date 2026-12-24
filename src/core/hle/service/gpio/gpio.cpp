@@ -14,11 +14,7 @@ namespace Service::GPIO {
 
 class GPIO final : public ServiceFramework<GPIO> {
 public:
-    explicit GPIO(Core::System& system_)
-        : ServiceFramework{system_, "gpio"}
-    {
-        RegisterHandlers(Xspe::nn::gpio::IManager);
-    }
+    explicit GPIO(Core::System& system_);
     ~GPIO() override = default;
 };
 
@@ -29,3 +25,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/gpio/gpio_ctors.inc"

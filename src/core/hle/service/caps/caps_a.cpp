@@ -14,26 +14,6 @@
 
 namespace Service::Capture {
 
-IAlbumAccessorService::IAlbumAccessorService(Core::System& system_,
-                                             std::shared_ptr<AlbumManager> album_manager)
-    : ServiceFramework{system_, "caps:a"}, manager{album_manager} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {1, C<&IAlbumAccessorService::GetAlbumFileList>},
-        {3, C<&IAlbumAccessorService::DeleteAlbumFile>},
-        {5, C<&IAlbumAccessorService::IsAlbumMounted>},
-        {18, C<&IAlbumAccessorService::Unknown18>},
-        {101, C<&IAlbumAccessorService::GetAlbumFileListEx0>},
-        {401, C<&IAlbumAccessorService::GetAutoSavingStorage>},
-        {1002, C<&IAlbumAccessorService::LoadAlbumScreenShotImageEx1>},
-        {1003, C<&IAlbumAccessorService::LoadAlbumScreenShotThumbnailImageEx1>},
-        {50011, C<&IAlbumAccessorService::GetAlbumAccessResultForDebug>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::capsrv::sf::IAlbumAccessorService, functions);
-}
-
 IAlbumAccessorService::~IAlbumAccessorService() = default;
 
 Result IAlbumAccessorService::GetAlbumFileList(
@@ -178,3 +158,5 @@ Result IAlbumAccessorService::GetAlbumAccessResultForDebug(Out<Result> out_resul
 }
 
 }
+
+#include "core/hle/service/caps/caps_a_ctors.inc"

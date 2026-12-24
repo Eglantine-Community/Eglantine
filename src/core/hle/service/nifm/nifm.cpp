@@ -516,9 +516,7 @@ private:
 
 class INetworkProfile final : public ServiceFramework<INetworkProfile> {
 public:
-    explicit INetworkProfile(Core::System& system_) : ServiceFramework{system_, "INetworkProfile"} {
-        RegisterHandlers(Xspe::nn::nifm::detail::INetworkProfile);
-    }
+    explicit INetworkProfile(Core::System& system_);
 };
 
 void IGeneralService::GetClientId(HLERequestContext& ctx) {
@@ -1071,55 +1069,11 @@ void IGeneralService::GetCurrentAccessPoint(HLERequestContext& ctx) {
     rb.Push(ResultSuccess);
 }
 
-IGeneralService::IGeneralService(Core::System& system_)
-    : ServiceFramework{system_, "IGeneralService"} {
-    // clang-format off
-
-    static const HandlerBinding functions[] = {
-        {1, &IGeneralService::GetClientId},
-        {2, &IGeneralService::CreateScanRequest},
-        {4, &IGeneralService::CreateRequest},
-        {5, &IGeneralService::GetCurrentNetworkProfile},
-        {6, &IGeneralService::EnumerateNetworkInterfaces},
-        {7, &IGeneralService::EnumerateNetworkProfiles},
-        {8, &IGeneralService::GetNetworkProfile},
-        {9, &IGeneralService::SetNetworkProfile},
-        {10, &IGeneralService::RemoveNetworkProfile},
-        {11, &IGeneralService::GetScanData},
-        {12, &IGeneralService::GetCurrentIpAddress},
-        {14, &IGeneralService::CreateTemporaryNetworkProfile},
-        {15, &IGeneralService::GetCurrentIpConfigInfo},
-        {16, &IGeneralService::SetWirelessCommunicationEnabled},
-        {17, &IGeneralService::IsWirelessCommunicationEnabled},
-        {18, &IGeneralService::GetInternetConnectionStatus},
-        {19, &IGeneralService::SetEthernetCommunicationEnabled},
-        {20, &IGeneralService::IsEthernetCommunicationEnabled},
-        {21, &IGeneralService::IsAnyInternetRequestAccepted},
-        {22, &IGeneralService::IsAnyForegroundRequestAccepted},
-        {25, &IGeneralService::GetSsidListVersion},
-        {33, &IGeneralService::ConfirmSystemAvailability},
-        {34, &IGeneralService::SetBackgroundRequestEnabled},
-        {35, &IGeneralService::GetScanDataV2},
-        {36, &IGeneralService::GetCurrentAccessPoint},
-        {47, &IGeneralService::GetScanDataV3},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::nifm::detail::IGeneralService, functions);
-}
-
 IGeneralService::~IGeneralService() = default;
 
 class NetworkInterface final : public ServiceFramework<NetworkInterface> {
 public:
-    explicit NetworkInterface(const char* name, Core::System& system_)
-        : ServiceFramework{system_, name} {
-        static const HandlerBinding functions[] = {
-            {4, &NetworkInterface::CreateGeneralServiceOld},
-            {5, &NetworkInterface::CreateGeneralService},
-        };
-        RegisterHandlers(Xspe::nn::nifm::detail::IStaticService, functions);
-    }
+    explicit NetworkInterface(const char* name, Core::System& system_);
 
 private:
     void CreateGeneralServiceOld(HLERequestContext& ctx) {
@@ -1152,3 +1106,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/nifm/nifm_ctors.inc"

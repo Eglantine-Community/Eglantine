@@ -120,22 +120,6 @@ std::vector<AlarmSetting>::iterator NotificationServiceImpl::GetAlarmFromId(Alar
     });
 }
 
-INotificationServicesForApplication::INotificationServicesForApplication(Core::System& system_)
-    : ServiceFramework{system_, "notif:a"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {500, D<&INotificationServicesForApplication::RegisterAlarmSetting>},
-        {510, D<&INotificationServicesForApplication::UpdateAlarmSetting>},
-        {520, D<&INotificationServicesForApplication::ListAlarmSettings>},
-        {530, D<&INotificationServicesForApplication::LoadApplicationParameter>},
-        {540, D<&INotificationServicesForApplication::DeleteAlarmSetting>},
-        {1000, D<&INotificationServicesForApplication::Initialize>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::notification::server::INotificationServicesForApplication, functions);
-}
-
 INotificationServicesForApplication::~INotificationServicesForApplication() = default;
 
 Result INotificationServicesForApplication::RegisterAlarmSetting(
@@ -206,24 +190,6 @@ private:
     Kernel::KEvent* notification_event;
 };
 
-INotificationServices::INotificationServices(Core::System& system_)
-    : ServiceFramework{system_, "notif:s"} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {500, D<&INotificationServices::RegisterAlarmSetting>},
-        {510, D<&INotificationServices::UpdateAlarmSetting>},
-        {520, D<&INotificationServices::ListAlarmSettings>},
-        {530, D<&INotificationServices::LoadApplicationParameter>},
-        {540, D<&INotificationServices::DeleteAlarmSetting>},
-        {1000, D<&INotificationServices::Initialize>},
-        {1040, D<&INotificationServices::OpenNotificationSystemEventAccessor>},
-        {1510, D<&INotificationServices::GetNotificationPresentationSetting>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::notification::server::INotificationServices, functions);
-}
-
 INotificationServices::~INotificationServices() = default;
 
 Result INotificationServices::RegisterAlarmSetting(
@@ -279,3 +245,5 @@ Result INotificationServices::GetNotificationPresentationSetting(
 }
 
 }
+
+#include "core/hle/service/glue/notif_ctors.inc"

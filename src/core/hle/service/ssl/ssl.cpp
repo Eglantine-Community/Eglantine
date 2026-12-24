@@ -565,19 +565,7 @@ private:
 
 class ISslService final : public ServiceFramework<ISslService> {
 public:
-    explicit ISslService(Core::System& system_)
-        : ServiceFramework{system_, "ssl"}, cert_store{system} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &ISslService::CreateContext},
-            {2, D<&ISslService::GetCertificates>},
-            {3, D<&ISslService::GetCertificateBufSize>},
-            {5, &ISslService::SetInterfaceVersion},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ssl::sf::ISslService, functions);
-    }
+    explicit ISslService(Core::System& system_);
 
 private:
     void CreateContext(HLERequestContext& ctx) {
@@ -627,29 +615,7 @@ private:
 
 class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem> {
     public:
-        explicit ISslServiceForSystem(Core::System& system_)
-            : ServiceFramework{system_, "ssl:s"}, cert_store{system} {
-            // clang-format off
-            static const HandlerBinding functions[] = {
-                {0, &ISslServiceForSystem::CreateContext},
-                {1, D<&ISslServiceForSystem::GetContextCount>},
-                {2, D<&ISslServiceForSystem::GetCertificates>},
-                {3, D<&ISslServiceForSystem::GetCertificateBufSize>},
-                {4, D<&ISslServiceForSystem::DebugIoctl>},
-                {5, D<&ISslServiceForSystem::SetInterfaceVersion>},
-                {6, D<&ISslServiceForSystem::FlushSessionCache>},
-                {7, D<&ISslServiceForSystem::SetDebugOption>},
-                {8, D<&ISslServiceForSystem::GetDebugOption>},
-                {9, D<&ISslServiceForSystem::ClearTls12FallbackFlag>},
-                {100, &ISslServiceForSystem::CreateContext},
-                {101, D<&ISslServiceForSystem::SetThreadCoreMask>},
-                {102, D<&ISslServiceForSystem::GetThreadCoreMask>},
-                {103, D<&ISslServiceForSystem::VerifySignature>},
-            };
-            // clang-format on
-
-            RegisterHandlers(Xspe::nn::ssl::sf::ISslServiceForSystem, functions);
-        };
+        explicit ISslServiceForSystem(Core::System& system_);;
 
         void CreateContext(HLERequestContext& ctx) {
             struct Parameters {
@@ -764,3 +730,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/ssl/ssl_ctors.inc"

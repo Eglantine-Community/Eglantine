@@ -14,34 +14,6 @@
 
 namespace Service::PSC::Time {
 
-TimeZoneService::TimeZoneService(Core::System& system_, StandardSteadyClockCore& clock_core,
-                                 TimeZone& time_zone, bool can_write_timezone_device_location)
-    : ServiceFramework{system_, "ITimeZoneService"}
-    , m_clock_core{clock_core}
-    , m_time_zone{time_zone}
-    , m_can_write_timezone_device_location{can_write_timezone_device_location}
-{
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&TimeZoneService::GetDeviceLocationName>},
-        {1, D<&TimeZoneService::SetDeviceLocationName>},
-        {2, D<&TimeZoneService::GetTotalLocationNameCount>},
-        {3, D<&TimeZoneService::LoadLocationNameList>},
-        {4, D<&TimeZoneService::LoadTimeZoneRule>},
-        {5, D<&TimeZoneService::GetTimeZoneRuleVersion>},
-        {6, D<&TimeZoneService::GetDeviceLocationNameAndUpdatedTime>},
-        {7, D<&TimeZoneService::SetDeviceLocationNameWithTimeZoneRule>},
-        {8, D<&TimeZoneService::ParseTimeZoneBinary>},
-        {20, D<&TimeZoneService::GetDeviceLocationNameOperationEventReadableHandle>},
-        {100, D<&TimeZoneService::ToCalendarTime>},
-        {101, D<&TimeZoneService::ToCalendarTimeWithMyRule>},
-        {201, D<&TimeZoneService::ToPosixTime>},
-        {202, D<&TimeZoneService::ToPosixTimeWithMyRule>},
-    };
-    // clang-format on
-    RegisterHandlers(Xspe::nn::timesrv::detail::service::ITimeZoneService, functions);
-}
-
 Result TimeZoneService::GetDeviceLocationName(Out<LocationName> out_location_name) {
     SCOPE_EXIT {
         LOG_DEBUG(Service_Time, "called. out_location_name={}", *out_location_name);
@@ -177,3 +149,5 @@ Result TimeZoneService::ToPosixTimeWithMyRule(Out<u32> out_count,
 }
 
 }
+
+#include "core/hle/service/psc/time/time_zone_service_ctors.inc"

@@ -11,20 +11,6 @@
 
 namespace Service::BCAT {
 
-IDeliveryCacheProgressService::IDeliveryCacheProgressService(Core::System& system_,
-                                                             Kernel::KReadableEvent& event_,
-                                                             const DeliveryCacheProgressImpl& impl_)
-    : ServiceFramework{system_, "IDeliveryCacheProgressService"}, event{event_}, impl{impl_} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&IDeliveryCacheProgressService::GetEvent>},
-        {1, D<&IDeliveryCacheProgressService::GetImpl>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::bcat::detail::ipc::IDeliveryCacheProgressService, functions);
-}
-
 IDeliveryCacheProgressService::~IDeliveryCacheProgressService() = default;
 
 Result IDeliveryCacheProgressService::GetEvent(OutCopyHandle<Kernel::KReadableEvent> out_event) {
@@ -43,3 +29,5 @@ Result IDeliveryCacheProgressService::GetImpl(
 }
 
 }
+
+#include "core/hle/service/bcat/delivery_cache_progress_service_ctors.inc"

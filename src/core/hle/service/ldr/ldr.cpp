@@ -13,23 +13,17 @@ namespace Service::LDR {
 
 class DebugMonitor final : public ServiceFramework<DebugMonitor> {
 public:
-    explicit DebugMonitor(Core::System& system_) : ServiceFramework{system_, "ldr:dmnt"} {
-        RegisterHandlers(Xspe::nn::ldr::detail::IDebugMonitorInterface);
-    }
+    explicit DebugMonitor(Core::System& system_);
 };
 
 class ProcessManager final : public ServiceFramework<ProcessManager> {
 public:
-    explicit ProcessManager(Core::System& system_) : ServiceFramework{system_, "ldr:pm"} {
-        RegisterHandlers(Xspe::nn::ldr::detail::IProcessManagerInterface);
-    }
+    explicit ProcessManager(Core::System& system_);
 };
 
 class Shell final : public ServiceFramework<Shell> {
 public:
-    explicit Shell(Core::System& system_) : ServiceFramework{system_, "ldr:shel"} {
-        RegisterHandlers(Xspe::nn::ldr::detail::IShellInterface);
-    }
+    explicit Shell(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -43,3 +37,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/ldr/ldr_ctors.inc"

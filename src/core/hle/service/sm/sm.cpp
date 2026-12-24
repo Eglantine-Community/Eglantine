@@ -312,27 +312,6 @@ void SM::AtmosphereHasService(HLERequestContext& ctx) {
     rb.Push<bool>(service_manager.GetServicePort(&out_client_port, name) == ResultSuccess);
 }
 
-SM::SM(ServiceManager& service_manager_, Core::System& system_)
-    : ServiceFramework{system_, "sm:", 64}
-    , service_manager{service_manager_}
-    , kernel{system_.Kernel()}
-{
-    RegisterHandlers(Xspe::nn::sm::detail::IUserInterface, {
-        {0, &SM::Initialize},
-        {1, &SM::GetServiceCmif},
-        {2, &SM::RegisterServiceCmif},
-        {3, &SM::UnregisterService},
-        {65100, &SM::AtmosphereHasService},
-    });
-    RegisterHandlersTipc(Xspe::nn::sm::detail::IUserInterface, {
-        {0, &SM::Initialize},
-        {1, &SM::GetServiceTipc},
-        {2, &SM::RegisterServiceTipc},
-        {3, &SM::UnregisterService},
-        {65100, &SM::AtmosphereHasService},
-    });
-}
-
 SM::~SM() = default;
 
 void LoopProcess(Core::System& system) {
@@ -350,3 +329,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/sm/sm_ctors.inc"

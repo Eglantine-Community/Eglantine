@@ -9,11 +9,8 @@
 
 namespace Service::NS {
 
-IApplicationVersionInterface::IApplicationVersionInterface(Core::System& system_)
-    : ServiceFramework{system_, "IApplicationVersionInterface"} {
-    RegisterHandlers(Xspe::nn::ns::detail::IApplicationVersionInterface);
-}
-
 IApplicationVersionInterface::~IApplicationVersionInterface() = default;
 
 }
+
+#include "core/hle/service/ns/application_version_interface_ctors.inc"

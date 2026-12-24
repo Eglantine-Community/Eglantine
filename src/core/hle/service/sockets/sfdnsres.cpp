@@ -24,18 +24,6 @@
 
 namespace Service::Sockets {
 
-SFDNSRES::SFDNSRES(Core::System& system_) : ServiceFramework{system_, "sfdnsres"} {
-    static const HandlerBinding functions[] = {
-        {2, &SFDNSRES::GetHostByNameRequest},
-        {5, &SFDNSRES::GetGaiStringErrorRequest},
-        {6, &SFDNSRES::GetAddrInfoRequest},
-        {10, &SFDNSRES::GetHostByNameRequestWithOptions},
-        {12, &SFDNSRES::GetAddrInfoRequestWithOptions},
-        {14, &SFDNSRES::ResolverSetOptionRequest},
-    };
-    RegisterHandlers(Xspe::nn::socket::resolver::IResolver, functions);
-}
-
 SFDNSRES::~SFDNSRES() = default;
 
 enum class NetDbError : s32 {
@@ -373,12 +361,9 @@ void SFDNSRES::ResolverSetOptionRequest(HLERequestContext& ctx) {
 }
 
 
-DNS_PRIV::DNS_PRIV(Core::System& system_)
-    : ServiceFramework{system_, "dns:priv"} {
-    RegisterHandlers(Xspe::nn::socket::resolver::IPrivateResolver);
-}
-
 DNS_PRIV::~DNS_PRIV() = default;
 
 
 }
+
+#include "core/hle/service/sockets/sfdnsres_ctors.inc"

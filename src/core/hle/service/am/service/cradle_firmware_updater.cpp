@@ -10,21 +10,6 @@
 
 namespace Service::AM {
 
-ICradleFirmwareUpdater::ICradleFirmwareUpdater(Core::System& system_)
-    : ServiceFramework{system_, "ICradleFirmwareUpdater"},
-      m_context{system, "ICradleFirmwareUpdater"}, m_cradle_device_info_event{m_context} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, D<&ICradleFirmwareUpdater::StartUpdate>},
-        {1, D<&ICradleFirmwareUpdater::FinishUpdate>},
-        {2, D<&ICradleFirmwareUpdater::GetCradleDeviceInfo>},
-        {3, D<&ICradleFirmwareUpdater::GetCradleDeviceInfoChangeEvent>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::ICradleFirmwareUpdater, functions);
-}
-
 ICradleFirmwareUpdater::~ICradleFirmwareUpdater() = default;
 
 Result ICradleFirmwareUpdater::StartUpdate() {
@@ -51,3 +36,5 @@ Result ICradleFirmwareUpdater::GetCradleDeviceInfoChangeEvent(
 }
 
 }
+
+#include "core/hle/service/am/service/cradle_firmware_updater_ctors.inc"

@@ -16,44 +16,32 @@ namespace Service::BPC {
 
 class BPC final : public ServiceFramework<BPC> {
 public:
-    explicit BPC(Core::System& system_) : ServiceFramework{system_, "bpc"} {
-        RegisterHandlers(Xspe::nn::bpc::IBoardPowerControlManager);
-    }
+    explicit BPC(Core::System& system_);
 };
 
 class BPC_R final : public ServiceFramework<BPC_R> {
 public:
-    explicit BPC_R(Core::System& system_) : ServiceFramework{system_, "bpc:r"} {
-        RegisterHandlers(Xspe::nn::bpc::IRtcManager);
-    }
+    explicit BPC_R(Core::System& system_);
 };
 
 class BPC_C final : public ServiceFramework<BPC_C> {
 public:
-    explicit BPC_C(Core::System& system_) : ServiceFramework{system_, "bpc:c"} {
-        RegisterHandlers(Xspe::nn::bpc::IBoardPowerControlManager);
-    }
+    explicit BPC_C(Core::System& system_);
 };
 
 class BPC_B final : public ServiceFramework<BPC_B> {
 public:
-    explicit BPC_B(Core::System& system_) : ServiceFramework{system_, "bpc:b"} {
-        RegisterHandlers(Xspe::nn::bpc::IPowerButtonManager);
-    }
+    explicit BPC_B(Core::System& system_);
 };
 
 class BPC_W final : public ServiceFramework<BPC_W> {
 public:
-    explicit BPC_W(Core::System& system_) : ServiceFramework{system_, "bpc:w"} {
-        RegisterHandlers(Xspe::nn::bpc::IWakeupConfigManager);
-    }
+    explicit BPC_W(Core::System& system_);
 };
 
 class BPC_AMS final : public ServiceFramework<BPC_AMS> {
 public:
-    explicit BPC_AMS(Core::System& system_) : ServiceFramework{system_, "bpc:ams"} {
-        RegisterHandlers(Xspe::eglantine::bpc::BPC_AMS);
-    }
+    explicit BPC_AMS(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -69,3 +57,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/bpc/bpc_ctors.inc"

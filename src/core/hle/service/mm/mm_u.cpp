@@ -50,22 +50,7 @@ public:
 
 class MM_U final : public ServiceFramework<MM_U> {
 public:
-    explicit MM_U(Core::System& system_) : ServiceFramework{system_, "mm:u"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &MM_U::InitializeOld},
-            {1, &MM_U::FinalizeOld},
-            {2, &MM_U::SetAndWaitOld},
-            {3, &MM_U::GetOld},
-            {4, &MM_U::Initialize},
-            {5, &MM_U::Finalize},
-            {6, &MM_U::SetAndWait},
-            {7, &MM_U::Get},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::mmnv::IRequest, functions);
-    }
+    explicit MM_U(Core::System& system_);
 
 private:
     void InitializeOld(HLERequestContext& ctx) {
@@ -225,3 +210,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/mm/mm_u_ctors.inc"

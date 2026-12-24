@@ -13,16 +13,6 @@
 
 namespace Service::HID {
 
-IAppletResource::IAppletResource(Core::System& system_, std::shared_ptr<ResourceManager> resource,
-                                 u64 applet_resource_user_id)
-    : ServiceFramework{system_, "IAppletResource"}, aruid{applet_resource_user_id},
-      resource_manager{resource} {
-    static const HandlerBinding functions[] = {
-        {0, C<&IAppletResource::GetSharedMemoryHandle>},
-    };
-    RegisterHandlers(Xspe::nn::hid::IAppletResource, functions);
-}
-
 IAppletResource::~IAppletResource() {
     resource_manager->FreeAppletResourceId(aruid);
 }
@@ -36,3 +26,5 @@ Result IAppletResource::GetSharedMemoryHandle(
 }
 
 }
+
+#include "core/hle/service/hid/applet_resource_ctors.inc"

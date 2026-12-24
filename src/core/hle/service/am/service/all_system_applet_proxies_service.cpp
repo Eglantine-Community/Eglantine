@@ -17,25 +17,6 @@
 
 namespace Service::AM {
 
-IAllSystemAppletProxiesService::IAllSystemAppletProxiesService(Core::System& system_,
-                                                               WindowSystem& window_system)
-    : ServiceFramework{system_, "appletAE"}, m_window_system{window_system} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {100, D<&IAllSystemAppletProxiesService::OpenSystemAppletProxy>},
-        {110, D<&IAllSystemAppletProxiesService::OpenSystemAppletProxy>},
-        {200, D<&IAllSystemAppletProxiesService::OpenLibraryAppletProxyOld>},
-        {201, D<&IAllSystemAppletProxiesService::OpenLibraryAppletProxy>},
-        {300, D<&IAllSystemAppletProxiesService::OpenOverlayAppletProxy>},
-        {350, D<&IAllSystemAppletProxiesService::OpenSystemApplicationProxy>},
-        {450, D<&IAllSystemAppletProxiesService::GetSystemProcessCommonFunctions>},
-        {460, D<&IAllSystemAppletProxiesService::GetAppletAlternativeFunctions>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IAllSystemAppletProxiesService, functions);
-}
-
 IAllSystemAppletProxiesService::~IAllSystemAppletProxiesService() = default;
 
 Result IAllSystemAppletProxiesService::OpenSystemAppletProxy(
@@ -129,3 +110,5 @@ std::shared_ptr<Applet> IAllSystemAppletProxiesService::GetAppletFromProcessId(
 }
 
 }
+
+#include "core/hle/service/am/service/all_system_applet_proxies_service_ctors.inc"

@@ -145,15 +145,7 @@ public:
 
 class IUserManager final : public ServiceFramework<IUserManager> {
 public:
-    explicit IUserManager(Core::System& system_) : ServiceFramework{system_, "nfp:user"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IUserManager::CreateUserInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nfp::detail::IUserManager, functions);
-    }
+    explicit IUserManager(Core::System& system_);
 
 private:
     void CreateUserInterface(HLERequestContext& ctx) {
@@ -167,15 +159,7 @@ private:
 
 class ISystemManager final : public ServiceFramework<ISystemManager> {
 public:
-    explicit ISystemManager(Core::System& system_) : ServiceFramework{system_, "nfp:sys"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &ISystemManager::CreateSystemInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nfp::detail::ISystemManager, functions);
-    }
+    explicit ISystemManager(Core::System& system_);
 
 private:
     void CreateSystemInterface(HLERequestContext& ctx) {
@@ -189,15 +173,7 @@ private:
 
 class IDebugManager final : public ServiceFramework<IDebugManager> {
 public:
-    explicit IDebugManager(Core::System& system_) : ServiceFramework{system_, "nfp:dbg"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IDebugManager::CreateDebugInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nfp::detail::IDebugManager, functions);
-    }
+    explicit IDebugManager(Core::System& system_);
 
 private:
     void CreateDebugInterface(HLERequestContext& ctx) {
@@ -219,3 +195,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/nfp/nfp_ctors.inc"

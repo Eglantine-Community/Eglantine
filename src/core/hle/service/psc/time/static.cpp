@@ -34,42 +34,6 @@ constexpr Result GetTimeFromTimePointAndContext(s64* out_time, SteadyClockTimePo
 }
 }
 
-StaticService::StaticService(Core::System& system_, StaticServiceSetupInfo setup_info,
-                             std::shared_ptr<TimeManager> time, const char* name)
-    : ServiceFramework{system_, name}, m_setup_info{setup_info}, m_time{time},
-      m_local_system_clock{m_time->m_standard_local_system_clock},
-      m_user_system_clock{m_time->m_standard_user_system_clock},
-      m_network_system_clock{m_time->m_standard_network_system_clock},
-      m_time_zone{m_time->m_time_zone},
-      m_ephemeral_network_clock{m_time->m_ephemeral_network_clock}, m_shared_memory{
-                                                                        m_time->m_shared_memory} {
-    // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, D<&StaticService::GetStandardUserSystemClock>},
-            {1, D<&StaticService::GetStandardNetworkSystemClock>},
-            {2, D<&StaticService::GetStandardSteadyClock>},
-            {3, D<&StaticService::GetTimeZoneService>},
-            {4, D<&StaticService::GetStandardLocalSystemClock>},
-            {5, D<&StaticService::GetEphemeralNetworkSystemClock>},
-            {20, D<&StaticService::GetSharedMemoryNativeHandle>},
-            {50, D<&StaticService::SetStandardSteadyClockInternalOffset>},
-            {51, D<&StaticService::GetStandardSteadyClockRtcValue>},
-            {100, D<&StaticService::IsStandardUserSystemClockAutomaticCorrectionEnabled>},
-            {101, D<&StaticService::SetStandardUserSystemClockAutomaticCorrectionEnabled>},
-            {102, D<&StaticService::GetStandardUserSystemClockInitialYear>},
-            {200, D<&StaticService::IsStandardNetworkSystemClockAccuracySufficient>},
-            {201, D<&StaticService::GetStandardUserSystemClockAutomaticCorrectionUpdatedTime>},
-            {300, D<&StaticService::CalculateMonotonicSystemClockBaseTimePoint>},
-            {400, D<&StaticService::GetClockSnapshot>},
-            {401, D<&StaticService::GetClockSnapshotFromSystemClockContext>},
-            {500, D<&StaticService::CalculateStandardUserSystemClockDifferenceByUser>},
-            {501, D<&StaticService::CalculateSpanBetween>},
-        };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::timesrv::detail::service::IStaticService, functions);
-}
-
 Result StaticService::GetStandardUserSystemClock(OutInterface<SystemClock> out_service) {
     LOG_DEBUG(Service_Time, "called.");
 
@@ -344,3 +308,5 @@ Result StaticService::GetClockSnapshotImpl(OutClockSnapshot out_snapshot,
 }
 
 }
+
+#include "core/hle/service/psc/time/static_ctors.inc"

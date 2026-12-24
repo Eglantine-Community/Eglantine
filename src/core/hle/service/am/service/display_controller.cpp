@@ -16,45 +16,6 @@
 
 namespace Service::AM {
 
-IDisplayController::IDisplayController(Core::System& system_, std::shared_ptr<Applet> applet_)
-    : ServiceFramework{system_, "IDisplayController"}, applet(std::move(applet_)) {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {0, &IDisplayController::StubReplyZeroed},
-        {1, &IDisplayController::StubReplyZeroed},
-        {2, &IDisplayController::StubReplyZeroed},
-        {3, &IDisplayController::StubReplyZeroed},
-        {4, &IDisplayController::StubReplyZeroed},
-        {5, D<&IDisplayController::GetLastForegroundCaptureImageEx>},
-        {6, &IDisplayController::StubReplyZeroed},
-        {7, D<&IDisplayController::GetCallerAppletCaptureImageEx>},
-        {8, D<&IDisplayController::TakeScreenShotOfOwnLayer>},
-        {9, &IDisplayController::StubReplyZeroed},
-        {10, &IDisplayController::StubReplyEvent},
-        {11, &IDisplayController::StubReplyZeroed},
-        {12, &IDisplayController::StubReplyEvent},
-        {13, &IDisplayController::StubReplyZeroed},
-        {14, &IDisplayController::StubReplyEvent},
-        {15, &IDisplayController::StubReplyZeroed},
-        {16, &IDisplayController::StubReplyEvent},
-        {17, &IDisplayController::StubReplyEvent},
-        {18, &IDisplayController::StubReplyEvent},
-        {19, &IDisplayController::StubReplyZeroed},
-        {20, D<&IDisplayController::ClearCaptureBuffer>},
-        {21, &IDisplayController::StubReplyZeroed},
-        {22, D<&IDisplayController::AcquireLastApplicationCaptureSharedBuffer>},
-        {23, D<&IDisplayController::ReleaseLastApplicationCaptureSharedBuffer>},
-        {24, D<&IDisplayController::AcquireLastForegroundCaptureSharedBuffer>},
-        {25, D<&IDisplayController::ReleaseLastForegroundCaptureSharedBuffer>},
-        {26, D<&IDisplayController::AcquireCallerAppletCaptureSharedBuffer>},
-        {27, D<&IDisplayController::ReleaseCallerAppletCaptureSharedBuffer>},
-        {28, &IDisplayController::StubReplyZeroed},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::am::service::IDisplayController, functions);
-}
-
 IDisplayController::~IDisplayController() = default;
 
 Result IDisplayController::GetLastForegroundCaptureImageEx(
@@ -119,3 +80,5 @@ Result IDisplayController::ReleaseLastApplicationCaptureSharedBuffer() {
 }
 
 }
+
+#include "core/hle/service/am/service/display_controller_ctors.inc"

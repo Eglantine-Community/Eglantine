@@ -15,20 +15,6 @@
 
 namespace Service::NS {
 
-IQueryService::IQueryService(Core::System& system_) : ServiceFramework{system_, "pdm:qry"},
-    play_time_manager{std::make_unique<PlayTime::PlayTimeManager>()} {
-    // clang-format off
-    static const HandlerBinding functions[] = {
-        {5, D<&IQueryService::QueryPlayStatisticsByApplicationIdAndUserAccountId>},
-        {17, D<&IQueryService::QueryLastPlayTime>},
-        {18, D<&IQueryService::QueryApplicationPlayStatisticsForSystem>},
-        {19, D<&IQueryService::QueryApplicationPlayStatisticsByUserAccountIdForSystem>},
-    };
-    // clang-format on
-
-    RegisterHandlers(Xspe::nn::pdm::detail::IQueryService, functions);
-}
-
 IQueryService::~IQueryService() = default;
 
 Result IQueryService::QueryPlayStatisticsByApplicationIdAndUserAccountId(
@@ -80,3 +66,5 @@ Result IQueryService::QueryApplicationPlayStatisticsByUserAccountIdForSystem(
 }
 
 }
+
+#include "core/hle/service/ns/query_service_ctors.inc"

@@ -42,6 +42,10 @@ fails if a named type disagrees with their arity or ABI class. Enumerator values
 and the named address types are Eglantine's, from VTX-HLE. The function IDs in
 `nvn_functions.inc` and the structures in `nvn_types.h` are not derived.
 
+A constructor that only registers commands is a prototype in C++. Its
+initializers and handler table are a `defconstructor` form in a `.lisp` file
+beside the source, which `tools/codegen/ctors.py` expands.
+
 ## Consequences
 
 - Updating the pin can rename commands, and can make a configure fail until

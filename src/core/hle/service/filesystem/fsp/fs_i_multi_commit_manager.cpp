@@ -11,15 +11,6 @@
 
 namespace Service::FileSystem {
 
-IMultiCommitManager::IMultiCommitManager(Core::System& system_)
-    : ServiceFramework{system_, "IMultiCommitManager"} {
-    static const HandlerBinding functions[] = {
-        {1, D<&IMultiCommitManager::Add>},
-        {2, D<&IMultiCommitManager::Commit>},
-    };
-    RegisterHandlers(Xspe::nn::fssrv::sf::IMultiCommitManager, functions);
-}
-
 IMultiCommitManager::~IMultiCommitManager() = default;
 
 Result IMultiCommitManager::Add(std::shared_ptr<IFileSystem> filesystem) {
@@ -35,3 +26,5 @@ Result IMultiCommitManager::Commit() {
 }
 
 }
+
+#include "core/hle/service/filesystem/fsp/fs_i_multi_commit_manager_ctors.inc"

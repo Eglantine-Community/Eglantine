@@ -141,16 +141,7 @@ private:
 
 class IShopServiceAccessor final : public ServiceFramework<IShopServiceAccessor> {
 public:
-    explicit IShopServiceAccessor(Core::System& system_)
-        : ServiceFramework{system_, "IShopServiceAccessor"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IShopServiceAccessor::CreateAsyncInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nim::detail::IShopServiceAccessor, functions);
-    }
+    explicit IShopServiceAccessor(Core::System& system_);
 
 private:
     void CreateAsyncInterface(HLERequestContext& ctx) {LOG_DEBUG(Service_NIM, "called");
@@ -165,16 +156,7 @@ private:
 
 class IShopServiceAccessServer final : public ServiceFramework<IShopServiceAccessServer> {
 public:
-    explicit IShopServiceAccessServer(Core::System& system_)
-        : ServiceFramework{system_, "IShopServiceAccessServer"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &IShopServiceAccessServer::CreateAccessorInterface},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nim::detail::IShopServiceAccessServer, functions);
-    }
+    explicit IShopServiceAccessServer(Core::System& system_);
 
 private:
     void CreateAccessorInterface(HLERequestContext& ctx) {
@@ -187,24 +169,12 @@ private:
 
 class NIM final : public ServiceFramework<NIM> {
 public:
-    explicit NIM(Core::System& system_) : ServiceFramework{system_, "nim"} {
-        RegisterHandlers(Xspe::nn::nim::detail::INetworkInstallManager);
-    }
+    explicit NIM(Core::System& system_);
 };
 
 class NIM_ECA final : public ServiceFramework<NIM_ECA> {
 public:
-    explicit NIM_ECA(Core::System& system_) : ServiceFramework{system_, "nim:eca"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &NIM_ECA::CreateServerInterface},
-            {4, &NIM_ECA::IsLargeResourceAvailable},
-            {5, &NIM_ECA::CreateServerInterface2},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::nim::detail::IShopServiceAccessServerInterface, functions);
-    }
+    explicit NIM_ECA(Core::System& system_);
 
 private:
     void CreateServerInterface(HLERequestContext& ctx) {
@@ -237,9 +207,7 @@ private:
 
 class NIM_SHP final : public ServiceFramework<NIM_SHP> {
 public:
-    explicit NIM_SHP(Core::System& system_) : ServiceFramework{system_, "nim:shp"} {
-        RegisterHandlers(Xspe::nn::nim::detail::IShopServiceManager);
-    }
+    explicit NIM_SHP(Core::System& system_);
 };
 
 class IEnsureNetworkClockAvailabilityService final
@@ -322,17 +290,7 @@ private:
 
 class NTC final : public ServiceFramework<NTC> {
 public:
-    explicit NTC(Core::System& system_) : ServiceFramework{system_, "ntc"} {
-        // clang-format off
-        static const HandlerBinding functions[] = {
-            {0, &NTC::OpenEnsureNetworkClockAvailabilityService},
-            {100, &NTC::SuspendAutonomicTimeCorrection},
-            {101, &NTC::ResumeAutonomicTimeCorrection},
-        };
-        // clang-format on
-
-        RegisterHandlers(Xspe::nn::ntc::detail::service::IStaticService, functions);
-    }
+    explicit NTC(Core::System& system_);
 
 private:
     void OpenEnsureNetworkClockAvailabilityService(HLERequestContext& ctx) {
@@ -360,9 +318,7 @@ private:
 
 class NIM_ECAS final : public ServiceFramework<NIM_ECAS> {
 public:
-    explicit NIM_ECAS(Core::System& system_) : ServiceFramework{system_, "nim:ecas"} {
-        RegisterHandlers(Xspe::nn::nim::detail::IShopServiceAccessSystemInterface);
-    }
+    explicit NIM_ECAS(Core::System& system_);
 };
 
 void LoopProcess(Core::System& system) {
@@ -377,3 +333,5 @@ void LoopProcess(Core::System& system) {
 }
 
 }
+
+#include "core/hle/service/nim/nim_ctors.inc"
