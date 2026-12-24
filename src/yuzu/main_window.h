@@ -550,7 +550,6 @@ private:
     StatusItem* message_label = nullptr;
     StatusItem* shader_building_label = nullptr;
     StatusItem* res_scale_label = nullptr;
-    StatusItem* emu_speed_label = nullptr;
     StatusItem* game_fps_label = nullptr;
     StatusItem* session_timer_label = nullptr;
     StatusItem* emu_frametime_label = nullptr;

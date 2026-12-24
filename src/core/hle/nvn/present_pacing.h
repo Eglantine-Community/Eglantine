@@ -28,7 +28,6 @@ struct PresentPaceInputs {
 };
 
 enum class PaceMode {
-    SpeedLimiter,
     None,
     Interval,
 };
@@ -41,10 +40,7 @@ struct PacePlan {
 [[nodiscard]] constexpr PacePlan PlanPresentPacing(const PresentPaceInputs& in) noexcept {
     const bool limited = in.use_speed_limit && in.speed_limit_percent != 0;
     if (!in.video_framerate) {
-        if (in.frame_rate_cap == 0) {
-            return {PaceMode::SpeedLimiter, {}};
-        }
-        if (!limited) {
+        if (in.frame_rate_cap == 0 || !limited) {
             return {PaceMode::None, {}};
         }
     }

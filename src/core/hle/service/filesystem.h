@@ -216,7 +216,6 @@ private:
     FileSys::VirtualFile backend;
 
     std::chrono::steady_clock::time_point next_read_tick{};
-    s64 det_next_free_ns{};
 
     Result Read(
         OutBuffer<BufferAttr_HipcMapAlias | BufferAttr_HipcMapTransferAllowsNonSecure> out_bytes,

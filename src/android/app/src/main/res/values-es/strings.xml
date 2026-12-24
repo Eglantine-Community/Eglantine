@@ -470,9 +470,6 @@
 
     <!-- CPU -->
     <string name="fast_cpu_time">Relojes de la CPU</string>
-    <string name="custom_cpu_ticks">Ticks de CPU personalizados</string>
-    <string name="custom_cpu_ticks_description">Establezca un valor personalizado de los ciclos de la CPU. Los valores más altos pueden aumentar el rendimiento, pero también pueden hacer que el juego se congele. Se recomienda un rango de 77–21000.</string>
-    <string name="cpu_ticks">Ciclos</string>
     <string name="memory_layout">Distribución de memoria</string>
     <string name="memory_layout_description">(EXPERIMENTAL) Cambie el diseño de la memoria emulada. Esta configuración no aumentará el rendimiento, pero puede ayudar con los juegos que utilizan altas resoluciones a través de mods. No lo use en teléfonos con 8 GB de RAM o menos. Solo funciona en el backend Dynarmic (JIT).</string>
 

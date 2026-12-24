@@ -29,7 +29,6 @@
 #include "common/switches.h"
 #include "core/core.h"
 #include "core/crypto/sha_util.h"
-#include "core/det_mode.h"
 #include "core/file_sys/bis_factory.h"
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/common_funcs.h"
@@ -1249,14 +1248,11 @@ Result IStorage::Read(
     if (timing.megabytes_per_second > 0) {
         const s64 requested = (std::min)(length, static_cast<s64>(out_bytes.size()));
         const auto delay = timing.Delay(requested);
-        if (!Core::Det::ModeActive() ||
-            !Core::Det::PaceCurrentReply(det_next_free_ns, delay.count())) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now < next_read_tick) {
-                std::this_thread::sleep_until(next_read_tick);
-            }
-            next_read_tick = std::chrono::steady_clock::now() + delay;
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_read_tick) {
+            std::this_thread::sleep_until(next_read_tick);
         }
+        next_read_tick = std::chrono::steady_clock::now() + delay;
     }
 
     const auto returned = backend->Read(out_bytes.data(), length, offset);

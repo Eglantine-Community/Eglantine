@@ -514,9 +514,6 @@
     <!-- CPU -->
     <string name="fast_cpu_time">CPU 時脈</string>
     <string name="fast_cpu_time_description">提高模擬 CPU 回報的時脈，可以減少某些 FPS 限制。較弱的 CPU 可能會出現效能下降的情況，部分遊戲可能會出現異常</string>
-    <string name="custom_cpu_ticks">自訂 CPU 時脈</string>
-    <string name="custom_cpu_ticks_description">自訂 CPU 時脈，更高的值可能提高效能，但也可能導致遊戲卡死。建議範圍為 77-21000</string>
-    <string name="cpu_ticks">時脈</string>
     <string name="memory_layout">記憶體布局</string>
     <string name="memory_layout_description">（實驗性）更改模擬記憶體布局，此設定不會提高效能，但可能有助於使用模組來提高解析度的遊戲的載入。不要在 RAM 為 8GB 或更少的手機上使用。若遊戲崩潰請將進階設定裡偵錯選項中的 CPU 後端改為 Dynarmic（JIT）</string>
 

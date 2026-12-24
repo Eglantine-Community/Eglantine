@@ -73,7 +73,6 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         {"version", no_argument, 0, 'v'},
         {"input-profile", required_argument, 0, 'i'},
         {"null-render", no_argument, 0, 'n'},
-        {"singlecore", no_argument, 0, 's'},
         {"filter", no_argument, 0, 'x'},
         {"release", no_argument, 0, 'R'},
         {"mcp", no_argument, 0, 'M'},
@@ -109,7 +108,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
     }
 
     while (optind < argc) {
-        if (int arg = getopt_long(argc, argv, "d::c:fhg:m:p:u:vi:nsx", long_options, &option_index); arg != -1) {
+        if (int arg = getopt_long(argc, argv, "d::c:fhg:m:p:u:vi:nx", long_options, &option_index); arg != -1) {
             switch (arg) {
             case 'd':
                 p.enable_gdbstub = true;
@@ -250,9 +249,6 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
             case 'n':
                 p.force_null_render = true;
                 break;
-            case 's':
-                p.force_single_core = true;
-                break;
             case 'x':
                 p.log_filter = argv[optind];
                 ++optind;
@@ -311,9 +307,6 @@ void ApplyLaunchParams(LaunchParams const& lp) noexcept {
     }
     if (lp.override_gdb_port.has_value()) {
         Settings::values.gdbstub_port = *lp.override_gdb_port;
-    }
-    if (lp.force_single_core) {
-        Settings::values.use_multi_core = false;
     }
     if (lp.force_null_render) {
         Settings::values.renderer_backend = Settings::RendererBackend::Null;

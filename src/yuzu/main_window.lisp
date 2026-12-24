@@ -226,8 +226,6 @@
   :tooltip "The amount of shaders currently being built")
 (defstatus "res_scale_label" :visible nil
   :tooltip "The current selected resolution scaling multiplier.")
-(defstatus "emu_speed_label" :visible nil
-  :tooltip "Current emulation speed. Values higher or lower than 100% indicate emulation is running faster or slower than a Switch.")
 (defstatus "game_fps_label" :visible nil
   :tooltip "How many frames per second the game is currently displaying. This will vary from game to game and scene to scene.")
 (defstatus "session_timer_label" :visible nil

@@ -47,7 +47,7 @@ both were removed. `xbyak` stays for the GPU macro JIT.
   do not run on AArch64 Linux or Android.
 - Android devices with 16 KiB pages have no fastmem, so ScarletNX does not run.
 - Building for Android needs a host C compiler with C23 support and GNU `patch`.
-- Games need multicore emulation and fastmem.
+- Games need fastmem. Emulation is always multicore ([ADR 0036](./0036-emulation-is-always-multicore)).
 - There is no single stepping or breakpoints.
 - Reactive flushing has no effect unless NCE is in use.
 - `jit:u` returns an error: its plugins ran in a private Dynarmic instance.

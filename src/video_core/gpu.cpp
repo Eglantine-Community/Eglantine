@@ -26,7 +26,6 @@
 #include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
-#include "core/det_mode.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "core/gpu_dirty_memory_manager.h"
@@ -197,7 +196,6 @@ struct GPU::Impl {
     }
 
     bool WaitForSyncOperation(const u64 fence) {
-        Core::Det::GpuWaitPoint(system, "sync-operation");
         std::unique_lock lck{sync_request_mutex};
         sync_request_cv.wait(lck, [this, fence] {
             return CurrentSyncRequestFence() >= fence || sync_requests_cancelled;
@@ -274,9 +272,6 @@ struct GPU::Impl {
     }
 
     std::chrono::nanoseconds VideoClockNow() const {
-        if (Core::Det::ModeActive()) {
-            return system.CoreTiming().GetGlobalTimeNs();
-        }
         return std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch());
     }

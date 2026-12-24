@@ -42,7 +42,6 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/debugger/det_log.h"
-#include "core/det_mode.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
@@ -1199,7 +1198,6 @@ void nvdisp_disp0::Composite(std::span<const Nvnflinger::HwcLayer> sorted_layers
 
     system.GPU().RequestComposite(std::move(output_layers), std::move(output_fences));
     Common::ADPF::ReportFrameInterval();
-    system.SpeedLimiter().DoSpeedLimiting(system.CoreTiming().GetGlobalTimeUs());
     system.GetPerfStats().EndSystemFrame();
     system.GetPerfStats().BeginSystemFrame();
 }
@@ -2165,7 +2163,6 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
     const auto check_failing = [&]() {
         if (events[slot].fails > 2) {
             VideoCommon::Nx2GpuLatency::NoteGuestWait();
-            Core::Det::GpuWaitPoint(system, "nvhost-ctrl-wait");
             {
                 auto lk = system.StallApplication();
                 host1x_syncpoint_manager.WaitHost(fence_id, target_value);
@@ -4965,7 +4962,7 @@ void NVDRV::ServiceError(HLERequestContext& ctx, NvResult result) {
 namespace {
 void ResetOutput(Common::ScratchBuffer<u8>& buffer, std::size_t size) {
     buffer.resize_destructive(size);
-    if (Core::Det::ModeActive() || Core::Det::Enabled()) {
+    if (Core::Det::Enabled()) {
         std::fill_n(buffer.data(), size, u8{0});
     }
 }

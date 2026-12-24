@@ -20,9 +20,9 @@ constexpr s64 FRAME_60 = 16'666'666;
 
 }
 
-TEST_CASE("NVN present pacing: Auto cap leaves the pacing to the speed limiter", "[nvn][present]") {
+TEST_CASE("NVN present pacing: Auto cap does not pace the present", "[nvn][present]") {
     const auto plan = PlanPresentPacing({.present_interval = 1, .frame_rate_cap = 0});
-    REQUIRE(plan.mode == PaceMode::SpeedLimiter);
+    REQUIRE(plan.mode == PaceMode::None);
 }
 
 TEST_CASE("NVN present pacing: a fixed cap holds the present at the cap's period",
@@ -74,7 +74,7 @@ TEST_CASE("NVN present pacing: video playback runs at its intended rate", "[nvn]
                                               .use_speed_limit = true,
                                               .speed_limit_percent = 300,
                                               .video_framerate = false});
-        REQUIRE(other.mode == PaceMode::SpeedLimiter);
+        REQUIRE(other.mode == PaceMode::None);
     }
     SECTION("under a slow-motion limit the video keeps 100%") {
         const auto video = PlanPresentPacing({.present_interval = 1,

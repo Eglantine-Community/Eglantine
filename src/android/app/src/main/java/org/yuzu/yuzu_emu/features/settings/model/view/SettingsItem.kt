@@ -813,23 +813,6 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
-                    BooleanSetting.USE_CUSTOM_CPU_TICKS,
-                    titleId = R.string.custom_cpu_ticks,
-                    descriptionId = R.string.custom_cpu_ticks_description
-                )
-            )
-            put(
-                SpinBoxSetting(
-                    IntSetting.CPU_TICKS,
-                    titleId = R.string.cpu_ticks,
-                    descriptionId = 0,
-                    valueHint = R.string.cpu_ticks,
-                    min = 77,
-                    max = 65535
-                )
-            )
-            put(
-                SwitchSetting(
                     BooleanSetting.SKIP_CPU_INNER_INVALIDATION,
                     titleId = R.string.skip_cpu_inner_invalidation,
                     descriptionId = R.string.skip_cpu_inner_invalidation_description

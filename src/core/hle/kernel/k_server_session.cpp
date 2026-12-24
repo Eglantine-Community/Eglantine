@@ -22,7 +22,6 @@
 #include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
-#include "core/det_mode.h"
 #include "core/hle/kernel/k_client_port.h"
 #include "core/hle/kernel/k_handle_table.h"
 #include "core/hle/kernel/k_process.h"
@@ -1163,51 +1162,23 @@ Result KServerSession::SendReply(KernelCore& kernel, uintptr_t server_message, u
 
             event->Signal(kernel);
         } else {
-            bool handed_off = false;
-            if (Core::Det::g_mode_requested) {
-                client_thread->Open(kernel);
-                std::shared_ptr<KThread> client_ref{
-                    client_thread, [&kernel](KThread* thread) { thread->Close(kernel); }};
-                handed_off = request->DetHandOffReply([&kernel, client_ref, client_result] {
-                    KThread* const wait_thread = client_ref.get();
-                    {
-                        KScopedSchedulerLock sl{kernel};
-                        if (wait_thread->GetState() == ThreadState::Waiting &&
-                            !wait_thread->IsTerminationRequested()) {
-                            wait_thread->EndWait(kernel, client_result);
-                        } else if (!wait_thread->IsTerminationRequested()) {
-                            LOG_ERROR(Kernel,
-                                      "Deterministic mode: reply for thread {} dropped, the "
-                                      "thread is not in its IPC wait (state {}, wait reason {})",
-                                      wait_thread->GetThreadId(),
-                                      static_cast<u32>(wait_thread->GetState()),
-                                      static_cast<u32>(wait_thread->GetWaitReasonForDebugging()));
-                        }
-                    }
-                });
+            if (is_hle) {
+                HoldHleReply(kernel, client_thread);
             }
-            if (!handed_off) {
-                if (is_hle) {
-                    HoldHleReply(kernel, client_thread);
-                }
 
-                KScopedSchedulerLock sl{kernel};
+            KScopedSchedulerLock sl{kernel};
 
-                if (!client_thread->IsTerminationRequested()) {
-                    client_thread->EndWait(kernel, client_result);
-                }
+            if (!client_thread->IsTerminationRequested()) {
+                client_thread->EndWait(kernel, client_result);
             }
         }
     }
-
-    request->DetUntrack();
 
     R_RETURN(result);
 }
 
 Result KServerSession::OnRequest(KernelCore& kernel, KSessionRequest* request) {
     ThreadQueueImplForKServerSessionRequest wait_queue{kernel};
-    bool det_tracked = false;
 
     {
         KScopedSchedulerLock sl{kernel};
@@ -1217,11 +1188,6 @@ Result KServerSession::OnRequest(KernelCore& kernel, KSessionRequest* request) {
         R_UNLESS(!GetCurrentThread(kernel).IsTerminationRequested(), ResultTerminationRequested);
 
         const bool was_empty = m_request_list.empty();
-
-        if (request->GetEvent() == nullptr && m_host_served.load(std::memory_order_relaxed) &&
-            Core::Det::ModeActive() && !GetCurrentThread(kernel).IsDummyThread()) {
-            det_tracked = request->SetDetTracked(GetCurrentThread(kernel).GetThreadId());
-        }
 
         request->Open(kernel);
         m_request_list.push_back(*request);
@@ -1236,22 +1202,7 @@ Result KServerSession::OnRequest(KernelCore& kernel, KSessionRequest* request) {
         GetCurrentThread(kernel).BeginWait(kernel, std::addressof(wait_queue));
     }
 
-    if (det_tracked) {
-        Core::Det::GpuWindow(kernel.System(), "host-reply");
-    }
-
     return GetCurrentThread(kernel).GetWaitResult();
-}
-
-void KServerSession::DetUntrackCurrentRequest(KernelCore& kernel) {
-    KSessionRequest* request;
-    {
-        KScopedSchedulerLock sl{kernel};
-        request = m_current_request;
-    }
-    if (request != nullptr) {
-        request->DetUntrack();
-    }
 }
 
 bool KServerSession::IsSignaled(KernelCore& kernel) const {
@@ -1318,7 +1269,6 @@ void KServerSession::CleanupRequests(KernelCore& kernel) {
                 }
             }
         }
-        request->DetUntrack();
     }
 }
 
@@ -1365,10 +1315,6 @@ void KServerSession::OnClientClosed(KernelCore& kernel) {
         }
 
         ASSERT(thread != nullptr);
-
-        if (!cur_request) {
-            request->DetUntrack();
-        }
 
         SCOPE_EXIT {
             request->Close(kernel);

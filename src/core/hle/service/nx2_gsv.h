@@ -52,7 +52,6 @@
 #include "video_core/framebuffer_config.h"
 #include "core/core_timing.h"
 #include "core/debugger/det_log.h"
-#include "core/det_mode.h"
 #include "core/hle/kernel/k_client_session.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/kernel.h"
@@ -104,12 +103,7 @@
 
 namespace Service {
 
-inline std::chrono::steady_clock::time_point MkwMovieNow(Core::System& system) {
-    if (Core::Det::ModeActive()) {
-        return std::chrono::steady_clock::time_point{
-            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                system.CoreTiming().GetGlobalTimeNs())};
-    }
+inline std::chrono::steady_clock::time_point MkwMovieNow() {
     return std::chrono::steady_clock::now();
 }
 
@@ -2294,7 +2288,7 @@ private:
             forced != nullptr ? forced[0] != '0'
                               : system.GetApplicationProcessProgramID() !=
                                     Common::GameIds::OcarinaOfTimeProgramId;
-        return enabled && Settings::values.use_multi_core.GetValue();
+        return enabled;
     }
 
     static constexpr u32 ReleaseBackstopDepth = 4;
@@ -2386,7 +2380,6 @@ private:
     u32 m_previous_fence_id{~0U};
     u32 m_previous_fence_value{};
 
-    std::chrono::steady_clock::time_point m_next_vblank{};
     std::chrono::nanoseconds m_next_core_vblank{};
     std::atomic<bool> m_rebase_vblank{};
     u32 m_swap_word{};
@@ -2414,12 +2407,7 @@ private:
 
     u32 PresentationSpeed() const {
         const u32 speed = Settings::values.use_speed_limit.GetValue() ? Settings::SpeedLimit() : 0;
-        return m_objects->mkw_movie_activity.PresentationSpeed(MkwMovieNow(system), speed);
-    }
-
-    bool PresentCoreClock() const {
-        static constexpr bool enabled = true;
-        return enabled && (kernel.IsMulticore() || Core::Det::ModeActive());
+        return m_objects->mkw_movie_activity.PresentationSpeed(MkwMovieNow(), speed);
     }
 
     void PaceToVblank(u32 timing) {
@@ -2435,53 +2423,41 @@ private:
         }
         const auto interval = std::chrono::nanoseconds{
             100'000'000'000LL * swap_interval / refresh_rate / speed};
-        if (PresentCoreClock()) {
-            const auto now = system.CoreTiming().GetGlobalTimeNs();
-            auto core_interval = interval;
-            std::chrono::nanoseconds phase{}, period{};
-            {
-                std::scoped_lock lk{m_vsync->mutex};
-                if (m_rebase_vblank.exchange(false)) {
-                    if (m_vsync->period.count() > 0 && m_vsync->phase > now) {
-                        m_vsync->phase -=
-                            m_vsync->period * ((m_vsync->phase - now) / m_vsync->period + 1);
-                    }
-                }
-                if (!m_vsync->events.empty()) {
-                    phase = m_vsync->phase;
-                    period = m_vsync->period;
+        const auto now = system.CoreTiming().GetGlobalTimeNs();
+        auto core_interval = interval;
+        std::chrono::nanoseconds phase{}, period{};
+        {
+            std::scoped_lock lk{m_vsync->mutex};
+            if (m_rebase_vblank.exchange(false)) {
+                if (m_vsync->period.count() > 0 && m_vsync->phase > now) {
+                    m_vsync->phase -=
+                        m_vsync->period * ((m_vsync->phase - now) / m_vsync->period + 1);
                 }
             }
-            const bool shared_vsync = period.count() > 0 && speed == 100 &&
-                                      period.count() == 1'000'000'000LL / refresh_rate;
-            if (shared_vsync) {
-                core_interval = period * swap_interval;
-                if (m_next_core_vblank == std::chrono::nanoseconds{} ||
-                    (m_next_core_vblank - phase).count() % period.count() != 0 ||
-                    now > m_next_core_vblank + core_interval) {
-                    m_next_core_vblank = now < phase ? phase - period
-                                                    : phase + period * ((now - phase) / period);
-                }
-            } else if (m_next_core_vblank == std::chrono::nanoseconds{} ||
-                       now > m_next_core_vblank + core_interval) {
-                m_next_core_vblank = now;
+            if (!m_vsync->events.empty()) {
+                phase = m_vsync->phase;
+                period = m_vsync->period;
             }
-            if (now < m_next_core_vblank) {
-                static_cast<void>(Kernel::GetCurrentThread(kernel).Sleep(
-                    kernel, m_next_core_vblank.count() + 2));
-            }
-            m_next_core_vblank += core_interval;
-            return;
         }
-        const auto now = std::chrono::steady_clock::now();
-        if (now > m_next_vblank + interval) {
-            m_next_vblank = now;
-        } else if (now < m_next_vblank) {
-            const auto wait = std::chrono::duration_cast<std::chrono::nanoseconds>(m_next_vblank - now);
+        const bool shared_vsync = period.count() > 0 && speed == 100 &&
+                                  period.count() == 1'000'000'000LL / refresh_rate;
+        if (shared_vsync) {
+            core_interval = period * swap_interval;
+            if (m_next_core_vblank == std::chrono::nanoseconds{} ||
+                (m_next_core_vblank - phase).count() % period.count() != 0 ||
+                now > m_next_core_vblank + core_interval) {
+                m_next_core_vblank = now < phase ? phase - period
+                                                : phase + period * ((now - phase) / period);
+            }
+        } else if (m_next_core_vblank == std::chrono::nanoseconds{} ||
+                   now > m_next_core_vblank + core_interval) {
+            m_next_core_vblank = now;
+        }
+        if (now < m_next_core_vblank) {
             static_cast<void>(Kernel::GetCurrentThread(kernel).Sleep(
-                kernel, kernel.HardwareTimer().GetTick() + wait.count() + 2));
+                kernel, m_next_core_vblank.count() + 2));
         }
-        m_next_vblank += interval;
+        m_next_core_vblank += core_interval;
     }
 
     void WaitForBackThread() {
@@ -2499,7 +2475,6 @@ private:
             }
             wake->cv.notify_all();
         });
-        Core::Det::GpuWaitPoint(system, "nx2-back-thread");
         std::unique_lock lk{wake->mutex};
         wake->cv.wait_for(lk, std::chrono::milliseconds{4000},
                           [&] { return wake->done || !system.IsPoweredOn(); });
@@ -2510,9 +2485,6 @@ private:
             return true;
         }
         auto& syncpoints = system.Host1x().GetSyncpointManager();
-        if (Core::Det::GpuGateArmed() && Core::Det::OnCpuThread()) {
-            return WaitForFrameDeterministic(fence_id, fence_value, unless_gpu_waits);
-        }
         const auto start = std::chrono::steady_clock::now();
         auto deadline = start + std::chrono::milliseconds{unless_gpu_waits ? 4000 : 15000};
         if (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
@@ -2596,27 +2568,6 @@ private:
         return syncpoints.IsReadyGuest(fence_id, fence_value);
     }
 
-    bool WaitForFrameDeterministic(u32 fence_id, u32 fence_value, bool unless_gpu_waits) {
-        auto& syncpoints = system.Host1x().GetSyncpointManager();
-        Core::Det::GpuWindow(system, "nx2-present");
-        if (syncpoints.IsReadyGuest(fence_id, fence_value)) {
-            return true;
-        }
-        if (unless_gpu_waits && system.GPU().HasSuspendedChannels()) {
-            return false;
-        }
-        constexpr u32 MaxSlices = 15000;
-        u32 slices = 0;
-        const auto abort = [&] {
-            return !system.IsPoweredOn() ||
-                   (unless_gpu_waits && system.GPU().HasSuspendedChannels()) ||
-                   ++slices > MaxSlices;
-        };
-        WaitForFrameInGuest(fence_id, fence_value, std::chrono::steady_clock::time_point::max(),
-                            abort, std::chrono::milliseconds{1}, unless_gpu_waits);
-        return syncpoints.IsReadyGuest(fence_id, fence_value);
-    }
-
     static bool GuestFenceWait() {
         static const bool guest = [] {
             const char* value = Common::Switch::Get("EDEN_NX2_FENCE_WAIT");
@@ -2638,7 +2589,7 @@ private:
     template <typename Abort>
     void WaitForFrameInGuest(u32 fence_id, u32 fence_value,
                              const std::chrono::steady_clock::time_point& deadline, Abort& abort,
-                             std::chrono::nanoseconds poll, bool exit_on_suspended = true) {
+                             std::chrono::nanoseconds poll) {
         auto& syncpoints = system.Host1x().GetSyncpointManager();
         auto& waiter = *m_frame_waiter;
         if (waiter.event == nullptr) {
@@ -2659,7 +2610,7 @@ private:
                                            });
         }
         while (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
-            if (abort() || (exit_on_suspended && m_host_while_suspended &&
+            if (abort() || (m_host_while_suspended &&
                             system.GPU().HasSuspendedChannels())) {
                 return;
             }
@@ -2763,9 +2714,6 @@ private:
         system.GPU().RequestComposite(std::move(layers), std::move(fences));
         CaptureFrame();
         DumpRanges();
-        if (!PresentQueue()) {
-            system.SpeedLimiter().DoSpeedLimiting(system.CoreTiming().GetGlobalTimeUs());
-        }
         system.GetPerfStats().EndSystemFrame();
         system.GetPerfStats().BeginSystemFrame();
     }
@@ -3053,33 +3001,26 @@ private:
     void StartVsyncTimer() {
         if (!m_vsync_timer) {
             static constexpr std::chrono::nanoseconds VblankInterval{1'000'000'000LL / 60};
-            const bool core_clock = PresentCoreClock();
-            std::chrono::nanoseconds first_vblank{};
-            if (core_clock) {
-                first_vblank = system.CoreTiming().GetGlobalTimeNs() + VblankInterval;
+            const std::chrono::nanoseconds first_vblank =
+                system.CoreTiming().GetGlobalTimeNs() + VblankInterval;
+            {
                 std::scoped_lock lk{m_vsync->mutex};
                 m_vsync->phase = first_vblank;
                 m_vsync->period = VblankInterval;
             }
             m_vsync_timer = Core::Timing::CreateEvent(
                 "nx2:vi2 vsync",
-                [vsync_state = m_vsync, &kernel = system.Kernel(), core_clock](
+                [vsync_state = m_vsync, &kernel = system.Kernel()](
                     s64 scheduled, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
                     std::scoped_lock lk{vsync_state->mutex};
-                    if (core_clock) {
-                        vsync_state->phase = std::chrono::nanoseconds{scheduled};
-                    }
+                    vsync_state->phase = std::chrono::nanoseconds{scheduled};
                     for (auto* vsync : vsync_state->events) {
                         vsync->Signal(kernel);
                     }
                     return std::nullopt;
                 });
-            if (core_clock) {
-                system.CoreTiming().ScheduleLoopingEvent(first_vblank, VblankInterval, m_vsync_timer,
-                                                        true);
-            } else {
-                system.CoreTiming().ScheduleLoopingEvent(VblankInterval, VblankInterval, m_vsync_timer);
-            }
+            system.CoreTiming().ScheduleLoopingEvent(first_vblank, VblankInterval, m_vsync_timer,
+                                                     true);
         }
     }
 
@@ -3129,7 +3070,6 @@ public:
                               const char* name)
         : ServiceFramework{system_, name}, m_context{system_, name},
           m_objects{std::move(objects_)} {
-        m_release_wake->owner = this;
         RegisterHandlersTipc(Xspe::nn::gsv::INativeVideoCodec, {
             {1, &INx2VideoSession::CreateDecoderService},
             {3, &INx2VideoSession::GetEvent},
@@ -3420,14 +3360,6 @@ public:
 
     ~INx2VideoSession() override {
         m_ready->SetRunning(system.Kernel(), false);
-        {
-            std::unique_lock lk{m_release_wake->mutex};
-            m_release_wake->alive = false;
-            m_release_wake->owner = nullptr;
-            m_release_wake->drained_cv.wait(lk, [this] {
-                return m_release_wake->active_drains == 0;
-            });
-        }
         StopWorker();
         if (m_movie_program_id == Common::GameIds::MarioKartWorldProgramId && m_width >= 1920) {
             m_objects->mkw_movie_activity.Reset();
@@ -3741,9 +3673,6 @@ private:
     }
 
     s64 HostTimeUs() const {
-        if (Core::Det::ModeActive()) {
-            return system.CoreTiming().GetGlobalTimeNs().count() / 1000;
-        }
         return std::chrono::duration_cast<std::chrono::microseconds>(
                    std::chrono::steady_clock::now().time_since_epoch())
             .count();
@@ -3800,9 +3729,6 @@ private:
 
     void GetOutputInfo(HLERequestContext& ctx) {
         Log(ctx, "output info");
-        if (Core::Det::ModeActive()) {
-            NotifyWorker();
-        }
         std::optional<Output> output;
         {
             std::scoped_lock lk{m_mutex};
@@ -3828,50 +3754,14 @@ private:
     }
 
     void NotifyWorker() {
-        if (Core::Det::ModeActive()) {
-            std::scoped_lock lk{m_mutex};
-            m_idle = false;
-        }
         m_cv.notify_one();
-        WaitDecodeIdle();
-    }
-
-    void WaitDecodeIdle() {
-        if (!Core::Det::ModeActive() || !m_worker.joinable()) {
-            return;
-        }
-        auto limit = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-        const auto boundary = Core::Det::BoundaryDeadline();
-        const bool bounded = boundary.has_value() && *boundary < limit;
-        if (bounded) {
-            limit = *boundary;
-        }
-        std::unique_lock lk{m_mutex};
-        if (!m_idle_cv.wait_until(lk, limit, [this] { return m_idle; })) {
-            if (bounded) {
-                Core::Det::NoteBoundaryStall();
-                LOG_WARNING(Service,
-                            "{} decode thread still busy at the held request deadline "
-                            "(deterministic mode)",
-                            GetServiceName());
-            } else {
-                LOG_ERROR(Service, "{} decode thread still busy after 5 s (deterministic mode)",
-                          GetServiceName());
-            }
-        }
     }
 
     bool FreeImageReady() const {
         if (m_free.empty()) {
             return false;
         }
-        if (!Core::Det::ModeActive()) {
-            return true;
-        }
-        const auto it = m_release_fences.find(m_free.front());
-        return it == m_release_fences.end() || it->second.syncpoint >= HostSyncpoints ||
-               system.Host1x().GetSyncpointManager().IsReadyGuest(it->second.syncpoint,
-                                                                  it->second.value);
+        return true;
     }
 
     void DecodeLoop() {
@@ -3880,8 +3770,6 @@ private:
         std::vector<Tegra::Host1x::Nx2Picture> pictures;
         std::vector<u8> bytes;
         std::unique_lock lk{m_mutex};
-        u32 armed_syncpoint{HostSyncpoints};
-        u32 armed_value{};
         while (true) {
             const auto has_work = [&] {
                 return m_quit ||
@@ -3890,56 +3778,8 @@ private:
                          (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead)));
             };
             while (!has_work()) {
-                if (Core::Det::ModeActive() && !m_decoded.empty() && !m_free.empty()) {
-                    if (const auto it = m_release_fences.find(m_free.front());
-                        it != m_release_fences.end() && it->second.syncpoint < HostSyncpoints &&
-                        (armed_syncpoint != it->second.syncpoint ||
-                         armed_value != it->second.value)) {
-                        const Fence fence = it->second;
-                        armed_syncpoint = fence.syncpoint;
-                        armed_value = fence.value;
-                        lk.unlock();
-                        system.Host1x().GetSyncpointManager().RegisterGuestAction(
-                            fence.syncpoint, fence.value, [wake = m_release_wake] {
-                                bool scheduled = false;
-                                {
-                                    std::scoped_lock wake_lk{wake->mutex};
-                                    if (wake->alive && wake->owner != nullptr) {
-                                        {
-                                            std::scoped_lock owner_lk{wake->owner->m_mutex};
-                                            wake->owner->m_idle = false;
-                                        }
-                                        wake->owner->m_cv.notify_all();
-                                        scheduled = true;
-                                    }
-                                }
-                                if (scheduled && Core::Det::ModeActive()) {
-                                    Core::Det::DeferToBoundary([wake] {
-                                        INx2VideoSession* owner = nullptr;
-                                        {
-                                            std::scoped_lock wake_lk{wake->mutex};
-                                            if (!wake->alive || wake->owner == nullptr) {
-                                                return;
-                                            }
-                                            owner = wake->owner;
-                                            ++wake->active_drains;
-                                        }
-                                        owner->WaitDecodeIdle();
-                                        {
-                                            std::scoped_lock wake_lk{wake->mutex};
-                                            if (--wake->active_drains == 0) {
-                                                wake->drained_cv.notify_all();
-                                            }
-                                        }
-                                    });
-                                }
-                            });
-                        lk.lock();
-                        continue;
-                    }
-                }
                 m_idle = true;
-                if (Core::Det::ModeActive() || Core::SaveState::Enabled()) {
+                if (Core::SaveState::Enabled()) {
                     m_idle_cv.notify_all();
                 }
                 m_cv.wait(lk);
@@ -3989,7 +3829,7 @@ private:
                 lk.lock();
                 if (!m_flush && frame.picture && frame.picture->frame &&
                     MkwMovieActivity::IsLargeMovie(m_movie_program_id, frame.picture->width)) {
-                    m_objects->mkw_movie_activity.RecordFrame(MkwMovieNow(system));
+                    m_objects->mkw_movie_activity.RecordFrame(MkwMovieNow());
                 }
                 m_outputs.push_back({image, width, height, frame.pts, frame.end});
                 if (frame.end && !m_flush) {
@@ -4190,14 +4030,6 @@ private:
     u32 m_sync_base{};
     std::vector<u8> m_tiled;
 
-    struct ReleaseWake {
-        std::mutex mutex;
-        std::condition_variable drained_cv;
-        bool alive{true};
-        u32 active_drains{};
-        INx2VideoSession* owner{};
-    };
-    std::shared_ptr<ReleaseWake> m_release_wake = std::make_shared<ReleaseWake>();
     std::mutex m_syncpoint_mutex;
     std::mutex m_mutex;
     std::condition_variable m_cv;
@@ -4552,9 +4384,6 @@ private:
     void PollSyncpts() {
         if (m_syncpt_memory == nullptr) {
             return;
-        }
-        if (Core::Det::GpuGateArmed() && !Core::Det::HostRequestsUnresolved()) {
-            Core::Det::GpuWindow(system, "nx2-syncpt-poll");
         }
         UpdateSyncptValues();
         bool acked = false;

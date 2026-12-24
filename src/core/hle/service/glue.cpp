@@ -17,7 +17,6 @@
 #include "common/time_zone.h"
 #include "core/core.h"
 #include "core/core_timing.h"
-#include "core/det_mode.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/registered_cache.h"
@@ -1026,10 +1025,6 @@ namespace {
 [[maybe_unused]] constexpr u32 Max77620RtcSession = 0x3B000001;
 
 Result GetTimeInSeconds(Core::System& system, s64& out_time_s) {
-    if (const auto det = Core::Det::WallSeconds(system)) {
-        out_time_s = *det;
-        R_SUCCEED();
-    }
     out_time_s = std::chrono::duration_cast<std::chrono::seconds>(
                      std::chrono::system_clock::now().time_since_epoch())
                      .count();
@@ -1782,11 +1777,6 @@ TimeWorker::TimeWorker(Core::System& system, StandardSteadyClockResource& steady
         "Time::SteadyClockEvent",
         [this](s64 time,
                std::chrono::nanoseconds ns_late) -> std::optional<std::chrono::nanoseconds> {
-            if (Core::Det::WallSeconds(m_system)) {
-                m_steady_clock_resource.UpdateTime();
-                m_time_m->SetStandardSteadyClockBaseTime(m_steady_clock_resource.GetTime());
-                return std::nullopt;
-            }
             m_timer_steady_clock->Signal(m_system.Kernel());
             return std::nullopt;
         });

@@ -17,7 +17,6 @@
 #include "common/settings.h"
 #include "common/switches.h"
 #include "core/core.h"
-#include "core/det_mode.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/control.h"
@@ -299,8 +298,7 @@ bool Puller::PollAcquire(DmaPusher& dma_pusher) {
                              : Settings::IsGPUFenceBehaviorBalanced() ||
                                    Settings::IsGPUFenceBehaviorAccurate();
     if (const auto now = std::chrono::steady_clock::now();
-        delayed && (Core::Det::ModeActive() ||
-                    now - pending_acquire->last_fences >= std::chrono::milliseconds{1})) {
+        delayed && now - pending_acquire->last_fences >= std::chrono::milliseconds{1}) {
         pending_acquire->last_fences = now;
         ReleaseFences(dma_pusher);
         if (Nx2SemaphoreWaiters::Get().Latched(this) ||

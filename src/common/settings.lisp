@@ -288,13 +288,6 @@
   :specialization ("Default")
   :save nil)
 
-(defswitchable "use_multi_core" :type "bool"
-  :text "Multicore CPU Emulation"
-  :tooltip "This option increases CPU emulation thread use from 1 to the maximum of 4.
-This is mainly a debug option and shouldn't be disabled."
-  :default t
-  :category "Core")
-
 (defswitchable "memory_layout_mode" :type "MemoryLayout"
   :text "Memory Layout"
   :tooltip "Increases the amount of emulated RAM.
@@ -391,25 +384,6 @@ Weaker CPUs may see reduced performance, and certain games may behave improperly
   :specialization ("Default")
   :save t
   :runtime-modifiable t)
-
-(defswitchable "use_custom_cpu_ticks" :type "bool"
-  :default nil
-  :category "Cpu"
-  :specialization ("Paired")
-  :save t
-  :runtime-modifiable t)
-
-(defswitchable "cpu_ticks" :type "u32"
-  :text "Custom CPU Ticks"
-  :tooltip "Set a custom value of CPU ticks. Higher values can increase performance, but may cause deadlocks. A range of 77-21000 is recommended."
-  :ranged t
-  :default 16000
-  :min 77 :max 65535
-  :category "Cpu"
-  :specialization ("Countable")
-  :save t
-  :runtime-modifiable t
-  :paired "use_custom_cpu_ticks")
 
 (defswitchable "prefer_3d_vcache" :type "bool"
   :text "Pin Emulation Threads to 3D V-Cache CCD"
@@ -1809,15 +1783,10 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_DEBUG_SERVER" :type string :category Diagnostics)
 (defswitch "EDEN_NX2_DEBUG_WRITE" :type toggle :category Diagnostics :default "0")
 (defswitch "EDEN_NX2_DEFER_ACQUIRE" :type toggle :category System)
-(defswitch "EDEN_NX2_DETERMINISTIC" :type toggle :category System)
-(defswitch "EDEN_NX2_DETERMINISTIC_GPU_US" :type integer :category Graphics)
-(defswitch "EDEN_NX2_DETERMINISTIC_REPLY_US" :type integer :category System)
-(defswitch "EDEN_NX2_DETERMINISTIC_STALL_MS" :type integer :category System)
 (defswitch "EDEN_NX2_DET_LOG" :type path :category Diagnostics)
 (defswitch "EDEN_NX2_DET_LOG_MEM" :type string :category Diagnostics)
 (defswitch "EDEN_NX2_DET_MEM_DUMP" :type string :category Diagnostics)
 (defswitch "EDEN_NX2_DET_TRACE" :type path :category Diagnostics)
-(defswitch "EDEN_NX2_DET_TRACE_HOST" :type toggle :category Diagnostics)
 (defswitch "EDEN_NX2_DET_TRACE_MAX" :type integer :category Diagnostics)
 (defswitch "EDEN_NX2_DET_TRACE_RANGE" :type integer :category Diagnostics)
 (defswitch "EDEN_NX2_DET_TRACE_SLICES" :type integer :category Diagnostics)

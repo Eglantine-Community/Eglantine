@@ -70,8 +70,7 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
         if (setting->Id() == Settings::values.cpu_backend.Id()) {
             row->SetSearchGroup(tr("CPU Backend"));
             backend_rows.push_back(row);
-        } else if (setting->Id() == Settings::values.cpu_ticks.Id() ||
-                   setting->Id() == Settings::values.prefer_3d_vcache.Id()) {
+        } else if (setting->Id() == Settings::values.prefer_3d_vcache.Id()) {
             row->SetSearchGroup(tr("General"));
             general_rows.push_back(row);
         }

@@ -134,7 +134,6 @@ class ExclusiveMonitor;
 class GPUDirtyMemoryManager;
 class PerfStats;
 class Reporter;
-class SpeedLimiter;
 
 struct PerfStatsResults;
 
@@ -269,9 +268,7 @@ public:
 
     [[nodiscard]] const Core::PerfStats& GetPerfStats() const;
 
-    [[nodiscard]] Core::SpeedLimiter& SpeedLimiter();
 
-    [[nodiscard]] const Core::SpeedLimiter& SpeedLimiter() const;
 
     [[nodiscard]] u64 GetApplicationProcessProgramID() const;
 
@@ -345,7 +342,6 @@ public:
 
     void RegisterHostThread();
 
-    [[nodiscard]] bool IsMulticore() const;
 
     [[nodiscard]] bool DebuggerEnabled() const;
 

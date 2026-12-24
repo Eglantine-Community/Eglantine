@@ -27,7 +27,6 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/core_timing.h"
-#include "core/det_mode.h"
 #include "core/cpu_manager.h"
 #include "core/hardware_properties.h"
 #include "core/hle/kernel/init/init_slab_setup.h"
@@ -62,7 +61,6 @@ struct ThreadLocalData {
     KThread* current_thread = nullptr;
     KThread* thread = nullptr;
     u8 host_thread_id = UINT8_MAX;
-    bool is_phantom_mode_for_singlecore = false;
     bool lock = false;
 };
 
@@ -75,10 +73,6 @@ struct KernelCore::Impl {
 
     explicit Impl(Core::System& system_, KernelCore& kernel_) : system{system_} {
         tls_data.lock = true;
-    }
-
-    void SetMulticore(bool is_multi) {
-        is_multicore = is_multi;
     }
 
     void Initialize(KernelCore& kernel) {
@@ -212,19 +206,7 @@ struct KernelCore::Impl {
         std::vector<std::unique_ptr<Service::ServerManager>> closing;
         {
             std::scoped_lock lk{server_lock};
-            if (is_shutting_down.load(std::memory_order_relaxed)) {
-                closing.swap(server_managers);
-            } else {
-                for (auto it = server_managers.begin(); it != server_managers.end();) {
-                    if (!(*it)->HasGuestWorkers()) {
-                        closing.push_back(std::move(*it));
-                        it = server_managers.erase(it);
-                    } else {
-                        (*it)->RequestStop();
-                        ++it;
-                    }
-                }
-            }
+            closing.swap(server_managers);
         }
         closing.clear();
     }
@@ -397,9 +379,7 @@ struct KernelCore::Impl {
 
     void RegisterCoreThread(std::size_t core_id) {
         ASSERT(core_id < Core::Hardware::NUM_CPU_CORES);
-        const auto this_id = SetHostThreadId(core_id);
-        if (!is_multicore)
-            single_core_thread_id = this_id;
+        SetHostThreadId(core_id);
     }
 
     void RegisterHostThread(KThread* existing_thread) {
@@ -407,18 +387,7 @@ struct KernelCore::Impl {
     }
 
     [[nodiscard]] u32 GetCurrentHostThreadID() {
-        auto const this_id = GetHostThreadId();
-        if (!is_multicore && single_core_thread_id == this_id)
-            return u32(system.GetCpuManager().CurrentCore());
-        return this_id;
-    }
-
-    bool IsPhantomModeForSingleCore() const {
-        return tls_data.is_phantom_mode_for_singlecore;
-    }
-    void SetIsPhantomModeForSingleCore(bool value) {
-        ASSERT(!is_multicore);
-        tls_data.is_phantom_mode_for_singlecore = value;
+        return GetHostThreadId();
     }
 
     bool IsShuttingDown() const {
@@ -784,9 +753,7 @@ struct KernelCore::Impl {
     std::array<KThread*, Core::Hardware::NUM_CPU_CORES> idle_threads{};
     std::array<std::optional<Kernel::KScheduler>, Core::Hardware::NUM_CPU_CORES> schedulers{};
 
-    bool is_multicore{};
     std::atomic_bool is_shutting_down{};
-    u32 single_core_thread_id{};
 
     std::array<u64, Core::Hardware::NUM_CPU_CORES> svc_ticks{};
 
@@ -799,10 +766,6 @@ thread_local ThreadLocalData KernelCore::Impl::tls_data{};
 
 KernelCore::KernelCore(Core::System& system) : impl{std::make_unique<Impl>(system, *this)} {}
 KernelCore::~KernelCore() = default;
-
-void KernelCore::SetMulticore(bool is_multicore) {
-    impl->SetMulticore(is_multicore);
-}
 
 void KernelCore::Initialize() {
     slab_heap_container = std::make_unique<SlabHeapContainer>();
@@ -1091,7 +1054,6 @@ static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process, std
 
     return std::jthread([&kernel, thread, thread_name_{std::move(thread_name)}, func_{std::move(func)}] {
         Common::SetCurrentThreadName(thread_name_.c_str());
-        Core::Det::SetThreadTag(thread_name_.c_str());
 
         kernel.RegisterHostThread(thread);
 
@@ -1293,10 +1255,6 @@ void KernelCore::ShutdownCores() {
         void(thread->Run(*this));
 }
 
-bool KernelCore::IsMulticore() const {
-    return impl->is_multicore;
-}
-
 bool KernelCore::IsShuttingDown() const {
     return impl->IsShuttingDown();
 }
@@ -1324,14 +1282,6 @@ const KWorkerTaskManager& KernelCore::WorkerTaskManager() const {
 
 const KMemoryLayout& KernelCore::MemoryLayout() const {
     return *impl->memory_layout;
-}
-
-bool KernelCore::IsPhantomModeForSingleCore() const {
-    return impl->IsPhantomModeForSingleCore();
-}
-
-void KernelCore::SetIsPhantomModeForSingleCore(bool value) {
-    impl->SetIsPhantomModeForSingleCore(value);
 }
 
 Core::System& KernelCore::System() {

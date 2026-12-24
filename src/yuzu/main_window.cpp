@@ -1851,7 +1851,6 @@ void MainWindow::InitializeWidgets() {
     message_label = ui->message_label;
     shader_building_label = ui->shader_building_label;
     res_scale_label = ui->res_scale_label;
-    emu_speed_label = ui->emu_speed_label;
     game_fps_label = ui->game_fps_label;
     session_timer_label = ui->session_timer_label;
     emu_frametime_label = ui->emu_frametime_label;
@@ -3655,7 +3654,6 @@ void MainWindow::OnEmulationStopped() {
     UpdateSessionTimer();
     shader_building_label->setVisible(false);
     res_scale_label->setVisible(false);
-    emu_speed_label->setVisible(false);
     game_fps_label->setVisible(false);
     emu_frametime_label->setVisible(false);
     renderer_status_button->setEnabled(!UISettings::values.has_broken_vulkan);
@@ -7293,14 +7291,6 @@ void MainWindow::UpdateStatusBar() {
     res_scale_label->setText(
         tr("Scale: %1x", "%1 is the resolution scaling factor").arg(res_scale));
 
-    if (Settings::values.use_speed_limit.GetValue()) {
-        emu_speed_label->setText(tr("Speed: %1% / %2%")
-                                     .arg(results.emulation_speed * 100.0, 0, 'f', 0)
-                                     .arg(Settings::SpeedLimit()));
-    } else {
-        emu_speed_label->setText(tr("Speed: %1%").arg(results.emulation_speed * 100.0, 0, 'f', 0));
-    }
-
     QString fpsText = tr("Game: %1 FPS").arg(std::round(results.average_game_fps), 0, 'f', 0);
     if (!m_fpsSuffix.isEmpty())
         fpsText = fpsText % QStringLiteral(" (%1)").arg(m_fpsSuffix);
@@ -7311,7 +7301,6 @@ void MainWindow::UpdateStatusBar() {
     emu_frametime_label->setText(tr("Frame: %1 ms").arg(results.frametime * 1000.0, 0, 'f', 2));
 
     res_scale_label->setVisible(true);
-    emu_speed_label->setVisible(!Settings::values.use_multi_core.GetValue());
     game_fps_label->setVisible(true);
     emu_frametime_label->setVisible(true);
     firmware_label->setVisible(false);

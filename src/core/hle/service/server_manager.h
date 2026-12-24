@@ -61,7 +61,6 @@ public:
     void SetDeferralCancelHandler(DeferralCancelHandler&& handler);
 
     Result LoopProcess();
-    bool HasGuestWorkers();
     void RequestStop();
     void StartAdditionalHostThreads(const char* name, size_t num_threads);
 
@@ -72,7 +71,6 @@ public:
 
     static void RunServer(std::unique_ptr<ServerManager>&& server);
     static u64 LoopsStarted();
-    static void SetThreadStartSignal(std::shared_ptr<Common::Event> signal);
 
 private:
     void LinkToDeferredList(MultiWaitHolder* holder);
@@ -116,8 +114,6 @@ private:
     bool m_host_process_known{};
     std::stop_source m_stop_source{};
     std::atomic<bool> m_loop_started{false};
-    bool m_host_served{};
-    size_t m_guest_workers{};
 };
 
 }

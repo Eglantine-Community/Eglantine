@@ -600,8 +600,6 @@ bool ScarletNxProcess::CanRun(System& system, const Kernel::KProcess& process) {
     };
     if (!process.IsApplication())
         return unsupported("only runs the application process");
-    if (!system.Kernel().IsMulticore())
-        return unsupported("requires multicore emulation");
     if (system.DebuggerEnabled())
         LOG_WARNING(Core_ARM, "ScarletNX cannot single step or set breakpoints");
     const auto& buffer = system.DeviceMemory().buffer;

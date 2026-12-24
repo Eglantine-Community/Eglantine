@@ -611,10 +611,6 @@ PresentPaceInputs PaceInputsFor(Call& c, s32 present_interval) {
 
 void PacePresent(Call& c, const PresentPaceInputs& pace) {
     const PacePlan plan = PlanPresentPacing(pace);
-    if (plan.mode == PaceMode::SpeedLimiter) {
-        c.system->SpeedLimiter().DoSpeedLimiting(c.system->CoreTiming().GetGlobalTimeUs());
-        return;
-    }
     if (plan.mode == PaceMode::None) {
         return;
     }

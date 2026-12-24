@@ -347,37 +347,23 @@ Conductor::Conductor(Core::System& system, Container& container, DisplayList& di
         m_vsync_managers.insert({display.GetId(), VsyncManager{}});
     });
 
-    if (system.IsMulticore()) {
-        m_event = Core::Timing::CreateEvent(
-            "ScreenComposition",
-            [this](s64 time,
-                   std::chrono::nanoseconds ns_late) -> std::optional<std::chrono::nanoseconds> {
-                m_signal.Set();
-                return std::chrono::nanoseconds(this->GetNextTicks());
-            });
+    m_event = Core::Timing::CreateEvent(
+        "ScreenComposition",
+        [this](s64 time,
+               std::chrono::nanoseconds ns_late) -> std::optional<std::chrono::nanoseconds> {
+            m_signal.Set();
+            return std::chrono::nanoseconds(this->GetNextTicks());
+        });
 
-        system.CoreTiming().ScheduleLoopingEvent(FrameNs, FrameNs, m_event);
-        m_thread = std::jthread([this](std::stop_token token) { this->VsyncThread(token); });
-    } else {
-        m_event = Core::Timing::CreateEvent(
-            "ScreenComposition",
-            [this](s64 time,
-                   std::chrono::nanoseconds ns_late) -> std::optional<std::chrono::nanoseconds> {
-                this->ProcessVsync();
-                return std::chrono::nanoseconds(this->GetNextTicks());
-            });
-
-        system.CoreTiming().ScheduleLoopingEvent(FrameNs, FrameNs, m_event);
-    }
+    system.CoreTiming().ScheduleLoopingEvent(FrameNs, FrameNs, m_event);
+    m_thread = std::jthread([this](std::stop_token token) { this->VsyncThread(token); });
 }
 
 Conductor::~Conductor() {
     m_system.CoreTiming().UnscheduleEvent(m_event);
 
-    if (m_system.IsMulticore()) {
-        m_thread.request_stop();
-        m_signal.Set();
-    }
+    m_thread.request_stop();
+    m_signal.Set();
 }
 
 void Conductor::LinkVsyncEvent(u64 display_id, Event* event) {
@@ -421,12 +407,10 @@ void Conductor::VsyncThread(std::stop_token token) {
 s64 Conductor::GetNextTicks() const {
     const auto& settings = Settings::values;
     auto speed_scale = 1.f;
-    if (settings.use_multi_core.GetValue()) {
-        if (settings.use_speed_limit.GetValue()) {
-            speed_scale = 100.f / Settings::SpeedLimit();
-        } else {
-            speed_scale = 0.01f;
-        }
+    if (settings.use_speed_limit.GetValue()) {
+        speed_scale = 100.f / Settings::SpeedLimit();
+    } else {
+        speed_scale = 0.01f;
     }
 
     speed_scale /= m_compose_speed_scale;
@@ -443,12 +427,10 @@ s64 Conductor::GetFramePeriodNs() const {
     const auto& settings = Settings::values;
     f32 speed_scale = 1.f;
     bool unlocked = false;
-    if (settings.use_multi_core.GetValue()) {
-        if (settings.use_speed_limit.GetValue()) {
-            speed_scale = 100.f / Settings::SpeedLimit();
-        } else {
-            unlocked = true;
-        }
+    if (settings.use_speed_limit.GetValue()) {
+        speed_scale = 100.f / Settings::SpeedLimit();
+    } else {
+        unlocked = true;
     }
     speed_scale /= m_compose_speed_scale;
 

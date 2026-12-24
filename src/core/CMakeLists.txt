@@ -26,8 +26,6 @@ add_library(core STATIC
     core_timing.h
     cpu_manager.cpp
     cpu_manager.h
-    det_mode.cpp
-    det_mode.h
     launch_params.cpp
     launch_params.h
     savestate/core_timing_state.cpp

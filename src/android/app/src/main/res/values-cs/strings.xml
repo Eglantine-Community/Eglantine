@@ -412,9 +412,6 @@
     <string name="use_custom_rtc_description">Umožňuje nastavit vlastní hodiny reálného času nezávisle na systému.</string>
     <string name="set_custom_rtc">Nastavit vlastní RTC</string>
 
-    <string name="custom_cpu_ticks">Vlastní hodnota CPU cyků</string>
-    <string name="custom_cpu_ticks_description">Nastavte vlastní hodnotu cyklů CPU. Vyšší hodnoty mohou zvýšit výkon, ale mohou také způsobit zamrznutí hry. Doporučený rozsah hodnot je 77–21000.</string>
-    <string name="cpu_ticks">Cykly</string>
     <string name="memory_layout">Rozvržení paměti</string>
     <string name="memory_layout_description">(EXPERIMENTÁLNÍ) Změní rozvržení emulované paměti. Toto nastavení nezvyšuje výkon, ale může pomoci hrám, které běží ve vysokém rozlišení s pomoci modů. Nepoužívejte na telefonech s 8 GB RAM a méně. Funguje pouze na backendu Dynarmic (JIT).</string>
 

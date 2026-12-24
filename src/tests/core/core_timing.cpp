@@ -13,7 +13,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
+#include "common/cpu_features.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -39,7 +41,6 @@ struct ScopeInit final {
         callbacks_ran_flags.reset();
         delays.fill(0);
         expected_callback = 0;
-        core_timing.SetMulticore(true);
         core_timing.Initialize([]() {});
     }
 
@@ -160,20 +161,20 @@ TEST_CASE("CoreTiming keeps the Switch 2 guest counter independent of CPU clock"
 
     Settings::values.sync_core_speed.SetValue(false);
     Core::Timing::CoreTiming timing;
-    timing.SetMulticore(false);
 
     for (const bool switch2 : {true, false}) {
         Settings::SetCurrentProgramIsSwitch2(switch2);
-        for (const u64 step : {1'000'000, 123'456}) {
-            timing.AddTicks(step);
-            Settings::values.cpu_clock.SetValue(Settings::CpuClock::Normal);
-            const u64 normal = timing.GetClockTicks();
-            REQUIRE(normal > 0);
-
-            Settings::values.cpu_clock.SetValue(Settings::CpuClock::Boost);
-            CHECK(timing.GetClockTicks() == (switch2 ? normal : normal * 1734 / 1020));
-            Settings::values.cpu_clock.SetValue(Settings::CpuClock::Overclock);
-            CHECK(timing.GetClockTicks() == (switch2 ? normal : normal * 2040 / 1020));
+        for (const auto& [clock, mhz] :
+             {std::pair{Settings::CpuClock::Normal, u64{1020}},
+              std::pair{Settings::CpuClock::Boost, u64{1734}},
+              std::pair{Settings::CpuClock::Overclock, u64{2040}}}) {
+            const u64 scale = switch2 ? 1020 : mhz;
+            Settings::values.cpu_clock.SetValue(clock);
+            const u64 before = Common::g_wall_clock.GetCNTPCT();
+            const u64 ticks = timing.GetClockTicks();
+            const u64 after = Common::g_wall_clock.GetCNTPCT();
+            CHECK(ticks >= before * scale / 1020);
+            CHECK(ticks <= after * scale / 1020);
         }
     }
 }
