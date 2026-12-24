@@ -10,6 +10,7 @@
 #include "yuzu/quick_start.h"
 
 class QCloseEvent;
+class QEvent;
 class QQuickWidget;
 class QuickStartModel;
 class SettingsTheme;
@@ -28,6 +29,7 @@ public slots:
     void reject() override;
 
 protected:
+    void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:

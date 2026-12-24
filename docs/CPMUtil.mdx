@@ -331,13 +331,13 @@ From here, calling `find_package(OpenSSL)` will use the bundled OpenSSL.
 
 If you'd like to use customized Qt builds, CPMUtil provides a convenience function that allows you to add Qt builds. This usage and setup is subject to change.
 
-See [crueter-ci/Qt](https://github.com/crueter-ci/Qt) for an example of how one might build customized Qt. To add a Qt build to your project, use `AddQt(<repository> <version>)`, e.g.:
+See [crueter-ci/Qt](https://github.com/crueter-ci/Qt) for an example of how one might build customized Qt. To add a Qt build to your project, use `AddQt(<repository> <version> [<artifact-version>])`. The optional third argument selects the asset version when the release tag differs, e.g.:
 
 ```cmake
-AddQt(Eden-CI/Qt 6.11.1)
+AddQt(crueter-ci/Qt v6.9.3 6.9.3)
 ```
 
-Then, call `find_package(Qt6 ...)` and it will pull Qt from your downloaded source.
+Then, call `find_package(Qt6 ...)` and it will pull Qt from your downloaded source. `AddQt` clears cached Qt directory variables before finding the new package, so reconfiguring an existing build tree after a package change does not keep the previous Qt.
 
 ## Addendum: Package-Specific Overrides
 

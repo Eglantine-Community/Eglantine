@@ -24,6 +24,7 @@
 
 #include "common/fs/path_util.h"
 #include "qt_common/config/uisettings.h"
+#include "yuzu/configuration/settings_theme.h"
 #include "yuzu/util/title_bar.h"
 #include "yuzu/util/window_decoration.h"
 
@@ -198,6 +199,21 @@ void TitleBarUiTest::titleBarRendersInEveryTheme() {
                            .arg(grab.width())
                            .arg(grab.height()));
     }
+}
+
+void TitleBarUiTest::titleBarThemeFollowsPaletteChange() {
+    auto fixture = MakeWindow();
+    auto* theme = fixture->title_bar->findChild<SettingsTheme*>();
+    QVERIFY(theme != nullptr);
+
+    ApplyTheme("default_light");
+    QCoreApplication::processEvents();
+    QCOMPARE(theme->window(), qApp->palette().color(QPalette::Window));
+
+    ApplyTheme("default_dark");
+    QCoreApplication::processEvents();
+    QCOMPARE(theme->window(), qApp->palette().color(QPalette::Window));
+    QVERIFY(theme->isDark());
 }
 
 void TitleBarUiTest::dialogGetsCustomDecoration() {
