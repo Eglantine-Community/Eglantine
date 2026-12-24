@@ -5768,3 +5768,96 @@ TEST_CASE("NVN tracked textures upload straight from imported guest memory",
     CHECK(context.Stats().untile_gpu_direct == direct + 2);
     CHECK(context.Stats().ops_failed == 0);
 }
+
+TEST_CASE("nvn save state: GPU-only pool bytes, textures and mappings move to a new context",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 GPU_POOL = 5;
+    constexpr u64 VIRTUAL_POOL = 6;
+    constexpr u64 GPU_VA = 0x3000'0000;
+    constexpr u64 VIRTUAL_VA = 0x7D00'0000'0000'0000ULL;
+    constexpr u32 SIZE = 64;
+    struct Block {
+        VC::GpuContentHeader header;
+        std::vector<u8> bytes;
+    };
+    std::vector<Block> blocks;
+    std::vector<VC::VirtualPoolMapping> mappings;
+    VC::GpuContentStats stats;
+    const auto create_pools = [](Rig& rig) {
+        rig.memory.Add(GPU_VA, 1_MiB);
+        rig.context.CreatePool({.serial = GPU_POOL, .guest_address = GPU_VA, .size = 1_MiB,
+                                .flags = POOL_CPU_NO_ACCESS});
+        rig.context.CreatePool({.serial = VIRTUAL_POOL, .guest_address = VIRTUAL_VA, .size = 4_MiB,
+                                .flags = POOL_VIRTUAL});
+    };
+    const auto create_textures = [](Rig& rig) {
+        rig.context.CreateTexture(
+            MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, SIZE, SIZE));
+        rig.context.CreateTexture(MakeTexture(11, GPU_POOL, 0x40000, NVN_FORMAT_RGBA8, SIZE, SIZE));
+    };
+    const auto copy_buffer = [](Rig& rig, u64 src, u64 dst) {
+        std::vector<u64> list;
+        VC::CopyBufferToBufferPayload copy{};
+        copy.src = src;
+        copy.dst = dst;
+        copy.size = 0x200;
+        Push(list, VC::Op::CopyBufferToBuffer, copy);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+    std::vector<u8> pattern(0x200);
+    for (size_t i = 0; i < pattern.size(); ++i) {
+        pattern[i] = static_cast<u8>(i * 7 + 3);
+    }
+    {
+        Rig rig{*vulkan, true};
+        create_pools(rig);
+        create_textures(rig);
+        rig.context.MapVirtual(VIRTUAL_POOL, {{0x10000, GPU_POOL, 0x20000, 0x10000}});
+        std::memcpy(rig.readback, pattern.data(), pattern.size());
+        copy_buffer(rig, Rig::BUFFER_POOL_VA, GPU_VA + 0x20100);
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, ClearColor(10, SIZE, SIZE, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+        Push(list, VC::Op::ClearTexture, ClearColor(11, SIZE, SIZE, 0.0f, 0.0f, 1.0f, 1.0f), 0xF);
+        Run(rig.context, rig.seq, std::move(list));
+        REQUIRE(rig.context.CaptureVirtualMappings(mappings));
+        REQUIRE(rig.context.CaptureGpuContents(
+            [&](const VC::GpuContentHeader& header, std::span<const u8> bytes) {
+                blocks.push_back({header, {bytes.begin(), bytes.end()}});
+                return true;
+            },
+            stats));
+        CHECK(AllTexels(rig.Read(10, SIZE, SIZE), 255, 0, 0, 255));
+        CHECK_FALSE(rig.context.CaptureGpuContents(
+            [](const VC::GpuContentHeader&, std::span<const u8>) { return false; }, stats));
+    }
+    REQUIRE(mappings.size() == 1);
+    REQUIRE(blocks.size() == 3);
+    REQUIRE(blocks[0].header.kind == VC::GpuContentKind::PoolPages);
+
+    Rig fresh{*vulkan, true};
+    create_pools(fresh);
+    fresh.context.MapVirtual(VIRTUAL_POOL, {mappings[0].mapping});
+    create_textures(fresh);
+    std::string reason;
+    for (const Block& block : blocks) {
+        INFO(reason);
+        REQUIRE(fresh.context.RestoreGpuContents(block.header, block.bytes, reason));
+    }
+    CHECK(AllTexels(fresh.Read(10, SIZE, SIZE), 255, 0, 0, 255));
+    CHECK(AllTexels(fresh.Read(11, SIZE, SIZE), 0, 0, 255, 255));
+    copy_buffer(fresh, VIRTUAL_VA + 0x10100, Rig::BUFFER_POOL_VA);
+    CHECK(std::memcmp(fresh.readback, pattern.data(), pattern.size()) == 0);
+
+    Block wrong = blocks[1];
+    wrong.header.serial = 99;
+    CHECK_FALSE(fresh.context.RestoreGpuContents(wrong.header, wrong.bytes, reason));
+    CHECK_FALSE(reason.empty());
+    wrong = blocks[1];
+    wrong.bytes.pop_back();
+    CHECK_FALSE(fresh.context.RestoreGpuContents(wrong.header, wrong.bytes, reason));
+    CHECK(fresh.context.Stats().ops_failed == 0);
+}

@@ -258,6 +258,11 @@ public:
     void NotifyEventCpu(u64 address, VideoCommon::Nvn::EventCpuChange change, u32 value) override;
     bool FlushTextureToGuest(u64 texture_serial) override;
     bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) override;
+    bool CaptureVirtualMappings(std::vector<VideoCommon::Nvn::VirtualPoolMapping>& out) override;
+    bool CaptureGpuContents(const VideoCommon::Nvn::GpuContentEmit& emit,
+                            VideoCommon::Nvn::GpuContentStats& stats) override;
+    bool RestoreGpuContents(const VideoCommon::Nvn::GpuContentHeader& header,
+                            std::span<const u8> bytes, std::string& reason) override;
     bool Wait(u64 seq, std::chrono::nanoseconds timeout) override;
     void SetCompletionCallback(std::function<void(u64 seq)> callback) override;
     void RequestQueueFinish(u64 seq, u64 predecessor) override;
@@ -281,6 +286,7 @@ public:
     struct Impl;
 
 private:
+    bool RunSaveStateJob(std::function<bool()> run);
     std::unique_ptr<Impl> impl;
 };
 

@@ -1164,6 +1164,16 @@ void Context::Impl::Dispatch(Command& command) {
                 impl.syncs[c.serial] = SyncPoint{VK_NULL_HANDLE, 0, ~u32{0}};
             }
         }
+        void operator()(CmdSaveStateJob& c) const {
+            u32 expected = SaveStateJob::Queued;
+            if (!c.job->state.compare_exchange_strong(expected, SaveStateJob::Running)) {
+                return;
+            }
+            SCOPE_EXIT {
+                c.job->done.set_value();
+            };
+            c.job->ok = c.job->run();
+        }
     };
     const auto begin = std::chrono::steady_clock::now();
     std::visit(Visitor{*this}, command);
@@ -2665,7 +2675,7 @@ std::string Context::DescribeState() const {
     static constexpr const char* names[] = {"pool",    "texture", "sampler",  "program",
                                             "destroy", "submit",  "present",  "title",
                                             "mapvirt", "cpuwrite", "texwrit", "flushtex",
-                                            "eventcpu", "holders", "sync"};
+                                            "eventcpu", "holders", "sync", "savestate"};
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,

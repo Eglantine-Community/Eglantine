@@ -94,6 +94,11 @@ struct Snapshot {
         std::span<const u8> compressed;
     };
     std::vector<ListChunk> list_chunks;
+    struct GpuContent {
+        VideoCommon::Nvn::GpuContentHeader header;
+        ListChunk chunk;
+    };
+    std::vector<GpuContent> gpu_contents;
 };
 
 constexpr u64 ListChunkBytes = u64{64} << 20;
@@ -161,6 +166,10 @@ void DoRecorder(Archive& ar, RecorderSaveState& r, u32 version) {
         ar.Do(r.slab_generations);
         ar.Do(r.lru_clock);
         ar.Do(r.presents_stat);
+    }
+    if (version >= 4) {
+        ar.Do(r.virtual_mappings);
+        r.gpu_contents = true;
     }
     ar.Do(r.memory_pools);
     ar.Do(r.texture_pools);
@@ -285,6 +294,126 @@ void ReadLists(Archive& ar, Snapshot& s) {
         const std::span<const u8> compressed = ar.ReadSpan(static_cast<size_t>(size));
         s.list_chunks.push_back({raw_size, compressed});
     }
+}
+
+Result WriteGpuContents(Archive& ar, VideoCommon::Nvn::Recorder& recorder) {
+    const auto start = std::chrono::steady_clock::now();
+    u64 raw_bytes = 0;
+    u64 compressed_bytes = 0;
+    VideoCommon::Nvn::GpuContentStats stats;
+    const bool captured = recorder.CaptureGpuContents(
+        [&](const VideoCommon::Nvn::GpuContentHeader& header, std::span<const u8> raw) {
+            const std::vector<u8> compressed = Common::Compression::CompressDataZSTD(
+                raw.data(), raw.size(), ListCompressionLevel);
+            if (compressed.empty()) {
+                return false;
+            }
+            u8 marker = 1;
+            auto saved_header = header;
+            u64 raw_size = raw.size();
+            u64 size = compressed.size();
+            ar.Do(marker);
+            ar.Do(saved_header);
+            ar.Do(raw_size);
+            ar.Do(size);
+            ar.WriteSpan(compressed);
+            raw_bytes += raw_size;
+            compressed_bytes += size;
+            return ar.Ok();
+        },
+        stats);
+    u8 end = 0;
+    ar.Do(end);
+    if (!captured) {
+        LOG_ERROR(Core, "Save state: NVNH could not read the GPU-only memory back");
+        return Result::Unsupported;
+    }
+    LOG_INFO(Core,
+             "Save state: NVNH GPU contents: {} CPU-no-access pools ({} MiB, {} KiB differ from "
+             "guest memory), {} textures ({} MiB); {} MiB raw, {} MiB compressed, {} ms",
+             stats.pools, stats.pool_bytes >> 20, stats.pool_bytes_changed >> 10, stats.textures,
+             stats.texture_bytes >> 20, raw_bytes >> 20, compressed_bytes >> 20,
+             std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now() - start)
+                 .count());
+    if (stats.skipped_sparse + stats.skipped_multisampled + stats.skipped_large +
+            stats.skipped_unreferenced !=
+        0) {
+        LOG_WARNING(Core,
+                    "Save state: NVNH GPU-written textures not saved: {} sparse, {} multisampled, "
+                    "{} too large, {} the game destroyed (it may recreate them over the same "
+                    "memory)",
+                    stats.skipped_sparse, stats.skipped_multisampled, stats.skipped_large,
+                    stats.skipped_unreferenced);
+    }
+    return ar.Ok() ? Result::Success : Result::Corrupt;
+}
+
+void ReadGpuContents(Archive& ar, Snapshot& s) {
+    for (;;) {
+        u8 marker = 0;
+        ar.Do(marker);
+        if (!ar.Ok() || marker == 0) {
+            return;
+        }
+        if (marker != 1) {
+            ar.Fail("NVNH: bad GPU content marker");
+            return;
+        }
+        Snapshot::GpuContent content{};
+        u64 size = 0;
+        ar.Do(content.header);
+        ar.Do(content.chunk.raw_size);
+        ar.Do(size);
+        if (!ar.Ok() || size > ar.Remaining() ||
+            content.chunk.raw_size > VideoCommon::Nvn::MAX_GPU_CONTENT_BYTES) {
+            ar.Fail("NVNH: GPU content exceeds the remaining data or the size limit");
+            return;
+        }
+        content.chunk.compressed = ar.ReadSpan(static_cast<size_t>(size));
+        s.gpu_contents.push_back(content);
+    }
+}
+
+Result ValidateGpuContents(const Snapshot& s) {
+    for (const Snapshot::GpuContent& content : s.gpu_contents) {
+        const auto raw = Common::Compression::TryDecompressDataZSTD(
+            content.chunk.compressed, static_cast<size_t>(content.chunk.raw_size));
+        if (!raw || raw->size() != content.chunk.raw_size) {
+            LOG_ERROR(Core, "Save state: NVNH GPU contents of {:#x} are corrupt",
+                      content.header.serial);
+            return Result::Corrupt;
+        }
+        if (const std::string problem =
+                VideoCommon::Nvn::CheckGpuContent(s.recorder, content.header, *raw);
+            !problem.empty()) {
+            LOG_ERROR(Core, "Save state: NVNH {}", problem);
+            return Result::Corrupt;
+        }
+    }
+    return Result::Success;
+}
+
+void RestoreGpuContents(const Snapshot& s, VideoCommon::Nvn::Recorder& recorder) {
+    const auto start = std::chrono::steady_clock::now();
+    u64 restored = 0;
+    u64 failed = 0;
+    std::vector<u8> raw;
+    for (const Snapshot::GpuContent& content : s.gpu_contents) {
+        raw.resize(static_cast<size_t>(content.chunk.raw_size));
+        std::string reason = "decompression failed";
+        if (Common::Compression::DecompressDataZSTD(content.chunk.compressed, raw) == raw.size() &&
+            recorder.RestoreGpuContents(content.header, raw, reason)) {
+            ++restored;
+        } else if (++failed <= 16) {
+            LOG_WARNING(Core, "Save state: NVNH GPU contents not restored: {}", reason);
+        }
+    }
+    LOG_INFO(Core, "Save state: NVNH restored {} GPU content blocks ({} failed) in {} ms", restored,
+             failed,
+             std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now() - start)
+                 .count());
 }
 
 void CaptureHost(Snapshot& s) {
@@ -687,6 +816,9 @@ Result LoadFresh(Core::System& system, const Snapshot& s, u32 version, const Loa
         if (const Result lists = ValidateListChunks(s, raw, compressed); lists != Result::Success) {
             return lists;
         }
+        if (const Result contents = ValidateGpuContents(s); contents != Result::Success) {
+            return contents;
+        }
         LOG_INFO(Core,
                  "Save state: NVNH fresh-boot load: {} thunk slots, {} recorder objects, {} "
                  "recorded lists in {} chunks ({} MiB, {} MiB compressed) to rebuild",
@@ -724,11 +856,15 @@ Result LoadFresh(Core::System& system, const Snapshot& s, u32 version, const Loa
     RestoreHdrRequest(system, runtime, s);
     LOG_INFO(Core, "Save state: NVNH fresh-boot load: {} thunk slots, {} windows; recorder: {}",
              s.slots.size(), s.windows.size(), summary);
-    LOG_WARNING(Core,
+    if (version >= 4) {
+        RestoreGpuContents(s, recorder);
+    } else {
+        LOG_WARNING(Core,
                 "Save state: NVNH fresh-boot load: Vulkan images are not saved, so textures the "
                 "GPU wrote (render targets, depth buffers, compute outputs) start from the bytes "
                 "guest memory holds; what the game redraws every frame is right after a frame or "
                 "two, a texture it rendered once and only samples since stays wrong");
+    }
     if (s.dlss_next_network_handle > 1) {
         LOG_INFO(Core, "Save state: NVNH DLSS networks restart their history (next handle {})",
                  s.dlss_next_network_handle);
@@ -847,20 +983,23 @@ Result Save(Core::System& system, Archive& ar) {
                   s.recorder.next_seq, s.recorder.completed_seq);
         return Result::Unsupported;
     }
-    const u64 virtual_pools = CountVirtualPools(s.recorder);
-    const u64 virtual_table_pools = static_cast<u64>(std::ranges::count_if(
-        s.pool_table, [](const auto& pool) { return (pool.flags & VirtualPoolFlag) != 0; }));
-    if (virtual_pools != 0 || virtual_table_pools != 0) {
-        LOG_ERROR(Core,
-                  "Save state: NVNH {} virtual memory pools are not supported (their MapVirtual "
-                  "mappings are not saved)",
-                  std::max(virtual_pools, virtual_table_pools));
+    if (s.recorder.capture_failed) {
+        LOG_ERROR(Core, "Save state: NVNH could not read the mappings of {} virtual memory pools",
+                  CountVirtualPools(s.recorder));
+        return Result::Unsupported;
+    }
+    if (const std::string mappings = VideoCommon::Nvn::CheckVirtualMappings(s.recorder);
+        !mappings.empty()) {
+        LOG_ERROR(Core, "Save state: NVNH {}", mappings);
         return Result::Unsupported;
     }
     s.dlss_next_network_handle = Core::NvnHle::Hle::NextDlssNetworkHandle();
     Serialize(ar, s, Version);
     if (const Result lists = WriteLists(ar, *recorder); lists != Result::Success) {
         return lists;
+    }
+    if (const Result contents = WriteGpuContents(ar, *recorder); contents != Result::Success) {
+        return contents;
     }
     u64 words = 0;
     const u64 recording = CountRecording(s.recorder, words);
@@ -874,13 +1013,6 @@ Result Save(Core::System& system, Archive& ar) {
                  std::ranges::count_if(s.recorder.sampler_table, [](u64 v) { return v != 0; }),
              s.recorder.command_buffers.size(), recording, words, s.recorder.next_seq,
              s.recorder.lists, s.recorder.synthetic_lists);
-    if (const u64 gpu_only = CountCpuNoAccessPools(s.recorder); gpu_only != 0) {
-        LOG_WARNING(Core,
-                    "Save state: NVNH {} CPU-no-access pools and the GPU-written images hold data "
-                    "only the GPU has; it is not saved (a same-boot load keeps the GPU's current "
-                    "contents, a fresh-boot load of this state is refused)",
-                    gpu_only);
-    }
     return ar.Ok() ? Result::Success : Result::Corrupt;
 }
 
@@ -889,6 +1021,9 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     Serialize(ar, s, version);
     if (version >= 3) {
         ReadLists(ar, s);
+    }
+    if (version >= 4) {
+        ReadGpuContents(ar, s);
     }
     if (!ar.Ok()) {
         return Result::Corrupt;
@@ -954,8 +1089,14 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         const auto is_virtual = [](const auto& pool) {
             return (pool.flags & VirtualPoolFlag) != 0;
         };
-        if (CountVirtualPools(s.recorder) != 0 || std::ranges::any_of(s.pool_table, is_virtual) ||
-            std::ranges::any_of(live_pool_table, is_virtual)) {
+        if (const std::string mappings = VideoCommon::Nvn::CheckVirtualMappings(s.recorder);
+            !mappings.empty()) {
+            LOG_ERROR(Core, "Save state: NVNH {}", mappings);
+            return Result::Corrupt;
+        }
+        if (version < 4 &&
+            (CountVirtualPools(s.recorder) != 0 || std::ranges::any_of(s.pool_table, is_virtual) ||
+             std::ranges::any_of(live_pool_table, is_virtual))) {
             LOG_ERROR(Core, "Save state: NVNH virtual memory pools are not supported (their "
                             "MapVirtual mappings are not saved)");
             return Result::Unsupported;
@@ -1024,7 +1165,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     if (const u64 gpu_only = CountCpuNoAccessPools(s.recorder); gpu_only != 0) {
         LOG_WARNING(Core,
                     "Save state: NVNH {} CPU-no-access pools and the GPU-written images keep "
-                    "their current contents (not saved)",
+                    "their current contents (only a fresh-boot load restores them)",
                     gpu_only);
     }
     return Result::Success;

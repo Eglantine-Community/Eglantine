@@ -258,6 +258,38 @@ bool Context::Impl::PoolWrittenSince(const Pool& pool, u64 offset, u64 size, u32
     return false;
 }
 
+void Context::Impl::ArmGpuTakeover(Storage& s) {
+    s.gpu_guest_sig = 0;
+    s.gpu_guest_sig_valid = false;
+    s.gpu_takeover_armed = false;
+    const auto pool_it = pools.find(s.pool_serial);
+    if (pool_it != pools.end() && pool_it->second) {
+        Pool& pool = *pool_it->second;
+        if ((pool.flags & PoolFlag::CpuNoAccess) == 0 && !pool.IsVirtual() &&
+            s.pool_offset < pool.size) {
+            const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
+            if (size != 0) {
+                Common::ScratchBuffer<u8> scratch;
+                if (const u8* const data = GuestBytes(pool, s.pool_offset, size, scratch)) {
+                    s.gpu_guest_sig = SampleGuestBytes(data, size, mario_kart_world);
+                    s.gpu_guest_sig_valid = true;
+                }
+                VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+                if (pool.takeover_track == 0 && !pool.takeover_track_tried) {
+                    pool.takeover_track_tried = true;
+                    if (memory != nullptr) {
+                        pool.takeover_track = memory->Track(pool.address, pool.size);
+                    }
+                }
+                if (pool.takeover_track != 0 && memory != nullptr) {
+                    memory->Arm(pool.takeover_track, pool.address + s.pool_offset, size);
+                    s.gpu_takeover_armed = true;
+                }
+            }
+        }
+    }
+}
+
 bool Context::Impl::SettleLinearWriteback(Storage& s) {
     if (s.linear_writeback_seq == 0) {
         return true;
@@ -268,35 +300,7 @@ bool Context::Impl::SettleLinearWriteback(Storage& s) {
     s.linear_writeback_seq = 0;
     s.watch_valid = false;
     if (s.origin == StorageOrigin::Gpu) {
-        s.gpu_guest_sig = 0;
-        s.gpu_guest_sig_valid = false;
-        s.gpu_takeover_armed = false;
-        const auto pool_it = pools.find(s.pool_serial);
-        if (pool_it != pools.end() && pool_it->second) {
-            Pool& pool = *pool_it->second;
-            if ((pool.flags & PoolFlag::CpuNoAccess) == 0 && !pool.IsVirtual() &&
-                s.pool_offset < pool.size) {
-                const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
-                if (size != 0) {
-                    Common::ScratchBuffer<u8> scratch;
-                    if (const u8* const data = GuestBytes(pool, s.pool_offset, size, scratch)) {
-                        s.gpu_guest_sig = SampleGuestBytes(data, size, mario_kart_world);
-                        s.gpu_guest_sig_valid = true;
-                    }
-                    VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
-                    if (pool.takeover_track == 0 && !pool.takeover_track_tried) {
-                        pool.takeover_track_tried = true;
-                        if (memory != nullptr) {
-                            pool.takeover_track = memory->Track(pool.address, pool.size);
-                        }
-                    }
-                    if (pool.takeover_track != 0 && memory != nullptr) {
-                        memory->Arm(pool.takeover_track, pool.address + s.pool_offset, size);
-                        s.gpu_takeover_armed = true;
-                    }
-                }
-            }
-        }
+        ArmGpuTakeover(s);
     }
     return true;
 }

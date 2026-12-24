@@ -3739,6 +3739,12 @@ RecorderSaveState Recorder::CaptureSaveState() {
         out.list_fingerprint = fingerprint;
         out.lru_clock = im.lru_clock;
     }
+    const bool has_virtual = std::ranges::any_of(
+        out.memory_pools, [](const auto& pool) { return (pool.flags & 0x200) != 0; });
+    if (has_virtual) {
+        std::lock_guard lock{im.sink_mutex};
+        out.capture_failed = !im.sink.CaptureVirtualMappings(out.virtual_mappings);
+    }
     return out;
 }
 
@@ -3790,6 +3796,26 @@ std::string Recorder::CheckSaveState(const RecorderSaveState& saved) {
 }
 
 namespace {
+
+std::vector<VirtualMapping> WholePoolMappings(const RecorderSaveState& saved,
+                                              const RecorderSaveState::Pool& pool) {
+    std::vector<VirtualMapping> out;
+    u64 cursor = 0;
+    for (const auto& [serial, mapping] : saved.virtual_mappings) {
+        if (serial != pool.serial) {
+            continue;
+        }
+        if (mapping.virtual_offset > cursor) {
+            out.push_back({cursor, 0, 0, mapping.virtual_offset - cursor});
+        }
+        out.push_back(mapping);
+        cursor = mapping.virtual_offset + mapping.size;
+    }
+    if (cursor < pool.size) {
+        out.push_back({cursor, 0, 0, pool.size - cursor});
+    }
+    return out;
+}
 
 std::string ApplySaveStateImpl(
     Recorder& self, Recorder::Impl& im, const RecorderSaveState& saved, bool restore_lists,
@@ -4310,6 +4336,11 @@ std::string ApplySaveStateImpl(
             im.sink.NotifyEventCpu(event.address, EventCpuChange::Forget, 0);
         }
         for (const RecorderSaveState::Pool& pool : saved.memory_pools) {
+            if ((pool.flags & VirtualPoolFlag) != 0 && pool.size != 0 && saved.gpu_contents) {
+                im.sink.MapVirtual(pool.serial, WholePoolMappings(saved, pool));
+            }
+        }
+        for (const RecorderSaveState::Pool& pool : saved.memory_pools) {
             if ((pool.flags & VirtualPoolFlag) != 0 || pool.size == 0) {
                 continue;
             }
@@ -4686,6 +4717,79 @@ RecorderListStats Recorder::CaptureListsForSaveState(
     return stats;
 }
 
+std::string CheckVirtualMappings(const RecorderSaveState& saved) {
+    std::unordered_map<u64, const RecorderSaveState::Pool*> pools;
+    for (const auto& pool : saved.memory_pools) {
+        pools.emplace(pool.serial, &pool);
+    }
+    u64 last_serial = 0;
+    u64 last_end = 0;
+    for (const auto& [serial, mapping] : saved.virtual_mappings) {
+        if (serial != last_serial) {
+            if (serial < last_serial) {
+                return "virtual pool mappings are out of order";
+            }
+            last_serial = serial;
+            last_end = 0;
+        }
+        const auto target = pools.find(serial);
+        const auto physical = pools.find(mapping.physical_pool_serial);
+        if (target == pools.end() || (target->second->flags & VirtualPoolFlag) == 0) {
+            return fmt::format("a virtual mapping names {:#x}, which is not a virtual pool", serial);
+        }
+        if (physical == pools.end() || (physical->second->flags & VirtualPoolFlag) != 0) {
+            return fmt::format("virtual pool {:#x} maps {:#x}, which is not a physical pool", serial,
+                               mapping.physical_pool_serial);
+        }
+        if (mapping.size == 0 || mapping.virtual_offset < last_end ||
+            mapping.virtual_offset > target->second->size ||
+            mapping.size > target->second->size - mapping.virtual_offset ||
+            mapping.physical_offset > physical->second->size ||
+            mapping.size > physical->second->size - mapping.physical_offset) {
+            return fmt::format("virtual pool {:#x} has an invalid mapping at {:#x} ({:#x} bytes)",
+                               serial, mapping.virtual_offset, mapping.size);
+        }
+        last_end = mapping.virtual_offset + mapping.size;
+    }
+    return {};
+}
+
+std::string CheckGpuContent(const RecorderSaveState& saved, const GpuContentHeader& header,
+                            std::span<const u8> bytes) {
+    if (header.kind == GpuContentKind::PoolPages) {
+        const auto pool = std::ranges::find(saved.memory_pools, header.serial,
+                                            &RecorderSaveState::Pool::serial);
+        std::vector<GpuContentRun> runs;
+        if (pool == saved.memory_pools.end() || (pool->flags & CpuNoAccessPoolFlag) == 0 ||
+            (pool->flags & VirtualPoolFlag) != 0 || header.offset > pool->size ||
+            header.range > pool->size - header.offset || header.range > GPU_CONTENT_POOL_RANGE ||
+            !DecodeChangedPages(bytes, header.range, runs)) {
+            return fmt::format("invalid GPU contents of pool {:#x} at {:#x}", header.serial,
+                               header.offset);
+        }
+        return {};
+    }
+    if (header.kind == GpuContentKind::TextureImage) {
+        if (bytes.empty() || header.gpu_written > 1 || header.standin_class > 0xFF ||
+            !std::ranges::binary_search(saved.objects, header.serial, {},
+                                        &RecorderSaveState::Object::serial) ||
+            SerialKind(header.serial) != ObjectKind::Texture) {
+            return fmt::format("invalid GPU contents of texture {:#x}", header.serial);
+        }
+        return {};
+    }
+    return fmt::format("unknown GPU content kind {}", static_cast<u32>(header.kind));
+}
+
+bool Recorder::CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& stats) {
+    return impl->sink.CaptureGpuContents(emit, stats);
+}
+
+bool Recorder::RestoreGpuContents(const GpuContentHeader& header, std::span<const u8> bytes,
+                                  std::string& reason) {
+    return impl->sink.RestoreGpuContents(header, bytes, reason);
+}
+
 std::string CheckFreshRecorderSaveState(const RecorderSaveState& saved, u64 binding_queues) {
     std::array<std::span<const u32>, KIND_COUNT> generations{};
     if (saved.slab_generations.empty() || !SplitGenerations(saved, generations)) {
@@ -4788,8 +4892,8 @@ std::string CheckFreshRecorderSaveState(const RecorderSaveState& saved, u64 bind
     }
     for (const TextureDesc& desc : saved.textures) {
         record(desc.serial, ObjectKind::Texture, "textures");
-        if (!has(desc.pool_serial, ObjectKind::MemoryPool)) {
-            note(desc.serial, "is a texture whose memory pool is not in the save");
+        if (SerialKind(desc.pool_serial) != ObjectKind::MemoryPool) {
+            note(desc.serial, "is a texture whose memory pool is invalid");
         } else if (desc.view_of != 0 && !has(desc.view_of, ObjectKind::Texture)) {
             note(desc.serial, "is a view whose texture is not in the save");
         }
@@ -4809,8 +4913,8 @@ std::string CheckFreshRecorderSaveState(const RecorderSaveState& saved, u64 bind
     }
     for (const auto& buffer : saved.buffers) {
         record(buffer.serial, ObjectKind::Buffer, "buffers");
-        if (!has(buffer.pool_serial, ObjectKind::MemoryPool)) {
-            note(buffer.serial, "is a buffer whose memory pool is not in the save");
+        if (SerialKind(buffer.pool_serial) != ObjectKind::MemoryPool) {
+            note(buffer.serial, "is a buffer whose memory pool is invalid");
         }
     }
     std::unordered_map<u64, u32> kept_controls;
@@ -4990,12 +5094,15 @@ std::string CheckFreshRecorderSaveState(const RecorderSaveState& saved, u64 bind
     if (bad_windows != 0) {
         problems.push_back(fmt::format("{} windows with more than 4 textures", bad_windows));
     }
-    if (gpu_only != 0) {
+    if (gpu_only != 0 && !saved.gpu_contents) {
         problems.push_back(fmt::format("{} CPU-no-access memory pools ({} MiB) whose bytes only "
                                        "the host GPU held (not saved)",
                                        gpu_only, gpu_only_bytes >> 20));
     }
-    if (virtual_pools != 0) {
+    if (std::string mappings = CheckVirtualMappings(saved); !mappings.empty()) {
+        problems.push_back(std::move(mappings));
+    }
+    if (virtual_pools != 0 && !saved.gpu_contents) {
         problems.push_back(fmt::format(
             "{} virtual memory pools (their MapVirtual mappings are not saved)", virtual_pools));
     }
@@ -5165,6 +5272,14 @@ std::string Recorder::ApplyFreshSaveState(
             }
             im.sink.CreatePool(
                 PoolDesc{record.serial, record.address, record.size, record.flags, 0});
+        }
+        for (auto it = saved.virtual_mappings.begin(); it != saved.virtual_mappings.end();) {
+            const u64 serial = it->pool_serial;
+            std::vector<VirtualMapping> mappings;
+            for (; it != saved.virtual_mappings.end() && it->pool_serial == serial; ++it) {
+                mappings.push_back(it->mapping);
+            }
+            im.sink.MapVirtual(serial, std::move(mappings));
         }
         for (const bool views : {false, true}) {
             for (const TextureDesc& desc : saved.textures) {

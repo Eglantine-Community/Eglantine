@@ -671,10 +671,20 @@ struct CmdRestoreCompletedSync {
     u64 serial;
     bool clear{};
 };
+struct SaveStateJob {
+    enum State : u32 { Queued, Running, Cancelled };
+    std::atomic<u32> state{Queued};
+    bool ok{};
+    std::function<bool()> run;
+    std::promise<void> done;
+};
+struct CmdSaveStateJob {
+    std::shared_ptr<SaveStateJob> job;
+};
 using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, CmdCreateProgram,
                              CmdDestroy, CmdSubmit, CmdPresent, CmdSetTitle, CmdMapVirtual,
                              CmdCpuWrite, CmdTextureWritten, CmdFlushTexture, CmdEventCpu,
-                             CmdTextureHolders, CmdRestoreCompletedSync>;
+                             CmdTextureHolders, CmdRestoreCompletedSync, CmdSaveStateJob>;
 
 struct QueueState {
     vk::Semaphore timeline;
@@ -940,7 +950,7 @@ struct Context::Impl {
     std::atomic<u64> format_list_upgrades{0};
     std::atomic<const char*> replay_stage{"starting"};
     std::atomic<u64> replay_seq{0};
-    std::array<std::atomic<u64>, 15> command_count{};
+    std::array<std::atomic<u64>, 16> command_count{};
     std::array<std::atomic<u64>, 15> command_ns{};
     std::atomic<u64> pool_ns_pointer{0};
     std::atomic<u64> pool_ns_import{0};
@@ -1689,6 +1699,12 @@ struct Context::Impl {
     bool DownscaleNow(Storage& s);
     void RecordScaleBlit(vk::CommandBuffer cmd, Storage& native, bool to_scaled) const;
     void FlushTextureNow(CmdFlushTexture& command);
+    void ArmGpuTakeover(Storage& s);
+    void CaptureVirtualMappingsNow(std::vector<VC::VirtualPoolMapping>& out) const;
+    bool CaptureGpuContentsNow(const VC::GpuContentEmit& emit, VC::GpuContentStats& content_stats);
+    std::string RestorePoolPagesNow(const VC::GpuContentHeader& header, std::span<const u8> bytes);
+    std::string RestoreTextureImageNow(const VC::GpuContentHeader& header,
+                                       std::span<const u8> bytes);
     void HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) const;
     void HintColdUploadedGuestRanges(u64 presents);
     u64 cold_hint_next_present{0};
