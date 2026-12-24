@@ -192,6 +192,17 @@ add_executable(yuzu
     qml/ClientRoom.qml
     qml/ChatRoomView.qml
     qml/ModerationDialog.qml
+    qml/GameLibrary.qml
+    qml/GameSearchBar.qml
+    qml/GameTreeView.qml
+    qml/GameGridView.qml
+    qml/GameCarouselView.qml
+    qml/GameDetailsPanel.qml
+    qml/HomeCustomizePanel.qml
+    qml/HomeSidePanel.qml
+    qml/GameListPlaceholder.qml
+    qml/LibraryIconButton.qml
+    qml/LibraryColors.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
     configuration/configure_input.cpp
@@ -251,11 +262,12 @@ add_executable(yuzu
 
     game/game_list.cpp game/game_list.h
     game/flat_game_list.cpp game/flat_game_list.h
-    game/game_grid.cpp game/game_grid.h
-
-    game/game_tree.h game/game_tree.cpp
-    game/game_card.h game/game_card.cpp
-    game/search_field.h game/search_field.cpp
+    game/game_rows_model.cpp game/game_rows_model.h
+    game/game_art_item.cpp game/game_art_item.h
+    game/carousel_item.cpp game/carousel_item.h
+    game/home_backdrop_item.cpp game/home_backdrop_item.h
+    game/game_details.cpp game/game_details.h
+    game/home_customize.cpp game/home_customize.h
 
     hotkeys.cpp
     hotkeys.h
@@ -368,14 +380,9 @@ add_executable(yuzu
     updater/download.h updater/download.cpp
     updater/update_dialog.h updater/update_dialog.cpp
     game/common.h
-    game/carousel.h game/carousel.cpp
     game/home_background.h game/home_background.cpp
-    game/home_customize_panel.h game/home_customize_panel.cpp
-    game/home_side_panel.h game/home_side_panel.cpp
     game/menu_icons.h game/menu_icons.cpp
-    game/game_details_panel.h game/game_details_panel.cpp
     game/game_details_info.h
-    game/add_on_list.h game/add_on_list.cpp
     game/game_artwork.h game/game_artwork.cpp
 )
 
@@ -789,6 +796,28 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME software-keyboard-ui-tests COMMAND software-keyboard-ui-tests)
     set_tests_properties(software-keyboard-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(software-keyboard-ui-tests)
+    add_executable(game-library-ui-tests
+        tests/game_library_ui.cpp
+        tests/game_library_ui.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        game/game_rows_model.cpp
+        game/game_rows_model.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
+        ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
+    )
+    target_link_libraries(game-library-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(game-library-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME game-library-ui-tests COMMAND game-library-ui-tests)
+    set_tests_properties(game-library-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(game-library-ui-tests)
     add_executable(titlebar-ui-tests
         tests/title_bar_ui.cpp
         tests/title_bar_ui.h
@@ -819,6 +848,11 @@ if (YUZU_QT_UI_TESTS)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
         target_compile_options(quickstart-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(game-library-ui-tests PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>

@@ -131,5 +131,16 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ClientRoom.qml">qml/ClientRoom.qml</file>
         <file alias="ChatRoomView.qml">qml/ChatRoomView.qml</file>
         <file alias="ModerationDialog.qml">qml/ModerationDialog.qml</file>
+        <file alias="GameLibrary.qml">qml/GameLibrary.qml</file>
+        <file alias="GameSearchBar.qml">qml/GameSearchBar.qml</file>
+        <file alias="GameTreeView.qml">qml/GameTreeView.qml</file>
+        <file alias="GameGridView.qml">qml/GameGridView.qml</file>
+        <file alias="GameCarouselView.qml">qml/GameCarouselView.qml</file>
+        <file alias="GameDetailsPanel.qml">qml/GameDetailsPanel.qml</file>
+        <file alias="HomeCustomizePanel.qml">qml/HomeCustomizePanel.qml</file>
+        <file alias="HomeSidePanel.qml">qml/HomeSidePanel.qml</file>
+        <file alias="GameListPlaceholder.qml">qml/GameListPlaceholder.qml</file>
+        <file alias="LibraryIconButton.qml">qml/LibraryIconButton.qml</file>
+        <file alias="LibraryColors.qml">qml/LibraryColors.qml</file>
     </qresource>
 </RCC>

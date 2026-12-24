@@ -15,8 +15,6 @@
 
 (defmember "QByteArray renderwindow_geometry")
 
-(defmember "QByteArray gamelist_header_state")
-
 (defmember "QSize game_properties_size")
 
 (defsetting "single_window_mode" :type "bool"
@@ -393,6 +391,14 @@ Requires a restart."
 
 (defsetting "favorites_expanded" :type "bool"
   :default t
+  :category "UiGameList")
+
+(defsetting "game_list_sort_column" :type "u8"
+  :default 0
+  :category "UiGameList")
+
+(defsetting "game_list_sort_descending" :type "bool"
+  :default nil
   :category "UiGameList")
 
 (defmember "QVector<u64> favorited_ids")

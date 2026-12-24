@@ -111,7 +111,16 @@ string, moved cursor, decided enter and cancel). It also loads
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/software-keyboard-ui-tests
 ```
 
-The test executable creates a temporary directory for the run, sets
+`game-library-ui-tests` (`src/yuzu/tests/game_library_ui.cpp`) builds a
+synthetic game list model with two folders and three games and checks the
+`GameRowsModel` rows that the QML tree, grid and carousel views draw: folder
+expansion (and the `expanded` flag it writes to the game directory), search
+filtering with the visible and total counts, flat rows for the grid and
+carousel, and row removal. It also loads `GameListPlaceholder.qml` and checks
+that a double-click asks for a new game folder. With
+`EGLANTINE_UI_EVIDENCE_DIR` set it saves `game-list-placeholder.png`.
+
+The test executables create a temporary directory for the run, sets
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `HOME`, and the working
 directory inside it, then calls `Common::FS::CreateEdenPaths()`. Running the
 target does not read or write `~/.config/eglantine` or
