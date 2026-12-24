@@ -483,6 +483,7 @@ void QmlDialogsUiTest::messageBoxMapsStandardButtons() {
     QTimer::singleShot(0, [] {
         for (QWidget* widget : QApplication::topLevelWidgets()) {
             if (auto* box = qobject_cast<QmlMessageBox*>(widget); box && box->isVisible()) {
+                QVERIFY(QTest::qWaitForWindowActive(box));
                 QTest::keyClick(box->View(), Qt::Key_Escape);
             }
         }

@@ -7,6 +7,8 @@
 #include <QActionEvent>
 #include <QActionGroup>
 #include <QApplication>
+#include <QQuickWindow>
+#include <QFocusEvent>
 #include <QEventLoop>
 #include <QHash>
 #include <QIcon>
@@ -484,6 +486,14 @@ void QmlMenuPopup::hideEvent(QHideEvent* event) {
     }
     QQuickWidget::hideEvent(event);
     emit closed();
+}
+
+void QmlMenuPopup::keyPressEvent(QKeyEvent* event) {
+    if (quickWindow()->activeFocusItem() == nullptr) {
+        QFocusEvent focus{QEvent::FocusIn, Qt::PopupFocusReason};
+        QQuickWidget::focusInEvent(&focus);
+    }
+    QQuickWidget::keyPressEvent(event);
 }
 
 void QmlMenuPopup::mouseMoveEvent(QMouseEvent* event) {
