@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -8,6 +11,7 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 
 #include "audio_core/common.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
@@ -118,6 +122,55 @@ protected:
     std::array<u8, (std::max)(sizeof(DeviceState), sizeof(CircularBufferState))> state{};
     std::array<u8, (std::max)(sizeof(DeviceInParameter), sizeof(CircularBufferInParameter))>
         parameter{};
+};
+
+}
+
+namespace AudioCore::Renderer {
+class CircularBufferSinkInfo : public SinkInfoBase {
+public:
+    CircularBufferSinkInfo();
+
+    void CleanUp() override;
+
+    void Update(BehaviorInfo::ErrorInfo& error_info, OutStatus& out_status,
+                const InParameter& in_params, const PoolMapper& pool_mapper) override;
+
+    void UpdateForCommandGeneration() override;
+};
+static_assert(sizeof(CircularBufferSinkInfo) <= sizeof(SinkInfoBase),
+              "CircularBufferSinkInfo is too large!");
+
+}
+
+namespace AudioCore::Renderer {
+class DeviceSinkInfo : public SinkInfoBase {
+public:
+    DeviceSinkInfo();
+
+    void CleanUp() override;
+
+    void Update(BehaviorInfo::ErrorInfo& error_info, OutStatus& out_status,
+                const InParameter& in_params, const PoolMapper& pool_mapper) override;
+
+    void UpdateForCommandGeneration() override;
+};
+static_assert(sizeof(DeviceSinkInfo) <= sizeof(SinkInfoBase), "DeviceSinkInfo is too large!");
+
+}
+
+namespace AudioCore::Renderer {
+class SinkContext {
+public:
+    void Initialize(std::span<SinkInfoBase> sink_infos, u32 sink_count);
+
+    SinkInfoBase* GetInfo(u32 index);
+
+    u32 GetCount() const;
+
+private:
+    std::span<SinkInfoBase> sink_infos{};
+    u32 sink_count{};
 };
 
 }

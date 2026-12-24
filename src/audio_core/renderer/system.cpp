@@ -29,7 +29,7 @@
 #include "audio_core/renderer/mix/mix_info.h"
 #include "audio_core/renderer/nodes/edge_matrix.h"
 #include "audio_core/renderer/nodes/node_states.h"
-#include "audio_core/renderer/sink/sink_info_base.h"
+#include "audio_core/renderer/sink.h"
 #include "audio_core/renderer/system.h"
 #include "audio_core/renderer/upsampler.h"
 #include "audio_core/renderer/voice/voice_channel_resource.h"

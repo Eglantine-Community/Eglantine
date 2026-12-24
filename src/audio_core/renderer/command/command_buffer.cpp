@@ -13,9 +13,7 @@
 #include "audio_core/renderer/effect/reverb.h"
 #include "audio_core/renderer/memory/memory_pool_info.h"
 #include "audio_core/renderer/mix/mix_info.h"
-#include "audio_core/renderer/sink/circular_buffer_sink_info.h"
-#include "audio_core/renderer/sink/device_sink_info.h"
-#include "audio_core/renderer/sink/sink_info_base.h"
+#include "audio_core/renderer/sink.h"
 #include "audio_core/renderer/voice/voice_info.h"
 #include "audio_core/renderer/voice/voice_state.h"
 

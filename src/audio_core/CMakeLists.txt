@@ -152,14 +152,8 @@ add_library(audio_core STATIC
     renderer/performance/performance_frame_header.h
     renderer/performance/performance_manager.cpp
     renderer/performance/performance_manager.h
-    renderer/sink/circular_buffer_sink_info.cpp
-    renderer/sink/circular_buffer_sink_info.h
-    renderer/sink/device_sink_info.cpp
-    renderer/sink/device_sink_info.h
-    renderer/sink/sink_context.cpp
-    renderer/sink/sink_context.h
-    renderer/sink/sink_info_base.cpp
-    renderer/sink/sink_info_base.h
+    renderer/sink.cpp
+    renderer/sink.h
     renderer/splitter/splitter_context.cpp
     renderer/splitter/splitter_context.h
     renderer/splitter/splitter_destinations_data.cpp
