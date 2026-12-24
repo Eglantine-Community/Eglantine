@@ -61,7 +61,6 @@ void Config::ReadGlobalSettingEarly(const std::string& config_name,
 namespace {
 
 void ApplyConfigSwitches(const CSimpleIniA& ini) {
-    Common::Switch::Clear(Common::Switch::Source::Config);
     CSimpleIniA::TNamesDepend keys;
     ini.GetAllKeys("Switches", keys);
     for (const auto& key : keys) {

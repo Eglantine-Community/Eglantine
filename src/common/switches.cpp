@@ -29,14 +29,14 @@ Store& GetStore() {
     return store;
 }
 
-void Publish(const Store& store, size_t index) {
+bool Publish(const Store& store, size_t index) {
     const char* value = nullptr;
     for (const auto& layer : store.layers) {
         if (layer[index] != nullptr) {
             value = layer[index];
         }
     }
-    effective[index].store(value, std::memory_order_release);
+    return effective[index].exchange(value, std::memory_order_acq_rel) != value;
 }
 
 void RunLatches() {
@@ -121,6 +121,7 @@ bool Set(std::string_view name, std::optional<std::string_view> value, Source so
     if (!index) {
         return false;
     }
+    bool changed = false;
     {
         Store& store = GetStore();
         std::scoped_lock lock{store.mutex};
@@ -131,22 +132,27 @@ bool Set(std::string_view name, std::optional<std::string_view> value, Source so
                                                  : store.values.emplace_back(*value).c_str();
         }
         store.layers[static_cast<size_t>(source)][*index] = stored;
-        Publish(store, *index);
+        changed = Publish(store, *index);
     }
-    RunLatches();
+    if (changed) {
+        RunLatches();
+    }
     return true;
 }
 
 void Clear(Source source) {
+    bool changed = false;
     {
         Store& store = GetStore();
         std::scoped_lock lock{store.mutex};
         store.layers[static_cast<size_t>(source)].fill(nullptr);
         for (size_t index = 0; index < Declared.size(); ++index) {
-            Publish(store, index);
+            changed |= Publish(store, index);
         }
     }
-    RunLatches();
+    if (changed) {
+        RunLatches();
+    }
 }
 
 bool FromCommandLine(std::string_view name) {
