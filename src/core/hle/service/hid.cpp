@@ -51,7 +51,7 @@
 #include "hid_core/irsensor/tera_plugin_processor.h"
 #include "hid_core/resource_manager.h"
 #include "hid_core/resources/controller_base.h"
-#include "hid_core/resources/debug_pad/debug_pad.h"
+#include "hid_core/resources/debug_pad.h"
 #include "hid_core/resources/hid_firmware_settings.h"
 #include "hid_core/resources/keyboard/keyboard.h"
 #include "hid_core/resources/mouse/mouse.h"

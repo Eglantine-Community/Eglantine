@@ -39,9 +39,8 @@ add_library(hid_core STATIC
     irsensor/processor_base.h
     irsensor/tera_plugin_processor.cpp
     irsensor/tera_plugin_processor.h
-    resources/debug_pad/debug_pad.cpp
-    resources/debug_pad/debug_pad.h
-    resources/debug_pad/debug_pad_types.h
+    resources/debug_pad.cpp
+    resources/debug_pad.h
     resources/digitizer/digitizer.cpp
     resources/digitizer/digitizer.h
     resources/keyboard/keyboard.cpp

@@ -10,7 +10,7 @@
 #include "common/common_types.h"
 #include "common/vector_math.h"
 #include "hid_core/hid_types.h"
-#include "hid_core/resources/debug_pad/debug_pad_types.h"
+#include "hid_core/resources/debug_pad.h"
 #include "hid_core/resources/keyboard/keyboard_types.h"
 #include "hid_core/resources/mouse/mouse_types.h"
 #include "hid_core/resources/npad/npad_types.h"
