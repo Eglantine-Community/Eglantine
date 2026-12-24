@@ -6,7 +6,7 @@
 
 #include "audio_core/renderer/sink.h"
 
-#include "audio_core/renderer/memory/pool_mapper.h"
+#include "audio_core/renderer/memory.h"
 #include "audio_core/renderer/upsampler.h"
 
 namespace AudioCore::Renderer {

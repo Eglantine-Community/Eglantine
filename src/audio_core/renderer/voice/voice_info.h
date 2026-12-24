@@ -11,7 +11,7 @@
 
 #include "audio_core/common.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
-#include "audio_core/renderer/memory/address_info.h"
+#include "audio_core/renderer/memory.h"
 #include "common/common_types.h"
 
 namespace AudioCore::Renderer {

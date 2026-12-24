@@ -130,11 +130,8 @@ add_library(audio_core STATIC
     renderer/effect/reverb.cpp
     renderer/mix.cpp
     renderer/mix.h
-    renderer/memory/address_info.h
-    renderer/memory/memory_pool_info.cpp
-    renderer/memory/memory_pool_info.h
-    renderer/memory/pool_mapper.cpp
-    renderer/memory/pool_mapper.h
+    renderer/memory.cpp
+    renderer/memory.h
     renderer/nodes.cpp
     renderer/nodes.h
     renderer/performance/detail_aspect.cpp

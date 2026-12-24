@@ -12,7 +12,7 @@
 #include "audio_core/renderer/behavior/info_updater.h"
 #include "audio_core/renderer/effect/effect_context.h"
 #include "audio_core/renderer/effect/effect_reset.h"
-#include "audio_core/renderer/memory/memory_pool_info.h"
+#include "audio_core/renderer/memory.h"
 #include "audio_core/renderer/mix.h"
 #include "audio_core/renderer/performance/performance_manager.h"
 #include "audio_core/renderer/sink.h"
