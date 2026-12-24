@@ -16,7 +16,7 @@
 
 #include "hid_core/resources/applet_resource.h"
 #include "hid_core/resources/debug_pad.h"
-#include "hid_core/resources/digitizer/digitizer.h"
+#include "hid_core/resources/digitizer.h"
 #include "hid_core/resources/hid_firmware_settings.h"
 #include "hid_core/resources/keyboard/keyboard.h"
 #include "hid_core/resources/mouse/debug_mouse.h"
