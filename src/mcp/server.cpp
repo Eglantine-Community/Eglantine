@@ -371,7 +371,8 @@ std::string Server::Start() {
         }
     };
     const auto authorized = [this, loopback](const httplib::Request& req, httplib::Response& res) {
-        if (loopback && !Protocol::IsAllowedHost(req.get_header_value("Host"))) {
+        if (loopback &&
+            !Protocol::IsAllowedHost(req.get_header_value("Host"), config.bind_address)) {
             res.status = 403;
             return false;
         }

@@ -201,6 +201,21 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
     remote_req.headers["host"] = "192.168.1.5:6544";
     remote_req.headers["origin"] = "http://192.168.1.5:6544";
     REQUIRE(remote_bind.Handle(remote_req).status == 200);
+
+    ProtocolOptions loopback_options;
+    loopback_options.bind_address = "127.0.0.2";
+    Protocol loopback_bind{registry, loopback_options, {}};
+    HttpRequest loopback_req = remote_req;
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 403);
+    loopback_req.headers["host"] = "127.0.0.2:6544";
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 403);
+    loopback_req.headers["origin"] = "http://127.0.0.2:6544";
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 200);
+    loopback_req.headers["origin"] = "http://127.0.0.2.evil.example";
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 403);
+    loopback_req.headers.erase("origin");
+    loopback_req.headers["host"] = "127.0.0.2.evil.example:6544";
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 403);
 }
 
 TEST_CASE("MCP tools/list and tools/call", "[mcp]") {

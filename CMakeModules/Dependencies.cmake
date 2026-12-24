@@ -188,7 +188,7 @@ endif()
 
 if (ENABLE_QT)
     if (YUZU_USE_BUNDLED_QT)
-        AddQt(Eden-CI/Qt 6.11.1)
+        AddQt(crueter-ci/Qt v6.9.3 6.9.3)
     else()
         message(STATUS "Using system Qt")
         if (NOT Qt6_DIR)

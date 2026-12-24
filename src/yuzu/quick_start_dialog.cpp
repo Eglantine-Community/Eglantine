@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <QCloseEvent>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QQmlContext>
@@ -47,12 +48,6 @@ QuickStartDialog::QuickStartDialog(QWidget* parent, QuickStartSetup setup)
 
     connect(model.get(), &QuickStartModel::finished, this, &QDialog::accept);
     connect(model.get(), &QuickStartModel::skipped, this, [this] { QDialog::reject(); });
-    connect(qApp, &QGuiApplication::paletteChanged, this,
-            [this](const QPalette& palette) {
-                theme->Update(palette);
-                view->setClearColor(palette.color(QPalette::Window));
-            });
-
     resize(880, 640);
 }
 
@@ -73,6 +68,16 @@ void QuickStartDialog::reject() {
         return;
     }
     model->skip();
+}
+
+void QuickStartDialog::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::PaletteChange ||
+        event->type() == QEvent::ApplicationPaletteChange) {
+        const QPalette palette = qApp->palette();
+        theme->Update(palette);
+        view->setClearColor(palette.color(QPalette::Window));
+    }
+    QDialog::changeEvent(event);
 }
 
 void QuickStartDialog::closeEvent(QCloseEvent* event) {
