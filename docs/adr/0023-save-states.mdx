@@ -328,6 +328,8 @@ sync whenever new services, SVCs, or ioctls are added.
 - Switch 1 GPU macros are not saved when open GPU channels are present.
 - Video codecs without keyframe detection (such as AV1) are refused, and
   supported codecs lose decoded frames not yet copied to an output image.
+- Files in temporary save data are not saved; a load in a new session starts
+  with empty temporary storage.
 - Non-idempotent waits, post-signal `WaitProcessWideKeyAtomic` mutex hand-offs,
   and host dummy threads in the application thread list cannot be saved.
 - `IAudioRenderer` DSP effect history (such as delay lines) starts empty on
