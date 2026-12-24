@@ -19,20 +19,11 @@ void QmlImageItem::setImage(const QImage& value) {
     update();
 }
 
-void QmlImageItem::setSmoothScaling(bool value) {
-    if (smooth_ == value) {
-        return;
-    }
-    smooth_ = value;
-    emit imageChanged();
-    update();
-}
-
 void QmlImageItem::paint(QPainter* painter) {
     if (image_.isNull()) {
         return;
     }
-    painter->setRenderHint(QPainter::SmoothPixmapTransform, smooth_);
+    painter->setRenderHint(QPainter::SmoothPixmapTransform, smooth());
     painter->drawImage(boundingRect(), image_);
 }
 
