@@ -8,17 +8,14 @@
 
 #include <QVariantList>
 
-#include <QDialog>
 #include <QString>
 
 #include "common/uuid.h"
 #include "yuzu/configuration/qml_tab.h"
+#include "yuzu/util/qml_dialog.h"
 
 class ProfileAvatarProvider;
 class ConfigureProfileManagerDeleteDialog;
-class QDialogButtonBox;
-class QGraphicsScene;
-class QLabel;
 namespace Core {
 class System;
 }
@@ -27,21 +24,38 @@ namespace Service::Account {
 class ProfileManager;
 }
 
-class ConfigureProfileManagerDeleteDialog : public QDialog {
+class ConfigureProfileManagerDeleteDialog : public QmlDialog {
     Q_OBJECT
+
+    Q_PROPERTY(QString message READ message CONSTANT)
+    Q_PROPERTY(QString info READ info NOTIFY infoChanged)
+    Q_PROPERTY(QString avatar READ avatar NOTIFY infoChanged)
+
 public:
     explicit ConfigureProfileManagerDeleteDialog(QWidget* parent);
-    ~ConfigureProfileManagerDeleteDialog();
+    ~ConfigureProfileManagerDeleteDialog() override;
 
     void SetInfo(const QString& username, const Common::UUID& uuid, int index);
 
+    [[nodiscard]] QString message() const;
+    [[nodiscard]] QString info() const {
+        return info_text;
+    }
+    [[nodiscard]] QString avatar() const {
+        return avatar_url;
+    }
+
+    Q_INVOKABLE void confirm();
+
 signals:
     void deleteUser(int index);
+    void infoChanged();
 
 private:
-    QDialogButtonBox* dialog_button_box;
-    QGraphicsScene* icon_scene;
-    QLabel* label_info;
+    ProfileAvatarProvider* avatars;
+    QString info_text;
+    QString avatar_url;
+    int revision = 0;
     int m_index = 0;
 };
 

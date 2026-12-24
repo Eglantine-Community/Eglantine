@@ -111,6 +111,7 @@ Rectangle {
                     echoMode: messageBox.inputKind === "password" ? TextInput.Password
                                                                   : TextInput.Normal
                     text: messageBox.inputText
+                    placeholderText: messageBox.inputPlaceholder
                     focus: visible
                     onTextEdited: messageBox.inputText = text
                     onAccepted: messageBox.click(messageBox.defaultButton)

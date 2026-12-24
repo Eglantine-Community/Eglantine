@@ -124,6 +124,7 @@ add_executable(yuzu
     qml/VersionManager.qml
     qml/UpdateAvailable.qml
     qml/NxMetadata.qml
+    qml/IconChoice.qml
     qml/IconCrop.qml
     qml/Checklist.qml
     qml/NupProgress.qml
@@ -152,6 +153,7 @@ add_executable(yuzu
     qml/SettingsFooter.qml
     qml/PostProcessing.qml
     qml/ConfigureUpdates.qml
+    qml/ProfileDeleteConfirm.qml
     qml/ProgressDialog.qml
     qml/ConfigurePerGameTweaks.qml
     qml/ConfigurePerGameAddons.qml
@@ -344,6 +346,8 @@ add_executable(yuzu
     util/url_request_interceptor.h
     util/util.cpp
     util/util.h
+    util/icon_choice_dialog.cpp
+    util/icon_choice_dialog.h
     util/icon_search.cpp
     util/icon_search.h
 
@@ -748,6 +752,8 @@ if (YUZU_QT_UI_TESTS)
         multiplayer/multiplayer_common.h
         set_play_time_dialog.cpp
         set_play_time_dialog.h
+        util/icon_choice_dialog.cpp
+        util/icon_choice_dialog.h
         util/image_store_provider.cpp
         util/image_store_provider.h
         util/image_tools.cpp

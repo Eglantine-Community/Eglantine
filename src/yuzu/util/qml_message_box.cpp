@@ -186,6 +186,11 @@ void QmlMessageBox::SetTextInput(const QString& label, const QString& text, bool
     emit inputChanged();
 }
 
+void QmlMessageBox::SetInputPlaceholder(const QString& placeholder) {
+    input_placeholder_ = placeholder;
+    emit contentChanged();
+}
+
 void QmlMessageBox::SetItemInput(const QString& label, const QStringList& items, int current) {
     input_ = Input::Item;
     input_label_ = label;

@@ -32,6 +32,7 @@ class QmlMessageBox : public QmlDialog {
     Q_PROPERTY(bool checked READ checked WRITE setChecked NOTIFY checkedChanged)
     Q_PROPERTY(QString inputKind READ inputKind NOTIFY contentChanged)
     Q_PROPERTY(QString inputLabel READ inputLabel NOTIFY contentChanged)
+    Q_PROPERTY(QString inputPlaceholder READ inputPlaceholder NOTIFY contentChanged)
     Q_PROPERTY(QStringList inputItems READ inputItems NOTIFY contentChanged)
     Q_PROPERTY(int inputMinimum READ inputMinimum NOTIFY contentChanged)
     Q_PROPERTY(int inputMaximum READ inputMaximum NOTIFY contentChanged)
@@ -87,6 +88,7 @@ public:
     void SetIconColor(const QString& color);
     void SetCheckBox(const QString& label, bool checked = false);
     void SetTextInput(const QString& label, const QString& text = {}, bool password = false);
+    void SetInputPlaceholder(const QString& placeholder);
     void SetItemInput(const QString& label, const QStringList& items, int current = 0);
     void SetIntInput(const QString& label, int value, int minimum, int maximum);
 
@@ -135,6 +137,9 @@ public:
     [[nodiscard]] QString inputKind() const;
     [[nodiscard]] QString inputLabel() const {
         return input_label_;
+    }
+    [[nodiscard]] QString inputPlaceholder() const {
+        return input_placeholder_;
     }
     [[nodiscard]] QStringList inputItems() const {
         return input_items_;
@@ -235,6 +240,7 @@ private:
     bool checked_{};
     Input input_{Input::None};
     QString input_label_;
+    QString input_placeholder_;
     QStringList input_items_;
     QString input_text_;
     int input_index_{};

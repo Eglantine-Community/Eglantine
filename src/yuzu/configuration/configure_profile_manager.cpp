@@ -17,16 +17,11 @@
 #include <vector>
 
 #include <QAction>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QGraphicsScene>
-#include <QGraphicsView>
 #include <QHash>
-#include <QHBoxLayout>
 #include <QImage>
-#include <QLabel>
 #include <QMenu>
 #include <QMutex>
 #include <QMutexLocker>
@@ -35,7 +30,6 @@
 #include <QQuickImageProvider>
 #include <QQuickWidget>
 #include <QUrl>
-#include <QVBoxLayout>
 #include <QVariantMap>
 
 #include "common/fs/path_util.h"
@@ -351,52 +345,33 @@ void ConfigureProfileManager::DeleteUser(int index) {
 }
 
 ConfigureProfileManagerDeleteDialog::ConfigureProfileManagerDeleteDialog(QWidget* parent)
-    : QDialog{parent} {
-    auto dialog_vbox_layout = new QVBoxLayout(this);
-    dialog_button_box =
-        new QDialogButtonBox(QDialogButtonBox::Yes | QDialogButtonBox::No, Qt::Horizontal, parent);
-    auto label_message =
-        new QLabel(tr("Delete this user? All of the user's save data will be deleted."), this);
-    label_info = new QLabel(this);
-    auto dialog_hbox_layout_widget = new QWidget(this);
-    auto dialog_hbox_layout = new QHBoxLayout(dialog_hbox_layout_widget);
-    icon_scene = new QGraphicsScene(0, 0, 64, 64, this);
-    auto icon_view = new QGraphicsView(icon_scene, this);
-
-    dialog_hbox_layout_widget->setLayout(dialog_hbox_layout);
-    icon_view->setMinimumSize(64, 64);
-    icon_view->setMaximumSize(64, 64);
-    icon_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    icon_view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    icon_view->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-
-    this->setLayout(dialog_vbox_layout);
-    this->setWindowTitle(tr("Confirm Delete"));
-    this->setSizeGripEnabled(false);
-
-    dialog_vbox_layout->addWidget(label_message);
-    dialog_vbox_layout->addWidget(dialog_hbox_layout_widget);
-    dialog_vbox_layout->addWidget(dialog_button_box);
-    dialog_hbox_layout->addWidget(icon_view);
-    dialog_hbox_layout->addWidget(label_info);
-
+    : QmlDialog{parent}, avatars{new ProfileAvatarProvider()} {
+    setObjectName(QStringLiteral("profileDeleteDialog"));
+    setWindowTitle(tr("Confirm Delete"));
+    setSizeGripEnabled(false);
     setMinimumSize(380, 160);
-
-    connect(dialog_button_box, &QDialogButtonBox::rejected, this, [this]() { close(); });
-    connect(dialog_button_box, &QDialogButtonBox::accepted, this, [this]() {
-        close();
-        emit deleteUser(m_index);
-    });
+    View()->engine()->addImageProvider(QStringLiteral("deleteavatar"), avatars);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ProfileDeleteConfirm.qml")));
 }
 
 ConfigureProfileManagerDeleteDialog::~ConfigureProfileManagerDeleteDialog() = default;
 
+QString ConfigureProfileManagerDeleteDialog::message() const {
+    return tr("Delete this user? All of the user's save data will be deleted.");
+}
+
 void ConfigureProfileManagerDeleteDialog::SetInfo(const QString& username, const Common::UUID& uuid,
                                                   int index) {
-    label_info->setText(
-        tr("Name: %1\nUUID: %2").arg(username, QString::fromStdString(uuid.FormattedString())));
-    icon_scene->clear();
-    icon_scene->addPixmap(GetIcon(uuid));
-
+    info_text =
+        tr("Name: %1\nUUID: %2").arg(username, QString::fromStdString(uuid.FormattedString()));
+    const QString key = QString::number(++revision);
+    avatars->SetImage(key, GetIcon(uuid));
+    avatar_url = QStringLiteral("image://deleteavatar/%1").arg(key);
     m_index = index;
+    emit infoChanged();
+}
+
+void ConfigureProfileManagerDeleteDialog::confirm() {
+    close();
+    emit deleteUser(m_index);
 }

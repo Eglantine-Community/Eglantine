@@ -3,9 +3,12 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 #include <QApplication>
+#include <QBuffer>
 #include <QColor>
 #include <QDir>
+#include <QImage>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QSignalSpy>
@@ -30,6 +33,7 @@
 #include "yuzu/nx_metadata_dialog.h"
 #include "yuzu/ryujinx_dialog.h"
 #include "yuzu/set_play_time_dialog.h"
+#include "yuzu/util/icon_choice_dialog.h"
 #include "yuzu/util/limitable_input_dialog.h"
 #include "yuzu/util/qml_message_box.h"
 #include "yuzu/util/sequence_dialog/sequence_dialog.h"
@@ -555,6 +559,51 @@ void QmlDialogsUiTest::messageBoxPromptsReturnInput() {
     QCOMPARE(number.inputValue(), 0);
     number.setInputValue(42);
     QCOMPARE(number.inputValue(), 42);
+}
+
+void QmlDialogsUiTest::iconChoiceSkipsUnreadableImages() {
+    const auto encode = [](QColor color) {
+        QImage image{16, 16, QImage::Format_RGB32};
+        image.fill(color);
+        QByteArray bytes;
+        QBuffer buffer{&bytes};
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+        return std::vector<u8>(bytes.begin(), bytes.end());
+    };
+    const std::vector<std::vector<u8>> images{encode(Qt::red), std::vector<u8>{1, 2, 3},
+                                              encode(Qt::blue)};
+    IconChoiceDialog dialog{nullptr, QStringLiteral("Choose an Icon"), QStringLiteral("Pick one:"),
+                            false, images};
+    QCOMPARE(dialog.Count(), 2);
+    QCOMPARE(dialog.Selected(), 0);
+    const QVariantList choices = dialog.choices();
+    QCOMPARE(choices[1].toMap().value(QStringLiteral("label")).toString(), QStringLiteral("3"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QVERIFY(dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("iconChoiceGrid")));
+    SaveScreenshot(&dialog, QStringLiteral("icon-choice.png"));
+    dialog.setCurrentIndex(1);
+    QCOMPARE(dialog.Selected(), 2);
+    QTest::keyClick(dialog.View(), Qt::Key_Escape);
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+
+    QmlMessageBox key{nullptr, QmlMessageBox::Icon::None, QStringLiteral("SteamGridDB API Key"),
+                      QStringLiteral("Needs a key"), QmlMessageBox::Ok | QmlMessageBox::Cancel};
+    key.SetTextInput({}, QStringLiteral("saved"), true);
+    key.SetInputPlaceholder(QStringLiteral("API key"));
+    key.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&key, 1000));
+    QQuickItem* input =
+        key.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("messageInput"));
+    QVERIFY(input != nullptr);
+    QCOMPARE(input->property("placeholderText").toString(), QStringLiteral("API key"));
+    QCOMPARE(input->property("text").toString(), QStringLiteral("saved"));
+    QVERIFY(!key.View()
+                 ->rootObject()
+                 ->findChild<QQuickItem*>(QStringLiteral("messageInputLabel"))
+                 ->isVisible());
 }
 
 void QmlDialogsUiTest::lobbyModelFiltersAndSorts() {

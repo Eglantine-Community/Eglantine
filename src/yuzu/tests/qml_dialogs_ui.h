@@ -29,5 +29,6 @@ private slots:
     void messageBoxMapsStandardButtons();
     void messageBoxCheckBoxReportsState();
     void messageBoxPromptsReturnInput();
+    void iconChoiceSkipsUnreadableImages();
     void lobbyModelFiltersAndSorts();
 };

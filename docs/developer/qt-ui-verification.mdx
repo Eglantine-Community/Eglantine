@@ -86,7 +86,11 @@ the only button otherwise, a hidden button is left out, and the static
 button. It ticks the "don't ask again" style checkbox with the mouse and reads
 it back, and checks that the text prompt returns what was entered or nothing
 when cancelled, that the item prompt clamps its starting row and reports the
-chosen item, and that the number prompt clamps to its range.
+chosen item, and that the number prompt clamps to its range. The SteamGridDB
+icon picker (`IconChoiceDialog`) is checked to skip images that do not decode,
+number the icons by their place in the search result and return the original
+index of the chosen one, and the API key prompt to show the saved key masked
+with its placeholder.
 For the public room browser model (`LobbyRoomModel`) it checks the default
 sort by game, sorting by players in both directions, the player count text
 and colour, the member lines, and the Hide Empty, Hide Full, search and Games
@@ -95,7 +99,7 @@ I Own filters. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png`,
 `touchscreen-advanced.png`, `tas.png`, `mouse-panning.png`, `sequence.png`,
 `limitable-input.png`, `install-files.png`, `checklist.png`,
 `icon-crop.png`, `mod-select.png`, `message-dialog.png`,
-`message-checkbox.png` and `message-item-prompt.png`.
+`message-checkbox.png`, `message-item-prompt.png` and `icon-choice.png`.
 
 The updater screens (`UpdateAvailable.qml`, `VersionManager.qml`,
 `AddBranch.qml` and `TesterBuild.qml`) are built only with

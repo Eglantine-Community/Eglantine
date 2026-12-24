@@ -64,6 +64,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="VersionManager.qml">qml/VersionManager.qml</file>
         <file alias="UpdateAvailable.qml">qml/UpdateAvailable.qml</file>
         <file alias="NxMetadata.qml">qml/NxMetadata.qml</file>
+        <file alias="IconChoice.qml">qml/IconChoice.qml</file>
         <file alias="IconCrop.qml">qml/IconCrop.qml</file>
         <file alias="Checklist.qml">qml/Checklist.qml</file>
         <file alias="NupProgress.qml">qml/NupProgress.qml</file>
@@ -92,6 +93,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="SettingsFooter.qml">qml/SettingsFooter.qml</file>
         <file alias="PostProcessing.qml">qml/PostProcessing.qml</file>
         <file alias="ConfigureUpdates.qml">qml/ConfigureUpdates.qml</file>
+        <file alias="ProfileDeleteConfirm.qml">qml/ProfileDeleteConfirm.qml</file>
         <file alias="ProgressDialog.qml">qml/ProgressDialog.qml</file>
         <file alias="ConfigurePerGameTweaks.qml">qml/ConfigurePerGameTweaks.qml</file>
         <file alias="ConfigurePerGameAddons.qml">qml/ConfigurePerGameAddons.qml</file>
