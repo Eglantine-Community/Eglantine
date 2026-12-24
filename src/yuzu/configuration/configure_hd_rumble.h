@@ -5,14 +5,18 @@
 
 #include <QDialog>
 
+#include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QPushButton;
 class QSlider;
 class QSpinBox;
+class QTimer;
 class QVBoxLayout;
 class QWidget;
 
@@ -70,4 +74,15 @@ private:
     QSpinBox* sw2_jc2_gain_spin{};
     QSlider* sw2_pro2_gain_slider{};
     QSpinBox* sw2_pro2_gain_spin{};
+    struct Sw2FinderTile {
+        QPushButton* btn{};
+        QPushButton* ring_btn{};
+        QTimer* hold_timer{};
+        bool has_slot{false};
+        std::uint32_t slot{0};
+        bool holding{false};
+    };
+    std::array<Sw2FinderTile, 3> sw2_finder_tiles{};
+    QTimer* sw2_finder_timer{};
+    void RefreshSw2FinderTiles();
 };
