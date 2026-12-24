@@ -162,7 +162,7 @@ HttpResponse Protocol::Handle(const HttpRequest& request) {
         return Empty(404);
     }
     if (const auto host = request.Header("host");
-        host && !options.allow_remote_hosts && !IsAllowedHost(*host)) {
+        host && !options.allow_remote_hosts && !IsAllowedHost(*host, options.bind_address)) {
         LOG_WARNING(Debug_MCP, "Rejected request for host {}", *host);
         return Empty(403);
     }
