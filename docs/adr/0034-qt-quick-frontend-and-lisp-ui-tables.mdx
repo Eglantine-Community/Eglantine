@@ -67,6 +67,11 @@ while CMake configures, through the readers in `tools/codegen/`:
   `src/yuzu/configuration/settings_pages.lisp`. `tools/codegen/settings_pages.py`
   writes `settings_pages.inc`, which the settings frame reads for its sidebar
   and tabs.
+- The software keyboard layouts (lower case, upper case, number pad) are
+  `src/yuzu/applets/software_keyboard.lisp`: grid stretches and, per key, its
+  position, span, role, label and the disable flags that turn it off.
+  `tools/codegen/software_keyboard.py` writes the table with the labels in
+  `QT_TRANSLATE_NOOP("QtSoftwareKeyboardDialog", ...)`.
 - The status bar entries are `defstatus` forms in the same file, in display
   order: kind (label, button or icon), object name, checkable, initial
   visibility, the stretching message slot, tooltip and an optional `#ifdef`
@@ -78,9 +83,7 @@ source strings as the hand-written entries it replaces.
 ## Screens still on Qt Widgets
 
 The main window frame (game list, grid and carousel views, home panels), the
-render window, the
-controller, software keyboard, web, amiibo, profile select and error applets,
-and the multiplayer dialogs.
+render window and the multiplayer dialogs.
 
 Menus are drawn in QML. `QAction` and `QMenu` stay the command model: they
 carry text, shortcuts, checked and enabled state, action groups and the
@@ -146,6 +149,18 @@ post-processing and DLSS dialogs are QML. Reusable pieces: `QmlMessageBox`
 (`MessageBox.qml`) for the restart prompt, `QmlProgressDialog` for downloads,
 the same `ImageStoreProvider` for avatars, and `SettingsContextMenu.qml`. File and colour
 pickers stay native.
+
+The frontend applets (profile select, amiibo settings, controller selector,
+software keyboard, web) are QML; the error applet has no window of its own and
+shows the QML overlay dialog. `SoftwareKeyboardModel` holds the keyboard state
+outside the dialog, so it is tested without an emulated system. Strings that
+moved out of the applet `.ui` files use `qsTranslate` with the old class
+context (`QtAmiiboSettingsDialog`, `QtControllerSelectorDialog`,
+`QtSoftwareKeyboardDialog`), so existing translations keep working. The web
+applet uses Qt WebEngine Quick: a QML `WebEngineView` in a `QQuickWidget`.
+JavaScript runs through `QtNXWebEngineView::RunJavaScript`, and the standard
+font is set by an injected style sheet because the Quick settings have no font
+family. Packages need the WebEngine Quick module instead of WebEngine Widgets.
 
 Small standalone dialogs derive from `QmlDialog` (`src/yuzu/util/qml_dialog.h`),
 a `QDialog` holding one `QQuickWidget` with the `theme` palette, the `themeicon`
