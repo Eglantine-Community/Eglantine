@@ -374,7 +374,8 @@
             "0001-svc-arbiter-value-is-64-bit.patch",
             "0002-eglantine-ipc-commands.patch",
             "0003-kernel-types.patch",
-            "0004-results.patch"
+            "0004-results.patch",
+            "0005-vulkan-registry-complete.patch"
         ],
         "repo": "scarletnx/xspe",
         "version": "a2f2d9dea36876a240544fb5bf7c6d0b84d39d4d"
