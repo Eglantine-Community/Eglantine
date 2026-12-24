@@ -15,6 +15,7 @@ public:
     ImageStoreProvider();
 
     void Set(const QString& name, const QImage& image);
+    void Clear();
 
     QImage requestImage(const QString& id, QSize* size, const QSize& requested) override;
 

@@ -59,7 +59,7 @@
 #include "yuzu/configuration/configure_per_game_tweaks.h"
 #include "yuzu/configuration/configure_system.h"
 #include "yuzu/configuration/settings_frame.h"
-#include "yuzu/util/qml_image_store.h"
+#include "yuzu/util/image_store_provider.h"
 #include "yuzu/util/util.h"
 
 namespace SettingsPages {
@@ -97,7 +97,7 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     info_view->setResizeMode(QQuickWidget::SizeRootObjectToView);
     info_view->setClearColor(palette().color(QPalette::Window));
     info_view->setFixedWidth(330);
-    icon_store = new QmlImageStore;
+    icon_store = new ImageStoreProvider;
     info_view->engine()->addImageProvider(QStringLiteral("pergame"), icon_store);
 
     frame = new ConfigurationShared::SettingsFrame(this, info_view, nullptr, system.IsPoweredOn());

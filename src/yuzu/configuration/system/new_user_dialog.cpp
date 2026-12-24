@@ -17,7 +17,7 @@
 #include "core/hle/service/filesystem_types.h"
 #include "qt_common/qt_common.h"
 #include "yuzu/configuration/system/new_user_dialog.h"
-#include "yuzu/util/qml_image_store.h"
+#include "yuzu/util/image_store_provider.h"
 #include "yuzu/util/qml_message_box.h"
 
 #include <QFileDialog>
@@ -56,12 +56,12 @@ QPixmap NewUserDialog::GetIcon(const Common::UUID& uuid) {
 
 NewUserDialog::NewUserDialog(Common::UUID uuid, const std::string& username, const QString& title,
                              QWidget* parent)
-    : QmlDialog(parent), images{new QmlImageStore} {
+    : QmlDialog(parent), images{new ImageStoreProvider} {
     m_editing = true;
     setup(uuid, username, title);
 }
 
-NewUserDialog::NewUserDialog(QWidget* parent) : QmlDialog(parent), images{new QmlImageStore} {
+NewUserDialog::NewUserDialog(QWidget* parent) : QmlDialog(parent), images{new ImageStoreProvider} {
     setup(Common::UUID::MakeRandom(), "Eglantine", tr("New User"));
 }
 

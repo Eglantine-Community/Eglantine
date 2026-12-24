@@ -312,8 +312,6 @@ add_executable(yuzu
     util/qml_image_item.h
     util/qml_panel.cpp
     util/qml_panel.h
-    util/qml_image_store.cpp
-    util/qml_image_store.h
     util/qml_message_box.cpp
     util/qml_message_box.h
     util/qml_progress_dialog.cpp

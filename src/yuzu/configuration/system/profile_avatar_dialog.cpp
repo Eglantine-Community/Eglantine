@@ -9,10 +9,10 @@
 #include <QQuickWidget>
 #include <QUrl>
 
-#include "yuzu/util/qml_image_store.h"
+#include "yuzu/util/image_store_provider.h"
 
 ProfileAvatarDialog::ProfileAvatarDialog(QWidget* parent)
-    : QmlDialog{parent}, images_{new QmlImageStore} {
+    : QmlDialog{parent}, images_{new ImageStoreProvider} {
     setObjectName(QStringLiteral("profileAvatarDialog"));
     setWindowTitle(tr("Select Firmware Avatar"));
     View()->engine()->addImageProvider(QStringLiteral("avatars"), images_);

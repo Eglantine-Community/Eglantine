@@ -9,7 +9,7 @@
 
 #include "yuzu/util/qml_dialog.h"
 
-class QmlImageStore;
+class ImageStoreProvider;
 
 class ProfileAvatarDialog : public QmlDialog {
     Q_OBJECT
@@ -54,7 +54,7 @@ private:
 
     QVector<QPixmap> avatar_image_store;
     QColor avatar_bg_color;
-    QmlImageStore* images_;
+    ImageStoreProvider* images_;
     int revision_{};
     int current_index_{-1};
 };

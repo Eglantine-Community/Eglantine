@@ -10,6 +10,11 @@ void ImageStoreProvider::Set(const QString& name, const QImage& image) {
     images.insert(name, image);
 }
 
+void ImageStoreProvider::Clear() {
+    std::scoped_lock lock{mutex};
+    images.clear();
+}
+
 QImage ImageStoreProvider::requestImage(const QString& id, QSize* size, const QSize& requested) {
     QImage image;
     {

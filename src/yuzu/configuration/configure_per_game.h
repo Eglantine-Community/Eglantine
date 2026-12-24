@@ -47,7 +47,7 @@ class ConfigurePerGameTweaks;
 class ConfigureApplets;
 
 class QKeyEvent;
-class QmlImageStore;
+class ImageStoreProvider;
 class QQuickWidget;
 
 namespace ConfigurationShared {
@@ -104,7 +104,7 @@ private:
 
     ConfigurationShared::SettingsFrame* frame{};
     QQuickWidget* info_view{};
-    QmlImageStore* icon_store{};
+    ImageStoreProvider* icon_store{};
     bool rebuilding_tabs{};
     QWidget* last_page{};
     int icon_revision{};

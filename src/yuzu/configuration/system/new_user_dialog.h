@@ -13,7 +13,7 @@
 #include "yuzu/util/qml_dialog.h"
 
 class ProfileAvatarDialog;
-class QmlImageStore;
+class ImageStoreProvider;
 
 struct User {
     QString username;
@@ -68,7 +68,7 @@ private:
     QPixmap m_pixmap;
     QString uuid_text;
     QString username_text;
-    QmlImageStore* images;
+    ImageStoreProvider* images;
     int image_revision{};
 
     ProfileAvatarDialog* avatar_dialog;
