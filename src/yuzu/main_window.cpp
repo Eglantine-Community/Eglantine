@@ -460,8 +460,6 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     Common::FS::CreateEdenPaths();
     Common::CreateDriverShaderCacheFolder();
-    const bool first_launch = !Common::FS::Exists(
-        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "qt-config.ini");
     this->config = std::make_unique<QtConfig>();
     if (first_launch) {
         UISettings::values.quickstart_completed.SetValue(false);
