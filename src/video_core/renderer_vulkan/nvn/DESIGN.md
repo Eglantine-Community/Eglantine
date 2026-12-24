@@ -2073,7 +2073,10 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     only when the draw may skip; any other draw looks up synchronously and waits for a compile in
     flight (`WaitPending`). A draw whose programs store to memory (`StoresGlobalMemory`: the SPH
     DoesGlobalStore bit, word 0 bit 16, of any present stage, known before translation) always
-    waits: skipping it loses state, not a frame of geometry. Otherwise a draw with a depth target
+    waits: skipping it loses state, not a frame of geometry. So does an opaque draw that tests depth
+    without writing it (`ShadesEarlierDepth`): it colours a shape an earlier depth pass already laid
+    down, and skipping it shows whatever the target held before (OoT's characters turned solid
+    white at a scene cut). Otherwise a draw with a depth target
     may skip, and a depth-less draw only when it has more than 6 elements; a depth-less draw of
     <= 6 vertices/indices (a fullscreen pass) and a depth-less indirect or mesh draw (counted 0)
     wait, as they often build a texture the game never draws again (OoT's first gameplay frame

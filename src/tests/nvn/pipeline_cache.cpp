@@ -482,15 +482,40 @@ TEST_CASE("Vulkan cache removal includes NVN caches and preserves other files",
 
 TEST_CASE("MaySkipUnbuiltDraw follows the emulated path's async skip rule", "[nvn]") {
     using Vulkan::Nvn::MaySkipUnbuiltDraw;
-    static_assert(!MaySkipUnbuiltDraw(true, true, 1000));
-    static_assert(!MaySkipUnbuiltDraw(true, false, 1000));
-    static_assert(MaySkipUnbuiltDraw(false, true, 0));
-    static_assert(MaySkipUnbuiltDraw(false, true, 3));
-    static_assert(!MaySkipUnbuiltDraw(false, false, 0));
-    static_assert(!MaySkipUnbuiltDraw(false, false, 1));
-    static_assert(!MaySkipUnbuiltDraw(false, false, 6));
-    static_assert(MaySkipUnbuiltDraw(false, false, 7));
+    static_assert(!MaySkipUnbuiltDraw(true, true, 1000, false));
+    static_assert(!MaySkipUnbuiltDraw(true, false, 1000, false));
+    static_assert(MaySkipUnbuiltDraw(false, true, 0, false));
+    static_assert(MaySkipUnbuiltDraw(false, true, 3, false));
+    static_assert(!MaySkipUnbuiltDraw(false, false, 0, false));
+    static_assert(!MaySkipUnbuiltDraw(false, false, 1, false));
+    static_assert(!MaySkipUnbuiltDraw(false, false, 6, false));
+    static_assert(MaySkipUnbuiltDraw(false, false, 7, false));
+    static_assert(!MaySkipUnbuiltDraw(false, true, 1000, true));
     SUCCEED();
+}
+
+TEST_CASE("ShadesEarlierDepth finds opaque draws that rely on a depth pre-pass", "[nvn]") {
+    using VideoCommon::Nvn::ColorState;
+    using VideoCommon::Nvn::DepthStencilState;
+    const auto state = [](u64 test, u64 write, u64 func, u32 blend) {
+        Vulkan::Nvn::GraphicsFixedState out{};
+        out.channel_mask = 0xffffffff;
+        out.color = ColorState::WithBlendEnableMask(0, blend);
+        out.depth_stencil = DepthStencilState::WithDepthTestEnable(0, test);
+        out.depth_stencil = DepthStencilState::WithDepthWriteEnable(out.depth_stencil, write);
+        out.depth_stencil = DepthStencilState::WithDepthFunc(out.depth_stencil, func);
+        return out;
+    };
+    constexpr u64 LESS = VideoCommon::Nvn::STATE_DEPTH_FUNC_LESS;
+    constexpr u64 EQUAL = LESS + 1;
+    CHECK(Vulkan::Nvn::ShadesEarlierDepth(state(1, 0, EQUAL, 0)));
+    CHECK_FALSE(Vulkan::Nvn::ShadesEarlierDepth(state(1, 0, EQUAL, 1)));
+    CHECK_FALSE(Vulkan::Nvn::ShadesEarlierDepth(state(1, 1, EQUAL, 0)));
+    CHECK_FALSE(Vulkan::Nvn::ShadesEarlierDepth(state(0, 0, EQUAL, 0)));
+    CHECK_FALSE(Vulkan::Nvn::ShadesEarlierDepth(state(1, 0, LESS, 0)));
+    auto depth_only = state(1, 0, EQUAL, 0);
+    depth_only.channel_mask = 0;
+    CHECK_FALSE(Vulkan::Nvn::ShadesEarlierDepth(depth_only));
 }
 
 TEST_CASE("StoresGlobalMemory reads the DoesGlobalStore bit of each present stage's header",
