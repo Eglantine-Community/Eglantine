@@ -25,20 +25,8 @@ add_library(hid_core STATIC
     hidbus/starlink.h
     hidbus/stubbed.cpp
     hidbus/stubbed.h
-    irsensor/clustering_processor.cpp
-    irsensor/clustering_processor.h
-    irsensor/image_transfer_processor.cpp
-    irsensor/image_transfer_processor.h
-    irsensor/ir_led_processor.cpp
-    irsensor/ir_led_processor.h
-    irsensor/moment_processor.cpp
-    irsensor/moment_processor.h
-    irsensor/pointing_processor.cpp
-    irsensor/pointing_processor.h
-    irsensor/processor_base.cpp
-    irsensor/processor_base.h
-    irsensor/tera_plugin_processor.cpp
-    irsensor/tera_plugin_processor.h
+    irsensor.cpp
+    irsensor.h
     resources/debug_pad.cpp
     resources/debug_pad.h
     resources/digitizer.cpp
