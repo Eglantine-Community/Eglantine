@@ -662,6 +662,7 @@ function(AddPackage)
 
         REPO
         VERSION
+        TAG
         ARTIFACT
 
         HASH
@@ -700,11 +701,16 @@ function(AddPackage)
         "Force the bundled package for ${PKG_ARGS_NAME}")
 
     if (NOT DEFINED PKG_ARGS_URL)
+        if (DEFINED PKG_ARGS_TAG)
+            set(pkg_tag ${PKG_ARGS_TAG})
+        else()
+            set(pkg_tag ${PKG_ARGS_VERSION})
+        endif()
         get_package_url(URL_OUT "PKG_ARGS_URL"
             GIT_URL_OUT "pkg_git_url"
             GIT_HOST "${PKG_ARGS_GIT_HOST}"
             REPO "${PKG_ARGS_REPO}"
-            VERSION "${PKG_ARGS_VERSION}"
+            VERSION "${pkg_tag}"
             ARTIFACT "${PKG_ARGS_ARTIFACT}"
             PACKAGE "${PKG_ARGS_NAME}")
     else()
@@ -854,6 +860,7 @@ endfunction()
 function(AddCIPackage)
     set(oneValueArgs
         VERSION
+        ARTIFACT_VERSION
         NAME
         REPO
         PACKAGE
@@ -903,7 +910,11 @@ function(AddCIPackage)
         set(DISABLED_PLATFORMS ${PKG_ARGS_DISABLED_PLATFORMS})
     endif()
 
-    set(ARTIFACT_VERSION ${PKG_ARGS_VERSION})
+    if (DEFINED PKG_ARGS_ARTIFACT_VERSION)
+        set(ARTIFACT_VERSION ${PKG_ARGS_ARTIFACT_VERSION})
+    else()
+        set(ARTIFACT_VERSION ${PKG_ARGS_VERSION})
+    endif()
     set(ARTIFACT_NAME ${PKG_ARGS_NAME})
     set(ARTIFACT_REPO ${PKG_ARGS_REPO})
     set(ARTIFACT_PACKAGE ${PKG_ARGS_PACKAGE})
@@ -955,7 +966,7 @@ function(AddCIPackage)
             set(EXTRA_ARGS MODULE_PATH)
         endif()
 
-        set(ARTIFACT_KEY "${ARTIFACT_VERSION}-${pkgname}")
+        set(ARTIFACT_KEY "${PKG_ARGS_VERSION}-${pkgname}")
         get_cache_path(${ARTIFACT_PACKAGE} ${ARTIFACT_KEY} artifact_cache_path)
         set(cached_sha512_file "${artifact_cache_path}/.cpm_archive_sha512")
 
@@ -964,7 +975,7 @@ function(AddCIPackage)
             string(STRIP "${sha512sum_hash}" sha512sum_hash)
         else()
             set(sha512sum_url
-                "https://${ARTIFACT_GIT_HOST}/${ARTIFACT_REPO}/releases/download/${ARTIFACT_VERSION}/${ARTIFACT}.sha512sum")
+                "https://${ARTIFACT_GIT_HOST}/${ARTIFACT_REPO}/releases/download/${PKG_ARGS_VERSION}/${ARTIFACT}.sha512sum")
             set(sha512sum_file
                 "${CMAKE_CURRENT_BINARY_DIR}/.cpmutil_${ARTIFACT}_sha512sum")
 
@@ -990,6 +1001,7 @@ function(AddCIPackage)
             NAME ${ARTIFACT_PACKAGE}
             REPO ${ARTIFACT_REPO}
             VERSION ${ARTIFACT_VERSION}
+            TAG ${PKG_ARGS_VERSION}
             ARTIFACT ${ARTIFACT}
             CUSTOM_KEY "${ARTIFACT_KEY}"
             HASH ${sha512sum_hash}
@@ -1012,6 +1024,12 @@ function(AddQt repo version)
 
     if (NOT DEFINED version)
         message(FATAL_ERROR "[CPMUtil] AddQt: version is required")
+    endif()
+
+    if (ARGC GREATER 2)
+        set(artifact_version ${ARGV2})
+    else()
+        set(artifact_version ${version})
     endif()
 
     if (MSVC)
@@ -1054,6 +1072,7 @@ function(AddQt repo version)
         NAME qt
         PACKAGE Qt6
         VERSION ${version}
+        ARTIFACT_VERSION ${artifact_version}
         REPO ${repo}
         DISABLED_PLATFORMS
             android-x86_64 android-aarch64
