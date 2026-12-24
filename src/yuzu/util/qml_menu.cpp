@@ -334,9 +334,9 @@ void QmlMenuPopup::FirePending() {
         return;
     }
     action->activate(QAction::Trigger);
-    for (const QPointer<QMenu>& menu : chain) {
-        if (menu && action) {
-            emit menu->triggered(action);
+    for (qsizetype i = 1; i < chain.size(); ++i) {
+        if (chain[i] && action) {
+            emit chain[i]->triggered(action);
         }
     }
 }

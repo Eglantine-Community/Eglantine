@@ -13,6 +13,7 @@
 
 #include "hid_core/hid_types.h"
 #include "software_keyboard_ui.h"
+#include "yuzu/tests/find_item.h"
 #include "yuzu/applets/software_keyboard_model.h"
 #include "yuzu/configuration/settings_theme.h"
 
@@ -215,7 +216,7 @@ void SoftwareKeyboardUiTest::qmlLoadsAndDrawsKeys() {
     view.show();
     QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
 
-    auto* key = view.rootObject()->findChild<QQuickItem*>(QStringLiteral("key_lower-case_q"));
+    auto* key = FindItem(view.rootObject(), QStringLiteral("key_lower-case_q"));
     QVERIFY(key != nullptr);
     QVERIFY(key->isVisible());
     QVERIFY(key->width() > 0);
@@ -226,7 +227,7 @@ void SoftwareKeyboardUiTest::qmlLoadsAndDrawsKeys() {
     QTRY_COMPARE(model.text(), QStringLiteral("q"));
 
     model.pressKey(Key(model, Layout::LowerCase, "shift"));
-    QTRY_VERIFY(view.rootObject()->findChild<QQuickItem*>(QStringLiteral("key_upper-case_q")));
+    QTRY_VERIFY(FindItem(view.rootObject(), QStringLiteral("key_upper-case_q")));
 }
 
 int main(int argc, char** argv) {

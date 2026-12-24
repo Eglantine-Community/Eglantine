@@ -24,6 +24,7 @@
 #include "qt_common/config/qt_config.h"
 #include "qt_common/config/uisettings.h"
 #include "settings_restart_ui.h"
+#include "yuzu/tests/find_item.h"
 #include "yuzu/configuration/configuration_shared.h"
 #include "yuzu/util/qml_message_box.h"
 
@@ -68,7 +69,7 @@ QmlMessageBox* FindVisibleMessageBox() {
 
 QQuickItem* FindButton(QmlMessageBox* box, const QString& object_name) {
     QQuickItem* const root = box->View()->rootObject();
-    return root != nullptr ? root->findChild<QQuickItem*>(object_name) : nullptr;
+    return FindItem(root, object_name);
 }
 
 struct PromptObservation {
