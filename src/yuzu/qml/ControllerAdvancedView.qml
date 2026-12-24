@@ -395,6 +395,81 @@ Item {
                             }
                         }
 
+                        Text {
+                            text: qsTr("Find Controller")
+                            color: theme.muted
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        }
+                        Repeater {
+                            model: root.advanced ? root.advanced.sw2FinderTiles : []
+                            RowLayout {
+                                width: parent.width
+                                spacing: 6
+                                SettingsButton {
+                                    id: findButton
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    text: modelData.label
+                                    enabled: modelData.hasSlot
+                                    toolTip: modelData.toolTip
+                                    property bool holding: false
+                                    Timer {
+                                        id: findHoldTimer
+                                        interval: 250
+                                        repeat: false
+                                        onTriggered: {
+                                            findButton.holding = true;
+                                            if (root.advanced) {
+                                                root.advanced.sw2FinderHold(modelData.slot);
+                                            }
+                                        }
+                                    }
+                                    onPressed: {
+                                        holding = false;
+                                        findHoldTimer.start();
+                                    }
+                                    onReleased: {
+                                        findHoldTimer.stop();
+                                        if (holding) {
+                                            holding = false;
+                                            if (root.advanced) root.advanced.sw2FinderStop();
+                                        } else if (root.advanced && modelData.hasSlot) {
+                                            root.advanced.sw2FinderTap(modelData.slot);
+                                        }
+                                    }
+                                    onCanceled: {
+                                        findHoldTimer.stop();
+                                        if (holding) {
+                                            holding = false;
+                                            if (root.advanced) root.advanced.sw2FinderStop();
+                                        }
+                                    }
+                                }
+                                SettingsButton {
+                                    Layout.preferredWidth: 84
+                                    text: modelData.active ? qsTr("Stop") : qsTr("Ring 5s")
+                                    enabled: modelData.hasSlot
+                                    toolTip: modelData.active ? qsTr("Stop the locating chirp")
+                                                               : qsTr("Play a 5-second locating chirp")
+                                    onClicked: {
+                                        if (!root.advanced) return;
+                                        if (modelData.active) {
+                                            root.advanced.sw2FinderStop();
+                                        } else {
+                                            root.advanced.sw2FinderRing(modelData.slot, 5000);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text {
+                            width: parent.width
+                            text: qsTr("Click a connected controller for a short vibrate pulse, press and hold (>250 ms) for the audible locating chirp, or Ring 5s for a 5-second chime.")
+                            color: theme.muted
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                            wrapMode: Text.WordWrap
+                        }
+
                         SettingsCheckBox {
                             width: parent.width
                             text: qsTr("Use Joy-Con 2 as a mouse")

@@ -39,6 +39,7 @@ class ConfigureInputAdvanced : public ConfigurationShared::QmlTab {
     Q_PROPERTY(bool sw2Scanning READ sw2Scanning NOTIFY sw2StateChanged)
     Q_PROPERTY(int sw2ScanRemainingSeconds READ sw2ScanRemainingSeconds NOTIFY sw2StateChanged)
     Q_PROPERTY(QVariantList sw2Devices READ sw2Devices NOTIFY sw2DevicesChanged)
+    Q_PROPERTY(QVariantList sw2FinderTiles READ sw2FinderTiles NOTIFY sw2StateChanged)
 
 public:
     explicit ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QWidget* parent = nullptr);
@@ -78,6 +79,9 @@ public:
     [[nodiscard]] QVariantList sw2Devices() const {
         return sw2_devices_;
     }
+    [[nodiscard]] QVariantList sw2FinderTiles() const {
+        return sw2_finder_tiles_;
+    }
 
     Q_INVOKABLE void chooseColor(int player_index, int button_index);
     Q_INVOKABLE void setOption(const QString& key, bool value);
@@ -92,6 +96,10 @@ public:
     Q_INVOKABLE void toggleSw2Scan();
     Q_INVOKABLE void restartSw2Scan();
     Q_INVOKABLE void toggleSw2JoinSplit();
+    Q_INVOKABLE void sw2FinderTap(int slot);
+    Q_INVOKABLE void sw2FinderHold(int slot);
+    Q_INVOKABLE void sw2FinderRing(int slot, int duration_ms);
+    Q_INVOKABLE void sw2FinderStop();
 
 signals:
     void CallDebugControllerDialog();
@@ -117,6 +125,7 @@ private:
     QString sw2_scanner_badge_;
     QString sw2_device_signature_;
     QVariantList sw2_devices_;
+    QVariantList sw2_finder_tiles_;
     bool sw2_scanning_ = false;
     QTimer* sw2_status_timer_ = nullptr;
 

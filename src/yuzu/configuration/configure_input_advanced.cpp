@@ -436,8 +436,53 @@ void ConfigureInputAdvanced::RefreshSwitch2Status() {
         badge = scanning ? tr("Searching…") : tr("Not searching");
     }
     const int remaining_seconds = static_cast<int>(remaining_s);
+
+    std::array<bool, 3> found_slot{false, false, false};
+    std::array<std::uint32_t, 3> matched_slot{0, 0, 0};
+    for (const auto& d : infos) {
+        if ((d.kind == SW2_KIND_PRO_CONTROLLER2 || d.kind == SW2_KIND_THIRD_PARTY_SW2) &&
+            !found_slot[0]) {
+            found_slot[0] = true;
+            matched_slot[0] = d.slot;
+        } else if (d.kind == SW2_KIND_JOYCON2_LEFT && !found_slot[1]) {
+            found_slot[1] = true;
+            matched_slot[1] = d.slot;
+        } else if (d.kind == SW2_KIND_JOYCON2_RIGHT && !found_slot[2]) {
+            found_slot[2] = true;
+            matched_slot[2] = d.slot;
+        }
+    }
+    const bool finder_active = InputCommon::IsSwitch2FinderActive();
+    const std::uint32_t finder_slot = InputCommon::GetSwitch2FinderTargetSlot();
+    const std::array<QString, 3> finder_labels{
+        tr("Pro Controller 2"),
+        tr("Joy-Con 2 (L)"),
+        tr("Joy-Con 2 (R)"),
+    };
+    QVariantList finder_tiles;
+    for (std::size_t i = 0; i < finder_labels.size(); ++i) {
+        QVariantMap tile;
+        const bool has_slot = found_slot[i];
+        const std::uint32_t slot = matched_slot[i];
+        const bool active = has_slot && finder_active && finder_slot == slot;
+        tile.insert(QStringLiteral("label"), finder_labels[i]);
+        tile.insert(QStringLiteral("hasSlot"), has_slot);
+        tile.insert(QStringLiteral("slot"), static_cast<int>(slot));
+        tile.insert(QStringLiteral("active"), active);
+        tile.insert(QStringLiteral("toolTip"),
+                    has_slot ? (active ? tr("Stop locating chirp")
+                                       : tr("Click briefly for a tactile pulse, hold (>250 ms) for "
+                                            "an audible locating chirp, or ring for 5 seconds."))
+                             : tr("Offline — connect this Switch 2 controller to locate it with "
+                                  "HD Rumble 2."));
+        finder_tiles.push_back(tile);
+    }
+    const bool tiles_changed = finder_tiles != sw2_finder_tiles_;
+    if (tiles_changed) {
+        sw2_finder_tiles_ = std::move(finder_tiles);
+    }
     if (status != sw2_status_text_ || badge != sw2_scanner_badge_ || scanning != sw2_scanning_ ||
-        remaining_seconds != sw2_scan_remaining_seconds_) {
+        remaining_seconds != sw2_scan_remaining_seconds_ || tiles_changed) {
         sw2_status_text_ = status;
         sw2_scanner_badge_ = badge;
         sw2_scanning_ = scanning;
@@ -473,6 +518,42 @@ void ConfigureInputAdvanced::toggleSw2JoinSplit() {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     sw2_status_text_ = ToggleSwitch2JoyConJoinSplit(hid_core);
     emit sw2StateChanged();
+#endif
+}
+
+void ConfigureInputAdvanced::sw2FinderTap(int slot) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StartSwitch2FinderTap(static_cast<std::uint32_t>(slot));
+    RefreshSwitch2Status();
+#else
+    (void)slot;
+#endif
+}
+
+void ConfigureInputAdvanced::sw2FinderHold(int slot) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StartSwitch2FinderHold(static_cast<std::uint32_t>(slot));
+    RefreshSwitch2Status();
+#else
+    (void)slot;
+#endif
+}
+
+void ConfigureInputAdvanced::sw2FinderRing(int slot, int duration_ms) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StartSwitch2FinderRing(static_cast<std::uint32_t>(slot),
+                                        static_cast<std::uint32_t>((std::max)(duration_ms, 1)));
+    RefreshSwitch2Status();
+#else
+    (void)slot;
+    (void)duration_ms;
+#endif
+}
+
+void ConfigureInputAdvanced::sw2FinderStop() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StopSwitch2Finder();
+    RefreshSwitch2Status();
 #endif
 }
 

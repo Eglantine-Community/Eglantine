@@ -78,7 +78,11 @@ void OnDockedModeChanged(bool last_state, bool new_state, Core::System& system) 
 ConfigureInput::ConfigureInput(Core::System& system_, QWidget* parent)
     : QmlTab(nullptr, parent), profiles{std::make_unique<InputProfiles>()}, system{system_} {}
 
-ConfigureInput::~ConfigureInput() = default;
+ConfigureInput::~ConfigureInput() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StopSwitch2Finder();
+#endif
+}
 
 void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
                                 std::size_t max_players_) {
