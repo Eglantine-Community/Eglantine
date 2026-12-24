@@ -56,8 +56,8 @@ add_library(hid_core STATIC
     resources/npad/npad_types.h
     resources/npad/npad_vibration.cpp
     resources/npad/npad_vibration.h
-    resources/palma/palma.cpp
-    resources/palma/palma.h
+    resources/palma.cpp
+    resources/palma.h
     resources/six_axis/console_six_axis.cpp
     resources/six_axis/console_six_axis.h
     resources/six_axis/seven_six_axis.cpp

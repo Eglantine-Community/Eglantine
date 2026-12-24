@@ -24,7 +24,7 @@
 #include "hid_core/irsensor/irs_types.h"
 #include "hid_core/irsensor/processor_base.h"
 #include "hid_core/resources/npad/npad_types.h"
-#include "hid_core/resources/palma/palma.h"
+#include "hid_core/resources/palma.h"
 #include "hid_core/resources/touch_screen/touch_types.h"
 
 namespace Core {

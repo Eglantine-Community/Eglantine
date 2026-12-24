@@ -21,7 +21,7 @@
 #include "hid_core/resources/keyboard.h"
 #include "hid_core/resources/mouse.h"
 #include "hid_core/resources/npad/npad.h"
-#include "hid_core/resources/palma/palma.h"
+#include "hid_core/resources/palma.h"
 #include "hid_core/resources/shared_memory_format.h"
 #include "hid_core/resources/six_axis/console_six_axis.h"
 #include "hid_core/resources/six_axis/seven_six_axis.h"
