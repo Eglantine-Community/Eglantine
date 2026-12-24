@@ -19,7 +19,6 @@
 #include <unordered_map>
 
 #include <fmt/format.h>
-#include <openssl/evp.h>
 #include <zstd.h>
 
 #ifdef _WIN32
@@ -37,6 +36,7 @@
 #include "common/logging.h"
 #include "common/string_util.h"
 #include "common/swap.h"
+#include "core/crypto/sha_util.h"
 #include "core/file_sys/vfs/vfs_offset.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/romfs.h"
@@ -256,9 +256,8 @@ enum MetaType : u16 {
 };
 
 bool Sha256(const u8* data, std::size_t size, std::array<u8, 0x20>& out) {
-    unsigned int length = 0;
-    EVP_Digest(data, size, out.data(), &length, EVP_sha256(), nullptr);
-    return length == out.size();
+    out = Core::Crypto::Sha256::Hash(data, size);
+    return true;
 }
 
 class NupVfsFile final : public VfsFile {

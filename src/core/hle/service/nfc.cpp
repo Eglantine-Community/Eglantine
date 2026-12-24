@@ -22,6 +22,8 @@
 #include "common/string_util.h"
 #include "common/tiny_mt.h"
 #include "core/core.h"
+#include "core/crypto/aes_util.h"
+#include "core/crypto/key_manager.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/glue.h"
 #include "core/hle/service/ipc_helpers.h"
@@ -383,18 +385,11 @@ DerivedKeys GenerateKey(const InternalKey& key, const NTAG215File& data) {
 }
 
 void Cipher(const DerivedKeys& keys, const NTAG215File& in_data, NTAG215File& out_data) {
-    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-    EVP_EncryptInit_ex(ctx, EVP_aes_128_ctr(), nullptr, keys.aes_key.data(), keys.aes_iv.data());
-
     constexpr std::size_t encrypted_data_size = HMAC_TAG_START - SETTINGS_START;
-    int out_len1 = 0;
-    int out_len2 = 0;
-
-    EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char*>(&out_data.settings), &out_len1,
-                      reinterpret_cast<const unsigned char*>(&in_data.settings), encrypted_data_size);
-    EVP_EncryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(&out_data.settings) + out_len1, &out_len2);
-
-    EVP_CIPHER_CTX_free(ctx);
+    Core::Crypto::AESCipher<Core::Crypto::Key128> cipher(keys.aes_key, Core::Crypto::Mode::CTR);
+    cipher.SetIV(keys.aes_iv);
+    cipher.Transcode(reinterpret_cast<const u8*>(&in_data.settings), encrypted_data_size,
+                     reinterpret_cast<u8*>(&out_data.settings), Core::Crypto::Op::Encrypt);
 
     out_data.uid = in_data.uid;
     out_data.uid_crc_check2 = in_data.uid_crc_check2;

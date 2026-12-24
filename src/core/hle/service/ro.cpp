@@ -3,10 +3,8 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later AND GPL-3.0-or-later
 
-#include <openssl/err.h>
-#include <openssl/evp.h>
-
 #include "common/scope_exit.h"
+#include "core/crypto/sha_util.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ro.h"
@@ -176,8 +174,7 @@ struct ProcessContext {
             const u64 size = nro_header->m_size;
             std::vector<u8> nro_data(size);
             m_process->GetMemory().ReadBlock(base_address, nro_data.data(), size);
-            u32 hash_len = 0;
-            EVP_Digest(nro_data.data(), nro_data.size(), hash.data(), &hash_len, EVP_sha256(), nullptr);
+            hash = Core::Crypto::Sha256::Hash(nro_data.data(), nro_data.size());
         }
 
         for (size_t i = 0; i < MaxNrrInfos; i++) {

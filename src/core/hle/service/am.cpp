@@ -13,7 +13,6 @@
 #include <array>
 #include <cstring>
 #include <mutex>
-#include <openssl/evp.h>
 #include <optional>
 #include <thread>
 #include <unordered_set>
@@ -32,6 +31,7 @@
 #include "common/uuid.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/crypto/sha_util.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
@@ -5488,16 +5488,9 @@ Result IApplicationFunctions::GetPseudoDeviceId(Out<Common::UUID> out_pseudo_dev
     R_UNLESS(out_pseudo_device_id != nullptr, ResultUnknown);
 
     const auto res = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, m_applet->program_id);
-    std::array<u8, EVP_MAX_MD_SIZE> hash;
-    unsigned int hash_len = 0;
     auto const seed = res.first != nullptr ? res.first->raw.seed_for_pseudo_device_id
                                            : m_applet->program_id;
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    auto const algorithm = EVP_sha1();
-    EVP_DigestInit_ex(ctx, algorithm, nullptr);
-    EVP_DigestUpdate(ctx, &seed, sizeof(seed));
-    EVP_DigestFinal_ex(ctx, hash.data(), &hash_len);
-    EVP_MD_CTX_free(ctx);
+    auto hash = Core::Crypto::Sha1::Hash(&seed, sizeof(seed));
     *out_pseudo_device_id = Common::UUID::MakeRFC4122V5(std::span<u8, 16>{hash.begin(), hash.begin() + 16});
     R_SUCCEED();
 }

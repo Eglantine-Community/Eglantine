@@ -69,6 +69,10 @@ add_library(core STATIC
     crypto/ncz_decompressor.h
     crypto/partition_data_manager.cpp
     crypto/partition_data_manager.h
+    crypto/sha_util.cpp
+    crypto/sha_util.h
+    crypto/xspe_crypto.cpp
+    crypto/xspe_crypto.h
     crypto/xts_encryption_layer.cpp
     crypto/xts_encryption_layer.h
     debugger/debugger.cpp
@@ -751,7 +755,40 @@ generate_xspe_engine(pfs xspe_pfs src/core/file_sys/partition_filesystem.lisp co
 add_library(core_constants STATIC "${DECLARATIVE_GENERATED_DIR}/core/constants_data.c")
 target_link_libraries(core PRIVATE core_constants)
 
-add_library(xspe_formats STATIC "${DECLARATIVE_GENERATED_DIR}/core/file_sys/xspe_pfs.c")
+generate_xspe_engine(aes xspe_aes src/core/crypto/aes_engine.lisp core/crypto/xspe_aes.c
+    --include core/crypto/aes_memory.h
+    --source lib/package.lisp
+    --source lib/util.lisp
+    --source lib/hosts.lisp
+    --source core/crypto/aes-modes.lisp
+    --source core/crypto/mac.lisp)
+
+if (ANDROID)
+    set(crypto_processor "${ANDROID_ABI}")
+elseif (APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(crypto_processor "${CMAKE_OSX_ARCHITECTURES}")
+else()
+    set(crypto_processor "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+set(crypto_isa "")
+if (crypto_processor MATCHES "^(x86_64|amd64|AMD64)$")
+    set(crypto_isa x86)
+    set(crypto_definition XSPE_CRYPTO_KERNELS_X86)
+elseif (crypto_processor MATCHES "^(aarch64|arm64|ARM64|arm64-v8a)$")
+    set(crypto_isa a64)
+    set(crypto_definition XSPE_CRYPTO_KERNELS_A64)
+endif()
+if (crypto_isa)
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/cryptohw.py"
+        --ctil "${ctil_program}"
+        --xspe "${xspe_SOURCE_DIR}"
+        --isa ${crypto_isa}
+        --output "${DECLARATIVE_GENERATED_DIR}/core/crypto/xspe_kernels.h")
+    set_property(SOURCE crypto/xspe_crypto.cpp APPEND PROPERTY COMPILE_DEFINITIONS ${crypto_definition})
+endif()
+
+add_library(xspe_formats STATIC "${DECLARATIVE_GENERATED_DIR}/core/file_sys/xspe_pfs.c"
+    "${DECLARATIVE_GENERATED_DIR}/core/crypto/xspe_aes.c")
 set_target_properties(xspe_formats PROPERTIES C_STANDARD 11)
 target_include_directories(xspe_formats PRIVATE
     "${PROJECT_SOURCE_DIR}/src"

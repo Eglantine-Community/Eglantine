@@ -13,7 +13,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
-#include <openssl/evp.h>
 #include <string>
 #include <thread>
 #include <utility>
@@ -28,6 +27,7 @@
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/core.h"
+#include "core/crypto/sha_util.h"
 #include "core/det_mode.h"
 #include "core/file_sys/bis_factory.h"
 #include "core/file_sys/card_image.h"
@@ -1275,15 +1275,12 @@ Result IStorage::Read(
         if (length == trace_size) {
             static std::atomic<u32> matching_reads{};
             if (matching_reads.fetch_add(1, std::memory_order_relaxed) < 128) {
-                std::array<u8, 32> digest{};
-                unsigned int digest_size = 0;
                 const auto bytes = std::min(returned, out_bytes.size());
-                const bool hashed = EVP_Digest(out_bytes.data(), bytes, digest.data(), &digest_size,
-                                               EVP_sha256(), nullptr) == 1;
+                const auto digest = Core::Crypto::Sha256::Hash(out_bytes.data(), bytes);
                 LOG_INFO(Service_FS,
                          "IStorage read trace: offset={:#x} requested={} returned={} buffer={} storage={} sha256={}",
                          offset, length, returned, out_bytes.size(), backend->GetSize(),
-                         hashed ? Common::HexToString(digest, false) : "unavailable");
+                         Common::HexToString(digest, false));
             }
         }
     }

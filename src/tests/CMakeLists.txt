@@ -79,6 +79,7 @@ add_executable(tests
     common/zbic_compression.cpp
     common/zstd_compression.cpp
     core/core_timing.cpp
+    core/crypto_primitives.cpp
     core/font_merge.cpp
     core/ldn.cpp
     core/internal_network/socket_proxy.cpp

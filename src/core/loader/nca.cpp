@@ -5,8 +5,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <utility>
-#include <openssl/err.h>
-#include <openssl/evp.h>
 
 #include "common/hex_util.h"
 #include "common/scope_exit.h"
@@ -22,6 +20,7 @@
 #include "core/loader/deconstructed_rom_directory.h"
 #include "core/loader/nca.h"
 #include "common/literals.h"
+#include "core/crypto/sha_util.h"
 
 namespace Loader {
 
@@ -160,16 +159,7 @@ ResultStatus AppLoader_NCA::VerifyIntegrity(std::function<bool(size_t, size_t)> 
 
     std::vector<u8> buffer(4_MiB);
 
-    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-    if (!ctx)
-        return ResultStatus::ErrorNotInitialized;
-
-    SCOPE_EXIT {
-        EVP_MD_CTX_free(ctx);
-    };
-
-    if (!EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr))
-        return ResultStatus::ErrorIntegrityVerificationFailed;
+    Core::Crypto::Sha256 sha;
 
     const size_t total_size = file->GetSize();
     size_t processed_size = 0;
@@ -178,9 +168,7 @@ ResultStatus AppLoader_NCA::VerifyIntegrity(std::function<bool(size_t, size_t)> 
         const size_t intended_read_size = (std::min)(buffer.size(), total_size - processed_size);
         const size_t read_size = file->Read(buffer.data(), intended_read_size, processed_size);
 
-        if (!EVP_DigestUpdate(ctx, buffer.data(), read_size)) {
-            return ResultStatus::ErrorIntegrityVerificationFailed;
-        }
+        sha.Update(buffer.data(), read_size);
 
         processed_size += read_size;
 
@@ -189,11 +177,7 @@ ResultStatus AppLoader_NCA::VerifyIntegrity(std::function<bool(size_t, size_t)> 
         }
     }
 
-    std::array<u8, NcaSha256HashLength> output_hash;
-    unsigned int output_len = 0;
-    if (!EVP_DigestFinal_ex(ctx, output_hash.data(), &output_len)) {
-        return ResultStatus::ErrorIntegrityVerificationFailed;
-    }
+    const std::array<u8, NcaSha256HashLength> output_hash = sha.Final();
 
     if (std::memcmp(input_hash.data(), output_hash.data(), NcaSha256HalfHashLength) != 0) {
         LOG_ERROR(Loader, "NCA hash mismatch detected for file {}", name);
