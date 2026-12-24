@@ -183,7 +183,7 @@ event signals because buffer timestamps count from the device's played sample
 total; same-boot loads stop and drop post-save buffers before restoring.
 `IAudioRenderer` saves voice state and dirty-only splitters/in-use mixes
 (replaying mixes through `MixInfo::Update` and adopting `Attached` memory
-pools), and `IAudioDevice` saves event signals and output volume. A same-boot
+pools) and the write positions of circular buffer sinks, and `IAudioDevice` saves event signals and output volume. A same-boot
 load gives a changed `IAudioRenderer` a new, empty work buffer before it restores
 the saved state. The audio thread finishes the command list it is processing and
 then waits while a state is saved or applied, so it does not write guest memory

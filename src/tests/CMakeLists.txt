@@ -13,6 +13,7 @@ add_executable(tests
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     audio_core/renderer_hold.cpp
+    audio_core/sink_restore.cpp
     common/test_shader_cache_isolation.cpp
     formal/explorer.h
     formal/frame_handoff.cpp

@@ -573,6 +573,25 @@ bool System::ProcessRoutingForSaveState(std::span<const u8> data, std::string& e
     return true;
 }
 
+std::vector<u8> System::CaptureSinksForSaveState() {
+    std::scoped_lock l{lock};
+    auto ar = Common::SaveState::Archive::ForWrite();
+    sink_context.CaptureForSaveState(ar);
+    return ar.TakeBuffer();
+}
+
+bool System::ValidateSinksForSaveState(std::span<const u8> data, std::string& error) {
+    std::scoped_lock l{lock};
+    auto ar = Common::SaveState::Archive::ForRead(data);
+    return sink_context.RestoreForSaveState(ar, error, false);
+}
+
+bool System::RestoreSinksForSaveState(std::span<const u8> data, std::string& error) {
+    std::scoped_lock l{lock};
+    auto ar = Common::SaveState::Archive::ForRead(data);
+    return sink_context.RestoreForSaveState(ar, error, true);
+}
+
 void System::ReplaySavedMixes() {
     for (const auto& p : pending_mixes) {
         auto* mix = mix_context.GetInfo(p.mix_id);

@@ -143,9 +143,16 @@ void AudioRenderer::DiscardCommands(s32 session_id) {
 std::unique_lock<std::mutex> AudioRenderer::LockCommands(u32 index) {
     std::unique_lock lk{command_mutex};
     command_cv.wait(lk, [this, index] {
-        return !held_sessions[index] || command_buffers[index].buffer == 0;
+        const bool ready = !held_sessions[index] || command_buffers[index].buffer == 0;
+        waiting_sessions[index] = !ready;
+        return ready;
     });
     return lk;
+}
+
+bool AudioRenderer::IsWaitingForHold(s32 session_id) const {
+    std::scoped_lock lk{command_mutex};
+    return waiting_sessions[session_id];
 }
 
 u64 AudioRenderer::GetRenderingStartTick(s32 session_id) const noexcept {

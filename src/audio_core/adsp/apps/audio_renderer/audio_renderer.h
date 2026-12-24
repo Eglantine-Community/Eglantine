@@ -72,6 +72,7 @@ public:
     void ClearRemainCommandCount(s32 session_id) noexcept;
     void HoldCommands(s32 session_id, bool hold);
     void DiscardCommands(s32 session_id);
+    bool IsWaitingForHold(s32 session_id) const;
     u64 GetRenderingStartTick(s32 session_id) const noexcept;
 
 private:
@@ -90,6 +91,7 @@ private:
     std::atomic<bool> running{};
     std::array<CommandBuffer, MaxRendererSessions> command_buffers{};
     std::array<bool, MaxRendererSessions> held_sessions{};
+    std::array<bool, MaxRendererSessions> waiting_sessions{};
     mutable std::mutex command_mutex{};
     std::condition_variable command_cv{};
     std::array<CommandListProcessor, MaxRendererSessions> command_list_processors{};

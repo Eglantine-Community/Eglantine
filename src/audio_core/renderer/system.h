@@ -108,6 +108,10 @@ public:
     bool ValidateRoutingForSaveState(std::span<const u8> data, std::string& error);
     bool RestoreRoutingForSaveState(std::span<const u8> data, std::string& error);
 
+    std::vector<u8> CaptureSinksForSaveState();
+    bool ValidateSinksForSaveState(std::span<const u8> data, std::string& error);
+    bool RestoreSinksForSaveState(std::span<const u8> data, std::string& error);
+
     void HoldForSaveState(bool hold);
     Result ResetForSaveState();
 

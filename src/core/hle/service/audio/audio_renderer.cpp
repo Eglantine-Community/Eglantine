@@ -116,6 +116,9 @@ bool ReadSaveState(const SessionRequestHandler::SaveStateBlob& blob,
     if (state.version >= 3 && !renderer.ValidateRoutingForSaveState(state.routing, error)) {
         return false;
     }
+    if (state.version >= 4 && !renderer.ValidateSinksForSaveState(state.sinks, error)) {
+        return false;
+    }
     if (state.version >= 2) {
         voices = {state.pool_base, state.pool_count, state.voice_count, state.info_size,
                   state.state_size, std::move(state.infos), std::move(state.cpu_states),
@@ -144,6 +147,7 @@ bool IAudioRenderer::CaptureSaveState(SaveStateBlob& out) {
     state.cpu_states = std::move(voices.cpu_states);
     state.dsp_states = std::move(voices.dsp_states);
     state.routing = renderer.CaptureRoutingForSaveState();
+    state.sinks = renderer.CaptureSinksForSaveState();
     auto ar = Common::SaveState::Archive::ForWrite();
     if (!state.Serialize(ar)) {
         out.refusal = ar.Error();
@@ -172,6 +176,10 @@ bool IAudioRenderer::RestoreSaveState(const SaveStateBlob& blob) {
     }
     if (state.version >= 3 && !renderer.RestoreRoutingForSaveState(state.routing, error)) {
         LOG_ERROR(Service_Audio, "Save state: IAudioRenderer routing not restored: {}", error);
+        return false;
+    }
+    if (state.version >= 4 && !renderer.RestoreSinksForSaveState(state.sinks, error)) {
+        LOG_ERROR(Service_Audio, "Save state: IAudioRenderer sinks not restored: {}", error);
         return false;
     }
     renderer.SetRenderingTimeLimit(state.rendering_time_limit);
