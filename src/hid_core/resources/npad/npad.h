@@ -18,10 +18,7 @@
 #include "hid_core/resources/npad/npad_resource.h"
 #include "hid_core/resources/npad/npad_types.h"
 #include "hid_core/resources/npad/npad_vibration.h"
-#include "hid_core/resources/vibration/gc_vibration_device.h"
-#include "hid_core/resources/vibration/n64_vibration_device.h"
-#include "hid_core/resources/vibration/vibration_base.h"
-#include "hid_core/resources/vibration/vibration_device.h"
+#include "hid_core/resources/vibration.h"
 
 namespace Core::HID {
 class EmulatedController;

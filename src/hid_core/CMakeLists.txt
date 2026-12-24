@@ -79,14 +79,8 @@ add_library(hid_core STATIC
     resources/touch_screen/touch_types.h
     resources/unique_pad.cpp
     resources/unique_pad.h
-    resources/vibration/gc_vibration_device.h
-    resources/vibration/gc_vibration_device.cpp
-    resources/vibration/n64_vibration_device.h
-    resources/vibration/n64_vibration_device.cpp
-    resources/vibration/vibration_base.h
-    resources/vibration/vibration_base.cpp
-    resources/vibration/vibration_device.h
-    resources/vibration/vibration_device.cpp
+    resources/vibration.cpp
+    resources/vibration.h
     resources/applet_resource.cpp
     resources/applet_resource.h
     resources/controller_base.cpp
