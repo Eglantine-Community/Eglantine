@@ -120,6 +120,7 @@ add_executable(yuzu
     qml/StatusBar.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
+    qml/LoadingScreen.qml
     qml/RecommendedSettings.qml
     qml/RecommendedSettingsList.qml
     qml/RecommendedSettingsTable.qml

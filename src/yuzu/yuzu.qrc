@@ -59,6 +59,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="StatusBar.qml">qml/StatusBar.qml</file>
         <file alias="RyujinxLink.qml">qml/RyujinxLink.qml</file>
         <file alias="SetPlayTime.qml">qml/SetPlayTime.qml</file>
+        <file alias="LoadingScreen.qml">qml/LoadingScreen.qml</file>
         <file alias="RecommendedSettings.qml">qml/RecommendedSettings.qml</file>
         <file alias="RecommendedSettingsList.qml">qml/RecommendedSettingsList.qml</file>
         <file alias="RecommendedSettingsTable.qml">qml/RecommendedSettingsTable.qml</file>
