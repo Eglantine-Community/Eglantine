@@ -3354,7 +3354,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
     }
     if (will_overwrite) {
-        sparse.CaptureOverwrites(impl, s, uploads.tiles);
+        if (sparse.SharesPages() || impl.mario_kart_world) {
+            sparse.CaptureOverwrites(impl, s, uploads.tiles);
+        }
         return;
     }
     if (uploads.tiles.empty() && uploads.tails.empty()) {
@@ -5187,25 +5189,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
             const bool writeback_settled =
                 other->linear_writeback_seq == 0 || impl.SettleLinearWriteback(*other);
             if (writeback_settled && !LegacyFirstUpload()) {
-                if (other->gpu_takeover_armed) {
-                    Pool* const pool = CpuReadablePoolOf(impl, *other);
-                    VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
-                    const u64 from = (std::max)(begin, other->pool_offset);
-                    const u64 to = (std::min)(end, other->pool_offset + other->layout.size);
-                    if (pool != nullptr && pool->takeover_track != 0 && memory != nullptr &&
-                        to > from &&
-                        memory->AnyWritten(pool->takeover_track, pool->address + from, to - from)) {
-                        rewritten = true;
-                        how = " (page tracker)";
-                    }
-                }
-                if (!rewritten && other->gpu_guest_sig_valid) {
-                    const std::optional<u64> now = GuestSignatureOf(impl, *other);
-                    if (now.has_value() && *now != other->gpu_guest_sig) {
-                        rewritten = true;
-                        how = " (signature)";
-                    }
-                }
+                rewritten = impl.GuestRewroteGpuImage(*other, begin, end, how);
             }
             static std::atomic<u64> overlap_copies{0};
             const u64 n = overlap_copies.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -9376,6 +9360,28 @@ private:
     std::shared_ptr<InFlight> flight;
 };
 
+}
+
+bool Context::Impl::GuestRewroteGpuImage(Storage& s, u64 begin, u64 end, const char*& how) {
+    if (s.gpu_takeover_armed) {
+        Pool* const pool = CpuReadablePoolOf(*this, s);
+        VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+        const u64 from = (std::max)(begin, s.pool_offset);
+        const u64 to = (std::min)(end, s.pool_offset + s.layout.size);
+        if (pool != nullptr && pool->takeover_track != 0 && memory != nullptr && to > from &&
+            memory->AnyWritten(pool->takeover_track, pool->address + from, to - from)) {
+            how = " (page tracker)";
+            return true;
+        }
+    }
+    if (s.gpu_guest_sig_valid) {
+        const std::optional<u64> now = GuestSignatureOf(*this, s);
+        if (now.has_value() && *now != s.gpu_guest_sig) {
+            how = " (signature)";
+            return true;
+        }
+    }
+    return false;
 }
 
 bool Context::Impl::CanRestoreFrom(const Storage& source, const Storage& target) {

@@ -249,10 +249,42 @@ waiters (`m_restore_waiters`/`m_restore_signals`) and restores `HasWaiterFlag`
 on the condition-variable key word so early signals before the waiter re-queues
 are not lost.
 
+### NVN GPU contents
+
+`NVNH` v4 stores what guest memory does not have, read back on the replay thread
+after the drain:
+
+- `MapVirtual` runs of every virtual pool, checked against the saved pools.
+- CPU-no-access pools: only the 4 KiB pages that differ from guest memory. The
+  pool uploads its guest storage on first use, so a fresh boot uploads that and
+  then writes the saved pages over it. Guest memory itself is never changed,
+  because the game may already use it for something else.
+- GPU-written images in their host format, ordered by last GPU write so
+  overlapping textures resolve as before. An image that was uploaded from a
+  CPU-no-access pool is stored too when its bytes changed there. An image the GPU
+  wrote only some levels of keeps that split: its other levels load from guest
+  memory again. An image whose guest memory the CPU has written since is marked,
+  so that it is not copied into newer textures over the same memory.
+- GPU-written sparse images: only the mapped tiles that are bound and current.
+  A tile the CPU wrote since its upload, or one still waiting for an upload, is
+  read from guest memory again after the load. A saved tile that gets no device
+  memory on load counts as a block that cannot be restored; the image's other
+  tiles are restored anyway.
+
+A fresh boot recreates pools, mappings and textures, then restores the contents.
+A texture block whose layout or host format no longer fits is skipped with a
+warning; any other block that cannot be restored fails the load. A same-boot
+load restores the same blocks over the live objects, because it marks all guest
+memory as written and sparse tiles would otherwise be read from there again. It
+first uploads the restored guest memory to every CPU-no-access pool, because the
+saved pages only cover what differed and the GPU may have written other pages
+since. A block it cannot restore keeps its current contents, except that a
+sparse image short of device memory takes the tiles that fit.
+
 ### Refused states
 
-- Saving and loading are refused when save states were not enabled at boot or
-  when the VTX-HLE (`NVN`) graphics path is active (`Result::Unsupported`).
+- Saving and loading are refused when save states were not enabled at boot
+  (`Result::Unsupported`).
 - Saving is refused when the GPU fails to go idle, open GPU channels run without
   Switch 2 macros (`!Tegra::g_nx2_ampere`), or the `nvdrv` ioctl journal is
   tainted by an unreplayable ioctl.
@@ -284,8 +316,8 @@ sync whenever new services, SVCs, or ioctls are added.
 
 ### Known gaps
 
-- VTX-HLE (`NVN`) graphics path has no save-state section and is refused on both
-  save and load.
+- VTX-HLE (`NVN`) states (`NVNH` v4) do not hold multisampled images, images
+  over 512 MiB, or images whose texture was destroyed.
 - GPU-only backings, `nx2:gpu`-backed sparse blocks, and `nx2:gsv` decoder
   images with active GPU mappings are refused rather than serialized.
 - Switch 1 GPU macros are not saved when open GPU channels are present.
