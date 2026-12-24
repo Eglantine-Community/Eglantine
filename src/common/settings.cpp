@@ -40,7 +40,7 @@ void Setting<CpuBackend, true>::LoadString(const std::string& input) {
         return;
     }
 #endif
-#ifdef HAS_SCARLETNX
+#if defined(HAS_SCARLETNX) && !defined(__ANDROID__)
     if (input == ToString(CpuBackend::ScarletNx)) {
         SetValue(CpuBackend::ScarletNx);
         return;

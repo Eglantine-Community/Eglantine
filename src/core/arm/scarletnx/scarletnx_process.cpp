@@ -604,9 +604,11 @@ bool ScarletNxProcess::CanRun(System& system, const Kernel::KProcess& process) {
     if (system.DebuggerEnabled())
         LOG_WARNING(Core_ARM, "ScarletNX cannot single step or set breakpoints");
     const auto& buffer = system.DeviceMemory().buffer;
-    if (!Settings::IsFastmemEnabled() || !buffer.VirtualBasePointer() ||
-        buffer.VirtualSize() != ArenaSize)
-        return unsupported("requires fastmem with a 39-bit host arena");
+    if (!Settings::IsFastmemEnabled() || !buffer.VirtualBasePointer())
+        return unsupported("requires fastmem");
+    if (buffer.VirtualSize() < (process.Is64Bit() ? ArenaSize : u64{1} << 32))
+        return unsupported("requires a host arena covering the guest address space: "
+                           "39 bits for a 64-bit application, 32 bits for a 32-bit one");
     if (snx_recompiler_abi() != SNX_ABI || !snx_recompiler_has(SNX_RECOMPILER_FLAG_NATIVE))
         return unsupported("was built against an incompatible recompiler library");
     return true;

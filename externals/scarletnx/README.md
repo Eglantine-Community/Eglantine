@@ -7,7 +7,10 @@ The dependency is GPL-3.0-or-later and pinned in `CMakeModules/ScarletNX.cmake`.
 Enable it at configure time with `-DENABLE_SCARLETNX=ON`. Native build targets
 are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64
 and macOS on ARM64. Use Clang and GNU `patch` (`gpatch` on BSD or macOS).
-Only native, single-architecture builds are configured. Look for
+Android ARM64 is cross-compiled with the NDK toolchain, and needs a C23 compiler
+(`clang` or `cc`) for the build machine, which builds the recompiler's code
+generators (`SNX_HOST_CC`). Every other target is a native, single-architecture
+build. Look for
 `Using ScarletNX for process ? (native Sail)` in the log.
 
 The library selects its native code generator through `SNX_RECOMPILER_FLAG_NATIVE`.
@@ -28,7 +31,8 @@ cpu_backend=2
 cpu_backend\default=false
 ```
 
-Every platform but Android builds it. It needs multicore CPU emulation and fastmem, and only
+Every platform builds it. On Android it runs 32-bit applications, and there is
+nothing to select. It needs multicore CPU emulation and fastmem, and only
 runs application processes. Eglantine uses targeted read traps for GPU writes, so reactive
 flushing is ignored. Leave `EDEN_NX2_NO_REACTIVE` and `EDEN_NX2_READ_TRAPS` unset.
 

@@ -24,7 +24,7 @@ cmake --build build --parallel
 
 For the optional [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend), add `-DENABLE_SCARLETNX=ON` to the configure command for a native build. Windows and Linux daily packages enable it by default. An explicit `-DENABLE_SCARLETNX=OFF` overrides this default.
 
-The experimental targets are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64, and macOS on ARM64. Put Clang, Clang++ and GNU `patch` (or `gpatch`) on PATH. For MSVC builds, use Ninja in a Visual Studio developer shell with LLVM's `clang.exe` and `clang++.exe` available. The Windows release build compiles with clang-cl (Visual Studio's LLVM component) against the MSVC ABI. Clang also builds the pinned C recompiler for the MSVC ABI. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
+The Android app always builds it for 32-bit games; see [Android](./build/Android). The experimental targets are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64, and macOS on ARM64. Put Clang, Clang++ and GNU `patch` (or `gpatch`) on PATH. For MSVC builds, use Ninja in a Visual Studio developer shell with LLVM's `clang.exe` and `clang++.exe` available. The Windows release build compiles with clang-cl (Visual Studio's LLVM component) against the MSVC ABI. Clang also builds the pinned C recompiler for the MSVC ABI. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
 
 Read the [Dependencies](./Deps) guide for platform requirements. Android has a [separate build process](./build/Android).
 

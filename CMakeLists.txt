@@ -676,7 +676,7 @@ if (MSVC AND CXX_CLANG)
     link_libraries(llvm-mingw-runtime)
 endif()
 
-if (NOT ANDROID AND NOT YUZU_STATIC_ROOM)
+if (NOT YUZU_STATIC_ROOM)
     set(ENABLE_SCARLETNX ON)
     include(ScarletNX)
     add_compile_definitions(HAS_SCARLETNX=1)

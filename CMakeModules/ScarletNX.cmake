@@ -1,18 +1,35 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-if (ANDROID OR CMAKE_CROSSCOMPILING OR
-    NOT ((LINUX OR (WIN32 AND MINGW)) AND (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64)
-         OR (WIN32 AND MSVC AND ARCHITECTURE_x86_64)
-         OR (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND ARCHITECTURE_x86_64)
-         OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND ARCHITECTURE_arm64)))
-    message(FATAL_ERROR "ScarletNX requires native Linux or MinGW (x86-64/ARM64), MSVC or FreeBSD x86-64, or macOS ARM64")
+if (ANDROID)
+    set(snx_supported ${ARCHITECTURE_arm64})
+elseif (CMAKE_CROSSCOMPILING)
+    set(snx_supported OFF)
+elseif ((LINUX OR (WIN32 AND MINGW)) AND (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64)
+        OR (WIN32 AND MSVC AND ARCHITECTURE_x86_64)
+        OR (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND ARCHITECTURE_x86_64)
+        OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND ARCHITECTURE_arm64))
+    set(snx_supported ON)
+else()
+    set(snx_supported OFF)
+endif()
+if (NOT snx_supported)
+    message(FATAL_ERROR "ScarletNX requires Android ARM64, or native Linux or MinGW (x86-64/ARM64), MSVC or FreeBSD x86-64, or macOS ARM64")
 endif()
 
 include(ExternalProject)
 include(GNUInstallDirs)
 find_package(Threads REQUIRED)
-if (DEFINED ENV{SCARLETNX_CLANG_VERSION})
+if (ANDROID)
+    find_program(SNX_HOST_CC NAMES clang cc PATHS ENV PATH NO_DEFAULT_PATH REQUIRED)
+    set(snx_platform_args
+        -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
+        -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+        -DANDROID_ABI=${ANDROID_ABI}
+        -DANDROID_PLATFORM=${ANDROID_PLATFORM}
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+        -DSNX_HOST_CC=${SNX_HOST_CC})
+elseif (DEFINED ENV{SCARLETNX_CLANG_VERSION})
     find_program(SCARLETNX_CLANG NAMES "clang-$ENV{SCARLETNX_CLANG_VERSION}" REQUIRED)
     find_program(SCARLETNX_CLANGXX NAMES "clang++-$ENV{SCARLETNX_CLANG_VERSION}" REQUIRED)
 elseif (NOT MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -21,6 +38,11 @@ elseif (NOT MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER
 else()
     find_program(SCARLETNX_CLANG NAMES clang REQUIRED)
     find_program(SCARLETNX_CLANGXX NAMES clang++ REQUIRED)
+endif()
+if (NOT ANDROID)
+    set(snx_platform_args
+        -DCMAKE_C_COMPILER=${SCARLETNX_CLANG}
+        -DCMAKE_CXX_COMPILER=${SCARLETNX_CLANGXX})
 endif()
 find_program(SCARLETNX_PATCH NAMES gpatch patch PATHS "$ENV{ProgramFiles}/Git/usr/bin" REQUIRED)
 set(snx_prefix "${PROJECT_BINARY_DIR}/scarletnx")
@@ -73,8 +95,6 @@ ExternalProject_Add(scarletnx-project
     CMAKE_ARGS
         -DCMAKE_BUILD_TYPE=Release
         ${snx_platform_args}
-        -DCMAKE_C_COMPILER=${SCARLETNX_CLANG}
-        -DCMAKE_CXX_COMPILER=${SCARLETNX_CLANGXX}
         -DSNX_BUILD_NX=OFF
         -DSNX_BUILD_GNUABI=OFF
         -DSNX_BUILD_3DS=OFF

@@ -992,7 +992,7 @@ jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getCpuBackend(JNIEnv* env, jclass 
         return Common::Android::ToJString(env, "NCE");
     }
 
-    return Common::Android::ToJString(env, "JIT");
+    return Common::Android::ToJString(env, "ScarletNX");
 }
 
 jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getGpuDriver(JNIEnv* env, jobject jobj) {

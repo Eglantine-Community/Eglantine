@@ -111,7 +111,7 @@ ArmScarletNx64::ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process)
     m_fault_scope.timing = &m_process->m_system.CoreTiming();
     m_fault_scope.page_table = &m_process->m_process.GetPageTable().GetImpl();
     m_fault_scope.arena = m_process->m_arena;
-    m_fault_scope.arena_size = ScarletNxProcess::ArenaSize;
+    m_fault_scope.arena_size = m_process->m_system.DeviceMemory().buffer.VirtualSize();
 }
 
 ArmScarletNx64::~ArmScarletNx64() = default;

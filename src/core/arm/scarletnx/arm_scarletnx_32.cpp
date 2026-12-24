@@ -9,6 +9,7 @@
 #include "core/arm/scarletnx/arm_scarletnx_32.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/device_memory.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
 
@@ -45,7 +46,7 @@ ArmScarletNx32::ArmScarletNx32(std::shared_ptr<ScarletNxProcess> process)
     m_fault_scope.timing = &m_process->m_system.CoreTiming();
     m_fault_scope.page_table = &m_process->m_process.GetPageTable().GetImpl();
     m_fault_scope.arena = m_process->m_arena;
-    m_fault_scope.arena_size = ScarletNxProcess::ArenaSize;
+    m_fault_scope.arena_size = m_process->m_system.DeviceMemory().buffer.VirtualSize();
 }
 
 ArmScarletNx32::~ArmScarletNx32() = default;

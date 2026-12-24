@@ -655,8 +655,7 @@ struct Memory::Impl final : PageClaimSink {
             return value != nullptr && value[0] == '0';
         }();
         return !disabled && current_page_table->fastmem_arena &&
-               !Settings::IsReactiveFlushingEnabled() &&
-               Settings::values.cpu_backend.GetValue() != Settings::CpuBackend::Nce;
+               !Settings::IsReactiveFlushingEnabled() && !Settings::IsNceEnabled();
     }
 
     void RasterizerArmReadTraps(u64 vaddr, u64 size) {
