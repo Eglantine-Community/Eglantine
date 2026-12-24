@@ -20,7 +20,7 @@ C.Button {
 
     background: Rectangle {
         radius: 8
-        color: root.down ? theme.mid
+        color: root.down || root.checked ? theme.mid
                          : (root.hovered ? theme.midlight : theme.button)
         border.width: 1
         border.color: root.hovered || root.visualFocus ? theme.highlight : theme.mid

@@ -59,6 +59,14 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="StatusBar.qml">qml/StatusBar.qml</file>
         <file alias="RyujinxLink.qml">qml/RyujinxLink.qml</file>
         <file alias="SetPlayTime.qml">qml/SetPlayTime.qml</file>
+        <file alias="NxMetadata.qml">qml/NxMetadata.qml</file>
+        <file alias="IconCrop.qml">qml/IconCrop.qml</file>
+        <file alias="Checklist.qml">qml/Checklist.qml</file>
+        <file alias="NupProgress.qml">qml/NupProgress.qml</file>
+        <file alias="NupEdit.qml">qml/NupEdit.qml</file>
+        <file alias="NupMetadata.qml">qml/NupMetadata.qml</file>
+        <file alias="NupIconEditor.qml">qml/NupIconEditor.qml</file>
+        <file alias="IconDropZone.qml">qml/IconDropZone.qml</file>
         <file alias="LoadingScreen.qml">qml/LoadingScreen.qml</file>
         <file alias="RecommendedSettings.qml">qml/RecommendedSettings.qml</file>
         <file alias="RecommendedSettingsList.qml">qml/RecommendedSettingsList.qml</file>

@@ -120,6 +120,14 @@ add_executable(yuzu
     qml/StatusBar.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
+    qml/NxMetadata.qml
+    qml/IconCrop.qml
+    qml/Checklist.qml
+    qml/NupProgress.qml
+    qml/NupEdit.qml
+    qml/NupMetadata.qml
+    qml/NupIconEditor.qml
+    qml/IconDropZone.qml
     qml/LoadingScreen.qml
     qml/RecommendedSettings.qml
     qml/RecommendedSettingsList.qml
@@ -271,6 +279,8 @@ add_executable(yuzu
     util/controller_navigation.h
     util/image_store_provider.cpp
     util/image_store_provider.h
+    util/image_tools.cpp
+    util/image_tools.h
     util/limitable_input_dialog.cpp
     util/limitable_input_dialog.h
     util/overlay_dialog.cpp
@@ -594,7 +604,9 @@ endif()
 target_link_libraries(yuzu PRIVATE OpenSSL::SSL OpenSSL::Crypto SDL3::SDL3)
 
 if (TARGET eglantine_nxformat)
-    target_sources(yuzu PRIVATE nx_tools.h nx_tools.cpp)
+    target_sources(yuzu PRIVATE nx_tools.h nx_tools.cpp
+        checklist_dialog.h checklist_dialog.cpp
+        nx_metadata_dialog.h nx_metadata_dialog.cpp)
     target_link_libraries(yuzu PRIVATE eglantine_nxformat)
     target_compile_definitions(yuzu PRIVATE EGLANTINE_NX_TOOLS)
     if (MINGW)
@@ -669,10 +681,14 @@ if (YUZU_QT_UI_TESTS)
         tests/qml_dialogs_ui.h
         about_dialog.cpp
         about_dialog.h
+        checklist_dialog.cpp
+        checklist_dialog.h
         deps_dialog.cpp
         deps_dialog.h
         install_dialog.cpp
         install_dialog.h
+        nx_metadata_dialog.cpp
+        nx_metadata_dialog.h
         ryujinx_dialog.cpp
         ryujinx_dialog.h
         configuration/configure_mouse_panning.cpp
@@ -685,6 +701,10 @@ if (YUZU_QT_UI_TESTS)
         configuration/settings_theme.h
         set_play_time_dialog.cpp
         set_play_time_dialog.h
+        util/image_store_provider.cpp
+        util/image_store_provider.h
+        util/image_tools.cpp
+        util/image_tools.h
         util/limitable_input_dialog.cpp
         util/limitable_input_dialog.h
         util/qml_dialog.cpp

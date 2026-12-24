@@ -21,7 +21,9 @@
 #include "yuzu/configuration/configure_touchscreen_advanced.h"
 #include "yuzu/deps_dialog.h"
 #include "yuzu/ryujinx_dialog.h"
+#include "yuzu/checklist_dialog.h"
 #include "yuzu/install_dialog.h"
+#include "yuzu/nx_metadata_dialog.h"
 #include "yuzu/set_play_time_dialog.h"
 #include "yuzu/util/limitable_input_dialog.h"
 #include "yuzu/util/sequence_dialog/sequence_dialog.h"
@@ -299,6 +301,46 @@ void QmlDialogsUiTest::installDialogReturnsCheckedFiles() {
     SaveScreenshot(&dialog, QStringLiteral("install-files.png"));
     QTest::keyClick(&dialog, Qt::Key_Escape);
     QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+}
+
+void QmlDialogsUiTest::checklistReturnsTicks() {
+    ChecklistDialog dialog{nullptr,
+                           QStringLiteral("Remove from NX"),
+                           QStringLiteral("Select the content to remove from the archive:"),
+                           {QStringLiteral("Update"), QStringLiteral("DLC")},
+                           false,
+                           QStringLiteral("Remove"),
+                           QSize(480, 320)};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.Checked(), (QVector<bool>{false, false}));
+    QQuickItem* list =
+        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("checklist"));
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->property("count").toInt(), 2);
+    dialog.setChecked(1, true);
+    QCOMPARE(dialog.Checked(), (QVector<bool>{false, true}));
+    SaveScreenshot(&dialog, QStringLiteral("checklist.png"));
+    QTest::keyClick(&dialog, Qt::Key_Escape);
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+}
+
+void QmlDialogsUiTest::iconCropKeepsSquareInside() {
+    QImage image(400, 200, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    IconCropDialog dialog{image, nullptr};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.Selection(), QRect(100, 0, 200, 200));
+    dialog.moveBy(1000, 0);
+    QCOMPARE(dialog.Selection(), QRect(200, 0, 200, 200));
+    dialog.setZoom(200);
+    QCOMPARE(dialog.Selection().width(), 100);
+    dialog.centerAt(0, 0);
+    QCOMPARE(dialog.Selection(), QRect(0, 0, 100, 100));
+    SaveScreenshot(&dialog, QStringLiteral("icon-crop.png"));
 }
 
 int main(int argc, char** argv) {

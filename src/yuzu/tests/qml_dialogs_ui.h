@@ -21,4 +21,6 @@ private slots:
     void sequenceDialogCapturesFirstCombination();
     void limitableInputStripsInvalidCharacters();
     void installDialogReturnsCheckedFiles();
+    void checklistReturnsTicks();
+    void iconCropKeepsSquareInside();
 };

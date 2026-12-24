@@ -57,7 +57,7 @@ bool SequenceDialog::capture(int key, int modifiers, const QString& text) {
     return true;
 }
 
-bool SequenceDialog::focusNextPrevChild(bool next) {
+bool SequenceDialog::focusNextPrevChild(bool) {
     return false;
 }
 
