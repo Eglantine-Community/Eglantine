@@ -65,10 +65,21 @@ using UniformSnapshotPools = std::map<u64, UniformSnapshotPool>;
 struct UniformSnapshotPageState {
     u64 written{};
     u64 checked{};
+    u64 armed_at{};
+    u64 unwatched_until{};
+    u32 quick_rewrites{};
 };
+
+inline constexpr u64 UNIFORM_SNAPSHOT_QUICK_REWRITE = 4;
+inline constexpr u32 UNIFORM_SNAPSHOT_REWRITES_TO_UNWATCH = 4;
+inline constexpr u64 UNIFORM_SNAPSHOT_UNWATCHED_PRESENTS = 48;
+inline constexpr u64 UNIFORM_SNAPSHOT_PROBE_SLOTS = 64;
 
 struct UniformSnapshotCpuPages {
     Common::unordered_map<u64, UniformSnapshotPageState> written;
+    std::array<std::vector<u64>, UNIFORM_SNAPSHOT_PROBE_SLOTS> probes;
+    std::vector<u64> rearm;
+    u64 last_probe{};
     u64 presents{};
     u64 last_rearm_presents{};
 };

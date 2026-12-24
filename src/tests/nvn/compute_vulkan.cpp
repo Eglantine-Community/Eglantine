@@ -29,6 +29,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "video_core/nvn/guest_memory.h"
+#include "video_core/nvn/nvn_types.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/nvn/sink.h"
@@ -2013,6 +2014,85 @@ TEST_CASE("NVN smart BC: the first sample uses the recompressed image view", "[n
     sample(2, 11, 0.214f);
 }
 
+TEST_CASE("NVN compute: a texture view selects depth or stencil", "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    FakeMemory memory;
+    u8* output = memory.Add(POOL_VA, 64_KiB);
+    memory.Add(TEXTURE_POOL_VA, 1_MiB);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    context.SetGuestMemory(&memory);
+    context.CreatePool(
+        {.serial = 1, .guest_address = POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB, .flags = 1});
+    VC::TextureDesc texture{};
+    texture.target = 1;
+    texture.format = static_cast<s32>(VC::NVNformat::DEPTH24_STENCIL8);
+    texture.width = texture.height = 64;
+    texture.depth = texture.levels = 1;
+    texture.serial = 10;
+    texture.pool_serial = 2;
+    context.CreateTexture(texture);
+    const auto create_view = [&](u64 serial, VC::NVNtextureDepthStencilMode mode) {
+        VC::TextureDesc view = texture;
+        view.serial = serial;
+        view.view_of = texture.serial;
+        view.view.set_dsmode = 1;
+        view.view.dsmode = static_cast<u8>(mode);
+        context.CreateTexture(view);
+    };
+    create_view(11, VC::NVNtextureDepthStencilMode::DEPTH);
+    create_view(12, VC::NVNtextureDepthStencilMode::STENCIL);
+    VC::SamplerDesc sampler{};
+    sampler.serial = 20;
+    sampler.wrap_s = sampler.wrap_t = sampler.wrap_r = 7;
+    context.CreateSampler(sampler);
+    constexpr u64 SAMPLE_PROGRAM = 303;
+    context.CreateProgram(
+        MakeProgram(SAMPLE_PROGRAM, SampleTextureRedProgram(), {.storage = 1, .textures = 1}));
+
+    std::vector<u64> clear;
+    const VC::RenderTargetRef depth{.texture = {.serial = 10}};
+    Push(clear, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 1},
+         {reinterpret_cast<const u8*>(&depth), sizeof(depth)});
+    Push(clear, VC::Op::ClearDepthStencil,
+         VC::ClearDepthStencilPayload{
+             .depth = 0.5f, .depth_mask = 1, .stencil = 37, .stencil_mask = 255});
+    PushEnd(clear);
+    context.Submit(MakeSubmission(1, std::move(clear), {10, 1, 2}));
+    REQUIRE(context.Wait(1, 60s));
+
+    const auto sample = [&](u64 seq, u64 texture_serial) {
+        std::vector<u64> list;
+        BindCompute(list, SAMPLE_PROGRAM, POOL_VA + seq * 0x1000, 16);
+        const u64 handle = 1 | u64{1} << 20;
+        Push(list, VC::Op::BindTextures, VC::BindHandlesPayload{.stage = 5, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&handle), sizeof(handle)});
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 4, .y = 1, .z = 1});
+        PushEnd(list);
+        VC::Submission submission =
+            MakeSubmission(seq, std::move(list), {SAMPLE_PROGRAM, texture_serial, 10, 20, 1, 2});
+        submission.texture_pool_snapshot = VC::IdSnapshot{
+            std::make_shared<const std::vector<u64>>(std::vector<u64>{0, texture_serial})};
+        submission.sampler_pool_snapshot =
+            VC::IdSnapshot{std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 20})};
+        context.Submit(std::move(submission));
+        REQUIRE(context.Wait(seq, 60s));
+        return WordAt(output, seq * 0x1000);
+    };
+    const auto is_half = [](u32 word) {
+        const f32 value = std::bit_cast<f32>(word);
+        return value > 0.499f && value < 0.501f;
+    };
+    CHECK(is_half(sample(2, 10)));
+    CHECK(is_half(sample(3, 11)));
+    CHECK(sample(4, 12) == 37);
+    CHECK(context.Stats().ops_failed == 0);
+    CHECK(context.Stats().ops_unsupported == 0);
+}
+
 TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residency",
           "[nvn][mkw][compute][mkw-vram]") {
     namespace Nvn = Vulkan::Nvn;
@@ -2897,7 +2977,7 @@ TEST_CASE("NVN compute: a pixel-only game barrier does not order dispatches",
                                });
         std::vector<u64> list;
         Dispatch(list, PROGRAM, SOURCE, 4096, 6);
-        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x12});
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x2});
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
         Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x28});
         BindCompute2(list, PROGRAM_COPY, SOURCE, DESTINATION, 4096);
@@ -2918,6 +2998,48 @@ TEST_CASE("NVN compute: a pixel-only game barrier does not order dispatches",
             StatRow(rig.context, "memory barriers recorded (ALL_COMMANDS, between replayed ops)");
     }
     CHECK(barriers[0] == barriers[1] + 1);
+}
+
+TEST_CASE("NVN compute: a cache invalidation orders dispatches",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 SOURCE = STORAGE_VA;
+    constexpr u64 DESTINATION = STORAGE_VA + 0x4000;
+    constexpr const char* WITHOUT_WAIT =
+        "game barriers outside a pass without a wait for earlier work (no "
+        "ORDER_PRIMITIVES/ORDER_INDIRECT_DATA; EDEN_NX2_TRY_DISPATCH_ORDER)";
+    u64 barriers[2]{};
+    for (const bool ordered_by_barriers : {false, true}) {
+        INFO("dispatch ordering by barriers " << ordered_by_barriers);
+        ShadowRig rig(*vulkan, Vulkan::Nvn::ContextOptions{
+                                   .early_submit = false,
+                                   .dispatch_order_by_barriers = ordered_by_barriers,
+                               });
+        std::vector<u64> list;
+        Dispatch(list, PROGRAM, SOURCE, 4096, 6);
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x20});
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
+        Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x28});
+        BindCompute2(list, PROGRAM_COPY, SOURCE, DESTINATION, 4096);
+        Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
+        rig.Run(1, std::move(list));
+
+        for (u32 i = 0; i < 6; ++i) {
+            INFO("word " << i);
+            REQUIRE(WordAt(rig.data, 0x1000 + i * 4) == 100 + i);
+            REQUIRE(WordAt(rig.data, 0x5000 + i * 4) == 101 + i);
+        }
+        REQUIRE(rig.context.Stats().ops_failed == 0);
+        CHECK(StatRow(rig.context, WITHOUT_WAIT) == 0);
+        CHECK(StatRow(rig.context, "dispatches after a dispatch with no barrier between (no game "
+                                   "barrier, no replay command; EDEN_NX2_TRY_DISPATCH_ORDER)") == 0);
+        barriers[ordered_by_barriers ? 1 : 0] =
+            StatRow(rig.context, "memory barriers recorded (ALL_COMMANDS, between replayed ops)");
+    }
+    CHECK(barriers[0] == barriers[1]);
 }
 
 TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open and stay exact",
@@ -3999,6 +4121,60 @@ TEST_CASE("NVN draw: pipeline reuse preserves changed vertex offsets", "[nvn][co
     REQUIRE(draw_column(4) == 1);
     REQUIRE(draw_column(0) == 3);
     REQUIRE(rig.context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("NVN draw: back-face culling keeps the same triangles for both window origins",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 PROGRAM_XY = 126;
+    constexpr u32 F32_MINUS_ONE = 0xbf800000;
+    VertexMirrorRig rig(*vulkan, false, false);
+    const std::array<Inst, 6> attribute_xy{{AldAttribute(0, 0x80), AldAttribute(1, 0x90),
+                                            AddImm(2, 255, 0), AddImm(3, 255, F32_ONE),
+                                            AstPositionWord, Exit}};
+    rig.context.CreateProgram(MakeVertexProgram(PROGRAM_XY, attribute_xy));
+    const std::array<u32, 12> triangles{
+        F32_MINUS_ONE, F32_MINUS_ONE, F32_ONE,       F32_MINUS_ONE, F32_MINUS_ONE, F32_ONE,
+        F32_MINUS_ONE, F32_MINUS_ONE, F32_MINUS_ONE, F32_ONE,       F32_ONE,       F32_MINUS_ONE};
+    for (u32 i = 0; i < triangles.size(); ++i) {
+        rig.SetVertex(i, triangles[i]);
+    }
+    const auto samples = [&](u32 first, u32 cull_face) {
+        std::vector<u64> list;
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_XY, 0x8000, 256);
+        const std::array<u32, 2> attributes{NVN_FORMAT_R32F, NVN_FORMAT_R32F | (4u << 8)};
+        Push(list, VC::Op::BindVertexAttribs, VC::BindVertexAttribsPayload{.first = 0, .count = 2},
+             {reinterpret_cast<const u8*>(attributes.data()), sizeof(attributes)});
+        const VC::VertexStreamState stream{.stride = 8, .divisor = 0};
+        Push(list, VC::Op::BindVertexStreams, VC::BindVertexStreamsPayload{.first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&stream), sizeof(stream)});
+        VertexMirrorRig::BindVertexBuffer(list, 0);
+        const u32 polygon =
+            VC::PolygonState::WithCullFace(VC::PolygonState::Defaults(), cull_face);
+        Push(list, VC::Op::BindState,
+             VC::BindStatePayload{.kind = static_cast<u32>(VC::StateKind::Polygon),
+                                  .size = sizeof(polygon)},
+             {reinterpret_cast<const u8*>(&polygon), sizeof(polygon)});
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw,
+             VC::DrawPayload{.mode = 4, .first = static_cast<s32>(first), .count = 3, .instance_count = 1});
+        return rig.SubmitAndCount(list, {PROGRAM_XY, 1, 2});
+    };
+    for (const u32 window_origin : {1u, 0u, 1u}) {
+        INFO("window origin " << window_origin);
+        rig.context.SetDeviceModes(window_origin, 1);
+        CHECK(samples(0, VC::STATE_FACE_NONE) > 0);
+        CHECK(samples(3, VC::STATE_FACE_NONE) > 0);
+        CHECK(samples(0, VC::STATE_FACE_BACK) > 0);
+        CHECK(samples(3, VC::STATE_FACE_BACK) == 0);
+        CHECK(samples(0, VC::STATE_FACE_FRONT) == 0);
+        CHECK(samples(3, VC::STATE_FACE_FRONT) > 0);
+    }
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+    REQUIRE(rig.context.Stats().ops_unsupported == 0);
 }
 
 TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that sees guest writes",
