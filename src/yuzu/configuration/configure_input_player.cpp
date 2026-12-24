@@ -1166,6 +1166,22 @@ void ConfigureInputPlayer::openMousePanningDialog() {
     }
 }
 
+void ConfigureInputPlayer::SetDialogButtons(DialogButtons buttons) {
+    if (dialog_buttons_ == buttons) {
+        return;
+    }
+    dialog_buttons_ = buttons;
+    emit dialogButtonsChanged();
+}
+
+void ConfigureInputPlayer::acceptDialog() {
+    emit dialogAccepted();
+}
+
+void ConfigureInputPlayer::rejectDialog() {
+    emit dialogRejected();
+}
+
 void ConfigureInputPlayer::attachPreview(QObject* item) {
     preview_ = qobject_cast<PlayerControlPreview*>(item);
     if (preview_ != nullptr) {

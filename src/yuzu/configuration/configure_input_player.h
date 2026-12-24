@@ -74,8 +74,11 @@ class ConfigureInputPlayer : public ConfigurationShared::QmlTab {
     Q_PROPERTY(bool showMotionLeft READ showMotionLeft NOTIFY layoutChanged)
     Q_PROPERTY(bool showMotionRight READ showMotionRight NOTIFY layoutChanged)
     Q_PROPERTY(bool showMousePanning READ showMousePanning NOTIFY layoutChanged)
+    Q_PROPERTY(int dialogButtons READ dialogButtons NOTIFY dialogButtonsChanged)
 
 public:
+    enum class DialogButtons { None, Ok, OkCancel };
+
     explicit ConfigureInputPlayer(QWidget* parent, std::size_t player_index, QWidget* bottom_row,
                                   InputCommon::InputSubsystem* input_subsystem_,
                                   InputProfiles* profiles_, Core::HID::HIDCore& hid_core_,
@@ -87,6 +90,13 @@ public:
 
     Q_INVOKABLE void RestoreDefaults();
     Q_INVOKABLE void ClearAll();
+
+    void SetDialogButtons(DialogButtons buttons);
+    [[nodiscard]] int dialogButtons() const {
+        return static_cast<int>(dialog_buttons_);
+    }
+    Q_INVOKABLE void acceptDialog();
+    Q_INVOKABLE void rejectDialog();
 
     void UpdateInputDeviceCombobox();
     void UpdateInputProfiles();
@@ -205,6 +215,9 @@ signals:
     void selectionChanged();
     void bindingsChanged();
     void layoutChanged();
+    void dialogButtonsChanged();
+    void dialogAccepted();
+    void dialogRejected();
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -252,6 +265,7 @@ private:
     InputCommon::InputSubsystem* input_subsystem;
     InputProfiles* profiles;
     QPointer<PlayerControlPreview> preview_;
+    DialogButtons dialog_buttons_{DialogButtons::None};
 
     std::unique_ptr<QTimer> timeout_timer;
     std::unique_ptr<QTimer> poll_timer;

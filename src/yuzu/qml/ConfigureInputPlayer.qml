@@ -13,7 +13,8 @@ SettingsPage {
     readonly property real mainHeight: Math.max(
         360, pageRoot.height - 24 - topRow.height
              - (consoleBar.visible ? consoleBar.height : 0)
-             - (consoleBar.visible ? pageRoot.spacing * 2 : pageRoot.spacing))
+             - (consoleBar.visible ? pageRoot.spacing * 2 : pageRoot.spacing)
+             - (dialogRow.visible ? dialogRow.height + pageRoot.spacing : 0))
 
     function analogAt(index) {
         const list = page.analogData;
@@ -746,5 +747,42 @@ SettingsPage {
         visible: page.consoleInput !== null
         consoleInput: page.consoleInput
         playerPage: page
+    }
+
+    RowLayout {
+        id: dialogRow
+        objectName: "dialogButtonRow"
+        width: parent.width
+        visible: page.dialogButtons > 0
+        spacing: 8
+
+        SettingsButton {
+            objectName: "clearAllButton"
+            text: qsTr("Clear")
+            onClicked: page.ClearAll()
+        }
+
+        SettingsButton {
+            objectName: "restoreDefaultsButton"
+            text: qsTr("Defaults")
+            onClicked: page.RestoreDefaults()
+        }
+
+        Item {
+            Layout.fillWidth: true
+        }
+
+        SettingsButton {
+            objectName: "okButton"
+            text: qsTr("OK")
+            onClicked: page.acceptDialog()
+        }
+
+        SettingsButton {
+            objectName: "cancelButton"
+            visible: page.dialogButtons > 1
+            text: qsTr("Cancel")
+            onClicked: page.rejectDialog()
+        }
     }
 }
