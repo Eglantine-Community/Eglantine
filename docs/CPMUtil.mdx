@@ -337,7 +337,7 @@ See [crueter-ci/Qt](https://github.com/crueter-ci/Qt) for an example of how one 
 AddQt(crueter-ci/Qt v6.9.3 6.9.3)
 ```
 
-Then, call `find_package(Qt6 ...)` and it will pull Qt from your downloaded source.
+Then, call `find_package(Qt6 ...)` and it will pull Qt from your downloaded source. `AddQt` clears cached Qt directory variables before finding the new package, so reconfiguring an existing build tree after a package change does not keep the previous Qt.
 
 ## Addendum: Package-Specific Overrides
 

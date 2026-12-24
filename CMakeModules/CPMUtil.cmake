@@ -1079,6 +1079,15 @@ function(AddQt repo version)
         MODULE_PATH
         PKGNAME ${pkgname})
 
+    get_cmake_property(_qt_cache_vars CACHE_VARIABLES)
+    foreach(_qt_var IN LISTS _qt_cache_vars)
+        if(_qt_var MATCHES "^Qt6.*_DIR$" OR _qt_var MATCHES "^QT_.*_DIR$" OR
+           _qt_var STREQUAL "QT_TARGET_PATH" OR _qt_var STREQUAL "QT_HOST_PATH")
+            unset(${_qt_var} CACHE)
+            unset(${_qt_var})
+        endif()
+    endforeach()
+
     find_package(Qt6 REQUIRED PATHS ${Qt6_SOURCE_DIR} NO_DEFAULT_PATH)
 
     Propagate(CMAKE_PREFIX_PATH)
