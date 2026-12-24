@@ -109,8 +109,6 @@ def default_options(preset: str) -> list[Option]:
                "Build", True),
         Option("ENABLE_LTO", "Link-time optimization", "Enable IPO/LTO for release builds.",
                "Build", False),
-        Option("ENABLE_DEBUG_TOOLS", "Debugging tools",
-               "Build the Maxwell disassembler and SPIR-V translator.", "Build", False),
         Option("YUZU_CRASH_DUMPS", "Crash dumps", "Compile Minidump crash-dump support.",
                "Build", False),
         Option("ENABLE_UPDATE_CHECKER", "Update checker", "Enable the in-app update checker.",

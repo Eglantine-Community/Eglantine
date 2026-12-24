@@ -6,12 +6,6 @@ Tools for Eden and other subprojects. When adding new scripts please use `#!/bin
 
 - [CPMUtil Scripts](./cpm)
 
-## Binaries
-
-- `maxwell-spirv`: Converts Maxwell shaders (dumped from `.ash` files) into SPIR-V code (emitted into STDOUT).
-- `maxwell-disas`: Dumb raw Maxwell disassembler.
-- `maxwell-ir`: Dump generated IR of Maxwell shaders.
-
 ## Scripts
 
 - `configure.py`: Interactive CMake configuration helper; starts from the CI flags and lets you toggle build options, including the ScarletNX backend on supported host platforms.

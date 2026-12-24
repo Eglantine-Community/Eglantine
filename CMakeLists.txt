@@ -110,7 +110,6 @@ cmake_dependent_option(YUZU_USE_QT_WEB_ENGINE "Use QtWebEngine for web applet im
 set(YUZU_QT_MIRROR "" CACHE STRING "What mirror to use for downloading the bundled Qt libraries")
 cmake_dependent_option(YUZU_USE_BUNDLED_QT "Download bundled Qt binaries" "${MSVC}" "ENABLE_QT" OFF)
 
-option(ENABLE_DEBUG_TOOLS "Enable debugging tools (maxwell disassembler, SPIRV translator, etc)" OFF)
 option(ENABLE_WERROR "Enable -Werror diagnostics" ON)
 
 if(ENABLE_WERROR)
@@ -692,12 +691,6 @@ endif()
 include(DeclarativeSources)
 
 add_subdirectory(src)
-
-if (ENABLE_DEBUG_TOOLS)
-    add_subdirectory(tools/maxwell-disas)
-    add_subdirectory(tools/maxwell-spirv)
-    add_subdirectory(tools/maxwell-ir)
-endif()
 
 if(ENABLE_QT)
     set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT yuzu)
