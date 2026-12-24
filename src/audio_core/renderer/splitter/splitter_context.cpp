@@ -9,7 +9,7 @@
 
 #include <fmt/format.h>
 
-#include "audio_core/common/audio_renderer_parameter.h"
+#include "audio_core/audio_renderer_parameter.h"
 #include "audio_core/common/workbuffer_allocator.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/splitter/splitter_context.h"
