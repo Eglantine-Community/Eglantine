@@ -127,6 +127,7 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/ConfigureTouchFromButton.qml
     qml/CalibrationConfiguration.qml
     qml/ConfigureMotionTouch.qml
     qml/ConfigureRingcon.qml
@@ -178,10 +179,8 @@ add_executable(yuzu
     configuration/configure_tas.h
     configuration/configure_touch_from_button.cpp
     configuration/configure_touch_from_button.h
-    configuration/configure_touch_from_button.ui
     configuration/configure_touchscreen_advanced.cpp
     configuration/configure_touchscreen_advanced.h
-    configuration/configure_touch_widget.h
     configuration/configure_ui.cpp
     configuration/configure_ui.h
     configuration/configure_hd_rumble.cpp
