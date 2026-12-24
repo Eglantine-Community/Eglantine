@@ -116,6 +116,7 @@ add_library(audio_core STATIC
     renderer/command/resample/resample.cpp
     renderer/command/resample/upsample.cpp
     renderer/command/resample/upsample.h
+    renderer/dsp/xspe_dsp.h
     renderer/command/sink/device.cpp
     renderer/command/sink/device.h
     renderer/command/sink/circular_buffer.cpp
@@ -233,6 +234,7 @@ endif()
 
 target_include_directories(audio_core PRIVATE ${OPUS_INCLUDE_DIRS})
 target_link_libraries(audio_core PUBLIC common core Opus::opus)
+target_link_libraries(audio_core PRIVATE xspe_engines)
 
 if (ENABLE_CUBEB)
     target_sources(audio_core PRIVATE

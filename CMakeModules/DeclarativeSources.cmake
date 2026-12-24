@@ -101,4 +101,11 @@ generate_xspe_engine(nvdec xspe_nvdec src/video_core/host1x/codecs/nvdec.lisp vi
         nvdec-bw-bit nvdec-bw-bits nvdec-bw-ue nvdec-bw-se nvdec-bw-end nvdec-bw-scaling-list
         nvdec-h264-nal-unit nvdec-h264-compose-ps nvdec-vp8-header)
 
+generate_xspe_engine(audio xspe_audio src/audio_core/renderer/dsp/dsp.lisp audio_core/renderer/dsp/xspe_dsp.c
+    --source "${PROJECT_SOURCE_DIR}/src/audio_core/renderer/dsp/dsp_state.lisp"
+    --extract os/horizon/service/audrdsp.lisp
+        ard-bessel-i0 ard-define-luts ard-tap ard-resample ard-adpcm)
+set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/audio_core/renderer/dsp/dsp_state.lisp")
+
 include_directories("${DECLARATIVE_GENERATED_DIR}")

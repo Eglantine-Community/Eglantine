@@ -610,6 +610,7 @@ target_link_libraries(video_core PRIVATE zstd::zstd ZLIB::ZLIB)
 target_link_libraries(video_core PUBLIC shader_recompiler stb gpu_logging)
 
 add_library(xspe_engines STATIC
+    "${DECLARATIVE_GENERATED_DIR}/audio_core/renderer/dsp/xspe_dsp.c"
     "${DECLARATIVE_GENERATED_DIR}/video_core/textures/xspe_texfmt.c"
     "${DECLARATIVE_GENERATED_DIR}/video_core/host1x/codecs/xspe_nvdec.c"
     xspe_trap.cpp)
