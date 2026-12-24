@@ -398,7 +398,7 @@ void QmlDialogsUiTest::messageDialogChoosesAndCancels() {
         QCOMPARE(dialog.windowTitle(), QStringLiteral("Default Name Detected"));
         QCOMPARE(dialog.iconName(), QStringLiteral("warning"));
         QCOMPARE(dialog.iconColor(), QStringLiteral("#d29922"));
-        QObject* root = dialog.View()->rootObject();
+        QQuickItem* root = dialog.View()->rootObject();
         QVERIFY(FindItem(root, QStringLiteral("messageButton0")));
         QVERIFY(FindItem(root, QStringLiteral("messageButton2")));
         QVERIFY(!FindItem(root, QStringLiteral("messageInput"))->isVisible());
@@ -604,8 +604,7 @@ void QmlDialogsUiTest::iconChoiceSkipsUnreadableImages() {
     QVERIFY(input != nullptr);
     QCOMPARE(input->property("placeholderText").toString(), QStringLiteral("API key"));
     QCOMPARE(input->property("text").toString(), QStringLiteral("saved"));
-    QVERIFY(!key.View()
-                 ->FindItem(rootObject(), QStringLiteral("messageInputLabel"))
+    QVERIFY(!FindItem(key.View()->rootObject(), QStringLiteral("messageInputLabel"))
                  ->isVisible());
 }
 

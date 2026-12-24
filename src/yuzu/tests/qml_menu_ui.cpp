@@ -129,6 +129,8 @@ void QmlMenuUiTest::escapeClosesWithoutTriggering() {
     QTimer::singleShot(50, [] {
         QmlMenuPopup* popup = ActivePopup();
         QVERIFY(popup != nullptr);
+        popup->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(popup));
         QTest::keyClick(popup, Qt::Key_Escape);
     });
     QCOMPARE(QmlMenu::Exec(&menu, host.mapToGlobal(QPoint{10, 10}), &host),
