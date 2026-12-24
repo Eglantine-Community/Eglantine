@@ -4,7 +4,7 @@
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/effect/effect_context.h"
 #include "audio_core/renderer/mix/mix_info.h"
-#include "audio_core/renderer/nodes/edge_matrix.h"
+#include "audio_core/renderer/nodes.h"
 #include "audio_core/renderer/splitter/splitter_context.h"
 
 namespace AudioCore::Renderer {

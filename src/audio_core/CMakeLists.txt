@@ -137,11 +137,8 @@ add_library(audio_core STATIC
     renderer/memory/memory_pool_info.h
     renderer/memory/pool_mapper.cpp
     renderer/memory/pool_mapper.h
-    renderer/nodes/bit_array.h
-    renderer/nodes/edge_matrix.cpp
-    renderer/nodes/edge_matrix.h
-    renderer/nodes/node_states.cpp
-    renderer/nodes/node_states.h
+    renderer/nodes.cpp
+    renderer/nodes.h
     renderer/performance/detail_aspect.cpp
     renderer/performance/detail_aspect.h
     renderer/performance/entry_aspect.cpp
