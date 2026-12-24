@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "hid_core/resources/keyboard.h"
+
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "hid_core/frontend/emulated_devices.h"
 #include "hid_core/hid_core.h"
 #include "hid_core/resources/applet_resource.h"
-#include "hid_core/resources/keyboard/keyboard.h"
 #include "hid_core/resources/shared_memory_format.h"
 
 namespace Service::HID {

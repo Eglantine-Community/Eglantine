@@ -53,7 +53,7 @@
 #include "hid_core/resources/controller_base.h"
 #include "hid_core/resources/debug_pad.h"
 #include "hid_core/resources/hid_firmware_settings.h"
-#include "hid_core/resources/keyboard/keyboard.h"
+#include "hid_core/resources/keyboard.h"
 #include "hid_core/resources/mouse/mouse.h"
 #include "hid_core/resources/npad/npad.h"
 #include "hid_core/resources/npad/npad_types.h"

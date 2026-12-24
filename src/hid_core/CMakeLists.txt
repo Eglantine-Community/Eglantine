@@ -43,9 +43,8 @@ add_library(hid_core STATIC
     resources/debug_pad.h
     resources/digitizer.cpp
     resources/digitizer.h
-    resources/keyboard/keyboard.cpp
-    resources/keyboard/keyboard.h
-    resources/keyboard/keyboard_types.h
+    resources/keyboard.cpp
+    resources/keyboard.h
     resources/mouse/debug_mouse.cpp
     resources/mouse/debug_mouse.h
     resources/mouse/mouse.cpp
