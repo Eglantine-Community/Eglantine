@@ -10,7 +10,7 @@
 #include "audio_core/audio_core.h"
 #include "audio_core/audio_in_manager.h"
 #include "audio_core/audio_manager.h"
-#include "audio_core/in/audio_in.h"
+#include "audio_core/in.h"
 #include "audio_core/sink/sink_details.h"
 #include "common/settings.h"
 #include "core/core.h"

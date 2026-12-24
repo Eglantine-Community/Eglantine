@@ -30,10 +30,8 @@ add_library(audio_core STATIC
     device/audio_buffers.h
     device/device_session.cpp
     device/device_session.h
-    in/audio_in.cpp
-    in/audio_in.h
-    in/audio_in_system.cpp
-    in/audio_in_system.h
+    in.cpp
+    in.h
     opus.cpp
     opus.h
     out/audio_out.cpp
