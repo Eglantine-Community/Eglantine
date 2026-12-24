@@ -15,7 +15,7 @@
 #include "hid_core/resources/mouse.h"
 #include "hid_core/resources/npad/npad_types.h"
 #include "hid_core/resources/ring_lifo.h"
-#include "hid_core/resources/system_buttons/system_button_types.h"
+#include "hid_core/resources/system_buttons.h"
 #include "hid_core/resources/touch_screen/touch_types.h"
 
 namespace Service::HID {

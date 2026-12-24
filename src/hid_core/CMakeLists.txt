@@ -64,13 +64,8 @@ add_library(hid_core STATIC
     resources/six_axis/seven_six_axis.h
     resources/six_axis/six_axis.cpp
     resources/six_axis/six_axis.h
-    resources/system_buttons/capture_button.cpp
-    resources/system_buttons/capture_button.h
-    resources/system_buttons/home_button.cpp
-    resources/system_buttons/home_button.h
-    resources/system_buttons/sleep_button.cpp
-    resources/system_buttons/sleep_button.h
-    resources/system_buttons/system_button_types.h
+    resources/system_buttons.cpp
+    resources/system_buttons.h
     resources/touch_screen/gesture.cpp
     resources/touch_screen/gesture.h
     resources/touch_screen/gesture_handler.cpp
