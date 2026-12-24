@@ -131,7 +131,7 @@ void QtAmiiboSettingsDialog::LoadAmiiboInfo() {
     info_visible = false;
 }
 
-void QtAmiiboSettingsDialog::LoadAmiiboApiInfo(std::string_view amiibo_id) {
+void QtAmiiboSettingsDialog::LoadAmiiboApiInfo([[maybe_unused]] std::string_view amiibo_id) {
 #ifdef ENABLE_WEB_SERVICE
     WebService::Client client{"https://amiiboapi.com", {}, {}};
     WebService::Client image_client{"https://raw.githubusercontent.com", {}, {}};

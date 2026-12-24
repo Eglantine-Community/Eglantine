@@ -23,7 +23,6 @@ add_executable(yuzu
     applets/qt_amiibo_settings.h
     applets/qt_controller.cpp
     applets/qt_controller.h
-    applets/qt_controller.ui
     applets/qt_error.cpp
     applets/qt_error.h
     applets/qt_profile_select.cpp
@@ -180,6 +179,7 @@ add_executable(yuzu
     qml/ConfigureTas.qml
     qml/ConfigureMousePanning.qml
     qml/ConfigureTouchscreenAdvanced.qml
+    qml/ControllerSelector.qml
     qml/AmiiboSettings.qml
     qml/ProfileSelect.qml
     configuration/configure_hotkeys.cpp
