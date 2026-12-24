@@ -259,7 +259,7 @@ std::optional<u32> DescriptorStrideShift(const IR::U32& dynamic_offset) {
         if (!stride.IsImmediate() || !std::has_single_bit(stride.U32())) {
             return std::nullopt;
         }
-        shift = std::countr_zero(stride.U32());
+        shift = static_cast<u32>(std::countr_zero(stride.U32()));
     }
     if (shift < DESCRIPTOR_SIZE_SHIFT || shift >= 31) {
         return std::nullopt;

@@ -749,9 +749,6 @@ else()
 
     set_source_files_properties(macro/macro_jit_x64.cpp PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-shadow")
 
-    if (CXX_GCC AND CMAKE_BUILD_TYPE MATCHES "Debug")
-        set_property(SOURCE host1x/vic.cpp APPEND PROPERTY COMPILE_OPTIONS -O2)
-    endif()
 endif()
 
 if (ENABLE_OPENGL)
@@ -771,7 +768,7 @@ if (ANDROID AND ARCHITECTURE_arm64)
 endif()
 
 cmake_dependent_option(ENABLE_NVIDIA_DLSS "Enable NVIDIA DLSS through NVIDIA Streamline" ON
-                       "MSVC AND ARCHITECTURE_x86_64" OFF)
+                       "CXX_CLANG_CL AND ARCHITECTURE_x86_64" OFF)
 set(EGLANTINE_STREAMLINE_SDK "" CACHE PATH
     "NVIDIA Streamline SDK directory for its headers (empty: download them)")
 if (ENABLE_NVIDIA_DLSS)

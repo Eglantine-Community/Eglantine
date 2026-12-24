@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
 #include <array>
+#include <atomic>
 #include <string_view>
 #include <cstdlib>
 #include <algorithm>
@@ -599,7 +600,11 @@ ListLookup Recorder::Impl::FindListLocked(u64 handle, u64 presents) {
         return {};
     }
     ListEntry& entry = it->second;
+#if defined(__cpp_lib_atomic_ref)
     std::atomic_ref{entry.last_used_present}.store(presents, std::memory_order_relaxed);
+#else
+    __atomic_store_n(&entry.last_used_present, presents, __ATOMIC_RELAXED);
+#endif
     if (TracksSyntheticUseLocked()) {
         synthetic_lru.erase(entry.stamp);
         entry.stamp = ++lru_clock;
@@ -1063,7 +1068,12 @@ bool Recorder::Impl::ExpandParallelLocked(const List& root, ExpandState& state, 
     std::atomic<size_t> copied{0};
     std::atomic<u64*> target{nullptr};
     const auto copy_unit = [&](ExpandUnit& unit, u64* words) {
-        if (std::atomic_ref{unit.claimed}.exchange(1, std::memory_order_relaxed) != 0) {
+#if defined(__cpp_lib_atomic_ref)
+        const u32 claimed = std::atomic_ref{unit.claimed}.exchange(1, std::memory_order_relaxed);
+#else
+        const u32 claimed = __atomic_exchange_n(&unit.claimed, 1u, __ATOMIC_RELAXED);
+#endif
+        if (claimed != 0) {
             return;
         }
         if (unit.out_end > unit.out_begin) {

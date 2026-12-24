@@ -36,7 +36,7 @@ protected:
     }
 
     void changeEvent(QEvent* event) override;
-    void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void RefreshPalette();
