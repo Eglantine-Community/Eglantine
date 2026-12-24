@@ -46,7 +46,6 @@ add_executable(yuzu
     configuration/configure_audio.h
     configuration/configure_camera.cpp
     configuration/configure_camera.h
-    configuration/configure_camera.ui
     configuration/configure_cpu.cpp
     configuration/configure_cpu.h
     configuration/configure_debug_controller.cpp
@@ -128,6 +127,9 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/ConfigureCamera.qml
+    qml/ConfigureTas.qml
+    qml/ConfigureMousePanning.qml
     qml/ConfigureTouchscreenAdvanced.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
@@ -147,7 +149,6 @@ add_executable(yuzu
     configuration/configure_input_profile_dialog.ui
     configuration/configure_mouse_panning.cpp
     configuration/configure_mouse_panning.h
-    configuration/configure_mouse_panning.ui
     configuration/configure_motion_touch.cpp
     configuration/configure_motion_touch.h
     configuration/configure_motion_touch.ui
@@ -170,7 +171,6 @@ add_executable(yuzu
     configuration/configure_system.h
     configuration/configure_tas.cpp
     configuration/configure_tas.h
-    configuration/configure_tas.ui
     configuration/configure_touch_from_button.cpp
     configuration/configure_touch_from_button.h
     configuration/configure_touch_from_button.ui
@@ -264,6 +264,8 @@ add_executable(yuzu
     util/qml_status_bar.cpp
     util/qml_status_bar.h
     util/qml_dialog.h
+    util/qml_image_item.cpp
+    util/qml_image_item.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
     util/title_bar.cpp

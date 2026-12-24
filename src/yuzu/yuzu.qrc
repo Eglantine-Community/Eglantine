@@ -65,6 +65,9 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="SettingsSpinBox.qml">qml/SettingsSpinBox.qml</file>
         <file alias="SettingsTextField.qml">qml/SettingsTextField.qml</file>
         <file alias="SettingsToolTip.qml">qml/SettingsToolTip.qml</file>
+        <file alias="ConfigureCamera.qml">qml/ConfigureCamera.qml</file>
+        <file alias="ConfigureTas.qml">qml/ConfigureTas.qml</file>
+        <file alias="ConfigureMousePanning.qml">qml/ConfigureMousePanning.qml</file>
         <file alias="ConfigureTouchscreenAdvanced.qml">qml/ConfigureTouchscreenAdvanced.qml</file>
     </qresource>
 </RCC>
