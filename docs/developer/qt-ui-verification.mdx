@@ -123,20 +123,25 @@ and the saved `qt-config.ini` copy outside the repository.
 
 ## Settings window selectors
 
-`ConfigureDialog` is laid out by
+`ConfigureDialog` and `ConfigurePerGame` are laid out by
 `ConfigurationShared::SettingsFrame` (`src/yuzu/configuration/settings_frame.h`).
 The frame puts three `QQuickWidget`s around a `QStackedWidget` named
 `settingsPages` that holds the page widgets:
 
-- `settingsSidebar` (`SettingsSidebar.qml`): the category list, QML item
-  `selectorList`, one delegate `category_<n>` per category.
+- `settingsSidebar` (`SettingsSidebar.qml`, global configuration only): the
+  category list, QML item `selectorList`, one delegate `category_<n>` per
+  category. The per-game window shows its game info panel there instead:
+  view `perGameInfo` (`PerGameInfo.qml`) with the icon `gameIcon` and the
+  read-only fields `display_name`, `display_title_id`, `display_filename`,
+  `display_format`, `display_version`, `display_size` and `display_developer`.
 - `settingsTabBar` (`SettingsFrameTabs.qml`): the tabs of the current category
   (`tab_<n>`) and, in the global window, the `settingsSearchField` loader.
 - `settingsFooter` (`SettingsFooter.qml`): `settingsFooterNote`,
   `configureAcceptButton`, `configureCancelButton` and, while a game runs,
   `configureApplyButton`.
 
-The categories of the global window come from `src/yuzu/configuration/settings_pages.lisp`, which
+The categories of the global window and the tabs of the per-game window come
+from `src/yuzu/configuration/settings_pages.lisp`, which
 `tools/codegen/settings_pages.py` turns into `settings_pages.inc` at configure
 time. Tests can select pages without clicking through
 `SettingsFrame::Select(category, tab)` or `SettingsFrame::SelectPage(page)`.

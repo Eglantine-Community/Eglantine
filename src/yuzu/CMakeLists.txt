@@ -148,6 +148,7 @@ add_executable(yuzu
     qml/LimitableInput.qml
     qml/SequenceDialog.qml
     qml/MessageBox.qml
+    qml/PerGameInfo.qml
     qml/SettingsSidebar.qml
     qml/SettingsFrameTabs.qml
     qml/SettingsFooter.qml
@@ -200,7 +201,6 @@ add_executable(yuzu
     configuration/configure_motion_touch.h
     configuration/configure_per_game.cpp
     configuration/configure_per_game.h
-    configuration/configure_per_game.ui
     configuration/configure_per_game_tweaks.cpp
     configuration/configure_per_game_tweaks.h
     configuration/configure_per_game_addons.cpp

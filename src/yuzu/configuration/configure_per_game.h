@@ -46,18 +46,25 @@ class ConfigureNetwork;
 class ConfigurePerGameTweaks;
 class ConfigureApplets;
 
-class QGraphicsScene;
-class QStandardItem;
-class QStandardItemModel;
-class QTreeView;
-class QVBoxLayout;
+class QKeyEvent;
+class QmlImageStore;
+class QQuickWidget;
 
-namespace Ui {
-class ConfigurePerGame;
+namespace ConfigurationShared {
+class SettingsFrame;
 }
 
 class ConfigurePerGame : public QDialog {
     Q_OBJECT
+
+    Q_PROPERTY(QString gameName MEMBER game_name NOTIFY infoChanged)
+    Q_PROPERTY(QString titleId MEMBER title_id_text NOTIFY infoChanged)
+    Q_PROPERTY(QString fileName MEMBER file_name_text NOTIFY infoChanged)
+    Q_PROPERTY(QString format MEMBER format_text NOTIFY infoChanged)
+    Q_PROPERTY(QString version MEMBER version_text NOTIFY infoChanged)
+    Q_PROPERTY(QString size MEMBER size_text NOTIFY infoChanged)
+    Q_PROPERTY(QString developer MEMBER developer_text NOTIFY infoChanged)
+    Q_PROPERTY(QString iconSource MEMBER icon_source NOTIFY infoChanged)
 
 public:
     explicit ConfigurePerGame(QWidget* parent, u64 title_id_, const std::string& file_name,
@@ -72,9 +79,13 @@ public:
 signals:
     void RestartEmulatorRequested();
     void RestartGameRequested();
+    void infoChanged();
 
 private:
     void changeEvent(QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void OnPageChanged();
+    void SetIcon(const std::vector<u8>& bytes);
     void RetranslateUI();
 
     void HandleApplyButtonClicked();
@@ -88,11 +99,23 @@ private:
     void RequestRestart(const Settings::RestartChanges& changes);
     void ApplyRecommendedSettings(const std::set<std::string>& keys);
 
-    std::unique_ptr<Ui::ConfigurePerGame> ui;
     FileSys::VirtualFile file;
     u64 title_id;
 
-    QGraphicsScene* scene;
+    ConfigurationShared::SettingsFrame* frame{};
+    QQuickWidget* info_view{};
+    QmlImageStore* icon_store{};
+    bool rebuilding_tabs{};
+    QWidget* last_page{};
+    int icon_revision{};
+    QString game_name;
+    QString title_id_text;
+    QString file_name_text;
+    QString format_text;
+    QString version_text;
+    QString size_text;
+    QString developer_text;
+    QString icon_source;
 
     std::unique_ptr<QtConfig> game_config;
 

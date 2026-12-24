@@ -26,7 +26,11 @@ The configuration logic lives in `ConfigurePerGame` in
 calls the setting tabs, saves the per-game file through `QtConfig`, captures
 `Settings::CaptureSettings` for `Settings::values.linkage` and
 `UISettings::values.linkage`, compares against `applied_settings`, and calls
-`RequestRestart(changes)`. `RequestRestart` uses
+`RequestRestart(changes)`. The window is a `ConfigurationShared::SettingsFrame`:
+the tabs come from `settings_pages.lisp`, the game info is the QML view
+`perGameInfo`, and OK, Cancel and Apply are QML buttons in the
+`settingsFooter` view (selectors in `docs/developer/qt-ui-verification.mdx`).
+`RequestRestart` uses
 `ConfigurationShared::AskRestart(this, changes, system.IsPoweredOn())` and
 emits `RestartEmulatorRequested` or `RestartGameRequested`.
 
