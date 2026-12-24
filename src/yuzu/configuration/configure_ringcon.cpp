@@ -4,22 +4,27 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <memory>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QQuickWidget>
 #include <QTimer>
+#include <QUrl>
 #include <fmt/ranges.h>
 
+#include "common/settings.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/drivers/mouse.h"
 #include "input_common/main.h"
 #include "qt_common/config/qt_config.h"
-#include "ui_configure_ringcon.h"
 #include "yuzu/bootmanager.h"
 #include "yuzu/configuration/configure_ringcon.h"
+#include "yuzu/util/qml_menu.h"
 
 const std::array<std::string, ConfigureRingController::ANALOG_SUB_BUTTONS_NUM>
     ConfigureRingController::analog_sub_buttons{{
@@ -117,16 +122,12 @@ void SetAnalogParam(const Common::ParamPackage& input_param, Common::ParamPackag
 ConfigureRingController::ConfigureRingController(QWidget* parent,
                                                  InputCommon::InputSubsystem* input_subsystem_,
                                                  Core::HID::HIDCore& hid_core_)
-    : QDialog(parent), timeout_timer(std::make_unique<QTimer>()),
-      poll_timer(std::make_unique<QTimer>()), input_subsystem{input_subsystem_},
-
-      ui(std::make_unique<Ui::ConfigureRingController>()) {
-    ui->setupUi(this);
-
-    analog_map_buttons = {
-        ui->buttonRingAnalogPull,
-        ui->buttonRingAnalogPush,
-    };
+    : QmlDialog(parent), timeout_timer(std::make_unique<QTimer>()),
+      poll_timer(std::make_unique<QTimer>()), input_subsystem{input_subsystem_} {
+    setObjectName(QStringLiteral("ConfigureRingController"));
+    setWindowTitle(tr("Configure Ring Controller"));
+    sensor_text = tr("Not connected");
+    enable_text = tr("Enable");
 
     emulated_controller = hid_core_.GetEmulatedController(Core::HID::NpadIdType::Player1);
     emulated_controller->SaveCurrentConfig();
@@ -139,78 +140,21 @@ ConfigureRingController::ConfigureRingController(QWidget* parent,
     callback_key = emulated_controller->SetCallback(engine_callback);
     is_controller_set = true;
 
-    LoadConfiguration();
-
-    for (int sub_button_id = 0; sub_button_id < ANALOG_SUB_BUTTONS_NUM; ++sub_button_id) {
-        auto* const analog_button = analog_map_buttons[sub_button_id];
-
-        if (analog_button == nullptr) {
-            continue;
-        }
-
-        connect(analog_button, &QPushButton::clicked, [=, this] {
-            HandleClick(
-                analog_map_buttons[sub_button_id],
-                [=, this](const Common::ParamPackage& params) {
-                    Common::ParamPackage param = emulated_controller->GetRingParam();
-                    SetAnalogParam(params, param, analog_sub_buttons[sub_button_id]);
-                    emulated_controller->SetRingParam(param);
-                },
-                InputCommon::Polling::InputType::Stick);
-        });
-
-        analog_button->setContextMenuPolicy(Qt::CustomContextMenu);
-
-        connect(analog_button, &QPushButton::customContextMenuRequested,
-                [=, this](const QPoint& menu_location) {
-                    QMenu context_menu;
-                    Common::ParamPackage param = emulated_controller->GetRingParam();
-                    context_menu.addAction(tr("Clear"), [&] {
-                        emulated_controller->SetRingParam(param);
-                        analog_map_buttons[sub_button_id]->setText(tr("[not set]"));
-                    });
-                    context_menu.addAction(tr("Invert axis"), [&] {
-                        const bool invert_value = param.Get("invert_x", "+") == "-";
-                        const std::string invert_str = invert_value ? "+" : "-";
-                        param.Set("invert_x", invert_str);
-                        emulated_controller->SetRingParam(param);
-                        for (int sub_button_id2 = 0; sub_button_id2 < ANALOG_SUB_BUTTONS_NUM;
-                             ++sub_button_id2) {
-                            analog_map_buttons[sub_button_id2]->setText(
-                                AnalogToText(param, analog_sub_buttons[sub_button_id2]));
-                        }
-                    });
-                    context_menu.exec(
-                        analog_map_buttons[sub_button_id]->mapToGlobal(menu_location));
-                });
-    }
-
-    connect(ui->sliderRingAnalogDeadzone, &QSlider::valueChanged, [=, this] {
-        Common::ParamPackage param = emulated_controller->GetRingParam();
-        const auto slider_value = ui->sliderRingAnalogDeadzone->value();
-        ui->labelRingAnalogDeadzone->setText(tr("Deadzone: %1%").arg(slider_value));
-        param.Set("deadzone", slider_value / 100.0f);
-        emulated_controller->SetRingParam(param);
-    });
-
-    connect(ui->restore_defaults_button, &QPushButton::clicked, this,
-            &ConfigureRingController::RestoreDefaults);
-
-    connect(ui->enable_ring_controller_button, &QPushButton::clicked, this,
-            &ConfigureRingController::EnableRingController);
-
     timeout_timer->setSingleShot(true);
-    connect(timeout_timer.get(), &QTimer::timeout, [this] { SetPollingResult({}, true); });
+    connect(timeout_timer.get(), &QTimer::timeout, this, [this] { SetPollingResult({}, true); });
 
-    connect(poll_timer.get(), &QTimer::timeout, [this] {
+    connect(poll_timer.get(), &QTimer::timeout, this, [this] {
         const auto& params = input_subsystem->GetNextInput();
         if (params.Has("engine") && IsInputAcceptable(params)) {
             SetPollingResult(params, false);
-            return;
         }
     });
 
-    resize(0, 0);
+    LoadConfiguration();
+
+    Expose(QStringLiteral("ringcon"), this);
+    LoadQml(QUrl{QStringLiteral("qrc:/qml/ConfigureRingcon.qml")});
+    View()->installEventFilter(this);
 }
 
 ConfigureRingController::~ConfigureRingController() {
@@ -222,40 +166,87 @@ ConfigureRingController::~ConfigureRingController() {
         emulated_controller->DeleteCallback(callback_key);
         is_controller_set = false;
     }
-};
+}
 
 void ConfigureRingController::changeEvent(QEvent* event) {
     if (event->type() == QEvent::LanguageChange) {
-        RetranslateUI();
+        setWindowTitle(tr("Configure Ring Controller"));
+        UpdateUI();
     }
-
-    QDialog::changeEvent(event);
-}
-
-void ConfigureRingController::RetranslateUI() {
-    ui->retranslateUi(this);
+    QmlDialog::changeEvent(event);
 }
 
 void ConfigureRingController::UpdateUI() {
-    RetranslateUI();
     const Common::ParamPackage param = emulated_controller->GetRingParam();
-
     for (int sub_button_id = 0; sub_button_id < ANALOG_SUB_BUTTONS_NUM; ++sub_button_id) {
-        auto* const analog_button = analog_map_buttons[sub_button_id];
-
-        if (analog_button == nullptr) {
-            continue;
-        }
-
-        analog_button->setText(AnalogToText(param, analog_sub_buttons[sub_button_id]));
+        analog_texts[static_cast<std::size_t>(sub_button_id)] =
+            AnalogToText(param, analog_sub_buttons[static_cast<std::size_t>(sub_button_id)]);
     }
+    deadzone_value = static_cast<int>(param.Get("deadzone", 0.15f) * 100);
+    emit mappingChanged();
+}
 
-    const auto deadzone_label = ui->labelRingAnalogDeadzone;
-    const auto deadzone_slider = ui->sliderRingAnalogDeadzone;
+QStringList ConfigureRingController::analogTexts() const {
+    QStringList list;
+    for (const auto& text : analog_texts) {
+        list.append(text);
+    }
+    return list;
+}
 
-    int slider_value = static_cast<int>(param.Get("deadzone", 0.15f) * 100);
-    deadzone_label->setText(tr("Deadzone: %1%").arg(slider_value));
-    deadzone_slider->setValue(slider_value);
+void ConfigureRingController::setDeadzone(int value) {
+    value = std::clamp(value, 0, 100);
+    if (deadzone_value == value) {
+        return;
+    }
+    Common::ParamPackage param = emulated_controller->GetRingParam();
+    deadzone_value = value;
+    param.Set("deadzone", value / 100.0f);
+    emulated_controller->SetRingParam(param);
+    emit mappingChanged();
+}
+
+void ConfigureRingController::configureAnalog(int sub_button_id) {
+    if (sub_button_id < 0 || sub_button_id >= ANALOG_SUB_BUTTONS_NUM || input_setter) {
+        return;
+    }
+    analog_texts[static_cast<std::size_t>(sub_button_id)] = tr("[waiting]");
+    emit mappingChanged();
+    HandleClick(
+        [this, sub_button_id](const Common::ParamPackage& params) {
+            Common::ParamPackage param = emulated_controller->GetRingParam();
+            SetAnalogParam(params, param,
+                           analog_sub_buttons[static_cast<std::size_t>(sub_button_id)]);
+            emulated_controller->SetRingParam(param);
+        },
+        InputCommon::Polling::InputType::Stick);
+}
+
+void ConfigureRingController::showAnalogMenu(int sub_button_id, int global_x, int global_y) {
+    if (sub_button_id < 0 || sub_button_id >= ANALOG_SUB_BUTTONS_NUM || input_setter) {
+        return;
+    }
+    QMenu context_menu(this);
+    Common::ParamPackage param = emulated_controller->GetRingParam();
+    context_menu.addAction(tr("Clear"), [&] {
+        if (param.Get("engine", "") == "analog_from_button") {
+            param.Erase(analog_sub_buttons[static_cast<std::size_t>(sub_button_id)]);
+            emulated_controller->SetRingParam(param);
+        } else {
+            emulated_controller->SetRingParam({});
+        }
+        UpdateUI();
+        analog_texts[static_cast<std::size_t>(sub_button_id)] = tr("[not set]");
+        emit mappingChanged();
+    });
+    context_menu.addAction(tr("Invert axis"), [&] {
+        const bool invert_value = param.Get("invert_x", "+") == "-";
+        const std::string invert_str = invert_value ? "+" : "-";
+        param.Set("invert_x", invert_str);
+        emulated_controller->SetRingParam(param);
+        UpdateUI();
+    });
+    QmlMenu::Exec(&context_menu, QPoint{global_x, global_y}, this);
 }
 
 void ConfigureRingController::ApplyConfiguration() {
@@ -268,27 +259,34 @@ void ConfigureRingController::LoadConfiguration() {
     UpdateUI();
 }
 
-void ConfigureRingController::RestoreDefaults() {
+void ConfigureRingController::restoreDefaults() {
     const std::string default_ring_string = InputCommon::GenerateAnalogParamFromKeys(
         0, 0, QtConfig::default_ringcon_analogs[0], QtConfig::default_ringcon_analogs[1], 0, 0.05f);
     emulated_controller->SetRingParam(Common::ParamPackage(default_ring_string));
     UpdateUI();
 }
 
-void ConfigureRingController::EnableRingController() {
+void ConfigureRingController::SetDriverState(const QString& sensor, const QString& button,
+                                             bool button_enabled) {
+    sensor_text = sensor;
+    enable_text = button;
+    enable_button_enabled = button_enabled;
+    emit driverChanged();
+}
+
+void ConfigureRingController::enableRingController() {
     const auto dialog_title = tr("Error enabling ring input");
 
     is_ring_enabled = false;
-    ui->ring_controller_sensor_value->setText(tr("Not connected"));
+    SetDriverState(tr("Not connected"), enable_text, enable_button_enabled);
 
     if (!Settings::values.enable_joycon_driver) {
         QMessageBox::warning(this, dialog_title, tr("Direct Joycon driver is not enabled"));
         return;
     }
 
-    ui->enable_ring_controller_button->setEnabled(false);
-    ui->enable_ring_controller_button->setText(tr("Configuring"));
-    repaint();
+    SetDriverState(sensor_text, tr("Configuring"), false);
+    View()->repaint();
 
     const auto result = emulated_controller->SetPollingMode(
         Core::HID::EmulatedDeviceIndex::RightIndex, Common::Input::PollingMode::Ring);
@@ -312,8 +310,7 @@ void ConfigureRingController::EnableRingController() {
                              tr("Unexpected driver result %1").arg(static_cast<int>(result)));
         break;
     }
-    ui->enable_ring_controller_button->setEnabled(true);
-    ui->enable_ring_controller_button->setText(tr("Enable"));
+    SetDriverState(sensor_text, tr("Enable"), true);
 }
 
 void ConfigureRingController::ControllerUpdate(Core::HID::ControllerTriggerType type) {
@@ -325,22 +322,22 @@ void ConfigureRingController::ControllerUpdate(Core::HID::ControllerTriggerType 
     }
 
     const auto value = emulated_controller->GetRingSensorValues();
-    const auto tex_value = QString::fromStdString(fmt::format("{:.3f}", value.raw_value));
-    ui->ring_controller_sensor_value->setText(tex_value);
+    const auto text = QString::fromStdString(fmt::format("{:.3f}", value.raw_value));
+    QMetaObject::invokeMethod(this, [this, text] {
+        SetDriverState(text, enable_text, enable_button_enabled);
+    });
 }
 
 void ConfigureRingController::HandleClick(
-    QPushButton* button, std::function<void(const Common::ParamPackage&)> new_input_setter,
+    std::function<void(const Common::ParamPackage&)> new_input_setter,
     InputCommon::Polling::InputType type) {
-    button->setText(tr("[waiting]"));
-    button->setFocus();
-
-    input_setter = new_input_setter;
+    input_setter = std::move(new_input_setter);
 
     input_subsystem->BeginMapping(type);
 
-    QWidget::grabMouse();
-    QWidget::grabKeyboard();
+    View()->grabMouse();
+    View()->grabKeyboard();
+    View()->setFocus();
 
     timeout_timer->start(2500);
     poll_timer->start(25);
@@ -351,10 +348,10 @@ void ConfigureRingController::SetPollingResult(const Common::ParamPackage& param
     poll_timer->stop();
     input_subsystem->StopMapping();
 
-    QWidget::releaseMouse();
-    QWidget::releaseKeyboard();
+    View()->releaseMouse();
+    View()->releaseKeyboard();
 
-    if (!abort) {
+    if (!abort && input_setter) {
         (*input_setter)(params);
     }
 
@@ -367,24 +364,30 @@ bool ConfigureRingController::IsInputAcceptable(const Common::ParamPackage& para
     return true;
 }
 
-void ConfigureRingController::mousePressEvent(QMouseEvent* event) {
-    if (!input_setter || !event) {
-        return;
+bool ConfigureRingController::eventFilter(QObject* object, QEvent* event) {
+    if (object == View() && input_setter) {
+        switch (event->type()) {
+        case QEvent::KeyPress: {
+            auto* key_event = static_cast<QKeyEvent*>(event);
+            if (key_event->key() != Qt::Key_Escape) {
+                input_subsystem->GetKeyboard()->PressKey(key_event->key());
+            }
+            return true;
+        }
+        case QEvent::MouseButtonPress: {
+            const auto button =
+                GRenderWindow::QtButtonToMouseButton(static_cast<QMouseEvent*>(event)->button());
+            input_subsystem->GetMouse()->PressButton(0, 0, button);
+            input_subsystem->GetMouse()->NotifyChanged();
+            return true;
+        }
+        case QEvent::MouseButtonRelease:
+            return true;
+        default:
+            break;
+        }
     }
-
-    const auto button = GRenderWindow::QtButtonToMouseButton(event->button());
-    input_subsystem->GetMouse()->PressButton(0, 0, button);
-    input_subsystem->GetMouse()->NotifyChanged();
-}
-
-void ConfigureRingController::keyPressEvent(QKeyEvent* event) {
-    if (!input_setter || !event) {
-        return;
-    }
-    event->ignore();
-    if (event->key() != Qt::Key_Escape) {
-        input_subsystem->GetKeyboard()->PressKey(event->key());
-    }
+    return QmlDialog::eventFilter(object, event);
 }
 
 QString ConfigureRingController::ButtonToText(const Common::ParamPackage& param) {

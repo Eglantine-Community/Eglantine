@@ -127,6 +127,7 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/ConfigureRingcon.qml
     qml/RenHDrumWarning.qml
     qml/RenHDrumHardware.qml
     qml/ConfigureHdRumble.qml
@@ -168,7 +169,6 @@ add_executable(yuzu
     configuration/configure_profile_manager.h
     configuration/configure_ringcon.cpp
     configuration/configure_ringcon.h
-    configuration/configure_ringcon.ui
     configuration/configure_network.cpp
     configuration/configure_network.h
     configuration/configure_system.cpp
