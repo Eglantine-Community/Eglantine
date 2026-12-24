@@ -241,11 +241,8 @@ add_library(core STATIC
     frontend/graphics_context.h
     hle/api_version.h
     hle/ipc.h
-    hle/kernel/board/nintendo/nx/k_memory_layout.cpp
-    hle/kernel/board/nintendo/nx/k_memory_layout.h
-    hle/kernel/board/nintendo/nx/k_system_control.cpp
-    hle/kernel/board/nintendo/nx/k_system_control.h
-    hle/kernel/board/nintendo/nx/secure_monitor.h
+    hle/kernel/board.cpp
+    hle/kernel/board.h
     hle/kernel/code_set.cpp
     hle/kernel/code_set.h
     hle/kernel/global_scheduler_context.cpp
