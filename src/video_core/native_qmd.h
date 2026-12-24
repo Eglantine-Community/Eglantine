@@ -161,6 +161,10 @@ public:
         }
         return out;
     }
+    static void ClearSharedStates() {
+        state_cache.fill({});
+        states.clear();
+    }
     static void RestoreStates(const std::vector<SavedState>& saved) {
         state_cache.fill({});
         states.clear();
