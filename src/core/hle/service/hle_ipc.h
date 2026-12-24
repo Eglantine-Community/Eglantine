@@ -156,6 +156,22 @@ enum class IpcResultKind : u8 {
     MoveEvent = 9,
 };
 
+enum class ReplayResultList : u8 { Domain, Move, Copy };
+
+[[nodiscard]] constexpr ReplayResultList ReplayResultListOf(IpcResultKind kind) {
+    switch (kind) {
+    case IpcResultKind::DomainObject:
+        return ReplayResultList::Domain;
+    case IpcResultKind::MoveSession:
+    case IpcResultKind::MoveReadableEvent:
+    case IpcResultKind::MoveSharedMemory:
+    case IpcResultKind::MoveEvent:
+        return ReplayResultList::Move;
+    default:
+        return ReplayResultList::Copy;
+    }
+}
+
 struct CreationNode {
     struct SetupCommandLog {
         mutable std::mutex mutex;
@@ -179,6 +195,9 @@ struct CreationNode {
     u16 result_index = 0, u32 parent_setup_count = 0);
 
 [[nodiscard]] bool IsSetupCommandForTracking(std::string_view service_name, u32 command, bool is_tipc);
+[[nodiscard]] bool SetupCommandReplaces(std::string_view service_name,
+                                        const CapturedIpcRequest& newer,
+                                        const CapturedIpcRequest& older);
 [[nodiscard]] bool IsReplayableCreationCommand(std::string_view service_name, u32 command, bool is_tipc);
 
 class SessionRequestManager final {
@@ -312,7 +331,13 @@ public:
         domain_creation_nodes[index] = std::move(node);
     }
 
-    void AddSetupCommand(u32 object_id, CapturedIpcRequest req) {
+    void AddSetupCommand(u32 object_id, std::string_view service_name, CapturedIpcRequest req) {
+        const auto append = [&](std::vector<CapturedIpcRequest>& commands) {
+            std::erase_if(commands, [&](const CapturedIpcRequest& older) {
+                return SetupCommandReplaces(service_name, req, older);
+            });
+            commands.push_back(req);
+        };
         std::scoped_lock lk{creation_mutex};
         const auto append_to_node = [&](const std::shared_ptr<const CreationNode>& node) {
             if (!node) {
@@ -322,11 +347,11 @@ public:
                 node->setup_log = std::make_shared<CreationNode::SetupCommandLog>();
             }
             std::scoped_lock log_lk{node->setup_log->mutex};
-            node->setup_log->commands.push_back(req);
+            append(node->setup_log->commands);
         };
         if (!is_domain || object_id == 0) {
             append_to_node(root_creation_node);
-            root_setup_commands.push_back(std::move(req));
+            append(root_setup_commands);
             return;
         }
         const std::size_t idx = static_cast<std::size_t>(object_id - 1);
@@ -340,7 +365,7 @@ public:
                                       ? root_creation_node
                                       : domain_creation_nodes[idx];
         append_to_node(target_node);
-        domain_setup_commands[idx].push_back(std::move(req));
+        append(domain_setup_commands[idx]);
     }
 
     void RestoreSetupCommandsFromNode(u32 object_id) {

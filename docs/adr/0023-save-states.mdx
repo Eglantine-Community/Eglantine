@@ -141,12 +141,16 @@ before `SVCI` runs, because replayed service handlers read those globals.
 fresh boot by replaying recorded IPC/TIPC creation and setup commands
 (`CreationNode`) in parent-before-child order. A parent's children are ordered by
 `parent_setup_count` so setup commands (such as `hid` applet-resource setup)
-run before dependent children.
+run before dependent children. `PMAP` has already re-applied the lock of a
+service's transfer memory by then, so `SVCI` releases it before recreating the
+`KTransferMemory`, which takes the lock itself. The hardware audio decoder
+(`IHwacodManager`) keeps the last setup command of each decoder; its decoders
+start with an empty Opus history after a load.
 
-When one IPC call returns multiple objects recorded as consecutive
-`CreationNode` entries (such as `nx2:gsv` TIPC 204), `SVCI` reuses the cached
-outgoing copy/domain objects from the preceding replay when no objects were
-moved, instead of invoking the command twice.
+When one IPC call returned several objects (such as `nx2:gsv` TIPC 204, or a
+session together with its event), each is a `CreationNode`. `SVCI` takes them
+from one replay, the newest one of that call whose object is still free,
+instead of invoking the command twice.
 
 Fresh-boot replay runs on `am`'s service thread (core 3) with
 `kernel.SetCurrentEmuThread` temporarily switched to the application's unstarted
