@@ -692,34 +692,35 @@ bool TryFindNamedPortOrService(Core::System& system, Kernel::KernelCore& kernel,
     }
 }
 
-bool SaveOpenIsInScope(Core::System& system, Kernel::KProcess& process,
-                       const SavedIpcRequest& request) {
+std::string SaveOpenOutOfScope(Core::System& system, Kernel::KProcess& process,
+                               const SavedIpcRequest& request) {
     constexpr std::size_t AttributeOffset = 8;
     const auto bytes =
         EncodedCmifArgumentBytes(request.cmd_buf, request.is_domain_request != 0, 0,
                                  AttributeOffset + sizeof(FileSys::SaveDataAttribute));
     if (!bytes) {
-        return false;
+        return "its request has no save data attribute";
     }
     const auto space = static_cast<FileSys::SaveDataSpaceId>((*bytes)[0]);
     FileSys::SaveDataAttribute attribute{};
     std::memcpy(&attribute, bytes->data() + AttributeOffset, sizeof(attribute));
     if (space != FileSys::SaveDataSpaceId::User && space != FileSys::SaveDataSpaceId::SdUser &&
         space != FileSys::SaveDataSpaceId::Temporary) {
-        return false;
+        return fmt::format("save data space {} is not user space", static_cast<u32>(space));
     }
     if (attribute.program_id != 0 && attribute.program_id != process.GetProgramId()) {
-        return false;
+        return fmt::format("it belongs to program {:016X}", attribute.program_id);
     }
     if (attribute.system_save_data_id != 0) {
-        return false;
+        return fmt::format("it is system save data {:016X}", attribute.system_save_data_id);
     }
     switch (attribute.type) {
     case FileSys::SaveDataType::Account: {
         Common::UUID user{};
         std::memcpy(user.uuid.data(), &attribute.user_id, sizeof(attribute.user_id));
-        if (!system.GetProfileManager().UserExists(user)) {
-            return false;
+        const Service::Account::ProfileManager profiles;
+        if (!profiles.UserExists(user)) {
+            return "its user profile does not exist";
         }
         break;
     }
@@ -727,14 +728,18 @@ bool SaveOpenIsInScope(Core::System& system, Kernel::KProcess& process,
     case FileSys::SaveDataType::Temporary:
     case FileSys::SaveDataType::Cache:
         if (attribute.user_id != FileSys::InvalidUserId) {
-            return false;
+            return "it names a user, but its type has none";
         }
         break;
     default:
-        return false;
+        return fmt::format("save data type {} is not supported", static_cast<u32>(attribute.type));
     }
-    return system.GetFileSystemController().SaveDataExists(process.GetProcessId(), space,
-                                                           attribute);
+    if (!system.GetFileSystemController().SaveDataExists(process.GetProcessId(), space,
+                                                         attribute)) {
+        return fmt::format("the save data (type {}, index {}) does not exist",
+                           static_cast<u32>(attribute.type), static_cast<u32>(attribute.index));
+    }
+    return {};
 }
 
 bool RequestEncodesCommand(const SavedIpcRequest& req) {
@@ -866,11 +871,12 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
             }
             if (parent_it->second->name == "fsp-srv" &&
                 (n.request.command_id == 51 || n.request.command_id == 53)) {
-                if (!SaveOpenIsInScope(system, *process, n.request)) {
+                if (const std::string reason = SaveOpenOutOfScope(system, *process, n.request);
+                    !reason.empty()) {
                     LOG_ERROR(Core,
                               "Save state: SVCI creation node {} opens save data that isn't this "
-                              "program's existing user save",
-                              n.node_id);
+                              "program's existing user save: {}",
+                              n.node_id, reason);
                     return Result::Unsupported;
                 }
             }
