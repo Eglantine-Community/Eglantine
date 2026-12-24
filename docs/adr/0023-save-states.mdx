@@ -189,7 +189,8 @@ Video decoder sessions (`nx2:vdecsvc`) wait up to 500 ms for the decode thread
 to go idle and save client-visible queues, images, fences, and decoder
 syncpoint state without the host FFmpeg decoder context. After a load, the
 session drops queued/incoming packets until a keyframe
-(`CanDetectVideoKeyframe` supports H.264 IDR, VP8, and VP9, while passing
+(`CanDetectVideoKeyframe` supports H.264 IDR, VP8, VP9, and AV1 key
+frames with a sequence header, while passing
 H.264 parameter sets through), and frames decoded but not yet written to an
 output image are lost.
 
@@ -260,7 +261,7 @@ are not lost.
   or pending sparse block backings (whose data lives outside guest memory), or
   when `nx2:gsv` has decoder images with outstanding GPU mappings.
 - Saving is refused when a `nx2:vdecsvc` session uses a codec without keyframe
-  detection (such as AV1) or its decode thread does not go idle within 500 ms.
+  detection or its decode thread does not go idle within 500 ms.
 - Saving is refused when a host dummy thread is in the application thread list,
   a thread waits in a non-idempotent SVC (`ReplyAndReceive*`,
   `SendSyncRequestWithUserBuffer`, `SendSyncRequestLight`,
@@ -289,7 +290,7 @@ sync whenever new services, SVCs, or ioctls are added.
 - GPU-only backings, `nx2:gpu`-backed sparse blocks, and `nx2:gsv` decoder
   images with active GPU mappings are refused rather than serialized.
 - Switch 1 GPU macros are not saved when open GPU channels are present.
-- Video codecs without keyframe detection (such as AV1) are refused, and
+- Video codecs without keyframe detection are refused, and
   supported codecs lose decoded frames not yet copied to an output image.
 - Non-idempotent waits, post-signal `WaitProcessWideKeyAtomic` mutex hand-offs,
   and host dummy threads in the application thread list cannot be saved.
