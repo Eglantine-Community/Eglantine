@@ -120,6 +120,8 @@ add_executable(yuzu
     qml/StatusBar.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
+    qml/AddBranch.qml
+    qml/VersionManager.qml
     qml/UpdateAvailable.qml
     qml/NxMetadata.qml
     qml/IconCrop.qml
