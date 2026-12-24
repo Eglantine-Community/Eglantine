@@ -16,8 +16,8 @@ add_library(core STATIC
     arm/exclusive_monitor.h
     arm/symbols.cpp
     arm/symbols.h
-    constants.cpp
     constants.h
+    constants.lisp
     core.cpp
     core.h
     game_settings.cpp
@@ -747,6 +747,9 @@ generate_xspe_engine(pfs xspe_pfs src/core/file_sys/partition_filesystem.lisp co
     --extract os/horizon/loader/pfs.lisp
         at16 at32 at64 pfs-files-max pfs-strings-max pfs-entry-bytes pfs-count pfs-table-bytes pfs-entry
         pfs-file-offset pfs-file-size pfs-file-name pfs-name-length)
+
+add_library(core_constants STATIC "${DECLARATIVE_GENERATED_DIR}/core/constants_data.c")
+target_link_libraries(core PRIVATE core_constants)
 
 add_library(xspe_formats STATIC "${DECLARATIVE_GENERATED_DIR}/core/file_sys/xspe_pfs.c")
 set_target_properties(xspe_formats PROPERTIES C_STANDARD 11)

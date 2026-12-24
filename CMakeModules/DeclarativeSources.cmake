@@ -170,4 +170,10 @@ endfunction()
 
 generate_xspe_fonts(core/file_sys/system_archive/xspe_plfont.c)
 
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/constants.py"
+    --declarations "${PROJECT_SOURCE_DIR}/src/core/constants.lisp"
+    --output "${DECLARATIVE_GENERATED_DIR}/core/constants_data.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/core/constants.lisp")
+
 include_directories("${DECLARATIVE_GENERATED_DIR}")
