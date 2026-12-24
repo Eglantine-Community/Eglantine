@@ -31,6 +31,9 @@
 #include "hid_core/hid_core.h"
 #include "hid_core/hid_types.h"
 #include "input_common/drivers/renhdrum_pad.h"
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/switch2_native.h"
+#endif
 #include "yuzu/configuration/configure_hd_rumble.h"
 
 namespace {
@@ -174,8 +177,9 @@ void ShowSupportedHardware(QWidget* parent) {
     note->setWordWrap(true);
     layout->addWidget(note);
     auto* asterisk = MakeNote(
-        QObject::tr("<i>* Nintendo Switch here is the first console's hardware; Nintendo Switch 2 "
-                    "controllers are their own thing and are not on this list.</i>"));
+        QObject::tr("<i>* Nintendo Switch 2 controllers (Joy-Con 2 L/R 057e:2067/2066 and Pro "
+                    "Controller 2 057e:2069) are driven directly by the built-in native "
+                    "switch2_native HD Rumble 2 engine (BLE + wired USB 5 ms).</i>"));
     asterisk->setContentsMargins(0, 4, 0, 0);
     layout->addWidget(asterisk);
     auto* close = new QPushButton(QObject::tr("Close"));
@@ -254,10 +258,65 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
 
     const int connected = InputCommon::GetRenHDrumConnectedKind();
     const unsigned active = (connected >= 0 && connected <= 2) ? (1u << connected) : 0u;
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const bool sw2_connected = InputCommon::IsSwitch2NativeConnected();
+#else
+    const bool sw2_connected = false;
+#endif
     body = new QWidget;
     auto* body_col = new QVBoxLayout(body);
     body_col->setContentsMargins(0, 0, 0, 0);
     body_col->setSpacing(10);
+
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (sw2_connected) {
+        const std::string summary = InputCommon::GetSwitch2NativeStatusSummary();
+        body_col->addWidget(MakeCallout(
+            QMessageBox::Information,
+            tr("<b>Native Switch 2 HD Rumble 2 Ready (<code>switch2_native</code>)</b><br>%1")
+                .arg(QString::fromStdString(summary))));
+    }
+    {
+        auto* sw2_diag_row = new QHBoxLayout;
+        sw2_diag_row->setSpacing(6);
+        auto add_sw2_btn = [&](const QString& label, InputCommon::Sw2RumbleTestKind kind) {
+            auto* btn = new QPushButton(label);
+            connect(btn, &QPushButton::clicked, this, [kind] {
+                InputCommon::RunSwitch2RumbleTest(kind);
+            });
+            sw2_diag_row->addWidget(btn);
+        };
+        add_sw2_btn(tr("5-Part Check"), InputCommon::Sw2RumbleTestKind::Checkup5Part);
+        add_sw2_btn(tr("Test Left"), InputCommon::Sw2RumbleTestKind::LeftSweep);
+        add_sw2_btn(tr("Test Right"), InputCommon::Sw2RumbleTestKind::RightSweep);
+        add_sw2_btn(tr("Test Pro 2"), InputCommon::Sw2RumbleTestKind::Pro2Sweep);
+        add_sw2_btn(tr("Test Both (Sync)"), InputCommon::Sw2RumbleTestKind::BothSyncSweep);
+        add_sw2_btn(tr("Test 1-Up"), InputCommon::Sw2RumbleTestKind::Chime1Up);
+        add_sw2_btn(tr("Test Coin"), InputCommon::Sw2RumbleTestKind::ChimeCoin);
+        body_col->addLayout(sw2_diag_row);
+
+        auto* sw2_gain_row = new QHBoxLayout;
+        sw2_gain_row->setSpacing(8);
+        auto* sw2_gain_label = new QLabel(tr("Switch 2 Native Rumble Strength:"));
+        sw2_gain_slider = new QSlider(Qt::Horizontal);
+        sw2_gain_slider->setRange(0, 1000);
+        sw2_gain_spin = new QSpinBox;
+        sw2_gain_spin->setRange(0, 1000);
+        sw2_gain_spin->setSuffix(QStringLiteral("%"));
+        const int cur_sw2_gain = std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000);
+        sw2_gain_slider->setValue(cur_sw2_gain);
+        sw2_gain_spin->setValue(cur_sw2_gain);
+        connect(sw2_gain_slider, &QSlider::valueChanged, sw2_gain_spin, &QSpinBox::setValue);
+        connect(sw2_gain_spin, qOverload<int>(&QSpinBox::valueChanged), sw2_gain_slider,
+                &QSlider::setValue);
+        connect(sw2_gain_spin, qOverload<int>(&QSpinBox::valueChanged), this,
+                [](int v) { Settings::values.sw2_rumble_gain.SetValue(std::clamp(v, 0, 1000)); });
+        sw2_gain_row->addWidget(sw2_gain_label);
+        sw2_gain_row->addWidget(sw2_gain_slider, 1);
+        sw2_gain_row->addWidget(sw2_gain_spin);
+        body_col->addLayout(sw2_gain_row);
+    }
+#endif
     body_col->addWidget(MakeCallout(
         QMessageBox::Warning,
         tr("A third-party controller's PS5 / Switch / Xbox mode only says which protocol it "
@@ -276,7 +335,7 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
 #endif
     if (active != 0u) {
         body_col->addWidget(CreateDeviceCard(active, true));
-    } else {
+    } else if (!sw2_connected) {
         body_col->addWidget(MakeCallout(
             QMessageBox::Information,
             tr("No compatible controller detected. Connect a compatible controller to use "
@@ -714,6 +773,11 @@ QWidget* ConfigureHdRumble::CreateAdvancedRows(unsigned device) {
 
 void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     static bool shown_this_launch = false;
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (InputCommon::IsSwitch2NativeConnected()) {
+        return;
+    }
+#endif
     if (shown_this_launch || InputCommon::GetRenHDrumConnectedKind() >= 0) {
         return;
     }
@@ -873,6 +937,9 @@ void ConfigureHdRumble::LoadConfiguration() {
             row.spin->setValue(std::clamp(value, row.spin->minimum(), row.spin->maximum()));
         }
     }
+    if (sw2_gain_spin != nullptr) {
+        sw2_gain_spin->setValue(std::clamp(Settings::values.sw2_rumble_gain.GetValue(), 0, 1000));
+    }
     UpdateEnabledState();
 }
 
@@ -885,6 +952,9 @@ void ConfigureHdRumble::RestoreDefaults() {
         } else if (row.spin != nullptr) {
             row.spin->setValue(std::clamp(row.def, row.spin->minimum(), row.spin->maximum()));
         }
+    }
+    if (sw2_gain_spin != nullptr) {
+        sw2_gain_spin->setValue(100);
     }
     UpdateEnabledState();
 }
@@ -945,5 +1015,8 @@ void ConfigureHdRumble::ApplyConfiguration() {
         } else if (row.spin != nullptr) {
             SetOptionValue(row.key, row.spin->value());
         }
+    }
+    if (sw2_gain_spin != nullptr) {
+        Settings::values.sw2_rumble_gain.SetValue(std::clamp(sw2_gain_spin->value(), 0, 1000));
     }
 }

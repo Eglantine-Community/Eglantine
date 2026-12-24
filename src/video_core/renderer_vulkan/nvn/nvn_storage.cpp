@@ -487,7 +487,6 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
             return SampleGuestBytes(data, size, mario_kart_world);
         }
         return SampleGuestBytesBy(size, [&](u64 offset, u64 count, u8* destination) {
-            std::memset(destination, 0, static_cast<size_t>(count));
             GatherVirtual(pool, s.pool_offset + offset, count, destination);
         }, mario_kart_world);
     };
@@ -938,14 +937,34 @@ const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
         }
         return nullptr;
     }
+    Pool* source = nullptr;
+    u64 at = 0;
+    if (ResolveVirtualRange(pool, offset, size, source, at) && at <= source->size &&
+        size <= source->size - at) {
+        if (source->host) {
+            return source->host + at;
+        }
+        if (const u8* pointer = GuestPointer(source->address + at, size)) {
+            return pointer;
+        }
+    }
     scratch.resize_destructive(static_cast<size_t>(size));
-    std::memset(scratch.data(), 0, scratch.size());
-    GatherVirtual(pool, offset, size, scratch.data());
+    constexpr u64 slice = 1ULL << 20;
+    if (size >= 4 * slice) {
+        RunParallel(1 + (size - 1) / slice, [&](size_t i) {
+            const u64 start = i * slice;
+            GatherVirtual(pool, offset + start, (std::min)(slice, size - start),
+                          scratch.data() + start);
+        });
+    } else {
+        GatherVirtual(pool, offset, size, scratch.data());
+    }
     return scratch.data();
 }
 
 void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const {
     VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
+    u64 cursor = offset;
     auto it = pool.virtual_runs.upper_bound(offset);
     if (it != pool.virtual_runs.begin()) {
         --it;
@@ -967,14 +986,24 @@ void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* ou
         if (source_offset > source.size || end - begin > source.size - source_offset) {
             continue;
         }
+        if (cursor < begin) {
+            std::memset(out + (cursor - offset), 0, begin - cursor);
+        }
+        cursor = end;
         u8* const target = out + (begin - offset);
         if (const u8* pointer = source.host ? source.host + source_offset
                                             : GuestPointer(source.address + source_offset,
                                                            end - begin)) {
             std::memcpy(target, pointer, static_cast<size_t>(end - begin));
-        } else if (memory) {
-            memory->Read(source.address + source_offset, target, end - begin);
+        } else {
+            std::memset(target, 0, end - begin);
+            if (memory) {
+                memory->Read(source.address + source_offset, target, end - begin);
+            }
         }
+    }
+    if (cursor < offset + size) {
+        std::memset(out + (cursor - offset), 0, offset + size - cursor);
     }
 }
 
@@ -1262,7 +1291,6 @@ void Context::Impl::VerifySparse(Storage& s) {
         }
         ++hashed;
         ++sparse_verify_count;
-        std::fill(bytes.begin(), bytes.end(), u8{0});
         GatherVirtual(virtual_pool, tile_offset, SPARSE_TILE_BYTES, bytes.data());
         const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         if (hash != snapshot.hash) {
