@@ -106,7 +106,7 @@ PromptObservation DrivePrompt(const Settings::RestartChanges& changes, bool game
             return;
         }
         observation.found = true;
-        QTest::qWaitForWindowExposed(box, 1000);
+        (void)QTest::qWaitForWindowExposed(box, 1000);
         observation.object_name = box->objectName();
         observation.title = box->windowTitle();
         observation.text = box->text();
