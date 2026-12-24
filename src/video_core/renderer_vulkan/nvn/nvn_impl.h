@@ -676,10 +676,20 @@ struct CmdRestoreCompletedSync {
     u64 serial;
     bool clear{};
 };
+struct SaveStateJob {
+    enum State : u32 { Queued, Running, Cancelled };
+    std::atomic<u32> state{Queued};
+    bool ok{};
+    std::function<bool()> run;
+    std::promise<void> done;
+};
+struct CmdSaveStateJob {
+    std::shared_ptr<SaveStateJob> job;
+};
 using Command = std::variant<CmdCreatePool, CmdCreateTexture, CmdCreateSampler, CmdCreateProgram,
                              CmdDestroy, CmdSubmit, CmdPresent, CmdSetTitle, CmdMapVirtual,
                              CmdCpuWrite, CmdTextureWritten, CmdFlushTexture, CmdEventCpu,
-                             CmdTextureHolders, CmdRestoreCompletedSync>;
+                             CmdTextureHolders, CmdRestoreCompletedSync, CmdSaveStateJob>;
 
 struct QueueState {
     vk::Semaphore timeline;
@@ -945,8 +955,8 @@ struct Context::Impl {
     std::atomic<u64> format_list_upgrades{0};
     std::atomic<const char*> replay_stage{"starting"};
     std::atomic<u64> replay_seq{0};
-    std::array<std::atomic<u64>, 15> command_count{};
-    std::array<std::atomic<u64>, 15> command_ns{};
+    std::array<std::atomic<u64>, std::variant_size_v<Command>> command_count{};
+    std::array<std::atomic<u64>, std::variant_size_v<Command>> command_ns{};
     std::atomic<u64> pool_ns_pointer{0};
     std::atomic<u64> pool_ns_import{0};
     std::atomic<u64> pool_ns_buffer{0};
@@ -1157,6 +1167,7 @@ struct Context::Impl {
     std::unordered_map<u64, SyncPoint> syncs;
     VC::StreamScheduler streams{options.parked_timeout};
     std::atomic<size_t> streams_pending{0};
+    std::atomic<bool> streams_wait_for_event{false};
     VC::EventModel events{[this](u64 address) -> std::optional<u32> {
         VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
         u32 word = 0;
@@ -1672,6 +1683,7 @@ struct Context::Impl {
     void MapVirtualNow(u64 pool_serial, const std::vector<VC::VirtualMapping>& mappings);
     [[nodiscard]] static bool VirtualRangeMapped(const Pool& virtual_pool, u64 offset, u64 size);
     void VerifySparse(Storage& s);
+    bool VerifySparseTile(Storage& s, const Pool& virtual_pool, u32 id);
     void NotifyCpuWriteNow(u64 address, u64 size, bool host_write = false);
     void FlushedRuns(Pool& pool, u64 begin, u64 size, std::vector<std::pair<u64, u64>>& runs);
     void NotifyHostWriteNow(u64 address, u64 size);
@@ -1694,6 +1706,26 @@ struct Context::Impl {
     bool DownscaleNow(Storage& s);
     void RecordScaleBlit(vk::CommandBuffer cmd, Storage& native, bool to_scaled) const;
     void FlushTextureNow(CmdFlushTexture& command);
+    void ArmGpuTakeover(Storage& s);
+    [[nodiscard]] bool GuestRewroteGpuImage(Storage& s, u64 begin, u64 end, const char*& how);
+    [[nodiscard]] bool GuestRewroteGpuImage(Storage& s);
+    void CaptureVirtualMappingsNow(std::vector<VC::VirtualPoolMapping>& out) const;
+    bool CaptureGpuContentsNow(const VC::GpuContentEmit& emit, VC::GpuContentStats& content_stats);
+    [[nodiscard]] std::vector<Pool*> LoadedCpuNoAccessPools() const;
+    bool ReloadCpuNoAccessPoolsNow();
+    VC::GpuContentRestore RestorePoolPagesNow(const VC::GpuContentHeader& header,
+                                              std::span<const u8> bytes, std::string& reason);
+    VC::GpuContentRestore RestoreTextureImageNow(const VC::GpuContentHeader& header,
+                                                 std::span<const u8> bytes, std::string& reason);
+    VC::GpuContentRestore RestoreSparseTilesNow(const VC::GpuContentHeader& header,
+                                                std::span<const u8> bytes, std::string& reason);
+    void NoteRestoredImage(Storage& s, const VC::GpuContentHeader& header);
+    [[nodiscard]] std::vector<u64> GuestLevelHashes(const Storage& s) const;
+    void RestoreGuestLevels(Storage& s, u32 gpu_levels);
+    vk::Buffer DownloadImageNow(const Storage& s, std::span<const VkBufferImageCopy> regions,
+                                u64 size);
+    bool CaptureSparseTilesNow(Storage& s, u64 serial, const VC::GpuContentEmit& emit,
+                               VC::GpuContentStats& content_stats);
     void HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) const;
     void HintColdUploadedGuestRanges(u64 presents);
     u64 cold_hint_next_present{0};

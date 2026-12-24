@@ -216,6 +216,7 @@ public:
     bool SetProfileBase(Common::UUID uuid, const ProfileBase& profile_new);
     bool SetProfileBaseAndData(Common::UUID uuid, const ProfileBase& profile_new,
                                const UserData& data_new);
+    [[nodiscard]] static bool SavedUserExists(Common::UUID uuid);
 
     void WriteUserSaveFile();
 

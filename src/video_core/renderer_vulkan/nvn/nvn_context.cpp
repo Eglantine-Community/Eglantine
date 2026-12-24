@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1164,6 +1165,16 @@ void Context::Impl::Dispatch(Command& command) {
                 impl.syncs[c.serial] = SyncPoint{VK_NULL_HANDLE, 0, ~u32{0}};
             }
         }
+        void operator()(CmdSaveStateJob& c) const {
+            u32 expected = SaveStateJob::Queued;
+            if (!c.job->state.compare_exchange_strong(expected, SaveStateJob::Running)) {
+                return;
+            }
+            SCOPE_EXIT {
+                c.job->done.set_value();
+            };
+            c.job->ok = c.job->run();
+        }
     };
     const auto begin = std::chrono::steady_clock::now();
     std::visit(Visitor{*this}, command);
@@ -2102,8 +2113,26 @@ bool Context::FlushTextureToGuest(u64 texture_serial) {
     return result.get();
 }
 
-bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
+bool Context::WaitsForGuest(std::chrono::nanoseconds timeout) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!impl->device_lost.load(std::memory_order_acquire)) {
+        const u64 enqueued = impl->commands_enqueued.load(std::memory_order_acquire);
+        if (impl->commands_dispatched.load(std::memory_order_acquire) >= enqueued) {
+            return impl->streams_wait_for_event.load(std::memory_order_relaxed);
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
+bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
+    const auto start = std::chrono::steady_clock::now();
+    const auto limit = start + 12 * timeout;
+    auto deadline = start + timeout;
+    size_t least_backing = (std::numeric_limits<size_t>::max)();
     for (;;) {
         if (impl->device_lost.load(std::memory_order_acquire)) {
             reason = "the Vulkan device was lost";
@@ -2142,7 +2171,12 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
             }
             return true;
         }
-        if (std::chrono::steady_clock::now() >= deadline) {
+        const auto now = std::chrono::steady_clock::now();
+        if (const size_t left = backing + backing_active; left < least_backing) {
+            least_backing = left;
+            deadline = (std::min)(now + timeout, limit);
+        }
+        if (now >= deadline) {
             reason = fmt::format(
                 "the replay did not get idle: {} commands queued, {} enqueued but not dispatched, "
                 "{} submissions/presents in flight (a stream may wait for an event the paused "
@@ -2656,10 +2690,10 @@ std::string Context::DescribeState() const {
         text += fmt::format(" front(seq={} submitted={} sem={} value={})", front.seq,
                             front.submitted, front.semaphore != VK_NULL_HANDLE, front.value);
     }
-    static constexpr const char* names[] = {"pool",    "texture", "sampler",  "program",
-                                            "destroy", "submit",  "present",  "title",
-                                            "mapvirt", "cpuwrite", "texwrit", "flushtex",
-                                            "eventcpu", "holders", "sync"};
+    static constexpr std::array<const char*, std::variant_size_v<Command>> names{
+        "pool",     "texture", "sampler", "program",  "destroy", "submit",
+        "present",  "title",   "mapvirt", "cpuwrite", "texwrit", "flushtex",
+        "eventcpu", "holders", "sync",    "savestate"};
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,

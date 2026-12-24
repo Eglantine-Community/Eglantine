@@ -110,6 +110,7 @@ public:
 
     void SetAdoptAttachedPools(bool adopt) {
         adopt_attached_pools = adopt;
+        renew_effects = adopt;
     }
 
     void SendCommandToDsp();
@@ -177,6 +178,7 @@ private:
     u64 render_start_tick{};
     f32 drop_voice_param{1.0f};
     bool adopt_attached_pools{};
+    bool renew_effects{};
     void ReplaySavedMixes();
     Result SortReplayedMixes();
     bool CheckVoicesForSaveState(const VoiceSaveState& in, std::string& error) const;

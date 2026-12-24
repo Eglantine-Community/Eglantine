@@ -127,6 +127,8 @@ add_library(video_core STATIC
     invalidation_accumulator.h
     memory_manager.cpp
     memory_manager.h
+    nvn/gpu_contents.cpp
+    nvn/gpu_contents.h
     nvn/guest_layouts.h
     nvn/guest_memory.h
     nvn/nvn_functions.inc
@@ -319,6 +321,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_rescale.h
     renderer_vulkan/nvn/nvn_resources.cpp
     renderer_vulkan/nvn/nvn_sampler_aniso.h
+    renderer_vulkan/nvn/nvn_save_state.cpp
     renderer_vulkan/nvn/nvn_screenshot.cpp
     renderer_vulkan/nvn/nvn_screenshot.h
     renderer_vulkan/nvn/nvn_settings_notice.h

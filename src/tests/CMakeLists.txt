@@ -9,6 +9,7 @@
 
 add_executable(tests
     main.cpp
+    audio_core/effect_restore.cpp
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     audio_core/xspe_dsp.cpp
@@ -21,6 +22,7 @@ add_executable(tests
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
     core/kernel_finish_termination.cpp
+    core/kernel_light_lock.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
@@ -210,6 +212,7 @@ add_executable(tests
     nvn/frame_gen.cpp
     nvn/game_dlss.cpp
     nvn/gpu_conversions.cpp
+    nvn/gpu_contents.cpp
     nvn/gpu_profile.cpp
     nvn/gpu_writes.cpp
     nvn/hle_cmdbuf.cpp

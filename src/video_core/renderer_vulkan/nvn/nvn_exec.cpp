@@ -3355,7 +3355,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
     }
     if (will_overwrite) {
-        sparse.CaptureOverwrites(impl, s, uploads.tiles);
+        if (sparse.SharesPages() || impl.mario_kart_world) {
+            sparse.CaptureOverwrites(impl, s, uploads.tiles);
+        }
         return;
     }
     if (uploads.tiles.empty() && uploads.tails.empty()) {
@@ -5188,25 +5190,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
             const bool writeback_settled =
                 other->linear_writeback_seq == 0 || impl.SettleLinearWriteback(*other);
             if (writeback_settled && !LegacyFirstUpload()) {
-                if (other->gpu_takeover_armed) {
-                    Pool* const pool = CpuReadablePoolOf(impl, *other);
-                    VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
-                    const u64 from = (std::max)(begin, other->pool_offset);
-                    const u64 to = (std::min)(end, other->pool_offset + other->layout.size);
-                    if (pool != nullptr && pool->takeover_track != 0 && memory != nullptr &&
-                        to > from &&
-                        memory->AnyWritten(pool->takeover_track, pool->address + from, to - from)) {
-                        rewritten = true;
-                        how = " (page tracker)";
-                    }
-                }
-                if (!rewritten && other->gpu_guest_sig_valid) {
-                    const std::optional<u64> now = GuestSignatureOf(impl, *other);
-                    if (now.has_value() && *now != other->gpu_guest_sig) {
-                        rewritten = true;
-                        how = " (signature)";
-                    }
-                }
+                rewritten = impl.GuestRewroteGpuImage(*other, begin, end, how);
             }
             static std::atomic<u64> overlap_copies{0};
             const u64 n = overlap_copies.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -9236,6 +9220,10 @@ public:
 
     Step Advance(bool release) override;
 
+    [[nodiscard]] bool WaitsForEvent() const override {
+        return waits_for_event;
+    }
+
     [[nodiscard]] u64 Order() const override {
         return submission.seq;
     }
@@ -9249,11 +9237,13 @@ private:
     size_t word{0};
     bool list_noted{false};
     bool held_counted{false};
+    bool waits_for_event{false};
     size_t blocked_list{~size_t{0}};
     size_t blocked_word{~size_t{0}};
 };
 
 VC::StreamItem::Step SubmissionItem::Advance(bool release) {
+    waits_for_event = false;
     SCOPE_EXIT {
         flight->replay_processed.store(true, std::memory_order_release);
         impl.wait_cv.notify_all();
@@ -9313,6 +9303,7 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
             size_t stop = 0;
             if (!recorder->RecordList(list, word, stop, release)) {
                 word = stop;
+                waits_for_event = true;
                 recorder->Suspend();
                 if (blocked_list != list_index || blocked_word != word) {
                     blocked_list = list_index;
@@ -9377,6 +9368,28 @@ private:
     std::shared_ptr<InFlight> flight;
 };
 
+}
+
+bool Context::Impl::GuestRewroteGpuImage(Storage& s, u64 begin, u64 end, const char*& how) {
+    if (s.gpu_takeover_armed) {
+        Pool* const pool = CpuReadablePoolOf(*this, s);
+        VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+        const u64 from = (std::max)(begin, s.pool_offset);
+        const u64 to = (std::min)(end, s.pool_offset + s.layout.size);
+        if (pool != nullptr && pool->takeover_track != 0 && memory != nullptr && to > from &&
+            memory->AnyWritten(pool->takeover_track, pool->address + from, to - from)) {
+            how = " (page tracker)";
+            return true;
+        }
+    }
+    if (s.gpu_guest_sig_valid) {
+        const std::optional<u64> now = GuestSignatureOf(*this, s);
+        if (now.has_value() && *now != s.gpu_guest_sig) {
+            how = " (signature)";
+            return true;
+        }
+    }
+    return false;
 }
 
 bool Context::Impl::CanRestoreFrom(const Storage& source, const Storage& target) {
@@ -9702,6 +9715,7 @@ bool Context::Impl::DependenciesKnown(const VC::Submission& submission, u64* mis
 void Context::Impl::PumpStreams(bool release_old) {
     streams.Pump(release_old, VC::StreamScheduler::Clock::now());
     streams_pending.store(streams.Pending(), std::memory_order_relaxed);
+    streams_wait_for_event.store(streams.WaitsForEvent(), std::memory_order_relaxed);
 }
 
 void Context::Impl::ProcessSubmit(CmdSubmit&& submit) {

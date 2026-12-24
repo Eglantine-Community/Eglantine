@@ -650,6 +650,7 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
 
     InfoUpdater info_updater(input, output, process_handle, behavior);
     info_updater.adopt_attached_pools = adopt_attached_pools;
+    info_updater.renew_effects = renew_effects;
 
     auto result{info_updater.UpdateBehaviorInfo(behavior)};
     if (result.IsError()) {
@@ -682,6 +683,7 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
         LOG_ERROR(Service_Audio, "Failed to update Effects!");
         return result;
     }
+    renew_effects = false;
 
     if (behavior.IsSplitterSupported()) {
         result = info_updater.UpdateSplitterInfo(splitter_context);
