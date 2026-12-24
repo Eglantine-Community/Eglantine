@@ -589,19 +589,26 @@ if (YUZU_QT_UI_TESTS)
     add_executable(quickstart-ui-tests
         tests/quick_start_ui.cpp
         tests/quick_start_ui.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        quick_start.h
         quick_start_dialog.cpp
         quick_start_dialog.h
+        quick_start_model.cpp
+        quick_start_model.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
         yuzu.qrc
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
     )
     target_link_libraries(quickstart-ui-tests PRIVATE
         common frontend_common qt_common input_common
-        Qt6::Widgets Qt6::Test)
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
     if (UNIX AND NOT APPLE)
         target_link_libraries(quickstart-ui-tests PRIVATE Qt6::DBus)
     endif()
     add_test(NAME quickstart-ui-tests COMMAND quickstart-ui-tests)
-    set_tests_properties(quickstart-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(quickstart-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(quickstart-ui-tests)
     add_executable(titlebar-ui-tests
         tests/title_bar_ui.cpp

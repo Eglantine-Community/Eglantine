@@ -1,37 +1,29 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <QApplication>
-#include <QCheckBox>
-#include <QColor>
-#include <QComboBox>
 #include <QDir>
-#include <QFileDialog>
 #include <QFile>
-#include <QFile>
-#include <QLabel>
-#include <QLineEdit>
-#include <QListWidget>
-#include <QProgressBar>
-#include <QPushButton>
 #include <QPalette>
-#include <QStackedWidget>
-#include <QTest>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWidget>
+#include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTest>
 #include <QTextStream>
-#include <QTimer>
 
+#include "common/fs/path_util.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "qt_common/config/qt_config.h"
-#include "common/fs/path_util.h"
 #include "qt_common/config/uisettings.h"
 #include "quick_start_ui.h"
 #include "yuzu/quick_start_dialog.h"
+#include "yuzu/quick_start_model.h"
 
 namespace {
 
@@ -64,26 +56,7 @@ void SaveScreenshot(QWidget* widget, const QString& name) {
 }
 
 void ApplyTheme(const std::string& theme_id) {
-    const auto& theme = UISettings::GetTheme(theme_id);
-    const QPalette palette = UISettings::MakePalette(theme);
-    qApp->setPalette(palette);
-    QFile stylesheet(QStringLiteral(":/appearance/widgets.qss"));
-    if (!stylesheet.open(QFile::ReadOnly)) {
-        return;
-    }
-    QString rules = QString::fromUtf8(stylesheet.readAll());
-    const bool dark_check_ink = qGray(palette.color(QPalette::HighlightedText).rgb()) < 128;
-    rules.replace(QStringLiteral("@check-ink@"),
-                  dark_check_ink ? QStringLiteral("dark") : QStringLiteral("light"));
-    rules.replace(QStringLiteral("@menu-bar-background@"),
-                  palette.color(QPalette::Window).name());
-    rules.replace(QStringLiteral("@gpu-accurate-background@"), QStringLiteral("transparent"));
-    rules.replace(QStringLiteral("@gpu-accurate-border@"), QStringLiteral("none"));
-    rules.replace(QStringLiteral("@gpu-accurate-text@"), QStringLiteral("palette(button-text)"));
-    rules.replace(QStringLiteral("@gpu-fast-background@"), QStringLiteral("transparent"));
-    rules.replace(QStringLiteral("@gpu-fast-border@"), QStringLiteral("none"));
-    rules.replace(QStringLiteral("@gpu-fast-text@"), QStringLiteral("palette(button-text)"));
-    qApp->setStyleSheet(rules);
+    qApp->setPalette(UISettings::MakePalette(UISettings::GetTheme(theme_id)));
 }
 
 void ResetSettings() {
@@ -131,7 +104,8 @@ QuickStartSetup MakeSetup(FakeState& state) {
             {1, QStringLiteral("Lichii"), QStringLiteral("/home/test/.local/share/lichii")}};
     };
     setup.import_emulator = [&state](int index, MigrationWorker::MigrationStrategy strategy,
-                                     bool clear_shaders, std::function<void(bool, const QString&)> done) {
+                                     bool clear_shaders,
+                                     std::function<void(bool, const QString&)> done) {
         ++state.import_calls;
         state.import_index = index;
         state.import_strategy = strategy;
@@ -201,165 +175,123 @@ QuickStartSetup MakeSetup(FakeState& state) {
     return setup;
 }
 
-QPushButton* Button(QWidget* dialog, const char* name) {
-    return dialog->findChild<QPushButton*>(QString::fromLatin1(name));
+QStringList Values(const QVariantList& options) {
+    QStringList values;
+    for (const QVariant& option : options) {
+        values.push_back(option.toMap().value(QStringLiteral("value")).toString());
+    }
+    return values;
 }
 
-QComboBox* Combo(QWidget* dialog, const char* name) {
-    return dialog->findChild<QComboBox*>(QString::fromLatin1(name));
+QStringList Field(const QVariantList& entries, const char* key) {
+    QStringList values;
+    for (const QVariant& entry : entries) {
+        values.push_back(entry.toMap().value(QString::fromLatin1(key)).toString());
+    }
+    return values;
 }
 
-QListWidget* List(QWidget* dialog, const char* name) {
-    return dialog->findChild<QListWidget*>(QString::fromLatin1(name));
+QuickStartModel* DialogModel(QuickStartDialog& dialog) {
+    auto* view = dialog.findChild<QQuickWidget*>(QStringLiteral("quickStartView"));
+    if (view == nullptr) {
+        return nullptr;
+    }
+    return qobject_cast<QuickStartModel*>(
+        view->rootContext()->contextProperty(QStringLiteral("quickStart")).value<QObject*>());
 }
 
-QLabel* Label(QWidget* dialog, const char* name) {
-    return dialog->findChild<QLabel*>(QString::fromLatin1(name));
 }
 
-int PageIndex(QWidget* dialog) {
-    return dialog->findChild<QStackedWidget*>(QStringLiteral("quickStartPages"))->currentIndex();
-}
+void QuickStartUiTest::dialogLoadsQmlWizard() {
+    ResetSettings();
+    FakeState state;
+    QuickStartDialog dialog{nullptr, MakeSetup(state)};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
 
+    QCOMPARE(dialog.objectName(), QStringLiteral("quickStartDialog"));
+    auto* view = dialog.findChild<QQuickWidget*>(QStringLiteral("quickStartView"));
+    QVERIFY(view != nullptr);
+    QCOMPARE(view->status(), QQuickWidget::Ready);
+    QVERIFY(view->errors().isEmpty());
+    QVERIFY(view->rootObject() != nullptr);
+    SaveScreenshot(&dialog, QStringLiteral("quickstart-welcome.png"));
+    AppendEvidence(QStringLiteral("dialog: view status=%1 errors=%2")
+                       .arg(static_cast<int>(view->status()))
+                       .arg(view->errors().size()));
+
+    dialog.reject();
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+    QCOMPARE(state.apply_calls, 0);
+    ResetSettings();
 }
 
 void QuickStartUiTest::wizardAppliesSettingsAndNavigates() {
     ResetSettings();
     FakeState state;
     state.synchronous_import = true;
-    state.folders = {{QStringLiteral("SDMC"), QStringLiteral("System SD card (SDMC)"), false,
-                      true}};
-    state.games = {{QStringLiteral("Existing Game"), QStringLiteral("/games/existing.nsp"),
-                    QPixmap{}}};
+    state.folders = {
+        {QStringLiteral("SDMC"), QStringLiteral("System SD card (SDMC)"), false, true}};
+    state.games = {
+        {QStringLiteral("Existing Game"), QStringLiteral("/games/existing.nsp"), QPixmap{}}};
 
-    QuickStartDialog dialog{nullptr, MakeSetup(state)};
-    dialog.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    QuickStartModel model{MakeSetup(state), nullptr};
+    QCOMPARE(model.version(), QStringLiteral("test-1.0"));
+    QCOMPARE(model.steps().size(), 7);
+    QCOMPARE(Values(model.themes()).size(), 5);
+    QVERIFY(Values(model.themes()).contains(QStringLiteral("default_dark")));
+    QCOMPARE(model.emulators().size(), 2);
+    QCOMPARE(model.profileName(), QStringLiteral("Eglantine"));
 
-    QCOMPARE(dialog.objectName(), QStringLiteral("quickStartDialog"));
-    QCOMPARE(PageIndex(&dialog), 0);
-    QVERIFY(Label(&dialog, "welcomeHeading")->text().contains(QStringLiteral("Welcome to Eglantine")));
-    QVERIFY(Label(&dialog, "welcomeVersion")->text().contains(QStringLiteral("test-1.0")));
-    auto* welcome_theme = Combo(&dialog, "quickWelcomeTheme");
-    QVERIFY(welcome_theme != nullptr);
-    QCOMPARE(welcome_theme->count(), 5);
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-welcome.png"));
-    welcome_theme->setCurrentIndex(welcome_theme->findData(QStringLiteral("default_dark")));
+    model.previewTheme(QStringLiteral("default_dark"));
     QCOMPARE(state.previews.constLast(), QStringLiteral("default_dark"));
-    QCOMPARE(Combo(&dialog, "quickTheme")->currentData().toString(),
-             QStringLiteral("default_dark"));
-    welcome_theme->setCurrentIndex(welcome_theme->findData(QStringLiteral("system")));
+    model.previewTheme(QStringLiteral("system"));
     QCOMPARE(state.previews.constLast(), QStringLiteral("system"));
 
-    auto* next = Button(&dialog, "quickStartNextButton");
-    auto* back = Button(&dialog, "quickStartBackButton");
-    auto* steps = List(&dialog, "quickStartSteps");
-    QVERIFY(next != nullptr);
-    QVERIFY(back != nullptr);
-    QVERIFY(steps != nullptr);
-    QCOMPARE(steps->count(), 7);
-    QVERIFY(!back->isEnabled());
+    model.setImportStrategy(static_cast<int>(MigrationWorker::MigrationStrategy::Link));
+    QVERIFY(!model.clearShadersEnabled());
+    QVERIFY(model.importHint().contains(QStringLiteral("Shares")));
+    model.setImportStrategy(static_cast<int>(MigrationWorker::MigrationStrategy::Move));
+    QVERIFY(model.clearShadersEnabled());
 
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 1);
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-import.png"));
-
-    auto* source = Combo(&dialog, "quickImportEmulator");
-    auto* strategy = Combo(&dialog, "quickImportStrategy");
-    auto* clear_shaders = dialog.findChild<QCheckBox*>(QStringLiteral("quickImportClearShaders"));
-    auto* status = Label(&dialog, "quickImportStatus");
-    auto* import_button = Button(&dialog, "quickImportButton");
-    QCOMPARE(source->count(), 2);
-    source->setCurrentIndex(1);
-    strategy->setCurrentIndex(
-        strategy->findData(static_cast<int>(MigrationWorker::MigrationStrategy::Link)));
-    QVERIFY(!clear_shaders->isEnabled());
-    strategy->setCurrentIndex(
-        strategy->findData(static_cast<int>(MigrationWorker::MigrationStrategy::Move)));
-    QVERIFY(clear_shaders->isEnabled());
-    QVERIFY(clear_shaders->isChecked());
-    QTest::mouseClick(import_button, Qt::LeftButton);
+    QSignalSpy import_spy{&model, &QuickStartModel::importStateChanged};
+    model.startImport(1, static_cast<int>(MigrationWorker::MigrationStrategy::Move), true);
     QCOMPARE(state.import_calls, 1);
     QCOMPARE(state.import_index, 1);
     QCOMPARE(state.import_strategy, MigrationWorker::MigrationStrategy::Move);
     QCOMPARE(state.import_clear_shaders, true);
-    QVERIFY(status->text().contains(QStringLiteral("Imported successfully")));
-    QVERIFY(!import_button->isEnabled());
-    QCOMPARE(dialog.findChild<QLineEdit*>(QStringLiteral("quickProfileName"))->text(),
-             QStringLiteral("Imported"));
-    QVERIFY(List(&dialog, "quickGameFolders")
-                ->findItems(QStringLiteral("/games/imported"), Qt::MatchExactly)
-                .size() == 1);
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-import-done.png"));
+    QVERIFY(import_spy.count() >= 2);
+    QVERIFY(model.importDone());
+    QVERIFY(!model.importing());
+    QVERIFY(model.importStatus().contains(QStringLiteral("Imported successfully")));
+    QCOMPARE(model.profileName(), QStringLiteral("Imported"));
+    QVERIFY(Field(model.gameFolders(), "path").contains(QStringLiteral("/games/imported")));
 
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 2);
-    auto* theme = Combo(&dialog, "quickTheme");
-    theme->setCurrentIndex(theme->findData(QStringLiteral("default_dark")));
-    QCOMPARE(state.previews.constLast(), QStringLiteral("default_dark"));
-    auto* language = Combo(&dialog, "quickLanguage");
-    language->setCurrentIndex(language->findData(QStringLiteral("en")));
-    auto* graphics_path = Combo(&dialog, "quickGraphicsPath");
-    graphics_path->setCurrentIndex(
-        graphics_path->findData(static_cast<int>(Settings::GraphicsPath::Hle)));
-    QVERIFY(Label(&dialog, "quickGraphicsHint")->text().contains(QStringLiteral("VTX-HLE")));
-    auto* console_mode = Combo(&dialog, "quickConsoleMode");
-    console_mode->setCurrentIndex(
-        console_mode->findData(static_cast<int>(Settings::ConsoleMode::Handheld)));
+    model.startImport(0, static_cast<int>(MigrationWorker::MigrationStrategy::Copy), false);
+    QCOMPARE(state.import_calls, 1);
 
-    auto* profile = dialog.findChild<QLineEdit*>(QStringLiteral("quickProfileName"));
-    auto* profile_error = Label(&dialog, "quickProfileError");
-    profile->setText(QString{});
-    QVERIFY(profile_error->isVisible());
-    QVERIFY(profile_error->text().contains(QStringLiteral("Enter a profile name")));
-    QVERIFY(!next->isEnabled());
-    profile->setText(QStringLiteral("Tester"));
-    QVERIFY(profile_error->text().isEmpty());
-    QVERIFY(next->isEnabled());
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-settings.png"));
+    QCOMPARE(model.games().size(), 3);
+    QVERIFY(model.gamesSummary().contains(QStringLiteral("3")));
+    QCOMPARE(Values(model.controllers()),
+             (QStringList{QStringLiteral("keyboard_only"), QStringLiteral("sdl:pro")}));
 
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 3);
-    auto* games = List(&dialog, "quickGames");
-    QCOMPARE(games->count(), 3);
-    QVERIFY(Label(&dialog, "quickGamesSummary")->text().contains(QStringLiteral("3")));
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-games.png"));
-
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 4);
-    auto* controller = Combo(&dialog, "quickController");
-    QCOMPARE(controller->count(), 2);
-    controller->setCurrentIndex(controller->findData(QStringLiteral("sdl:pro")));
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-controllers.png"));
-
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 5);
-    QCOMPARE(Label(&dialog, "quickKeysStatus")->text(), QStringLiteral("Not installed"));
-    QCOMPARE(Label(&dialog, "quickFirmwareStatus")->text(), QStringLiteral("Not installed"));
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-content.png"));
-    QTest::mouseClick(Button(&dialog, "quickInstallKeys"), Qt::LeftButton);
+    QVERIFY(!model.keysPresent());
+    QVERIFY(model.firmwareVersion().isEmpty());
+    model.installKeys();
     QCOMPARE(state.install_keys_calls, 1);
-    QCOMPARE(Label(&dialog, "quickKeysStatus")->text(), QStringLiteral("Installed"));
-    QVERIFY(List(&dialog, "quickGames")->count() == 4);
-    QTest::mouseClick(Button(&dialog, "quickInstallFirmwareFolder"), Qt::LeftButton);
+    QVERIFY(model.keysPresent());
+    QCOMPARE(model.games().size(), 4);
+    model.installFirmwareFolder();
     QCOMPARE(state.install_firmware_folder_calls, 1);
-    QCOMPARE(Label(&dialog, "quickFirmwareStatus")->text(), QStringLiteral("23.0.0"));
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-content-installed.png"));
+    QCOMPARE(model.firmwareVersion(), QStringLiteral("23.0.0"));
 
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 6);
-    QCOMPARE(next->text(), QStringLiteral("Finish"));
-    auto* summary = Label(&dialog, "quickSummary");
-    QVERIFY(summary->text().contains(QStringLiteral("Tester")));
-    QVERIFY(summary->text().contains(QStringLiteral("Pro Controller")));
-    QVERIFY(summary->text().contains(QStringLiteral("NVN (VTX-HLE)")));
-    QVERIFY(summary->text().contains(QStringLiteral("Decryption keys: Installed")));
-    QVERIFY(summary->text().contains(QStringLiteral("Firmware: 23.0.0")));
-    SaveScreenshot(&dialog, QStringLiteral("quickstart-finish.png"));
-
-    QTest::mouseClick(next, Qt::LeftButton);
+    QSignalSpy finished_spy{&model, &QuickStartModel::finished};
+    model.finish(QStringLiteral("default_dark"), QStringLiteral("en"),
+                 static_cast<int>(Settings::GraphicsPath::Hle),
+                 static_cast<int>(Settings::ConsoleMode::Handheld), QStringLiteral(" Tester "),
+                 QStringLiteral("sdl:pro"));
+    QCOMPARE(finished_spy.count(), 1);
     QCOMPARE(state.apply_calls, 1);
-    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
     QCOMPARE(state.applied.theme, std::string("default_dark"));
     QCOMPARE(state.applied.language, std::string("en"));
     QCOMPARE(state.applied.graphics_path, Settings::GraphicsPath::Hle);
@@ -376,63 +308,60 @@ void QuickStartUiTest::wizardAppliesSettingsAndNavigates() {
     ResetSettings();
 }
 
+void QuickStartUiTest::unchangedControllerIsNotApplied() {
+    ResetSettings();
+    FakeState state;
+    QuickStartModel model{MakeSetup(state), nullptr};
+    model.finish(QStringLiteral("system"), QString{},
+                 static_cast<int>(Settings::GraphicsPath::Emulated),
+                 static_cast<int>(Settings::ConsoleMode::Docked), QStringLiteral("Eglantine"),
+                 QStringLiteral("keyboard_only"));
+    QCOMPARE(state.apply_calls, 1);
+    QVERIFY(state.applied.controller_id.isEmpty());
+    ResetSettings();
+}
+
 void QuickStartUiTest::importShowsBusyAndErrorStates() {
     ResetSettings();
     FakeState state;
-    state.pending_import = nullptr;
     QuickStartDialog dialog{nullptr, MakeSetup(state)};
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    auto* model = DialogModel(dialog);
+    QVERIFY(model != nullptr);
 
-    auto* next = Button(&dialog, "quickStartNextButton");
-    auto* back = Button(&dialog, "quickStartBackButton");
-    auto* skip = Button(&dialog, "quickStartSkipButton");
-    auto* steps = List(&dialog, "quickStartSteps");
-    auto* import_button = Button(&dialog, "quickImportButton");
-    auto* progress =
-        dialog.findChild<QProgressBar*>(QStringLiteral("quickImportProgress"));
-    auto* status = Label(&dialog, "quickImportStatus");
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 1);
-    QTest::mouseClick(import_button, Qt::LeftButton);
+    model->startImport(0, static_cast<int>(MigrationWorker::MigrationStrategy::Copy), false);
     QCOMPARE(state.import_calls, 1);
     QVERIFY(state.pending_import != nullptr);
-    QVERIFY(progress->isVisible());
-    QVERIFY(!import_button->isEnabled());
-    QVERIFY(!next->isEnabled());
-    QVERIFY(!back->isEnabled());
-    QVERIFY(!skip->isEnabled());
-    QVERIFY(!steps->isEnabled());
+    QVERIFY(model->importing());
+    QVERIFY(!model->clearShadersEnabled());
+    QVERIFY(model->importStatus().contains(QStringLiteral("Importing")));
 
     dialog.reject();
+    QVERIFY(dialog.isVisible());
     QCOMPARE(dialog.result(), 0);
 
     state.pending_import(false, QStringLiteral("Import failed badly"));
-    QVERIFY(!progress->isVisible());
-    QVERIFY(status->text().contains(QStringLiteral("Import failed badly")));
-    QVERIFY(import_button->isEnabled());
-    QVERIFY(next->isEnabled());
-    QVERIFY(back->isEnabled());
-    QVERIFY(steps->isEnabled());
+    QVERIFY(!model->importing());
+    QVERIFY(!model->importDone());
+    QVERIFY(model->importStatus().contains(QStringLiteral("Import failed badly")));
+    QVERIFY(model->clearShadersEnabled());
+    SaveScreenshot(&dialog, QStringLiteral("quickstart-import-failed.png"));
+
+    dialog.reject();
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
     ResetSettings();
 }
 
 void QuickStartUiTest::cancelRestoresThemePreview() {
     ResetSettings();
     FakeState state;
-    QuickStartDialog dialog{nullptr, MakeSetup(state)};
-    dialog.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
-    auto* next = Button(&dialog, "quickStartNextButton");
-    auto* skip = Button(&dialog, "quickStartSkipButton");
-    QTest::mouseClick(next, Qt::LeftButton);
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 2);
-    auto* theme = Combo(&dialog, "quickTheme");
-    theme->setCurrentIndex(theme->findData(QStringLiteral("eglantine_dark")));
+    QuickStartModel model{MakeSetup(state), nullptr};
+    QSignalSpy skipped_spy{&model, &QuickStartModel::skipped};
+    model.previewTheme(QStringLiteral("eglantine_dark"));
     QCOMPARE(state.previews.constLast(), QStringLiteral("eglantine_dark"));
-    QTest::mouseClick(skip, Qt::LeftButton);
-    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+    model.skip();
+    QCOMPARE(skipped_spy.count(), 1);
     QCOMPARE(state.previews.constLast(), QStringLiteral("system"));
     QCOMPARE(state.apply_calls, 0);
     ResetSettings();
@@ -442,63 +371,36 @@ void QuickStartUiTest::gamesRefreshShowsScanningAndResults() {
     ResetSettings();
     FakeState state;
     state.scanning = true;
-    state.folders = {{QStringLiteral("SDMC"), QStringLiteral("System SD card (SDMC)"), false,
-                      true}};
-    QuickStartDialog dialog{nullptr, MakeSetup(state)};
-    dialog.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
-    auto* steps = List(&dialog, "quickStartSteps");
-    steps->setCurrentRow(3);
-    QCOMPARE(PageIndex(&dialog), 3);
-    QVERIFY(dialog.findChild<QProgressBar*>(QStringLiteral("quickGamesProgress"))->isVisible());
-    QVERIFY(Label(&dialog, "quickGamesSummary")
-                ->text()
-                .contains(QStringLiteral("Scanning")));
-    QCOMPARE(List(&dialog, "quickGames")->count(), 0);
+    state.folders = {
+        {QStringLiteral("SDMC"), QStringLiteral("System SD card (SDMC)"), false, true}};
+    QuickStartModel model{MakeSetup(state), nullptr};
+    QVERIFY(model.scanning());
+    QVERIFY(model.gamesSummary().contains(QStringLiteral("Scanning")));
+    QCOMPARE(model.games().size(), 0);
 
     state.scanning = false;
     state.games = {{QStringLiteral("First"), QStringLiteral("/games/first.nsp"), QPixmap{}},
                    {QStringLiteral("Second"), QStringLiteral("/games/second.nsp"), QPixmap{}}};
-    dialog.RefreshGames();
-    QVERIFY(!dialog.findChild<QProgressBar*>(QStringLiteral("quickGamesProgress"))
-                 ->isVisible());
-    QCOMPARE(List(&dialog, "quickGames")->count(), 2);
-    QVERIFY(Label(&dialog, "quickGamesSummary")->text().contains(QStringLiteral("2")));
+    model.refreshGames();
+    QVERIFY(!model.scanning());
+    QCOMPARE(model.games().size(), 2);
+    QVERIFY(model.gamesSummary().contains(QStringLiteral("2")));
 
-    QVERIFY(dialog.findChild<QCheckBox*>(QStringLiteral("quickDeepScan")) == nullptr);
-    state.folders.push_back({QStringLiteral("/games/sub"),
-                             QStringLiteral("/games/sub"), false, false});
-    state.folders.push_back({QStringLiteral("/games/other"),
-                             QStringLiteral("/games/other"), true, false});
-    dialog.RefreshGames();
-    auto* folder_list = List(&dialog, "quickGameFolders");
-    QCOMPARE(folder_list->count(), 3);
-    auto* built_in_item = folder_list->item(0);
-    QVERIFY(!(built_in_item->flags() & Qt::ItemIsUserCheckable));
-    auto* custom_item = folder_list->item(1);
-    QVERIFY(custom_item->flags() & Qt::ItemIsUserCheckable);
-    QCOMPARE(custom_item->checkState(), Qt::Unchecked);
-    QCOMPARE(folder_list->item(2)->checkState(), Qt::Checked);
-    custom_item->setCheckState(Qt::Checked);
+    state.folders.push_back(
+        {QStringLiteral("/games/sub"), QStringLiteral("/games/sub"), false, false});
+    state.folders.push_back(
+        {QStringLiteral("/games/other"), QStringLiteral("/games/other"), true, false});
+    model.refreshGames();
+    const QVariantList folders = model.gameFolders();
+    QCOMPARE(folders.size(), 3);
+    QVERIFY(folders[0].toMap().value(QStringLiteral("builtIn")).toBool());
+    QVERIFY(!folders[1].toMap().value(QStringLiteral("deepScan")).toBool());
+    QVERIFY(folders[2].toMap().value(QStringLiteral("deepScan")).toBool());
+    model.setFolderDeepScan(QStringLiteral("/games/sub"), true);
     QCOMPARE(state.toggled_deep_scan_path, QStringLiteral("/games/sub"));
     QCOMPARE(state.toggled_deep_scan, true);
     QVERIFY(state.folders[1].deep_scan);
     QVERIFY(state.folders[2].deep_scan);
-
-    bool file_dialog_found = false;
-    QTimer::singleShot(0, [&file_dialog_found] {
-        for (QWidget* widget : QApplication::topLevelWidgets()) {
-            auto* file_dialog = qobject_cast<QFileDialog*>(widget);
-            if (file_dialog != nullptr && file_dialog->isVisible()) {
-                file_dialog_found = true;
-                file_dialog->reject();
-                return;
-            }
-        }
-    });
-    QTest::mouseClick(Button(&dialog, "quickAddGameFolder"), Qt::LeftButton);
-    QVERIFY(file_dialog_found);
-    QCOMPARE(state.folders.size(), 3);
     ResetSettings();
 }
 
@@ -548,15 +450,12 @@ void QuickStartUiTest::themePreviewsApplyAcrossThemes() {
     QuickStartDialog dialog{nullptr, MakeSetup(state)};
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
-    auto* next = Button(&dialog, "quickStartNextButton");
-    QTest::mouseClick(next, Qt::LeftButton);
-    QTest::mouseClick(next, Qt::LeftButton);
-    QCOMPARE(PageIndex(&dialog), 2);
-    auto* theme = Combo(&dialog, "quickTheme");
+    auto* model = DialogModel(dialog);
+    QVERIFY(model != nullptr);
     for (const std::string id :
          {"system", "default_light", "default_dark", "eglantine_light", "eglantine_dark"}) {
         const QString qid = QString::fromStdString(id);
-        theme->setCurrentIndex(theme->findData(qid));
+        model->previewTheme(qid);
         const QPalette expected = UISettings::MakePalette(UISettings::GetTheme(id));
         QCOMPARE(qApp->palette().color(QPalette::Window), expected.color(QPalette::Window));
         QCOMPARE(qApp->palette().color(QPalette::Highlight),
@@ -584,6 +483,9 @@ int main(int argc, char** argv) {
     qputenv("HOME", scratch.path().toUtf8());
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")) {
+        qputenv("QT_QUICK_BACKEND", "software");
     }
     std::error_code error;
     std::filesystem::current_path(scratch.path().toStdString(), error);

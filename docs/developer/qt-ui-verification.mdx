@@ -38,12 +38,13 @@ QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests -functions
 target when `YUZU_QT_UI_TESTS` is enabled.
 
 The same option builds `quickstart-ui-tests` (`src/yuzu/tests/quick_start_ui.cpp`),
-which drives the first-launch `QuickStartDialog` pages, import state, theme
-preview restore, game-list refresh and settings save path in its own isolated
-temporary directory:
+which loads the QML first-launch wizard in `QuickStartDialog` and drives its
+`QuickStartModel` (import state, theme preview restore, game-list refresh,
+the applied result) and the settings save path in its own isolated temporary
+directory. QML views need the software scene graph offscreen:
 
 ```sh
-QT_QPA_PLATFORM=offscreen ./build/bin/quickstart-ui-tests
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/quickstart-ui-tests
 ```
 
 See `.claude/skills/verify-eglantine/features/quick-start.md` for selectors and
