@@ -513,6 +513,9 @@ add_library(video_core STATIC
     textures/astc.cpp
     textures/bcn.cpp
     textures/bcn.h
+    textures/texfmt.lisp
+    textures/xspe_texfmt.cpp
+    textures/xspe_texfmt.h
     textures/decoders.cpp
     textures/decoders.h
     textures/texture.cpp
@@ -667,7 +670,15 @@ endif()
 
 target_link_libraries(video_core PUBLIC common core)
 target_link_libraries(video_core PRIVATE zstd::zstd ZLIB::ZLIB)
-target_link_libraries(video_core PUBLIC shader_recompiler stb bc_decoder gpu_logging)
+target_link_libraries(video_core PUBLIC shader_recompiler stb gpu_logging)
+
+add_library(xspe_texfmt STATIC "${DECLARATIVE_GENERATED_DIR}/video_core/textures/xspe_texfmt.c")
+set_target_properties(xspe_texfmt PROPERTIES C_STANDARD 11)
+target_include_directories(xspe_texfmt PRIVATE
+    "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
+    "${xspe_SOURCE_DIR}/tools/btil/src")
+target_compile_options(xspe_texfmt PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
+target_link_libraries(video_core PRIVATE xspe_texfmt)
 if (ENABLE_OPENGL)
     target_link_libraries(video_core PUBLIC glad)
 endif()

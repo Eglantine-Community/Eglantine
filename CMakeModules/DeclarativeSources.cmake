@@ -67,4 +67,24 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/nvn.py"
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/video_core/nvn/nvn_functions.inc")
 
+set(ctil_build "${PROJECT_BINARY_DIR}/ctil")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${xspe_SOURCE_DIR}/tools/ctil/host" -B "${ctil_build}"
+    OUTPUT_QUIET
+    COMMAND_ERROR_IS_FATAL ANY)
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" --build "${ctil_build}" --config RelWithDebInfo --target ctil1
+    OUTPUT_QUIET
+    COMMAND_ERROR_IS_FATAL ANY)
+file(GLOB_RECURSE ctil_programs "${ctil_build}/ctil/ctil1" "${ctil_build}/ctil/ctil1.exe")
+list(GET ctil_programs 0 ctil_program)
+
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/texfmt.py"
+    --ctil "${ctil_program}"
+    --xspe "${xspe_SOURCE_DIR}"
+    --entries "${PROJECT_SOURCE_DIR}/src/video_core/textures/texfmt.lisp"
+    --output "${DECLARATIVE_GENERATED_DIR}/video_core/textures/xspe_texfmt.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/video_core/textures/texfmt.lisp")
+
 include_directories("${DECLARATIVE_GENERATED_DIR}")
