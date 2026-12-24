@@ -56,6 +56,12 @@ while CMake configures, through the readers in `tools/codegen/`:
   order; `ConfigureInputPlayer` derives `buttonVisible`, `buttonEnabled`,
   `buttonLabels` and `buttonGroup()` from it, and `ConfigureInputPlayer.qml`
   places the buttons.
+- The main window menus are `defaction`, `defmenu` and `defmenubar` forms in
+  `src/yuzu/main_menu.lisp`, with the window title, icon and size in
+  `defwindow`. `tools/codegen/main_menu.py` writes `Ui::MainWindow` with the
+  same member names, setup and `retranslateUi` that `uic` produced from the old
+  `main.ui`, in the same `MainWindow` translation context, so `main_window.cpp`
+  and existing translations keep working.
 
 Translations keep working because the generated C++ uses the same context and
 source strings as the hand-written entries it replaces.
@@ -69,6 +75,19 @@ applets, the input sub-dialogs (motion and touch, touch-from-button, ring-con,
 vibration, HD rumble, mouse panning, camera, debug controller, TAS, input
 profiles), the multiplayer dialogs, the updater dialogs, the NUP and NX tools
 dialogs, the data management and overlay dialogs, and the loading screen.
+
+Menus are drawn in QML. `QAction` and `QMenu` stay the command model: they
+carry text, shortcuts, checked and enabled state, action groups and the
+`aboutToShow`/`triggered` signals that the rest of the frontend already uses,
+but a `QMenu` is never shown. `QmlMenuBar` (`src/yuzu/util/qml_menu.h`) draws
+the menu bar from its menus in `MenuBar.qml`, handles Alt mnemonics, and adds
+every menu action to the window so shortcuts keep working without a
+`QMenuBar`. `QmlMenuPopup` draws a menu in `MenuPopup.qml` inside its own popup
+window, because a Qt Quick popup cannot leave the `QQuickWidget` it belongs to
+before Qt 6.8. `QmlMenu::Exec(menu, position)` replaces `QMenu::exec` for
+context menus: it emits `aboutToShow`/`aboutToHide`, triggers the chosen action,
+emits `triggered` on the menu chain and returns the action. On macOS the menus
+also go to a native `QMenuBar` for the global menu bar, as before.
 
 Small standalone dialogs derive from `QmlDialog` (`src/yuzu/util/qml_dialog.h`),
 a `QDialog` holding one `QQuickWidget` with the `theme` palette, the `themeicon`

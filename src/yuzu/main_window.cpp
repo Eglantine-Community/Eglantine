@@ -37,7 +37,7 @@
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/icons.h"
 #include "quick_start_dialog.h"
-#include "ui_main.h"
+#include "yuzu/main_window_ui.h"
 
 #include "debugger/console.h"
 #include "debugger/controller.h"
@@ -557,7 +557,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     mouse_hide_timer.setInterval(default_mouse_hide_timeout);
     connect(&mouse_hide_timer, &QTimer::timeout, this, &MainWindow::HideMouseCursor);
-    connect(ui->menubar, &QMenuBar::hovered, this, &MainWindow::ShowMouseCursor);
+    connect(ui->menubar, &QmlMenuBar::hovered, this, &MainWindow::ShowMouseCursor);
 
     update_input_timer.setInterval(default_input_update_timeout);
     connect(&update_input_timer, &QTimer::timeout, this, &MainWindow::UpdateInputDrivers);
@@ -1967,7 +1967,7 @@ void MainWindow::InitializeWidgets() {
                     UpdateVolumeUI();
                 });
 
-                context_menu.exec(volume_button->mapToGlobal(menu_location));
+                QmlMenu::Exec(&context_menu, volume_button->mapToGlobal(menu_location), this);
                 volume_button->repaint();
             });
     connect(volume_button, &VolumeButton::VolumeChanged, this, &MainWindow::UpdateVolumeUI);
@@ -2003,7 +2003,8 @@ void MainWindow::InitializeWidgets() {
                 context_menu.addAction(tr("Configure Effects..."), this,
                                        &MainWindow::OnPostProcessingShaders);
 
-                context_menu.exec(post_shader_status_button->mapToGlobal(menu_location));
+                QmlMenu::Exec(&context_menu, post_shader_status_button->mapToGlobal(menu_location),
+                              this);
                 post_shader_status_button->repaint();
             });
     statusBar()->insertPermanentWidget(0, post_shader_status_button);
@@ -2032,7 +2033,7 @@ void MainWindow::InitializeWidgets() {
                         UpdateAAText();
                     });
                 }
-                context_menu.exec(aa_status_button->mapToGlobal(menu_location));
+                QmlMenu::Exec(&context_menu, aa_status_button->mapToGlobal(menu_location), this);
                 aa_status_button->repaint();
             });
     statusBar()->insertPermanentWidget(0, aa_status_button);
@@ -2054,7 +2055,8 @@ void MainWindow::InitializeWidgets() {
                         UpdateFilterText();
                     });
                 }
-                context_menu.exec(filter_status_button->mapToGlobal(menu_location));
+                QmlMenu::Exec(&context_menu, filter_status_button->mapToGlobal(menu_location),
+                              this);
                 filter_status_button->repaint();
             });
     statusBar()->insertPermanentWidget(0, filter_status_button);
@@ -2077,7 +2079,7 @@ void MainWindow::InitializeWidgets() {
                         }
                     });
                 }
-                context_menu.exec(dock_status_button->mapToGlobal(menu_location));
+                QmlMenu::Exec(&context_menu, dock_status_button->mapToGlobal(menu_location), this);
                 dock_status_button->repaint();
             });
     statusBar()->insertPermanentWidget(0, dock_status_button);
@@ -2100,7 +2102,8 @@ void MainWindow::InitializeWidgets() {
                         UpdateGraphicsPathButton();
                     });
                 }
-                context_menu.exec(graphics_path_button->mapToGlobal(menu_location));
+                QmlMenu::Exec(&context_menu, graphics_path_button->mapToGlobal(menu_location),
+                              this);
                 graphics_path_button->repaint();
             });
     statusBar()->insertPermanentWidget(0, graphics_path_button);
@@ -2122,7 +2125,7 @@ void MainWindow::InitializeWidgets() {
                         UpdateGPUAccuracyButton();
                     });
                 }
-                context_menu.exec(gpu_accuracy_button->mapToGlobal(menu_location));
+                QmlMenu::Exec(&context_menu, gpu_accuracy_button->mapToGlobal(menu_location), this);
                 gpu_accuracy_button->repaint();
             });
     statusBar()->insertPermanentWidget(0, gpu_accuracy_button);

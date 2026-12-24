@@ -116,6 +116,8 @@ add_executable(yuzu
     qml/SettingsRadioButton.qml
     qml/About.qml
     qml/Dependencies.qml
+    qml/MenuBar.qml
+    qml/MenuPopup.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
     qml/SettingsSearchField.qml
@@ -255,6 +257,8 @@ add_executable(yuzu
     util/overlay_dialog.h
     util/overlay_dialog.ui
     util/qml_dialog.cpp
+    util/qml_menu.cpp
+    util/qml_menu.h
     util/qml_dialog.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
@@ -286,7 +290,7 @@ add_executable(yuzu
     data_dialog.h data_dialog.cpp data_dialog.ui
     data_widget.ui
     ryujinx_dialog.h ryujinx_dialog.cpp
-    main_window.h main_window.cpp main.ui
+    main_window.h main_window.cpp main_window_ui.h
     recommended_settings_dialog.h recommended_settings_dialog.cpp
 
     configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp configuration/system/new_user_dialog.ui
@@ -616,6 +620,22 @@ if (YUZU_QT_UI_TESTS)
     add_test(NAME quickstart-ui-tests COMMAND quickstart-ui-tests)
     set_tests_properties(quickstart-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     create_target_directory_groups(quickstart-ui-tests)
+    add_executable(qml-menu-ui-tests
+        tests/qml_menu_ui.cpp
+        tests/qml_menu_ui.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        util/qml_menu.cpp
+        util/qml_menu.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
+        ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
+    )
+    target_link_libraries(qml-menu-ui-tests PRIVATE
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::Test)
+    add_test(NAME qml-menu-ui-tests COMMAND qml-menu-ui-tests)
+    set_tests_properties(qml-menu-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(qml-menu-ui-tests)
     add_executable(qml-dialogs-ui-tests
         tests/qml_dialogs_ui.cpp
         tests/qml_dialogs_ui.h

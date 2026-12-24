@@ -53,6 +53,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="SettingsRadioButton.qml">qml/SettingsRadioButton.qml</file>
         <file alias="About.qml">qml/About.qml</file>
         <file alias="Dependencies.qml">qml/Dependencies.qml</file>
+        <file alias="MenuBar.qml">qml/MenuBar.qml</file>
+        <file alias="MenuPopup.qml">qml/MenuPopup.qml</file>
         <file alias="RyujinxLink.qml">qml/RyujinxLink.qml</file>
         <file alias="SetPlayTime.qml">qml/SetPlayTime.qml</file>
         <file alias="SettingsSearchField.qml">qml/SettingsSearchField.qml</file>
