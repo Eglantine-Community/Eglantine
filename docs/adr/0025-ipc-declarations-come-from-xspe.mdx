@@ -48,8 +48,13 @@ The SVC table comes from xspe's `src/os/horizon/gen/svc.lisp`.
 `tools/codegen/svc.py` writes `svc_table.inc` (handler declarations and `SvcId`)
 and `svc_wrappers.inc` (register marshalling and dispatch); `svc.cpp` keeps the
 hand-written `Call`. `.patch/xspe/0001` makes the `WaitForAddress` value 64 bits
-for 64-bit processes, which `WaitIfEqual64` needs. xspe does not declare kernel
-enum values or structures, so `svc_types.h` is still written by hand.
+for 64-bit processes, which `WaitIfEqual64` needs.
+
+The kernel's enumerations, constants and structures, and the supported version
+numbers, are `defhos-*` forms that `.patch/xspe/0003` adds to xspe.
+`tools/codegen/hos.py` writes them as `svc_types.inc` and `svc_version.inc`.
+These came from Eglantine's headers, so unlike the rest of xspe they are not
+verified on hardware.
 
 ## Consequences
 

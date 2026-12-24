@@ -45,6 +45,12 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/svc.py"
     --table "${xspe_SOURCE_DIR}/src/os/horizon/gen/svc.lisp"
     --output "${DECLARATIVE_GENERATED_DIR}/core/hle/kernel")
 
+foreach(declarations IN ITEMS types version)
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/hos.py"
+        --input "${xspe_SOURCE_DIR}/src/os/horizon/kernel/${declarations}.lisp"
+        --output "${DECLARATIVE_GENERATED_DIR}/core/hle/kernel/svc_${declarations}.inc")
+endforeach()
+
 generate_declarative("${DECLARATIVE_CODEGEN_DIR}/nvn.py"
     --xspe "${xspe_SOURCE_DIR}"
     --functions "${PROJECT_SOURCE_DIR}/src/video_core/nvn/nvn_functions.inc"

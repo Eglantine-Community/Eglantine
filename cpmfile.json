@@ -372,7 +372,8 @@
         "hash": "037385cc9bb614cb9ee6859eaf218ebd8e5b06fa1f645e7ebd73a2258caf5ab243c487059c5288c494c64cd8f139710bd6ab1763cdb6a70103623a761cd5cc13",
         "patches": [
             "0001-svc-arbiter-value-is-64-bit.patch",
-            "0002-eglantine-ipc-commands.patch"
+            "0002-eglantine-ipc-commands.patch",
+            "0003-kernel-types.patch"
         ],
         "repo": "scarletnx/xspe",
         "version": "a2f2d9dea36876a240544fb5bf7c6d0b84d39d4d"
