@@ -38,7 +38,7 @@
 #include "core/file_sys/errors.h"
 #include "core/file_sys/fs_directory.h"
 #include "core/file_sys/fs_filesystem.h"
-#include "core/file_sys/fssrv/fssrv_sf_path.h"
+#include "core/file_sys/fssrv.h"
 #include "core/file_sys/nca_metadata.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
