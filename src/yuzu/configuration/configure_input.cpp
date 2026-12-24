@@ -132,12 +132,6 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
     connect(advanced, &ConfigureInputAdvanced::CallSwitch2ConfigDialog,
             [this] { openSwitch2ConfigDialog(); });
 
-#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
-    sw2_status_timer_ = new QTimer(this);
-    connect(sw2_status_timer_, &QTimer::timeout, this, &ConfigureInput::RefreshSwitch2QuickStatus);
-    sw2_status_timer_->start(500);
-#endif
-
     LoadConfiguration();
 }
 

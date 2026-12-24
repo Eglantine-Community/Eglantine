@@ -13,6 +13,8 @@
 #include <array>
 
 #include <QColorDialog>
+#include <QStringList>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -23,6 +25,8 @@
 #include "hid_core/hid_core.h"
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
 #include "input_common/drivers/switch2_native.h"
+#include "sw2_input_bridge.h"
+#include "yuzu/configuration/configure_switch2.h"
 #endif
 
 ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QWidget* parent)
@@ -31,6 +35,12 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
     LoadConfiguration();
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureInputAdvanced.qml")));
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    sw2_status_timer_ = new QTimer(this);
+    connect(sw2_status_timer_, &QTimer::timeout, this, &ConfigureInputAdvanced::RefreshSwitch2Status);
+    sw2_status_timer_->start(500);
+    RefreshSwitch2Status();
+#endif
 }
 
 ConfigureInputAdvanced::~ConfigureInputAdvanced() = default;
@@ -128,6 +138,28 @@ void ConfigureInputAdvanced::setSw2Int(const QString& key, int value) {
     } else if (key == QStringLiteral("pro2Strength")) {
         clamped = std::clamp(value, 0, 150);
         Settings::values.switch2_pro2_rumble_strength.SetValue(clamped);
+    } else if (key == QStringLiteral("mouseSource")) {
+        clamped = std::clamp(value, 0, 3);
+        Settings::values.switch2_mouse_source.SetValue(clamped);
+        Common::Input::JoyCon2MouseHub::Instance().SetMouseSource(
+            static_cast<Common::Input::MouseSource>(clamped));
+    } else if (key == QStringLiteral("mouseHand")) {
+        clamped = std::clamp(value, 0, 5);
+        Settings::values.sw2_mouse_hand_override.SetValue(clamped);
+        auto& hub = Common::Input::JoyCon2MouseHub::Instance();
+        hub.SetHandOverride(static_cast<Common::Input::MouseHandOverride>(clamped));
+        hub.SetSensorEnabled(
+            Settings::values.sw2_mouse_enabled.GetValue() &&
+            clamped != static_cast<int>(Common::Input::MouseHandOverride::Off));
+    } else if (key == QStringLiteral("glAction")) {
+        clamped = std::clamp(value, 0, 23);
+        Settings::values.sw2_btn_gl_action.SetValue(clamped);
+    } else if (key == QStringLiteral("grAction")) {
+        clamped = std::clamp(value, 0, 23);
+        Settings::values.sw2_btn_gr_action.SetValue(clamped);
+    } else if (key == QStringLiteral("cAction")) {
+        clamped = std::clamp(value, 0, 23);
+        Settings::values.sw2_btn_c_action.SetValue(clamped);
     } else {
         return;
     }
@@ -157,6 +189,12 @@ void ConfigureInputAdvanced::setSw2Bool(const QString& key, bool value) {
         Settings::values.sw2_gyro_horizon_lock.SetValue(value);
     } else if (key == QStringLiteral("djgEnabled")) {
         Settings::values.sw2_djg_enabled.SetValue(value);
+    } else if (key == QStringLiteral("mouseEnabled")) {
+        Settings::values.sw2_mouse_enabled.SetValue(value);
+        const auto hand = static_cast<Common::Input::MouseHandOverride>(
+            std::clamp(Settings::values.sw2_mouse_hand_override.GetValue(), 0, 5));
+        Common::Input::JoyCon2MouseHub::Instance().SetSensorEnabled(
+            value && hand != Common::Input::MouseHandOverride::Off);
     } else {
         return;
     }
@@ -197,8 +235,78 @@ void ConfigureInputAdvanced::ReloadSwitch2Controls() {
          std::clamp(Settings::values.switch2_jc2_rumble_strength.GetValue(), 0, 150)},
         {QStringLiteral("pro2Strength"),
          std::clamp(Settings::values.switch2_pro2_rumble_strength.GetValue(), 0, 150)},
+        {QStringLiteral("mouseEnabled"), Settings::values.sw2_mouse_enabled.GetValue()},
+        {QStringLiteral("mouseSource"),
+         std::clamp(Settings::values.switch2_mouse_source.GetValue(), 0, 3)},
+        {QStringLiteral("mouseHand"),
+         std::clamp(Settings::values.sw2_mouse_hand_override.GetValue(), 0, 5)},
+        {QStringLiteral("glAction"),
+         std::clamp(Settings::values.sw2_btn_gl_action.GetValue(), 0, 23)},
+        {QStringLiteral("grAction"),
+         std::clamp(Settings::values.sw2_btn_gr_action.GetValue(), 0, 23)},
+        {QStringLiteral("cAction"),
+         std::clamp(Settings::values.sw2_btn_c_action.GetValue(), 0, 23)},
     };
     emit sw2SettingsChanged();
+#endif
+}
+
+void ConfigureInputAdvanced::RefreshSwitch2Status() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const auto infos = InputCommon::GetSwitch2DeviceInfos();
+    QString status;
+    if (infos.empty()) {
+        status = tr("No Switch 2 controllers connected");
+    } else {
+        QStringList parts;
+        for (const auto& info : infos) {
+            const QString transport = (info.transport == SW2_TRANSPORT_USB)                ? tr("USB")
+                                      : (info.transport == SW2_TRANSPORT_BLE_WINUSB_HCI) ? tr("USB adapter")
+                                                                                         : tr("Bluetooth");
+            QString part = QStringLiteral("%1 (%2, %3% battery%4)")
+                               .arg(QString::fromStdString(info.name))
+                               .arg(transport)
+                               .arg(info.battery_percent)
+                               .arg(info.charging ? tr(", charging") : QString{});
+            parts << part;
+        }
+        status = parts.join(QStringLiteral(" | "));
+    }
+    const bool scanning = InputCommon::IsSwitch2Scanning();
+    const std::uint32_t remaining_ms = InputCommon::GetSwitch2ScanRemainingMs();
+    const std::uint32_t remaining_s = (remaining_ms + 999u) / 1000u;
+    QString badge;
+    if (scanning && remaining_s > 0u) {
+        badge = tr("Searching… (%1 s)").arg(remaining_s);
+    } else {
+        badge = scanning ? tr("Searching…") : tr("Not searching");
+    }
+    if (status != sw2_status_text_ || badge != sw2_scanner_badge_ || scanning != sw2_scanning_) {
+        sw2_status_text_ = status;
+        sw2_scanner_badge_ = badge;
+        sw2_scanning_ = scanning;
+        emit sw2StateChanged();
+    }
+#endif
+}
+
+void ConfigureInputAdvanced::toggleSw2Scan() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (InputCommon::IsSwitch2Scanning()) {
+        InputCommon::StopSwitch2ActiveScan();
+    } else {
+        const int scan_mode = std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2);
+        const std::uint32_t duration_ms = (scan_mode == 2) ? 0u : 45000u;
+        InputCommon::TriggerSwitch2ActiveScan(duration_ms);
+    }
+    RefreshSwitch2Status();
+#endif
+}
+
+void ConfigureInputAdvanced::toggleSw2JoinSplit() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    sw2_status_text_ = ToggleSwitch2JoyConJoinSplit(hid_core);
+    emit sw2StateChanged();
 #endif
 }
 
