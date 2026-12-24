@@ -9,13 +9,15 @@ on:
     branches:
       - nx2
       - nx2-experimental
+    # Keep in step with SKIP in the `changes` job.
     paths:
-      - "src/**"
-      - "CMakeLists.txt"
-      - "CMakeModules/**"
-      - "externals/**"
-      - ".patch/**"
-      - "cpmfile.json"
+      - "**"
+      - "!*.md"
+      - "!docs/**"
+      - "!nix/**"
+      - "!LICENSES/**"
+      - "!.claude/**"
+      - "!.github/**"
       - ".github/workflows/sanitizers.yml"
       - ".github/sanitizer-controls/**"
       - ".github/scripts/run_tests_separately.py"
@@ -67,15 +69,19 @@ jobs:
           if [ "$EVENT" != "pull_request" ]; then
             echo "code_changed=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          CHANGED=$(git diff --name-only HEAD^1 HEAD)
-          echo "$CHANGED"
-          CODE='^(src/|externals/|CMakeModules/|\.patch/|\.github/sanitizer-controls/)'
-          CODE="$CODE|^(CMakeLists\.txt|cpmfile\.json)\$"
-          CODE="$CODE|^\.github/(workflows/sanitizers\.yml|scripts/run_tests_separately\.py)\$"
-          if [ -z "$CHANGED" ] || echo "$CHANGED" | grep -qE "$CODE"; then
-            echo "code_changed=true" >> "$GITHUB_OUTPUT"
-          else
+          # Only files the tests cannot depend on are listed, so an unknown path runs the builds.
+          SKIP='^([^/]*\.md$|(docs|nix|LICENSES|\.claude)/'
+          SKIP="$SKIP|\.github/(?!workflows/sanitizers\.yml$|sanitizer-controls/"
+          SKIP="$SKIP|scripts/run_tests_separately\.py$))"
+          git diff --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          tr '\0' '\n' < "$RUNNER_TEMP/changed"
+          status=0
+          grep -zqvP "$SKIP" "$RUNNER_TEMP/changed" || status=$?
+          # 1 means that every file matched; an empty list or a grep error runs the builds.
+          if [ -s "$RUNNER_TEMP/changed" ] && [ "$status" = 1 ]; then
             echo "code_changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
           fi
 
   # ASan and TSan cannot share a binary, so each gets its own build of the Catch2 `tests` target.
@@ -120,8 +126,8 @@ jobs:
           "clang-$LLVM_VERSION" --version
 
       # Pull requests only read the caches; pushes to nx2 and nx2-experimental and the weekly run
-      # write them. The key holds the date, so each branch stores at most one compiler cache a day,
-      # and stores it again if GitHub evicted it.
+      # write them. The key holds the branch and the date, so each branch stores at most one compiler
+      # cache a day, and stores it again if GitHub evicted it.
       - name: Get the date for the cache key
         id: date
         run: echo "today=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
@@ -131,8 +137,10 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ steps.date.outputs.today }}
-          restore-keys: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-
+          key: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ github.base_ref || github.ref_name }}-${{ steps.date.outputs.today }}
+          restore-keys: |
+            sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ github.base_ref || github.ref_name }}-
+            sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-
 
       # Positive control: a deliberate bug must make the instrumented binary fail. If it passes,
       # the flags or runtime are not actually sanitizing and a green test run means nothing.
@@ -157,6 +165,7 @@ jobs:
           key: cpm-${{ hashFiles('cpmfile.json', 'CMakeModules/**', '.patch/**') }}
 
       - name: Configure
+        id: configure
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -207,10 +216,10 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ steps.date.outputs.today }}
+          key: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ github.ref_name }}-${{ steps.date.outputs.today }}
 
       - name: Save dependency sources
-        if: ${{ always() && contains(fromJSON('["refs/heads/nx2", "refs/heads/nx2-experimental"]'), github.ref) && steps.cpm.outputs.cache-hit != 'true' }}
+        if: ${{ always() && steps.configure.outcome == 'success' && contains(fromJSON('["refs/heads/nx2", "refs/heads/nx2-experimental"]'), github.ref) && steps.cpm.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: .cache/cpm

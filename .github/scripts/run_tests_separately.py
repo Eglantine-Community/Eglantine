@@ -6,9 +6,20 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ElementTree
 
 ALL_SKIPPED = 4
+
+
+def all_skipped(report):
+    # Before Catch2 3.5 the exit code was the number of failed assertions, so 4 can also mean that.
+    try:
+        cases = ElementTree.parse(report).getroot().find("OverallResultsCases")
+    except (OSError, ElementTree.ParseError):
+        return False
+    return (cases is not None and int(cases.get("skips", 0)) > 0
+            and int(cases.get("failures", 1)) == 0)
 
 
 def list_tests(executable):
@@ -22,16 +33,19 @@ def list_tests(executable):
 
 def run_test(executable, name, timeout):
     pattern = re.sub(r'([\\,\[\]"*~])', r"\\\1", name)
-    try:
-        result = subprocess.run(
-            [executable, pattern, "--warn", "UnmatchedTestSpec"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            encoding="utf-8", errors="replace", timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return name, f"no result after {timeout} s", ""
-    if result.returncode in (0, ALL_SKIPPED):
-        return name, None, ""
+    with tempfile.TemporaryDirectory() as directory:
+        report = os.path.join(directory, "report.xml")
+        try:
+            result = subprocess.run(
+                [executable, pattern, "--warn", "UnmatchedTestSpec",
+                 "--reporter", "console", "--reporter", f"xml::out={report}"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                encoding="utf-8", errors="replace", timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return name, f"no result after {timeout} s", ""
+        if result.returncode == 0 or (result.returncode == ALL_SKIPPED and all_skipped(report)):
+            return name, None, ""
     return name, f"exit code {result.returncode}", result.stdout
 
 
