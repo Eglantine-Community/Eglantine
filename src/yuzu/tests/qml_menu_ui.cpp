@@ -5,6 +5,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QColor>
+#include <QDialog>
 #include <QMainWindow>
 #include <QMenu>
 #include <QSignalSpy>
@@ -13,10 +14,19 @@
 #include <QVariantMap>
 
 #include "qml_menu_ui.h"
+#include "yuzu/configuration/settings_frame.h"
 #include "yuzu/util/qml_menu.h"
 #include "yuzu/util/qml_status_bar.h"
 
 namespace {
+
+QStringList* captured_warnings = nullptr;
+
+void CaptureWarnings(QtMsgType type, const QMessageLogContext&, const QString& message) {
+    if (captured_warnings != nullptr && type != QtDebugMsg) {
+        captured_warnings->append(message);
+    }
+}
 
 QmlMenuPopup* ActivePopup() {
     return qobject_cast<QmlMenuPopup*>(QApplication::activePopupWidget());
@@ -188,6 +198,35 @@ void QmlMenuUiTest::submenuOpensAndTriggersLeaf() {
     QCOMPARE(QmlMenu::Exec(&menu, host.mapToGlobal(QPoint{10, 10}), &host), leaf);
     QCOMPARE(triggered.count(), 1);
     QCOMPARE(parent_triggered.count(), 1);
+}
+
+void QmlMenuUiTest::settingsFrameDestroysWithoutContextErrors() {
+    QStringList warnings;
+    auto* previous = qInstallMessageHandler(CaptureWarnings);
+    captured_warnings = &warnings;
+    {
+        QDialog dialog;
+        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false);
+        frame->SetCategories(
+            {{QStringLiteral("General"), {{QStringLiteral("General"), nullptr}}}});
+        dialog.resize(640, 480);
+        dialog.show();
+        QApplication::processEvents();
+        frame->RefreshPalette();
+        QApplication::processEvents();
+        dialog.close();
+    }
+    captured_warnings = nullptr;
+    qInstallMessageHandler(previous);
+
+    QStringList errors;
+    for (const QString& warning : warnings) {
+        if (warning.contains(QStringLiteral("of null")) ||
+            warning.contains(QStringLiteral("ReferenceError"))) {
+            errors.push_back(warning);
+        }
+    }
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
 }
 
 void QmlMenuUiTest::statusItemsBehaveLikeWidgets() {

@@ -62,7 +62,15 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     root->addWidget(footer);
 }
 
-SettingsFrame::~SettingsFrame() = default;
+SettingsFrame::~SettingsFrame() {
+    for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
+        if (view == nullptr) {
+            continue;
+        }
+        view->setSource(QUrl{});
+        delete view;
+    }
+}
 
 QQuickWidget* SettingsFrame::MakeView(const QString& source, int height) {
     auto* view = new QQuickWidget(dialog);
@@ -70,7 +78,9 @@ QQuickWidget* SettingsFrame::MakeView(const QString& source, int height) {
     view->setClearColor(dialog->palette().color(QPalette::Window));
     view->rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
     view->rootContext()->setContextProperty(QStringLiteral("frame"), this);
-    view->rootContext()->setContextProperty(QStringLiteral("settingsSearch"), search);
+    if (search != nullptr) {
+        view->rootContext()->setContextProperty(QStringLiteral("settingsSearch"), search);
+    }
     if (height > 0) {
         view->setFixedHeight(height);
     }

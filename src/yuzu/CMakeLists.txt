@@ -711,6 +711,8 @@ if (YUZU_QT_UI_TESTS)
     add_executable(qml-menu-ui-tests
         tests/qml_menu_ui.cpp
         tests/qml_menu_ui.h
+        configuration/settings_frame.cpp
+        configuration/settings_frame.h
         configuration/settings_theme.cpp
         configuration/settings_theme.h
         util/qml_menu.cpp

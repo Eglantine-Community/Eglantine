@@ -16,6 +16,7 @@ private slots:
     void execTriggersChosenAction();
     void escapeClosesWithoutTriggering();
     void submenuOpensAndTriggersLeaf();
+    void settingsFrameDestroysWithoutContextErrors();
     void statusItemsBehaveLikeWidgets();
     void statusBarMessagesExpire();
     void sliderPopupClampsAndEmits();

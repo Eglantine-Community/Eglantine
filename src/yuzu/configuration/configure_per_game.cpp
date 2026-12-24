@@ -135,6 +135,10 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
 ConfigurePerGame::~ConfigurePerGame() {
     UISettings::values.game_properties_size = size();
     frame->blockSignals(true);
+    delete info_view;
+    info_view = nullptr;
+    delete frame;
+    frame = nullptr;
 }
 
 void ConfigurePerGame::OnPageChanged() {

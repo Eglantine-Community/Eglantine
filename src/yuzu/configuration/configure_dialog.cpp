@@ -163,7 +163,11 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     resize(sizeHint().expandedTo(QSize{1150, 780}).boundedTo(available));
 }
 
-ConfigureDialog::~ConfigureDialog() = default;
+ConfigureDialog::~ConfigureDialog() {
+    delete frame;
+    frame = nullptr;
+    search_results.reset();
+}
 
 void ConfigureDialog::SetConfiguration() {}
 
