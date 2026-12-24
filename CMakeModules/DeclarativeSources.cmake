@@ -27,4 +27,12 @@ generate_settings(src/common/settings.lisp common/settings_values.inc)
 generate_settings(src/qt_common/config/uisettings.lisp qt_common/config/uisettings_values.inc)
 generate_settings(src/android/app/src/main/jni/android_settings.lisp android_settings_values.inc)
 
+AddJsonPackage(NAME xspe DOWNLOAD_ONLY)
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/ipc.py"
+    --xspe "${xspe_SOURCE_DIR}"
+    --overlay "${PROJECT_SOURCE_DIR}/src/core/hle/service/xspe_overlay.lisp"
+    --output "${DECLARATIVE_GENERATED_DIR}/core/hle/service/xspe")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/core/hle/service/xspe_overlay.lisp")
+
 include_directories("${DECLARATIVE_GENERATED_DIR}")

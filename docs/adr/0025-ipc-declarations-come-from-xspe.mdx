@@ -1,0 +1,38 @@
+---
+title: "ADR 0025: IPC declarations come from xspe"
+sidebar_label: "0025 IPC declarations"
+---
+
+# ADR 0025: IPC declarations come from xspe
+
+- Status: Accepted
+- Date: 2026-12-24
+
+## Context
+
+Each HLE service carried a handwritten table of command numbers and names.
+[xspe](https://github.com/scarletnx/xspe) declares Horizon's IPC interfaces as
+Lisp data (`defipc-interface`, `defipc-command`).
+
+## Decision
+
+xspe is the source of truth for interface names, command numbers and command
+names. `cpmfile.json` pins it and CMake downloads it without building it.
+While CMake configures, `tools/codegen/ipc.py` writes one C++ header per
+service family to `<build>/generated/core/hle/service/xspe`.
+
+What xspe does not declare goes in `src/core/hle/service/xspe_overlay.lisp`,
+in the same syntax. The overlay can add interfaces and commands, and can name a
+command that xspe only numbers (`Cmd27`). The generator rejects any other
+redeclaration, so an entry has to be removed once xspe gains it.
+
+Argument and reply layouts still come from the C++ handler signatures. xspe's
+data types give only a size and an alignment, so Eglantine's structures stay
+handwritten.
+
+## Consequences
+
+- Updating the pin can rename commands, and can make a configure fail until
+  duplicated overlay entries are removed.
+- Configuring needs the xspe archive, like any other dependency in
+  `cpmfile.json`.
