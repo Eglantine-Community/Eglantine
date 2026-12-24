@@ -12,6 +12,7 @@ private slots:
     void displayTextStripsMnemonics();
     void entriesDescribeActions();
     void menuBarListsMenusAndExposesShortcuts();
+    void menuPopupSizesToContent();
     void execTriggersChosenAction();
     void escapeClosesWithoutTriggering();
     void submenuOpensAndTriggersLeaf();

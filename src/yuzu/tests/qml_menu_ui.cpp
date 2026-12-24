@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QColor>
 #include <QMainWindow>
 #include <QMenu>
 #include <QSignalSpy>
@@ -92,6 +93,31 @@ void QmlMenuUiTest::menuBarListsMenusAndExposesShortcuts() {
     QVERIFY(!bar->menus()[1].toMap().value(QStringLiteral("visible")).toBool());
 }
 
+void QmlMenuUiTest::menuPopupSizesToContent() {
+    QMainWindow window;
+    auto* bar = new QmlMenuBar{&window};
+    bar->setNativeMenuBar(false);
+    window.setMenuWidget(bar);
+    auto* file = new QMenu{&window};
+    file->setTitle(QStringLiteral("&File"));
+    for (int i = 0; i < 8; ++i) {
+        file->addAction(QStringLiteral("Entry %1").arg(i));
+    }
+    bar->addMenu(file);
+    window.resize(400, 300);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 1000));
+
+    bar->openMenu(0);
+    QTRY_VERIFY_WITH_TIMEOUT(ActivePopup() != nullptr, 1000);
+    QmlMenuPopup* popup = ActivePopup();
+    QVERIFY(popup->isVisible());
+    QCOMPARE(popup->entries().size(), 8);
+    QVERIFY2(popup->height() > 150, qPrintable(QString::number(popup->height())));
+    QVERIFY(popup->width() >= 180);
+    popup->closeAll();
+}
+
 void QmlMenuUiTest::execTriggersChosenAction() {
     QWidget host;
     host.show();
@@ -175,6 +201,13 @@ void QmlMenuUiTest::statusItemsBehaveLikeWidgets() {
     QVERIFY(QTest::qWaitForWindowExposed(&host, 1000));
     QCOMPARE(bar->status(), QQuickWidget::Ready);
     QCOMPARE(bar->items().size(), 2);
+    QCOMPARE(button->textColor().alpha(), 0);
+    QCOMPARE(bar->gpuAccurateColor().alpha(), 0);
+    QCOMPARE(bar->gpuAccurateText().alpha(), 0);
+    button->setTextColor(QColor{});
+    QCOMPARE(button->textColor().alpha(), 0);
+    bar->SetBadgeColors(QColor{}, QColor{}, QColor{});
+    QCOMPARE(bar->gpuFastColor().alpha(), 0);
 
     QSignalSpy clicked{button, &StatusItem::clicked};
     button->click();

@@ -69,6 +69,18 @@ void InstallEngine(QQuickWidget* view, SettingsTheme* theme, QObject* controller
     view->rootContext()->setContextProperty(controller_name, controller);
 }
 
+void PolishTree(QQuickItem* item) {
+    if (item == nullptr) {
+        return;
+    }
+    for (QQuickItem* child : item->childItems()) {
+        PolishTree(child);
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 3, 0)
+    item->ensurePolished();
+#endif
+}
+
 QRect AvailableGeometry(const QPoint& global_pos) {
     if (QScreen* screen = QGuiApplication::screenAt(global_pos)) {
         return screen->availableGeometry();
@@ -251,6 +263,7 @@ void QmlMenuPopup::Rebuild() {
 
 void QmlMenuPopup::FitToContent() {
     if (QQuickItem* root = rootObject()) {
+        PolishTree(root);
         resize(qMax(1, qCeil(root->implicitWidth())), qMax(1, qCeil(root->implicitHeight())));
     }
 }

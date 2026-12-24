@@ -115,7 +115,7 @@ private:
     QString tool_tip_;
     QString role_;
     QString icon_source_;
-    QColor text_color_;
+    QColor text_color_{0, 0, 0, 0};
     QRect geometry_;
     Kind kind_;
     bool visible_{true};
@@ -179,9 +179,9 @@ private:
     SettingsTheme* theme_;
     QTimer message_timer_;
     QString message_;
-    QColor gpu_accurate_;
-    QColor gpu_fast_;
-    QColor gpu_accurate_text_;
+    QColor gpu_accurate_{0, 0, 0, 0};
+    QColor gpu_fast_{0, 0, 0, 0};
+    QColor gpu_accurate_text_{0, 0, 0, 0};
     bool rounded_bottom_{};
 };
 

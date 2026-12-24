@@ -91,10 +91,11 @@ void StatusItem::setChecked(bool checked) {
 }
 
 void StatusItem::setTextColor(const QColor& color) {
-    if (text_color_ == color) {
+    const QColor normalized = color.isValid() ? color : QColor{0, 0, 0, 0};
+    if (text_color_ == normalized) {
         return;
     }
-    text_color_ = color;
+    text_color_ = normalized;
     emit changed();
 }
 
@@ -232,9 +233,12 @@ void QmlStatusBar::clearMessage() {
 
 void QmlStatusBar::SetBadgeColors(const QColor& accurate, const QColor& fast,
                                   const QColor& accurate_text) {
-    gpu_accurate_ = accurate;
-    gpu_fast_ = fast;
-    gpu_accurate_text_ = accurate_text;
+    const auto normalized = [](const QColor& color) {
+        return color.isValid() ? color : QColor{0, 0, 0, 0};
+    };
+    gpu_accurate_ = normalized(accurate);
+    gpu_fast_ = normalized(fast);
+    gpu_accurate_text_ = normalized(accurate_text);
     emit badgeChanged();
 }
 
