@@ -3,6 +3,7 @@
 
 import QtQuick
 import QtQuick.Layouts
+import Eglantine.Items
 
 SettingsPage {
     id: pageRoot
@@ -484,17 +485,13 @@ SettingsPage {
                     }
                 }
 
-                Image {
+                ControllerPreview {
                     id: controllerPreview
 
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 120
-                    sourceSize.width: Math.max(1, Math.round(width))
-                    sourceSize.height: Math.max(1, Math.round(height))
-                    source: "image://controllerPreview/" + page.previewRevision
-                    cache: false
-                    smooth: true
+                    Component.onCompleted: page.attachPreview(controllerPreview)
                 }
 
                 RowLayout {

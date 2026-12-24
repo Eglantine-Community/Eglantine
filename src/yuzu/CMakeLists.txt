@@ -127,6 +127,7 @@ add_executable(yuzu
     qml/SettingsSpinBox.qml
     qml/SettingsTextField.qml
     qml/SettingsToolTip.qml
+    qml/ControllerDebugger.qml
     qml/ConfigureTouchFromButton.qml
     qml/CalibrationConfiguration.qml
     qml/ConfigureMotionTouch.qml

@@ -42,6 +42,7 @@
 #include "yuzu/configuration/configure_mouse_panning.h"
 #include "yuzu/configuration/input_profiles.h"
 #include "yuzu/util/limitable_input_dialog.h"
+#include "yuzu/util/qml_image_item.h"
 const std::array<std::string, ConfigureInputPlayer::ANALOG_SUB_BUTTONS_NUM>
     ConfigureInputPlayer::analog_sub_buttons{{
         "up",
@@ -395,18 +396,7 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
 
     LoadConfiguration();
 
-    preview_ = new PlayerControlPreview(this);
-    preview_->hide();
-    connect(preview_, &PlayerControlPreview::frameUpdated, this, [this] {
-        ++preview_revision_;
-        emit previewChanged();
-    });
-    preview_->SetController(emulated_controller);
-
-    if (View() != nullptr && View()->engine() != nullptr) {
-        View()->engine()->addImageProvider(QStringLiteral("controllerPreview"),
-                                           new PlayerPreviewImageProvider(preview_));
-    }
+    QmlItems::Register();
 
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureInputPlayer.qml")));
@@ -1173,6 +1163,13 @@ void ConfigureInputPlayer::openMousePanningDialog() {
                                  right_stick_param.Get("range", 1.0f));
     if (dialog.exec() == QDialog::Accepted) {
         dialog.ApplyConfiguration();
+    }
+}
+
+void ConfigureInputPlayer::attachPreview(QObject* item) {
+    preview_ = qobject_cast<PlayerControlPreview*>(item);
+    if (preview_ != nullptr) {
+        preview_->SetController(emulated_controller);
     }
 }
 

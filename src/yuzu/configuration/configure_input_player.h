@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <QPointer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QWidget>
@@ -73,7 +74,6 @@ class ConfigureInputPlayer : public ConfigurationShared::QmlTab {
     Q_PROPERTY(bool showMotionLeft READ showMotionLeft NOTIFY layoutChanged)
     Q_PROPERTY(bool showMotionRight READ showMotionRight NOTIFY layoutChanged)
     Q_PROPERTY(bool showMousePanning READ showMousePanning NOTIFY layoutChanged)
-    Q_PROPERTY(int previewRevision READ previewRevision NOTIFY previewChanged)
 
 public:
     explicit ConfigureInputPlayer(QWidget* parent, std::size_t player_index, QWidget* bottom_row,
@@ -168,9 +168,6 @@ public:
     [[nodiscard]] bool showMousePanning() const {
         return show_mouse_panning_;
     }
-    [[nodiscard]] int previewRevision() const {
-        return preview_revision_;
-    }
 
     Q_INVOKABLE void setConnected(bool connected);
     Q_INVOKABLE void ConnectPlayer(bool connected);
@@ -195,6 +192,7 @@ public:
     Q_INVOKABLE void setAnalogDeadzone(int analog_id, int value);
     Q_INVOKABLE void setAnalogModifierRange(int analog_id, int value);
     Q_INVOKABLE void setAnalogRange(int analog_id, int value);
+    Q_INVOKABLE void attachPreview(QObject* item);
 
 signals:
     void Connected(bool connected);
@@ -207,7 +205,6 @@ signals:
     void selectionChanged();
     void bindingsChanged();
     void layoutChanged();
-    void previewChanged();
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -254,7 +251,7 @@ private:
 
     InputCommon::InputSubsystem* input_subsystem;
     InputProfiles* profiles;
-    PlayerControlPreview* preview_{};
+    QPointer<PlayerControlPreview> preview_;
 
     std::unique_ptr<QTimer> timeout_timer;
     std::unique_ptr<QTimer> poll_timer;
@@ -289,7 +286,6 @@ private:
 
     int zl_threshold_{};
     int zr_threshold_{};
-    int preview_revision_{};
 
     bool game_cube_layout_{};
     bool show_left_stick_{true};

@@ -65,6 +65,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="SettingsSpinBox.qml">qml/SettingsSpinBox.qml</file>
         <file alias="SettingsTextField.qml">qml/SettingsTextField.qml</file>
         <file alias="SettingsToolTip.qml">qml/SettingsToolTip.qml</file>
+        <file alias="ControllerDebugger.qml">qml/ControllerDebugger.qml</file>
         <file alias="ConfigureTouchFromButton.qml">qml/ConfigureTouchFromButton.qml</file>
         <file alias="CalibrationConfiguration.qml">qml/CalibrationConfiguration.qml</file>
         <file alias="ConfigureMotionTouch.qml">qml/ConfigureMotionTouch.qml</file>
