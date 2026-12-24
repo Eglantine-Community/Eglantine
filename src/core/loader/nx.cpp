@@ -22,6 +22,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
@@ -222,7 +223,7 @@ public:
                 break;
             }
         }
-        static const char* const trace_match = std::getenv("EDEN_NX_FS_TRACE_MATCH");
+        static const char* const trace_match = Common::Switch::Get("EDEN_NX_FS_TRACE_MATCH");
         if (trace_match && *trace_match && length != 0 && name.find(trace_match) != std::string::npos) {
             static std::atomic<u32> reads{};
             const u32 sequence = reads.fetch_add(1, std::memory_order_relaxed);

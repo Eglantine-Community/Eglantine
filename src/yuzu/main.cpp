@@ -23,9 +23,9 @@
 #include "common/driver_shader_cache.h"
 #include "common/fs/path_util.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "frontend_common/config.h"
 #include "startup_checks.h"
-#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "yuzu/nx2_switches.h"
 
 #if YUZU_ROOM
@@ -197,7 +197,8 @@ static void LoadNx2Switches(const char* argv0) {
     }
     ParseSwitchFile(Nx2Switches::UserFilePath(), entries);
     for (const auto& [name, value] : entries) {
-        if (std::getenv(name.c_str()) != nullptr) {
+        if (Common::Switch::Set(name, value, Common::Switch::Source::File) ||
+            std::getenv(name.c_str()) != nullptr) {
             continue;
         }
 #ifdef _WIN32
@@ -216,8 +217,11 @@ int main(int argc, char* argv[]) {
         }
     }
 #endif
+    if (!Common::Switch::ApplyArguments(argc, argv)) {
+        return 2;
+    }
     LoadNx2Switches(argv[0]);
-    Vulkan::Nvn::Debug::Reload();
+    Config::ReadSwitchesEarly("qt-config");
     Config::ReadGlobalSettingEarly("qt-config", Settings::values.private_driver_shader_cache);
     Config::ReadGlobalSettingEarly("qt-config", Settings::values.driver_shader_cache_size);
     Common::ConfigureDriverShaderCache(Settings::values.private_driver_shader_cache.GetValue(),

@@ -53,6 +53,7 @@ extern "C" {
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/string_util.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "frontend_common/play_time_manager.h"
 #include "core/constants.h"
@@ -952,6 +953,23 @@ jint Java_org_yuzu_yuzu_1emu_NativeLibrary_getAppletCaptureWidth(JNIEnv* env, jc
 
 jint Java_org_yuzu_yuzu_1emu_NativeLibrary_getAppletCaptureHeight(JNIEnv* env, jclass clazz) {
     return static_cast<jint>(VideoCore::Capture::LinearHeight);
+}
+
+void Java_org_yuzu_yuzu_1emu_NativeLibrary_setRunSwitches(JNIEnv* env, jclass clazz,
+                                                          jobjectArray assignments) {
+    Common::Switch::Clear(Common::Switch::Source::CommandLine);
+    const jsize count = env->GetArrayLength(assignments);
+    for (jsize i = 0; i < count; ++i) {
+        const auto element = static_cast<jstring>(env->GetObjectArrayElement(assignments, i));
+        const std::string assignment = Common::Android::GetJString(env, element);
+        env->DeleteLocalRef(element);
+        const auto equals = assignment.find('=');
+        if (equals == std::string::npos ||
+            !Common::Switch::Set(std::string_view{assignment}.substr(0, equals),
+                                 std::string_view{assignment}.substr(equals + 1))) {
+            LOG_WARNING(Frontend, "Ignoring run switch {}", assignment);
+        }
+    }
 }
 
 void Java_org_yuzu_yuzu_1emu_NativeLibrary_initializeSystem(JNIEnv* env, jclass clazz,

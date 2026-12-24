@@ -19,6 +19,7 @@
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/string_util.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
@@ -377,7 +378,7 @@ struct System::Impl {
         }
 
         static const u64 forced_cntfrq = [] {
-            const char* value = std::getenv("EDEN_NX2_CNTFRQ");
+            const char* value = Common::Switch::Get("EDEN_NX2_CNTFRQ");
             return value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
         }();
         const u64 cntfrq = forced_cntfrq != 0 ? forced_cntfrq

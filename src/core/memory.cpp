@@ -31,6 +31,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/swap.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/gpu_dirty_memory_manager.h"
@@ -548,7 +549,7 @@ struct Memory::Impl final : PageClaimSink {
         if (current_page_table->fastmem_arena) {
             Common::MemoryPermission perm{};
             static const bool nx2_no_reactive = [] {
-                const char* value = std::getenv("EDEN_NX2_NO_REACTIVE");
+                const char* value = Common::Switch::Get("EDEN_NX2_NO_REACTIVE");
                 return value != nullptr && value[0] == '1';
             }();
             const bool reactive_flushing =
@@ -560,7 +561,7 @@ struct Memory::Impl final : PageClaimSink {
             if (!cached) {
                 perm |= Common::MemoryPermission::Write;
             }
-            static const bool stats_enabled = std::getenv("EDEN_NX2_PROTECT_STATS") != nullptr;
+            static const bool stats_enabled = Common::Switch::Get("EDEN_NX2_PROTECT_STATS") != nullptr;
             const bool spikes = VideoCommon::Nx2Spikes::Counting();
             const auto stats_start = stats_enabled || spikes
                                          ? std::chrono::steady_clock::now()
@@ -651,7 +652,7 @@ struct Memory::Impl final : PageClaimSink {
 
     bool ReadTrapsEnabled() const {
         static const bool disabled = [] {
-            const char* value = std::getenv("EDEN_NX2_READ_TRAPS");
+            const char* value = Common::Switch::Get("EDEN_NX2_READ_TRAPS");
             return value != nullptr && value[0] == '0';
         }();
         return !disabled && current_page_table->fastmem_arena &&

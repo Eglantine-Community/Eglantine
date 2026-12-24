@@ -6,6 +6,7 @@
 #include <QPointer>
 
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/hle/nvn/hle_running.h"
 #include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
@@ -56,7 +57,7 @@ void VtxHleGrey::Refresh() {
         .running_hle = target_is_running_game && Core::NvnHle::HleRunning(),
         .selected = selected,
         .switch2_program = switch2_program,
-        .environment = std::getenv("EDEN_NX2_NVN_HLE"),
+        .environment = Common::Switch::Get("EDEN_NX2_NVN_HLE"),
     };
     const bool now = Settings::VtxHle::IsActive(query);
     const bool changed = now != active;

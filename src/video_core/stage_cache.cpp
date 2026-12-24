@@ -15,6 +15,7 @@
 #include "common/cityhash.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/exception.h"
 #include "video_core/stage_cache.h"
 
@@ -147,7 +148,7 @@ void StageCache::Recorder::Dump(u64 pipeline_hash, u64 shader_hash) {
 }
 
 StageCache::StageCache() {
-    const char* const value = std::getenv("EDEN_NX2_STAGE_CACHE");
+    const char* const value = Common::Switch::Get("EDEN_NX2_STAGE_CACHE");
     enabled = value == nullptr || value[0] != '0';
     verify = enabled && value != nullptr && std::string_view{value} == "verify";
     if (verify) {

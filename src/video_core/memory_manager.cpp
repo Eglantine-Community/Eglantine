@@ -16,6 +16,7 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
@@ -361,7 +362,7 @@ std::optional<DAddr> MemoryManager::CachedAddress(GPUVAddr gpu_addr, u64 serial)
     };
     static constexpr size_t CacheSize = 2048;
     static thread_local std::array<CachedPage, CacheSize> cache{};
-    static const bool use_cache = std::getenv("EDEN_NX2_NO_TRANSLATION_CACHE") == nullptr;
+    static const bool use_cache = Common::Switch::Get("EDEN_NX2_NO_TRANSLATION_CACHE") == nullptr;
     constexpr u64 SubpageBits = 12;
     constexpr u64 SubpageMask = (u64{1} << SubpageBits) - 1;
     const u64 owner_id = (u64{unique_identifier} << 1) | 1;

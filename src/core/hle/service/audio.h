@@ -37,6 +37,7 @@
 #include "audio_core/renderer/audio_device.h"
 #include "audio_core/renderer/audio_renderer.h"
 #include "common/string_util.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/det_mode.h"
@@ -325,7 +326,7 @@ public:
     bool CaptureSaveState(SaveStateBlob& out) override;
     bool RestoreSaveState(const SaveStateBlob& blob) override;
     SameBootPolicy SaveStateSameBootPolicy() const override {
-        static const bool keep = std::getenv("EDEN_NX2_SS_AUDIOOUT_KEEP") != nullptr;
+        static const bool keep = Common::Switch::Get("EDEN_NX2_SS_AUDIOOUT_KEEP") != nullptr;
         return keep ? SameBootPolicy::KeepCurrent : SameBootPolicy::Restore;
     }
     bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override;
@@ -613,12 +614,12 @@ struct Nx2SysmixStream {
 };
 
 inline bool LoopbackUsesOutputMix() {
-    static const bool on = std::getenv("EDEN_NX2_MIC_LOOPBACK_OUTPUT") != nullptr;
+    static const bool on = Common::Switch::Get("EDEN_NX2_MIC_LOOPBACK_OUTPUT") != nullptr;
     return on;
 }
 
 inline bool LogAudioInput() {
-    static const bool on = std::getenv("EDEN_NX2_AUDIO_IN_LEVEL") != nullptr;
+    static const bool on = Common::Switch::Get("EDEN_NX2_AUDIO_IN_LEVEL") != nullptr;
     return on;
 }
 

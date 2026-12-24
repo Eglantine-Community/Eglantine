@@ -149,6 +149,8 @@ object NativeLibrary {
 
     external fun initializeSystem(reload: Boolean)
 
+    external fun setRunSwitches(assignments: Array<String>)
+
     external fun run(path: String?, programIndex: Int, frontendInitiated: Boolean)
 
     external fun surfaceChanged(surf: Surface?)

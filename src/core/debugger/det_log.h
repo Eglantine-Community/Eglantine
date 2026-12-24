@@ -22,9 +22,9 @@ class KThread;
 
 namespace Core::Det {
 
-extern const bool g_enabled;
+extern bool g_enabled;
 
-extern const bool g_slices_requested;
+extern bool g_slices_requested;
 
 extern std::atomic<u64> g_exclusive_fails;
 extern std::atomic<u64> g_exclusive_fail_addr;

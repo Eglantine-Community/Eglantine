@@ -24,6 +24,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/math_util.h"
+#include "common/switches.h"
 #include "video_core/engines/const_buffer_info.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/engines/engine_upload.h"
@@ -3311,7 +3312,7 @@ private:
 
     static bool SkipSameValueWrites() {
         static const bool skip = [] {
-            const char* value = std::getenv("EDEN_NX2_SKIP_SAME");
+            const char* value = Common::Switch::Get("EDEN_NX2_SKIP_SAME");
             return value == nullptr || value[0] != '0';
         }();
         return skip;
@@ -3358,7 +3359,7 @@ private:
     size_t recent_write_index = 0;
     const bool record_write_history{
 #ifdef NDEBUG
-        std::getenv("EDEN_NX2_3D_HISTORY") != nullptr
+        Common::Switch::Get("EDEN_NX2_3D_HISTORY") != nullptr
 #else
         true
 #endif

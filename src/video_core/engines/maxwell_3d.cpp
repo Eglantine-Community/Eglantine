@@ -20,6 +20,7 @@
 #include "common/bit_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "video_core/dirty_flags.h"
@@ -43,7 +44,10 @@ namespace Tegra::Engines {
 
 constexpr u32 MacroRegistersStart = 0xE00;
 
-static const bool g_trace_first_method_writes = std::getenv("EDEN_NX2_3D_METHODS") != nullptr;
+static bool g_trace_first_method_writes{};
+static const Common::Switch::Latch g_trace_first_method_writes_latch{[] {
+    g_trace_first_method_writes = Common::Switch::Get("EDEN_NX2_3D_METHODS") != nullptr;
+}};
 
 Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
     : draw_manager()
@@ -225,7 +229,7 @@ void Maxwell3D::ProcessMacro(Core::System& system, u32 method, const u32* base_s
     current_macro_dirty |= current_dirty;
     current_dirty = false;
 
-    static const bool always_copy = std::getenv("EDEN_NX2_MACRO_COPY") != nullptr;
+    static const bool always_copy = Common::Switch::Get("EDEN_NX2_MACRO_COPY") != nullptr;
     if (is_last_call && macro_params.empty() && amount <= 64 && !always_copy &&
         !Settings::IsGPULevelHigh()) {
         std::array<u32, 64> parameters;
@@ -1645,7 +1649,7 @@ struct Maxwell3D::FrontState {
 namespace {
 
 bool FrontVerifyEnabled() {
-    static const bool verify = std::getenv("EDEN_NX2_SPLIT_VERIFY") != nullptr;
+    static const bool verify = Common::Switch::Get("EDEN_NX2_SPLIT_VERIFY") != nullptr;
     return verify;
 }
 
@@ -1769,7 +1773,7 @@ void NoteFrontReport(VideoCommon::GpuSplit& split, const MemoryManager& memory,
 
 bool FrontSkipSame() {
     static const bool skip = [] {
-        const char* value = std::getenv("EDEN_NX2_SPLIT_SKIP");
+        const char* value = Common::Switch::Get("EDEN_NX2_SPLIT_SKIP");
         return value == nullptr || value[0] != '0';
     }();
     return skip;
@@ -2446,7 +2450,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     const auto &options = fs.lean ? fs.options : FrontMacroOptions();
     const bool profile = Profile::Enabled();
     static const u32 trace_macro = [] {
-        const char* value = std::getenv("EDEN_NX2_MACRO_TRACE");
+        const char* value = Common::Switch::Get("EDEN_NX2_MACRO_TRACE");
         return value != nullptr ? static_cast<u32>(std::strtoul(value, nullptr, 0)) : ~0U;
     }();
     static u32 traced_calls{};
@@ -3257,7 +3261,7 @@ bool Maxwell3D::IsIndirectDrawMacro(FrontState& fs, u32 method) {
 
 bool Maxwell3D::FrontTakeIndirectRecord(u32 parameter_method, GPUVAddr record) {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_INDIRECT_RECORDS");
+        const char* value = Common::Switch::Get("EDEN_NX2_INDIRECT_RECORDS");
         return value == nullptr || value[0] != '0';
     }();
     if (!enabled || !front_macros || front == nullptr) {
@@ -3287,7 +3291,7 @@ void Maxwell3D::BackDrawIndexedIndirect(Core::System& system, u32 topology, GPUV
     regs.global_base_instance_index = 0;
     dirty.flags[VideoCommon::Dirty::IndexBuffer] = true;
     static const bool replace_enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_INDIRECT_REPLACE");
+        const char* value = Common::Switch::Get("EDEN_NX2_INDIRECT_REPLACE");
         return value == nullptr || value[0] != '0';
     }();
     std::optional<u32> driver_bank;

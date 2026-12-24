@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 #include "common/common_types.h"
+#include "common/switches.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "shader_recompiler/frontend/ampere/program_address_map.h"
 
@@ -1581,7 +1582,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             break;
         }
         case 0x23c: {
-            static const char* const forced_mode = std::getenv("EDEN_NX2_TENSOR");
+            static const char* const forced_mode = Common::Switch::Get("EDEN_NX2_TENSOR");
             const char* const mode = forced_mode      ? forced_mode
                                      : !tensor        ? nullptr
                                      : compact_tensor ? "compact"

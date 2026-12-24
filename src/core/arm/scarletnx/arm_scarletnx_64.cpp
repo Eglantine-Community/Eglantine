@@ -10,6 +10,7 @@
 #include "common/cpu_features.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/arm/scarletnx/arm_scarletnx_64.h"
 #include "core/core.h"
 #include "core/device_memory.h"
@@ -85,7 +86,7 @@ const RtAPI* ArmScarletNx64::Runtime() {
 
 ArmScarletNx64::ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process)
     : ArmInterface{true}, m_process{std::move(process)} {
-    const char* value = std::getenv("EDEN_SCARLETNX_DISPATCH_CACHE");
+    const char* value = Common::Switch::Get("EDEN_SCARLETNX_DISPATCH_CACHE");
 #ifdef _WIN32
     const bool use_cache = !value || std::string_view{value} != "0";
 #else

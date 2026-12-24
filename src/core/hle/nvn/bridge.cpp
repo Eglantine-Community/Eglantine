@@ -15,6 +15,7 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
@@ -437,7 +438,7 @@ SdkProcNames FindSdkProcNames(std::span<const u8> image) {
 }
 
 std::filesystem::path OutputDirectory() {
-    if (const char* directory = std::getenv("EDEN_NX2_NVN_OUTPUT_DIR");
+    if (const char* directory = Common::Switch::Get("EDEN_NX2_NVN_OUTPUT_DIR");
         directory != nullptr && *directory != '\0') {
         return std::filesystem::path{directory};
     }

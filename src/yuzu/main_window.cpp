@@ -196,6 +196,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/scm_rev.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
+#include "common/switches.h"
 
 #ifdef ARCHITECTURE_x86_64
 #include "common/cpu_features.h"
@@ -612,7 +613,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     if (!lp.filepath.empty()) {
         std::optional<std::filesystem::path> launch_savestate;
-        if (const char* load = std::getenv("EDEN_NX2_SAVESTATE_LOAD");
+        if (const char* load = Common::Switch::Get("EDEN_NX2_SAVESTATE_LOAD");
             load != nullptr && load[0] != '\0') {
             launch_savestate = std::filesystem::path{load};
         }
@@ -2514,7 +2515,7 @@ void MainWindow::ConnectWidgetEvents() {
     connect(&savestate_watcher, &QFutureWatcher<Core::SaveState::Result>::finished, this,
             &MainWindow::OnSaveStateTaskFinished);
 
-    if (const auto thresholds = ParseGuiSaveStateTest(std::getenv("EDEN_NX2_GUI_SS_TEST"))) {
+    if (const auto thresholds = ParseGuiSaveStateTest(Common::Switch::Get("EDEN_NX2_GUI_SS_TEST"))) {
         savestate_gui_test = true;
         const u64 save_at = thresholds->first;
         const u64 load_at = thresholds->second;

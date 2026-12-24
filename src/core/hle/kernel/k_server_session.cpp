@@ -19,6 +19,7 @@
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/scratch_buffer.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/det_mode.h"
@@ -1067,7 +1068,7 @@ Result KServerSession::ReceiveRequest(KernelCore& kernel, uintptr_t server_messa
 namespace {
 void HoldHleReply(KernelCore& kernel, KThread* client_thread) {
     static const auto hold = std::chrono::microseconds{[] {
-        const char* text = std::getenv("EDEN_NX2_IPC_MIN_US");
+        const char* text = Common::Switch::Get("EDEN_NX2_IPC_MIN_US");
         return text ? std::strtoll(text, nullptr, 10) : 50LL;
     }()};
     if (hold.count() <= 0) {

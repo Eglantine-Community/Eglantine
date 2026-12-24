@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/nx2_diag.h"
@@ -360,7 +361,7 @@ void Maxwell3D::DrawManager::ProcessDraw(Maxwell3D& maxwell3d, bool draw_indexed
         draw_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count;
     LOG_TRACE(HW_GPU, "called, topology={}, count={}", draw_state.topology, draw_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count);
     UpdateTopology(maxwell3d);
-    static const bool stats_enabled = std::getenv("EDEN_NX2_DRAW_STATS") != nullptr;
+    static const bool stats_enabled = Common::Switch::Get("EDEN_NX2_DRAW_STATS") != nullptr;
     const bool execute = maxwell3d.ShouldExecute();
     TraceDrawIntake(maxwell3d, draw_indexed, instance_count, execute);
     if (stats_enabled) [[unlikely]] {

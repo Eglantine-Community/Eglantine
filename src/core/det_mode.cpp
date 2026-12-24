@@ -20,6 +20,7 @@
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/debugger/det_log.h"
@@ -45,12 +46,12 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 bool ReadRequested() {
-    const char* text = std::getenv("EDEN_NX2_DETERMINISTIC");
+    const char* text = Common::Switch::Get("EDEN_NX2_DETERMINISTIC");
     return text != nullptr && *text != '\0' && std::strcmp(text, "0") != 0;
 }
 
 long long ReadEnvInRange(const char* name, long long fallback, long long low, long long high) {
-    const char* text = std::getenv(name);
+    const char* text = Common::Switch::Find(name);
     if (text == nullptr || *text == '\0') {
         return fallback;
     }
@@ -204,7 +205,10 @@ GpuGate& GetGate() {
 
 }
 
-extern const bool g_mode_requested = ReadRequested();
+bool g_mode_requested{};
+const Common::Switch::Latch g_mode_requested_latch{[] {
+    g_mode_requested = ReadRequested();
+}};
 std::atomic<bool> g_mode_active{false};
 std::atomic<bool> g_gpu_gate{false};
 

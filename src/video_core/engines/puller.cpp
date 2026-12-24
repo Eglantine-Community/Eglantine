@@ -15,6 +15,7 @@
 #include "common/assert.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/det_mode.h"
 #include "video_core/nx2_perf.h"
@@ -418,7 +419,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
     const auto semaphoreOperationMask = 0xF;
     const auto op = GpuSemaphoreOperation(regs.semaphore_trigger & semaphoreOperationMask);
     static const GPUVAddr watch = [] {
-        const char* value = std::getenv("EDEN_NX2_SEM_WATCH");
+        const char* value = Common::Switch::Get("EDEN_NX2_SEM_WATCH");
         return value ? GPUVAddr{std::strtoull(value, nullptr, 16)} : GPUVAddr{};
     }();
     if (watch != 0 && (regs.semaphore_address.SemaphoreAddress() & ~GPUVAddr{0xf}) == watch) {
@@ -519,7 +520,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
             return;
         }
         static const bool defer_check = [] {
-            const char* value = std::getenv("EDEN_NX2_DEFER_ACQUIRE");
+            const char* value = Common::Switch::Get("EDEN_NX2_DEFER_ACQUIRE");
             return value && value[0] == '1';
         }();
         auto& split = VideoCommon::GpuSplit::Get();
@@ -629,7 +630,7 @@ void Puller::ProcessSemaphoreExecute(DmaPusher& dma_pusher, u32 argument) {
 }
 
 void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_call) {
-    static const bool nx2_trace = std::getenv("EDEN_NX2_PULLER_TRACE") != nullptr;
+    static const bool nx2_trace = Common::Switch::Get("EDEN_NX2_PULLER_TRACE") != nullptr;
     if (nx2_trace) {
         LOG_INFO(HW_GPU, "nx2 puller sub={} method={:#x} arg={:#x}", method_call.subchannel,
                  method_call.method, method_call.argument);
@@ -712,7 +713,7 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
 }
 
 static bool Nx2MethodTrace() {
-    static const bool trace = std::getenv("EDEN_NX2_METHOD_TRACE") != nullptr;
+    static const bool trace = Common::Switch::Get("EDEN_NX2_METHOD_TRACE") != nullptr;
     return trace;
 }
 

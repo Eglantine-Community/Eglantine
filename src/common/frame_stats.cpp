@@ -15,13 +15,14 @@
 #include <fmt/format.h>
 
 #include "common/logging.h"
+#include "common/switches.h"
 
 namespace Common::FrameStats {
 
 namespace {
 
 const char* Env() {
-    const char* value = std::getenv("EDEN_NX2_FRAME_STATS");
+    const char* value = Common::Switch::Get("EDEN_NX2_FRAME_STATS");
     return (value == nullptr || value[0] == '\0' || (value[0] == '0' && value[1] == '\0')) ? nullptr
                                                                                               : value;
 }

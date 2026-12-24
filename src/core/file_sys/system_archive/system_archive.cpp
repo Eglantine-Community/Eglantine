@@ -10,6 +10,7 @@
 #include <cstdlib>
 
 #include "common/logging.h"
+#include "common/switches.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/system_archive/mii_model.h"
 #include "core/file_sys/system_archive/ng_word.h"
@@ -84,7 +85,7 @@ VirtualFile SynthesizeSystemArchive(const u64 title_id) {
     auto const desc = GetSystemArchive(title_id);
     if (desc.name == nullptr) {
         static const bool empty_nx2 = [] {
-            const char* setting = std::getenv("EDEN_NX2_EMPTY_SYSTEM_DATA");
+            const char* setting = Common::Switch::Get("EDEN_NX2_EMPTY_SYSTEM_DATA");
             return setting == nullptr || setting[0] != '0';
         }();
         if (empty_nx2 && title_id >= 0x0400000000000800 && title_id < 0x0400000000001000) {

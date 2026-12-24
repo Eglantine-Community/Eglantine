@@ -25,6 +25,7 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "video_core/delayed_destruction_ring.h"
 #include "video_core/gpu.h"
@@ -262,7 +263,7 @@ private:
         Common::SetCurrentThreadToPerformanceCores();
 
         static const size_t MaxBatch = [] {
-            const char* value = std::getenv("EDEN_NX2_FENCE_BATCH");
+            const char* value = Common::Switch::Get("EDEN_NX2_FENCE_BATCH");
             return value != nullptr && value[0] == '0' ? size_t{1} : size_t{64};
         }();
         struct Released {

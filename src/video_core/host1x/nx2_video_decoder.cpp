@@ -17,6 +17,7 @@
 
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/host1x/ffmpeg.h"
 #include "video_core/host1x/h264_packet.h"
 #include "video_core/host1x/nx2_video_decoder.h"
@@ -561,7 +562,7 @@ Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime)
     : Nx2VideoDecoder{mime, {
           .initialize_hardware = [](auto& hardware, auto& context, const auto& decoder) {
               static const bool gpu_decode = [] {
-                  const char* value = std::getenv("EDEN_NX2_VIDEO_GPU");
+                  const char* value = Common::Switch::Get("EDEN_NX2_VIDEO_GPU");
                   return value != nullptr && value[0] == '1';
               }();
               return gpu_decode && hardware.InitializeForDecoder(context, decoder);

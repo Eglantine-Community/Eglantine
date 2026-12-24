@@ -16,6 +16,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QtConcurrent>
+#include "common/switches.h"
 #include "frontend_common/tester_build.h"
 #include "frontend_common/update_installer.h"
 #include "yuzu/configuration/experimental_builds_panel.h"
@@ -108,7 +109,8 @@ ExperimentalBuildsPanel::ExperimentalBuildsPanel(QWidget* parent) : QWidget(pare
             widget->setEnabled(false);
             widget->setToolTip(reason);
         }
-    } else if (!qEnvironmentVariableIsEmpty("EGLANTINE_TESTER_ROOT")) {
+    } else if ((Common::Switch::Get("EGLANTINE_TESTER_ROOT") != nullptr &&
+                *Common::Switch::Get("EGLANTINE_TESTER_ROOT") != '\0')) {
         const auto reason = tr("Set by the EGLANTINE_TESTER_ROOT environment variable.");
         for (QWidget* widget : {static_cast<QWidget*>(m_folder), static_cast<QWidget*>(m_browse)}) {
             widget->setEnabled(false);

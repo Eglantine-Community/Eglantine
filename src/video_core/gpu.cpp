@@ -23,6 +23,7 @@
 #include "common/game_presets.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/det_mode.h"
@@ -348,7 +349,7 @@ struct GPU::Impl {
                      reads.load(std::memory_order_relaxed));
         }
         static const bool readback_stats = [] {
-            const char* value = std::getenv("EDEN_NX2_READBACK_STATS");
+            const char* value = Common::Switch::Get("EDEN_NX2_READBACK_STATS");
             return value && value[0] == '1';
         }();
         using Clock = std::chrono::steady_clock;

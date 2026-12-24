@@ -1343,7 +1343,7 @@ bool nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
             }
             return address;
         };
-        static const bool private_ranges = std::getenv("EDEN_NX2_PRIVATE_DEVICE_RANGES") != nullptr;
+        static const bool private_ranges = Common::Switch::Get("EDEN_NX2_PRIVATE_DEVICE_RANGES") != nullptr;
         if (private_ranges) {
             range = {allocate(), false};
         } else {
@@ -2588,7 +2588,7 @@ void ApplyNx2Characteristics(GC& gc) {
     gc.flags |= 1ULL << 26;
     gc.flags |= 1ULL << 34;
     static const bool remap = [] {
-        const char* value = std::getenv("EDEN_NX2_SPARSE_REMAP");
+        const char* value = Common::Switch::Get("EDEN_NX2_SPARSE_REMAP");
         return value == nullptr || value[0] != '0';
     }();
     if (remap) {
@@ -2907,6 +2907,7 @@ Kernel::KEvent* nvhost_ctrl_gpu::QueryEvent(u32 event_id) {
 #include <vector>
 #include "common/assert.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/nvdrv_types.h"
@@ -3312,7 +3313,7 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
             LOG_TRACE(Service_NVDRV, "nx2 GPFIFO entry raw={:#018x} addr={:#x} size={:#x}", entry.raw,
                      entry.addr.Value(), entry.size.Value());
         }
-        static const bool check = std::getenv("EDEN_NX2_PB_CHECK") != nullptr;
+        static const bool check = Common::Switch::Get("EDEN_NX2_PB_CHECK") != nullptr;
         if (check) {
             std::vector<u32> words;
             for (const auto& entry : entries.command_lists) {
@@ -3323,7 +3324,7 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
             }
         }
         static const bool snapshot = [] {
-            const char* value = std::getenv("EDEN_NX2_PB_SNAPSHOT");
+            const char* value = Common::Switch::Get("EDEN_NX2_PB_SNAPSHOT");
             return value == nullptr || value[0] != '0';
         }();
         if (snapshot && channel_state->memory_manager && channel_state->payload) {

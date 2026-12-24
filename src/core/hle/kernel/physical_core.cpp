@@ -13,6 +13,7 @@
 #include "common/progress_counter.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/debugger/debugger.h"
@@ -229,7 +230,7 @@ void PhysicalCore::LogBacktrace(KernelCore& kernel) {
 
 void PhysicalCore::Idle(KernelCore& kernel) {
     static const long long spin_setting = [] {
-        const char* text = std::getenv("EDEN_NX2_IDLE_SPIN_US");
+        const char* text = Common::Switch::Get("EDEN_NX2_IDLE_SPIN_US");
         return text ? std::strtoll(text, nullptr, 10) : -1LL;
     }();
     long long spin_us = spin_setting;

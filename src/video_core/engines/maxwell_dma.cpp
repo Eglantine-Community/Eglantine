@@ -14,6 +14,7 @@
 #include "common/logging.h"
 #include <ranges>
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/maxwell_dma.h"
@@ -68,7 +69,7 @@ void MaxwellDMA::CallMultiMethod(Core::System& system, u32 method, const u32* ba
 void MaxwellDMA::Launch() {
     LOG_TRACE(HW_GPU, "DMA copy {:#x} -> {:#x}", static_cast<GPUVAddr>(regs.offset_in), GPUVAddr(regs.offset_out));
     static const u64 trace_destination = [] {
-        const char* value = std::getenv("EDEN_NX2_TRACE_DST");
+        const char* value = Common::Switch::Get("EDEN_NX2_TRACE_DST");
         return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;
     }();
     if (trace_destination != 0 && GPUVAddr(regs.offset_out) >= trace_destination &&
@@ -84,7 +85,7 @@ void MaxwellDMA::Launch() {
                      regs.launch_dma.dst_memory_layout.Value() == LaunchDMA::MemoryLayout::PITCH ? "pitch" : "block");
         }
     }
-    if (static const bool trace = std::getenv("EDEN_NX2_RT_TRACE") != nullptr; trace) {
+    if (static const bool trace = Common::Switch::Get("EDEN_NX2_RT_TRACE") != nullptr; trace) {
         static u32 traced{};
         if (traced++ < 64) {
             LOG_INFO(HW_GPU, "nx2 DMA {:#x} -> {:#x} lines={} length={} launch={:#x}",
@@ -331,7 +332,7 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
     const GPUVAddr src_addr = reverse_rows ? src_operand.address - row_distance
                                           : src_operand.address;
     GPUVAddr dst_addr = regs.offset_out;
-    static const bool trace_fallback = std::getenv("EDEN_NX2_DMA_FALLBACK_TRACE") != nullptr;
+    static const bool trace_fallback = Common::Switch::Get("EDEN_NX2_DMA_FALLBACK_TRACE") != nullptr;
     const auto read_start = trace_fallback ? std::chrono::steady_clock::now()
                                            : std::chrono::steady_clock::time_point{};
     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_read_buffer(

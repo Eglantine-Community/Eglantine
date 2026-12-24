@@ -10,6 +10,7 @@
 
 #include "common/common_types.h"
 #include "common/settings.h"
+#include "common/switches.h"
 
 namespace VideoCommon::Nx2Knob {
 
@@ -30,10 +31,13 @@ enum : u8 {
     return start_value != Settings::GetDebugKnobAt(knob);
 }
 
-inline const bool g_nan_safe_min_max_start = [] {
-    const char* const value = std::getenv("EDEN_NX2_NAN_SAFE_MIN_MAX");
-    return value == nullptr || value[0] != '0';
-}();
+inline bool g_nan_safe_min_max_start{};
+inline const Common::Switch::Latch g_nan_safe_min_max_start_latch{[] {
+    g_nan_safe_min_max_start = [] {
+        const char* const value = Common::Switch::Get("EDEN_NX2_NAN_SAFE_MIN_MAX");
+        return value == nullptr || value[0] != '0';
+    }();
+}};
 
 [[nodiscard]] inline bool NanSafeMinMaxOn() {
     return Live(g_nan_safe_min_max_start, NanSafeMinMax);

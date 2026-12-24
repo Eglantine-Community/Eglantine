@@ -154,6 +154,8 @@ add_library(
     settings_setting.h
     settings_restart.cpp
     settings_restart.h
+    switches.cpp
+    switches.h
     vtx_hle_settings.cpp
     vtx_hle_settings.h
     frame_stats.cpp

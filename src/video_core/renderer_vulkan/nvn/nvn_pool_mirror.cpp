@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "common/logging.h"
+#include "common/switches.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 
@@ -198,7 +199,7 @@ void Context::Impl::AttachStorageState(Pool& pool, PoolMirror& mirror) {
     }
     const bool exact = PreferExactMirrorWrites(mario_kart_world,
                                                (pool.flags & PoolFlag::CpuCached) != 0, pool.size) &&
-                       std::getenv("EDEN_NX2_TRY_WB_LINES") == nullptr;
+                       Common::Switch::Get("EDEN_NX2_TRY_WB_LINES") == nullptr;
     if (!exact && debug.try_wb_lines != 0 && !mirror.line_guard && memory != nullptr &&
         memory->SupportsAccessTraps()) {
         mirror.line_guard = std::make_shared<MirrorLineGuard>(
@@ -420,7 +421,7 @@ void Context::Impl::MirrorMarkPrefetch(Pool& pool, u64 offset, u64 size) {
         }
         auto& group = *vram_prefetch_mirrors.back();
         static const bool watch_cohorts = [] {
-            const char* value = std::getenv("EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS");
+            const char* value = Common::Switch::Get("EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS");
             return !value || std::string_view{value} != "0";
         }();
         const size_t slot = group.pending.next_slot;

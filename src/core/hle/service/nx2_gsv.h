@@ -38,6 +38,7 @@
 #include "common/game_presets.h"
 #include "common/nx2_sampler.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "core/core.h"
 #include "core/device_memory.h"
@@ -1336,7 +1337,7 @@ private:
 
     static bool LazySparseRegions() {
         static const bool lazy = [] {
-            const char* value = std::getenv("EDEN_NX2_SPARSE_LAZY");
+            const char* value = Common::Switch::Get("EDEN_NX2_SPARSE_LAZY");
             return value == nullptr || value[0] != '0';
         }();
         return lazy;
@@ -1344,7 +1345,7 @@ private:
 
     static bool LazyGpuOnlyRegions() {
         static const bool lazy = [] {
-            const char* value = std::getenv("EDEN_NX2_GPU_ONLY_LAZY");
+            const char* value = Common::Switch::Get("EDEN_NX2_GPU_ONLY_LAZY");
             return value == nullptr || value[0] != '0';
         }();
         return lazy;
@@ -2166,7 +2167,7 @@ private:
                      u64{w[2]} | (u64{w[3]} << 32), w[4], w[5]);
         }
         static const int frames_ahead_setting = [] {
-            const char* value = std::getenv("EDEN_NX2_FRAMES_AHEAD");
+            const char* value = Common::Switch::Get("EDEN_NX2_FRAMES_AHEAD");
             return value == nullptr ? -1 : value[0] == '1' ? 1 : 0;
         }();
         const u64 app_program_id = system.GetApplicationProcessProgramID();
@@ -2197,7 +2198,7 @@ private:
             }
         } else if (frames_ahead == 0) {
             static const bool back_wait_start = [] {
-                const char* value = std::getenv("EDEN_NX2_BACK_WAIT");
+                const char* value = Common::Switch::Get("EDEN_NX2_BACK_WAIT");
                 return value != nullptr && value[0] == '1';
             }();
             if (VideoCommon::Nx2Knob::Live(back_wait_start, VideoCommon::Nx2Knob::BackWait)) {
@@ -2288,7 +2289,7 @@ private:
     }
 
     bool PresentQueue() const {
-        static const char* const forced = std::getenv("EDEN_NX2_PRESENT_QUEUE");
+        static const char* const forced = Common::Switch::Get("EDEN_NX2_PRESENT_QUEUE");
         const bool enabled =
             forced != nullptr ? forced[0] != '0'
                               : system.GetApplicationProcessProgramID() !=
@@ -2394,7 +2395,7 @@ private:
 
     u32 SwapInterval(u32 timing) {
         static const u32 forced_interval = [] {
-            const char* value = std::getenv("EDEN_NX2_SWAP_INTERVAL");
+            const char* value = Common::Switch::Get("EDEN_NX2_SWAP_INTERVAL");
             return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 0U;
         }();
         const auto* const process = system.ApplicationProcess();
@@ -2618,7 +2619,7 @@ private:
 
     static bool GuestFenceWait() {
         static const bool guest = [] {
-            const char* value = std::getenv("EDEN_NX2_FENCE_WAIT");
+            const char* value = Common::Switch::Get("EDEN_NX2_FENCE_WAIT");
             return value == nullptr || std::string_view{value} != "host";
         }();
         return guest;
@@ -2723,11 +2724,11 @@ private:
             crop_height = 1440;
         }
         static const u32 env_crop_w = [] {
-            const char* v = std::getenv("EDEN_NX2_CROP_WIDTH");
+            const char* v = Common::Switch::Get("EDEN_NX2_CROP_WIDTH");
             return v ? static_cast<u32>(std::strtoul(v, nullptr, 10)) : 0U;
         }();
         static const u32 env_crop_h = [] {
-            const char* v = std::getenv("EDEN_NX2_CROP_HEIGHT");
+            const char* v = Common::Switch::Get("EDEN_NX2_CROP_HEIGHT");
             return v ? static_cast<u32>(std::strtoul(v, nullptr, 10)) : 0U;
         }();
         if (env_crop_w != 0 && env_crop_h != 0) {
@@ -2770,7 +2771,7 @@ private:
     }
 
     void CaptureFrame() {
-        static const char* const directory = std::getenv("EDEN_NX2_FRAME_CAPTURE");
+        static const char* const directory = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE");
         if (m_capture_pending->load()) {
             return;
         }
@@ -2800,7 +2801,7 @@ private:
                 m_burst_left--;
             }
         }
-        static const bool flash_watch = std::getenv("EDEN_NX2_FLASH_WATCH") != nullptr;
+        static const bool flash_watch = Common::Switch::Get("EDEN_NX2_FLASH_WATCH") != nullptr;
         std::string watch_dir;
         if (flash_watch && directory != nullptr && m_burst_left == 0) {
             watch_dir = directory;
@@ -2871,13 +2872,13 @@ private:
 
     void DumpRanges() {
         static const std::string spec = [] {
-            const char* text = std::getenv("EDEN_NX2_DUMP");
+            const char* text = Common::Switch::Get("EDEN_NX2_DUMP");
             return text ? std::string{text} : std::string{};
         }();
         if (spec.empty() || m_presents != std::strtoull(spec.c_str(), nullptr, 10)) {
             return;
         }
-        const char* const directory = std::getenv("EDEN_NX2_FRAME_CAPTURE");
+        const char* const directory = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE");
         size_t position = spec.find(':');
         while (position != std::string::npos) {
             char* end{};
@@ -2941,7 +2942,7 @@ private:
         if (packet[0] == 0x7a && packet[1] == 2) {
             result = Result{ErrorModule::VI, 7};
             if (name == DefaultDisplay) {
-                static const char* forced = std::getenv("EDEN_VI2_MAX_RESOLUTION_MODE");
+                static const char* forced = Common::Switch::Get("EDEN_VI2_MAX_RESOLUTION_MODE");
                 mode = forced ? std::strtoull(forced, nullptr, 0) : Settings::IsDockedMode() ? 4 : 2;
                 result = ResultSuccess;
             }
@@ -3476,7 +3477,7 @@ private:
         if (Nx2FirstVideoCommand(GetServiceName(), ctx.GetCommand())) {
             LOG_INFO(Service, "{} TIPC {} {} (first use): words {:08x}", GetServiceName(),
                      ctx.GetCommand(), what, fmt::join(std::span<const u32>{w, 12}, " "));
-        } else if (static const bool trace = std::getenv("EDEN_NX2_VDEC_TRACE") != nullptr; trace) {
+        } else if (static const bool trace = Common::Switch::Get("EDEN_NX2_VDEC_TRACE") != nullptr; trace) {
             LOG_INFO(Service, "{} TIPC {} {}: [2]={:#x} [3]={:#x} [4]={:#x} [5]={:#x}",
                      GetServiceName(), ctx.GetCommand(), what, w[2], w[3], w[4], w[5]);
         } else {
@@ -3608,7 +3609,7 @@ private:
                 m_release_fences[image] = *release_fence;
             }
             static const bool release_now = [] {
-                const char* env_value = std::getenv("EDEN_NX2_VDEC_EOS_RELEASE_NOW");
+                const char* env_value = Common::Switch::Get("EDEN_NX2_VDEC_EOS_RELEASE_NOW");
                 return env_value != nullptr && env_value[0] != '0';
             }();
             if (release_now && release_fence && m_stream_ended && m_inputs.Empty() &&
@@ -3733,7 +3734,7 @@ private:
 
     static bool PacingEnabled() {
         static const bool enabled = [] {
-            const char* value = std::getenv("EDEN_NX2_VDEC_PACE");
+            const char* value = Common::Switch::Get("EDEN_NX2_VDEC_PACE");
             return value == nullptr || value[0] != '0';
         }();
         return enabled;
@@ -4160,7 +4161,7 @@ private:
 
     void DumpFrame(const std::vector<u8>& bytes, const Nx2DecoderImageLayout& layout, u32 width,
                    u32 height) {
-        static const char* const directory = std::getenv("EDEN_NX2_VDEC_DUMP");
+        static const char* const directory = Common::Switch::Get("EDEN_NX2_VDEC_DUMP");
         if (directory == nullptr || (m_frames_out % 120) != 0) {
             return;
         }

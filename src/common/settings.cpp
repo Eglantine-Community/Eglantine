@@ -24,6 +24,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/time_zone.h"
 
 #if defined(__linux__ ) && defined(ARCHITECTURE_arm64)
@@ -247,12 +248,12 @@ NvnHleChoice ChooseNvnHle(const char* environment, GraphicsPath setting, bool sw
 }
 
 NvnHleChoice ResolveNvnHle() {
-    return ChooseNvnHle(std::getenv("EDEN_NX2_NVN_HLE"), values.graphics_path.GetValue(),
+    return ChooseNvnHle(Common::Switch::Get("EDEN_NX2_NVN_HLE"), values.graphics_path.GetValue(),
                         current_program_is_switch2);
 }
 
 bool EmulatedBindlessTable() {
-    const char* const environment = std::getenv("EDEN_NX2_BINDLESS_TABLE");
+    const char* const environment = Common::Switch::Get("EDEN_NX2_BINDLESS_TABLE");
     const bool enabled = environment == nullptr || environment[0] != '0';
     return enabled && current_program_is_switch2 && !ResolveNvnHle().hle;
 }

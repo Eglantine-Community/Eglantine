@@ -17,6 +17,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/arm/scarletnx/scarletnx_api.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
@@ -46,7 +47,7 @@ constexpr u64 CodeWindow(u64 pc) {
 }
 
 size_t ReadJitBudget() {
-    const auto budget = ParseScarletNxJitBudget(std::getenv("EDEN_SCARLETNX_JIT_BUDGET"));
+    const auto budget = ParseScarletNxJitBudget(Common::Switch::Get("EDEN_SCARLETNX_JIT_BUDGET"));
     if (!budget) {
         LOG_WARNING(Core_ARM, "Invalid EDEN_SCARLETNX_JIT_BUDGET (expected {}..{}); using {}",
                     ScarletNxDefaultJitBudget, ScarletNxMaxJitBudget, ScarletNxDefaultJitBudget);
@@ -532,7 +533,7 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
 
     m_recompiler = snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE);
     ASSERT(m_recompiler && "cannot create the recompiler");
-    const char* unit_cache = std::getenv("EDEN_SCARLETNX_UNIT_CACHE");
+    const char* unit_cache = Common::Switch::Get("EDEN_SCARLETNX_UNIT_CACHE");
     snx_recompiler_set_unit_cache(m_recompiler, unit_cache && std::string_view{unit_cache} == "1");
     snx_recompiler_set_jobs(m_recompiler, 2);
     snx_recompiler_set_hook_direct_calls(m_recompiler, 1);
@@ -544,15 +545,15 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
     constexpr bool inprocess_loader = true;
     constexpr bool file_backed_rx = false;
 #elif defined(__linux__) && defined(ARCHITECTURE_x86_64)
-    const char* loader = std::getenv("EDEN_SCARLETNX_INPROCESS_LOADER");
+    const char* loader = Common::Switch::Get("EDEN_SCARLETNX_INPROCESS_LOADER");
     const bool inprocess_loader = loader && std::string_view{loader} == "1";
     if (inprocess_loader) {
         snx_recompiler_set_inprocess_delta_loader(m_recompiler, 1);
-        const char* prune_helpers = std::getenv("EDEN_SCARLETNX_PRUNE_HELPERS");
+        const char* prune_helpers = Common::Switch::Get("EDEN_SCARLETNX_PRUNE_HELPERS");
         snx_recompiler_set_prune_rtlib(m_recompiler,
                                       !prune_helpers || std::string_view{prune_helpers} != "0");
     }
-    const char* backing = std::getenv("EDEN_SCARLETNX_FILE_RX");
+    const char* backing = Common::Switch::Get("EDEN_SCARLETNX_FILE_RX");
     const bool file_backed_rx = inprocess_loader && backing && std::string_view{backing} == "1";
     if (file_backed_rx) {
         snx_recompiler_set_file_backed_rx(m_recompiler, 1);
@@ -561,7 +562,7 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
     constexpr bool inprocess_loader = false;
     constexpr bool file_backed_rx = false;
 #endif
-    if (const char* value = std::getenv("EDEN_SCARLETNX_PROFILE");
+    if (const char* value = Common::Switch::Get("EDEN_SCARLETNX_PROFILE");
         value && std::string_view{value} == "1") {
         m_profile = std::make_unique<ScarletNxProfile>(m_compile_instruction_budget, inprocess_loader,
                                                        file_backed_rx);

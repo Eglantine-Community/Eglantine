@@ -17,6 +17,7 @@
 #include "common/logging.h"
 #include "common/nx2_sampler.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/debugger/det_log.h"
@@ -637,9 +638,9 @@ void WaitPresentDepth(Call& c, u64 seq) {
         std::scoped_lock lock{c.runtime.window_mutex};
         if (!c.runtime.present_depth_read) {
             c.runtime.present_depth_read = true;
-            const char* value = std::getenv("EDEN_NX2_MAX_FRAMES_IN_FLIGHT");
+            const char* value = Common::Switch::Get("EDEN_NX2_MAX_FRAMES_IN_FLIGHT");
             if (value == nullptr) {
-                value = std::getenv("EDEN_NX2_TRY_MAX_FRAMES_IN_FLIGHT");
+                value = Common::Switch::Get("EDEN_NX2_TRY_MAX_FRAMES_IN_FLIGHT");
             }
             const Kernel::KProcess* const process =
                 c.system ? c.system->ApplicationProcess() : nullptr;

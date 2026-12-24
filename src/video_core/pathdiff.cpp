@@ -18,6 +18,7 @@
 #include "common/fs/fs_paths.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "shader_recompiler/frontend/ampere/program_capture.h"
 
@@ -67,7 +68,7 @@ State& GetState() {
 }
 
 std::optional<Spec> SpecFromEnvironment() {
-    const char* text = std::getenv("EDEN_NX2_PATHDIFF");
+    const char* text = Common::Switch::Get("EDEN_NX2_PATHDIFF");
     if (text == nullptr || *text == '\0') {
         return std::nullopt;
     }
@@ -78,7 +79,7 @@ std::optional<Spec> SpecFromEnvironment() {
                      error.c_str());
         return std::nullopt;
     }
-    if (const char* chase = std::getenv("EDEN_NX2_PATHDIFF_CHASE")) {
+    if (const char* chase = Common::Switch::Get("EDEN_NX2_PATHDIFF_CHASE")) {
         if (const auto bytes = ParseDecimal(chase); bytes && *bytes <= (u64{1} << 24)) {
             spec->chase_bytes = static_cast<u32>(*bytes & ~u64{3});
         }
@@ -403,7 +404,7 @@ std::filesystem::path Write(const Capture& capture) {
         std::filesystem::path& dir = state.directories[static_cast<size_t>(capture.path)];
         if (dir.empty()) {
             std::filesystem::path root;
-            if (const char* override_dir = std::getenv("EDEN_NX2_PATHDIFF_DIR");
+            if (const char* override_dir = Common::Switch::Get("EDEN_NX2_PATHDIFF_DIR");
                 override_dir != nullptr && *override_dir != '\0') {
                 root = override_dir;
             } else {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/switches.h"
 
 namespace Shader::Ampere {
 
@@ -73,14 +74,14 @@ struct NativeAmpereView {
 };
 
 inline bool LowerExtended() {
-    const char* value = std::getenv("EDEN_NX2_LOWER_EXTENDED");
+    const char* value = Common::Switch::Get("EDEN_NX2_LOWER_EXTENDED");
     return value == nullptr || value[0] != '0';
 }
 
 [[nodiscard]] inline std::optional<std::string_view> ResolveTensorMode(
     const LoweringOptions& options) {
     static const std::optional<std::string> forced_mode = []() -> std::optional<std::string> {
-        const char* value = std::getenv("EDEN_NX2_TENSOR");
+        const char* value = Common::Switch::Get("EDEN_NX2_TENSOR");
         return value ? std::optional<std::string>{value} : std::nullopt;
     }();
     if (forced_mode) {
@@ -94,7 +95,7 @@ inline bool LowerExtended() {
 
 inline bool StrongGlobalFence() {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_STRONG_GLOBAL_FENCE");
+        const char* value = Common::Switch::Get("EDEN_NX2_STRONG_GLOBAL_FENCE");
         return value != nullptr && value[0] == '1';
     }();
     return enabled;

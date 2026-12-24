@@ -30,6 +30,7 @@
 
 #include "common/common_funcs.h"
 #include "common/game_ids.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/hle/kernel/k_process.h"
@@ -957,22 +958,15 @@ TEST_CASE("NVN bridge: HLE without a Vulkan backend installs nothing", "[nvn][br
 
 
 void SetEnvironment(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    if (*value == '\0') {
-        unsetenv(name);
-    } else {
-        setenv(name, value, 1);
-    }
-#endif
+    Common::Switch::Set(name, *value == '\0' ? std::nullopt
+                                             : std::optional<std::string_view>{value});
 }
 
 class SwitchGuard {
 public:
     SwitchGuard() {
         for (size_t i = 0; i < names.size(); ++i) {
-            if (const char* value = std::getenv(names[i])) {
+            if (const char* value = Common::Switch::Find(names[i])) {
                 saved[i] = value;
             }
         }
@@ -1147,7 +1141,7 @@ TEST_CASE("NVN HLE choice: the bridge configuration follows the setting", "[nvn]
 TEST_CASE("NVN bridge: output directory and call counting switches", "[nvn][bridge]") {
     const SwitchGuard switch_guard;
     const std::optional<std::string> saved = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_OUTPUT_DIR");
+        const char* value = Common::Switch::Get("EDEN_NX2_NVN_OUTPUT_DIR");
         return value != nullptr ? std::optional<std::string>{value} : std::nullopt;
     }();
     SetEnvironment("EDEN_NX2_NVN_OUTPUT_DIR", "some/where");

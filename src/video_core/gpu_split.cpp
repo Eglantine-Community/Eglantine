@@ -28,6 +28,7 @@
 
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "core/core.h"
 #include "video_core/engines/engine_interface.h"
@@ -139,7 +140,7 @@ bool GpuSplit::PayloadReleaseSynchronous(bool is_fence) {
 
 void GpuSplit::MaybeStart(Core::System& system_) {
     static const char mode = [] {
-        const char* value = std::getenv("EDEN_NX2_SPLIT");
+        const char* value = Common::Switch::Get("EDEN_NX2_SPLIT");
         return value != nullptr ? value[0] : '2';
     }();
     VideoCommon::Nx2Sampler::Sampler::MaybeStart();
@@ -160,14 +161,14 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         return;
     }
     system = &system_;
-    check_owner = std::getenv("EDEN_NX2_SPLIT_CHECK") != nullptr;
+    check_owner = Common::Switch::Get("EDEN_NX2_SPLIT_CHECK") != nullptr;
     ring = std::make_unique<u64[]>(RingWords);
     verify_repeats = Nx2Perf::Verify() && Nx2Perf::On(Nx2Perf::Opt::DrawBeginCoalesce);
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
     eager_publish = Nx2Perf::On(Nx2Perf::Opt::EagerPublish);
 #ifdef ARCHITECTURE_x86_64
-    const char* jit = std::getenv("EDEN_NX2_MME_JIT");
+    const char* jit = Common::Switch::Get("EDEN_NX2_MME_JIT");
     front_macros = mode == '2' && (jit == nullptr || jit[0] != '0');
 #endif
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",
@@ -670,7 +671,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         if (!engine->fast_maxwell3d) {
             if ((head & Direct) != 0) {
                 static const bool method_fast = [] {
-                    const char* value = std::getenv("EDEN_NX2_METHOD_FAST");
+                    const char* value = Common::Switch::Get("EDEN_NX2_METHOD_FAST");
                     return value == nullptr || value[0] != '0';
                 }();
                 Nx2Profile::Scope method_scope{Nx2Profile::Zone::Method};
@@ -793,7 +794,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     static constexpr bool short_spin = true;
     const u32 spin_limit = short_spin ? 256 : 8192;
     const u64* const ring_data = ring.get();
-    const char* const stats_env = std::getenv("EDEN_NX2_REPLAY_STATS");
+    const char* const stats_env = Common::Switch::Get("EDEN_NX2_REPLAY_STATS");
     const bool collect_stats = stats_env != nullptr && stats_env[0] == '1';
     struct ReplayStats {
         u64 entries{};

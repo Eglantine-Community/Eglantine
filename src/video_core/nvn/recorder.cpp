@@ -13,6 +13,7 @@
 #include <unordered_set>
 
 #include "common/scope_exit.h"
+#include "common/switches.h"
 #include "video_core/nvn/recorder_impl.h"
 #include "video_core/nvn/submit_hashes.h"
 #include "video_core/nvn_draw_probe.h"
@@ -150,7 +151,7 @@ IdSnapshot DescriptorTable::Snapshot() {
 
 Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_)
     : memory{memory_}, sink{sink_}, recorded_word_pool{[] {
-          const char* value = std::getenv("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
+          const char* value = Common::Switch::Get("EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS");
           return value == nullptr || std::string_view{value} != "0"
                      ? std::make_shared<RecordedWordPool>()
                      : nullptr;

@@ -38,6 +38,7 @@
 #include "common/host_memory.h"
 #include "common/memory_detect.h"
 #include "common/scope_exit.h"
+#include "common/switches.h"
 #include "common/thread_worker.h"
 #include "core/core.h"
 #include "core/det_mode.h"
@@ -462,20 +463,20 @@ size_t GetTotalPipelineWorkers() {
 }
 
 bool AsyncTranslationAllowed() {
-    const char* const value = std::getenv("EDEN_NX2_ASYNC_TRANSLATION");
+    const char* const value = Common::Switch::Get("EDEN_NX2_ASYNC_TRANSLATION");
     return value == nullptr || value[0] != '0';
 }
 
 bool ParallelStagesEnabled() {
     static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_PARALLEL_STAGES");
+        const char* const value = Common::Switch::Get("EDEN_NX2_PARALLEL_STAGES");
         return value == nullptr || value[0] != '0';
     }();
     return enabled;
 }
 
 std::chrono::microseconds MillisecondsFromEnv(const char* name, double default_ms) {
-    const char* const value = std::getenv(name);
+    const char* const value = Common::Switch::Find(name);
     const double ms = value != nullptr ? std::strtod(value, nullptr) : default_ms;
     return std::chrono::microseconds{ms > 0.0 ? static_cast<s64>(ms * 1000.0) : 0};
 }
@@ -583,12 +584,12 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         LOG_INFO(Render_Vulkan, "Graphics pipelines that share shaders link library parts");
     }
     build_budget = std::chrono::milliseconds{[] {
-        const char* const value = std::getenv("EDEN_NX2_SHADER_BUDGET_MS");
+        const char* const value = Common::Switch::Get("EDEN_NX2_SHADER_BUDGET_MS");
         return value != nullptr ? std::max(1, std::atoi(value)) : 24;
     }()};
     if (use_asynchronous_shaders && AsyncTranslationAllowed() &&
         !device.HasBrokenParallelShaderCompiling()) {
-        if (const char* const threads = std::getenv("EDEN_NX2_TRANSLATION_THREADS")) {
+        if (const char* const threads = Common::Switch::Get("EDEN_NX2_TRANSLATION_THREADS")) {
             num_translation_threads =
                 std::clamp<size_t>(static_cast<size_t>(std::strtoull(threads, nullptr, 10)), 1, 32);
         } else {
@@ -878,14 +879,14 @@ constexpr size_t MaxPipelinesWithoutUsedList = 3000;
 
 bool BackgroundPipelinesEnabled() {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_BACKGROUND_PIPELINES");
+        const char* value = Common::Switch::Get("EDEN_NX2_BACKGROUND_PIPELINES");
         return value == nullptr || value[0] != '0';
     }();
     return enabled;
 }
 
 size_t BackgroundPipelineThreads() {
-    if (const char* value = std::getenv("EDEN_NX2_BACKGROUND_PIPELINE_THREADS")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_BACKGROUND_PIPELINE_THREADS")) {
         return std::clamp<size_t>(static_cast<size_t>(std::strtoull(value, nullptr, 10)), 1, 16);
     }
     return std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 1, 6);
@@ -903,7 +904,7 @@ bool IsOwnPipelineCache(const std::filesystem::path& path, u32 version) {
 
 bool PreloadAllPipelines() {
     static const bool all = [] {
-        const char* value = std::getenv("EDEN_NX2_PRELOAD_ALL_PIPELINES");
+        const char* value = Common::Switch::Get("EDEN_NX2_PRELOAD_ALL_PIPELINES");
         return value != nullptr && value[0] == '1';
     }();
     return all;
@@ -1758,7 +1759,7 @@ void PipelineCache::QueueVulkanPipelineCacheFlush() {
 
 namespace {
 void ReportNewPipelineKey(const GraphicsPipelineCacheKey& key) {
-    static const bool enabled = std::getenv("EDEN_NX2_PIPELINE_DIFF") != nullptr;
+    static const bool enabled = Common::Switch::Get("EDEN_NX2_PIPELINE_DIFF") != nullptr;
     if (!enabled) {
         return;
     }
@@ -2489,7 +2490,7 @@ void PipelineCache::EndPipelineBuildsForCacheRead() {
 }
 
 void PipelineCache::StartShaderPrecache(u64 title_id) {
-    if (const char* const value = std::getenv("EDEN_NX2_COMPUTE_PRECACHE");
+    if (const char* const value = Common::Switch::Get("EDEN_NX2_COMPUTE_PRECACHE");
         value && std::string_view{value} == "0") {
         LOG_INFO(Render_Vulkan, "Shader precache: deferred until first use");
         return;
@@ -2699,7 +2700,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline,
     }
     if (maxwell3d->GetNativeMacroEngine().native_turing) {
         static const bool native_async = [] {
-            const char* value = std::getenv("EDEN_NX2_NATIVE_ASYNC");
+            const char* value = Common::Switch::Get("EDEN_NX2_NATIVE_ASYNC");
             return value == nullptr || value[0] != '0';
         }();
         const auto& regs = maxwell3d->regs;
@@ -3367,7 +3368,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             }
             ConvertLegacyToGeneric(program, runtime_info);
             if (mesh_emulation && program.stage == Shader::Stage::Mesh) {
-                if (const char* const dump{std::getenv("EDEN_NX2_MESH_EMULATION_DUMP")}) {
+                if (const char* const dump{Common::Switch::Get("EDEN_NX2_MESH_EMULATION_DUMP")}) {
                     const auto& vertex_code{mesh_emulation->vertex_spirv};
                     std::ofstream file{fmt::format("{}/{:016x}.vert.spv", dump, hash),
                                        std::ios::binary};
@@ -4055,7 +4056,7 @@ void PipelineCache::AdoptTranslatedGraphicsPipelines() {
         report.latency += translated.latency;
         report.max_latency = std::max(report.max_latency, translated.latency);
         static const bool check_reads = [] {
-            const char* const value = std::getenv("EDEN_NX2_CHECK_TEXTURE_READS");
+            const char* const value = Common::Switch::Get("EDEN_NX2_CHECK_TEXTURE_READS");
             return value != nullptr && value[0] == '1';
         }();
         if (check_reads) {

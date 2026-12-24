@@ -31,6 +31,7 @@
 #include "common/logging.h"
 #include "common/scm_rev.h"
 #include "common/scope_exit.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_process.h"
@@ -574,7 +575,7 @@ private:
 
 bool AllowAnyBuild() {
     static const bool any_build = [] {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_SAME_BUILD");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAVESTATE_SAME_BUILD");
         return value == nullptr || value[0] == '\0' || value[0] == '0';
     }();
     return any_build;

@@ -17,6 +17,7 @@
 #include "common/logging.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
@@ -231,7 +232,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
     options.title_id = title_id;
     options.game_build_id = build_id;
     const auto discovery = Discovery::PolicyForEnvironment(
-        !shader_refresh && Discovery::HasIdentity(title_id, build_id), std::getenv("EDEN_NX2_NVN_PORTABLE_DISCOVERY"));
+        !shader_refresh && Discovery::HasIdentity(title_id, build_id), Common::Switch::Get("EDEN_NX2_NVN_PORTABLE_DISCOVERY"));
     options.record_portable_discovery = discovery.record;
     options.read_portable_discovery = discovery.read;
     options.revision = Common::g_scm_rev;
@@ -256,7 +257,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
              options.sync_diet ? "one barrier (nvn_sync_diet)"
                                : "barrier plus the render passes' two external dependencies");
     options.driver_cache_file = Settings::values.use_vulkan_driver_pipeline_cache.GetValue();
-    const char* const own_dir = std::getenv("EDEN_NX2_NVN_CACHE_DIR");
+    const char* const own_dir = Common::Switch::Get("EDEN_NX2_NVN_CACHE_DIR");
     const bool isolated_cache = own_dir != nullptr && *own_dir != '\0';
     const auto shader_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
     const auto title_dir = shader_dir / fmt::format("{:016x}", title_id);

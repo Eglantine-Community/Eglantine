@@ -14,6 +14,7 @@
 #include <catch2/catch_session.hpp>
 
 #include "common/fs/path_util.h"
+#include "common/switches.h"
 #include "tests/temp_path.h"
 
 namespace {
@@ -51,11 +52,7 @@ public:
             }
             Common::FS::SetEdenPath(Common::FS::EdenPath::ShaderDir, path);
             if (Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir) != path) return false;
-#ifdef _WIN32
-            if (_putenv_s("EDEN_NX2_NVN_CACHE_DIR", "") != 0) return false;
-#else
-            if (unsetenv("EDEN_NX2_NVN_CACHE_DIR") != 0) return false;
-#endif
+            Common::Switch::Set("EDEN_NX2_NVN_CACHE_DIR", std::nullopt);
             return true;
         }
         return false;
@@ -92,6 +89,9 @@ private:
 
 int main(int argc, char* argv[]) {
     try {
+        if (!Common::Switch::TakeArguments(argc, argv)) {
+            return 1;
+        }
         TestShaderCache cache;
         if (!cache.Create()) {
             std::cerr << "Cannot create isolated test shader cache\n";

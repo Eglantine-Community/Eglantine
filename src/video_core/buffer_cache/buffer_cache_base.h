@@ -36,6 +36,7 @@
 #include "common/settings.h"
 #include "common/slot_vector.h"
 #include "common/spin_recursive_mutex.h"
+#include "common/switches.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/buffer_cache/buffer_dependency_trace.h"
@@ -912,7 +913,7 @@ private:
 
     bool AsyncBufferDownloads() const {
         static const int forced = [] {
-            const char* value = std::getenv("EDEN_NX2_BUFFER_DOWNLOADS");
+            const char* value = Common::Switch::Get("EDEN_NX2_BUFFER_DOWNLOADS");
             return value == nullptr ? -1 : (value[0] == '0' ? 0 : 1);
         }();
         if (forced >= 0) {
@@ -923,7 +924,7 @@ private:
 
     static u64 SmallDownloadLimit() {
         static const u64 limit = [] {
-            const char* value = std::getenv("EDEN_NX2_DOWNLOAD_SMALL");
+            const char* value = Common::Switch::Get("EDEN_NX2_DOWNLOAD_SMALL");
             return value != nullptr ? std::strtoull(value, nullptr, 0) : u64{0};
         }();
         return limit;
@@ -1070,7 +1071,7 @@ private:
     };
     std::mutex nx2_list_mutex;
     std::optional<ListWriterTrace> nx2_writer_trace = []() -> std::optional<ListWriterTrace> {
-        const char* value = std::getenv("EDEN_NX2_WRITER_DEPS");
+        const char* value = Common::Switch::Get("EDEN_NX2_WRITER_DEPS");
         if (value != nullptr && value[0] == '1') {
             return std::optional<ListWriterTrace>{std::in_place};
         }
@@ -1078,14 +1079,14 @@ private:
     }();
     std::optional<BufferDependencyTrace> nx2_buffer_deps = []()
         -> std::optional<BufferDependencyTrace> {
-        const char* value = std::getenv("EDEN_NX2_BUFFER_DEPS");
+        const char* value = Common::Switch::Get("EDEN_NX2_BUFFER_DEPS");
         if (value != nullptr && value[0] == '1') {
             return std::optional<BufferDependencyTrace>{std::in_place};
         }
         return std::nullopt;
     }();
     const bool nx2_list_copy_log = [] {
-        const char* value = std::getenv("EDEN_NX2_LIST_COPY_LOG");
+        const char* value = Common::Switch::Get("EDEN_NX2_LIST_COPY_LOG");
         return value != nullptr && value[0] == '1';
     }();
     static constexpr bool nx2_list_copy_demand = true;

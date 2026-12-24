@@ -47,6 +47,7 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/nx2_profile.h"
 
 #if defined(__clang__) && defined(NDEBUG)
@@ -803,7 +804,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
     enum class ReuseMode { Off, On, Verify };
     static const ReuseMode reuse_mode = [] {
-        const char* value = std::getenv("EDEN_NX2_SAMPLED_BINDINGS");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAMPLED_BINDINGS");
         if (value && std::string_view{value} == "verify") {
             return ReuseMode::Verify;
         }

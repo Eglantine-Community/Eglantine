@@ -26,6 +26,7 @@
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/perf_stats.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/nvn_types.h"
@@ -2358,7 +2359,7 @@ std::optional<u64> GuestSignatureOf(Context::Impl& impl, const Storage& s) {
 
 bool LegacyFirstUpload() {
     static const bool legacy = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_LEGACY_FIRST_UPLOAD");
+        const char* value = Common::Switch::Get("EDEN_NX2_NVN_LEGACY_FIRST_UPLOAD");
         const bool on = value != nullptr && *value != 0 && value[0] != '0';
         if (on) {
             LOG_INFO(Render_Vulkan, "[nvn] EDEN_NX2_NVN_LEGACY_FIRST_UPLOAD: overlapping GPU "
@@ -8226,17 +8227,17 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     };
     static const CaptureSchedule schedule = [] {
         CaptureSchedule result;
-        if (const char* every = std::getenv("EDEN_NX2_FRAME_CAPTURE_EVERY"); every != nullptr) {
+        if (const char* every = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE_EVERY"); every != nullptr) {
             result.every = (std::max)(u64{1}, static_cast<u64>(std::strtoull(every, nullptr, 10)));
         }
-        if (const char* range = std::getenv("EDEN_NX2_FRAME_CAPTURE_RANGE"); range != nullptr) {
+        if (const char* range = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE_RANGE"); range != nullptr) {
             char* end = nullptr;
             result.first = std::strtoull(range, &end, 10);
             if (end != nullptr && *end == '-') {
                 result.last = std::strtoull(end + 1, nullptr, 10);
             }
         }
-        if (const char* skips = std::getenv("EDEN_NX2_FRAME_CAPTURE_SKIPS"); skips != nullptr) {
+        if (const char* skips = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE_SKIPS"); skips != nullptr) {
             result.skip_frames = std::strtoull(skips, nullptr, 10);
         }
         return result;

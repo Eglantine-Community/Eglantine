@@ -23,6 +23,7 @@
 #include "common/game_ids.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/exception.h"
 #include "core/core.h"
 #include "video_core/gpu_split.h"
@@ -54,7 +55,7 @@ KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
     : memory_manager{memory_manager_}
     , upload_state{memory_manager, regs.upload}
 {
-    if (std::getenv("EDEN_NX2_QMD_TRACE")) {
+    if (Common::Switch::Get("EDEN_NX2_QMD_TRACE")) {
         native_qmd.trace = [this](std::string_view event, u64 address, s32 value) {
             LOG_INFO(HW_GPU, "QMD trace {} {:#x} {} (engine {} as {})", event, address, value,
                      fmt::ptr(this), memory_manager.GetID());
@@ -76,7 +77,7 @@ KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
                              static_cast<u32>(KEPLER_COMPUTE_REG_INDEX(data_upload))}) {
         native_plain_methods[method] = false;
     }
-    if (std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr) {
+    if (Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr) {
         native_plain_methods[0x5a] = false;
         for (u32 method = 0xc6; method <= 0x108; ++method) {
             native_plain_methods[method] = false;
@@ -170,7 +171,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         native_executing_macro_logged = native_executing_macro;
         native_executing_macro.reset();
         static const u32 watch = [] {
-            const char* value = std::getenv("EDEN_NX2_SEM_WATCH");
+            const char* value = Common::Switch::Get("EDEN_NX2_SEM_WATCH");
             return value ? static_cast<u32>(std::strtoull(value, nullptr, 16)) : 0U;
         }();
         const bool watched = watch != 0 && std::ranges::any_of(native_parameters,
@@ -179,7 +180,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             LOG_INFO(HW_GPU, "Semaphore watch: compute macro start={:#x} parameters={:08x}",
                      native_macro_positions[entry], fmt::join(native_parameters, ","));
         }
-        if (static const bool mme_dump = std::getenv("EDEN_NX2_MME_DUMP") != nullptr; mme_dump) {
+        if (static const bool mme_dump = Common::Switch::Get("EDEN_NX2_MME_DUMP") != nullptr; mme_dump) {
             if (!native_mme_dumped && native_macro_positions[entry] == 0xda) {
                 native_mme_dumped = true;
                 std::ofstream dump(fmt::format("native-compute-mme-{}.bin", fmt::ptr(this)),
@@ -196,7 +197,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         const u32 start = native_macro_positions[entry];
         const auto emit = [&](u32 address, u32 value) {
             static u32 diagnostic_writes{};
-            static const bool log_emits = std::getenv("EDEN_NX2_SEM_WATCH_EMITS") != nullptr;
+            static const bool log_emits = Common::Switch::Get("EDEN_NX2_SEM_WATCH_EMITS") != nullptr;
             if (watched && log_emits) LOG_INFO(HW_GPU, "Semaphore watch: compute macro emit {:#x} = {:#x}", address, value);
             if (diagnostic_writes++ < 4096) LOG_DEBUG(HW_GPU, "Native compute MME emit method={:#x}, value={:#x}", address, value);
             if (address >= 0xe00) return false;
@@ -206,7 +207,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         };
 #ifdef ARCHITECTURE_x86_64
         static const bool use_jit = [] {
-            const char* value = std::getenv("EDEN_NX2_MME_JIT");
+            const char* value = Common::Switch::Get("EDEN_NX2_MME_JIT");
             return value == nullptr || value[0] != '0';
         }();
         if (use_jit && !watched) {
@@ -230,7 +231,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
 #endif
         static const bool use_memo = [] {
-            const char* value = std::getenv("EDEN_NX2_MME_MEMO");
+            const char* value = Common::Switch::Get("EDEN_NX2_MME_MEMO");
             return value == nullptr || value[0] != '0';
         }();
         auto& memo = native_macro->native_memo;
@@ -268,7 +269,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             memo.Store(start, native_memo_parameters, interpreter.data_ram_reads,
                        interpreter.data_ram_writes, native_macro->native_writes);
         }
-        if (static const bool mme_dump = std::getenv("EDEN_NX2_MME_DUMP") != nullptr;
+        if (static const bool mme_dump = Common::Switch::Get("EDEN_NX2_MME_DUMP") != nullptr;
             mme_dump && (*native_macro->native_interpreter.active_dram)[0x27] != dram0_before) {
             LOG_INFO(HW_GPU, "MME data RAM[0x27] {:#x} -> {:#x} by engine {} macro start={:#x}",
                      dram0_before, (*native_macro->native_interpreter.active_dram)[0x27], fmt::ptr(this),
@@ -276,7 +277,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
         if (!result.success) {
             native_macro->native_execution_failed = true;
-            if (static const bool diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
+            if (static const bool diagnostics = Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
                 diagnostics) {
                 std::ofstream dump("native-compute-mme.bin", std::ios::binary);
                 dump.write(reinterpret_cast<const char*>(native_macro->native_code.data()), sizeof(native_macro->native_code));
@@ -305,7 +306,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         LOG_DEBUG(HW_GPU, "Native inline QMD: address={:#x}, program={:#x}, control={:#x}, grid={}/{}/{}",
             address, program, control, native_registers[0xc8 + 12],
             native_registers[0xc8 + 13] & 0xffff, native_registers[0xc8 + 14] & 0xffff);
-        if (static const bool diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
+        if (static const bool diagnostics = Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
             diagnostics) {
             std::ofstream dump("native-inline-qmd.bin", std::ios::binary);
             dump.write(reinterpret_cast<const char*>(native_registers.data() + 0xc8), 256);
@@ -355,7 +356,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
         if (method == 0xae || (method == 0xaf && !(argument & 2)) ||
             (method == 0xb0 && ((argument & 15) == 0 || (argument & 15) == 1))) return true;
-        static const bool qmd_diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
+        static const bool qmd_diagnostics = Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
         if ((argument & 15) == 12 && qmd_diagnostics) {
             static u32 captured{};
             if (captured++ == 0 && memory_manager.IsFullyMappedRange(qmd_address, 256)) {
@@ -408,7 +409,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                             Tegra::Nx2SemaphoreWaiters::Get().OnWrite(*device, value);
                         }
                         static const u64 watch = [] {
-                            const char* text = std::getenv("EDEN_NX2_SEM_WATCH");
+                            const char* text = Common::Switch::Get("EDEN_NX2_SEM_WATCH");
                             return text ? u64{std::strtoull(text, nullptr, 16)} : u64{};
                         }();
                         if (watch != 0 && (address & ~u64{0xf}) == watch) {
@@ -434,7 +435,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                     });
                 } else {
                     static const u64 watch = [] {
-                        const char* text = std::getenv("EDEN_NX2_SEM_WATCH");
+                        const char* text = Common::Switch::Get("EDEN_NX2_SEM_WATCH");
                         return text ? u64{std::strtoull(text, nullptr, 16)} : u64{};
                     }();
                     if (watch != 0 && (address & ~u64{0xf}) == (watch & ~u64{0xf})) {
@@ -672,7 +673,7 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
         dlss_chain.pending.insert(program);
     }
     static const bool network_replace = [] {
-        const char* value = std::getenv("EDEN_NX2_UPSCALE_REPLACE");
+        const char* value = Common::Switch::Get("EDEN_NX2_UPSCALE_REPLACE");
         return value == nullptr || std::string_view{value} != "0";
     }();
     if (network_replace && !dlss_chain.active &&
@@ -890,7 +891,7 @@ bool IsDlssFormatPair(const Texture::TICEntry& input, const Texture::TICEntry& o
 
 VideoCore::GameDlssReason KeplerCompute::GameDlssBlocker() const {
     using VideoCore::GameDlssReason;
-    static const bool forced_replacement = std::getenv("EDEN_NX2_DLSS_REPLACEMENT") != nullptr;
+    static const bool forced_replacement = Common::Switch::Get("EDEN_NX2_DLSS_REPLACEMENT") != nullptr;
     if (forced_replacement || IsXenobladeDlss()) {
         return GameDlssReason::TurnedOff;
     }
@@ -1085,7 +1086,7 @@ bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 sh
     }
     const bool dlss = rasterizer->UsesNvidiaDlss();
     static const bool copy_aa = [] {
-        const char* env = std::getenv("EDEN_NX2_OOT_AA");
+        const char* env = Common::Switch::Get("EDEN_NX2_OOT_AA");
         return env != nullptr && env[0] == '0';
     }();
     if (program_id != Common::GameIds::OcarinaOfTimeProgramId || (!input_pass && !output_pass) ||
@@ -1562,7 +1563,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         .src_y1 = src_rect[3],
     };
     static const u32 sample_at = [] {
-        const char* value = std::getenv("EDEN_NX2_SAMPLE_AT");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAMPLE_AT");
         return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : ~0U;
     }();
     if (static u32 sampled{}; sample_at != ~0U && sampled++ == sample_at) {
@@ -1610,19 +1611,19 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         source.format = RTFormat::B10G11R11_FLOAT;
     }
     if (static const u64 override_source = [] {
-            const char* value = std::getenv("EDEN_NX2_UPSCALE_SOURCE");
+            const char* value = Common::Switch::Get("EDEN_NX2_UPSCALE_SOURCE");
             return value ? std::strtoull(value, nullptr, 16) : 0ULL;
         }();
         override_source != 0) {
         source.addr_upper = static_cast<u32>(override_source >> 32);
         source.addr_lower = static_cast<u32>(override_source);
-        if (const char* value = std::getenv("EDEN_NX2_UPSCALE_SOURCE_FORMAT")) {
+        if (const char* value = Common::Switch::Get("EDEN_NX2_UPSCALE_SOURCE_FORMAT")) {
             source.format = static_cast<RTFormat>(std::strtoul(value, nullptr, 16));
         }
     }
     const auto upscale_temporally = [&] {
         static const bool enabled = [] {
-            const char* value = std::getenv("EDEN_NX2_TEMPORAL_UPSCALE");
+            const char* value = Common::Switch::Get("EDEN_NX2_TEMPORAL_UPSCALE");
             return value == nullptr || std::string_view{value} != "0";
         }();
         if (!fortunes_weave || !enabled || !dlss_motion_vectors ||
@@ -1663,7 +1664,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                  changes);
     }
     static const u32 trace_at = [] {
-        const char* value = std::getenv("EDEN_NX2_TRACE_AFTER_UPSCALE");
+        const char* value = Common::Switch::Get("EDEN_NX2_TRACE_AFTER_UPSCALE");
         return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 30U;
     }();
     if (static u32 count{}; ++count == trace_at) g_nx2_trace_draws_after_upscale = 40;
@@ -1699,7 +1700,7 @@ bool KeplerCompute::ReadConstBufferWords(u32 slot, std::vector<u32>& words) cons
 namespace {
 bool PhotoUpscaleEnabled() {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_PHOTO_UPSCALE");
+        const char* value = Common::Switch::Get("EDEN_NX2_PHOTO_UPSCALE");
         return value == nullptr || value[0] != '0';
     }();
     return enabled;

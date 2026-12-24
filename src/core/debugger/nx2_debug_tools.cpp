@@ -26,6 +26,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/stb.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/debugger/nx2_debug_server.h"
 #include "core/debugger/nx2_debug_tools.h"
@@ -85,7 +86,7 @@ struct ToolState {
                     .count()};
     std::string log_filter{Settings::values.log_filter.GetValue()};
     bool write_enabled{[] {
-        const char* const value = std::getenv("EDEN_NX2_DEBUG_WRITE");
+        const char* const value = Common::Switch::Get("EDEN_NX2_DEBUG_WRITE");
         return value != nullptr && std::string_view{value} == "1";
     }()};
     u64 captures{};
@@ -1475,7 +1476,7 @@ Service::~Service() {
 }
 
 std::unique_ptr<Service> MaybeStartService(System& system, std::string title, u64 program_id) {
-    const char* const text = std::getenv("EDEN_NX2_DEBUG_SERVER");
+    const char* const text = Common::Switch::Get("EDEN_NX2_DEBUG_SERVER");
     std::optional<Endpoint> endpoint;
     if (text != nullptr && *text != '\0') {
         std::string error;
@@ -1490,7 +1491,7 @@ std::unique_ptr<Service> MaybeStartService(System& system, std::string title, u6
         return nullptr;
     }
     try {
-        const char* const directory = std::getenv("EDEN_NX2_DEBUG_DIR");
+        const char* const directory = Common::Switch::Get("EDEN_NX2_DEBUG_DIR");
         auto dump_directory =
             directory != nullptr && *directory != '\0'
                 ? std::filesystem::path{directory}

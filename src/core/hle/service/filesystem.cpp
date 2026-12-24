@@ -26,6 +26,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/string_util.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/crypto/sha_util.h"
 #include "core/det_mode.h"
@@ -1239,7 +1240,7 @@ Result IStorage::Read(
     R_UNLESS(offset >= 0, FileSys::ResultInvalidOffset);
 
     static const s64 override_mbps = [] {
-        const char* value = std::getenv("EDEN_NX2_FS_READ_MBPS");
+        const char* value = Common::Switch::Get("EDEN_NX2_FS_READ_MBPS");
         return value ? static_cast<s64>(std::strtoll(value, nullptr, 10)) : s64{-1};
     }();
     const Kernel::KProcess* const process = system.ApplicationProcess();
@@ -1260,7 +1261,7 @@ Result IStorage::Read(
 
     const auto returned = backend->Read(out_bytes.data(), length, offset);
     static const s64 trace_size = [] {
-        const char* value = std::getenv("EDEN_FS_TRACE_READ_SIZE");
+        const char* value = Common::Switch::Get("EDEN_FS_TRACE_READ_SIZE");
         return value != nullptr ? std::strtoll(value, nullptr, 10) : s64{0};
     }();
     if (trace_size > 0) {

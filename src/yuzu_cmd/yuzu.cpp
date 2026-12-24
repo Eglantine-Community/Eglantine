@@ -48,6 +48,7 @@
 #include "common/scm_rev.h"
 #include "common/settings.h"
 #include "common/string_util.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
@@ -110,7 +111,7 @@ static void PrintCodeAddress(const char* label, const void* address) {
 
 static LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* exception) {
     static std::atomic<bool> written{};
-    const char* directory = std::getenv("EDEN_NX2_CRASH_DUMP");
+    const char* directory = Common::Switch::Get("EDEN_NX2_CRASH_DUMP");
     if (directory == nullptr || written.exchange(true)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
@@ -597,7 +598,9 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
 #endif
-    Nx2Sampler::StartFromEnvironment();
+    if (!Common::Switch::ApplyArguments(argc, argv)) {
+        return SDL_APP_FAILURE;
+    }
     SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "240");
     SdlState* state = new SdlState();
     *appstate = state;
@@ -640,6 +643,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #endif
     SdlConfig config{lp.config_path};
     FollowMovedLegacyPaths(config);
+    Nx2Sampler::StartFromSwitches();
     Common::ConfigureDriverShaderCache(Settings::values.private_driver_shader_cache.GetValue(),
                                        Settings::values.driver_shader_cache_size.GetValue());
     Common::CreateDriverShaderCacheFolder();
@@ -703,7 +707,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     Service::AM::FrontendAppletParameters load_parameters{
         .applet_id = Service::AM::AppletId::Application,
     };
-    const char* const handoff_env = std::getenv("EDEN_CLI_RESTART_HANDOFF");
+    const char* const handoff_env = Common::Switch::Get("EDEN_CLI_RESTART_HANDOFF");
     const bool restarted = handoff_env != nullptr && handoff_env[0] != '\0';
     if (restarted) {
         auto handoff = ReadRestartHandoff();
@@ -720,7 +724,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         LOG_INFO(Frontend, "Restarted by the game: program index {}, {} user channel entries",
                  handoff->program_index, state->system.GetUserChannel().size());
     }
-    if (const char* load_state = std::getenv("EDEN_NX2_SAVESTATE_LOAD"); restarted &&
+    if (const char* load_state = Common::Switch::Get("EDEN_NX2_SAVESTATE_LOAD"); restarted &&
         load_state != nullptr && load_state[0] != '\0') {
         LOG_INFO(Frontend, "Restarted by the game: EDEN_NX2_SAVESTATE_LOAD applied to the first "
                            "launch only and is ignored");
@@ -864,7 +868,7 @@ double Nx2KeyClockSeconds();
 
 static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
     static const std::filesystem::path file = [] {
-        const char* dir = std::getenv("EDEN_NX2_DIAG_DIR");
+        const char* dir = Common::Switch::Get("EDEN_NX2_DIAG_DIR");
         return dir && *dir ? std::filesystem::path{dir} / "keys.txt" : std::filesystem::path{};
     }();
     if (file.empty()) {
@@ -952,7 +956,7 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
             }
             return event;
         };
-        if (const char* text = std::getenv("EDEN_NX2_KEY_SCRIPT")) {
+        if (const char* text = Common::Switch::Get("EDEN_NX2_KEY_SCRIPT")) {
             std::string list{text};
             if (!list.empty() && list[0] == '@') {
                 std::ifstream file{list.substr(1)};
@@ -1010,7 +1014,7 @@ struct SaveStateRewindPlan {
 
 static const std::optional<SaveStateRewindPlan>& GetSaveStateRewindPlan() {
     static const auto plan = []() -> std::optional<SaveStateRewindPlan> {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_REWIND");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAVESTATE_REWIND");
         if (value == nullptr || value[0] == '\0') {
             return std::nullopt;
         }
@@ -1035,7 +1039,7 @@ static const std::optional<SaveStateRewindPlan>& GetSaveStateRewindPlan() {
 
 static u64 GetSaveStateRetryEvery() {
     static const u64 retry_every = []() -> u64 {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_RETRY");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAVESTATE_RETRY");
         if (value == nullptr || value[0] == '\0') {
             return 0;
         }
@@ -1112,7 +1116,7 @@ static void RunThreadDump(Core::System& system) {
     static const auto start = std::chrono::steady_clock::now();
     static std::vector<double> times = [] {
         std::vector<double> out;
-        if (const char* value = std::getenv("EDEN_NX2_SS_THREAD_DUMP")) {
+        if (const char* value = Common::Switch::Get("EDEN_NX2_SS_THREAD_DUMP")) {
             std::string text{value};
             size_t pos = 0;
             while (pos < text.size()) {
@@ -1174,7 +1178,7 @@ static void RunSaveStateTest(Core::System& system) {
     }
     static bool done = false;
     static const auto request = []() -> std::optional<std::pair<u64, std::string>> {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_TEST");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAVESTATE_TEST");
         if (value == nullptr || value[0] == '\0') {
             return std::nullopt;
         }

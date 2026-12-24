@@ -32,6 +32,7 @@
 #include <QVBoxLayout>
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/hardware_properties.h"
 #include "yuzu/configuration/configure_performance.h"
@@ -362,7 +363,7 @@ VendorPage::VendorPage(Platform platform_, State& state_,
     for (const Feature& feature : FeaturesFor(platform_)) {
         const Verdict verdict = feature.check(context);
         const bool unsupported = !verdict.unsupported.isEmpty();
-        const bool from_environment = std::getenv(feature.name) != nullptr;
+        const bool from_command_line = Common::Switch::FromCommandLine(feature.name);
         Row row;
         row.line = Line(feature);
         row.title = TranslatePerformance(feature.title);
@@ -374,9 +375,9 @@ VendorPage::VendorPage(Platform platform_, State& state_,
         } else if (!verdict.note.isEmpty()) {
             details.append(QStringLiteral("? ") + verdict.note);
         }
-        if (from_environment) {
+        if (from_command_line) {
             details.append(TranslatePerformance(
-                               "? %1 is already set in the environment, which overrides this "
+                               "ⓘ %1 is set with --set for this run, which overrides this "
                                "file.")
                                .arg(QString::fromLatin1(feature.name)));
         }
@@ -391,15 +392,15 @@ VendorPage::VendorPage(Platform platform_, State& state_,
         if (unsupported) {
             row.status = TranslatePerformance("? Unsupported");
             warn = true;
-        } else if (from_environment) {
-            row.status = TranslatePerformance("? Set by environment");
+        } else if (from_command_line) {
+            row.status = TranslatePerformance("? Set by --set");
             warn = true;
         } else if (feature.recommended) {
             row.status = TranslatePerformance("Recommended");
         } else {
             row.status = TranslatePerformance("Optional");
         }
-        if (!unsupported && !from_environment && !verdict.note.isEmpty()) {
+        if (!unsupported && !from_command_line && !verdict.note.isEmpty()) {
             row.status += QStringLiteral(" ?");
         }
         row.warn = warn;

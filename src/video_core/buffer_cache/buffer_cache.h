@@ -22,6 +22,7 @@
 #include <fmt/ranges.h>
 
 #include "common/range_sets.inc"
+#include "common/switches.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/download_coalesce.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
@@ -220,7 +221,7 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu
         if (keep_page_gpu_data && VideoCommon::GpuSplit::OwnsScheduler() &&
             gpu_modified_ranges.Intersects(page_begin, page_end - page_begin)) {
             static const int forced = [] {
-                const char* value = std::getenv("EDEN_NX2_INLINE_PAGE_WRITES");
+                const char* value = Common::Switch::Get("EDEN_NX2_INLINE_PAGE_WRITES");
                 return value == nullptr ? -1 : (value[0] == '0' ? 0 : 1);
             }();
             const bool inline_writes =
@@ -296,7 +297,7 @@ std::optional<VideoCore::RasterizerDownloadArea> BufferCache<P>::GetFlushArea(DA
     area->preemtive = !IsRegionGpuModified(device_addr_start_aligned,
                                            device_addr_end_aligned - device_addr_start_aligned);
     static const std::optional<bool> forced_preflush = []() -> std::optional<bool> {
-        const char* value = std::getenv("EDEN_NX2_PREFLUSH");
+        const char* value = Common::Switch::Get("EDEN_NX2_PREFLUSH");
         if (value != nullptr) {
             return value[0] != '0';
         }
@@ -1609,12 +1610,12 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         return uniform_buffer_alignment > 1 && (offset % uniform_buffer_alignment) != 0;
     }();
     static const char bank_mode = [] {
-        const char* v = std::getenv("EDEN_NX2_BANK_REUPLOAD");
+        const char* v = Common::Switch::Get("EDEN_NX2_BANK_REUPLOAD");
         return v != nullptr ? v[0] : '1';
     }();
     if constexpr (requires { runtime.CanImportHostMemory(); }) {
         static const bool import_start = [this] {
-            const char* const value = std::getenv("EDEN_NX2_HOST_IMPORT");
+            const char* const value = Common::Switch::Get("EDEN_NX2_HOST_IMPORT");
             if (value != nullptr) {
                 return value[0] == '1';
             }
@@ -2712,7 +2713,7 @@ auto BufferCache<P>::Nx2ReadListCopy(DAddr device_addr, std::span<u8> out, bool 
         }
         Nx2ListPage& entry = it->second;
         if (entry.draw_written) {
-            static const bool always_drain = std::getenv("EDEN_NX2_CMDPAGE_DRAIN") != nullptr;
+            static const bool always_drain = Common::Switch::Get("EDEN_NX2_CMDPAGE_DRAIN") != nullptr;
             if (always_drain) {
                 return Nx2ListRead::Unknown;
             }

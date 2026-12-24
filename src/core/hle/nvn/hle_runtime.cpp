@@ -23,6 +23,7 @@
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread_worker.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -55,7 +56,7 @@ public:
 };
 
 bool DiagnosticEnabled(const char* name) {
-    const char* value = std::getenv(name);
+    const char* value = Common::Switch::Find(name);
     return value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0;
 }
 
@@ -362,7 +363,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
     LOG_INFO(Core, "[nvn] batching command-list copies at submit");
     {
         using VideoCommon::Nvn::UniformSnapshotMode;
-        const char* const value = std::getenv("EDEN_NX2_NVN_UBO_SNAPSHOT");
+        const char* const value = Common::Switch::Get("EDEN_NX2_NVN_UBO_SNAPSHOT");
         const bool forced = value != nullptr && *value != '\0';
         const u64 title = system.GetApplicationProcessProgramID();
         const char* default_reason = "default";
@@ -387,7 +388,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
                         : default_reason);
     }
     {
-        const char* const value = std::getenv("EDEN_NX2_NVN_SYNTH_LIST_MIB");
+        const char* const value = Common::Switch::Get("EDEN_NX2_NVN_SYNTH_LIST_MIB");
         const u64 mib = value != nullptr ? std::strtoull(value, nullptr, 10) : 0;
         synth_list_cap_mib.store(mib);
         if (mib != 0) {
@@ -514,7 +515,7 @@ void Runtime::Release() {
 
 void Runtime::HeartbeatLoop(std::stop_token token) {
     u64 last_presents = ~0ull;
-    const char* const memory_log_value = std::getenv("EDEN_NX2_NVN_MEMORY_LOG");
+    const char* const memory_log_value = Common::Switch::Get("EDEN_NX2_NVN_MEMORY_LOG");
     const bool memory_log = memory_log_value == nullptr || std::strcmp(memory_log_value, "0") != 0;
     const bool report_holders = DiagnosticEnabled("EDEN_NX2_NVN_MEMORY_LOG") ||
                                 DiagnosticEnabled("EDEN_NX2_NVN_STORAGE_CENSUS");

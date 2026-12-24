@@ -25,6 +25,7 @@
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
@@ -1321,7 +1322,7 @@ void Context::Impl::FlushedRuns(Pool& pool, u64 begin, u64 size,
 
 bool Context::Impl::SparseShareEnabled() {
     if (!sparse_share_enabled) {
-        const char* value = std::getenv("EDEN_NX2_NVN_SPARSE_SHARE");
+        const char* value = Common::Switch::Get("EDEN_NX2_NVN_SPARSE_SHARE");
         const char forced = value == nullptr ? '\0' : value[0];
         const bool wanted = forced == '1' || (forced != '0' && mario_kart_world);
         const bool supported = device.IsSparseResidencyAliasedSupported();

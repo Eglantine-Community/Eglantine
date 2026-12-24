@@ -75,6 +75,7 @@
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 
 #if defined(__ANDROID__) && __ANDROID_API__ < 30
 #include <sys/syscall.h>
@@ -836,20 +837,23 @@ void HostMemory::Protect(size_t virtual_offset, size_t length, MemoryPermission 
 }
 
 namespace {
-std::atomic<int> g_cold_hint_override{[] {
-    const char* const value = std::getenv("EDEN_NX2_COLD_HINT");
-    if (value == nullptr || value[0] == '\0') {
-        return -1;
-    }
-    const std::string_view mode{value};
-    if (mode == "0" || mode == "off") {
-        return static_cast<int>(Settings::ColdHintMode::Off);
-    }
-    if (mode == "low" || mode == "2") {
-        return static_cast<int>(Settings::ColdHintMode::WhenRamIsLow);
-    }
-    return static_cast<int>(Settings::ColdHintMode::Always);
-}()};
+std::atomic<int> g_cold_hint_override{-1};
+const Common::Switch::Latch g_cold_hint_override_latch{[] {
+    g_cold_hint_override.store([] {
+        const char* const value = Common::Switch::Get("EDEN_NX2_COLD_HINT");
+        if (value == nullptr || value[0] == '\0') {
+            return -1;
+        }
+        const std::string_view mode{value};
+        if (mode == "0" || mode == "off") {
+            return static_cast<int>(Settings::ColdHintMode::Off);
+        }
+        if (mode == "low" || mode == "2") {
+            return static_cast<int>(Settings::ColdHintMode::WhenRamIsLow);
+        }
+        return static_cast<int>(Settings::ColdHintMode::Always);
+    }());
+}};
 
 const char* ColdHintModeName(Settings::ColdHintMode mode) {
     switch (mode) {
@@ -1106,7 +1110,7 @@ void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 f
     }
 #ifdef __linux__
     static const bool punch = [] {
-        const char* value = std::getenv("EDEN_PUNCH_HOLE");
+        const char* value = Common::Switch::Get("EDEN_PUNCH_HOLE");
         return value == nullptr || value[0] != '0';
     }();
 #endif

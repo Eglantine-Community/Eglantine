@@ -11,6 +11,7 @@
 #include <cstring>
 #include <type_traits>
 
+#include "common/switches.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/debugger/det_log.h"
@@ -77,7 +78,7 @@ void Call(Core::System& system, u32 imm) {
         imm, GetArg64(args, 0), GetArg64(args, 1), GetArg64(args, 2),
         GetArg64(args, 3), GetArg64(args, 4), GetArg64(args, 5), GetArg64(args, 6));
     static const std::pair<u64, u64> trace_range = [] {
-        const char* text = std::getenv("EDEN_NX2_SVC_TRACE");
+        const char* text = Common::Switch::Get("EDEN_NX2_SVC_TRACE");
         if (text == nullptr) return std::pair<u64, u64>{1, 0};
         const char* colon = std::strchr(text, ':');
         if (colon == nullptr) return std::pair<u64, u64>{0, ~u64{}};

@@ -19,7 +19,7 @@ class System;
 
 namespace Core::Det {
 
-extern const bool g_mode_requested;
+extern bool g_mode_requested;
 
 extern std::atomic<bool> g_mode_active;
 

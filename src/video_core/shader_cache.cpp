@@ -19,6 +19,7 @@
 #include "common/assert.h"
 #include "common/cityhash.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/object_pool.h"
@@ -360,7 +361,7 @@ void ShaderCache::GetGraphicsEnvironments(GraphicsEnvironments& result,
 
 bool ShaderCache::LegacyVertexLowering(u64 unique_hash) const {
     if (Settings::values.force_maxwell_vertex.GetValue() ||
-        std::getenv("EDEN_TEST_FORCE_LEGACY_VERTEX")) {
+        Common::Switch::Get("EDEN_TEST_FORCE_LEGACY_VERTEX")) {
         return true;
     }
     std::scoped_lock lock{legacy_vertex_mutex};

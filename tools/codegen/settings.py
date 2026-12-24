@@ -148,6 +148,29 @@ def enum_definition(form, index):
     return "\n".join(lines)
 
 
+SWITCH_TYPES = {
+    "presence": "presence", "toggle": "toggle", "integer": "integer",
+    "float": "float_", "string": "string", "path": "path",
+}
+
+
+def switches(forms):
+    rows = {}
+    for form in forms:
+        if form[0] != "defswitch":
+            continue
+        name = form[1]
+        options, rest = plist(form[2:])
+        unknown = set(options) - {"type", "category", "default"}
+        if rest or unknown or name in rows or options.get("type") not in SWITCH_TYPES:
+            raise ValueError(f"{name}: duplicate or malformed defswitch")
+        rows[name] = (
+            f'Info{{"{name}", Type::{SWITCH_TYPES[options["type"]]}, '
+            f'"{options["category"]}", "{options.get("default", "")}"}},'
+        )
+    return "".join(rows[name] + "\n" for name in sorted(rows))
+
+
 def plain_enum(form):
     name, members = form[1], [enumerator(member) for member in form[3:]]
     options, _ = plist(form[2])
@@ -175,7 +198,7 @@ def sections(declared):
     )
 
 
-DECLARATIONS = ("defenum", "defplainenum", "defcategory")
+DECLARATIONS = ("defenum", "defplainenum", "defcategory", "defswitch")
 
 
 def cxx_string(text):
@@ -228,6 +251,7 @@ def declarations(source):
         "enums": header(source) + "\n".join(definitions) + "\n",
         "categories": header(source) + "\n".join([category, *plain]) + "\n",
         "sections": header(source) + sections(declared) + "\n",
+        "switches": header(source) + switches(forms),
     }
 
 

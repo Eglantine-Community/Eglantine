@@ -29,6 +29,7 @@
 #include "common/alignment.h"
 #include "common/settings.h"
 #include "common/slot_vector.h"
+#include "common/switches.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/nx2_fast_draw.h"
@@ -54,7 +55,7 @@ namespace VideoCommon {
 inline constexpr u64 DkbProgramId = 0x040074A01BF12000ULL;
 
 [[nodiscard]] inline bool NativeDrawDiagnostics() {
-    static const bool enabled = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
+    static const bool enabled = Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
     return enabled;
 }
 
@@ -69,7 +70,7 @@ template <class P>
 TextureCache<P>::TextureCache(Runtime& runtime_, Tegra::MaxwellDeviceMemoryManager& device_memory_)
     : runtime{runtime_}, device_memory{device_memory_} {
     debug_stats =
-        std::getenv("EDEN_NX2_TC_LOG") != nullptr &&
+        Common::Switch::Get("EDEN_NX2_TC_LOG") != nullptr &&
         Common::Log::IsLevelEnabled(Common::Log::Class::HW_GPU, Common::Log::Level::Debug);
 
     TSCEntry sampler_descriptor{};
@@ -186,7 +187,7 @@ void TextureCache<P>::RunGarbageCollector() {
         ticks_to_destroy =
             TextureCacheCollectionAge(high_priority_mode, aggressive_mode, idle_age);
         static const u64 min_age = [] {
-            const char* value = std::getenv("EDEN_NX2_TC_MIN_AGE");
+            const char* value = Common::Switch::Get("EDEN_NX2_TC_MIN_AGE");
             return value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
         }();
         ticks_to_destroy = (std::max)(ticks_to_destroy, min_age);
@@ -372,7 +373,7 @@ void TextureCache<P>::RunGarbageCollector() {
         num_iterations = saved_iterations;
     }
     static const u64 old_age = [] {
-        const char* value = std::getenv("EDEN_NX2_TC_OLD_AGE");
+        const char* value = Common::Switch::Get("EDEN_NX2_TC_OLD_AGE");
         return value != nullptr ? std::strtoull(value, nullptr, 10) : 1800ULL;
     }();
     if (high_priority_mode && old_age != 0 && frame_tick > old_age) {
@@ -416,7 +417,7 @@ void TextureCache<P>::ApplyThresholdOverrides(bool log) {
     for (const auto& [name, target, limit] :
          {std::tuple{"EDEN_NX2_TC_EXPECTED_MIB", &expected_memory, budget_expected},
           std::tuple{"EDEN_NX2_TC_CRITICAL_MIB", &critical_memory, budget_critical}}) {
-        if (const char* value = std::getenv(name)) {
+        if (const char* value = Common::Switch::Find(name)) {
             *target = (std::min)(static_cast<u64>(std::strtoull(value, nullptr, 10)) << 20, limit);
         }
     }
@@ -558,9 +559,9 @@ void TextureCache<P>::TickFrame() {
         }
         total_used_memory -= (std::min)(total_used_memory, gpu_sentenced_bytes);
     }
-    static const bool log_tc = std::getenv("EDEN_NX2_TC_LOG") != nullptr;
+    static const bool log_tc = Common::Switch::Get("EDEN_NX2_TC_LOG") != nullptr;
     static const bool log_details = [] {
-        const char* value = std::getenv("EDEN_NX2_TC_DETAILS");
+        const char* value = Common::Switch::Get("EDEN_NX2_TC_DETAILS");
         return value != nullptr && value[0] == '1';
     }();
     debug_stats = log_tc &&
@@ -1772,13 +1773,13 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
     };
     boost::container::small_vector<Pending, 16> pending;
     size_t pending_bytes = 0;
-    static const bool split_trace = std::getenv("EDEN_NX2_READBACK_SPLIT_TRACE") != nullptr;
+    static const bool split_trace = Common::Switch::Get("EDEN_NX2_READBACK_SPLIT_TRACE") != nullptr;
     s64 prior_wait_us = 0;
     const auto flush_pending = [&] {
         if (pending.empty()) {
             return;
         }
-        static const bool trace_fallback = std::getenv("EDEN_NX2_DMA_FALLBACK_TRACE") != nullptr || split_trace;
+        static const bool trace_fallback = Common::Switch::Get("EDEN_NX2_DMA_FALLBACK_TRACE") != nullptr || split_trace;
         const auto started = trace_fallback ? std::chrono::steady_clock::now()
                                             : std::chrono::steady_clock::time_point{};
         runtime.Finish();
@@ -3721,7 +3722,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
     Image& new_image = slot_images[new_image_id];
 
     static const u64 trace_start = [] {
-        const char* value = std::getenv("EDEN_NX2_TC_TRACE");
+        const char* value = Common::Switch::Get("EDEN_NX2_TC_TRACE");
         return value != nullptr ? std::strtoull(value, nullptr, 10) : ~0ULL;
     }();
     if (frame_tick >= trace_start) [[unlikely]] {
@@ -4946,7 +4947,7 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
     boost::container::small_vector<const AliasedImage*, 8> aliased_images;
     Image& image = slot_images[image_id];
     static const bool skip_alias_tick = [] {
-        const char* const value = std::getenv("EDEN_NX2_ALIAS_TICK_SKIP");
+        const char* const value = Common::Switch::Get("EDEN_NX2_ALIAS_TICK_SKIP");
         return value == nullptr || value[0] != '0';
     }();
     if (skip_alias_tick && image.newest_alias_tick <= image.modification_tick) {

@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/frontend/ampere/control_flow.h"
 #include "shader_recompiler/frontend/ampere/translate/impl/impl.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/common_funcs.h"
@@ -16,7 +17,7 @@ namespace {
 
 [[nodiscard]] bool StrictFpContraction() noexcept {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_STRICT_FP_CONTRACT");
+        const char* value = Common::Switch::Get("EDEN_NX2_STRICT_FP_CONTRACT");
         return value != nullptr && value[0] == '1';
     }();
     return enabled || Settings::GetDebugKnobAt(15);

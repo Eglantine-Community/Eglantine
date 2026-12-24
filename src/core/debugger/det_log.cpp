@@ -29,6 +29,7 @@
 
 #include "common/cityhash.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -44,10 +45,16 @@
 
 namespace Core::Det {
 
-extern const bool g_slices_requested = std::getenv("EDEN_NX2_DET_TRACE_SLICES") != nullptr &&
-                                       std::getenv("EDEN_NX2_DET_TRACE") != nullptr;
-extern const bool g_enabled = std::getenv("EDEN_NX2_DET_LOG") != nullptr ||
-                              std::getenv("EDEN_NX2_DET_TRACE") != nullptr;
+bool g_slices_requested{};
+const Common::Switch::Latch g_slices_requested_latch{[] {
+    g_slices_requested = Common::Switch::Get("EDEN_NX2_DET_TRACE_SLICES") != nullptr &&
+                                           Common::Switch::Get("EDEN_NX2_DET_TRACE") != nullptr;
+}};
+bool g_enabled{};
+const Common::Switch::Latch g_enabled_latch{[] {
+    g_enabled = Common::Switch::Get("EDEN_NX2_DET_LOG") != nullptr ||
+                                  Common::Switch::Get("EDEN_NX2_DET_TRACE") != nullptr;
+}};
 
 std::atomic<u64> g_exclusive_fails{0};
 std::atomic<u64> g_exclusive_fail_addr{0};
@@ -134,23 +141,23 @@ struct State {
     bool header_written = false;
 
     State() {
-        if (const char* path = std::getenv("EDEN_NX2_DET_LOG")) {
+        if (const char* path = Common::Switch::Get("EDEN_NX2_DET_LOG")) {
             log = OpenPrivate(path);
             if (log == nullptr) {
                 LOG_ERROR(Core, "EDEN_NX2_DET_LOG: cannot open {}", path);
             }
         }
-        if (const char* path = std::getenv("EDEN_NX2_DET_TRACE")) {
+        if (const char* path = Common::Switch::Get("EDEN_NX2_DET_TRACE")) {
             trace = OpenPrivate(path);
             if (trace == nullptr) {
                 LOG_ERROR(Core, "EDEN_NX2_DET_TRACE: cannot open {}", path);
             } else {
                 std::setvbuf(trace, nullptr, _IOFBF, 1 << 20);
-                const char* host = std::getenv("EDEN_NX2_DET_TRACE_HOST");
+                const char* host = Common::Switch::Get("EDEN_NX2_DET_TRACE_HOST");
                 trace_host = host != nullptr && *host != '\0' && std::strcmp(host, "0") != 0;
             }
         }
-        if (const char* text = std::getenv("EDEN_NX2_DET_LOG_MEM")) {
+        if (const char* text = Common::Switch::Get("EDEN_NX2_DET_LOG_MEM")) {
             const std::string_view mode{text};
             if (mode == "none") {
                 mem_mode = MemMode::None;
@@ -164,19 +171,19 @@ struct State {
                 LOG_WARNING(Core, "EDEN_NX2_DET_LOG_MEM={} unknown, using sampled", text);
             }
         }
-        if (const char* text = std::getenv("EDEN_NX2_DET_TRACE_RANGE")) {
+        if (const char* text = Common::Switch::Get("EDEN_NX2_DET_TRACE_RANGE")) {
             char* end = nullptr;
             trace_first = std::strtoull(text, &end, 10);
             trace_last = end != nullptr && *end == '-' ? std::strtoull(end + 1, nullptr, 10)
                                                        : trace_first;
         }
-        if (const char* text = std::getenv("EDEN_NX2_DET_TRACE_SLICES")) {
+        if (const char* text = Common::Switch::Get("EDEN_NX2_DET_TRACE_SLICES")) {
             char* end = nullptr;
             slice_from = std::strtoll(text, &end, 10);
             slice_to = end != nullptr && *end == '-' ? std::strtoll(end + 1, nullptr, 10)
                                                      : slice_from;
         }
-        if (const char* text = std::getenv("EDEN_NX2_DET_TRACE_MAX")) {
+        if (const char* text = Common::Switch::Get("EDEN_NX2_DET_TRACE_MAX")) {
             trace_max = std::strtoull(text, nullptr, 10);
         }
         if (trace != nullptr) {
@@ -414,7 +421,7 @@ MemHashes HashMemory(Kernel::KProcess& process, MemMode mode, u64 slices, u64 pr
 }
 
 void DumpChunks(Kernel::KProcess& process, u64 present) {
-    static const char* const spec = std::getenv("EDEN_NX2_DET_MEM_DUMP");
+    static const char* const spec = Common::Switch::Get("EDEN_NX2_DET_MEM_DUMP");
     if (spec == nullptr) {
         return;
     }

@@ -28,6 +28,7 @@
 #include "common/literals.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
@@ -1289,7 +1290,7 @@ TEST_CASE("NVN pool mirror: raw-global draws keep the mirror entries live (TRY_R
     constexpr u64 TARGET = POOL_VA + 0x4000;
     constexpr u64 RAW_A = POOL_VA + 0x8000;
     constexpr u64 RAW_B = POOL_VA + 0x9000;
-    const char* const env = std::getenv("EDEN_NX2_TRY_RAW_KEEP_ENTRIES");
+    const char* const env = Common::Switch::Get("EDEN_NX2_TRY_RAW_KEEP_ENTRIES");
     const bool default_on = env == nullptr || *env == '\0' || std::string_view{env} != "0";
     for (const std::optional<bool> option : {std::optional<bool>{false}, std::optional<bool>{true},
                                              std::optional<bool>{}}) {
@@ -1551,7 +1552,7 @@ TEST_CASE("NVN pool mirror: a guest flush only copies in the pages the guest wro
         std::optional<bool> flush_tracked;
         After after;
     };
-    const char* const env = std::getenv("EDEN_NX2_TRY_FLUSH_TRACKED");
+    const char* const env = Common::Switch::Get("EDEN_NX2_TRY_FLUSH_TRACKED");
     const bool default_on = env == nullptr || *env == '\0' || std::string_view{env} != "0";
     for (const Case test : {Case{false, After::Nothing}, Case{true, After::Nothing},
                             Case{true, After::GuestWrite}, Case{true, After::HostWrite},
@@ -4455,7 +4456,7 @@ TEST_CASE("NVN vertex coverage: TRY_VTXCOV_BIGPOOL mirrors a pool over the stora
         INFO("word " << i);
         REQUIRE(WordAt(rig.vertex, 0x800 + i * 4) == 100 + i);
     }
-    const char* const storage_vram_env = std::getenv("EDEN_NX2_TRY_STORAGE_VRAM");
+    const char* const storage_vram_env = Common::Switch::Get("EDEN_NX2_TRY_STORAGE_VRAM");
     const bool storage_vram = vulkan->device->IsBufferDeviceAddressSupported() &&
                               vulkan->device->IsShaderInt64Supported() &&
                               vulkan->device->IsDescriptorAliasingSupported() &&
