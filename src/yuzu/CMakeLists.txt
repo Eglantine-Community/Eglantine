@@ -120,6 +120,12 @@ add_executable(yuzu
     qml/StatusBar.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
+    qml/RecommendedSettings.qml
+    qml/RecommendedSettingsList.qml
+    qml/RecommendedSettingsTable.qml
+    qml/SettingsProgressBar.qml
+    qml/ShaderWarm.qml
+    qml/MusicExtract.qml
     qml/OverlayDialog.qml
     qml/DataManager.qml
     qml/IconButton.qml
@@ -262,6 +268,8 @@ add_executable(yuzu
     util/clickable_label.h
     util/controller_navigation.cpp
     util/controller_navigation.h
+    util/image_store_provider.cpp
+    util/image_store_provider.h
     util/limitable_input_dialog.cpp
     util/limitable_input_dialog.h
     util/overlay_dialog.cpp
@@ -276,6 +284,8 @@ add_executable(yuzu
     util/qml_image_item.h
     util/qml_panel.cpp
     util/qml_panel.h
+    util/qml_widget.cpp
+    util/qml_widget.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
     util/title_bar.cpp
