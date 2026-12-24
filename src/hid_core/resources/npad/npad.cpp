@@ -11,6 +11,7 @@
 #include "common/assert.h"
 #include "common/bit_field.h"
 #include "common/common_types.h"
+#include "common/joycon2_mouse.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core_timing.h"
@@ -18,6 +19,7 @@
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "hid_core/frontend/emulated_controller.h"
+#include "hid_core/frontend/emulated_devices.h"
 #include "hid_core/hid_core.h"
 #include "hid_core/hid_result.h"
 #include "hid_core/hid_util.h"
@@ -457,6 +459,17 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
                                           btn::StickRRight | btn::StickRDown;
         pad_entry.npad_buttons.raw = button_state.raw & right_button_mask;
         pad_entry.r_stick = stick_state.right;
+
+        if (npad_id == Core::HID::NpadIdType::Player1 && hid_core.IsNmouseInUse() &&
+            !Common::Input::JoyCon2MouseHub::Instance().HasAnyConnectedSensor(0)) {
+            const auto mouse_buttons = hid_core.GetEmulatedDevices()->GetMouseButtons();
+            if (mouse_buttons.left) {
+                pad_entry.npad_buttons.raw |= btn::R;
+            }
+            if (mouse_buttons.right) {
+                pad_entry.npad_buttons.raw |= btn::ZR;
+            }
+        }
     }
 
     if (controller_type != Core::HID::NpadStyleIndex::JoyconRight) {

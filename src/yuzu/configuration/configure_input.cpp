@@ -26,6 +26,7 @@
 #include "yuzu/configuration/configure_input_player.h"
 #include "yuzu/configuration/configure_motion_touch.h"
 #include "yuzu/configuration/configure_ringcon.h"
+#include "yuzu/configuration/configure_switch2.h"
 #include "yuzu/configuration/configure_touchscreen_advanced.h"
 #include "yuzu/configuration/configure_vibration.h"
 #include "yuzu/configuration/input_profiles.h"
@@ -157,6 +158,8 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem,
     connect(advanced, &ConfigureInputAdvanced::CallCameraDialog, [this, input_subsystem] {
         CallConfigureDialog<ConfigureCamera>(*this, input_subsystem);
     });
+    connect(advanced, &ConfigureInputAdvanced::CallSwitch2ConfigDialog,
+            [this, &hid_core] { CallConfigureDialog<ConfigureSwitch2>(*this, hid_core); });
 
     connect(ui->vibrationButton, &QPushButton::clicked,
             [this, &hid_core] { CallConfigureDialog<ConfigureVibration>(*this, hid_core); });

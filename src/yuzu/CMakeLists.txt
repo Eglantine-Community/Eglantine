@@ -17,6 +17,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_executable(yuzu
     Info.plist
+    stl_compat_shim.cpp
     about_dialog.cpp
     about_dialog.h
     aboutdialog.ui
@@ -149,6 +150,8 @@ add_executable(yuzu
     configuration/configure_ui.ui
     configuration/configure_hd_rumble.cpp
     configuration/configure_hd_rumble.h
+    configuration/configure_switch2.cpp
+    configuration/configure_switch2.h
     configuration/configure_vibration.cpp
     configuration/configure_vibration.h
     configuration/configure_vibration.ui

@@ -22,6 +22,7 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
+#include "core/det_mode.h"
 #include "video_core/game_frame_size.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
@@ -61,8 +62,13 @@ public:
     }
 
     Frame* AcquireFrame() override {
-        Frame* frame = present_manager.GetRenderFrame();
         const auto layout = window.GetFramebufferLayout();
+        if (frame_layout.width != 0 &&
+            (layout.width != frame_layout.width || layout.height != frame_layout.height ||
+             present_manager.FrameFormat() != render_pass_format)) {
+            present_manager.DrainForResize();
+        }
+        frame_layout = layout;
         const VkFormat format = present_manager.FrameFormat();
         if (format != render_pass_format) {
             render_pass = CreatePresentRenderPass(device, format);
@@ -71,6 +77,7 @@ public:
         const bool storage = PresentFrameNeedsStorage(
             VideoCore::Upscaler::Effective() == Settings::Upscaler::Dlaa,
             Settings::values.frame_gen.GetValue(), Settings::values.frame_gen_type.GetValue());
+        Frame* frame = present_manager.GetRenderFrame();
         if (!frame->image || frame->format != format || frame->width != layout.width ||
             frame->height != layout.height || present_manager.NeedsStorage(frame, storage)) {
             try {
@@ -106,7 +113,7 @@ public:
     }
 
     [[nodiscard]] Layout::FramebufferLayout ScreenLayout() const override {
-        return window.GetFramebufferLayout();
+        return frame_layout;
     }
 
     [[nodiscard]] size_t MaxExtraFrames() const override {
@@ -143,6 +150,7 @@ private:
     const Device& device;
     PresentManager& present_manager;
     Core::Frontend::EmuWindow& window;
+    Layout::FramebufferLayout frame_layout{.width = 0, .height = 0, .screen = {}};
     vk::RenderPass render_pass;
     VkFormat render_pass_format{VK_FORMAT_UNDEFINED};
     MemoryAllocator* allocator{};
@@ -1143,6 +1151,12 @@ void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 v
 }
 
 void Context::Impl::FailFlight(InFlight& flight) {
+    if (Core::Det::ModeActive() && !device_lost.load(std::memory_order_acquire) &&
+        !det_replay_failure_noted.exchange(true, std::memory_order_acq_rel)) {
+        LOG_ERROR(Render_Vulkan,
+                  "[nvn] deterministic mode: a submission failed to replay and is completed "
+                  "without its GPU work, so the run is no longer reproducible from here");
+    }
     CommandStream::Drain();
     MarkSubmitted(flight, VK_NULL_HANDLE, 0);
 }
@@ -1780,7 +1794,7 @@ void Context::Impl::CompleteMain() {
                     }
                     if (target < large_staging_cache.size() &&
                         (!large_staging_cache[target] || buf_size > smallest)) {
-                        large_staging_cache[target] = std::move(buffer);
+                        std::swap(large_staging_cache[target], buffer);
                     }
                 }
             }

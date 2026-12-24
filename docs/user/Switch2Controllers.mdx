@@ -1,0 +1,53 @@
+# Switch 2 Controllers
+
+Eglantine includes a built-in native driver (`switch2_native`) for Nintendo Switch 2 controllers over Bluetooth LE and wired USB-C without external bridge tools.
+
+## Supported Hardware
+
+- **Joy-Con 2 (Left & Right)** over Bluetooth LE (`057e:2067` / `057e:2066`), including simultaneous multi-pair setups.
+- **Switch 2 Pro Controller** over Bluetooth LE and wired USB-C (`057e:2069`).
+- **NSO Switch 2 GameCube Controller** (`057e:2073`) and Switch 2-protocol third-party controllers.
+
+## Opening Switch 2 Settings
+
+Open **Emulation > Configure > Controls** and click **Switch 2...** on any player tab, or open **Controls > Advanced > Switch 2 Controllers > Configure**. All settings apply live in-game without restarting and are saved to `qt-config.ini`.
+
+### Devices & Pairing
+
+- **Scan & Pair Switch 2**: Triggers an active BLE/USB discovery scan.
+- **Auto-Connect Saved Controllers on Launch**: Automatically reconnects previously paired controllers into their saved player slots when Eglantine starts.
+- **Join / Split Joy-Con 2 Pair**: Switches live between Player 1 Dual Joy-Con 2 and split Player 1 (Left) + Player 2 (Right). A configurable hotkey (**Toggle Switch 2 Joy-Con Join/Split**, default `Ctrl+J`) is available under **Configure > Hotkeys**.
+- **Rumble Diagnostics**: Includes **5-Part Check**, **Test Left**, **Test Right**, **Test Pro 2**, **Test Both (Sync)**, **Test 1-Up**, and **Test Coin**.
+
+### Joy-Con 2 Optical Mouse Mode
+
+Physical Joy-Con 2 optical sensors feed directly into Eglantine's guest Switch 2 `Nmouse` / `Jcms` mouse subsystem without moving the host OS desktop cursor. When no physical Joy-Con 2 optical sensor is active, Eglantine automatically falls back to your host PC mouse.
+
+- **Mode**:
+  - **Off**: Disables physical optical mouse input.
+  - **Auto Surface Detect (Default)**: Enables mouse movement automatically whenever the Joy-Con 2 is placed on a surface (`surface < Lift-Off Threshold`).
+  - **Always On**: Keeps optical tracking active regardless of surface distance.
+  - **Right-Only Hybrid Overlay**: Uses the Right Joy-Con 2 as a mouse when toggled via `C` or a bound button while the Left Joy-Con 2 remains a standard controller half.
+- **Sensitivity**: Scales optical mouse speed from `25%` (`0.25x`) to `300%` (`3.00x`).
+- **Optical Stabilizer**: `Raw`, `Stable` (default), or `VStable` delta filtering.
+- **1000 Hz Optical Mouse Smoothing**: Smoothly interpolates BLE optical deltas between reports for high-refresh displays.
+- **Lift-Off Threshold**: Adjusts the surface distance cutoff (`100` to `2500`, default `1000`) so lifting the controller zeroes motion without cursor jumps.
+
+### 9-Axis / 6-Axis Gyro & Dual Joy-Con Gyro (DJG)
+
+- **Gyro Mode**:
+  - **6-Axis Only**: Uses calibrated ICM-42670-P gyroscope and accelerometer data with stationary bias removal.
+  - **9-Axis Assist**: Fuses calibrated AK09919C magnetometer heading data to cancel yaw drift, with magnetic-interference confidence gating and seamless fallback to 6-axis stabilization if interference is detected or magnetometer data is absent.
+- **Horizon Lock**: Removes roll tilt while keeping pitch and yaw aligned to the horizontal plane.
+- **Soft Deadzone**: Smoothly ramps angular velocity from zero above the threshold without step jumps.
+- **Dual Joy-Con Gyro (DJG)**: Combines motion from both Joy-Con 2 halves with selectable **Dominant Side** (`Left`, `Right`, or `None`), opposite-direction jitter rejection, `2x` sub-side acceleration cap, automatic sub-side promotion, and configurable **DJG Trigger Action** (`Switch Dominant Side`, `Switch Gyro Side`, or `Single Side Toggle`).
+- **Calibration**: Run **Calibrate Gyro (2 s Stationary)** or **Calibrate Magnetometer (Figure-8)** to save per-controller biases to `qt-config.ini`.
+
+### Programmable GL, GR & C Buttons
+
+Assign `GL`, `GR`, and `C` individually to their native Switch 2 inputs, any standard controller button, a multi-button chord (`L + R`, `ZL + ZR`, `A + B`, `X + Y`, `Plus + Minus`), **DJG Trigger**, **Mouse Sensitivity Cycle** (`Low / Med / High / Off`), or **Right-Only Mouse Overlay Toggle**, or select one of the built-in quick presets (**Default Native**, **Shooter**, **Action**, **Mouse Hybrid**).
+
+### Sticks & Native HD Rumble 2 Gains
+
+- **Stick Radial Deadzone**: Adjustable `0%` to `20%` radial deadzone applied live to connected Switch 2 controllers.
+- **Joy-Con 2 HD Rumble 2 Gain** & **Pro Controller 2 HD Rumble 2 Gain**: Independent `0%` to `1000%` strength sliders (also accessible under **Controls > Vibration > HD Rumble...**), isolated from the legacy RenHDrum gain setting.
