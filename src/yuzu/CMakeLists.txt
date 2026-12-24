@@ -21,7 +21,6 @@ add_executable(yuzu
     about_dialog.h
     applets/qt_amiibo_settings.cpp
     applets/qt_amiibo_settings.h
-    applets/qt_amiibo_settings.ui
     applets/qt_controller.cpp
     applets/qt_controller.h
     applets/qt_controller.ui
@@ -181,6 +180,7 @@ add_executable(yuzu
     qml/ConfigureTas.qml
     qml/ConfigureMousePanning.qml
     qml/ConfigureTouchscreenAdvanced.qml
+    qml/AmiiboSettings.qml
     qml/ProfileSelect.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
