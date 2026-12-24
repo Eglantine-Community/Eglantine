@@ -105,29 +105,8 @@ add_library(audio_core STATIC
     renderer/command/command_processing_time_estimator.h
     renderer/command/commands.h
     renderer/command/icommand.h
-    renderer/effect/aux_.cpp
-    renderer/effect/aux_.h
-    renderer/effect/biquad_filter.cpp
-    renderer/effect/biquad_filter.h
-    renderer/effect/buffer_mixer.cpp
-    renderer/effect/buffer_mixer.h
-    renderer/effect/capture.cpp
-    renderer/effect/capture.h
-    renderer/effect/compressor.cpp
-    renderer/effect/compressor.h
-    renderer/effect/delay.cpp
-    renderer/effect/delay.h
-    renderer/effect/effect_context.cpp
-    renderer/effect/effect_context.h
-    renderer/effect/effect_info_base.h
-    renderer/effect/effect_reset.h
-    renderer/effect/effect_result_state.h
-    renderer/effect/i3dl2.cpp
-    renderer/effect/i3dl2.h
-    renderer/effect/light_limiter.cpp
-    renderer/effect/light_limiter.h
-    renderer/effect/reverb.h
-    renderer/effect/reverb.cpp
+    renderer/effect.cpp
+    renderer/effect.h
     renderer/mix.cpp
     renderer/mix.h
     renderer/memory.cpp

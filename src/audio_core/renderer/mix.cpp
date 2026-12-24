@@ -9,7 +9,7 @@
 #include <ranges>
 
 #include "audio_core/renderer/behavior/behavior_info.h"
-#include "audio_core/renderer/effect/effect_context.h"
+#include "audio_core/renderer/effect.h"
 #include "audio_core/renderer/splitter/splitter_context.h"
 
 namespace AudioCore::Renderer {

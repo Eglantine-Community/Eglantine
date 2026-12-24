@@ -11,7 +11,7 @@
 
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/command/command_processing_time_estimator.h"
-#include "audio_core/renderer/effect/effect_context.h"
+#include "audio_core/renderer/effect.h"
 #include "audio_core/renderer/memory.h"
 #include "audio_core/renderer/mix.h"
 #include "audio_core/renderer/performance/performance_manager.h"
