@@ -24,6 +24,8 @@ class Builder;
 class SettingRow;
 }
 
+class ConfigureUpdates;
+
 class ConfigureGeneral : public ConfigurationShared::QmlTab {
     Q_OBJECT
 
@@ -71,5 +73,7 @@ private:
 
     const Core::System& system;
 
-    std::unique_ptr<QWidget> updates_page;
+#ifdef ENABLE_UPDATE_CHECKER
+    std::unique_ptr<ConfigureUpdates> updates_page;
+#endif
 };

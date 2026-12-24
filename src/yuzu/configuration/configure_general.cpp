@@ -15,16 +15,10 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QMessageBox>
-#include <QQuickWidget>
 #include <QUrl>
 #include <QVariant>
-#include <QVBoxLayout>
 #ifdef ENABLE_UPDATE_CHECKER
-#include <QGroupBox>
-#include "common/scm_rev.h"
-#include "frontend_common/update_checker.h"
-#include "yuzu/configuration/experimental_builds_panel.h"
-#include "yuzu/configuration/update_settings_panel.h"
+#include "yuzu/configuration/configure_updates.h"
 #endif
 #include "common/settings.h"
 #include "core/core.h"
@@ -55,56 +49,12 @@ void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
         settings.push_back(setting);
     }
 
-#ifdef ENABLE_UPDATE_CHECKER
-    auto& channel = UISettings::values.update_channel;
-    if (channel.GetValue() == Settings::UpdateChannel::Unset ||
-        channel.GetValue() == Settings::UpdateChannel::ReleaseCandidate) {
-        channel.SetValue(UpdateChecker::BuildChannel() == UpdateChecker::Channel::Daily
-                             ? Settings::UpdateChannel::Daily
-                             : Settings::UpdateChannel::Stable);
-    }
-    if (UISettings::values.update_variant.GetValue() == Settings::UpdateVariant::Auto) {
-        UISettings::values.update_variant.SetValue(UpdateChecker::ThisBuildVariant());
-    }
-    ConfigurationShared::Widget* channel_widget{};
-    ConfigurationShared::Widget* variant_widget{};
-    std::vector<QWidget*> update_hold;
-#endif
-
     for (auto* setting : settings) {
-        const bool is_update_channel = setting->Id() == UISettings::values.update_channel.Id();
-        const bool is_update_variant = setting->Id() == UISettings::values.update_variant.Id();
-        const bool is_update_setting = is_update_channel || is_update_variant ||
-                                       setting->Id() == UISettings::values.check_for_updates.Id();
-#ifdef ENABLE_UPDATE_CHECKER
-        if (is_update_variant && Common::g_build_release_platform[0] == '\0') {
+        if (setting->Id() == UISettings::values.update_channel.Id() ||
+            setting->Id() == UISettings::values.update_variant.Id() ||
+            setting->Id() == UISettings::values.check_for_updates.Id()) {
             continue;
         }
-        if (is_update_setting) {
-            auto* widget = builder.BuildWidget(setting, apply_funcs);
-            if (widget == nullptr) {
-                continue;
-            }
-            if (!widget->Valid()) {
-                widget->deleteLater();
-                continue;
-            }
-            if (is_update_channel) {
-                channel_widget = widget;
-                widget->setToolTip(widget->toolTip() + QStringLiteral("\n\n") +
-                                   tr("Installed version: %1")
-                                       .arg(QString::fromStdString(Common::BuildDisplayName())));
-            } else if (is_update_variant) {
-                variant_widget = widget;
-            }
-            update_hold.push_back(widget);
-            continue;
-        }
-#else
-        if (is_update_setting) {
-            continue;
-        }
-#endif
         auto* row = builder.BuildRow(setting, apply_funcs, View());
         if (row == nullptr) {
             continue;
@@ -123,39 +73,20 @@ void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
               });
 
 #ifdef ENABLE_UPDATE_CHECKER
-    updates_page = std::make_unique<QWidget>();
-    auto* const updates_layout = new QVBoxLayout(updates_page.get());
-    auto* const updates_group = new QGroupBox(tr("Updates"), updates_page.get());
-    auto* const updates_group_layout = new QVBoxLayout(updates_group);
-    for (QWidget* widget : update_hold) {
-        updates_group_layout->addWidget(widget);
-    }
-    const auto choice = [channel_widget, variant_widget] {
-        const auto selected = [](ConfigurationShared::Widget* widget, auto fallback) {
-            using Enum = decltype(fallback);
-            return widget && widget->combobox && widget->combobox->currentIndex() >= 0
-                       ? static_cast<Enum>(widget->combobox->currentData().toUInt())
-                       : fallback;
-        };
-        return UpdateSettingsPanel::Choice{
-            selected(channel_widget, UISettings::values.update_channel.GetValue()),
-            selected(variant_widget, UISettings::values.update_variant.GetValue())};
-    };
-    updates_group_layout->addWidget(new UpdateSettingsPanel(choice, updates_group));
-    updates_layout->addWidget(updates_group);
-    auto* const experimental = new ExperimentalBuildsPanel(updates_page.get());
-    connect(experimental, &ExperimentalBuildsPanel::OpenVersionManagerRequested, this,
+    updates_page = std::make_unique<ConfigureUpdates>(system, builder);
+    connect(updates_page.get(), &ConfigureUpdates::OpenVersionManagerRequested, this,
             &ConfigureGeneral::OpenVersionManagerRequested);
-    connect(experimental, &ExperimentalBuildsPanel::LaunchRequested, this,
+    connect(updates_page.get(), &ConfigureUpdates::LaunchExperimentalBuildRequested, this,
             &ConfigureGeneral::LaunchExperimentalBuildRequested);
-    updates_layout->addWidget(experimental);
-    updates_layout->addStretch();
-    updates_page->setAccessibleName(tr("Updates"));
 #endif
 }
 
 QWidget* ConfigureGeneral::UpdatesPage() const {
+#ifdef ENABLE_UPDATE_CHECKER
     return updates_page.get();
+#else
+    return nullptr;
+#endif
 }
 
 void ConfigureGeneral::SetResetCallback(std::function<void()> callback) {
@@ -180,13 +111,12 @@ void ConfigureGeneral::ResetDefaults() {
 
 void ConfigureGeneral::ApplyConfiguration() {
     const bool powered_on = system.IsPoweredOn();
-    const auto previous_channel = UISettings::values.update_channel.GetValue();
     for (const auto& func : apply_funcs) {
         func(powered_on);
     }
-    if (UISettings::values.update_channel.GetValue() != previous_channel) {
-        UISettings::values.skipped_update.SetValue({});
-    }
+#ifdef ENABLE_UPDATE_CHECKER
+    updates_page->ApplyConfiguration();
+#endif
 
     std::vector<std::string> new_dirs;
     new_dirs.reserve(static_cast<size_t>(external_directories_.size()));

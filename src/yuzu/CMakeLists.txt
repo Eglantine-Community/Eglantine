@@ -147,6 +147,8 @@ add_executable(yuzu
     qml/LimitableInput.qml
     qml/SequenceDialog.qml
     qml/MessageBox.qml
+    qml/ConfigureUpdates.qml
+    qml/ProgressDialog.qml
     qml/ConfigurePerGameTweaks.qml
     qml/ConfigurePerGameAddons.qml
     qml/SettingsContextMenu.qml
@@ -309,6 +311,8 @@ add_executable(yuzu
     util/qml_image_store.h
     util/qml_message_box.cpp
     util/qml_message_box.h
+    util/qml_progress_dialog.cpp
+    util/qml_progress_dialog.h
     util/theme_icon_provider.cpp
     util/theme_icon_provider.h
     util/title_bar.cpp
@@ -414,6 +418,7 @@ if (ENABLE_UPDATE_CHECKER)
         updater/tester_build_dialog.cpp updater/tester_build_dialog.h
         updater/tester_build_launcher.cpp updater/tester_build_launcher.h
         updater/tester_build_monitor.cpp updater/tester_build_monitor.h
+        configuration/configure_updates.cpp configuration/configure_updates.h
         configuration/update_settings_panel.cpp configuration/update_settings_panel.h
         configuration/experimental_builds_panel.cpp configuration/experimental_builds_panel.h
         updater/tester_build_main.cpp updater/tester_build_main.h
