@@ -84,6 +84,7 @@ TEST_CASE("A circular buffer sink continues at its saved position", "[audio_core
     REQUIRE(Restore(loaded.context, data, true));
     CHECK(loaded.infos[SinkIndex].GetType() == SinkInfoBase::Type::CircularBufferSink);
     CHECK_FALSE(loaded.infos[SinkIndex].IsUsed());
+    CHECK(Capture(loaded.context) == data);
 
     CHECK(loaded.Update() == saved.Update());
     CHECK(loaded.infos[SinkIndex].IsUsed());

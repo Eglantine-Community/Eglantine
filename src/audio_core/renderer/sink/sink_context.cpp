@@ -78,6 +78,9 @@ bool SinkContext::RestoreForSaveState(Common::SaveState::Archive& ar, std::strin
         auto* info =
             std::construct_at(reinterpret_cast<CircularBufferSinkInfo*>(&sink_infos[sink.index]));
         auto& state = *reinterpret_cast<SinkInfoBase::CircularBufferState*>(info->GetState());
+        auto& params =
+            *reinterpret_cast<SinkInfoBase::CircularBufferInParameter*>(info->GetParameter());
+        params.size = sink.size;
         state.current_pos = static_cast<s32>(sink.current_pos);
         state.last_pos = sink.last_pos;
         state.last_pos2 = sink.last_pos2;

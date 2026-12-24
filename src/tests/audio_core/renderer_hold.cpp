@@ -42,13 +42,22 @@ TEST_CASE("A held audio renderer session keeps its commands until they are disca
     CHECK(renderer.IsWaitingForHold(session));
     CHECK_FALSE(rendered);
 
+    const auto wait_for_render = [&] {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+        while (!rendered && std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        return rendered.load();
+    };
     renderer.DiscardCommands(session);
-    commands.reset();
+    CHECK(wait_for_render());
+    renderer.HoldCommands(session, false);
     manager.join();
-    CHECK(rendered);
+    commands.reset();
     CHECK_FALSE(renderer.IsWaitingForHold(session));
     CHECK(renderer.GetRemainCommandCount(session) == 0);
 
+    renderer.HoldCommands(session, true);
     renderer.Signal();
     renderer.Wait();
     renderer.HoldCommands(session, false);
