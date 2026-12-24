@@ -50,6 +50,8 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/quickstart-ui-te
 See `.claude/skills/verify-eglantine/features/quick-start.md` for selectors and
 evidence files.
 
+`qml-tab-ui-tests` (`src/yuzu/tests/qml_tab_ui.cpp`) checks that a lazily loaded settings tab loads its QML before the `QQuickWidget` receives its show event, so the Graphics page is not blank on first display.
+
 `qml-menu-ui-tests` (`src/yuzu/tests/qml_menu_ui.cpp`) covers the QML menus:
 mnemonic and label handling, the entries built from actions (separators,
 shortcuts, radio groups, hidden and disabled actions, submenus), the menu bar
