@@ -42,6 +42,20 @@ GridView {
     C.ScrollBar.vertical: C.ScrollBar {}
 
     onCurrentIndexChanged: library.setCurrentRow(currentIndex)
+    onContentHeightChanged: updateFooterHeight()
+    onHeightChanged: updateFooterHeight()
+    Component.onCompleted: updateFooterHeight()
+
+    function updateFooterHeight() {
+        const item = footerItem;
+        if (!item) {
+            return;
+        }
+        const target = Math.max(24, height - (contentHeight - item.height));
+        if (item.height !== target) {
+            item.height = target;
+        }
+    }
 
     add: Transition {
         NumberAnimation {
@@ -73,7 +87,7 @@ GridView {
 
     footer: MouseArea {
         width: view.width
-        height: Math.max(24, view.height - view.contentHeight + height)
+        height: 24
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onPressed: (mouse) => {
             view.forceActiveFocus();

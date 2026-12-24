@@ -10,6 +10,7 @@ Item {
     id: root
 
     property Item tooltipHost: null
+    readonly property QtObject details: library.details
     readonly property int sideMargin: 16
     readonly property int iconSize: 84
     readonly property int overlaySize: 28

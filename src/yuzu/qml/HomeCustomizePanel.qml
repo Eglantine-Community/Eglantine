@@ -10,6 +10,7 @@ Item {
     id: root
 
     property Item tooltipHost: null
+    readonly property QtObject customize: library.customize
     readonly property var kindNames: [tr("Picture"), tr("Solid"), tr("Gradient")]
     readonly property var modeNames: [tr("Tree"), tr("Grid"), tr("Carousel")]
 
