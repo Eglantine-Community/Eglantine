@@ -46,6 +46,13 @@ A constructor that only registers commands is a prototype in C++. Its
 initializers and handler table are a `defconstructor` form in a `.lisp` file
 beside the source, which `tools/codegen/ctors.py` expands.
 
+The SVC table comes from xspe's `src/os/horizon/gen/svc.lisp`.
+`tools/codegen/svc.py` writes `svc_table.inc` (handler declarations and `SvcId`)
+and `svc_wrappers.inc` (register marshalling and dispatch); `svc.cpp` keeps the
+hand-written `Call`. `.patch/xspe/0002` makes the `WaitForAddress` value 64 bits
+for 64-bit processes, which `WaitIfEqual64` needs. xspe does not declare kernel
+enum values or structures, so `svc_types.h` is still written by hand.
+
 ## Consequences
 
 - Updating the pin can rename commands, and can make a configure fail until

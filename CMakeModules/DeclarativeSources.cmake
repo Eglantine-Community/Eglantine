@@ -44,6 +44,10 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/ctors.py"
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${declarative_services})
 
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/svc.py"
+    --table "${xspe_SOURCE_DIR}/src/os/horizon/gen/svc.lisp"
+    --output "${DECLARATIVE_GENERATED_DIR}/core/hle/kernel")
+
 generate_declarative("${DECLARATIVE_CODEGEN_DIR}/nvn.py"
     --xspe "${xspe_SOURCE_DIR}"
     --functions "${PROJECT_SOURCE_DIR}/src/video_core/nvn/nvn_functions.inc"
