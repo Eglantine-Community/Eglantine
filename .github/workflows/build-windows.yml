@@ -48,7 +48,7 @@ permissions:
 # lying around. Users can still drop a different renhdrum.dll next to eglantine.exe, or point
 # RENHDRUM_LIBRARY at one.
 env:
-  RENHDRUM_VERSION: v0.5.0
+  RENHDRUM_VERSION: v0.8.0
 
 jobs:
   clang-cl:

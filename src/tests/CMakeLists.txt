@@ -89,6 +89,7 @@ add_executable(tests
     common/thread_worker.cpp
     common/unique_function.cpp
     common/zstd_compression.cpp
+    input_common/switch2_native.cpp
     core/core_timing.cpp
     core/host_wait_margin.cpp
     core/font_merge.cpp
@@ -329,4 +330,15 @@ if(LINUX)
                      GetAudioStreamDevice GetAudioDeviceFormat)
         target_link_options(tests PRIVATE "-Wl,--wrap=SDL_${function}")
     endforeach()
+endif()
+
+if (ENABLE_SW2_NATIVE_CONTROLLERS)
+    add_executable(sw2_native_tests
+        input_common/switch2_native.cpp
+        ../input_common/drivers/switch2_dsp.cpp
+    )
+    target_include_directories(sw2_native_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(sw2_native_tests PRIVATE sw2_input_bridge Catch2::Catch2WithMain Threads::Threads)
+    target_compile_definitions(sw2_native_tests PRIVATE ENABLE_SW2_NATIVE_CONTROLLERS)
+    add_test(NAME sw2_native_tests COMMAND sw2_native_tests)
 endif()

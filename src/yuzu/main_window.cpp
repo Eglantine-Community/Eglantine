@@ -82,6 +82,8 @@
 #include "yuzu/nx_tools.h"
 #endif
 
+#include "common/joycon2_mouse.h"
+
 #include "applets/qt_amiibo_settings.h"
 #include "applets/qt_controller.h"
 #include "applets/qt_error.h"
@@ -92,6 +94,7 @@
 #include "configuration/configure_dialog.h"
 #include "configuration/configure_input.h"
 #include "configuration/configure_per_game.h"
+#include "configuration/configure_switch2.h"
 #include "configuration/configure_tas.h"
 
 #include "util/clickable_label.h"
@@ -2390,6 +2393,29 @@ void MainWindow::InitializeHotkeys() {
     connect_shortcut(QStringLiteral("Toggle Slow Speed"), [this] {
         Settings::ToggleSlowMode();
         SetFPSSuffix();
+    });
+
+    connect_shortcut(QStringLiteral("Toggle Switch 2 Joy-Con Join/Split"), [this] {
+        const QString msg = ToggleSwitch2JoyConJoinSplit(QtCommon::system->HIDCore());
+        statusBar()->showMessage(msg, 4000);
+    });
+
+    connect_shortcut(QStringLiteral("Toggle Switch 2 PC Mouse Mode"), [this] {
+        auto& hub = Common::Input::JoyCon2MouseHub::Instance();
+        const bool next = !hub.IsPcCaptureEnabled();
+        hub.SetPcCaptureEnabled(next);
+        if (render_window != nullptr) {
+            if (next) {
+                render_window->installEventFilter(render_window);
+                render_window->setAttribute(Qt::WA_Hover, true);
+            } else {
+                render_window->ReleasePcMouseLock();
+            }
+        }
+        statusBar()->showMessage(
+            next ? tr("Switch 2 PC Mouse Emulation: Enabled")
+                 : tr("Switch 2 PC Mouse Emulation: Paused"),
+            3000);
     });
 
     connect_shortcut(QStringLiteral("Toggle Renderdoc Capture"), [] {
