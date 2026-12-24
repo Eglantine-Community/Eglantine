@@ -456,12 +456,6 @@ endif()
 
 AddJsonPackage(fmt)
 
-AddJsonPackage(lz4)
-
-if (lz4_ADDED)
-    add_library(lz4::lz4 ALIAS lz4_static)
-endif()
-
 set(zstd_FORCE_BUNDLED ON)
 AddJsonPackage(zstd)
 

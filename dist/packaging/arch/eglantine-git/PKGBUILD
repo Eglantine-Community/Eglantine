@@ -24,7 +24,6 @@ makedepends=(
   'git'
   'glslang'
   'libzip'
-  'lz4'
   'ninja'
   'nlohmann-json'
   'opus'

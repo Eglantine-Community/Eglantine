@@ -75,6 +75,7 @@ add_executable(tests
     common/slot_vector.cpp
     common/undefined_fix.cpp
     common/unique_function.cpp
+    common/lz4_compression.cpp
     common/zbic_compression.cpp
     common/zstd_compression.cpp
     core/core_timing.cpp

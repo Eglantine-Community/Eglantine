@@ -29,7 +29,6 @@ pkgs.mkShellNoCC {
     boost
     fmt_11
     nlohmann_json
-    lz4
     zlib
     zstd
     enet

@@ -179,14 +179,6 @@ let
       hash = "sha256-PdeN2ArmqznAThe1KE5d9v6CglA8e81Rm8hH9lCZVKY=";
     })
     (pinTo {
-      pkg = pkgs.lz4;
-      owner = "lz4";
-      repo = "lz4";
-      version = "ebb370ca83";
-      rev = "ebb370ca83";
-      hash = "sha256-/dG1n59SKBaEBg72pAWltAtVmJ2cXxlFFhP+klrkTos=";
-    })
-    (pinTo {
       pkg = pkgs.cubeb;
       owner = "mozilla";
       repo = "cubeb";
@@ -284,7 +276,6 @@ buildEdenEmulator (
       "-Dfmt_FORCE_SYSTEM=ON"
       "-DSimpleIni_FORCE_SYSTEM=ON"
       "-Dxbyak_FORCE_SYSTEM=ON"
-      "-Dlz4_FORCE_SYSTEM=ON"
       "-Dcubeb_FORCE_SYSTEM=ON"
       "-DVulkanHeaders_FORCE_SYSTEM=ON"
       "-DVulkanUtilityLibraries_FORCE_SYSTEM=ON"
