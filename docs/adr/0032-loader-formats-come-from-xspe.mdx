@@ -26,11 +26,21 @@ globals, so `DecompressDataZBIC` holds a lock. The `kinnay/zbic` package is
 removed. `ctil_engine_trap` moves to `common`, and `tools/codegen/ctil.py` gains
 `--include` to add the header that supplies the memory accesses.
 
+PFS0 and HFS0 tables are read by the accessors in xspe's
+`src/os/horizon/loader/pfs.lisp`, which `ctil.py` copies out by name and
+compiles with `src/core/file_sys/partition_filesystem.lisp` into the
+`xspe_formats` library. `PartitionFilesystem` keeps the virtual file tree and
+no longer declares the on-disk structures.
+
 ## Consequences
 
 - The emulator no longer compiles zstd twice.
 - One `DecompressDataZBIC` call decodes one frame. An NSO segment is one frame.
 - Segments decode on one thread at a time.
+- A partition with more than 4096 files or a string table over 1 MiB is now a
+  bad header, as in xspe.
+- A file name that starts past the string table is empty, and one without a NUL
+  ends with the table. Neither reads out of bounds.
 
 ## What stays ours
 

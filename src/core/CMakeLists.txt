@@ -168,6 +168,7 @@ add_library(core STATIC
     file_sys/nca_metadata.h
     file_sys/partition_filesystem.cpp
     file_sys/partition_filesystem.h
+    file_sys/xspe_pfs.h
     file_sys/patch_manager.cpp
     file_sys/patch_manager.h
     file_sys/program_metadata.cpp
@@ -743,6 +744,25 @@ endif()
 
 target_include_directories(core PRIVATE ${OPUS_INCLUDE_DIRS})
 target_link_libraries(core PUBLIC common PRIVATE audio_core hid_core network video_core nx_tzdb tz)
+
+generate_xspe_engine(pfs xspe_pfs src/core/file_sys/partition_filesystem.lisp core/file_sys/xspe_pfs.c
+    --include core/file_sys/pfs_memory.h
+    --package lib
+    --source lib/package.lisp
+    --source lib/util.lisp
+    --extract os/horizon/loader/pfs.lisp
+        at16 at32 at64 pfs-files-max pfs-strings-max pfs-entry-bytes pfs-count pfs-table-bytes pfs-entry
+        pfs-file-offset pfs-file-size pfs-file-name pfs-name-length)
+
+add_library(xspe_formats STATIC "${DECLARATIVE_GENERATED_DIR}/core/file_sys/xspe_pfs.c")
+set_target_properties(xspe_formats PROPERTIES C_STANDARD 11)
+target_include_directories(xspe_formats PRIVATE
+    "${PROJECT_SOURCE_DIR}/src"
+    "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
+    "${xspe_SOURCE_DIR}/tools/btil/src")
+target_compile_options(xspe_formats PRIVATE $<$<COMPILE_LANGUAGE:C>:$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>>)
+target_link_libraries(xspe_formats PRIVATE common)
+target_link_libraries(core PRIVATE xspe_formats)
 if (MSVC)
     target_link_libraries(core PRIVATE getopt)
 endif()
