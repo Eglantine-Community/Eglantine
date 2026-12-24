@@ -147,6 +147,7 @@ add_executable(yuzu
     qml/LimitableInput.qml
     qml/SequenceDialog.qml
     qml/MessageBox.qml
+    qml/ConfigurePerGameTweaks.qml
     qml/ConfigurePerGameAddons.qml
     qml/SettingsContextMenu.qml
     qml/ModSelect.qml
