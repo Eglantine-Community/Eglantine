@@ -125,7 +125,6 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          modules: qtcharts
           cache: true
 
       # MSVC is not something ccache handles well, so this job uses sccache.
@@ -309,7 +308,7 @@ jobs:
             git make autoconf libtool automake-wrapper patch jq pactoys ninja
           pacboy: >-
             toolchain:p clang:p lld:p cmake:p python-pip:p
-            qt6-base:p qt6-charts:p qt6-tools:p qt6-translations:p qt6-svg:p
+            qt6-base:p qt6-tools:p qt6-translations:p qt6-svg:p
             openssl:p boost:p fmt:p nlohmann-json:p zlib:p zstd:p libiconv:p
             vulkan-memory-allocator:p vulkan-devel:p glslang:p enet:p opus:p
             libusb:p unordered_dense:p jbigkit:p xz:p libdeflate:p bzip2:p

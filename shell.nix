@@ -50,7 +50,6 @@ pkgs.mkShellNoCC {
     qt6.qtmultimedia
     qt6.qtwayland
     qt6.qttools
-    qt6.qtcharts
     qt6.qtwebengine
     qt6.qt5compat
     # eden-cli

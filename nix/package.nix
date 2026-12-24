@@ -82,7 +82,6 @@ let
   #   gamemode         Linux only, loaded by the running process rather than
   #                    linked; upstream installs the distro's dev package
   #   qt6.qtbase       Core, Gui, Widgets and Concurrent all live here
-  #   qt6.qtcharts     listed in YUZU_QT_COMPONENTS, so required unconditionally
   #   qt6.qtwayland    the wayland platform plugin the wrapper hook needs
   #
   # Removed from the inherited Eden list because nothing here uses them:
@@ -210,7 +209,6 @@ let
       ffmpeg-headless
       openssl
       qt6.qtbase
-      qt6.qtcharts
       sdl3Pinned
     ]
     ++ pinnedDeps
