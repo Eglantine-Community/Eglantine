@@ -17,4 +17,5 @@ private slots:
     void gamesRefreshShowsScanningAndResults();
     void configReloadReplacesListValues();
     void themePreviewsApplyAcrossThemes();
+    void paletteContrastMeetsWcagAA();
 };

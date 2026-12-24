@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <QApplication>
+#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QPalette>
@@ -57,6 +60,20 @@ void SaveScreenshot(QWidget* widget, const QString& name) {
 
 void ApplyTheme(const std::string& theme_id) {
     qApp->setPalette(UISettings::MakePalette(UISettings::GetTheme(theme_id)));
+}
+
+double RelativeLuminance(const QColor& color) {
+    const auto linear = [](double channel) {
+        return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) +
+           0.0722 * linear(color.blueF());
+}
+
+double ContrastRatio(const QColor& first, const QColor& second) {
+    const double a = RelativeLuminance(first);
+    const double b = RelativeLuminance(second);
+    return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
 }
 
 void ResetSettings() {
@@ -471,6 +488,40 @@ void QuickStartUiTest::themePreviewsApplyAcrossThemes() {
     QCOMPARE(qApp->palette().color(QPalette::Window),
              UISettings::MakePalette(UISettings::GetTheme("system")).color(QPalette::Window));
     ResetSettings();
+}
+
+void QuickStartUiTest::paletteContrastMeetsWcagAA() {
+    const struct Pair {
+        QPalette::ColorRole foreground;
+        QPalette::ColorRole background;
+        const char* label;
+    } pairs[] = {
+        {QPalette::WindowText, QPalette::Window, "WindowText on Window"},
+        {QPalette::Text, QPalette::Base, "Text on Base"},
+        {QPalette::Text, QPalette::AlternateBase, "Text on AlternateBase"},
+        {QPalette::ButtonText, QPalette::Button, "ButtonText on Button"},
+        {QPalette::HighlightedText, QPalette::Highlight, "HighlightedText on Highlight"},
+        {QPalette::Link, QPalette::Window, "Link on Window"},
+        {QPalette::Link, QPalette::Base, "Link on Base"},
+        {QPalette::Link, QPalette::Button, "Link on Button"},
+        {QPalette::Link, QPalette::AlternateBase, "Link on AlternateBase"},
+        {QPalette::PlaceholderText, QPalette::Base, "PlaceholderText on Base"},
+    };
+    for (const std::string id :
+         {"system", "default_light", "default_dark", "eglantine_light", "eglantine_dark",
+          "high_contrast_light", "high_contrast_dark"}) {
+        const QPalette palette = UISettings::MakePalette(UISettings::GetTheme(id));
+        for (const auto& pair : pairs) {
+            const QColor foreground = palette.color(pair.foreground);
+            const QColor background = palette.color(pair.background);
+            const double ratio = ContrastRatio(foreground, background);
+            QVERIFY2(ratio >= 4.5,
+                     qPrintable(QStringLiteral("%1 in %2: %3 on %4 is %5:1")
+                                    .arg(QLatin1String(pair.label), QString::fromStdString(id),
+                                         foreground.name(), background.name())
+                                    .arg(ratio, 0, 'f', 2)));
+        }
+    }
 }
 
 int main(int argc, char** argv) {

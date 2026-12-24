@@ -6,7 +6,7 @@ import QtQuick
 Rectangle {
     id: root
 
-    implicitHeight: Math.max(24, theme.fontSize + 12)
+    implicitHeight: Math.max(28, theme.fontSize + 16)
     color: theme.window
 
     Accessible.role: Accessible.MenuBar
@@ -15,10 +15,10 @@ Rectangle {
         id: row
 
         anchors.left: parent.left
-        anchors.leftMargin: 4
+        anchors.leftMargin: 6
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        spacing: 0
+        spacing: 2
 
         Repeater {
             model: menuBar.menus
@@ -32,7 +32,7 @@ Rectangle {
                 readonly property bool open: menuBar.openIndex === index
 
                 visible: modelData.visible
-                width: visible ? title.implicitWidth + 18 : 0
+                width: visible ? title.implicitWidth + 24 : 0
                 height: row.height
 
                 Accessible.role: Accessible.MenuItem
@@ -48,8 +48,8 @@ Rectangle {
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.topMargin: 2
-                    anchors.bottomMargin: 2
+                    anchors.topMargin: 3
+                    anchors.bottomMargin: 3
                     radius: 4
                     color: menuItem.open ? theme.highlight
                                          : (hover.containsMouse ? theme.midlight : "transparent")

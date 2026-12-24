@@ -103,8 +103,8 @@ QPalette MakePalette(const Theme& theme) {
     const auto base = color(0x1b1e20, 0xffffff, 0x170f12, 0xffffff);
     const auto text = color(0xeff0f1, 0x232629, 0xf8eef1, 0x2e1820);
     const auto border = color(0x525960, 0xc0c6cb, 0x4d333c, 0xddbcc8);
-    const auto accent = color(0x3daee9, 0x0076ad, 0xff8fab, 0xc2185b);
-    const auto disabled_text = color(0x90979e, 0x6d767e, 0xa48c94, 0x8a6d77);
+    const auto accent = color(0x45b3eb, 0x006e9c, 0xff8fab, 0xc2185b);
+    const auto disabled_text = color(0x90979e, 0x656e76, 0xa48c94, 0x7f626c);
 
     palette.setColor(QPalette::Window, window);
     palette.setColor(QPalette::Base, base);
