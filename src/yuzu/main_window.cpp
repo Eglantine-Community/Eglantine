@@ -135,7 +135,6 @@
 #include <QSet>
 #include <QScreen>
 #include <QShortcut>
-#include <QStatusBar>
 #include <QThread>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
