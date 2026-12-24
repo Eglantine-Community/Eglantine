@@ -1,0 +1,46 @@
+---
+title: "ADR 0032: Loader formats compiled from xspe"
+sidebar_label: "0032 xspe loader formats"
+---
+
+# ADR 0032: Loader formats compiled from xspe
+
+- Status: Accepted
+- Date: 2026-12-24
+
+## Context
+
+xspe describes the console's loader and file formats in Lisp, in
+`src/os/horizon/loader`, `src/os/horizon/fs` and `src/lib`. ADR 0027 already
+compiles parts of xspe to C while CMake configures. We decoded ZBIC NSO
+segments by compiling a second, patched copy of all of zstd into
+`zbic_compression.cpp`.
+
+## Decision
+
+ZBIC frames are decoded by xspe's `src/lib/zstd.lisp`, compiled through the
+entry in `src/common/zbic.lisp` into the `xspe_common` library. The code reads
+and writes a 32-bit space that `src/common/zbic_memory.h` maps onto the caller's
+buffers, and it rejects any write outside them. The decoder keeps its state in
+globals, so `DecompressDataZBIC` holds a lock. The `kinnay/zbic` package is
+removed. `ctil_engine_trap` moves to `common`, and `tools/codegen/ctil.py` gains
+`--include` to add the header that supplies the memory accesses.
+
+## Consequences
+
+- The emulator no longer compiles zstd twice.
+- One `DecompressDataZBIC` call decodes one frame. An NSO segment is one frame.
+- Segments decode on one thread at a time.
+
+## What stays ours
+
+- LZ4: liblz4 does it. NCA compression and our compressor need the library, so
+  xspe's decoder would remove nothing.
+- NSO and NRO loading: xspe's `nso-load` and `nro-load` place modules in its own
+  module table. Ours applies mods, patches, NCE and NVN between decompression
+  and mapping, and only warns about a bad segment hash where xspe refuses it.
+- RomFS: xspe reads host files and folders. Ours works on virtual files, so it
+  covers NCA sections, updates, DLC, LayeredFS mods and IPS patches.
+- NCA, NPDM and keys: ours handles NCA0, AES-XTS sections, compression,
+  integrity checks and the access control data that xspe does not read.
+- KIP: xspe has no BLZ decompressor.

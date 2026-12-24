@@ -48,7 +48,7 @@ def top_level_forms(text):
                 yield text[start : match.end()]
 
 
-def extract(path, names):
+def extract(path, package, names):
     found = []
     for form in top_level_forms(path.read_text(encoding="utf-8")):
         head = re.match(
@@ -59,7 +59,7 @@ def extract(path, names):
     missing = sorted(set(names) - {name for name, _ in found})
     if missing:
         raise SystemExit(f"ctil.py: {path} no longer defines {', '.join(missing)}")
-    return "(in-package :core)\n" + "\n".join(form for _, form in found) + "\n"
+    return f"(in-package :{package})\n" + "\n".join(form for _, form in found) + "\n"
 
 
 def main():
@@ -72,6 +72,8 @@ def main():
     parser.add_argument("--prefix", required=True)
     parser.add_argument("--source", action="append", default=[])
     parser.add_argument("--extract", nargs="+")
+    parser.add_argument("--package", default="core")
+    parser.add_argument("--include")
     args = parser.parse_args()
 
     source_root = args.xspe / "src"
@@ -84,7 +86,7 @@ def main():
     extracted = args.output.with_suffix(".extract.lisp")
     if args.extract:
         source, *names = args.extract
-        write_if_changed(extracted, extract(source_root / source, names))
+        write_if_changed(extracted, extract(source_root / source, args.package, names))
         files.append(extracted)
 
     emitted = args.output.with_suffix(".emit")
@@ -93,7 +95,13 @@ def main():
          *files, args.entries],
         check=True,
     )
-    write_if_changed(args.output, emitted.read_text(encoding="utf-8"))
+    code = emitted.read_text(encoding="utf-8")
+    if args.include:
+        anchor = '#include "engine.h"\n'
+        if code.count(anchor) != 1:
+            raise SystemExit(f"ctil.py: {args.output} no longer includes engine.h once")
+        code = code.replace(anchor, f'{anchor}#include "{args.include}"\n')
+    write_if_changed(args.output, code)
     emitted.unlink()
 
 

@@ -202,6 +202,7 @@ add_library(
     vector_math.h
     zbic_compression.cpp
     zbic_compression.h
+    xspe_trap.cpp
     zstd_compression.cpp
     zstd_compression.h
     fs/ryujinx_compat.h fs/ryujinx_compat.cpp
@@ -212,9 +213,24 @@ add_library(
     net/ca_store.h net/net.h net/net.cpp
     container/unordered_map.h container/unordered_set.h)
 
-set_source_files_properties(zbic_compression.cpp PROPERTIES
-    INCLUDE_DIRECTORIES "${ZBIC_INCLUDE_DIR}"
-    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-Wno-unused-function;-Wno-missing-declarations;-Wno-shadow>;$<$<CXX_COMPILER_ID:MSVC>:/wd4505;/wd5245>")
+generate_xspe_engine(zbic xspe_zbic src/common/zbic.lisp common/xspe_zbic.c
+    --include common/zbic_memory.h
+    --source lib/package.lisp
+    --source lib/util.lisp
+    --source lib/hosts.lisp
+    --source lib/decomphw.lisp
+    --source lib/inflate.lisp
+    --source lib/zstd.lisp)
+
+add_library(xspe_common STATIC "${DECLARATIVE_GENERATED_DIR}/common/xspe_zbic.c")
+set_target_properties(xspe_common PROPERTIES C_STANDARD 11)
+target_include_directories(xspe_common PRIVATE
+    "${PROJECT_SOURCE_DIR}/src"
+    "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
+    "${xspe_SOURCE_DIR}/tools/btil/src")
+target_compile_options(xspe_common PRIVATE $<$<COMPILE_LANGUAGE:C>:$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>>)
+target_link_libraries(xspe_common PRIVATE common)
+target_link_libraries(common PRIVATE xspe_common)
 
 if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_sources(common PRIVATE boost_throw_exception.cpp)

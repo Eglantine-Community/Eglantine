@@ -6,6 +6,6 @@
 #include "common/logging.h"
 
 extern "C" void ctil_engine_trap(const char* engine, const char* what, const char* where) {
-    LOG_CRITICAL(HW_GPU, "{} trapped: {} at {}", engine, what, where);
+    LOG_CRITICAL(Common, "{} trapped: {} at {}", engine, what, where);
     std::abort();
 }
