@@ -909,7 +909,8 @@ def run_trial(args, capture_module, seed, case, name, variant, out, metadata, sh
         cache.mkdir(parents=True, exist_ok=True)
         env, settings = switches.split(benchmark_environment(scratch, cache, variant, capture_env))
         command += settings
-        check_idle(args.binary, getattr(args, "ignored_pids", ()))        deadline = time.monotonic() + max_seconds
+        check_idle(args.binary, getattr(args, "ignored_pids", ()))
+        deadline = time.monotonic() + max_seconds
         log_path = out / "emulator.log"
         client = None
         with log_path.open("wb") as log:
