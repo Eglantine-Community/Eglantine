@@ -1968,12 +1968,20 @@ std::string ServiceNameOfHandle(Core::System& system, u32 handle) {
     if (object.IsNull()) {
         return "unknown";
     }
-    SessionEntry entry{};
-    TryInspectSessionLike(system, object.GetPointerUnsafe(), handle, entry);
-    if (!entry.handler_name.empty()) {
-        return entry.handler_name;
+    const auto* client = object->DynamicCast<Kernel::KClientSession*>();
+    const auto* session = client != nullptr ? client->GetParent() : nullptr;
+    if (session == nullptr) {
+        return "unknown";
     }
-    return entry.port_name.empty() ? "unknown" : entry.port_name;
+    if (const auto manager =
+            system.Kernel().FindSessionRequestManager(&session->GetServerSession());
+        manager && manager->HasSessionHandler()) {
+        if (const char* name = manager->SessionHandler().HandlerName(); name != nullptr) {
+            return name;
+        }
+    }
+    const std::string port = ResolvePortName(system, session->GetParent());
+    return port.empty() ? "unknown" : port;
 }
 
 Result Save(Core::System& system, Archive& ar) {
