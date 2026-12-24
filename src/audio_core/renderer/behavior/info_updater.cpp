@@ -275,7 +275,7 @@ Result InfoUpdater::UpdateEffectsVersion1(EffectContext& effect_context, const b
     for (u32 i = 0; i < effect_count; i++) {
         auto effect_info{&effect_context.GetInfo(i)};
         auto in_param{in_params[i]};
-        in_param.is_new = in_param.is_new || adopt_attached_pools;
+        in_param.is_new = in_param.is_new || renew_effects;
         if (effect_info->GetType() != in_param.type) {
             effect_info->ForceUnmapBuffers(pool_mapper);
             ResetEffect(effect_info, in_param.type);
@@ -324,7 +324,7 @@ Result InfoUpdater::UpdateEffectsVersion2(EffectContext& effect_context, const b
     for (u32 i = 0; i < effect_count; i++) {
         auto effect_info{&effect_context.GetInfo(i)};
         auto in_param{in_params[i]};
-        in_param.is_new = in_param.is_new || adopt_attached_pools;
+        in_param.is_new = in_param.is_new || renew_effects;
         if (effect_info->GetType() != in_param.type) {
             effect_info->ForceUnmapBuffers(pool_mapper);
             ResetEffect(effect_info, in_param.type);

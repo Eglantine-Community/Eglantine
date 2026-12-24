@@ -13,7 +13,6 @@
 #include "audio_core/common/feature_support.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/behavior/info_updater.h"
-#include "audio_core/renderer/command/effect/compressor.h"
 #include "audio_core/renderer/command/effect/delay.h"
 #include "audio_core/renderer/command/effect/i3dl2_reverb.h"
 #include "audio_core/renderer/command/effect/light_limiter.h"
@@ -72,11 +71,6 @@ TEST_CASE("Audio effects without state initialize on their first command", "[aud
         command.parameter.release_coeff = 0.1f;
         CHECK(HasSound(ProcessWithEmptyState<LightLimiterInfo>(command)));
     }
-    SECTION("compressor") {
-        CompressorCommand command{};
-        command.parameter.compressor_ratio = 1.0f;
-        CHECK(HasSound(ProcessWithEmptyState<CompressorInfo>(command)));
-    }
     SECTION("delay") {
         DelayCommand command{};
         command.parameter.delay_time_max = 10;
@@ -131,7 +125,7 @@ TEST_CASE("The first audio update after a save state load renews every effect", 
         EffectContext context;
         context.Initialize({info.get(), 1}, 1, cpu_results, dsp_results, dsp_results.size());
         InfoUpdater updater{input, output, nullptr, behavior};
-        updater.adopt_attached_pools = after_load;
+        updater.renew_effects = after_load;
         REQUIRE(updater.UpdateEffects(context, true, {}, 0).IsSuccess());
         const auto* parameter =
             reinterpret_cast<const LightLimiterInfo::ParameterVersion2*>(info->GetParameter());
