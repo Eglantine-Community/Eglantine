@@ -9,7 +9,6 @@
 #include <QBuffer>
 #include <QFileDialog>
 #include <QImageReader>
-#include <QMessageBox>
 #include <QPainter>
 #include <QQmlEngine>
 #include <QQuickWidget>
@@ -18,6 +17,7 @@
 
 #include "yuzu/util/image_store_provider.h"
 #include "yuzu/util/image_tools.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace {
 
@@ -173,7 +173,7 @@ void NxMetadataDialog::Encode() {
     }
     new_icon = EncodeIcon(source, crop, IconSizes[static_cast<std::size_t>(size_index)]);
     if (new_icon.isEmpty()) {
-        QMessageBox::warning(this, title, tr("This image cannot be converted."));
+        QmlMessageBox::warning(this, title, tr("This image cannot be converted."));
         return;
     }
     ShowIcon(source.copy(crop));
@@ -184,7 +184,7 @@ void NxMetadataDialog::useImage(const QString& path) {
     reader.setAutoTransform(true);
     const QImage image = reader.read();
     if (image.isNull()) {
-        QMessageBox::warning(this, title, tr("This image cannot be read."));
+        QmlMessageBox::warning(this, title, tr("This image cannot be read."));
         return;
     }
     const auto selection = IconCropDialog::Choose(image, this);

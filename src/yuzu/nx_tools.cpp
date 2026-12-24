@@ -11,16 +11,12 @@
 #include <vector>
 
 #include <QApplication>
-#include <QCheckBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFuture>
-#include <QInputDialog>
-#include <QLineEdit>
-#include <QMessageBox>
 #include <QPixmap>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -49,6 +45,7 @@
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/nx_metadata_dialog.h"
 #include "yuzu/nx_tools.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace {
 
@@ -394,10 +391,10 @@ bool NxTools::Loaded() const {
     if (NxFormatDynamic::Load(error)) {
         return true;
     }
-    QMessageBox::warning(parent_widget, tr("NX Archive"),
-                         tr("The NX tools need nxformat.dll next to the Eglantine "
-                            "executable.\n\n%1")
-                             .arg(QString::fromStdString(error)));
+    QmlMessageBox::warning(parent_widget, tr("NX Archive"),
+                           tr("The NX tools need nxformat.dll next to the Eglantine "
+                              "executable.\n\n%1")
+                               .arg(QString::fromStdString(error)));
     return false;
 #else
     return true;
@@ -425,8 +422,8 @@ void NxTools::ExtractNx(const std::string& archive_path) {
         return;
     }
     if (std::error_code ec; std::filesystem::exists(ToPath(ToUtf8(chosen)), ec)) {
-        QMessageBox::information(parent_widget, title,
-                                 tr("The target directory already exists:\n%1").arg(chosen));
+        QmlMessageBox::information(parent_widget, title,
+                                   tr("The target directory already exists:\n%1").arg(chosen));
         return;
     }
     auto job = std::make_shared<Job>();
@@ -464,8 +461,8 @@ void NxTools::ConvertToNx(const std::string& game_path) {
     const auto output = FrontendCommon::NxArchive::WithNxExtension(ToUtf8(chosen));
     chosen = QString::fromStdString(output);
     if (std::error_code ec; std::filesystem::exists(ToPath(output), ec)) {
-        QMessageBox::warning(parent_widget, title,
-                             tr("The archive already exists:\n%1").arg(chosen));
+        QmlMessageBox::warning(parent_widget, title,
+                               tr("The archive already exists:\n%1").arg(chosen));
         return;
     }
 
@@ -473,7 +470,7 @@ void NxTools::ConvertToNx(const std::string& game_path) {
     case Kind::Package: {
         job->args = {"pack"};
         if (const auto error = job->AddPackage(vfs, source); !error.isEmpty()) {
-            QMessageBox::warning(parent_widget, title, CannotDecrypt(source, error));
+            QmlMessageBox::warning(parent_widget, title, CannotDecrypt(source, error));
             return;
         }
         job->originals.push_back(source);
@@ -497,7 +494,7 @@ void NxTools::ConvertToNx(const std::string& game_path) {
                     continue;
                 }
                 if (const auto error = job->AddPackage(vfs, related[i]); !error.isEmpty()) {
-                    QMessageBox::warning(parent_widget, title, CannotDecrypt(related[i], error));
+                    QmlMessageBox::warning(parent_widget, title, CannotDecrypt(related[i], error));
                     return;
                 }
                 job->originals.push_back(related[i]);
@@ -519,9 +516,9 @@ void NxTools::ConvertToNx(const std::string& game_path) {
         const auto manifest =
             FrontendCommon::NxArchive::TreeImportManifest(source, manifest_error);
         if (!manifest_error.empty()) {
-            QMessageBox::warning(parent_widget, title,
-                                 tr("This dump cannot be converted:\n%1")
-                                     .arg(QString::fromStdString(manifest_error)));
+            QmlMessageBox::warning(parent_widget, title,
+                                   tr("This dump cannot be converted:\n%1")
+                                       .arg(QString::fromStdString(manifest_error)));
             return;
         }
         if (manifest.empty()) {
@@ -541,8 +538,8 @@ void NxTools::ConvertToNx(const std::string& game_path) {
         if (!job->manifest_dir->isValid() || !manifest_file.open(QIODevice::WriteOnly) ||
             manifest_file.write(manifest.data(), static_cast<qint64>(manifest.size())) !=
                 static_cast<qint64>(manifest.size())) {
-            QMessageBox::warning(parent_widget, title,
-                                 tr("Cannot write the import manifest for this dump."));
+            QmlMessageBox::warning(parent_widget, title,
+                                   tr("Cannot write the import manifest for this dump."));
             return;
         }
         manifest_file.close();
@@ -584,25 +581,26 @@ void NxTools::AddToNx(const std::string& archive_path) {
     const auto platform = Loader::AppLoader_NX::ReadPlatform(
         vfs->OpenFile(archive_path, FileSys::OpenMode::Read), 0);
     if (platform == 0) {
-        QMessageBox::warning(parent_widget, title, tr("This NX archive cannot be read."));
+        QmlMessageBox::warning(parent_widget, title, tr("This NX archive cannot be read."));
         return;
     }
     const bool switch2 = platform == 2;
 
-    QMessageBox choice(QMessageBox::Question, title,
-                       tr("Add an update or DLC to this NX archive. The archive is changed in "
-                          "place; the content it already holds is kept."),
-                       QMessageBox::Cancel, parent_widget);
-    auto* folder_button = choice.addButton(tr("Update Folder..."), QMessageBox::AcceptRole);
-    auto* file_button = choice.addButton(tr("NSP or XCI Files..."), QMessageBox::AcceptRole);
+    QmlMessageBox choice(parent_widget, QmlMessageBox::Icon::Question, title,
+                         tr("Add an update or DLC to this NX archive. The archive is changed in "
+                            "place; the content it already holds is kept."),
+                         QmlMessageBox::Cancel);
+    const int folder_button = choice.AddButton(tr("Update Folder..."), QmlMessageBox::Role::Accept);
+    const int file_button =
+        choice.AddButton(tr("NSP or XCI Files..."), QmlMessageBox::Role::Accept);
     if (switch2) {
-        file_button->setVisible(false);
+        choice.SetButtonVisible(file_button, false);
     }
-    choice.exec();
+    choice.Exec();
 
     auto job = std::make_shared<Job>();
     job->title = tr("Adding to NX");
-    if (choice.clickedButton() == folder_button) {
+    if (choice.ClickedButton() == folder_button) {
         const QString chosen =
             QFileDialog::getExistingDirectory(parent_widget, tr("Select the Update Folder"),
                                               ToQString(ToPath(archive_path).parent_path()));
@@ -617,20 +615,19 @@ void NxTools::AddToNx(const std::string& archive_path) {
         if (QFileInfo(folder + QStringLiteral("/exefs")).isDir()) {
             auto version = VersionFromName(QFileInfo(folder).fileName());
             if (!version) {
-                bool ok = false;
-                const int value = QInputDialog::getInt(
+                const std::optional<int> value = QmlMessageBox::GetInt(
                     parent_widget, title,
                     tr("Version number of this update (for example 196608 for v196608):"), 65536, 1,
-                    std::numeric_limits<int>::max(), 1, &ok);
-                if (!ok) {
+                    std::numeric_limits<int>::max());
+                if (!value) {
                     return;
                 }
-                version = static_cast<u32>(value);
+                version = static_cast<u32>(*value);
             }
             job->args.push_back("--update-version");
             job->args.push_back(std::to_string(*version));
         }
-    } else if (choice.clickedButton() == file_button) {
+    } else if (choice.ClickedButton() == file_button) {
         const QStringList files = QFileDialog::getOpenFileNames(
             parent_widget, tr("Select Updates or DLC"),
             ToQString(ToPath(archive_path).parent_path()), tr("Switch packages (*.nsp *.xci)"));
@@ -641,7 +638,7 @@ void NxTools::AddToNx(const std::string& archive_path) {
         for (const auto& name : files) {
             const auto path = ToPath(ToUtf8(name));
             if (const auto error = job->AddPackage(vfs, path); !error.isEmpty()) {
-                QMessageBox::warning(parent_widget, title, CannotDecrypt(path, error));
+                QmlMessageBox::warning(parent_widget, title, CannotDecrypt(path, error));
                 return;
             }
         }
@@ -668,14 +665,14 @@ void NxTools::RemoveFromNx(const std::string& archive_path) {
                              }
                          });
         !error.isEmpty()) {
-        QMessageBox::warning(parent_widget, title,
-                             tr("This NX archive cannot be read: %1").arg(error));
+        QmlMessageBox::warning(parent_widget, title,
+                               tr("This NX archive cannot be read: %1").arg(error));
         return;
     }
     std::erase_if(snapshots, [](const Snapshot& s) { return s.kind == QStringLiteral("base"); });
     if (snapshots.empty()) {
-        QMessageBox::information(parent_widget, title,
-                                 tr("This NX archive holds no update or DLC to remove."));
+        QmlMessageBox::information(parent_widget, title,
+                                   tr("This NX archive holds no update or DLC to remove."));
         return;
     }
 
@@ -729,8 +726,8 @@ void NxTools::EditNxMetadata(const std::string& archive_path) {
         error = QStringLiteral("no application");
     }
     if (!error.isEmpty()) {
-        QMessageBox::warning(parent_widget, title,
-                             tr("This NX archive cannot be read: %1").arg(error));
+        QmlMessageBox::warning(parent_widget, title,
+                               tr("This NX archive cannot be read: %1").arg(error));
         return;
     }
 
@@ -774,7 +771,7 @@ void NxTools::EditNxMetadata(const std::string& archive_path) {
                                                           QStringLiteral("/eglantine-icon-XXXXXX"));
         if (!job->icon_file->open() || job->icon_file->write(new_icon) != new_icon.size() ||
             !job->icon_file->flush()) {
-            QMessageBox::warning(parent_widget, title, tr("The icon cannot be saved."));
+            QmlMessageBox::warning(parent_widget, title, tr("The icon cannot be saved."));
             return;
         }
         job->icon_file->close();
@@ -913,11 +910,10 @@ void NxTools::ReplyOriginal(Job& job, const QString& text) {
     } else {
         label = tr("Move the original game to the Recycle Bin:\n%1").arg(names.front());
     }
-    QMessageBox box(QMessageBox::Information, job.title, text,
-                    QMessageBox::Ok | QMessageBox::Cancel, parent_widget);
-    auto* remove = new QCheckBox(label, &box);
-    box.setCheckBox(remove);
-    if (box.exec() != QMessageBox::Ok || !remove->isChecked()) {
+    QmlMessageBox box(parent_widget, QmlMessageBox::Icon::Information, job.title, text,
+                      QmlMessageBox::Ok | QmlMessageBox::Cancel);
+    box.SetCheckBox(label);
+    if (box.StandardButtonOf(box.Exec()) != QmlMessageBox::Ok || !box.IsChecked()) {
         emit ArchivesChanged();
         return;
     }
@@ -941,12 +937,12 @@ void NxTools::ReplyOriginal(Job& job, const QString& text) {
             }
         }
         if (failed.isEmpty() ||
-            QMessageBox::warning(parent_widget, job.title,
-                                 tr("The following originals could not be moved to the Recycle Bin.") +
-                                     QStringLiteral("\n\n") +
-                                     errors.join(QStringLiteral("\n\n")),
-                                 QMessageBox::Retry | QMessageBox::Cancel,
-                                 QMessageBox::Cancel) != QMessageBox::Retry) {
+            QmlMessageBox::warning(
+                parent_widget, job.title,
+                tr("The following originals could not be moved to the Recycle Bin.") +
+                    QStringLiteral("\n\n") + errors.join(QStringLiteral("\n\n")),
+                QmlMessageBox::Retry | QmlMessageBox::Cancel,
+                QmlMessageBox::Cancel) != QmlMessageBox::Retry) {
             break;
         }
         names = std::move(failed);
@@ -1001,11 +997,11 @@ void NxTools::Finished(std::shared_ptr<Job> job, int code, QString error) {
                     tr("Already in the archive: %1").arg(job->skipped.join(QStringLiteral(", ")));
         }
         if (job->warnings.isEmpty()) {
-            QMessageBox::information(parent_widget, job->title, text);
+            QmlMessageBox::information(parent_widget, job->title, text);
         } else {
-            QMessageBox::warning(parent_widget, job->title,
-                                 text + QStringLiteral("\n\n") +
-                                     job->warnings.join(QLatin1Char('\n')));
+            QmlMessageBox::warning(parent_widget, job->title,
+                                   text + QStringLiteral("\n\n") +
+                                       job->warnings.join(QLatin1Char('\n')));
         }
         if (!archive_write) {
             emit ArchivesChanged();
@@ -1014,7 +1010,7 @@ void NxTools::Finished(std::shared_ptr<Job> job, int code, QString error) {
     }
     case NXFORMAT_CANCELLED:
         if (changed) {
-            QMessageBox::information(parent_widget, job->title, tr("Cancelled.") + kept);
+            QmlMessageBox::information(parent_widget, job->title, tr("Cancelled.") + kept);
         } else if (job->args.front() == "extract") {
             std::error_code ec;
             const bool kept_files = std::filesystem::exists(ToPath(job->args[2]), ec);
@@ -1028,30 +1024,30 @@ void NxTools::Finished(std::shared_ptr<Job> job, int code, QString error) {
             } else {
                 text = tr("Cancelled. The partial extraction was removed.");
             }
-            QMessageBox::information(parent_widget, job->title, text);
+            QmlMessageBox::information(parent_widget, job->title, text);
         } else {
-            QMessageBox::information(parent_widget, job->title,
-                                     tr("Cancelled. Nothing was changed on disk."));
+            QmlMessageBox::information(parent_widget, job->title,
+                                       tr("Cancelled. Nothing was changed on disk."));
         }
         break;
     default: {
         if (job->CanRetryWithoutRecipe(error)) {
-            const auto answer = QMessageBox::question(
+            const auto answer = QmlMessageBox::question(
                 parent_widget, job->title,
                 tr("The operation failed because the rebuild recipe could not be kept:\n%1\n\n"
                    "Try again without the recipe? The game still runs from the NX archive, but "
                    "the original package cannot be rebuilt exactly from it.")
                         .arg(error) +
                     kept,
-                QMessageBox::Retry | QMessageBox::Cancel, QMessageBox::Retry);
-            if (answer == QMessageBox::Retry) {
+                QmlMessageBox::Retry | QmlMessageBox::Cancel, QmlMessageBox::Retry);
+            if (answer == QmlMessageBox::Retry) {
                 job->PrepareRetryWithoutRecipe();
                 Start(std::move(job));
                 break;
             }
         } else {
-            QMessageBox::warning(parent_widget, job->title,
-                                 tr("The operation failed:\n%1").arg(error) + kept);
+            QmlMessageBox::warning(parent_widget, job->title,
+                                   tr("The operation failed:\n%1").arg(error) + kept);
         }
         break;
     }

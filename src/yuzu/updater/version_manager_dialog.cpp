@@ -7,7 +7,6 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QLocale>
-#include <QMessageBox>
 #include <QProcess>
 #include <QScreen>
 #include <QUrl>
@@ -17,6 +16,7 @@
 
 #include "yuzu/updater/tester_build_launcher.h"
 #include "yuzu/updater/version_manager_dialog.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace fs = std::filesystem;
 
@@ -600,8 +600,8 @@ void VersionManagerDialog::SelectSource(const TesterBuild::Source& source) {
 void VersionManagerDialog::SaveSources() {
     std::error_code ec;
     if (!TesterBuild::SaveSavedSources(TesterBuild::SavedSourcesPath(m_layout), m_saved, ec)) {
-        QMessageBox::warning(this, tr("Version Manager"),
-                             tr("Could not save the branch list: %1").arg(Q(ec.message())));
+        QmlMessageBox::warning(this, tr("Version Manager"),
+                               tr("Could not save the branch list: %1").arg(Q(ec.message())));
     }
 }
 
@@ -679,9 +679,9 @@ bool VersionManagerDialog::SaveState() {
     if (TesterBuild::SaveState(TesterLauncher::StateFile(), m_state, ec)) {
         return true;
     }
-    QMessageBox::warning(this, tr("Version Manager"),
-                         tr("Could not save the experimental build state: %1")
-                             .arg(Q(ec.message())));
+    QmlMessageBox::warning(
+        this, tr("Version Manager"),
+        tr("Could not save the experimental build state: %1").arg(Q(ec.message())));
     return false;
 }
 
@@ -696,7 +696,7 @@ void VersionManagerDialog::build() {
     if (!TesterLauncher::StartBuilder(exe, SelectedInstall() != nullptr,
                                       Q(branch->source->ToString()), true,
                                       newest ? QString{} : Q(commit->sha))) {
-        QMessageBox::warning(this, tr("Version Manager"), tr("Could not start %1.").arg(exe));
+        QmlMessageBox::warning(this, tr("Version Manager"), tr("Could not start %1.").arg(exe));
         return;
     }
     accept();
@@ -710,19 +710,19 @@ void VersionManagerDialog::deleteInstance() {
     const auto* branch = SelectedBranch();
     const QString name = branch && branch->source ? Q(branch->source->DisplayName())
                                                   : tr("an unknown branch");
-    if (QMessageBox::question(this, tr("Delete Instance"),
-                              tr("Delete the build of %1 at %2?\n\n%3")
-                                  .arg(name, Q(install->sha.substr(0, 10)),
-                                       PathText(install->dir)),
-                              QMessageBox::Yes | QMessageBox::No,
-                              QMessageBox::No) != QMessageBox::Yes) {
+    if (QmlMessageBox::question(
+            this, tr("Delete Instance"),
+            tr("Delete the build of %1 at %2?\n\n%3")
+                .arg(name, Q(install->sha.substr(0, 10)), PathText(install->dir)),
+            QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::No) != QmlMessageBox::Yes) {
         return;
     }
     std::error_code ec;
     const auto info = *install;
     if (!TesterBuild::RemoveInstall(m_state, info, ec)) {
-        QMessageBox::warning(this, tr("Delete Instance"),
-                             tr("Could not delete %1: %2").arg(PathText(info.dir), Q(ec.message())));
+        QmlMessageBox::warning(
+            this, tr("Delete Instance"),
+            tr("Could not delete %1: %2").arg(PathText(info.dir), Q(ec.message())));
         Reload();
         return;
     }
@@ -734,10 +734,9 @@ void VersionManagerDialog::LaunchRelease() {
     if (ReleaseIsRunning() || m_release_exe.isEmpty()) {
         return;
     }
-    if (QMessageBox::question(this, tr("Launch"),
-                              tr("Eglantine closes and starts again as the release build."),
-                              QMessageBox::Ok | QMessageBox::Cancel,
-                              QMessageBox::Ok) != QMessageBox::Ok) {
+    if (QmlMessageBox::question(
+            this, tr("Launch"), tr("Eglantine closes and starts again as the release build."),
+            QmlMessageBox::Ok | QmlMessageBox::Cancel, QmlMessageBox::Ok) != QmlMessageBox::Ok) {
         return;
     }
     QWidget* const main_window = parentWidget() ? parentWidget()->window() : nullptr;
@@ -746,7 +745,7 @@ void VersionManagerDialog::LaunchRelease() {
         return;
     }
     if (!TesterLauncher::StartDetached(m_release_exe, {QStringLiteral("--release")})) {
-        QMessageBox::warning(nullptr, tr("Launch"), tr("Could not start %1.").arg(m_release_exe));
+        QmlMessageBox::warning(nullptr, tr("Launch"), tr("Could not start %1.").arg(m_release_exe));
     }
 }
 
@@ -760,9 +759,9 @@ void VersionManagerDialog::launch() {
         return;
     }
     const auto info = *install;
-    if (QMessageBox::question(this, tr("Launch"), TesterLauncher::LaunchQuestion(info),
-                              QMessageBox::Ok | QMessageBox::Cancel,
-                              QMessageBox::Ok) != QMessageBox::Ok) {
+    if (QmlMessageBox::question(this, tr("Launch"), TesterLauncher::LaunchQuestion(info),
+                                QmlMessageBox::Ok | QmlMessageBox::Cancel,
+                                QmlMessageBox::Ok) != QmlMessageBox::Ok) {
         return;
     }
     QWidget* const main_window = parentWidget() ? parentWidget()->window() : nullptr;
