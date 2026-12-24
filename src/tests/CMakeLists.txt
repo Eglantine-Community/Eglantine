@@ -223,6 +223,7 @@ add_executable(tests
     nvn/pass_state.cpp
     nvn/pipeline_cache.cpp
     nvn/pool_mirror.cpp
+    nvn/present_chain.cpp
     nvn/present_pacing.cpp
     nvn/queue_sync.cpp
     nvn/raw_global.cpp

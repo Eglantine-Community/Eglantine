@@ -38,7 +38,8 @@ struct RecyclableList final : List {
 
 }
 
-std::vector<u64> RecordedWordPool::TryTake(size_t required, size_t limit) {
+std::vector<u64> RecordedWordPool::TryTake(size_t required, size_t limit,
+                                          bool keep_contents) {
     if (required > MAX_WORDS || limit < MIN_WORDS) {
         return {};
     }
@@ -67,6 +68,9 @@ std::vector<u64> RecordedWordPool::TryTake(size_t required, size_t limit) {
         idle[best].swap(idle[idle_count]);
     }
     idle_words -= words.capacity();
+    if (!keep_contents) {
+        words.clear();
+    }
     return words;
 }
 
@@ -79,7 +83,6 @@ void RecordedWordPool::TryPut(std::vector<u64>& words) noexcept {
     if (!lock.owns_lock() || capacity > MAX_IDLE_WORDS - idle_words) {
         return;
     }
-    words.clear();
     idle[idle_count++].swap(words);
     idle_words += capacity;
 }

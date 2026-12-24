@@ -15,6 +15,12 @@ When the user asks, you may create local commits, open pull requests, or file is
 - Do not reassign, close, overwrite or comment over another owner's active claim/branch/PR. Do not post duplicate claims, reviews or automated comments.
 - Items in a Project that are drafts, `watchlist` leads or `child_of_bundle` rows are not claimable until promoted to a real `Ready` issue.
 
+## Merging a PR
+
+- Fetch the exact commit before testing (`git fetch origin pull/<n>/head`). It stays available when the PR is closed or its fork is deleted.
+- Re-read the PR's state and head right before merging. If it was closed or its head moved, stop and ask the user.
+- If the user says to merge a closed PR anyway, merge that commit with `--no-ff` so its author is kept, and comment the merge commit on the PR.
+
 ## Comments and decision records
 
 - Code comments are banned by `docs/adr/0001-code-comments-are-banned.mdx` and the [coding policy](docs/policies/Coding.mdx#comments). Only SPDX/license headers, formatter/linter directives and attributions of code taken from other projects (`Adapted from <url>`, with that project's SPDX lines in the file header) are allowed.
@@ -23,6 +29,20 @@ When the user asks, you may create local commits, open pull requests, or file is
 - Enable the tracked hooks once per clone: `git config core.hooksPath hooks`. CI also runs the check on every pull request and push via `.github/workflows/comment-lint.yml`.
 - Use `.claude/skills/delete-comment/SKILL.md` when auditing or deleting existing comments.
 - HLE behaviour taken from Switchbrew or libnx is indexed in `docs/developer/switchbrew.mdx`. Look there before searching the web, and add an entry when new code relies on Switchbrew.
+
+## ScarletNX references
+
+Use these as the primary Switch 2/NX2 HLE references before adding or changing hooks. Check the linked family page for the hook's status and `xspe` source location; the pages are generated from a pinned `xspe` commit, so verify current upstream status when it matters.
+
+- SVCs (`svc #imm`): [horizon SVC hooks](https://scarletnx.github.io/manual/xspe-hooks/horizon-svc/svc.html).
+- NVN functions by family: [horizon NVN hooks](https://scarletnx.github.io/manual/xspe-hooks/horizon-nvn/).
+- NN/SDK/C-library functions by family: [horizon NN hooks](https://scarletnx.github.io/manual/xspe-hooks/horizon-nn/).
+
+## GPU and shader references
+
+- [ScarletNX driver bugs](https://scarletnx.github.io/manual/driver-bugs/) is the working driver-bug and extension-ban list, combining manual Eden findings with ScarletNX/Claudio findings. Check it before enabling a Vulkan extension or feature, changing device feature selection, or adding a driver workaround. Preserve the listed driver/version range, retest case, and override setting when acting on an entry.
+- [NVIDIA Windows WDDM and private escape ABI](https://github.com/nvdriver/nvdriver-windows/blob/177706e14b54c97f4031c9c4fc9e92f5b670ed4f/src/common/abi/src/wddm.rs#L157) contains reverse-engineered `NvAdminDevice`/escape wire constants and layouts for NVIDIA Windows drivers. Use it for Windows NVIDIA direct-GPU or driver-ABI work; treat versioned layouts as specific to the recorded driver until verified on the target driver.
+- Every generated SPIR-V shader you create or change must be run through [ucas](https://github.com/scarletnx/ucas) before the change is called validated. Use its `simplify`/`spirv_simplify` workflow on the generated SPIR-V assembly (see its README and skill) and report the result. Quote the statement that ran and the proof kind; a sampled result is evidence, not proof.
 
 ## Fixed means proven
 
@@ -49,7 +69,7 @@ lives under `docs/`. The site rebuild runs through
 
 ## Switch 2 (NX2) work
 
-- Build: `ninja -C build -j$(nproc) yuzu eden-cli tests` (`bin/eglantine` is the Qt app, `bin/eden-cli` the SDL one used for unattended runs). Lowering tests: `./build/bin/tests "[ampere]"`.
+- Build: `ninja -C build -j$(nproc) yuzu eden-cli tests` (`bin/eglantine` is the Qt app, `bin/eden-cli` the SDL one used for unattended runs). All unit tests: `python3 -I tools/run-tests.py` (four parallel parts). Lowering tests: `./build/bin/tests "[ampere]"`.
 - Skills under `.claude/skills/`: `nx2-shader-triage` (rejected native shaders, lowering, visual bugs) and `nx2-lab-automation` (booting a game hidden, scripted keys, frame capture with `tools/nx2/lab_ctl.py`).
 - Bound every unattended emulator run (`lab_ctl.py launch --max-seconds`, then `lab_ctl.py stop`): a forgotten hidden instance holds the user's GPU.
 - Live debug server (Qt setting **Start Debug Session Automatically** / `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545`, adapter `tools/nx2/debug_mcp.py`): status, screenshots, log tail, frame captures, shader rejects, guest memory reads and input on a running game, without a relaunch. The Qt setting starts the server at game boot; check the port/log before saying it is unavailable. See `docs/nx2/debug-mcp.md`. Prefer a live experiment or live switch over asking the user for a restart or new build; do not propose a relaunch when a live switch can test the hypothesis. Restore every hash, skip and switch you change, and never start or stop an emulator the user launched.

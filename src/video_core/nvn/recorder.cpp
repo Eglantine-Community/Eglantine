@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cmath>
 #include <iterator>
+#include <thread>
 #include <cstring>
 #include <unordered_set>
 
@@ -598,8 +599,8 @@ ListLookup Recorder::Impl::FindListLocked(u64 handle, u64 presents) {
         return {};
     }
     ListEntry& entry = it->second;
-    entry.last_used_present = presents;
-    if (synthetic_cap_bytes != 0 || synthetic_lru.size() >= MAX_SYNTHETIC_LISTS / 2) {
+    std::atomic_ref{entry.last_used_present}.store(presents, std::memory_order_relaxed);
+    if (TracksSyntheticUseLocked()) {
         synthetic_lru.erase(entry.stamp);
         entry.stamp = ++lru_clock;
         synthetic_lru.emplace(entry.stamp, handle);
@@ -812,141 +813,334 @@ void Recorder::Impl::ResolveDeferred(u64* record) {
     }
 }
 
-void Recorder::Impl::AppendRefsLocked(std::vector<u64>& refs, const std::vector<u64>& added) {
+u32 Recorder::Impl::DefaultExpandHelpers() {
+    if (const char* const value = std::getenv("EDEN_NX2_NVN_EXPAND_HELPERS")) {
+        return static_cast<u32>(std::clamp(std::atoi(value), 0, 8));
+    }
+    return (std::min)(std::thread::hardware_concurrency() / 4, 3U);
+}
+
+void ExpandState::AppendRefs(const std::vector<u64>& added) {
     for (const u64 serial : added) {
-        u64& seen = expanded_refs[(serial * 0x9E3779B97F4A7C15ULL) >> 54];
-        if (seen != serial || serial == 0) {
-            seen = serial;
+        u64& slot = seen[(serial * 0x9E3779B97F4A7C15ULL) >> 54];
+        if (slot != serial || serial == 0) {
+            slot = serial;
             refs.push_back(serial);
         }
     }
 }
 
-bool Recorder::Impl::ExpandLocked(const ListLookup& lookup, std::vector<u64>& out,
-                                  std::vector<Action>& actions, std::vector<u64>& refs, u32 depth,
-                                  u64 presents, UniformBindingCollector* uniforms,
-                                  size_t expected_words) {
-    const List* const list = lookup.list;
-    if (uniforms && list && (!list->index.uniforms.empty() || !list->index.storages.empty())) {
-        const bool timed = Common::FrameStats::Enabled();
-        const u64 start = timed ? Common::FrameStats::Detail::Ticks() : 0;
-        for (size_t offset : list->index.uniforms) {
-            uniforms->Add(reinterpret_cast<const RecordHeader*>(&list->words[offset]));
-        }
-        if (uniforms->storage) {
-            for (size_t offset : list->index.storages) {
-                uniforms->AddStorage(reinterpret_cast<const RecordHeader*>(&list->words[offset]));
-            }
-        }
-        if (timed) {
-            collect_ns += static_cast<u64>(
-                static_cast<double>(Common::FrameStats::Detail::Ticks() - start) *
-                Common::FrameStats::Detail::g_ns_per_tick);
+void ExpandState::CollectUniforms(const List& list) {
+    if (!uniforms || (list.index.uniforms.empty() && list.index.storages.empty())) {
+        return;
+    }
+    const bool timed = Common::FrameStats::Enabled();
+    const u64 start = timed ? Common::FrameStats::Detail::Ticks() : 0;
+    for (size_t offset : list.index.uniforms) {
+        uniforms->Add(reinterpret_cast<const RecordHeader*>(&list.words[offset]));
+    }
+    if (uniforms->storage) {
+        for (size_t offset : list.index.storages) {
+            uniforms->AddStorage(reinterpret_cast<const RecordHeader*>(&list.words[offset]));
         }
     }
-    if (depth && !lookup.plain.empty() && batch_command_copies.load(std::memory_order_relaxed)) {
-        out.insert(out.end(), lookup.plain.begin(), lookup.plain.end());
+    if (timed) {
+        collect_ns +=
+            static_cast<u64>(static_cast<double>(Common::FrameStats::Detail::Ticks() - start) *
+                             Common::FrameStats::Detail::g_ns_per_tick);
+    }
+}
+
+void ExpandState::Reset() {
+    out.clear();
+    actions.clear();
+    refs.clear();
+    seen.fill(0);
+    uniforms.reset();
+    collect_ns = 0;
+}
+
+size_t Recorder::Impl::ExpandRecordLocked(const List& list, size_t offset, const ListLookup* found,
+                                          ExpandState& state, u32 depth, u64 presents) {
+    const auto* header = reinterpret_cast<const RecordHeader*>(&list.words[offset]);
+    const size_t next = offset + header->size / 8;
+    const Op op = RecordOp(header);
+    if (op == Op::CallList) {
+        const u64 callee = RecordPayload<CallListPayload>(header)->handle;
+        if (depth + 1 > MAX_CALL_DEPTH) {
+            ++stats.call_depth_exceeded;
+        } else if (!ExpandLocked(found ? *found : FindListLocked(callee, presents), state,
+                                 depth + 1, presents)) {
+            NVN_WARN_LIMITED(stats.unknown_call_handle,
+                             "[nvn] CallList of unknown command handle {:#x}", callee);
+        }
+        return next;
+    }
+    std::vector<u64>& out = state.out;
+    const size_t start = out.size();
+    out.insert(out.end(), list.words.data() + offset, list.words.data() + next);
+    if ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op)) {
+        ResolveDeferred(&out[start]);
+        if (state.uniforms && op == Op::BindUniformBuffers) {
+            state.uniforms->Add(reinterpret_cast<const RecordHeader*>(&out[start]));
+        } else if (state.uniforms && state.uniforms->storage && op == Op::BindStorageBuffers) {
+            state.uniforms->AddStorage(reinterpret_cast<const RecordHeader*>(&out[start]));
+        }
+    }
+    return next;
+}
+
+void Recorder::Impl::ExpandRangeLocked(const List& list, const ExpandRange& range,
+                                       ExpandState& state, u32 depth, u64 presents) {
+    const std::vector<u64>& words = list.words;
+    const std::vector<size_t>& expand = list.index.expand;
+    size_t begin = range.word_begin;
+    size_t action_index = range.action_begin;
+    const auto copy = [&](size_t end) {
+        if (end > begin) {
+            state.out.insert(state.out.end(), words.data() + begin, words.data() + end);
+        }
+    };
+    std::array<ListLookup, 16> found;
+    for (size_t first = range.first; first < range.last; first += found.size()) {
+        const size_t count = (std::min)(found.size(), range.last - first);
+        for (size_t i = 0; i < count; ++i) {
+            const auto* header = reinterpret_cast<const RecordHeader*>(&words[expand[first + i]]);
+            found[i] = {};
+            if (RecordOp(header) == Op::CallList && depth < MAX_CALL_DEPTH) {
+                found[i] = FindListLocked(RecordPayload<CallListPayload>(header)->handle, presents);
+                PrefetchLines(found[i].list, sizeof(List));
+                PrefetchLines(found[i].plain.data(), 4 * CacheLine);
+            }
+        }
+        for (size_t i = 0; i < count; ++i) {
+            if (const List* const child = found[i].list) {
+                PrefetchLines(child->index.uniforms.data(), CacheLine);
+                PrefetchLines(child->refs.data(), CacheLine);
+                if (found[i].plain.empty()) {
+                    PrefetchLines(child->words.data(), 4 * CacheLine);
+                    PrefetchLines(child->index.expand.data(), CacheLine);
+                }
+            }
+        }
+        for (size_t i = 0; i < count; ++i) {
+            const size_t offset = expand[first + i];
+            copy(offset);
+            while (action_index < range.action_end && list.actions[action_index].word <= offset) {
+                state.actions.push_back(list.actions[action_index++]);
+            }
+            begin = ExpandRecordLocked(list, offset, &found[i], state, depth, presents);
+        }
+    }
+    copy(range.word_end);
+    state.actions.insert(state.actions.end(), list.actions.begin() + action_index,
+                         list.actions.begin() + range.action_end);
+}
+
+bool Recorder::Impl::ExpandLocked(const ListLookup& lookup, ExpandState& state, u32 depth,
+                                  u64 presents) {
+    const List* const list = lookup.list;
+    if (list) {
+        state.CollectUniforms(*list);
+    }
+    const bool batch = batch_command_copies.load(std::memory_order_relaxed);
+    if (depth && !lookup.plain.empty() && batch) {
+        state.out.insert(state.out.end(), lookup.plain.begin(), lookup.plain.end());
         return true;
     }
     if (list == nullptr) {
         return false;
     }
-    AppendRefsLocked(refs, list->refs);
-    const std::vector<u64>& words = list->words;
-    if (depth == 0) {
-        const size_t required = list->index.expand.empty()
-                                    ? words.size()
-                                    : (std::max)(words.size(), expected_words);
-        size_t reserve = required;
-        if (expanded_word_pool && RecordedWordPool::Fits(required)) {
-            const bool nested = !list->index.expand.empty();
-            const size_t limit = nested ? required * 2 : required + required / 2;
-            const size_t minimum = nested ? required + required / 16 : required;
-            out = expanded_word_pool->TryTake(minimum, limit);
-            if (nested && out.capacity() == 0 && RecordedWordPool::Fits(required + required / 8)) {
-                reserve += required / 8;
-            }
-        }
-        out.reserve(reserve);
+    state.AppendRefs(list->refs);
+    if (batch) {
+        ExpandRangeLocked(*list, ExpandRange::Whole(*list), state, depth, presents);
+        return true;
     }
     size_t action_index = 0;
-    const auto copy = [&](size_t begin, size_t end) {
-        if (end > begin) {
-            out.insert(out.end(), words.data() + begin, words.data() + end);
-        }
-    };
-    const auto expand_record = [&](size_t offset, const ListLookup* found) {
-        const auto* header = reinterpret_cast<const RecordHeader*>(&words[offset]);
-        const size_t next = offset + header->size / 8;
+    for (size_t offset = 0; offset < list->index.end;) {
         while (action_index < list->actions.size() && list->actions[action_index].word <= offset) {
-            actions.push_back(list->actions[action_index++]);
+            state.actions.push_back(list->actions[action_index++]);
         }
-        const Op op = RecordOp(header);
-        if (op == Op::CallList) {
-            const u64 callee = RecordPayload<CallListPayload>(header)->handle;
-            if (depth + 1 > MAX_CALL_DEPTH) {
-                ++stats.call_depth_exceeded;
-            } else if (!ExpandLocked(found ? *found : FindListLocked(callee, presents), out,
-                                     actions, refs, depth + 1, presents, uniforms,
-                                     expected_words)) {
-                NVN_WARN_LIMITED(stats.unknown_call_handle,
-                                 "[nvn] CallList of unknown command handle {:#x}", callee);
-            }
-        } else {
-            const size_t start = out.size();
-            copy(offset, next);
-            if ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op)) {
-                ResolveDeferred(&out[start]);
-                if (uniforms && op == Op::BindUniformBuffers) {
-                    uniforms->Add(reinterpret_cast<const RecordHeader*>(&out[start]));
-                } else if (uniforms && uniforms->storage && op == Op::BindStorageBuffers) {
-                    uniforms->AddStorage(reinterpret_cast<const RecordHeader*>(&out[start]));
-                }
-            }
+        offset = ExpandRecordLocked(*list, offset, nullptr, state, depth, presents);
+    }
+    state.actions.insert(state.actions.end(), list->actions.begin() + action_index,
+                         list->actions.end());
+    return true;
+}
+
+void Recorder::Impl::ReserveExpandedLocked(const List& list, std::vector<u64>& out,
+                                           size_t expected_words) {
+    const bool nested = !list.index.expand.empty();
+    const size_t required = nested ? (std::max)(list.words.size(), expected_words)
+                                   : list.words.size();
+    size_t reserve = required;
+    if (expanded_word_pool && RecordedWordPool::Fits(required)) {
+        const size_t limit = nested ? required * 2 : required + required / 2;
+        const size_t minimum = nested ? required + required / 16 : required;
+        out = expanded_word_pool->TryTake(minimum, limit);
+        if (nested && out.capacity() == 0 && RecordedWordPool::Fits(required + required / 8)) {
+            reserve += required / 8;
         }
-        return next;
+    }
+    out.reserve(reserve);
+}
+
+void Recorder::Impl::PlanExpandLocked(const List& root, u64 presents) {
+    expand_units.clear();
+    const auto plan = [&](const auto& self, const List& list, u32 depth) -> void {
+        const std::vector<size_t>& expand = list.index.expand;
+        const bool descend = depth == 0 && expand.size() <= MAX_PLANNED_CALLS;
+        ExpandRange range = ExpandRange::Whole(list);
+        bool prologue = true;
+        const auto close = [&](size_t last) {
+            range.last = last;
+            range.word_end = last < expand.size() ? expand[last] : list.index.end;
+            range.action_end = range.action_begin;
+            while (range.action_end < list.actions.size() &&
+                   (last == expand.size() || list.actions[range.action_end].word <= expand[last])) {
+                ++range.action_end;
+            }
+            ExpandUnit unit{};
+            unit.list = &list;
+            unit.range = range;
+            unit.depth = depth;
+            unit.prologue = prologue;
+            expand_units.push_back(unit);
+            prologue = false;
+            range.first = last;
+            range.word_begin = range.word_end;
+            range.action_begin = range.action_end;
+        };
+        for (size_t i = 0; i < expand.size(); ++i) {
+            if (i - range.first >= EXPAND_UNIT_CALLS) {
+                close(i);
+            }
+            const auto* header = reinterpret_cast<const RecordHeader*>(&list.words[expand[i]]);
+            if (!descend || RecordOp(header) != Op::CallList) {
+                continue;
+            }
+            const ListLookup child =
+                FindListLocked(RecordPayload<CallListPayload>(header)->handle, presents);
+            if (!child.list || !child.plain.empty() ||
+                child.list->index.expand.size() < EXPAND_UNIT_CALLS) {
+                continue;
+            }
+            close(i);
+            self(self, *child.list, depth + 1);
+            range.first = i + 1;
+            range.word_begin = expand[i] + header->size / 8;
+        }
+        close(expand.size());
     };
-    if (batch_command_copies.load(std::memory_order_relaxed)) {
-        size_t begin = 0;
-        const std::vector<size_t>& expand = list->index.expand;
-        std::array<ListLookup, 16> found;
-        for (size_t first = 0; first < expand.size(); first += found.size()) {
-            const size_t count = (std::min)(found.size(), expand.size() - first);
-            for (size_t i = 0; i < count; ++i) {
-                const auto* header = reinterpret_cast<const RecordHeader*>(&words[expand[first + i]]);
-                found[i] = {};
-                if (RecordOp(header) == Op::CallList && depth < MAX_CALL_DEPTH) {
-                    found[i] =
-                        FindListLocked(RecordPayload<CallListPayload>(header)->handle, presents);
-                    PrefetchLines(found[i].list, sizeof(List));
-                    PrefetchLines(found[i].plain.data(), 4 * CacheLine);
-                }
-            }
-            for (size_t i = 0; i < count; ++i) {
-                if (const List* const child = found[i].list) {
-                    PrefetchLines(child->index.uniforms.data(), CacheLine);
-                    PrefetchLines(child->refs.data(), CacheLine);
-                    if (found[i].plain.empty()) {
-                        PrefetchLines(child->words.data(), 4 * CacheLine);
-                        PrefetchLines(child->index.expand.data(), CacheLine);
-                    }
-                }
-            }
-            for (size_t i = 0; i < count; ++i) {
-                const size_t offset = expand[first + i];
-                copy(begin, offset);
-                begin = expand_record(offset, &found[i]);
-            }
-        }
-        copy(begin, list->index.end);
-    } else {
-        for (size_t offset = 0; offset < list->index.end;) {
-            offset = expand_record(offset, nullptr);
+    plan(plan, root, 0);
+}
+
+bool Recorder::Impl::ExpandParallelLocked(const List& root, ExpandState& state, u64 presents) {
+    if (expand_helpers == 0 || !batch_command_copies.load(std::memory_order_relaxed) ||
+        TracksSyntheticUseLocked() || root.index.expand.empty()) {
+        return false;
+    }
+    PlanExpandLocked(root, presents);
+    if (expand_units.size() < MIN_PARALLEL_UNITS) {
+        return false;
+    }
+    if (!expand_team) {
+        expand_team = std::make_unique<Common::HelperTeam>("NvnExpand", expand_helpers);
+        expand_workers = std::vector<ExpandWorker>(expand_helpers + 1);
+    }
+    for (ExpandWorker& worker : expand_workers) {
+        worker.state.Reset();
+        worker.totals = {};
+        if (state.uniforms) {
+            worker.state.uniforms.emplace(worker.scratch, worker.totals);
+            worker.state.uniforms->storage = state.uniforms->storage;
         }
     }
-    if (action_index != list->actions.size()) {
-        actions.insert(actions.end(), list->actions.begin() + action_index, list->actions.end());
+
+    const size_t count = expand_units.size();
+    std::atomic<size_t> next_unit{0};
+    std::atomic<size_t> expanded{0};
+    std::atomic<size_t> copied{0};
+    std::atomic<u64*> target{nullptr};
+    const auto copy_unit = [&](ExpandUnit& unit, u64* words) {
+        if (std::atomic_ref{unit.claimed}.exchange(1, std::memory_order_relaxed) != 0) {
+            return;
+        }
+        if (unit.out_end > unit.out_begin) {
+            std::memcpy(words + unit.offset,
+                        expand_workers[unit.worker].state.out.data() + unit.out_begin,
+                        (unit.out_end - unit.out_begin) * sizeof(u64));
+        }
+        copied.fetch_add(1, std::memory_order_release);
+    };
+    expand_team->Run([&](size_t index) {
+        ExpandState& local = expand_workers[index].state;
+        for (size_t i; (i = next_unit.fetch_add(1, std::memory_order_relaxed)) < count;) {
+            ExpandUnit& unit = expand_units[i];
+            unit.worker = static_cast<u32>(index);
+            unit.out_begin = local.out.size();
+            unit.actions_begin = local.actions.size();
+            if (unit.prologue) {
+                local.CollectUniforms(*unit.list);
+                local.AppendRefs(unit.list->refs);
+            }
+            ExpandRangeLocked(*unit.list, unit.range, local, unit.depth, presents);
+            unit.out_end = local.out.size();
+            unit.actions_end = local.actions.size();
+            expanded.fetch_add(1, std::memory_order_release);
+        }
+        if (index == 0) {
+            Common::SpinUntil([&] { return expanded.load(std::memory_order_acquire) == count; });
+            size_t total = 0;
+            for (ExpandUnit& unit : expand_units) {
+                unit.offset = total;
+                total += unit.out_end - unit.out_begin;
+            }
+            const size_t required = total + 1;
+            if (expanded_word_pool && RecordedWordPool::Fits(required)) {
+                state.out = expanded_word_pool->TryTake(required, required * 2, true);
+            }
+            if (state.out.capacity() < required) {
+                state.out = {};
+                state.out.reserve(required + required / 8);
+            }
+            state.out.resize(total);
+            target.store(state.out.data(), std::memory_order_release);
+        } else {
+            Common::SpinUntil([&] { return target.load(std::memory_order_acquire) != nullptr; });
+        }
+        u64* const words = target.load(std::memory_order_acquire);
+        for (ExpandUnit& unit : expand_units) {
+            if (unit.worker == index) {
+                copy_unit(unit, words);
+            }
+        }
+        for (ExpandUnit& unit : expand_units) {
+            copy_unit(unit, words);
+        }
+        if (index == 0) {
+            Common::SpinUntil([&] { return copied.load(std::memory_order_acquire) == count; });
+        }
+    });
+
+    for (const ExpandUnit& unit : expand_units) {
+        const std::vector<Action>& actions = expand_workers[unit.worker].state.actions;
+        state.actions.insert(state.actions.end(), actions.begin() + unit.actions_begin,
+                             actions.begin() + unit.actions_end);
     }
+    u64 collect_ns = 0;
+    for (const ExpandWorker& worker : expand_workers) {
+        state.AppendRefs(worker.state.refs);
+        collect_ns = (std::max)(collect_ns, worker.state.collect_ns);
+        if (state.uniforms) {
+            snapshot_scratch.ranges.insert(snapshot_scratch.ranges.end(),
+                                           worker.scratch.ranges.begin(),
+                                           worker.scratch.ranges.end());
+            snapshot_totals.bindings += worker.totals.bindings;
+        }
+    }
+    state.collect_ns += collect_ns;
+    ++stats.parallel_expansions;
     return true;
 }
 
@@ -1158,6 +1352,17 @@ void Recorder::SetCommandListBatching(bool enabled) {
     impl->batch_command_copies.store(enabled, std::memory_order_relaxed);
 }
 
+u64 Recorder::ParallelExpansions() const {
+    return impl->stats.parallel_expansions.load(std::memory_order_relaxed);
+}
+
+void Recorder::SetExpandHelpers(u32 helpers) {
+    std::lock_guard lock{impl->sink_mutex};
+    impl->expand_team.reset();
+    impl->expand_workers.clear();
+    impl->expand_helpers = helpers;
+}
+
 void Recorder::SetUniformSnapshot(UniformSnapshotMode mode) {
     impl->uniform_snapshot.store(mode, std::memory_order_relaxed);
     SharedUniformSnapshot().Reset(mode);
@@ -1335,33 +1540,33 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     impl->FlushDestroysLocked();
     Submission submission{};
     submission.may_wait_sync = impl->list_waits_recorded.load(std::memory_order_acquire);
-    std::vector<Action> actions;
-    std::vector<u64> refs;
-    actions.reserve(64);
-    refs.reserve(256);
-    std::optional<UniformBindingCollector> uniforms;
+    ExpandState& state = impl->submit_state;
+    state.Reset();
+    std::optional<UniformBindingCollector>& uniforms = state.uniforms;
     if (UniformSnapshotEnabled() && !impl->snapshot_pools.empty()) {
         uniforms.emplace(impl->snapshot_scratch, impl->snapshot_totals);
         uniforms->storage = VideoCommon::NvnDrawProbe::GetSwitches()[static_cast<size_t>(
                                 VideoCommon::NvnDrawProbe::Switch::StorageSnapshot)]
                                 .value_or(false);
     }
-    impl->expanded_refs.fill(0);
-    impl->collect_ns = 0;
     {
         const Common::FrameStats::Scope timing{Common::FrameStats::Cause::GuestExpand};
         std::lock_guard lists_lock{impl->lists_mutex};
         const u64 presents = impl->stats.presents.load(std::memory_order_relaxed);
         for (const u64 handle : handles) {
-            std::vector<u64> words;
-            if (!impl->ExpandLocked(impl->FindListLocked(handle, presents), words, actions, refs, 0,
-                                    presents, uniforms ? &*uniforms : nullptr,
-                                    queue->last_expanded_words)) {
+            const ListLookup lookup = impl->FindListLocked(handle, presents);
+            if (!lookup.list) {
                 NVN_WARN_LIMITED(impl->stats.unknown_call_handle,
                                  "[nvn] QueueSubmitCommands of unknown command handle {:#x}",
                                  handle);
                 continue;
             }
+            state.out = {};
+            if (!impl->ExpandParallelLocked(*lookup.list, state, presents)) {
+                impl->ReserveExpandedLocked(*lookup.list, state.out, queue->last_expanded_words);
+                impl->ExpandLocked(lookup, state, 0, presents);
+            }
+            std::vector<u64> words = std::move(state.out);
             if (++queue->expand_submit_count % 64 == 0) {
                 queue->last_expanded_words =
                     (std::max<size_t>)(4096, queue->last_expanded_words * 15 / 16);
@@ -1375,7 +1580,7 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
             submission.lists.push_back(std::move(words));
         }
     }
-    Common::FrameStats::AddStall(Common::FrameStats::Cause::GuestUniformCollect, impl->collect_ns);
+    Common::FrameStats::AddStall(Common::FrameStats::Cause::GuestUniformCollect, state.collect_ns);
     if (submission.lists.empty()) {
         return queue->last_seq.load();
     }
@@ -1387,8 +1592,8 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
             .value_or(false)) {
         submission.submit_hashes = CaptureSubmitHashes(submission.lists, impl->memory);
     }
-    return impl->FinishSubmitLocked(*queue, std::move(submission), std::move(actions),
-                                    std::move(refs));
+    return impl->FinishSubmitLocked(*queue, std::move(submission), std::vector{state.actions},
+                                    std::vector{state.refs});
 }
 
 u64 Recorder::QueueSubmitCommands(u64 queue_va, s32 count, u64 handles_va) {

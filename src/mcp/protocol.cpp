@@ -105,8 +105,12 @@ bool IsLoopbackBindAddress(const std::string& bind_address) {
     std::string address = bind_address;
     std::transform(address.begin(), address.end(), address.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return address.empty() || address == "127.0.0.1" || address == "localhost" ||
-           address == "::1" || address == "[::1]";
+    return address.empty() || address == "[::1]" || IsLoopbackAddress(address);
+}
+
+bool IsHostWithOptionalPort(std::string_view value, std::string_view host) {
+    return !host.empty() && value.starts_with(host) &&
+           (value.size() == host.size() || value[host.size()] == ':');
 }
 
 }
@@ -125,6 +129,12 @@ bool Protocol::IsAllowedOrigin(const std::string& origin, const std::string& bin
             }
         }
     }
+    for (const std::string_view scheme : {"http://", "https://"}) {
+        if (origin.starts_with(scheme) &&
+            IsHostWithOptionalPort(std::string_view{origin}.substr(scheme.size()), bind_address)) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -135,13 +145,11 @@ bool Protocol::IsAllowedHost(const std::string& host, const std::string& bind_ad
     if (host.empty()) {
         return true;
     }
-    for (const char* allowed : {"localhost", "127.0.0.1", "[::1]"}) {
-        const std::string_view name{allowed};
-        if (host.starts_with(name)) {
-            const std::string_view rest = std::string_view{host}.substr(name.size());
-            if (rest.empty() || rest[0] == ':') {
-                return true;
-            }
+    for (const std::string_view name :
+         {std::string_view{"localhost"}, std::string_view{"127.0.0.1"}, std::string_view{"[::1]"},
+          std::string_view{bind_address}}) {
+        if (IsHostWithOptionalPort(host, name)) {
+            return true;
         }
     }
     return false;
@@ -162,7 +170,7 @@ HttpResponse Protocol::Handle(const HttpRequest& request) {
         return Empty(404);
     }
     if (const auto host = request.Header("host");
-        host && !options.allow_remote_hosts && !IsAllowedHost(*host)) {
+        host && !options.allow_remote_hosts && !IsAllowedHost(*host, options.bind_address)) {
         LOG_WARNING(Debug_MCP, "Rejected request for host {}", *host);
         return Empty(403);
     }

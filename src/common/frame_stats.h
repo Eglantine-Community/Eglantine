@@ -51,6 +51,8 @@ enum class Cause : u32 {
     GuestSnapshotCopy,
     GuestSubmitRest,
     GuestRearm,
+    ImageCreate,
+    ImageTrim,
     Count,
 };
 
@@ -62,6 +64,7 @@ constexpr std::array<const char*, static_cast<size_t>(Cause::Count)> CauseNames{
     "present_handover", "encode_wait", "encode_inline",
     "guest_submit_call", "guest_expand", "guest_uniform_collect", "guest_snapshot",
     "guest_snapshot_copy", "guest_submit_rest", "guest_rearm",
+    "image_create", "image_trim",
 };
 
 namespace Detail {
@@ -112,6 +115,7 @@ private:
     u64 start{};
 };
 
+void NotePresentCrop(u32 width, u32 height);
 void OnPresent(std::chrono::steady_clock::time_point now);
 [[nodiscard]] u64 PresentCount();
 

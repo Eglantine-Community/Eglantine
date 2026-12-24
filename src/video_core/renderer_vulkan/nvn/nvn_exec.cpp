@@ -889,6 +889,9 @@ private:
     void NoteGpuWrite(Storage& s);
     void UploadStorage(Storage& s);
     void SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight);
+    void UploadSparseImported(Storage& s, const Pool& pool, std::vector<u32>& tiles,
+                              const AstcBcTranscoder* transcoder,
+                              const AstcGpuDecoder::Level& tile_level);
     bool UploadAstcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool, const u8* data, u64 size);
     bool AstcGpuLevels(const Storage& s, const UploadPlan& plan, u64 input_offset,
                        const AstcGpuDecoder& decoder, std::vector<AstcGpuDecoder::Level>& levels);
@@ -956,9 +959,23 @@ private:
     void SubmitSegments(std::span<const VkSemaphore> binary_signals);
     bool RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
                             const PixelRect& crop, const PixelRect& picture,
-                            Settings::ScalingFilter filter, bool aligned_area, bool flip_y);
-    void WarnUnsupportedPresentPasses(bool applied_filter);
-    void GenerateFrames(size_t count, const Frame& frame, std::vector<Frame*>& generated);
+                            Settings::ScalingFilter filter, WindowKernel kernel, bool flip_y);
+    [[nodiscard]] Context::Impl::WindowFilter* PrepareWindowFilter(const Frame& frame,
+                                                                   const PixelRect& picture,
+                                                                   Settings::ScalingFilter filter,
+                                                                   WindowKernel kernel,
+                                                                   VkFormat source_format);
+    void DrawWindowFilter(Context::Impl::WindowFilter& cached, const Frame& frame, VkImage image,
+                          VkImageView view, VkExtent2D extent, const PixelRect& crop,
+                          const PixelRect& picture, bool flip_y);
+    [[nodiscard]] std::optional<PresentPicture> RecordPresentChain(
+        Storage& s, const PresentSettingsView& settings, VkFormat texture_format,
+        const Frame& frame, const PixelRect& crop, const PixelRect& picture,
+        Settings::ScalingFilter filter, WindowKernel kernel, bool flip_y);
+    void WarnUnsupportedPresentPasses(PresentSettingsView settings, bool applied_filter,
+                                      bool applied_passes);
+    void GenerateFrames(size_t count, const PresentRecording& recording, const Frame& frame,
+                        std::vector<Frame*>& generated);
     [[nodiscard]] GpuProf::Tag ProfTexture(GpuProf::Kind kind, u64 serial, u32 count = 0) const;
     [[nodiscard]] static GpuProf::Tag ProfStorage(GpuProf::Kind kind, const Storage& s,
                                                   u64 sub = 0);
@@ -3071,6 +3088,221 @@ void Recorder::UploadStorage(Storage& s) {
     }
 }
 
+namespace {
+
+struct ImportedRange {
+    VkBuffer buffer{};
+    u64 offset{};
+    u64 size{};
+};
+
+std::optional<ImportedRange> FindImportedRange(Pool& pool, u64 offset, u64 size) {
+    if (size == 0 || pool.pending.load(std::memory_order_acquire) || pool.upload_pending ||
+        offset > pool.size || size > pool.size - offset) {
+        return std::nullopt;
+    }
+    if (pool.backing == Pool::Backing::Imported) {
+        return ImportedRange{pool.Handle(), offset, pool.size};
+    }
+    if (pool.backing != Pool::Backing::Mirror || pool.HasPendingMirrorWrite(offset, size)) {
+        return std::nullopt;
+    }
+    if (const Pool::SplitRun* const run = pool.FindSplitRun(offset, size)) {
+        return ImportedRange{*run->imported.buffer, offset - run->offset, run->size};
+    }
+    return std::nullopt;
+}
+
+}
+
+void Recorder::UploadSparseImported(Storage& s, const Pool& pool, std::vector<u32>& tiles,
+                                    const AstcBcTranscoder* transcoder,
+                                    const AstcGpuDecoder::Level& tile_level) {
+    if (tiles.empty() || !impl.tex_hash_tracked || s.aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
+        return;
+    }
+    SparseBacking& sparse = *s.sparse;
+    const SparseLayout& layout = sparse.Layout();
+    UntileGpu* untile = nullptr;
+    const UntileGpu::Piece shape{
+        .columns = layout.shape.tile_cols,
+        .rows = layout.shape.tile_rows,
+        .slices = 1,
+        .bytes_per_block = layout.block.bytes,
+        .tile_height = layout.shape.tile_h,
+        .tile_depth = 0,
+        .native_tiling = !s.desc.maxwell_gob_layout,
+    };
+    if (!transcoder) {
+        if (s.host.bc_standin || s.host.needs_transcode || s.host.guest_layout_differs ||
+            !impl.untile_gpu_enabled || !UntileGpu::Fits(shape) ||
+            UntileGpu::InputSize(shape) != SPARSE_TILE_BYTES ||
+            UntileGpu::OutputSize(shape) != SPARSE_TILE_BYTES) {
+            return;
+        }
+        untile = impl.Untile();
+        if (!untile || SPARSE_TILE_BYTES > untile->MaxRange()) {
+            return;
+        }
+    }
+    const u64 alignment = untile ? untile->OffsetAlignment()
+                                 : (std::max)(u64{16}, impl.device.GetStorageBufferAlignment());
+    const auto log_begin = std::chrono::steady_clock::now();
+    std::vector<SparseTileSource> sources(tiles.size());
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        auto& source = sources[i];
+        if (!impl.ResolveVirtualRange(pool, s.pool_offset + layout.TileOffset(tiles[i]),
+                                      SPARSE_TILE_BYTES, source.physical, source.offset)) {
+            source = {};
+        }
+    }
+    TrackSparseTiles(impl, sources);
+    struct Batch {
+        u64 size{};
+        std::vector<size_t> tiles;
+        std::vector<u64> offsets;
+    };
+    std::map<VkBuffer, Batch> batches;
+    std::vector<bool> taken(tiles.size());
+    size_t count = 0;
+    size_t untracked = 0;
+    size_t unimported = 0;
+    Pool* refused = nullptr;
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        const auto& source = sources[i];
+        if (source.generation == 0) {
+            ++untracked;
+            refused = source.physical ? source.physical : refused;
+            continue;
+        }
+        const auto range = FindImportedRange(*source.physical, source.offset, SPARSE_TILE_BYTES);
+        if (!range || range->offset % alignment != 0) {
+            ++unimported;
+            refused = source.physical;
+            continue;
+        }
+        if (draw.HasShadows()) {
+            draw.FlushShadowsOverlapping(*source.physical, source.offset, SPARSE_TILE_BYTES);
+        }
+        impl.NoteUse(*source.physical, flight.seq);
+        Batch& batch = batches[range->buffer];
+        batch.size = range->size;
+        batch.tiles.push_back(i);
+        batch.offsets.push_back(range->offset);
+        taken[i] = true;
+        ++count;
+    }
+    if (refused && Common::FrameStats::Enabled() && untracked + unimported >= 64) {
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] sparse upload: {}x{}x{} fmt {:#x}: {} of {} tiles staged ({} untracked, {} "
+                 "outside imported memory), last from pool {:#x} ({:#x} bytes, flags {:#x}, backing "
+                 "{}, {} runs, mirror writes {})",
+                 s.extent.width, s.extent.height, layout.layers, s.desc.format,
+                 untracked + unimported, tiles.size(), untracked, unimported, refused->address,
+                 refused->size, refused->flags, static_cast<u32>(refused->backing),
+                 refused->split_runs.size(), refused->HasPendingMirrorWrite(0, refused->size));
+    }
+    if (count == 0) {
+        return;
+    }
+    FlushPending();
+    const auto region_of = [&](size_t i, u64 buffer_offset) {
+        const SparseTileRef ref = layout.Tile(tiles[i]);
+        const SparseRect rect = layout.TileRect(ref);
+        return VkBufferImageCopy{
+            .bufferOffset = buffer_offset,
+            .bufferRowLength = layout.tile_width,
+            .bufferImageHeight = layout.tile_height,
+            .imageSubresource = {s.aspect, ref.level, ref.layer, 1},
+            .imageOffset = {static_cast<s32>(rect.x), static_cast<s32>(rect.y), 0},
+            .imageExtent = {rect.width, rect.height, 1},
+        };
+    };
+    constexpr size_t BATCH_TILES = static_cast<size_t>((u64{32} << 20) / SPARSE_TILE_BYTES);
+    for (const auto& [buffer, batch] : batches) {
+        for (size_t first = 0; first < batch.tiles.size(); first += BATCH_TILES) {
+            const size_t part = (std::min)(BATCH_TILES, batch.tiles.size() - first);
+            if (transcoder) {
+                std::vector<AstcGpuDecoder::Level> levels;
+                std::vector<BcChunk> chunks;
+                levels.reserve(part);
+                chunks.reserve(part);
+                for (size_t j = first; j < first + part; ++j) {
+                    levels.emplace_back(tile_level).offset = batch.offsets[j];
+                    const auto region = region_of(batch.tiles[j], 0);
+                    chunks.push_back({region.imageSubresource.mipLevel,
+                                      region.imageSubresource.baseArrayLayer, 1,
+                                      region.imageExtent.width, region.imageExtent.height,
+                                      static_cast<u32>(region.imageOffset.x),
+                                      static_cast<u32>(region.imageOffset.y)});
+                }
+                if (!RecordAstcBc(s, *transcoder, {buffer, 0, batch.size}, levels, chunks)) {
+                    return;
+                }
+                MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                continue;
+            }
+            const u64 bytes = part * SPARSE_TILE_BYTES;
+            const VkBuffer scratch = AcquireUntileScratch(bytes);
+            if (!scratch) {
+                return;
+            }
+            const auto slice =
+                PlanUntileSlice(untile_scratch->used, untile_scratch->size, bytes, alignment);
+            std::vector<UntileGpu::Piece> pieces;
+            std::vector<VkBufferImageCopy> regions;
+            pieces.reserve(part);
+            regions.reserve(part);
+            for (size_t j = 0; j < part; ++j) {
+                auto& piece = pieces.emplace_back(shape);
+                piece.input_offset = batch.offsets[first + j];
+                piece.output_offset = slice.offset + j * SPARSE_TILE_BYTES;
+                regions.push_back(region_of(batch.tiles[first + j], piece.output_offset));
+            }
+            FlushPending();
+            if (slice.reuse) {
+                Cmd().PipelineBarrier(
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                    VkMemoryBarrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                    .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+                                    .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT});
+            }
+            untile->Record(Cmd(), buffer, scratch, pieces);
+            MarkWritten(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            const bool saved = std::exchange(track_writes, false);
+            PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+            track_writes = saved;
+            Cmd().CopyBufferToImage(scratch, *s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    regions);
+            MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            untile_scratch->used = slice.offset + bytes;
+        }
+    }
+    std::vector<u32> rest;
+    rest.reserve(tiles.size() - count);
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        if (taken[i]) {
+            sparse.GuestSnapshot(tiles[i]).CaptureOverwrite(impl, sources[i]);
+        } else {
+            rest.push_back(tiles[i]);
+        }
+    }
+    tiles = std::move(rest);
+    impl.stats.uploads.fetch_add(count, std::memory_order_relaxed);
+    impl.stats.upload_bytes.fetch_add(count * SPARSE_TILE_BYTES, std::memory_order_relaxed);
+    impl.stats.sparse_imported_tiles.fetch_add(count, std::memory_order_relaxed);
+    const std::chrono::duration<double, std::milli> elapsed =
+        std::chrono::steady_clock::now() - log_begin;
+    if (Debug::Get().upload_log || (Common::FrameStats::Enabled() && elapsed.count() >= 1.0)) {
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] sparse upload: present {} seq {} {}x{}x{} fmt {:#x}: {} tiles read from "
+                 "guest memory by the GPU, {} left, {} buffers, {:.2f} ms",
+                 impl.stats.presents.load(std::memory_order_relaxed), flight.seq, s.extent.width,
+                 s.extent.height, layout.layers, s.desc.format, count, tiles.size(),
+                 batches.size(), elapsed.count());
+    }
+}
+
 void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) {
     SparseBacking& sparse = *s.sparse;
     if (!std::exchange(s.contents_valid, true)) {
@@ -3162,6 +3394,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         .srgb = srgb,
         .native_tiling = !s.desc.maxwell_gob_layout,
     };
+    if (direct || !two_pass) {
+        UploadSparseImported(s, pool, uploads.tiles, direct, tile_level);
+    }
     const u64 decoded_bytes = SparseTileStagingBytes(s, layout);
     const UploadPlan& tail_plan = sparse.TailPlan();
     const u64 tail_bytes = layout.TailSize();
@@ -3569,11 +3804,11 @@ bool Recorder::UploadAstcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool, c
     VkBuffer input{};
     u64 input_offset{};
     u64 input_size = size;
-    if (!pool.pending.load(std::memory_order_acquire) && pool.backing == Pool::Backing::Imported &&
-        AstcGpuLevels(s, plan, s.pool_offset, *decoder, levels)) {
-        input = pool.Handle();
-        input_offset = s.pool_offset;
-        input_size = pool.size - s.pool_offset;
+    if (const auto range = FindImportedRange(pool, s.pool_offset, size);
+        range && AstcGpuLevels(s, plan, range->offset, *decoder, levels)) {
+        input = range->buffer;
+        input_offset = range->offset;
+        input_size = range->size - range->offset;
         if (draw.HasShadows()) {
             draw.FlushShadowsOverlapping(pool, s.pool_offset, s.layout.size);
         }
@@ -3622,11 +3857,11 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     bool from_pool = false;
     constexpr u64 MinStagedAstcBytes = u64{4} << 10;
     constexpr u64 MaxStagedAstcBytes = u64{128} << 20;
-    if (!pool.pending.load(std::memory_order_acquire) && pool.backing == Pool::Backing::Imported &&
-        AstcGpuLevels(s, plan, s.pool_offset, *decoder, levels)) {
-        input = pool.Handle();
-        input_offset = s.pool_offset;
-        input_size = pool.size - s.pool_offset;
+    if (const auto range = FindImportedRange(pool, s.pool_offset, size);
+        range && AstcGpuLevels(s, plan, range->offset, *decoder, levels)) {
+        input = range->buffer;
+        input_offset = range->offset;
+        input_size = range->size - range->offset;
         from_pool = true;
     } else {
         if (s.sparse || size < MinStagedAstcBytes || !AstcGpuLevels(s, plan, 0, *decoder, levels)) {
@@ -4198,6 +4433,15 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         impl.EnsureBacking(pool);
         direct = pool.backing == Pool::Backing::DeviceLocal && !pool.upload_pending;
     }
+    VkBuffer direct_buffer = direct ? pool.Handle() : VK_NULL_HANDLE;
+    u64 direct_offset = s.pool_offset;
+    if (!direct) {
+        if (const auto range = FindImportedRange(pool, s.pool_offset, size)) {
+            direct = true;
+            direct_buffer = range->buffer;
+            direct_offset = range->offset;
+        }
+    }
     for (const UploadPiece& piece : linear.pieces) {
         UntileGpu::Piece gpu{
             .input_offset = 0,
@@ -4219,7 +4463,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
             return false;
         }
         if (piece.guest_offset + needed > size ||
-            (s.pool_offset + piece.guest_offset) % untile->OffsetAlignment() != 0) {
+            (direct_offset + piece.guest_offset) % untile->OffsetAlignment() != 0) {
             direct = false;
         }
         pieces.push_back(gpu);
@@ -4296,7 +4540,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
             cur.input_size += in_bytes;
         } else {
             pieces[i].input_offset =
-                (direct ? s.pool_offset : gathered.offset) + linear.pieces[i].guest_offset;
+                (direct ? direct_offset : gathered.offset) + linear.pieces[i].guest_offset;
         }
         cur.end = i + 1;
     }
@@ -4354,7 +4598,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         VkBuffer input = VK_NULL_HANDLE;
         vk::Buffer local_staging;
         if (shared_input) {
-            input = direct ? pool.Handle() : gathered.buffer;
+            input = direct ? direct_buffer : gathered.buffer;
         } else {
             constexpr u64 COPY_SLICE = u64{1} << 20;
             struct Slice {
@@ -7819,7 +8063,7 @@ VkImage Recorder::RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled) 
 
 bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
                                   const PixelRect& crop, const PixelRect& picture,
-                                  Settings::ScalingFilter filter, bool aligned_area,
+                                  Settings::ScalingFilter filter, WindowKernel kernel,
                                   bool flip_y) {
     Storage& source = *texture.storage;
     using Settings::ScalingFilter;
@@ -7832,44 +8076,9 @@ bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, cons
                                        FormatType::Optimal)) {
         return false;
     }
-    const bool spatial = filter == ScalingFilter::Fsr || filter == ScalingFilter::Fsr3 ||
-                         filter == ScalingFilter::Sgsr || filter == ScalingFilter::SgsrEdge;
-    const VkExtent2D extent = spatial ? VkExtent2D{picture.width, picture.height} : VkExtent2D{};
-    auto& cached = aligned_area ? impl.aligned_area_filter
-                               : filter == ScalingFilter::Area ? impl.area_filter
-                                                               : impl.window_filter;
-    if (cached.setting != filter || cached.format != frame.format ||
-        cached.extent.width != extent.width || cached.extent.height != extent.height) {
-        cached = {.setting = filter, .format = frame.format, .extent = extent};
-    }
-    if (cached.failed) {
-        return false;
-    }
-    try {
-        if (!cached.pass) {
-            const bool push = impl.device.IsKhrPushDescriptorSupported();
-            cached.pass = aligned_area
-                              ? MakeAlignedArea(impl.device, frame.format, push)
-                              : MakeWindowAdaptPass(impl.device, frame.format,
-                                                    spatial ? ScalingFilter::Bilinear : filter,
-                                                    push);
-            if (filter == ScalingFilter::Fsr) {
-                cached.fsr = std::make_shared<FSR>(impl.device, *impl.allocator, 1, extent);
-            } else if (filter == ScalingFilter::Fsr3) {
-                cached.fsr3 = std::make_shared<FSR3>(impl.device, *impl.allocator, 1, extent);
-            } else if (filter == ScalingFilter::Sgsr || filter == ScalingFilter::SgsrEdge) {
-                cached.sgsr = std::make_shared<SGSR>(impl.device, *impl.allocator, 1, extent,
-                                                     filter == ScalingFilter::SgsrEdge);
-            }
-            LOG_INFO(Render_Vulkan,
-                     "[nvn] window filter {} active (source format {}, frame format {})",
-                     static_cast<u32>(filter), static_cast<u32>(source_format),
-                     static_cast<u32>(frame.format));
-        }
-    } catch (const vk::Exception& exception) {
-        cached.failed = true;
-        LOG_WARNING(Render_Vulkan, "[nvn] window filter {} unavailable: {}",
-                    static_cast<u32>(filter), exception.what());
+    Context::Impl::WindowFilter* const cached =
+        PrepareWindowFilter(frame, picture, filter, kernel, source_format);
+    if (cached == nullptr) {
         return false;
     }
     if (source.pending_unrestricted_formats || !source.FormatListAllows(source_format)) {
@@ -7892,12 +8101,71 @@ bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, cons
     track_writes = false;
     PrepareImages({{&source, VK_IMAGE_LAYOUT_GENERAL}});
     track_writes = saved;
-    VkImageView view = source_view;
-    auto uv = NormalizePresentCrop(crop, source.extent.width, source.extent.height);
+    DrawWindowFilter(*cached, frame, *source.image, source_view,
+                     {source.extent.width, source.extent.height}, crop, picture, flip_y);
+    return true;
+}
+
+Context::Impl::WindowFilter* Recorder::PrepareWindowFilter(const Frame& frame,
+                                                           const PixelRect& picture,
+                                                           Settings::ScalingFilter filter,
+                                                           WindowKernel kernel,
+                                                           VkFormat source_format) {
+    using Settings::ScalingFilter;
+    const bool spatial = filter == ScalingFilter::Fsr || filter == ScalingFilter::Fsr3 ||
+                         filter == ScalingFilter::Sgsr || filter == ScalingFilter::SgsrEdge;
+    const VkExtent2D extent = spatial ? VkExtent2D{picture.width, picture.height} : VkExtent2D{};
+    auto& cached = kernel == WindowKernel::AlignedArea        ? impl.aligned_area_filter
+                   : kernel == WindowKernel::BicubicReduction ? impl.bicubic_reduction_filter
+                   : filter == ScalingFilter::Area            ? impl.area_filter
+                                                              : impl.window_filter;
+    if (cached.setting != filter || cached.format != frame.format ||
+        cached.extent.width != extent.width || cached.extent.height != extent.height) {
+        cached = {.setting = filter, .format = frame.format, .extent = extent};
+    }
+    if (cached.failed) {
+        return nullptr;
+    }
+    try {
+        if (!cached.pass) {
+            const bool push = impl.device.IsKhrPushDescriptorSupported();
+            cached.pass = kernel == WindowKernel::AlignedArea
+                              ? MakeAlignedArea(impl.device, frame.format, push)
+                          : kernel == WindowKernel::BicubicReduction
+                              ? MakeBicubicReduction(impl.device, frame.format, push)
+                              : MakeWindowAdaptPass(impl.device, frame.format,
+                                                    spatial ? ScalingFilter::Bilinear : filter,
+                                                    push);
+            if (filter == ScalingFilter::Fsr) {
+                cached.fsr = std::make_shared<FSR>(impl.device, *impl.allocator, 1, extent);
+            } else if (filter == ScalingFilter::Fsr3) {
+                cached.fsr3 = std::make_shared<FSR3>(impl.device, *impl.allocator, 1, extent);
+            } else if (filter == ScalingFilter::Sgsr || filter == ScalingFilter::SgsrEdge) {
+                cached.sgsr = std::make_shared<SGSR>(impl.device, *impl.allocator, 1, extent,
+                                                     filter == ScalingFilter::SgsrEdge);
+            }
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] window filter {} kernel {} active (source format {}, frame format {})",
+                     static_cast<u32>(filter), static_cast<u32>(kernel),
+                     static_cast<u32>(source_format),
+                     static_cast<u32>(frame.format));
+        }
+    } catch (const vk::Exception& exception) {
+        cached.failed = true;
+        LOG_WARNING(Render_Vulkan, "[nvn] window filter {} unavailable: {}",
+                    static_cast<u32>(filter), exception.what());
+        return nullptr;
+    }
+    return &cached;
+}
+
+void Recorder::DrawWindowFilter(Context::Impl::WindowFilter& cached, const Frame& frame,
+                                VkImage image, VkImageView view, VkExtent2D extent,
+                                const PixelRect& crop, const PixelRect& picture, bool flip_y) {
+    auto uv = NormalizePresentCrop(crop, extent.width, extent.height);
     const auto upscale = [&](auto& pass) {
         if (pass) {
-            view = pass->Record(impl.device, Cmd(), 0, *source.image, view,
-                                {source.extent.width, source.extent.height}, uv);
+            view = pass->Record(impl.device, Cmd(), 0, image, view, extent, uv);
             flight.keepalive.push_back(pass);
             flight.keepalive.push_back(pass->TakeRecordResources());
             uv = {0.0f, 0.0f, 1.0f, 1.0f};
@@ -7916,24 +8184,79 @@ bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, cons
         flight.keepalive.push_back(std::move(descriptors));
     }
     flight.keepalive.push_back(cached.pass);
-    return true;
 }
 
-void Recorder::WarnUnsupportedPresentPasses(bool applied_filter) {
-    auto settings = CurrentPresentSettings();
+std::optional<PresentPicture> Recorder::RecordPresentChain(
+    Storage& s, const PresentSettingsView& settings, VkFormat texture_format, const Frame& frame,
+    const PixelRect& crop, const PixelRect& picture, Settings::ScalingFilter filter,
+    WindowKernel kernel, bool flip_y) {
+    using Settings::ScalingFilter;
+    PresentPassRequest request{
+        .texture_format = texture_format,
+        .raw_format = UnormOfSrgb(texture_format),
+        .srgb_frame = UnormOfSrgb(frame.format) != frame.format,
+        .width = crop.width,
+        .height = crop.height,
+        .flip_y = flip_y,
+        .anti_aliasing = settings.anti_aliasing,
+        .post_generation = RequestedPostGeneration(),
+    };
+    if (!request.WantsPasses()) {
+        if (impl.present_chain && !impl.present_chain->IsBuilding()) {
+            impl.present_chain.reset();
+        }
+        return std::nullopt;
+    }
+    if (!frame.framebuffer || s.type != VK_IMAGE_TYPE_2D) {
+        return std::nullopt;
+    }
+    if (!impl.present_chain) {
+        impl.present_chain = std::make_unique<PresentChain>(impl.device, *impl.allocator);
+    }
+    if (!impl.present_chain->Prepare(request)) {
+        return std::nullopt;
+    }
+    const bool native_size = crop.width == picture.width && crop.height == picture.height;
+    const ScalingFilter pass_filter =
+        filter == ScalingFilter::ScaleForce && native_size ? ScalingFilter::Bilinear : filter;
+    Context::Impl::WindowFilter* const cached =
+        PrepareWindowFilter(frame, picture, pass_filter, kernel, request.raw_format);
+    if (cached == nullptr) {
+        return std::nullopt;
+    }
+    const bool saved = track_writes;
+    track_writes = false;
+    PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}});
+    track_writes = saved;
+    const PresentPicture result =
+        impl.present_chain->Record(Cmd(), *s.image, crop.x, crop.y, flight.keepalive);
+    DrawWindowFilter(*cached, frame, result.image, result.view, {result.width, result.height},
+                     {0, 0, result.width, result.height}, picture, result.flip_y);
+    return result;
+}
+
+void Recorder::WarnUnsupportedPresentPasses(PresentSettingsView settings, bool applied_filter,
+                                            bool applied_passes) {
     if (applied_filter) {
         settings.scaling_filter = Settings::ScalingFilter::Bilinear;
     }
+    if (applied_passes || (impl.present_chain && impl.present_chain->IsBuilding())) {
+        settings.anti_aliasing = Settings::AntiAliasing::None;
+        settings.post_shader_active = false;
+    }
     if (PresentNeedsPasses(settings) && impl.logged_messages.insert("present-passes").second) {
         LOG_WARNING(Render_Vulkan, "[nvn] the presentation passes (window filter, anti-aliasing, "
-                                   "post-processing) requested here are not available on VTX-HLE");
+                                   "post-processing) requested here could not be applied on NVN");
     }
 }
 
-void Recorder::GenerateFrames(size_t count, const Frame& frame, std::vector<Frame*>& generated) {
-    count = (std::min)({count, impl.present_target->MaxExtraFrames(), MaxPresentSignals - 1});
+void Recorder::GenerateFrames(size_t count, const PresentRecording& recording, const Frame& frame,
+                              std::vector<Frame*>& generated) {
     for (size_t generation = 0; generation < count; ++generation) {
-        Frame* extra = impl.present_target->AcquireFrame();
+        Frame* const extra = impl.present_target->TryAcquireFrame();
+        if (extra == nullptr) {
+            break;
+        }
         if (extra->width != frame.width || extra->height != frame.height ||
             extra->format != frame.format || !extra->storage_view) {
             impl.present_target->ReleaseFrame(extra);
@@ -7941,26 +8264,10 @@ void Recorder::GenerateFrames(size_t count, const Frame& frame, std::vector<Fram
         }
         generated.push_back(extra);
         extra->source_encoding = frame.source_encoding;
-        const VkImageMemoryBarrier to_general{
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .pNext = nullptr,
-            .srcAccessMask = ALL_ACCESS,
-            .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = *extra->image,
-            .subresourceRange{
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .baseMipLevel = 0,
-                .levelCount = 1,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
-        };
-        Cmd().PipelineBarrier(ALL_STAGES, ALL_STAGES, 0, to_general);
-        impl.present_frame_gen->GenerateInto(impl.device, *extra, generation);
+        extra->is_generated = true;
+        extra->generation_index = static_cast<u32>(generation);
+        extra->generation_count = static_cast<u32>(count);
+        impl.present_frame_gen->GenerateInto(impl.device, recording, *extra, generation);
     }
 }
 
@@ -8083,12 +8390,12 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
             ? WindowFilterFor(requested_filter, crop_rect.width, crop_rect.height,
                               picture_rect.width, picture_rect.height)
             : requested_filter;
-    const bool aligned_area =
-        window_filter == Settings::ScalingFilter::Area &&
-        AreaHasAlignedKernel(crop_rect.width, crop_rect.height, picture_rect.width,
-                             picture_rect.height);
+    const WindowKernel kernel =
+        WindowKernelFor(requested_filter, window_filter, crop_rect.width, crop_rect.height,
+                        picture_rect.width, picture_rect.height);
     const bool area_blit =
-        aligned_area && present_filter == VK_FILTER_LINEAR && filter_format == s.host.format &&
+        kernel == WindowKernel::AlignedArea && present_filter == VK_FILTER_LINEAR &&
+        filter_format == s.host.format &&
         AreaBlitMatches(crop_rect.width, crop_rect.height, picture_rect.width, picture_rect.height) &&
         impl.device.IsFormatSupported(filter_format,
                                       VK_FORMAT_FEATURE_BLIT_SRC_BIT |
@@ -8096,14 +8403,25 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                                       FormatType::Optimal) &&
         impl.device.IsFormatSupported(frame_format, VK_FORMAT_FEATURE_BLIT_DST_BIT,
                                       FormatType::Optimal);
-    if (!area_blit && RecordWindowFilter(filter_texture, filter_format, frame, crop_rect,
-                                          picture_rect, window_filter, aligned_area, flip_y)) {
+    const PresentSettingsView present_settings = CurrentPresentSettings();
+    const auto processed =
+        RecordPresentChain(s, present_settings, texture_format, frame, crop_rect, picture_rect,
+                           window_filter, kernel, flip_y);
+    if (processed) {
+        through_passes = true;
+        picture_source = processed->image;
+        picture_layout = VK_IMAGE_LAYOUT_GENERAL;
+        frame.source_encoding = PresentEncoding(texture_format);
+    } else if (!area_blit && RecordWindowFilter(filter_texture, filter_format, frame, crop_rect,
+                                                picture_rect, window_filter, kernel,
+                                                flip_y)) {
         through_passes = true;
         picture_source = *s.image;
         picture_layout = VK_IMAGE_LAYOUT_GENERAL;
         frame.source_encoding = PresentEncoding(texture_format);
     }
-    WarnUnsupportedPresentPasses(through_passes || area_blit);
+    WarnUnsupportedPresentPasses(present_settings, through_passes || area_blit,
+                                 processed.has_value());
     if (!through_passes) {
         frame.source_encoding = PresentEncoding(texture_format);
         PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}}, std::span{&frame_in, 1});
@@ -8280,22 +8598,12 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     }
 
     if (impl.present_frame_gen) {
-        PresentRecording recording{
-            .cmdbuf = Cmd(),
-            .seq = flight.seq,
-            .is_complete =
-                [this](u64 token) {
-                    return impl.completed_seq.load(std::memory_order_acquire) >= token;
-                },
-            .keepalive = &flight.keepalive,
-        };
+        const PresentRecording recording{.cmdbuf = Cmd(), .keepalive = &flight.keepalive};
         const size_t generated_count = impl.present_frame_gen->Process(
-            impl.device, frame, static_cast<VkFormat>(impl.present_target->SwapchainImageFormat()),
-            VkExtent2D{guest.extent.width, guest.extent.height},
-            impl.present_target->UsesPresentThread(), recording,
-            impl.present_target->MaxExtraFrames());
+            impl.device, *impl.allocator, frame, VkExtent2D{guest_crop.width, guest_crop.height},
+            recording, (std::min)(impl.present_target->MaxExtraFrames(), MaxPresentSignals - 1));
+        GenerateFrames(generated_count, recording, frame, generated);
         segments.back().cmd.ForgetComputePipeline();
-        GenerateFrames(generated_count, frame, generated);
     }
 
     struct CaptureSchedule {
@@ -8374,25 +8682,27 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
             LOG_INFO(Render_Vulkan,
                      "[nvn] present capture #{}: texture={}x{} crop={}x{}+{},{} source={}x{} "
                      "sample={}x{}+{},{} picture={}x{}+{},{} window={}x{} scale={}/{} "
-                     "filter={} shader={} aligned_area={} storage_format={} view_format={} "
+                     "filter={} shader={} kernel={} storage_format={} view_format={} "
                      "frame_format={}",
                      present_index, guest.extent.width, guest.extent.height, guest_crop.width,
                      guest_crop.height, guest_crop.x, guest_crop.y, s.extent.width, s.extent.height,
                      crop_rect.width, crop_rect.height, crop_rect.x, crop_rect.y, picture_rect.width,
                      picture_rect.height, picture_rect.x, picture_rect.y, frame.width, frame.height,
                      setting.up, setting.Divisor(), static_cast<u32>(window_filter),
-                     through_passes, aligned_area, static_cast<u32>(s.host.format),
+                     through_passes, static_cast<u32>(kernel), static_cast<u32>(s.host.format),
                      static_cast<u32>(filter_format), static_cast<u32>(frame_format));
             RecordPictureReadback(readback, *frame.image, VK_IMAGE_LAYOUT_GENERAL,
                                   {0, 0, frame.width, frame.height}, VK_FILTER_NEAREST,
                                   {0, 0, readback.picture.width, readback.picture.height});
         } else {
             prepare_readback_source();
-            RecordPictureReadback(readback, picture_source, picture_layout, crop_rect,
+            const PixelRect readback_crop =
+                processed ? PixelRect{0, 0, processed->width, processed->height} : crop_rect;
+            RecordPictureReadback(readback, picture_source, picture_layout, readback_crop,
                                   present_filter,
                                   ScreenRect(requested_layout.screen, requested_layout.width,
                                              requested_layout.height),
-                                  flip_y);
+                                  processed ? processed->flip_y : flip_y);
         }
     };
     const bool gpu_capture_due = !gpu_capture_png.empty();
@@ -9473,15 +9783,6 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
         }
         replay_stage.store("present: finish", std::memory_order_relaxed);
         {
-            const bool mark_submit = present_frame_gen && frame;
-            if (mark_submit) {
-                present_frame_gen->RenderSubmitStart();
-            }
-            SCOPE_EXIT {
-                if (mark_submit) {
-                    present_frame_gen->RenderSubmitEnd();
-                }
-            };
             std::array<VkSemaphore, MaxPresentSignals> signals;
             size_t signal_count = 0;
             for (Frame* extra : generated) {

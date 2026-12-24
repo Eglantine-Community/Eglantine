@@ -22,6 +22,7 @@
 #include "common/assert.h"
 #include "common/boot_counter.h"
 #include "common/cityhash.h"
+#include "common/frame_stats.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -841,6 +842,8 @@ bool Context::Impl::EnsureImage(Storage& s) {
     if (s.smart_standin && !s.standin_pinned && s.origin == StorageOrigin::None) {
         ChooseSmartStandin(s);
     }
+    std::optional<Common::FrameStats::Scope> create_stall;
+    create_stall.emplace(Common::FrameStats::Cause::ImageCreate);
     try {
         const bool use_format_list =
             s.view_format_count != 0 && device.IsKhrImageFormatListSupported();
@@ -911,6 +914,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
                   exception.what());
         return false;
     }
+    create_stall.reset();
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     NoteBindlessLayoutDirty(s);
     NoteBindlessStorageChanged(s);
@@ -925,6 +929,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
         if (s.HasNewerTwin()) {
             trim_next_present = 0;
         } else {
+            const Common::FrameStats::Scope trim_stall{Common::FrameStats::Cause::ImageTrim};
             TrimStorageCache();
         }
         stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
