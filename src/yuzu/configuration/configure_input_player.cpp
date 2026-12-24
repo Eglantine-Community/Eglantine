@@ -7,6 +7,7 @@
 #include "yuzu/configuration/configure_input_player.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -24,6 +25,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
+#include <QVariantMap>
 #include <QWheelEvent>
 
 #include "common/assert.h"
@@ -49,6 +51,8 @@ const std::array<std::string, ConfigureInputPlayer::ANALOG_SUB_BUTTONS_NUM>
     }};
 
 namespace {
+
+#include "yuzu/configuration/input_buttons.inc"
 
 QString GetKeyName(int key_code) {
     switch (key_code) {
@@ -758,6 +762,26 @@ void ConfigureInputPlayer::UpdateUI() {
     emit bindingsChanged();
 }
 
+QVariantList ConfigureInputPlayer::buttonGroup(const QString& group) const {
+    std::vector<const InputButtonInfo*> members;
+    for (const InputButtonInfo& info : input_buttons) {
+        if (group == QLatin1String(info.group)) {
+            members.push_back(&info);
+        }
+    }
+    std::sort(members.begin(), members.end(),
+              [](const InputButtonInfo* lhs, const InputButtonInfo* rhs) {
+                  return lhs->slot < rhs->slot;
+              });
+    QVariantList list;
+    for (const InputButtonInfo* info : members) {
+        list.push_back(QVariantMap{
+            {QStringLiteral("button"), info->id},
+            {QStringLiteral("label"), button_labels_.value(info->id).toString()}});
+    }
+    return list;
+}
+
 Core::HID::NpadStyleIndex ConfigureInputPlayer::CurrentControllerType() const {
     if (debug) {
         return Core::HID::NpadStyleIndex::Fullkey;
@@ -805,32 +829,17 @@ void ConfigureInputPlayer::UpdateLayoutFlags() {
     }
 
     QVariantList visible;
-    visible.fill(true, Settings::NativeButton::NumButtons);
-    using namespace Settings::NativeButton;
-    visible[SLLeft] = layout == Core::HID::NpadStyleIndex::JoyconLeft;
-    visible[SRLeft] = layout == Core::HID::NpadStyleIndex::JoyconLeft;
-    visible[SLRight] = layout == Core::HID::NpadStyleIndex::JoyconRight;
-    visible[SRRight] = layout == Core::HID::NpadStyleIndex::JoyconRight;
-    visible[Plus] = layout != Core::HID::NpadStyleIndex::JoyconLeft;
-    visible[Minus] = layout != Core::HID::NpadStyleIndex::JoyconRight &&
-                     layout != Core::HID::NpadStyleIndex::GameCube;
-    visible[Home] = layout != Core::HID::NpadStyleIndex::JoyconLeft;
-    visible[Screenshot] = false;
-    button_visible_ = visible;
-
     QVariantList enabled;
-    enabled.fill(true, Settings::NativeButton::NumButtons);
-    if (layout == Core::HID::NpadStyleIndex::GameCube) {
-        enabled[Home] = false;
-        enabled[LStick] = false;
-        enabled[RStick] = false;
-        enabled[L] = false;
+    QVariantList labels;
+    for (const InputButtonInfo& info : input_buttons) {
+        visible.push_back(info.visible(layout));
+        enabled.push_back(info.enabled(layout, debug));
+        labels.push_back(QCoreApplication::translate(
+            "ConfigureInputPlayer", game_cube_layout_ ? info.gamecube_label : info.label));
     }
-    if (debug) {
-        enabled[Home] = false;
-        enabled[Screenshot] = false;
-    }
+    button_visible_ = visible;
     button_enabled_ = enabled;
+    button_labels_ = labels;
 
     emit layoutChanged();
 }

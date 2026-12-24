@@ -48,6 +48,14 @@ while CMake configures, through the readers in `tools/codegen/`:
   `UISettings::default_hotkeys` and `UISettings::themes` with their names in
   `QT_TRANSLATE_NOOP` (contexts `Hotkeys` and `ConfigureUi`), and the array
   sizes follow the number of forms.
+- The controller buttons of the Controls page are `defbutton` forms in
+  `src/yuzu/configuration/input_buttons.lisp`, one per `Settings::NativeButton`
+  in enum order: label, GameCube label, the D-pad or face group and slot, and
+  the controller layouts that hide or disable the button.
+  `tools/codegen/input_buttons.py` writes the table with `static_assert`s on the
+  order; `ConfigureInputPlayer` derives `buttonVisible`, `buttonEnabled`,
+  `buttonLabels` and `buttonGroup()` from it, and `ConfigureInputPlayer.qml`
+  places the buttons.
 
 Translations keep working because the generated C++ uses the same context and
 source strings as the hand-written entries it replaces.

@@ -58,6 +58,7 @@ class ConfigureInputPlayer : public ConfigurationShared::QmlTab {
     Q_PROPERTY(QVariantList buttonTexts READ buttonTexts NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList buttonEnabled READ buttonEnabled NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList buttonVisible READ buttonVisible NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantList buttonLabels READ buttonLabels NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList analogData READ analogData NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList motionTexts READ motionTexts NOTIFY bindingsChanged)
     Q_PROPERTY(int zlThreshold READ zlThreshold NOTIFY bindingsChanged)
@@ -121,6 +122,10 @@ public:
     [[nodiscard]] QVariantList buttonVisible() const {
         return button_visible_;
     }
+    [[nodiscard]] QVariantList buttonLabels() const {
+        return button_labels_;
+    }
+    Q_INVOKABLE QVariantList buttonGroup(const QString& group) const;
     [[nodiscard]] QVariantList analogData() const {
         return analog_data_;
     }
@@ -278,6 +283,7 @@ private:
     QVariantList button_texts_;
     QVariantList button_enabled_;
     QVariantList button_visible_;
+    QVariantList button_labels_;
     QVariantList analog_data_;
     QVariantList motion_texts_;
 

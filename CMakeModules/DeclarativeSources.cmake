@@ -34,10 +34,16 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/qt_tables.py"
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/ui_tables.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/qt_common/config/ui_tables.lisp")
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/input_buttons.py"
+    "${PROJECT_SOURCE_DIR}/src/yuzu/configuration/input_buttons.lisp"
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/configuration/input_buttons.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/yuzu/configuration/input_buttons.lisp")
 set(DECLARATIVE_QT_TRANSLATION_SOURCES
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/settings_translations.inc"
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/uisettings_translations.inc"
-    "${DECLARATIVE_GENERATED_DIR}/qt_common/config/ui_tables.inc")
+    "${DECLARATIVE_GENERATED_DIR}/qt_common/config/ui_tables.inc"
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/configuration/input_buttons.inc")
 generate_settings(src/android/app/src/main/jni/android_settings.lisp android_settings_values.inc)
 
 AddJsonPackage(NAME xspe DOWNLOAD_ONLY)
