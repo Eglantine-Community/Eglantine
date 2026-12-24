@@ -147,6 +147,8 @@ add_executable(yuzu
     qml/LimitableInput.qml
     qml/SequenceDialog.qml
     qml/MessageBox.qml
+    qml/ConfigurePerGameAddons.qml
+    qml/SettingsContextMenu.qml
     qml/ModSelect.qml
     qml/NewUser.qml
     qml/ProfileAvatar.qml
@@ -195,7 +197,6 @@ add_executable(yuzu
     configuration/configure_per_game_tweaks.h
     configuration/configure_per_game_addons.cpp
     configuration/configure_per_game_addons.h
-    configuration/configure_per_game_addons.ui
     configuration/configure_profile_manager.cpp
     configuration/configure_profile_manager.h
     configuration/configure_ringcon.cpp

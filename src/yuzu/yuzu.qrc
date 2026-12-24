@@ -86,6 +86,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="LimitableInput.qml">qml/LimitableInput.qml</file>
         <file alias="SequenceDialog.qml">qml/SequenceDialog.qml</file>
         <file alias="MessageBox.qml">qml/MessageBox.qml</file>
+        <file alias="ConfigurePerGameAddons.qml">qml/ConfigurePerGameAddons.qml</file>
+        <file alias="SettingsContextMenu.qml">qml/SettingsContextMenu.qml</file>
         <file alias="ModSelect.qml">qml/ModSelect.qml</file>
         <file alias="NewUser.qml">qml/NewUser.qml</file>
         <file alias="ProfileAvatar.qml">qml/ProfileAvatar.qml</file>
