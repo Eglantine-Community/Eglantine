@@ -18,7 +18,7 @@ Rectangle {
 
         color: headerMouse.containsMouse ? theme.alternateBase : theme.button
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
 
         Text {
             anchors.left: parent.left
@@ -62,7 +62,7 @@ Rectangle {
             radius: 6
             color: theme.base
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
             enabled: page.listEnabled
             opacity: enabled ? 1 : 0.6
             clip: true

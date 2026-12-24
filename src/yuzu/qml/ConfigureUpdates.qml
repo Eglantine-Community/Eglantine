@@ -93,7 +93,7 @@ SettingsPage {
             radius: 6
             color: theme.base
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
             clip: true
 
             HoverHandler {
@@ -125,7 +125,7 @@ SettingsPage {
                         height: buildHeader.height
                         color: theme.button
                         border.width: 1
-                        border.color: theme.mid
+                        border.color: theme.border
 
                         Text {
                             anchors.fill: parent

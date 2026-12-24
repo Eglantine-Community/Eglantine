@@ -103,7 +103,7 @@ Rectangle {
                     radius: 6
                     color: theme.base
                     border.width: serverList.activeFocus ? 2 : 1
-                    border.color: serverList.activeFocus ? theme.highlight : theme.mid
+                    border.color: serverList.activeFocus ? theme.highlight : theme.border
                     clip: true
 
                     ListView {

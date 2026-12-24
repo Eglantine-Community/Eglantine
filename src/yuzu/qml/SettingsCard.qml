@@ -20,9 +20,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: 8
-        color: theme.window
+        color: theme.alternateBase
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
     }
 
     Text {

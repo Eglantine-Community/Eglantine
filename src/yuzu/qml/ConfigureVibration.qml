@@ -51,7 +51,7 @@ Rectangle {
                         radius: 6
                         color: "transparent"
                         border.width: 1
-                        border.color: theme.mid
+                        border.color: theme.border
 
                         ColumnLayout {
                             id: playerColumn

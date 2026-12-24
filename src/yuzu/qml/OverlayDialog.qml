@@ -72,7 +72,7 @@ Rectangle {
             color: button.down ? theme.mid
                                : (button.hovered ? theme.midlight : theme.button)
             border.width: button.activeFocus ? 2 : 1
-            border.color: button.activeFocus || button.hovered ? theme.highlight : theme.mid
+            border.color: button.activeFocus || button.hovered ? theme.highlight : theme.border
         }
 
         contentItem: Text {

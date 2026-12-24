@@ -48,7 +48,7 @@ Rectangle {
         radius: 8
         color: theme.window
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
 
         SettingsCheckBox {
             id: header
@@ -167,7 +167,7 @@ Rectangle {
                         border.color: playerColumn.player.connected
                                           ? (playerColumn.player.hasBorder
                                              ? playerColumn.player.border : theme.highlight)
-                                          : theme.mid
+                                          : theme.border
 
                         Text {
                             x: 6
@@ -214,7 +214,7 @@ Rectangle {
                                     radius: 2
                                     color: modelData ? theme.highlight : "transparent"
                                     border.width: 1
-                                    border.color: theme.mid
+                                    border.color: theme.border
                                 }
                             }
                         }

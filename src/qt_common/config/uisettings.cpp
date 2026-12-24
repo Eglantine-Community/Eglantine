@@ -49,24 +49,67 @@ const Theme& GetTheme(std::string_view id) {
 
 QPalette MakePalette(const Theme& theme) {
     const bool dark = theme.dark;
+    QPalette palette;
+
+    if (theme.high_contrast) {
+        const QColor window = dark ? QColor(Qt::black) : QColor(Qt::white);
+        const QColor text = dark ? QColor(Qt::white) : QColor(Qt::black);
+        const QColor accent = dark ? QColor(0xff, 0xe0, 0x00) : QColor(0x00, 0x3d, 0xa6);
+        const QColor midlight = dark ? QColor(0x3a, 0x3a, 0x3a) : QColor(0xd0, 0xd0, 0xd0);
+        const QColor mid = dark ? QColor(0x70, 0x70, 0x70) : QColor(0x90, 0x90, 0x90);
+        const QColor disabled_text = dark ? QColor(0xc8, 0xc8, 0xc8) : QColor(0x37, 0x37, 0x37);
+
+        palette.setColor(QPalette::Window, window);
+        palette.setColor(QPalette::Base, window);
+        palette.setColor(QPalette::AlternateBase, dark ? QColor(0x14, 0x14, 0x14)
+                                                       : QColor(0xeb, 0xeb, 0xeb));
+        palette.setColor(QPalette::Button, dark ? QColor(0x1e, 0x1e, 0x1e) : QColor(0xe6, 0xe6, 0xe6));
+        palette.setColor(QPalette::WindowText, text);
+        palette.setColor(QPalette::Text, text);
+        palette.setColor(QPalette::ButtonText, text);
+        palette.setColor(QPalette::BrightText, Qt::white);
+        palette.setColor(QPalette::PlaceholderText, disabled_text);
+        palette.setColor(QPalette::ToolTipBase, window);
+        palette.setColor(QPalette::ToolTipText, text);
+        palette.setColor(QPalette::Light, midlight);
+        palette.setColor(QPalette::Midlight, midlight);
+        palette.setColor(QPalette::Mid, mid);
+        palette.setColor(QPalette::Dark, mid);
+        palette.setColor(QPalette::Shadow, dark ? QColor(Qt::black) : QColor(0x60, 0x60, 0x60));
+        palette.setColor(QPalette::Highlight, accent);
+        palette.setColor(QPalette::HighlightedText, dark ? QColor(Qt::black) : QColor(Qt::white));
+        palette.setColor(QPalette::Link, accent);
+        palette.setColor(QPalette::LinkVisited, accent);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        palette.setColor(QPalette::Accent, accent);
+#endif
+
+        palette.setColor(QPalette::Disabled, QPalette::WindowText, disabled_text);
+        palette.setColor(QPalette::Disabled, QPalette::Text, disabled_text);
+        palette.setColor(QPalette::Disabled, QPalette::ButtonText, disabled_text);
+        palette.setColor(QPalette::Disabled, QPalette::Button, window);
+        palette.setColor(QPalette::Disabled, QPalette::Highlight, mid);
+        palette.setColor(QPalette::Disabled, QPalette::HighlightedText, window);
+        return palette;
+    }
+
     const auto color = [dark, branded = theme.branded](QRgb neutral_dark, QRgb neutral_light,
                                                        QRgb rose_dark, QRgb rose_light) {
         return QColor(branded ? (dark ? rose_dark : rose_light)
                               : (dark ? neutral_dark : neutral_light));
     };
 
-    const auto window = color(0x2a2e32, 0xeff0f1, 0x140c10, 0xfff8fa);
-    const auto base = color(0x1b1e20, 0xffffff, 0x1e1217, 0xfffdfd);
-    const auto text = color(0xeff0f1, 0x232629, 0xfff3f7, 0x2c1821);
-    const auto border = color(0x525960, 0xc0c6cb, 0x9a697b, 0xdbaebd);
+    const auto window = color(0x2a2e32, 0xeff0f1, 0x1c1b1f, 0xfaf8f9);
+    const auto base = color(0x1b1e20, 0xffffff, 0x131216, 0xffffff);
+    const auto text = color(0xeff0f1, 0x232629, 0xf5f1f3, 0x241a20);
+    const auto border = color(0x525960, 0xc0c6cb, 0x3d3a42, 0xd8ccd1);
     const auto accent = color(0x3daee9, 0x0076ad, 0xff8fab, 0xc2185b);
-    const auto disabled_text = color(0x90979e, 0x6d767e, 0xdab5c2, 0x815967);
+    const auto disabled_text = color(0x90979e, 0x6d767e, 0x978f94, 0x85787e);
 
-    QPalette palette;
     palette.setColor(QPalette::Window, window);
     palette.setColor(QPalette::Base, base);
-    palette.setColor(QPalette::AlternateBase, color(0x232629, 0xf5f6f7, 0x2a151d, 0xfde8ee));
-    palette.setColor(QPalette::Button, color(0x383e44, 0xfcfcfc, 0x3a2029, 0xfffdfd));
+    palette.setColor(QPalette::AlternateBase, color(0x232629, 0xf5f6f7, 0x242228, 0xf3eef0));
+    palette.setColor(QPalette::Button, color(0x383e44, 0xfcfcfc, 0x2c2a31, 0xf7f3f5));
     palette.setColor(QPalette::WindowText, text);
     palette.setColor(QPalette::Text, text);
     palette.setColor(QPalette::ButtonText, text);
@@ -74,15 +117,15 @@ QPalette MakePalette(const Theme& theme) {
     palette.setColor(QPalette::PlaceholderText, disabled_text);
     palette.setColor(QPalette::ToolTipBase, base);
     palette.setColor(QPalette::ToolTipText, text);
-    palette.setColor(QPalette::Light, color(0x474e55, 0xffffff, 0x522d3b, 0xffffff));
-    palette.setColor(QPalette::Midlight, color(0x3b4147, 0xf6f7f8, 0x482833, 0xf0d2dc));
+    palette.setColor(QPalette::Light, color(0x474e55, 0xffffff, 0x4a464f, 0xffffff));
+    palette.setColor(QPalette::Midlight, color(0x3b4147, 0xf6f7f8, 0x34323a, 0xebe2e6));
     palette.setColor(QPalette::Mid, border);
-    palette.setColor(QPalette::Dark, color(0x171a1c, 0x92999f, 0x0e070a, 0xb48193));
-    palette.setColor(QPalette::Shadow, color(0x101214, 0x6a737b, 0x090405, 0x815967));
+    palette.setColor(QPalette::Dark, color(0x171a1c, 0x92999f, 0x0d0c0f, 0xb4a7ad));
+    palette.setColor(QPalette::Shadow, color(0x101214, 0x6a737b, 0x080709, 0x8a7d83));
     palette.setColor(QPalette::Highlight, accent);
-    palette.setColor(QPalette::HighlightedText, color(0x171a1c, 0xffffff, 0x140c10, 0xffffff));
+    palette.setColor(QPalette::HighlightedText, color(0x171a1c, 0xffffff, 0x1c1014, 0xffffff));
     palette.setColor(QPalette::Link, accent);
-    palette.setColor(QPalette::LinkVisited, color(0xc5a4ee, 0x694798, 0xffabc0, 0x9e1b48));
+    palette.setColor(QPalette::LinkVisited, color(0xc5a4ee, 0x694798, 0xd9a8c4, 0x9e1b48));
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     palette.setColor(QPalette::Accent, accent);
 #endif

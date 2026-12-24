@@ -18,17 +18,23 @@ C.Button {
 
     background: Rectangle {
         radius: 8
-        color: root.down ? theme.mid
-                         : (root.hovered ? theme.midlight : theme.button)
-        border.width: root.highlighted ? 2 : 1
-        border.color: root.highlighted || root.hovered || root.visualFocus ? theme.highlight
-                                                                           : theme.mid
+        color: root.highlighted
+               ? (root.down ? Qt.darker(theme.highlight, 1.15)
+                            : (root.hovered ? Qt.lighter(theme.highlight, 1.08) : theme.highlight))
+               : (root.down ? theme.mid
+                            : (root.hovered ? theme.midlight : theme.button))
+        border.width: root.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
+        border.color: root.visualFocus
+                      ? (root.highlighted ? theme.highlightedText : theme.highlight)
+                      : theme.border
         opacity: root.enabled ? 1 : 0.5
     }
 
     contentItem: Text {
         text: root.text
-        color: root.enabled ? theme.buttonText : theme.disabledText
+        color: root.enabled
+               ? (root.highlighted ? theme.highlightedText : theme.buttonText)
+               : theme.disabledText
         font.pixelSize: theme.fontSize
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter

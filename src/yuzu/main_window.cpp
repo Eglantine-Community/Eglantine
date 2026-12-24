@@ -55,6 +55,7 @@
 #include "recommended_settings_dialog.h"
 #include "set_play_time_dialog.h"
 #include "util/util.h"
+#include "yuzu/configuration/settings_theme.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/music_extract_dialog.h"
 #include "yuzu/nup_dialogs.h"
@@ -7964,6 +7965,9 @@ void MainWindow::UpdateUITheme() {
         rules.replace(QStringLiteral("@check-ink@"),
                       dark_check_ink ? QStringLiteral("dark") : QStringLiteral("light"));
         rules.replace(QStringLiteral("@menu-bar-background@"), window.name());
+        const QColor border = SettingsTheme::Border(palette);
+        rules.replace(QStringLiteral("@border@"),
+                      border.alpha() == 0 ? QStringLiteral("transparent") : border.name());
         if (qApp->styleSheet() != rules) {
             qApp->setStyleSheet(rules);
         }

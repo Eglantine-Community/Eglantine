@@ -36,7 +36,7 @@ Item {
                        (root.active ? theme.highlight : theme.mid).b,
                        root.active ? 40 / 255 : 20 / 255)
         border.width: root.activeFocus ? 3 : 2
-        border.color: root.active || root.activeFocus ? theme.highlight : theme.mid
+        border.color: root.active || root.activeFocus ? theme.highlight : theme.border
 
         Text {
             anchors.fill: parent

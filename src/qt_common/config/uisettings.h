@@ -64,6 +64,7 @@ struct Theme {
     const char* id;
     bool dark;
     bool branded;
+    bool high_contrast;
     u32 gpu_fast_color = 0;
     u32 gpu_accurate_color = 0;
 };

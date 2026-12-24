@@ -32,7 +32,7 @@ Rectangle {
     implicitHeight: column.implicitHeight + 10
     color: theme.base
     border.width: 1
-    border.color: theme.mid
+    border.color: theme.border
     radius: 6
     focus: true
 
@@ -168,7 +168,7 @@ Rectangle {
                         radius: entryItem.modelData.radio ? 7 : 3
                         color: "transparent"
                         border.width: 1
-                        border.color: entryItem.current ? theme.highlightedText : theme.mid
+                        border.color: entryItem.current ? theme.highlightedText : theme.border
 
                         Rectangle {
                             anchors.centerIn: parent

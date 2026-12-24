@@ -177,7 +177,7 @@ Rectangle {
             Layout.topMargin: 3
             color: theme.base
             border.width: 1
-            border.color: roomList.activeFocus ? theme.highlight : theme.mid
+            border.color: roomList.activeFocus ? theme.highlight : theme.border
             radius: 4
             clip: true
 

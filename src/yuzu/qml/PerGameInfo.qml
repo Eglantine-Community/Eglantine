@@ -33,7 +33,7 @@ Rectangle {
                 radius: 6
                 color: theme.base
                 border.width: 1
-                border.color: theme.mid
+                border.color: theme.border
 
                 Image {
                     objectName: "gameIcon"

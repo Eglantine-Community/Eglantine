@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from output import write_if_changed
 from sexp import Sym, plist, read_file
 
-THEME_KEYS = {"name", "dark", "branded", "gpu-fast-color", "gpu-accurate-color"}
+THEME_KEYS = {"name", "dark", "branded", "high-contrast", "gpu-fast-color", "gpu-accurate-color"}
 HOTKEY_KEYS = {"group", "keys", "controller", "context", "repeat"}
 CONTEXTS = {"WindowShortcut", "WidgetWithChildrenShortcut", "WidgetShortcut",
             "ApplicationShortcut"}
@@ -45,6 +45,7 @@ def theme(form):
         cxx_string(form[1]),
         flag(options, "dark"),
         flag(options, "branded"),
+        flag(options, "high-contrast"),
         f"0x{options.get('gpu-fast-color', 0):06x}",
         f"0x{options.get('gpu-accurate-color', 0):06x}",
     ]

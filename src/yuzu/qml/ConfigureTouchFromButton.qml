@@ -114,7 +114,7 @@ Rectangle {
             radius: 6
             color: theme.base
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
             clip: true
 
             ListView {
@@ -282,7 +282,7 @@ Rectangle {
                 height: Math.min(parent.height, parent.width * 3 / 4)
                 color: theme.base
                 border.width: 1
-                border.color: theme.mid
+                border.color: theme.border
 
                 MouseArea {
                     anchors.fill: parent

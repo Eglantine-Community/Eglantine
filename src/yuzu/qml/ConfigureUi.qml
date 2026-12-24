@@ -250,7 +250,7 @@ SettingsPage {
             radius: 6
             color: theme.base
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
             clip: true
 
             ListView {
@@ -530,7 +530,7 @@ SettingsPage {
                     background: Rectangle {
                         color: theme.window
                         border.width: 1
-                        border.color: theme.mid
+                        border.color: theme.border
                         radius: 8
                     }
 

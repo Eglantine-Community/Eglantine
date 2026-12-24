@@ -60,7 +60,7 @@ Rectangle {
             Layout.fillHeight: true
             color: theme.base
             border.width: 1
-            border.color: userList.activeFocus ? theme.highlight : theme.mid
+            border.color: userList.activeFocus ? theme.highlight : theme.border
             radius: 6
             clip: true
 

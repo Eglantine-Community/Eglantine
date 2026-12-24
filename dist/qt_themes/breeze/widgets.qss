@@ -15,7 +15,7 @@ QPushButton, QComboBox {
 
 QLineEdit, QAbstractSpinBox, QComboBox:editable {
     background: palette(base);
-    border-color: palette(midlight);
+    border-color: @border@;
     padding: 6px 10px;
 }
 
@@ -29,7 +29,7 @@ QComboBox {
 
 QComboBox QAbstractItemView {
     background: palette(base);
-    border: 1px solid palette(mid);
+    border: 1px solid @border@;
     border-radius: 8px;
     selection-background-color: palette(highlight);
     selection-color: palette(highlighted-text);
@@ -194,7 +194,7 @@ QHeaderView::section {
     background: palette(alternate-base);
     color: palette(window-text);
     border: 0;
-    border-bottom: 1px solid palette(midlight);
+    border-bottom: 1px solid @border@;
     padding: 7px 6px;
     font-weight: 600;
 }
@@ -202,7 +202,7 @@ QHeaderView::section {
 QTableCornerButton::section {
     background: palette(alternate-base);
     border: 0;
-    border-bottom: 1px solid palette(midlight);
+    border-bottom: 1px solid @border@;
 }
 
 QHeaderView::section:first {
@@ -251,7 +251,7 @@ QToolButton[titleBarButton="true"]:pressed {
 
 QMenu {
     background: palette(window);
-    border: 1px solid palette(mid);
+    border: 1px solid @border@;
     border-radius: 10px;
     padding: 6px;
 }
@@ -321,7 +321,7 @@ QCheckBox::indicator, QGroupBox::indicator, QRadioButton::indicator {
     width: 15px;
     height: 15px;
     background: palette(base);
-    border: 1px solid palette(mid);
+    border: 1px solid @border@;
 }
 
 QCheckBox::indicator, QGroupBox::indicator {
@@ -354,7 +354,7 @@ QCheckBox::indicator:indeterminate {
 
 QCheckBox::indicator:disabled, QGroupBox::indicator:disabled {
     background: palette(midlight);
-    border-color: palette(mid);
+    border-color: @border@;
 }
 
 QRadioButton::indicator:checked {
@@ -369,7 +369,7 @@ QTreeView::indicator, QListView::indicator, QTableView::indicator {
     width: 15px;
     height: 15px;
     background: palette(base);
-    border: 1px solid palette(mid);
+    border: 1px solid @border@;
     border-radius: 5px;
 }
 
@@ -415,7 +415,7 @@ QSlider::sub-page:horizontal, QSlider::add-page:vertical {
 
 QSlider::handle {
     background: palette(button);
-    border: 1px solid palette(mid);
+    border: 1px solid @border@;
     border-radius: 7px;
     width: 12px;
     height: 12px;
@@ -510,7 +510,7 @@ QPushButton#colorSwatch {
 
 QListWidget#quickStartSteps {
     background: palette(alternate-base);
-    border: 1px solid palette(midlight);
+    border: 1px solid @border@;
     border-radius: 12px;
     padding: 8px;
     outline: 0;
@@ -533,7 +533,7 @@ QListWidget#quickStartSteps::item:selected {
 
 QFrame#quickStartHero, QFrame#quickStartCard, QFrame#quickStartFooter {
     background: palette(alternate-base);
-    border: 1px solid palette(midlight);
+    border: 1px solid @border@;
     border-radius: 12px;
 }
 
@@ -548,7 +548,7 @@ QLabel#quickControllerHint, QLabel#quickGamesSummary, QLabel#quickStartHint {
 
 QLabel#quickImportEmpty {
     background: palette(alternate-base);
-    border: 1px solid palette(midlight);
+    border: 1px solid @border@;
     border-radius: 12px;
     padding: 18px;
 }
@@ -593,6 +593,6 @@ QPushButton#quickStartNextButton:pressed, QPushButton#quickImportButton:pressed 
 
 QPushButton#quickStartNextButton:disabled, QPushButton#quickImportButton:disabled {
     background: palette(midlight);
-    border-color: palette(midlight);
+    border-color: @border@;
     color: palette(placeholder-text);
 }

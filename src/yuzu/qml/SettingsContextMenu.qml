@@ -30,7 +30,7 @@ C.Popup {
     background: Rectangle {
         color: theme.window
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
         radius: 8
     }
 

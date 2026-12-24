@@ -20,7 +20,7 @@ C.TabBar {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 1
-            color: theme.mid
+            color: theme.border
         }
     }
 
@@ -53,8 +53,6 @@ C.TabBar {
                 radius: 6
                 color: tab.checked ? theme.base
                                    : (tab.hovered ? theme.midlight : "transparent")
-                border.width: tab.visualFocus ? 2 : 0
-                border.color: theme.highlight
 
                 Rectangle {
                     anchors.left: parent.left

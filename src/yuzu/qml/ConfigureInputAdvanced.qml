@@ -48,7 +48,7 @@ SettingsPage {
                             radius: 6
                             color: theme.base
                             border.width: 1
-                            border.color: theme.mid
+                            border.color: theme.border
 
                             Column {
                                 id: playerColumn
@@ -111,7 +111,7 @@ SettingsPage {
                                                     border.width: 1
                                                     border.color: colorButton.hovered
                                                                   || colorButton.visualFocus
-                                                                  ? theme.highlight : theme.mid
+                                                                  ? theme.highlight : theme.border
                                                 }
                                             }
                                         }

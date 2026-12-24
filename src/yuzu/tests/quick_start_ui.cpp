@@ -238,7 +238,7 @@ void QuickStartUiTest::wizardAppliesSettingsAndNavigates() {
     QuickStartModel model{MakeSetup(state), nullptr};
     QCOMPARE(model.version(), QStringLiteral("test-1.0"));
     QCOMPARE(model.steps().size(), 7);
-    QCOMPARE(Values(model.themes()).size(), 5);
+    QCOMPARE(Values(model.themes()).size(), 7);
     QVERIFY(Values(model.themes()).contains(QStringLiteral("default_dark")));
     QCOMPARE(model.emulators().size(), 2);
     QCOMPARE(model.profileName(), QStringLiteral("Eglantine"));
@@ -453,7 +453,8 @@ void QuickStartUiTest::themePreviewsApplyAcrossThemes() {
     auto* model = DialogModel(dialog);
     QVERIFY(model != nullptr);
     for (const std::string id :
-         {"system", "default_light", "default_dark", "eglantine_light", "eglantine_dark"}) {
+         {"system", "default_light", "default_dark", "eglantine_light", "eglantine_dark",
+          "high_contrast_light", "high_contrast_dark"}) {
         const QString qid = QString::fromStdString(id);
         model->previewTheme(qid);
         const QPalette expected = UISettings::MakePalette(UISettings::GetTheme(id));

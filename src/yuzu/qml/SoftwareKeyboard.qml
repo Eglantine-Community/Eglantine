@@ -178,7 +178,7 @@ Item {
                 color: theme.base
                 radius: 8
                 border.width: 1
-                border.color: theme.mid
+                border.color: theme.border
             }
             onTextEdited: {
                 if (!root.syncing) {
@@ -220,7 +220,7 @@ Item {
                     color: theme.base
                     radius: 8
                     border.width: 1
-                    border.color: theme.mid
+                    border.color: theme.border
                 }
                 onTextChanged: {
                     if (!root.syncing) {
@@ -276,7 +276,7 @@ Item {
                                             : (keyItem.info.role === "ok" ? theme.highlight
                                                                           : theme.button)
                     border.width: keyItem.focused ? Math.max(2, 4 * root.unit) : 1
-                    border.color: keyItem.focused ? theme.highlight : theme.mid
+                    border.color: keyItem.focused ? theme.highlight : theme.border
 
                     Text {
                         anchors.centerIn: parent

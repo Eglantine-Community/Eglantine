@@ -12,6 +12,14 @@ SettingsTheme::SettingsTheme(QObject* parent) : QObject(parent) {
     Update(QGuiApplication::palette());
 }
 
+QColor SettingsTheme::Border(const QPalette& palette) {
+    const QColor window = palette.color(QPalette::Window);
+    if (window == QColor(Qt::black) || window == QColor(Qt::white)) {
+        return palette.color(QPalette::WindowText);
+    }
+    return QColor{0, 0, 0, 0};
+}
+
 void SettingsTheme::Update(const QPalette& palette) {
     window_ = palette.color(QPalette::Window);
     base_ = palette.color(QPalette::Base);
@@ -29,6 +37,7 @@ void SettingsTheme::Update(const QPalette& palette) {
     shadow_ = palette.color(QPalette::Shadow);
     placeholder_text_ = palette.color(QPalette::PlaceholderText);
     link_ = palette.color(QPalette::Link);
+    border_ = Border(palette);
 
     const QFont font = QGuiApplication::font();
     font_family_ = font.family();

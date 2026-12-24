@@ -176,7 +176,7 @@ Item {
             radius: 6
             color: theme.base
             border.width: 1
-            border.color: input.activeFocus ? theme.highlight : theme.mid
+            border.color: input.activeFocus ? theme.highlight : theme.border
 
             Image {
                 id: searchIcon

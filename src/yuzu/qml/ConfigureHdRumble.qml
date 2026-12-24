@@ -54,7 +54,7 @@ Rectangle {
         radius: 4
         color: root.calloutColor
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
 
         RowLayout {
             id: calloutRow
@@ -227,7 +227,7 @@ Rectangle {
         radius: 6
         color: "transparent"
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
 
         Column {
             id: cardColumn
@@ -256,7 +256,7 @@ Rectangle {
                     radius: height / 2
                     color: "transparent"
                     border.width: 1
-                    border.color: theme.midlight
+                    border.color: theme.border
 
                     Text {
                         id: statusText

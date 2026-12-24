@@ -12,6 +12,7 @@
 #include <QWidget>
 
 #include "yuzu/configuration/setting_row.h"
+#include "yuzu/configuration/settings_theme.h"
 
 namespace {
 
@@ -49,7 +50,7 @@ void SettingsSearch::SetPalette(const QPalette& palette) {
     input_color_ = palette.color(QPalette::Base);
     text_color_ = palette.color(QPalette::Text);
     placeholder_color_ = palette.color(QPalette::PlaceholderText);
-    border_color_ = palette.color(QPalette::Mid);
+    border_color_ = SettingsTheme::Border(palette);
     accent_color_ = palette.color(QPalette::Highlight);
     panel_color_ = palette.color(QPalette::Window);
     result_hover_color_ = palette.color(QPalette::AlternateBase);

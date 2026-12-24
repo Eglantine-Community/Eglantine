@@ -46,15 +46,14 @@ Item {
                 x: check.leftPadding
                 y: check.topPadding + (check.availableHeight - height) / 2
                 radius: 4
-                color: theme.base
-                border.width: check.visualFocus ? 2 : 1
-                border.color: !check.enabled ? theme.midlight
-                                              : (check.checked || check.hovered ? theme.highlight : theme.mid)
+                color: check.checked ? (check.enabled ? theme.highlight : theme.disabledText) : theme.base
+                border.width: check.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
+                border.color: check.visualFocus ? theme.highlight : theme.border
                 Text {
                     anchors.centerIn: parent
                     visible: check.checked
                     text: "\u2713"
-                    color: check.enabled ? theme.highlight : theme.disabledText
+                    color: check.enabled ? theme.highlightedText : theme.base
                     font.pixelSize: 12
                     font.bold: true
                 }

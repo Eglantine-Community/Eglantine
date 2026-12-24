@@ -112,7 +112,7 @@ Item {
             radius: 6
             color: theme.window
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
         }
         contentItem: Text {
             id: tipText
@@ -168,15 +168,15 @@ Item {
                 x: mainCheck.leftPadding
                 y: mainCheck.topPadding + (mainCheck.availableHeight - height) / 2
                 radius: 4
-                color: theme.base
-                border.width: mainCheck.visualFocus ? 2 : 1
-                border.color: !mainCheck.enabled ? theme.midlight
-                                                  : (mainCheck.checked || mainCheck.hovered ? theme.highlight : theme.mid)
+                color: mainCheck.checked
+                       ? (mainCheck.enabled ? theme.highlight : theme.disabledText) : theme.base
+                border.width: mainCheck.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
+                border.color: mainCheck.visualFocus ? theme.highlight : theme.border
                 Text {
                     anchors.centerIn: parent
                     visible: mainCheck.checked
                     text: "\u2713"
-                    color: mainCheck.enabled ? theme.highlight : theme.disabledText
+                    color: mainCheck.enabled ? theme.highlightedText : theme.base
                     font.pixelSize: 12
                     font.bold: true
                 }
@@ -219,15 +219,15 @@ Item {
                 x: pairCheck.leftPadding
                 y: pairCheck.topPadding + (pairCheck.availableHeight - height) / 2
                 radius: 4
-                color: theme.base
-                border.width: pairCheck.visualFocus ? 2 : 1
-                border.color: !pairCheck.enabled ? theme.midlight
-                                                  : (pairCheck.checked || pairCheck.hovered ? theme.highlight : theme.mid)
+                color: pairCheck.checked
+                       ? (pairCheck.enabled ? theme.highlight : theme.disabledText) : theme.base
+                border.width: pairCheck.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
+                border.color: pairCheck.visualFocus ? theme.highlight : theme.border
                 Text {
                     anchors.centerIn: parent
                     visible: pairCheck.checked
                     text: "\u2713"
-                    color: pairCheck.enabled ? theme.highlight : theme.disabledText
+                    color: pairCheck.enabled ? theme.highlightedText : theme.base
                     font.pixelSize: 12
                     font.bold: true
                 }
@@ -313,9 +313,8 @@ Item {
                             y: radioButton.topPadding + (radioButton.availableHeight - height) / 2
                             radius: 8
                             color: theme.base
-                            border.width: radioButton.visualFocus ? 2 : 1
-                            border.color: !radioButton.enabled ? theme.midlight
-                                                               : (radioButton.checked || radioButton.hovered ? theme.highlight : theme.mid)
+                            border.width: radioButton.visualFocus ? 2 : (theme.border.a > 0 ? 1 : 0)
+                            border.color: radioButton.visualFocus ? theme.highlight : theme.border
                             Rectangle {
                                 anchors.centerIn: parent
                                 width: 8
@@ -378,7 +377,7 @@ Item {
                         color: slider.pressed ? theme.midlight : theme.base
                         border.width: slider.visualFocus ? 2 : 1
                         border.color: slider.enabled ? (slider.visualFocus ? theme.highlight : theme.highlight)
-                                                     : theme.mid
+                                                     : theme.border
                     }
                     background: Rectangle {
                         x: slider.leftPadding
@@ -432,8 +431,8 @@ Item {
                         radius: 8
                         color: intSpin.enabled ? theme.base : theme.window
                         border.width: intSpin.visualFocus ? 2 : 1
-                        border.color: !intSpin.enabled ? theme.midlight
-                                                       : (intSpin.visualFocus ? theme.highlight : theme.mid)
+                        border.color: !intSpin.enabled ? theme.border
+                                                       : (intSpin.visualFocus ? theme.highlight : theme.border)
                     }
                     contentItem: TextInput {
                         z: 2
@@ -458,7 +457,7 @@ Item {
                         color: intSpin.up.pressed ? theme.mid
                                                   : (intSpin.up.hovered ? theme.midlight : theme.button)
                         border.width: 1
-                        border.color: theme.mid
+                        border.color: theme.border
                         opacity: intSpin.up.enabled ? 1 : 0.45
                         Text {
                             anchors.centerIn: parent
@@ -477,7 +476,7 @@ Item {
                         color: intSpin.down.pressed ? theme.mid
                                                     : (intSpin.down.hovered ? theme.midlight : theme.button)
                         border.width: 1
-                        border.color: theme.mid
+                        border.color: theme.border
                         opacity: intSpin.down.enabled ? 1 : 0.45
                         Text {
                             anchors.centerIn: parent
@@ -527,8 +526,8 @@ Item {
                         radius: 8
                         color: doubleSpin.enabled ? theme.base : theme.window
                         border.width: doubleSpin.activeFocus ? 2 : 1
-                        border.color: !doubleSpin.enabled ? theme.midlight
-                                                          : (doubleSpin.activeFocus ? theme.highlight : theme.mid)
+                        border.color: !doubleSpin.enabled ? theme.border
+                                                          : (doubleSpin.activeFocus ? theme.highlight : theme.border)
                     }
                 }
                 Text {
@@ -575,8 +574,8 @@ Item {
                     radius: 8
                     color: textField.enabled ? theme.base : theme.window
                     border.width: textField.activeFocus ? 2 : 1
-                    border.color: !textField.enabled ? theme.midlight
-                                                     : (textField.activeFocus ? theme.highlight : theme.mid)
+                    border.color: !textField.enabled ? theme.border
+                                                     : (textField.activeFocus ? theme.highlight : theme.border)
                 }
                 RegularExpressionValidator {
                     id: hexValidator
@@ -605,7 +604,7 @@ Item {
                 color: restoreButton.down ? theme.mid
                                           : (restoreButton.hovered ? theme.midlight : theme.button)
                 border.width: 1
-                border.color: restoreButton.hovered || restoreButton.visualFocus ? theme.highlight : theme.mid
+                border.color: restoreButton.hovered || restoreButton.visualFocus ? theme.highlight : theme.border
                 opacity: restoreButton.enabled ? 1 : 0.5
             }
             contentItem: Text {

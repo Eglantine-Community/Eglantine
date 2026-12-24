@@ -169,7 +169,7 @@ Rectangle {
                     radius: 8
                     color: theme.base
                     border.width: descriptionField.activeFocus ? 2 : 1
-                    border.color: descriptionField.activeFocus ? theme.highlight : theme.mid
+                    border.color: descriptionField.activeFocus ? theme.highlight : theme.border
                 }
 
                 C.TextArea {

@@ -84,7 +84,7 @@ Rectangle {
                     radius: 8
                     color: theme.base
                     border.width: branchList.activeFocus ? 2 : 1
-                    border.color: branchList.activeFocus ? theme.highlight : theme.mid
+                    border.color: branchList.activeFocus ? theme.highlight : theme.border
 
                     ListView {
                         id: branchList
@@ -184,7 +184,7 @@ Rectangle {
                 radius: 8
                 color: theme.base
                 border.width: commitList.activeFocus ? 2 : 1
-                border.color: commitList.activeFocus ? theme.highlight : theme.mid
+                border.color: commitList.activeFocus ? theme.highlight : theme.border
 
                 ListView {
                     id: commitList

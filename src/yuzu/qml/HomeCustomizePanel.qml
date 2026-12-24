@@ -55,7 +55,7 @@ Item {
                  : choice.down ? theme.mid
                  : choice.hovered ? theme.midlight : theme.button
             border.width: 1
-            border.color: choice.checked || choice.visualFocus ? theme.highlight : theme.mid
+            border.color: choice.checked || choice.visualFocus ? theme.highlight : theme.border
         }
 
         contentItem: Column {

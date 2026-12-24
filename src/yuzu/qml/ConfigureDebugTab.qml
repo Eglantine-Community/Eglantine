@@ -41,7 +41,7 @@ Item {
                            : (tabButton.hovered ? theme.alternateBase : theme.button)
                     border.width: 1
                     border.color: page.currentTab === tabButton.index
-                                  ? theme.highlight : theme.mid
+                                  ? theme.highlight : theme.border
                 }
 
                 contentItem: Text {

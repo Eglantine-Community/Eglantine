@@ -55,7 +55,7 @@ Rectangle {
             Layout.fillHeight: true
             color: theme.base
             border.width: 1
-            border.color: banList.activeFocus ? theme.highlight : theme.mid
+            border.color: banList.activeFocus ? theme.highlight : theme.border
             radius: 4
             clip: true
 

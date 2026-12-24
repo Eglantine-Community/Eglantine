@@ -22,8 +22,8 @@ C.TextField {
         radius: 8
         color: root.enabled ? theme.base : theme.window
         border.width: root.activeFocus ? 2 : 1
-        border.color: !root.enabled ? theme.midlight
-                                    : (root.activeFocus ? theme.highlight : theme.mid)
+        border.color: !root.enabled ? theme.border
+                                    : (root.activeFocus ? theme.highlight : theme.border)
     }
 
     HoverHandler {

@@ -204,7 +204,7 @@ SettingsPage {
                     color: page.backgroundColor
                     border.width: bgButton.visualFocus ? 2 : 1
                     border.color: bgButton.hovered || bgButton.visualFocus
-                                  ? theme.highlight : theme.mid
+                                  ? theme.highlight : theme.border
                     opacity: bgButton.enabled ? 1 : 0.5
                 }
             }
@@ -228,7 +228,7 @@ SettingsPage {
                          : (bgRestoreButton.hovered ? theme.midlight : theme.button)
                     border.width: 1
                     border.color: bgRestoreButton.hovered || bgRestoreButton.visualFocus
-                                  ? theme.highlight : theme.mid
+                                  ? theme.highlight : theme.border
                 }
 
                 contentItem: Text {

@@ -48,8 +48,6 @@ Rectangle {
             radius: 8
             color: current ? theme.highlight
                            : (hover.hovered ? theme.midlight : "transparent")
-            border.width: current && list.activeFocus ? 1 : 0
-            border.color: theme.highlightedText
 
             Accessible.role: Accessible.ListItem
             Accessible.name: modelData

@@ -8,6 +8,8 @@
   :gpu-fast-color #xffb2b8 :gpu-accurate-color #xe6bdbe)
 (deftheme "eglantine_dark" :name "Eglantine Dark" :dark t :branded t
   :gpu-fast-color #x561d25 :gpu-accurate-color #x44292b)
+(deftheme "high_contrast_light" :name "High Contrast Light" :high-contrast t)
+(deftheme "high_contrast_dark" :name "High Contrast Dark" :dark t :high-contrast t)
 
 (defhotkey "Audio Mute/Unmute" :keys "Ctrl+M" :controller "Home+Dpad_Right" :context "WindowShortcut")
 (defhotkey "Audio Volume Down" :keys "-" :controller "Home+Dpad_Down" :context "ApplicationShortcut" :repeat t)

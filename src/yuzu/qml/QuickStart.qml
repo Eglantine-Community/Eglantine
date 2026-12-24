@@ -157,7 +157,7 @@ Item {
         radius: 10
         color: theme.alternateBase
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
         ColumnLayout {
             id: cardLayout
             anchors.fill: parent
@@ -513,7 +513,7 @@ Item {
                             radius: 8
                             color: theme.base
                             border.width: 1
-                            border.color: theme.mid
+                            border.color: theme.border
                             C.ScrollView {
                                 anchors.fill: parent
                                 anchors.margins: 6
@@ -562,7 +562,7 @@ Item {
                             radius: 8
                             color: theme.base
                             border.width: 1
-                            border.color: theme.mid
+                            border.color: theme.border
                             C.ScrollView {
                                 anchors.fill: parent
                                 anchors.margins: 6

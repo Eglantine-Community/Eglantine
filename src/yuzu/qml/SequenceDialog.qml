@@ -24,7 +24,7 @@ Rectangle {
             radius: 8
             color: theme.base
             border.width: activeFocus ? 2 : 1
-            border.color: activeFocus ? theme.highlight : theme.mid
+            border.color: activeFocus ? theme.highlight : theme.border
             focus: true
             activeFocusOnTab: false
 

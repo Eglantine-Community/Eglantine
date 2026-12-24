@@ -115,7 +115,7 @@ Rectangle {
             radius: 6
             color: theme.base
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
             clip: true
 
             Text {
@@ -160,7 +160,7 @@ Rectangle {
                             radius: 6
                             color: theme.alternateBase
                             border.width: 1
-                            border.color: theme.mid
+                            border.color: theme.border
 
                             ColumnLayout {
                                 id: slotLayout
@@ -412,7 +412,7 @@ Rectangle {
             radius: 8
             color: theme.window
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
         }
 
         contentItem: ColumnLayout {

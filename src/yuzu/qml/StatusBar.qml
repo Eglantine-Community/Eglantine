@@ -16,7 +16,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: parent.top
         height: 1
-        color: theme.midlight
+        color: theme.border
     }
 
     Row {

@@ -83,8 +83,8 @@ Item {
         radius: 8
         color: root.enabled ? theme.base : theme.window
         border.width: root.activeFocus ? 2 : 1
-        border.color: !root.enabled ? theme.midlight
-                                    : (root.hovered || popup.visible ? theme.highlight : theme.mid)
+        border.color: !root.enabled ? theme.border
+                                    : (root.hovered || popup.visible ? theme.highlight : theme.border)
 
         Image {
             id: currentIcon
@@ -160,7 +160,7 @@ Item {
         background: Rectangle {
             color: theme.window
             border.width: 1
-            border.color: theme.mid
+            border.color: theme.border
             radius: 8
         }
         contentItem: ListView {

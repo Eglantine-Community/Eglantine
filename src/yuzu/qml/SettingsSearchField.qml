@@ -77,12 +77,12 @@ Rectangle {
         width: 18
         height: 18
         radius: 9
-        color: clearMouse.containsMouse ? settingsSearch.accentColor : settingsSearch.borderColor
+        color: clearMouse.containsMouse ? settingsSearch.accentColor : "transparent"
 
         Text {
             anchors.centerIn: parent
             text: "\u00D7"
-            color: settingsSearch.inputColor
+            color: clearMouse.containsMouse ? settingsSearch.inputColor : settingsSearch.textColor
             font.pixelSize: 13
             font.bold: true
         }

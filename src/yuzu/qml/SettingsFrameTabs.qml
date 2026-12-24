@@ -13,7 +13,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: 1
-        color: theme.mid
+        color: theme.border
     }
 
     ListView {
@@ -60,8 +60,6 @@ Rectangle {
                 anchors.bottomMargin: 1
                 radius: 6
                 color: hover.hovered && !tab.current ? theme.alternateBase : "transparent"
-                border.width: tab.current && tabs.activeFocus ? 1 : 0
-                border.color: theme.highlight
             }
 
             Text {
