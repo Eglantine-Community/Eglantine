@@ -26,5 +26,8 @@ private slots:
     void modSelectReturnsCheckedMods();
     void messageDialogChoosesAndCancels();
     void passwordPromptReturnsInput();
+    void messageBoxMapsStandardButtons();
+    void messageBoxCheckBoxReportsState();
+    void messageBoxPromptsReturnInput();
     void lobbyModelFiltersAndSorts();
 };

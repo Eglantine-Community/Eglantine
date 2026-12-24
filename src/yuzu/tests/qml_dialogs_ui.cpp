@@ -11,27 +11,28 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QVariantMap>
 
 #include "common/fs/path_util.h"
 #include "common/settings.h"
-#include "qml_dialogs_ui.h"
 #include "dep_hashes.h"
+#include "qml_dialogs_ui.h"
 #include "yuzu/about_dialog.h"
+#include "yuzu/checklist_dialog.h"
+#include "yuzu/configuration/addon/mod_select_dialog.h"
 #include "yuzu/configuration/configure_mouse_panning.h"
 #include "yuzu/configuration/configure_tas.h"
 #include "yuzu/configuration/configure_touchscreen_advanced.h"
-#include "yuzu/configuration/addon/mod_select_dialog.h"
 #include "yuzu/deps_dialog.h"
-#include "yuzu/multiplayer/lobby_model.h"
-#include "yuzu/ryujinx_dialog.h"
-#include "yuzu/checklist_dialog.h"
 #include "yuzu/install_dialog.h"
+#include "yuzu/multiplayer/lobby_model.h"
 #include "yuzu/nx_metadata_dialog.h"
+#include "yuzu/ryujinx_dialog.h"
 #include "yuzu/set_play_time_dialog.h"
 #include "yuzu/util/limitable_input_dialog.h"
+#include "yuzu/util/qml_message_box.h"
 #include "yuzu/util/sequence_dialog/sequence_dialog.h"
-#include "yuzu/util/qml_message_dialog.h"
 
 namespace {
 
@@ -373,45 +374,48 @@ void QmlDialogsUiTest::modSelectReturnsCheckedMods() {
 
 void QmlDialogsUiTest::messageDialogChoosesAndCancels() {
     {
-        QmlMessageDialog dialog{nullptr,
-                                QmlMessageDialog::Icon::Warning,
-                                QStringLiteral("Default Name Detected"),
-                                QStringLiteral("A default nickname <b>Eden</b> has been detected"),
-                                {QStringLiteral("Change Nickname"),
-                                 QStringLiteral("Continue Anyway"), QStringLiteral("Cancel")},
-                                0,
-                                2};
+        QmlMessageBox dialog{nullptr, QmlMessageBox::Icon::Warning,
+                             QStringLiteral("Default Name Detected"),
+                             QStringLiteral("A default nickname <b>Eden</b> has been detected")};
+        const int change =
+            dialog.AddButton(QStringLiteral("Change Nickname"), QmlMessageBox::Role::Accept);
+        const int proceed =
+            dialog.AddButton(QStringLiteral("Continue Anyway"), QmlMessageBox::Role::Accept);
+        const int cancel = dialog.AddButton(QStringLiteral("Cancel"), QmlMessageBox::Role::Reject);
+        dialog.SetDefaultButton(change);
+        dialog.SetEscapeButton(cancel);
         dialog.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
         RequireLoaded(dialog);
         QCOMPARE(dialog.windowTitle(), QStringLiteral("Default Name Detected"));
-        QCOMPARE(dialog.iconName(), QStringLiteral("failed"));
+        QCOMPARE(dialog.iconName(), QStringLiteral("warning"));
+        QCOMPARE(dialog.iconColor(), QStringLiteral("#d29922"));
         QObject* root = dialog.View()->rootObject();
         QVERIFY(root->findChild<QQuickItem*>(QStringLiteral("messageButton0")));
         QVERIFY(root->findChild<QQuickItem*>(QStringLiteral("messageButton2")));
         QVERIFY(!root->findChild<QQuickItem*>(QStringLiteral("messageInput"))->isVisible());
+        QVERIFY(!root->findChild<QQuickItem*>(QStringLiteral("messageCheckBox"))->isVisible());
         SaveScreenshot(&dialog, QStringLiteral("message-dialog.png"));
-        dialog.choose(1);
-        QCOMPARE(dialog.Clicked(), 1);
+        dialog.click(proceed);
+        QCOMPARE(dialog.ClickedButton(), proceed);
         QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
     }
     {
-        QmlMessageDialog dialog{nullptr, QmlMessageDialog::Icon::Question,
-                                QStringLiteral("Kick Player"), QStringLiteral("Kick?"),
-                                {QStringLiteral("Yes"), QStringLiteral("No")}, 0, 1};
+        QmlMessageBox dialog{nullptr, QmlMessageBox::Icon::Question, QStringLiteral("Kick Player"),
+                             QStringLiteral("Kick?"), QmlMessageBox::Yes | QmlMessageBox::No};
         dialog.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
-        QTest::keyClick(&dialog, Qt::Key_Escape);
-        QCOMPARE(dialog.Clicked(), 1);
+        QTest::keyClick(dialog.View(), Qt::Key_Escape);
+        QCOMPARE(dialog.ClickedStandardButton(), QmlMessageBox::No);
         QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
     }
 }
 
 void QmlDialogsUiTest::passwordPromptReturnsInput() {
-    QmlMessageDialog dialog{nullptr, QmlMessageDialog::Icon::None,
-                            QStringLiteral("Password Required to Join"), QString{},
-                            {QStringLiteral("OK"), QStringLiteral("Cancel")}, 0, 1};
-    dialog.SetInput(QStringLiteral("Password:"), true);
+    QmlMessageBox dialog{nullptr, QmlMessageBox::Icon::None,
+                         QStringLiteral("Password Required to Join"), QString{},
+                         QmlMessageBox::Ok | QmlMessageBox::Cancel};
+    dialog.SetTextInput(QStringLiteral("Password:"), {}, true);
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
     RequireLoaded(dialog);
@@ -422,9 +426,135 @@ void QmlDialogsUiTest::passwordPromptReturnsInput() {
     QCOMPARE(input->property("echoMode").toInt(), 2);
     dialog.setInputText(QStringLiteral("secret"));
     QCOMPARE(input->property("text").toString(), QStringLiteral("secret"));
-    dialog.choose(0);
-    QCOMPARE(dialog.Clicked(), 0);
+    dialog.click(dialog.Button(QmlMessageBox::Ok));
+    QCOMPARE(dialog.ClickedStandardButton(), QmlMessageBox::Ok);
     QCOMPARE(dialog.inputText(), QStringLiteral("secret"));
+}
+
+void QmlDialogsUiTest::messageBoxMapsStandardButtons() {
+    {
+        QmlMessageBox box{nullptr, QmlMessageBox::Icon::Question, QStringLiteral("Title"),
+                          QStringLiteral("Text"), QmlMessageBox::Yes | QmlMessageBox::No};
+        QCOMPARE(box.ButtonTexts(), (QStringList{QStringLiteral("Yes"), QStringLiteral("No")}));
+        QCOMPARE(box.DefaultButtonObjectName(), QStringLiteral("yesButton"));
+        QCOMPARE(box.StandardButtonOf(box.EscapeButton()), QmlMessageBox::No);
+    }
+    {
+        QmlMessageBox box{nullptr, QmlMessageBox::Icon::Warning, QStringLiteral("Title"),
+                          QStringLiteral("Text"),
+                          QmlMessageBox::Yes | QmlMessageBox::No | QmlMessageBox::Cancel};
+        box.SetDefaultButton(QmlMessageBox::No);
+        QCOMPARE(box.DefaultButtonObjectName(), QStringLiteral("noButton"));
+        QCOMPARE(box.StandardButtonOf(box.EscapeButton()), QmlMessageBox::Cancel);
+    }
+    {
+        QmlMessageBox box{nullptr, QmlMessageBox::Icon::Information, QStringLiteral("Title"),
+                          QStringLiteral("Text"), QmlMessageBox::Ok};
+        QCOMPARE(box.StandardButtonOf(box.EscapeButton()), QmlMessageBox::Ok);
+    }
+    {
+        QmlMessageBox box{nullptr, QmlMessageBox::Icon::Question, QStringLiteral("Title"),
+                          QStringLiteral("Text"), QmlMessageBox::Cancel};
+        const int custom =
+            box.AddButton(QStringLiteral("Reset to NAND"), QmlMessageBox::Role::Action);
+        QCOMPARE(box.StandardButtonOf(custom), QmlMessageBox::NoButton);
+        QCOMPARE(box.StandardButtonOf(box.EscapeButton()), QmlMessageBox::Cancel);
+        box.SetButtonVisible(custom, false);
+        QCOMPARE(box.ButtonTexts(), QStringList{QStringLiteral("Cancel")});
+    }
+    QTimer::singleShot(0, [] {
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (auto* box = qobject_cast<QmlMessageBox*>(widget); box && box->isVisible()) {
+                box->click(box->Button(QmlMessageBox::No));
+            }
+        }
+    });
+    QCOMPARE(QmlMessageBox::question(nullptr, QStringLiteral("Delete"), QStringLiteral("Sure?"),
+                                     QmlMessageBox::Yes | QmlMessageBox::No, QmlMessageBox::No),
+             QmlMessageBox::No);
+    QTimer::singleShot(0, [] {
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (auto* box = qobject_cast<QmlMessageBox*>(widget); box && box->isVisible()) {
+                QTest::keyClick(box->View(), Qt::Key_Escape);
+            }
+        }
+    });
+    QCOMPARE(QmlMessageBox::warning(nullptr, QStringLiteral("Launch"), QStringLiteral("Go?"),
+                                    QmlMessageBox::Ok | QmlMessageBox::Cancel, QmlMessageBox::Ok),
+             QmlMessageBox::Cancel);
+}
+
+void QmlDialogsUiTest::messageBoxCheckBoxReportsState() {
+    QmlMessageBox box{nullptr, QmlMessageBox::Icon::Information, QStringLiteral("Converted"),
+                      QStringLiteral("Done"), QmlMessageBox::Ok | QmlMessageBox::Cancel};
+    box.SetCheckBox(QStringLiteral("Move the original game to the Recycle Bin"));
+    box.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&box, 1000));
+    RequireLoaded(box);
+    QQuickItem* check =
+        box.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("messageCheckBox"));
+    QVERIFY(check != nullptr);
+    QVERIFY(check->isVisible());
+    QVERIFY(!box.IsChecked());
+    const QPointF center = check->mapToScene(QPointF{8.0, check->height() / 2.0});
+    QTest::mouseClick(box.View(), Qt::LeftButton, Qt::NoModifier, center.toPoint());
+    QVERIFY(box.IsChecked());
+    SaveScreenshot(&box, QStringLiteral("message-checkbox.png"));
+    QTest::keyClick(box.View(), Qt::Key_Return);
+    QCOMPARE(box.ClickedStandardButton(), QmlMessageBox::Ok);
+}
+
+void QmlDialogsUiTest::messageBoxPromptsReturnInput() {
+    QTimer::singleShot(0, [] {
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (auto* box = qobject_cast<QmlMessageBox*>(widget); box && box->isVisible()) {
+                box->setInputText(QStringLiteral("to_gameplay"));
+                box->click(box->Button(QmlMessageBox::Ok));
+            }
+        }
+    });
+    QCOMPARE(QmlMessageBox::GetText(nullptr, QStringLiteral("Record Route"),
+                                    QStringLiteral("Route name:"))
+                 .value_or(QString{}),
+             QStringLiteral("to_gameplay"));
+
+    QTimer::singleShot(0, [] {
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (auto* box = qobject_cast<QmlMessageBox*>(widget); box && box->isVisible()) {
+                QTest::keyClick(box->View(), Qt::Key_Escape);
+            }
+        }
+    });
+    QVERIFY(!QmlMessageBox::GetText(nullptr, QStringLiteral("New Profile"), QStringLiteral("Name"))
+                 .has_value());
+
+    QmlMessageBox items{nullptr, QmlMessageBox::Icon::None, QStringLiteral("Dump"), QString{},
+                        QmlMessageBox::Ok | QmlMessageBox::Cancel};
+    items.SetItemInput(QStringLiteral("Mode"), {QStringLiteral("Full"), QStringLiteral("Skeleton")},
+                       5);
+    QCOMPARE(items.inputIndex(), 1);
+    items.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&items, 1000));
+    RequireLoaded(items);
+    QQuickItem* combo =
+        items.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("messageItemInput"));
+    QVERIFY(combo != nullptr);
+    QVERIFY(combo->isVisible());
+    QCOMPARE(combo->property("currentIndex").toInt(), 1);
+    items.setInputIndex(0);
+    QCOMPARE(items.inputText(), QStringLiteral("Full"));
+    SaveScreenshot(&items, QStringLiteral("message-item-prompt.png"));
+    items.click(items.Button(QmlMessageBox::Ok));
+    QCOMPARE(items.ClickedStandardButton(), QmlMessageBox::Ok);
+
+    QmlMessageBox number{nullptr, QmlMessageBox::Icon::None, QStringLiteral("Set threshold"),
+                         QString{}, QmlMessageBox::Ok | QmlMessageBox::Cancel};
+    number.SetIntInput(QStringLiteral("Choose a value between 0% and 100%"), 150, 0, 100);
+    QCOMPARE(number.inputValue(), 100);
+    number.setInputValue(-5);
+    QCOMPARE(number.inputValue(), 0);
+    number.setInputValue(42);
+    QCOMPARE(number.inputValue(), 42);
 }
 
 void QmlDialogsUiTest::lobbyModelFiltersAndSorts() {

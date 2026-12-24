@@ -23,7 +23,7 @@
 #include "yuzu/multiplayer/lobby.h"
 #include "yuzu/multiplayer/message.h"
 #include "yuzu/multiplayer/state.h"
-#include "yuzu/util/qml_message_dialog.h"
+#include "yuzu/util/qml_message_box.h"
 #include "yuzu/util/qml_status_bar.h"
 
 MultiplayerState::MultiplayerState(QWidget* parent, QStandardItemModel* game_list_model_,
@@ -171,11 +171,11 @@ void MultiplayerState::OnNetworkError(const Network::RoomMember::Error& error) {
 
 void MultiplayerState::OnAnnounceFailed(const WebService::WebResult& result) {
     announce_multiplayer_session->Stop();
-    QmlMessageDialog::Warning(parent_window, tr("Error"),
-                              tr("Failed to update the room information. Please check your "
-                                 "Internet connection and try hosting the room again.\nDebug "
-                                 "Message: ") +
-                                  QString::fromStdString(result.result_string));
+    QmlMessageBox::Warning(parent_window, tr("Error"),
+                           tr("Failed to update the room information. Please check your "
+                              "Internet connection and try hosting the room again.\nDebug "
+                              "Message: ") +
+                               QString::fromStdString(result.result_string));
 }
 
 void MultiplayerState::OnSaveConfig() {

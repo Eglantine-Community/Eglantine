@@ -26,7 +26,7 @@
 #include "yuzu/multiplayer/multiplayer_common.h"
 #include "yuzu/util/qml_dialog.h"
 #include "yuzu/util/qml_menu.h"
-#include "yuzu/util/qml_message_dialog.h"
+#include "yuzu/util/qml_message_box.h"
 #ifdef ENABLE_WEB_SERVICE
 #include "web_service/web_backend.h"
 #endif
@@ -421,11 +421,12 @@ void ChatRoom::openMemberMenu(int row, qreal x, qreal y) {
         connect(block_action, &QAction::triggered, [this, nickname] {
             if (block_list.count(nickname)) {
                 block_list.erase(nickname);
-            } else if (QmlMessageDialog::Question(
+            } else if (QmlMessageBox::Question(
                            host, tr("Block Player"),
                            tr("When you block a player, you will no longer receive chat messages "
                               "from them.<br><br>Are you sure you would like to block %1?")
-                               .arg(QString::fromStdString(nickname)))) {
+                               .arg(QString::fromStdString(nickname)),
+                           true)) {
                 block_list.emplace(nickname);
             }
         });
@@ -438,18 +439,20 @@ void ChatRoom::openMemberMenu(int row, qreal x, qreal y) {
         QAction* ban_action = context_menu.addAction(tr("Ban"));
 
         connect(kick_action, &QAction::triggered, [this, nickname] {
-            if (QmlMessageDialog::Question(host, tr("Kick Player"),
-                                           tr("Are you sure you would like to <b>kick</b> %1?")
-                                               .arg(QString::fromStdString(nickname)))) {
+            if (QmlMessageBox::Question(host, tr("Kick Player"),
+                                        tr("Are you sure you would like to <b>kick</b> %1?")
+                                            .arg(QString::fromStdString(nickname)),
+                                        true)) {
                 SendModerationRequest(Network::IdModKick, nickname);
             }
         });
         connect(ban_action, &QAction::triggered, [this, nickname] {
-            if (QmlMessageDialog::Question(
+            if (QmlMessageBox::Question(
                     host, tr("Ban Player"),
                     tr("Are you sure you would like to <b>kick and ban</b> %1?\n\nThis would "
                        "ban both their forum username and their IP address.")
-                        .arg(QString::fromStdString(nickname)))) {
+                        .arg(QString::fromStdString(nickname)),
+                    true)) {
                 SendModerationRequest(Network::IdModBan, nickname);
             }
         });

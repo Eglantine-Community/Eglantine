@@ -10,7 +10,6 @@
 
 #include <QCoreApplication>
 #include <QString>
-#include <QStringList>
 
 #include "common/settings.h"
 #include "common/string_util.h"
@@ -18,7 +17,7 @@
 #include "core/hle/service/acc.h"
 #include "yuzu/multiplayer/message.h"
 #include "yuzu/multiplayer/validation.h"
-#include "yuzu/util/qml_message_dialog.h"
+#include "yuzu/util/qml_message_box.h"
 
 namespace NetworkMessage {
 namespace {
@@ -40,7 +39,7 @@ struct DefaultDisplayName {
 namespace {
 
 bool WarnMessage(const NetworkWarning& warning) {
-    return QmlMessageDialog::WarningOkCancel(
+    return QmlMessageBox::WarningOkCancel(
         nullptr, QCoreApplication::translate("NetworkMessage", warning.title),
         QCoreApplication::translate("NetworkMessage", warning.text));
 }
@@ -80,22 +79,20 @@ DefaultNameAction WarnDefaultName(QWidget* parent, const QString& name, DefaultN
                           "allow other players to recognize you, please change your nickname")
                   .arg(name);
 
-    QStringList buttons{profile_name ? QObject::tr("Change Profile Name")
-                                     : QObject::tr("Change Nickname")};
-    const int change_name = 0;
-    const int use_nickname = offer_nickname ? static_cast<int>(buttons.size()) : -1;
-    if (offer_nickname) {
-        buttons.push_back(QObject::tr("Use My Nickname"));
-    }
-    const int proceed = static_cast<int>(buttons.size());
-    buttons.push_back(QObject::tr("Continue Anyway"));
-    const int cancel = static_cast<int>(buttons.size());
-    buttons.push_back(QObject::tr("Cancel"));
-
-    QmlMessageDialog message_box{parent, QmlMessageDialog::Icon::Warning,
-                                 QObject::tr("Default Name Detected"), text, buttons,
-                                 change_name, cancel};
-    const int clicked = message_box.Run();
+    QmlMessageBox message_box{parent, QmlMessageBox::Icon::Warning,
+                              QObject::tr("Default Name Detected"), text};
+    const int change_name = message_box.AddButton(profile_name ? QObject::tr("Change Profile Name")
+                                                               : QObject::tr("Change Nickname"),
+                                                  QmlMessageBox::Role::Accept);
+    const int use_nickname = offer_nickname ? message_box.AddButton(QObject::tr("Use My Nickname"),
+                                                                    QmlMessageBox::Role::Accept)
+                                            : -1;
+    const int proceed =
+        message_box.AddButton(QObject::tr("Continue Anyway"), QmlMessageBox::Role::Accept);
+    const int cancel = message_box.AddButton(QObject::tr("Cancel"), QmlMessageBox::Role::Reject);
+    message_box.SetDefaultButton(change_name);
+    message_box.SetEscapeButton(cancel);
+    const int clicked = message_box.Exec();
 
     if (clicked == change_name) {
         return DefaultNameAction::ChangeName;
@@ -112,7 +109,7 @@ DefaultNameAction WarnDefaultName(QWidget* parent, const QString& name, DefaultN
 }
 
 void ErrorManager::ShowError(const ConnectionError& e) {
-    QmlMessageDialog::Critical(nullptr, tr("Error"), tr(e.GetString().c_str()));
+    QmlMessageBox::Critical(nullptr, tr("Error"), tr(e.GetString().c_str()));
 }
 
 bool WarnGameRunning() {
@@ -192,7 +189,7 @@ bool ConfirmDisplayName(QWidget* parent, Core::System& system, QString& nickname
             return true;
         case DefaultNameAction::UseNickname: {
             if (!RenameCurrentProfile(system, nickname_text)) {
-                QmlMessageDialog::Warning(
+                QmlMessageBox::Warning(
                     parent, QObject::tr("Could Not Rename User Profile"),
                     QObject::tr("The user profile could not be renamed to \"%1\". Pick a different "
                                 "name, or change it in the user profile settings.")

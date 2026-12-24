@@ -184,7 +184,6 @@ add_executable(yuzu
     qml/ControllerSelector.qml
     qml/AmiiboSettings.qml
     qml/ProfileSelect.qml
-    qml/MessageDialog.qml
     qml/Lobby.qml
     qml/HostRoom.qml
     qml/DirectConnect.qml
@@ -327,8 +326,6 @@ add_executable(yuzu
     util/qml_dialog.h
     util/qml_image_item.cpp
     util/qml_image_item.h
-    util/qml_message_dialog.cpp
-    util/qml_message_dialog.h
     util/qml_panel.cpp
     util/qml_panel.h
     util/qml_message_box.cpp
@@ -761,8 +758,8 @@ if (YUZU_QT_UI_TESTS)
         util/qml_dialog.h
         util/sequence_dialog/sequence_dialog.cpp
         util/sequence_dialog/sequence_dialog.h
-        util/qml_message_dialog.cpp
-        util/qml_message_dialog.h
+        util/qml_message_box.cpp
+        util/qml_message_box.h
         util/theme_icon_provider.cpp
         util/theme_icon_provider.h
         yuzu.qrc

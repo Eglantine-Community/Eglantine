@@ -23,7 +23,7 @@
 #include "yuzu/multiplayer/message.h"
 #include "yuzu/multiplayer/state.h"
 #include "yuzu/multiplayer/validation.h"
-#include "yuzu/util/qml_message_dialog.h"
+#include "yuzu/util/qml_message_box.h"
 #ifdef ENABLE_WEB_SERVICE
 #include "web_service/verify_user_jwt.h"
 #endif
@@ -289,7 +289,7 @@ void HostRoomWindow::host() {
             if (auto session = announce_multiplayer_session.lock()) {
                 WebService::WebResult result = session->Register();
                 if (result.result_code != WebService::WebResult::Code::Success) {
-                    QmlMessageDialog::Warning(
+                    QmlMessageBox::Warning(
                         this, tr("Error"),
                         tr("Failed to announce the room to the public lobby. In order to host a "
                            "room publicly, you must have a valid Eglantine account configured in "

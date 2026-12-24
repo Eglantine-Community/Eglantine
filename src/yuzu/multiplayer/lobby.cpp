@@ -25,7 +25,7 @@
 #include "yuzu/multiplayer/message.h"
 #include "yuzu/multiplayer/multiplayer_common.h"
 #include "yuzu/multiplayer/validation.h"
-#include "yuzu/util/qml_message_dialog.h"
+#include "yuzu/util/qml_message_box.h"
 #ifdef ENABLE_WEB_SERVICE
 #include "web_service/web_backend.h"
 #endif
@@ -183,8 +183,8 @@ void Lobby::joinRoom(int row) {
 
     std::string password;
     if (room.has_password) {
-        const std::optional<QString> entered = QmlMessageDialog::GetPassword(
-            this, tr("Password Required to Join"), tr("Password:"));
+        const std::optional<QString> entered =
+            QmlMessageBox::GetPassword(this, tr("Password Required to Join"), tr("Password:"));
         if (!entered.has_value() || entered->isEmpty()) {
             return;
         }

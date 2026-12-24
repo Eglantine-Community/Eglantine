@@ -76,9 +76,17 @@ and enforces its length limits, that the install dialog and the NX checklist
 return only checked entries, that the icon crop square stays inside the
 image when moved, zoomed or recentred, and that the mod import dialog lists
 the mods by name and returns only the ticked ones. For the QML message box
-(`QmlMessageDialog`, used by the multiplayer errors, warnings and prompts) it
+(`QmlMessageBox`, which shows every message box and prompt of the frontend) it
 checks that a chosen button is reported, that Escape picks the cancel button,
 and that the password prompt shows a masked field and returns what was typed.
+It also checks the standard button mapping the way `QMessageBox` did it: Yes
+is the default of Yes/No, Escape answers No there, Cancel when there is one and
+the only button otherwise, a hidden button is left out, and the static
+`question` and `warning` return the button that was pressed or the escape
+button. It ticks the "don't ask again" style checkbox with the mouse and reads
+it back, and checks that the text prompt returns what was entered or nothing
+when cancelled, that the item prompt clamps its starting row and reports the
+chosen item, and that the number prompt clamps to its range.
 For the public room browser model (`LobbyRoomModel`) it checks the default
 sort by game, sorting by players in both directions, the player count text
 and colour, the member lines, and the Hide Empty, Hide Full, search and Games
@@ -86,7 +94,8 @@ I Own filters. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png`,
 `dependencies.png`, `ryujinx-link.png`, `set-play-time.png`,
 `touchscreen-advanced.png`, `tas.png`, `mouse-panning.png`, `sequence.png`,
 `limitable-input.png`, `install-files.png`, `checklist.png`,
-`icon-crop.png`, `mod-select.png` and `message-dialog.png`.
+`icon-crop.png`, `mod-select.png`, `message-dialog.png`,
+`message-checkbox.png` and `message-item-prompt.png`.
 
 The updater screens (`UpdateAvailable.qml`, `VersionManager.qml`,
 `AddBranch.qml` and `TesterBuild.qml`) are built only with
