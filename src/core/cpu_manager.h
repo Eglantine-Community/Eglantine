@@ -68,6 +68,7 @@ private:
     void HandleInterrupt(Kernel::KernelCore& kernel);
     void ShutdownThread(Kernel::KernelCore& kernel);
     void RunThread(std::stop_token stop_token, std::size_t core);
+    void SettleHeldReplies(Kernel::KernelCore& kernel);
 
     static constexpr std::size_t max_cycle_runs = 5;
 

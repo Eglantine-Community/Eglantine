@@ -209,6 +209,21 @@ void TitleBarUiTest::titleBarRendersInEveryTheme() {
     }
 }
 
+void TitleBarUiTest::titleBarThemeFollowsPaletteChange() {
+    auto fixture = MakeWindow();
+    auto* theme = fixture->title_bar->findChild<SettingsTheme*>();
+    QVERIFY(theme != nullptr);
+
+    ApplyTheme("default_light");
+    QCoreApplication::processEvents();
+    QCOMPARE(theme->window(), qApp->palette().color(QPalette::Window));
+
+    ApplyTheme("default_dark");
+    QCoreApplication::processEvents();
+    QCOMPARE(theme->window(), qApp->palette().color(QPalette::Window));
+    QVERIFY(theme->isDark());
+}
+
 void TitleBarUiTest::dialogGetsCustomDecoration() {
     UISettings::values.custom_window_decoration = true;
     WindowDecoration decoration{qApp};

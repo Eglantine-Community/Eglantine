@@ -3,6 +3,7 @@
 
 #include "yuzu/util/title_bar.h"
 
+#include <QEvent>
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQmlContext>
@@ -83,13 +84,19 @@ TitleBar::TitleBar(QWidget* window, QWidget* parent)
         setFixedHeight(qRound(root->implicitHeight()));
     }
     window_->installEventFilter(this);
-    connect(qApp, &QGuiApplication::paletteChanged, this,
-            [this](const QPalette& palette) { theme_->Update(palette); });
     RefreshTheme();
 }
 
 void TitleBar::RefreshTheme() {
     theme_->Update(qApp->palette());
+}
+
+void TitleBar::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::PaletteChange ||
+        event->type() == QEvent::ApplicationPaletteChange) {
+        theme_->Update(qApp->palette());
+    }
+    QQuickWidget::changeEvent(event);
 }
 
 bool TitleBar::eventFilter(QObject* watched, QEvent* event) {

@@ -253,6 +253,16 @@ std::string State::Fingerprint() const {
     return fingerprint;
 }
 
+bool State::CreateSwitchFile() {
+    const auto path = SwitchFilePath();
+    std::error_code error;
+    if (std::filesystem::exists(path, error)) {
+        return true;
+    }
+    std::filesystem::create_directories(path.parent_path(), error);
+    return std::ofstream{path, std::ios::app}.good();
+}
+
 void State::Apply() const {
     const auto path = SwitchFilePath();
     std::vector<std::string> kept;
@@ -689,6 +699,7 @@ void ConfigureShaders::SetUpMeshShaderMode(ConfigurationShared::SettingRow* row,
         mode.SetValue(stored);
     });
 }
+
 
 void ConfigureShaders::ApplyConfiguration() {
     const bool is_powered_on = system.IsPoweredOn();

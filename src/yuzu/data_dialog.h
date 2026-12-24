@@ -21,6 +21,8 @@ class DataDialog : public QmlDialog {
     Q_PROPERTY(QStringList sizes READ sizes NOTIFY sizesChanged)
 
 public:
+    using QDialog::open;
+
     explicit DataDialog(QWidget* parent = nullptr);
     ~DataDialog() override;
 

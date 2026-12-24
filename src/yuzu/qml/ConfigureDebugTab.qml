@@ -384,7 +384,7 @@ Item {
 
         Text {
             width: parent.width
-            text: qsTr("A local server that lets AI agents and scripts drive and inspect the emulator (Model Context Protocol). Only programs on this computer can connect.")
+            text: qsTr("A local server that lets AI agents and scripts drive and inspect the emulator (Model Context Protocol). The default listen address, 127.0.0.1, accepts programs on this computer only; 0.0.0.0 accepts connections from other devices on your network. With 0.0.0.0, set a Token unless you trust everyone on the network.")
             color: theme.text
             font.pixelSize: theme.fontSize
             wrapMode: Text.WordWrap
@@ -401,6 +401,30 @@ Item {
             width: parent.width
             enabled: page.mcpEnabled
             spacing: 8
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    Layout.preferredWidth: 130
+                    Layout.maximumWidth: 130
+                    Layout.alignment: Qt.AlignVCenter
+                    text: qsTr("Listen address:")
+                    color: page.mcpEnabled ? theme.text : theme.disabledText
+                    font.pixelSize: theme.fontSize
+                }
+
+                SettingsTextField {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    placeholderText: "127.0.0.1"
+                    text: page.mcpBindAddress
+                    toolTip: qsTr("Address the MCP server listens on. 127.0.0.1 (default) accepts this computer only; 0.0.0.0 accepts other devices on your network; a specific local IP accepts only that interface.")
+                    tooltipHost: debugRoot
+                    onTextEdited: page.mcpBindAddress = text
+                }
+            }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -477,7 +501,7 @@ Item {
 
         Text {
             width: parent.width
-            text: qsTr("Starts the live debug server (screenshots, log tail, frame captures, shader rejects, memory reads and input; adapter tools/nx2/debug_mcp.py) on 127.0.0.1 each time a game starts. EDEN_NX2_DEBUG_SERVER, when set, takes precedence. Applies at the next game start.")
+            text: qsTr("Starts the live debug server (screenshots, log tail, frame captures, shader rejects, memory reads and input; adapter tools/nx2/debug_mcp.py) on the address and port below each time a game starts. 127.0.0.1 accepts this computer only; 0.0.0.0 accepts other devices on your network. EDEN_NX2_DEBUG_SERVER, when set, takes precedence. Applies at the next game start.")
             color: theme.text
             font.pixelSize: theme.fontSize
             wrapMode: Text.WordWrap
@@ -494,6 +518,30 @@ Item {
             width: parent.width
             enabled: page.mcpDebugServer
             spacing: 8
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    Layout.preferredWidth: 130
+                    Layout.maximumWidth: 130
+                    Layout.alignment: Qt.AlignVCenter
+                    text: qsTr("Listen address:")
+                    color: page.mcpDebugServer ? theme.text : theme.disabledText
+                    font.pixelSize: theme.fontSize
+                }
+
+                SettingsTextField {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    placeholderText: "127.0.0.1"
+                    text: page.mcpDebugServerBindAddress
+                    toolTip: qsTr("Address the debug server listens on. 127.0.0.1 (default) accepts this computer only; 0.0.0.0 accepts other devices on your network; a specific local IP accepts only that interface.")
+                    tooltipHost: debugRoot
+                    onTextEdited: page.mcpDebugServerBindAddress = text
+                }
+            }
 
             RowLayout {
                 Layout.fillWidth: true

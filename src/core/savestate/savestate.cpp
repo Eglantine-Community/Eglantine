@@ -14,6 +14,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -397,9 +398,11 @@ Result ReadFileBytes(Core::System& system, const std::filesystem::path& path, bo
     const bool compressed =
         (header.flags & Common::SaveState::FileHeader::FlagBodyCompressed) != 0;
     if (payload_size > Common::SaveState::MaxBodySize ||
-        file_size > std::numeric_limits<size_t>::max() ||
         (!compressed && payload_size != header.body_size) ||
         (compressed && header.body_size > Common::SaveState::MaxBodySize)) {
+        return Result::BadFile;
+    }
+    if (std::cmp_greater(file_size, std::numeric_limits<size_t>::max())) {
         return Result::BadFile;
     }
     out_file.resize(static_cast<size_t>(file_size));

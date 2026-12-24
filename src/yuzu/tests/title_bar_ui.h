@@ -14,6 +14,7 @@ private slots:
     void maximizeButtonReflectsWindowState();
     void closeButtonClosesWindow();
     void titleBarRendersInEveryTheme();
+    void titleBarThemeFollowsPaletteChange();
     void dialogGetsCustomDecoration();
     void fixedSizeDialogGrowsForTitleBar();
     void framelessAndSkippedWindowsKeepNativeDecoration();

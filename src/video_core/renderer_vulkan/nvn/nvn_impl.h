@@ -58,6 +58,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_frame_gen.h"
 #include "video_core/renderer_vulkan/nvn/nvn_host_import.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
+#include "video_core/renderer_vulkan/nvn/nvn_present_chain.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_writes.h"
@@ -94,7 +95,6 @@ class SparsePagePool;
 struct DrawResources;
 struct TextureViews;
 class DrawContext;
-class PresentChain;
 
 namespace VC = VideoCommon::Nvn;
 
@@ -362,6 +362,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     bool force_upload{false};
     u64 last_used_seq{0};
     u64 last_used_present{0};
+    u64 retry_image_present{};
     u64 last_demoted_present{~u64{0}};
     u64 checked_seq{~u64{0}};
     u64 pool_gen_seen{~u64{0}};
@@ -382,6 +383,11 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 vram_bytes{};
 
     StorageOrigin origin{StorageOrigin::None};
+    u32 gpu_levels{0};
+    std::vector<u64> gpu_level_hashes;
+    [[nodiscard]] bool HasGuestLevels() const {
+        return origin == StorageOrigin::Gpu && gpu_levels != 0;
+    }
     u64 gpu_write_gen{0};
     u64 sync_gen{0};
     u64 feedback_epoch{0};
@@ -787,6 +793,7 @@ struct Context::Impl {
     std::unordered_map<u64, bool> program_decodes_srgb;
     vk::Queue queue;
     vk::CommandPool command_pool;
+    std::vector<vk::CommandPool> segment_command_pools;
 
     std::atomic<VC::GuestMemory*> guest{nullptr};
     std::atomic<u32> device_window_origin{0};
@@ -872,6 +879,7 @@ struct Context::Impl {
         std::atomic<u64> astc_bc_encodes{};
         std::atomic<u64> untile_gpu_uploads{};
         std::atomic<u64> untile_gpu_direct{};
+        std::atomic<u64> sparse_imported_tiles{};
         std::atomic<u64> untile_gpu_bytes{};
         std::atomic<u64> untile_cpu_fallbacks{};
         std::atomic<u64> upload_bytes{};
@@ -926,6 +934,7 @@ struct Context::Impl {
     std::function<void(u64)> queue_finish_callback;
     std::mutex callback_mutex;
     std::atomic<bool> device_lost{false};
+    std::atomic<bool> det_replay_failure_noted{false};
     std::function<void(std::string)> failure_callback;
     std::mutex failure_mutex;
     bool stopping{false};
@@ -1023,6 +1032,8 @@ struct Context::Impl {
     VkBufferUsageFlags pool_usage{POOL_BUFFER_USAGE};
 
     bool mario_kart_world{};
+    bool replay_core_reserved{};
+    bool limited_amd_vram{};
     bool mkw_lazy_raw{true};
     bool storage_snapshot{};
     std::atomic<bool> sync_replay{false};
@@ -1039,6 +1050,12 @@ struct Context::Impl {
     bool mkw_coalesce_early_submit{};
     VkSemaphore last_replay_submit_semaphore{VK_NULL_HANDLE};
     u64 last_replay_submit_value{};
+    bool async_submit{true};
+    bool async_release{true};
+    u64 early_idle_us{2000};
+    bool gpu_idle_seen{};
+    std::chrono::steady_clock::time_point gpu_idle_polled{};
+    [[nodiscard]] bool ReplayGpuIdle(std::chrono::steady_clock::time_point now);
     struct SparseBindFlight {
         u64 value{};
         std::shared_ptr<const Storage> storage;
@@ -1325,7 +1342,8 @@ struct Context::Impl {
     WindowFilter window_filter;
     WindowFilter area_filter;
     WindowFilter aligned_area_filter;
-
+    WindowFilter bicubic_reduction_filter;
+    std::unique_ptr<PresentChain> present_chain;
 
     std::unique_ptr<CounterEngine> counters_engine;
     std::atomic<CounterEngine*> counters_published{nullptr};
@@ -1504,6 +1522,7 @@ struct Context::Impl {
 
     void Enqueue(Command&& command, std::shared_ptr<InFlight> flight);
     void ReplayMain();
+    void PlaceReplayThreads(bool reserve);
     void CompleteMain();
     void Dispatch(Command& command);
     void RetireCompleted();
@@ -1535,7 +1554,29 @@ struct Context::Impl {
         std::chrono::steady_clock::time_point ready_since{};
         bool batching{false};
     } submit_batch;
+    struct SubmitJob {
+        std::vector<SubmitBatch::Entry> entries;
+        std::vector<SubmitBatch::Mark> marks;
+        std::vector<VkCommandBuffer> cmds;
+        std::vector<VkSubmitInfo> submits;
+        std::unique_ptr<SubmitJob> next;
+        VkSemaphore prior_semaphore{VK_NULL_HANDLE};
+        u64 prior_value{};
+    };
+    std::atomic<VkResult> encode_error{VK_SUCCESS};
+    std::unique_ptr<SubmitJob> failed_submits;
+    bool async_submits_pending{};
     void FlushSubmitBatch();
+    void FlushSubmitBatchAsync();
+    void DeferEndCommandBuffer(VkCommandBuffer cmd);
+    void NoteEncodeError(VkResult result) noexcept;
+    [[nodiscard]] std::unique_ptr<SubmitJob> TakeSubmitBatch();
+    void PrepareSubmitJob(SubmitJob& job);
+    void RunSubmitJob(SubmitJob& job);
+    void RunDeferredSubmit(std::unique_ptr<SubmitJob> job) noexcept;
+    void FailSubmitJob(SubmitJob& job);
+    void RestoreLastSubmit(const SubmitJob& job);
+    [[nodiscard]] VkResult SettleDeferredSubmits();
     void NoteDeviceLost(const char* where);
     void NoteIfDeviceLost(const char* where);
     void DescribeDeviceFault();

@@ -22,6 +22,7 @@
 #include "common/assert.h"
 #include "common/boot_counter.h"
 #include "common/cityhash.h"
+#include "common/frame_stats.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -316,7 +317,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         return;
     }
     Pool& pool = *pool_it->second;
-    const bool watching = s.origin == StorageOrigin::Gpu;
+    const bool watching = s.origin == StorageOrigin::Gpu && !s.HasGuestLevels();
     if (watching && ((pool.flags & PoolFlag::CpuNoAccess) != 0 || pool.IsVirtual())) {
         return;
     }
@@ -488,7 +489,6 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
             return SampleGuestBytes(data, size, mario_kart_world);
         }
         return SampleGuestBytesBy(size, [&](u64 offset, u64 count, u8* destination) {
-            std::memset(destination, 0, static_cast<size_t>(count));
             GatherVirtual(pool, s.pool_offset + offset, count, destination);
         }, mario_kart_world);
     };
@@ -567,9 +567,12 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
         return false;
     }
     const bool terrain = s.sparse && mario_kart_world && IsMkwTerrainMap(s);
-    if (!terrain && s.sparse && s.image && !will_overwrite && s.checked_seq == seq &&
-        !s.sparse->HasWork()) {
-        return false;
+    if (s.sparse && s.image && !will_overwrite && s.checked_seq == seq &&
+        !s.sparse->HasWork() && (scaled_ok || !Rescale::NativeIsStale(s.scale_state))) {
+        if (!terrain || (s.pool_index && s.pool_index_epoch == storage_index_epoch &&
+                         static_cast<const PoolIndex*>(s.pool_index)->write_gen == s.pool_gen_seen)) {
+            return false;
+        }
     }
     if (!(scaled_ok && !will_overwrite && s.HasNewerTwin()) && !EnsureImage(s)) {
         return false;
@@ -590,6 +593,10 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
         }
         if (terrain) {
             const auto it = storage_index.find(s.pool_serial);
+            if (it != storage_index.end()) {
+                s.pool_index = &it->second;
+                s.pool_index_epoch = storage_index_epoch;
+            }
             if (it != storage_index.end() && it->second.write_gen != s.pool_gen_seen) {
                 const auto& index = it->second;
                 const u64 end = s.pool_offset + s.layout.size;
@@ -829,12 +836,15 @@ bool Context::Impl::EnsureImage(Storage& s) {
     if (s.image) {
         return true;
     }
-    if (s.image_failed) {
+    if (s.image_failed || (s.retry_image_present != 0 &&
+                           stats.presents.load(std::memory_order_relaxed) < s.retry_image_present)) {
         return false;
     }
     if (s.smart_standin && !s.standin_pinned && s.origin == StorageOrigin::None) {
         ChooseSmartStandin(s);
     }
+    std::optional<Common::FrameStats::Scope> create_stall;
+    create_stall.emplace(Common::FrameStats::Cause::ImageCreate);
     try {
         const bool use_format_list =
             s.view_format_count != 0 && device.IsKhrImageFormatListSupported();
@@ -891,7 +901,13 @@ bool Context::Impl::EnsureImage(Storage& s) {
         }
         ++s.image_gen;
     } catch (const vk::Exception& exception) {
-        s.image_failed = true;
+        if (limited_amd_vram && exception.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+            s.retry_image_present = stats.presents.load(std::memory_order_relaxed) + 1;
+            ClearRecycledImages();
+            trim_next_present = 0;
+        } else {
+            s.image_failed = true;
+        }
         NoteBindlessStorageChanged(s);
         stats.textures_failed.fetch_add(1, std::memory_order_relaxed);
         LOG_ERROR(Render_Vulkan, "[nvn] texture storage ({}x{}x{}, {} levels, format {:#x}) image failed: {}",
@@ -899,6 +915,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
                   exception.what());
         return false;
     }
+    create_stall.reset();
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     NoteBindlessLayoutDirty(s);
     NoteBindlessStorageChanged(s);
@@ -913,6 +930,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
         if (s.HasNewerTwin()) {
             trim_next_present = 0;
         } else {
+            const Common::FrameStats::Scope trim_stall{Common::FrameStats::Cause::ImageTrim};
             TrimStorageCache();
         }
         stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
@@ -939,14 +957,34 @@ const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
         }
         return nullptr;
     }
+    Pool* source = nullptr;
+    u64 at = 0;
+    if (ResolveVirtualRange(pool, offset, size, source, at) && at <= source->size &&
+        size <= source->size - at) {
+        if (source->host) {
+            return source->host + at;
+        }
+        if (const u8* pointer = GuestPointer(source->address + at, size)) {
+            return pointer;
+        }
+    }
     scratch.resize_destructive(static_cast<size_t>(size));
-    std::memset(scratch.data(), 0, scratch.size());
-    GatherVirtual(pool, offset, size, scratch.data());
+    constexpr u64 slice = 1ULL << 20;
+    if (size >= 4 * slice) {
+        RunParallel(1 + (size - 1) / slice, [&](size_t i) {
+            const u64 start = i * slice;
+            GatherVirtual(pool, offset + start, (std::min)(slice, size - start),
+                          scratch.data() + start);
+        });
+    } else {
+        GatherVirtual(pool, offset, size, scratch.data());
+    }
     return scratch.data();
 }
 
 void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const {
     VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
+    u64 cursor = offset;
     auto it = pool.virtual_runs.upper_bound(offset);
     if (it != pool.virtual_runs.begin()) {
         --it;
@@ -968,14 +1006,24 @@ void Context::Impl::GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* ou
         if (source_offset > source.size || end - begin > source.size - source_offset) {
             continue;
         }
+        if (cursor < begin) {
+            std::memset(out + (cursor - offset), 0, begin - cursor);
+        }
+        cursor = end;
         u8* const target = out + (begin - offset);
         if (const u8* pointer = source.host ? source.host + source_offset
                                             : GuestPointer(source.address + source_offset,
                                                            end - begin)) {
             std::memcpy(target, pointer, static_cast<size_t>(end - begin));
-        } else if (memory) {
-            memory->Read(source.address + source_offset, target, end - begin);
+        } else {
+            std::memset(target, 0, end - begin);
+            if (memory) {
+                memory->Read(source.address + source_offset, target, end - begin);
+            }
         }
+    }
+    if (cursor < offset + size) {
+        std::memset(out + (cursor - offset), 0, offset + size - cursor);
     }
 }
 
@@ -1263,7 +1311,6 @@ void Context::Impl::VerifySparse(Storage& s) {
         }
         ++hashed;
         ++sparse_verify_count;
-        std::fill(bytes.begin(), bytes.end(), u8{0});
         GatherVirtual(virtual_pool, tile_offset, SPARSE_TILE_BYTES, bytes.data());
         const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         if (hash != snapshot.hash) {
@@ -1514,6 +1561,7 @@ void Context::Impl::NotifyHostWriteNow(u64 address, u64 size) {
         if (storage.sparse || it->first + storage.layout.size > exact_end) {
             continue;
         }
+        storage.gpu_levels = 0;
         storage.force_upload = true;
         storage.force_check = true;
     }
@@ -1529,6 +1577,7 @@ void Context::Impl::NotifyTextureWrittenNow(u64 texture_serial) {
         storage.sparse->MarkAllDirty();
         return;
     }
+    storage.gpu_levels = 0;
     storage.force_upload = true;
     storage.force_check = true;
 }
@@ -1956,7 +2005,8 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         const u64 slack = presents >= trim_slack_credit_resume_present
                               ? snapshot.replay_allocator_slack
                               : 0;
-        return MeasureStoragePressure(snapshot.budget, snapshot.occupied, slack);
+        const u64 reserve = limited_amd_vram ? (std::min)(snapshot.budget / 12, u64{512} << 20) : 0;
+        return MeasureStoragePressure(snapshot.budget - reserve, snapshot.occupied, slack);
     };
     StoragePressure current_pressure{};
     if (!trim_legacy) {
@@ -2029,7 +2079,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     constexpr VkImageUsageFlags TARGET_USAGE =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     constexpr u64 PRESSURE_KEEP_PRESENTS = 4;
-    constexpr u64 DEMOTE_KEEP_GPU_PRESENTS = 60;
+    const u64 keep_gpu_presents = limited_amd_vram && plan.pressure ? 16 : 60;
     const bool can_demote = at_present && (trim_for_budget || plan.pressure);
     const u64 done_seq = completed_seq.load(std::memory_order_acquire);
     struct Candidate {
@@ -2046,7 +2096,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     const auto idle_target = [&](const Storage& s) {
         return !s.InUseAfter(done_seq) && s.bindless_active_count == 0 &&
                presents >= s.last_used_present &&
-               presents - s.last_used_present >= DEMOTE_KEEP_GPU_PRESENTS;
+               presents - s.last_used_present >= keep_gpu_presents;
     };
     if (plan.pressure || !trim_for_budget) {
         trim_candidates.clear();
@@ -2098,7 +2148,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                 if (storage_cache_bytes > keep_below) {
                     demotable.push_back({storage->last_used_seq, it, keep_below});
                 }
-            } else if (gpu && idle >= DEMOTE_KEEP_GPU_PRESENTS) {
+            } else if (gpu && idle >= keep_gpu_presents) {
                 auto& candidates = plan.DeferRebuiltTarget(presents, storage->last_demoted_present,
                                                             idle)
                                        ? rebuilt_targets
@@ -2700,8 +2750,12 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     const u32 layer_count = linear ? 1 : s.layers;
     const u32 level_count = linear ? 1 : s.levels;
     const u64 region_alignment = std::lcm(u64{64}, u64{block.bytes});
+    const u32 gpu_levels = s.HasGuestLevels() ? s.gpu_levels : 0;
     for (u32 layer = 0; layer < layer_count; ++layer) {
         for (u32 level = 0; level < level_count; ++level) {
+            if (gpu_levels != 0 && (gpu_levels >> level & 1) == 0) {
+                continue;
+            }
             Piece piece{};
             piece.level = level;
             piece.layer = layer;
@@ -2811,7 +2865,21 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     }
     download.Invalidate();
     const std::span<const u8> mapped = download.Mapped();
+    u32 rewritten_levels = 0;
+    if (gpu_levels != 0) {
+        const UploadPlan plan = PlanStorageUpload(s, storage_size);
+        for (u32 levels = gpu_levels; levels != 0; levels &= levels - 1) {
+            const u32 level = static_cast<u32>(std::countr_zero(levels));
+            if (HashGuestLevel(s, plan, level, storage_bytes, storage_size) !=
+                s.gpu_level_hashes[level]) {
+                rewritten_levels |= u32{1} << level;
+            }
+        }
+    }
     for (const Piece& piece : pieces) {
+        if (gpu_levels != 0 && (rewritten_levels >> piece.level & 1) != 0) {
+            continue;
+        }
         const u64 linear_size = static_cast<u64>(piece.cols) * piece.rows * piece.slices * block.bytes;
         if (piece.guest_offset >= storage_size || piece.buffer_offset + linear_size > mapped.size()) {
             continue;
@@ -2864,7 +2932,11 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             mirror_page.checked = 0;
         }
     }
+    if (gpu_levels != 0) {
+        s.force_upload = true;
+    }
     s.origin = StorageOrigin::Cpu;
+    s.gpu_levels = 0;
     s.linear_writeback_seq = 0;
     s.guest_hash = HashGuestBytes(storage_bytes, storage_size);
     s.sample_hash = SampleGuestBytes(storage_bytes, storage_size, mario_kart_world);

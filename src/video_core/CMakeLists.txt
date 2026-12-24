@@ -157,6 +157,7 @@ add_library(video_core STATIC
     nvn/shader/nvn_program_map.cpp
     nvn/shader/nvn_program_map.h
     page_filter.h
+    pending_cpu_writes.h
     native_qmd.h
     native_tensor_programs.h
     native_query_trace.h
@@ -312,6 +313,8 @@ add_library(video_core STATIC
     ${NVN_TRANSLATION_EPOCH_SOURCE}
     renderer_vulkan/nvn/nvn_pool_mirror.cpp
     renderer_vulkan/nvn/nvn_pool_mirror.h
+    renderer_vulkan/nvn/nvn_present_chain.cpp
+    renderer_vulkan/nvn/nvn_present_chain.h
     renderer_vulkan/nvn/nvn_rescale.cpp
     renderer_vulkan/nvn/nvn_rescale.h
     renderer_vulkan/nvn/nvn_resources.cpp
@@ -358,6 +361,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_buffer_cache.h
     renderer_vulkan/vk_command_pool.cpp
     renderer_vulkan/vk_command_pool.h
+    renderer_vulkan/vk_astc_decode_pool.h
     renderer_vulkan/vk_compute_pass.cpp
     renderer_vulkan/vk_compute_pass.h
     renderer_vulkan/vk_fsr3_upscaler.cpp
@@ -675,9 +679,6 @@ else()
 
     set_source_files_properties(macro/macro_jit_x64.cpp PROPERTIES COMPILE_OPTIONS "-Wno-conversion;-Wno-shadow")
 
-    if (CXX_GCC AND CMAKE_BUILD_TYPE MATCHES "Debug")
-        set_property(SOURCE host1x/vic.cpp APPEND PROPERTY COMPILE_OPTIONS -O2)
-    endif()
 endif()
 
 if (ARCHITECTURE_x86_64)
@@ -689,7 +690,7 @@ if (ANDROID AND ARCHITECTURE_arm64)
 endif()
 
 cmake_dependent_option(ENABLE_NVIDIA_DLSS "Enable NVIDIA DLSS through NVIDIA Streamline" ON
-                       "MSVC AND ARCHITECTURE_x86_64" OFF)
+                       "CXX_CLANG_CL AND ARCHITECTURE_x86_64" OFF)
 set(EGLANTINE_STREAMLINE_SDK "" CACHE PATH
     "NVIDIA Streamline SDK directory for its headers (empty: download them)")
 if (ENABLE_NVIDIA_DLSS)

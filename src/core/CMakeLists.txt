@@ -24,6 +24,7 @@ add_library(core STATIC
     game_settings.h
     core_timing.cpp
     core_timing.h
+    host_wait_margin.h
     cpu_manager.cpp
     cpu_manager.h
     launch_params.cpp
@@ -700,21 +701,19 @@ else()
         target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-cast-function-type-mismatch>)
     endif()
 
-    if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-        target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
-        set_property(SOURCE
-            debugger/debugger.cpp
-            debugger/nx2_debug_server.cpp
-            debugger/nx2_debug_tools.cpp
-            file_sys/extraction_boundary.cpp
-            file_sys/nup_writer.cpp
-            launch_timestamp_cache_json.cpp
-            loader/nx.cpp
-            reporter_json.cpp
-            savestate/exception_boundary.cpp
-            APPEND PROPERTY COMPILE_OPTIONS -fexceptions
-        )
-    endif()
+    target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
+    set_property(SOURCE
+        debugger/debugger.cpp
+        debugger/nx2_debug_server.cpp
+        debugger/nx2_debug_tools.cpp
+        file_sys/extraction_boundary.cpp
+        file_sys/nup_writer.cpp
+        launch_timestamp_cache_json.cpp
+        loader/nx.cpp
+        reporter_json.cpp
+        savestate/exception_boundary.cpp
+        APPEND PROPERTY COMPILE_OPTIONS -fexceptions
+    )
 endif()
 
 add_library(xspe_fonts STATIC
@@ -824,15 +823,13 @@ if (HAS_NCE)
         arm/nce/patcher.cpp
         arm/nce/patcher.h)
 
-    if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-        set_property(SOURCE
-            arm/nce/arm_nce.cpp
-            arm/nce/patcher.cpp
-            loader/deconstructed_rom_directory.cpp
-            loader/nro.cpp
-            loader/nso.cpp
-            APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
-    endif()
+    set_property(SOURCE
+        arm/nce/arm_nce.cpp
+        arm/nce/patcher.cpp
+        loader/deconstructed_rom_directory.cpp
+        loader/nro.cpp
+        loader/nso.cpp
+        APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
 
 if (ENABLE_SCARLETNX)
@@ -859,7 +856,7 @@ target_sources(core PRIVATE
     hle/service/jit.cpp
     hle/service/jit.h)
 
-if (ENABLE_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+if (ENABLE_LTO AND NOT MSVC)
     set_source_files_properties(hle/kernel/kernel.cpp PROPERTIES COMPILE_OPTIONS -fno-lto)
 endif()
 

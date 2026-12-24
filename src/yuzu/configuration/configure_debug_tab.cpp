@@ -24,6 +24,15 @@
 #include "qt_common/config/uisettings.h"
 #include "yuzu/debugger/console.h"
 
+namespace {
+
+QString ListenAddress(const QString& address) {
+    const QString text = address.trimmed();
+    return text.isEmpty() ? QStringLiteral("127.0.0.1") : text;
+}
+
+}
+
 ConfigureDebugTab::ConfigureDebugTab(const Core::System& system_, QWidget* parent)
     : QmlTab(nullptr, parent), system{system_} {
     setAccessibleName(tr("Debug"));
@@ -40,10 +49,13 @@ ConfigureDebugTab::ConfigureDebugTab(const Core::System& system_, QWidget* paren
     show_reset_renhdrum_ = InputCommon::IsRenHDrumBuilt();
     reset_renhdrum_enabled_ = Settings::values.hd_rumble_warn_count.GetValue() != 0;
     mcp_enabled_ = Settings::values.enable_mcp_server.GetValue();
+    mcp_bind_address_ = QString::fromStdString(Settings::values.mcp_address.GetValue());
     mcp_port_ = Settings::values.mcp_port.GetValue();
     mcp_allow_writes_ = Settings::values.mcp_allow_writes.GetValue();
     mcp_token_ = QString::fromStdString(Settings::values.mcp_token.GetValue());
     mcp_debug_server_ = Settings::values.mcp_debug_server.GetValue();
+    mcp_debug_server_bind_address_ =
+        QString::fromStdString(Settings::values.mcp_debug_server_bind_address.GetValue());
     mcp_debug_server_port_ = Settings::values.mcp_debug_server_port.GetValue();
 
     gdb_stub_row_ = AddToggle(debugger_rows_, tr("Enable GDB Stub"), QString(),
@@ -193,10 +205,13 @@ void ConfigureDebugTab::ApplyConfiguration() {
 
 #ifdef YUZU_ENABLE_MCP
     Settings::values.enable_mcp_server = mcp_enabled_;
+    Settings::values.mcp_address = ListenAddress(mcp_bind_address_).toStdString();
     Settings::values.mcp_port = static_cast<u16>(mcp_port_);
     Settings::values.mcp_allow_writes = mcp_allow_writes_;
     Settings::values.mcp_token = mcp_token_.toStdString();
     Settings::values.mcp_debug_server = mcp_debug_server_;
+    Settings::values.mcp_debug_server_bind_address =
+        ListenAddress(mcp_debug_server_bind_address_).toStdString();
     Settings::values.mcp_debug_server_port = static_cast<u16>(mcp_debug_server_port_);
 #endif
 
@@ -313,6 +328,14 @@ void ConfigureDebugTab::setMcpEnabled(bool enabled) {
     emit mcpEnabledChanged();
 }
 
+void ConfigureDebugTab::setMcpBindAddress(const QString& address) {
+    if (mcp_bind_address_ == address) {
+        return;
+    }
+    mcp_bind_address_ = address;
+    emit mcpBindAddressChanged();
+}
+
 void ConfigureDebugTab::setMcpPort(int port) {
     port = std::clamp(port, 1, 65535);
     if (mcp_port_ == port) {
@@ -344,6 +367,14 @@ void ConfigureDebugTab::setMcpDebugServer(bool enabled) {
     }
     mcp_debug_server_ = enabled;
     emit mcpDebugServerChanged();
+}
+
+void ConfigureDebugTab::setMcpDebugServerBindAddress(const QString& address) {
+    if (mcp_debug_server_bind_address_ == address) {
+        return;
+    }
+    mcp_debug_server_bind_address_ = address;
+    emit mcpDebugServerBindAddressChanged();
 }
 
 void ConfigureDebugTab::setMcpDebugServerPort(int port) {

@@ -121,6 +121,12 @@ public:
         }
     }
 
+    void Kick() {
+        if (cursor) {
+            Publish();
+        }
+    }
+
 private:
     void Publish() {
         chunks[tail % CHUNKS].used = std::exchange(cursor, 0);
@@ -559,6 +565,24 @@ const vk::DeviceDispatch& CommandStream::Dispatch(const vk::DeviceDispatch& dire
 void CommandStream::Drain() {
     if (auto* const stream = Impl::current) {
         stream->queue.Drain();
+    }
+}
+
+bool CommandStream::Active() {
+    return Impl::current != nullptr;
+}
+
+void CommandStream::Defer(void (*fn)(void*, void*), void* first, void* second) {
+    if (auto* const stream = Impl::current) {
+        stream->queue.Record([=](const std::byte*) { fn(first, second); });
+    } else {
+        fn(first, second);
+    }
+}
+
+void CommandStream::Kick() {
+    if (auto* const stream = Impl::current) {
+        stream->queue.Kick();
     }
 }
 

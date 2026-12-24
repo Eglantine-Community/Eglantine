@@ -305,6 +305,8 @@ public:
     [[nodiscard]] RecorderStats Stats() const;
     void SetDeviceModes(u32 window_origin, u32 depth_mode);
     void SetCommandListBatching(bool enabled);
+    void SetExpandHelpers(u32 helpers);
+    [[nodiscard]] u64 ParallelExpansions() const;
     void SetUniformSnapshot(UniformSnapshotMode mode);
     [[nodiscard]] bool UniformSnapshotEnabled() const;
     void SetSyntheticListCap(u64 bytes, u64 idle_presents = DEFAULT_SYNTHETIC_LIST_IDLE_PRESENTS);
@@ -329,6 +331,8 @@ public:
     [[nodiscard]] u64 LastSeq() const;
     [[nodiscard]] u64 CompletedSeq() const;
     bool WaitForSeq(u64 seq, std::chrono::nanoseconds timeout);
+    [[nodiscard]] u64 PublishedSeq() const;
+    bool WaitPublished(u64 seq, std::chrono::nanoseconds timeout);
     void SetCompletionObserver(std::function<void(u64 seq)> observer);
     void SetQueueFinishObserver(std::function<void(u64)> observer);
     void FlushDestroys();

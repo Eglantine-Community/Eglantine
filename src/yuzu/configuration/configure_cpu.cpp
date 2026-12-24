@@ -57,6 +57,7 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
 
     push(Settings::Category::Cpu);
 
+    std::vector<ConfigurationShared::SettingRow*> unsafe_hold;
     for (const auto setting : settings) {
         auto* row = builder.BuildRow(setting, apply_funcs, View());
         if (row == nullptr) {

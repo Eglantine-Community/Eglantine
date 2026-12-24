@@ -39,6 +39,7 @@
 #include "video_core/load_progress.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/pipeline_cache_files.h"
+#include "video_core/shader_environment.h"
 #include "video_core/shader_notify.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
@@ -1710,6 +1711,8 @@ TEST_CASE("Tensor programs are lowered for the titles the emulated GPU lowers th
           NativeTensorLowering::Full);
     CHECK(NativeTensorLoweringFor(Common::GameIds::DonkeyKongBananzaProgramId, true) ==
           NativeTensorLowering::Full);
+    CHECK(NativeTensorLoweringFor(Common::GameIds::KirbyForgottenLandProgramId, true) ==
+          NativeTensorLowering::Full);
     CHECK(NativeTensorLoweringFor(0x0100000000010000ULL, true) == NativeTensorLowering::None);
     CHECK(NativeTensorLoweringFor(0, false) == NativeTensorLowering::None);
 }
@@ -2222,6 +2225,45 @@ TEST_CASE("NVN patches compile control stores and evaluation coordinates", "[nvn
     const auto reversed = cache.GetGraphics(request);
     REQUIRE(reversed);
     CHECK(reversed != pipeline);
+}
+
+TEST_CASE("NVN geometry stages are rejected before the driver sees them when it cannot use them",
+          "[nvn][geometry]") {
+    if (std::getenv("EDEN_NX2_EXPERIMENTAL_GEOMETRY") != nullptr) {
+        SKIP("EDEN_NX2_EXPERIMENTAL_GEOMETRY overrides the driver default");
+    }
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !vulkan->device->SupportsExperimentalGeometry()) {
+        SKIP("no Vulkan device that may use geometry stages");
+    }
+    PipelineCache cache{*vulkan->device, {}};
+    SCOPE_EXIT {
+        VideoCommon::SetNativeGeometryAllowed(vulkan->device->SupportsExperimentalGeometry());
+    };
+    const auto vertex = MakeAddProgram(0, 11);
+    const auto fragment = MakeAddProgram(1, 22);
+    auto geometry = MakeTestProgram(2, EXIT_INSTRUCTION);
+    PutWord(geometry.code, 0, 4u << 10);
+    PutWord(geometry.code, 8, 1u << 24);
+    PutWord(geometry.code, 12, 7u << 24);
+    PutWord(geometry.code, 16, 3);
+    geometry.hash = HashProgramStage(geometry.control, geometry.code);
+    auto request = MakeGraphicsRequest(vertex, fragment, nullptr);
+    request.stages[2] = geometry.View();
+
+    SECTION("allowed") {
+        const auto pipeline = cache.GetGraphics(request);
+        REQUIRE(pipeline);
+        CHECK(pipeline->stages[2].present);
+    }
+    SECTION("not allowed") {
+        VideoCommon::SetNativeGeometryAllowed(false);
+        CHECK(cache.GetGraphics(request) == nullptr);
+        CHECK(cache.Stats().rejected_shaders == 1);
+        CHECK(cache.Stats().graphics_pipelines == 0);
+        request.stages[2] = {};
+        CHECK(cache.GetGraphics(request) != nullptr);
+    }
 }
 
 TEST_CASE("Compute shader cache separates identical code with different bank layouts",

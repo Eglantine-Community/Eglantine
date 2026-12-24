@@ -559,13 +559,8 @@ if (APPLE)
 elseif(WIN32)
     target_link_libraries(yuzu PRIVATE Qt6::EntryPointPrivate)
     target_link_libraries(yuzu PRIVATE wintrust crypt32)
-    if(MSVC)
-        target_link_libraries(yuzu PRIVATE version.lib)
-        set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
-    elseif(MINGW)
-        set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "-Wl,--subsystem,windows")
-        target_link_libraries(yuzu PRIVATE dwmapi)
-    endif()
+    target_link_libraries(yuzu PRIVATE version.lib)
+    set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
 endif()
 
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
@@ -632,7 +627,7 @@ if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
 endif()
 
-if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
+if (NOT MSVC)
     set_property(SOURCE startup_checks.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions)
 endif()
 
@@ -644,14 +639,15 @@ if (TARGET eglantine_nxformat)
         nx_metadata_dialog.h nx_metadata_dialog.cpp)
     target_link_libraries(yuzu PRIVATE eglantine_nxformat)
     target_compile_definitions(yuzu PRIVATE EGLANTINE_NX_TOOLS)
-    if (MINGW)
-        target_sources(yuzu PRIVATE nx_tools_loader.cpp)
-        add_custom_command(TARGET yuzu POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${EGLANTINE_NXFORMAT_DLL}"
-                    "$<TARGET_FILE_DIR:yuzu>")
-    endif()
 endif()
 create_target_directory_groups(yuzu)
+
+if (YUZU_TESTS)
+    add_test(NAME eglantine-launch-info
+             COMMAND ${CMAKE_COMMAND}
+                     -DEGLANTINE=$<TARGET_FILE:yuzu>
+                     -P ${CMAKE_SOURCE_DIR}/src/tests/qt_launch_info/check.cmake)
+endif()
 
 if (YUZU_QT_UI_TESTS)
     add_executable(qt-ui-tests

@@ -136,9 +136,7 @@ void BufferCache<P>::TickFrame() {
         nx2_list_copy_stats = {};
     }
     if (frame_tick % 600 == 0 && !uploaded_buffer_ranges.empty()) {
-        for (const auto& [address, size] : uploaded_buffer_ranges) {
-            device_memory.HintCold(address, size);
-        }
+        device_memory.HintColdRanges(uploaded_buffer_ranges);
         uploaded_buffer_ranges.clear();
     }
     if (static u64 frames{}; ++frames % 600 == 0) {
@@ -177,8 +175,11 @@ void BufferCache<P>::TickFrame() {
         total_used_memory = runtime.GetDeviceMemoryUsage();
     }
     if (gpu_memory != nullptr && gpu_memory->UsesNativeTiling()) {
-        if (buffer_bytes >= 512_MiB) {
-            RunGarbageCollector(buffer_bytes >= 1_GiB);
+        const bool small_vram = runtime.GetDeviceLocalMemory() <= 3_GiB;
+        const u64 gc_expected = small_vram ? 192_MiB : 512_MiB;
+        const u64 gc_critical = small_vram ? 384_MiB : 1_GiB;
+        if (buffer_bytes >= gc_expected) {
+            RunGarbageCollector(buffer_bytes >= gc_critical);
         }
     } else if (total_used_memory >= minimum_memory) {
         RunGarbageCollector(total_used_memory >= critical_memory);
@@ -412,10 +413,10 @@ void BufferCache<P>::DownloadRangesMemory(std::span<const std::pair<DAddr, u64>>
     }
     runtime.Finish();
     const u8* const mapped_memory = download_staging.mapped_span.data();
-    const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
     for (const Download& download : downloads) {
-        const DAddr device_addr = slot_buffers[download.buffer_id].CpuAddr() + download.copy.src_offset;
-        WriteDownloadedMemory(cpu_written, device_addr,
+        const DAddr device_addr =
+            slot_buffers[download.buffer_id].CpuAddr() + download.copy.src_offset;
+        WriteDownloadedMemory(device_addr,
                               mapped_memory + (download.copy.dst_offset - download_staging.offset),
                               download.copy.size);
     }
@@ -1200,30 +1201,13 @@ void BufferCache<P>::ClaimCpuWrites(std::span<const std::pair<DAddr, u64>> range
 }
 
 template <class P>
-Common::RangeSet<DAddr> BufferCache<P>::PendingCpuWriteRanges() {
-    Common::RangeSet<DAddr> ranges;
-    if (pending_cpu_writes) {
-        pending_cpu_writes(
-            [&ranges](DAddr device_addr, size_t size) { ranges.Add(device_addr, size); });
-    }
-    return ranges;
-}
-
-template <class P>
-void BufferCache<P>::WriteDownloadedMemory(const Common::RangeSet<DAddr>& cpu_written,
-                                           DAddr device_addr, const u8* data, u64 size) {
-    if (!cpu_written.Intersects(device_addr, size)) {
-        device_memory.WriteBlockUnsafe(device_addr, data, size);
-        return;
-    }
-    Common::RangeSet<DAddr> parts;
-    parts.Add(device_addr, size);
-    cpu_written.ForEachInRange(device_addr, size, [&parts](DAddr start, DAddr end) {
-        parts.Subtract(start, end - start);
-    });
-    parts.ForEach([&](DAddr start, DAddr end) {
-        device_memory.WriteBlockUnsafe(start, data + (start - device_addr), end - start);
-    });
+void BufferCache<P>::WriteDownloadedMemory(DAddr device_addr, const u8* data, u64 size) {
+    const auto write = [this](DAddr address, const u8* source, size_t length) {
+        device_memory.WriteBlockUnsafe(address, source, length);
+    };
+    PendingWrites().Write(device_addr,
+                          std::span<const u8>{data, static_cast<size_t>(size)}, nullptr,
+                          nullptr, write);
 }
 
 template <class P>
@@ -1240,15 +1224,13 @@ void BufferCache<P>::PopAsyncBuffers() {
     auto& async_buffer = async_buffers.front();
     u8* base = async_buffer->mapped_span.data();
     const size_t base_offset = async_buffer->offset;
-    const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
     u64 written_bytes = 0;
     for (const auto& copy : downloads) {
         const DAddr device_addr = static_cast<DAddr>(copy.src_offset);
         const u64 dst_offset = copy.dst_offset - base_offset;
         const u8* read_mapped_memory = base + dst_offset;
         ranges.ForEachInRange(device_addr, copy.size, [&](DAddr start, DAddr end) {
-            WriteDownloadedMemory(cpu_written, start, &read_mapped_memory[start - device_addr],
-                                  end - start);
+            WriteDownloadedMemory(start, &read_mapped_memory[start - device_addr], end - start);
             gpu_modified_ranges.Subtract(start, end - start);
             written_bytes += end - start;
         });
@@ -1757,53 +1739,66 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                         (check_size <= Core::DEVICE_PAGESIZE ||
                          base_ptr + (check_size - 1) ==
                              device_memory.template GetPointer<u8>(device_addr + check_size - 1));
-                    u32 offset_in_bank = 0;
-                    u32 page_idx = 0;
-                    while (offset_in_bank < check_size) {
-                        const DAddr cur_addr = device_addr + offset_in_bank;
-                        const u64 page_offset = cur_addr & Core::DEVICE_PAGEMASK;
-                        const u32 chunk_size = static_cast<u32>((std::min<u64>)(
-                            Core::DEVICE_PAGESIZE - page_offset, check_size - offset_in_bank));
-                        const u8* const ptr = contiguous
-                                                  ? (base_ptr + offset_in_bank)
-                                                  : device_memory.template GetPointer<u8>(cur_addr);
-                        if (ptr == nullptr) {
-                            break;
-                        }
-                        const u32 page_bit = 1U << (page_idx & 31);
-                        const bool page_initialized = (shadow->initialized_mask & page_bit) != 0;
-                        const bool already_cpu_modified =
-                            memory_tracker.IsRegionCpuModified(cur_addr, chunk_size);
-                        u8* const shadow_dst = shadow_bytes.data() + offset_in_bank;
-                        if (!page_initialized || (!compare_dirty_banks && already_cpu_modified) ||
-                            !BufferBytesEqual(shadow_dst, ptr, chunk_size)) {
-                            if (check_late && page_initialized && !already_cpu_modified)
-                                [[unlikely]] {
-                                static std::atomic<u64> late_changes{};
-                                const u64 late =
-                                    late_changes.fetch_add(1, std::memory_order_relaxed) + 1;
-                                Nx2Profile::Add(Nx2Profile::Counter::BankLateChanges, 1);
-                                if (late <= 64) {
-                                    LOG_ERROR(HW_GPU,
-                                              "Nx2Perf bank_once_per_frame: bank {:#x} page {} "
-                                              "changed after the frame's first bind (frame {})",
-                                              device_addr, page_idx, frame_tick);
-                                } else if (late % 1024 == 0) {
-                                    LOG_ERROR(HW_GPU,
-                                              "Nx2Perf bank_once_per_frame: {} bank pages changed "
-                                              "after the frame's first bind so far",
-                                              late);
+                    bool equal = false;
+                    if (contiguous) {
+                        const u64 first_offset = device_addr & Core::DEVICE_PAGEMASK;
+                        const u32 page_count = static_cast<u32>(Common::DivCeil(
+                            first_offset + check_size, Core::DEVICE_PAGESIZE));
+                        const u32 all_pages = page_count >= 32 ? ~u32{0}
+                                                               : (u32{1} << page_count) - 1;
+                        equal = (shadow->initialized_mask & all_pages) == all_pages &&
+                                BufferBytesEqual(shadow_bytes.data(), base_ptr, check_size);
+                    }
+                    if (!equal) {
+                        u32 offset_in_bank = 0;
+                        u32 page_idx = 0;
+                        while (offset_in_bank < check_size) {
+                            const DAddr cur_addr = device_addr + offset_in_bank;
+                            const u64 page_offset = cur_addr & Core::DEVICE_PAGEMASK;
+                            const u32 chunk_size = static_cast<u32>((std::min<u64>)(
+                                Core::DEVICE_PAGESIZE - page_offset, check_size - offset_in_bank));
+                            const u8* const ptr = contiguous
+                                                      ? (base_ptr + offset_in_bank)
+                                                      : device_memory.template GetPointer<u8>(cur_addr);
+                            if (ptr == nullptr) {
+                                break;
+                            }
+                            const u32 page_bit = 1U << (page_idx & 31);
+                            const bool page_initialized =
+                                (shadow->initialized_mask & page_bit) != 0;
+                            const bool already_cpu_modified =
+                                memory_tracker.IsRegionCpuModified(cur_addr, chunk_size);
+                            u8* const shadow_dst = shadow_bytes.data() + offset_in_bank;
+                            if (!page_initialized || (!compare_dirty_banks && already_cpu_modified) ||
+                                !BufferBytesEqual(shadow_dst, ptr, chunk_size)) {
+                                if (check_late && page_initialized && !already_cpu_modified)
+                                    [[unlikely]] {
+                                    static std::atomic<u64> late_changes{};
+                                    const u64 late =
+                                        late_changes.fetch_add(1, std::memory_order_relaxed) + 1;
+                                    Nx2Profile::Add(Nx2Profile::Counter::BankLateChanges, 1);
+                                    if (late <= 64) {
+                                        LOG_ERROR(HW_GPU,
+                                                  "Nx2Perf bank_once_per_frame: bank {:#x} page {} "
+                                                  "changed after the frame's first bind (frame {})",
+                                                  device_addr, page_idx, frame_tick);
+                                    } else if (late % 1024 == 0) {
+                                        LOG_ERROR(HW_GPU,
+                                                  "Nx2Perf bank_once_per_frame: {} bank pages changed "
+                                                  "after the frame's first bind so far",
+                                                  late);
+                                    }
+                                }
+                                std::memcpy(shadow_dst, ptr, chunk_size);
+                                shadow->initialized_mask |= page_bit;
+                                if (!already_cpu_modified) {
+                                    memory_tracker.MarkRegionAsCpuModified(cur_addr, chunk_size);
+                                    last_synced_count = 0;
                                 }
                             }
-                            std::memcpy(shadow_dst, ptr, chunk_size);
-                            shadow->initialized_mask |= page_bit;
-                            if (!already_cpu_modified) {
-                                memory_tracker.MarkRegionAsCpuModified(cur_addr, chunk_size);
-                                last_synced_count = 0;
-                            }
+                            offset_in_bank += chunk_size;
+                            ++page_idx;
                         }
-                        offset_in_bank += chunk_size;
-                        ++page_idx;
                     }
                 }
             }
@@ -3449,11 +3444,10 @@ void BufferCache<P>::DownloadBuffersMemory(std::span<const BufferId> buffer_ids)
     }
     runtime.Finish();
     const u8* const mapped_memory = download_staging.mapped_span.data();
-    const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
     for (const Download& download : downloads) {
         const DAddr device_addr =
             slot_buffers[download.buffer_id].CpuAddr() + download.copy.src_offset;
-        WriteDownloadedMemory(cpu_written, device_addr,
+        WriteDownloadedMemory(device_addr,
                               mapped_memory + (download.copy.dst_offset - download_staging.offset),
                               download.copy.size);
     }
@@ -3489,9 +3483,8 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
     if constexpr (requires { buffer.Mapped(); }) {
         if (const auto mapped = buffer.Mapped(); !mapped.empty()) {
             runtime.Wait(buffer.LastUsageTick());
-            const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
             for (const BufferCopy& copy : copies) {
-                WriteDownloadedMemory(cpu_written, buffer.CpuAddr() + copy.src_offset,
+                WriteDownloadedMemory(buffer.CpuAddr() + copy.src_offset,
                                       mapped.data() + copy.src_offset, copy.size);
             }
             return;
@@ -3506,12 +3499,11 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
     }
     runtime.CopyBuffer(download_staging.buffer, buffer, copies_span, true);
     runtime.Finish();
-    const Common::RangeSet<DAddr> cpu_written = PendingCpuWriteRanges();
     for (const BufferCopy& copy : copies) {
         const DAddr copy_device_addr = buffer.CpuAddr() + copy.src_offset;
         const u64 dst_offset = copy.dst_offset - download_staging.offset;
         const u8* copy_mapped_memory = mapped_memory + dst_offset;
-        WriteDownloadedMemory(cpu_written, copy_device_addr, copy_mapped_memory, copy.size);
+        WriteDownloadedMemory(copy_device_addr, copy_mapped_memory, copy.size);
     }
 }
 

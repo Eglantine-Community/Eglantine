@@ -104,13 +104,15 @@ struct KernelCore::Impl {
     }
 
     void TerminateAllProcesses() {
-        std::scoped_lock lk{process_list_lock};
-        for (auto& process : process_list) {
+        std::vector<KProcess*> processes;
+        {
+            std::scoped_lock lk{process_list_lock};
+            processes.swap(process_list);
+        }
+        for (KProcess* const process : processes) {
             process->Terminate(system.Kernel());
             process->Close(system.Kernel());
-            process = nullptr;
         }
-        process_list.clear();
     }
 
     void Shutdown(KernelCore& kernel) {
@@ -764,14 +766,6 @@ struct KernelCore::Impl {
 
 thread_local ThreadLocalData KernelCore::Impl::tls_data{};
 
-KernelCore::KernelCore(Core::System& system) : impl{std::make_unique<Impl>(system, *this)} {}
-KernelCore::~KernelCore() = default;
-
-void KernelCore::Initialize() {
-    slab_heap_container = std::make_unique<SlabHeapContainer>();
-    impl->Initialize(*this);
-}
-
 void KernelCore::Shutdown() {
     impl->Shutdown(*this);
 }
@@ -1315,6 +1309,14 @@ struct KernelCore::SlabHeapContainer {
     KSlabHeap<KEventInfo> event_info;
     KSlabHeap<KDebug> debug;
 };
+
+KernelCore::KernelCore(Core::System& system) : impl{std::make_unique<Impl>(system, *this)} {}
+KernelCore::~KernelCore() = default;
+
+void KernelCore::Initialize() {
+    slab_heap_container = std::make_unique<SlabHeapContainer>();
+    impl->Initialize(*this);
+}
 
 template <typename T>
 KSlabHeap<T>& KernelCore::SlabHeap() {

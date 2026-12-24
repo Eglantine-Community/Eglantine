@@ -7,6 +7,7 @@
 #include <QQuickWidget>
 #include <QString>
 
+class QEvent;
 class QWidget;
 class SettingsTheme;
 
@@ -58,6 +59,7 @@ public:
     }
 
 protected:
+    void changeEvent(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:

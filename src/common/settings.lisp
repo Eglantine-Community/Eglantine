@@ -272,6 +272,17 @@
   :save t
   :runtime-modifiable t)
 
+(defswitchable "low_audio_latency" :type "bool"
+  :text "Low audio latency (SDL3)"
+  :tooltip "Asks the audio driver for 256-frame buffers, about 5 ms, instead of its default.
+Only the SDL3 output engine uses this, and drivers may keep a longer period.
+Turn it off if audio crackles."
+  :default nil
+  :category "Audio"
+  :specialization ("Default")
+  :save t
+  :runtime-modifiable t)
+
 (defsetting "audio_muted" :type "bool"
   :text "Mute audio"
   :ranged nil
@@ -501,6 +512,19 @@ Immediate (no synchronization) presents whatever is available and can exhibit te
   :save t
   :runtime-modifiable t)
 
+(defswitchable "upscaler" :type "Upscaler"
+  :text "DLSS Replacement:"
+  :tooltip "Selects what replaces a game's own DLSS network when it cannot run natively.
+Auto lets the game's network run when available and uses AMD FSR 3.1 otherwise.
+AMD FSR forces FSR 3.1 (or FSR 1) in place of the game's DLSS on every game.
+Bilinear uses a bilinear copy, and NVIDIA DLSS/DLAA use NVIDIA's upscaler where available.
+Takes effect at the next game start."
+  :default (enum "Auto")
+  :category "Renderer"
+  :specialization ("Default")
+  :save t
+  :runtime-modifiable t)
+
 (defswitchable "fsr_sharpening_slider" :type "int"
   :text "RCAS Sharpness:"
   :tooltip "Strength of RCAS (AMD's contrast-adaptive sharpening) on the upscaler used in place of a game's DLSS (AMD FSR 3.1); 0% turns it off.
@@ -550,7 +574,7 @@ Also controls the aspect ratio of captured screenshots."
   :tooltip "The anti-aliasing method to use.
 SMAA offers the best quality.
 FXAA can produce a more stable picture in lower resolutions."
-  :default (enum "Fxaa")
+  :default (enum "None")
   :category "Renderer"
   :specialization ("Default")
   :save t
@@ -1538,6 +1562,15 @@ Setting to Handheld can help improve performance for low end systems."
   :paired nil
   :restart "None")
 
+(defsetting "mcp_address" :type "std::string"
+  :default (cxx "\"127.0.0.1\"")
+  :category "Debugging"
+  :specialization ("Default")
+  :save t
+  :runtime-modifiable nil
+  :paired nil
+  :restart "None")
+
 (defsetting "mcp_allow_writes" :type "bool"
   :default nil
   :category "Debugging"
@@ -1555,6 +1588,10 @@ Setting to Handheld can help improve performance for low end systems."
   :runtime-modifiable nil
   :paired nil
   :restart "None")
+
+(defsetting "mcp_debug_server_bind_address" :type "std::string"
+  :default (cxx "\"127.0.0.1\"")
+  :category "Debugging")
 
 (defsetting "mcp_debug_server" :type "bool"
   :default nil
@@ -1845,6 +1882,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_GUI_SS_TEST" :type string :category Automation)
 (defswitch "EDEN_NX2_HAZARD" :type toggle :category System :default "0")
 (defswitch "EDEN_NX2_HIDE_WINDOW" :type toggle :category Automation :default "0")
+(defswitch "EDEN_NX2_HOSTTIMING_STATS" :type toggle :category Diagnostics :default "0")
 (defswitch "EDEN_NX2_HOST_IMPORT" :type toggle :category System)
 (defswitch "EDEN_NX2_IDLE_SPIN_US" :type integer :category Cpu)
 (defswitch "EDEN_NX2_INDIRECT_BARRIER" :type toggle :category System :default "1")
@@ -1855,9 +1893,12 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_IPC_MIN_US" :type integer :category System)
 (defswitch "EDEN_NX2_IPC_SUMMARY" :type presence :category System)
 (defswitch "EDEN_NX2_IPC_TRACE" :type presence :category Diagnostics)
+(defswitch "EDEN_NX2_JIT_AHEAD" :type toggle :category Cpu :default "1")
+(defswitch "EDEN_NX2_JIT_JOURNAL_DIR" :type path :category Diagnostics)
 (defswitch "EDEN_NX2_KEEP_ASTC" :type toggle :category Graphics :default "0")
 (defswitch "EDEN_NX2_KEY_RECORD" :type string :category Automation)
 (defswitch "EDEN_NX2_KEY_SCRIPT" :type path :category Automation)
+(defswitch "EDEN_NX2_KEY_SYNC" :type toggle :category Cpu)
 (defswitch "EDEN_NX2_LAB" :type string :category Automation)
 (defswitch "EDEN_NX2_LAB_PYTHON" :type string :category Automation)
 (defswitch "EDEN_NX2_LAB_SCRIPT" :type path :category Automation)
@@ -1888,10 +1929,13 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_NO_MESH" :type presence :category Shaders)
 (defswitch "EDEN_NX2_NO_MESH_FILE" :type path :category Shaders)
 (defswitch "EDEN_NX2_NO_REACTIVE" :type toggle :category System :default "0")
+(defswitch "EDEN_NX2_NO_SEPARATE_ARRAYS" :type toggle :category Graphics :default "0")
 (defswitch "EDEN_NX2_NO_TRANSLATION_CACHE" :type presence :category Shaders)
 (defswitch "EDEN_NX2_NVN_AREA_MINIFICATION" :type toggle :category Graphics :default "1")
 (defswitch "EDEN_NX2_NVN_ASTC_STANDIN" :type string :category Graphics)
 (defswitch "EDEN_NX2_NVN_ASTC_VERIFY" :type toggle :category Diagnostics :default "0")
+(defswitch "EDEN_NX2_NVN_ASYNC_RELEASE" :type toggle :category Graphics :default "1")
+(defswitch "EDEN_NX2_NVN_ASYNC_SUBMIT" :type toggle :category Graphics :default "1")
 (defswitch "EDEN_NX2_NVN_BC7_QUALITY" :type string :category Graphics)
 (defswitch "EDEN_NX2_NVN_BC_REFINE" :type string :category Graphics)
 (defswitch "EDEN_NX2_NVN_BINDLESS_PRIME_MB" :type integer :category Graphics)
@@ -1919,8 +1963,10 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_NVN_DUMP_THUMB" :type integer :category Diagnostics :default "0")
 (defswitch "EDEN_NX2_NVN_DUMP_WIDTH" :type integer :category Diagnostics :default "0")
 (defswitch "EDEN_NX2_NVN_EARLY_FIRST_US" :type integer :category Graphics :default "300")
+(defswitch "EDEN_NX2_NVN_EARLY_IDLE_US" :type integer :category Graphics)
 (defswitch "EDEN_NX2_NVN_EARLY_PASS_US" :type integer :category Graphics :default "4000")
 (defswitch "EDEN_NX2_NVN_EARLY_SUBMIT_US" :type integer :category Graphics :default "1500")
+(defswitch "EDEN_NX2_NVN_EXPAND_HELPERS" :type integer :category System)
 (defswitch "EDEN_NX2_NVN_FACE" :type integer :category Graphics :default "0")
 (defswitch "EDEN_NX2_NVN_FEEDBACK_LOG" :type toggle :category Diagnostics :default "0")
 (defswitch "EDEN_NX2_NVN_FLIP_VIEWPORT" :type toggle :category Graphics :default "0")
@@ -1981,6 +2027,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_NVN_VTXCOV_DIAG" :type toggle :category Diagnostics :default "0")
 (defswitch "EDEN_NX2_NVN_WATCH" :type string :category Diagnostics)
 (defswitch "EDEN_NX2_NVN_WB_MONITOR" :type toggle :category Graphics :default "0")
+(defswitch "EDEN_NX2_OLD_ONE_TIME" :type toggle :category Graphics :default "0")
 (defswitch "EDEN_NX2_OOT_AA" :type toggle :category System)
 (defswitch "EDEN_NX2_PARALLEL_STAGES" :type toggle :category System :default "1")
 (defswitch "EDEN_NX2_PARK_SPLIT_METHODS" :type presence :category Diagnostics)
@@ -1998,6 +2045,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_PHOTO_UPSCALE" :type toggle :category Graphics :default "1")
 (defswitch "EDEN_NX2_PIPELINE_BUDGET" :type toggle :category Shaders :default "1")
 (defswitch "EDEN_NX2_PIPELINE_DIFF" :type presence :category Shaders)
+(defswitch "EDEN_NX2_PIPELINE_WORKERS" :type integer :category Shaders)
 (defswitch "EDEN_NX2_PREFLUSH" :type toggle :category System)
 (defswitch "EDEN_NX2_PRELOAD_ALL_PIPELINES" :type toggle :category Shaders :default "0")
 (defswitch "EDEN_NX2_PRESENT_QUEUE" :type toggle :category System)
@@ -2014,6 +2062,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_REG_TAP" :type string :category System)
 (defswitch "EDEN_NX2_REJECT" :type string :category Diagnostics)
 (defswitch "EDEN_NX2_REJECT_HASH" :type string :category Diagnostics)
+(defswitch "EDEN_NX2_REPLAY_CORE" :type toggle :category System :default "1")
 (defswitch "EDEN_NX2_REPLAY_STATS" :type toggle :category Diagnostics :default "0")
 (defswitch "EDEN_NX2_REQUESTS" :type toggle :category Automation :default "1")
 (defswitch "EDEN_NX2_RESETFIX" :type toggle :category Shaders)
@@ -2062,6 +2111,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_SUBMIT_WAITED_DRAWS" :type integer :category Graphics :default "64")
 (defswitch "EDEN_NX2_SVC_TRACE" :type integer :category Diagnostics)
 (defswitch "EDEN_NX2_SWAP_INTERVAL" :type integer :category System)
+(defswitch "EDEN_NX2_TC_BURST_RESERVE_MIB" :type integer :category Graphics)
 (defswitch "EDEN_NX2_TC_CRITICAL_MIB" :type string :category Graphics)
 (defswitch "EDEN_NX2_TC_DETAILS" :type toggle :category Graphics :default "0")
 (defswitch "EDEN_NX2_TC_EXPECTED_MIB" :type string :category Graphics)
@@ -2089,6 +2139,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_TRANSLATION_THREADS" :type integer :category Shaders)
 (defswitch "EDEN_NX2_TRIM_DRAW_COMMANDS" :type toggle :category Graphics)
 (defswitch "EDEN_NX2_TRY_ATOMIC_RESERVE" :type toggle :category Graphics)
+(defswitch "EDEN_NX2_TRY_BACK_COMPRESSIBLE" :type presence :category Graphics)
 (defswitch "EDEN_NX2_TRY_BARRIER_MERGE" :type integer :category Graphics :default "0")
 (defswitch "EDEN_NX2_TRY_COMPUTE_STORAGE64" :type toggle :category Graphics)
 (defswitch "EDEN_NX2_TRY_DIRECT_UNUSED_ATOMICS" :type toggle :category Graphics)

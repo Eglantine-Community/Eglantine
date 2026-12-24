@@ -109,12 +109,16 @@ class ConfigureDebugTab : public ConfigurationShared::QmlTab {
     Q_PROPERTY(bool resetRenHdrumEnabled READ resetRenHdrumEnabled
                    NOTIFY resetRenHdrumEnabledChanged)
     Q_PROPERTY(bool mcpEnabled READ mcpEnabled WRITE setMcpEnabled NOTIFY mcpEnabledChanged)
+    Q_PROPERTY(QString mcpBindAddress READ mcpBindAddress WRITE setMcpBindAddress
+                   NOTIFY mcpBindAddressChanged)
     Q_PROPERTY(int mcpPort READ mcpPort WRITE setMcpPort NOTIFY mcpPortChanged)
     Q_PROPERTY(bool mcpAllowWrites READ mcpAllowWrites WRITE setMcpAllowWrites
                    NOTIFY mcpAllowWritesChanged)
     Q_PROPERTY(QString mcpToken READ mcpToken WRITE setMcpToken NOTIFY mcpTokenChanged)
     Q_PROPERTY(bool mcpDebugServer READ mcpDebugServer WRITE setMcpDebugServer
                    NOTIFY mcpDebugServerChanged)
+    Q_PROPERTY(QString mcpDebugServerBindAddress READ mcpDebugServerBindAddress
+                   WRITE setMcpDebugServerBindAddress NOTIFY mcpDebugServerBindAddressChanged)
     Q_PROPERTY(int mcpDebugServerPort READ mcpDebugServerPort WRITE setMcpDebugServerPort
                    NOTIFY mcpDebugServerPortChanged)
 
@@ -186,6 +190,10 @@ public:
         return mcp_enabled_;
     }
     void setMcpEnabled(bool enabled);
+    [[nodiscard]] QString mcpBindAddress() const {
+        return mcp_bind_address_;
+    }
+    void setMcpBindAddress(const QString& address);
     [[nodiscard]] int mcpPort() const {
         return mcp_port_;
     }
@@ -202,6 +210,10 @@ public:
         return mcp_debug_server_;
     }
     void setMcpDebugServer(bool enabled);
+    [[nodiscard]] QString mcpDebugServerBindAddress() const {
+        return mcp_debug_server_bind_address_;
+    }
+    void setMcpDebugServerBindAddress(const QString& address);
     [[nodiscard]] int mcpDebugServerPort() const {
         return mcp_debug_server_port_;
     }
@@ -221,10 +233,12 @@ signals:
     void gdbPortChanged();
     void resetRenHdrumEnabledChanged();
     void mcpEnabledChanged();
+    void mcpBindAddressChanged();
     void mcpPortChanged();
     void mcpAllowWritesChanged();
     void mcpTokenChanged();
     void mcpDebugServerChanged();
+    void mcpDebugServerBindAddressChanged();
     void mcpDebugServerPortChanged();
 
 private:
@@ -251,9 +265,11 @@ private:
     bool show_reset_renhdrum_{};
     bool reset_renhdrum_enabled_{};
     bool mcp_enabled_{};
+    QString mcp_bind_address_;
     int mcp_port_{};
     bool mcp_allow_writes_{};
     QString mcp_token_;
     bool mcp_debug_server_{};
+    QString mcp_debug_server_bind_address_;
     int mcp_debug_server_port_{};
 };

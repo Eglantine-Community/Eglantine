@@ -18,7 +18,9 @@
 #include "core/core_timing.h"
 #include "core/debugger/debugger.h"
 #include "core/debugger/det_log.h"
+#include "core/debugger/trace_hooks.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
@@ -26,6 +28,7 @@
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
 #include "core/savestate/enabled.h"
+#include "video_core/nx2_spikes.h"
 
 namespace Kernel {
 
@@ -154,6 +157,31 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                     return;
                 }
             }
+            if (svc == static_cast<u32>(Svc::SvcId::SleepThread) && process->Is64Bit()) {
+                static const bool svc_trace = std::getenv("EDEN_NX2_SVC_TRACE") != nullptr;
+                if (!svc_trace && !system.DebuggerEnabled() && !Core::SaveState::Enabled() &&
+                    !Core::Det::Enabled() && !VideoCommon::Nx2Spikes::Counting() &&
+                    Core::Trace::g_svc_hook.load(std::memory_order_relaxed) == nullptr) {
+                    const s64 ns = static_cast<s64>(interface->GetSvcArgument(0));
+                    if (ns <= 0) {
+                        thread->SetEnteredKernel();
+                        switch (static_cast<Svc::YieldType>(ns)) {
+                        case Svc::YieldType::WithoutCoreMigration:
+                            KScheduler::YieldWithoutCoreMigration(kernel);
+                            break;
+                        case Svc::YieldType::WithCoreMigration:
+                            KScheduler::YieldWithCoreMigration(kernel);
+                            break;
+                        case Svc::YieldType::ToAnyThread:
+                            KScheduler::YieldToAnyThread(kernel);
+                            break;
+                        default:
+                            break;
+                        }
+                        return;
+                    }
+                }
+            }
             Svc::Call(system, svc);
             return;
         }
@@ -237,14 +265,22 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         }
 #endif
     }
+    if (KProcess* const process = kernel.ApplicationProcess()) {
+        while (!m_is_interrupted.load(std::memory_order_acquire) &&
+               process->CompileAhead(m_core_index)) {
+        }
+    }
     const auto spin = std::chrono::microseconds{spin_us};
     if (spin.count() > 0) {
         static constexpr bool idle_pause = true;
         const KProcess* process = kernel.ApplicationProcess();
         const bool pause = idle_pause && process != nullptr && process->IsSwitch2();
         const auto deadline = std::chrono::steady_clock::now() + spin;
-        while (!m_is_interrupted.load(std::memory_order_acquire) &&
-               std::chrono::steady_clock::now() < deadline) {
+        u32 spins = 0;
+        while (!m_is_interrupted.load(std::memory_order_acquire)) {
+            if ((spins++ & 31) == 0 && std::chrono::steady_clock::now() >= deadline) {
+                break;
+            }
             if (pause) {
                 Common::CpuRelax();
             } else {
@@ -253,7 +289,9 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         }
     }
     std::unique_lock lk{m_guard};
+    m_is_sleeping_on_cv = true;
     m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(); });
+    m_is_sleeping_on_cv = false;
 }
 
 bool PhysicalCore::IsInterrupted() const {
@@ -261,20 +299,24 @@ bool PhysicalCore::IsInterrupted() const {
 }
 
 void PhysicalCore::Interrupt() {
-    std::scoped_lock lk{m_guard};
+    bool notify = false;
+    {
+        std::scoped_lock lk{m_guard};
 
-    auto* arm_interface = m_arm_interface;
-    auto* thread = m_current_thread;
+        auto* arm_interface = m_arm_interface;
+        auto* thread = m_current_thread;
 
-    m_is_interrupted = true;
+        m_is_interrupted = true;
+        notify = m_is_sleeping_on_cv;
 
-    m_on_interrupt.notify_one();
-
-    if (arm_interface == nullptr) {
-        return;
+        if (arm_interface != nullptr) {
+            arm_interface->SignalInterrupt(thread);
+        }
     }
 
-    arm_interface->SignalInterrupt(thread);
+    if (notify) {
+        m_on_interrupt.notify_one();
+    }
 }
 
 void PhysicalCore::ClearInterrupt() {

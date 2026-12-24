@@ -4,9 +4,10 @@
 
 - Shows automatically on a fresh configuration (no `qt-config.ini`) and stores completion in `quickstart_completed` under `[UI]` / `[UIGeneral]` in `qt-config.ini`.
 - Reopens from **Help → Quick Start...** while no game is running.
-- Pages: Welcome, Import data, Quick settings, Games, Controllers, All set.
+- Pages: Welcome, Import data, Quick settings, Games, Controllers, Firmware & keys, All set.
 - Imports from Eden, Lichii, Yuzu, Sudachi, Suyu and Citron using Copy, Move or Share folder, with optional shader-cache clearing.
 - Applies theme, language, graphics path, console mode, profile name, game folders and Player 1 controller choice.
+- Offers optional decryption keys and firmware installs; installing keys rescans game folders.
 - Previews theme changes and restores the original theme on Skip, Escape or window close.
 - Lists discovered games from the live game list model and refreshes while the scan runs.
 - Blocks navigation and closing while an import worker is running, then updates all pages from the imported settings.
@@ -47,4 +48,5 @@ Evidence in `EGLANTINE_UI_EVIDENCE_DIR`: `quickstart-welcome.png`, `quickstart-i
 - The theme preview changes real `UISettings::values.theme` and calls `UpdateUITheme()`; `QuickStartDialog::reject()` restores the preview base theme through `QuickStartModel::skip()`.
 - Import completion is reported on the main thread after `ReloadAfterImport()`; the dialog ignores close and Escape while `QuickStartModel::importing()` is true.
 - `QtConfig::ReloadAllValues()` clears list-like UI settings before reading, otherwise imported game folders, favorites, shortcuts and skipped prompts accumulate.
-- Keys and firmware are intentionally not required or presented as a setup step.
+- The Firmware & keys page is optional and never required to finish; Switch 2 games do not need keys or firmware. Installing keys refreshes the games list.
+- Documentation screenshots live in `docs/user/images/first-run/` and are embedded in `docs/user/FirstRun.mdx`; update them when the Quick Start pages change.
