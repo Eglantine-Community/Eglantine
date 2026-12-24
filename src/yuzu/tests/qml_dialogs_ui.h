@@ -23,4 +23,5 @@ private slots:
     void installDialogReturnsCheckedFiles();
     void checklistReturnsTicks();
     void iconCropKeepsSquareInside();
+    void modSelectReturnsCheckedMods();
 };

@@ -147,6 +147,7 @@ add_executable(yuzu
     qml/LimitableInput.qml
     qml/SequenceDialog.qml
     qml/MessageBox.qml
+    qml/ModSelect.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
     qml/SettingsSlider.qml
@@ -336,7 +337,7 @@ add_executable(yuzu
 
     configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp configuration/system/new_user_dialog.ui
     configuration/system/profile_avatar_dialog.h configuration/system/profile_avatar_dialog.cpp
-    configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp configuration/addon/mod_select_dialog.ui
+    configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp
 
     render/game_overlay_surface.h
     render/performance_overlay.h render/performance_overlay.cpp
@@ -698,6 +699,8 @@ if (YUZU_QT_UI_TESTS)
         about_dialog.h
         checklist_dialog.cpp
         checklist_dialog.h
+        configuration/addon/mod_select_dialog.cpp
+        configuration/addon/mod_select_dialog.h
         deps_dialog.cpp
         deps_dialog.h
         install_dialog.cpp

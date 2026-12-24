@@ -19,6 +19,7 @@
 #include "yuzu/configuration/configure_mouse_panning.h"
 #include "yuzu/configuration/configure_tas.h"
 #include "yuzu/configuration/configure_touchscreen_advanced.h"
+#include "yuzu/configuration/addon/mod_select_dialog.h"
 #include "yuzu/deps_dialog.h"
 #include "yuzu/ryujinx_dialog.h"
 #include "yuzu/checklist_dialog.h"
@@ -341,6 +342,29 @@ void QmlDialogsUiTest::iconCropKeepsSquareInside() {
     dialog.centerAt(0, 0);
     QCOMPARE(dialog.Selection(), QRect(0, 0, 100, 100));
     SaveScreenshot(&dialog, QStringLiteral("icon-crop.png"));
+}
+
+void QmlDialogsUiTest::modSelectReturnsCheckedMods() {
+    const QStringList mods{QStringLiteral("/mods/zeta"), QStringLiteral("/mods/Alpha"),
+                           QStringLiteral("/mods/beta")};
+    ModSelectDialog dialog{mods, nullptr};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Import Mods"));
+    const QVariantList listed = dialog.mods();
+    QCOMPARE(listed.size(), 3);
+    QCOMPARE(listed[0].toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Alpha"));
+    QCOMPARE(listed[2].toMap().value(QStringLiteral("name")).toString(), QStringLiteral("zeta"));
+    QVERIFY(dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("modCheck1")));
+    SaveScreenshot(&dialog, QStringLiteral("mod-select.png"));
+
+    dialog.setChecked(1, false);
+    QSignalSpy spy{&dialog, &ModSelectDialog::modsSelected};
+    QMetaObject::invokeMethod(&dialog, "accept");
+    QCOMPARE(spy.count(), 1);
+    const QStringList selected = spy.at(0).at(0).toStringList();
+    QCOMPARE(selected, (QStringList{QStringLiteral("/mods/Alpha"), QStringLiteral("/mods/zeta")}));
 }
 
 int main(int argc, char** argv) {
