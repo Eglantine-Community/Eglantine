@@ -76,9 +76,13 @@ and enforces its length limits, that the install dialog and the NX checklist
 return only checked entries, that the icon crop square stays inside the
 image when moved, zoomed or recentred, and that the mod import dialog lists
 the mods by name and returns only the ticked ones. For the QML message box
-(`QmlMessageDialog`) it checks that a chosen button is reported, that Escape
-picks the cancel button, and that the password prompt shows a masked field and
-returns what was typed. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png`,
+(`QmlMessageDialog`, used by the multiplayer errors, warnings and prompts) it
+checks that a chosen button is reported, that Escape picks the cancel button,
+and that the password prompt shows a masked field and returns what was typed.
+For the public room browser model (`LobbyRoomModel`) it checks the default
+sort by game, sorting by players in both directions, the player count text
+and colour, the member lines, and the Hide Empty, Hide Full, search and Games
+I Own filters. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png`,
 `dependencies.png`, `ryujinx-link.png`, `set-play-time.png`,
 `touchscreen-advanced.png`, `tas.png`, `mouse-panning.png`, `sequence.png`,
 `limitable-input.png`, `install-files.png`, `checklist.png`,

@@ -94,7 +94,6 @@
 #include "configuration/configure_per_game.h"
 #include "configuration/configure_tas.h"
 
-#include "util/clickable_label.h"
 #include "util/controller_navigation.h"
 #include "util/overlay_dialog.h"
 #include "util/title_bar.h"
@@ -1857,7 +1856,6 @@ void MainWindow::InitializeWidgets() {
     multiplayer_state = new MultiplayerState(this, game_list->GetModel(), ui->action_Leave_Room,
                                              ui->action_Show_Room, ui->multiplayer_status_text,
                                              ui->multiplayer_status_icon, *QtCommon::system);
-    multiplayer_state->setVisible(false);
 
     message_label = ui->message_label;
     shader_building_label = ui->shader_building_label;

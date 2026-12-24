@@ -86,10 +86,24 @@ Item {
         border.color: !root.enabled ? theme.midlight
                                     : (root.hovered || popup.visible ? theme.highlight : theme.mid)
 
-        Text {
+        Image {
+            id: currentIcon
             anchors.left: parent.left
-            anchors.right: arrow.left
             anchors.leftMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            width: source.toString().length > 0 ? 16 : 0
+            height: 16
+            source: root.currentIndex >= 0 && root.currentIndex < root.options.length
+                    && root.options[root.currentIndex].icon
+                    ? root.options[root.currentIndex].icon : ""
+            sourceSize.width: 16
+            sourceSize.height: 16
+        }
+
+        Text {
+            anchors.left: currentIcon.right
+            anchors.right: arrow.left
+            anchors.leftMargin: currentIcon.width > 0 ? 6 : 0
             anchors.rightMargin: 4
             anchors.verticalCenter: parent.verticalCenter
             text: root.displayText
@@ -171,10 +185,22 @@ Item {
                            : (index === root.highlightedIndex || optionMouse.containsMouse
                               ? theme.alternateBase : "transparent")
 
-                Text {
+                Image {
+                    id: optionIcon
                     anchors.left: parent.left
-                    anchors.right: parent.right
                     anchors.leftMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: source.toString().length > 0 ? 16 : 0
+                    height: 16
+                    source: optionRow.modelData.icon ? optionRow.modelData.icon : ""
+                    sourceSize.width: 16
+                    sourceSize.height: 16
+                }
+
+                Text {
+                    anchors.left: optionIcon.right
+                    anchors.right: parent.right
+                    anchors.leftMargin: optionIcon.width > 0 ? 6 : 0
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
                     text: optionRow.modelData.text

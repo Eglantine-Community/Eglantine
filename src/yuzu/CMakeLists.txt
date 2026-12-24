@@ -186,6 +186,12 @@ add_executable(yuzu
     qml/AmiiboSettings.qml
     qml/ProfileSelect.qml
     qml/MessageDialog.qml
+    qml/Lobby.qml
+    qml/HostRoom.qml
+    qml/DirectConnect.qml
+    qml/ClientRoom.qml
+    qml/ChatRoomView.qml
+    qml/ModerationDialog.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
     configuration/configure_input.cpp
@@ -268,25 +274,22 @@ add_executable(yuzu
 
     multiplayer/chat_room.cpp
     multiplayer/chat_room.h
-    multiplayer/chat_room.ui
     multiplayer/client_room.h
     multiplayer/client_room.cpp
-    multiplayer/client_room.ui
     multiplayer/direct_connect.cpp
     multiplayer/direct_connect.h
-    multiplayer/direct_connect.ui
     multiplayer/host_room.cpp
     multiplayer/host_room.h
-    multiplayer/host_room.ui
     multiplayer/lobby.cpp
     multiplayer/lobby.h
-    multiplayer/lobby.ui
-    multiplayer/lobby_p.h
+    multiplayer/lobby_model.cpp
+    multiplayer/lobby_model.h
     multiplayer/message.cpp
     multiplayer/message.h
     multiplayer/moderation_dialog.cpp
     multiplayer/moderation_dialog.h
-    multiplayer/moderation_dialog.ui
+    multiplayer/multiplayer_common.cpp
+    multiplayer/multiplayer_common.h
     multiplayer/state.cpp
     multiplayer/state.h
     multiplayer/validation.h
@@ -295,8 +298,6 @@ add_executable(yuzu
     startup_checks.h
     set_play_time_dialog.cpp
     set_play_time_dialog.h
-    util/clickable_label.cpp
-    util/clickable_label.h
     util/controller_navigation.cpp
     util/controller_navigation.h
     util/image_store_provider.cpp
@@ -738,6 +739,10 @@ if (YUZU_QT_UI_TESTS)
         configuration/configure_touchscreen_advanced.h
         configuration/settings_theme.cpp
         configuration/settings_theme.h
+        multiplayer/lobby_model.cpp
+        multiplayer/lobby_model.h
+        multiplayer/multiplayer_common.cpp
+        multiplayer/multiplayer_common.h
         set_play_time_dialog.cpp
         set_play_time_dialog.h
         util/image_store_provider.cpp

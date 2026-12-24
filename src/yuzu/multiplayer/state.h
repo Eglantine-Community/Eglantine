@@ -8,11 +8,15 @@
 
 #pragma once
 
-#include <QWidget>
+#include <memory>
+#include <QObject>
+#include <QPointer>
 #include "network/announce_multiplayer_session.h"
 #include "network/network.h"
 
+class QAction;
 class QStandardItemModel;
+class QWidget;
 class Lobby;
 class HostRoomWindow;
 class ClientRoomWindow;
@@ -23,8 +27,8 @@ namespace Core {
 class System;
 }
 
-class MultiplayerState : public QWidget {
-    Q_OBJECT;
+class MultiplayerState : public QObject {
+    Q_OBJECT
 
 public:
     enum class NotificationStatus {
@@ -83,6 +87,7 @@ signals:
     void RequestProfileConfiguration();
 
 private:
+    QPointer<QWidget> parent_window;
     Lobby* lobby = nullptr;
     HostRoomWindow* host_room = nullptr;
     ClientRoomWindow* client_room = nullptr;

@@ -9,8 +9,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QIcon>
-#include <QMessageBox>
 #include <QStandardItemModel>
+#include <QWidget>
 #include "common/announce_multiplayer_room.h"
 #include "common/logging.h"
 #include "core/core.h"
@@ -23,13 +23,14 @@
 #include "yuzu/multiplayer/lobby.h"
 #include "yuzu/multiplayer/message.h"
 #include "yuzu/multiplayer/state.h"
+#include "yuzu/util/qml_message_dialog.h"
 #include "yuzu/util/qml_status_bar.h"
 
 MultiplayerState::MultiplayerState(QWidget* parent, QStandardItemModel* game_list_model_,
                                    QAction* leave_room_, QAction* show_room_,
                                    StatusItem* status_text_, StatusItem* status_icon_,
                                    Core::System& system_)
-    : QWidget(parent), status_icon(status_icon_), status_text(status_text_),
+    : QObject(parent), parent_window(parent), status_icon(status_icon_), status_text(status_text_),
       game_list_model(game_list_model_), leave_room(leave_room_), show_room(show_room_),
       system{system_} {
     if (auto member = Network::GetRoomMember().lock()) {
@@ -54,7 +55,7 @@ MultiplayerState::MultiplayerState(QWidget* parent, QStandardItemModel* game_lis
     connect(status_icon, &StatusItem::clicked, this, &MultiplayerState::OnOpenNetworkRoom);
 
     connect(static_cast<QApplication*>(QApplication::instance()), &QApplication::focusChanged, this,
-            [this](QWidget* , QWidget* now) {
+            [this](QWidget*, QWidget* now) {
                 if (client_room && client_room->isAncestorOf(now)) {
                     HideNotification();
                 }
@@ -165,54 +166,16 @@ void MultiplayerState::OnNetworkStateChanged(const Network::RoomMember::State& s
 
 void MultiplayerState::OnNetworkError(const Network::RoomMember::Error& error) {
     LOG_DEBUG(Frontend, "Network Error: {}", Network::GetErrorStr(error));
-    switch (error) {
-    case Network::RoomMember::Error::LostConnection:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::LOST_CONNECTION);
-        break;
-    case Network::RoomMember::Error::HostKicked:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::HOST_KICKED);
-        break;
-    case Network::RoomMember::Error::CouldNotConnect:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::UNABLE_TO_CONNECT);
-        break;
-    case Network::RoomMember::Error::NameCollision:
-        NetworkMessage::ErrorManager::ShowError(
-            NetworkMessage::ErrorManager::USERNAME_NOT_VALID_SERVER);
-        break;
-    case Network::RoomMember::Error::IpCollision:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::IP_COLLISION);
-        break;
-    case Network::RoomMember::Error::RoomIsFull:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::ROOM_IS_FULL);
-        break;
-    case Network::RoomMember::Error::WrongPassword:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::WRONG_PASSWORD);
-        break;
-    case Network::RoomMember::Error::WrongVersion:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::WRONG_VERSION);
-        break;
-    case Network::RoomMember::Error::HostBanned:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::HOST_BANNED);
-        break;
-    case Network::RoomMember::Error::UnknownError:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::UNABLE_TO_CONNECT);
-        break;
-    case Network::RoomMember::Error::PermissionDenied:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::PERMISSION_DENIED);
-        break;
-    case Network::RoomMember::Error::NoSuchUser:
-        NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::NO_SUCH_USER);
-        break;
-    }
+    NetworkMessage::ErrorManager::ShowError(NetworkMessage::ErrorManager::ForRoomError(error));
 }
 
 void MultiplayerState::OnAnnounceFailed(const WebService::WebResult& result) {
     announce_multiplayer_session->Stop();
-    QMessageBox::warning(this, tr("Error"),
-                         tr("Failed to update the room information. Please check your Internet "
-                            "connection and try hosting the room again.\nDebug Message: ") +
-                             QString::fromStdString(result.result_string),
-                         QMessageBox::Ok);
+    QmlMessageDialog::Warning(parent_window, tr("Error"),
+                              tr("Failed to update the room information. Please check your "
+                                 "Internet connection and try hosting the room again.\nDebug "
+                                 "Message: ") +
+                                  QString::fromStdString(result.result_string));
 }
 
 void MultiplayerState::OnSaveConfig() {
@@ -234,15 +197,19 @@ void MultiplayerState::UpdateThemedIcons() {
         client_room->UpdateIconDisplay();
 }
 
-static void BringWidgetToFront(QWidget* widget) {
+namespace {
+
+void BringWidgetToFront(QWidget* widget) {
     widget->show();
     widget->activateWindow();
     widget->raise();
 }
 
+}
+
 void MultiplayerState::OnViewLobby() {
     if (lobby == nullptr) {
-        lobby = new Lobby(this, game_list_model, announce_multiplayer_session, system);
+        lobby = new Lobby(parent_window, game_list_model, announce_multiplayer_session, system);
         connect(lobby, &Lobby::SaveConfig, this, &MultiplayerState::OnSaveConfig);
         connect(lobby, &Lobby::RequestProfileConfiguration, this,
                 &MultiplayerState::RequestProfileConfiguration);
@@ -253,7 +220,8 @@ void MultiplayerState::OnViewLobby() {
 
 void MultiplayerState::OnCreateRoom() {
     if (host_room == nullptr) {
-        host_room = new HostRoomWindow(this, game_list_model, announce_multiplayer_session, system);
+        host_room = new HostRoomWindow(parent_window, *this, game_list_model,
+                                       announce_multiplayer_session, system);
         connect(host_room, &HostRoomWindow::SaveConfig, this, &MultiplayerState::OnSaveConfig);
         connect(host_room, &HostRoomWindow::RequestProfileConfiguration, this,
                 &MultiplayerState::RequestProfileConfiguration);
@@ -300,7 +268,7 @@ void MultiplayerState::OnOpenNetworkRoom() {
     if (auto member = Network::GetRoomMember().lock()) {
         if (member->IsConnected()) {
             if (client_room == nullptr) {
-                client_room = new ClientRoomWindow(this);
+                client_room = new ClientRoomWindow(parent_window, *this);
                 connect(client_room, &ClientRoomWindow::ShowNotification, this,
                         &MultiplayerState::ShowNotification);
             }
@@ -313,7 +281,7 @@ void MultiplayerState::OnOpenNetworkRoom() {
 
 void MultiplayerState::OnDirectConnectToRoom() {
     if (direct_connect == nullptr) {
-        direct_connect = new DirectConnectWindow(system, this);
+        direct_connect = new DirectConnectWindow(system, parent_window);
         connect(direct_connect, &DirectConnectWindow::SaveConfig, this,
                 &MultiplayerState::OnSaveConfig);
         connect(direct_connect, &DirectConnectWindow::RequestProfileConfiguration, this,

@@ -59,6 +59,12 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/software_keyboard.py"
     "${DECLARATIVE_GENERATED_DIR}/yuzu/applets/software_keyboard.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/yuzu/applets/software_keyboard.lisp")
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/network_messages.py"
+    "${PROJECT_SOURCE_DIR}/src/yuzu/multiplayer/network_messages.lisp"
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/multiplayer/network_messages.h.inc"
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/multiplayer/network_messages.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/yuzu/multiplayer/network_messages.lisp")
 set(DECLARATIVE_QT_TRANSLATION_SOURCES
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/settings_translations.inc"
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/uisettings_translations.inc"
@@ -66,7 +72,8 @@ set(DECLARATIVE_QT_TRANSLATION_SOURCES
     "${DECLARATIVE_GENERATED_DIR}/yuzu/configuration/input_buttons.inc"
     "${DECLARATIVE_GENERATED_DIR}/yuzu/main_window_ui.inc"
     "${DECLARATIVE_GENERATED_DIR}/yuzu/configuration/settings_pages.inc"
-    "${DECLARATIVE_GENERATED_DIR}/yuzu/applets/software_keyboard.inc")
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/applets/software_keyboard.inc"
+    "${DECLARATIVE_GENERATED_DIR}/yuzu/multiplayer/network_messages.inc")
 generate_settings(src/android/app/src/main/jni/android_settings.lisp android_settings_values.inc)
 
 AddJsonPackage(NAME xspe DOWNLOAD_ONLY)

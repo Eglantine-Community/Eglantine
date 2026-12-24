@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <filesystem>
+#include <string>
 #include <QApplication>
+#include <QColor>
 #include <QDir>
 #include <QQuickItem>
 #include <QQuickWidget>
@@ -21,6 +23,7 @@
 #include "yuzu/configuration/configure_touchscreen_advanced.h"
 #include "yuzu/configuration/addon/mod_select_dialog.h"
 #include "yuzu/deps_dialog.h"
+#include "yuzu/multiplayer/lobby_model.h"
 #include "yuzu/ryujinx_dialog.h"
 #include "yuzu/checklist_dialog.h"
 #include "yuzu/install_dialog.h"
@@ -422,6 +425,81 @@ void QmlDialogsUiTest::passwordPromptReturnsInput() {
     dialog.choose(0);
     QCOMPARE(dialog.Clicked(), 0);
     QCOMPARE(dialog.inputText(), QStringLiteral("secret"));
+}
+
+void QmlDialogsUiTest::lobbyModelFiltersAndSorts() {
+    const auto make_room = [](const char* name, const char* game, u64 id, u32 slot_count,
+                              std::size_t members, const char* host, bool password) {
+        AnnounceMultiplayerRoom::Room room;
+        room.information.name = name;
+        room.information.preferred_game.name = game;
+        room.information.preferred_game.id = id;
+        room.information.member_slots = slot_count;
+        room.information.host_username = host;
+        room.information.port = 24872;
+        room.information.description = members > 0 ? "Friendly" : "";
+        room.has_password = password;
+        room.ip = "192.0.2.1";
+        for (std::size_t i = 0; i < members; ++i) {
+            AnnounceMultiplayerRoom::Member member;
+            member.nickname = "player" + std::to_string(i);
+            member.game.name = i == 0 ? game : "";
+            room.members.push_back(member);
+        }
+        return room;
+    };
+    const AnnounceMultiplayerRoom::RoomList list{
+        make_room("Zelda night", "Zelda", 0x0100000000010000ULL, 4, 4, "alice", true),
+        make_room("Kart cup", "Kart", 0x0100000000020000ULL, 8, 2, "bob", false),
+        make_room("Empty", "Animal", 0x0100000000030000ULL, 4, 0, "carol", false),
+    };
+
+    LobbyRoomModel model;
+    model.SetRooms(LobbyRoomModel::FromRoomList(list, {}));
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(model.totalCount(), 3);
+    QCOMPARE(model.RoomAt(0)->game_name, QStringLiteral("Animal"));
+    QCOMPARE(model.RoomAt(2)->game_name, QStringLiteral("Zelda"));
+    const QModelIndex zelda = model.index(2);
+    QCOMPARE(zelda.data(LobbyRoomModel::PlayersTextRole).toString(), QStringLiteral("4 / 4"));
+    QCOMPARE(zelda.data(LobbyRoomModel::PlayersColorRole).value<QColor>(), QColor(255, 48, 32));
+    QVERIFY(zelda.data(LobbyRoomModel::HasPasswordRole).toBool());
+    QVERIFY(zelda.data(LobbyRoomModel::HasDetailsRole).toBool());
+    QVERIFY(zelda.data(LobbyRoomModel::MemberDetailsRole)
+                .toString()
+                .contains(QStringLiteral("player0 is playing Zelda")));
+    QVERIFY(zelda.data(LobbyRoomModel::MemberDetailsRole)
+                .toString()
+                .contains(QStringLiteral("player1 is not playing a game")));
+    QCOMPARE(model.index(0).data(LobbyRoomModel::PlayersColorRole).value<QColor>(),
+             QColor(128, 128, 128));
+    QVERIFY(!model.index(0).data(LobbyRoomModel::HasDetailsRole).toBool());
+
+    model.sortBy(LobbyRoomModel::Members);
+    QCOMPARE(model.RoomAt(0)->room_name, QStringLiteral("Empty"));
+    model.sortBy(LobbyRoomModel::Members);
+    QVERIFY(!model.sortAscending());
+    QCOMPARE(model.RoomAt(0)->room_name, QStringLiteral("Zelda night"));
+
+    model.SetFilterEmpty(true);
+    QCOMPARE(model.rowCount(), 2);
+    model.SetFilterFull(true);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.RoomAt(0)->host_username, QStringLiteral("bob"));
+    model.SetFilterEmpty(false);
+    model.SetFilterFull(false);
+
+    model.SetFilterSearch(QStringLiteral("CAROL"));
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.RoomAt(0)->room_name, QStringLiteral("Empty"));
+    model.SetFilterSearch({});
+
+    model.SetOwnedGames({0x0100000000020000ULL});
+    model.SetFilterOwned(true);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.RoomAt(0)->game_name, QStringLiteral("Kart"));
+    QCOMPARE(model.RoomAt(0)->ip, QStringLiteral("192.0.2.1"));
+    QCOMPARE(model.RoomAt(0)->port, static_cast<u16>(24872));
 }
 
 int main(int argc, char** argv) {
