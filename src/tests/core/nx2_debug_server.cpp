@@ -879,7 +879,7 @@ TEST_CASE("NVN draw probe dumps the next dispatches of a compute program into on
     REQUIRE(text.find("  000020..00004f: zeros (3 rows)\n") != std::string::npos);
     REQUIRE(text.find("  000050: ef be ad de") != std::string::npos);
 
-    Probe::ArmDump(sky.hash, dir, 99);
+    Probe::ArmDump(sky.hash, dir, Probe::MaxDumpCount + 1);
     REQUIRE(Probe::GetDump().count == Probe::MaxDumpCount);
     Probe::WriteDump(*second, "late\n");
     REQUIRE(Probe::GetDump().written == 0);
