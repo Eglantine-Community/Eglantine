@@ -29,9 +29,15 @@ generate_settings(src/common/settings.lisp common/settings_values.inc
 generate_settings(src/qt_common/config/uisettings.lisp qt_common/config/uisettings_values.inc
     --translations "${DECLARATIVE_GENERATED_DIR}/qt_common/config/uisettings_translations.inc"
     --scope UISettings)
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/qt_tables.py"
+    "${PROJECT_SOURCE_DIR}/src/qt_common/config/ui_tables.lisp"
+    "${DECLARATIVE_GENERATED_DIR}/qt_common/config/ui_tables.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/qt_common/config/ui_tables.lisp")
 set(DECLARATIVE_QT_TRANSLATION_SOURCES
     "${DECLARATIVE_GENERATED_DIR}/qt_common/config/settings_translations.inc"
-    "${DECLARATIVE_GENERATED_DIR}/qt_common/config/uisettings_translations.inc")
+    "${DECLARATIVE_GENERATED_DIR}/qt_common/config/uisettings_translations.inc"
+    "${DECLARATIVE_GENERATED_DIR}/qt_common/config/ui_tables.inc")
 generate_settings(src/android/app/src/main/jni/android_settings.lisp android_settings_values.inc)
 
 AddJsonPackage(NAME xspe DOWNLOAD_ONLY)

@@ -43,6 +43,11 @@ while CMake configures, through the readers in `tools/codegen/`:
   added to the inputs of the `translation` target, so `lupdate` still extracts
   every string, in the same context as before. Entries whose text is computed
   or differs per platform stay in `shared_translation.cpp`.
+- The default hotkeys and the theme list are `defhotkey` and `deftheme` forms in
+  `src/qt_common/config/ui_tables.lisp`. `tools/codegen/qt_tables.py` writes
+  `UISettings::default_hotkeys` and `UISettings::themes` with their names in
+  `QT_TRANSLATE_NOOP` (contexts `Hotkeys` and `ConfigureUi`), and the array
+  sizes follow the number of forms.
 
 Translations keep working because the generated C++ uses the same context and
 source strings as the hand-written entries it replaces.

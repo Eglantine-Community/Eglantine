@@ -70,7 +70,7 @@ struct Theme {
 
 inline constexpr char system_theme[] = "system";
 inline constexpr char default_theme[] = "system";
-extern const std::array<Theme, 5> themes;
+#include "qt_common/config/ui_tables.inc"
 const Theme& GetTheme(std::string_view id);
 QPalette MakePalette(const Theme& theme);
 
@@ -108,8 +108,6 @@ u32 GameIconSize();
 
 void SaveWindowState();
 void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig);
-
-extern const std::array<Shortcut, 36> default_hotkeys;
 
 }
 
