@@ -131,7 +131,6 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
     process_handle = process_handle_;
     applet_resource_user_id = applet_resource_user_id_;
     session_id = session_id_;
-    audio_renderer.DiscardCommands(session_id, false);
 
     sample_rate = params.sample_rate;
     sample_count = params.sample_count;
@@ -458,12 +457,13 @@ void System::Stop() {
     }
 }
 
+void System::HoldForSaveState(bool hold) {
+    audio_renderer.HoldCommands(session_id, hold);
+}
+
 Result System::ResetForSaveState() {
     std::scoped_lock l{lock};
-    audio_renderer.DiscardCommands(session_id, true);
-    if (retired_workbuffer == nullptr) {
-        retired_workbuffer = std::move(workbuffer);
-    }
+    audio_renderer.DiscardCommands(session_id);
     PoolMapper pool_mapper(process_handle, false);
     pool_mapper.Unmap(memory_pool_info);
     behavior = {};
@@ -833,12 +833,6 @@ bool System::IsActive() const {
 
 void System::SendCommandToDsp() {
     std::scoped_lock l{lock};
-
-    if (retired_workbuffer != nullptr) {
-        audio_renderer.ClearRemainCommandCount(session_id);
-        audio_renderer.DiscardCommands(session_id, false);
-        retired_workbuffer.reset();
-    }
 
     if (initialized) {
         if (active) {

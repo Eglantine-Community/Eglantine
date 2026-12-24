@@ -185,8 +185,9 @@ total; same-boot loads stop and drop post-save buffers before restoring.
 (replaying mixes through `MixInfo::Update` and adopting `Attached` memory
 pools), and `IAudioDevice` saves event signals and output volume. A same-boot
 load gives a changed `IAudioRenderer` a new, empty work buffer before it restores
-the saved state. The audio thread skips a command list made before the load, and
-the old work buffer is freed once that thread is done with it.
+the saved state. The audio thread finishes the command list it is processing and
+then waits while a state is saved or applied, so it does not write guest memory
+in between. A load drops the list that is still waiting.
 
 Video decoder sessions (`nx2:vdecsvc`) wait up to 500 ms for the decode thread
 to go idle and save client-visible queues, images, fences, and decoder

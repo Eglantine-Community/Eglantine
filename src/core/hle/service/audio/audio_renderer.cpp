@@ -206,6 +206,15 @@ bool IAudioRenderer::RestoreSaveStateSameBoot(const SaveStateBlob& blob) {
     return RestoreSaveState(blob);
 }
 
+bool IAudioRenderer::HoldForSaveState([[maybe_unused]] std::string& why) {
+    impl->GetSystem().HoldForSaveState(true);
+    return true;
+}
+
+void IAudioRenderer::ReleaseSaveStateHold() {
+    impl->GetSystem().HoldForSaveState(false);
+}
+
 Result IAudioRenderer::Start() {
     LOG_DEBUG(Service_Audio, "called");
     impl->Start();

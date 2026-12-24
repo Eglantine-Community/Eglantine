@@ -94,6 +94,7 @@ u32 AudioRenderer::Receive(Direction dir) {
 void AudioRenderer::SetCommandBuffer(s32 session_id, CpuAddr buffer, u64 size, u64 time_limit,
                                      u64 applet_resource_user_id, Kernel::KProcess* process,
                                      bool reset) noexcept {
+    std::scoped_lock lk{command_mutex};
     command_buffers[session_id].buffer = buffer;
     command_buffers[session_id].size = size;
     command_buffers[session_id].time_limit = time_limit;
@@ -103,6 +104,7 @@ void AudioRenderer::SetCommandBuffer(s32 session_id, CpuAddr buffer, u64 size, u
 }
 
 void AudioRenderer::PostDSPClearCommandBuffer() noexcept {
+    std::scoped_lock lk{command_mutex};
     for (auto& buffer : command_buffers) {
         buffer.buffer = 0;
         buffer.size = 0;
@@ -111,15 +113,39 @@ void AudioRenderer::PostDSPClearCommandBuffer() noexcept {
 }
 
 u32 AudioRenderer::GetRemainCommandCount(s32 session_id) const noexcept {
+    std::scoped_lock lk{command_mutex};
     return command_buffers[session_id].remaining_command_count;
 }
 
 void AudioRenderer::ClearRemainCommandCount(s32 session_id) noexcept {
+    std::scoped_lock lk{command_mutex};
     command_buffers[session_id].remaining_command_count = 0;
 }
 
-void AudioRenderer::DiscardCommands(s32 session_id, bool discard) noexcept {
-    discard_commands[session_id] = discard;
+void AudioRenderer::HoldCommands(s32 session_id, bool hold) {
+    {
+        std::scoped_lock lk{command_mutex};
+        held_sessions[session_id] = hold;
+    }
+    command_cv.notify_all();
+}
+
+void AudioRenderer::DiscardCommands(s32 session_id) {
+    {
+        std::scoped_lock lk{command_mutex};
+        command_buffers[session_id].buffer = 0;
+        command_buffers[session_id].size = 0;
+        command_buffers[session_id].remaining_command_count = 0;
+    }
+    command_cv.notify_all();
+}
+
+std::unique_lock<std::mutex> AudioRenderer::LockCommands(u32 index) {
+    std::unique_lock lk{command_mutex};
+    command_cv.wait(lk, [this, index] {
+        return !held_sessions[index] || command_buffers[index].buffer == 0;
+    });
+    return lk;
 }
 
 u64 AudioRenderer::GetRenderingStartTick(s32 session_id) const noexcept {
@@ -172,6 +198,7 @@ void AudioRenderer::Main(std::stop_token stop_token) {
                 auto& command_buffer{command_buffers[index]};
                 auto& command_list_processor{command_list_processors[index]};
 
+                auto lk = LockCommands(index);
                 if (command_buffer.buffer != 0) {
                     if (command_buffer.remaining_command_count == 0) {
                         command_list_processor.Initialize(system, *command_buffer.process,
@@ -197,12 +224,12 @@ void AudioRenderer::Main(std::stop_token stop_token) {
                     command_list_processor.SetProcessTimeMax(max_time);
 
                     if (index == 0) {
+                        lk.unlock();
                         streams[index]->WaitFreeSpace(stop_token);
-                    }
-
-                    if (discard_commands[index]) {
-                        command_buffer.remaining_command_count = 0;
-                        continue;
+                        lk = LockCommands(index);
+                        if (command_buffer.buffer == 0) {
+                            continue;
+                        }
                     }
 
                     {

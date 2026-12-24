@@ -108,6 +108,7 @@ public:
     bool ValidateRoutingForSaveState(std::span<const u8> data, std::string& error);
     bool RestoreRoutingForSaveState(std::span<const u8> data, std::string& error);
 
+    void HoldForSaveState(bool hold);
     Result ResetForSaveState();
 
     void SetAdoptAttachedPools(bool adopt) {
@@ -162,7 +163,6 @@ private:
     std::span<u8> performance_workbuffer{};
     AudioRendererParameterInternal init_params{};
     std::unique_ptr<u8[]> workbuffer{};
-    std::unique_ptr<u8[]> retired_workbuffer{};
     u64 workbuffer_size{};
     std::span<u8> unk_2A8{};
     u64 unk_2B0{};
