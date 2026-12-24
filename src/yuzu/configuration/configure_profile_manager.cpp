@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "yuzu/configuration/configure_profile_manager.h"
+#include "yuzu/util/qml_menu.h"
 
 #include <algorithm>
 #include <iterator>
@@ -227,7 +228,7 @@ void ConfigureProfileManager::showProfileMenu(int index, int global_x, int globa
     QMenu menu(this);
     QAction* edit = menu.addAction(tr("&Edit"));
     QAction* remove = menu.addAction(tr("&Delete"));
-    QAction* chosen = menu.exec(QPoint(global_x, global_y));
+    QAction* chosen = QmlMenu::Exec(&menu, QPoint(global_x, global_y), this);
 
     if (chosen == edit) {
         EditUser(index);

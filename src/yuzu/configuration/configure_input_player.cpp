@@ -43,6 +43,7 @@
 #include "yuzu/configuration/input_profiles.h"
 #include "yuzu/util/limitable_input_dialog.h"
 #include "yuzu/util/qml_image_item.h"
+#include "yuzu/util/qml_menu.h"
 const std::array<std::string, ConfigureInputPlayer::ANALOG_SUB_BUTTONS_NUM>
     ConfigureInputPlayer::analog_sub_buttons{{
         "up",
@@ -1255,7 +1256,7 @@ void ConfigureInputPlayer::showButtonMenu(int button_id, int global_x, int globa
             UpdateUI();
         });
     }
-    context_menu.exec(QPoint(global_x, global_y));
+    QmlMenu::Exec(&context_menu, QPoint(global_x, global_y), this);
 }
 
 void ConfigureInputPlayer::showAnalogMenu(int analog_id, int sub_button_id, int global_x,
@@ -1326,7 +1327,7 @@ void ConfigureInputPlayer::showAnalogMenu(int analog_id, int sub_button_id, int 
         }
         UpdateUI();
     });
-    context_menu.exec(QPoint(global_x, global_y));
+    QmlMenu::Exec(&context_menu, QPoint(global_x, global_y), this);
 }
 
 void ConfigureInputPlayer::showModifierMenu(int analog_id, int global_x, int global_y) {
@@ -1356,7 +1357,7 @@ void ConfigureInputPlayer::showModifierMenu(int analog_id, int global_x, int glo
         emulated_controller->SetStickParam(analog_id, param);
         UpdateUI();
     });
-    context_menu.exec(QPoint(global_x, global_y));
+    QmlMenu::Exec(&context_menu, QPoint(global_x, global_y), this);
 }
 
 void ConfigureInputPlayer::showMotionMenu(int motion_id, int global_x, int global_y) {
@@ -1382,7 +1383,7 @@ void ConfigureInputPlayer::showMotionMenu(int motion_id, int global_x, int globa
             emulated_controller->StartMotionCalibration();
         });
     }
-    context_menu.exec(QPoint(global_x, global_y));
+    QmlMenu::Exec(&context_menu, QPoint(global_x, global_y), this);
 }
 
 void ConfigureInputPlayer::setTriggerThreshold(int button_id, int value) {

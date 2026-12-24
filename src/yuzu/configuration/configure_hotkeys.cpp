@@ -27,6 +27,7 @@
 #include "hid_core/hid_core.h"
 #include "qt_common/config/uisettings.h"
 #include "yuzu/hotkeys.h"
+#include "yuzu/util/qml_menu.h"
 #include "yuzu/util/sequence_dialog/sequence_dialog.h"
 
 namespace {
@@ -446,7 +447,7 @@ void ConfigureHotkeys::showContextMenu(int group_index, int action_index, int co
     QMenu context_menu(this);
     QAction* restore_default = context_menu.addAction(tr("Restore Default"));
     QAction* clear = context_menu.addAction(tr("Clear"));
-    QAction* chosen = context_menu.exec(QPoint(global_x, global_y));
+    QAction* chosen = QmlMenu::Exec(&context_menu, QPoint(global_x, global_y), this);
 
     if (chosen == restore_default) {
         if (column == 2) {
