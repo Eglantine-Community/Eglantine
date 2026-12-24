@@ -12,7 +12,7 @@
 #include "hid_core/hid_types.h"
 #include "hid_core/resources/debug_pad.h"
 #include "hid_core/resources/keyboard.h"
-#include "hid_core/resources/mouse/mouse_types.h"
+#include "hid_core/resources/mouse.h"
 #include "hid_core/resources/npad/npad_types.h"
 #include "hid_core/resources/ring_lifo.h"
 #include "hid_core/resources/system_buttons/system_button_types.h"
