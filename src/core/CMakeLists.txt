@@ -773,6 +773,7 @@ if (HAS_NCE)
     set(CMAKE_ASM_FLAGS "${CFLAGS} -x assembler-with-cpp")
 
     target_sources(core PRIVATE
+        arm/nce/a64_asm.h
         arm/nce/a64_decode.h
         arm/nce/arm_nce_asm_definitions.h
         arm/nce/arm_nce.cpp
@@ -784,7 +785,6 @@ if (HAS_NCE)
         arm/nce/interpreter_visitor.h
         arm/nce/patcher.cpp
         arm/nce/patcher.h)
-    target_link_libraries(core PRIVATE merry::oaknut)
 
     if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
         set_property(SOURCE
@@ -810,7 +810,6 @@ if (ENABLE_SCARLETNX)
         arm/scarletnx/scarletnx_process.cpp
         arm/scarletnx/scarletnx_process.h
         arm/scarletnx/scarletnx_stack.h)
-    set_property(SOURCE hle/kernel/k_process.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
     set_property(SOURCE hle/kernel/k_process.cpp arm/scarletnx/arm_scarletnx_32.cpp
                  arm/scarletnx/arm_scarletnx_64.cpp
                  arm/scarletnx/scarletnx_process.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
@@ -818,24 +817,9 @@ if (ENABLE_SCARLETNX)
     target_link_libraries(core PRIVATE ScarletNX::recompiler)
 endif()
 
-if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITECTURE_loongarch64)
-    target_sources(core PRIVATE
-        arm/dynarmic/arm_dynarmic.h
-        arm/dynarmic/arm_dynarmic_64.cpp
-        arm/dynarmic/arm_dynarmic_64.h
-        arm/dynarmic/arm_dynarmic_32.cpp
-        arm/dynarmic/arm_dynarmic_32.h
-        arm/dynarmic/dynarmic_cp15.cpp
-        arm/dynarmic/dynarmic_cp15.h
-        arm/dynarmic/dynarmic_exclusive_monitor.cpp
-        arm/dynarmic/dynarmic_exclusive_monitor.h
-        arm/dynarmic/nvn_scalar_svc.h
-        hle/service/jit.cpp
-        hle/service/jit.h
-        hle/service/jit.h)
-    target_link_libraries(core PRIVATE dynarmic::dynarmic)
-endif()
-
+target_sources(core PRIVATE
+    hle/service/jit.cpp
+    hle/service/jit.h)
 
 if (ENABLE_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
     set_source_files_properties(hle/kernel/kernel.cpp PROPERTIES COMPILE_OPTIONS -fno-lto)

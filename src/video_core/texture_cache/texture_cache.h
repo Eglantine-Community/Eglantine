@@ -5015,7 +5015,7 @@ template <class P>
 void TextureCache<P>::ArmImageReadTraps(ImageBase& image) {
     const bool accurate = Settings::IsGPULevelHigh();
     if ((!Tegra::g_nx2_ampere.load(std::memory_order_relaxed) && !accurate &&
-         !Settings::values.use_reactive_flushing.GetValue()) ||
+         !Settings::IsReactiveFlushingEnabled()) ||
         (image.info.forced_flushed && !accurate) ||
         False(image.flags & ImageFlagBits::Tracked) ||
         True(image.flags & ImageFlagBits::Sparse) || !IsDownloadable(image)) {

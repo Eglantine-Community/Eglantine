@@ -128,7 +128,7 @@ def main():
             known |= np.isin(w & np.uint32(m), np.array(sorted(es), dtype=np.uint32))
         unk = w[~known]
         named = np.zeros(unk.shape, dtype=bool)
-        print(f"== {path}: {len(w)} words, {len(unk)} not decoded by dynarmic")
+        print(f"== {path}: {len(w)} words, {len(unk)} not in the decoder table")
         for name, m, e in NAMED:
             hit = (unk & np.uint32(m)) == np.uint32(e)
             hit &= ~named

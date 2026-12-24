@@ -20,9 +20,9 @@ During window or sidebar resizing, photo and carousel banner backgrounds reuse t
 
 ## ScarletNX CPU backend
 
-In builds with ScarletNX enabled, select **ScarletNX (Experimental)** under **CPU > Backend** and turn off **Enable Reactive Flushing** in the graphics settings for that game. Restart the game. Look for `Using ScarletNX for process` in the log to confirm the selection.
+ScarletNX is the CPU backend on every platform but Android, and runs both 64-bit and 32-bit games. NCE is the other backend: it is the default on AArch64 Linux and the only one on Android, where 32-bit games therefore do not run. Look for `Using ScarletNX for process` in the log to confirm which one is in use.
 
-Enabling ScarletNX at build time preserves the platform?s default CPU backend. ScarletNX runs both 64-bit and 32-bit games and requires multicore emulation and fastmem. Debugging, reactive flushing or an unsupported memory configuration will cause a fallback to Dynarmic. The emulator compiles native code as it encounters new entry points and caches it under `scarletnx-sail` in the cache directory. A first boot may take longer.
+ScarletNX needs multicore emulation and a 39-bit fastmem arena, and a game does not start without them. It cannot single step or set breakpoints, only runs the application process (so low-level emulated applets do not run), and ignores **Enable Reactive Flushing**. JIT plugins (`jit:u`) are not supported. The emulator compiles native code as it encounters new entry points and caches it under `scarletnx-sail` in the cache directory, so a first boot may take longer. Building it needs Clang.
 
 When a game starts using NVN HLE, ScarletNX shares compiled entry points across emulated CPU cores.
 The lookup table covers up to 128 MiB of guest code and uses up to 256 MiB of host memory.
@@ -72,7 +72,7 @@ the presenter can return other frames. NVN replay uses pending-write masks to sk
 pool mirrors during pass preparation. `EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS=0` restores per-owner
 checks for comparison.
 
-Dynarmic and ScarletNX handle frequent NVN state changes and buffer queries automatically.
+ScarletNX handles frequent NVN state changes and buffer queries automatically.
 Calls that need extra memory, object setup or synchronization still use the full NVN handler.
 
 VTX-HLE batches common bindings, indexed draws and command list calls in command buffer

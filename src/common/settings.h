@@ -169,6 +169,7 @@ bool IsGPUFenceBehaviorBalanced();
 bool IsGPUFenceBehaviorAccurate();
 
 bool IsFastmemEnabled();
+bool IsReactiveFlushingEnabled();
 void SetNceEnabled(bool is_64bit);
 bool IsNceEnabled();
 

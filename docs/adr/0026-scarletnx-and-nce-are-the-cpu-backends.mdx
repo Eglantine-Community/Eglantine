@@ -1,0 +1,37 @@
+# ScarletNX and NCE are the only CPU backends
+
+## Status
+
+Accepted.
+
+## Context
+
+Eglantine ran guest code with Dynarmic by default, and offered NCE on AArch64 and
+ScarletNX as alternatives. Dynarmic brought its own recompiler, its own settings
+and the `oaknut`, `biscuit` and `lagoon` assemblers.
+
+## Decision
+
+Dynarmic is removed. ScarletNX is built on every platform but Android and runs
+64-bit and 32-bit applications. NCE stays on AArch64 Linux and Android.
+
+What Dynarmic also provided is now in the tree:
+
+- the kernel's exclusive monitor, in `core/arm/exclusive_monitor.cpp`;
+- the load and store decoder of NCE's interpreter, in `core/arm/nce/a64_decode.h`;
+- the assembler of NCE's patcher, in `core/arm/nce/a64_asm.h`, so `oaknut` is gone.
+
+The decoder was compared with Dynarmic's and the assembler with `oaknut` before
+both were removed. `xbyak` stays for the GPU macro JIT.
+
+## Consequences
+
+- Only the application process has a CPU backend, because only it has a fastmem
+  arena. Low-level emulated applets do not run.
+- 32-bit applications do not run on Android.
+- Games need multicore emulation and a 39-bit host arena.
+- There is no single stepping or breakpoints.
+- Reactive flushing has no effect unless NCE is in use.
+- `jit:u` returns an error: its plugins ran in a private Dynarmic instance.
+- Hosts that ScarletNX does not support, including Windows on AArch64 with MSVC,
+  FreeBSD on AArch64, macOS on x86-64 and cross builds, no longer build.

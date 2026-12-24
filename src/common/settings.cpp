@@ -34,10 +34,6 @@ namespace Settings {
 
 template <>
 void Setting<CpuBackend, true>::LoadString(const std::string& input) {
-    if (input == ToString(CpuBackend::Dynarmic)) {
-        SetValue(CpuBackend::Dynarmic);
-        return;
-    }
 #ifdef HAS_NCE
     if (input == ToString(CpuBackend::Nce)) {
         SetValue(CpuBackend::Nce);
@@ -192,6 +188,10 @@ bool IsGPUFenceBehaviorAccurate() {
     return values.gpu_fence_behavior.GetValue() == GpuFenceBehavior::Accurate;
 }
 
+bool IsReactiveFlushingEnabled() {
+    return values.use_reactive_flushing.GetValue() && IsNceEnabled();
+}
+
 bool IsFastmemEnabled() {
     if (values.cpu_accuracy.GetValue() == Settings::CpuAccuracy::Debugging)
         return bool(values.cpuopt_fastmem);
@@ -212,7 +212,7 @@ void SetNceEnabled(bool is_39bit) {
     const bool is_nce_selected = values.cpu_backend.GetValue() == CpuBackend::Nce;
     if (is_nce_selected && !IsFastmemEnabled()) {
         LOG_WARNING(Common, "Fastmem is required to natively execute code in a performant manner, "
-                            "falling back to Dynarmic");
+                            "cannot run natively");
     }
     if (is_nce_selected && !is_39bit) {
         LOG_WARNING(

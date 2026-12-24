@@ -70,7 +70,7 @@ The **UI** page has a **Performance Overlay** section for the **EGL PERF** panel
 
 | Setting | What it does |
 | --- | --- |
-| **Enable Host MMU Emulation (fastmem)** | Uses host memory management for guest memory accesses. See [fast memory (fastmem)](../dynarmic/Design.mdx#fast-memory-fastmem). |
+| **Enable Host MMU Emulation (fastmem)** | Uses host memory management for guest memory accesses. |
 | **Unfuse FMA (improve performance on CPUs without FMA)** | Trades fused-multiply-add accuracy for performance on CPUs without native FMA support. |
 | **Faster FRSQRTE and FRECPE** | Uses less accurate native approximations for some floating-point operations. |
 | **Faster ASIMD instructions (32 bits only)** | Improves speed of 32-bit ASIMD floating-point operations by using incorrect rounding modes. |

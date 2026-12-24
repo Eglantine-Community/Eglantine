@@ -509,10 +509,6 @@ if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
     endif()
 endif()
 
-if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64)
-    target_link_libraries(yuzu PRIVATE dynarmic::dynarmic)
-endif()
-
 if (YUZU_ROOM)
     target_link_libraries(yuzu PRIVATE yuzu-room)
 endif()

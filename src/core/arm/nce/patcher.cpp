@@ -22,7 +22,7 @@
 namespace Core::NCE {
 
 using namespace Common::Literals;
-using namespace oaknut::util;
+using namespace A64::Registers;
 
 using NativeExecutionParameters = Kernel::KThread::NativeExecutionParameters;
 
@@ -52,11 +52,11 @@ Patcher::Patcher(std::span<const u8> text) : c(m_patch_instructions), c_pre(m_pa
         const uintptr_t offset = i * sizeof(u32);
         if (auto mrs = MRS{words[i]}; mrs.Verify() && mrs.GetRt() != 31 && (mrs.GetSystemReg() == TpidrEl0 || mrs.GetSystemReg() == TpidrroEl0)) {
             BranchToPatch(offset);
-            const auto src_reg = mrs.GetSystemReg() == TpidrroEl0 ? oaknut::SystemReg::TPIDRRO_EL0 : oaknut::SystemReg::TPIDR_EL0;
-            WriteMrsHandler(offset + sizeof(u32), oaknut::XReg{static_cast<int>(mrs.GetRt())}, src_reg);
+            const auto src_reg = mrs.GetSystemReg() == TpidrroEl0 ? A64::SystemReg::TPIDRRO_EL0 : A64::SystemReg::TPIDR_EL0;
+            WriteMrsHandler(offset + sizeof(u32), A64::XReg{static_cast<int>(mrs.GetRt())}, src_reg);
         } else if (auto msr = MSR{words[i]}; msr.Verify() && msr.GetSystemReg() == TpidrEl0) {
             BranchToPatch(offset);
-            WriteMsrHandler(offset + sizeof(u32), oaknut::XReg{static_cast<int>(msr.GetRt())});
+            WriteMsrHandler(offset + sizeof(u32), A64::XReg{static_cast<int>(msr.GetRt())});
         }
     }
 }
@@ -120,9 +120,9 @@ bool Patcher::PatchText(std::span<const u8> program_image, const Kernel::CodeSet
 
         if (auto mrs = MRS{inst};
             mrs.Verify() && (mrs.GetSystemReg() == TpidrroEl0 || mrs.GetSystemReg() == TpidrEl0)) {
-            const auto src_reg = mrs.GetSystemReg() == TpidrroEl0 ? oaknut::SystemReg::TPIDRRO_EL0
-                                                                  : oaknut::SystemReg::TPIDR_EL0;
-            const auto dest_reg = oaknut::XReg{static_cast<int>(mrs.GetRt())};
+            const auto src_reg = mrs.GetSystemReg() == TpidrroEl0 ? A64::SystemReg::TPIDRRO_EL0
+                                                                  : A64::SystemReg::TPIDR_EL0;
+            const auto dest_reg = A64::XReg{static_cast<int>(mrs.GetRt())};
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
             if (pre_buffer) {
@@ -137,9 +137,9 @@ bool Patcher::PatchText(std::span<const u8> program_image, const Kernel::CodeSet
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
             if (pre_buffer) {
-                WriteCntpctHandler(ret, oaknut::XReg{static_cast<int>(mrs.GetRt())}, c_pre);
+                WriteCntpctHandler(ret, A64::XReg{static_cast<int>(mrs.GetRt())}, c_pre);
             } else {
-                WriteCntpctHandler(ret, oaknut::XReg{static_cast<int>(mrs.GetRt())}, c);
+                WriteCntpctHandler(ret, A64::XReg{static_cast<int>(mrs.GetRt())}, c);
             }
             continue;
         }
@@ -148,9 +148,9 @@ bool Patcher::PatchText(std::span<const u8> program_image, const Kernel::CodeSet
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
             if (pre_buffer) {
-                WriteCntfrqHandler(ret, oaknut::XReg{static_cast<int>(mrs.GetRt())}, c_pre);
+                WriteCntfrqHandler(ret, A64::XReg{static_cast<int>(mrs.GetRt())}, c_pre);
             } else {
-                WriteCntfrqHandler(ret, oaknut::XReg{static_cast<int>(mrs.GetRt())}, c);
+                WriteCntfrqHandler(ret, A64::XReg{static_cast<int>(mrs.GetRt())}, c);
             }
             continue;
         }
@@ -159,9 +159,9 @@ bool Patcher::PatchText(std::span<const u8> program_image, const Kernel::CodeSet
             bool pre_buffer = false;
             auto ret = AddRelocations(pre_buffer);
              if (pre_buffer) {
-                WriteMsrHandler(ret, oaknut::XReg{static_cast<int>(msr.GetRt())}, c_pre);
+                WriteMsrHandler(ret, A64::XReg{static_cast<int>(msr.GetRt())}, c_pre);
             } else {
-                WriteMsrHandler(ret, oaknut::XReg{static_cast<int>(msr.GetRt())}, c);
+                WriteMsrHandler(ret, A64::XReg{static_cast<int>(msr.GetRt())}, c);
             }
             continue;
         }
@@ -192,14 +192,14 @@ std::span<const u32> Patcher::RelocateRuntimeTls(
         const s64 offset = patch_offset + rel.patch_offset - static_cast<s64>(rel.module_offset);
         if (!can_branch(offset)) {return {};}
         u32 replacement;
-        oaknut::CodeGenerator rc{&replacement};
+        A64::CodeGenerator rc{&replacement};
         rc.B(offset);
         out_patches.push_back({rel.module_offset, replacement});
     }
     for (const auto& rel : patch.m_branch_to_module_relocations) {
         const s64 offset = static_cast<s64>(rel.module_offset) - patch_offset - rel.patch_offset;
         if (!can_branch(offset)) {return {};}
-        oaknut::CodeGenerator rc{m_patch_instructions.data() + rel.patch_offset / sizeof(u32)};
+        A64::CodeGenerator rc{m_patch_instructions.data() + rel.patch_offset / sizeof(u32)};
         rc.B(offset);
     }
     return m_patch_instructions;
@@ -216,7 +216,7 @@ bool Patcher::RelocateAndCopy(Common::ProcessAddress load_base, const Kernel::Co
         std::span<u32>{reinterpret_cast<u32*>(text.data()), text.size() / sizeof(u32)};
 
     const auto ApplyBranchToPatchRelocation = [&](u32* target, const Relocation& rel) {
-        oaknut::CodeGenerator rc{target};
+        A64::CodeGenerator rc{target};
         if (mode == PatchMode::PreText) {
             rc.B(rel.patch_offset - patch_size - rel.module_offset);
         } else {
@@ -225,17 +225,17 @@ bool Patcher::RelocateAndCopy(Common::ProcessAddress load_base, const Kernel::Co
     };
 
     const auto ApplyBranchToPatchRelocationPre = [&](u32* target, const Relocation& rel) {
-        oaknut::CodeGenerator rc{target};
+        A64::CodeGenerator rc{target};
         rc.B(static_cast<ptrdiff_t>(rel.patch_offset) - static_cast<ptrdiff_t>(pre_patch_size) - static_cast<ptrdiff_t>(rel.module_offset));
     };
 
     const auto ApplyBranchToPatchRelocationPostSplit = [&](u32* target, const Relocation& rel) {
-        oaknut::CodeGenerator rc{target};
+        A64::CodeGenerator rc{target};
         rc.B(static_cast<ptrdiff_t>(image_size) + static_cast<ptrdiff_t>(rel.patch_offset) - static_cast<ptrdiff_t>(rel.module_offset));
     };
 
     const auto ApplyBranchToModuleRelocation = [&](u32* target, const Relocation& rel) {
-        oaknut::CodeGenerator rc{target};
+        A64::CodeGenerator rc{target};
         if (mode == PatchMode::PreText) {
             rc.B(patch_size - rel.patch_offset + rel.module_offset);
         } else {
@@ -244,12 +244,12 @@ bool Patcher::RelocateAndCopy(Common::ProcessAddress load_base, const Kernel::Co
     };
 
     const auto ApplyBranchToModuleRelocationPre = [&](u32* target, const Relocation& rel) {
-        oaknut::CodeGenerator rc{target};
+        A64::CodeGenerator rc{target};
         rc.B(static_cast<ptrdiff_t>(pre_patch_size) + static_cast<ptrdiff_t>(rel.module_offset) - static_cast<ptrdiff_t>(rel.patch_offset));
     };
 
      const auto ApplyBranchToModuleRelocationPostSplit = [&](u32* target, const Relocation& rel) {
-        oaknut::CodeGenerator rc{target};
+        A64::CodeGenerator rc{target};
         rc.B(static_cast<ptrdiff_t>(rel.module_offset) - static_cast<ptrdiff_t>(image_size) - static_cast<ptrdiff_t>(rel.patch_offset));
     };
 
@@ -296,11 +296,11 @@ bool Patcher::RelocateAndCopy(Common::ProcessAddress load_base, const Kernel::Co
         LOG_DEBUG(Core_ARM, "applied Post-module {}", patch.m_branch_to_module_relocations.size());
 
         for (const Relocation& rel : patch.m_write_module_pc_relocations_pre) {
-            oaknut::CodeGenerator rc{m_patch_instructions_pre.data() + rel.patch_offset / sizeof(u32)};
+            A64::CodeGenerator rc{m_patch_instructions_pre.data() + rel.patch_offset / sizeof(u32)};
             rc.dx(RebasePc(rel.module_offset));
         }
         for (const Relocation& rel : patch.m_write_module_pc_relocations) {
-            oaknut::CodeGenerator rc{m_patch_instructions.data() + rel.patch_offset / sizeof(u32)};
+            A64::CodeGenerator rc{m_patch_instructions.data() + rel.patch_offset / sizeof(u32)};
             rc.dx(RebasePc(rel.module_offset));
         }
 
@@ -330,7 +330,7 @@ bool Patcher::RelocateAndCopy(Common::ProcessAddress load_base, const Kernel::Co
         }
 
         for (const Relocation& rel : patch.m_write_module_pc_relocations) {
-            oaknut::CodeGenerator rc{m_patch_instructions.data() + rel.patch_offset / sizeof(u32)};
+            A64::CodeGenerator rc{m_patch_instructions.data() + rel.patch_offset / sizeof(u32)};
             rc.dx(RebasePc(rel.module_offset));
         }
     }
@@ -379,43 +379,43 @@ size_t Patcher::GetPreSectionSize() const noexcept {
     return Common::AlignUp(m_patch_instructions_pre.size() * sizeof(u32), Core::Memory::YUZU_PAGESIZE);
 }
 
-void Patcher::WriteLoadContext(oaknut::VectorCodeGenerator& cg) {
+void Patcher::WriteLoadContext(A64::VectorCodeGenerator& cg) {
     cg.STR(X30, SP, 8);
-    cg.MRS(X30, oaknut::SystemReg::TPIDR_EL0);
+    cg.MRS(X30, A64::SystemReg::TPIDR_EL0);
     cg.LDR(X30, X30, offsetof(NativeExecutionParameters, native_context));
 
     cg.LDR(W0, X30, offsetof(GuestContext, fpsr));
-    cg.MSR(oaknut::SystemReg::FPSR, X0);
+    cg.MSR(A64::SystemReg::FPSR, X0);
     cg.LDR(W0, X30, offsetof(GuestContext, fpcr));
-    cg.MSR(oaknut::SystemReg::FPCR, X0);
+    cg.MSR(A64::SystemReg::FPCR, X0);
     cg.LDR(W0, X30, offsetof(GuestContext, nzcv));
-    cg.MSR(oaknut::SystemReg::NZCV, X0);
+    cg.MSR(A64::SystemReg::NZCV, X0);
 
     static constexpr size_t VEC_OFF = offsetof(GuestContext, vector_registers);
     for (int i = 0; i <= 30; i += 2) {
-        cg.LDP(oaknut::QReg{i}, oaknut::QReg{i + 1}, X30, VEC_OFF + 16 * i);
+        cg.LDP(A64::QReg{i}, A64::QReg{i + 1}, X30, VEC_OFF + 16 * i);
     }
 
     for (int i = 0; i <= 28; i += 2) {
-        cg.LDP(oaknut::XReg{i}, oaknut::XReg{i + 1}, X30, 8 * i);
+        cg.LDP(A64::XReg{i}, A64::XReg{i + 1}, X30, 8 * i);
     }
 
     cg.LDR(X30, SP, 8);
     cg.RET();
 }
 
-void Patcher::WriteSaveContext(oaknut::VectorCodeGenerator& cg) {
+void Patcher::WriteSaveContext(A64::VectorCodeGenerator& cg) {
     cg.STR(X30, SP, 8);
-    cg.MRS(X30, oaknut::SystemReg::TPIDR_EL0);
+    cg.MRS(X30, A64::SystemReg::TPIDR_EL0);
     cg.LDR(X30, X30, offsetof(NativeExecutionParameters, native_context));
 
     for (int i = 0; i <= 28; i += 2) {
-        cg.STP(oaknut::XReg{i}, oaknut::XReg{i + 1}, X30, 8 * i);
+        cg.STP(A64::XReg{i}, A64::XReg{i + 1}, X30, 8 * i);
     }
 
     static constexpr size_t VEC_OFF = offsetof(GuestContext, vector_registers);
     for (int i = 0; i <= 30; i += 2) {
-        cg.STP(oaknut::QReg{i}, oaknut::QReg{i + 1}, X30, VEC_OFF + 16 * i);
+        cg.STP(A64::QReg{i}, A64::QReg{i + 1}, X30, VEC_OFF + 16 * i);
     }
 
     cg.STR(X0, SP, PRE_INDEXED, -16);
@@ -423,11 +423,11 @@ void Patcher::WriteSaveContext(oaknut::VectorCodeGenerator& cg) {
     cg.STR(X0, X30, 8 * 30);
     cg.ADD(X0, SP, 32);
     cg.STR(X0, X30, offsetof(GuestContext, sp));
-    cg.MRS(X0, oaknut::SystemReg::FPSR);
+    cg.MRS(X0, A64::SystemReg::FPSR);
     cg.STR(W0, X30, offsetof(GuestContext, fpsr));
-    cg.MRS(X0, oaknut::SystemReg::FPCR);
+    cg.MRS(X0, A64::SystemReg::FPCR);
     cg.STR(W0, X30, offsetof(GuestContext, fpcr));
-    cg.MRS(X0, oaknut::SystemReg::NZCV);
+    cg.MRS(X0, A64::SystemReg::NZCV);
     cg.STR(W0, X30, offsetof(GuestContext, nzcv));
     cg.LDR(X0, SP, POST_INDEXED, 16);
 
@@ -435,7 +435,7 @@ void Patcher::WriteSaveContext(oaknut::VectorCodeGenerator& cg) {
     cg.RET();
 }
 
-void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut::VectorCodeGenerator& cg, oaknut::Label& save_ctx, oaknut::Label& load_ctx) {
+void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, A64::VectorCodeGenerator& cg, A64::Label& save_ctx, A64::Label& load_ctx) {
     const bool is_pre = (&cg == &c_pre);
 
     this->LockContext(cg);
@@ -444,8 +444,8 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
     cg.BL(save_ctx);
     cg.LDR(X30, SP, POST_INDEXED, 16);
 
-    oaknut::Label pc_after_svc;
-    cg.MRS(X1, oaknut::SystemReg::TPIDR_EL0);
+    A64::Label pc_after_svc;
+    cg.MRS(X1, A64::SystemReg::TPIDR_EL0);
     cg.LDR(X1, X1, offsetof(NativeExecutionParameters, native_context));
     cg.LDR(X2, pc_after_svc);
     cg.STR(X2, X1, offsetof(GuestContext, pc));
@@ -454,7 +454,7 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
     cg.STR(W2, X1, offsetof(GuestContext, svc));
 
     static_assert(std::is_same_v<std::underlying_type_t<HaltReason>, u64>);
-    oaknut::Label retry;
+    A64::Label retry;
     cg.ADD(X2, X1, offsetof(GuestContext, esr_el1));
     cg.l(retry);
     cg.LDAXR(X0, X2);
@@ -468,7 +468,7 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
     static_assert(offsetof(HostContext, host_sp) + 8 == offsetof(HostContext, host_tpidr_el0));
     cg.LDP(X2, X3, X1, offsetof(HostContext, host_sp));
     cg.MOV(SP, X2);
-    cg.MSR(oaknut::SystemReg::TPIDR_EL0, X3);
+    cg.MSR(A64::SystemReg::TPIDR_EL0, X3);
 
     static constexpr size_t HOST_REGS_OFF = offsetof(HostContext, host_saved_regs);
     static constexpr size_t HOST_VREGS_OFF = offsetof(HostContext, host_saved_vregs);
@@ -490,7 +490,7 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
         curr_patch->m_trampolines.push_back({cg.offset(), module_dest});
     }
 
-    cg.MRS(X2, oaknut::SystemReg::TPIDR_EL0);
+    cg.MRS(X2, A64::SystemReg::TPIDR_EL0);
     cg.LDR(X2, X2, offsetof(NativeExecutionParameters, native_context));
     cg.ADD(X0, X2, offsetof(GuestContext, host_ctx));
     cg.STR(X30, X0, offsetof(HostContext, host_saved_regs) + 11 * sizeof(u64));
@@ -500,7 +500,7 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
     cg.LDR(X30, SP, POST_INDEXED, 16);
 
     cg.STR(X1, SP, PRE_INDEXED, -16);
-    cg.MRS(X1, oaknut::SystemReg::TPIDR_EL0);
+    cg.MRS(X1, A64::SystemReg::TPIDR_EL0);
     cg.LDR(X1, X1, offsetof(NativeExecutionParameters, native_context));
     cg.LDR(X30, X1, offsetof(GuestContext, cpu_registers) + sizeof(u64) * 30);
     cg.LDR(X1, SP, POST_INDEXED, 16);
@@ -519,10 +519,10 @@ void Patcher::WriteSvcTrampoline(ModuleDestLabel module_dest, u32 svc_id, oaknut
         this->WriteModulePc(module_dest);
 }
 
-void Patcher::WriteMrsHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg,
-                              oaknut::SystemReg src_reg, oaknut::VectorCodeGenerator& cg) {
-    cg.MRS(dest_reg, oaknut::SystemReg::TPIDR_EL0);
-    if (src_reg == oaknut::SystemReg::TPIDRRO_EL0) {
+void Patcher::WriteMrsHandler(ModuleDestLabel module_dest, A64::XReg dest_reg,
+                              A64::SystemReg src_reg, A64::VectorCodeGenerator& cg) {
+    cg.MRS(dest_reg, A64::SystemReg::TPIDR_EL0);
+    if (src_reg == A64::SystemReg::TPIDRRO_EL0) {
         cg.LDR(dest_reg, dest_reg, offsetof(NativeExecutionParameters, tpidrro_el0));
     } else {
         cg.LDR(dest_reg, dest_reg, offsetof(NativeExecutionParameters, tpidr_el0));
@@ -534,11 +534,11 @@ void Patcher::WriteMrsHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg
         this->BranchToModule(module_dest);
 }
 
-void Patcher::WriteMsrHandler(ModuleDestLabel module_dest, oaknut::XReg src_reg, oaknut::VectorCodeGenerator& cg) {
+void Patcher::WriteMsrHandler(ModuleDestLabel module_dest, A64::XReg src_reg, A64::VectorCodeGenerator& cg) {
     const auto scratch_reg = src_reg.index() == 0 ? X1 : X0;
     cg.STR(scratch_reg, SP, PRE_INDEXED, -16);
 
-    cg.MRS(scratch_reg, oaknut::SystemReg::TPIDR_EL0);
+    cg.MRS(scratch_reg, A64::SystemReg::TPIDR_EL0);
     cg.STR(src_reg, scratch_reg, offsetof(NativeExecutionParameters, tpidr_el0));
 
     cg.LDR(scratch_reg, SP, POST_INDEXED, 16);
@@ -549,7 +549,7 @@ void Patcher::WriteMsrHandler(ModuleDestLabel module_dest, oaknut::XReg src_reg,
         this->BranchToModule(module_dest);
 }
 
-void Patcher::WriteCntfrqHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg, oaknut::VectorCodeGenerator& cg) {
+void Patcher::WriteCntfrqHandler(ModuleDestLabel module_dest, A64::XReg dest_reg, A64::VectorCodeGenerator& cg) {
     cg.MOV(dest_reg, Common::g_wall_clock.GetGuestCNTFRQ());
 
     if (&cg == &c_pre)
@@ -558,7 +558,7 @@ void Patcher::WriteCntfrqHandler(ModuleDestLabel module_dest, oaknut::XReg dest_
         this->BranchToModule(module_dest);
 }
 
-void Patcher::WriteCntpctHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg, oaknut::VectorCodeGenerator& cg) {
+void Patcher::WriteCntpctHandler(ModuleDestLabel module_dest, A64::XReg dest_reg, A64::VectorCodeGenerator& cg) {
 #if defined(HAS_NCE)
     static Common::WallClock clock(false, 1);
 #else
@@ -569,15 +569,15 @@ void Patcher::WriteCntpctHandler(ModuleDestLabel module_dest, oaknut::XReg dest_
     const auto raw_factor = std::bit_cast<std::array<u64, 2>>(factor);
 
     const auto use_x2_x3 = dest_reg.index() == 0 || dest_reg.index() == 1;
-    oaknut::XReg scratch0 = use_x2_x3 ? X2 : X0;
-    oaknut::XReg scratch1 = use_x2_x3 ? X3 : X1;
+    A64::XReg scratch0 = use_x2_x3 ? X2 : X0;
+    A64::XReg scratch1 = use_x2_x3 ? X3 : X1;
 
-    oaknut::Label factorlo;
-    oaknut::Label factorhi;
+    A64::Label factorlo;
+    A64::Label factorhi;
 
     cg.STP(scratch0, scratch1, SP, PRE_INDEXED, -16);
 
-    cg.MRS(dest_reg, oaknut::SystemReg::CNTVCT_EL0);
+    cg.MRS(dest_reg, A64::SystemReg::CNTVCT_EL0);
 
     cg.LDR(scratch0, factorlo);
     cg.LDR(scratch1, factorhi);
@@ -599,14 +599,14 @@ void Patcher::WriteCntpctHandler(ModuleDestLabel module_dest, oaknut::XReg dest_
     cg.dx(raw_factor[1]);
 }
 
-void Patcher::LockContext(oaknut::VectorCodeGenerator& cg) {
-    oaknut::Label retry;
+void Patcher::LockContext(A64::VectorCodeGenerator& cg) {
+    A64::Label retry;
 
     cg.STP(X0, X1, SP, PRE_INDEXED, -16);
 
     cg.l(retry);
     cg.CLREX();
-    cg.MRS(X0, oaknut::SystemReg::TPIDR_EL0);
+    cg.MRS(X0, A64::SystemReg::TPIDR_EL0);
     cg.ADD(X0, X0, offsetof(NativeExecutionParameters, lock));
 
     static_assert(SpinLockLocked == 0);
@@ -622,10 +622,10 @@ void Patcher::LockContext(oaknut::VectorCodeGenerator& cg) {
     cg.LDP(X0, X1, SP, POST_INDEXED, 16);
 }
 
-void Patcher::UnlockContext(oaknut::VectorCodeGenerator& cg) {
+void Patcher::UnlockContext(A64::VectorCodeGenerator& cg) {
     cg.STP(X0, X1, SP, PRE_INDEXED, -16);
 
-    cg.MRS(X0, oaknut::SystemReg::TPIDR_EL0);
+    cg.MRS(X0, A64::SystemReg::TPIDR_EL0);
     cg.ADD(X0, X0, offsetof(NativeExecutionParameters, lock));
 
     cg.MOV(W1, SpinLockUnlocked);

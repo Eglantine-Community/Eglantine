@@ -11,11 +11,6 @@
 # otherwise we have to do weird shenanigans with library linking and stuff
 # Or just add a CPMUtil thing to propagate packages
 
-# Explicitly declare this option here to propagate to the oaknut CPM call
-option(DYNARMIC_TESTS "Build tests" ${BUILD_TESTING})
-
-# Dynarmic has cmake_minimum_required(3.12) and we may want to override
-# some of its variables, which is only possible in 3.13+
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 
 # Disable tests/tools in all externals supporting the standard option name
@@ -79,21 +74,6 @@ AddJsonPackage(httplib)
 
 if (YUZU_STATIC_ROOM)
     return()
-endif()
-
-# Oaknut
-if (ARCHITECTURE_arm64 OR DYNARMIC_TESTS)
-    AddJsonPackage(NAME oaknut FORCE_BUNDLED_PACKAGE ON)
-endif()
-
-# biscuit
-if (ARCHITECTURE_riscv64)
-    AddJsonPackage(biscuit)
-endif()
-
-# Lagoon
-if (ARCHITECTURE_loongarch64)
-    AddJsonPackage(lagoon)
 endif()
 
 # frozen
@@ -246,7 +226,7 @@ if (ENABLE_RESHADE)
 endif()
 
 # Catch2
-if (YUZU_TESTS OR DYNARMIC_TESTS)
+if (YUZU_TESTS)
     AddJsonPackage(catch2)
 endif()
 

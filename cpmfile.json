@@ -1,10 +1,4 @@
 {
-    "biscuit": {
-        "hash": "1229f345b014f7ca544dedb4edb3311e41ba736f9aa9a67f88b5f26f3c983288c6bb6cdedcfb0b8a02c63088a37e6a0d7ba97d9c2a4d721b213916327cffe28a",
-        "min_version": "0.9.1",
-        "repo": "lioncash/biscuit",
-        "version": "v0.19.0"
-    },
     "boost": {
         "artifact": "boost-%VERSION%.tar.zst",
         "find_args": "CONFIG OPTIONAL_COMPONENTS headers context system fiber filesystem",
@@ -128,11 +122,6 @@
         "repo": "yhirose/cpp-httplib",
         "version": "v0.46.0"
     },
-    "lagoon": {
-        "hash": "b9380f99c6effaeccc6d8f81d4942e852c11ad28613df637e155451556ae5826f93765bee57a5c87a9740d2bd1db463ad0f55a947772fe9d57eeabae3efa373e",
-        "repo": "loongson-community/lagoon",
-        "version": "1.0.0"
-    },
     "libadrenotools": {
         "hash": "f6526620cb752876edc5ed4c0925d57b873a8218ee09ad10859ee476e9333259784f61c1dcc55a2bcba597352d18aff22cd2e4c1925ec2ae94074e09d7da2265",
         "patches": [
@@ -183,15 +172,6 @@
         "package": "nlohmann_json",
         "repo": "nlohmann/json",
         "version": "v3.12.0"
-    },
-    "oaknut": {
-        "hash": "9697e80a7d5d9bcb3ce51051a9a24962fb90ca79d215f1f03ae6b58da8ba13a63b5dda1b4dde3d26ac6445029696b8ef2883f4e5a777b342bba01283ed293856",
-        "min_version": "2.0.1",
-        "patches": [
-            "0001-abort-instead-of-throw.patch"
-        ],
-        "repo": "eden-emulator/oaknut",
-        "version": "v2.0.3"
     },
     "openssl": {
         "hash": "29002ce50cb95a4f4f1d0e9d3f684401fbd4eac34203dc2eef3b6334af5d44aa46bf788b63a6f5c139c383eafb7269ae87a58a9a3ad5912903b9773e545ccc0a",

@@ -98,9 +98,7 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
 
 void ConfigureCpu::UpdateGroup() {
     const u32 accuracy = accuracy_combobox->currentIndex();
-    const auto backend = static_cast<Settings::CpuBackend>(backend_combobox->currentData().toUInt());
-    ui->unsafe_group->setVisible(accuracy == (u32)Settings::CpuAccuracy::Unsafe &&
-                                 backend == Settings::CpuBackend::Dynarmic);
+    ui->unsafe_group->setVisible(accuracy == (u32)Settings::CpuAccuracy::Unsafe);
 }
 
 void ConfigureCpu::ApplyConfiguration() {

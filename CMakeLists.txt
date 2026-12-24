@@ -560,10 +560,6 @@ if (NOT YUZU_STATIC_ROOM)
     find_package(gamemode)
     find_package(frozen)
 
-    if (ARCHITECTURE_riscv64)
-        find_package(biscuit)
-    endif()
-
     if (ENABLE_WEB_SERVICE OR ENABLE_UPDATE_CHECKER)
         find_package(cpp-jwt)
     endif()
@@ -576,7 +572,7 @@ if (NOT YUZU_STATIC_ROOM)
         find_package(cubeb)
     endif()
 
-    if (YUZU_TESTS OR DYNARMIC_TESTS)
+    if (YUZU_TESTS)
         find_package(Catch2)
     endif()
 endif()
@@ -690,37 +686,15 @@ if (MSVC AND CXX_CLANG)
     link_libraries(llvm-mingw-runtime)
 endif()
 
-set(SCARLETNX_DEFAULT OFF)
-if (NIGHTLY_BUILD AND NOT CMAKE_CROSSCOMPILING AND
-    ((LINUX AND EGLANTINE_RELEASE_PLATFORM MATCHES "^linux-(x86_64|aarch64)(-pgo)?$") OR
-     (WIN32 AND ARCHITECTURE_x86_64 AND EGLANTINE_RELEASE_PLATFORM MATCHES "^windows-x86_64(-pgo)?$")) AND
-    EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/GIT-TAG")
-    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/GIT-TAG" scarletnx_daily_tag
-         LIMIT_COUNT 1 REGEX "^daily-[0-9]+$")
-    if (scarletnx_daily_tag)
-        set(SCARLETNX_DEFAULT ON)
-    endif()
-endif()
-option(ENABLE_SCARLETNX "Build the experimental ScarletNX AArch64 CPU backend" ${SCARLETNX_DEFAULT})
-message(STATUS "ScarletNX CPU backend: ${ENABLE_SCARLETNX}")
-if (ENABLE_SCARLETNX)
+if (NOT ANDROID AND NOT YUZU_STATIC_ROOM)
+    set(ENABLE_SCARLETNX ON)
     include(ScarletNX)
+    add_compile_definitions(HAS_SCARLETNX=1)
 endif()
 
 include(DeclarativeSources)
 
 add_subdirectory(src)
-
-if (ENABLE_SCARLETNX)
-    set_property(SOURCE src/common/settings.cpp TARGET_DIRECTORY common
-                 APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-    if (ENABLE_QT)
-        set_property(SOURCE src/qt_common/config/shared_translation.cpp TARGET_DIRECTORY qt_common
-                     APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-        set_property(SOURCE src/yuzu/configuration/configure_cpu.cpp TARGET_DIRECTORY yuzu
-                     APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
-    endif()
-endif()
 
 if (ENABLE_DEBUG_TOOLS)
     add_subdirectory(tools/maxwell-disas)

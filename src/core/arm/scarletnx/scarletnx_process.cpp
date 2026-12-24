@@ -592,29 +592,23 @@ ScarletNxProcess::~ScarletNxProcess() {
     snx_arm_exec_free(m_exec32);
 }
 
-bool ScarletNxProcess::ShouldUse(System& system, const Kernel::KProcess& process) {
-    if (Settings::values.cpu_backend.GetValue() != Settings::CpuBackend::ScarletNx)
-        return false;
-    const auto fallback = [](std::string_view reason) {
-        LOG_WARNING(Core_ARM, "ScarletNX: {}; using Dynarmic", reason);
+bool ScarletNxProcess::CanRun(System& system, const Kernel::KProcess& process) {
+    const auto unsupported = [](std::string_view reason) {
+        LOG_CRITICAL(Core_ARM, "ScarletNX {}", reason);
         return false;
     };
     if (!process.IsApplication())
-        return false;
+        return unsupported("only runs the application process");
     if (!system.Kernel().IsMulticore())
-        return fallback("requires multicore");
-    if (system.DebuggerEnabled() || Settings::values.cpu_accuracy.GetValue() == Settings::CpuAccuracy::Debugging)
-        return fallback("does not support the debugger");
+        return unsupported("requires multicore emulation");
+    if (system.DebuggerEnabled())
+        LOG_WARNING(Core_ARM, "ScarletNX cannot single step or set breakpoints");
     const auto& buffer = system.DeviceMemory().buffer;
-    const bool fastmem = Settings::IsFastmemEnabled() && buffer.VirtualBasePointer() &&
-                         buffer.VirtualSize() == ArenaSize;
-    if (const auto reason =
-            MemoryModeFallback(fastmem, Settings::values.use_reactive_flushing.GetValue());
-        !reason.empty()) {
-        return fallback(reason);
-    }
+    if (!Settings::IsFastmemEnabled() || !buffer.VirtualBasePointer() ||
+        buffer.VirtualSize() != ArenaSize)
+        return unsupported("requires fastmem with a 39-bit host arena");
     if (snx_recompiler_abi() != SNX_ABI || !snx_recompiler_has(SNX_RECOMPILER_FLAG_NATIVE))
-        return fallback("incompatible recompiler library");
+        return unsupported("was built against an incompatible recompiler library");
     return true;
 }
 

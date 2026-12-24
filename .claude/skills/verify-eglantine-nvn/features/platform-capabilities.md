@@ -55,7 +55,7 @@ loader and driver visibility.
   also carries `[nvn]`. The feature files group them by ownership.
 - Hidden tests: `[.compute-census]`, `[.coverage]`, `[.coverage-worker]`,
   `[.write-back-bench]`, `[.vram-stress]`, `[.mkw-filter-capture]`,
-  `[.bc-encode-bench]`, `[.dynarmic-fast-svc-bench]`.
+  `[.bc-encode-bench]`.
 - Test target: `tests`; CTest registers one test named `tests`.
 - Cache isolation test: `src/tests/common/test_shader_cache_isolation.cpp`
   tagged `[test-cache-isolation]`.
@@ -170,7 +170,7 @@ List capability-gated tests before running:
 | Buffer device address in tests | `verified` on RTX 4070 SUPER; `skipped` split raw import on RADV RAPHAEL_MENDOCINO | `Vulkan::Device` enables `VK_KHR_buffer_device_address` and `VK_EXT_external_memory_host` only when `Settings::ResolveNvnHle().hle` is true. The fixture `.nvn_hle = true` option opts in tests that need raw-global, BDA or host import, so a plain `[nvn]` run executes all 16 formerly skipped cases (8 raw-global, 5 pool mirror, 2 storage VRAM pool-size, 1 split raw import) without an environment variable. All pass on the RTX 4070 SUPER; RADV RAPHAEL_MENDOCINO reports host import unavailable, so the split raw import case skips there. The chunked-pool import test is `[!shouldfail]`; see `vulkan-memory-textures.md` |
 | Host import on Linux AMD | `skipped` on RADV RAPHAEL_MENDOCINO | amdgpu host-pointer import accepts only anonymous memory; `Common::HostMemory` maps guest memory from a memfd, so RADV returns `VK_ERROR_INVALID_EXTERNAL_HANDLE`, the context disables host import, and CPU pools use device-local mirrors. Two split-import tests and the chunk-import test skip there by design. NVIDIA imports both kinds |
 | Default paths | `cpu-only` | `raw_global.cpp` finds `spirv-val` on `PATH` and warns when it is missing; `compute_census.cpp` uses `EDEN_NVN_RESULTS_DIR` (default: system temp); `types.cpp` reads only `EDEN_NVN_NAMES`. `shaders_coverage.cpp` keeps its Windows paths because its cleanup is guarded to them |
-| Platform-only tests | `skipped` off their platform | `[.coverage]` needs Windows process APIs; Dynarmic scalar SVC tests in `bridge.cpp` are x86_64-only |
+| Platform-only tests | `skipped` off their platform | `[.coverage]` needs Windows process APIs |
 
 ## Known gaps
 

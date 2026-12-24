@@ -324,7 +324,7 @@ void ArmScarletNx64::ReportMemoryFault() {
                  fault.signal_code, static_cast<u8>(fault.page_type),
                  fault.marked, fault.block, fault.backing, physical_address(fault),
                  FaultActionName(m_fault_scope.action),
-                 Settings::values.use_reactive_flushing.GetValue());
+                 Settings::IsReactiveFlushingEnabled());
     if (attempt.exception) {
         LOG_CRITICAL(Core_ARM,
                      "ScarletNX last fastmem retry: va={:#x} host_pc={:#x} access={} "

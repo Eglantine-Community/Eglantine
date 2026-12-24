@@ -190,8 +190,8 @@
 
 (defswitchable "cpu_backend" :type "CpuBackend"
   :ranged t
-  :default (cpp-cond ("defined(HAS_NCE)" (enum "Nce")) (t (enum "Dynarmic")))
-  :min (enum "Dynarmic") :max (enum "ScarletNx")
+  :default (cpp-cond ("defined(HAS_NCE)" (enum "Nce")) (t (enum "ScarletNx")))
+  :min (enum "Nce") :max (enum "ScarletNx")
   :category "Cpu")
 
 (defswitchable "cpu_accuracy" :type "CpuAccuracy"

@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 # eden-cli under gdb, for `lab_ctl launch --binary <this>`: SIGINT to eden-cli stops it and dumps
-# every thread's stack to stdout (emulator.log). dynarmic uses SIGSEGV for guest memory: pass it.
+# every thread's stack to stdout (emulator.log). fastmem uses SIGSEGV for guest memory: pass it.
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO=${REPO:-$(CDPATH='' cd -- "$SCRIPT_DIR/../../../.." && pwd)}
 BINARY=${EGLANTINE_BINARY:-$REPO/build/bin/eden-cli}

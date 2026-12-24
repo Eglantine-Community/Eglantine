@@ -91,18 +91,4 @@ Defaults shown as “platform-dependent” vary according to the conditions in C
 | `YUZU_USE_QT_WEB_ENGINE` | `OFF` | Use QtWebEngine for web applets; only applies when bundled Qt is not used. |
 | `USE_DISCORD_PRESENCE` | `OFF` | Enable Discord Rich Presence; requires Qt. |
 
-## Dynarmic
-
-These options configure the Dynarmic dependency and are usually only relevant to developers or distributors.
-
-| Option | Default | Description |
-| --- | --- | --- |
-| `DYNARMIC_ENABLE_CPU_FEATURE_DETECTION` | `ON` | Detect host CPU features; when disabled, Dynarmic assumes no support beyond SSE3. |
-| `DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT` | `${REQUIRE_WX}` | Enable support for systems that require write-xor-execute memory. |
-| `DYNARMIC_IGNORE_ASSERTS` | `ON` | Ignore Dynarmic assertions. |
-| `DYNARMIC_TESTS` | `${BUILD_TESTING}` | Build Dynarmic tests. |
-| `DYNARMIC_TESTS_USE_UNICORN` | `OFF` | Enable Dynarmic fuzzing tests against Unicorn. |
-| `DYNARMIC_INSTALL` | `OFF` | Install Dynarmic headers and CMake files. |
-| `DYNARMIC_USE_BUNDLED_EXTERNALS` | `OFF` | Use bundled Dynarmic externals, useful when cross-compiling. |
-
 The following legacy options from the earlier page are not defined in the current CMake configuration: `ENABLE_OPENSSL`, `ENABLE_SDL2`, `YUZU_USE_CPM`, and `YUZU_USE_EXTERNAL_SDL`.

@@ -63,14 +63,13 @@ On GitHub Actions, Gradle checks the [Google Cloud mirror of Maven Central](http
 
 ## Build variants
 
-The Android Gradle project combines one product flavor with one build type. All listed flavors target `arm64-v8a` except ChromeOS, which targets `x86_64`.
+The Android Gradle project combines one product flavor with one build type. All listed flavors target `arm64-v8a`, the only ABI with a CPU backend on Android.
 
 | Flavor | App variant | Minimum Android SDK | Purpose |
 | --- | --- | ---: | --- |
 | `mainline` | Eglantine | 33 | Standard build |
 | `genshinSpoof` | Eglantine Optimized | 35 | Genshin Spoof build |
 | `legacy` | Eglantine Legacy | 29 | Compatibility patches for older GPUs |
-| `chromeOS` | Eglantine ChromeOS | 24 (default) | ChromeOS x86_64 build |
 
 | Build type | Gradle suffix | Description |
 | --- | --- | --- |
@@ -78,8 +77,3 @@ The Android Gradle project combines one product flavor with one build type. All 
 | `relWithDebInfo` | `RelWithDebInfo` | Debuggable release-style build with JNI debugging |
 | `release` | `Release` | Minified, non-debuggable build; uses the configured release keystore when available, otherwise the default debug key |
 
-:::note[ChromeOS task names]
-
-The Gradle flavor is named `chromeOS`; use that spelling in task names, such as `assembleChromeOSRelWithDebInfo`.
-
-:::

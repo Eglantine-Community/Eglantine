@@ -618,7 +618,7 @@ struct System::Impl {
     std::vector<std::vector<u8>> user_channel;
     std::vector<std::vector<u8>> general_channel;
 
-    std::array<u64, Core::Hardware::NUM_CPU_CORES> dynarmic_ticks{};
+    std::array<u64, Core::Hardware::NUM_CPU_CORES> executed_ticks{};
     std::array<u8, 0x20> build_id{};
 
     std::string current_application_filepath;
