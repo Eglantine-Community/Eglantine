@@ -180,9 +180,6 @@ public:
 
     static bool IsShaderSetting(u32 id);
 
-    static void SetUpMeshShaderMode(ConfigurationShared::Widget* widget,
-                                    const std::vector<VkDeviceInfo::Record>& records,
-                                    std::vector<std::function<void(bool)>>& apply_funcs);
     static void SetUpMeshShaderMode(ConfigurationShared::SettingRow* row,
                                     const std::vector<VkDeviceInfo::Record>& records,
                                     std::vector<std::function<void(bool)>>& apply_funcs);

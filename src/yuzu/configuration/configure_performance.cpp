@@ -666,46 +666,6 @@ bool ConfigureShaders::IsShaderSetting(u32 id) {
            id == v.private_driver_shader_cache.Id() || id == v.driver_shader_cache_size.Id();
 }
 
-void ConfigureShaders::SetUpMeshShaderMode(ConfigurationShared::Widget* widget,
-                                           const std::vector<VkDeviceInfo::Record>& records,
-                                           std::vector<std::function<void(bool)>>& apply_funcs) {
-    const VkDeviceInfo::Record* const device = Performance::PrimaryDevice(records);
-    if (widget == nullptr || widget->combobox == nullptr || device == nullptr) {
-        return;
-    }
-    const auto& caps = device->capabilities;
-    const QString name = QString::fromStdString(device->name);
-    if (caps.HasExtension(VK_EXT_MESH_SHADER_EXTENSION_NAME)) {
-        const bool amd_driver = caps.driver_id == VK_DRIVER_ID_MESA_RADV ||
-                                caps.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY ||
-                                caps.driver_id == VK_DRIVER_ID_AMD_OPEN_SOURCE;
-        if (amd_driver) {
-            widget->setToolTip(
-                widget->toolTip() + QStringLiteral("\n\n") +
-                tr("%1 has an AMD driver: Auto uses the compute fallback.").arg(name));
-        }
-        return;
-    }
-    auto& setting = Settings::values.mesh_shader_mode;
-    const bool was_global = setting.UsingGlobal();
-    const Settings::MeshShaderMode stored = setting.GetValue();
-    {
-        const QSignalBlocker blocker(widget->combobox);
-        widget->combobox->setCurrentIndex(widget->combobox->findData(
-            static_cast<u32>(Settings::MeshShaderMode::ComputeFallback)));
-    }
-    widget->setEnabled(false);
-    widget->setToolTip(widget->toolTip() + QStringLiteral("\n\n") +
-                       tr("%1 has no VK_EXT_mesh_shader, so its task/mesh draws always use the "
-                          "compute fallback.")
-                           .arg(name));
-    apply_funcs.push_back([was_global, stored](bool) {
-        auto& mode = Settings::values.mesh_shader_mode;
-        mode.SetGlobal(was_global);
-        mode.SetValue(stored);
-    });
-}
-
 void ConfigureShaders::SetUpMeshShaderMode(ConfigurationShared::SettingRow* row,
                                            const std::vector<VkDeviceInfo::Record>& records,
                                            std::vector<std::function<void(bool)>>& apply_funcs) {

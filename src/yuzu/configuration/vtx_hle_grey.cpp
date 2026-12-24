@@ -9,14 +9,12 @@
 #include "common/switches.h"
 #include "core/hle/nvn/hle_running.h"
 #include "yuzu/configuration/setting_row.h"
-#include "yuzu/configuration/shared_widget.h"
 #include "yuzu/configuration/vtx_hle_grey.h"
 
 namespace ConfigurationShared {
 
 struct VtxHleGrey::Tracked {
-    QPointer<QObject> widget;
-    bool is_row{};
+    QPointer<SettingRow> row;
     Settings::VtxHle::Reason reason;
 };
 
@@ -26,13 +24,8 @@ VtxHleGrey::VtxHleGrey(bool game_running, QObject* parent)
 
 VtxHleGrey::~VtxHleGrey() = default;
 
-void VtxHleGrey::Track(Widget* widget, const Settings::VtxHle::Entry& entry) {
-    widgets.push_back({QPointer<QObject>{widget}, false, entry.reason});
-    Apply(widgets.back());
-}
-
 void VtxHleGrey::Track(SettingRow* row, const Settings::VtxHle::Entry& entry) {
-    widgets.push_back({QPointer<QObject>{row}, true, entry.reason});
+    widgets.push_back({QPointer<SettingRow>{row}, entry.reason});
     Apply(widgets.back());
 }
 
@@ -62,7 +55,7 @@ void VtxHleGrey::Refresh() {
     const bool now = Settings::VtxHle::IsActive(query);
     const bool changed = now != active;
     active = now;
-    std::erase_if(widgets, [](const Tracked& tracked) { return tracked.widget.isNull(); });
+    std::erase_if(widgets, [](const Tracked& tracked) { return tracked.row.isNull(); });
     for (Tracked& tracked : widgets) {
         Apply(tracked);
     }
@@ -72,20 +65,13 @@ void VtxHleGrey::Refresh() {
 }
 
 void VtxHleGrey::Apply(Tracked& tracked) const {
-    if (tracked.widget.isNull()) {
+    if (tracked.row.isNull()) {
         return;
     }
-    const auto apply = [&](auto* widget) {
-        if (active) {
-            widget->SetUnavailable(ReasonText(tracked.reason), LabelSuffix(tracked.reason));
-        } else {
-            widget->SetUnavailable(QString(), QString());
-        }
-    };
-    if (tracked.is_row) {
-        apply(static_cast<SettingRow*>(tracked.widget.data()));
+    if (active) {
+        tracked.row->SetUnavailable(ReasonText(tracked.reason), LabelSuffix(tracked.reason));
     } else {
-        apply(static_cast<Widget*>(tracked.widget.data()));
+        tracked.row->SetUnavailable(QString(), QString());
     }
 }
 

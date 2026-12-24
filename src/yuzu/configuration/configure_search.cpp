@@ -6,16 +6,12 @@
 #include <algorithm>
 #include <utility>
 
-#include <QCheckBox>
-#include <QGroupBox>
-#include <QLabel>
 #include <QPalette>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QWidget>
 
 #include "yuzu/configuration/setting_row.h"
-#include "yuzu/configuration/shared_widget.h"
 
 namespace {
 
@@ -31,19 +27,6 @@ QString CleanText(const QString& text) {
     clean.replace(u'\r', u' ');
     clean.replace(u'\t', u' ');
     return clean.simplified();
-}
-
-QString GroupContext(QWidget* widget, QWidget* page) {
-    for (QWidget* parent = widget->parentWidget(); parent != nullptr && parent != page;
-         parent = parent->parentWidget()) {
-        if (auto* group = qobject_cast<QGroupBox*>(parent)) {
-            const QString title = CleanText(group->title());
-            if (!title.isEmpty()) {
-                return title;
-            }
-        }
-    }
-    return {};
 }
 
 }
@@ -81,27 +64,6 @@ void SettingsSearch::BuildIndex() {
         }
         const QString base_path =
             page.categoryName + QStringLiteral(" > ") + page.tabName;
-        const auto add_entry = [&](QString title, const QString& description, QWidget* target) {
-            title = CleanText(title);
-            if (title.isEmpty() || title.size() > 120) {
-                return;
-            }
-            const QString group = GroupContext(target, page.page);
-            QString path = base_path;
-            if (!group.isEmpty() && group.compare(page.tabName, Qt::CaseInsensitive) != 0) {
-                path += QStringLiteral(" > ") + group;
-            }
-            Entry entry;
-            entry.category = page.category;
-            entry.tab = page.tab;
-            entry.target = target;
-            entry.title = title;
-            entry.path = path;
-            entry.title_lower = title.toLower();
-            entry.search_lower =
-                (title + QLatin1Char(' ') + description + QLatin1Char(' ') + path).toLower();
-            entries_.push_back(std::move(entry));
-        };
         const auto add_row = [&](QString title, const QString& description, QObject* target,
                                  const QString& group) {
             title = CleanText(title);
@@ -124,24 +86,6 @@ void SettingsSearch::BuildIndex() {
             entries_.push_back(std::move(entry));
         };
 
-        const auto shared_widgets = page.page->findChildren<ConfigurationShared::Widget*>();
-        for (ConfigurationShared::Widget* widget : shared_widgets) {
-            QString title;
-            if (widget->checkbox != nullptr) {
-                title = widget->checkbox->text();
-            }
-            if (title.isEmpty()) {
-                const auto labels = widget->findChildren<QLabel*>();
-                for (QLabel* label : labels) {
-                    const QString text = CleanText(label->text());
-                    if (!text.isEmpty()) {
-                        title = text;
-                        break;
-                    }
-                }
-            }
-            add_entry(title, CleanText(widget->toolTip()), widget);
-        }
         const auto rows = page.page->findChildren<ConfigurationShared::SettingRow*>();
         for (ConfigurationShared::SettingRow* row : rows) {
             add_row(row->searchTitle(), CleanText(row->displayToolTip()), row, row->searchGroup());

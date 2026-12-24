@@ -12,7 +12,6 @@
 
 namespace ConfigurationShared {
 
-class Widget;
 class SettingRow;
 
 class VtxHleGrey final : public QObject {
@@ -22,7 +21,6 @@ public:
     explicit VtxHleGrey(bool game_running, QObject* parent);
     ~VtxHleGrey() override;
 
-    void Track(Widget* widget, const Settings::VtxHle::Entry& entry);
     void Track(SettingRow* row, const Settings::VtxHle::Entry& entry);
 
     void SetPathSelection(Settings::GraphicsPath path);
