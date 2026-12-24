@@ -120,6 +120,7 @@ add_executable(yuzu
     qml/StatusBar.qml
     qml/RyujinxLink.qml
     qml/SetPlayTime.qml
+    qml/UpdateAvailable.qml
     qml/NxMetadata.qml
     qml/IconCrop.qml
     qml/Checklist.qml
@@ -339,7 +340,7 @@ add_executable(yuzu
     render/perf_overlay_layout.h
     render/perf_sampler.h render/perf_sampler.cpp
     updater/download.h updater/download.cpp
-    updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
+    updater/update_dialog.h updater/update_dialog.cpp
     game/common.h
     game/carousel.h game/carousel.cpp
     game/home_background.h game/home_background.cpp
