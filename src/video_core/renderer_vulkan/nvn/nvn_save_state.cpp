@@ -342,9 +342,10 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
     std::vector<std::pair<Storage*, u64>> ordered;
     for (const auto& [s, serial] : storages) {
         const auto pool_it = pools.find(s->pool_serial);
-        if (!s->image || !s->contents_valid ||
-            (s->force_upload && !s->sparse && !s->HasGuestLevels()) || pool_it == pools.end() ||
-            s->current_layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        const bool has_contents =
+            s->HasNewerTwin() || (s->image && s->current_layout != VK_IMAGE_LAYOUT_UNDEFINED);
+        if (!has_contents || !s->contents_valid ||
+            (s->force_upload && !s->sparse && !s->HasGuestLevels()) || pool_it == pools.end()) {
             continue;
         }
         if (s->origin != StorageOrigin::Gpu) {
@@ -404,7 +405,8 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
                    .range = s->layout.size,
                    .gpu_written = s->origin == StorageOrigin::Gpu ? 1u : 0u,
                    .standin_class = static_cast<u32>(s->standin_class),
-                   .gpu_levels = gpu_levels},
+                   .gpu_levels = gpu_levels,
+                   .guest_rewritten = GuestRewroteGpuImage(*s) ? 1u : 0u},
                   image_download.Mapped().first(static_cast<size_t>(regions->size)))) {
             return false;
         }
@@ -513,7 +515,7 @@ VC::GpuContentRestore Context::Impl::RestoreTextureImageNow(const VC::GpuContent
                               regions->regions);
         ImageBarrier(cmd, s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
     });
-    NoteRestoredImage(s, header.gpu_written != 0);
+    NoteRestoredImage(s, header);
     RestoreGuestLevels(s, header.gpu_written != 0 ? header.gpu_levels : 0);
     return VC::GpuContentRestore::Restored;
 }
@@ -557,7 +559,16 @@ void Context::Impl::RestoreGuestLevels(Storage& s, u32 gpu_levels) {
     s.force_upload = s.gpu_levels != 0;
 }
 
-void Context::Impl::NoteRestoredImage(Storage& s, bool gpu_written) {
+bool Context::Impl::GuestRewroteGpuImage(Storage& s) {
+    if (s.origin != StorageOrigin::Gpu ||
+        (s.linear_writeback_seq != 0 && !SettleLinearWriteback(s))) {
+        return false;
+    }
+    const char* how = "";
+    return GuestRewroteGpuImage(s, s.pool_offset, s.pool_offset + s.layout.size, how);
+}
+
+void Context::Impl::NoteRestoredImage(Storage& s, const VC::GpuContentHeader& header) {
     s.current_layout = VK_IMAGE_LAYOUT_GENERAL;
     s.contents_valid = true;
     s.force_upload = false;
@@ -565,8 +576,11 @@ void Context::Impl::NoteRestoredImage(Storage& s, bool gpu_written) {
     s.watch_valid = false;
     NoteBindlessLayoutDirty(s);
     NoteBindlessStorageChanged(s);
-    if (gpu_written) {
+    if (header.gpu_written != 0) {
         ArmGpuTakeover(s);
+        if (header.guest_rewritten != 0) {
+            s.gpu_guest_sig = ~s.gpu_guest_sig;
+        }
         s.gpu_write_gen = s.sync_gen = ++write_clock;
         if (const auto index = storage_index.find(s.pool_serial); index != storage_index.end()) {
             s.pool_gen_seen = ++index->second.write_gen;
@@ -696,7 +710,7 @@ VC::GpuContentRestore Context::Impl::RestoreSparseTilesNow(const VC::GpuContentH
     s.sparse->CaptureOverwrites(*this, s, bound_tiles);
     s.gpu_levels = 0;
     s.origin = header.gpu_written != 0 ? StorageOrigin::Gpu : StorageOrigin::Cpu;
-    NoteRestoredImage(s, header.gpu_written != 0);
+    NoteRestoredImage(s, header);
     if (unbound != 0) {
         reason = fmt::format("sparse texture {:#x} has no memory for {} of its {} tiles",
                              header.serial, unbound, count);

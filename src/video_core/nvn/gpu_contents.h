@@ -33,7 +33,7 @@ struct GpuContentHeader {
     u32 gpu_written{};
     u32 standin_class{};
     u32 gpu_levels{};
-    u32 pad{};
+    u32 guest_rewritten{};
 };
 static_assert(sizeof(GpuContentHeader) == 48);
 

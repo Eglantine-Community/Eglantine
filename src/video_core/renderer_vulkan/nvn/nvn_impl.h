@@ -1705,6 +1705,8 @@ struct Context::Impl {
     void RecordScaleBlit(vk::CommandBuffer cmd, Storage& native, bool to_scaled) const;
     void FlushTextureNow(CmdFlushTexture& command);
     void ArmGpuTakeover(Storage& s);
+    [[nodiscard]] bool GuestRewroteGpuImage(Storage& s, u64 begin, u64 end, const char*& how);
+    [[nodiscard]] bool GuestRewroteGpuImage(Storage& s);
     void CaptureVirtualMappingsNow(std::vector<VC::VirtualPoolMapping>& out) const;
     bool CaptureGpuContentsNow(const VC::GpuContentEmit& emit, VC::GpuContentStats& content_stats);
     VC::GpuContentRestore RestorePoolPagesNow(const VC::GpuContentHeader& header,
@@ -1713,7 +1715,7 @@ struct Context::Impl {
                                                  std::span<const u8> bytes, std::string& reason);
     VC::GpuContentRestore RestoreSparseTilesNow(const VC::GpuContentHeader& header,
                                                 std::span<const u8> bytes, std::string& reason);
-    void NoteRestoredImage(Storage& s, bool gpu_written);
+    void NoteRestoredImage(Storage& s, const VC::GpuContentHeader& header);
     [[nodiscard]] std::vector<u64> GuestLevelHashes(const Storage& s) const;
     void RestoreGuestLevels(Storage& s, u32 gpu_levels);
     vk::Buffer DownloadImageNow(const Storage& s, std::span<const VkBufferImageCopy> regions,

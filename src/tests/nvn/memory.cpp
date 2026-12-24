@@ -2009,6 +2009,68 @@ TEST_CASE("nvn save state: a texture written in one level keeps loading the othe
     CHECK(fresh.context.Stats().ops_failed == 0);
 }
 
+TEST_CASE("nvn save state: an image the CPU overwrote does not return over newer textures",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 SIZE = 64;
+    constexpr u64 OFFSET = 0x10000;
+    constexpr size_t BYTES = static_cast<size_t>(SIZE) * SIZE * 4;
+    const auto read = [&](Rig& rig, u64 serial, u32 height) {
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer,
+             CopyToBuffer(Rig::BUFFER_POOL_VA, serial, SIZE, height));
+        Run(rig.context, rig.seq, std::move(list));
+        return std::vector<u8>(rig.readback, rig.readback + static_cast<size_t>(SIZE) * height * 4);
+    };
+    const auto load_newer = [&](Rig& rig) {
+        rig.context.CreateTexture(
+            MakeTexture(11, Rig::TEXTURE_POOL, OFFSET, NVN_FORMAT_RGBA8, SIZE, SIZE / 2));
+        return read(rig, 11, SIZE / 2);
+    };
+    const bool overwritten = GENERATE(false, true);
+    CAPTURE(overwritten);
+    std::vector<std::pair<VC::GpuContentHeader, std::vector<u8>>> blocks;
+    Rig rig{*vulkan, true};
+    std::memset(rig.texture_bytes + OFFSET, 0x11, BYTES);
+    rig.context.CreateTexture(
+        MakeTexture(10, Rig::TEXTURE_POOL, OFFSET, NVN_FORMAT_RGBA8, SIZE, SIZE));
+    std::vector<u64> list;
+    Push(list, VC::Op::ClearTexture, ClearColor(10, SIZE, SIZE, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+    Run(rig.context, rig.seq, std::move(list));
+    if (overwritten) {
+        std::memset(rig.texture_bytes + OFFSET, 0x22, BYTES);
+    }
+    VC::GpuContentStats stats{};
+    REQUIRE(rig.context.CaptureGpuContents(
+        [&](const VC::GpuContentHeader& header, std::span<const u8> bytes) {
+            blocks.emplace_back(header, std::vector<u8>{bytes.begin(), bytes.end()});
+            return true;
+        },
+        stats));
+    REQUIRE(blocks.size() == 1);
+    CHECK(blocks[0].first.guest_rewritten == (overwritten ? 1u : 0u));
+
+    Rig fresh{*vulkan, true};
+    std::memset(fresh.texture_bytes + OFFSET, overwritten ? 0x22 : 0x11, BYTES);
+    fresh.context.CreateTexture(
+        MakeTexture(10, Rig::TEXTURE_POOL, OFFSET, NVN_FORMAT_RGBA8, SIZE, SIZE));
+    std::string reason;
+    REQUIRE(fresh.context.RestoreGpuContents(blocks[0].first, blocks[0].second, reason) ==
+            VC::GpuContentRestore::Restored);
+    for (Rig* const each : {&rig, &fresh}) {
+        const std::vector<u8> newer = load_newer(*each);
+        if (overwritten) {
+            CHECK(AllTexels(newer, 0x22, 0x22, 0x22, 0x22));
+        } else {
+            CHECK(AllTexels(newer, 255, 0, 0, 255));
+        }
+        CHECK(each->context.Stats().ops_failed == 0);
+    }
+}
+
 TEST_CASE("nvn save state: GPU-written sparse tiles survive a load", "[nvn][mkw]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -4514,7 +4576,33 @@ TEST_CASE("NVN storage trim keeps the current scaled image through a native read
     s->force_upload = true;
     CHECK(impl.StorageNeedsCommands(*s, false, 4, true));
     s->force_upload = false;
-    REQUIRE(impl.DownscaleNow(*s));
+    SECTION("read back directly") {
+        REQUIRE(impl.DownscaleNow(*s));
+    }
+    SECTION("read back by a save state") {
+        s->desc.format = NVN_FORMAT_RGBA8;
+        impl.pools.emplace(s->pool_serial, std::make_shared<Nvn::Pool>());
+        auto texture = std::make_shared<Nvn::Texture>();
+        texture->serial = 7;
+        texture->storage = s;
+        impl.textures.emplace(texture->serial, texture);
+        std::vector<u8> saved;
+        VC::GpuContentStats stats{};
+        REQUIRE(impl.CaptureGpuContentsNow(
+            [&](const VC::GpuContentHeader& header, std::span<const u8> data) {
+                CHECK(header.serial == 7);
+                saved.assign(data.begin(), data.end());
+                return true;
+            },
+            stats));
+        CHECK(stats.textures == 1);
+        REQUIRE(saved.size() == bytes);
+        CHECK(saved[0] == 0xFF);
+        CHECK(saved[1] == 0x00);
+        CHECK(saved[2] == 0xFF);
+        impl.textures.clear();
+        impl.pools.clear();
+    }
     REQUIRE(s->image);
     CHECK(s->scale_state == Nvn::Rescale::State::Both);
     CHECK(impl.storage_cache_bytes == bytes);
