@@ -45,17 +45,6 @@
 
 namespace Loader {
 namespace {
-struct MODHeader {
-    u32_le magic;
-    u32_le dynamic_offset;
-    u32_le bss_start_offset;
-    u32_le bss_end_offset;
-    u32_le eh_frame_hdr_start_offset;
-    u32_le eh_frame_hdr_end_offset;
-    u32_le module_offset;
-};
-static_assert(sizeof(MODHeader) == 0x1c, "MODHeader has incorrect size.");
-
 constexpr u32 PageAlignSize(u32 size) {
     return static_cast<u32>((size + Core::Memory::YUZU_PAGEMASK) & ~Core::Memory::YUZU_PAGEMASK);
 }
