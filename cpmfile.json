@@ -369,13 +369,12 @@
         "version": "v7.40.1"
     },
     "xspe": {
-        "hash": "3fe9b608d5f274fa55f29920750e3227ff077852d82583732a143f09983bdc144807f7cf2d13713c0bdb1f4c9bba66c66d9ee0afe25944ab62fb1f74295a87da",
+        "hash": "037385cc9bb614cb9ee6859eaf218ebd8e5b06fa1f645e7ebd73a2258caf5ab243c487059c5288c494c64cd8f139710bd6ab1763cdb6a70103623a761cd5cc13",
         "patches": [
-            "0001-describe-nvn-types.patch",
-            "0002-svc-arbiter-value-is-64-bit.patch"
+            "0001-svc-arbiter-value-is-64-bit.patch"
         ],
         "repo": "scarletnx/xspe",
-        "version": "a27bbb230807abf21deb96aa5e0e42188740684d"
+        "version": "a2f2d9dea36876a240544fb5bf7c6d0b84d39d4d"
     },
     "zbic": {
         "hash": "fbe2f37986377d7f0d96ae3224c80b5971df6e8b6961f68061f1975ebb2e8cb78f07b90f014b007be4023dbf5513581504e7f7d61a5237cb2a8a7a61ae11e482",

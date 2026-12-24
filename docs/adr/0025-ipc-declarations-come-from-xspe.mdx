@@ -17,7 +17,7 @@ Lisp data (`defipc-interface`, `defipc-command`).
 ## Decision
 
 xspe is the source of truth for interface names, command numbers and command
-names. `cpmfile.json` pins it, with the patch below, and CMake downloads it without building it.
+names. `cpmfile.json` pins it, with the patches in `.patch/xspe`, and CMake downloads it without building it.
 While CMake configures, `tools/codegen/ipc.py` writes one C++ header per
 service family to `<build>/generated/core/hle/service/xspe`.
 
@@ -34,10 +34,9 @@ opaque structure is the generated type, and one with fields states
 handwritten, and structures with no xspe type keep their own assertions.
 Argument and reply layouts still come from the C++ handler signatures.
 
-`.patch/xspe` adds NVN types to xspe in the shape its `win32` layer uses:
-`defnvn-type` forms, and `:nvn-ret` and `:nvn-args` on each hook.
-`tools/codegen/nvn.py` writes `nvn_signatures.inc` and `nvn_enums.inc` from the
-patched tree. A hook's `:ret` and `:args` are authoritative: the configure
+xspe describes NVN types in the shape its `win32` layer uses: `defnvn-type`
+forms, and `:nvn-ret` and `:nvn-args` on each hook. `tools/codegen/nvn.py`
+writes `nvn_signatures.inc` and `nvn_enums.inc` from them. A hook's `:ret` and `:args` are authoritative: the configure
 fails if a named type disagrees with their arity or ABI class. Enumerator values
 and the named address types are Eglantine's, from VTX-HLE. The function IDs in
 `nvn_functions.inc` and the structures in `nvn_types.h` are not derived.
@@ -49,7 +48,7 @@ beside the source, which `tools/codegen/ctors.py` expands.
 The SVC table comes from xspe's `src/os/horizon/gen/svc.lisp`.
 `tools/codegen/svc.py` writes `svc_table.inc` (handler declarations and `SvcId`)
 and `svc_wrappers.inc` (register marshalling and dispatch); `svc.cpp` keeps the
-hand-written `Call`. `.patch/xspe/0002` makes the `WaitForAddress` value 64 bits
+hand-written `Call`. `.patch/xspe/0001` makes the `WaitForAddress` value 64 bits
 for 64-bit processes, which `WaitIfEqual64` needs. xspe does not declare kernel
 enum values or structures, so `svc_types.h` is still written by hand.
 
