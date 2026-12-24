@@ -712,6 +712,8 @@ if (ENABLE_SCARLETNX)
     include(ScarletNX)
 endif()
 
+include(DeclarativeSources)
+
 add_subdirectory(src)
 
 if (ENABLE_SCARLETNX)
