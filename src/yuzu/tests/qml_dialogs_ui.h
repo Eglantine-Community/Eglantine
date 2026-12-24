@@ -24,4 +24,6 @@ private slots:
     void checklistReturnsTicks();
     void iconCropKeepsSquareInside();
     void modSelectReturnsCheckedMods();
+    void messageDialogChoosesAndCancels();
+    void passwordPromptReturnsInput();
 };

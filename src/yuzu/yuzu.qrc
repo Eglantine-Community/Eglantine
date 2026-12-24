@@ -124,5 +124,6 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ControllerSelector.qml">qml/ControllerSelector.qml</file>
         <file alias="AmiiboSettings.qml">qml/AmiiboSettings.qml</file>
         <file alias="ProfileSelect.qml">qml/ProfileSelect.qml</file>
+        <file alias="MessageDialog.qml">qml/MessageDialog.qml</file>
     </qresource>
 </RCC>

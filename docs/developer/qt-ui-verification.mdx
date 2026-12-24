@@ -75,11 +75,14 @@ non-modifier combination, that the limited input strips filesystem characters
 and enforces its length limits, that the install dialog and the NX checklist
 return only checked entries, that the icon crop square stays inside the
 image when moved, zoomed or recentred, and that the mod import dialog lists
-the mods by name and returns only the ticked ones. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png`,
+the mods by name and returns only the ticked ones. For the QML message box
+(`QmlMessageDialog`) it checks that a chosen button is reported, that Escape
+picks the cancel button, and that the password prompt shows a masked field and
+returns what was typed. With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `about.png`,
 `dependencies.png`, `ryujinx-link.png`, `set-play-time.png`,
 `touchscreen-advanced.png`, `tas.png`, `mouse-panning.png`, `sequence.png`,
 `limitable-input.png`, `install-files.png`, `checklist.png`,
-`icon-crop.png` and `mod-select.png`.
+`icon-crop.png`, `mod-select.png` and `message-dialog.png`.
 
 The updater screens (`UpdateAvailable.qml`, `VersionManager.qml`,
 `AddBranch.qml` and `TesterBuild.qml`) are built only with

@@ -28,6 +28,7 @@
 #include "yuzu/set_play_time_dialog.h"
 #include "yuzu/util/limitable_input_dialog.h"
 #include "yuzu/util/sequence_dialog/sequence_dialog.h"
+#include "yuzu/util/qml_message_dialog.h"
 
 namespace {
 
@@ -365,6 +366,62 @@ void QmlDialogsUiTest::modSelectReturnsCheckedMods() {
     QCOMPARE(spy.count(), 1);
     const QStringList selected = spy.at(0).at(0).toStringList();
     QCOMPARE(selected, (QStringList{QStringLiteral("/mods/Alpha"), QStringLiteral("/mods/zeta")}));
+}
+
+void QmlDialogsUiTest::messageDialogChoosesAndCancels() {
+    {
+        QmlMessageDialog dialog{nullptr,
+                                QmlMessageDialog::Icon::Warning,
+                                QStringLiteral("Default Name Detected"),
+                                QStringLiteral("A default nickname <b>Eden</b> has been detected"),
+                                {QStringLiteral("Change Nickname"),
+                                 QStringLiteral("Continue Anyway"), QStringLiteral("Cancel")},
+                                0,
+                                2};
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+        RequireLoaded(dialog);
+        QCOMPARE(dialog.windowTitle(), QStringLiteral("Default Name Detected"));
+        QCOMPARE(dialog.iconName(), QStringLiteral("failed"));
+        QObject* root = dialog.View()->rootObject();
+        QVERIFY(root->findChild<QQuickItem*>(QStringLiteral("messageButton0")));
+        QVERIFY(root->findChild<QQuickItem*>(QStringLiteral("messageButton2")));
+        QVERIFY(!root->findChild<QQuickItem*>(QStringLiteral("messageInput"))->isVisible());
+        SaveScreenshot(&dialog, QStringLiteral("message-dialog.png"));
+        dialog.choose(1);
+        QCOMPARE(dialog.Clicked(), 1);
+        QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
+    }
+    {
+        QmlMessageDialog dialog{nullptr, QmlMessageDialog::Icon::Question,
+                                QStringLiteral("Kick Player"), QStringLiteral("Kick?"),
+                                {QStringLiteral("Yes"), QStringLiteral("No")}, 0, 1};
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+        QTest::keyClick(&dialog, Qt::Key_Escape);
+        QCOMPARE(dialog.Clicked(), 1);
+        QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+    }
+}
+
+void QmlDialogsUiTest::passwordPromptReturnsInput() {
+    QmlMessageDialog dialog{nullptr, QmlMessageDialog::Icon::None,
+                            QStringLiteral("Password Required to Join"), QString{},
+                            {QStringLiteral("OK"), QStringLiteral("Cancel")}, 0, 1};
+    dialog.SetInput(QStringLiteral("Password:"), true);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QQuickItem* input =
+        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("messageInput"));
+    QVERIFY(input != nullptr);
+    QVERIFY(input->isVisible());
+    QCOMPARE(input->property("echoMode").toInt(), 2);
+    dialog.setInputText(QStringLiteral("secret"));
+    QCOMPARE(input->property("text").toString(), QStringLiteral("secret"));
+    dialog.choose(0);
+    QCOMPARE(dialog.Clicked(), 0);
+    QCOMPARE(dialog.inputText(), QStringLiteral("secret"));
 }
 
 int main(int argc, char** argv) {
