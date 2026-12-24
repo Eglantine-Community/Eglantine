@@ -383,6 +383,11 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 vram_bytes{};
 
     StorageOrigin origin{StorageOrigin::None};
+    u32 gpu_levels{0};
+    std::vector<u64> gpu_level_hashes;
+    [[nodiscard]] bool HasGuestLevels() const {
+        return origin == StorageOrigin::Gpu && gpu_levels != 0;
+    }
     u64 gpu_write_gen{0};
     u64 sync_gen{0};
     u64 feedback_epoch{0};
