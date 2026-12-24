@@ -89,8 +89,8 @@ add_library(audio_core STATIC
     renderer/command/effect/reverb.h
     renderer/command/mix.cpp
     renderer/command/mix.h
-    renderer/command/performance/performance.cpp
-    renderer/command/performance/performance.h
+    renderer/command/performance.cpp
+    renderer/command/performance.h
     renderer/command/resample/downmix_6ch_to_2ch.cpp
     renderer/command/resample/downmix_6ch_to_2ch.h
     renderer/command/resample/resample.h
