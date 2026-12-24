@@ -338,7 +338,8 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Compute fallback: compute dispatches instead, for a driver that draws that "
               "geometry wrong or crashes.\n"
               "Auto: the compute fallback on AMD drivers, which lose the device with these task "
-              "shaders, and the GPU's own stages elsewhere.\n"
+              "shaders, and the GPU's own stages elsewhere. Mario Kart World on NVN (VTX-HLE) keeps "
+              "the GPU's own stages on AMD's Windows driver.\n"
               "GPUs without VK_EXT_mesh_shader always use the compute fallback.\n"
               "Takes effect when a game starts."));
     INSERT(Settings, graphics_pipeline_library, tr("Link pipelines from shared parts (experimental)"),
