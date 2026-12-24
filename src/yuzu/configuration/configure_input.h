@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <memory>
 
 #include <QKeyEvent>
@@ -110,6 +111,16 @@ private:
     QComboBox* sw2_gl_combo{};
     QComboBox* sw2_gr_combo{};
     QComboBox* sw2_c_combo{};
+    struct Sw2FinderTile {
+        QPushButton* btn{};
+        QPushButton* ring_btn{};
+        QTimer* hold_timer{};
+        bool has_slot{false};
+        std::uint32_t slot{0};
+        bool holding{false};
+    };
+    std::array<Sw2FinderTile, 3> sw2_finder_tiles{};
+    QLabel* sw2_find_hint_label{};
     QTimer* sw2_status_timer{};
 
     Core::System& system;

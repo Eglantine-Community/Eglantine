@@ -253,6 +253,39 @@ bool RunSwitch2RumbleTest(Sw2RumbleTestKind kind) {
     return g_sw2_instance != nullptr && g_sw2_instance->StartRumbleTest(kind);
 }
 
+bool StartSwitch2FinderTap(std::uint32_t slot) {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr && g_sw2_instance->StartFinderMode(slot, Sw2FinderMode::Tap);
+}
+
+bool StartSwitch2FinderHold(std::uint32_t slot) {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr && g_sw2_instance->StartFinderMode(slot, Sw2FinderMode::Hold);
+}
+
+bool StartSwitch2FinderRing(std::uint32_t slot, std::uint32_t duration_ms) {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr &&
+           g_sw2_instance->StartFinderMode(slot, Sw2FinderMode::Ring, duration_ms);
+}
+
+void StopSwitch2Finder() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    if (g_sw2_instance) {
+        g_sw2_instance->StopFinder();
+    }
+}
+
+bool IsSwitch2FinderActive() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr && g_sw2_instance->IsFinderActive();
+}
+
+std::uint32_t GetSwitch2FinderTargetSlot() {
+    std::scoped_lock lk{g_sw2_instance_mutex};
+    return g_sw2_instance != nullptr ? g_sw2_instance->GetFinderTargetSlot() : 0u;
+}
+
 void StopSwitch2RumbleAll() {
     std::scoped_lock lk{g_sw2_instance_mutex};
     if (g_sw2_instance) {
@@ -1595,6 +1628,141 @@ bool Switch2Native::StartRumbleTest(Sw2RumbleTestKind kind) {
         LOG_INFO(Input, "[SW2 Rumble Diag] {} | {}", TestKindName(kind), summary);
     });
     return true;
+}
+
+bool Switch2Native::StartFinderMode(std::uint32_t slot, Sw2FinderMode mode,
+                                    std::uint32_t duration_ms) {
+    std::uint32_t target_kind = SW2_KIND_UNKNOWN;
+    bool found = false;
+    {
+        std::scoped_lock lk{bindings_mutex};
+        for (const auto& b : bindings) {
+            if (!b.occupied || b.bridge_slot != slot) {
+                continue;
+            }
+            if (b.kind == SW2_KIND_NSO_GAMECUBE || b.has_rumble == 0) {
+                return false;
+            }
+            target_kind = b.kind;
+            found = true;
+            break;
+        }
+    }
+    if (!found || mode == Sw2FinderMode::Idle) {
+        return false;
+    }
+
+    const std::uint32_t gen = test_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (test_thread.joinable()) {
+        test_thread.request_stop();
+        test_thread.join();
+    }
+
+    finder_target_slot.store(slot, std::memory_order_release);
+    finder_active.store(true, std::memory_order_release);
+
+    test_thread = std::jthread([this, slot, target_kind, mode, duration_ms, gen](std::stop_token st) {
+        Common::SetCurrentThreadName("Switch2Finder");
+        Sw2FinderStateMachine sm{};
+        const std::uint64_t t0 = SteadyNowUs();
+        if (mode == Sw2FinderMode::Tap) {
+            sm.StartTap(slot, target_kind, t0);
+        } else if (mode == Sw2FinderMode::Hold) {
+            sm.StartHold(slot, target_kind, t0);
+        } else {
+            sm.StartRing(slot, target_kind, duration_ms, t0);
+        }
+
+        const bool is_pro = Sw2FinderStateMachine::IsProKind(target_kind);
+        sw2_bridge_set_test_mode(true);
+
+        const auto still_connected = [this, slot]() -> bool {
+            std::scoped_lock lk{bindings_mutex};
+            for (const auto& b : bindings) {
+                if (b.occupied && b.bridge_slot == slot) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        const auto live_gain = [is_pro]() -> float {
+            const int pct = std::clamp(
+                is_pro ? Settings::values.switch2_pro2_rumble_strength.GetValue()
+                       : Settings::values.switch2_jc2_rumble_strength.GetValue(),
+                0, 150);
+            const int weak =
+                std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100);
+            sw2_bridge_set_rumble_weak_boost(static_cast<float>(weak) / 100.0f);
+            return static_cast<float>(pct) / 100.0f;
+        };
+
+        while (!st.stop_requested() && test_generation.load(std::memory_order_acquire) == gen) {
+            const std::uint64_t now_us = SteadyNowUs();
+            if (!still_connected()) {
+                sm.NotifyDisconnected(slot, now_us);
+            }
+            const Sw2FinderSample sample = sm.Sample(now_us);
+            if (sample.neutral_stop) {
+                sw2_bridge_submit_test_vibration(sample.slot, sample.side, 0.0f, 160.0f, 0.0f,
+                                                 320.0f, 0, live_gain(), now_us);
+                if (runtime) {
+                    runtime->WakeRumbleSlot(sample.slot);
+                }
+                break;
+            }
+            if (!sample.active) {
+                break;
+            }
+            sw2_bridge_submit_test_vibration(sample.slot, sample.side, sample.low_amp,
+                                             sample.low_freq, sample.high_amp, sample.high_freq, 0,
+                                             live_gain(), now_us);
+            if (runtime) {
+                runtime->WakeRumbleSlot(sample.slot);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        const std::uint64_t stop_us = SteadyNowUs();
+        sw2_bridge_submit_test_vibration(slot, Sw2FinderStateMachine::SideForKind(target_kind),
+                                         0.0f, 160.0f, 0.0f, 320.0f, 0, 1.0f, stop_us);
+        sw2_bridge_stop_all_vibration(stop_us);
+        if (runtime) {
+            runtime->WakeRumbleSlot(slot);
+            runtime->WakeAllRumble();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        if (test_generation.load(std::memory_order_acquire) == gen) {
+            sw2_bridge_set_test_mode(false);
+            finder_active.store(false, std::memory_order_release);
+        }
+    });
+    return true;
+}
+
+void Switch2Native::StopFinder() {
+    if (!finder_active.load(std::memory_order_acquire)) {
+        return;
+    }
+    test_generation.fetch_add(1, std::memory_order_acq_rel);
+    finder_active.store(false, std::memory_order_release);
+    if (test_thread.joinable()) {
+        test_thread.request_stop();
+        test_thread.join();
+    }
+    sw2_bridge_stop_all_vibration(SteadyNowUs());
+    if (runtime) {
+        runtime->WakeAllRumble();
+    }
+    sw2_bridge_set_test_mode(false);
+}
+
+bool Switch2Native::IsFinderActive() const {
+    return finder_active.load(std::memory_order_acquire);
+}
+
+std::uint32_t Switch2Native::GetFinderTargetSlot() const {
+    return finder_target_slot.load(std::memory_order_acquire);
 }
 
 }

@@ -13,6 +13,7 @@
 
 #include "common/polyfill_thread.h"
 #include "input_common/drivers/switch2_dsp.h"
+#include "input_common/drivers/switch2_finder.h"
 #include "input_common/input_engine.h"
 
 namespace Sw2Bridge {
@@ -58,6 +59,12 @@ std::uint32_t GetSwitch2ScanRemainingMs();
 bool IsSwitch2AdapterAvailable();
 bool HasSwitch2StaleOsPairing();
 bool RunSwitch2RumbleTest(Sw2RumbleTestKind kind);
+bool StartSwitch2FinderTap(std::uint32_t slot);
+bool StartSwitch2FinderHold(std::uint32_t slot);
+bool StartSwitch2FinderRing(std::uint32_t slot, std::uint32_t duration_ms = 5000);
+void StopSwitch2Finder();
+bool IsSwitch2FinderActive();
+std::uint32_t GetSwitch2FinderTargetSlot();
 void StopSwitch2RumbleAll();
 void SleepSwitch2Controllers();
 std::string GetSwitch2DiagnosticsText();
@@ -94,6 +101,10 @@ public:
     bool IsAdapterAvailable() const;
     bool HasStaleOsPairing() const;
     bool StartRumbleTest(Sw2RumbleTestKind kind);
+    bool StartFinderMode(std::uint32_t slot, Sw2FinderMode mode, std::uint32_t duration_ms = 5000);
+    void StopFinder();
+    bool IsFinderActive() const;
+    std::uint32_t GetFinderTargetSlot() const;
     void StopAllRumble();
     void SleepAll();
     std::string GetDiagnosticsText() const;
@@ -183,6 +194,8 @@ private:
     std::jthread poll_thread;
     std::jthread test_thread;
     std::atomic<std::uint32_t> test_generation{0};
+    std::atomic<bool> finder_active{false};
+    std::atomic<std::uint32_t> finder_target_slot{0};
 };
 
 }

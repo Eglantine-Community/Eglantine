@@ -13,6 +13,7 @@
 #include "common/joycon2_mouse.h"
 #include "hid_core/hid_types.h"
 #include "input_common/drivers/switch2_dsp.h"
+#include "input_common/drivers/switch2_finder.h"
 #include "sw2_input_bridge.h"
 
 namespace {
@@ -884,6 +885,86 @@ TEST_CASE("Switch2Native: NpadStyleTag Joy-Con 2 style bits (JoyDual2/JoyLeft2/J
     CHECK(!right2.SupportsJoyDual());
     CHECK(!right2.SupportsJoyLeft());
     CHECK(right2.SupportsJoyRight());
+}
+
+TEST_CASE("Switch2Native: Find Controller state machine (tap, hold, ring, side, stop)",
+          "[input_common][switch2][finder]") {
+    using namespace InputCommon;
+    CHECK(Sw2FinderStateMachine::SideForKind(SW2_KIND_PRO_CONTROLLER2) == SW2_RUMBLE_SIDE_BOTH);
+    CHECK(Sw2FinderStateMachine::SideForKind(SW2_KIND_THIRD_PARTY_SW2) == SW2_RUMBLE_SIDE_BOTH);
+    CHECK(Sw2FinderStateMachine::SideForKind(SW2_KIND_JOYCON2_LEFT) == SW2_RUMBLE_SIDE_LEFT);
+    CHECK(Sw2FinderStateMachine::SideForKind(SW2_KIND_JOYCON2_RIGHT) == SW2_RUMBLE_SIDE_RIGHT);
+    CHECK(Sw2FinderStateMachine::IsProKind(SW2_KIND_PRO_CONTROLLER2));
+    CHECK(!Sw2FinderStateMachine::IsProKind(SW2_KIND_JOYCON2_LEFT));
+    CHECK(!Sw2FinderStateMachine::IsProKind(SW2_KIND_JOYCON2_RIGHT));
+
+    Sw2FinderStateMachine sm;
+    const auto& t = sm.Tuning();
+    CHECK(!sm.IsActive());
+    CHECK(sm.Mode() == Sw2FinderMode::Idle);
+
+    sm.StartTap(3u, SW2_KIND_JOYCON2_RIGHT, 1'000'000ULL);
+    CHECK(sm.IsActive());
+    CHECK(sm.Mode() == Sw2FinderMode::Tap);
+    const auto tap_on = sm.Sample(1'050'000ULL);
+    CHECK(tap_on.active);
+    CHECK(!tap_on.neutral_stop);
+    CHECK(tap_on.slot == 3u);
+    CHECK(tap_on.side == SW2_RUMBLE_SIDE_RIGHT);
+    CHECK(tap_on.low_amp > 0.0f);
+    CHECK(tap_on.low_freq == t.tap_low_freq_hz);
+    const auto tap_end = sm.Sample(1'000'000ULL + static_cast<uint64_t>(t.tap_duration_ms) * 1000ULL);
+    CHECK(!tap_end.active);
+    CHECK(tap_end.neutral_stop);
+    CHECK(!sm.IsActive());
+    CHECK(!sm.Sample(1'300'000ULL).neutral_stop);
+
+    sm.StartHold(1u, SW2_KIND_PRO_CONTROLLER2, 2'000'000ULL);
+    CHECK(sm.Mode() == Sw2FinderMode::Hold);
+    const auto h_t1 = sm.Sample(2'060'000ULL);
+    CHECK(h_t1.active);
+    CHECK(h_t1.side == SW2_RUMBLE_SIDE_BOTH);
+    CHECK(h_t1.high_freq == t.pro2_tone1_hz);
+    CHECK(h_t1.high_amp > 0.5f);
+    const auto h_gap = sm.Sample(2'140'000ULL);
+    CHECK(h_gap.active);
+    CHECK(h_gap.high_amp == 0.0f);
+    CHECK(h_gap.low_amp == 0.0f);
+    const auto h_t2 = sm.Sample(2'220'000ULL);
+    CHECK(h_t2.active);
+    CHECK(h_t2.high_freq == t.pro2_tone2_hz);
+    CHECK(h_t2.high_amp > 0.5f);
+    const auto h_silence = sm.Sample(2'500'000ULL);
+    CHECK(h_silence.active);
+    CHECK(h_silence.high_amp == 0.0f);
+    sm.Stop(2'550'000ULL);
+    const auto h_stop = sm.Sample(2'560'000ULL);
+    CHECK(!h_stop.active);
+    CHECK(h_stop.neutral_stop);
+    CHECK(h_stop.slot == 1u);
+    CHECK(h_stop.side == SW2_RUMBLE_SIDE_BOTH);
+
+    sm.StartRing(2u, SW2_KIND_JOYCON2_LEFT, 1000u, 3'000'000ULL);
+    CHECK(sm.Mode() == Sw2FinderMode::Ring);
+    const auto r_t1 = sm.Sample(3'060'000ULL);
+    CHECK(r_t1.active);
+    CHECK(r_t1.side == SW2_RUMBLE_SIDE_LEFT);
+    CHECK(r_t1.high_freq == t.jc2_tone1_hz);
+    sm.NotifyDisconnected(9u, 3'100'000ULL);
+    CHECK(sm.IsActive());
+    sm.NotifyDisconnected(2u, 3'120'000ULL);
+    CHECK(!sm.IsActive());
+    const auto r_dc = sm.Sample(3'125'000ULL);
+    CHECK(!r_dc.active);
+    CHECK(r_dc.neutral_stop);
+    CHECK(r_dc.slot == 2u);
+    CHECK(r_dc.side == SW2_RUMBLE_SIDE_LEFT);
+
+    sm.StartRing(4u, SW2_KIND_JOYCON2_RIGHT, 1000u, 4'000'000ULL);
+    const auto r_end = sm.Sample(5'000'000ULL);
+    CHECK(!r_end.active);
+    CHECK(r_end.neutral_stop);
+    CHECK(!sm.IsActive());
 }
 
 #endif
