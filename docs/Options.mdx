@@ -87,7 +87,7 @@ Defaults shown as “platform-dependent” vary according to the conditions in C
 | `YUZU_USE_BUNDLED_QT` | `ON` on MSVC when Qt is enabled; otherwise `OFF` | Download bundled Qt binaries. |
 | `YUZU_QT_MIRROR` | Empty | Mirror used to download bundled Qt libraries. |
 | `YUZU_USE_QT_MULTIMEDIA` | `OFF` | Use QtMultimedia for camera support; only applies when bundled Qt is not used. |
-| `YUZU_USE_QT_WEB_ENGINE` | `OFF` | Use QtWebEngine for web applets; only applies when bundled Qt is not used. |
+| `YUZU_USE_QT_WEB_ENGINE` | `OFF` | Use QtWebEngine for web applets (the `WebEngineCore` and `WebEngineQuick` modules; the applet is a QML `WebEngineView`); only applies when bundled Qt is not used. |
 | `USE_DISCORD_PRESENCE` | `OFF` | Enable Discord Rich Presence; requires Qt. |
 
 The following legacy options from the earlier page are not defined in the current CMake configuration: `ENABLE_OPENSSL`, `ENABLE_SDL2`, `YUZU_USE_CPM`, and `YUZU_USE_EXTERNAL_SDL`.

@@ -614,7 +614,7 @@ if (ENABLE_QT)
     endif()
 
     if (YUZU_USE_QT_WEB_ENGINE)
-        list(APPEND YUZU_QT_COMPONENTS WebEngineCore WebEngineWidgets)
+        list(APPEND YUZU_QT_COMPONENTS WebEngineCore WebEngineQuick)
     endif()
 
     if (ENABLE_QT_TRANSLATION)

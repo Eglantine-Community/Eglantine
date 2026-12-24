@@ -180,6 +180,7 @@ add_executable(yuzu
     qml/ConfigureTas.qml
     qml/ConfigureMousePanning.qml
     qml/ConfigureTouchscreenAdvanced.qml
+    qml/WebApplet.qml
     qml/SoftwareKeyboard.qml
     qml/ControllerSelector.qml
     qml/AmiiboSettings.qml
@@ -581,7 +582,7 @@ if (YUZU_USE_QT_MULTIMEDIA)
 endif ()
 
 if (YUZU_USE_QT_WEB_ENGINE)
-    target_link_libraries(yuzu PRIVATE Qt6::WebEngineCore Qt6::WebEngineWidgets)
+    target_link_libraries(yuzu PRIVATE Qt6::WebEngineCore Qt6::WebEngineQuick)
     target_compile_definitions(yuzu PRIVATE YUZU_USE_QT_WEB_ENGINE)
 endif ()
 

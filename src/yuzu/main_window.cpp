@@ -1769,7 +1769,7 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
         QCoreApplication::processEvents();
 
         if (!exit_check) {
-            web_applet->page()->runJavaScript(
+            web_applet->RunJavaScript(
                 QStringLiteral("end_applet;"), [&](const QVariant& variant) {
                     exit_check = false;
                     if (variant.toBool()) {

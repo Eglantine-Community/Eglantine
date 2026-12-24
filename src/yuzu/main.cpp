@@ -18,6 +18,9 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#ifdef YUZU_USE_QT_WEB_ENGINE
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#endif
 #endif
 
 #include "common/driver_shader_cache.h"
@@ -308,6 +311,10 @@ int main(int argc, char* argv[]) {
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     QCoreApplication::setAttribute(Qt::AA_DisableWindowContextHelpButton);
+#endif
+
+#ifdef YUZU_USE_QT_WEB_ENGINE
+    QtWebEngineQuick::initialize();
 #endif
 
     QApplication app(argc, argv);
