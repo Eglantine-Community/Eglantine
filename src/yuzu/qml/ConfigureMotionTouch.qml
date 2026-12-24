@@ -113,12 +113,13 @@ Rectangle {
                         anchors.margins: 2
                         model: motionTouch.servers
                         currentIndex: motionTouch.currentServer
-                        keyNavigationEnabled: true
+                        keyNavigationEnabled: false
                         activeFocusOnTab: true
                         boundsBehavior: Flickable.StopAtBounds
                         C.ScrollBar.vertical: C.ScrollBar {}
-                        onCurrentIndexChanged: motionTouch.currentServer = currentIndex
                         Keys.onDeletePressed: motionTouch.removeServer()
+                        Keys.onUpPressed: motionTouch.currentServer = Math.max(0, motionTouch.currentServer - 1)
+                        Keys.onDownPressed: motionTouch.currentServer = Math.min(count - 1, motionTouch.currentServer + 1)
 
                         delegate: Rectangle {
                             id: serverRow
