@@ -13,4 +13,6 @@ private slots:
     void setPlayTimeClampsAndReportsMaximum();
     void setPlayTimeEscapeRejects();
     void aboutShowsBuildAndAccepts();
+    void dependenciesListsEveryDependency();
+    void ryujinxLinkCancelLeavesSavesAlone();
 };

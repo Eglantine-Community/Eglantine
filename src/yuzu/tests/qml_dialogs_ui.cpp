@@ -9,10 +9,14 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QVariantMap>
 
 #include "common/fs/path_util.h"
 #include "qml_dialogs_ui.h"
+#include "dep_hashes.h"
 #include "yuzu/about_dialog.h"
+#include "yuzu/deps_dialog.h"
+#include "yuzu/ryujinx_dialog.h"
 #include "yuzu/set_play_time_dialog.h"
 
 namespace {
@@ -93,6 +97,52 @@ void QmlDialogsUiTest::aboutShowsBuildAndAccepts() {
     SaveScreenshot(&dialog, QStringLiteral("about.png"));
     QMetaObject::invokeMethod(&dialog, "accept");
     QCOMPARE(dialog.result(), static_cast<int>(QDialog::Accepted));
+}
+
+void QmlDialogsUiTest::dependenciesListsEveryDependency() {
+    DepsDialog dialog{nullptr};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Eglantine Dependencies"));
+    const QVariantList dependencies = dialog.dependencies();
+    QCOMPARE(static_cast<std::size_t>(dependencies.size()), Common::dep_names.size());
+    for (qsizetype i = 0; i < dependencies.size(); ++i) {
+        const QVariantMap entry = dependencies[i].toMap();
+        QCOMPARE(entry.value(QStringLiteral("name")).toString(),
+                 QString::fromUtf8(Common::dep_names[static_cast<std::size_t>(i)]));
+        QCOMPARE(entry.value(QStringLiteral("url")).toString(),
+                 QString::fromUtf8(Common::dep_urls[static_cast<std::size_t>(i)]));
+    }
+    QQuickItem* list =
+        dialog.View()->rootObject()->findChild<QQuickItem*>(QStringLiteral("dependencyList"));
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->property("count").toInt(), static_cast<int>(dependencies.size()));
+    SaveScreenshot(&dialog, QStringLiteral("dependencies.png"));
+}
+
+void QmlDialogsUiTest::ryujinxLinkCancelLeavesSavesAlone() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const std::filesystem::path eden = root.filePath(QStringLiteral("eden")).toStdString();
+    const std::filesystem::path ryu = root.filePath(QStringLiteral("ryujinx")).toStdString();
+    std::filesystem::create_directories(eden);
+    std::filesystem::create_directories(ryu);
+
+    RyujinxDialog dialog{eden, ryu};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Ryujinx Link"));
+    QQuickItem* root_item = dialog.View()->rootObject();
+    QVERIFY(root_item->findChild<QQuickItem*>(QStringLiteral("fromEdenButton")));
+    QVERIFY(root_item->findChild<QQuickItem*>(QStringLiteral("fromRyujinxButton")));
+    SaveScreenshot(&dialog, QStringLiteral("ryujinx-link.png"));
+    QTest::keyClick(&dialog, Qt::Key_Escape);
+    QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
+    QVERIFY(std::filesystem::is_directory(eden));
+    QVERIFY(std::filesystem::is_directory(ryu));
+    QVERIFY(!std::filesystem::is_symlink(ryu));
 }
 
 int main(int argc, char** argv) {

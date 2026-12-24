@@ -115,6 +115,8 @@ add_executable(yuzu
     qml/SettingsPage.qml
     qml/SettingsRadioButton.qml
     qml/About.qml
+    qml/Dependencies.qml
+    qml/RyujinxLink.qml
     qml/SetPlayTime.qml
     qml/SettingsSearchField.qml
     qml/SettingsSearchResults.qml
@@ -279,11 +281,11 @@ add_executable(yuzu
     migration_worker.h migration_worker.cpp
     libqt_common.h libqt_common.cpp
 
-    deps_dialog.cpp deps_dialog.h deps_dialog.ui
+    deps_dialog.cpp deps_dialog.h
 
     data_dialog.h data_dialog.cpp data_dialog.ui
     data_widget.ui
-    ryujinx_dialog.h ryujinx_dialog.cpp ryujinx_dialog.ui
+    ryujinx_dialog.h ryujinx_dialog.cpp
     main_window.h main_window.cpp main.ui
     recommended_settings_dialog.h recommended_settings_dialog.cpp
 
@@ -619,6 +621,10 @@ if (YUZU_QT_UI_TESTS)
         tests/qml_dialogs_ui.h
         about_dialog.cpp
         about_dialog.h
+        deps_dialog.cpp
+        deps_dialog.h
+        ryujinx_dialog.cpp
+        ryujinx_dialog.h
         configuration/settings_theme.cpp
         configuration/settings_theme.h
         set_play_time_dialog.cpp

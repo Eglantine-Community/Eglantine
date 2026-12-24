@@ -68,13 +68,12 @@ page, the controller, software keyboard, web, amiibo, profile select and error
 applets, the input sub-dialogs (motion and touch, touch-from-button, ring-con,
 vibration, HD rumble, mouse panning, camera, debug controller, TAS, input
 profiles), the multiplayer dialogs, the updater dialogs, the NUP and NX tools
-dialogs, the dependencies, data management, Ryujinx link and overlay dialogs,
-and the loading screen.
+dialogs, the data management and overlay dialogs, and the loading screen.
 
 Small standalone dialogs derive from `QmlDialog` (`src/yuzu/util/qml_dialog.h`),
 a `QDialog` holding one `QQuickWidget` with the `theme` palette, the `themeicon`
-provider and the dialog itself as `dialog`. The about and set play time dialogs
-use it.
+provider and the dialog itself as `dialog`. The about, dependencies, Ryujinx link
+and set play time dialogs use it.
 
 ## Consequences
 
