@@ -209,12 +209,12 @@ bool SinkGate::CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& s
     return target != nullptr && target->CaptureGpuContents(emit, stats);
 }
 
-bool SinkGate::RestoreGpuContents(const GpuContentHeader& header, std::span<const u8> bytes,
-                                  std::string& reason) {
+GpuContentRestore SinkGate::RestoreGpuContents(const GpuContentHeader& header,
+                                               std::span<const u8> bytes, std::string& reason) {
     std::shared_lock lock{mutex};
     if (target == nullptr) {
         reason = "the replay is detached (the renderer is shutting down)";
-        return false;
+        return GpuContentRestore::Failed;
     }
     return target->RestoreGpuContents(header, bytes, reason);
 }

@@ -34,20 +34,20 @@ u32 Mip(u32 size, u32 level) {
     return (std::max)(size >> level, 1u);
 }
 
-BlockInfo HostColorBlock(const Storage& s) {
-    if (s.host.bc_standin) {
-        return {BcStandinBlockBytes(s.host), 4, 4};
+BlockInfo HostColorBlock(const Storage& s, const HostFormat& host) {
+    if (host.bc_standin) {
+        return {BcStandinBlockBytes(host), 4, 4};
     }
-    if (!s.host.needs_transcode) {
+    if (!host.needs_transcode) {
         return FormatBlockInfo(s.desc.format);
     }
-    if (VideoCore::Surface::IsPixelFormatASTC(s.host.pixel_format)) {
+    if (VideoCore::Surface::IsPixelFormatASTC(host.pixel_format)) {
         return {4, 1, 1};
     }
-    return {VideoCommon::ConvertedBytesPerBlock(s.host.pixel_format), 1, 1};
+    return {VideoCommon::ConvertedBytesPerBlock(host.pixel_format), 1, 1};
 }
 
-std::optional<ImageRegions> RegionsOf(const Storage& s) {
+std::optional<ImageRegions> RegionsOf(const Storage& s, const HostFormat& host) {
     ImageRegions out;
     const auto append = [&](VkImageAspectFlags aspect, const BlockInfo& block) {
         const u64 alignment = std::lcm(u64{16}, u64{block.bytes});
@@ -74,16 +74,16 @@ std::optional<ImageRegions> RegionsOf(const Storage& s) {
                         block.bytes;
         }
     };
-    if (s.host.depth) {
+    if (host.depth) {
         const bool half =
-            s.host.format == VK_FORMAT_D16_UNORM || s.host.format == VK_FORMAT_D16_UNORM_S8_UINT;
+            host.format == VK_FORMAT_D16_UNORM || host.format == VK_FORMAT_D16_UNORM_S8_UINT;
         append(VK_IMAGE_ASPECT_DEPTH_BIT, {half ? 2u : 4u, 1, 1});
     }
-    if (s.host.stencil) {
+    if (host.stencil) {
         append(VK_IMAGE_ASPECT_STENCIL_BIT, {1, 1, 1});
     }
-    if (!s.host.depth && !s.host.stencil) {
-        const BlockInfo block = HostColorBlock(s);
+    if (!host.depth && !host.stencil) {
+        const BlockInfo block = HostColorBlock(s, host);
         if (block.bytes == 0) {
             return std::nullopt;
         }
@@ -245,7 +245,7 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
     std::vector<std::pair<Storage*, u64>> ordered;
     for (const auto& [s, serial] : storages) {
         const auto pool_it = pools.find(s->pool_serial);
-        if (!s->image || !s->contents_valid || pool_it == pools.end() ||
+        if (!s->image || !s->contents_valid || s->force_upload || pool_it == pools.end() ||
             s->current_layout == VK_IMAGE_LAYOUT_UNDEFINED) {
             continue;
         }
@@ -274,13 +274,15 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
         if (Rescale::NativeIsStale(s->scale_state) && !DownscaleNow(*s)) {
             return false;
         }
-        const std::optional<ImageRegions> regions = RegionsOf(*s);
+        const std::optional<ImageRegions> regions = RegionsOf(*s, s->host);
         if (!regions || regions->size > VC::MAX_GPU_CONTENT_BYTES) {
             ++content_stats.skipped_large;
             continue;
         }
-        const vk::Buffer image_download = CreateHostBuffer(
+        vk::Buffer image_download = CreateHostBuffer(
             regions->size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+        std::ranges::fill(image_download.Mapped(), u8{0});
+        image_download.Flush();
         ImmediateSubmit([&](vk::CommandBuffer cmd) {
             ImageBarrier(cmd, *s, s->current_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             cmd.CopyImageToBuffer(*s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, *image_download,
@@ -306,19 +308,22 @@ bool Context::Impl::CaptureGpuContentsNow(const VC::GpuContentEmit& emit,
     return true;
 }
 
-std::string Context::Impl::RestorePoolPagesNow(const VC::GpuContentHeader& header,
-                                               std::span<const u8> bytes) {
+VC::GpuContentRestore Context::Impl::RestorePoolPagesNow(const VC::GpuContentHeader& header,
+                                                         std::span<const u8> bytes,
+                                                         std::string& reason) {
     const auto it = pools.find(header.serial);
     std::vector<VC::GpuContentRun> runs;
     if (it == pools.end() || (it->second->flags & PoolFlag::CpuNoAccess) == 0 ||
         header.offset > it->second->size || header.range > it->second->size - header.offset ||
         !VC::DecodeChangedPages(bytes, header.range, runs)) {
-        return fmt::format("pool {:#x} does not match its saved GPU contents", header.serial);
+        reason = fmt::format("pool {:#x} does not match its saved GPU contents", header.serial);
+        return VC::GpuContentRestore::Failed;
     }
     Pool& pool = *it->second;
     EnsureBacking(pool);
     if (pool.backing != Pool::Backing::DeviceLocal || !pool.buffer) {
-        return fmt::format("pool {:#x} has no device memory", header.serial);
+        reason = fmt::format("pool {:#x} has no device memory", header.serial);
+        return VC::GpuContentRestore::Failed;
     }
     u64 total = 0;
     for (const VC::GpuContentRun& run : runs) {
@@ -344,40 +349,52 @@ std::string Context::Impl::RestorePoolPagesNow(const VC::GpuContentHeader& heade
                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                       VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     });
-    return {};
+    return VC::GpuContentRestore::Restored;
 }
 
-std::string Context::Impl::RestoreTextureImageNow(const VC::GpuContentHeader& header,
-                                                  std::span<const u8> bytes) {
+VC::GpuContentRestore Context::Impl::RestoreTextureImageNow(const VC::GpuContentHeader& header,
+                                                            std::span<const u8> bytes,
+                                                            std::string& reason) {
     const auto it = textures.find(header.serial);
     if (it == textures.end() || !it->second->storage) {
-        return fmt::format("texture {:#x} has no storage", header.serial);
+        reason = fmt::format("texture {:#x} has no storage", header.serial);
+        return VC::GpuContentRestore::Failed;
     }
     Storage& s = *it->second->storage;
     const VkFormat format = static_cast<VkFormat>(header.host_format);
     if (s.sparse || s.samples != VK_SAMPLE_COUNT_1_BIT || s.pool_offset != header.offset ||
         s.layout.size != header.range) {
-        return fmt::format("texture {:#x} is laid out differently now", header.serial);
+        reason = fmt::format("texture {:#x} is laid out differently now", header.serial);
+        return VC::GpuContentRestore::Skipped;
     }
-    if (s.host.format != format && s.smart_standin && !s.image) {
+    std::optional<AstcStandin> new_standin;
+    HostFormat host = s.host;
+    if (host.format != format && s.smart_standin && !s.image) {
         for (const AstcStandin standin : {AstcStandin::Bc1, AstcStandin::Bc3, AstcStandin::Bc7,
                                           AstcStandin::Bc4, AstcStandin::Bc5}) {
-            if (ToBcStandin(s.host, standin).format == format) {
-                SetStandin(s, standin);
+            if (const HostFormat candidate = ToBcStandin(s.host, standin);
+                candidate.format == format) {
+                new_standin = standin;
+                host = candidate;
                 break;
             }
         }
     }
-    const std::optional<ImageRegions> regions = RegionsOf(s);
-    if (s.host.format != format || !regions || regions->size != bytes.size()) {
-        return fmt::format("texture {:#x} uses host format {} now, {} in the save", header.serial,
-                           static_cast<u32>(s.host.format), header.host_format);
+    const std::optional<ImageRegions> regions = RegionsOf(s, host);
+    if (host.format != format || !regions || regions->size != bytes.size()) {
+        reason = fmt::format("texture {:#x} uses host format {} now, {} in the save", header.serial,
+                             static_cast<u32>(s.host.format), header.host_format);
+        return VC::GpuContentRestore::Skipped;
+    }
+    if (new_standin) {
+        SetStandin(s, *new_standin);
     }
     const StorageOrigin previous_origin =
         std::exchange(s.origin, header.gpu_written != 0 ? StorageOrigin::Gpu : StorageOrigin::Cpu);
     if (!EnsureImage(s)) {
         s.origin = previous_origin;
-        return fmt::format("texture {:#x} has no image", header.serial);
+        reason = fmt::format("texture {:#x} has no image", header.serial);
+        return VC::GpuContentRestore::Failed;
     }
     s.standin_class = static_cast<Tegra::Texture::ASTC::Channels>(header.standin_class);
     vk::Buffer staging =
@@ -407,7 +424,7 @@ std::string Context::Impl::RestoreTextureImageNow(const VC::GpuContentHeader& he
             s.scale_state = Rescale::AfterNativeWrite();
         }
     }
-    return {};
+    return VC::GpuContentRestore::Restored;
 }
 
 bool Context::RunSaveStateJob(std::function<bool()> run) {
@@ -442,15 +459,16 @@ bool Context::CaptureGpuContents(const VC::GpuContentEmit& emit, VC::GpuContentS
     return RunSaveStateJob([&] { return impl->CaptureGpuContentsNow(emit, stats); });
 }
 
-bool Context::RestoreGpuContents(const VC::GpuContentHeader& header, std::span<const u8> bytes,
-                                 std::string& reason) {
+VC::GpuContentRestore Context::RestoreGpuContents(const VC::GpuContentHeader& header,
+                                                  std::span<const u8> bytes, std::string& reason) {
     reason = "the replay could not run the restore";
-    return RunSaveStateJob([&] {
-        reason = header.kind == VC::GpuContentKind::PoolPages
-                     ? impl->RestorePoolPagesNow(header, bytes)
-                     : impl->RestoreTextureImageNow(header, bytes);
-        return reason.empty();
+    VC::GpuContentRestore outcome = VC::GpuContentRestore::Failed;
+    const bool ran = RunSaveStateJob([&] {
+        outcome = header.kind == VC::GpuContentKind::PoolPages
+                      ? impl->RestorePoolPagesNow(header, bytes, reason)
+                      : impl->RestoreTextureImageNow(header, bytes, reason);
+        return true;
     });
+    return ran ? outcome : VC::GpuContentRestore::Failed;
 }
-
 }

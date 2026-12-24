@@ -46,8 +46,9 @@ public:
     bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) override;
     bool CaptureVirtualMappings(std::vector<VirtualPoolMapping>& out) override;
     bool CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& stats) override;
-    bool RestoreGpuContents(const GpuContentHeader& header, std::span<const u8> bytes,
-                            std::string& reason) override;
+    [[nodiscard]] GpuContentRestore RestoreGpuContents(const GpuContentHeader& header,
+                                                       std::span<const u8> bytes,
+                                                       std::string& reason) override;
     [[nodiscard]] std::string DescribeState() const override;
     [[nodiscard]] std::string DescribeMemory() const override;
     void NoteTextureHolders(TextureHolderReport&& report) override;

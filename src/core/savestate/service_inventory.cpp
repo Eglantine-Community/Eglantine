@@ -718,8 +718,7 @@ std::string SaveOpenOutOfScope(Core::System& system, Kernel::KProcess& process,
     case FileSys::SaveDataType::Account: {
         Common::UUID user{};
         std::memcpy(user.uuid.data(), &attribute.user_id, sizeof(attribute.user_id));
-        const Service::Account::ProfileManager profiles;
-        if (!profiles.UserExists(user)) {
+        if (!Service::Account::ProfileManager::SavedUserExists(user)) {
             return "its user profile does not exist";
         }
         break;

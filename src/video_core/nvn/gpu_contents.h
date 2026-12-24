@@ -17,6 +17,12 @@ enum class GpuContentKind : u32 {
     TextureImage = 2,
 };
 
+enum class GpuContentRestore : u32 {
+    Restored,
+    Skipped,
+    Failed,
+};
+
 struct GpuContentHeader {
     GpuContentKind kind{};
     u32 host_format{};
@@ -42,6 +48,7 @@ struct GpuContentStats {
 
 using GpuContentEmit = std::function<bool(const GpuContentHeader&, std::span<const u8>)>;
 
+inline constexpr u32 GPU_CONTENT_STANDIN_CLASSES = 4;
 inline constexpr u64 GPU_CONTENT_PAGE = 4096;
 inline constexpr u64 GPU_CONTENT_POOL_RANGE = u64{64} << 20;
 inline constexpr u64 MAX_GPU_CONTENT_BYTES = u64{512} << 20;

@@ -264,7 +264,8 @@ after the drain:
   CPU-no-access pool is stored too when its bytes changed there.
 
 A fresh boot recreates pools, mappings and textures, then restores the contents.
-A block that no longer fits is skipped with a warning.
+A texture block whose layout or host format no longer fits is skipped with a
+warning; any other block that cannot be restored fails the load.
 
 ### Refused states
 

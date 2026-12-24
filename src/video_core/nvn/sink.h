@@ -304,12 +304,13 @@ public:
         return true;
     }
 
-    virtual bool RestoreGpuContents(const GpuContentHeader& header, std::span<const u8> bytes,
-                                    std::string& reason) {
+    [[nodiscard]] virtual GpuContentRestore RestoreGpuContents(const GpuContentHeader& header,
+                                                               std::span<const u8> bytes,
+                                                               std::string& reason) {
         static_cast<void>(header);
         static_cast<void>(bytes);
         reason = "this renderer can't restore GPU contents";
-        return false;
+        return GpuContentRestore::Failed;
     }
 
     [[nodiscard]] virtual std::string DescribeState() const {

@@ -5837,6 +5837,17 @@ TEST_CASE("nvn save state: GPU-only pool bytes, textures and mappings move to a 
         CHECK(AllTexels(rig.Read(10, SIZE, SIZE), 255, 0, 0, 255));
         CHECK_FALSE(rig.context.CaptureGpuContents(
             [](const VC::GpuContentHeader&, std::span<const u8>) { return false; }, stats));
+        rig.context.NotifyHostWrite(Rig::TEXTURE_POOL_VA, SIZE * SIZE * 4);
+        std::vector<u64> textures;
+        REQUIRE(rig.context.CaptureGpuContents(
+            [&](const VC::GpuContentHeader& header, std::span<const u8>) {
+                if (header.kind == VC::GpuContentKind::TextureImage) {
+                    textures.push_back(header.serial);
+                }
+                return true;
+            },
+            stats));
+        CHECK(textures == std::vector<u64>{11});
     }
     REQUIRE(mappings.size() == 1);
     REQUIRE(blocks.size() == 3);
@@ -5849,7 +5860,8 @@ TEST_CASE("nvn save state: GPU-only pool bytes, textures and mappings move to a 
     std::string reason;
     for (const Block& block : blocks) {
         INFO(reason);
-        REQUIRE(fresh.context.RestoreGpuContents(block.header, block.bytes, reason));
+        REQUIRE(fresh.context.RestoreGpuContents(block.header, block.bytes, reason) ==
+                VC::GpuContentRestore::Restored);
     }
     CHECK(AllTexels(fresh.Read(10, SIZE, SIZE), 255, 0, 0, 255));
     CHECK(AllTexels(fresh.Read(11, SIZE, SIZE), 0, 0, 255, 255));
@@ -5858,10 +5870,12 @@ TEST_CASE("nvn save state: GPU-only pool bytes, textures and mappings move to a 
 
     Block wrong = blocks[1];
     wrong.header.serial = 99;
-    CHECK_FALSE(fresh.context.RestoreGpuContents(wrong.header, wrong.bytes, reason));
+    CHECK(fresh.context.RestoreGpuContents(wrong.header, wrong.bytes, reason) ==
+          VC::GpuContentRestore::Failed);
     CHECK_FALSE(reason.empty());
     wrong = blocks[1];
     wrong.bytes.pop_back();
-    CHECK_FALSE(fresh.context.RestoreGpuContents(wrong.header, wrong.bytes, reason));
+    CHECK(fresh.context.RestoreGpuContents(wrong.header, wrong.bytes, reason) ==
+          VC::GpuContentRestore::Skipped);
     CHECK(fresh.context.Stats().ops_failed == 0);
 }

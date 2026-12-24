@@ -950,8 +950,8 @@ struct Context::Impl {
     std::atomic<u64> format_list_upgrades{0};
     std::atomic<const char*> replay_stage{"starting"};
     std::atomic<u64> replay_seq{0};
-    std::array<std::atomic<u64>, 16> command_count{};
-    std::array<std::atomic<u64>, 15> command_ns{};
+    std::array<std::atomic<u64>, std::variant_size_v<Command>> command_count{};
+    std::array<std::atomic<u64>, std::variant_size_v<Command>> command_ns{};
     std::atomic<u64> pool_ns_pointer{0};
     std::atomic<u64> pool_ns_import{0};
     std::atomic<u64> pool_ns_buffer{0};
@@ -1702,9 +1702,10 @@ struct Context::Impl {
     void ArmGpuTakeover(Storage& s);
     void CaptureVirtualMappingsNow(std::vector<VC::VirtualPoolMapping>& out) const;
     bool CaptureGpuContentsNow(const VC::GpuContentEmit& emit, VC::GpuContentStats& content_stats);
-    std::string RestorePoolPagesNow(const VC::GpuContentHeader& header, std::span<const u8> bytes);
-    std::string RestoreTextureImageNow(const VC::GpuContentHeader& header,
-                                       std::span<const u8> bytes);
+    VC::GpuContentRestore RestorePoolPagesNow(const VC::GpuContentHeader& header,
+                                              std::span<const u8> bytes, std::string& reason);
+    VC::GpuContentRestore RestoreTextureImageNow(const VC::GpuContentHeader& header,
+                                                 std::span<const u8> bytes, std::string& reason);
     void HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) const;
     void HintColdUploadedGuestRanges(u64 presents);
     u64 cold_hint_next_present{0};

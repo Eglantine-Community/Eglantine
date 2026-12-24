@@ -6,6 +6,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "video_core/nvn/gpu_contents.h"
+#include "video_core/nvn/recorder.h"
+#include "video_core/nvn/recorder_impl.h"
 
 using namespace VideoCommon::Nvn;
 
@@ -56,4 +58,19 @@ TEST_CASE("nvn gpu contents: malformed payloads are rejected", "[nvn]") {
     std::vector<u8> outside = payload;
     outside[8] = 0x40;
     CHECK_FALSE(DecodeChangedPages(outside, gpu.size(), runs));
+}
+
+TEST_CASE("nvn gpu contents: texture blocks outside the known classes are rejected", "[nvn]") {
+    const u64 serial = MakeSerial(ObjectKind::Texture, 1, 0);
+    RecorderSaveState saved;
+    saved.objects.push_back({serial, 1, 0});
+    const std::vector<u8> bytes(16, 1);
+    GpuContentHeader header{.kind = GpuContentKind::TextureImage, .serial = serial};
+    header.standin_class = GPU_CONTENT_STANDIN_CLASSES - 1;
+    CHECK(CheckGpuContent(saved, header, bytes).empty());
+    header.standin_class = GPU_CONTENT_STANDIN_CLASSES;
+    CHECK_FALSE(CheckGpuContent(saved, header, bytes).empty());
+    header.standin_class = 0;
+    header.gpu_written = 2;
+    CHECK_FALSE(CheckGpuContent(saved, header, bytes).empty());
 }

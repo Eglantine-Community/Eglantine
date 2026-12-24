@@ -261,8 +261,9 @@ public:
     bool CaptureVirtualMappings(std::vector<VideoCommon::Nvn::VirtualPoolMapping>& out) override;
     bool CaptureGpuContents(const VideoCommon::Nvn::GpuContentEmit& emit,
                             VideoCommon::Nvn::GpuContentStats& stats) override;
-    bool RestoreGpuContents(const VideoCommon::Nvn::GpuContentHeader& header,
-                            std::span<const u8> bytes, std::string& reason) override;
+    [[nodiscard]] VideoCommon::Nvn::GpuContentRestore RestoreGpuContents(
+        const VideoCommon::Nvn::GpuContentHeader& header, std::span<const u8> bytes,
+        std::string& reason) override;
     bool Wait(u64 seq, std::chrono::nanoseconds timeout) override;
     void SetCompletionCallback(std::function<void(u64 seq)> callback) override;
     void RequestQueueFinish(u64 seq, u64 predecessor) override;

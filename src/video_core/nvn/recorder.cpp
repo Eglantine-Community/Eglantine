@@ -4771,7 +4771,8 @@ std::string CheckGpuContent(const RecorderSaveState& saved, const GpuContentHead
         return {};
     }
     if (header.kind == GpuContentKind::TextureImage) {
-        if (bytes.empty() || header.gpu_written > 1 || header.standin_class > 0xFF ||
+        if (bytes.empty() || header.gpu_written > 1 ||
+            header.standin_class >= GPU_CONTENT_STANDIN_CLASSES ||
             !std::ranges::binary_search(saved.objects, header.serial, {},
                                         &RecorderSaveState::Object::serial) ||
             SerialKind(header.serial) != ObjectKind::Texture) {
@@ -4786,8 +4787,8 @@ bool Recorder::CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& s
     return impl->sink.CaptureGpuContents(emit, stats);
 }
 
-bool Recorder::RestoreGpuContents(const GpuContentHeader& header, std::span<const u8> bytes,
-                                  std::string& reason) {
+GpuContentRestore Recorder::RestoreGpuContents(const GpuContentHeader& header,
+                                               std::span<const u8> bytes, std::string& reason) {
     return impl->sink.RestoreGpuContents(header, bytes, reason);
 }
 

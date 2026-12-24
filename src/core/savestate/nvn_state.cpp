@@ -394,26 +394,37 @@ Result ValidateGpuContents(const Snapshot& s) {
     return Result::Success;
 }
 
-void RestoreGpuContents(const Snapshot& s, VideoCommon::Nvn::Recorder& recorder) {
+Result RestoreGpuContents(const Snapshot& s, VideoCommon::Nvn::Recorder& recorder) {
+    using VideoCommon::Nvn::GpuContentRestore;
     const auto start = std::chrono::steady_clock::now();
     u64 restored = 0;
+    u64 skipped = 0;
     u64 failed = 0;
     std::vector<u8> raw;
     for (const Snapshot::GpuContent& content : s.gpu_contents) {
         raw.resize(static_cast<size_t>(content.chunk.raw_size));
         std::string reason = "decompression failed";
-        if (Common::Compression::DecompressDataZSTD(content.chunk.compressed, raw) == raw.size() &&
-            recorder.RestoreGpuContents(content.header, raw, reason)) {
+        auto outcome = GpuContentRestore::Failed;
+        if (Common::Compression::DecompressDataZSTD(content.chunk.compressed, raw) == raw.size()) {
+            outcome = recorder.RestoreGpuContents(content.header, raw, reason);
+        }
+        if (outcome == GpuContentRestore::Restored) {
             ++restored;
+        } else if (outcome == GpuContentRestore::Skipped) {
+            if (++skipped <= 16) {
+                LOG_WARNING(Core, "Save state: NVNH GPU contents skipped: {}", reason);
+            }
         } else if (++failed <= 16) {
-            LOG_WARNING(Core, "Save state: NVNH GPU contents not restored: {}", reason);
+            LOG_ERROR(Core, "Save state: NVNH GPU contents not restored: {}", reason);
         }
     }
-    LOG_INFO(Core, "Save state: NVNH restored {} GPU content blocks ({} failed) in {} ms", restored,
-             failed,
+    LOG_INFO(Core,
+             "Save state: NVNH restored {} GPU content blocks ({} skipped, {} failed) in {} ms",
+             restored, skipped, failed,
              std::chrono::duration_cast<std::chrono::milliseconds>(
                  std::chrono::steady_clock::now() - start)
                  .count());
+    return failed == 0 ? Result::Success : Result::ApplyFailed;
 }
 
 void CaptureHost(Snapshot& s) {
@@ -859,8 +870,9 @@ Result LoadFresh(Core::System& system, const Snapshot& s, u32 version, const Loa
     RestoreHdrRequest(system, runtime, s);
     LOG_INFO(Core, "Save state: NVNH fresh-boot load: {} thunk slots, {} windows; recorder: {}",
              s.slots.size(), s.windows.size(), summary);
+    Result contents = Result::Success;
     if (version >= 4) {
-        RestoreGpuContents(s, recorder);
+        contents = RestoreGpuContents(s, recorder);
     } else {
         LOG_WARNING(
             Core, "Save state: NVNH fresh-boot load: Vulkan images are not saved, so textures the "
@@ -876,11 +888,14 @@ Result LoadFresh(Core::System& system, const Snapshot& s, u32 version, const Loa
         LOG_ERROR(Core, "Save state: NVNH {}", error);
         return Result::Corrupt;
     }
+    if (contents != Result::Success) {
+        return contents;
+    }
     std::string wait_reason;
     if (!recorder.WaitIdleForSaveState(FreshDrainTimeout, wait_reason)) {
         LOG_ERROR(Core,
-                  "Save state: NVNH fresh-boot load: the NVN replay did not finish restoring "
-                  "resources within {} s: {}",
+                  "Save state: NVNH fresh-boot load: the NVN replay made no progress "
+                  "restoring resources for {} s: {}",
                   FreshDrainTimeout.count(), wait_reason);
         return Result::Unsupported;
     }
@@ -1126,7 +1141,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                 return lists;
             }
         }
-        return Result::Success;
+        return ValidateGpuContents(s);
     }
 
     std::string error;

@@ -2121,8 +2121,7 @@ bool Context::FlushTextureToGuest(u64 texture_serial) {
 
 bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
     const auto start = std::chrono::steady_clock::now();
-    const auto limit =
-        start + (std::max)(timeout, std::chrono::nanoseconds{std::chrono::seconds{60}});
+    const auto limit = start + 12 * timeout;
     auto deadline = start + timeout;
     size_t least_backing = (std::numeric_limits<size_t>::max)();
     for (;;) {
@@ -2682,10 +2681,10 @@ std::string Context::DescribeState() const {
         text += fmt::format(" front(seq={} submitted={} sem={} value={})", front.seq,
                             front.submitted, front.semaphore != VK_NULL_HANDLE, front.value);
     }
-    static constexpr const char* names[] = {"pool",     "texture",  "sampler", "program",
-                                            "destroy",  "submit",   "present", "title",
-                                            "mapvirt",  "cpuwrite", "texwrit", "flushtex",
-                                            "eventcpu", "holders",  "sync",    "savestate"};
+    static constexpr std::array<const char*, std::variant_size_v<Command>> names{
+        "pool",     "texture", "sampler", "program",  "destroy", "submit",
+        "present",  "title",   "mapvirt", "cpuwrite", "texwrit", "flushtex",
+        "eventcpu", "holders", "sync",    "savestate"};
     text += fmt::format(" pool_ms(pointer/import/buffer)={}/{}/{} pool_MB={}",
                         impl->pool_ns_pointer.load() / 1'000'000,
                         impl->pool_ns_import.load() / 1'000'000,
