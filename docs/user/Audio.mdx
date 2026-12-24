@@ -79,6 +79,12 @@ the gap and fade to silence over 30 ms. Playback blends back into fresh audio as
 soon as it arrives. This can soften brief crackles during frame stalls. Longer
 stalls become silent until the game supplies more audio.
 
+Queue admission follows the largest output callback seen in the last two windows
+of 512 callbacks, adding headroom for the block already playing and brief wait
+overfill. The limit stays at least the configured ring size, is capped by the
+remaining sample ring and 64 blocks, and returns to the configured size two
+windows after a larger callback peak ends.
+
 ## Troubleshooting
 
 - If there is no sound, check that **Mute audio** is off, emulator volume is above
