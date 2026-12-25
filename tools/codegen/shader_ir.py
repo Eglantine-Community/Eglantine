@@ -21,7 +21,7 @@ class Sym(str):
 FLOAT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?[fF]?$")
 INT_RE = re.compile(r"^[+-]?\d+\.?$")
 RADIX_RE = re.compile(r"^#([xXbBoO])([+-]?[0-9A-Fa-f]+)$")
-TYPED_INT_RE = re.compile(r"^([+-]?(?:0[xX][0-9A-Fa-f]+|\d+))(u|U|ul|UL|ull|ULL|l|L|ll|LL)$")
+TYPED_INT_RE = re.compile(r"^([+-]?(?:0[xX][0-9A-Fa-f]+|#[xX][0-9A-Fa-f]+|\d+))(u|U|ul|UL|ull|ULL|l|L|ll|LL)$")
 
 
 def read_lisp_file(path):
@@ -111,7 +111,7 @@ def parse_ir_emitter_methods(ir_emitter_h):
 def load_sm53_encodings(nvsass_dir):
     by_xspe = {}
     by_cpp = {}
-    for e in nvsass.parse_sm53(nvsass_dir)[0]:
+    for e in nvsass.parse_sm53(nvsass_dir / "gen/sm53-enc.lisp")[0]:
         by_xspe[e["xspe_name"].lower()] = e
         by_cpp[e["name"].lower()] = e
     return by_xspe, by_cpp
@@ -386,7 +386,7 @@ def collect_free_syms(node, bound):
         for stmt in body:
             out |= collect_free_syms(stmt, cur)
         return out
-    if hk in ("cast", "bit-cast", "ir-bitcast", "arr-init"):
+    if hk in ("cast", "bit-cast", "ir-bitcast", "arr-init", "call"):
         for a in node[2:]:
             out |= collect_free_syms(a, bound)
         return out
@@ -462,8 +462,10 @@ class Emitter:
                 return f"{self.v_prefix}env"
             if low == "insn":
                 return "insn"
-            if FLOAT_RE.fullmatch(node) or TYPED_INT_RE.fullmatch(node):
+            if FLOAT_RE.fullmatch(node):
                 return str(node)
+            if TYPED_INT_RE.fullmatch(node):
+                return re.sub(r"^#[xX]", "0x", str(node))
             if "::" in node:
                 return str(node)
             if low in self.bound:
@@ -547,6 +549,10 @@ class Emitter:
             return f"static_cast<u32>(std::popcount({self.emit_expr(args[0])}))"
         if hk == "ctz":
             return f"static_cast<u32>(std::countr_zero({self.emit_expr(args[0])}))"
+        if hk == "sext":
+            w = int(args[1])
+            shift = 64 - w
+            return f"(static_cast<s64>(({self.emit_expr(args[0])}) << {shift}ULL) >> {shift})"
         if hk == "deref":
             return f"(*({self.emit_expr(args[0])}))"
         if hk == "has-value?":
@@ -708,20 +714,23 @@ class Emitter:
                 res = f"(({t_str}) ? ({v_str}) : ({res}))"
         return res
 
-    def _emit_case_expr(self, args):
+    def _emit_case_expr(self, args, ret_type=None):
         scrutinee = self.emit_expr(args[0])
         clauses = args[1:]
-        lines = [f"[&]() {{", f"    switch ({scrutinee}) {{"]
+        ret = f" -> {ret_type}" if ret_type else ""
+        lines = [f"[&](){ret} {{", f"    switch ({scrutinee}) {{"]
         for clause in clauses:
             keys, body = clause[0], clause[1:]
             if isinstance(keys, Sym) and keys.lower() in ("t", "else", "default"):
-                lines.append("    default:")
+                lines.append("    default: {")
             elif isinstance(keys, list):
-                for k in keys:
+                for k in keys[:-1]:
                     lines.append(f"    case {self.emit_expr(k)}:")
+                lines.append(f"    case {self.emit_expr(keys[-1])}: {{")
             else:
-                lines.append(f"    case {self.emit_expr(keys)}:")
+                lines.append(f"    case {self.emit_expr(keys)}: {{")
             lines.extend(self.emit_body(body, indent=8, is_value=True))
+            lines.append("    }")
         lines.append("    }")
         lines.append("}()")
         return "\n".join(lines)
@@ -755,6 +764,8 @@ class Emitter:
             return f"{vp}{reg_reads[hk]}(static_cast<IR::Reg>({self.emit_expr(args[0])}))"
         if hk == "read-x-reg":
             return f"{vp}X({self.emit_expr(args[0])})"
+        if hk == "read-f-reg":
+            return f"{vp}F({self.emit_expr(args[0])})"
         return None
 
     def _emit_sm86_expr(self, hk, args):
@@ -867,7 +878,16 @@ class Emitter:
                     vname = lhs.lower()
                     vtype = "auto"
                 eval_ctx = sub if hk == "let*" else self
-                rhs_code = eval_ctx.emit_expr(rhs)
+                if (
+                    vtype != "auto"
+                    and isinstance(rhs, list)
+                    and rhs
+                    and isinstance(rhs[0], Sym)
+                    and rhs[0].lower() == "case"
+                ):
+                    rhs_code = eval_ctx._emit_case_expr(rhs[1:], ret_type=vtype)
+                else:
+                    rhs_code = eval_ctx.emit_expr(rhs)
                 if vtype == "auto":
                     lines.append(f"{pad}const auto {cpp_ident(vname)} = {rhs_code};")
                 else:
@@ -1017,9 +1037,15 @@ class Emitter:
         if hk == "throw-invalid":
             msg_args = ", ".join(self.emit_expr(a) for a in args)
             return [f"{pad}throw InvalidArgument({msg_args});"]
+        if hk == "throw-logic":
+            msg_args = ", ".join(self.emit_expr(a) for a in args)
+            return [f"{pad}throw LogicError({msg_args});"]
         if hk == "log-warn":
             msg_args = ", ".join(self.emit_expr(a) for a in args)
             return [f"{pad}LOG_WARNING(Shader, {msg_args});"]
+        if hk == "log-critical":
+            msg_args = ", ".join(self.emit_expr(a) for a in args)
+            return [f"{pad}LOG_CRITICAL(Shader, {msg_args});"]
 
         if self.arch == "sm53":
             vp = self.v_prefix
@@ -1395,7 +1421,7 @@ def _compile_sm53_rule(form, sm53_encs, base_emitter, anon_lines, method_lines, 
         for p in param_names:
             expr = param_exprs_per_enc[e["name"]][p]
             if isinstance(expr, Sym) and expr.startswith("__field_"):
-                _, _, lo_s, w_s = expr.split("_")
+                lo_s, w_s = expr.removeprefix("__field_").split("_")
                 call_args.append(sm53_field_extract(int(lo_s), int(w_s)))
             else:
                 call_args.append(em_wrap.emit_expr(expr))

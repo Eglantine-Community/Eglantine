@@ -97,24 +97,21 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/opcodes.h
     frontend/maxwell/structured_control_flow.cpp
     frontend/maxwell/structured_control_flow.h
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/stubs.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/move_pred_warp.cpp
     frontend/maxwell/translate/impl/atomic_operations_global_memory.cpp
     frontend/maxwell/translate/impl/atomic_operations_shared_memory.cpp
-    frontend/maxwell/translate/impl/attribute_memory_to_physical.cpp
-    frontend/maxwell/translate/impl/barrier_operations.cpp
     frontend/maxwell/translate/impl/bitfield_extract.cpp
     frontend/maxwell/translate/impl/bitfield_insert.cpp
-    frontend/maxwell/translate/impl/branch_indirect.cpp
     frontend/maxwell/translate/impl/common_encoding.h
     frontend/maxwell/translate/impl/common_funcs.cpp
     frontend/maxwell/translate/impl/common_funcs.h
-    frontend/maxwell/translate/impl/condition_code_set.cpp
     frontend/maxwell/translate/impl/double_add.cpp
     frontend/maxwell/translate/impl/double_compare_and_set.cpp
     frontend/maxwell/translate/impl/double_fused_multiply_add.cpp
     frontend/maxwell/translate/impl/double_min_max.cpp
     frontend/maxwell/translate/impl/double_multiply.cpp
     frontend/maxwell/translate/impl/double_set_predicate.cpp
-    frontend/maxwell/translate/impl/exit_program.cpp
     frontend/maxwell/translate/impl/find_leading_one.cpp
     frontend/maxwell/translate/impl/floating_point_add.cpp
     frontend/maxwell/translate/impl/floating_point_compare.cpp
@@ -153,7 +150,6 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/integer_short_multiply_add.cpp
     frontend/maxwell/translate/impl/integer_to_integer_conversion.cpp
     frontend/maxwell/translate/impl/internal_stage_buffer_entry_read.cpp
-    frontend/maxwell/translate/impl/load_constant.cpp
     frontend/maxwell/translate/impl/load_constant.h
     frontend/maxwell/translate/impl/load_effective_address.cpp
     frontend/maxwell/translate/impl/load_store_attribute.cpp
@@ -161,16 +157,6 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/load_store_memory.cpp
     frontend/maxwell/translate/impl/logic_operation.cpp
     frontend/maxwell/translate/impl/logic_operation_three_input.cpp
-    frontend/maxwell/translate/impl/move_predicate_to_register.cpp
-    frontend/maxwell/translate/impl/move_register.cpp
-    frontend/maxwell/translate/impl/move_register_to_predicate.cpp
-    frontend/maxwell/translate/impl/move_special_register.cpp
-    frontend/maxwell/translate/impl/not_implemented.cpp
-    frontend/maxwell/translate/impl/output_geometry.cpp
-    frontend/maxwell/translate/impl/pixel_load.cpp
-    frontend/maxwell/translate/impl/predicate_set_predicate.cpp
-    frontend/maxwell/translate/impl/predicate_set_register.cpp
-    frontend/maxwell/translate/impl/select_source_with_predicate.cpp
     frontend/maxwell/translate/impl/surface_atomic_operations.cpp
     frontend/maxwell/translate/impl/surface_load_store.cpp
     frontend/maxwell/translate/impl/texture_fetch.cpp
@@ -187,8 +173,6 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/video_minimum_maximum.cpp
     frontend/maxwell/translate/impl/video_multiply_add.cpp
     frontend/maxwell/translate/impl/video_set_predicate.cpp
-    frontend/maxwell/translate/impl/vote.cpp
-    frontend/maxwell/translate/impl/warp_shuffle.cpp
     frontend/maxwell/translate/translate.cpp
     frontend/maxwell/translate/translate.h
     frontend/maxwell/translate_program.cpp
