@@ -53,6 +53,7 @@
 #include "recommended_settings_dialog.h"
 #include "set_play_time_dialog.h"
 #include "util/util.h"
+#include "qt_common/game_list/scan_settings.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/music_extract_dialog.h"
 #include "yuzu/nup_dialogs.h"
@@ -2586,9 +2587,8 @@ void MainWindow::ConnectWidgetEvents() {
     connect(nx_tools, &NxTools::ArchiveWriteFinished, this, [this] {
         nx_write_in_progress = false;
         if (!close_pending) {
-            QtCommon::Game::ResetMetadata(false);
             game_list->SetScanEnabled(true);
-            game_list->PopulateAsync(UISettings::values.game_dirs);
+            game_list->RefreshContent();
         }
     });
     connect(game_list, &GameList::ConvertToNxRequested, nx_tools, &NxTools::ConvertToNx);
@@ -3366,7 +3366,19 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         shader_warm_dialog->activateWindow();
         return;
     }
+    disconnect(library_launch_connection);
     if (boot_in_progress || close_pending || savestate_in_progress) {
+        return;
+    }
+    if (game_list->IsVerifyingVisibleRows()) {
+        library_launch_connection = connect(
+            game_list, &GameList::PopulatingCompleted, this,
+            [this, filename, params, type, allow_recommended_settings_prompt, pending_savestate,
+             strict_savestate] {
+                BootGame(filename, params, type, allow_recommended_settings_prompt,
+                         pending_savestate, strict_savestate);
+            },
+            Qt::SingleShotConnection);
         return;
     }
     boot_in_progress = true;
@@ -4146,9 +4158,7 @@ void MainWindow::OnGameListRemoveInstalledEntry(u64 program_id,
         QtCommon::Game::RemoveAddOnContent(program_id, type);
         break;
     }
-    Common::FS::RemoveDirRecursively(Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
-                                     "game_list");
-    game_list->PopulateAsync(UISettings::values.game_dirs);
+    game_list->RefreshContent();
 }
 
 void MainWindow::OnGameListRemoveFile(u64 program_id, QtCommon::Game::GameListRemoveTarget target,
@@ -4210,7 +4220,7 @@ void MainWindow::OnGameListSetPlayTime(u64 program_id) {
     if (dialog.exec() == QDialog::Accepted) {
         const u64 total_seconds = dialog.GetTotalSeconds();
         play_time_manager->SetPlayTime(program_id, total_seconds);
-        game_list->PopulateAsync(UISettings::values.game_dirs);
+        game_list->UpdatePlayTime(program_id);
     }
 }
 
@@ -4222,7 +4232,7 @@ void MainWindow::OnGameListRemovePlayTimeData(u64 program_id) {
     }
 
     play_time_manager->ResetProgramPlayTime(program_id);
-    game_list->PopulateAsync(UISettings::values.game_dirs);
+    game_list->UpdatePlayTime(program_id);
 }
 
 void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_path,
@@ -4604,9 +4614,9 @@ void MainWindow::OnMenuInstallToNAND() {
                                 : tr("%n file(s) failed to install\n", "", failed_files.size()));
 
     QMessageBox::information(this, tr("Install Results"), install_results);
-    Common::FS::RemoveDirRecursively(Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
-                                     "game_list");
-    game_list->PopulateAsync(UISettings::values.game_dirs);
+    if (!new_files.isEmpty() || !overwritten_files.isEmpty()) {
+        game_list->RefreshContent();
+    }
     ui->action_Install_File_NAND->setEnabled(true);
 }
 
@@ -6047,8 +6057,62 @@ void MainWindow::ToggleShowGameName() {
     ui->action_Show_Game_Name->setChecked(newValue);
     setting.SetValue(newValue);
 
-    game_list->UpdateIconSizes();
-    game_list->RefreshGameDirectory();
+    game_list->RefreshPresentation();
+}
+
+namespace {
+GameListScanSettings CaptureGameListScanSettings() {
+    using Common::FS::EdenPath;
+    using Common::FS::GetEdenPath;
+    GameListScanSettings settings{
+        .folders = {},
+        .external_content_dirs = Settings::values.external_content_dirs,
+        .nand_dir = GetEdenPath(EdenPath::NANDDir),
+        .sdmc_dir = GetEdenPath(EdenPath::SDMCDir),
+        .load_dir = GetEdenPath(EdenPath::LoadDir),
+        .keys = {},
+        .firmware_mtime = {},
+        .locale = UISettings::values.language.GetValue(),
+        .language = static_cast<u32>(Settings::values.language_index.GetValue(true)),
+        .region = static_cast<u32>(Settings::values.region_index.GetValue(true)),
+        .use_dev_keys = Settings::values.use_dev_keys.GetValue(),
+        .cache_enabled = UISettings::values.cache_game_list.GetValue(),
+        .external_content_from_folders = Settings::values.ext_content_from_game_dirs.GetValue(),
+    };
+    settings.folders.reserve(UISettings::values.game_dirs.size());
+    for (const auto& folder : UISettings::values.game_dirs) {
+        settings.folders.push_back({folder.path, folder.deep_scan});
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto keys_dir = GetEdenPath(EdenPath::KeysDir);
+    for (fs::directory_iterator it(keys_dir, ec); !ec && it != fs::directory_iterator{};
+         it.increment(ec)) {
+        const auto& path = it->path();
+        if (path.extension() != ".keys" && path.extension() != ".keys_autogenerated" &&
+            path.filename() != "key_retail.bin") {
+            continue;
+        }
+        std::error_code file_ec;
+        const auto size = it->file_size(file_ec);
+        if (file_ec) {
+            continue;
+        }
+        const auto mtime = it->last_write_time(file_ec);
+        if (!file_ec) {
+            settings.keys.push_back({path, size, mtime});
+        }
+    }
+    std::sort(settings.keys.begin(), settings.keys.end(),
+              [](const auto& left, const auto& right) { return left.path < right.path; });
+    const auto firmware_mtime =
+        fs::last_write_time(settings.nand_dir / "system/Contents/registered", ec);
+    if (!ec) {
+        settings.firmware_mtime = firmware_mtime;
+    }
+    return settings;
+}
 }
 
 void MainWindow::OnConfigure() {
@@ -6063,6 +6127,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     const auto old_theme = UISettings::values.theme;
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
     const auto old_language_index = Settings::values.language_index.GetValue();
+    const auto old_library = CaptureGameListScanSettings();
     const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
 #ifdef ENABLE_UPDATE_CHECKER
     const auto old_update_channel = UISettings::values.update_channel.GetValue();
@@ -6084,8 +6149,6 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
                                      !multiplayer_state->IsHostingPublicRoom());
     connect(&configure_dialog, &ConfigureDialog::LanguageChanged, this,
             &MainWindow::OnLanguageChanged);
-    connect(&configure_dialog, &ConfigureDialog::ExternalContentDirsChanged, this,
-            &MainWindow::OnGameListRefresh);
 #ifdef ENABLE_UPDATE_CHECKER
     connect(&configure_dialog, &ConfigureDialog::OpenVersionManagerRequested, this,
             [this] { QTimer::singleShot(0, this, &MainWindow::OnVersionManager); });
@@ -6129,10 +6192,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
                 Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "custom")) {
             LOG_WARNING(Frontend, "Failed to remove custom configuration files");
         }
-        if (!Common::FS::RemoveDirRecursively(
-                Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "game_list")) {
-            LOG_WARNING(Frontend, "Failed to remove game metadata cache files");
-        }
+        UISettings::values.reset_game_list_cache_pending = true;
 
         QVector<UISettings::GameDir> old_game_dirs = std::move(UISettings::values.game_dirs);
         QVector<u64> old_favorited_ids = std::move(UISettings::values.favorited_ids);
@@ -6179,7 +6239,18 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     emit UpdateThemedIcons();
 
     const auto reload = UISettings::values.is_game_list_reload_pending.exchange(false);
-    if (reload || Settings::values.language_index.GetValue() != old_language_index) {
+    const bool reset_cache = std::exchange(UISettings::values.reset_game_list_cache_pending, false);
+    if (reset_cache) {
+        game_list->InvalidateCache();
+    }
+    const auto library = CaptureGameListScanSettings();
+    const auto refresh = library.ChangesSince(old_library);
+    if (refresh == GameListScanSettings::Refresh::ReloadContent) {
+        game_list->RefreshContent(library.keys != old_library.keys ||
+                                  library.use_dev_keys != old_library.use_dev_keys);
+        SetFirmwareVersion();
+    } else if (reload || reset_cache || refresh == GameListScanSettings::Refresh::Verify ||
+               Settings::values.language_index.GetValue() != old_language_index) {
         game_list->PopulateAsync(UISettings::values.game_dirs);
     }
 
@@ -6554,12 +6625,22 @@ void MainWindow::OnVerifyInstalledContents() {
 }
 
 void MainWindow::OnInstallFirmware() {
+    const auto before = CaptureGameListScanSettings();
     QtCommon::Content::InstallFirmware();
+    if (CaptureGameListScanSettings() != before) {
+        game_list->RefreshContent();
+        SetFirmwareVersion();
+    }
     OnCheckFirmwareDecryption();
 }
 
 void MainWindow::OnInstallFirmwareFromZIP() {
+    const auto before = CaptureGameListScanSettings();
     QtCommon::Content::InstallFirmwareZip();
+    if (CaptureGameListScanSettings() != before) {
+        game_list->RefreshContent();
+        SetFirmwareVersion();
+    }
     OnCheckFirmwareDecryption();
 }
 
@@ -6567,9 +6648,13 @@ void MainWindow::OnInstallDecryptionKeys() {
     if (QtCommon::emu_thread != nullptr && QtCommon::emu_thread->IsRunning())
         return;
 
+    const auto before = CaptureGameListScanSettings();
     QtCommon::Content::InstallKeys();
-
-    game_list->PopulateAsync(UISettings::values.game_dirs);
+    const auto after = CaptureGameListScanSettings();
+    if (after != before) {
+        game_list->RefreshContent(after.keys != before.keys ||
+                                  after.use_dev_keys != before.use_dev_keys);
+    }
     OnCheckFirmwareDecryption();
 }
 
@@ -6644,9 +6729,7 @@ void MainWindow::OnPostProcessingShaders() {
 #endif
 
 void MainWindow::OnGameListRefresh() {
-    QtCommon::Game::ResetMetadata(false);
-    game_list->RefreshGameDirectory();
-    game_list->RefreshExternalContent();
+    game_list->RefreshContent();
     SetFirmwareVersion();
 }
 
@@ -6927,7 +7010,8 @@ void MainWindow::OnGameListExtractNup(const std::string& game_path) {
                         this, tr("Extraction Complete"),
                         tr("The NUP was extracted. You can delete the NUP file if you no longer "
                            "need it."));
-                    game_list->RefreshGameDirectory();
+                    game_list->RefreshPath(QString::fromStdString(
+                        Common::FS::PathToUTF8String(out_path.parent_path())));
                     break;
                 case FileSys::Nup::ExtractResult::Cancelled:
                     break;
@@ -7117,7 +7201,7 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
             FileSys::Nup::EditNupMetadata(archive, edit, &error, cancel.get(), on_progress);
         QMetaObject::invokeMethod(
             this,
-            [this, result, error] {
+            [this, result, error, archive] {
                 nup_running = false;
                 nup_source_path.clear();
                 game_list->SetNupConversionRunning(false);
@@ -7131,8 +7215,8 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
                 case FileSys::Nup::EditResult::Success:
                     QMessageBox::information(this, tr("Edit Complete"),
                                              tr("The NUP metadata was updated."));
-                    QtCommon::Game::ResetMetadata(false);
-                    game_list->RefreshGameDirectory();
+                    game_list->RefreshPath(QString::fromStdString(
+                        Common::FS::PathToUTF8String(archive)));
                     break;
                 case FileSys::Nup::EditResult::NoChange:
                 case FileSys::Nup::EditResult::Cancelled:

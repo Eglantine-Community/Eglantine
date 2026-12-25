@@ -20,6 +20,7 @@
 #include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QMainWindow>
+#include <QMetaObject>
 #include <QPointer>
 #include <QMessageBox>
 #include <QPushButton>
@@ -605,6 +606,7 @@ private:
 
     bool emulation_running = false;
     bool boot_in_progress = false;
+    QMetaObject::Connection library_launch_connection;
     bool close_pending = false;
     bool close_confirming = false;
     bool restart_pending = false;

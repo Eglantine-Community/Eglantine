@@ -23,6 +23,8 @@ Eglantine saves the configuration before restarting. Stopping a running game for
 | **Language** | Changes the emulator interface language, not the emulated game's language. |
 | **Start in Home Menu** | Opens the firmware Home Menu in fullscreen when the emulator starts. Requires installed firmware and keys; if either is missing, the game list opens instead. |
 
+Under **Emulation → Configure → Filesystem → Caching**, **Cache Game List Metadata** stores the verified library snapshot and per-title metadata, and **Reset Metadata Cache** deletes them so the next scan is fresh. See [Performance](./Performance.mdx) for how cached rows are revalidated in the background.
+
 Hotkeys can be removed from the hotkey configuration by right-clicking the relevant binding.
 In the Emulation menu, **Configure** uses the C mnemonic; its keyboard shortcut is `Ctrl+,`. While the configuration window is open, each category in the sidebar remembers its selected tab.
 In the View, Tools, and Help menus, **Post-Processing Shaders**, **Capture Screenshot**, and **Check for Updates** use H, S, and P respectively.
