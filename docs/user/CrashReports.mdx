@@ -98,6 +98,17 @@ The server keeps reports, descriptions and attachments for 90 days and does not 
 addresses. The site is delivered through Cloudflare, which sees your IP address while forwarding
 requests.
 
+## Who can see a report
+
+Reports are **not public** and cannot be browsed by anyone on the internet. Only Eglantine
+maintainers can open the private report browser and maintenance API; they must sign in with a
+GitHub account that belongs to the project's allowed GitHub organization. The public report
+service only returns a report to someone who has both its report ID and its private deletion key.
+
+Keep the report ID and deletion key shown by Eglantine if you may want to access or delete the
+report yourself. The key is stored locally in `crash_reports/sent.json` until you delete the
+report or forget it locally.
+
 ## Managing reports
 
 - **Turn offers off:** open **Emulation → Configure → General → Debug** and turn off **Offer to
