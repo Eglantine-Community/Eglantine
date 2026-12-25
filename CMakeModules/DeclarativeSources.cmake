@@ -129,7 +129,38 @@ file(GLOB declarative_nvsass CONFIGURE_DEPENDS
     "${xspe_SOURCE_DIR}/src/isa/nvsass/gen/sm86-enc.lisp"
     "${xspe_SOURCE_DIR}/src/isa/nvsass/sass128*.lisp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    ${declarative_nvsass})
+    ${declarative_nvsass}
+    "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/ir/ir_emitter.h")
+
+file(GLOB declarative_sm53_ir CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/maxwell/translate/ir/*.lisp")
+if (declarative_sm53_ir)
+    list(SORT declarative_sm53_ir)
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/shader_ir.py"
+        --arch sm53
+        --xspe "${xspe_SOURCE_DIR}"
+        --ir-emitter "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/ir/ir_emitter.h"
+        --root "${PROJECT_SOURCE_DIR}/src"
+        --output "${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir"
+        ${declarative_sm53_ir})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${declarative_sm53_ir})
+endif()
+
+file(GLOB declarative_sm86_ir CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/ampere/translate/ir/*.lisp")
+if (declarative_sm86_ir)
+    list(SORT declarative_sm86_ir)
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/shader_ir.py"
+        --arch sm86
+        --xspe "${xspe_SOURCE_DIR}"
+        --ir-emitter "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/ir/ir_emitter.h"
+        --root "${PROJECT_SOURCE_DIR}/src"
+        --output "${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir"
+        ${declarative_sm86_ir})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${declarative_sm86_ir})
+endif()
 
 set(ctil_build "${PROJECT_BINARY_DIR}/ctil")
 if (EXISTS "${ctil_build}/CMakeCache.txt")
