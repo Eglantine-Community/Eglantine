@@ -102,8 +102,7 @@ add_library(shader_recompiler STATIC
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/float_double.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/int_logic_video.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/half_convert.cpp
-    frontend/maxwell/translate/impl/atomic_operations_global_memory.cpp
-    frontend/maxwell/translate/impl/atomic_operations_shared_memory.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/memory_atomic.cpp
     frontend/maxwell/translate/impl/common_encoding.h
     frontend/maxwell/translate/impl/common_funcs.cpp
     frontend/maxwell/translate/impl/common_funcs.h
@@ -111,11 +110,7 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/half_floating_point_helper.h
     frontend/maxwell/translate/impl/impl.cpp
     frontend/maxwell/translate/impl/impl.h
-    frontend/maxwell/translate/impl/internal_stage_buffer_entry_read.cpp
     frontend/maxwell/translate/impl/load_constant.h
-    frontend/maxwell/translate/impl/load_store_attribute.cpp
-    frontend/maxwell/translate/impl/load_store_local_shared.cpp
-    frontend/maxwell/translate/impl/load_store_memory.cpp
     frontend/maxwell/translate/impl/logic_operation_three_input.cpp
     frontend/maxwell/translate/impl/surface_atomic_operations.cpp
     frontend/maxwell/translate/impl/surface_load_store.cpp

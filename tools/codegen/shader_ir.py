@@ -931,6 +931,8 @@ class Emitter:
                     rhs_code = eval_ctx.emit_expr(rhs)
                 if vtype == "auto":
                     lines.append(f"{pad}const auto {cpp_ident(vname)} = {rhs_code};")
+                elif vtype.startswith("const "):
+                    lines.append(f"{pad}{vtype} {cpp_ident(vname)}{{{rhs_code}}};")
                 else:
                     lines.append(f"{pad}const {vtype} {cpp_ident(vname)}{{{rhs_code}}};")
                 sub.bound.add(vname)
