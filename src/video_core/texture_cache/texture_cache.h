@@ -4310,6 +4310,26 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             break;
         }
     }
+    // Adapted from https://github.com/zortos293/Lichii/commit/6bb6eb4bd8d32b3e995f62b0b4bab41891b82276
+    if (!can_rescale && !copied_whole && new_info.num_samples == 1 &&
+        new_info.type == ImageType::e2D) {
+        std::vector<u8> written(
+            static_cast<size_t>(new_info.resources.levels * new_info.resources.layers));
+        for (const JoinCopy& copy : join_copies_to_do) {
+            const Image& overlap = slot_images[copy.id];
+            if (copy.is_alias || True(overlap.flags & ImageFlagBits::CpuModified) ||
+                False(overlap.flags & ImageFlagBits::GpuModified) ||
+                overlap.info.type != ImageType::e2D || overlap.info.num_samples != 1 ||
+                overlap.info.resources.levels > new_info.resources.levels) {
+                continue;
+            }
+            const SubresourceBase base = new_image.TryFindBase(overlap.gpu_addr).value();
+            MarkSubresourcesWrittenWhole(
+                new_image, overlap,
+                MakeShrinkImageCopies(new_info, overlap.info, base, 1, 0), written);
+        }
+        copied_whole = std::ranges::all_of(written, [](u8 whole) { return whole != 0; });
+    }
     const auto stale_guest_bytes = [&] {
         static constexpr bool enabled = true;
         if (!enabled || False(options & RelaxedOptions::RenderTarget) ||
