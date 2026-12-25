@@ -92,3 +92,7 @@ directory):
 - The frontend and agent API are restricted to members of the configured GitHub organizations.
   GitHub sees OAuth sign-ins and token verification requests; report contents are not sent to
   GitHub. The server verifies tokens in memory and does not log them or store them.
+- Admin responses disable caching, disallow framing and scripts with CSP, and validate the
+  `Origin` of cookie-authenticated browser deletions. Use short-lived or fine-grained GitHub
+  tokens for agents because Cloudflare is in front of the public host and can see request
+  headers; configure a Cloudflare rate limit for `/admin/` as an extra layer.

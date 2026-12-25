@@ -172,6 +172,28 @@ publicly readable.
 }
 ```
 
+### Security notes
+
+- Reports are never publicly listable. Public retrieval and deletion require both the report ID
+  and its random deletion key, and the server stores only the key hash.
+- Admin and API responses use `Cache-Control: no-store`, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, a restrictive CSP with no
+  scripts and `frame-ancestors 'none'`. Report fields and attachment names are HTML-escaped;
+  attachment previews accept only validated PNG/JPEG data URIs.
+- Browser sessions are HMAC-signed, HttpOnly, Secure when the public URL is HTTPS, SameSite=Lax,
+  expire after 12 hours, and browser report deletion checks the request `Origin` against
+  `CRASH_REPORTS_PUBLIC_URL`.
+- The direct admin token is accepted only on loopback/direct connections. nginx marks proxied
+  requests and the server rejects the admin token through the public host.
+- GitHub client secrets, GitHub tokens and session secrets are never logged or stored in SQLite.
+  Tokens are verified against GitHub and cached in memory for two minutes. Membership is checked
+  when a token is verified or a browser signs in; a removed member keeps an existing browser
+  session until it expires.
+- `reports.eglantine-emu.org` is proxied through Cloudflare, so Cloudflare can observe request
+  metadata and Authorization headers at its edge. Use short-lived or fine-grained GitHub tokens
+  for agents and configure a Cloudflare rate limit for `/admin/` in addition to the server's
+  validation.
+
 The privacy notice is templated from `tools/crash-reports-server/privacy.html`. Update the policy
 version in both `server.py` and `src/yuzu/crash_report.h` if the collected fields or purpose
 change. The current version is 3 (manual bug reports with optional description, log and frame

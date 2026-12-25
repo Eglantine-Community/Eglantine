@@ -670,6 +670,8 @@ class GitHubAuth:
     def verify_token(self, token):
         if not isinstance(token, str) or not token or len(token) > 512:
             raise GitHubAuthError(401, "GitHub token is missing or invalid.")
+        if not re.fullmatch(r"(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)", token):
+            raise GitHubAuthError(401, "GitHub token is missing or invalid.")
         key = hashlib.sha256(token.encode("utf-8")).hexdigest()
         now = time.time()
         with self.lock:
@@ -772,6 +774,7 @@ class App:
 def security_headers(handler, content_type):
     handler.send_header("Content-Type", content_type)
     handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("X-Frame-Options", "DENY")
     handler.send_header("Referrer-Policy", "no-referrer")
     handler.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
     handler.send_header("Cache-Control", "no-store")
@@ -807,7 +810,7 @@ class UploadHandler(http.server.BaseHTTPRequestHandler):
         body = text.encode("utf-8")
         self.send_response(status)
         security_headers(self, "text/html; charset=utf-8")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -1007,7 +1010,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             status,
             text.encode("utf-8"),
             content_type,
-            csp="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'",
+            csp="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         )
 
     def send_html(self, status, text):
@@ -1015,7 +1018,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             status,
             text.encode("utf-8"),
             "text/html; charset=utf-8",
-            csp="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self'",
+            csp="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         )
 
     def send_json(self, status, value, extra_headers=None):
@@ -1247,7 +1250,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             )
             return
         code = query.get("code", [""])[0]
-        if not code:
+        if not code or len(code) > 256:
             self.send_bytes(
                 400,
                 b"GitHub login code is missing.\n",
@@ -1570,6 +1573,11 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         if not self.require_auth(path.startswith("/api/")):
             return
         if path.startswith("/delete/"):
+            if self.identity.get("via") == "github":
+                origin = self.headers.get("Origin", "")
+                if origin != self.config.public_url:
+                    self.send_text(403, "Cross-origin form submission is not allowed.\n")
+                    return
             report_id = path[len("/delete/"):]
             if not REPORT_ID_RE.fullmatch(report_id):
                 self.send_text(404, "Report not found.\n")

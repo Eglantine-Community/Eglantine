@@ -553,6 +553,21 @@ class GitHubAdminTest(unittest.TestCase):
         )
         self.assertEqual(status, 204)
         self.assertIsNone(self.app.store.get(report_id))
+        second_id = self.add_manual_report()
+        status, _, _ = self.admin_request(
+            "POST",
+            f"/delete/{second_id}",
+            headers={"Cookie": session, "Origin": "https://evil.example"},
+        )
+        self.assertEqual(status, 403)
+        self.assertIsNotNone(self.app.store.get(second_id))
+        status, _, _ = self.admin_request(
+            "POST",
+            f"/delete/{second_id}",
+            headers={"Cookie": session, "Origin": "https://reports.example.test"},
+        )
+        self.assertEqual(status, 303)
+        self.assertIsNone(self.app.store.get(second_id))
 
     def test_outsider_and_bad_state_are_rejected(self):
         status, headers, body = self.login("outsider")
