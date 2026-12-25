@@ -167,6 +167,8 @@ public:
 
     void RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size);
 
+    [[nodiscard]] bool CanBridgeCachedProtection() const noexcept;
+
     void MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug);
 
     void SetGPUDirtyManagers(std::span<Core::GPUDirtyMemoryManager> managers);

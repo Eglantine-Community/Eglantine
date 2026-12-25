@@ -37,6 +37,7 @@ add_executable(tests
     core/address_space.cpp
     video_core/unbacked_image_policy.cpp
     core/builtin_patches.cpp
+    core/device_memory_manager.cpp
     core/gpu_dirty_memory_manager.cpp
     video_core/macro_dma_forward.cpp
     video_core/gpu_timestamp.cpp
