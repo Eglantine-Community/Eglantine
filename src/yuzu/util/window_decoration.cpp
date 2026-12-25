@@ -431,9 +431,9 @@ bool WindowDecoration::nativeEventFilter(const QByteArray& event_type, void* mes
         }
         const QPoint local_pos = window->mapFromGlobal(QCursor::pos());
         const Qt::Edges edges =
-            ResizeEdgesAt(window, local_pos, ResizeMarginAt(window));
+            WindowChrome::ResizeEdgesAt(window, local_pos, ResizeMarginAt(window));
         if (edges != Qt::Edges{}) {
-            *result = NativeHitTestForEdges(edges);
+            *result = WindowChrome::NativeHitTestForEdges(edges);
             return true;
         }
         if (auto* title_bar = window->findChild<TitleBar*>(QStringLiteral("titleBar"))) {
