@@ -18,7 +18,7 @@ class Sym(str):
     pass
 
 
-FLOAT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?[fF]?$")
+FLOAT_RE = re.compile(r"^(?:[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?[fF]?|0[xX][0-9A-Fa-f]+(?:\.[0-9A-Fa-f]*)?[pP][+-]?\d+[fF]?)$")
 INT_RE = re.compile(r"^[+-]?\d+\.?$")
 RADIX_RE = re.compile(r"^#([xXbBoO])([+-]?[0-9A-Fa-f]+)$")
 TYPED_INT_RE = re.compile(r"^([+-]?(?:0[xX][0-9A-Fa-f]+|#[xX][0-9A-Fa-f]+|\d+))(u|U|ul|UL|ull|ULL|l|L|ll|LL)$")
@@ -377,7 +377,7 @@ def collect_free_syms(node, bound):
         for stmt in node[2:]:
             out |= collect_free_syms(stmt, cur)
         return out
-    if hk == "for-each":
+    if hk in ("for-each", "for-each-ref"):
         spec = node[1]
         out |= collect_free_syms(spec[1], bound)
         cur = set(bound) | {spec[0].lower()}
@@ -460,6 +460,8 @@ class Emitter:
             low = node.lower()
             if low in ("true", "false", "nullptr"):
                 return low
+            if low == "nullopt":
+                return "std::nullopt"
             if low == "ir":
                 return self.ir_expr
             if low == "v":
@@ -577,6 +579,8 @@ class Emitter:
             return f"(*({self.emit_expr(args[0])}))"
         if hk == "has-value?":
             return f"({self.emit_expr(args[0])}.has_value())"
+        if hk == "value-or":
+            return f"(({self.emit_expr(args[0])}).value_or({self.emit_expr(args[1])}))"
 
         bin_ops = {
             "+": "+",
@@ -793,42 +797,54 @@ class Emitter:
         return None
 
     def _emit_sm86_expr(self, hk, args):
+        vp = self.v_prefix
         if hk == "read-r":
-            return f"R({self.emit_expr(args[0])})"
+            return f"{vp}R({self.emit_expr(args[0])})"
         if hk == "read-ur":
-            return f"UR({self.emit_expr(args[0])})"
+            return f"{vp}UR({self.emit_expr(args[0])})"
         if hk == "read-reg":
-            return f"Reg({self.emit_expr(args[0])}, {self.emit_expr(args[1])})"
+            return f"{vp}Reg({self.emit_expr(args[0])}, {self.emit_expr(args[1])})"
         if hk == "read-f":
-            return f"F({self.emit_expr(args[0])})"
+            return f"{vp}F({self.emit_expr(args[0])})"
         if hk == "read-d":
-            return f"D({self.emit_expr(args[0])})"
+            return f"{vp}D({self.emit_expr(args[0])})"
         if hk == "read-p":
-            return f"P({self.emit_expr(args[0])})"
+            return f"{vp}P({self.emit_expr(args[0])})"
         if hk == "read-up":
-            return f"UP({self.emit_expr(args[0])})"
+            return f"{vp}UP({self.emit_expr(args[0])})"
         if hk == "read-pred":
-            return f"Pred({self.emit_expr(args[0])}, {self.emit_expr(args[1])})"
+            return f"{vp}Pred({self.emit_expr(args[0])}, {self.emit_expr(args[1])})"
         if hk == "alu-u32":
-            return f"AluSourceU32(insn, {self.emit_expr(args[0])})"
+            return f"{vp}AluSourceU32(insn, {self.emit_expr(args[0])})"
         if hk == "alu-f32":
-            return f"AluSourceF32(insn, {self.emit_expr(args[0])})"
+            return f"{vp}AluSourceF32(insn, {self.emit_expr(args[0])})"
         if hk == "alu-f64":
-            return f"AluSourceF64(insn, {self.emit_expr(args[0])})"
+            return f"{vp}AluSourceF64(insn, {self.emit_expr(args[0])})"
         if hk == "read-cbuf32":
-            return "ReadCbuf32(insn)"
+            return f"{vp}ReadCbuf32(insn)"
         if hk == "read-cbuf-f32":
-            return "ReadCbufF32(insn)"
+            return f"{vp}ReadCbufF32(insn)"
         if hk == "cbuf-bank":
-            return "CbufBank(insn)"
+            return f"{vp}CbufBank(insn)"
         if hk == "cbuf-offset":
             return "ConstantOffset(insn)"
+        if hk == "indexed-cbuf-offset":
+            return "IndexedConstantOffset(insn)"
+        if hk == "mesh-driver-offset":
+            return f"{vp}MeshDriverOffset({self.emit_expr(args[0])}, {self.emit_expr(args[1])})"
         if hk == "pack-u64-gpr":
-            return f"PackU64Gpr({self.emit_expr(args[0])})"
+            return f"{vp}PackU64Gpr({self.emit_expr(args[0])})"
+        if hk == "pack-u64-ur":
+            return f"{vp}PackU64Ur({self.emit_expr(args[0])})"
+        if hk == "global-address":
+            cargs = ", ".join(self.emit_expr(a) for a in args)
+            return f"{vp}GlobalAddress(insn, {cargs})"
+        if hk == "tex-desc-handle":
+            return f"{vp}TextureDescriptorHandle({self.emit_expr(args[0])}, {self.emit_expr(args[1])})"
         if hk == "half-source":
-            return f"HalfSource(insn, {self.emit_expr(args[0])})"
+            return f"{vp}HalfSource(insn, {self.emit_expr(args[0])})"
         if hk == "eval-half-compare":
-            return f"EvalHalfCompare(insn, {self.emit_expr(args[0])})"
+            return f"{vp}EvalHalfCompare(insn, {self.emit_expr(args[0])})"
         if hk == "is-uniform":
             return "Sm86::InfoOf(insn).is_uniform"
         if hk == "alu-form":
@@ -855,6 +871,42 @@ class Emitter:
             return "Sm86::GuardPred(insn)"
         if hk == "pred-s-4":
             return "Sm86::PredS(insn)"
+        if hk == "sm86-rd":
+            return "Sm86::Rd(insn)"
+        if hk == "sm86-ra":
+            return "Sm86::Ra(insn)"
+        if hk == "sm86-rb":
+            return "Sm86::Rb(insn)"
+        if hk == "sm86-rc":
+            return "Sm86::Rc(insn)"
+        if hk == "sm86-pred-d":
+            return "Sm86::PredD(insn)"
+        if hk == "sm86-pred-dn":
+            return "Sm86::PredDN(insn)"
+        if hk == "sm86-x-bit":
+            return "Sm86::XBit(insn)"
+        if hk == "sm86-a-neg":
+            return "Sm86::ANeg(insn)"
+        if hk == "sm86-a-abs":
+            return "Sm86::AAbs(insn)"
+        if hk == "sm86-carry0":
+            return "Sm86::Carry0(insn)"
+        if hk == "sm86-carry1":
+            return "Sm86::Carry1(insn)"
+        if hk == "sm86-cbuf-cx":
+            return "Sm86::CbufCx(insn)"
+        if hk == "sm86-cbuf-bank-raw":
+            return "Sm86::CbufBankRaw(insn)"
+        if hk == "sm86-special-reg":
+            return "Sm86::SpecialReg(insn)"
+        if hk == "sm86-tex-mask":
+            return "Sm86::TexMask(insn)"
+        if hk == "sm86-tex-dim":
+            return "Sm86::TexDim(insn)"
+        if hk == "sm86-tex-rd2":
+            return "Sm86::TexRd2(insn)"
+        if hk == "sm86-tex-uhandle":
+            return "Sm86::TexUHandle(insn)"
         if hk == "slot1-abs":
             return "Sm86::Slot1Abs(insn)"
         if hk == "slot1-neg":
@@ -864,7 +916,7 @@ class Emitter:
         if hk == "slot2-neg":
             return "Sm86::Slot2Neg(insn)"
         if hk == "fp-control-amp":
-            return f"MakeFpControl({self.emit_expr(args[0])}, {self.emit_expr(args[1])}, strict_fp_contraction)"
+            return f"{vp}MakeFpControl({self.emit_expr(args[0])}, {self.emit_expr(args[1])})"
         return None
 
     def emit_body(self, stmts, indent=4, is_value=False):
@@ -1055,12 +1107,13 @@ class Emitter:
             lines.append(f"{pad}}}")
             return lines
 
-        if hk == "for-each":
+        if hk in ("for-each", "for-each-ref"):
             spec = args[0]
             var_name = spec[0].lower()
             seq = self.emit_expr(spec[1])
             sub = self.clone_ctx(self.field_exprs, self.v_prefix, self.ir_expr, self.bound | {var_name})
-            lines = [f"{pad}for (const auto& {cpp_ident(var_name)} : {seq}) {{"]
+            qual = "auto&" if hk == "for-each-ref" else "const auto&"
+            lines = [f"{pad}for ({qual} {cpp_ident(var_name)} : {seq}) {{"]
             lines.extend(sub.emit_body(args[1:], indent=indent + 4, is_value=False))
             lines.append(f"{pad}}}")
             return lines
@@ -1133,22 +1186,23 @@ class Emitter:
             if hk in flag_resets:
                 return [f"{pad}{vp}{flag_resets[hk]}();"]
         else:
+            vp = self.v_prefix
             if hk == "write-r":
-                return [f"{pad}R({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+                return [f"{pad}{vp}R({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
             if hk == "write-ur":
-                return [f"{pad}UR({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+                return [f"{pad}{vp}UR({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
             if hk == "write-reg":
-                return [f"{pad}SetReg({self.emit_expr(args[0])}, {self.emit_expr(args[1])}, {self.emit_expr(args[2])});"]
+                return [f"{pad}{vp}SetReg({self.emit_expr(args[0])}, {self.emit_expr(args[1])}, {self.emit_expr(args[2])});"]
             if hk == "write-f":
-                return [f"{pad}F({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+                return [f"{pad}{vp}F({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
             if hk == "write-d":
-                return [f"{pad}D({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+                return [f"{pad}{vp}D({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
             if hk == "write-p":
-                return [f"{pad}SetP({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+                return [f"{pad}{vp}SetP({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
             if hk == "write-up":
-                return [f"{pad}SetUP({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+                return [f"{pad}{vp}SetUP({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
             if hk == "write-pred":
-                return [f"{pad}SetPred({self.emit_expr(args[0])}, {self.emit_expr(args[1])}, {self.emit_expr(args[2])});"]
+                return [f"{pad}{vp}SetPred({self.emit_expr(args[0])}, {self.emit_expr(args[1])}, {self.emit_expr(args[2])});"]
 
         expr_code = self.emit_expr(node)
         if is_value:
@@ -1521,7 +1575,8 @@ def _compile_sm86_rule(form, sm86_encs, base_emitter, method_lines, defined_ops)
     for dspec in opts.get("defaults", []):
         field_defaults[dspec[0].lower()] = dspec[1]
 
-    param_decls = ["const Instruction& insn"]
+    no_insn = str(opts.get("no-insn", Sym("false"))).lower() == "true"
+    param_decls = [] if no_insn else ["const Instruction& insn"]
     bound = set()
     for p in extra_params:
         pname = p[0].lower()

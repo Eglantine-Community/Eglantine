@@ -67,20 +67,15 @@ add_library(shader_recompiler STATIC
     frontend/ampere/control_flow.h
     frontend/ampere/instruction.h
     frontend/ampere/program_capture.h
-    frontend/ampere/translate/impl/floating_point.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/move_fp_warp.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/int_logic_pred.cpp
     frontend/ampere/translate/impl/fp16_and_convert.cpp
     frontend/ampere/translate/impl/impl.cpp
     frontend/ampere/translate/impl/impl.h
-    frontend/ampere/translate/impl/integer_add.cpp
-    frontend/ampere/translate/impl/integer_multiply.cpp
-    frontend/ampere/translate/impl/logic_and_bit.cpp
     frontend/ampere/translate/impl/memory_and_barrier.cpp
-    frontend/ampere/translate/impl/move_and_load_const.cpp
-    frontend/ampere/translate/impl/predicate_and_select.cpp
     frontend/ampere/translate/impl/surface_and_warp.cpp
     frontend/ampere/translate/impl/tensor.cpp
     frontend/ampere/translate/impl/texture.cpp
-    frontend/ampere/translate/impl/warp_uniform.cpp
     frontend/ampere/translate/translate.cpp
     frontend/ampere/translate/translate.h
     frontend/ampere/translate_program.cpp

@@ -188,6 +188,7 @@ private:
     [[nodiscard]] IR::F64 D(u32 reg);
     void D(u32 reg, const IR::F64& value);
     [[nodiscard]] IR::F64 AluSourceF64(const Instruction& insn, u32 which);
+    [[nodiscard]] IR::FpControl MakeFpControl(u32 rnd_bits, bool ftz) const;
 
     struct HalfOperand {
         IR::U32 value;

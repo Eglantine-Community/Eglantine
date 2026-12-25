@@ -3,6 +3,8 @@
 
 #include <bit>
 
+#include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ampere/control_flow.h"
 #include "shader_recompiler/frontend/ampere/translate/impl/impl.h"
@@ -252,6 +254,35 @@ IR::F64 TranslatorVisitor::AluSourceF64(const Instruction& insn, u32 which) {
     return IR::F64{ir.FPAbsNeg(D(upper ? Sm86::Rc(insn) : Sm86::Rb(insn)),
                                (upper ? Sm86::Slot2Abs(insn) : Sm86::Slot1Abs(insn)) != 0U,
                                (upper ? Sm86::Slot2Neg(insn) : Sm86::Slot1Neg(insn)) != 0U)};
+}
+
+IR::FpControl TranslatorVisitor::MakeFpControl(u32 rnd_bits, bool ftz) const {
+    static const bool env_strict = [] {
+        const char* value = Common::Switch::Get("EDEN_NX2_STRICT_FP_CONTRACT");
+        return value != nullptr && value[0] == '1';
+    }();
+    IR::FpRounding rounding = IR::FpRounding::RN;
+    switch (rnd_bits & 3U) {
+    case 0U:
+        rounding = IR::FpRounding::RN;
+        break;
+    case 1U:
+        rounding = IR::FpRounding::RM;
+        break;
+    case 2U:
+        rounding = IR::FpRounding::RP;
+        break;
+    case 3U:
+        rounding = IR::FpRounding::RZ;
+        break;
+    }
+    const bool no_contract = strict_fp_contraction || (rnd_bits & 3U) != 0U || env_strict ||
+                             Settings::GetDebugKnobAt(15);
+    return IR::FpControl{
+        .no_contraction = no_contract,
+        .rounding = rounding,
+        .fmz_mode = ftz ? IR::FmzMode::FTZ : IR::FmzMode::None,
+    };
 }
 
 IR::Value TranslatorVisitor::TextureDescriptorHandle(u32 binding, u32 word_offset) {
