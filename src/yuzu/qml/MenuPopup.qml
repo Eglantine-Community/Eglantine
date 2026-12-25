@@ -7,7 +7,23 @@ import QtQuick.Layouts
 Rectangle {
     id: root
 
-    readonly property int rowHeight: Math.max(26, theme.fontSize + 12)
+    readonly property int padding: 6
+    readonly property int borderWidth: 1
+    readonly property int itemHorizontalPadding: 24
+    readonly property int itemVerticalPadding: 6
+    readonly property int iconPadding: 8
+    readonly property int iconSize: 16
+    readonly property int iconSpacing: 8
+    readonly property int separatorMarginVertical: 3
+    readonly property int separatorMarginHorizontal: 7
+
+    FontMetrics {
+        id: textMetrics
+
+        font.pixelSize: theme.fontSize
+    }
+
+    readonly property int rowHeight: textMetrics.height + 2 * itemVerticalPadding
     readonly property bool hasIndicators: {
         for (const entry of popup.entries) {
             if (entry.checkable || entry.icon.length > 0) {
@@ -16,6 +32,9 @@ Rectangle {
         }
         return false;
     }
+    readonly property int labelLeftPadding: hasIndicators
+                                           ? iconPadding + iconSize + iconSpacing
+                                           : itemHorizontalPadding
 
     function itemFor(index) {
         return repeater.itemAt(index);
@@ -28,12 +47,12 @@ Rectangle {
         }
     }
 
-    implicitWidth: Math.max(180, column.implicitWidth + 2)
-    implicitHeight: column.implicitHeight + 10
-    color: theme.base
-    border.width: 1
-    border.color: theme.border
-    radius: 6
+    implicitWidth: Math.max(180, column.implicitWidth + 2 * (padding + borderWidth))
+    implicitHeight: column.implicitHeight + 2 * (padding + borderWidth)
+    color: theme.window
+    border.width: borderWidth
+    border.color: theme.mid
+    radius: 10
     focus: true
 
     Accessible.role: Accessible.PopupMenu
@@ -89,8 +108,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: 1
-        anchors.topMargin: 5
+        anchors.margins: root.padding + root.borderWidth
         spacing: 0
 
         Repeater {
@@ -108,12 +126,14 @@ Rectangle {
                 readonly property bool usable: !modelData.separator && modelData.enabled
 
                 Layout.fillWidth: true
-                Layout.preferredHeight: modelData.separator ? 9 : root.rowHeight
+                Layout.preferredHeight: modelData.separator
+                                        ? 1 + 2 * root.separatorMarginVertical
+                                        : root.rowHeight
                 implicitWidth: modelData.separator
                                ? 0
-                               : (root.hasIndicators ? 30 : 12) + label.implicitWidth
-                                 + (modelData.shortcut.length > 0 ? shortcut.implicitWidth + 32 : 0)
-                                 + 28
+                               : root.labelLeftPadding + label.implicitWidth
+                                 + (modelData.shortcut.length > 0 ? shortcut.implicitWidth + 16 : 0)
+                                 + root.itemHorizontalPadding
 
                 Accessible.role: modelData.separator ? Accessible.Separator : Accessible.MenuItem
                 Accessible.name: modelData.separator ? "" : modelData.text
@@ -125,8 +145,8 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
+                    anchors.leftMargin: root.separatorMarginHorizontal
+                    anchors.rightMargin: root.separatorMarginHorizontal
                     height: 1
                     color: theme.midlight
                 }
@@ -135,9 +155,7 @@ Rectangle {
                     visible: !entryItem.modelData.separator && entryItem.current
                              && entryItem.modelData.enabled
                     anchors.fill: parent
-                    anchors.leftMargin: 4
-                    anchors.rightMargin: 4
-                    radius: 4
+                    radius: 7
                     color: theme.highlight
                 }
 
@@ -146,10 +164,10 @@ Rectangle {
 
                     visible: !entryItem.modelData.separator && root.hasIndicators
                     anchors.left: parent.left
-                    anchors.leftMargin: 10
+                    anchors.leftMargin: root.iconPadding
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 16
-                    height: 16
+                    width: root.iconSize
+                    height: root.iconSize
 
                     Image {
                         anchors.fill: parent
@@ -186,7 +204,7 @@ Rectangle {
 
                     visible: !entryItem.modelData.separator
                     anchors.left: parent.left
-                    anchors.leftMargin: root.hasIndicators ? 34 : 14
+                    anchors.leftMargin: root.labelLeftPadding
                     anchors.verticalCenter: parent.verticalCenter
                     text: entryItem.modelData.separator ? "" : entryItem.modelData.text
                     font.pixelSize: theme.fontSize
@@ -212,7 +230,7 @@ Rectangle {
                     id: arrow
 
                     anchors.right: parent.right
-                    anchors.rightMargin: 12
+                    anchors.rightMargin: root.iconPadding
                     anchors.verticalCenter: parent.verticalCenter
                     width: 8
                     text: !entryItem.modelData.separator && entryItem.modelData.hasSubmenu ? "\u203A" : ""

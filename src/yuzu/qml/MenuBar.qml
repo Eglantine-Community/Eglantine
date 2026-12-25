@@ -6,7 +6,19 @@ import QtQuick
 Rectangle {
     id: root
 
-    implicitHeight: Math.max(28, theme.fontSize + 16)
+    readonly property int horizontalPadding: 6
+    readonly property int verticalPadding: 4
+    readonly property int itemHorizontalMargin: 1
+    readonly property int itemHorizontalPadding: 9
+    readonly property int itemVerticalPadding: 5
+
+    FontMetrics {
+        id: textMetrics
+
+        font.pixelSize: theme.fontSize
+    }
+
+    implicitHeight: textMetrics.height + 2 * (verticalPadding + itemVerticalPadding)
     color: theme.window
 
     Accessible.role: Accessible.MenuBar
@@ -15,10 +27,12 @@ Rectangle {
         id: row
 
         anchors.left: parent.left
-        anchors.leftMargin: 6
+        anchors.leftMargin: root.horizontalPadding
         anchors.top: parent.top
+        anchors.topMargin: root.verticalPadding
         anchors.bottom: parent.bottom
-        spacing: 2
+        anchors.bottomMargin: root.verticalPadding
+        spacing: 0
 
         Repeater {
             model: menuBar.menus
@@ -32,7 +46,9 @@ Rectangle {
                 readonly property bool open: menuBar.openIndex === index
 
                 visible: modelData.visible
-                width: visible ? title.implicitWidth + 24 : 0
+                width: visible ? title.implicitWidth
+                                 + 2 * (root.itemHorizontalPadding + root.itemHorizontalMargin)
+                               : 0
                 height: row.height
 
                 Accessible.role: Accessible.MenuItem
@@ -48,11 +64,10 @@ Rectangle {
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.topMargin: 3
-                    anchors.bottomMargin: 3
-                    radius: 4
-                    color: menuItem.open ? theme.highlight
-                                         : (hover.containsMouse ? theme.midlight : "transparent")
+                    anchors.leftMargin: root.itemHorizontalMargin
+                    anchors.rightMargin: root.itemHorizontalMargin
+                    radius: 7
+                    color: menuItem.open || hover.containsMouse ? theme.midlight : "transparent"
                 }
 
                 Text {
@@ -62,8 +77,7 @@ Rectangle {
                     text: menuItem.modelData.text
                     font.pixelSize: theme.fontSize
                     color: !menuItem.modelData.enabled ? theme.disabledText
-                                                       : (menuItem.open ? theme.highlightedText
-                                                                        : theme.windowText)
+                                                       : theme.windowText
                 }
 
                 MouseArea {
