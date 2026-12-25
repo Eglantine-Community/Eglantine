@@ -324,60 +324,6 @@ public:
     }
 };
 
-class MaximizedWorkAreaFilter final : public QObject, public QAbstractNativeEventFilter {
-public:
-    explicit MaximizedWorkAreaFilter(QWidget* window) : QObject{window}, window{window} {
-        qApp->installNativeEventFilter(this);
-    }
-
-    bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override {
-        if (type != "windows_generic_MSG") {
-            return false;
-        }
-        auto* msg = static_cast<MSG*>(message);
-        if (msg->hwnd != reinterpret_cast<HWND>(window->winId())) {
-            return false;
-        }
-        if (msg->message == WM_NCHITTEST) {
-            if (!window->isFullScreen()) {
-                const QPoint cursor_pos = QCursor::pos();
-                const QPoint client_pos = window->mapFromGlobal(cursor_pos);
-                if (auto* title_bar = window->findChild<TitleBar*>(
-                        QStringLiteral("titleBar"))) {
-                    if (title_bar->isVisible()) {
-                        const QRect title_bar_in_window{
-                            title_bar->mapTo(window, QPoint{}), title_bar->size()};
-                        if (title_bar_in_window.contains(client_pos)) {
-                            *result = HTCAPTION;
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
-        }
-        if (msg->message != WM_GETMINMAXINFO) {
-            return false;
-        }
-        auto* info = reinterpret_cast<MINMAXINFO*>(msg->lParam);
-        const HMONITOR monitor = MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO monitor_info{};
-        monitor_info.cbSize = sizeof(monitor_info);
-        if (!GetMonitorInfoW(monitor, &monitor_info)) {
-            return false;
-        }
-        info->ptMaxPosition.x = monitor_info.rcWork.left - monitor_info.rcMonitor.left;
-        info->ptMaxPosition.y = monitor_info.rcWork.top - monitor_info.rcMonitor.top;
-        info->ptMaxSize.x = monitor_info.rcWork.right - monitor_info.rcWork.left;
-        info->ptMaxSize.y = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
-        *result = 0;
-        return true;
-    }
-
-private:
-    QWidget* window;
-};
-
 struct TitlebarFilter final : QObject {
     bool dark;
     explicit TitlebarFilter(bool is_dark) : QObject(qApp), dark(is_dark) {}
@@ -7865,7 +7811,7 @@ void MainWindow::SetupWindowDecoration() {
     }
     custom_window_decoration = true;
 #ifdef _WIN32
-    new MaximizedWorkAreaFilter(this);
+    WindowChrome::MarkDecorated(this);
 #endif
     title_bar = new TitleBar(this, this);
     menu_bar_container = new QWidget(this);
@@ -7876,7 +7822,9 @@ void MainWindow::SetupWindowDecoration() {
     layout->addWidget(ui->menubar);
     setMenuWidget(menu_bar_container);
     ui->menubar->show();
+#ifndef _WIN32
     setWindowFlag(Qt::FramelessWindowHint, true);
+#endif
     WindowChrome::AttachRoundedBackground(this);
     WindowChrome::ApplyRoundedCorners(this);
 #endif

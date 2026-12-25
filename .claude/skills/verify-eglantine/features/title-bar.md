@@ -35,6 +35,8 @@ Focused test functions:
 QT_QPA_PLATFORM=offscreen ./build/bin/titlebar-ui-tests titleFollowsWindowTitle
 QT_QPA_PLATFORM=offscreen ./build/bin/titlebar-ui-tests maximizeButtonReflectsWindowState
 QT_QPA_PLATFORM=offscreen ./build/bin/titlebar-ui-tests titleBarRendersInEveryTheme
+QT_QPA_PLATFORM=offscreen ./build/bin/titlebar-ui-tests titleBarButtonsAreNotCaption
+QT_QPA_PLATFORM=offscreen ./build/bin/titlebar-ui-tests modalDialogResizesFromEdge
 ```
 
 Set `EGLANTINE_UI_EVIDENCE_DIR` to keep the grabbed screenshots and the
@@ -48,10 +50,15 @@ Set `EGLANTINE_UI_EVIDENCE_DIR` to keep the grabbed screenshots and the
   `titleBarCloseButton`, each with an accessible name and tooltip.
 - Config key: `custom_window_decoration` in `qt-config.ini`, default on
   outside macOS, restart required.
+- Windows decorated windows keep their native resizable frame styles
+  (`WS_THICKFRAME`, `WS_CAPTION`) and use native caption hit testing while the
+  client area fills the window; non-Windows uses `Qt::FramelessWindowHint`.
 
 ## Gaps
 
-- Dragging, edge resizing, and native snap need a compositor or window
-  manager, so the offscreen test only covers the widget behavior and
-  maximize state.
-- Windows-specific maximized work-area handling is not exercised on Linux.
+- Dragging across compositors and native window-manager snap need a
+  compositor or window manager, so the offscreen test only covers the widget
+  behavior, maximize state, and caption hit testing.
+- Windows uses native resize and snap frame styles, `WM_NCCALCSIZE`,
+  `WM_NCHITTEST`, and DWM corners. Those paths are compiled on Linux but only
+  exercised on Windows.

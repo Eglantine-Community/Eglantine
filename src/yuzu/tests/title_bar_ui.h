@@ -21,4 +21,6 @@ private slots:
     void decoratedDialogClosesFromTitleBar();
     void roundedCornersFollowTheme();
     void resizeBeforeShowKeepsNativeWindow();
+    void titleBarButtonsAreNotCaption();
+    void modalDialogResizesFromEdge();
 };

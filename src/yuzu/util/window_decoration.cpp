@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QColorDialog>
+#include <QCursor>
 #include <QDialog>
 #include <QDockWidget>
 #include <QFileDialog>
@@ -15,6 +16,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRegion>
+#include <QVariant>
+#include <QWidget>
 #include <QWindow>
 
 #include "qt_common/config/uisettings.h"
@@ -30,12 +33,44 @@
 
 namespace {
 constexpr char DecorationProperty[] = "eglantineWindowDecoration";
+constexpr char NativeFrameProperty[] = "eglantineNativeFrameHwnd";
 constexpr char BackgroundName[] = "windowRoundedBackground";
 constexpr int WindowResizeMargin = 5;
 constexpr int DwmWindowCornerPreference = 33;
 constexpr int DwmRoundCorner = 2;
 
 bool resize_cursor_active{};
+
+bool CanResizeHorizontally(const QWidget* window) {
+    return !window->windowFlags().testFlag(Qt::MSWindowsFixedSizeDialogHint) &&
+           window->minimumWidth() != window->maximumWidth();
+}
+
+bool CanResizeVertically(const QWidget* window) {
+    return !window->windowFlags().testFlag(Qt::MSWindowsFixedSizeDialogHint) &&
+           window->minimumHeight() != window->maximumHeight();
+}
+
+int ResizeMarginAt(const QWidget* window) {
+    Q_UNUSED(window);
+#ifdef _WIN32
+    const WId id = window->internalWinId();
+    if (id != 0) {
+        const HWND hwnd = reinterpret_cast<HWND>(id);
+        if (IsWindow(hwnd)) {
+            const UINT dpi = GetDpiForWindow(hwnd);
+            const int physical = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
+                                 GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            const qreal scale = window->devicePixelRatioF();
+            if (scale > 0.0) {
+                return qMax(WindowResizeMargin, qRound(physical / scale));
+            }
+            return qMax(WindowResizeMargin, physical);
+        }
+    }
+#endif
+    return WindowResizeMargin;
+}
 
 bool UsesClientSideRoundedCorners() {
     return QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
@@ -89,7 +124,7 @@ private:
 
 namespace WindowChrome {
 
-static Qt::Edges ResizeEdgesAt(const QWidget* window, const QPoint& position) {
+static Qt::Edges ResizeEdgesAt(const QWidget* window, const QPoint& position, int margin) {
     if (window == nullptr || window->isMaximized() || window->isFullScreen()) {
         return {};
     }
@@ -97,21 +132,54 @@ static Qt::Edges ResizeEdgesAt(const QWidget* window, const QPoint& position) {
     if (!area.contains(position)) {
         return {};
     }
+    const bool horizontal = CanResizeHorizontally(window);
+    const bool vertical = CanResizeVertically(window);
     Qt::Edges edges;
-    if (position.x() - area.left() < WindowResizeMargin) {
+    if (horizontal && position.x() - area.left() < margin) {
         edges |= Qt::LeftEdge;
     }
-    if (area.right() - position.x() < WindowResizeMargin) {
+    if (horizontal && area.right() - position.x() < margin) {
         edges |= Qt::RightEdge;
     }
-    if (position.y() - area.top() < WindowResizeMargin) {
+    if (vertical && position.y() - area.top() < margin) {
         edges |= Qt::TopEdge;
     }
-    if (area.bottom() - position.y() < WindowResizeMargin) {
+    if (vertical && area.bottom() - position.y() < margin) {
         edges |= Qt::BottomEdge;
     }
     return edges;
 }
+
+#ifdef _WIN32
+static LRESULT NativeHitTestForEdges(Qt::Edges edges) {
+    const bool left = edges.testFlag(Qt::LeftEdge);
+    const bool right = edges.testFlag(Qt::RightEdge);
+    const bool top = edges.testFlag(Qt::TopEdge);
+    const bool bottom = edges.testFlag(Qt::BottomEdge);
+    if (left && top) {
+        return HTTOPLEFT;
+    }
+    if (right && top) {
+        return HTTOPRIGHT;
+    }
+    if (left && bottom) {
+        return HTBOTTOMLEFT;
+    }
+    if (right && bottom) {
+        return HTBOTTOMRIGHT;
+    }
+    if (left) {
+        return HTLEFT;
+    }
+    if (right) {
+        return HTRIGHT;
+    }
+    if (top) {
+        return HTTOP;
+    }
+    return HTBOTTOM;
+}
+#endif
 
 static Qt::CursorShape CursorShapeForEdges(Qt::Edges edges) {
     const bool left = edges.testFlag(Qt::LeftEdge);
@@ -162,15 +230,17 @@ bool HandleResizeEvent(QWidget* window, QEvent* event) {
         auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->buttons() == Qt::NoButton) {
             UpdateResizeCursor(CursorShapeForEdges(
-                ResizeEdgesAt(window, window->mapFromGlobal(mouse->globalPosition().toPoint()))));
+                ResizeEdgesAt(window, window->mapFromGlobal(mouse->globalPosition().toPoint()),
+                              ResizeMarginAt(window))));
         }
         return false;
     }
     case QEvent::MouseButtonPress: {
         auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::LeftButton) {
-            const Qt::Edges edges =
-                ResizeEdgesAt(window, window->mapFromGlobal(mouse->globalPosition().toPoint()));
+            const Qt::Edges edges = ResizeEdgesAt(
+                window, window->mapFromGlobal(mouse->globalPosition().toPoint()),
+                ResizeMarginAt(window));
             if (edges != Qt::Edges{} && window->windowHandle() &&
                 window->windowHandle()->startSystemResize(edges)) {
                 ClearResizeCursor();
@@ -204,14 +274,84 @@ void PrepareWindow(QWidget* window) {
     }
 }
 
+void MarkDecorated(QWidget* window) {
+    if (window == nullptr) {
+        return;
+    }
+    window->setProperty(DecorationProperty, true);
+    PrepareWindow(window);
+}
+
+void ApplyNativeFrame(QWidget* window) {
+#ifdef _WIN32
+    if (window == nullptr || !window->property(DecorationProperty).toBool() ||
+        window->isFullScreen()) {
+        return;
+    }
+    const WId id = window->internalWinId();
+    if (id == 0) {
+        return;
+    }
+    const HWND hwnd = reinterpret_cast<HWND>(id);
+    if (!IsWindow(hwnd)) {
+        return;
+    }
+    RECT client{};
+    if (!GetClientRect(hwnd, &client) || client.right <= client.left ||
+        client.bottom <= client.top) {
+        return;
+    }
+    POINT client_origin{client.left, client.top};
+    ClientToScreen(hwnd, &client_origin);
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    LONG_PTR new_style = style | WS_CAPTION;
+    if (CanResizeHorizontally(window) || CanResizeVertically(window)) {
+        new_style |= WS_THICKFRAME;
+    } else {
+        new_style &= ~WS_THICKFRAME;
+    }
+    const Qt::WindowFlags flags = window->windowFlags();
+    if (flags.testFlag(Qt::WindowMinimizeButtonHint)) {
+        new_style |= WS_MINIMIZEBOX;
+    }
+    if (flags.testFlag(Qt::WindowMaximizeButtonHint)) {
+        new_style |= WS_MAXIMIZEBOX;
+    }
+    if (flags.testFlag(Qt::WindowSystemMenuHint)) {
+        new_style |= WS_SYSMENU;
+    }
+    const bool style_changed = new_style != style;
+    const qulonglong applied = window->property(NativeFrameProperty).toULongLong();
+    if (!style_changed && applied == static_cast<qulonglong>(id)) {
+        return;
+    }
+    if (style_changed) {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+    }
+    window->setProperty(NativeFrameProperty, static_cast<qulonglong>(id));
+    SetWindowPos(hwnd, nullptr, client_origin.x, client_origin.y,
+                 client.right - client.left, client.bottom - client.top,
+                 SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+#else
+    Q_UNUSED(window);
+#endif
+}
+
 void ApplyRoundedCorners(QWidget* window) {
     if (window == nullptr) {
         return;
     }
 #ifdef _WIN32
+    const WId id = window->internalWinId();
+    if (id == 0) {
+        return;
+    }
+    const HWND hwnd = reinterpret_cast<HWND>(id);
+    if (!IsWindow(hwnd)) {
+        return;
+    }
     const int preference = DwmRoundCorner;
-    DwmSetWindowAttribute(reinterpret_cast<HWND>(window->winId()), DwmWindowCornerPreference,
-                          &preference, sizeof(preference));
+    DwmSetWindowAttribute(hwnd, DwmWindowCornerPreference, &preference, sizeof(preference));
 #else
     if (UsesClientSideRoundedCorners()) {
         window->setAttribute(Qt::WA_TranslucentBackground, true);
@@ -232,10 +372,93 @@ void ApplyRoundedCorners(QWidget* window) {
 
 WindowDecoration::WindowDecoration(QObject* parent) : QObject{parent} {
     qApp->installEventFilter(this);
+#ifdef _WIN32
+    qApp->installNativeEventFilter(this);
+#endif
+}
+
+WindowDecoration::~WindowDecoration() {
+#ifdef _WIN32
+    if (qApp != nullptr) {
+        qApp->removeNativeEventFilter(this);
+    }
+#endif
 }
 
 void WindowDecoration::Install() {
     new WindowDecoration(qApp);
+}
+
+bool WindowDecoration::nativeEventFilter(const QByteArray& event_type, void* message,
+                                         qintptr* result) {
+#ifdef _WIN32
+    if (event_type != "windows_generic_MSG" || message == nullptr || result == nullptr) {
+        return false;
+    }
+    auto* msg = static_cast<MSG*>(message);
+    if (msg->hwnd == nullptr) {
+        return false;
+    }
+    QWidget* window = QWidget::find(reinterpret_cast<WId>(msg->hwnd));
+    if (window == nullptr || !window->property(DecorationProperty).toBool()) {
+        return false;
+    }
+    switch (msg->message) {
+    case WM_NCCALCSIZE:
+        if (msg->wParam == 0) {
+            return false;
+        }
+        *result = 0;
+        return true;
+    case WM_GETMINMAXINFO: {
+        auto* info = reinterpret_cast<MINMAXINFO*>(msg->lParam);
+        const HMONITOR monitor = MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO monitor_info{};
+        monitor_info.cbSize = sizeof(monitor_info);
+        if (!GetMonitorInfoW(monitor, &monitor_info)) {
+            return false;
+        }
+        info->ptMaxPosition.x = monitor_info.rcWork.left - monitor_info.rcMonitor.left;
+        info->ptMaxPosition.y = monitor_info.rcWork.top - monitor_info.rcMonitor.top;
+        info->ptMaxSize.x = monitor_info.rcWork.right - monitor_info.rcWork.left;
+        info->ptMaxSize.y = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+        return false;
+    }
+    case WM_NCHITTEST: {
+        if (window->isFullScreen()) {
+            *result = HTCLIENT;
+            return true;
+        }
+        const QPoint local_pos = window->mapFromGlobal(QCursor::pos());
+        const Qt::Edges edges =
+            ResizeEdgesAt(window, local_pos, ResizeMarginAt(window));
+        if (edges != Qt::Edges{}) {
+            *result = NativeHitTestForEdges(edges);
+            return true;
+        }
+        if (auto* title_bar = window->findChild<TitleBar*>(QStringLiteral("titleBar"))) {
+            if (title_bar->isVisible()) {
+                const QPoint title_origin = title_bar->mapTo(window, QPoint{});
+                const QRect title_rect{title_origin, title_bar->size()};
+                if (title_rect.contains(local_pos) &&
+                    title_bar->IsCaptionPoint(local_pos - title_origin)) {
+                    *result = HTCAPTION;
+                    return true;
+                }
+            }
+        }
+        *result = HTCLIENT;
+        return true;
+    }
+    default:
+        return false;
+    }
+#else
+    Q_UNUSED(event_type);
+    Q_UNUSED(message);
+    Q_UNUSED(result);
+    return false;
+#endif
 }
 
 bool WindowDecoration::CanDecorate(QWidget* window) const {
@@ -274,10 +497,10 @@ bool WindowDecoration::CanDecorate(QWidget* window) const {
 }
 
 void WindowDecoration::Decorate(QWidget* window) {
-    window->setProperty(DecorationProperty, true);
-    WindowChrome::PrepareWindow(window);
+    WindowChrome::MarkDecorated(window);
+#ifndef _WIN32
     window->setWindowFlag(Qt::FramelessWindowHint, true);
-
+#endif
     WindowChrome::AttachRoundedBackground(window);
     auto* title_bar = new TitleBar(window, window);
     const int bar_height = title_bar->height();
@@ -292,6 +515,7 @@ void WindowDecoration::Decorate(QWidget* window) {
     }
 
     UpdateTitleBarGeometry(window);
+    WindowChrome::ApplyNativeFrame(window);
     WindowChrome::ApplyRoundedCorners(window);
 }
 
@@ -308,15 +532,34 @@ void WindowDecoration::UpdateTitleBarGeometry(QWidget* window) {
 bool WindowDecoration::eventFilter(QObject* watched, QEvent* event) {
     auto* widget = qobject_cast<QWidget*>(watched);
     QWidget* window = widget != nullptr ? widget->window() : nullptr;
+    if (window != nullptr && decorating_.contains(window)) {
+        return QObject::eventFilter(watched, event);
+    }
     const bool decorated = window != nullptr && window->property(DecorationProperty).toBool();
-    if (decorated && !QApplication::activeModalWidget() &&
+    if (decorated && (QApplication::activeModalWidget() == nullptr ||
+                      QApplication::activeModalWidget() == window) &&
         WindowChrome::HandleResizeEvent(window, event)) {
         return true;
     }
     switch (event->type()) {
     case QEvent::Polish:
-        if (widget != nullptr && CanDecorate(widget)) {
-            Decorate(widget);
+        if (widget != nullptr) {
+            if (decorated) {
+                if (widget->isWindow()) {
+                    WindowChrome::ApplyNativeFrame(window);
+                    WindowChrome::ApplyRoundedCorners(window);
+                }
+            } else if (CanDecorate(widget)) {
+                decorating_.insert(widget);
+                Decorate(widget);
+                decorating_.remove(widget);
+            }
+        }
+        break;
+    case QEvent::Show:
+        if (decorated && widget != nullptr && widget->isWindow()) {
+            WindowChrome::ApplyNativeFrame(window);
+            WindowChrome::ApplyRoundedCorners(window);
         }
         break;
     case QEvent::Resize:
@@ -327,12 +570,13 @@ bool WindowDecoration::eventFilter(QObject* watched, QEvent* event) {
         if (widget != nullptr && widget->property(DecorationProperty).toBool()) {
             UpdateTitleBarGeometry(widget);
         }
-        if (decorated) {
+        if (decorated && widget != nullptr && widget == window) {
             WindowChrome::ApplyRoundedCorners(window);
         }
         break;
     case QEvent::WindowStateChange:
-        if (decorated) {
+        if (decorated && widget != nullptr && widget == window) {
+            WindowChrome::ApplyNativeFrame(window);
             WindowChrome::ApplyRoundedCorners(window);
         }
         break;
