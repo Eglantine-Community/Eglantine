@@ -1661,6 +1661,7 @@ def main():
     parser.add_argument("--ir-emitter", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--visitor-header", type=Path)
     parser.add_argument("--check-complete", action="store_true")
     parser.add_argument("sources", nargs="+", type=Path)
     args = parser.parse_args()
@@ -1688,6 +1689,18 @@ def main():
         missing = sorted(expected - seen)
         if missing:
             raise ValueError(f"Missing declarative SM53 IR definitions ({len(missing)}): {missing[:15]}")
+    if args.check_complete and args.arch == "sm86":
+        if not args.visitor_header:
+            raise ValueError("--check-complete for sm86 requires --visitor-header")
+        hdr = args.visitor_header.read_text(encoding="utf-8")
+        expected = {
+            m.group(1)
+            for m in re.finditer(r"^\s*void\s+([A-Z][A-Z0-9_]+)\s*\(", hdr, re.MULTILINE)
+            if m.group(1) != "UR"
+        }
+        missing = sorted(expected - seen)
+        if missing:
+            raise ValueError(f"Missing declarative SM86 IR definitions ({len(missing)}): {missing[:15]}")
 
 
 if __name__ == "__main__":

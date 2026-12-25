@@ -71,11 +71,9 @@ add_library(shader_recompiler STATIC
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/int_logic_pred.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/fp16_convert.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/memory_barrier.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/surface_tex_tensor.cpp
     frontend/ampere/translate/impl/impl.cpp
     frontend/ampere/translate/impl/impl.h
-    frontend/ampere/translate/impl/surface_and_warp.cpp
-    frontend/ampere/translate/impl/tensor.cpp
-    frontend/ampere/translate/impl/texture.cpp
     frontend/ampere/translate/translate.cpp
     frontend/ampere/translate/translate.h
     frontend/ampere/translate_program.cpp

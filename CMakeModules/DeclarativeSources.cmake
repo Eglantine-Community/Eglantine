@@ -154,13 +154,16 @@ if (declarative_sm86_ir)
     list(SORT declarative_sm86_ir)
     generate_declarative("${DECLARATIVE_CODEGEN_DIR}/shader_ir.py"
         --arch sm86
+        --check-complete
+        --visitor-header "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/ampere/translate/impl/impl.h"
         --xspe "${xspe_SOURCE_DIR}"
         --ir-emitter "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/ir/ir_emitter.h"
         --root "${PROJECT_SOURCE_DIR}/src"
         --output "${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir"
         ${declarative_sm86_ir})
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        ${declarative_sm86_ir})
+        ${declarative_sm86_ir}
+        "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/ampere/translate/impl/impl.h")
 endif()
 
 set(ctil_build "${PROJECT_BINARY_DIR}/ctil")
