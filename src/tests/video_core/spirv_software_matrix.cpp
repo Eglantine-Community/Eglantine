@@ -460,3 +460,179 @@ TEST_CASE("Compact HMMA lowering emits one helper call per matrix multiply",
     const auto guarded_ir = translate(guarded_pools, {.tensor = true, .compact_tensor = true}, guarded);
     CHECK(count_opcode(guarded_ir, IR::Opcode::TensorMulAdd) == 0);
 }
+
+namespace {
+
+constexpr u32 OP_F_CONVERT = 115;
+constexpr u32 CAPABILITY_DENORM_PRESERVE = 4464;
+constexpr u32 CAPABILITY_ROUNDING_MODE_RTE = 4467;
+constexpr u32 EXECUTION_MODE_DENORM_PRESERVE = 4459;
+constexpr u32 EXECUTION_MODE_ROUNDING_MODE_RTE = 4462;
+constexpr u32 DECORATION_NO_CONTRACTION = 42;
+
+void EnableNativeHalfRounding(Shader::Profile& profile) {
+    profile.support_float_controls = true;
+    profile.support_separate_denorm_behavior = true;
+    profile.support_separate_rounding_mode = true;
+    profile.support_fp16_denorm_preserve = true;
+    profile.support_fp16_rounding_rte = true;
+    profile.fp16_float_controls_independent_of_fp32 = true;
+}
+
+u32 CountExecutionMode(const std::vector<u32>& code, u32 mode, u32 width) {
+    u32 count = 0;
+    for (const auto& words : Instructions(code, 16)) {
+        count += words[1] == mode && words[2] == width;
+    }
+    return count;
+}
+
+u32 CountRoundEven(const std::vector<u32>& code) {
+    u32 count = 0;
+    for (const auto& words : Instructions(code, 12)) {
+        count += words[3] == 2;
+    }
+    return count;
+}
+
+void RequireSoftwareHalfRounding(const std::vector<u32>& code) {
+    REQUIRE_FALSE(HasCapability(code, 9));
+    REQUIRE_FALSE(HasCapability(code, CAPABILITY_DENORM_PRESERVE));
+    REQUIRE_FALSE(HasCapability(code, CAPABILITY_ROUNDING_MODE_RTE));
+    REQUIRE(Instructions(code, OP_F_CONVERT).empty());
+    REQUIRE(CountRoundEven(code) == 4);
+    REQUIRE(CountExecutionMode(code, EXECUTION_MODE_DENORM_PRESERVE, 16) == 0);
+    REQUIRE(CountExecutionMode(code, EXECUTION_MODE_ROUNDING_MODE_RTE, 16) == 0);
+    REQUIRE(CountExecutionMode(code, EXECUTION_MODE_DENORM_PRESERVE, 64) == 0);
+    REQUIRE(CountExecutionMode(code, EXECUTION_MODE_ROUNDING_MODE_RTE, 64) == 0);
+}
+
+void RequireNativeHalfRounding(const std::vector<u32>& code, bool shared_fp64) {
+    REQUIRE(HasCapability(code, 9));
+    REQUIRE(HasCapability(code, CAPABILITY_DENORM_PRESERVE));
+    REQUIRE(HasCapability(code, CAPABILITY_ROUNDING_MODE_RTE));
+    REQUIRE(CountExecutionMode(code, EXECUTION_MODE_DENORM_PRESERVE, 16) == 1);
+    REQUIRE(CountExecutionMode(code, EXECUTION_MODE_ROUNDING_MODE_RTE, 16) == 1);
+    REQUIRE(CountExecutionMode(code, EXECUTION_MODE_DENORM_PRESERVE, 64) == (shared_fp64 ? 1 : 0));
+    REQUIRE(CountExecutionMode(code, EXECUTION_MODE_ROUNDING_MODE_RTE, 64) == (shared_fp64 ? 1 : 0));
+    const auto converts = Instructions(code, OP_F_CONVERT);
+    REQUIRE(converts.size() == 8);
+    const auto decorations = Instructions(code, 71);
+    for (const auto& convert : converts) {
+        const u32 result = convert[1];
+        const bool decorated = std::ranges::any_of(decorations, [=](const auto& words) {
+            return words[0] == result && words[1] == DECORATION_NO_CONTRACTION;
+        });
+        REQUIRE(decorated);
+    }
+    REQUIRE(CountRoundEven(code) == 0);
+}
+
+}
+
+TEST_CASE("Software HMMA uses native fp16 rounding when float controls allow",
+          "[video_core][tensor][ampere]") {
+    for (const u32 depth : {8U, 16U}) {
+        TensorProgram fixture{1, depth};
+        EnableNativeHalfRounding(fixture.profile);
+        const auto code = fixture.Emit(depth == 8 ? "native-round-k8" : "native-round-k16");
+        RequireNativeHalfRounding(code, false);
+    }
+}
+
+TEST_CASE("Native half rounding reuses the existing fp16 type", "[video_core][tensor][ampere]") {
+    TensorProgram fixture{1, 8};
+    EnableNativeHalfRounding(fixture.profile);
+    fixture.program.info.uses_fp16 = true;
+    const auto code = fixture.Emit("native-round-fp16-input");
+    RequireNativeHalfRounding(code, false);
+    const auto floats = Instructions(code, 22);
+    const auto half_types = std::ranges::count_if(
+        floats, [](const auto& words) { return words.size() >= 2 && words[1] == 16; });
+    REQUIRE(half_types == 1);
+}
+
+TEST_CASE("Native half rounding requests fp64 modes when fp16 shares fp64 controls",
+          "[video_core][tensor][ampere]") {
+    TensorProgram fixture{2, 8};
+    EnableNativeHalfRounding(fixture.profile);
+    fixture.profile.support_separate_denorm_behavior = false;
+    fixture.profile.support_separate_rounding_mode = false;
+    fixture.profile.fp16_float_controls_shared_with_fp64 = true;
+    fixture.profile.support_fp64_rounding_rte = true;
+    fixture.profile.support_fp64_denorm_preserve = true;
+    const auto code = fixture.Emit("native-round-shared-fp64");
+    RequireNativeHalfRounding(code, true);
+}
+
+TEST_CASE("Native half rounding falls back when a float control gate is missing",
+          "[video_core][tensor][ampere]") {
+    const auto require_software = [](TensorProgram& fixture) {
+        const auto code = fixture.Emit();
+        RequireSoftwareHalfRounding(code);
+    };
+    SECTION("default profile") {
+        TensorProgram fixture{1, 8};
+        require_software(fixture);
+    }
+    SECTION("proprietary NVIDIA fp16 float controls") {
+        TensorProgram fixture{1, 8};
+        EnableNativeHalfRounding(fixture.profile);
+        fixture.profile.has_broken_fp16_float_controls = true;
+        require_software(fixture);
+    }
+    SECTION("missing fp16 round-to-nearest-even") {
+        TensorProgram fixture{1, 8};
+        EnableNativeHalfRounding(fixture.profile);
+        fixture.profile.support_fp16_rounding_rte = false;
+        require_software(fixture);
+    }
+    SECTION("missing fp16 denormal preserve") {
+        TensorProgram fixture{1, 8};
+        EnableNativeHalfRounding(fixture.profile);
+        fixture.profile.support_fp16_denorm_preserve = false;
+        require_software(fixture);
+    }
+    SECTION("fp16 float controls follow fp32") {
+        TensorProgram fixture{1, 8};
+        EnableNativeHalfRounding(fixture.profile);
+        fixture.profile.fp16_float_controls_independent_of_fp32 = false;
+        require_software(fixture);
+    }
+    SECTION("shader flushes fp16 denormals") {
+        TensorProgram fixture{1, 8};
+        EnableNativeHalfRounding(fixture.profile);
+        fixture.program.info.uses_fp16_denorms_flush = true;
+        require_software(fixture);
+    }
+    SECTION("no separate modes and no fp64 modes") {
+        TensorProgram fixture{1, 8};
+        EnableNativeHalfRounding(fixture.profile);
+        fixture.profile.support_separate_denorm_behavior = false;
+        fixture.profile.support_separate_rounding_mode = false;
+        fixture.profile.fp16_float_controls_shared_with_fp64 = true;
+        require_software(fixture);
+    }
+    SECTION("shared fp64 controls without fp64 round-to-nearest-even") {
+        TensorProgram fixture{1, 8};
+        EnableNativeHalfRounding(fixture.profile);
+        fixture.profile.support_separate_denorm_behavior = false;
+        fixture.profile.support_separate_rounding_mode = false;
+        fixture.profile.fp16_float_controls_shared_with_fp64 = true;
+        fixture.profile.support_fp64_rounding_rte = false;
+        fixture.profile.support_fp64_denorm_preserve = true;
+        require_software(fixture);
+    }
+}
+
+TEST_CASE("Cooperative HMMA remains preferred over native half rounding",
+          "[video_core][tensor][ampere]") {
+    TensorProgram fixture{1, 16};
+    EnableNativeHalfRounding(fixture.profile);
+    fixture.profile.support_cooperative_hmma = true;
+    const auto code = fixture.Emit();
+    REQUIRE(HasCapability(code, CAPABILITY_COOPERATIVE_MATRIX));
+    REQUIRE(Instructions(code, OP_F_CONVERT).empty());
+    REQUIRE(Instructions(code, 57).empty());
+    REQUIRE(CountRoundEven(code) == 0);
+}
