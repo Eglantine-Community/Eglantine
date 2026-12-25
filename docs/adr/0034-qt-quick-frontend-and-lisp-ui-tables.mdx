@@ -62,11 +62,11 @@ while CMake configures, through the readers in `tools/codegen/`:
   same member names, setup and `retranslateUi` that `uic` produced from the old
   `main.ui`, in the same `MainWindow` translation context, so `main_window.cpp`
   and existing translations keep working.
-- The settings categories with their pages, and the per-game tabs with their
-  labels, are `defcategory` and `defgametab` forms in
-  `src/yuzu/configuration/settings_pages.lisp`. `tools/codegen/settings_pages.py`
-  writes `settings_pages.inc`, which the settings frame reads for its sidebar
-  and tabs.
+- The settings categories with their icons, dividers and pages—for both the
+  global window and the per-game window—are `defcategory` and `defgamecategory`
+  forms in `src/yuzu/configuration/settings_pages.lisp`.
+  `tools/codegen/settings_pages.py` writes `settings_pages.inc`, which the
+  settings frame reads for its sidebar and tabs.
 - The software keyboard layouts (lower case, upper case, number pad) are
   `src/yuzu/applets/software_keyboard.lisp`: grid stretches and, per key, its
   position, span, role, label and the disable flags that turn it off.
@@ -175,9 +175,11 @@ existing translations have to be carried over in the `.ts` files.
 
 The settings window and the per-game properties window share
 `ConfigurationShared::SettingsFrame` (`src/yuzu/configuration/settings_frame.h`):
-three QML views (`SettingsSidebar.qml`, `SettingsFrameTabs.qml`,
-`SettingsFooter.qml`, plus `PerGameInfo.qml` for the game header) around a
-`QStackedWidget` holding the page hosts. The shared `ConfigurationShared::Widget`
+three QML views (`SettingsSidebar.qml` with category icons and an optional
+compact per-game badge, `SettingsFrameTabs.qml` with search and single-tab
+heading support, and `SettingsFooter.qml`) around a `QStackedWidget` holding the
+page hosts (including `PerGameInfo.qml` for the full-width **Game → Details**
+tab). The shared `ConfigurationShared::Widget`
 is gone; `Builder` builds `SettingRow` objects for the QML pages. The per-game
 add-ons, tweaks, mod select, new user and avatar dialogs, the Updates page, the
 post-processing and DLSS dialogs are QML. Reusable pieces: `QmlMessageBox`

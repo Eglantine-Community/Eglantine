@@ -6,11 +6,11 @@ Settings change over time, so this page focuses on options with practical trade-
 
 First check whether a game works with the default settings. Change options only when needed, and prefer changing one setting at a time so you can identify its effect.
 
-The configuration window has a **Search settings** field at the top-right of the tab bar. Typing shows matching settings and their category and tab paths; click a result to open that page, scroll to the setting, and highlight it. The query stays in the field while you switch categories and tabs, and the results can be reopened by clicking the field. The Controls pages keep the same field and query, but only shared settings are indexed for search.
+The configuration window and Per-Game Properties window both have a **Search settings** field at the top-right of the tab bar. Typing shows matching settings across every pane—including UI, Filesystem, Network, Web, Performance, Hotkeys, Debug, and MCP—with their category and tab paths; click a result to open that page, scroll to the setting or section card, and highlight it. The query stays in the field while you switch categories and tabs, and the results can be reopened by clicking the field.
 
 ## Restart prompts
 
-Eglantine compares the settings with the last applied values when you press **OK** or **Apply**. If a changed setting takes effect only after a game starts, Eglantine offers to restart the game now or later while a game is running. If a changed setting is read only when Eglantine starts, such as the **Performance > GPU** switches, the driver shader cache options, **Force X11 as Graphics Backend** or the Vulkan startup check, Eglantine offers to restart the emulator now or later. Choosing **Later** keeps the change saved for the next start.
+Eglantine compares the settings with the last applied values when you press **OK** or **Apply**. If a changed setting takes effect only after a game starts, Eglantine offers to restart the game now or later while a game is running. If a changed setting is read only when Eglantine starts, such as the **Performance → GPU Tuning** switches, the **Graphics → Shaders** driver shader cache options, **Force X11 as Graphics Backend**, **Use the custom window title bar**, or the Vulkan startup check, Eglantine offers to restart the emulator now or later. Choosing **Later** keeps the change saved for the next start.
 
 Eglantine saves the configuration before restarting. Stopping a running game for a restart asks for confirmation first, so you can save your progress or cancel. Settings that apply immediately, or changes that return to the previous value before you apply, do not prompt.
 
@@ -23,13 +23,16 @@ Eglantine saves the configuration before restarting. Stopping a running game for
 | **Language** | Changes the emulator interface language, not the emulated game's language. |
 | **Start in Home Menu** | Opens the firmware Home Menu in fullscreen when the emulator starts. Requires installed firmware and keys; if either is missing, the game list opens instead. |
 
-Hotkeys can be removed from the hotkey configuration by right-clicking the relevant binding.
+Hotkeys live under **Controls → Hotkeys** and can be removed by right-clicking the relevant binding.
+External Content directories live under **System → Filesystem**, and **Cache Game List Metadata** / **Reset Metadata Cache** live under **General → UI → Game Library**.
 In the Emulation menu, **Configure** uses the C mnemonic; its keyboard shortcut is `Ctrl+,`. While the configuration window is open, each category in the sidebar remembers its selected tab.
 In the View, Tools, and Help menus, **Post-Processing Shaders**, **Capture Screenshot**, and **Check for Updates** use H, S, and P respectively.
 
 The status bar's anti-aliasing button cycles through the available modes; right-click it to choose one. **NO AA** uses the inactive button appearance.
 
 ## Debug
+
+Debug options have their own top-level **Debug** category in the sidebar, with **Debug** and **MCP & Servers** tabs:
 
 | Setting | What it does |
 | --- | --- |
@@ -69,26 +72,23 @@ The **UI** page has a **Performance Overlay** section for the **EGL PERF** panel
 | **RNG Seed** | Sets the random-number-generator seed; the seed control has a separate enable toggle. It is mainly intended for speedrunning. |
 | **Enable Airplane Mode** | Disables network connectivity for emulated software. |
 
-## CPU
+## CPU & Memory
+
+Under **Performance → CPU & Memory** (and **System → CPU & Memory** in Per-Game Properties):
 
 | Setting | What it does |
 | --- | --- |
-| **Enable Host MMU Emulation (fastmem)** | Uses host memory management for guest memory accesses. |
-| **Unfuse FMA (improve performance on CPUs without FMA)** | Trades fused-multiply-add accuracy for performance on CPUs without native FMA support. |
-| **Faster FRSQRTE and FRECPE** | Uses less accurate native approximations for some floating-point operations. |
-| **Faster ASIMD instructions (32 bits only)** | Improves speed of 32-bit ASIMD floating-point operations by using incorrect rounding modes. |
-| **Disable address space checks** | Removes a safety check before memory operations. |
-| **Ignore global monitor** | Relies on compare-and-exchange semantics for exclusive accesses; it may cause deadlocks or race conditions. |
-
-:::warning[Unsafe CPU options]
-Options that trade accuracy or safety for speed can cause incorrect results, instability, or other unexpected behavior. Change them only when troubleshooting and revert them if they do not help.
-:::
+| **Backend** | Selects the CPU execution backend (NCE or ScarletNX). |
+| **Pin Emulation Threads to 3D V-Cache CCD** | On dual-CCD processors with asymmetric L3 cache (such as Ryzen 9 X3D), keeps emulation threads on the 3D V-Cache CCD and offloads shader/worker threads to the other CCD. |
+| **CPU Clocks** / **GPU Clocks** | Adjusts the emulated clocks reported to games. |
+| **Memory Layout** | Increases emulated RAM (4 GB to 12 GB) for HD texture mods. |
+| **Release uploaded guest memory** | Controls when guest RAM backing textures and buffers already uploaded to the GPU is released back to the OS (global setting). |
 
 Performance effects vary by game and workload; an optimization has no benefit in code paths that do not use it.
 
 ## Graphics
 
-See also [an extended breakdown of graphics options](./Graphics.mdx).
+Graphics is split into **Graphics**, **Shaders**, **Frame Generation**, **Advanced**, and **Hacks & Extensions** tabs in both global configuration and Per-Game Properties. See also [an extended breakdown of graphics options](./Graphics.mdx).
 
 | Setting | What it does |
 | --- | --- |
