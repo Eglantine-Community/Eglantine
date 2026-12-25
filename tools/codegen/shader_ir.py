@@ -221,6 +221,11 @@ SM53_FORM_EXPR_TYPES = {
     "cbuf": "const IR::U32&",
     "imm20": "const IR::U32&",
     "imm32": "const IR::U32&",
+    "ir-imm32": "const IR::U32&",
+    "read-x": "const IR::U32&",
+    "read-f": "const IR::F32&",
+    "read-d": "const IR::F64&",
+    "read-l": "const IR::U64&",
     "freg8": "const IR::F32&",
     "freg20": "const IR::F32&",
     "freg39": "const IR::F32&",
@@ -904,7 +909,15 @@ class Emitter:
                 vname = b[0].lower()
                 vtype = render_type(b[1], self.arch)
                 if len(b) >= 3:
-                    rhs_code = sub.emit_expr(b[2])
+                    if (
+                        isinstance(b[2], list)
+                        and b[2]
+                        and isinstance(b[2][0], Sym)
+                        and b[2][0].lower() == "case"
+                    ):
+                        rhs_code = sub._emit_case_expr(b[2][1:], ret_type=vtype)
+                    else:
+                        rhs_code = sub.emit_expr(b[2])
                     lines.append(f"{pad}{vtype} {cpp_ident(vname)}{{{rhs_code}}};")
                 else:
                     lines.append(f"{pad}{vtype} {cpp_ident(vname)}{{}};")
@@ -1360,7 +1373,15 @@ def _compile_sm53_rule(form, sm53_encs, base_emitter, anon_lines, method_lines, 
     param_names = []
     param_exprs_per_enc = {e["name"]: {} for e in encs}
 
-    for s in sorted(free_syms):
+    forms_order = []
+    for fentry in opts.get("forms", []):
+        f_opts, _ = parse_plist(fentry[1:])
+        for k in f_opts:
+            if k not in forms_order:
+                forms_order.append(k)
+    ordered_free = [s for s in forms_order if s in free_syms] + sorted(free_syms - set(forms_order))
+
+    for s in ordered_free:
         in_forms = any(s in forms_map.get(e["name"], {}) for e in encs)
         locs = []
         all_have = True

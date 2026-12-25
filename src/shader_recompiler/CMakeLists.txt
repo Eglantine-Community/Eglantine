@@ -99,6 +99,7 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/structured_control_flow.h
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/stubs.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/move_pred_warp.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/float_double.cpp
     frontend/maxwell/translate/impl/atomic_operations_global_memory.cpp
     frontend/maxwell/translate/impl/atomic_operations_shared_memory.cpp
     frontend/maxwell/translate/impl/bitfield_extract.cpp
@@ -106,25 +107,9 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/common_encoding.h
     frontend/maxwell/translate/impl/common_funcs.cpp
     frontend/maxwell/translate/impl/common_funcs.h
-    frontend/maxwell/translate/impl/double_add.cpp
-    frontend/maxwell/translate/impl/double_compare_and_set.cpp
-    frontend/maxwell/translate/impl/double_fused_multiply_add.cpp
-    frontend/maxwell/translate/impl/double_min_max.cpp
-    frontend/maxwell/translate/impl/double_multiply.cpp
-    frontend/maxwell/translate/impl/double_set_predicate.cpp
     frontend/maxwell/translate/impl/find_leading_one.cpp
-    frontend/maxwell/translate/impl/floating_point_add.cpp
-    frontend/maxwell/translate/impl/floating_point_compare.cpp
-    frontend/maxwell/translate/impl/floating_point_compare_and_set.cpp
     frontend/maxwell/translate/impl/floating_point_conversion_floating_point.cpp
     frontend/maxwell/translate/impl/floating_point_conversion_integer.cpp
-    frontend/maxwell/translate/impl/floating_point_fused_multiply_add.cpp
-    frontend/maxwell/translate/impl/floating_point_min_max.cpp
-    frontend/maxwell/translate/impl/floating_point_multi_function.cpp
-    frontend/maxwell/translate/impl/floating_point_multiply.cpp
-    frontend/maxwell/translate/impl/floating_point_range_reduction.cpp
-    frontend/maxwell/translate/impl/floating_point_set_predicate.cpp
-    frontend/maxwell/translate/impl/floating_point_swizzled_add.cpp
     frontend/maxwell/translate/impl/half_floating_point_add.cpp
     frontend/maxwell/translate/impl/half_floating_point_fused_multiply_add.cpp
     frontend/maxwell/translate/impl/half_floating_point_helper.cpp
