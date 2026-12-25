@@ -43,7 +43,7 @@ No vendor-wide workaround is established here. Update the driver, confirm the em
 </TabItem>
 <TabItem value="intel" label="Intel">
 
-On Intel's proprietary Windows driver, VTX-HLE saves the Vulkan driver pipeline cache at game shutdown, after pipeline compilation workers have stopped. This avoids a driver crash when the cache is read during compilation. VTX-HLE chooses two to four runtime pipeline workers based on CPU thread count when asynchronous compilation or graphics prefetch is enabled. The `EDEN_NX2_NVN_ASYNC_WORKERS` override has been removed.
+On Intel's proprietary Windows driver, VTX-HLE saves the Vulkan driver pipeline cache at game shutdown, after pipeline compilation workers have stopped. This avoids a driver crash when the cache is read during compilation. VTX-HLE chooses two to four runtime pipeline workers based on CPU thread count when asynchronous compilation or graphics prefetch is enabled. The former worker-count override has been removed.
 
 Eglantine disables fast-linked Vulkan graphics pipelines on this driver when native task and mesh shaders are enabled.
 

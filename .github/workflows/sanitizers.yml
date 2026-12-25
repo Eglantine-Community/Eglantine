@@ -126,18 +126,14 @@ jobs:
           "clang-$LLVM_VERSION" --version
 
       # Pull requests only read the caches; pushes to nx2 and nx2-experimental and the weekly run
-      # write them. The key holds the branch and the date, so each branch stores at most one compiler
-      # cache a day, and stores it again if GitHub evicted it.
-      - name: Get the date for the cache key
-        id: date
-        run: echo "today=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-
+      # write them. The key holds the branch and commit, so each saving run writes a fresh entry
+      # and restore-keys seeds it from the newest cache for that branch.
       - name: Restore ccache
         id: ccache
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ github.base_ref || github.ref_name }}-${{ steps.date.outputs.today }}
+          key: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ github.base_ref || github.ref_name }}-${{ github.sha }}
           restore-keys: |
             sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ github.base_ref || github.ref_name }}-
             sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-
@@ -162,7 +158,7 @@ jobs:
           path: .cache/cpm
           # Exact key only: CPMUtil does not recheck a cached source's URL or hash, so a broad
           # restore key could hand back sources from before a cpmfile.json change.
-          key: cpm-${{ hashFiles('cpmfile.json', 'CMakeModules/**', '.patch/**') }}
+          key: cpm-${{ hashFiles('cpmfile.json', '.patch/**', 'CMakeModules/CPMUtil.cmake', 'CMakeModules/CPM.cmake') }}
 
       - name: Configure
         id: configure
@@ -189,6 +185,7 @@ jobs:
             -DUSE_CCACHE=ON
 
       - name: Build tests
+        id: build_tests
         run: |
           ccache -z
           cmake --build build --target tests --parallel
@@ -212,18 +209,18 @@ jobs:
         run: env ${{ matrix.options }} python3 .github/scripts/run_tests_separately.py build/bin/tests
 
       - name: Save ccache
-        if: ${{ always() && contains(fromJSON('["refs/heads/nx2", "refs/heads/nx2-experimental"]'), github.ref) && steps.ccache.outputs.cache-hit != 'true' }}
+        if: ${{ always() && contains(fromJSON('["refs/heads/nx2", "refs/heads/nx2-experimental"]'), github.ref) && steps.ccache.outputs.cache-hit != 'true' && steps.build_tests.outcome == 'success' }}
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ github.ref_name }}-${{ steps.date.outputs.today }}
+          key: sanitizers-${{ matrix.id }}-clang${{ env.LLVM_VERSION }}-${{ github.ref_name }}-${{ github.sha }}
 
       - name: Save dependency sources
         if: ${{ always() && steps.configure.outcome == 'success' && contains(fromJSON('["refs/heads/nx2", "refs/heads/nx2-experimental"]'), github.ref) && steps.cpm.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: .cache/cpm
-          key: cpm-${{ hashFiles('cpmfile.json', 'CMakeModules/**', '.patch/**') }}
+          key: cpm-${{ hashFiles('cpmfile.json', '.patch/**', 'CMakeModules/CPMUtil.cmake', 'CMakeModules/CPM.cmake') }}
 
   # The check to require for merging. It always reports, also when the builds are skipped.
   passed:

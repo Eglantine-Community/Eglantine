@@ -192,8 +192,9 @@ Use `--update` after deleting comments so the baseline shrinks. New files must
 contain no comments, and a file may not exceed its recorded count. The
 `/delete-comment` skill documents the audit workflow.
 
-The tracked pre-commit hook is not installed automatically by Git. Enable it
-once per clone:
+Configuring the build with CMake turns the tracked hooks on, unless you have your
+own hooks. [Set up the local checks](./developer/local-checks) lists the optional
+tools per system. To turn the hooks on by hand, once per clone:
 
 ```sh
 git config core.hooksPath hooks
@@ -201,6 +202,14 @@ git config core.hooksPath hooks
 
 CI runs the same check on pull requests and pushes using
 `.github/workflows/comment-lint.yml`.
+
+The same setting enables the other hooks: pre-commit also runs the
+[knowledge check](./developer/knowledge-check), and pre-push runs the
+[portability check](./developer/portability-check) on the changed C++ files.
+
+For agents, the [agent guard](./developer/agent-guard) runs these checks before the agent finishes and
+hands it the findings to fix. It needs a Claude Code hook in your own settings; the page has the
+snippet.
 
 ## Extra checkouts
 
@@ -210,7 +219,9 @@ people's agents and their subagents. To compare two builds, copy `build/bin/eden
 `tools/checkout-guard.py` enforces this in two places:
 
 - `hooks/post-checkout` makes `git worktree add` fail and prints the command that removes the new
-  folder. It needs `git config core.hooksPath hooks`.
+  folder. It needs `git config core.hooksPath hooks`, and does nothing when CMake turned the hooks on,
+  because that also sets `eglantine.allowWorktrees`. Undo it with
+  `git config --unset eglantine.allowWorktrees`.
 - A Claude Code hook blocks the call before it runs. `.claude/settings.json` is not tracked, so add
   this to your own copy:
 

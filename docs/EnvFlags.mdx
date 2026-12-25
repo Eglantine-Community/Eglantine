@@ -99,9 +99,10 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | `EDEN_NX2_GUI_SS_TEST` | [SaveStates.mdx](./user/SaveStates.mdx) |
 | `EDEN_NX2_HOSTTIMING_STATS` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_HOST_IMPORT` | [Environment Variables](./user/EnvironmentVariables.mdx), [Performance](./user/Performance.mdx) |
-| `EDEN_NX2_HOT_PAGES` | [Performance plan](./nx2/perf-optimization-plan.md) |
 | `EDEN_NX2_IDLE_SPIN_US` | [Performance](./user/Performance.mdx) |
 | `EDEN_NX2_INLINE_DEFER` | [Environment Variables](./user/EnvironmentVariables.mdx), [Settings](./Settings.mdx) |
+| `EDEN_NX2_JIT_AHEAD` | [Dynarmic](./dynarmic/README.mdx) |
+| `EDEN_NX2_JIT_JOURNAL_DIR` | [Dynarmic](./dynarmic/README.mdx) |
 | `EDEN_NX2_KEY_SCRIPT` | [NX2 Benchmarks](./nx2/benchmarks.mdx) |
 | `EDEN_NX2_KEY_SYNC` | [NX2 Benchmarks](./nx2/benchmarks.mdx), [NX2 Determinism Log](./nx2/determinism-log.mdx) |
 | `EDEN_NX2_LEAN_SSBO` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
@@ -111,7 +112,6 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | `EDEN_NX2_NO_SEPARATE_ARRAYS` | [Environment Variables](./user/EnvironmentVariables.mdx), [NX2 Separate Texture Array Set](./nx2/separate-texture-arrays.mdx) |
 | `EDEN_NX2_NVN_AREA_MINIFICATION` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_NVN_ASTC_STANDIN` | [Environment Variables](./user/EnvironmentVariables.mdx) |
-| `EDEN_NX2_NVN_ASYNC_WORKERS` | [GPU Troubleshooting](./user/GpuTroubleshooting.mdx) |
 | `EDEN_NX2_NVN_CACHE_DIR` | [nvn-verification.mdx](./developer/nvn-verification.mdx), [Development.mdx](./Development.mdx) |
 | `EDEN_NX2_NVN_CAPTURE_PRESENT` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_NVN_CONDITION_PREFETCH` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
@@ -144,7 +144,6 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | `EDEN_NX2_SAVESTATE_SAME_BUILD` | [SaveStates.mdx](./user/SaveStates.mdx) |
 | `EDEN_NX2_SAVESTATE_TEST` | [SaveStates.mdx](./user/SaveStates.mdx) |
 | `EDEN_NX2_SKIP_EMPTY_DRAW` | [Performance plan](./nx2/perf-optimization-plan.md) |
-| `EDEN_NX2_SKIP_MKW_MOVIE_UPLOAD` | [Settings](./Settings.mdx) |
 | `EDEN_NX2_SPARSE_UNBACKED` | [Performance](./user/Performance.mdx) |
 | `EDEN_NX2_SPIKES` | [Debug Guidelines](./Debug.mdx) |
 | `EDEN_NX2_SPLIT` | [Environment Variables](./user/EnvironmentVariables.mdx), [GPU Troubleshooting](./user/GpuTroubleshooting.mdx) |
@@ -493,6 +492,7 @@ These can slow the game down or change what it draws.
 | `EDEN_NX2_TRY_DISPATCH_ORDER` | Off; any value except `0` enables | Orders dependent dispatches. On by default for games other than Mario Kart World. |
 | `EDEN_NX2_TRY_FLUSH_TRACKED`, `EDEN_NX2_TRY_STAGE_SPAN`, `EDEN_NX2_TRY_STORAGE_VRAM`, `EDEN_NX2_TRY_RAW_KEEP_ENTRIES`, `EDEN_NX2_TRY_REFUSED_SHADOW` | On; `0` disables | Tracked flushes, staged spans, storage in video memory, kept raw entries and shadows of refused ranges. |
 | `EDEN_NX2_TRY_STORAGE_VRAM_MAX_MIB` | MiB, default `64` | Largest storage buffer moved to video memory. |
+| `EDEN_NX2_TRY_BACK_COMPRESSIBLE` | Presence | Defers direct pool backing only for `GpuNoAccess` pools; without it compressible pools also defer backing. |
 | `EDEN_NX2_TRY_INVALIDATE_WRITEBACK` | Milliseconds up to `5000`, default `0` | Write-back on invalidation; `1` means 250 ms. |
 | `EDEN_NX2_TRY_VTXCOV_INPASS`, `EDEN_NX2_TRY_VTXCOV_SHADERWRITES`, `EDEN_NX2_TRY_VTXCOV_BOUND`, `EDEN_NX2_TRY_VTXCOV_BIGPOOL` | Switch | Parts of `EDEN_NX2_TRY_VTXCOV`. |
 
