@@ -46,6 +46,7 @@ add_executable(tests
     video_core/split_write_tracker.cpp
     video_core/list_writer_trace.cpp
     video_core/list_copy_demand.cpp
+    video_core/list_page_copy.cpp
     video_core/buffer_dependency_trace.cpp
     video_core/nx2_written_pages.cpp
     video_core/frame_dump_schedule.cpp
