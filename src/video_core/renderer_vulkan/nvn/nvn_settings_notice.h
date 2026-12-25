@@ -11,7 +11,6 @@
 
 namespace Vulkan::Nvn {
 
-/// The values of the presentation settings the NVN HLE path looks at.
 struct PresentSettingsView {
     Settings::ScalingFilter scaling_filter{Settings::ScalingFilter::NearestNeighbor};
     Settings::AntiAliasing anti_aliasing{Settings::AntiAliasing::None};
@@ -20,7 +19,6 @@ struct PresentSettingsView {
     Settings::FrameGenType frame_gen_type{Settings::FrameGenType::Fsr3};
 };
 
-/// An exact 1:1, 2:1 or 4:1 ratio along each axis fits a fixed box of at most four bilinear reads.
 [[nodiscard]] constexpr bool AreaHasAlignedKernel(u32 source_width, u32 source_height,
                                                   u32 target_width, u32 target_height) {
     const auto axis = [](u32 source, u32 target) {
@@ -30,8 +28,6 @@ struct PresentSettingsView {
     return axis(source_width, target_width) && axis(source_height, target_height);
 }
 
-/// Bound area sampling to four bilinear samples: fractional reduction up to 2:1, or the fixed
-/// kernel for exact ratios.
 [[nodiscard]] constexpr Settings::ScalingFilter WindowFilterFor(
     Settings::ScalingFilter filter, u32 source_width, u32 source_height, u32 target_width,
     u32 target_height) {
@@ -47,7 +43,25 @@ struct PresentSettingsView {
     return filter;
 }
 
-/// With integer crop edges a bilinear blit averages the exact area at 1:1 and 2:1 on each axis.
+enum class WindowKernel {
+    Setting,
+    AlignedArea,
+    BicubicReduction,
+};
+
+[[nodiscard]] constexpr WindowKernel WindowKernelFor(Settings::ScalingFilter requested,
+                                                     Settings::ScalingFilter chosen,
+                                                     u32 source_width, u32 source_height,
+                                                     u32 target_width, u32 target_height) {
+    if (chosen != Settings::ScalingFilter::Area) {
+        return WindowKernel::Setting;
+    }
+    if (AreaHasAlignedKernel(source_width, source_height, target_width, target_height)) {
+        return WindowKernel::AlignedArea;
+    }
+    return requested == chosen ? WindowKernel::Setting : WindowKernel::BicubicReduction;
+}
+
 [[nodiscard]] constexpr bool AreaBlitMatches(u32 source_width, u32 source_height, u32 target_width,
                                              u32 target_height) {
     const auto axis = [](u32 source, u32 target) {
@@ -56,10 +70,6 @@ struct PresentSettingsView {
     return axis(source_width, target_width) && axis(source_height, target_height);
 }
 
-/// Whether the picture has to go through the emulated GPU's presentation passes (BlitScreen:
-/// window adapting filter, anti-aliasing, post-processing chain) instead of the replay's plain
-/// blit. A nearest or bilinear window filter without anti-aliasing and post-processing is what
-/// the blit does (same sampling, same screen rectangle), so those keep the cheaper path.
 [[nodiscard]] constexpr bool PresentNeedsPasses(const PresentSettingsView& view) {
     using Settings::ScalingFilter;
     return (view.scaling_filter != ScalingFilter::NearestNeighbor &&
@@ -67,16 +77,15 @@ struct PresentSettingsView {
            view.anti_aliasing != Settings::AntiAliasing::None || view.post_shader_active;
 }
 
-/// Settings still absent from the replay presentation path. Window filters are applied by
-/// RecordWindowFilter; anti-aliasing and the post-processing chain remain separate passes.
 [[nodiscard]] inline std::vector<std::string> SettingsNotApplied(const PresentSettingsView& view) {
     std::vector<std::string> result;
-    if (view.anti_aliasing != Settings::AntiAliasing::None || view.post_shader_active) {
-        result.emplace_back("Anti-aliasing or post-processing "
-                            "(not available on VTX-HLE)");
+#ifndef HAS_RESHADE
+    if (view.post_shader_active) {
+        result.emplace_back("Post-processing (not available in this build)");
     }
+#endif
     if (view.frame_gen && !FrameGenTypeSupported(view.frame_gen_type)) {
-        result.emplace_back("Frame Generation (not available on VTX-HLE)");
+        result.emplace_back("Frame Generation (not available in this build)");
     }
     return result;
 }
@@ -92,4 +101,4 @@ struct PresentSettingsView {
     return view;
 }
 
-} // namespace Vulkan::Nvn
+}

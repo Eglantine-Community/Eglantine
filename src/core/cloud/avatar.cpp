@@ -29,4 +29,4 @@ bool SaveProfileAvatar(const std::filesystem::path& profile_root, std::span<cons
     return WriteLocalFileAtomically(profile_root / ProfileAvatarFileName, jpeg_data);
 }
 
-} // namespace Core::Cloud
+}

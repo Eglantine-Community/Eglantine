@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include <boost/container/small_vector.hpp>
+
 #include "common/alignment.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
@@ -43,7 +45,7 @@ enum class Type {
 
 template <class DeviceTracker, size_t stack_words, size_t size_bytes>
 struct WordManager {
-    using CollectedRanges = std::vector<std::pair<VAddr, size_t>>;
+    using CollectedRanges = boost::container::small_vector<std::pair<VAddr, size_t>, 16>;
 
     static constexpr size_t num_words = Common::DivCeil(size_bytes, BYTES_PER_WORD);
     static_assert(num_words <= 64, "clean_words holds a bit per word");
@@ -51,7 +53,6 @@ struct WordManager {
     explicit WordManager(VAddr cpu_addr_, DeviceTracker& tracker_) : tracker{&tracker_}, cpu_addr{cpu_addr_} {
         std::fill_n(heap.data() + size_t(Type::CPU) * num_words, num_words, ~u64{0});
         std::fill_n(heap.data() + size_t(Type::Untracked) * num_words, num_words, ~u64{0});
-        // Clean up tailing bits
         u64 const last_word_size = size_bytes % BYTES_PER_WORD;
         u64 const last_local_page = Common::DivCeil(last_word_size, BYTES_PER_PAGE);
         u64 const shift = (PAGES_PER_WORD - last_local_page) % PAGES_PER_WORD;
@@ -98,7 +99,7 @@ struct WordManager {
                 const u64 mask = ExtractBits(base_mask, start_page, end_page);
                 start_page = 0;
                 end_page -= PAGES_PER_WORD;
-                if constexpr (std::is_same_v<FuncReturn, bool>) { // bool return
+                if constexpr (std::is_same_v<FuncReturn, bool>) {
                     if (func(word_index, mask))
                         return;
                 } else {
@@ -123,7 +124,6 @@ struct WordManager {
         }
     }
 
-    /// Change the tracked state of a range of pages.
     void ChangeRegionState(Type type, bool enable, u64 dirty_addr, u64 size) noexcept {
         std::span<u64> state_words = Span(type);
         [[maybe_unused]] std::span<u64> untracked_words = Span(Type::Untracked);
@@ -155,16 +155,8 @@ struct WordManager {
         }
     }
 
-    /// @brief Loop over each page in the given range.
-    /// Turn off those bits and notify the tracker if needed. Call the given function on each turned off range.
-    /// @param type            Type of the address
-    /// @param clear           Whetever to clear
-    /// @param query_cpu_range Base CPU address to loop over
-    /// @param size            Size in bytes of the CPU range to loop over
-    /// @param func            Function to call for each turned off region
     template <typename Func>
     void ForEachModifiedRange(Type type, bool clear, VAddr query_cpu_range, s64 size, Func&& func) {
-        //static_assert(type != Type::Untracked);
         std::span<u64> state_words = Span(type);
         std::span<u64> untracked_words = Span(Type::Untracked);
         std::span<u64> cached_words = Span(Type::CachedCPU);
@@ -221,12 +213,7 @@ struct WordManager {
         }
     }
 
-    /// @brief Returns true when a region has been modified
-    /// @param type   Type of region
-    /// @param offset Offset in bytes from the start of the buffer
-    /// @param size   Size in bytes of the region to query for modifications
     [[nodiscard]] bool IsRegionModified(Type type, u64 offset, u64 size) const noexcept {
-        //static_assert(type != Type::Untracked);
         const std::span<const u64> state_words = Span(type);
         const std::span<const u64> untracked_words = Span(Type::Untracked);
         bool result = false;
@@ -238,11 +225,7 @@ struct WordManager {
         return result;
     }
 
-    /// @brief Returns a begin end pair with the inclusive modified region
-    /// @param offset Offset in bytes from the start of the buffer
-    /// @param size   Size in bytes of the region to query for modifications
     [[nodiscard]] std::pair<u64, u64> ModifiedRegion(Type type, u64 offset, u64 size) const noexcept {
-        //static_assert(type != Type::Untracked);
         const std::span<const u64> state_words = Span(type);
         const std::span<const u64> untracked_words = Span(Type::Untracked);
         u64 begin = (std::numeric_limits<u64>::max)(), end = 0;
@@ -280,12 +263,6 @@ struct WordManager {
         }
     }
 
-    /// @brief Notify tracker about changes in the CPU tracking state of a word in the buffer
-    /// @param add_to_tracker If add to tracker (selects changed bits)
-    /// @param word_index     Index to the word to notify to the tracker
-    /// @param current_bits   Current state of the word
-    /// @param new_bits       New state of the word
-    /// @tparam add_to_tracker True when the tracker should start tracking the new pages
     void CollectChangedRanges(bool add_to_tracker, u64 word_index, u64 current_bits, u64 new_bits, CollectedRanges& out_ranges) const {
         u64 changed_bits = (add_to_tracker ? current_bits : ~current_bits) & new_bits;
         VAddr addr = cpu_addr + word_index * BYTES_PER_WORD;
@@ -297,7 +274,13 @@ struct WordManager {
     void ApplyCollectedRanges(CollectedRanges& ranges, int delta) const {
         if (ranges.empty())
             return;
-        std::sort(ranges.begin(), ranges.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        if (ranges.size() > 1 && !std::is_sorted(ranges.begin(), ranges.end(),
+                                                  [](const auto& a, const auto& b) {
+                                                      return a.first < b.first;
+                                                  })) {
+            std::sort(ranges.begin(), ranges.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+        }
         if (Nx2Perf::On(Nx2Perf::Opt::SortedPageBatches) && !Nx2Perf::Verify()) {
             CoalesceInPlace(ranges);
             tracker->UpdatePagesCachedBatch(
@@ -305,7 +288,6 @@ struct WordManager {
             ranges.clear();
             return;
         }
-        // Coalesce adjacent/contiguous ranges
         std::vector<std::pair<VAddr, size_t>> coalesced;
         coalesced.reserve(ranges.size());
         VAddr cur_addr = ranges[0].first;
@@ -329,12 +311,10 @@ struct WordManager {
                           coalesced.front().first);
             }
         }
-        // Use batch API to reduce lock acquisitions and contention.
         tracker->UpdatePagesCachedBatch(coalesced, delta);
         ranges.clear();
     }
 
-    /// Merges the contiguous neighbours of sorted, disjoint runs where they lie (no copy).
     static void CoalesceInPlace(CollectedRanges& ranges) noexcept {
         size_t last = 0;
         for (size_t i = 1; i < ranges.size(); ++i) {
@@ -347,11 +327,6 @@ struct WordManager {
         ranges.resize(last + 1);
     }
 
-    /// @brief Notify tracker about changes in the CPU tracking state of a word in the buffer
-    /// @param add_to_tracker True when the tracker should start tracking the new pages
-    /// @param word_index   Index to the word to notify to the tracker
-    /// @param current_bits Current state of the word
-    /// @param new_bits     New state of the word
     void NotifyRasterizer(bool add_to_tracker, u64 word_index, u64 current_bits, u64 new_bits) const {
         u64 changed_bits = (add_to_tracker ? current_bits : ~current_bits) & new_bits;
         VAddr addr = cpu_addr + word_index * BYTES_PER_WORD;
@@ -368,14 +343,11 @@ struct WordManager {
         return std::span<const u64>(heap.data() + num_words * size_t(type), num_words);
     }
 
-    /// Words of [first_word, last_word] that are not clean, one bit each. A clean word has no CPU
-    /// or Untracked page, so an upload over it finds and changes nothing.
     [[nodiscard]] u64 DirtyWords(size_t first_word, size_t last_word) const noexcept {
         const u64 mask = (~u64{0} >> (63 - (last_word - first_word))) << first_word;
         return mask & ~clean_words;
     }
 
-    /// Recounts the clean words: true when clean_words matches the CPU and Untracked words.
     [[nodiscard]] bool CleanWordsHold() const noexcept {
         const std::span<const u64> cpu_words = Span(Type::CPU);
         const std::span<const u64> untracked_words = Span(Type::Untracked);
@@ -394,11 +366,9 @@ struct WordManager {
     }
 
     std::array<u64, size_t(Type::Max) * num_words> heap = {};
-    /// Bit per word, set while the word has no CPU and no Untracked page (DirtyWords). Every
-    /// change to those words updates it: a per-word form of PR #161's upload_words count.
     u64 clean_words = 0;
     DeviceTracker* tracker = nullptr;
     VAddr cpu_addr = 0;
 };
 
-} // namespace VideoCommon
+}

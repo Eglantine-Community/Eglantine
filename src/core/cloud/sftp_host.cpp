@@ -48,7 +48,7 @@ void CloseSocket(SocketHandle socket) {
 }
 #endif
 
-/// connect() with a deadline, so a wrong address fails in seconds instead of minutes.
+
 int ConnectWithTimeout(SocketHandle socket, const sockaddr* address, SockLen length) {
 #ifdef _WIN32
     u_long non_blocking = 1;
@@ -92,7 +92,7 @@ int ConnectWithTimeout(SocketHandle socket, const sockaddr* address, SockLen len
     return result;
 }
 
-/// Keeps a slow server from blocking the caller forever.
+
 void SetIoTimeouts(SocketHandle socket) {
     timeval timeout{};
     timeout.tv_sec = ConnectTimeoutSeconds;
@@ -101,7 +101,7 @@ void SetIoTimeouts(SocketHandle socket) {
     setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout),
                sizeof(timeout));
 }
-} // Anonymous namespace
+}
 
 struct SftpHost::Impl {
     LIBSSH2_SESSION* session{};
@@ -209,7 +209,7 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
     host->impl->host = config.url;
     host->impl->port = config.EffectivePort();
 
-    // Resolve and connect.
+
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -253,8 +253,8 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
         return nullptr;
     }
     libssh2_session_set_blocking(host->impl->session, 1);
-    // Blocking libssh2 retries socket reads forever, which would freeze the launcher when a
-    // connection dies mid-operation; give each blocking call a bounded wait instead.
+
+
     libssh2_session_set_timeout(host->impl->session, 30'000L);
 
     if (libssh2_session_handshake(host->impl->session, static_cast<libssh2_socket_t>(socket)) != 0) {
@@ -262,7 +262,7 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
         return nullptr;
     }
 
-    // Remember the host key the first time, refuse a different one later.
+
     size_t key_length = 0;
     int key_type = 0;
     const char* key = libssh2_session_hostkey(host->impl->session, &key_length, &key_type);
@@ -299,7 +299,7 @@ std::unique_ptr<SftpHost> SftpHost::Connect(const ProviderConfig& config,
     }
     libssh2_knownhost_free(known);
 
-    // Authenticate.
+
     const std::string user = config.username;
     int result = 0;
     if (config.auth == ProviderAuth::PublicKey) {
@@ -361,8 +361,8 @@ Status SftpHost::List(std::string_view prefix, std::vector<Entry>& out) const {
         return Status::Fail(Error::Protocol, "invalid path");
     }
 
-    // Walk reports paths relative to the directory it starts in, while List promises paths
-    // relative to the host root, so the prefix has to be part of the reported path too.
+
+
     const std::string start{prefix};
     const Status walked = Walk(start, start, out);
     if (!walked) {
@@ -539,4 +539,4 @@ Status SftpHost::Delete(std::string_view path) {
     return Status::Ok();
 }
 
-} // namespace Core::Cloud
+}

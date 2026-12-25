@@ -21,6 +21,7 @@
 #include "hid_core/resources/keyboard/keyboard.h"
 #include "hid_core/resources/mouse/debug_mouse.h"
 #include "hid_core/resources/mouse/mouse.h"
+#include "hid_core/resources/mouse/nmouse.h"
 #include "hid_core/resources/npad/npad.h"
 #include "hid_core/resources/palma/palma.h"
 #include "hid_core/resources/shared_memory_format.h"
@@ -42,20 +43,16 @@
 
 namespace Service::HID {
 
-// Updating period for each HID device.
-// Period time is obtained by measuring the number of samples in a second on HW using a homebrew
-// Correct npad_update_ns is 4ms this is overclocked to lower input lag
-constexpr auto npad_update_ns = std::chrono::nanoseconds{1 * 1000 * 1000};    // (1ms, 1000Hz)
-constexpr auto default_update_ns = std::chrono::nanoseconds{4 * 1000 * 1000}; // (4ms, 1000Hz)
-constexpr auto mouse_keyboard_update_ns = std::chrono::nanoseconds{8 * 1000 * 1000}; // (8ms, 125Hz)
-constexpr auto motion_update_ns = std::chrono::nanoseconds{5 * 1000 * 1000};         // (5ms, 200Hz)
+constexpr auto npad_update_ns = std::chrono::nanoseconds{1 * 1000 * 1000};
+constexpr auto default_update_ns = std::chrono::nanoseconds{4 * 1000 * 1000};
+constexpr auto mouse_keyboard_update_ns = std::chrono::nanoseconds{8 * 1000 * 1000};
+constexpr auto motion_update_ns = std::chrono::nanoseconds{5 * 1000 * 1000};
 
 ResourceManager::ResourceManager(Core::System& system_,
                                  std::shared_ptr<HidFirmwareSettings> settings)
     : firmware_settings{settings}, system{system_}, service_context{system_, "hid"} {
     applet_resource = std::make_shared<AppletResource>(system);
 
-    // Register update callbacks
     npad_update_event = Core::Timing::CreateEvent("HID::UpdatePadCallback",
                                                   [this](s64 time, std::chrono::nanoseconds ns_late)
                                                       -> std::optional<std::chrono::nanoseconds> {
@@ -152,6 +149,10 @@ std::shared_ptr<Mouse> ResourceManager::GetMouse() const {
     return mouse;
 }
 
+std::shared_ptr<Nmouse> ResourceManager::GetNmouse() const {
+    return nmouse;
+}
+
 std::shared_ptr<NPad> ResourceManager::GetNpad() const {
     return npad;
 }
@@ -194,7 +195,6 @@ Result ResourceManager::CreateAppletResource(u64 aruid) {
         return result;
     }
 
-    // Homebrew doesn't try to activate some controllers, so we activate them by default
     npad->Activate();
     six_axis->Activate();
     touch_screen->Activate();
@@ -222,6 +222,7 @@ void ResourceManager::InitializeHandheldConfig() {
 void ResourceManager::InitializeHidCommonSampler() {
     debug_pad = std::make_shared<DebugPad>(system.HIDCore());
     mouse = std::make_shared<Mouse>(system.HIDCore());
+    nmouse = std::make_shared<Nmouse>(system.HIDCore());
     debug_mouse = std::make_shared<DebugMouse>(system.HIDCore());
     keyboard = std::make_shared<Keyboard>(system.HIDCore());
     unique_pad = std::make_shared<UniquePad>(system.HIDCore());
@@ -246,6 +247,7 @@ void ResourceManager::InitializeHidCommonSampler() {
 
     six_axis->SetAppletResource(applet_resource, &shared_mutex);
     mouse->SetAppletResource(applet_resource, &shared_mutex);
+    nmouse->SetAppletResource(applet_resource, &shared_mutex);
     debug_mouse->SetAppletResource(applet_resource, &shared_mutex);
     home_button->SetAppletResource(applet_resource, &shared_mutex);
     sleep_button->SetAppletResource(applet_resource, &shared_mutex);
@@ -261,7 +263,6 @@ void ResourceManager::InitializeHidCommonSampler() {
 }
 
 void ResourceManager::InitializeTouchScreenSampler() {
-    // This is nn.hid.TouchScreenSampler
     touch_resource = std::make_shared<TouchResource>(system);
     touch_driver = std::make_shared<TouchDriver>(system.HIDCore());
     touch_screen = std::make_shared<TouchScreen>(touch_resource);
@@ -290,7 +291,6 @@ void ResourceManager::InitializeConsoleSixAxisSampler() {
 }
 
 void ResourceManager::InitializeAHidSampler() {
-    // TODO
 }
 
 Result ResourceManager::RegisterCoreAppletResource() {
@@ -313,10 +313,12 @@ Result ResourceManager::RegisterAppletResourceUserId(u64 aruid, bool bool_value)
 }
 
 void ResourceManager::UnregisterAppletResourceUserId(u64 aruid) {
-    std::scoped_lock lock{shared_mutex};
-    applet_resource->UnregisterAppletResourceUserId(aruid);
-    npad->UnregisterAppletResourceUserId(aruid);
-    // palma->UnregisterAppletResourceUserId(aruid);
+    {
+        std::scoped_lock lock{shared_mutex};
+        applet_resource->UnregisterAppletResourceUserId(aruid);
+        npad->UnregisterAppletResourceUserId(aruid);
+    }
+    npad->ReleaseSupportedNpadStyleSet(aruid);
 }
 
 Result ResourceManager::GetSharedMemoryHandle(Kernel::KSharedMemory** out_handle, u64 aruid) {
@@ -377,7 +379,6 @@ Result ResourceManager::SetAruidValidForVibration(u64 aruid, bool is_enabled) {
     if (has_changed) {
         auto devices = npad->GetAllVibrationDevices();
         for ([[maybe_unused]] auto* device : devices) {
-            // TODO
         }
     }
 
@@ -460,7 +461,6 @@ Result ResourceManager::SendVibrationValue(u64 aruid,
         device = GetNSVibrationDevice(handle);
     }
     if (device != nullptr) {
-        // Prevent sending vibrations to an inactive vibration handle
         if (!device->IsActive()) {
             return ResultSuccess;
         }
@@ -492,6 +492,7 @@ void ResourceManager::UpdateNpad(std::chrono::nanoseconds ns_late) {
 void ResourceManager::UpdateMouseKeyboard(std::chrono::nanoseconds ns_late) {
     auto& core_timing = system.CoreTiming();
     mouse->OnUpdate(core_timing);
+    nmouse->OnUpdate(core_timing);
     debug_mouse->OnUpdate(core_timing);
     keyboard->OnUpdate(core_timing);
 }
@@ -503,4 +504,4 @@ void ResourceManager::UpdateMotion(std::chrono::nanoseconds ns_late) {
     console_six_axis->OnUpdate(core_timing);
 }
 
-} // namespace Service::HID
+}

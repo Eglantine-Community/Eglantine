@@ -55,10 +55,40 @@ add_library(core STATIC
     game_settings.h
     core_timing.cpp
     core_timing.h
+    host_wait_margin.h
     cpu_manager.cpp
     cpu_manager.h
+    det_mode.cpp
+    det_mode.h
     launch_params.cpp
     launch_params.h
+    savestate/core_timing_state.cpp
+    savestate/core_timing_state.h
+    savestate/cpu_state.cpp
+    savestate/cpu_state.h
+    savestate/driver_globals.cpp
+    savestate/gpu_state.cpp
+    savestate/gpu_state.h
+    savestate/driver_globals.h
+    savestate/enabled.cpp
+    savestate/enabled.h
+    savestate/kernel_state.cpp
+    savestate/kernel_state.h
+    savestate/nvn_state.cpp
+    savestate/nvn_state.h
+    savestate/page_table_state.cpp
+    savestate/page_table_state.h
+    savestate/exception_boundary.cpp
+    savestate/exception_boundary.h
+    savestate/process_memory.cpp
+    savestate/process_memory.h
+    savestate/savestate.cpp
+    savestate/savestate.h
+    savestate/service_inventory.cpp
+    savestate/service_inventory.h
+    savestate/service_state.cpp
+    savestate/service_state.h
+    savestate/service_state_blobs.h
     crypto/aes_util.cpp
     crypto/aes_util.h
     crypto/ctr_encryption_layer.cpp
@@ -76,6 +106,8 @@ add_library(core STATIC
     debugger/debugger.cpp
     debugger/debugger.h
     debugger/debugger_interface.h
+    debugger/det_log.cpp
+    debugger/det_log.h
     debugger/gdbstub.cpp
     debugger/gdbstub.h
     debugger/gdbstub_arch.cpp
@@ -964,6 +996,9 @@ add_library(core STATIC
     hle/service/nvdrv/devices/nvmap.cpp
     hle/service/nvdrv/devices/nvmap.h
     hle/service/nvdrv/devices/nx2_stub_device.h
+    hle/service/nvdrv/ioctl_journal.cpp
+    hle/service/nvdrv/ioctl_journal.h
+    hle/service/nvdrv/ioctl_journal_boundary.cpp
     hle/service/nvdrv/nvdata.h
     hle/service/nvdrv/nvdrv.cpp
     hle/service/nvdrv/nvdrv.h
@@ -1136,8 +1171,10 @@ add_library(core STATIC
     hle/service/nx2_streamplay.h
     hle/service/nx2_stub_interface.h
     hle/service/nx2_gsv.h
+    hle/service/nx2_present.h
     hle/service/nx2_movie_pacing.h
     hle/service/nx2_video_input_queue.h
+    hle/service/nx2_video_ready.h
     hle/service/nx2_native_image_directory.h
     hle/service/nx2_native_pool.h
     hle/service/nx2_frame_interval.h
@@ -1277,6 +1314,7 @@ add_library(core STATIC
     memory/page_tracker.h
     memory/page_tracker_state.cpp
     memory/page_tracker_state.h
+    memory/rasterizer_read_traps.h
     memory/read_traps.h
     perf_stats.cpp
     perf_stats.h
@@ -1308,11 +1346,11 @@ endif()
 
 if (MSVC)
     target_compile_options(core PRIVATE
-        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-        /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
-        /we4245 # 'conversion': conversion from 'type1' to 'type2', signed/unsigned mismatch
-        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+        /we4242
+        /we4244
+        /we4245
+        /we4254
+        /we4800
     )
 else()
     target_compile_options(core PRIVATE
@@ -1320,29 +1358,25 @@ else()
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-sign-conversion>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-cast-function-type>
         $<$<CXX_COMPILER_ID:Clang>:-fsized-deallocation>)
-    # pre-clang19 will spam with "OH DID YOU MEAN THIS?" otherwise...
     if (CXX_CLANG AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 20)
         target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-cast-function-type-mismatch>)
     endif()
 
-    if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-        target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
-        # Core gameplay and service sources use statuses. Keep exceptions at the adapters
-        # for host libraries, the debugger RPC handlers and the resumable NUP writer.
-        # Only the precompiled NX integration is deferred.
-        set_property(SOURCE
-            debugger/debugger.cpp
-            debugger/nx2_debug_server.cpp
-            debugger/nx2_debug_tools.cpp
-            file_sys/extraction_boundary.cpp
-            file_sys/nup_writer.cpp
-            hle/service/bcat/news/builtin_news_boundary.cpp
-            launch_timestamp_cache_json.cpp
-            loader/nx.cpp
-            reporter_json.cpp
-            APPEND PROPERTY COMPILE_OPTIONS -fexceptions
-        )
-    endif()
+    target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
+    set_property(SOURCE
+        debugger/debugger.cpp
+        debugger/nx2_debug_server.cpp
+        debugger/nx2_debug_tools.cpp
+        file_sys/extraction_boundary.cpp
+        file_sys/nup_writer.cpp
+        hle/service/bcat/news/builtin_news_boundary.cpp
+        hle/service/nvdrv/ioctl_journal_boundary.cpp
+        launch_timestamp_cache_json.cpp
+        loader/nx.cpp
+        reporter_json.cpp
+        savestate/exception_boundary.cpp
+        APPEND PROPERTY COMPILE_OPTIONS -fexceptions
+    )
 endif()
 
 target_include_directories(core PRIVATE ${OPUS_INCLUDE_DIRS})
@@ -1389,19 +1423,14 @@ if (HAS_NCE)
         arm/nce/visitor_base.h)
     target_link_libraries(core PRIVATE merry::oaknut)
 
-    if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-        # Oaknut allocates executable memory and throws std::bad_alloc when the allocation
-        # fails. The patcher header is included by these TUs, so keep exceptions on for them
-        # rather than for the whole target.
-        set_property(SOURCE
-            arm/nce/arm_nce.cpp
-            arm/nce/patcher.cpp
-            hle/service/ro/ro.cpp
-            loader/deconstructed_rom_directory.cpp
-            loader/nro.cpp
-            loader/nso.cpp
-            APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
-    endif()
+    set_property(SOURCE
+        arm/nce/arm_nce.cpp
+        arm/nce/patcher.cpp
+        hle/service/ro/ro.cpp
+        loader/deconstructed_rom_directory.cpp
+        loader/nro.cpp
+        loader/nso.cpp
+        APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
 
 if (ENABLE_SCARLETNX)
@@ -1432,6 +1461,8 @@ if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITE
         arm/dynarmic/dynarmic_cp15.h
         arm/dynarmic/dynarmic_exclusive_monitor.cpp
         arm/dynarmic/dynarmic_exclusive_monitor.h
+        arm/dynarmic/jit_block_journal.cpp
+        arm/dynarmic/jit_block_journal.h
         arm/dynarmic/nvn_scalar_svc.h
         hle/service/jit/jit_code_memory.cpp
         hle/service/jit/jit_code_memory.h
@@ -1442,9 +1473,9 @@ if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITE
     target_link_libraries(core PRIVATE dynarmic::dynarmic)
 endif()
 
-# SFTP uses libssh2. Prefer whatever the system has (pkg-config on Linux and MSYS2, a CMake
-# config elsewhere) and build it through CPM where no package manager provides it, so the provider
-# works in every build type instead of only the ones with a libssh2 package.
+
+
+
 option(EGLANTINE_BUNDLED_LIBSSH2 "Build libssh2 from source instead of using a system copy" OFF)
 
 if (NOT EGLANTINE_BUNDLED_LIBSSH2)
@@ -1472,13 +1503,13 @@ elseif (TARGET libssh2)
 endif()
 
 if (NOT EGLANTINE_LIBSSH2_TARGET)
-    # No package manager copy: build it from source so every build type can enable SFTP.
+
     include(FetchContent)
     set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(ENABLE_ZLIB_COMPRESSION OFF CACHE BOOL "" FORCE)
-    # libssh2 enables OpenSSL only when its find_package() sees the legacy OPENSSL_FOUND
-    # variable, which OpenSSL's config package does not set. Point the find at the copy the
-    # rest of the build links so the fetched library gets a usable crypto backend.
+
+
+
     if (TARGET OpenSSL::Crypto)
         set(OPENSSL_FOUND TRUE)
         get_target_property(_openssl_crypto OpenSSL::Crypto IMPORTED_LOCATION)
@@ -1528,8 +1559,7 @@ else()
     target_sources(core PRIVATE hle/service/ssl/ssl_backend_none.cpp)
 endif()
 
-if (ENABLE_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-    # Fibers can migrate between host threads; keep kernel TLS lookups outside LTO callers.
+if (ENABLE_LTO AND NOT MSVC)
     set_source_files_properties(hle/kernel/kernel.cpp PROPERTIES COMPILE_OPTIONS -fno-lto)
 endif()
 

@@ -45,7 +45,7 @@ struct SteadyClockTimePoint {
     ClockSourceId clock_source_id;
 };
 static_assert(sizeof(SteadyClockTimePoint) == 0x18, "SteadyClockTimePoint has the wrong size!");
-static_assert(std::is_trivial_v<ClockSourceId>);
+static_assert((std::is_trivially_default_constructible_v<ClockSourceId> && std::is_trivially_copyable_v<ClockSourceId>));
 
 struct SystemClockContext {
     bool operator==(const SystemClockContext& other) const = default;
@@ -54,7 +54,7 @@ struct SystemClockContext {
     SteadyClockTimePoint steady_time_point;
 };
 static_assert(sizeof(SystemClockContext) == 0x20, "SystemClockContext has the wrong size!");
-static_assert(std::is_trivial_v<SystemClockContext>);
+static_assert((std::is_trivially_default_constructible_v<SystemClockContext> && std::is_trivially_copyable_v<SystemClockContext>));
 
 struct CalendarTime {
     s16 year;
@@ -97,7 +97,7 @@ struct ClockSnapshot {
     u16 unk_CE;
 };
 static_assert(sizeof(ClockSnapshot) == 0xD0, "ClockSnapshot has the wrong size!");
-static_assert(std::is_trivial_v<ClockSnapshot>);
+static_assert((std::is_trivially_default_constructible_v<ClockSnapshot> && std::is_trivially_copyable_v<ClockSnapshot>));
 
 struct ContinuousAdjustmentTimePoint {
     s64 rtc_offset;
@@ -109,7 +109,7 @@ struct ContinuousAdjustmentTimePoint {
 };
 static_assert(sizeof(ContinuousAdjustmentTimePoint) == 0x38,
               "ContinuousAdjustmentTimePoint has the wrong size!");
-static_assert(std::is_trivial_v<ContinuousAdjustmentTimePoint>);
+static_assert((std::is_trivially_default_constructible_v<ContinuousAdjustmentTimePoint> && std::is_trivially_copyable_v<ContinuousAdjustmentTimePoint>));
 
 struct AlarmInfo {
     s64 alert_time;
@@ -141,7 +141,6 @@ inline std::chrono::nanoseconds ConvertToTimeSpan(s64 ticks) {
     constexpr auto one_second_ns{
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::seconds(1)).count()};
 
-    // The guest counter's frequency: 31.25 MHz for Switch 2 titles.
     const s64 frequency{static_cast<s64>(Common::g_wall_clock.GetGuestCNTFRQ())};
     const s64 max{frequency * ((std::numeric_limits<s64>::max)() / one_second_ns)};
 
@@ -170,7 +169,7 @@ constexpr inline Result GetSpanBetweenTimePoints(s64* out_seconds, const SteadyC
     R_SUCCEED();
 }
 
-} // namespace Service::PSC::Time
+}
 
 template <>
 struct fmt::formatter<Service::PSC::Time::TimeType> : fmt::formatter<fmt::string_view> {

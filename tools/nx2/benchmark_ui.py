@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-# Python -I omits the script directory; load the runner from this checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from benchmark import PROGRESS_PREFIX, RESOLUTIONS, ROOT, expand_slots, load_suite, source_path, title_save_paths
 from benchmark_bank import cached_suites
@@ -156,6 +155,11 @@ class BenchmarkWindow(QMainWindow):
         self.clear_shader_cache.setToolTip(
             "Start each trial with an empty benchmark cache. Your emulator cache is untouched.")
         graphics.addWidget(self.clear_shader_cache)
+        self.capped = QCheckBox("Capped frame rate (pacing check)")
+        self.capped.setToolTip(
+            "Run with the 60 fps speed limiter and Standard speed mode. Leave off to measure "
+            "unlocked frame rate; a frame-rate cap can hide cost.")
+        graphics.addWidget(self.capped)
         graphics.addStretch()
         layout.addLayout(graphics)
 
@@ -409,7 +413,7 @@ class BenchmarkWindow(QMainWindow):
                 for template in suite["cases"]:
                     if "save_slots" in template:
                         slots = iter(expand_slots(template))
-                        next(slots)  # The first load-menu entry is the newest in Ocarina of Time.
+                        next(slots)
                         older_slots.update(slot["id"] for slot in slots)
             self.repeats.setValue(self.repeats.value() if keep_selection else suite.get("repeats", 1))
             game_root = Path(self.games.text().strip()).expanduser() if self.games.text().strip() else manifest.parent
@@ -490,7 +494,6 @@ class BenchmarkWindow(QMainWindow):
             self.saves.addItem(str(error))
 
     def route_selection_changed(self, *_):
-        # Qt can propagate an auto-tristate check without repainting all visible descendants.
         self.routes.viewport().update()
         self.update_count()
 
@@ -523,6 +526,8 @@ class BenchmarkWindow(QMainWindow):
             args.extend(["--resolution", resolution])
         if self.clear_shader_cache.isChecked():
             args.append("--clear-shader-cache")
+        if self.capped.isChecked():
+            args.append("--capped")
         if self.games.text().strip():
             args.extend(["--games-dir", str(Path(self.games.text().strip()).expanduser())])
         for option, values in (("--case", cases), ("--variant", variants)):
@@ -550,7 +555,7 @@ class BenchmarkWindow(QMainWindow):
                 if "running" in event:
                     number = self.trial_progress.value() + 1
                     self.trial_status.setText(f"Trial {number}: {event['running']}")
-                elif event["status"] in ("ok", "failed"):
+                elif event["status"] in ("ok", "failed", "held"):
                     self.failed_trials += event["status"] == "failed"
                     self.trial_progress.setValue(self.trial_progress.value() + 1)
             else:

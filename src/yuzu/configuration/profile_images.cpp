@@ -50,7 +50,7 @@ bool Save(const Common::UUID& uuid, const QPixmap& pixmap, QString* error) {
         return false;
     }
 
-    // Keep pictures sharp in the picker; anything larger than 256 is scaled down once.
+
     QPixmap stored = pixmap;
     if (stored.width() > 256 || stored.height() > 256) {
         stored = stored.scaled(256, 256, Qt::KeepAspectRatioByExpanding,
@@ -66,4 +66,4 @@ bool Save(const Common::UUID& uuid, const QPixmap& pixmap, QString* error) {
     return true;
 }
 
-} // namespace ProfileImages
+}

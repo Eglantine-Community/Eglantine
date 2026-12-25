@@ -5,7 +5,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <charconv>
 #include <random>
+#include <string_view>
 
 #include <fmt/format.h>
 
@@ -25,7 +27,6 @@ constexpr int kMethodNotFound = -32601;
 constexpr int kInvalidParams = -32602;
 constexpr int kInternalError = -32603;
 
-/// Whether version is one of kSupportedProtocolVersions.
 bool IsSupportedVersion(const std::string& version) {
     return std::any_of(std::begin(kSupportedProtocolVersions), std::end(kSupportedProtocolVersions),
                        [&](const char* v) { return version == v; });
@@ -35,12 +36,11 @@ HttpResponse JsonResponse(int status, const json& body) {
     return HttpResponse{status, "application/json", body.dump(), {}};
 }
 
-/// A response with only a status code and no body.
 HttpResponse Empty(int status) {
     return HttpResponse{status, "", "", {}};
 }
 
-} // namespace
+}
 
 json JsonRpcError(const json& id, int code, std::string message) {
     return json{{"jsonrpc", "2.0"},
@@ -48,7 +48,6 @@ json JsonRpcError(const json& id, int code, std::string message) {
                 {"error", {{"code", code}, {"message", std::move(message)}}}};
 }
 
-/// Value of the named header (lowercase), or nullopt when absent.
 std::optional<std::string> HttpRequest::Header(const std::string& lowercase_name) const {
     const auto it = headers.find(lowercase_name);
     if (it == headers.end()) {
@@ -57,15 +56,69 @@ std::optional<std::string> HttpRequest::Header(const std::string& lowercase_name
     return it->second;
 }
 
+bool IsLoopbackAddress(std::string_view address) {
+    if (address == "localhost" || address == "::1") {
+        return true;
+    }
+    size_t octets = 0;
+    unsigned first = 0;
+    while (true) {
+        const size_t dot = address.find('.');
+        const std::string_view part = address.substr(0, dot);
+        unsigned value = 0;
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), value);
+        if (part.empty() || error != std::errc{} || end != part.data() + part.size() ||
+            value > 255) {
+            return false;
+        }
+        if (octets++ == 0) {
+            first = value;
+        }
+        if (dot == std::string_view::npos) {
+            return octets == 4 && first == 127;
+        }
+        address.remove_prefix(dot + 1);
+    }
+}
+
+std::string EndpointUrl(std::string_view bind_address, u16 port, std::string_view path) {
+    std::string_view host = bind_address;
+    if (host.empty() || host == "0.0.0.0") {
+        host = "127.0.0.1";
+    } else if (host == "::") {
+        host = "::1";
+    }
+    if (host.find(':') != std::string_view::npos) {
+        return fmt::format("http://[{}]:{}{}", host, port, path);
+    }
+    return fmt::format("http://{}:{}{}", host, port, path);
+}
+
 Protocol::Protocol(const ToolRegistry& registry_, ProtocolOptions options_,
                    ContextFactory context_factory_)
     : registry{registry_}, options{std::move(options_)},
       context_factory{std::move(context_factory_)} {}
 
-/// True if `origin` is a loopback http(s) origin.
-bool Protocol::IsAllowedOrigin(const std::string& origin) {
-    // Browsers send Origin on cross-site requests; only loopback pages may talk to the server
-    // (defends against DNS rebinding). Non-browser clients usually send no Origin at all.
+namespace {
+
+bool IsLoopbackBindAddress(const std::string& bind_address) {
+    std::string address = bind_address;
+    std::transform(address.begin(), address.end(), address.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return address.empty() || address == "[::1]" || IsLoopbackAddress(address);
+}
+
+bool IsHostWithOptionalPort(std::string_view value, std::string_view host) {
+    return !host.empty() && value.starts_with(host) &&
+           (value.size() == host.size() || value[host.size()] == ':');
+}
+
+}
+
+bool Protocol::IsAllowedOrigin(const std::string& origin, const std::string& bind_address) {
+    if (!IsLoopbackBindAddress(bind_address)) {
+        return true;
+    }
     for (const char* allowed : {"http://localhost", "https://localhost", "http://127.0.0.1",
                                 "https://127.0.0.1", "http://[::1]", "https://[::1]"}) {
         const std::string_view prefix{allowed};
@@ -76,24 +129,27 @@ bool Protocol::IsAllowedOrigin(const std::string& origin) {
             }
         }
     }
+    for (const std::string_view scheme : {"http://", "https://"}) {
+        if (origin.starts_with(scheme) &&
+            IsHostWithOptionalPort(std::string_view{origin}.substr(scheme.size()), bind_address)) {
+            return true;
+        }
+    }
     return false;
 }
 
-/// True if the Host header is empty or names a loopback address, with an optional port.
-bool Protocol::IsAllowedHost(const std::string& host) {
-    // A DNS-rebinding page is same-origin with the server (so browsers send no Origin), but its
-    // requests still carry the attacker's host name. Browsers always send Host; other clients
-    // that omit it are not a rebinding risk.
+bool Protocol::IsAllowedHost(const std::string& host, const std::string& bind_address) {
+    if (!IsLoopbackBindAddress(bind_address)) {
+        return true;
+    }
     if (host.empty()) {
         return true;
     }
-    for (const char* allowed : {"localhost", "127.0.0.1", "[::1]"}) {
-        const std::string_view name{allowed};
-        if (host.starts_with(name)) {
-            const std::string_view rest = std::string_view{host}.substr(name.size());
-            if (rest.empty() || rest[0] == ':') {
-                return true;
-            }
+    for (const std::string_view name :
+         {std::string_view{"localhost"}, std::string_view{"127.0.0.1"}, std::string_view{"[::1]"},
+          std::string_view{bind_address}}) {
+        if (IsHostWithOptionalPort(host, name)) {
+            return true;
         }
     }
     return false;
@@ -109,16 +165,17 @@ bool Protocol::HasSession(const std::string& id) const {
     return sessions.contains(id);
 }
 
-/// Checks path, host, origin and token, then serves POST or deletes the session on DELETE.
 HttpResponse Protocol::Handle(const HttpRequest& request) {
     if (request.path != "/mcp") {
         return Empty(404);
     }
-    if (const auto host = request.Header("host"); host && !IsAllowedHost(*host)) {
+    if (const auto host = request.Header("host");
+        host && !options.allow_remote_hosts && !IsAllowedHost(*host, options.bind_address)) {
         LOG_WARNING(Debug_MCP, "Rejected request for host {}", *host);
         return Empty(403);
     }
-    if (const auto origin = request.Header("origin"); origin && !IsAllowedOrigin(*origin)) {
+    if (const auto origin = request.Header("origin");
+        origin && !IsAllowedOrigin(*origin, options.bind_address)) {
         LOG_WARNING(Debug_MCP, "Rejected request from origin {}", *origin);
         return Empty(403);
     }
@@ -150,13 +207,11 @@ HttpResponse Protocol::Handle(const HttpRequest& request) {
         }
         return Empty(erased ? 204 : 404);
     }
-    // No standalone server-to-client SSE stream yet.
     HttpResponse response = Empty(405);
     response.headers.emplace_back("Allow", "POST, DELETE");
     return response;
 }
 
-/// Validates a JSON-RPC message and its session, then dispatches requests that expect a reply.
 HttpResponse Protocol::HandlePost(const HttpRequest& request) {
     if (request.body.size() > options.max_body_bytes) {
         return Empty(413);
@@ -175,7 +230,6 @@ HttpResponse Protocol::HandlePost(const HttpRequest& request) {
         return JsonResponse(400, JsonRpcError(nullptr, kInvalidRequest,
                                               "JSON-RPC batching is not supported"));
     }
-    // Type-checked first: value() throws when the member exists with another type.
     if (!message.is_object() || !message.contains("jsonrpc") || !message["jsonrpc"].is_string() ||
         message["jsonrpc"].get<std::string>() != "2.0") {
         return JsonResponse(400, JsonRpcError(nullptr, kInvalidRequest, "Invalid Request"));
@@ -195,7 +249,6 @@ HttpResponse Protocol::HandlePost(const HttpRequest& request) {
         std::scoped_lock lock{sessions_mutex};
         const auto it = sessions.find(*session_id);
         if (it == sessions.end()) {
-            // Unknown or expired (e.g. the emulator restarted): the client re-initializes.
             return Empty(404);
         }
         if (const auto version = request.Header("mcp-protocol-version");
@@ -207,7 +260,6 @@ HttpResponse Protocol::HandlePost(const HttpRequest& request) {
     }
 
     if (!has_method || !has_id) {
-        // Notifications (initialized, cancelled, ...) and client responses need no reply.
         return Empty(202);
     }
 
@@ -221,7 +273,6 @@ HttpResponse Protocol::HandlePost(const HttpRequest& request) {
     return response;
 }
 
-/// Routes a JSON-RPC request to its method handler and returns the reply.
 std::optional<json> Protocol::Dispatch(const json& message, const HttpRequest& request,
                                        std::string& new_session_id, [[maybe_unused]] int& status) {
     const std::string method = message["method"].get<std::string>();
@@ -245,7 +296,7 @@ std::optional<json> Protocol::Dispatch(const json& message, const HttpRequest& r
         return HandleToolsCall(id, params, request.Header("mcp-session-id").value_or(""));
     }
     if (method == "logging/setLevel") {
-        return ok(json::object()); // the SSE stream sends warning+ regardless
+        return ok(json::object());
     }
     if (method == "resources/list") {
         json list = json::array();
@@ -305,7 +356,6 @@ std::optional<json> Protocol::Dispatch(const json& message, const HttpRequest& r
     return JsonRpcError(id, kMethodNotFound, "Method not found: " + method);
 }
 
-/// Negotiates the protocol version, creates a session and returns the server capabilities.
 json Protocol::HandleInitialize(const json& params, std::string& new_session_id) {
     std::string version = kSupportedProtocolVersions[0];
     if (params.is_object() && params.contains("protocolVersion") &&
@@ -337,7 +387,6 @@ json Protocol::HandleInitialize(const json& params, std::string& new_session_id)
     return result;
 }
 
-/// Validates and runs a tool call, refusing it when writes, a game or the lease are missing.
 json Protocol::HandleToolsCall(const json& id, const json& params,
                                 const std::string& session_id) {
     if (!params.is_object() || !params.contains("name") || !params["name"].is_string()) {
@@ -360,7 +409,6 @@ json Protocol::HandleToolsCall(const json& id, const json& params,
 
     ToolContext context = context_factory ? context_factory() : ToolContext{};
     context.session_id = session_id;
-    // The session's stop token: ending the session stops input this call is still sending.
     bool session_live = session_id.empty();
     {
         std::scoped_lock lock{sessions_mutex};
@@ -369,7 +417,6 @@ json Protocol::HandleToolsCall(const json& id, const json& params,
             session_live = true;
         }
     }
-    // Cheap refusals come first, so a refused call never takes the control lease.
     const auto refusal = [&](const ToolContext& c) -> std::optional<ToolResult> {
         if (tool->requires_write && !c.writes_allowed) {
             return ToolResult::Error(
@@ -382,7 +429,6 @@ json Protocol::HandleToolsCall(const json& id, const json& params,
         return std::nullopt;
     };
     const auto lease_refusal = [&]() -> std::optional<ToolResult> {
-        // A call whose session ended meanwhile must not take the freed lease.
         if (tool->requires_control && (!session_live || context.stop.stop_requested())) {
             return ToolResult::Error("This MCP session has ended; initialize a new one.");
         }
@@ -412,7 +458,6 @@ json Protocol::HandleToolsCall(const json& id, const json& params,
                 result = tool->handler(context, arguments);
             } else {
                 std::scoped_lock lock{mutating_tools_mutex};
-                // Writes or the lease may have changed while this call waited for the lock.
                 if (tool->requires_write && context_factory) {
                     context.writes_allowed = context_factory().writes_allowed;
                 }
@@ -432,7 +477,6 @@ json Protocol::HandleToolsCall(const json& id, const json& params,
     return json{{"jsonrpc", "2.0"}, {"id", id}, {"result", result.ToJson()}};
 }
 
-/// Adds a session with a random id, evicting the least recently used one when full.
 std::string Protocol::CreateSession(std::string protocol_version) {
     static thread_local std::mt19937_64 rng{std::random_device{}()};
     const std::string id = fmt::format("{:016x}{:016x}", rng(), rng());
@@ -458,8 +502,6 @@ std::string Protocol::CreateSession(std::string protocol_version) {
 }
 
 void Protocol::ReleaseLease(const std::string& session_id) {
-    // First stop work the session left running (a background route could otherwise keep
-    // sending input after another agent takes control), then free its lease.
     if (options.on_session_end) {
         options.on_session_end(session_id);
     }
@@ -471,4 +513,4 @@ void Protocol::ReleaseLease(const std::string& session_id) {
     }
 }
 
-} // namespace Mcp
+}

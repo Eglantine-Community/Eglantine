@@ -75,4 +75,4 @@ Status OpenHost(const ProviderConfig& config, const fs::path& known_hosts, Opene
     return Status::Fail(Error::Unsupported, error);
 }
 
-} // namespace Core::Cloud
+}

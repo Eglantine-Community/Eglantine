@@ -34,6 +34,7 @@ namespace Core {
 
 class ArmDynarmic64;
 class DynarmicExclusiveMonitor;
+class JitBlockJournal;
 class System;
 
 class DynarmicCallbacks64 : public Dynarmic::A64::UserCallbacks {
@@ -44,7 +45,7 @@ public:
     Dynarmic::A64::Vector MemoryRead128(u64 vaddr) override;
     std::optional<u32> MemoryReadCode(u64 vaddr) override;
     void InstructionSynchronizationBarrierRaised() override {
-        last_code_addr = u64(-1); //reset back, force refetch
+        last_code_addr = u64(-1);
     }
     void MemoryWrite(Dynarmic::A64::VAddr vaddr, u64 value, std::size_t size) override;
     void MemoryWrite128(u64 vaddr, Dynarmic::A64::Vector value) override;
@@ -54,6 +55,9 @@ public:
     bool MemoryWriteExclusive64(u64 vaddr, std::uint64_t value, std::uint64_t expected) override;
     bool MemoryWriteExclusive128(u64 vaddr, Dynarmic::A64::Vector value, Dynarmic::A64::Vector expected) override;
     void InstructionCacheOperationRaised(Dynarmic::A64::InstructionCacheOperation op, u64 value) override;
+    void CompileBegin() override;
+    void CompileEnd() override;
+    void BlockCompiled(u64 descriptor) override;
     void ExceptionRaised(u64 pc, Dynarmic::A64::Exception exception) override;
     void CallSVC(u32 svc) override;
     void AddTicks(u64 ticks) override;
@@ -68,8 +72,8 @@ public:
     Core::Memory::Memory& m_memory;
     u64 m_tpidrro_el0{};
     u64 m_tpidr_el0{};
-    u64 m_last_cntpct{}; ///< The previous counter read (GetCNTPCT spin detection)
-    u64 m_spin_ticks{32}; ///< Reads closer than this (~1.7 us) count as a polling loop
+    u64 m_last_cntpct{};
+    u64 m_spin_ticks{32};
     Kernel::KProcess* m_process{};
     const bool m_debugger_enabled{};
     const bool m_check_memory_access{};
@@ -79,7 +83,8 @@ public:
 class ArmDynarmic64 final : public ArmInterface {
 public:
     ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProcess* process,
-                  DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index);
+                  DynarmicExclusiveMonitor& exclusive_monitor, std::size_t core_index,
+                  std::shared_ptr<JitBlockJournal> journal = {});
     ~ArmDynarmic64() override;
 
     [[nodiscard]] bool IsInitialized() const { return m_jit.has_value(); }
@@ -97,11 +102,14 @@ public:
 
     void GetSvcArguments(std::span<uint64_t, 8> args) const override;
     void SetSvcArguments(std::span<const uint64_t, 8> args) override;
+    u64 GetSvcArgument(size_t index) const override;
     u32 GetSvcNumber() const override;
 
     void SignalInterrupt(Kernel::KThread* thread) override;
     void ClearInstructionCache() override;
     void InvalidateCacheRange(u64 addr, std::size_t size) override;
+    void RequestStallHalt() override;
+    bool CompileAhead() override;
 
 protected:
     const Kernel::DebugWatchpoint* HaltedWatchpoint() const override;
@@ -117,19 +125,21 @@ private:
     bool MakeJit(Common::PageTable* page_table, std::size_t address_space_bits);
     std::optional<DynarmicCallbacks64> m_cb{};
     std::size_t m_core_index{};
+    StallGate* m_gate{};
+    std::shared_ptr<JitBlockJournal> m_journal;
+    std::size_t m_journal_cursor{};
 
     std::optional<Dynarmic::A64::Jit> m_jit{};
 
-    // SVC callback
     u32 m_svc{};
+    Kernel::KThread* m_running_thread{};
 #if defined(ARCHITECTURE_x86_64)
     [[nodiscard]] bool TryScalarSvc(u32 svc);
     Kernel::KThread* m_scalar_thread{};
 #endif
 
-    // Watchpoint info
     const Kernel::DebugWatchpoint* m_halted_watchpoint{};
     Kernel::Svc::ThreadContext m_breakpoint_context{};
 };
 
-} // namespace Core
+}

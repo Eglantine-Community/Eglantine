@@ -67,6 +67,8 @@ A Vulkan timestamp capture in the same scene measured 63.45 ms in 180 copies of 
 
 At 1× resolution, Vulkan can refresh a feedback snapshot of a large single-level, single-layer color attachment using the bounding rectangle of consecutive scissored writes. The texture cache uses a full copy whenever it cannot verify that the rest of the snapshot is current.
 
+Draws with every color channel masked off do not modify their color attachments. The texture cache preserves the corresponding image generation and reuses an unchanged feedback snapshot, while clears and actual color writes still invalidate or update it. In a later raid on an RTX 4060 Laptop GPU, a saved-scene comparison at 1× and Fast GPU accuracy improved from 31.2 ms per frame to 16.6–19.2 ms over warmed-up 300-frame samples. A short movement and screenshot check passed; this does not establish performance or visual correctness throughout the raid.
+
 The opening raid transition writes to a 6400×6400 atlas twice between feedback reads. Tracking both writes let 8,191 of the first 8,192 snapshots in the diagnostic run use a partial copy. On the same 1× Mailbox route, the largest frame interval during the atlas burst fell from 2.14 s to 0.25–0.50 s across two runs with the fix. Earlier loading stalls are separate.
 
 Vulkan gives Raiders' 6400×6400 single-level `R16_FLOAT` ink mask full backing even when its guest allocation is sparse. This keeps painted grass visible after the shot's splash clears. The mask has about 78 MiB of texel data before allocation padding; other textures keep their usual backing policy.
@@ -81,7 +83,7 @@ The per-game recommended settings for Splatoon Raiders offer **VSync: Mailbox**.
 
 Raiders renders lighting probes and other level data with depth-tested draws into color targets that have no earlier output, then samples the result for the rest of the level. With asynchronous shaders and a cold pipeline cache, those first draws were skipped while their pipelines translated. The bake kept recycled allocation contents, and the scene stayed blown out and tinted (reported as a discoloration after entering a raid, with ink unusable until the level was re-entered).
 
-Vulkan now waits for a Raiders draw into such a target instead of skipping or deferring it (`PipelineCache::OneTimeColorDraw`), including when another draw already queued the translation. Warm pipelines and cached loads are unchanged; the first entry after a shader cache clear can take longer while those pipelines build.
+Vulkan now waits for a Raiders draw into such a target instead of skipping or deferring it (`PipelineCache::OneTimeColorDraw`), including when another draw already queued the translation. The check covers every active color attachment, including attachments mapped to a slot other than zero. Background disk-cache replay follows the same rule: when a required pipeline is still building there, the draw builds it on the runtime path rather than being skipped. This can temporarily duplicate pipeline compilation and make a level entry take longer.
 
 The entry to Alphreydo Buried Ruins sublevel 1 at 1× reproduced the fault with a fresh `XDG_CACHE_HOME`: the first gameplay frame was white and magenta instead of the dark green ruins. Disabling asynchronous shaders (zero skipped draws) rendered it normally, and the final build rendered the same cold entry normally. The other raids were not re-timed.
 
@@ -129,7 +131,7 @@ The Kokiri Forest A/Bs used Fast, emulated GPU split mode 2, default fences, 1×
 | Check unresolved greater-or-equal acquires on GPUBack | 49.87 | 47.41 | 17.34 / 18.24 ms | 21.90 / 23.18 ms |
 | Retain learned preflush marks | 49.87 | 48.90 | 17.34 / 17.43 ms | 21.90 / 22.39 ms |
 
-- `EDEN_NX2_SAMPLED_BINDINGS=1` reuses resolved views and samplers for direct sampled handles. It checks the current handle and the exact TIC/TSC bytes, and falls back on remaps, view invalidation, or images that still need preparation. `verify` runs the full path and logs differences. The draft uses the exact-byte approach in [Lichii's sampled texture memo](https://github.com/zortos293/Lichii/blob/321c257d7f540536bedcdbab07746582b4969ee7/src/video_core/texture_cache/texture_cache.h).
+- `EDEN_NX2_SAMPLED_BINDINGS` reuses resolved views and samplers for direct sampled handles by default. It checks the current handle and the exact TIC/TSC bytes, and falls back on remaps, view invalidation, or images that still need preparation. `EDEN_NX2_SAMPLED_BINDINGS=0` restores full resolves and `EDEN_NX2_SAMPLED_BINDINGS=verify` runs the full path and logs differences. The implementation uses the exact-byte approach in [Lichii's sampled texture memo](https://github.com/zortos293/Lichii/blob/321c257d7f540536bedcdbab07746582b4969ee7/src/video_core/texture_cache/texture_cache.h).
 - `EDEN_NX2_DEFER_ACQUIRE=1` parks the waiting channel and checks the value at its original ring position on the back. This measures the cost of deferring the drain with Eglantine's existing writer tracking. [Lichii's QMD view](https://github.com/zortos293/Lichii/pull/1821) additionally reconstructs compute releases on the front and can let the channel proceed immediately when the value is proven.
 - `EDEN_NX2_READBACK_STATS=1` measures reactive readback waits. The sampled steady baseline spent 2.1 ms of guest wait and 1.5 ms in synchronous GPU flushes per second. Keeping marks with `EDEN_NX2_PERF_OFF=preflush_aging` reduced the sampled flush time to 0.9 ms per second, with similar frame times. That leaves little room for [Lichii's asynchronous readback](https://github.com/zortos293/Lichii/pull/1028) to recover in this specific scene.
 
@@ -158,6 +160,115 @@ after the race HUD appeared and used docked mode, 1× resolution, Low accuracy,
 and the emulated GPU path. The sampled median frame time dropped from 50.6 ms
 to 26.1 ms. The Mario Kart World preset recommends Mailbox; surfaces without
 Mailbox support use FIFO.
+
+### Mario Bros. Circuit at high refresh rates
+
+The 1.9.0 tests used a Ryzen 7 9800X3D and RTX 4070 SUPER on Linux. On the
+emulated Vulkan GPU, handheld mode at 1× produced 1920 × 1080 main passes.
+The separate render target selector belongs to VTX-HLE. Use Low GPU accuracy,
+Default fences, automatic frame queueing, Immediate VSync, Auto pacing and
+no frame generation. These runs used the split GPU thread, warm shader caches,
+the experimental dynamic FPS setting and the optional 1.9.0 High Refresh
+add-on. Keep the 30 FPS mode off.
+
+For throughput, set the standard speed limit to 400% and count guest presents
+over the first ten seconds of acceleration. Start at GO in Mushroom Cup,
+50cc Grand Prix. In Time Trial, let the stationary grid settle before starting.
+Compare the same route, save, inputs and compiler settings. The Clang 23 builds
+used native tuning, ThinLTO and the same profile for both revisions. GCC 16
+used Release without LTO. The baseline was `c2856fd730`.
+
+| Scene and compiler | Baseline FPS | Optimized FPS |
+| --- | ---: | ---: |
+| Grand Prix, GCC | 89.3, 84.1 | 113.3, 110.8 |
+| Grand Prix, Clang PGO | 96.3, 93.8 | 134.6, 134.6 |
+| Time Trial, GCC | 118.6 | 157.8 |
+| Time Trial, Clang PGO | 125.3, 123.2 | 184.8, 181.2 |
+
+At 275% the solo run averaged 165 real presents/s. The race timer advanced
+13.71 s over 13.64 s of driving. Check that timer whenever changing patches.
+The built-in dynamic FPS setting alone can speed up gameplay. An extended
+Grand Prix drive with Smart Steering averaged 136.4 presents/s over 92.57 s.
+
+At 165 FPS the budget is 6.06 ms. Two additional traces over the first eight
+seconds of the crowded start measured 5.75 and 5.87 ms per present in GPUBack
+replay, plus 0.67 ms each waiting on the Vulkan timeline outside replay.
+The reciprocal of these combined costs gives 156 and 153 FPS if every other
+gap disappears. These bounds depend on this scene and those costs staying
+fixed. Further gains require reducing or overlapping that work. The first
+second alone spent 6.29 and 6.39 ms in replay.
+
+For follow-up runs, check mapped buffer uploads against concurrent guest writes.
+Both builds reported overlaps, with more flagged in the optimized run.
+Split register comparisons matched in 35,521 baseline and 43,073 optimized
+checks. Those comparisons do not verify buffer contents.
+
+The Mushroom Cup intro spans 23.70 s of video timestamps. With both timing
+patches at 275%, the decoder completed it in 7.22 s before the movie pacing
+fix and 23.61 s afterward. The same movie took 10.37 s at 100% with neither
+patch before the fix. Compare the first and end-of-stream `nx2:vdecsvc` log
+timestamps for the 2560 × 1440 stream. The movie dimensions are independent
+of the gameplay render resolution.
+
+For the remaining input issue, press Plus during a race, navigate with the
+D-pad, open settings with X, go back with B and resume with A. Check each
+transition separately. With both patches the 60 FPS run accepted all 44
+presses. At the 165 FPS setting after the movie fix, all six directional
+presses worked, but only four of seven Plus presses opened pause, two of
+seven B presses returned from settings and four of six A presses resumed.
+The built-in patch alone accepted all 42 presses in a separate high-refresh
+run, with accelerated gameplay. Check shutdown separately after stopping
+and starting the game twice in Qt. One such run reached the forced thread
+termination timeout on the second stop.
+
+### Mario Kart World on a Radeon 610M
+
+Target: 60 FPS at 1× resolution on the Ryzen 7 9800X3D's integrated Radeon 610M
+(two RDNA2 compute units at 2.2 GHz, shared DDR5-6000), Linux, RADV from Mesa
+26.3.2. The settings were Mario Kart World 1.9.0 handheld, 1× (1920 × 1080 main
+passes), Low accuracy, Default fences, FXAA and ScaleForce. The scene was the
+Mario Bros. Circuit start grid in 50cc Grand Prix with the kart not moving,
+measured over two 12-second windows once the field had left. Under load the GPU
+stayed 100% busy at 2.2 GHz with memory at 3000 MHz, and `eden-cli` used about
+two CPU cores, so these runs measure GPU time.
+
+On this Mesa version RADV's Wayland and X11 presentation crashes on the iGPU;
+plain `vkcube --gpu_number 1` crashes too. Lab runs need
+`MESA_VK_WSI_DEBUG=buffer`.
+
+| Configuration | FPS |
+| --- | ---: |
+| FXAA + ScaleForce (before the crop fix) | 28.7, 30.4 |
+| ScaleForce, no AA | 33.4, 36.3 |
+| Bilinear, no AA | 38.2, 39.7 |
+| FXAA + ScaleForce, AA limited to the drawn area | 34.5, 36.4 |
+| Bilinear, no AA, `RADV_PERFTEST=pswave32` | 36.4, 38.3 |
+| Bilinear, no AA, `RADV_PERFTEST=nggc` | 32.7, 36.9 |
+| Bilinear, no AA, 0.5× | 60.0 (game cap, GPU about 70% busy) |
+
+`EDEN_NX2_GPU_PASS_TIMING=1` at 1× without AA (39 FPS) measured per frame:
+19.1 ms in render passes, 14.0 ms of which in about 12 passes on the
+1920 × 1080 colour and depth targets. It also measured 0.7 ms of game compute,
+0.5 ms of texture copies, 2.2 ms of other work outside passes, and 0.45 ms of
+presentation. At 0.5× the render passes took 7.8 ms. That splits the 1× pass
+time into about 15 ms that scales with pixel count and about 4 ms that does not.
+FXAA ran on the whole 3840 × 2160 present image although handheld shows only its
+top-left 1920 × 1080. It cost about 4.3 ms a frame, and limiting it to the
+drawn area brought presentation from 5.5 to 2.1 ms.
+
+60 FPS at 1× is out of reach on this GPU. The game's own render passes need
+19 ms, above the 16.7 ms frame budget, even if every other GPU cost were zero.
+For scale, the 610M has 0.56 TFLOPS of FP32 against about 1.7 for the Switch 2
+GPU in handheld mode. The work in the remaining 1× frame is the game's
+geometry and shading at 1080p. The driver options tried did not reduce it. At
+0.5× the same scene reaches the game's 60 FPS cap.
+
+The AMD changes in the Dozer, Orchid and SmileyTatsu forks do not change this.
+Dozer's RDNA2 commit (`0570cc2efc`) is already here apart from
+`VK_AMD_memory_overallocation_behavior` and a query-copy wait for AMD's own
+drivers. Orchid's AMD commits fix shuffle and demote behaviour on AMDVLK and the
+Windows driver. SmileyTatsu's are upstream. Their CPU-side work cannot help a
+GPU-bound iGPU.
 
 ## Tier 3: NVN hot paths (mostly MKW)
 
@@ -249,3 +360,58 @@ Mailbox support use FIFO.
 2. Keep normal page tracking. Revisit GPU-side report comparison if a profile shows material time in pending-report waits.
 3. The NVN mirror-pool cache and staging reuse, measured in MKW.
 4. Tier 4 as time allows.
+
+## Texture alias and empty-draw skips
+
+`TextureCache::SynchronizeAliases` returns without walking an image's alias list while no alias was modified after that image (`ImageBase::newest_alias_tick`), and direct draws with no vertices, or with no instances outside task/mesh pipelines, are skipped before pipeline, buffer and descriptor setup. `EDEN_NX2_ALIAS_TICK_SKIP=0` and `EDEN_NX2_SKIP_EMPTY_DRAW=0` restore the full paths for A/B runs. On the Donkey Kong Bananza opening tunnel route, the skips raised median game FPS from 22.72 to 24.90 and presents/s by 8.8% over two interleaved trials.
+
+
+## Fast and delta draws
+
+Draws that follow a draw of the same pipeline with only light changes in between keep the previous draw's views, samplers and texture-buffer bindings while resolving every buffer again; everything else bumps a serial and takes the full path. `EDEN_NX2_FAST_DRAW=0` restores full resolves for A/B runs and `EDEN_NX2_FAST_DRAW_VERIFY=1` resolves delta candidates in full and reports pipeline/view/sampler mismatches. On the Donkey Kong Bananza opening tunnel route, the verify run checked 430,189 draws with zero pipeline, view or sampler mismatches.
+
+The fast-draw parameter table covers registers that are dynamic state on the active device (extended dynamic state, vertex-input dynamic state and, when enabled, extended dynamic state 3 blend/enable states) and viewport, scissor, blend-color, line-width, stencil-reference and query state. Vertex attribute changes keep the serial only while the constant flag and type class stay compatible. Native mesh pipelines take delta draws, while emulated mesh pipelines keep the mesh blocker. Pipelines whose sampled bindings come from handle programs, including storage-backed handle programs, re-evaluate each handle program against the current cbuf and memory inputs and reuse the delta draw while its handle result stays the same; direct handle words are rechecked in host memory. `EDEN_NX2_FAST_DRAW_STATS=1` logs per-second fast-draw totals and the methods that broke the reusable draw every ten seconds without enabling the profiler.
+
+`EDEN_NX2_GPU_PROFILE=1` or `full` keeps the original profiling mode that disables fast paths; any other value such as `EDEN_NX2_GPU_PROFILE=light` collects the same per-zone counters and reports while keeping the production fast paths enabled.
+
+Sampled-binding reuse now keys on descriptor-table refreshes and validates each entry's table bound id, TIC/TSC bytes and view, so deleting unrelated images or re-resolving descriptors no longer discards reusable bindings; reuse also refreshes each image's LRU mark. Buffer bind memos persist across frames until the buffer, mapping serial, memory epoch or tracked region changes, while usage tracking still refreshes on each submit tick. Uniform-bank checks remember their result per `(stage, slot, bank)` within a frame. Maxwell state runs read a packed dirty-flag pair table, update dirty words locally, and constant-buffer runs apply the same flag updates while replaying batched words. `EDEN_NX2_GPU_PROFILE=light` additionally reports Maxwell state-run time, buffer-update sub-zones and sampled-memo miss reasons.
+Report-semaphore registers and the `clear_report_value` and `render_enable.mode` query methods stay on the fast-draw path. Release and report-only queries record their guest write range, so a delta draw whose handle buffer overlaps a report resolves in full while unrelated draws keep reuse. In OoT at Hyrule Field on the RTX 4060 Laptop, `EDEN_NX2_FAST_DRAW_VERIFY=1` reported a window with 6,613 verified delta candidates and zero pipeline, view or sampler mismatches (baseline windows reported up to 6,034); the three-repeat low-accuracy benchmark medians were 32.45 versus 35.23 presents/s with 38–42% spread across repeats, within run-to-run noise, and the Kakariko Village screenshot pair matched.
+
+## DMA writes that cover a whole tiled surface
+
+When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel
+of a single-layer, block-linear destination, `MaxwellDMA::CopyPitchToBlockLinear`
+swizzles the data into a write-only destination span (or a scratch buffer when
+the destination is not one host span) and invalidates the old image, instead
+of reading and flushing the existing GPU-written destination first. The old
+read could download a whole GPU texture before overwriting it. On the Donkey
+Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
+43.51 and presents/s from 27.79 to 43.90 in an interleaved run.
+
+## Smart BC classification of single-plane ASTC blocks
+
+`Tegra::Texture::ASTC::ClassifyChannels` checks each ASTC block's endpoint modes to choose the smallest stand-in format. Single-partition blocks only depend on the low 17 block bits, so the classifier now looks them up in a per-block-size table and keeps the bit-level path for multi-partition, dual-plane and error blocks. On the Ocarina of Time Hyrule Field route, the first smart BC scan window dropped from 1.96 s to 1.48 s, and a single run raised presents/s from 18.42 to 19.43 and lowered route elapsed from 16.10 s to 15.35 s.
+
+## Page-tracked texture uploads skip coherency hashing
+
+`UploadStorage` hashes the whole guest image and samples 256 lines so later checks can tell whether the CPU changed it. When the page tracker covers the upload range, the storage is registered and its pages are armed before the upload, so the initial hash and sample are redundant: the generation baseline already marks the uploaded bytes, and any later CPU write breaks that trust. The storage records this state instead of hashing; a check that loses trust forces one conservative upload. On the Ocarina of Time Hyrule Field route this removed the upload log's `hash` time for the tracked textures (smart BC scan: about 2.6 s of hashing before, 0 after). The nvn memory coherency tests pass.
+
+## NVN buffer span tracking
+
+`Recorder::BufferInitialize` and `BufferFinalize` used chunk vectors and removed a finalised buffer by scanning every span in each covered chunk under the recorder span lock. During Ocarina of Time Hyrule Field streaming, emulated CPU cores freed and recreated buffers in parallel and stopped in `BufferFinalize`/`BufferInitialize` on that lock for most of the route. Chunk spans and large spans are now keyed by buffer serial, so finalisation erases in O(1) without scanning the chunk. On the OOT Hyrule Field route, HLE presents/s rose from 25.00 to 29.34 and median game FPS from 27.54 to 33.74 (route elapsed 130.6 s to 127.2 s).
+
+## NVN mesh-task indirect conversion inside the pass
+
+`DrawContext::DrawMeshTasksIndirect` used to end the draw pass and run the compute mesh-indirect converter whenever a draw needed converted task parameters. `MeshIndirectGpu::RecordGraphicsConvert` now records a discarded point-list vertex draw inside the open render pass, writing the converted commands and draw parameters before the mesh-task draw. The compute path remains for draws with no open render pass or with debug tracing enabled. The converter is keyed by render pass, colour attachment count and sample count; the new unit test `NVN mesh indirect: in-pass graphics conversion writes commands and parameters` checks command and parameter output, and the OOT Hyrule Field route render-pass break count roughly halved with a visually unchanged scene.
+
+## NVN scaled and format-converted texture copies
+
+`Recorder::CopyTextureToTexture` clamped copies to the source region size, ignored differing destination region sizes, and selected blit/copy formats from each storage image rather than the texture's view format. Kirby Air Riders' character-select background is a 2048x1152 -> 2560x1440 `LINEAR_FILTER_BIT` copy between RGB10A2 texture views over an RGBA8 storage image, so it left the destination's right and bottom edges unwritten and read the source as the wrong format. The recorder now blits same-format regions and uses the compute shader `nvn_scaled_copy.comp` when a texture view format differs from its storage format or from the other texture, sampling the source view into a storage view of the destination with linear or nearest filtering and relaxing image format lists first. Tests cover upscaling, an offset partial destination region, downscaling, cross-format conversion and a view-format override over shared storage; the Kirby VTX-HLE character-select capture's pure-white fraction fell from 0.285 to 0.040 (emulated 0.044) and its background matches the emulated GPU capture.
+
+## Batched front register runs and upload dispatch
+
+Direct complete increasing 3D runs already go to `Maxwell3D::FrontCallMethodRun` through `DmaPusher::ProcessCommandsFront` and `FrontRun`; the re-audit found no remaining Lichii `RunIncreasing3D` gap because the existing parser batches the same native Turing front runs with the same macro/boundary guards. Batched constant-buffer words now use `Maxwell3D::CallConstBufferWords`, which validates the single-page room once, flushes a deferred draw once, updates register, shadow RAM and dirty flags in one pass, notes fast-draw constant data once and writes the values through one cached range. Single constant-buffer data writes specialize `ProcessDirtyRegisters<true>`, and `GpuSplit` dispatches the back-side batch through `CallConstBufferWords` instead of replaying each word through `CallMethod`.
+
+Inline uploads also take a batched path: `Upload::State::ProcessExec` rejects overflowing upload sizes, `ProcessData` clips to received bytes and flushes pending single-word data before a bulk write, and `CanFastLinearBatch` lets `KeplerCompute::CallMultiMethod` set the upload registers once and call `ProcessData` for the whole batch. `GpuSplit` submits consecutive `data_upload` entries through that multi-method path, and `MemoryManager::WriteWordsCached` records one invalidation range per write. Unit tests cover batched shadow-RAM/deferred-draw constant-buffer writes, partial and clipped linear uploads, complete bulk uploads and overflow dimensions.
+
+On Linux with an RTX 4060 Laptop GPU, Ocarina of Time Hyrule Field at Low GPU accuracy, 1× resolution and the emulated GPU, three warm trials per binary (background benchmark route) raised median presents/s from 34.20 to 36.89 (+7.8%), median game FPS from 35.74 to 39.49, and lowered median frame time from 27.14 to 25.06 ms. The fix's warm presents/s spread was 36.65–36.94 against 30.07–35.76 for the baseline. On the Kakariko Village route, one matched pair measured 31.69 → 37.26 presents/s and 29.77 → 41.46 median game FPS, with matching start-frame screenshots; one Hyrule fix trial and one Kakariko baseline trial hit the existing intermittent PollAcquire timeout also observed on baseline and sibling branches.

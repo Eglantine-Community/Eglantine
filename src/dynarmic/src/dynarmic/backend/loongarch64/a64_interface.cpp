@@ -261,8 +261,12 @@ bool Jit::IsExecuting() const {
     return impl->IsExecuting();
 }
 
+bool Jit::CompileAhead(std::uint64_t) {
+    return false;
+}
+
 std::string Jit::Disassemble() const {
     return impl->Disassemble();
 }
 
-}  // namespace Dynarmic::A64
+}

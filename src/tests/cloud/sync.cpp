@@ -70,7 +70,7 @@ PushOptions Options() {
     return PushOptions{.device_id = "device-a", .last_played_utc = 1000, .keep_versions = 5};
 }
 
-/// Expected cloud layout after one push.
+
 struct Pushed {
     Manifest manifest{};
     CloudManifest cloud{};
@@ -88,7 +88,7 @@ Pushed PushAll(Host& cloud, Host& local, u64 title_id = OotTitle) {
     REQUIRE(ReadCloudManifest(cloud, title_id, pushed.cloud));
     return pushed;
 }
-} // Anonymous namespace
+}
 
 TEST_CASE("A first push lays out blobs and a manifest", "[cloud][sync]") {
     const TempDirectory cloud_dir;
@@ -104,7 +104,7 @@ TEST_CASE("A first push lays out blobs and a manifest", "[cloud][sync]") {
     CHECK(pushed.manifest.files.size() == 1);
     CHECK(pushed.manifest.files[0].name == "save.bin");
 
-    // Bookkeeping stays on this PC.
+
     CHECK(Read(cloud, BlobPath(pushed.manifest.files[0].sha256)) == "slot one");
     Entry ignored{};
     CHECK(cloud.Stat("blobs/" + DigestToString(HashBytes(Bytes("ignored"))), ignored).error ==
@@ -129,7 +129,7 @@ TEST_CASE("A second PC pulls the same save", "[cloud][sync]") {
     CHECK(Read(pc2, "slot1.bin") == "link");
     CHECK(Read(pc2, "sub/slot2.bin") == "zelda");
 
-    // The pulled save is byte-identical, so the next decision is "nothing to do".
+
     SyncState state{};
     state.cloud_version = pushed.manifest.version;
     state.files = pushed.manifest.files;
@@ -146,7 +146,7 @@ TEST_CASE("Pull removes saves the cloud no longer lists", "[cloud][sync]") {
     Write(local, "deleted.bin", "old slot");
     const Pushed pushed = PushAll(cloud, local);
 
-    // Simulate a later save in which the game deleted that slot.
+
     REQUIRE(local.Delete("deleted.bin"));
     Write(local, "kept.bin", "new slot");
     const Pushed next = PushAll(cloud, local);
@@ -176,18 +176,18 @@ TEST_CASE("Decide names the side that changed", "[cloud][sync]") {
     std::string reason;
     CHECK(Decide(pushed.cloud, &state, Local(local), reason) == Decision::UpToDate);
 
-    // Local play, nothing sent yet.
+
     Write(local, "save.bin", "v2");
     CHECK(Decide(pushed.cloud, &state, Local(local), reason) == Decision::Push);
 
-    // Another PC pushed meanwhile.
+
     const TempDirectory second_dir;
     LocalHost other_pc{second_dir.path};
     Write(other_pc, "save.bin", "v3");
     const Pushed cloud_moved = PushAll(cloud, other_pc);
     CHECK(Decide(cloud_moved.cloud, &state, Local(local), reason) == Decision::Conflict);
 
-    // A PC that had not played only needs to take the cloud's copy.
+
     const TempDirectory third_dir;
     LocalHost third{third_dir.path};
     REQUIRE(Pull(cloud, third, pushed.manifest));
@@ -255,7 +255,7 @@ TEST_CASE("An archived manifest restores the save it describes", "[cloud][sync]"
     REQUIRE(manifest.has_value());
     REQUIRE(manifest->files.size() == 1);
 
-    // Restore the archived version locally, then upload it again: it becomes the newest one.
+
     REQUIRE(Pull(cloud, local, *manifest));
     CHECK(Read(local, "save.bin") == "v1");
 
@@ -277,8 +277,8 @@ TEST_CASE("Push refuses to replace a manifest someone else wrote", "[cloud][sync
     Write(local, "save.bin", "v1");
     const Pushed first = PushAll(cloud, local);
 
-    // Another PC pushes while this one was away, then this one tries to send its own save using
-    // the view it read before leaving.
+
+
     Write(local, "save.bin", "v2");
     PushAll(cloud, local);
 

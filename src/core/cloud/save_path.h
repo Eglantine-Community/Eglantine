@@ -10,9 +10,9 @@
 
 namespace Core::Cloud {
 
-/// The folder the emulator keeps a title's account save in, for the savedata space on NAND.
-/// Handles both the old `<space>/<user halves>/<title>` layout and the newer
-/// `<space>/account/<uuid>/<title>/0` one.
+
+
+
 [[nodiscard]] std::filesystem::path LocalSaveDirectory(const Common::UUID& user, u64 title_id);
 
-} // namespace Core::Cloud
+}

@@ -16,8 +16,8 @@
 namespace Core::Cloud {
 
 namespace {
-/// Written by the emulator into every save folder to remember the size limit. It differs per
-/// device, so syncing it would invent conflicts on every launch.
+
+
 constexpr std::string_view SaveSizeFileName = ".yuzu_save_size";
 
 std::string_view Leaf(std::string_view path) {
@@ -83,7 +83,7 @@ Status PruneVersions(Host& cloud, u64 title_id, size_t keep) {
     }
     return Status::Ok();
 }
-} // Anonymous namespace
+}
 
 std::string ManifestPath(u64 title_id) {
     return "saves/" + FormatTitleId(title_id) + "/manifest.json";
@@ -279,7 +279,7 @@ Status Push(Host& cloud, Host& local, u64 title_id, const CloudManifest& current
         Precondition absent{};
         absent.kind = Precondition::Kind::Absent;
         const Status uploaded = UploadOrReplace(cloud, BlobPath(file.sha256), data, absent);
-        // PreconditionFailed means another device stored the same bytes first, which is fine.
+
         if (!uploaded && uploaded.error != Error::PreconditionFailed) {
             return uploaded;
         }
@@ -318,7 +318,7 @@ Status Push(Host& cloud, Host& local, u64 title_id, const CloudManifest& current
         return saved;
     }
 
-    // Old manifests are metadata only, so trimming them cannot lose a save.
+
     if (const Status pruned = PruneVersions(cloud, title_id, options.keep_versions); !pruned) {
         return pruned;
     }
@@ -349,4 +349,4 @@ Status BackupLocal(const Host& local, const std::filesystem::path& destination) 
     return Status::Ok();
 }
 
-} // namespace Core::Cloud
+}

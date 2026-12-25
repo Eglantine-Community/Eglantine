@@ -29,6 +29,16 @@ public:
                             s32 session_id);
     ~IAudioRenderer() override;
 
+    bool CaptureSaveState(SaveStateBlob& out) override;
+    bool RestoreSaveState(const SaveStateBlob& blob) override;
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        return SameBootPolicy::Restore;
+    }
+    bool CanRestoreSaveStateSameBoot(const SaveStateBlob& blob, std::string& why) override;
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override;
+    bool HoldForSaveState(std::string& why) override;
+    void ReleaseSaveStateHold() override;
+
 private:
     Result GetSampleRate(Out<u32> out_sample_rate);
     Result GetSampleCount(Out<u32> out_sample_count);
@@ -50,7 +60,6 @@ private:
 
     KernelHelpers::ServiceContext service_context;
     Kernel::KEvent* rendered_event;
-    // Keeps the manager alive for as long as this renderer session exists.
     std::shared_ptr<AudioCore::Renderer::Manager> manager;
     std::unique_ptr<AudioCore::Renderer::Renderer> impl;
     Kernel::KProcess* process_handle;
@@ -58,4 +67,4 @@ private:
     Common::ScratchBuffer<u8> performance_buffer;
 };
 
-} // namespace Service::Audio
+}

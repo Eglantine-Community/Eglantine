@@ -13,7 +13,9 @@
 #include <atomic>
 #include <bit>
 #include <functional>
+#include <limits>
 #include <mutex>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -32,8 +34,8 @@ public:
     ~GPUDirtyMemoryManager() = default;
 
     void Collect(PAddr address, size_t size) {
-        // A transform covers one 2 KiB page: split cross-page writes per page so BuildTransform
-        // never shifts u32 by >= 32 (UB that could drop bits).
+        const PAddr begin_address = address;
+        const size_t total_size = size;
         while (size != 0) {
             const size_t in_page =
                 (std::min)(size, static_cast<size_t>(page_size - (address & page_mask)));
@@ -41,14 +43,40 @@ public:
             address += in_page;
             size -= in_page;
         }
+        if (total_size == 0) {
+            return;
+        }
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        const u64 first_page = static_cast<u64>(begin_address) >> DEVICE_PAGEBITS;
+        const u64 last_page =
+            static_cast<u64>(begin_address + total_size - 1) >> DEVICE_PAGEBITS;
+        // Adapted from https://git.eden-emu.dev/eden-emu/eden/pulls/4996
+        for (u64 page = readback_page.load(std::memory_order_acquire);
+             page != NO_READBACK && page >= first_page && page <= last_page;
+             page = readback_page.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
     }
 
-    /// Calls `callback` for each write collected and not yet gathered, without consuming them.
+    void BeginReadback(PAddr address) {
+        readback_page.store(static_cast<u64>(address) >> DEVICE_PAGEBITS,
+                            std::memory_order_relaxed);
+    }
+
+    void EndReadback() {
+        readback_page.store(NO_READBACK, std::memory_order_release);
+    }
+
+    [[nodiscard]] u64 Generation() const {
+        return generation.load(std::memory_order_acquire);
+    }
+
     void ForEachPending(const std::function<void(PAddr, size_t)>& callback) {
         std::vector<TransformAddress> pending;
         {
             std::scoped_lock lk(guard);
             pending = back_buffer;
+            pending.insert(pending.end(), front_buffer.begin(), front_buffer.end());
             const TransformAddress t = current.load(std::memory_order_acquire);
             if (IsValid(t.address)) {
                 pending.push_back(t);
@@ -59,26 +87,22 @@ public:
         }
     }
 
-    /// False when Gather would find nothing. Every Collect that adds a write leaves its transform
-    /// in `current`, and only Gather (which drains back_buffer too) resets `current` to an empty
-    /// transform whose mask is 0. Without the locks: a Collect missed here is ordered after this call.
     [[nodiscard]] bool MayHavePending() const {
         return current.load(std::memory_order_acquire).mask != 0;
     }
 
     void Gather(std::function<void(PAddr, size_t)>& callback) {
-        // Nothing collected: back_buffer only grows (under guard) while current holds a valid
-        // address, and only Gather resets current, so an invalid current means both are empty.
-        // Every fence gathers each core's manager; most find nothing.
         if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::DirtyGatherFast) &&
             !IsValid(current.load(std::memory_order_acquire).address)) {
             return;
         }
-        // FlushRegion also gathers off the GPU thread (host1x video decode reads); serialize
-        // gatherers so one cannot swap or clear front_buffer while another iterates it.
         std::scoped_lock gather_lk(gather_guard);
         {
             std::scoped_lock lk(guard);
+            if (!front_buffer.empty()) {
+                front_buffer.clear();
+                generation.fetch_add(1, std::memory_order_release);
+            }
             TransformAddress t = current.exchange(default_transform, std::memory_order_relaxed);
             front_buffer.swap(back_buffer);
             if (IsValid(t.address)) {
@@ -88,7 +112,15 @@ public:
         for (auto& transform : front_buffer) {
             ForEachRun(transform, callback);
         }
-        front_buffer.clear();
+    }
+
+    void ClearGathered() {
+        std::scoped_lock gather_lk(gather_guard);
+        std::scoped_lock lk(guard);
+        if (!front_buffer.empty()) {
+            front_buffer.clear();
+            generation.fetch_add(1, std::memory_order_release);
+        }
     }
 
 private:
@@ -97,7 +129,6 @@ private:
         u32 mask;
     };
 
-    /// [address, address + size) lies within one 2 KiB page and size > 0, so its mask is non-zero.
     void CollectInPage(PAddr address, size_t size) {
         TransformAddress t = BuildTransform(address, size);
         TransformAddress tmp, original;
@@ -109,6 +140,7 @@ private:
                     std::scoped_lock lk(guard);
                     back_buffer.emplace_back(tmp);
                     current.exchange(t, std::memory_order_relaxed);
+                    generation.fetch_add(1, std::memory_order_release);
                     return;
                 }
                 tmp.address = t.address;
@@ -120,6 +152,7 @@ private:
             tmp.mask |= t.mask;
         } while (!current.compare_exchange_weak(original, tmp, std::memory_order_release,
                                                 std::memory_order_relaxed));
+        generation.fetch_add(1, std::memory_order_release);
     }
 
     template <typename Func>
@@ -146,6 +179,7 @@ private:
     constexpr static size_t align_size = 1U << align_bits;
     constexpr static size_t align_mask = align_size - 1;
     constexpr static TransformAddress default_transform = {.address = ~0U, .mask = 0U};
+    constexpr static u64 NO_READBACK = std::numeric_limits<u64>::max();
 
     bool IsValid(PAddr address) {
         return address < (1ULL << 39);
@@ -172,10 +206,12 @@ private:
     }
 
     std::atomic<TransformAddress> current{};
+    std::atomic<u64> generation{};
+    std::atomic<u64> readback_page{NO_READBACK};
     std::mutex guard;
     std::mutex gather_guard;
     std::vector<TransformAddress> back_buffer;
     std::vector<TransformAddress> front_buffer;
 };
 
-} // namespace Core
+}

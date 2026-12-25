@@ -12,20 +12,20 @@
 
 namespace Core::Cloud {
 
-/// A host plus the path prefix the profile lives under. Most providers fix the prefix in the host
-/// itself, so `base` is normally empty.
+
+
 struct OpenedHost {
     std::unique_ptr<Host> host;
     std::string base;
 };
 
-/// Turns provider settings into something the sync engine can talk to. Fills `error` when the
-/// provider is not supported yet or the connection fails.
+
+
 [[nodiscard]] Status OpenHost(const ProviderConfig& config,
                               const std::filesystem::path& known_hosts, OpenedHost& out,
                               std::string& error);
 
-/// True when OpenHost can make a real connection for this provider.
+
 [[nodiscard]] bool ProviderIsAvailable(ProviderKind kind);
 
-} // namespace Core::Cloud
+}

@@ -11,24 +11,24 @@
 namespace Core::Cloud {
 
 struct RcloneConfig {
-    /// rclone's name for the folder, e.g. "dropbox:eglantine/chaos". A local path works too.
+
     std::string remote{};
     std::filesystem::path executable{"rclone"};
-    /// Empty means rclone's own default config (its tokens live there, not in the save folder).
+
     std::filesystem::path config_file{};
 };
 
-/// rclone as a child process. Covers Dropbox, Drive, OneDrive, SFTP and the rest without the
-/// emulator knowing their APIs.
-///
-/// Two honest limitations:
-/// - It cannot create-or-fail atomically, so it never claims the atomic lock; the per-device
-///   claim files are used instead.
-/// - It cannot tell us whether a remote timestamp came from the server or from the machine that
-///   uploaded the file, so this host reports no trusted time.
-///
-/// Every call blocks for as long as a process takes; run it on the sync worker, never the
-/// emulation thread.
+
+
+
+
+
+
+
+
+
+
+
 class RcloneHost final : public Host {
 public:
     explicit RcloneHost(RcloneConfig config);
@@ -50,4 +50,4 @@ private:
     RcloneConfig config;
 };
 
-} // namespace Core::Cloud
+}

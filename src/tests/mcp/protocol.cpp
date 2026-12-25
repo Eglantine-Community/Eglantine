@@ -86,7 +86,7 @@ json Call(Protocol& p, const std::string& session, const std::string& tool, json
     return json::parse(res.body);
 }
 
-} // namespace
+}
 
 TEST_CASE("MCP initialize negotiates version and creates a session", "[mcp]") {
     const auto registry = MakeRegistry();
@@ -114,12 +114,11 @@ TEST_CASE("MCP session rules", "[mcp]") {
     const auto registry = MakeRegistry();
     Protocol p{registry, {}, {}};
     const json ping{{"jsonrpc", "2.0"}, {"id", 3}, {"method", "ping"}};
-    REQUIRE(p.Handle(Post(ping)).status == 400);           // missing session
-    REQUIRE(p.Handle(Post(ping, "deadbeef")).status == 404); // unknown session
+    REQUIRE(p.Handle(Post(ping)).status == 400);
+    REQUIRE(p.Handle(Post(ping, "deadbeef")).status == 404);
     const auto session = Initialize(p);
     REQUIRE(p.Handle(Post(ping, session)).status == 200);
 
-    // Notifications are accepted without a body.
     const auto note = p.Handle(Post(json{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}, session));
     REQUIRE(note.status == 202);
     REQUIRE(note.body.empty());
@@ -149,7 +148,6 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
     REQUIRE(p.Handle(req).status == 200);
     REQUIRE_FALSE(Protocol::IsAllowedOrigin("http://localhost.evil.example"));
 
-    // DNS rebinding: same-origin requests carry no Origin, but Host names the attacker.
     req.headers.erase("origin");
     req.headers["host"] = "rebind.evil.example:6544";
     REQUIRE(p.Handle(req).status == 403);
@@ -159,6 +157,23 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
     REQUIRE(Protocol::IsAllowedHost("[::1]:6544"));
     REQUIRE_FALSE(Protocol::IsAllowedHost("localhost.evil.example"));
     REQUIRE_FALSE(Protocol::IsAllowedHost("127.0.0.1.evil.example:6544"));
+    REQUIRE(Protocol::IsAllowedHost("192.168.1.5:6544", "0.0.0.0"));
+    REQUIRE(Protocol::IsAllowedOrigin("http://192.168.1.5:6544", "0.0.0.0"));
+    REQUIRE_FALSE(Protocol::IsAllowedHost("192.168.1.5:6544", "127.0.0.1"));
+    REQUIRE_FALSE(Protocol::IsAllowedOrigin("http://192.168.1.5:6544", "127.0.0.1"));
+
+    options.allow_remote_hosts = true;
+    Protocol remote{registry, options, {}};
+    req.headers["host"] = "192.168.1.20:6544";
+    REQUIRE(p.Handle(req).status == 403);
+    REQUIRE(remote.Handle(req).status == 200);
+    req.headers["origin"] = "http://evil.example";
+    REQUIRE(remote.Handle(req).status == 403);
+    req.headers.erase("origin");
+    req.headers.erase("authorization");
+    REQUIRE(remote.Handle(req).status == 401);
+    req.headers["authorization"] = "Bearer secret";
+    req.headers["host"] = "127.0.0.1:6544";
 
     HttpRequest get = req;
     get.method = "GET";
@@ -175,6 +190,32 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
     HttpRequest wrong_path = req;
     wrong_path.path = "/other";
     REQUIRE(p.Handle(wrong_path).status == 404);
+
+    ProtocolOptions remote_options;
+    remote_options.bind_address = "0.0.0.0";
+    Protocol remote_bind{registry, remote_options, {}};
+    HttpRequest remote_req = Post(json{{"jsonrpc", "2.0"},
+                                       {"id", 1},
+                                       {"method", "initialize"},
+                                       {"params", {{"protocolVersion", "2025-06-18"}}}});
+    remote_req.headers["host"] = "192.168.1.5:6544";
+    remote_req.headers["origin"] = "http://192.168.1.5:6544";
+    REQUIRE(remote_bind.Handle(remote_req).status == 200);
+
+    ProtocolOptions loopback_options;
+    loopback_options.bind_address = "127.0.0.2";
+    Protocol loopback_bind{registry, loopback_options, {}};
+    HttpRequest loopback_req = remote_req;
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 403);
+    loopback_req.headers["host"] = "127.0.0.2:6544";
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 403);
+    loopback_req.headers["origin"] = "http://127.0.0.2:6544";
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 200);
+    loopback_req.headers["origin"] = "http://127.0.0.2.evil.example";
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 403);
+    loopback_req.headers.erase("origin");
+    loopback_req.headers["host"] = "127.0.0.2.evil.example:6544";
+    REQUIRE(loopback_bind.Handle(loopback_req).status == 403);
 }
 
 TEST_CASE("MCP tools/list and tools/call", "[mcp]") {
@@ -198,7 +239,6 @@ TEST_CASE("MCP tools/list and tools/call", "[mcp]") {
     REQUIRE(Call(p, session, "needs_game", json::object())["result"]["isError"] == true);
     REQUIRE(Call(p, session, "needs_write", json::object())["result"]["isError"] == true);
     REQUIRE(Call(p, session, "throws", json::object())["error"]["code"] == -32603);
-    // The server keeps working after a handler throws.
     REQUIRE(Call(p, session, "echo", {{"text", "ok"}})["result"]["content"][0]["text"] == "ok");
 
     const auto unknown = json::parse(
@@ -232,7 +272,7 @@ TEST_CASE("MCP timeline cursor, filters and wraparound", "[mcp]") {
     REQUIRE(t.LastSeq() == 6);
 
     auto r = t.Read({});
-    REQUIRE(r.dropped == 2); // seq 1-2 were overwritten
+    REQUIRE(r.dropped == 2);
     REQUIRE(r.events.size() == 4);
     REQUIRE(r.events.front().seq == 3);
     REQUIRE(r.next_seq == 6);
@@ -266,15 +306,15 @@ TEST_CASE("MCP timeline cursor, filters and wraparound", "[mcp]") {
 TEST_CASE("MCP control lease", "[mcp]") {
     ControlLease lease{std::chrono::seconds{60}};
     ControlLease::Holder h;
-    REQUIRE(lease.Touch("a", h));            // free: granted implicitly
+    REQUIRE(lease.Touch("a", h));
     REQUIRE(h.session_id == "a");
-    REQUIRE_FALSE(lease.Touch("b", h));      // held by a
+    REQUIRE_FALSE(lease.Touch("b", h));
     REQUIRE(h.session_id == "a");
     REQUIRE_FALSE(lease.Acquire("b", "bot", std::nullopt, h));
-    REQUIRE_FALSE(lease.Release("b"));       // only the holder releases
+    REQUIRE_FALSE(lease.Release("b"));
     REQUIRE(lease.Release("a"));
-    REQUIRE(lease.Acquire("b", "bot", std::chrono::seconds{0}, h)); // expires immediately
-    REQUIRE(lease.Touch("a", h));            // expired, so a gets it
+    REQUIRE(lease.Acquire("b", "bot", std::chrono::seconds{0}, h));
+    REQUIRE(lease.Touch("a", h));
     lease.Reset();
     REQUIRE_FALSE(lease.Current().has_value());
 }
@@ -313,7 +353,6 @@ TEST_CASE("MCP ending a session releases its control lease", "[mcp]") {
     std::string ended;
     bool lease_held_at_end = false;
     ProtocolOptions options;
-    // The session's background work is stopped before its lease is freed.
     options.on_session_end = [&](const std::string& id) {
         ended = id;
         lease_held_at_end = lease.Current().has_value();
@@ -370,7 +409,7 @@ void RegisterAllTools(ToolRegistry& registry);
 
 TEST_CASE("MCP every built-in tool has a valid definition", "[mcp]") {
     ToolRegistry registry;
-    RegisterAllTools(registry); // asserts on duplicate or malformed names
+    RegisterAllTools(registry);
     REQUIRE(registry.Size() >= 60);
     registry.ForEach([](const Tool& tool) {
         INFO(tool.name);
@@ -378,16 +417,13 @@ TEST_CASE("MCP every built-in tool has a valid definition", "[mcp]") {
         REQUIRE(!tool.description.empty());
         REQUIRE(tool.handler);
         REQUIRE(tool.input_schema.value("type", "") == "object");
-        // Writes need the lease too, so one agent can't change state under another.
         if (tool.requires_write) {
             REQUIRE(tool.requires_control);
         }
-        // An empty object must either validate or fail only for missing required fields.
         const auto error = ValidateArguments(tool.input_schema, json::object());
         if (error) {
             REQUIRE(tool.input_schema.contains("required"));
         }
-        // Definitions serialize for tools/list.
         const json def = tool.DefinitionJson();
         REQUIRE(def["name"] == tool.name);
         REQUIRE(def.contains("inputSchema"));
@@ -403,4 +439,18 @@ TEST_CASE("MCP env_switches only lists the emulator's own variables", "[mcp]") {
     REQUIRE(env->handler(ctx, json{{"prefix", ""}}).is_error);
     REQUIRE(env->handler(ctx, json{{"prefix", "PATH"}}).is_error);
     REQUIRE_FALSE(env->handler(ctx, json{{"prefix", "EDEN_NX2_"}}).is_error);
+}
+
+TEST_CASE("MCP listening addresses", "[mcp]") {
+    for (const char* address : {"127.0.0.1", "127.1.2.3", "::1", "localhost"}) {
+        CHECK(IsLoopbackAddress(address));
+    }
+    for (const char* address : {"", "0.0.0.0", "::", "192.168.1.20", "127.0.0.1.evil.example",
+                                "127.0.0", "127.0.0.256", "127.0.0.1.", "example.com"}) {
+        CHECK_FALSE(IsLoopbackAddress(address));
+    }
+    CHECK(EndpointUrl("127.0.0.1", 6544, "/mcp") == "http://127.0.0.1:6544/mcp");
+    CHECK(EndpointUrl("0.0.0.0", 6544, "/mcp") == "http://127.0.0.1:6544/mcp");
+    CHECK(EndpointUrl("::", 7000, "/") == "http://[::1]:7000/");
+    CHECK(EndpointUrl("192.168.1.20", 6544, "/") == "http://192.168.1.20:6544/");
 }

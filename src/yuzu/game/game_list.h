@@ -66,7 +66,7 @@ class System;
 namespace FileSys {
 class ManualContentProvider;
 class VfsFilesystem;
-} // namespace FileSys
+}
 
 enum class GameListOpenTarget {
     SaveData,
@@ -78,7 +78,7 @@ enum class DumpRomFSTarget {
     SDMC,
 };
 
-/// The game list's Cloud saves submenu, one game at a time.
+
 enum class GameListCloudAction {
     Upload,
     Download,
@@ -100,6 +100,7 @@ public:
     void SetFilterFocus();
     void SetFilterVisible(bool visibility);
     bool IsEmpty() const;
+    bool IsPopulating() const;
 
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
     void SetScanEnabled(bool enabled);
@@ -109,19 +110,16 @@ public:
 
     QStandardItemModel* GetModel() const;
 
-    /// Disables events from the emulated controller
     void UnloadController();
 
     void ResetViewMode();
 
     void ShowCustomizePanel(bool show);
-    /// Replaces a solid home background with the colour that suits the theme just applied.
     void ApplyThemeBackgroundColor(const QColor& color);
     void ShowGameDetails(const QModelIndex& index);
     void HideGameDetails();
-    /// Selects the game with this path and opens its sidebar, now and again after the next
-    /// repopulate (which replaces every row).
     void ShowGameDetailsForPath(const QString& path);
+    QString FindGamePathByProgramId(u64 program_id) const;
 
 public slots:
     void SetNupConversionRunning(bool running);
@@ -164,6 +162,7 @@ signals:
     void OpenDirectory(const QString& directory);
     void AddDirectory();
     void ShowList(bool show);
+    void PopulatingStarted();
     void PopulatingCompleted();
     void SaveConfig();
     void GameListModeRequested(Settings::GameListMode mode);
@@ -176,7 +175,6 @@ private slots:
 
 private:
     void SetupViews();
-    /// Brings the bar's view controls in line with the settings and the sort order.
     void SyncBar();
     void SetupScrollAnimation();
     bool eventFilter(QObject* obj, QEvent* event) override;
@@ -210,12 +208,9 @@ private:
     void UpdateViewTransparency();
     void LoadGameDetailsExtras(u64 program_id, const QString& path);
     GameDetailsInfo MakeDetailsInfo(const QModelIndex& selected, bool with_icon = true) const;
-    /// Wires the carousel's action tiles, which take the sidebar's place in that view.
     void ApplyDisabledAddOns(u64 program_id, const QString& path, const QStringList& disabled);
-    /// Re-reads one game's add-ons into its rows instead of rescanning the whole list.
     void RefreshAddOnsRow(u64 program_id, const QString& path);
     void UpdateControllerHints();
-    /// Docks the sidebars beside the games, or lays them over the games on narrow windows.
     void UpdatePanelPlacement();
 
     friend class GameListSearchField;

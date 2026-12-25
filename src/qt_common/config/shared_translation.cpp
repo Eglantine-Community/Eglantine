@@ -31,9 +31,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
 #define INSERT(SETTINGS, ID, NAME, TOOLTIP)                                                        \
     translations->insert(std::pair{SETTINGS::values.ID.Id(), std::pair{(NAME), (TOOLTIP)}})
 
-    // A setting can be ignored by giving it a blank name
 
-    // Applets
     INSERT(Settings, cabinet_applet_mode, tr("Amiibo editor"), QString());
     INSERT(Settings, controller_applet_mode, tr("Controller configuration"), QString());
     INSERT(Settings, data_erase_applet_mode, tr("Data erase"), QString());
@@ -53,16 +51,18 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Enables Horizon\'s built-in overlay applet. Press and hold the home button for 1 "
               "second to show it."));
 
-    // Audio
     INSERT(Settings, sink_id, tr("Output Engine:"), QString());
     INSERT(Settings, audio_output_device_id, tr("Output Device:"), QString());
     INSERT(Settings, audio_input_device_id, tr("Input Device:"), QString());
+    INSERT(Settings, low_audio_latency, tr("Low audio latency (SDL3)"),
+           tr("Asks the audio driver for 256-frame buffers, about 5 ms, instead of its default.\n"
+              "Only the SDL3 output engine uses this, and drivers may keep a longer period.\n"
+              "Turn it off if audio crackles."));
     INSERT(Settings, audio_muted, tr("Mute audio"), QString());
     INSERT(Settings, volume, tr("Volume:"), QString());
     INSERT(Settings, dump_audio_commands, QString(), QString());
     INSERT(UISettings, mute_when_in_background, tr("Mute audio when in background"), QString());
 
-    // Core
     INSERT(Settings, use_multi_core, tr("Multicore CPU Emulation"),
            tr("This option increases CPU emulation thread use from 1 to the maximum of 4.\n"
               "This is mainly a debug option and shouldn't be disabled."));
@@ -89,8 +89,11 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Synchronizes CPU core speed with the game's maximum rendering speed to boost FPS "
               "without affecting game speed (animations, physics, etc.).\n"
               "Can help reduce stuttering at lower framerates."));
+    INSERT(Settings, save_states, tr("Enable save states (experimental)"),
+           tr("Lets you save and load the whole emulated console at any moment.\n"
+              "Takes effect when a game starts: restart the game after changing it.\n"
+              "Uses some extra memory and CPU time while a game runs, even when you never save."));
 
-    // Cpu
     INSERT(Settings, cpu_accuracy, tr("Accuracy:"),
            tr("Change the accuracy of the emulated CPU (for debugging only)."));
     INSERT(Settings, cpu_backend, tr("Backend:"), QString());
@@ -110,9 +113,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "cache thrashing."));
     INSERT(Settings, cpu_backend, tr("Backend:"), QString());
 
-    // Cpu Debug
 
-    // Cpu Unsafe
     INSERT(
         Settings, cpuopt_unsafe_host_mmu, tr("Enable Host MMU Emulation (fastmem)"),
         tr("This optimization speeds up memory accesses by the guest program.\nEnabling it causes "
@@ -143,7 +144,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            "safety of exclusive access instructions.\nPlease note this may result in deadlocks and "
            "other race conditions."));
 
-    // Renderer
     INSERT(Settings, renderer_backend, tr("API:"),
            tr("Changes the output graphics API.\nVulkan is recommended."));
     INSERT(Settings, vulkan_device, tr("Device:"),
@@ -151,29 +151,29 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, graphics_path, tr("Graphics path:"),
            tr("Selects how Switch 2 games' graphics run.\n"
               "Emulated GPU (the default) emulates the console's GPU instruction by instruction.\n"
-              "VTX-HLE (NVN) replays the game's own NVN graphics calls directly on Vulkan: much "
+              "NVN (VTX-HLE) replays the game's own NVN graphics calls directly on Vulkan: much "
               "faster in the games it supports, but it does not apply every graphics setting "
               "(those are greyed out while it is selected).\n"
-              "Switch 1 games, games without NVN and Vulkan devices that cannot run VTX-HLE always "
+              "Switch 1 games, games without NVN and Vulkan devices that cannot run it always "
               "use the emulated GPU. Takes effect at the next game start."));
     INSERT(Settings, nvn_in_pass_queries, tr("Occlusion queries inside render passes"),
            tr("Keeps the game's occlusion queries inside the GPU's render passes instead of ending "
               "the pass at each result: faster GPU work in games that use many occlusion queries, "
-              "same picture. VTX-HLE only. Takes effect at the next game start."));
+              "same picture. NVN (VTX-HLE) only. Takes effect at the next game start."));
     INSERT(Settings, nvn_pipeline_library,
            tr("Fast-linked pipelines (no skipped draws while compiling)"),
            tr("Draws whose shaders are still compiling use a quickly linked pipeline instead of "
-              "being skipped: less pop-in and stutter in new areas, still under test. VTX-HLE "
-              "only. Takes effect at the next game start."));
+              "being skipped: less pop-in and stutter in new areas, still under test. NVN "
+              "(VTX-HLE) only. Takes effect at the next game start."));
     INSERT(Settings, nvn_sync_diet, tr("Fewer GPU syncs between render passes"),
            tr("Drops the two full GPU syncs each render pass carried at its start and end; the one "
               "barrier between passes stays, so the picture is the same. Slightly less GPU time per "
-              "frame. VTX-HLE only. Takes effect at the next game start."));
+              "frame. NVN (VTX-HLE) only. Takes effect at the next game start."));
     INSERT(Settings, nvn_shader_refresh, tr("Refresh shaders every minute"),
            tr("Starts with fresh shaders and rebuilds them every 60 seconds while playing. "
               "Use to test black areas that appear after continued play. May cause brief stutters; "
-              "draws wait for compilation. Existing disk caches are left untouched. VTX-HLE only. "
-              "Takes effect at the next game start."));
+              "draws wait for compilation. Existing disk caches are left untouched. NVN (VTX-HLE) "
+              "only. Takes effect at the next game start."));
     INSERT(Settings, resolution_setup, tr("Resolution multiplier:"),
            tr("Forces to render at a different resolution.\n"
               "Higher resolutions require more VRAM and bandwidth.\n"
@@ -181,9 +181,17 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, nx2_render_target, tr("Switch 2 render target:"),
            tr("Nominal target for Switch 2 games. Eligible render targets scale relative to the "
               "console's nominal 1440p docked or 1080p handheld image. Dynamic resolution and "
-              "lower-resolution effects remain proportional. Vulkan VTX-HLE only; the emulated "
+              "lower-resolution effects remain proportional. NVN (VTX-HLE) only; the emulated "
               "GPU uses the resolution multiplier. Takes effect at the next game start."));
     INSERT(Settings, scaling_filter, tr("Window Adapting Filter:"), QString());
+    INSERT(Settings, upscaler,
+           tr("DLSS Replacement:"),
+           tr("Selects what replaces a game's own DLSS network when it cannot run natively.\n"
+              "Auto lets the game's network run when available and uses AMD FSR 3.1 otherwise.\n"
+              "AMD FSR forces FSR 3.1 (or FSR 1) in place of the game's DLSS on every game.\n"
+              "Bilinear uses a bilinear copy, and NVIDIA DLSS/DLAA use NVIDIA's upscaler where "
+              "available.\n"
+              "Takes effect at the next game start."));
     INSERT(Settings, fsr_sharpening_slider, tr("RCAS Sharpness:"),
            tr("Strength of RCAS (AMD's contrast-adaptive sharpening) on the upscaler used in place "
               "of a game's DLSS (AMD FSR 3.1); 0% turns it off.\nAlso sets the sharpening "
@@ -240,14 +248,16 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "intermediate format: RGBA8.\n"
               "BC1/BC3: The intermediate format will be recompressed to BC1 or BC3 format,\n"
               " saving VRAM but degrading image quality."));
-    INSERT(Settings, nvn_smart_bc, tr("Smart BC stand-ins (VTX-HLE only)"),
+    INSERT(Settings, nvn_smart_bc, tr("Smart BC stand-ins (NVN only)"),
            tr("Holds each ASTC texture in the BC format its channels need: BC4 for luminance,\n"
               "BC5 for luminance and alpha, BC1 for opaque colour (half the VRAM of BC3) and\n"
-              "BC3 for the rest. Off: BC3 everywhere. Applied when the graphics path is VTX-HLE\n"
-              "and ASTC recompression is BC3; needs a restart."));
+              "BC3 for the rest. Off: BC3 everywhere. Applied when the graphics path is NVN\n"
+              "(VTX-HLE) and ASTC recompression is BC3; needs a restart."));
     INSERT(Settings, frame_pacing_mode, tr("Frame Pacing Mode (Vulkan only)"),
            tr("Controls how the emulator manages frame pacing to reduce stuttering and make the "
-              "frame rate smoother and more consistent."));
+              "frame rate smoother and more consistent.\nWith NVN (VTX-HLE), 90 FPS and 120 FPS let "
+              "games that run at 60 FPS go higher. Games that tie their speed to the frame rate run "
+              "too fast; use Frame Generation for those and for Mario Kart World."));
     INSERT(Settings, vram_usage_mode, tr("VRAM Usage Mode:"),
            tr("Selects whether the emulator should prefer to conserve memory or make maximum usage "
               "of available video memory for performance.\nAggressive mode may impact performance "
@@ -278,7 +288,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, frame_gen_queue_target, tr("Queue Target"), QString());
     INSERT(Settings, frame_gen_dump_flow, tr("Dump Optical Flow"), QString());
 
-    // Renderer (Advanced Graphics)
     INSERT(Settings, use_asynchronous_gpu_emulation, QString(), QString());
 
     INSERT(Settings, sync_memory_operations, tr("Sync Memory Operations"),
@@ -329,7 +338,8 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Compute fallback: compute dispatches instead, for a driver that draws that "
               "geometry wrong or crashes.\n"
               "Auto: the compute fallback on AMD drivers, which lose the device with these task "
-              "shaders, and the GPU's own stages elsewhere.\n"
+              "shaders, and the GPU's own stages elsewhere. Mario Kart World on NVN (VTX-HLE) keeps "
+              "the GPU's own stages on AMD's Windows driver.\n"
               "GPUs without VK_EXT_mesh_shader always use the compute fallback.\n"
               "Takes effect when a game starts."));
     INSERT(Settings, graphics_pipeline_library, tr("Link pipelines from shared parts (experimental)"),
@@ -401,7 +411,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "quality and performance consistency in some games."));
     INSERT(Settings, fix_bloom_effects, tr("Fix bloom effects"), tr("Removes bloom in Burnout."));
 
-    // Renderer (Extensions)
     INSERT(Settings, dyna_state, tr("Extended Dynamic State"),
            tr("Controls the number of features that can be used in Extended Dynamic State.\n"
               "Higher states allow for more features and can increase performance, but may cause "
@@ -416,9 +425,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            "instead of once per fragment. Improves graphics quality at the cost of performance.\n"
            "Higher values improve quality but degrade performance."));
 
-    // Renderer (Debug)
 
-    // System
     INSERT(Settings, rng_seed, tr("RNG Seed"),
            tr("Controls the seed of the random number generator.\nMainly used for speedrunning."));
     INSERT(Settings, rng_seed_enabled, QString(), QString());
@@ -442,21 +449,13 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Setting to Handheld can help improve performance for low end systems."));
     INSERT(Settings, current_user, QString(), QString());
 
-    // Controls
 
-    // Data Storage
 
-    // Debugging
 
-    // Debugging Graphics
 
-    // Network
 
-    // Web Service
 
-    // Ui
 
-    // Ui General
     INSERT(UISettings, select_user_on_boot, tr("Prompt for user profile on boot"),
            tr("Useful if multiple people use the same PC."));
     INSERT(UISettings, start_in_home_menu, tr("Start in Home Menu"),
@@ -479,18 +478,21 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "When a release has no PGO build, the non-PGO one is used.\n"
               "Experimental builds compiled on this computer are always non-PGO."));
 
-    // Linux
     INSERT(UISettings, enable_gamemode, tr("Enable Gamemode"), QString());
 #ifdef __unix__
     INSERT(UISettings, gui_force_x11, tr("Force X11 as Graphics Backend"), QString());
-    INSERT(UISettings, gui_hide_backend_warning, QString(), QString());
 #endif
+    INSERT(UISettings, check_legacy_paths, tr("Check legacy paths for user data"),
+           tr("Looks for saves and settings from older Eglantine installations when migrating "
+              "user data."));
+    INSERT(UISettings, quickstart_completed, tr("Quick Start completed"),
+           tr("Shows the Quick Start guide on the next launch when unchecked."));
+    INSERT(UISettings, custom_window_decoration, tr("Use the custom window title bar"),
+           tr("Draws the title bar in the app theme instead of the system one.\n"
+              "Requires a restart."));
 
-    // Ui Debugging
 
-    // Ui Multiplayer
 
-    // Ui Games list
 
 #undef INSERT
 
@@ -506,7 +508,6 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
 
 #define PAIR(ENUM, VALUE, TRANSLATION) {static_cast<u32>(Settings::ENUM::VALUE), (TRANSLATION)}
 
-    // Intentionally skipping VSyncMode to let the UI fill that one out
     translations->insert({Settings::EnumMetadata<Settings::AppletMode>::Index(),
                           {
                               PAIR(AppletMode, HLE, tr("Custom frontend")),
@@ -641,8 +642,17 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
                           }});
     translations->insert({Settings::EnumMetadata<Settings::GraphicsPath>::Index(),
                           {
-                              PAIR(GraphicsPath, Hle, tr("VTX-HLE (NVN)")),
+                              PAIR(GraphicsPath, Hle, tr("NVN (VTX-HLE)")),
                               PAIR(GraphicsPath, Emulated, tr("Emulated GPU")),
+                          }});
+    translations->insert({Settings::EnumMetadata<Settings::Upscaler>::Index(),
+                          {
+                              PAIR(Upscaler, Auto, tr("Auto")),
+                              PAIR(Upscaler, Game, tr("Game's own DLSS")),
+                              PAIR(Upscaler, Fsr, tr("AMD FSR")),
+                              PAIR(Upscaler, Bilinear, tr("Bilinear")),
+                              PAIR(Upscaler, Dlss, tr("NVIDIA DLSS")),
+                              PAIR(Upscaler, Dlaa, tr("NVIDIA DLAA")),
                           }});
     translations->insert({Settings::EnumMetadata<Settings::FrameGenType>::Index(),
                           {
@@ -879,4 +889,4 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
 
     return translations;
 }
-} // namespace ConfigurationShared
+}

@@ -3,23 +3,18 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-if(MSVC OR ANDROID OR IOS)
+if(WIN32 OR ANDROID OR IOS)
     set(BUNDLED_DEFAULT ON)
 else()
     set(BUNDLED_DEFAULT OFF)
 endif()
 
-# TODO: Handle nested cpmutil includes
 
-# Root directory detection
 if (CMAKE_SCRIPT_MODE_FILE)
-    # In script mode, default to PWD
-    # Or you can specify one yourself
     if (NOT DEFINED CPMUTIL_ROOT)
         set(CPMUTIL_ROOT ${CMAKE_SOURCE_DIR})
     endif()
 else()
-    # A project exists, we can use its directory
     set(CPMUTIL_ROOT ${PROJECT_SOURCE_DIR})
 endif()
 
@@ -37,8 +32,6 @@ set(CPMUTIL_PATCH_DIR "${CPMUTIL_ROOT}/.patch" CACHE STRING
 
 include(CPM)
 
-# Rudimentary target architecture detection
-# This is in script mode, CI packages will be nonfunctional. TODO
 if (NOT DEFINED CMAKE_SYSTEM_PROCESSOR)
     message(DEBUG "[CPMUtil] No system architecture found, "
         "CI packages are nonfunctional")
@@ -52,7 +45,6 @@ elseif (NOT DEFINED ARCHITECTURE)
         set(CPMUTIL_RISCV64 ON)
     endif()
 else()
-    # This block exists for compatibility with my own DetectArchitecture.cmake.
     if (ARCHITECTURE_x86_64)
         set(CPMUTIL_AMD64 ON)
     elseif(ARCHITECTURE_arm64)
@@ -62,13 +54,11 @@ else()
     endif()
 endif()
 
-# cpmfile parsing
 set(CPMUTIL_JSON_FILE "${CPMUTIL_ROOT}/cpmfile.json")
 
 if(EXISTS ${CPMUTIL_JSON_FILE})
     file(READ ${CPMUTIL_JSON_FILE} CPMFILE_CONTENT)
 
-    # Script mode doesn't support add_custom_target etc.
     if (NOT CMAKE_SCRIPT_MODE_FILE)
         if (NOT TARGET cpmfiles)
             add_custom_target(cpmfiles)
@@ -84,11 +74,7 @@ else()
         "does not exist, AddJsonPackage will be a no-op")
 endif()
 
-#############
-# UTILITIES #
-#############
 
-# Analogous to POSIX echo
 macro(echo)
     string(REPLACE ";" " " message "${ARGN}")
     if (CMAKE_SCRIPT_MODE_FILE)
@@ -99,13 +85,11 @@ macro(echo)
     endif()
 endmacro()
 
-# Analogous to POSIX echo, but to stderr
 macro(echo_error)
     string(REPLACE ";" " " message "${ARGN}")
     message(NOTICE "${message}")
 endmacro()
 
-# Fatal error, accounting for script mode
 macro(fatal)
     if (CMAKE_SCRIPT_MODE_FILE)
         echo_error(${ARGN})
@@ -115,12 +99,10 @@ macro(fatal)
     endif()
 endmacro()
 
-# Analogous to POSIX sleep
 macro(sleep time)
     execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${time})
 endmacro()
 
-# Get a package's effective URL.
 function(get_package_url)
     set(oneValueArgs
         GIT_HOST
@@ -164,55 +146,54 @@ function(get_package_url)
     return(PROPAGATE ${ARG_URL_OUT} ${ARG_GIT_URL_OUT})
 endfunction()
 
-# Get a package's cache path.
 function(get_cache_path package key out)
     string(TOLOWER ${package} lower_name)
 
-    # TODO: Figure out a sln to CPM_SOURCE_CACHE; CPMConfig.cmake?
     set(${out} ${CPM_SOURCE_CACHE}/${lower_name}/${key})
 
     return(PROPAGATE ${out})
 endfunction()
 
-# Download a URL to file, with a sha512 hash
-# And retry 5 times
 function(cpm_download url file)
     echo("Downloading ${url} to ${file}")
     list(LENGTH ARGN argn_len)
-    if(argn_len GREATER 0)
+    if (argn_len GREATER 0)
         list(GET ARGN 0 hash)
-        set(args EXPECTED_HASH SHA512=${hash})
-    else()
-        unset(args)
+        string(TOLOWER "${hash}" hash)
     endif()
 
-    foreach(i RANGE 5)
-        file(DOWNLOAD ${url} ${file}
-            ${args}
-            STATUS ret)
-
+    foreach(delay IN ITEMS 5 15 30 60 120 0)
+        file(DOWNLOAD "${url}" "${file}" STATUS ret)
         list(GET ret 0 code)
+        list(GET ret 1 reason)
+
         if (code EQUAL 0)
-            break()
+            if (argn_len EQUAL 0)
+                return()
+            endif()
+
+            file(SHA512 "${file}" actual_hash)
+            if (actual_hash STREQUAL hash)
+                return()
+            endif()
+
+            set(reason "SHA512 mismatch")
         endif()
 
-        echo_error("Download failed. Trying again in 5 seconds")
-        sleep(5)
+        file(REMOVE "${file}")
+        if (delay GREATER 0)
+            echo_error("Download failed (${reason}). Trying again in ${delay} seconds")
+            sleep(${delay})
+        endif()
     endforeach()
 
-    # TODO: use return code or something
-    if (NOT code EQUAL 0)
-        fatal("Download for ${pkg_url} failed after 5 tries")
-    endif()
+    fatal("Download for ${url} failed after 6 tries: ${reason}")
 endfunction()
 
-# Wrapper around find_program that works with Git for Windows
 macro(cpm_find_program)
-    # Windows needs additional paths for some utilities.
     if (CMAKE_HOST_WIN32)
         find_package(Git QUIET)
         if(Git_FOUND)
-            # Search within the Git for Windows paths.
             get_filename_component(extra_search_path
                 ${GIT_EXECUTABLE} DIRECTORY)
             get_filename_component(extra_search_path_1up
@@ -223,7 +204,6 @@ macro(cpm_find_program)
             set(base_hints "${extra_search_path_1up}/usr/bin"
                 "${extra_search_path_2up}/usr/bin")
 
-            # Also add core_perl to the paths, for perl commands like json_pp
             set(hints "")
             foreach(hint ${base_hints})
                 list(APPEND hints
@@ -234,13 +214,11 @@ macro(cpm_find_program)
             find_program(${ARGN} HINTS ${hints})
         endif()
 
-        # If no Git is found, continue as normal
     endif()
 
     find_program(${ARGN})
 endmacro()
 
-# Apply patches to a directory.
 function(apply_patches patches dir)
     cpm_find_program(PATCH_EXE patch)
     if (NOT PATCH_EXE)
@@ -257,7 +235,6 @@ function(apply_patches patches dir)
     endforeach()
 endfunction()
 
-# Fetches a file to the CPM source cache.
 function(fetch_package)
     set(oneValueArgs
         URL
@@ -289,7 +266,6 @@ function(fetch_package)
         compute_patch_key("${ARG_PATCHES}" ARG_PATCH_KEY)
     endif()
 
-    # refetch if cache is invalid or forced
     needs_refetch(${ARG_PATH} "${ARG_PATCH_KEY}" CACHE_INVALID)
 
     if (ARG_FORCE OR CACHE_INVALID)
@@ -298,7 +274,6 @@ function(fetch_package)
         return()
     endif()
 
-    # paths
     cmake_path(ABSOLUTE_PATH ARG_PATH
         NORMALIZE
         OUTPUT_VARIABLE abs_path)
@@ -306,30 +281,22 @@ function(fetch_package)
     cmake_path(GET abs_path PARENT_PATH path_parent)
     file(MAKE_DIRECTORY ${path_parent})
 
-    # Get filename from URL
     get_filename_component(base_filename ${ARG_URL} NAME)
 
-    # Download
     set(file ${path_parent}/${base_filename})
     cpm_download(${ARG_URL} ${file} ${ARG_HASH})
     echo("Downloaded ${base_filename}")
 
-    # Extract
     echo("Extracting ${file}...")
     file(ARCHIVE_EXTRACT
         INPUT ${file}
         DESTINATION ${abs_path})
 
-    # This is copied near-verbatim from ExternalProject/extractfile.cmake.in
 
-    # If there's just one subdirectory and nothing else, move it
     file(GLOB contents "${abs_path}/*")
     list(REMOVE_ITEM contents "${abs_path}/.DS_Store")
     list(LENGTH contents n)
 
-    # If n == 1 and contents points to a directory, this is a GitHub-style pack
-    # In this case contents points to the subdir which will get renamed
-    # If not, contents will point to the parent dir which will get renamed
     if (n EQUAL 1 AND IS_DIRECTORY "${contents}")
         set(temp_path "${abs_path}_tmp")
         file(RENAME "${contents}" "${temp_path}")
@@ -337,21 +304,17 @@ function(fetch_package)
         file(RENAME "${temp_path}" "${abs_path}")
     endif()
 
-    # TODO: only echo this in script mode
     echo("Extracted to ${abs_path}")
 
-    # Apply patches
     apply_patches("${ARG_PATCHES}" "${abs_path}")
 
-    # Write patch key
     file(WRITE "${abs_path}/.cpm_patch_key" ${ARG_PATCH_KEY})
 
-    # done! :)
+    file(WRITE "${abs_path}/.cpm_archive_sha512" "${ARG_HASH}")
+
     file(REMOVE_RECURSE ${file})
 endfunction()
 
-# compute a hash of all patch file contents
-# if there are no patches, returns none
 function(compute_patch_key patches out)
   if(NOT patches)
     set("${out}" "none" PARENT_SCOPE)
@@ -368,20 +331,14 @@ function(compute_patch_key patches out)
   set("${out}" "${key}" PARENT_SCOPE)
 endfunction()
 
-# Check if a package needs to be redownloaded. This can occur if:
-# - Patch key is missing or mismatched
-# - Package fetch dir is missing
-# path is the package cache path
 function(needs_refetch path patch_key out)
     set(patch_key_file "${path}/.cpm_patch_key")
 
-    # download directory is empty or patch key file is missing
     if (NOT EXISTS ${patch_key_file})
         set(${out} TRUE PARENT_SCOPE)
         return()
     endif()
 
-    # compare patch key
     file(READ "${patch_key_file}" current_patch_key)
     if (NOT current_patch_key STREQUAL patch_key)
         set(${out} TRUE PARENT_SCOPE)
@@ -390,29 +347,24 @@ function(needs_refetch path patch_key out)
     endif()
 endfunction()
 
-# Message
 function(cpm_utils_message level)
     string(REPLACE ";" " " message "${ARGN}")
     message(${level} "[CPMUtil] ${message}")
 endfunction()
 
-# propagate a variable to parent scope
 macro(Propagate var)
     set(${var} ${${var}} PARENT_SCOPE)
 endmacro()
 
-# Get cpmfile content
 function(get_cpmfile_content out)
     set(${out} "${CPMFILE_CONTENT}" PARENT_SCOPE)
 endfunction()
 
-# Get absolute path to cpmfile
 function(get_cpmfile_path out)
     file(REAL_PATH ${CPMUTIL_JSON_FILE} ${out})
     return(PROPAGATE ${out})
 endfunction()
 
-# idk
 function(array_to_list array length out)
     math(EXPR range "${length} - 1")
 
@@ -425,7 +377,6 @@ function(array_to_list array length out)
     set("${out}" "${NEW_LIST}" PARENT_SCOPE)
 endfunction()
 
-# json
 function(get_json_element object out member)
     list(LENGTH ARGN argn_len)
     if(argn_len GREATER 0)
@@ -454,14 +405,12 @@ function(get_json_element object out member)
     set("${out}" "${outvar}" PARENT_SCOPE)
 endfunction()
 
-# register a package to CPMUtil's global registry
 function(cpmutil_register_package name url version)
     set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_NAMES ${name})
     set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_URLS ${url})
     set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_SHAS "${version}")
 endfunction()
 
-# Determine whether or not a package has a viable system candidate.
 function(SystemPackageViable JSON_NAME)
     string(JSON object GET "${CPMFILE_CONTENT}" "${JSON_NAME}")
 
@@ -481,8 +430,6 @@ function(SystemPackageViable JSON_NAME)
     set(${JSON_NAME}_PACKAGE ${package} PARENT_SCOPE)
 endfunction()
 
-# Add several packages such that if one is bundled,
-# all the rest must also be bundled.
 function(AddDependentPackages)
     set(_some_system OFF)
     set(_some_bundled OFF)
@@ -529,9 +476,7 @@ function(AddDependentPackages)
     endforeach()
 endfunction()
 
-# process version/artifact replacements
 macro(process_version_replacements)
-    # numeric version text replacement
     if (numeric_version)
         string(REPLACE "%NUMERIC_VERSION%" "${numeric_version}"
             version ${version})
@@ -539,14 +484,12 @@ macro(process_version_replacements)
             artifact ${artifact})
     endif()
 
-    # version text replacement
     if (artifact)
         string(REPLACE "%VERSION%" "${version}"
             artifact ${artifact})
     endif()
 endmacro()
 
-# json util
 macro(parse_object object)
     get_json_element("${object}" package package ${JSON_NAME})
     get_json_element("${object}" repo repo)
@@ -583,7 +526,6 @@ macro(parse_object object)
 
         process_version_replacements()
 
-        # format patchdir
         unset(patches)
         if(raw_patches)
             math(EXPR range "${raw_patches_LENGTH} - 1")
@@ -602,9 +544,7 @@ macro(parse_object object)
                 list(APPEND patches "${full_patch}")
             endforeach()
         endif()
-        # end format patchdir
 
-        # options
         get_json_element("${object}" raw_options options)
 
         unset(options)
@@ -613,16 +553,13 @@ macro(parse_object object)
         endif()
 
         set(options ${options} ${JSON_OPTIONS})
-        # end options
 
-        # system/bundled
         if(bundled STREQUAL "unset" AND DEFINED JSON_BUNDLED_PACKAGE)
             set(bundled ${JSON_BUNDLED_PACKAGE})
         endif()
     endif()
 endmacro()
 
-# Get the JSON object for a key. Outputs to "object"
 function(get_json_object key)
     if(NOT DEFINED CPMFILE_CONTENT)
         cpm_utils_message(FATAL_ERROR "${key}: No cpmfile present")
@@ -643,15 +580,11 @@ function(get_json_object key)
     Propagate(object)
 endfunction()
 
-# Get the download URL given the parameters.
 
-# The preferred usage
 function(AddJsonPackage)
     set(oneValueArgs
         NAME
 
-        # these are overrides that can be generated at runtime,
-        # so can be defined separately from the json
         FORCE_BUNDLED_PACKAGE)
 
     set(multiValueArgs OPTIONS)
@@ -666,7 +599,6 @@ function(AddJsonPackage)
 
     list(LENGTH ARGN argnLength)
 
-    # single name argument
     if(argnLength EQUAL 1)
         set(JSON_NAME "${ARGV0}")
     endif()
@@ -721,14 +653,12 @@ function(AddJsonPackage)
             ${EXTRA_ARGS})
     endif()
 
-    # pass stuff to parent scope
     Propagate(${package}_ADDED)
     Propagate(${package}_SOURCE_DIR)
     Propagate(${package}_BINARY_DIR)
     Propagate(CMAKE_PREFIX_PATH)
 endfunction()
 
-# Internal function
 function(AddPackage)
     set(EXTRA_ARGS "")
 
@@ -739,6 +669,7 @@ function(AddPackage)
 
         REPO
         VERSION
+        TAG
         ARTIFACT
 
         HASH
@@ -776,13 +707,17 @@ function(AddPackage)
     option(${PKG_ARGS_NAME}_FORCE_BUNDLED
         "Force the bundled package for ${PKG_ARGS_NAME}")
 
-    # URL parsing
     if (NOT DEFINED PKG_ARGS_URL)
+        if (DEFINED PKG_ARGS_TAG)
+            set(pkg_tag ${PKG_ARGS_TAG})
+        else()
+            set(pkg_tag ${PKG_ARGS_VERSION})
+        endif()
         get_package_url(URL_OUT "PKG_ARGS_URL"
             GIT_URL_OUT "pkg_git_url"
             GIT_HOST "${PKG_ARGS_GIT_HOST}"
             REPO "${PKG_ARGS_REPO}"
-            VERSION "${PKG_ARGS_VERSION}"
+            VERSION "${pkg_tag}"
             ARTIFACT "${PKG_ARGS_ARTIFACT}"
             PACKAGE "${PKG_ARGS_NAME}")
     else()
@@ -795,14 +730,6 @@ function(AddPackage)
         cpm_utils_message(FATAL_ERROR "${PKG_ARGS_NAME}: No hash defined")
     endif()
 
-    #[[
-        Precedence:
-        - FORCE_BUNDLED_PACKAGE (caller override)
-        - package_FORCE_SYSTEM, package_FORCE_BUNDLED (user option)
-        - CPMUTIL_FORCE_SYSTEM, CPMUTIL_FORCE_BUNDLED (global option)
-        - BUNDLED_PACKAGE (json default)
-        - default to allow system
-    ]]
     if(PKG_ARGS_FORCE_BUNDLED_PACKAGE)
         set(use_system OFF)
     elseif(${PKG_ARGS_NAME}_FORCE_SYSTEM)
@@ -826,7 +753,6 @@ function(AddPackage)
         set(use_system ON)
     endif()
 
-    # find_package nonsense
     if(use_system)
         set(find_args ${PKG_ARGS_NAME})
         if(DEFINED PKG_ARGS_MIN_VERSION)
@@ -855,15 +781,6 @@ function(AddPackage)
 
             CPMRegisterPackage(${PKG_ARGS_NAME} "${sys_ver}")
 
-            # Say so when the system package is not the version cpmfile.json
-            # pins. The dependency dialog prints this string, so a build that
-            # substituted a distribution package -- which is what Nix does for
-            # most dependencies now -- shows what actually got linked next to
-            # what the manifest asked for.
-            #
-            # No semicolons: these land in GLOBAL properties, where ';' is the
-            # list separator, and one would split the entry in two and desync
-            # the arrays GenerateDepHashes.cmake emits.
             if(NOT "${sys_ver}" STREQUAL "${PKG_ARGS_VERSION}")
                 set(sys_label "${sys_ver} (system, manifest ${PKG_ARGS_VERSION})")
             else()
@@ -887,7 +804,6 @@ function(AddPackage)
         endif()
     endif()
 
-    # extra options
     if (PKG_ARGS_OPTIONS)
         list(APPEND EXTRA_ARGS OPTIONS "${PKG_ARGS_OPTIONS}")
     endif()
@@ -903,7 +819,6 @@ function(AddPackage)
     cpm_utils_message(STATUS
         "Using bundled package ${PKG_ARGS_NAME}@${PKG_ARGS_VERSION}")
 
-    # Download/extract package
     if (${PKG_ARGS_NAME}_CUSTOM_DIR STREQUAL "")
         if (DEFINED PKG_ARGS_CUSTOM_KEY)
             set(key ${PKG_ARGS_CUSTOM_KEY})
@@ -911,7 +826,6 @@ function(AddPackage)
             set(key ${PKG_ARGS_VERSION})
         endif()
 
-        # cache path
         get_cache_path(${PKG_ARGS_NAME} ${key} cache_path)
 
         fetch_package(
@@ -945,16 +859,15 @@ function(AddPackage)
     Propagate(${PKG_ARGS_NAME}_BINARY_DIR)
 
     if (PKG_ARGS_MODULE_PATH)
-        list(PREPEND CMAKE_PREFIX_PATH "${${ARTIFACT_PACKAGE}_SOURCE_DIR}")
+        list(PREPEND CMAKE_PREFIX_PATH "${${PKG_ARGS_NAME}_SOURCE_DIR}")
         Propagate(CMAKE_PREFIX_PATH)
     endif()
 endfunction()
 
-# TODO(crueter): we could do an AddMultiArchPackage, multiplatformpackage?
-# name is the artifact name, package is for find_package override
 function(AddCIPackage)
     set(oneValueArgs
         VERSION
+        ARTIFACT_VERSION
         NAME
         REPO
         PACKAGE
@@ -1004,20 +917,20 @@ function(AddCIPackage)
         set(DISABLED_PLATFORMS ${PKG_ARGS_DISABLED_PLATFORMS})
     endif()
 
-    # this is mildly annoying
-    set(ARTIFACT_VERSION ${PKG_ARGS_VERSION})
+    if (DEFINED PKG_ARGS_ARTIFACT_VERSION)
+        set(ARTIFACT_VERSION ${PKG_ARGS_ARTIFACT_VERSION})
+    else()
+        set(ARTIFACT_VERSION ${PKG_ARGS_VERSION})
+    endif()
     set(ARTIFACT_NAME ${PKG_ARGS_NAME})
     set(ARTIFACT_REPO ${PKG_ARGS_REPO})
     set(ARTIFACT_PACKAGE ${PKG_ARGS_PACKAGE})
 
-    # plat/archname
     if (DEFINED PKG_ARGS_PKGNAME)
         set(pkgname ${PKG_ARGS_PKGNAME})
     else()
-        if (MSVC)
+        if (WIN32)
             set(platname windows)
-        elseif(MINGW)
-            set(platname mingw)
         elseif(ANDROID)
             set(platname android)
         elseif(LINUX)
@@ -1058,32 +971,44 @@ function(AddCIPackage)
             set(EXTRA_ARGS MODULE_PATH)
         endif()
 
-        # download sha512sum file
-        # TODO: CI pkgs
-        set(sha512sum_url
-            "https://${ARTIFACT_GIT_HOST}/${ARTIFACT_REPO}/releases/download/${ARTIFACT_VERSION}/${ARTIFACT}.sha512sum")
-        set(sha512sum_file
-            "${CMAKE_CURRENT_BINARY_DIR}/.cpmutil_${ARTIFACT}_sha512sum")
+        set(ARTIFACT_KEY "${PKG_ARGS_VERSION}-${pkgname}")
+        get_cache_path(${ARTIFACT_PACKAGE} ${ARTIFACT_KEY} artifact_cache_path)
+        set(cached_sha512_file "${artifact_cache_path}/.cpm_archive_sha512")
 
-        file(DOWNLOAD "${sha512sum_url}" "${sha512sum_file}"
-            STATUS sha512sum_status)
-        list(GET sha512sum_status 0 sha512sum_error)
+        if(EXISTS "${cached_sha512_file}")
+            file(READ "${cached_sha512_file}" sha512sum_hash)
+            string(STRIP "${sha512sum_hash}" sha512sum_hash)
+        else()
+            set(sha512sum_url
+                "https://${ARTIFACT_GIT_HOST}/${ARTIFACT_REPO}/releases/download/${PKG_ARGS_VERSION}/${ARTIFACT}.sha512sum")
+            set(sha512sum_file
+                "${CMAKE_CURRENT_BINARY_DIR}/.cpmutil_${ARTIFACT}_sha512sum")
 
-        if(sha512sum_error)
-            message(FATAL_ERROR "[CPMUtil] Failed to download sha512sum "
-                "for ${ARTIFACT_NAME} from ${sha512sum_url}")
+            file(DOWNLOAD "${sha512sum_url}" "${sha512sum_file}"
+                STATUS sha512sum_status)
+            list(GET sha512sum_status 0 sha512sum_error)
+
+            if(sha512sum_error)
+                message(FATAL_ERROR "[CPMUtil] Failed to download sha512sum "
+                    "for ${ARTIFACT_NAME} from ${sha512sum_url}")
+            endif()
+
+            file(READ "${sha512sum_file}" sha512sum_hash)
+            string(STRIP "${sha512sum_hash}" sha512sum_hash)
+            file(REMOVE "${sha512sum_file}")
+
+            if(EXISTS "${artifact_cache_path}/.cpm_patch_key")
+                file(WRITE "${cached_sha512_file}" "${sha512sum_hash}")
+            endif()
         endif()
-
-        file(READ "${sha512sum_file}" sha512sum_hash)
-        string(STRIP "${sha512sum_hash}" sha512sum_hash)
-        file(REMOVE "${sha512sum_file}")
 
         AddPackage(
             NAME ${ARTIFACT_PACKAGE}
             REPO ${ARTIFACT_REPO}
             VERSION ${ARTIFACT_VERSION}
+            TAG ${PKG_ARGS_VERSION}
             ARTIFACT ${ARTIFACT}
-            CUSTOM_KEY "${ARTIFACT_VERSION}-${pkgname}"
+            CUSTOM_KEY "${ARTIFACT_KEY}"
             HASH ${sha512sum_hash}
             FORCE_BUNDLED_PACKAGE ON
             ${EXTRA_ARGS})
@@ -1097,7 +1022,6 @@ function(AddCIPackage)
     endif()
 endfunction()
 
-# Utility function for Qt
 function(AddQt repo version)
     if (NOT DEFINED repo)
         message(FATAL_ERROR "[CPMUtil] AddQt: repo is required")
@@ -1107,11 +1031,14 @@ function(AddQt repo version)
         message(FATAL_ERROR "[CPMUtil] AddQt: version is required")
     endif()
 
-    # TODO: update Qt
-    if (MSVC)
+    if (ARGC GREATER 2)
+        set(artifact_version ${ARGV2})
+    else()
+        set(artifact_version ${version})
+    endif()
+
+    if (WIN32)
         set(platname windows)
-    elseif(MINGW)
-        set(platname mingw)
     elseif(ANDROID)
         set(platname android)
     elseif(LINUX)
@@ -1148,11 +1075,21 @@ function(AddQt repo version)
         NAME qt
         PACKAGE Qt6
         VERSION ${version}
+        ARTIFACT_VERSION ${artifact_version}
         REPO ${repo}
         DISABLED_PLATFORMS
             android-x86_64 android-aarch64
         MODULE_PATH
         PKGNAME ${pkgname})
+
+    get_cmake_property(_qt_cache_vars CACHE_VARIABLES)
+    foreach(_qt_var IN LISTS _qt_cache_vars)
+        if(_qt_var MATCHES "^Qt6.*_DIR$" OR _qt_var MATCHES "^QT_.*_DIR$" OR
+           _qt_var STREQUAL "QT_TARGET_PATH" OR _qt_var STREQUAL "QT_HOST_PATH")
+            unset(${_qt_var} CACHE)
+            unset(${_qt_var})
+        endif()
+    endforeach()
 
     find_package(Qt6 REQUIRED PATHS ${Qt6_SOURCE_DIR} NO_DEFAULT_PATH)
 

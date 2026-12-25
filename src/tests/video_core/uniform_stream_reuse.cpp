@@ -64,7 +64,33 @@ void CheckBound(const Runtime& runtime, const Memory& memory, u64 address, u32 s
               std::memcmp(bytes.data(), memory.bytes.data() + address, size) == 0,
           "bound uniform data differs from guest memory");
 }
-} // namespace
+}
+
+TEST_CASE("Uniform streaming checks the current mapping during cooldown",
+          "[video_core][uniform_stream]") {
+    struct MappedMemory : Memory {
+        bool contiguous{true};
+        u32 reads{};
+
+        const u8* GetSpan(u64 address, u32 size) const {
+            return contiguous && address + size <= bytes.size() ? bytes.data() + address : nullptr;
+        }
+        void ReadBlockUnsafe(u64 address, void* destination, u32 size) {
+            ++reads;
+            Memory::ReadBlockUnsafe(address, destination, size);
+        }
+    } memory;
+    Runtime runtime;
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+    for (u8 value = 1; value <= 5; ++value) {
+        memory.contiguous = value != 4;
+        memory.bytes[4096] = value;
+        REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 4080, 64));
+        CheckBound(runtime, memory, 4080, 64);
+        REQUIRE(memory.reads == (value < 4 ? 0U : 1U));
+    }
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+}
 
 TEST_CASE("Uniform stream reuse preserves data through mutation and session resets",
           "[video_core]") {
@@ -107,11 +133,13 @@ TEST_CASE("Uniform stream reuse preserves data through mutation and session rese
     bind(4, 17, 0, 4096);
     const auto before = runtime.allocations.size();
     for (auto [stage, slot, size] :
-         {std::array<u32, 3>{5, 0, 64}, {0, 18, 64}, {0, 0, 0}, {0, 0, 4097}}) {
+         {std::array<u32, 3>{5, 0, 64}, {0, 18, 64}, {0, 0, 0}, {0, 0, 32769}}) {
         Check(!BindSmallUniformReusing(runtime, memory, stage, slot, slot, 0, size),
               "invalid uniform range did not use the fallback");
     }
     Check(runtime.allocations.size() == before, "fallback allocated stream memory");
+    Check(BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 4097),
+          "a uniform larger than 4 KiB was rejected");
 
     u32 random = 17;
     for (u32 index = 0; index < 10000; ++index) {

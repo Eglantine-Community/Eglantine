@@ -36,7 +36,6 @@ bool NPadData::GetNpadSystemExtState() const {
 }
 
 Result NPadData::SetSupportedNpadIdType(std::span<const Core::HID::NpadIdType> list) {
-    // Note: Real limit is 11. But array size is 10. N's bug?
     if (list.size() > MaxSupportedNpadIdTypes) {
         return ResultInvalidArraySize;
     }
@@ -154,11 +153,11 @@ bool NPadData::IsNpadStyleIndexSupported(Core::HID::NpadStyleIndex style_index) 
     case Core::HID::NpadStyleIndex::Handheld:
         return bool(style.handheld);
     case Core::HID::NpadStyleIndex::JoyconDual:
-        return bool(style.joycon_dual);
+        return style.SupportsJoyDual();
     case Core::HID::NpadStyleIndex::JoyconLeft:
-        return bool(style.joycon_left);
+        return style.SupportsJoyLeft();
     case Core::HID::NpadStyleIndex::JoyconRight:
-        return bool(style.joycon_right);
+        return style.SupportsJoyRight();
     case Core::HID::NpadStyleIndex::GameCube:
         return bool(style.gamecube);
     case Core::HID::NpadStyleIndex::Pokeball:
@@ -223,4 +222,4 @@ std::size_t NPadData::GetNpadCaptureButtonAssignmentList(
     return out_list.size();
 }
 
-} // namespace Service::HID
+}

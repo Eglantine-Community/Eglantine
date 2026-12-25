@@ -19,7 +19,6 @@ using namespace UpdateChecker;
 
 constexpr std::string_view kPlatform = "windows-x86_64";
 
-// A release shaped like the GitHub API; each file name becomes an asset of the release.
 Common::Net::Release MakeRelease(
     const std::string& tag,
     const std::vector<std::string>& files = {"eglantine-windows-x86_64.zip"},
@@ -56,12 +55,14 @@ std::vector<Common::Net::Release> MakeReleases(const std::vector<std::string>& t
 
 std::string Select(const std::vector<Common::Net::Release>& releases, std::string_view current,
                    Channel channel, std::string_view platform = kPlatform,
-                   std::string_view commit = {}) {
-    const auto update = SelectUpdate(releases, current, commit, channel, platform);
+                   std::string_view commit = {},
+                   std::optional<Version> base = std::nullopt) {
+    const auto update = SelectUpdate(releases, current, commit, channel, platform,
+                                     Common::Net::LinuxPackage::Any, base);
     return update ? update->tag : std::string{};
 }
 
-} // namespace
+}
 
 TEST_CASE("UpdateChecker: tag parsing", "[updater]") {
     for (const char* tag : {"v0.1.0", "v1.20.300", "v0.1.0-rc1", "v0.1.0-rc10"}) {
@@ -179,12 +180,16 @@ TEST_CASE("UpdateChecker: daily channel", "[updater]") {
         CHECK(Select(releases, "daily-20261110", Channel::Daily) == "daily-20261112");
     }
     SECTION("nothing is offered when already newest") {
-        CHECK(Select(releases, "daily-20261112", Channel::Daily) == "");
-        CHECK(Select(releases, "daily-20261201", Channel::Daily) == "");
+        const auto base = ParseTag("v0.1.0");
+        REQUIRE(base);
+        CHECK(Select(releases, "daily-20261112", Channel::Daily, kPlatform, "", base) == "");
+        CHECK(Select(releases, "daily-20261201", Channel::Daily, kPlatform, "", base) == "");
     }
-    SECTION("tagged releases are not daily builds") {
+    SECTION("tagged release candidates are not daily builds") {
         const auto tagged = MakeReleases({"v0.1.0", "v0.2.0-rc1"});
-        CHECK(Select(tagged, "daily-20261105", Channel::Daily) == "");
+        const auto base = ParseTag("v0.0.9");
+        REQUIRE(base);
+        CHECK(Select(tagged, "daily-20261105", Channel::Daily, kPlatform, "", base) == "v0.1.0");
     }
     SECTION("a daily build without the platform asset is skipped") {
         const std::vector<Common::Net::Release> list = {
@@ -193,6 +198,50 @@ TEST_CASE("UpdateChecker: daily channel", "[updater]") {
         };
         CHECK(Select(list, "daily-20261109", Channel::Daily) == "daily-20261110");
         CHECK(Select(list, "daily-20261109", Channel::Daily, "linux-x86_64") == "daily-20261111");
+    }
+}
+
+TEST_CASE("UpdateChecker: nightly channel includes newer stables", "[updater]") {
+    const auto base = ParseTag("v1.0.1");
+    REQUIRE(base);
+
+    SECTION("a newer stable is offered to a nightly build") {
+        const auto releases = MakeReleases({"daily-20261220", "v1.0.1", "v1.1.0"});
+        CHECK(Select(releases, "daily-20261220", Channel::Daily, kPlatform, "", base) == "v1.1.0");
+    }
+    SECTION("a newer daily build takes precedence over a newer stable") {
+        const auto releases = MakeReleases({"daily-20261220", "daily-20261221", "v1.1.0"});
+        CHECK(Select(releases, "daily-20261220", Channel::Daily, kPlatform, "", base) ==
+              "daily-20261221");
+    }
+    SECTION("a newer daily build without the platform asset falls back to the stable") {
+        const std::vector<Common::Net::Release> releases = {
+            MakeRelease("daily-20261221", {"eglantine-linux-x86_64.AppImage"}),
+            MakeRelease("v1.1.0"),
+        };
+        CHECK(Select(releases, "daily-20261220", Channel::Daily, kPlatform, "", base) == "v1.1.0");
+    }
+    SECTION("a stable at or below the nightly build's version is not offered") {
+        const auto releases = MakeReleases({"daily-20261220", "v1.1.0"});
+        const auto current = ParseTag("v1.1.0");
+        const auto newer = ParseTag("v1.2.0");
+        REQUIRE(current);
+        REQUIRE(newer);
+        CHECK(Select(releases, "daily-20261220", Channel::Daily, kPlatform, "", current) == "");
+        CHECK(Select(releases, "daily-20261220", Channel::Daily, kPlatform, "", newer) == "");
+    }
+    SECTION("release candidates are not offered as stable releases") {
+        const auto releases = MakeReleases({"daily-20261220", "v1.1.0-rc1", "v1.2.0-rc1"});
+        CHECK(Select(releases, "daily-20261220", Channel::Daily, kPlatform, "", base) == "");
+    }
+    SECTION("a newer stable without the platform asset is skipped") {
+        const std::vector<Common::Net::Release> releases = {
+            MakeRelease("daily-20261220"),
+            MakeRelease("v1.1.0", {"eglantine-linux-x86_64.AppImage"}),
+        };
+        CHECK(Select(releases, "daily-20261220", Channel::Daily, kPlatform, "", base) == "");
+        CHECK(Select(releases, "daily-20261220", Channel::Daily, "linux-x86_64", "", base) ==
+              "v1.1.0");
     }
 }
 
@@ -225,11 +274,9 @@ TEST_CASE("UpdateChecker: a daily build rebuilt the same day", "[updater]") {
     CHECK(Select(rebuilt, "daily-20261112", Channel::Daily, kPlatform, old_commit) ==
           "daily-20261112");
     CHECK(Select(rebuilt, "daily-20261112", Channel::Daily, kPlatform, new_commit) == "");
-    // Without a known commit on both sides, the same day is not a rebuild.
     CHECK(Select(rebuilt, "daily-20261112", Channel::Daily, kPlatform, "") == "");
     CHECK(Select(MakeReleases({"daily-20261112"}), "daily-20261112", Channel::Daily, kPlatform,
                  old_commit) == "");
-    // A later day still wins over the rebuild.
     const auto both = std::vector{rebuilt[0], MakeRelease("daily-20261113")};
     CHECK(Select(both, "daily-20261112", Channel::Daily, kPlatform, old_commit) ==
           "daily-20261113");
@@ -244,7 +291,11 @@ TEST_CASE("UpdateChecker: ranking", "[updater]") {
     CHECK(RankUpdates(tags, "v0.1.0", "", Channel::ReleaseCandidate) ==
           Ranked{"v0.2.0-rc1", "v0.1.1"});
     CHECK(RankUpdates(tags, "daily-20261110", "", Channel::Daily) ==
-          Ranked{"daily-20261112", "daily-20261111"});
+          Ranked{"daily-20261112", "daily-20261111", "v0.1.1", "v0.1.0"});
+    const auto base = ParseTag("v0.1.0");
+    REQUIRE(base);
+    CHECK(RankUpdates(tags, "daily-20261110", "", Channel::Daily, base) ==
+          Ranked{"daily-20261112", "daily-20261111", "v0.1.1"});
     CHECK(RankUpdates(tags, "v0.1.1", "", Channel::Daily) ==
           Ranked{"daily-20261112", "daily-20261111", "daily-20261110"});
     CHECK(RankUpdates(tags, "branch-foo", "", Channel::Stable).empty());
@@ -255,6 +306,10 @@ TEST_CASE("UpdateChecker: channel switches", "[updater]") {
     CHECK(IsChannelSwitch("v0.1.0-rc1", "daily-20261112"));
     CHECK_FALSE(IsChannelSwitch("v0.1.0", "v0.2.0-rc1"));
     CHECK_FALSE(IsChannelSwitch("daily-20261111", "daily-20261112"));
+    CHECK_FALSE(IsChannelSwitch("daily-20261112", "v0.1.0", Channel::Daily));
+    CHECK(IsChannelSwitch("daily-20261112", "v0.1.0", Channel::Stable));
+    CHECK(IsChannelSwitch("v0.1.0", "daily-20261112", Channel::Daily));
+    CHECK_FALSE(IsChannelSwitch("v0.1.0", "v0.1.1", Channel::Daily));
 }
 
 TEST_CASE("UpdateChecker: platform filtering", "[updater]") {
@@ -336,7 +391,6 @@ TEST_CASE("UpdateChecker: download platform of a variant", "[updater]") {
     CHECK(DownloadPlatform(UpdateVariant::Pgo, "linux-aarch64-pgo") == "linux-aarch64-pgo");
     CHECK(DownloadPlatform(UpdateVariant::Pgo, "").empty());
 
-    // PGO falls back to the standard asset of a release that has no PGO one.
     const auto both = MakeRelease("v1.0.0", {"eglantine-windows-x86_64.zip",
                                              "eglantine-windows-x86_64-pgo.zip"});
     const auto standard = MakeRelease("v1.0.0");

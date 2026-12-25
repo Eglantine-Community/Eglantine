@@ -66,7 +66,7 @@ bool IsSafeId(std::string_view id) {
                c == '-' || c == '_';
     });
 }
-} // Anonymous namespace
+}
 
 std::string NewId() {
     return Common::UUID::MakeRandom().RawString();
@@ -122,14 +122,14 @@ CloudConfig LoadCloudConfig(const fs::path& path) {
         if (provider != item.end() && provider->is_object()) {
             link.provider = ProviderFromJson(*provider);
         } else {
-            // Older links only kept a folder.
+
             link.provider.kind = ProviderKind::Folder;
             link.provider.path = PathToUtf8(link.root);
         }
         if (link.provider.path.empty()) {
             link.provider.path = PathToUtf8(link.root);
         }
-        // Network providers have no local folder, but they always have a host or a path.
+
         if (!IsSafeId(link.profile_id) ||
             (link.root.empty() && link.provider.path.empty() && link.provider.url.empty())) {
             continue;
@@ -193,4 +193,4 @@ bool SaveCloudConfig(const fs::path& path, const CloudConfig& config) {
         path, std::span<const u8>{reinterpret_cast<const u8*>(text.data()), text.size()});
 }
 
-} // namespace Core::Cloud
+}

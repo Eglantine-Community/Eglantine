@@ -3,7 +3,10 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <cstring>
+#include <thread>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -14,7 +17,6 @@ namespace {
 using Vulkan::Nvn::CommandStream;
 namespace vk = Vulkan::vk;
 
-// The callback may run on the Vulkan worker. Record the sequence for checks on the producer.
 struct Order {
     std::atomic<u32> seen{};
     std::atomic<bool> mismatch{};
@@ -52,6 +54,38 @@ struct Order {
         Check(cmd, deps->pImageMemoryBarriers[0].subresourceRange.layerCount);
     }
 };
+
+TEST_CASE("NVN command stream packs mixed template sections before returning", "[nvn][nvn-encode]") {
+    struct Payload {
+        VkDescriptorBufferInfo buffer;
+        VkDescriptorImageInfo image;
+        VkBufferView view;
+        static void VKAPI_CALL Push(VkCommandBuffer cmd, VkDescriptorUpdateTemplate,
+                                    VkPipelineLayout, u32, const void* data) {
+            std::memcpy(reinterpret_cast<Payload*>(cmd), data, sizeof(Payload));
+        }
+    };
+    Payload result{};
+    const auto raw = reinterpret_cast<VkCommandBuffer>(&result);
+    vk::DeviceDispatch direct{};
+    direct.vkCmdPushDescriptorSetWithTemplateKHR = Payload::Push;
+    VkDescriptorBufferInfo buffer{.offset = 321, .range = 16};
+    VkDescriptorImageInfo image{.imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    VkBufferView view = reinterpret_cast<VkBufferView>(&result);
+    REQUIRE_FALSE(CommandStream::QueueTemplate(direct, raw, {}, {}, {&buffer, 1}, {}, {}));
+    CommandStream stream{direct};
+    REQUIRE_FALSE(CommandStream::QueueTemplate(direct, raw, {}, {}, {}, {}, {}));
+    REQUIRE_FALSE(CommandStream::QueueTemplate(CommandStream::Dispatch(direct), raw, {}, {},
+                                               {&buffer, 1}, {}, {}));
+    REQUIRE(CommandStream::QueueTemplate(direct, raw, {}, {}, {&buffer, 1}, {&image, 1}, {&view, 1}));
+    buffer = {};
+    image = {};
+    view = {};
+    CommandStream::Drain();
+    CHECK(result.buffer.offset == 321);
+    CHECK(result.image.imageLayout == VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(result.view != VK_NULL_HANDLE);
+}
 
 TEST_CASE("NVN command stream owns payloads and drains before direct calls", "[nvn][nvn-encode]") {
     Order order;
@@ -114,7 +148,6 @@ TEST_CASE("NVN command stream owns payloads and drains before direct calls", "[n
             image = {};
         }
 
-        // A raw call with no known descriptor data size must join the earlier commands.
         const u32 value = next++;
         cmd.PushDescriptorSetWithTemplateKHR({}, {}, 0, &value);
         REQUIRE(order.seen.load() == next);
@@ -125,4 +158,65 @@ TEST_CASE("NVN command stream owns payloads and drains before direct calls", "[n
     CHECK(&CommandStream::Dispatch(direct) == &direct);
 }
 
-} // namespace
+TEST_CASE("NVN command stream runs deferred calls in recording order", "[nvn][nvn-encode]") {
+    Order order;
+    const auto raw = reinterpret_cast<VkCommandBuffer>(&order);
+    const auto step = [](void* target, void* value) {
+        Order::Check(static_cast<VkCommandBuffer>(target),
+                     static_cast<u32>(reinterpret_cast<uintptr_t>(value)));
+    };
+    const auto defer = [&](u32 value) {
+        CommandStream::Defer(step, raw, reinterpret_cast<void*>(static_cast<uintptr_t>(value)));
+    };
+    vk::DeviceDispatch direct{};
+    direct.vkCmdDraw = Order::Draw;
+    u32 next = 0;
+    CHECK_FALSE(CommandStream::Active());
+    defer(next++);
+    CHECK(order.seen.load() == next);
+    CommandStream::Kick();
+    {
+        CommandStream stream{direct};
+        REQUIRE(CommandStream::Active());
+        const vk::CommandBuffer cmd{raw, CommandStream::Dispatch(direct)};
+        for (u32 i = 0; i < 4096; ++i) {
+            cmd.Draw(next++, 1, 0, 0);
+            defer(next++);
+            if (i % 7 == 0) {
+                CommandStream::Kick();
+                CommandStream::Kick();
+            }
+        }
+        CommandStream::Kick();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+        while (order.seen.load() != next && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+        CHECK(order.seen.load() == next);
+        defer(next++);
+    }
+    CHECK(order.seen.load() == next);
+    CHECK_FALSE(order.mismatch.load());
+}
+
+TEST_CASE("NVN command stream runs a kicked call on the encoder thread", "[nvn][nvn-encode]") {
+    struct Ran {
+        std::atomic<bool> done{};
+        std::thread::id thread;
+    } ran;
+    const vk::DeviceDispatch direct{};
+    CommandStream stream{direct};
+    CommandStream::Defer(
+        [](void* target, void*) {
+            auto& out = *static_cast<Ran*>(target);
+            out.thread = std::this_thread::get_id();
+            out.done = true;
+        },
+        &ran, nullptr);
+    CommandStream::Kick();
+    CommandStream::Drain();
+    REQUIRE(ran.done.load());
+    CHECK(ran.thread != std::this_thread::get_id());
+}
+
+}

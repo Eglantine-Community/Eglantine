@@ -10,7 +10,7 @@ constexpr u16 FtpPort = 21;
 constexpr u16 SftpPort = 22;
 constexpr u16 WebdavPort = 80;
 constexpr u16 SmbPort = 445;
-} // Anonymous namespace
+}
 
 const char* ToString(ProviderKind kind) {
     switch (kind) {
@@ -124,4 +124,4 @@ u16 ProviderConfig::EffectivePort() const {
     return port != 0 ? port : DefaultPort(kind);
 }
 
-} // namespace Core::Cloud
+}

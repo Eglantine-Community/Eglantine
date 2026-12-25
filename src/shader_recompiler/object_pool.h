@@ -9,6 +9,7 @@
 #include <memory>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace Shader {
 
@@ -23,7 +24,11 @@ public:
     template <typename... Args>
         requires std::is_constructible_v<T, Args...>
     [[nodiscard]] T* Create(Args&&... args) {
-        return std::construct_at(Memory(), std::forward<Args>(args)...);
+        Chunk& chunk{FreeChunk()};
+        T* const object{std::construct_at(std::addressof(chunk.storage[chunk.used_objects].object),
+                                          std::forward<Args>(args)...)};
+        ++chunk.used_objects;
+        return object;
     }
 
     void ReleaseContents() {
@@ -32,7 +37,6 @@ public:
         }
         Chunk& root{chunks.front()};
         if (root.used_objects == root.num_objects) {
-            // Root chunk has been filled, squash allocations into it
             const size_t total_objects{root.num_objects + new_chunk_size * (chunks.size() - 1)};
             chunks.clear();
             chunks.emplace_back(total_objects);
@@ -78,9 +82,6 @@ private:
             Release();
         }
 
-        // Destroys the objects themselves: Storage's destructor is empty on purpose (the union
-        // also holds unused slots), so destroying the Storage elements would skip T's
-        // destructor and leak what the objects own (e.g. an IR::Inst's phi operand list).
         void Release() {
             for (size_t index = 0; index < used_objects; ++index) {
                 std::destroy_at(&storage[index].object);
@@ -93,17 +94,11 @@ private:
         std::unique_ptr<Storage[]> storage;
     };
 
-    [[nodiscard]] T* Memory() {
-        Chunk* const chunk{FreeChunk()};
-        return &chunk->storage[chunk->used_objects++].object;
-    }
-
-    [[nodiscard]] Chunk* FreeChunk() {
-        if (node->used_objects != node->num_objects) {
-            return node;
+    [[nodiscard]] Chunk& FreeChunk() {
+        if (node->used_objects == node->num_objects) {
+            node = &chunks.emplace_back(new_chunk_size);
         }
-        node = &chunks.emplace_back(new_chunk_size);
-        return node;
+        return *node;
     }
 
     Chunk* node{};
@@ -111,4 +106,4 @@ private:
     size_t new_chunk_size{};
 };
 
-} // namespace Shader
+}

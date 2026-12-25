@@ -13,6 +13,7 @@
 #include "common/scratch_buffer.h"
 
 namespace Tegra {
+struct SaveStateAccess;
 class MemoryManager;
 }
 
@@ -61,11 +62,16 @@ struct Registers {
 };
 
 class State {
+    friend struct ::Tegra::SaveStateAccess;
+
 public:
     explicit State(MemoryManager& memory_manager_, Registers& regs_);
     ~State();
 
     void SetNativePartialTransfers(bool enabled) { native_partial = enabled; }
+    [[nodiscard]] bool CanFastLinearBatch() const noexcept {
+        return native_partial && is_linear && regs.line_count == 1;
+    }
     void ProcessExec(bool is_linear_);
     void ProcessData(u32 data, bool is_last_call);
     void ProcessData(const u32* data, size_t num_data);
@@ -75,7 +81,6 @@ public:
                write_offset <= copy_size && words <= (copy_size - write_offset) / sizeof(u32);
     }
 
-    /// Binds a rasterizer to this engine.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
     GPUVAddr ExecTargetAddress() const {
@@ -101,4 +106,4 @@ private:
     VideoCore::RasterizerInterface* rasterizer = nullptr;
 };
 
-} // namespace Tegra::Engines::Upload
+}

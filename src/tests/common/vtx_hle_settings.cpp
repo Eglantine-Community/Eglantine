@@ -16,13 +16,12 @@ using Settings::GraphicsPath;
 constexpr PathQuery Global(GraphicsPath selected) {
     return {.selected = selected};
 }
-} // namespace
+}
 
 TEST_CASE("VTX-HLE settings: every listed key is a real, unique setting", "[settings][vtxhle]") {
     std::set<std::string_view> seen;
     for (const Entry& entry : Unapplied()) {
         INFO(entry.key);
-        // A typo would leave the setting enabled with nobody noticing.
         REQUIRE(Settings::values.linkage.by_key.contains(std::string{entry.key}));
         REQUIRE(seen.insert(entry.key).second);
         REQUIRE(Find(entry.key) == &entry);
@@ -47,8 +46,6 @@ TEST_CASE("VTX-HLE settings: the list holds the emulated GPU's own settings", "[
 
 TEST_CASE("VTX-HLE settings: settings with a reader on the HLE path are never listed",
           "[settings][vtxhle]") {
-    // Each has a reader the VTX-HLE path reaches (see the comment in vtx_hle_settings.cpp), so
-    // greying it would hide a setting that still does something.
     for (const std::string_view key : {"async_presentation",
                                        "frame_pacing_mode",
                                        "force_max_clock",
@@ -62,6 +59,16 @@ TEST_CASE("VTX-HLE settings: settings with a reader on the HLE path are never li
                                        "vram_usage_mode",
                                        "use_docked_mode",
                                        "scaling_filter",
+                                       "anti_aliasing",
+                                       "post_shader_enabled",
+                                       "post_shader_chain",
+                                       "frame_gen",
+                                       "frame_gen_type",
+                                       "frame_gen_multiplier",
+                                       "frame_gen_target_rate",
+                                       "frame_gen_flow_scale",
+                                       "frame_gen_flow_scale_auto",
+                                       "frame_gen_queue_target",
                                        "fsr_sharpening_slider",
                                        "use_vsync",
                                        "max_anisotropy",
@@ -78,16 +85,10 @@ TEST_CASE("VTX-HLE settings: settings with a reader on the HLE path are never li
     }
 }
 
-TEST_CASE("VTX-HLE settings: presentation passes and frame generation are not applied yet",
-          "[settings][vtxhle]") {
-    // The replay presents with its plain blit in Eglantine (nvn_settings_notice.h).
-    for (const std::string_view key : {"anti_aliasing", "post_shader_enabled", "post_shader_chain",
-                                       "frame_gen", "frame_gen_type"}) {
-        INFO(key);
-        const Entry* const entry = Find(key);
-        REQUIRE(entry != nullptr);
-        REQUIRE(entry->reason == Reason::NotYetSupported);
-    }
+TEST_CASE("VTX-HLE settings: the optical flow dump is not applied yet", "[settings][vtxhle]") {
+    const Entry* const entry = Find("frame_gen_dump_flow");
+    REQUIRE(entry != nullptr);
+    REQUIRE(entry->reason == Reason::NotYetSupported);
 }
 
 TEST_CASE("VTX-HLE path: the global page follows the selected path", "[settings][vtxhle]") {
@@ -115,14 +116,13 @@ TEST_CASE("VTX-HLE path: EDEN_NX2_NVN_HLE overrides the selection like the game 
     query.environment = "1";
     REQUIRE(IsActive(query));
     query.environment = "";
-    REQUIRE(IsActive(query)); // anything but "0" turns the HLE on
+    REQUIRE(IsActive(query));
     query = Global(GraphicsPath::Hle);
     query.environment = "0";
     REQUIRE_FALSE(IsActive(query));
 }
 
 TEST_CASE("VTX-HLE path: a running game's actual path beats the selection", "[settings][vtxhle]") {
-    // The dropdown only applies at the next start.
     PathQuery query = Global(GraphicsPath::Emulated);
     query.game_running = true;
     query.running_hle = true;
@@ -130,10 +130,10 @@ TEST_CASE("VTX-HLE path: a running game's actual path beats the selection", "[se
 
     query = Global(GraphicsPath::Hle);
     query.game_running = true;
-    query.running_hle = false; // a Switch 1 game, or the device could not run the replay
+    query.running_hle = false;
     REQUIRE_FALSE(IsActive(query));
 
-    query.vulkan = false; // the page's API choice does not move a running game either
+    query.vulkan = false;
     query.running_hle = true;
     REQUIRE(IsActive(query));
 }

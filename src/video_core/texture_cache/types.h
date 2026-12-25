@@ -27,11 +27,8 @@ using ImageAllocId = Common::SlotId;
 using SamplerId = Common::SlotId;
 using FramebufferId = Common::SlotId;
 
-/// Fake image ID for null image views
 constexpr ImageId NULL_IMAGE_ID{0};
-/// Image view ID for null descriptors
 constexpr ImageViewId NULL_IMAGE_VIEW_ID{0};
-/// Sampler ID for bugged sampler ids
 constexpr SamplerId NULL_SAMPLER_ID{0};
 
 enum class ImageType : u32 {
@@ -62,6 +59,7 @@ enum class RelaxedOptions : u32 {
     ForceBrokenViews = 1 << 3,
     SingleLayerStride = 1 << 4,
     RenderTarget = 1 << 5,
+    RequireBlockLayout = 1 << 6,
 };
 DECLARE_ENUM_FLAG_OPERATORS(RelaxedOptions)
 
@@ -137,7 +135,6 @@ struct ImageCopy {
     Extent3D extent;
 };
 
-/// A rectangle of one mip level and array layer, in texels.
 struct LevelRect {
     s32 level;
     u32 x;
@@ -157,6 +154,12 @@ struct BufferImageCopy {
     Extent3D image_extent;
 };
 
+struct DownloadedRows {
+    size_t row_bytes;
+    size_t pitch;
+    size_t count;
+};
+
 struct BufferCopy {
     u64 src_offset;
     u64 dst_offset;
@@ -170,4 +173,4 @@ struct SwizzleParameters {
     s32 level;
 };
 
-} // namespace VideoCommon
+}

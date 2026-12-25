@@ -41,7 +41,7 @@ public:
 fs::path ConfigPath(const TempDirectory& directory) {
     return directory.path / "cloud" / "profiles.json";
 }
-} // Anonymous namespace
+}
 
 TEST_CASE("The first run makes a device id and keeps it", "[cloud][profiles]") {
     const TempDirectory directory;
@@ -84,7 +84,7 @@ TEST_CASE("Creating a cloud folder writes its profile", "[cloud][profiles]") {
     CHECK(profile.account_uuid == link.account_uuid);
     CHECK(profile.creator_device_id == manager.DeviceId());
 
-    // The link survives a restart.
+
     Manager reloaded{ConfigPath(directory)};
     REQUIRE(reloaded.Load());
     REQUIRE(reloaded.Config().profiles.size() == 1);
@@ -97,7 +97,7 @@ TEST_CASE("Joining a friend's cloud folder uses their account id", "[cloud][prof
     const fs::path root = directory.path / "friend";
     fs::create_directories(root);
 
-    // Written by the friend's PC.
+
     Profile theirs{};
     theirs.profile_id = "0123456789abcdef0123456789abcdef";
     theirs.name = "Zelda";
@@ -122,13 +122,13 @@ TEST_CASE("Joining a friend's cloud folder uses their account id", "[cloud][prof
     CHECK(link.account_uuid == theirs.account_uuid);
     CHECK(link.name == "Zelda");
 
-    // Picking the same folder again is a no-op, not an error.
+
     CloudProfileLink again{};
     REQUIRE(manager.AddProfile(root, false, {}, again));
     CHECK(again.profile_id == theirs.profile_id);
     CHECK(manager.Config().profiles.size() == 1);
 
-    // The same folder under another path spelling is the same folder.
+
     CloudProfileLink third{};
     REQUIRE(manager.AddProfile(root / ".", false, {}, third));
     CHECK(manager.Config().profiles.size() == 1);
@@ -145,7 +145,7 @@ TEST_CASE("A folder cannot hold two linked profiles", "[cloud][profiles]") {
     CloudProfileLink first{};
     REQUIRE(manager.AddProfile(root, true, "Chaos", first));
 
-    // Someone replaces the profile in that folder with a different one.
+
     Profile other{};
     other.profile_id = "1111111111111111111111111111aaaa";
     other.name = "Other";

@@ -30,7 +30,9 @@ constexpr inline SystemArchiveDescriptor GetSystemArchive(u64 title_id) {
     switch (title_id) {
     case 0x0100000000000800: return {"CertStore", nullptr};
     case 0x0100000000000801: return {"ErrorMessage", nullptr};
-    case 0x0100000000000802: return {"MiiModel", &MiiModel};
+    case 0x0100000000000802:
+    case 0x0400000000000802:
+    case 0x0400000000000849: return {"MiiModel", &MiiModel};
     case 0x0100000000000803: return {"BrowserDll", nullptr};
     case 0x0100000000000804: return {"Help", nullptr};
     case 0x0100000000000805: return {"SharedFont", nullptr};
@@ -83,10 +85,6 @@ constexpr inline SystemArchiveDescriptor GetSystemArchive(u64 title_id) {
 VirtualFile SynthesizeSystemArchive(const u64 title_id) {
     auto const desc = GetSystemArchive(title_id);
     if (desc.name == nullptr) {
-        // Not a system archive Eden knows (fmt throws on a null string, ending the process).
-        // Switch 2 system data is not installed with Switch 1 firmware, and titles
-        // abort when it cannot be mounted (Nintendo Switch Sports Resort, 0400000000000849):
-        // serve an empty archive. EDEN_NX2_EMPTY_SYSTEM_DATA=0 fails the request instead.
         static const bool empty_nx2 = [] {
             const char* setting = std::getenv("EDEN_NX2_EMPTY_SYSTEM_DATA");
             return setting == nullptr || setting[0] != '0';
@@ -109,4 +107,4 @@ VirtualFile SynthesizeSystemArchive(const u64 title_id) {
     }
     return nullptr;
 }
-} // namespace FileSys::SystemArchive
+}

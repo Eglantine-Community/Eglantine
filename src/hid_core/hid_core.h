@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -20,7 +21,7 @@ namespace Core::HID {
 class EmulatedConsole;
 class EmulatedController;
 class EmulatedDevices;
-} // namespace Core::HID
+}
 
 namespace Core::HID {
 
@@ -47,37 +48,29 @@ public:
     void SetSupportedStyleTag(NpadStyleTag style_tag);
     NpadStyleTag GetSupportedStyleTag() const;
 
-    /// Counts the connected players from P1-P8
     s8 GetPlayerCount() const;
 
-    /// Returns the first connected npad id
     NpadIdType GetFirstNpadId() const;
 
-    /// Returns the first disconnected npad id
     NpadIdType GetFirstDisconnectedNpadId() const;
 
-    /// Sets the npad id of the last active controller
     void SetLastActiveController(NpadIdType npad_id);
 
-    /// Returns the npad id of the last controller that pushed a button
     NpadIdType GetLastActiveController() const;
 
-    /// Sets all emulated controllers into configuring mode.
+    void SetNmouseInUse(bool in_use);
+    bool IsNmouseInUse() const;
+
     void EnableAllControllerConfiguration();
 
-    /// Sets all emulated controllers into normal mode.
     void DisableAllControllerConfiguration();
 
-    /// Reloads all input devices from settings
     void ReloadInputDevices();
 
-    /// Applies the mappings from settings to these players, keeping connected controllers connected
     void ReloadInputMappings(const std::vector<std::size_t>& player_indices);
 
-    /// Removes all callbacks from input common
     void UnloadInputDevices();
 
-    /// Number of emulated controllers
     static constexpr std::size_t available_controllers{10};
 
     std::unique_ptr<EmulatedController> player_1;
@@ -95,6 +88,7 @@ public:
     Kernel::KernelCore& kernel;
     NpadStyleTag supported_style_tag{NpadStyleSet::All};
     NpadIdType last_active_controller{NpadIdType::Handheld};
+    std::atomic<bool> nmouse_in_use{false};
 };
 
-} // namespace Core::HID
+}

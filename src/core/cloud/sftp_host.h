@@ -12,16 +12,16 @@
 
 namespace Core::Cloud {
 
-/// A folder on an SFTP server, reached with libssh2.
-///
-/// Host keys are remembered on first connect (trust on first use) in the file passed to Connect;
-/// a later key that does not match is refused instead of being silently accepted.
+
+
+
+
 class SftpHost final : public Host {
 public:
     ~SftpHost() override;
 
-    /// Connects and authenticates. `base` is the remote folder the profile lives in; empty means
-    /// the login's home directory.
+
+
     [[nodiscard]] static std::unique_ptr<SftpHost> Connect(
         const ProviderConfig& config, const std::filesystem::path& known_hosts, std::string& error);
 
@@ -49,4 +49,4 @@ private:
     std::string base;
 };
 
-} // namespace Core::Cloud
+}

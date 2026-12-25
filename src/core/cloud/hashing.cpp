@@ -31,7 +31,7 @@ using Ctx = std::unique_ptr<EVP_MD_CTX, CtxDeleter>;
     unsigned int length = 0;
     return EVP_DigestFinal_ex(ctx, out.data(), &length) == 1 && length == out.size();
 }
-} // Anonymous namespace
+}
 
 Digest HashBytes(std::span<const u8> data) {
     Digest out{};
@@ -96,4 +96,4 @@ std::string DigestToString(const Digest& digest) {
     return out;
 }
 
-} // namespace Core::Cloud
+}

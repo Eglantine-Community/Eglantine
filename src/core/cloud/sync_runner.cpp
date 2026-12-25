@@ -40,7 +40,7 @@ Status PushLocal(const SyncTarget& target, LocalHost& local, const CloudManifest
     result.message = "uploaded";
     return Status::Ok();
 }
-} // Anonymous namespace
+}
 
 Status RunSync(const SyncTarget& target, const fs::path& backup_root, SyncResult& result) {
     std::error_code ec;
@@ -74,7 +74,7 @@ Status RunSync(const SyncTarget& target, const fs::path& backup_root, SyncResult
     }
 
     if (target.closing && decision == Decision::Pull && target.bias == SyncBias::Normal) {
-        // The session just ended here; never replace it with the cloud copy without asking.
+
         decision = cloud.exists && !SameFiles(files, cloud.manifest.files) ? Decision::Conflict
                                                                          : Decision::UpToDate;
     }
@@ -110,7 +110,7 @@ Status RunSync(const SyncTarget& target, const fs::path& backup_root, SyncResult
         return PushLocal(target, local, cloud, files, result);
     }
 
-    // Keep the session that is only on this PC before the cloud copy lands.
+
     const fs::path backup =
         backup_root / FormatTitleId(target.title_id) /
         std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
@@ -125,4 +125,4 @@ Status RunSync(const SyncTarget& target, const fs::path& backup_root, SyncResult
     return Status::Ok();
 }
 
-} // namespace Core::Cloud
+}

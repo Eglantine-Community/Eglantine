@@ -4,28 +4,36 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPDX-FileCopyrightText: 2016 Citra Emulator Project
+// SPDX-FileCopyrightText: Copyright 2016 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "yuzu/configuration/configure_profile_manager.h"
+
 #include <algorithm>
-#include <functional>
 #include <iterator>
-#include <QColorDialog>
-#include <QDialog>
+#include <utility>
+#include <vector>
+
+#include <QAction>
 #include <QDialogButtonBox>
-#include <QFileDialog>
-#include <QGraphicsItem>
-#include <QHeaderView>
-#include <QListWidget>
+#include <QGraphicsScene>
+#include <QGraphicsView>
+#include <QHash>
+#include <QHBoxLayout>
+#include <QImage>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
-#include <QStandardItemModel>
-#include <QTreeView>
-#include <qnamespace.h>
-#include <qtreeview.h>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QPixmap>
+#include <QQmlEngine>
+#include <QQuickImageProvider>
+#include <QQuickWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QVariantMap>
 
-#include "common/assert.h"
-#include "qt_common/config/uisettings.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -35,18 +43,43 @@
 #include "core/constants.h"
 #include "core/core.h"
 #include "core/hle/service/acc/profile_manager.h"
-#include "core/hle/service/filesystem/filesystem.h"
-#include "ui_configure_profile_manager.h"
-#include "yuzu/configuration/configure_profile_manager.h"
+#include "qt_common/config/uisettings.h"
 #include "yuzu/configuration/profile_images.h"
 #include "yuzu/configuration/profile_utils.h"
-#include "yuzu/util/limitable_input_dialog.h"
+
+class ProfileAvatarProvider final : public QQuickImageProvider {
+public:
+    ProfileAvatarProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
+
+    void SetImage(const QString& id, const QPixmap& pixmap) {
+        QMutexLocker locker(&mutex_);
+        images_.insert(id, pixmap.toImage());
+    }
+
+    QImage requestImage(const QString& id, QSize* size, const QSize& requestedSize) override {
+        QImage image;
+        {
+            QMutexLocker locker(&mutex_);
+            image = images_.value(id);
+        }
+        if (image.isNull()) {
+            return image;
+        }
+        if (size != nullptr) {
+            *size = image.size();
+        }
+        if (requestedSize.isValid() && !requestedSize.isEmpty()) {
+            image = image.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        return image;
+    }
+
+private:
+    QMutex mutex_;
+    QHash<QString, QImage> images_;
+};
 
 namespace {
-
-QString GetImagePath(const Common::UUID& uuid) {
-    return ProfileImages::Path(uuid);
-}
 
 QString GetAccountUsername(const Service::Account::ProfileManager& manager, Common::UUID uuid) {
     Service::Account::ProfileBase profile{};
@@ -59,15 +92,8 @@ QString GetAccountUsername(const Service::Account::ProfileManager& manager, Comm
     return QString::fromStdString(text);
 }
 
-QString FormatUserEntryText(const QString& username, Common::UUID uuid) {
-    return ConfigureProfileManager::tr("%1\n%2",
-                                       "%1 is the profile username, %2 is the formatted UUID (e.g. "
-                                       "00112233-4455-6677-8899-AABBCCDDEEFF))")
-        .arg(username, QString::fromStdString(uuid.FormattedString()));
-}
-
 QPixmap GetIcon(const Common::UUID& uuid) {
-    QPixmap icon{GetImagePath(uuid)};
+    QPixmap icon{ProfileImages::Path(uuid)};
 
     if (!icon) {
         icon.fill(Qt::black);
@@ -78,46 +104,15 @@ QPixmap GetIcon(const Common::UUID& uuid) {
     return icon.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
 
-} // Anonymous namespace
+}
 
 ConfigureProfileManager::ConfigureProfileManager(Core::System& system_, QWidget* parent)
-    : QWidget(parent), ui{std::make_unique<Ui::ConfigureProfileManager>()},
-      profile_manager{system_.GetProfileManager()}, system{system_} {
-    ui->setupUi(this);
+    : QmlTab(nullptr, parent), profile_manager{system_.GetProfileManager()}, system{system_} {
+    setAccessibleName(tr("Profiles"));
 
-    tree_view = ui->profile_list;
-    item_model = new QStandardItemModel(tree_view);
-    item_model->insertColumns(0, 1);
-    tree_view->setModel(item_model);
-    tree_view->setRootIsDecorated(false);
-    tree_view->header()->setStretchLastSection(true);
-    tree_view->setSelectionMode(QHeaderView::SingleSelection);
-    tree_view->setSelectionBehavior(QHeaderView::SelectRows);
-    tree_view->setVerticalScrollMode(QHeaderView::ScrollPerPixel);
-    tree_view->setHorizontalScrollMode(QHeaderView::ScrollPerPixel);
-    tree_view->setSortingEnabled(true);
-    tree_view->setEditTriggers(QHeaderView::NoEditTriggers);
-    tree_view->setUniformRowHeights(true);
-    tree_view->setIconSize({64, 64});
-    tree_view->setContextMenuPolicy(Qt::CustomContextMenu);
-
-    // We must register all custom types with the Qt Automoc system so that we are able to use it
-    // with signals/slots. In this case, QList falls under the umbrells of custom types.
-    qRegisterMetaType<QList<QStandardItem*>>("QList<QStandardItem*>");
-
-    connect(tree_view, &QTreeView::customContextMenuRequested, this,
-            &ConfigureProfileManager::showContextMenu);
-
-    connect(tree_view, &QTreeView::clicked, this, &ConfigureProfileManager::SelectUser);
-
-    connect(ui->pm_add, &QPushButton::clicked, this, &ConfigureProfileManager::AddUser);
-
-    confirm_dialog = new ConfigureProfileManagerDeleteDialog(this);
-    connect(confirm_dialog, &ConfigureProfileManagerDeleteDialog::deleteUser, this,
-            &ConfigureProfileManager::DeleteUser);
-
-    scene = new QGraphicsScene;
-    ui->current_user_icon->setScene(scene);
+    auto* provider = new ProfileAvatarProvider();
+    View()->engine()->addImageProvider(QStringLiteral("profiles"), provider);
+    avatar_provider_ = provider;
 
     cloud = std::make_unique<Core::Cloud::Manager>(
         Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "cloud" / "profiles.json");
@@ -125,76 +120,147 @@ ConfigureProfileManager::ConfigureProfileManager(Core::System& system_, QWidget*
         LOG_WARNING(Frontend, "cloud: cannot load links: {}", loaded.message);
     }
 
-    ui->pm_show_picker->setChecked(UISettings::values.show_profile_picker.GetValue());
-    connect(ui->pm_show_picker, &QCheckBox::toggled, this, [](bool checked) {
-        UISettings::values.show_profile_picker = checked;
-    });
+    confirm_dialog_ = new ConfigureProfileManagerDeleteDialog(this);
+    connect(confirm_dialog_, &ConfigureProfileManagerDeleteDialog::deleteUser, this,
+            &ConfigureProfileManager::DeleteUser);
 
-    RetranslateUI();
     SetConfiguration();
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureProfileManager.qml")));
 }
 
 ConfigureProfileManager::~ConfigureProfileManager() = default;
 
-void ConfigureProfileManager::changeEvent(QEvent* event) {
-    if (event->type() == QEvent::LanguageChange) {
-        RetranslateUI();
-    }
-
-    QWidget::changeEvent(event);
-}
-
-void ConfigureProfileManager::RetranslateUI() {
-    ui->retranslateUi(this);
-    item_model->setHeaderData(0, Qt::Horizontal, tr("Users"));
-}
-
 void ConfigureProfileManager::SetConfiguration() {
-    enabled = !system.IsPoweredOn();
-    item_model->removeRows(0, item_model->rowCount());
-    list_items.clear();
-
-    PopulateUserList();
+    enabled_ = !system.IsPoweredOn();
+    profile_manager.ResetUserSaveFile();
+    SyncProfilePickerSetting();
+    RefreshProfiles();
     UpdateCurrentUser();
 }
 
-void ConfigureProfileManager::PopulateUserList() {
-    profile_manager.ResetUserSaveFile();
-    const auto& profiles = profile_manager.GetAllUsers();
-    for (const auto& user : profiles) {
+void ConfigureProfileManager::ApplyConfiguration() {
+    if (!enabled_) {
+        return;
+    }
+}
+
+void ConfigureProfileManager::setShowProfilePicker(bool show) {
+    if (show_profile_picker_ != show) {
+        show_profile_picker_ = show;
+        emit showProfilePickerChanged();
+    }
+    UISettings::values.show_profile_picker = show;
+}
+
+void ConfigureProfileManager::SyncProfilePickerSetting() {
+    const bool show = UISettings::values.show_profile_picker.GetValue();
+    if (show_profile_picker_ != show) {
+        show_profile_picker_ = show;
+        emit showProfilePickerChanged();
+    }
+}
+
+void ConfigureProfileManager::RefreshProfiles() {
+    QVariantList entries;
+    const auto users = profile_manager.GetAllUsers();
+    for (size_t i = 0; i < users.size(); ++i) {
+        const auto& user = users[i];
+        if (!user.IsValid()) {
+            continue;
+        }
         Service::Account::ProfileBase profile{};
         if (!profile_manager.GetProfileBase(user, profile)) {
             continue;
         }
 
-        const auto username = Common::StringFromFixedZeroTerminatedBuffer(
+        const auto stored_username = Common::StringFromFixedZeroTerminatedBuffer(
             reinterpret_cast<const char*>(profile.username.data()), profile.username.size());
+        const QString username = DisplayName(QString::fromStdString(stored_username), user);
 
-        list_items.push_back(QList<QStandardItem*>{new QStandardItem{
-            GetIcon(user), FormatUserEntryText(DisplayName(QString::fromStdString(username), user),
-                                               user)}});
+        QVariantMap item;
+        item.insert(QStringLiteral("index"), static_cast<int>(i));
+        item.insert(QStringLiteral("username"), username);
+        item.insert(QStringLiteral("uuid"), QString::fromStdString(user.FormattedString()));
+        item.insert(QStringLiteral("avatar"), StoreAvatar(user));
+        entries.push_back(item);
     }
 
-    for (const auto& item : list_items)
-        item_model->appendRow(item);
+    profiles_ = std::move(entries);
+    emit profilesChanged();
+
+    const bool add_enabled = profile_manager.GetUserCount() < Service::Account::MAX_USERS;
+    if (add_enabled_ != add_enabled) {
+        add_enabled_ = add_enabled;
+        emit addEnabledChanged();
+    }
 }
 
 void ConfigureProfileManager::UpdateCurrentUser() {
-    ui->pm_add->setEnabled(profile_manager.GetUserCount() < Service::Account::MAX_USERS);
+    const auto count = profile_manager.GetUserCount();
+    s32 requested = Settings::values.current_user.GetValue();
+    if (requested < 0 || (count > 0 && static_cast<size_t>(requested) >= count)) {
+        requested = 0;
+        Settings::values.current_user = 0;
+    }
 
-    const auto& current_user = profile_manager.GetUser(Settings::values.current_user.GetValue());
-    ASSERT(current_user);
-    const auto username = GetAccountUsername(profile_manager, *current_user);
+    const auto current_user = profile_manager.GetUser(static_cast<size_t>(requested));
+    if (!current_user) {
+        return;
+    }
 
-    scene->clear();
-    scene->addPixmap(
-        GetIcon(*current_user).scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-    ui->current_user_username->setText(username);
+    current_index_ = requested;
+    current_username_ = DisplayName(GetAccountUsername(profile_manager, *current_user), *current_user);
+    current_avatar_ = StoreAvatar(*current_user);
+    emit currentUserChanged();
 }
 
-void ConfigureProfileManager::ApplyConfiguration() {
-    if (!enabled) {
+QString ConfigureProfileManager::StoreAvatar(const Common::UUID& uuid) {
+    const QString key = QStringLiteral("%1-%2")
+                            .arg(QString::fromStdString(uuid.FormattedString()))
+                            .arg(++avatar_revision_);
+    if (avatar_provider_ != nullptr) {
+        avatar_provider_->SetImage(key, GetIcon(uuid));
+    }
+    return QStringLiteral("image://profiles/%1").arg(key);
+}
+
+QString ConfigureProfileManager::DisplayName(const QString& username,
+                                             const Common::UUID& uuid) const {
+    if (cloud == nullptr) {
+        return username;
+    }
+
+    const auto link = cloud->FindByAccount(uuid.RawString());
+    if (link) {
+        return username + QString::fromUtf8(" ⇄");
+    }
+    return username;
+}
+
+void ConfigureProfileManager::selectProfile(int index) {
+    const auto count = profile_manager.GetUserCount();
+    if (count == 0) {
         return;
+    }
+    Settings::values.current_user = std::clamp<s32>(index, 0, static_cast<s32>(count - 1));
+    UpdateCurrentUser();
+}
+
+void ConfigureProfileManager::showProfileMenu(int index, int global_x, int global_y) {
+    if (index < 0 || static_cast<size_t>(index) >= profile_manager.GetUserCount()) {
+        return;
+    }
+
+    QMenu menu(this);
+    QAction* edit = menu.addAction(tr("&Edit"));
+    QAction* remove = menu.addAction(tr("&Delete"));
+    QAction* chosen = menu.exec(QPoint(global_x, global_y));
+
+    if (chosen == edit) {
+        EditUser(index);
+    } else if (chosen == remove) {
+        ConfirmDeleteUser(index);
     }
 }
 
@@ -205,51 +271,7 @@ void ConfigureProfileManager::saveImage(QPixmap pixmap, Common::UUID uuid) {
     }
 }
 
-void ConfigureProfileManager::showContextMenu(const QPoint& pos) {
-    const QModelIndex index = tree_view->indexAt(pos);
-    if (!index.isValid())
-        return;
-
-    QMenu menu(this);
-
-    QAction* edit = menu.addAction(tr("&Edit"));
-    QAction* remove = menu.addAction(tr("&Delete"));
-
-    QAction* chosen = menu.exec(tree_view->viewport()->mapToGlobal(pos));
-
-    if (!chosen)
-        return;
-
-    if (chosen == edit) {
-        EditUser();
-    } else if (chosen == remove) {
-        ConfirmDeleteUser();
-    }
-}
-
-void ConfigureProfileManager::SelectUser(const QModelIndex& index) {    Settings::values.current_user =
-        std::clamp<s32>(index.row(), 0, static_cast<s32>(profile_manager.GetUserCount() - 1));
-
-    UpdateCurrentUser();
-}
-
-QString ConfigureProfileManager::DisplayName(const QString& username,
-                                             const Common::UUID& uuid) const {
-    if (cloud == nullptr) {
-        return username;
-    }
-
-    const QString raw = QString::fromStdString(uuid.RawString());
-    for (const Core::Cloud::CloudProfileLink& link : cloud->Config().profiles) {
-        if (QString::fromStdString(link.account_uuid).compare(raw, Qt::CaseInsensitive) == 0) {
-            // The arrow is added here only; the stored name stays what the profile says.
-            return username + QString::fromUtf8(" ⇄");
-        }
-    }
-    return username;
-}
-
-void ConfigureProfileManager::AddUser() {
+void ConfigureProfileManager::addUser() {
     NewUserDialog* dialog = new NewUserDialog(*cloud, this);
 
     connect(dialog, &NewUserDialog::userAdded, this, [dialog, this](User user) {
@@ -257,22 +279,14 @@ void ConfigureProfileManager::AddUser() {
         const auto username = user.username;
         const auto pixmap = user.pixmap;
 
-        // A cloud profile's picture lives in its folder, so it replaces the local one.
         const bool linked =
-            cloud != nullptr &&
-            std::ranges::any_of(cloud->Config().profiles,
-                                [&uuid](const Core::Cloud::CloudProfileLink& link) {
-                                    return QString::fromStdString(link.account_uuid)
-                                               .compare(QString::fromStdString(uuid.RawString()),
-                                                        Qt::CaseInsensitive) == 0;
-                                });
+            cloud != nullptr && cloud->FindByAccount(uuid.RawString()).has_value();
 
         if (profile_manager.UserExists(uuid)) {
-            // Joining something this PC already has. Keep the picture if one was picked.
             if (linked || !dialog->isDefaultAvatar()) {
                 saveImage(pixmap, uuid);
             }
-            PopulateUserList();
+            RefreshProfiles();
             UpdateCurrentUser();
             dialog->deleteLater();
             return;
@@ -287,34 +301,29 @@ void ConfigureProfileManager::AddUser() {
                 this, tr("New profile"),
                 tr("The account could not be created. The account service returned error %1.")
                     .arg(result.raw));
-            PopulateUserList();
+            RefreshProfiles();
             dialog->deleteLater();
             return;
         }
 
         profile_manager.WriteUserSaveFile();
-
-        // The write is where a broken NAND path shows up, and it fails quietly.
         profile_manager.ResetUserSaveFile();
         if (!profile_manager.UserExists(uuid)) {
             QMessageBox::warning(
                 this, tr("New profile"),
                 tr("The account was created but could not be written to disk. Check that the NAND "
                    "folder is writable, then try again."));
-            PopulateUserList();
+            RefreshProfiles();
             dialog->deleteLater();
             return;
         }
 
-        item_model->appendRow(new QStandardItem{
-            pixmap, FormatUserEntryText(DisplayName(username, uuid), uuid)});
-
         saveImage(pixmap, uuid);
+        RefreshProfiles();
         UpdateCurrentUser();
 
-        // The first time a second profile exists, the picker turns itself on (once, ever).
         ApplyProfilePickerDefault(system);
-        ui->pm_show_picker->setChecked(UISettings::values.show_profile_picker.GetValue());
+        SyncProfilePickerSetting();
 
         dialog->deleteLater();
     });
@@ -324,88 +333,64 @@ void ConfigureProfileManager::AddUser() {
     dialog->show();
 }
 
-void ConfigureProfileManager::EditUser() {
-    const auto user_data = tree_view->currentIndex();
-    const auto user_idx = user_data.row();
-    const auto uuid = profile_manager.GetUser(user_idx);
-    ASSERT(uuid);
+void ConfigureProfileManager::EditUser(int index) {
+    const auto uuid = profile_manager.GetUser(static_cast<size_t>(index));
+    if (!uuid) {
+        return;
+    }
 
     Service::Account::ProfileBase profile{};
-    if (!profile_manager.GetProfileBase(*uuid, profile))
+    if (!profile_manager.GetProfileBase(*uuid, profile)) {
         return;
+    }
 
     std::string username;
     username.reserve(32);
-
     std::ranges::copy_if(profile.username, std::back_inserter(username),
                          [](u8 byte) { return byte != 0; });
 
     NewUserDialog* dialog = new NewUserDialog(uuid.value(), username, tr("Edit User"), this);
 
-    connect(dialog, &NewUserDialog::userAdded, this,
-            [dialog, user_idx, uuid, this](User user) {
-                // TODO: MOVE UUID
-                // auto new_uuid = user.uuid;
-                auto new_username = user.username;
-                auto pixmap = user.pixmap;
-
-                auto const uuid_val = uuid.value();
-
-                const auto username_std = new_username.toStdString();
-                profile_manager.SetProfileUsername(uuid_val, username_std);
-
-                item_model->setItem(
-                    user_idx, 0,
-                    new QStandardItem{pixmap, FormatUserEntryText(
-                                                  DisplayName(QString::fromStdString(username_std),
-                                                              uuid_val),
-                                                  uuid_val)});
-
-                saveImage(pixmap, uuid_val);
-                UpdateCurrentUser();
-
-                dialog->deleteLater();
-            });
+    connect(dialog, &NewUserDialog::userAdded, this, [dialog, uuid, this](User user) {
+        const auto uuid_val = uuid.value();
+        const auto username_std = user.username.toStdString();
+        profile_manager.SetProfileUsername(uuid_val, username_std);
+        saveImage(user.pixmap, uuid_val);
+        RefreshProfiles();
+        UpdateCurrentUser();
+        dialog->deleteLater();
+    });
 
     connect(dialog, &QDialog::rejected, dialog, &QObject::deleteLater);
-
     dialog->show();
 }
 
-void ConfigureProfileManager::ConfirmDeleteUser() {
-    const auto index = tree_view->currentIndex().row();
-    const auto uuid = profile_manager.GetUser(index);
-    ASSERT(uuid);
+void ConfigureProfileManager::ConfirmDeleteUser(int index) {
+    const auto uuid = profile_manager.GetUser(static_cast<size_t>(index));
+    if (!uuid) {
+        return;
+    }
     const auto username = GetAccountUsername(profile_manager, *uuid);
 
-    confirm_dialog->SetInfo(username, *uuid, index);
-    confirm_dialog->show();
+    confirm_dialog_->SetInfo(username, *uuid, index);
+    confirm_dialog_->show();
 }
 
-void ConfigureProfileManager::DeleteUser(const int index) {
-    if (Settings::values.current_user.GetValue() == tree_view->currentIndex().row()) {
+void ConfigureProfileManager::DeleteUser(int index) {
+    if (Settings::values.current_user.GetValue() == index) {
         Settings::values.current_user = 0;
     }
 
-    const auto uuid = profile_manager.GetUser(index);
+    const auto uuid = profile_manager.GetUser(static_cast<size_t>(index));
 
-    if (!profile_manager.RemoveProfileAtIndex(index)) {
+    if (!profile_manager.RemoveProfileAtIndex(static_cast<size_t>(index))) {
         return;
     }
 
-    // Deleting the account on this PC also forgets the link; the folder and its saves stay.
     if (cloud != nullptr && uuid) {
-        const std::string raw = uuid->RawString();
-        std::string linked_id;
-        for (const Core::Cloud::CloudProfileLink& link : cloud->Config().profiles) {
-            if (QString::fromStdString(link.account_uuid).compare(QString::fromStdString(raw),
-                                                                  Qt::CaseInsensitive) == 0) {
-                linked_id = link.profile_id;
-                break;
-            }
-        }
-        if (!linked_id.empty()) {
-            if (const Core::Cloud::Status removed = cloud->RemoveProfile(linked_id); !removed) {
+        if (const auto link = cloud->FindByAccount(uuid->RawString()); link) {
+            if (const Core::Cloud::Status removed = cloud->RemoveProfile(link->profile_id);
+                !removed) {
                 LOG_WARNING(Frontend, "cloud: cannot forget the removed account: {}",
                             removed.message);
             }
@@ -414,11 +399,8 @@ void ConfigureProfileManager::DeleteUser(const int index) {
 
     profile_manager.WriteUserSaveFile();
     profile_manager.ResetUserSaveFile();
-
+    RefreshProfiles();
     UpdateCurrentUser();
-
-    item_model->removeRows(tree_view->currentIndex().row(), 1);
-    tree_view->clearSelection();
 }
 
 ConfigureProfileManagerDeleteDialog::ConfigureProfileManagerDeleteDialog(QWidget* parent)

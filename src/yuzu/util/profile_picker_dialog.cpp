@@ -41,8 +41,8 @@ constexpr int CardHeight = 140;
 constexpr int NameHeight = 28;
 constexpr int CardRadius = 8;
 
-/// One card: the picture fills the card, the name sits on a strip at the bottom. The picture's top
-/// corners are round because the whole card is clipped to the same shape.
+
+
 class ProfileTile final : public QFrame {
 public:
     ProfileTile(QPixmap picture, QString name, QWidget* parent)
@@ -140,7 +140,7 @@ private:
     bool hovered{};
 };
 
-/// The empty card at the end that opens the profile dialog.
+
 QPixmap PlusIcon(const QWidget& widget) {
     QPixmap icon{CardWidth, CardHeight - NameHeight};
     icon.fill(Qt::transparent);
@@ -168,7 +168,7 @@ QString AccountName(Service::Account::ProfileManager& manager, const Common::UUI
     return QString::fromStdString(Common::StringFromFixedZeroTerminatedBuffer(
         reinterpret_cast<const char*>(profile.username.data()), profile.username.size()));
 }
-} // Anonymous namespace
+}
 
 ProfilePickerDialog::ProfilePickerDialog(Core::System& system_, QWidget* parent)
     : QDialog(parent), system{system_} {
@@ -183,7 +183,7 @@ ProfilePickerDialog::ProfilePickerDialog(Core::System& system_, QWidget* parent)
     tiles_layout = new QHBoxLayout(tiles_widget);
     tiles_layout->setContentsMargins(4, 4, 4, 4);
     tiles_layout->setSpacing(8);
-    // Keeps the cards together on the left instead of spreading them out.
+
     tiles_layout->addStretch(1);
 
     scroll = new QScrollArea(this);
@@ -308,7 +308,7 @@ void ProfilePickerDialog::Rebuild() {
         Select(0);
     }
 
-    // Fit the cards instead of leaving a wide empty row when there are only a few profiles.
+
     const int needed = 32 + static_cast<int>(tiles.size()) * (CardWidth + 8);
     const int width = std::clamp(needed, 520, 960);
     setMinimumWidth(width);

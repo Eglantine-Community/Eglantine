@@ -26,10 +26,10 @@ namespace Core::Cloud {
 class Manager;
 }
 
-/// The profile cards shown before a game starts, and from the Emulation menu.
-///
-/// Click picks a card, double-click (or Enter) chooses it. The dialog is accepted only when a
-/// profile was chosen, so a cancelled launch never starts the game.
+
+
+
+
 class ProfilePickerDialog : public QDialog {
     Q_OBJECT
 

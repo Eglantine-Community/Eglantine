@@ -12,12 +12,11 @@
 #include "hid_core/frontend/emulated_controller.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
 
-PlayerControlPreview::PlayerControlPreview(QWidget* parent) : QFrame(parent) {
+PlayerControlPreview::PlayerControlPreview(QWidget* parent) : QWidget(parent) {
     is_controller_set = false;
     QTimer* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, QOverload<>::of(&PlayerControlPreview::UpdateInput));
 
-    // refresh at 60hz
     timer->start(16);
 }
 
@@ -92,7 +91,6 @@ void PlayerControlPreview::UpdateColors() {
         colors.slider_button = QColor(153, 149, 149);
     }
 
-    // Constant colors
     colors.highlight = QColor(170, 0, 0);
     colors.highlight2 = QColor(119, 0, 0);
     colors.slider = QColor(103, 106, 110);
@@ -127,7 +125,7 @@ void PlayerControlPreview::ResetInputs() {
         .analog = {.value = 0, .properties = {0, 1, 0}},
         .pressed = {.value = false},
     });
-    update();
+    emit frameUpdated();
 }
 
 void PlayerControlPreview::ControllerUpdate(Core::HID::ControllerTriggerType type) {
@@ -168,7 +166,6 @@ void PlayerControlPreview::ControllerUpdate(Core::HID::ControllerTriggerType typ
     case Core::HID::ControllerTriggerType::Stick:
         using namespace Settings::NativeAnalog;
         stick_values = controller->GetSticksValues();
-        // Y axis is inverted
         stick_values[LStick].y.value = -stick_values[LStick].y.value;
         stick_values[LStick].y.raw_value = -stick_values[LStick].y.raw_value;
         stick_values[RStick].y.value = -stick_values[RStick].y.value;
@@ -217,7 +214,8 @@ void PlayerControlPreview::UpdateInput() {
         }
     }
     if (needs_redraw) {
-        update();
+        needs_redraw = false;
+        emit frameUpdated();
     }
 
     if (mapping_active) {
@@ -225,14 +223,15 @@ void PlayerControlPreview::UpdateInput() {
     }
 }
 
-void PlayerControlPreview::paintEvent(QPaintEvent* event) {
-    QFrame::paintEvent(event);
-    QPainter p(this);
+QImage PlayerControlPreview::RenderImage(const QSize& size) {
+    QImage image(size.expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
     p.setRenderHint(QPainter::Antialiasing);
     constexpr qreal preview_width = 500.0;
     constexpr qreal preview_height = 330.0;
-    const qreal scale = std::min({1.0, width() / preview_width, height() / preview_height});
-    p.translate(QRectF(rect()).center());
+    const qreal scale = std::min({1.0, size.width() / preview_width, size.height() / preview_height});
+    p.translate(QRectF(0, 0, size.width(), size.height()).center());
     p.scale(scale, scale);
     const QPointF center{};
 
@@ -257,40 +256,59 @@ void PlayerControlPreview::paintEvent(QPaintEvent* event) {
         DrawProController(p, center);
         break;
     }
+    return image;
+}
+
+void PlayerControlPreview::paintEvent(QPaintEvent* event) {
+    QWidget::paintEvent(event);
+    QPainter painter(this);
+    painter.drawImage(0, 0, RenderImage(size()));
+}
+
+QImage PlayerPreviewImageProvider::requestImage(const QString& id, QSize* size,
+                                                const QSize& requestedSize) {
+    QSize render_size = requestedSize;
+    if (render_size.width() <= 0 || render_size.height() <= 0) {
+        render_size = QSize(500, 330);
+    }
+    if (size != nullptr) {
+        *size = render_size;
+    }
+    Q_UNUSED(id);
+    if (preview == nullptr) {
+        QImage image(render_size, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        return image;
+    }
+    return preview->RenderImage(render_size);
 }
 
 void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center) {
     {
         using namespace Settings::NativeButton;
 
-        // Sideview left joystick
         DrawJoystickSideview(p, center + QPoint(142, -69),
                              -stick_values[Settings::NativeAnalog::LStick].y.value, 1.15f,
                              button_values[LStick]);
 
-        // Topview D-pad buttons
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRoundButton(p, center + QPoint(-163, -21), button_values[DLeft], 11, 5, Direction::Up);
         DrawRoundButton(p, center + QPoint(-117, -21), button_values[DRight], 11, 5, Direction::Up);
 
-        // Topview left joystick
         DrawJoystickSideview(p, center + QPointF(-140.5f, -28),
                              -stick_values[Settings::NativeAnalog::LStick].x.value + 15.0f, 1.15f,
                              button_values[LStick]);
 
-        // Topview minus button
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRoundButton(p, center + QPoint(-111, -22), button_values[Minus], 8, 4, Direction::Up,
                         1);
 
-        // Left trigger
         DrawLeftTriggers(p, center, button_values[L]);
         DrawRoundButton(p, center + QPoint(151, -146), button_values[L], 8, 4, Direction::Down);
         DrawLeftZTriggers(p, center, button_values[ZL]);
 
-        // Sideview D-pad buttons
         DrawRoundButton(p, center + QPoint(135, 14), button_values[DLeft], 5, 11, Direction::Right);
         DrawRoundButton(p, center + QPoint(135, 36), button_values[DDown], 5, 11, Direction::Right);
         DrawRoundButton(p, center + QPoint(135, -10), button_values[DUp], 5, 11, Direction::Right);
@@ -299,24 +317,20 @@ void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center)
         DrawRoundButton(p, center + QPoint(135, 71), button_values[Screenshot], 3, 8,
                         Direction::Right, 1);
 
-        // Sideview minus button
         DrawRoundButton(p, center + QPoint(135, -118), button_values[Minus], 4, 2.66f,
                         Direction::Right, 1);
 
-        // Sideview SL and SR buttons
         button_color = colors.slider_button;
         DrawRoundButton(p, center + QPoint(59, 52), button_values[SRLeft], 5, 12, Direction::Left);
         DrawRoundButton(p, center + QPoint(59, -69), button_values[SLLeft], 5, 12, Direction::Left);
 
         DrawLeftBody(p, center);
 
-        // Left trigger top view
         DrawLeftTriggersTopView(p, center, button_values[L]);
         DrawLeftZTriggersTopView(p, center, button_values[ZL]);
     }
 
     {
-        // Draw joysticks
         using namespace Settings::NativeAnalog;
         DrawJoystick(p,
                      center + QPointF(9, -69) +
@@ -326,7 +340,6 @@ void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center)
     }
 
     {
-        // Draw motion cubes
         using namespace Settings::NativeMotion;
         p.setPen(colors.outline);
         p.setBrush(colors.transparent);
@@ -336,13 +349,11 @@ void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center)
 
     using namespace Settings::NativeButton;
 
-    // D-pad constants
     const QPointF dpad_center = center + QPoint(9, 14);
     constexpr int dpad_distance = 23;
     constexpr int dpad_radius = 11;
     constexpr float dpad_arrow_size = 1.2f;
 
-    // D-pad buttons
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawCircleButton(p, dpad_center + QPoint(dpad_distance, 0), button_values[DRight], dpad_radius);
@@ -350,7 +361,6 @@ void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center)
     DrawCircleButton(p, dpad_center + QPoint(0, -dpad_distance), button_values[DUp], dpad_radius);
     DrawCircleButton(p, dpad_center + QPoint(-dpad_distance, 0), button_values[DLeft], dpad_radius);
 
-    // D-pad arrows
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawArrow(p, dpad_center + QPoint(dpad_distance, 0), Direction::Right, dpad_arrow_size);
@@ -358,7 +368,6 @@ void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center)
     DrawArrow(p, dpad_center + QPoint(0, -dpad_distance), Direction::Up, dpad_arrow_size);
     DrawArrow(p, dpad_center + QPoint(-dpad_distance, 0), Direction::Left, dpad_arrow_size);
 
-    // SR and SL buttons
     p.setPen(colors.outline);
     button_color = colors.slider_button;
     DrawRoundButton(p, center + QPoint(155, 52), button_values[SRLeft], 5.2f, 12, Direction::None,
@@ -366,23 +375,19 @@ void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center)
     DrawRoundButton(p, center + QPoint(155, -69), button_values[SLLeft], 5.2f, 12, Direction::None,
                     4);
 
-    // SR and SL text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(155, 52), Symbol::SR, 1.0f);
     DrawSymbol(p, center + QPointF(155, -69), Symbol::SL, 1.0f);
 
-    // Minus button
     button_color = colors.button;
     DrawMinusButton(p, center + QPoint(39, -118), button_values[Minus], 16);
 
-    // Screenshot button
     DrawRoundButton(p, center + QPoint(26, 71), button_values[Screenshot], 8, 8);
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawCircle(p, center + QPoint(26, 71), 5);
 
-    // Draw battery
     DrawBattery(p, center + QPoint(-160, -140),
                 battery_values[Core::HID::EmulatedDeviceIndex::LeftIndex]);
 }
@@ -391,17 +396,14 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
     {
         using namespace Settings::NativeButton;
 
-        // Sideview right joystick
         DrawJoystickSideview(p, center + QPoint(173 - 315, 11),
                              stick_values[Settings::NativeAnalog::RStick].y.value + 10.0f, 1.15f,
                              button_values[Settings::NativeButton::RStick]);
 
-        // Topview right joystick
         DrawJoystickSideview(p, center + QPointF(140, -28),
                              -stick_values[Settings::NativeAnalog::RStick].x.value + 15.0f, 1.15f,
                              button_values[RStick]);
 
-        // Topview face buttons
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRoundButton(p, center + QPoint(163, -21), button_values[A], 11, 5, Direction::Up);
@@ -409,34 +411,29 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
         DrawRoundButton(p, center + QPoint(140, -21), button_values[X], 11, 5, Direction::Up);
         DrawRoundButton(p, center + QPoint(117, -21), button_values[Y], 11, 5, Direction::Up);
 
-        // Topview plus button
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRoundButton(p, center + QPoint(111, -22), button_values[Plus], 8, 4, Direction::Up, 1);
         DrawRoundButton(p, center + QPoint(111, -22), button_values[Plus], 2.66f, 4, Direction::Up,
                         1);
 
-        // Right trigger
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRightTriggers(p, center, button_values[R]);
         DrawRoundButton(p, center + QPoint(-151, -146), button_values[R], 8, 4, Direction::Down);
         DrawRightZTriggers(p, center, button_values[ZR]);
 
-        // Sideview face buttons
         DrawRoundButton(p, center + QPoint(-135, -73), button_values[A], 5, 11, Direction::Left);
         DrawRoundButton(p, center + QPoint(-135, -50), button_values[B], 5, 11, Direction::Left);
         DrawRoundButton(p, center + QPoint(-135, -95), button_values[X], 5, 11, Direction::Left);
         DrawRoundButton(p, center + QPoint(-135, -73), button_values[Y], 5, 11, Direction::Left);
 
-        // Sideview home and plus button
         DrawRoundButton(p, center + QPoint(-135, 66), button_values[Home], 3, 12, Direction::Left);
         DrawRoundButton(p, center + QPoint(-135, -118), button_values[Plus], 4, 8, Direction::Left,
                         1);
         DrawRoundButton(p, center + QPoint(-135, -118), button_values[Plus], 4, 2.66f,
                         Direction::Left, 1);
 
-        // Sideview SL and SR buttons
         button_color = colors.slider_button;
         DrawRoundButton(p, center + QPoint(-59, 52), button_values[SLRight], 5, 11,
                         Direction::Right);
@@ -445,13 +442,11 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
 
         DrawRightBody(p, center);
 
-        // Right trigger top view
         DrawRightTriggersTopView(p, center, button_values[R]);
         DrawRightZTriggersTopView(p, center, button_values[ZR]);
     }
 
     {
-        // Draw joysticks
         using namespace Settings::NativeAnalog;
         DrawJoystick(p,
                      center + QPointF(-9, 11) +
@@ -461,7 +456,6 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
     }
 
     {
-        // Draw motion cubes
         using namespace Settings::NativeMotion;
         p.setPen(colors.outline);
         p.setBrush(colors.transparent);
@@ -471,13 +465,11 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
 
     using namespace Settings::NativeButton;
 
-    // Face buttons constants
     const QPointF face_center = center + QPoint(-9, -73);
     constexpr int face_distance = 23;
     constexpr int face_radius = 11;
     constexpr float text_size = 1.1f;
 
-    // Face buttons
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawCircleButton(p, face_center + QPoint(face_distance, 0), button_values[A], face_radius);
@@ -485,7 +477,6 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
     DrawCircleButton(p, face_center + QPoint(0, -face_distance), button_values[X], face_radius);
     DrawCircleButton(p, face_center + QPoint(-face_distance, 0), button_values[Y], face_radius);
 
-    // Face buttons text
     p.setPen(colors.transparent);
     p.setBrush(colors.font);
     DrawSymbol(p, face_center + QPoint(face_distance, 0), Symbol::A, text_size);
@@ -493,7 +484,6 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
     DrawSymbol(p, face_center + QPoint(0, -face_distance), Symbol::X, text_size);
     DrawSymbol(p, face_center + QPoint(-face_distance, 1), Symbol::Y, text_size);
 
-    // SR and SL buttons
     p.setPen(colors.outline);
     button_color = colors.slider_button;
     DrawRoundButton(p, center + QPoint(-155, 52), button_values[SLRight], 5, 12, Direction::None,
@@ -501,7 +491,6 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
     DrawRoundButton(p, center + QPoint(-155, -69), button_values[SRRight], 5, 12, Direction::None,
                     4.0f);
 
-    // SR and SL text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     p.rotate(-180);
@@ -509,10 +498,8 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
     DrawSymbol(p, QPointF(-center.x(), -center.y()) + QPointF(155, -52), Symbol::SL, 1.0f);
     p.rotate(180);
 
-    // Plus Button
     DrawPlusButton(p, center + QPoint(-40, -118), button_values[Plus], 16);
 
-    // Home Button
     p.setPen(colors.outline);
     button_color = colors.slider_button;
     DrawCircleButton(p, center + QPoint(-26, 66), button_values[Home], 12);
@@ -522,7 +509,6 @@ void PlayerControlPreview::DrawRightController(QPainter& p, const QPointF center
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPoint(-26, 66), Symbol::House, 5);
 
-    // Draw battery
     DrawBattery(p, center + QPoint(120, -140),
                 battery_values[Core::HID::EmulatedDeviceIndex::RightIndex]);
 }
@@ -531,15 +517,12 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
     {
         using namespace Settings::NativeButton;
 
-        // Left/Right trigger
         DrawDualTriggers(p, center, button_values[L], button_values[R]);
 
-        // Topview right joystick
         DrawJoystickSideview(p, center + QPointF(180, -78),
                              -stick_values[Settings::NativeAnalog::RStick].x.value + 15.0f, 1,
                              button_values[RStick]);
 
-        // Topview face buttons
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRoundButton(p, center + QPoint(200, -71), button_values[A], 10, 5, Direction::Up);
@@ -547,37 +530,31 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
         DrawRoundButton(p, center + QPoint(180, -71), button_values[X], 10, 5, Direction::Up);
         DrawRoundButton(p, center + QPoint(160, -71), button_values[Y], 10, 5, Direction::Up);
 
-        // Topview plus button
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRoundButton(p, center + QPoint(154, -72), button_values[Plus], 7, 4, Direction::Up, 1);
         DrawRoundButton(p, center + QPoint(154, -72), button_values[Plus], 2.33f, 4, Direction::Up,
                         1);
 
-        // Topview D-pad buttons
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRoundButton(p, center + QPoint(-200, -71), button_values[DLeft], 10, 5, Direction::Up);
         DrawRoundButton(p, center + QPoint(-160, -71), button_values[DRight], 10, 5, Direction::Up);
 
-        // Topview left joystick
         DrawJoystickSideview(p, center + QPointF(-180.5f, -78),
                              -stick_values[Settings::NativeAnalog::LStick].x.value + 15.0f, 1,
                              button_values[LStick]);
 
-        // Topview minus button
         p.setPen(colors.outline);
         button_color = colors.button;
         DrawRoundButton(p, center + QPoint(-154, -72), button_values[Minus], 7, 4, Direction::Up,
                         1);
 
-        // Left SR and SL sideview buttons
         button_color = colors.slider_button;
         DrawRoundButton(p, center + QPoint(-20, -62), button_values[SLLeft], 4, 11,
                         Direction::Left);
         DrawRoundButton(p, center + QPoint(-20, 47), button_values[SRLeft], 4, 11, Direction::Left);
 
-        // Right SR and SL sideview buttons
         button_color = colors.slider_button;
         DrawRoundButton(p, center + QPoint(20, 47), button_values[SLRight], 4, 11,
                         Direction::Right);
@@ -586,13 +563,11 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
 
         DrawDualBody(p, center);
 
-        // Right trigger top view
         DrawDualTriggersTopView(p, center, button_values[L], button_values[R]);
         DrawDualZTriggersTopView(p, center, button_values[ZL], button_values[ZR]);
     }
 
     {
-        // Draw joysticks
         using namespace Settings::NativeAnalog;
         const auto l_stick = QPointF(stick_values[LStick].x.value, stick_values[LStick].y.value);
         const auto l_button = button_values[Settings::NativeButton::LStick];
@@ -605,7 +580,6 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
     }
 
     {
-        // Draw motion cubes
         using namespace Settings::NativeMotion;
         p.setPen(colors.outline);
         p.setBrush(colors.transparent);
@@ -617,13 +591,11 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
 
     using namespace Settings::NativeButton;
 
-    // Face buttons constants
     const QPointF face_center = center + QPoint(65, -65);
     constexpr int face_distance = 20;
     constexpr int face_radius = 10;
     constexpr float text_size = 1.0f;
 
-    // Face buttons
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawCircleButton(p, face_center + QPoint(face_distance, 0), button_values[A], face_radius);
@@ -631,7 +603,6 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
     DrawCircleButton(p, face_center + QPoint(0, -face_distance), button_values[X], face_radius);
     DrawCircleButton(p, face_center + QPoint(-face_distance, 0), button_values[Y], face_radius);
 
-    // Face buttons text
     p.setPen(colors.transparent);
     p.setBrush(colors.font);
     DrawSymbol(p, face_center + QPoint(face_distance, 0), Symbol::A, text_size);
@@ -639,13 +610,11 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
     DrawSymbol(p, face_center + QPoint(0, -face_distance), Symbol::X, text_size);
     DrawSymbol(p, face_center + QPoint(-face_distance, 1), Symbol::Y, text_size);
 
-    // D-pad constants
     const QPointF dpad_center = center + QPoint(-65, 12);
     constexpr int dpad_distance = 20;
     constexpr int dpad_radius = 10;
     constexpr float dpad_arrow_size = 1.1f;
 
-    // D-pad buttons
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawCircleButton(p, dpad_center + QPoint(dpad_distance, 0), button_values[DRight], dpad_radius);
@@ -653,7 +622,6 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
     DrawCircleButton(p, dpad_center + QPoint(0, -dpad_distance), button_values[DUp], dpad_radius);
     DrawCircleButton(p, dpad_center + QPoint(-dpad_distance, 0), button_values[DLeft], dpad_radius);
 
-    // D-pad arrows
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawArrow(p, dpad_center + QPoint(dpad_distance, 0), Direction::Right, dpad_arrow_size);
@@ -661,19 +629,16 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
     DrawArrow(p, dpad_center + QPoint(0, -dpad_distance), Direction::Up, dpad_arrow_size);
     DrawArrow(p, dpad_center + QPoint(-dpad_distance, 0), Direction::Left, dpad_arrow_size);
 
-    // Minus and Plus button
     button_color = colors.button;
     DrawMinusButton(p, center + QPoint(-39, -106), button_values[Minus], 14);
     DrawPlusButton(p, center + QPoint(39, -106), button_values[Plus], 14);
 
-    // Screenshot button
     p.setPen(colors.outline);
     DrawRoundButton(p, center + QPoint(-52, 63), button_values[Screenshot], 8, 8);
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawCircle(p, center + QPoint(-52, 63), 5);
 
-    // Home Button
     p.setPen(colors.outline);
     button_color = colors.slider_button;
     DrawCircleButton(p, center + QPoint(50, 60), button_values[Home], 11);
@@ -683,7 +648,6 @@ void PlayerControlPreview::DrawDualController(QPainter& p, const QPointF center)
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPoint(50, 60), Symbol::House, 4.2f);
 
-    // Draw battery
     DrawBattery(p, center + QPoint(-200, -10),
                 battery_values[Core::HID::EmulatedDeviceIndex::LeftIndex]);
     DrawBattery(p, center + QPoint(160, -10),
@@ -695,7 +659,6 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
                          button_values[Settings::NativeButton::R]);
     DrawHandheldBody(p, center);
     {
-        // Draw joysticks
         using namespace Settings::NativeAnalog;
         const auto& l_stick = QPointF(stick_values[LStick].x.value, stick_values[LStick].y.value);
         const auto& l_button = button_values[Settings::NativeButton::LStick];
@@ -708,7 +671,6 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
     }
 
     {
-        // Draw motion cubes
         using namespace Settings::NativeMotion;
         p.setPen(colors.outline);
         p.setBrush(colors.transparent);
@@ -718,13 +680,11 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
 
     using namespace Settings::NativeButton;
 
-    // Face buttons constants
     const QPointF face_center = center + QPoint(171, -41);
     constexpr float face_distance = 12.8f;
     constexpr float face_radius = 6.4f;
     constexpr float text_size = 0.6f;
 
-    // Face buttons
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawCircleButton(p, face_center + QPointF(face_distance, 0), button_values[A], face_radius);
@@ -732,7 +692,6 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
     DrawCircleButton(p, face_center + QPointF(0, -face_distance), button_values[X], face_radius);
     DrawCircleButton(p, face_center + QPointF(-face_distance, 0), button_values[Y], face_radius);
 
-    // Face buttons text
     p.setPen(colors.transparent);
     p.setBrush(colors.font);
     DrawSymbol(p, face_center + QPointF(face_distance, 0), Symbol::A, text_size);
@@ -740,13 +699,11 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
     DrawSymbol(p, face_center + QPointF(0, -face_distance), Symbol::X, text_size);
     DrawSymbol(p, face_center + QPointF(-face_distance, 1), Symbol::Y, text_size);
 
-    // D-pad constants
     const QPointF dpad_center = center + QPoint(-171, 8);
     constexpr float dpad_distance = 12.8f;
     constexpr float dpad_radius = 6.4f;
     constexpr float dpad_arrow_size = 0.68f;
 
-    // D-pad buttons
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawCircleButton(p, dpad_center + QPointF(dpad_distance, 0), button_values[DRight],
@@ -756,7 +713,6 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
     DrawCircleButton(p, dpad_center + QPointF(-dpad_distance, 0), button_values[DLeft],
                      dpad_radius);
 
-    // D-pad arrows
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawArrow(p, dpad_center + QPointF(dpad_distance, 0), Direction::Right, dpad_arrow_size);
@@ -764,7 +720,6 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
     DrawArrow(p, dpad_center + QPointF(0, -dpad_distance), Direction::Up, dpad_arrow_size);
     DrawArrow(p, dpad_center + QPointF(-dpad_distance, 0), Direction::Left, dpad_arrow_size);
 
-    // ZL and ZR buttons
     p.setPen(colors.outline);
     DrawTriggerButton(p, center + QPoint(-210, -120), Direction::Left, button_values[ZL]);
     DrawTriggerButton(p, center + QPoint(210, -120), Direction::Right, button_values[ZR]);
@@ -773,20 +728,17 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
     DrawSymbol(p, center + QPoint(-210, -120), Symbol::ZL, 1.5f);
     DrawSymbol(p, center + QPoint(210, -120), Symbol::ZR, 1.5f);
 
-    // Minus and Plus button
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawMinusButton(p, center + QPoint(-155, -67), button_values[Minus], 8);
     DrawPlusButton(p, center + QPoint(155, -67), button_values[Plus], 8);
 
-    // Screenshot button
     p.setPen(colors.outline);
     DrawRoundButton(p, center + QPoint(-162, 39), button_values[Screenshot], 5, 5);
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawCircle(p, center + QPoint(-162, 39), 3);
 
-    // Home Button
     p.setPen(colors.outline);
     button_color = colors.slider_button;
     DrawCircleButton(p, center + QPoint(161, 37), button_values[Home], 7);
@@ -796,7 +748,6 @@ void PlayerControlPreview::DrawHandheldController(QPainter& p, const QPointF cen
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPoint(161, 37), Symbol::House, 2.75f);
 
-    // Draw battery
     DrawBattery(p, center + QPoint(-188, 95),
                 battery_values[Core::HID::EmulatedDeviceIndex::LeftIndex]);
     DrawBattery(p, center + QPoint(150, 95),
@@ -808,7 +759,6 @@ void PlayerControlPreview::DrawProController(QPainter& p, const QPointF center) 
                     button_values[Settings::NativeButton::R]);
     DrawProBody(p, center);
     {
-        // Draw joysticks
         using namespace Settings::NativeAnalog;
         const auto l_stick = QPointF(stick_values[LStick].x.value, stick_values[LStick].y.value);
         const auto r_stick = QPointF(stick_values[RStick].x.value, stick_values[RStick].y.value);
@@ -820,7 +770,6 @@ void PlayerControlPreview::DrawProController(QPainter& p, const QPointF center) 
     }
 
     {
-        // Draw motion cubes
         using namespace Settings::NativeMotion;
         p.setPen(colors.button);
         p.setBrush(colors.transparent);
@@ -830,13 +779,11 @@ void PlayerControlPreview::DrawProController(QPainter& p, const QPointF center) 
 
     using namespace Settings::NativeButton;
 
-    // Face buttons constants
     const QPointF face_center = center + QPoint(105, -56);
     constexpr int face_distance = 31;
     constexpr int face_radius = 15;
     constexpr float text_size = 1.5f;
 
-    // Face buttons
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawCircleButton(p, face_center + QPoint(face_distance, 0), button_values[A], face_radius);
@@ -844,7 +791,6 @@ void PlayerControlPreview::DrawProController(QPainter& p, const QPointF center) 
     DrawCircleButton(p, face_center + QPoint(0, -face_distance), button_values[X], face_radius);
     DrawCircleButton(p, face_center + QPoint(-face_distance, 0), button_values[Y], face_radius);
 
-    // Face buttons text
     p.setPen(colors.transparent);
     p.setBrush(colors.font);
     DrawSymbol(p, face_center + QPoint(face_distance, 0), Symbol::A, text_size);
@@ -852,7 +798,6 @@ void PlayerControlPreview::DrawProController(QPainter& p, const QPointF center) 
     DrawSymbol(p, face_center + QPoint(0, -face_distance), Symbol::X, text_size);
     DrawSymbol(p, face_center + QPoint(-face_distance, 1), Symbol::Y, text_size);
 
-    // D-pad buttons
     const QPointF dpad_position = center + QPoint(-61, 0);
     DrawArrowButton(p, dpad_position, Direction::Up, button_values[DUp]);
     DrawArrowButton(p, dpad_position, Direction::Left, button_values[DLeft]);
@@ -860,7 +805,6 @@ void PlayerControlPreview::DrawProController(QPainter& p, const QPointF center) 
     DrawArrowButton(p, dpad_position, Direction::Down, button_values[DDown]);
     DrawArrowButtonOutline(p, dpad_position);
 
-    // ZL and ZR buttons
     p.setPen(colors.outline);
     DrawTriggerButton(p, center + QPoint(-210, -120), Direction::Left, button_values[ZL]);
     DrawTriggerButton(p, center + QPoint(210, -120), Direction::Right, button_values[ZR]);
@@ -869,26 +813,22 @@ void PlayerControlPreview::DrawProController(QPainter& p, const QPointF center) 
     DrawSymbol(p, center + QPoint(-210, -120), Symbol::ZL, 1.5f);
     DrawSymbol(p, center + QPoint(210, -120), Symbol::ZR, 1.5f);
 
-    // Minus and Plus buttons
     p.setPen(colors.outline);
     DrawCircleButton(p, center + QPoint(-50, -86), button_values[Minus], 9);
     DrawCircleButton(p, center + QPoint(50, -86), button_values[Plus], 9);
 
-    // Minus and Plus symbols
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawRectangle(p, center + QPoint(-50, -86), 9, 1.5f);
     DrawRectangle(p, center + QPoint(50, -86), 9, 1.5f);
     DrawRectangle(p, center + QPoint(50, -86), 1.5f, 9);
 
-    // Screenshot button
     p.setPen(colors.outline);
     DrawRoundButton(p, center + QPoint(-29, -56), button_values[Screenshot], 7, 7);
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawCircle(p, center + QPoint(-29, -56), 4.5f);
 
-    // Home Button
     p.setPen(colors.outline);
     button_color = colors.slider_button;
     DrawCircleButton(p, center + QPoint(29, -56), button_values[Home], 10.0f);
@@ -898,7 +838,6 @@ void PlayerControlPreview::DrawProController(QPainter& p, const QPointF center) 
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPoint(29, -56), Symbol::House, 3.9f);
 
-    // Draw battery
     DrawBattery(p, center + QPoint(-20, -160),
                 battery_values[Core::HID::EmulatedDeviceIndex::LeftIndex]);
 }
@@ -908,7 +847,6 @@ void PlayerControlPreview::DrawGCController(QPainter& p, const QPointF center) {
     DrawGCButtonZ(p, center, button_values[Settings::NativeButton::R]);
     DrawGCBody(p, center);
     {
-        // Draw joysticks
         using namespace Settings::NativeAnalog;
         const auto l_stick = QPointF(stick_values[LStick].x.value, stick_values[LStick].y.value);
         const auto r_stick = QPointF(stick_values[RStick].x.value, stick_values[RStick].y.value);
@@ -923,10 +861,8 @@ void PlayerControlPreview::DrawGCController(QPainter& p, const QPointF center) {
 
     using namespace Settings::NativeButton;
 
-    // Face buttons constants
     constexpr float text_size = 1.1f;
 
-    // Face buttons
     p.setPen(colors.outline);
     button_color = colors.button;
     DrawCircleButton(p, center + QPoint(111, -44), button_values[A], 21);
@@ -934,7 +870,6 @@ void PlayerControlPreview::DrawGCController(QPainter& p, const QPointF center) {
     DrawGCButtonX(p, center, button_values[Settings::NativeButton::X]);
     DrawGCButtonY(p, center, button_values[Settings::NativeButton::Y]);
 
-    // Face buttons text
     p.setPen(colors.transparent);
     p.setBrush(colors.font);
     DrawSymbol(p, center + QPoint(111, -44), Symbol::A, 1.5f);
@@ -942,7 +877,6 @@ void PlayerControlPreview::DrawGCController(QPainter& p, const QPointF center) {
     DrawSymbol(p, center + QPoint(151, -53), Symbol::X, text_size);
     DrawSymbol(p, center + QPoint(100, -83), Symbol::Y, text_size);
 
-    // D-pad buttons
     const QPointF dpad_position = center + QPoint(-61, 37);
     const float dpad_size = 0.8f;
     DrawArrowButton(p, dpad_position, Direction::Up, button_values[DUp], dpad_size);
@@ -951,11 +885,9 @@ void PlayerControlPreview::DrawGCController(QPainter& p, const QPointF center) {
     DrawArrowButton(p, dpad_position, Direction::Down, button_values[DDown], dpad_size);
     DrawArrowButtonOutline(p, dpad_position, dpad_size);
 
-    // Minus and Plus buttons
     p.setPen(colors.outline);
     DrawCircleButton(p, center + QPoint(0, -44), button_values[Plus], 8);
 
-    // Draw battery
     DrawBattery(p, center + QPoint(-20, 110),
                 battery_values[Core::HID::EmulatedDeviceIndex::LeftIndex]);
 }
@@ -1592,20 +1524,16 @@ void PlayerControlPreview::DrawProBody(QPainter& p, const QPointF center) {
         qbody[pro_body.size() - 1 - point] = center + QPointF(-body_x, body_y);
     }
 
-    // Draw left handle body
     p.setPen(colors.outline);
     p.setBrush(colors.left);
     DrawPolygon(p, qleft_handle);
 
-    // Draw right handle body
     p.setBrush(colors.right);
     DrawPolygon(p, qright_handle);
 
-    // Draw body
     p.setBrush(colors.primary);
     DrawPolygon(p, qbody);
 
-    // Draw joycon circles
     p.setBrush(colors.transparent);
     p.drawEllipse(center + QPoint(-111, -55), radius1, radius1);
     p.drawEllipse(center + QPoint(51, 0), radius1, radius1);
@@ -1641,26 +1569,21 @@ void PlayerControlPreview::DrawGCBody(QPainter& p, const QPointF center) {
         right_hex[point] = center + QPointF(26 * point_cos + 61, 26 * point_sin + 37);
     }
 
-    // Draw body
     p.setPen(colors.outline);
     p.setBrush(colors.primary);
     DrawPolygon(p, qbody);
 
-    // Draw left handle body
     p.setBrush(colors.left);
     DrawPolygon(p, qleft_handle);
 
-    // Draw right handle body
     p.setBrush(colors.right);
     DrawPolygon(p, qright_handle);
 
     DrawText(p, center + QPoint(0, -58), 4.7f, tr("START/PAUSE"));
 
-    // Draw right joystick body
     p.setBrush(colors.button);
     DrawCircle(p, center + QPointF(61, 37), 23.5f);
 
-    // Draw joystick details
     p.setBrush(colors.transparent);
     DrawPolygon(p, left_hex);
     DrawPolygon(p, right_hex);
@@ -1712,22 +1635,18 @@ void PlayerControlPreview::DrawHandheldBody(QPainter& p, const QPointF center) {
             center + QPointF(handheld_buttons[point * 2], handheld_buttons[point * 2 + 1]);
     }
 
-    // Draw left joycon
     p.setPen(colors.outline);
     p.setBrush(colors.left);
     DrawPolygon(p, left_joycon);
 
-    // Draw right joycon
     p.setPen(colors.outline);
     p.setBrush(colors.right);
     DrawPolygon(p, right_joycon);
 
-    // Draw Handheld buttons
     p.setPen(colors.outline);
     p.setBrush(colors.button);
     DrawPolygon(p, qhandheld_buttons);
 
-    // Draw handheld body
     p.setPen(colors.transparent);
     p.setBrush(colors.primary);
     DrawPolygon(p, qhandheld_body);
@@ -1735,7 +1654,6 @@ void PlayerControlPreview::DrawHandheldBody(QPainter& p, const QPointF center) {
     p.setBrush(colors.transparent);
     DrawPolygon(p, qhandheld_body_outline);
 
-    // Draw Handheld bezel
     p.setPen(colors.transparent);
     p.setBrush(colors.button);
     DrawPolygon(p, qhandheld_bezel);
@@ -1791,39 +1709,32 @@ void PlayerControlPreview::DrawDualBody(QPainter& p, const QPointF center) {
             center + QPointF(-top_view_x * size2 + 52, top_view_y * size2 - 52);
     }
 
-    // right joycon body
     p.setPen(colors.outline);
     p.setBrush(colors.right);
     DrawPolygon(p, right_joycon);
 
-    // Left joycon body
     p.setPen(colors.outline);
     p.setBrush(colors.left);
     DrawPolygon(p, left_joycon);
 
-    // Slider release button top view
     p.setBrush(colors.button);
     DrawRoundRectangle(p, center + QPoint(-149, -108), 12, 11, 2);
     DrawRoundRectangle(p, center + QPoint(149, -108), 12, 11, 2);
 
-    // Joycon slider top view
     p.setBrush(colors.slider);
     DrawPolygon(p, qleft_joycon_slider_topview);
     p.drawLine(center + QPointF(-133.8f, -99.0f), center + QPointF(-133.8f, -78.5f));
     DrawPolygon(p, qright_joycon_slider_topview);
     p.drawLine(center + QPointF(133.8f, -99.0f), center + QPointF(133.8f, -78.5f));
 
-    // Joycon body top view
     p.setBrush(colors.left);
     DrawPolygon(p, qleft_joycon_topview);
     p.setBrush(colors.right);
     DrawPolygon(p, qright_joycon_topview);
 
-    // Right Sideview body
     p.setBrush(colors.slider);
     DrawPolygon(p, qright_joycon_slider);
 
-    // Left Sideview body
     p.setBrush(colors.slider);
     DrawPolygon(p, qleft_joycon_slider);
 }
@@ -1869,30 +1780,24 @@ void PlayerControlPreview::DrawLeftBody(QPainter& p, const QPointF center) {
                              left_joycon_slider_topview[point * 2 + 1]);
     }
 
-    // Joycon body
     p.setPen(colors.outline);
     p.setBrush(colors.left);
     DrawPolygon(p, left_joycon);
     DrawPolygon(p, qleft_joycon_trigger);
 
-    // Slider release button top view
     p.setBrush(colors.button);
     DrawRoundRectangle(p, center + QPoint(-107, -62), 14, 12, 2);
 
-    // Joycon slider top view
     p.setBrush(colors.slider);
     DrawPolygon(p, qleft_joycon_slider_topview);
     p.drawLine(center + QPointF(-91.1f, -51.7f), center + QPointF(-91.1f, -26.5f));
 
-    // Joycon body top view
     p.setBrush(colors.left);
     DrawPolygon(p, qleft_joycon_topview);
 
-    // Slider release button
     p.setBrush(colors.button);
     DrawRoundRectangle(p, center + QPoint(175, -110), 12, 14, 2);
 
-    // Sideview body
     p.setBrush(colors.left);
     DrawPolygon(p, qleft_joycon_sideview);
     p.setBrush(colors.slider);
@@ -1900,13 +1805,11 @@ void PlayerControlPreview::DrawLeftBody(QPainter& p, const QPointF center) {
 
     const QPointF sideview_center = QPointF(155, 0) + center;
 
-    // Sideview slider body
     p.setBrush(colors.slider);
     DrawRoundRectangle(p, sideview_center + QPointF(0, -5), 28, 253, 3);
     p.setBrush(colors.button2);
     DrawRoundRectangle(p, sideview_center + QPointF(0, 97), 22.44f, 44.66f, 3);
 
-    // Slider decorations
     p.setPen(colors.outline);
     p.setBrush(colors.slider_arrow);
     DrawArrow(p, sideview_center + QPoint(0, 83), Direction::Down, 2.2f);
@@ -1914,7 +1817,6 @@ void PlayerControlPreview::DrawLeftBody(QPainter& p, const QPointF center) {
     DrawArrow(p, sideview_center + QPoint(0, 109), Direction::Down, 2.2f);
     DrawCircle(p, sideview_center + QPointF(0, 19), 4.44f);
 
-    // LED indicators
     const float led_size = 5.0f;
     const QPointF led_position = sideview_center + QPointF(0, -36);
     int led_count = 0;
@@ -1969,30 +1871,24 @@ void PlayerControlPreview::DrawRightBody(QPainter& p, const QPointF center) {
                              left_joycon_slider_topview[point * 2 + 1]);
     }
 
-    // Joycon body
     p.setPen(colors.outline);
     p.setBrush(colors.left);
     DrawPolygon(p, right_joycon);
     DrawPolygon(p, qright_joycon_trigger);
 
-    // Slider release button top view
     p.setBrush(colors.button);
     DrawRoundRectangle(p, center + QPoint(107, -62), 14, 12, 2);
 
-    // Joycon slider top view
     p.setBrush(colors.slider);
     DrawPolygon(p, qright_joycon_slider_topview);
     p.drawLine(center + QPointF(91.1f, -51.7f), center + QPointF(91.1f, -26.5f));
 
-    // Joycon body top view
     p.setBrush(colors.left);
     DrawPolygon(p, qright_joycon_topview);
 
-    // Slider release button
     p.setBrush(colors.button);
     DrawRoundRectangle(p, center + QPoint(-175, -110), 12, 14, 2);
 
-    // Sideview body
     p.setBrush(colors.left);
     DrawPolygon(p, qright_joycon_sideview);
     p.setBrush(colors.slider);
@@ -2000,13 +1896,11 @@ void PlayerControlPreview::DrawRightBody(QPainter& p, const QPointF center) {
 
     const QPointF sideview_center = QPointF(-155, 0) + center;
 
-    // Sideview slider body
     p.setBrush(colors.slider);
     DrawRoundRectangle(p, sideview_center + QPointF(0, -5), 28, 253, 3);
     p.setBrush(colors.button2);
     DrawRoundRectangle(p, sideview_center + QPointF(0, 97), 22.44f, 44.66f, 3);
 
-    // Slider decorations
     p.setPen(colors.outline);
     p.setBrush(colors.slider_arrow);
     DrawArrow(p, sideview_center + QPoint(0, 83), Direction::Down, 2.2f);
@@ -2014,7 +1908,6 @@ void PlayerControlPreview::DrawRightBody(QPainter& p, const QPointF center) {
     DrawArrow(p, sideview_center + QPoint(0, 109), Direction::Down, 2.2f);
     DrawCircle(p, sideview_center + QPointF(0, 19), 4.44f);
 
-    // LED indicators
     const float led_size = 5.0f;
     const QPointF led_position = sideview_center + QPointF(0, -36);
     int led_count = 0;
@@ -2053,16 +1946,13 @@ void PlayerControlPreview::DrawProTriggers(QPainter& p, const QPointF center,
         qbody_top[point] = center + QPointF(top_x, top_y);
     }
 
-    // Pro body detail
     p.setPen(colors.outline);
     p.setBrush(colors.primary);
     DrawPolygon(p, qbody_top);
 
-    // Left trigger
     p.setBrush(left_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qleft_trigger);
 
-    // Right trigger
     p.setBrush(right_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qright_trigger);
 }
@@ -2083,22 +1973,18 @@ void PlayerControlPreview::DrawGCTriggers(QPainter& p, const QPointF center,
             center + QPointF(-trigger_x, trigger_y + (right_trigger.analog.value * 10.0f));
     }
 
-    // Left trigger
     p.setPen(colors.outline);
     p.setBrush(left_trigger.pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qleft_trigger);
 
-    // Right trigger
     p.setBrush(right_trigger.pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qright_trigger);
 
-    // Draw L text
     p.setPen(colors.transparent);
     p.setBrush(colors.font);
     DrawSymbol(p, center + QPointF(-132, -119 + (left_trigger.analog.value * 10.0f)), Symbol::L,
                1.7f);
 
-    // Draw R text
     p.setPen(colors.transparent);
     p.setBrush(colors.font);
     DrawSymbol(p, center + QPointF(121.5f, -119 + (right_trigger.analog.value * 10.0f)), Symbol::R,
@@ -2121,12 +2007,10 @@ void PlayerControlPreview::DrawHandheldTriggers(QPainter& p, const QPointF cente
             center + QPointF(-left_trigger_x, left_trigger_y + (right_pressed.value ? 0.5f : 0));
     }
 
-    // Left trigger
     p.setPen(colors.outline);
     p.setBrush(left_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qleft_trigger);
 
-    // Right trigger
     p.setBrush(right_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qright_trigger);
 }
@@ -2150,12 +2034,10 @@ void PlayerControlPreview::DrawDualTriggers(QPainter& p, const QPointF center,
                              left_trigger_y * size + (right_pressed.value ? 0.5f : 0));
     }
 
-    // Left trigger
     p.setPen(colors.outline);
     p.setBrush(left_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qleft_trigger);
 
-    // Right trigger
     p.setBrush(right_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qright_trigger);
 }
@@ -2186,12 +2068,10 @@ void PlayerControlPreview::DrawDualTriggersTopView(
     p.setBrush(right_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qright_trigger);
 
-    // Draw L text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(-183, -84), Symbol::L, 1.0f);
 
-    // Draw R text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(177, -84), Symbol::R, 1.0f);
@@ -2221,12 +2101,10 @@ void PlayerControlPreview::DrawDualZTriggersTopView(
     p.setBrush(right_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qright_trigger);
 
-    // Draw ZL text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(-180, -113), Symbol::ZL, 1.0f);
 
-    // Draw ZR text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(180, -113), Symbol::ZR, 1.0f);
@@ -2281,7 +2159,6 @@ void PlayerControlPreview::DrawLeftTriggersTopView(
     p.setBrush(left_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qleft_trigger);
 
-    // Draw L text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(-143, -36), Symbol::L, 1.0f);
@@ -2300,7 +2177,6 @@ void PlayerControlPreview::DrawLeftZTriggersTopView(
     p.setBrush(left_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qleft_trigger);
 
-    // Draw ZL text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(-140, -68), Symbol::ZL, 1.0f);
@@ -2356,7 +2232,6 @@ void PlayerControlPreview::DrawRightTriggersTopView(
     p.setBrush(right_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qright_trigger);
 
-    // Draw R text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(137, -36), Symbol::R, 1.0f);
@@ -2375,7 +2250,6 @@ void PlayerControlPreview::DrawRightZTriggersTopView(
     p.setBrush(right_pressed.value ? colors.highlight : colors.button);
     DrawPolygon(p, qright_trigger);
 
-    // Draw ZR text
     p.setPen(colors.transparent);
     p.setBrush(colors.font2);
     DrawSymbol(p, center + QPointF(140, -68), Symbol::ZR, 1.0f);
@@ -2386,16 +2260,13 @@ void PlayerControlPreview::DrawJoystick(QPainter& p, const QPointF center, float
     const float radius1 = 13.0f * size;
     const float radius2 = 9.0f * size;
 
-    // Outer circle
     p.setPen(colors.outline);
     p.setBrush(pressed.value ? colors.highlight : colors.button);
     DrawCircle(p, center, radius1);
 
-    // Cross
     p.drawLine(center - QPoint(radius1, 0), center + QPoint(radius1, 0));
     p.drawLine(center - QPoint(0, radius1), center + QPoint(0, radius1));
 
-    // Inner circle
     p.setBrush(pressed.value ? colors.highlight2 : colors.button2);
     DrawCircle(p, center, radius2);
 }
@@ -2411,13 +2282,11 @@ void PlayerControlPreview::DrawJoystickSideview(QPainter& p, const QPointF cente
                                 left_joystick_sideview[point * 2 + 1] * size - 1));
     }
 
-    // Rotate joystick
     QTransform t;
     t.translate(center.x(), center.y());
     t.rotate(18 * angle);
     QPolygonF p2 = t.map(QPolygonF(joystick));
 
-    // Draw joystick
     p.setPen(colors.outline);
     p.setBrush(pressed.value ? colors.highlight : colors.button);
     p.drawPolygon(p2);
@@ -2444,12 +2313,10 @@ void PlayerControlPreview::DrawProJoystick(QPainter& p, const QPointF center, co
     p.translate(offset_center);
     p.rotate(rotation);
 
-    // Outer circle
     p.setPen(colors.outline);
     p.setBrush(pressed.value ? colors.highlight : colors.button);
     p.drawEllipse(QPointF(0, 0), radius1 * amplitude, radius1);
 
-    // Inner circle
     p.setBrush(pressed.value ? colors.highlight2 : colors.button2);
 
     const float inner_offset =
@@ -2464,12 +2331,10 @@ void PlayerControlPreview::DrawProJoystick(QPainter& p, const QPointF center, co
 
 void PlayerControlPreview::DrawGCJoystick(QPainter& p, const QPointF center,
                                           const Common::Input::ButtonStatus& pressed) {
-    // Outer circle
     p.setPen(colors.outline);
     p.setBrush(pressed.value ? colors.highlight : colors.button);
     DrawCircle(p, center, 26.0f);
 
-    // Inner circle
     p.setBrush(pressed.value ? colors.highlight2 : colors.button2);
     DrawCircle(p, center, 19.0f);
     p.setBrush(colors.transparent);
@@ -2506,7 +2371,6 @@ void PlayerControlPreview::DrawJoystickProperties(
     const float range = size * properties.range;
     const float deadzone = size * properties.deadzone;
 
-    // Max range zone circle
     p.setPen(colors.outline);
     p.setBrush(colors.transparent);
     QPen pen = p.pen();
@@ -2514,7 +2378,6 @@ void PlayerControlPreview::DrawJoystickProperties(
     p.setPen(pen);
     DrawCircle(p, center, range);
 
-    // Deadzone circle
     pen.setColor(colors.deadzone);
     p.setPen(pen);
     DrawCircle(p, center, deadzone);
@@ -2570,16 +2433,13 @@ void PlayerControlPreview::DrawMinusButton(QPainter& p, const QPointF center,
 void PlayerControlPreview::DrawPlusButton(QPainter& p, const QPointF center,
                                           const Common::Input::ButtonStatus& pressed,
                                           int button_size) {
-    // Draw outer line
     p.setPen(colors.outline);
     p.setBrush(GetButtonColor(colors.button, pressed.value, pressed.turbo));
     DrawRectangle(p, center, button_size, button_size / 3.0f);
     DrawRectangle(p, center, button_size / 3.0f, button_size);
 
-    // Scale down size
     button_size *= 0.88f;
 
-    // Draw inner color
     p.setPen(colors.transparent);
     DrawRectangle(p, center, button_size, button_size / 3.0f);
     DrawRectangle(p, center, button_size / 3.0f, button_size);
@@ -2649,7 +2509,6 @@ void PlayerControlPreview::DrawArrowButtonOutline(QPainter& p, const QPointF cen
         arrow_button_outline[(arrow_points - 1) * 4 - point - 1] =
             center + QPointF(-up_arrow_y * size, -up_arrow_x * size);
     }
-    // Draw arrow button outline
     p.setPen(colors.outline);
     p.setBrush(colors.transparent);
     DrawPolygon(p, arrow_button_outline);
@@ -2676,7 +2535,6 @@ void PlayerControlPreview::DrawArrowButton(QPainter& p, const QPointF center,
             arrow_button[point] = center + QPointF(up_arrow_x * size, -up_arrow_y * size);
             break;
         case Direction::Left:
-            // Compiler doesn't optimize this correctly check why
             arrow_button[point] = center + QPointF(up_arrow_y * size, up_arrow_x * size);
             break;
         case Direction::None:
@@ -2684,7 +2542,6 @@ void PlayerControlPreview::DrawArrowButton(QPainter& p, const QPointF center,
         }
     }
 
-    // Draw arrow button
     p.setPen(pressed.value ? colors.highlight : colors.button);
     p.setBrush(GetButtonColor(colors.button, pressed.value, pressed.turbo));
     DrawPolygon(p, arrow_button);
@@ -2707,7 +2564,6 @@ void PlayerControlPreview::DrawArrowButton(QPainter& p, const QPointF center,
         break;
     }
 
-    // Draw arrow icon
     p.setPen(colors.font2);
     p.setBrush(colors.font2);
     DrawArrow(p, center + offset, direction, size);
@@ -2736,7 +2592,6 @@ void PlayerControlPreview::DrawTriggerButton(QPainter& p, const QPointF center,
         }
     }
 
-    // Draw arrow button
     p.setPen(colors.outline);
     p.setBrush(GetButtonColor(colors.button, pressed.value, pressed.turbo));
     DrawPolygon(p, qtrigger_button);
@@ -2757,7 +2612,6 @@ void PlayerControlPreview::DrawBattery(QPainter& p, QPointF center,
     if (battery == Common::Input::BatteryLevel::None) {
         return;
     }
-    // Draw outline
     p.setPen(QPen(colors.button, 5));
     p.setBrush(colors.transparent);
     p.drawRoundedRect(center.x(), center.y(), 34, 16, 2, 2);
@@ -2765,7 +2619,6 @@ void PlayerControlPreview::DrawBattery(QPainter& p, QPointF center,
     p.setPen(QPen(colors.button, 3));
     p.drawRect(center.x() + 35, center.y() + 4.5f, 4, 7);
 
-    // Draw Battery shape
     p.setPen(QPen(colors.indicator2, 3));
     p.setBrush(colors.transparent);
     p.drawRoundedRect(center.x(), center.y(), 34, 16, 2, 2);
@@ -2940,7 +2793,6 @@ void PlayerControlPreview::DrawArrow(QPainter& p, const QPointF center, const Di
     DrawPolygon(p, arrow_symbol);
 }
 
-// Draw motion functions
 void PlayerControlPreview::Draw3dCube(QPainter& p, QPointF center, const Common::Vec<f32, 3>& euler,
                                       float size) {
     std::array<Common::Vec<f32, 3>, 8> cube{

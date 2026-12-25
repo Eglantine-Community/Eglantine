@@ -56,11 +56,25 @@ Reducing internal resolution scaling can reduce GPU workload; increasing it impr
 
 FSR 1 is a spatial upscaling/sharpening filter. It is not the same as NVIDIA DLSS, which is a separate game-specific replacement path and requires compatible game content, NVIDIA's Streamline loader, and DLSS files that the emulator does not provide. Frame generation is also separate: available options include Lossless Scaling (LSFG) or built-in optical-flow interpolation. Generated frames can make motion appear smoother, but do not increase the game's simulation or input rate and can add latency or artifacts.
 
+Presentation filters run on the host GPU after the game's own rendering. On weak GPUs, such as
+integrated graphics, **FXAA** and **ScaleForce** can cost several milliseconds per frame. Handheld
+Switch 2 titles such as Mario Kart World keep 3840 × 2160 present images and draw into their
+top-left 1920 × 1080. Anti-aliasing covers only that drawn area.
+
 For Ocarina of Time, `EDEN_NX2_OOT_AA=0` replaces the game's anti-aliasing pass with a bilinear copy. This can save GPU time, but reduces image quality and may look more aliased; it has no effect when DLSS is active. Leave it off unless the GPU cannot keep up.
+
+**DLSS Replacement** (Graphics) selects what replaces a game's own DLSS network when it cannot run natively. **Auto** lets the game's network run when available and uses AMD FSR 3.1 otherwise. **AMD FSR** forces FSR 3.1 (with FSR 1 or a bilinear copy as fallback) in place of the game's DLSS on every title; **Bilinear** uses a plain copy; **NVIDIA DLSS** and **NVIDIA DLAA** use NVIDIA's upscaler where Streamline is available. The setting takes effect at the next game start. `EDEN_NX2_DLSS_REPLACEMENT=fsr` or `fsr1` overrides it for one launch.
 
 ## VSync and frame pacing
 
 VSync controls synchronization with display refresh and can affect tearing and perceived smoothness. Frame pacing also depends on the game, GPU workload, and queues, so a high average FPS does not guarantee even frame times. Change one setting at a time, test the same scene, and compare frame-time consistency as well as FPS.
+
+### Above 60 FPS
+
+There are two ways to go above 60 FPS on NVN (VTX-HLE):
+
+- **Frame Generation** shows generated frames between the game's own. The game keeps its speed and timing, so this works in every game, and it is the only way in Mario Kart World, which advances in whole steps of 1/60 second.
+- **Frame Pacing Mode** at 90 FPS or 120 FPS lets a game that presents on every display refresh run at that rate. A game that measures the time between frames keeps its normal speed. A game that assumes 60 FPS runs too fast; go back to **Auto** for it. The setting does not change games that run at 30 FPS, Mario Kart World, or video playback.
 
 Vulkan releases the free presentation frame queue while waiting for the selected frame's fence so
 the presenter can return other frames. NVN replay uses pending-write masks to skip unchanged
@@ -78,9 +92,19 @@ Vulkan replay can prepare the next draw while a worker records earlier commands.
 worker preserves command order and finishes before submission. Presentation stays on
 the replay thread. If the worker cannot start, replay records commands directly.
 
+When a shader samples a 2D texture as a cube, the Vulkan renderer copies all six faces
+in one command. Draws in the same pass can reuse that copy until a barrier, a target
+change or a pending source update requires fresh contents. The same checks apply to
+2D textures sampled as single-slice volumes.
+
 NVN textures over the same Vulkan image can share matching views. Draws can reuse a
 pipeline when only dynamic settings change, such as vertex offsets on devices with
 dynamic vertex input. Replay still binds the current values for each draw.
+
+The Vulkan NVN renderer checks that a cached vertex or index buffer still refers to
+the current memory range and that any VRAM mirror is up to date. If a write has
+invalidated the mirror, the draw can read from the resolved buffer while the cache
+refreshes on a later pass.
 
 On supported Vulkan devices, a draw can sample its depth attachment while the pass
 keeps depth and stencil read-only. A subsequent write ends that read-only pass.
@@ -105,6 +129,50 @@ NVN keeps images used by in-flight submissions alive through GPU completion. Und
 memory pressure, trimming favors cold images and can release a redundant copy of a
 scaled texture while preserving the current contents.
 
+On the default Mario Kart World path, the renderer submits completed command batches
+at a sync fence. At a blocked event it can send four or more pending segments with
+GPU work when the queue is short. The renderer tracks the age of recorded GPU
+work across event waits. While recording later commands, it can submit the ready
+batch after 0.3 ms on an idle queue or 1.5 ms on a busy queue, without ending
+the current render pass. Custom early-submit intervals override this policy.
+
+At normal speed in Mario Kart World, the presentation thread can buffer light
+scenes that sustain about 60 FPS for 30 intervals without mesh task draws.
+This smooths short gaps between
+frames and can add up to 26 ms of display latency. Heavier scenes, 30 FPS mode and
+frame generation bypass this pacing. The `light_holds` count in `PresentCadence`
+shows how often the thread waited. The frame CSV measures arrivals before this wait.
+
+Compressed sparse texture tiles with active host write tracking copy directly
+into staging memory. The renderer uses the tracked generation and offset to
+detect changes. Untracked tiles still use content hashes.
+
+When you enable `EDEN_NX2_FRAME_STATS`, the CSV includes CPU timings in microseconds
+for graphics pipeline selection (`draw_pipeline`), descriptor building (`descriptors`),
+pass preparation (`prepare_pass`) and recording mirror write-back (`mirror_writeback`).
+The `encode_wait` column measures waits for the Vulkan recording worker and
+`encode_inline` measures queued commands executed directly during a drain.
+These timings can overlap with each other and with `replay_exec`. The recorder flushes
+the CSV every eight presents and after intervals longer than 33.333 ms.
+
+NVN replay caches imported storage buffer lookups by guest address and size when
+the shader gets its buffer address from a uniform. Pool, mapping and alias changes
+invalidate the lookup. Replay still checks each draw for writes and overlapping
+ranges. Inside an open render pass it reuses the matching shadow range found
+during that draw's conflict check. Closing the pass forces a fresh lookup.
+
+Mario Kart World uses exact changed-word writes for CPU-cached storage mirrors up to
+64 KiB. This avoids making the guest CPU wait for line writes on these small buffers.
+Larger mirrors still use guarded line writes. Setting `EDEN_NX2_TRY_WB_LINES` explicitly
+overrides this size policy. The renderer also prepares batches of four or more sparse
+texture mip tails across upload workers, preserving layer order for the GPU copies.
+
+On Vulkan devices whose default compute subgroup has at least 32 invocations
+and supports ballot and vote operations, NVN can count changed words within a
+subgroup during mirrored buffer write-back. This removes two workgroup barriers
+and shared-memory atomics from the merge. Devices without these features use
+the workgroup merge, as do devices that cannot create the subgroup pipeline.
+
 On the Vulkan NVN path, a required draw or compute dispatch can immediately prepare its
 matching saved native pipeline recipe. It can also join preparation already in progress for that
 exact variant, including its texture query results. Mario Kart World interleaves cached graphics
@@ -120,9 +188,29 @@ parts from the vertex and fragment interfaces the game has used. These hints onl
 translation and library parts; a real draw still validates the current state and texture queries.
 When a draw reaches work already queued by lookahead, it can take over the compile immediately.
 
-On NVIDIA, Mario Kart World keeps fast-linked graphics pipelines during play to leave driver
-time for required builds. Set `EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional
-whole-pipeline optimization during play.
+On NVIDIA and AMD's proprietary Vulkan driver, Mario Kart World keeps fast-linked graphics
+pipelines during play to leave driver time for required builds. Set
+`EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional whole-pipeline optimization
+during play.
+
+On NVIDIA devices with a main VRAM heap of up to 8 GiB, Mario Kart World skips optional
+graphics library warmup during play and caps the default NVN image cache at 3 GiB. It still
+loads saved pipeline recipes and builds pipelines as draws need them.
+
+On AMD's proprietary Vulkan driver, Mario Kart World on the NVN (VTX-HLE) path keeps native
+mesh shaders in Auto mode and uses sparse residency for eligible terrain maps and texture
+arrays. All three are on by default. If the game crashes or draws wrong, turn them off one at a
+time with `EGLANTINE_AMD_NATIVE_MESH=0`, `EGLANTINE_AMD_TERRAIN_TILES=0` and
+`EGLANTINE_AMD_ATLAS_TILES=0`. An explicit `EDEN_NX2_SPARSE_UNBACKED` takes precedence over
+both tile switches.
+
+On the same driver, Mario Kart World looks ahead up to 96 draws for graphics pipelines
+and submits ready work sooner when only one or two batches are in flight.
+
+With up to 8 GiB of VRAM on that driver, Mario Kart World caps the default NVN image
+cache at 2816 MiB and retries transient allocation failures after the next present.
+On discrete GPUs in this range, the atlas switch also lets mipmapped BC textures use
+system memory under pressure.
 
 Vulkan sparse texture residency can keep replay recording while an accepted bind completes on
 the GPU. The next GPU work waits for that bind, and its image and released pages stay alive
@@ -133,6 +221,21 @@ with a known game build ID. It validates and re-translates saved observations ag
 Vulkan and translation profile. Only a live draw or dispatch records a new observation. Set
 `EDEN_NX2_NVN_PORTABLE_DISCOVERY=read` to reuse saved observations without collecting new ones,
 or set it to `0` to disable observation loading and recording.
+
+### Mario Kart World on the emulated GPU
+
+When the experimental dynamic FPS patch applies, **Low** GPU accuracy and **Default**
+fences let automatic frame queueing check for a suspended GPU channel as soon as the
+game presents a frame. If a channel is already suspended, Eglantine waits for the
+previous frame's fence immediately. This avoids spending up to 3 ms waiting for
+work that needs the game to continue. Leave `EDEN_NX2_FRAMES_AHEAD` unset for this
+behavior. Explicit frame queue settings still take precedence.
+
+The game's built-in timing modes target 30 or 60 FPS. Raising the speed limit can
+speed up gameplay. When benchmarking higher refresh rates, compare the race timer
+with elapsed wall time and turn off frame generation. With **1×** resolution in
+handheld mode, the game can render at 1920 × 1080. The separate **Switch 2 render
+target** setting applies to Vulkan VTX-HLE.
 
 ## Performance overlay
 
@@ -157,9 +260,9 @@ pointer away restores the overlay's normal appearance.
 
 ## Performance tab and NX2 switches
 
-The **Performance** tab in configuration has **Shaders**, **GPU**, and **RAM** pages. The GPU page presents hardware-specific switches, their status, and explanations; use the detected GPU's recommendations rather than selecting another vendor's options. The GPU page saves its switches to `nx2_switches.txt`, and they take effect after restarting the emulator. The **Shaders** and **RAM** pages instead save ordinary settings to the configuration file, like the rest of the configuration. `nx2_switches.txt` is in the emulator's user configuration directory. An environment variable with the same name overrides the file for that launch.
+The **Performance** tab in configuration has **Shaders**, **GPU**, and **RAM** pages. The GPU page presents hardware-specific switches, their status, and explanations; use the detected GPU's recommendations rather than selecting another vendor's options. It also has **Open nx2_switches.txt**, which creates the file if needed and opens it in the default editor for flags without a control. The GPU page saves its switches to `nx2_switches.txt`, and they take effect after restarting the emulator. When a change to this page is applied, Eglantine prompts you to restart now or later. Choosing Later keeps the saved change for the next emulator start. The **Shaders** and **RAM** pages instead save ordinary settings to the configuration file, like the rest of the configuration; the driver shader cache options also prompt for an emulator restart. `nx2_switches.txt` is in the emulator's user configuration directory. An environment variable with the same name overrides the file for that launch.
 
-The following NX2 switches are verified in the current source:
+The following NX2 switches are verified in the current source. Use **Open nx2_switches.txt** on the **Performance > GPU** page to open the user switches file in the default editor (it is created if missing) and add flags without a control by hand.
 
 | Switch | Meaning and caution |
 | --- | --- |
@@ -167,10 +270,12 @@ The following NX2 switches are verified in the current source:
 | `EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS=0` | Makes NVN `QueueFinish` wait for the global completion order even when its queue-local marker has completed. This is useful when comparing how a parked submission affects another queue. |
 | `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables reuse of released NVN command recording storage. By default, the recorder can retain up to 16 MiB of idle storage for subsequent recordings. |
 | `EDEN_NX2_FENCE_BATCH=1` | Recommended batching of GPU fence releases to smooth frame times. |
-| `EDEN_NX2_FRAMES_AHEAD` | Values starting with `1` wait for the previous frame's fence, so the game can prepare the next frame while the GPU finishes the current one. If the previous frame is still on the GPU, the present also waits for the current frame. Other explicit values, including `0` and `2`, select the current frame. When unset, Xenoblade Chronicles 2 defaults to `1`. Donkey Kong Bananza, Ocarina of Time, and Splatoon Raiders default to `0` because running ahead can expose stale data. Other titles wait for the current frame unless a suspended GPU channel needs the game to proceed. |
+| `EDEN_NX2_IDLE_SPIN_US` | How long an idle guest CPU core polls before sleeping, in microseconds. Outside Android the Switch 2 default is 100, or 20 for Mario Kart World with its dynamic FPS patch on the emulated GPU. Android defaults to 0. |
+| `EDEN_NX2_FRAMES_AHEAD` | Values starting with `1` wait for the previous frame's fence, so the game can prepare the next frame while the GPU finishes the current one. If the previous frame is still on the GPU, the present also waits for the current frame. Other explicit values, including `0` and `2`, select the current frame. When unset, Hyrule Warriors: Age of Imprisonment and Xenoblade Chronicles 2 default to `1`. Donkey Kong Bananza, Ocarina of Time, Splatoon Raiders, and Pokémon Legends: Z-A default to `0` because running ahead can expose stale data. Other titles wait for the current frame unless a suspended GPU channel needs the game to proceed. |
 | `EDEN_NX2_TC_EXPECTED_MIB` and `EDEN_NX2_TC_CRITICAL_MIB` | Texture-cache memory thresholds in MiB. Raising thresholds may help with eviction under VRAM pressure, but can worsen out-of-memory problems. Adjust cautiously and only when investigating memory pressure. |
+| `EDEN_NX2_TC_BURST_RESERVE_MIB` | Extra texture-cache headroom for scene changes in MiB. Defaults to 1024 when the driver's texture budget is at least 8 GiB and 0 on smaller budgets; `0` disables it. It is printed as `burst reserve` in the `Memory margins:` log line. |
 | `EDEN_NX2_TENSOR=1` or `stub` | Experimental emulation of native tensor/matrix-multiply programs. `stub` is cheaper but may affect image output. Leave unset unless testing a game-specific issue. |
-| `EDEN_NX2_DLSS_REPLACEMENT=fsr` | Replaces a game's DLSS path with an FSR-style path; reported as a workaround for some boot crashes, not a general DLSS performance option. |
+| `EDEN_NX2_DLSS_REPLACEMENT=fsr` or `fsr1` | Turns off a game's own DLSS network; reported as a workaround for some boot crashes, not a general DLSS performance option. Without VTX-HLE, `fsr` also turns off NVIDIA DLSS, while `fsr1` leaves it active where it is available. Under VTX-HLE, `fsr` skips DLSS, and FSR 3.1 is tried when the game supplies what it needs (for example depth and motion vectors). `fsr1` skips both DLSS and FSR 3.1. When neither runs under VTX-HLE, the image is enlarged with the older spatial FSR 1, which can shake or look grainy in games that jitter the camera, or copied when no scaling is needed. |
 | `EDEN_NX2_OOT_AA=0` | See above; trades Ocarina of Time anti-aliasing quality for less GPU work. |
 | `EDEN_NX2_HOST_IMPORT=1` | Reads eligible native 64 KiB uniform banks directly from guest memory rather than copying. Requires driver support; unsupported drivers fall back to copying. The Performance tab recommends it only for supported NVIDIA configurations. |
 | `EDEN_NX2_BANK_REUPLOAD=0` | Skips the once-per-frame bank re-upload; NVIDIA-specific optional setting. It may improve performance in a measured scene, but can bring back occasional one-frame white flashes. |

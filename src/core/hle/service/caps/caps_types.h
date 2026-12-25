@@ -12,7 +12,6 @@
 
 namespace Service::Capture {
 
-// This is nn::album::ImageOrientation
 enum class AlbumImageOrientation {
     None,
     Rotate90,
@@ -20,7 +19,6 @@ enum class AlbumImageOrientation {
     Rotate270,
 };
 
-// This is nn::album::AlbumReportOption
 enum class AlbumReportOption : s32 {
     Disable,
     Enable,
@@ -49,7 +47,6 @@ enum class ShimLibraryVersion : u64 {
     Version1 = 1,
 };
 
-// This is nn::capsrv::AlbumFileDateTime
 struct AlbumFileDateTime {
     s16 year{};
     s8 month{};
@@ -99,15 +96,14 @@ struct AlbumFileDateTime {
 };
 static_assert(sizeof(AlbumFileDateTime) == 0x8, "AlbumFileDateTime has incorrect size.");
 
-// This is nn::album::AlbumEntry
 struct AlbumFileEntry {
-    u64 size{}; // Size of the entry
-    u64 hash{}; // AES256 with hardcoded key over AlbumEntry
+    u64 size{};
+    u64 hash{};
     AlbumFileDateTime datetime{};
     AlbumStorage storage{};
     ContentType content{};
     INSERT_PADDING_BYTES(5);
-    u8 unknown{}; // Set to 1 on official SW
+    u8 unknown{};
 };
 static_assert(sizeof(AlbumFileEntry) == 0x20, "AlbumFileEntry has incorrect size.");
 
@@ -123,26 +119,23 @@ struct AlbumFileId {
 };
 static_assert(sizeof(AlbumFileId) == 0x18, "AlbumFileId is an invalid size");
 
-// This is nn::capsrv::AlbumEntry
 struct AlbumEntry {
     u64 entry_size{};
     AlbumFileId file_id{};
 };
 static_assert(sizeof(AlbumEntry) == 0x20, "AlbumEntry has incorrect size.");
 
-// This is nn::capsrv::ApplicationAlbumEntry
 struct ApplicationAlbumEntry {
-    u64 size{}; // Size of the entry
-    u64 hash{}; // AES256 with hardcoded key over AlbumEntry
+    u64 size{};
+    u64 hash{};
     AlbumFileDateTime datetime{};
     AlbumStorage storage{};
     ContentType content{};
     INSERT_PADDING_BYTES(5);
-    u8 unknown{1}; // Set to 1 on official SW
+    u8 unknown{1};
 };
 static_assert(sizeof(ApplicationAlbumEntry) == 0x20, "ApplicationAlbumEntry has incorrect size.");
 
-// This is nn::capsrv::ApplicationAlbumFileEntry
 struct ApplicationAlbumFileEntry {
     ApplicationAlbumEntry entry{};
     AlbumFileDateTime datetime{};
@@ -156,7 +149,7 @@ struct ApplicationData {
     u32 data_size;
 };
 static_assert(sizeof(ApplicationData) == 0x404, "ApplicationData is an invalid size");
-static_assert(std::is_trivial_v<ApplicationData>,
+static_assert((std::is_trivially_default_constructible_v<ApplicationData> && std::is_trivially_copyable_v<ApplicationData>),
               "ApplicationData type must be trivially copyable.");
 
 struct ScreenShotAttribute {
@@ -167,7 +160,7 @@ struct ScreenShotAttribute {
     INSERT_PADDING_BYTES_NOINIT(0x30);
 };
 static_assert(sizeof(ScreenShotAttribute) == 0x40, "ScreenShotAttribute is an invalid size");
-static_assert(std::is_trivial_v<ScreenShotAttribute>,
+static_assert((std::is_trivially_default_constructible_v<ScreenShotAttribute> && std::is_trivially_copyable_v<ScreenShotAttribute>),
               "ScreenShotAttribute type must be trivially copyable.");
 
 struct ScreenShotDecodeOption {
@@ -184,7 +177,7 @@ struct LoadAlbumScreenShotImageOutput {
 };
 static_assert(sizeof(LoadAlbumScreenShotImageOutput) == 0x450,
               "LoadAlbumScreenShotImageOutput is an invalid size");
-static_assert(std::is_trivial_v<LoadAlbumScreenShotImageOutput>,
+static_assert((std::is_trivially_default_constructible_v<LoadAlbumScreenShotImageOutput> && std::is_trivially_copyable_v<LoadAlbumScreenShotImageOutput>),
               "LoadAlbumScreenShotImageOutput type must be trivially copyable.");
 
 struct LoadAlbumScreenShotImageOutputForApplication {
@@ -197,4 +190,4 @@ struct LoadAlbumScreenShotImageOutputForApplication {
 static_assert(sizeof(LoadAlbumScreenShotImageOutputForApplication) == 0x500,
               "LoadAlbumScreenShotImageOutput is an invalid size");
 
-} // namespace Service::Capture
+}

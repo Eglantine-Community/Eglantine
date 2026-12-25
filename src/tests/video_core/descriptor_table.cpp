@@ -16,8 +16,6 @@ namespace {
 struct DescriptorMemory {
     std::array<std::array<u64, 128>, 2> banks{};
 
-    // DescriptorTable::Read prefers a single-page host pointer when the memory manager offers one;
-    // these tests are about the invalidation bookkeeping on the generic read path.
     const u8* GetPointer(GPUVAddr) const {
         return nullptr;
     }
@@ -28,7 +26,7 @@ struct DescriptorMemory {
         std::memcpy(output, reinterpret_cast<const u8*>(banks[bank].data()) + offset, size);
     }
 };
-} // namespace
+}
 
 TEST_CASE("Descriptor invalidation matches eager refresh across mutations", "[descriptor_table]") {
     DescriptorMemory memory;
@@ -146,6 +144,44 @@ TEST_CASE("Descriptor limits clear exposed slots after shrink and growth", "[des
         CHECK(table.Read(memory, 0).second);
         CHECK_FALSE(table.Read(memory, 0).second);
     }
+}
+
+TEST_CASE("Kept descriptor bytes detect in-place edits across page boundaries",
+          "[video_core][texture_cache][descriptor_snapshot][separate_texture_arrays]") {
+    constexpr size_t page_size = Core::Memory::YUZU_PAGESIZE;
+    constexpr GPUVAddr base = page_size - 2;
+    struct Memory {
+        std::array<u8, page_size * 2> bytes{};
+
+        const u8* GetPointer(GPUVAddr addr) const { return bytes.data() + addr; }
+        void ReadBlockUnsafe(GPUVAddr addr, void* target, size_t size) const {
+            std::memcpy(target, GetPointer(addr), size);
+        }
+    } memory;
+    VideoCommon::DescriptorTable<u32> table;
+    table.Refresh(base, 4);
+    REQUIRE(table.Read(memory, 0).second);
+    REQUIRE(table.Read(memory, 1).second);
+    REQUIRE(table.Read(memory, 3).second);
+    VideoCommon::DescriptorTable<u32>::Snapshot snapshot;
+    const auto capture = [&] {
+        std::array indices{3U, 0U, 1U, 0U};
+        table.CaptureSnapshot(indices, snapshot);
+    };
+    capture();
+    REQUIRE(table.MatchesSnapshot(memory, snapshot));
+
+    memory.bytes[base + 2 * sizeof(u32)] = 1;
+    CHECK(table.MatchesSnapshot(memory, snapshot));
+    memory.bytes[page_size] = 1;
+    CHECK_FALSE(table.MatchesSnapshot(memory, snapshot));
+    REQUIRE(table.Read(memory, 0).second);
+    CHECK_FALSE(table.MatchesSnapshot(memory, snapshot));
+    capture();
+    CHECK(table.MatchesSnapshot(memory, snapshot));
+    table.Retry(1);
+    capture();
+    CHECK_FALSE(table.MatchesSnapshot(memory, snapshot));
 }
 
 TEST_CASE("Descriptor invalidation CPU benchmark", "[.][cache_bench]") {

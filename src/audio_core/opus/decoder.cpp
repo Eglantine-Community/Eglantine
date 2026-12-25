@@ -21,7 +21,7 @@ OpusPacketHeader ReverseHeader(OpusPacketHeader header) {
     out.final_range = Common::swap32(header.final_range);
     return out;
 }
-} // namespace
+}
 
 OpusDecoder::OpusDecoder(Core::System& system_, HardwareOpus& hardware_opus_)
     : system{system_}, hardware_opus{hardware_opus_} {}
@@ -135,7 +135,9 @@ Result OpusDecoder::DecodeInterleaved(u32* out_data_size, u64* out_time_taken,
                                           channel_count, in_data.data(), header.size,
                                           shared_buffer.data(), time_taken, reset));
 
-    std::memcpy(output_data.data(), out_data.data(), out_samples * channel_count * sizeof(s16));
+    const size_t decoded_size = size_t{out_samples} * channel_count * sizeof(s16);
+    R_UNLESS(decoded_size <= output_data.size_bytes(), ResultBufferTooSmall);
+    std::memcpy(output_data.data(), out_data.data(), decoded_size);
 
     *out_data_size = header.size + sizeof(OpusPacketHeader);
     *out_sample_count = out_samples;
@@ -181,7 +183,9 @@ Result OpusDecoder::DecodeInterleavedForMultiStream(u32* out_data_size, u64* out
         out_samples, out_data.data(), out_data.size_bytes(), channel_count, in_data.data(),
         header.size, shared_buffer.data(), time_taken, reset));
 
-    std::memcpy(output_data.data(), out_data.data(), out_samples * channel_count * sizeof(s16));
+    const size_t decoded_size = size_t{out_samples} * channel_count * sizeof(s16);
+    R_UNLESS(decoded_size <= output_data.size_bytes(), ResultBufferTooSmall);
+    std::memcpy(output_data.data(), out_data.data(), decoded_size);
 
     *out_data_size = header.size + sizeof(OpusPacketHeader);
     *out_sample_count = out_samples;
@@ -191,4 +195,4 @@ Result OpusDecoder::DecodeInterleavedForMultiStream(u32* out_data_size, u64* out
     R_SUCCEED();
 }
 
-} // namespace AudioCore::OpusDecoder
+}

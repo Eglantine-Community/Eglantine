@@ -18,14 +18,13 @@ namespace {
 
 bool ShouldSaveDataBeAutomaticallyCreated(SaveDataSpaceId space, const SaveDataAttribute& attr) {
     return attr.type == SaveDataType::Cache || attr.type == SaveDataType::Temporary ||
-           (space == SaveDataSpaceId::User && ///< Normal Save Data -- Current Title & User
+           (space == SaveDataSpaceId::User &&
             (attr.type == SaveDataType::Account || attr.type == SaveDataType::Device) &&
             attr.program_id == 0 && attr.system_save_data_id == 0);
 }
 
 std::string GetFutureSaveDataPath(SaveDataSpaceId space_id, SaveDataType type, u64 title_id,
                                   u128 user_id) {
-    // Only detect nand user saves.
     const auto space_id_path = [space_id]() -> std::string_view {
         switch (space_id) {
         case SaveDataSpaceId::User:
@@ -42,7 +41,6 @@ std::string GetFutureSaveDataPath(SaveDataSpaceId space_id, SaveDataType type, u
     Common::UUID uuid;
     std::memcpy(uuid.uuid.data(), user_id.data(), sizeof(Common::UUID));
 
-    // Only detect account/device saves from the future location.
     switch (type) {
     case SaveDataType::Account:
         return fmt::format("{}/account/{}/{:016X}/0", space_id_path, uuid.RawString(), title_id);
@@ -53,7 +51,7 @@ std::string GetFutureSaveDataPath(SaveDataSpaceId space_id, SaveDataType type, u
     }
 }
 
-} // Anonymous namespace
+}
 
 SaveDataFactory::SaveDataFactory(Core::System& system_, ProgramId program_id_,
                                  VirtualDir save_directory_)
@@ -87,13 +85,17 @@ VirtualDir SaveDataFactory::Open(SaveDataSpaceId space, const SaveDataAttribute&
 }
 
 void SaveDataFactory::RememberOpenedSave(const SaveDataAttribute& meta) const {
-    // Cloud sync needs the folder the guest really uses; that title id is not always the program
-    // id that was launched.
     if (meta.type != SaveDataType::Account && meta.type != SaveDataType::Device) {
         return;
     }
     const u64 title_id = meta.program_id == 0 ? program_id : meta.program_id;
     system.NoteOpenedSave(title_id, meta.user_id);
+}
+
+bool SaveDataFactory::Exists(SaveDataSpaceId space, const SaveDataAttribute& meta) const {
+    const auto save_directory = GetFullPath(program_id, dir, space, meta.type, meta.program_id,
+                                            meta.user_id, meta.system_save_data_id);
+    return dir->GetDirectoryRelative(save_directory) != nullptr;
 }
 
 VirtualDir SaveDataFactory::GetSaveDataSpaceDirectory(SaveDataSpaceId space) const {
@@ -111,26 +113,22 @@ std::string SaveDataFactory::GetSaveDataSpaceIdPath(SaveDataSpaceId space) {
         return "/temp/";
     default:
         ASSERT_MSG(false, "Unrecognized SaveDataSpaceId: {:02X}", static_cast<u8>(space));
-        return "/unrecognized/"; ///< To prevent corruption when ignoring asserts.
+        return "/unrecognized/";
     }
 }
 
 std::string SaveDataFactory::GetFullPath(ProgramId program_id, VirtualDir dir,
                                          SaveDataSpaceId space, SaveDataType type, u64 title_id,
                                          u128 user_id, u64 save_id) {
-    // According to switchbrew, if a save is of type SaveData and the title id field is 0, it should
-    // be interpreted as the title id of the current process.
     if (type == SaveDataType::Account || type == SaveDataType::Device) {
         if (title_id == 0) {
             title_id = program_id;
         }
     }
 
-    // For compat with a future impl.
     if (std::string future_path =
             GetFutureSaveDataPath(space, type, title_id & ~(0xFFULL), user_id);
         !future_path.empty()) {
-        // Check if this location exists, and prefer it over the old.
         if (const auto future_dir = dir->GetDirectoryRelative(future_path); future_dir != nullptr) {
             LOG_INFO(Service_FS, "Using save at new location: {}", future_path);
             return future_path;
@@ -204,4 +202,4 @@ void SaveDataFactory::SetAutoCreate(bool state) {
     auto_create = state;
 }
 
-} // namespace FileSys
+}

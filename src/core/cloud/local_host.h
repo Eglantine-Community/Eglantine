@@ -9,10 +9,10 @@
 
 namespace Core::Cloud {
 
-/// A folder on this machine, or one a sync client already keeps up to date (Dropbox, Syncthing).
-///
-/// Local files carry no usable attribution: their mtime is whoever wrote them, so this host
-/// reports no host time at all. Revisions are content hashes.
+
+
+
+
 class LocalHost final : public Host {
 public:
     explicit LocalHost(std::filesystem::path root);
@@ -36,4 +36,4 @@ private:
     std::filesystem::path root;
 };
 
-} // namespace Core::Cloud
+}

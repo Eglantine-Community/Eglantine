@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "common/assert.h"
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/progress_counter.h"
 #include "common/thread.h"
@@ -26,15 +27,11 @@ using Counter = Common::ProgressCounter;
 constexpr size_t CHUNKS = 32;
 constexpr size_t CHUNK_SIZE = 16 * 1024;
 constexpr size_t MAX_DATA = CHUNK_SIZE / 2;
-// Feed an idle worker early, without limiting large commands or forcing an
-// additional handoff when it still has published chunks to process.
 constexpr size_t MIN_BATCH = 4 * 1024;
 constexpr size_t Align(size_t bytes) {
     return (bytes + 7) & ~size_t{7};
 }
 
-// Vulkan handles are integers or pointers to opaque structs. Other pointer arguments
-// refer to caller storage and need a specific copying rule or a synchronous call.
 template <typename T>
 constexpr bool ByValue = !std::is_pointer_v<T> || (!std::is_void_v<std::remove_pointer_t<T>> &&
                                                    !std::is_const_v<std::remove_pointer_t<T>> &&
@@ -53,7 +50,7 @@ bool HasChain(const T* data, u32 count) {
 }
 
 template <typename T>
-const T* Copy(std::byte*& dst, const T* src, u32 count) {
+const T* Copy(std::byte*& dst, const T* src, size_t count) {
     static_assert(std::is_trivially_copyable_v<T> && alignof(T) <= 8);
     if (!count) {
         return nullptr;
@@ -64,8 +61,6 @@ const T* Copy(std::byte*& dst, const T* src, u32 count) {
     return static_cast<const T*>(ptr);
 }
 
-// A chunk owns every byte read by its calls. It never moves, so a packet may contain
-// pointers to its own payload. Only the producer recycles completed chunks.
 struct alignas(64) Chunk {
     struct alignas(8) Header {
         void (*invoke)(const std::byte*);
@@ -113,16 +108,22 @@ public:
         return p + prefix;
     }
 
-    // After joining the published prefix the producer owns the command pool again.
-    // Run a short tail here instead of waking the worker just to wait for it.
     void Drain() {
         if (!done.Reached(tail)) {
+            const Common::FrameStats::Scope wait{Common::FrameStats::Cause::EncodeWait};
             done.WaitFor(tail);
         }
         if (cursor) {
             auto& chunk = chunks[tail % CHUNKS];
             chunk.used = std::exchange(cursor, 0);
+            const Common::FrameStats::Scope execute{Common::FrameStats::Cause::EncodeInline};
             chunk.Execute();
+        }
+    }
+
+    void Kick() {
+        if (cursor) {
+            Publish();
         }
     }
 
@@ -131,6 +132,7 @@ private:
         chunks[tail % CHUNKS].used = std::exchange(cursor, 0);
         published.Advance(++tail);
         if (tail >= CHUNKS && !done.Reached(tail - CHUNKS + 1)) {
+            const Common::FrameStats::Scope wait{Common::FrameStats::Cause::EncodeWait};
             done.WaitFor(tail - CHUNKS + 1);
         }
     }
@@ -152,11 +154,9 @@ private:
     std::thread worker;
 };
 
-} // namespace
+}
 
 struct CommandStream::Impl {
-    // Only the replay thread uses the recording dispatch. Vulkan callbacks cannot
-    // carry a user pointer. The worker calls the original entry points directly.
     static inline thread_local Impl* current{};
     const DispatchTable& direct;
     DispatchTable commands;
@@ -203,6 +203,50 @@ struct CommandStream::Impl {
                                      const VkImageCopy* regions) {
         Array<&DispatchTable::vkCmdCopyImage>(count, regions, cmd, src, src_layout, dst,
                                               dst_layout);
+    }
+
+    static void VKAPI_CALL ResolveImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
+                                        VkImage dst, VkImageLayout dst_layout, u32 count,
+                                        const VkImageResolve* regions) {
+        Array<&DispatchTable::vkCmdResolveImage>(count, regions, cmd, src, src_layout, dst,
+                                                 dst_layout);
+    }
+
+    static void VKAPI_CALL BlitImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
+                                     VkImage dst, VkImageLayout dst_layout, u32 count,
+                                     const VkImageBlit* regions, VkFilter filter) {
+        const auto fn = current->direct.vkCmdBlitImage;
+        if (count > MAX_DATA / sizeof(VkImageBlit)) {
+            current->queue.Drain();
+            fn(cmd, src, src_layout, dst, dst_layout, count, regions, filter);
+            return;
+        }
+        auto* data = current->queue.Record(
+            [=](const std::byte* p) {
+                fn(cmd, src, src_layout, dst, dst_layout, count,
+                   reinterpret_cast<const VkImageBlit*>(p), filter);
+            },
+            count * sizeof(VkImageBlit));
+        Copy(data, regions, count);
+    }
+
+    template <auto Field, typename Value>
+    static void VKAPI_CALL ClearImage(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
+                                      const Value* value, u32 count,
+                                      const VkImageSubresourceRange* ranges) {
+        const auto fn = current->direct.*Field;
+        if (count > MAX_DATA / sizeof(VkImageSubresourceRange)) {
+            current->queue.Drain();
+            fn(cmd, image, layout, value, count, ranges);
+            return;
+        }
+        auto* data = current->queue.Record(
+            [=, clear = *value](const std::byte* p) {
+                fn(cmd, image, layout, &clear, count,
+                   reinterpret_cast<const VkImageSubresourceRange*>(p));
+            },
+            count * sizeof(VkImageSubresourceRange));
+        Copy(data, ranges, count);
     }
 
     static void VKAPI_CALL CopyBufferToImage(VkCommandBuffer cmd, VkBuffer src, VkImage dst,
@@ -390,8 +434,6 @@ struct CommandStream::Impl {
         Copy(dst, offsets, num_offsets);
     }
 
-    // Size and copy the same member. The other pointers may be undefined even when
-    // non-null, so only use the one specified by descriptorType.
     template <class F>
     static bool VisitWrite(const VkWriteDescriptorSet& src, VkWriteDescriptorSet& out, F visit) {
         switch (src.descriptorType) {
@@ -461,7 +503,6 @@ struct CommandStream::Impl {
                 commands.*field = fn;
             }
         };
-        // All loaded commands must participate in ordering, even if no batching rule exists.
 #define VK_COMMAND(name) set(&DispatchTable::name, &Record<&DispatchTable::name>);
 #include "video_core/vulkan_common/vulkan_commands.inc"
 #undef VK_COMMAND
@@ -477,6 +518,12 @@ struct CommandStream::Impl {
         set(&DispatchTable::vkCmdBeginRenderPass, BeginPass);
         set(&DispatchTable::vkCmdBindDescriptorSets, BindSets);
         set(&DispatchTable::vkCmdBindVertexBuffers, BindVertex);
+        set(&DispatchTable::vkCmdBlitImage, BlitImage);
+        set(&DispatchTable::vkCmdResolveImage, ResolveImage);
+        set(&DispatchTable::vkCmdClearColorImage,
+            &ClearImage<&DispatchTable::vkCmdClearColorImage, VkClearColorValue>);
+        set(&DispatchTable::vkCmdClearDepthStencilImage,
+            &ClearImage<&DispatchTable::vkCmdClearDepthStencilImage, VkClearDepthStencilValue>);
         set(&DispatchTable::vkCmdCopyBuffer, CopyBuffer);
         set(&DispatchTable::vkCmdCopyBufferToImage, CopyBufferToImage);
         set(&DispatchTable::vkCmdCopyImage, CopyImage);
@@ -521,6 +568,44 @@ void CommandStream::Drain() {
     }
 }
 
+bool CommandStream::Active() {
+    return Impl::current != nullptr;
+}
+
+void CommandStream::Defer(void (*fn)(void*, void*), void* first, void* second) {
+    if (auto* const stream = Impl::current) {
+        stream->queue.Record([=](const std::byte*) { fn(first, second); });
+    } else {
+        fn(first, second);
+    }
+}
+
+void CommandStream::Kick() {
+    if (auto* const stream = Impl::current) {
+        stream->queue.Kick();
+    }
+}
+
+bool CommandStream::QueueTemplate(const vk::DeviceDispatch& direct, VkCommandBuffer cmd,
+                                  VkDescriptorUpdateTemplate update_template, VkPipelineLayout layout,
+                                  std::span<const VkDescriptorBufferInfo> buffers,
+                                  std::span<const VkDescriptorImageInfo> images,
+                                  std::span<const VkBufferView> views) {
+    auto* const stream = Impl::current;
+    const size_t bytes = buffers.size_bytes() + images.size_bytes() + views.size_bytes();
+    if (!stream || &stream->direct != &direct || bytes == 0 || bytes > MAX_DATA ||
+        !direct.vkCmdPushDescriptorSetWithTemplateKHR) {
+        return false;
+    }
+    const auto fn = direct.vkCmdPushDescriptorSetWithTemplateKHR;
+    auto* dst = stream->queue.Record(
+        [=](const std::byte* p) { fn(cmd, update_template, layout, 0, p); }, bytes);
+    Copy(dst, buffers.data(), buffers.size());
+    Copy(dst, images.data(), images.size());
+    Copy(dst, views.data(), views.size());
+    return true;
+}
+
 void CommandStream::PushTemplate(vk::CommandBuffer cmd, VkDescriptorUpdateTemplate update_template,
                                  VkPipelineLayout layout, u32 set,
                                  std::span<const std::byte> data) {
@@ -534,4 +619,4 @@ void CommandStream::PushTemplate(vk::CommandBuffer cmd, VkDescriptorUpdateTempla
     }
 }
 
-} // namespace Vulkan::Nvn
+}

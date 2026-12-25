@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <span>
 #include <string>
 #include <vector>
@@ -23,12 +24,11 @@ enum class DebugWatchpointType : u8;
 struct DebugWatchpoint;
 class KThread;
 class KProcess;
-} // namespace Kernel
+}
 
 namespace Core {
 using WatchpointArray = std::array<Kernel::DebugWatchpoint, Core::Hardware::NUM_WATCHPOINTS>;
 
-// NOTE: these values match the HaltReason enum in Dynarmic
 enum class HaltReason : u64 {
     StepThread = 0x00000001,
     DataAbort = 0x00000004,
@@ -46,7 +46,10 @@ enum class Architecture {
     AArch32,
 };
 
-/// Generic ARMv8 CPU interface
+struct StallGate {
+    std::atomic<u32> stalls{0};
+};
+
 class ArmInterface {
 public:
     YUZU_NON_COPYABLE(ArmInterface);
@@ -55,59 +58,54 @@ public:
     explicit ArmInterface(bool uses_wall_clock) : m_uses_wall_clock{uses_wall_clock} {}
     virtual ~ArmInterface() = default;
 
-    // Perform any backend-specific initialization.
     virtual void Initialize() {}
 
-    // Runs the CPU until an event happens.
+    virtual void RequestStallHalt() {}
+
+    virtual bool CompileAhead() {
+        return false;
+    }
+
     virtual HaltReason RunThread(Kernel::KThread* thread) = 0;
 
-    // Runs the CPU for one instruction or until an event happens.
     virtual HaltReason StepThread(Kernel::KThread* thread) = 0;
 
-    // Resolves a code-cache miss after leaving the physical core's running context.
     virtual void ResolveCodeCacheMiss() {}
 
-    // Reports a memory fault after leaving the physical core's running context.
     virtual void ReportMemoryFault() {}
 
-    // Admits a backend-specific mechanism to lock the thread context.
     virtual void LockThread(Kernel::KThread* thread) {}
     virtual void UnlockThread(Kernel::KThread* thread) {}
 
-    // Clear the entire instruction cache for this CPU.
     virtual void ClearInstructionCache() = 0;
 
-    // Clear a range of the instruction cache for this CPU.
     virtual void InvalidateCacheRange(u64 addr, std::size_t size) = 0;
 
     virtual void InvalidateCacheOnExecuteRevocation(u64 addr, std::size_t size) {}
 
-    // Get the current architecture.
-    // This returns AArch64 when PSTATE.nRW == 0 and AArch32 when PSTATE.nRW == 1.
     virtual Architecture GetArchitecture() const = 0;
 
-    // Context accessors.
-    // These should not be called if the CPU is running.
     virtual void GetContext(Kernel::Svc::ThreadContext& ctx) const = 0;
     virtual void SetContext(const Kernel::Svc::ThreadContext& ctx) = 0;
     virtual void SetTpidrroEl0(u64 value) = 0;
 
     virtual void GetSvcArguments(std::span<uint64_t, 8> args) const = 0;
     virtual void SetSvcArguments(std::span<const uint64_t, 8> args) = 0;
+    virtual u64 GetSvcArgument(size_t index) const {
+        std::array<uint64_t, 8> args{};
+        GetSvcArguments(args);
+        return args[index];
+    }
     virtual u32 GetSvcNumber() const = 0;
 
     void SetWatchpointArray(const WatchpointArray* watchpoints) {
         m_watchpoints = watchpoints;
     }
 
-    // Signal an interrupt for execution to halt as soon as possible.
-    // It is safe to call this if the CPU is not running.
     virtual void SignalInterrupt(Kernel::KThread* thread) = 0;
 
-    // Stack trace generation.
     void LogBacktrace(Kernel::KProcess* process) const;
 
-    // Debug functionality.
     virtual const Kernel::DebugWatchpoint* HaltedWatchpoint() const = 0;
     virtual void RewindBreakpointInstruction() = 0;
 
@@ -120,4 +118,4 @@ protected:
     bool m_uses_wall_clock{};
 };
 
-} // namespace Core
+}

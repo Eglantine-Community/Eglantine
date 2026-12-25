@@ -17,7 +17,7 @@ fs::path LocalSaveDirectory(const Common::UUID& user, u64 title_id) {
     const fs::path save_root =
         Common::FS::GetEdenPath(Common::FS::EdenPath::SaveDir) / "user" / "save";
 
-    // Newer layout, when the emulator already made it.
+
     const fs::path account =
         save_root / "account" / user.RawString() / fmt::format("{:016X}", title_id & ~0xFFULL) / "0";
     std::error_code ec;
@@ -30,4 +30,4 @@ fs::path LocalSaveDirectory(const Common::UUID& user, u64 title_id) {
            fmt::format("{:016X}{:016X}", halves[1], halves[0]) / fmt::format("{:016X}", title_id);
 }
 
-} // namespace Core::Cloud
+}

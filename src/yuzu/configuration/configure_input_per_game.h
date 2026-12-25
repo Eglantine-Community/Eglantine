@@ -14,11 +14,14 @@
 #include "ui_configure_input_per_game.h"
 #include "yuzu/configuration/input_profiles.h"
 
+class QCheckBox;
 class QComboBox;
+class QLabel;
+class QSlider;
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 class Config;
 
@@ -29,20 +32,26 @@ public:
     explicit ConfigureInputPerGame(Core::System& system_, QtConfig* config_,
                                    QWidget* parent = nullptr);
 
-    /// Load and Save configurations to settings file.
     void ApplyConfiguration();
 
 private:
-    /// Load configuration from settings file.
     void LoadConfiguration();
 
-    /// Save configuration to settings file.
     void SaveConfiguration();
 
     std::unique_ptr<Ui::ConfigureInputPerGame> ui;
     std::unique_ptr<InputProfiles> profiles;
 
     std::array<QComboBox*, 8> profile_comboboxes;
+
+    QCheckBox* sw2_override_check{};
+    QCheckBox* sw2_mouse_enable_check{};
+    QComboBox* sw2_mouse_hand_combo{};
+    QSlider* sw2_mouse_sens_slider{};
+    QLabel* sw2_mouse_sens_label{};
+    QComboBox* sw2_gl_combo{};
+    QComboBox* sw2_gr_combo{};
+    QComboBox* sw2_c_combo{};
 
     Core::System& system;
     QtConfig* config;

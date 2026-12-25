@@ -25,27 +25,23 @@
 #include "common/logging.h"
 
 #ifdef _WIN32
-#include <shlobj.h> // Used in GetExeDirectory()
+#include <shlobj.h>
 #else
-#include <cstdlib>     // Used in Get(Home/Data)Directory()
-#include <pwd.h>       // Used in GetHomeDirectory()
-#include <sys/types.h> // Used in GetHomeDirectory()
-#include <unistd.h>    // Used in GetDataDirectory()
+#include <cstdlib>
+#include <pwd.h>
+#include <sys/types.h>
+#include <unistd.h>
 #endif
 
 #ifdef __APPLE__
-#include <sys/param.h> // Used in GetBundleDirectory()
+#include <sys/param.h>
 
-// CFURL contains __attribute__ directives that gcc does not know how to parse, so we need to just
-// ignore them if we're not using clang. The macro is only used to prevent linking against
-// functions that don't exist on older versions of macOS, and the worst case scenario is a linker
-// error, so this is perfectly safe, just inconvenient.
 #ifndef __clang__
 #define availability(...)
 #endif
-#include <CoreFoundation/CFBundle.h> // Used in GetBundleDirectory()
-#include <CoreFoundation/CFString.h> // Used in GetBundleDirectory()
-#include <CoreFoundation/CFURL.h>    // Used in GetBundleDirectory()
+#include <CoreFoundation/CFBundle.h>
+#include <CoreFoundation/CFString.h>
+#include <CoreFoundation/CFURL.h>
 #ifdef availability
 #undef availability
 #endif
@@ -53,10 +49,8 @@
 
 #ifndef MAX_PATH
 #ifdef _WIN32
-// This is the maximum number of UTF-16 code units permissible in Windows file paths
 #define MAX_PATH 260
 #else
-// This is the maximum number of UTF-8 code units permissible in all other OSes' file paths
 #define MAX_PATH 1024
 #endif
 #endif
@@ -65,13 +59,6 @@ namespace Common::FS {
 
 namespace fs = std::filesystem;
 
-/**
- * The PathManagerImpl is a singleton allowing to manage the mapping of
- * EdenPath enums to real filesystem paths.
- * This class provides 2 functions: GetEdenPathImpl and SetEdenPathImpl.
- * These are used by GetEdenPath and SetEdenPath respectively to get or modify
- * the path mapped by the EdenPath enum.
- */
 class PathManagerImpl {
 public:
     static PathManagerImpl& GetInstance() {
@@ -107,18 +94,18 @@ public:
         legacy_paths.insert_or_assign(legacy_path, new_path);
     }
 
-    /// In non-android devices, the current directory will first search for "user"
-    /// if such directory (and it must be a directory) is found, that takes priority
-    /// over the global configuration directory (in other words, portable directories
-    /// take priority over the global ones, always)
-    /// On Android, the behaviour is to look for the current directory only.
+    bool IsPortableMode() const {
+        return portable;
+    }
+
     void Reinitialize(fs::path eden_path = {}) {
         fs::path eden_path_cache;
         fs::path eden_path_config;
+        portable = false;
 #ifdef _WIN32
-        // User directory takes priority over global %AppData% directory
         eden_path = GetExeDirectory() / PORTABLE_DIR;
-        if (!Exists(eden_path) || !IsDir(eden_path)) {
+        portable = IsDir(eden_path);
+        if (!portable) {
             eden_path = GetAppDataRoamingDirectory() / EDEN_DIR;
         }
         eden_path_cache = eden_path / CACHE_DIR;
@@ -134,14 +121,17 @@ public:
         LEGACY_PATH(Yuzu, YUZU)
         LEGACY_PATH(Suyu, SUYU)
         LEGACY_PATH(LegacyEden, EDEN_LEGACY)
+        LEGACY_PATH(Lichii, LICHII)
 #undef LEGACY_PATH
 #elif __ANDROID__
+        portable = true;
         ASSERT(!eden_path.empty());
         eden_path_cache = eden_path / CACHE_DIR;
         eden_path_config = eden_path / CONFIG_DIR;
 #else
         eden_path = GetCurrentDir() / PORTABLE_DIR;
-        if (!Exists(eden_path) || !IsDir(eden_path)) {
+        portable = IsDir(eden_path);
+        if (!portable) {
             eden_path = GetDataDirectory("XDG_DATA_HOME") / EDEN_DIR;
             eden_path_cache = GetDataDirectory("XDG_CACHE_HOME") / EDEN_DIR;
             eden_path_config = GetDataDirectory("XDG_CONFIG_HOME") / EDEN_DIR;
@@ -161,9 +151,9 @@ public:
         LEGACY_PATH(Yuzu, YUZU)
         LEGACY_PATH(Suyu, SUYU)
         LEGACY_PATH(LegacyEden, EDEN_LEGACY)
+        LEGACY_PATH(Lichii, LICHII)
 #undef LEGACY_PATH
 #endif
-        // data
         GenerateEdenPath(EdenPath::EdenDir, eden_path);
         GenerateEdenPath(EdenPath::AmiiboDir, eden_path / AMIIBO_DIR);
         GenerateEdenPath(EdenPath::CrashDumpsDir, eden_path / CRASH_DUMPS_DIR);
@@ -182,16 +172,12 @@ public:
         GenerateEdenPath(EdenPath::TASDir, eden_path / TAS_DIR);
         GenerateEdenPath(EdenPath::IconsDir, eden_path / ICONS_DIR);
         GenerateEdenPath(EdenPath::StreamlineDir, eden_path / STREAMLINE_DIR);
-        // config
         GenerateEdenPath(EdenPath::ConfigDir, eden_path_config);
-        // cache
         GenerateEdenPath(EdenPath::CacheDir, eden_path_cache);
         GenerateEdenPath(EdenPath::ShaderDir, eden_path_cache / SHADER_DIR);
 #ifdef _WIN32
         GenerateLegacyPath(EmuPath::RyujinxDir, GetAppDataRoamingDirectory() / RYUJINX_DIR);
 #else
-        // In Ryujinx's infinite wisdom, it places EVERYTHING in the config directory on UNIX
-        // This is incredibly stupid and violates a million XDG standards, but whatever
         GenerateLegacyPath(EmuPath::RyujinxDir, GetDataDirectory("XDG_CONFIG_HOME") / RYUJINX_DIR);
 #endif
     }
@@ -204,7 +190,6 @@ private:
     ~PathManagerImpl() = default;
 
     void GenerateEdenPath(EdenPath eden_path, const fs::path& new_path) {
-        // Defer path creation
         SetEdenPathImpl(eden_path, new_path);
     }
 
@@ -214,6 +199,7 @@ private:
 
     ::Common::unordered_map<EdenPath, fs::path> eden_paths;
     ::Common::unordered_map<EmuPath, fs::path> legacy_paths;
+    bool portable{};
 };
 
 bool ValidatePath(const fs::path& path) {
@@ -295,6 +281,10 @@ fs::path RemoveTrailingSeparators(const fs::path& path) {
 
 void SetAppDirectory(const std::string& app_directory) {
     PathManagerImpl::GetInstance().Reinitialize(app_directory);
+}
+
+bool IsPortableMode() {
+    return PathManagerImpl::GetInstance().IsPortableMode();
 }
 
 const fs::path& GetEdenPath(EdenPath eden_path) {
@@ -412,7 +402,6 @@ fs::path GetDataDirectory(const std::string& env_name) {
 fs::path GetBundleDirectory() {
     char app_bundle_path[MAXPATHLEN];
 
-    // Get the main bundle for the app
     CFURLRef bundle_ref = CFBundleCopyBundleURL(CFBundleGetMainBundle());
     CFStringRef bundle_path = CFURLCopyFileSystemPath(bundle_ref, kCFURLPOSIXPathStyle);
 
@@ -426,7 +415,6 @@ fs::path GetBundleDirectory() {
 
 #endif
 
-// vvvvvvvvvv Deprecated vvvvvvvvvv //
 
 std::string_view RemoveTrailingSlash(std::string_view path) {
     if (path.empty()) {
@@ -479,7 +467,7 @@ std::string SanitizePath(std::string_view path_, DirectorySeparator directory_se
     if (Android::IsContentUri(path)) {
         return path;
     }
-#endif // __ANDROID__
+#endif
 
     char type1 = directory_separator == DirectorySeparator::BackwardSlash ? '/' : '\\';
     char type2 = directory_separator == DirectorySeparator::BackwardSlash ? '\\' : '/';
@@ -495,7 +483,6 @@ std::string SanitizePath(std::string_view path_, DirectorySeparator directory_se
 
     auto start = path.begin();
 #ifdef _WIN32
-    // allow network paths which start with a double backslash (e.g. \\server\share)
     if (start != path.end())
         ++start;
 #endif
@@ -621,4 +608,4 @@ std::string_view GetPathWithoutTop(std::string_view path) {
     return path.substr((std::min)(name_bck_index, name_fwd_index) + 1);
 }
 
-} // namespace Common::FS
+}

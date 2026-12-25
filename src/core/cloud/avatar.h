@@ -12,7 +12,7 @@
 
 namespace Core::Cloud {
 
-/// The shared profile's picture, kept in the folder so every PC that joins gets it.
+
 constexpr std::string_view ProfileAvatarFileName = "avatar.jpg";
 
 [[nodiscard]] std::optional<std::vector<u8>> LoadProfileAvatar(
@@ -21,4 +21,4 @@ constexpr std::string_view ProfileAvatarFileName = "avatar.jpg";
 [[nodiscard]] bool SaveProfileAvatar(const std::filesystem::path& profile_root,
                                      std::span<const u8> jpeg_data);
 
-} // namespace Core::Cloud
+}

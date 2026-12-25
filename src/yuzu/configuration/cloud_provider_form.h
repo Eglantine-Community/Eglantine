@@ -19,7 +19,7 @@ class QPushButton;
 class QRadioButton;
 class QSpinBox;
 
-/// The connection settings of a cloud provider: one page of fields per provider kind.
+
 class CloudProviderForm : public QWidget {
     Q_OBJECT
 
@@ -29,7 +29,7 @@ public:
     [[nodiscard]] Core::Cloud::ProviderConfig Config() const;
     void SetConfig(const Core::Cloud::ProviderConfig& config);
 
-    /// False when the fields needed by the chosen provider are missing; `reason` says which.
+
     [[nodiscard]] bool IsReady(QString* reason = nullptr) const;
 
     [[nodiscard]] Core::Cloud::ProviderKind Kind() const;
@@ -60,18 +60,18 @@ private:
     std::vector<QWidget*> pages;
     QLabel* status{};
 
-    // Folder
+
     QLineEdit* folder_path{};
-    // rclone
+
     QLineEdit* rclone_remote{};
-    // FTP
+
     QLineEdit* ftp_name{};
     QLineEdit* ftp_url{};
     QSpinBox* ftp_port{};
     QLineEdit* ftp_user{};
     QLineEdit* ftp_password{};
     QCheckBox* ftp_anonymous{};
-    // SFTP
+
     QLineEdit* sftp_name{};
     QLineEdit* sftp_url{};
     QSpinBox* sftp_port{};
@@ -82,16 +82,16 @@ private:
     QRadioButton* sftp_key_login{};
     QPlainTextEdit* sftp_key{};
     QPushButton* sftp_system_key{};
-    /// A key held but not shown: loaded from ~/.ssh, or the one already stored on this location.
+
     QString kept_key_hint;
     std::string kept_key;
-    // WebDAV
+
     QLineEdit* dav_name{};
     QLineEdit* dav_url{};
     QLineEdit* dav_user{};
     QLineEdit* dav_password{};
     QCheckBox* dav_insecure{};
-    // SMB
+
     QLineEdit* smb_name{};
     QLineEdit* smb_url{};
     QSpinBox* smb_port{};

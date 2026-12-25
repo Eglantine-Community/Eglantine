@@ -26,6 +26,25 @@ const char* Env() {
                                                                                               : value;
 }
 
+double NanosecondsPerTick() {
+#if defined(__x86_64__) || defined(_M_X64)
+    if (Env() == nullptr) {
+        return 0.0;
+    }
+    const auto begin = std::chrono::steady_clock::now();
+    const u64 first = Detail::Ticks();
+    auto now = begin;
+    while (now - begin < std::chrono::milliseconds{20}) {
+        now = std::chrono::steady_clock::now();
+    }
+    const u64 last = Detail::Ticks();
+    return std::chrono::duration<double, std::nano>(now - begin).count() /
+           static_cast<double>(last - first);
+#else
+    return 1.0;
+#endif
+}
+
 constexpr size_t CauseCount = static_cast<size_t>(Cause::Count);
 constexpr u32 WindowPresents = 600;
 
@@ -36,11 +55,11 @@ struct State {
     std::chrono::steady_clock::time_point last{};
     std::array<u64, CauseCount> last_stall{};
     u64 presents{};
-    std::vector<u32> window; // dt in us
-    std::array<u64, CauseCount> slow_ns{};       // cause time inside frames over 33 ms
-    std::array<u32, CauseCount> slow_frames{};   // frames over 33 ms where the cause was >= 25% of dt
-    std::array<u64, CauseCount> window_ns{};     // cause time over the whole window
-    u64 lost_33_us{};                            // sum of (dt - 16.7 ms) over frames above 33 ms
+    std::vector<u32> window;
+    std::array<u64, CauseCount> slow_ns{};
+    std::array<u32, CauseCount> slow_frames{};
+    std::array<u64, CauseCount> window_ns{};
+    u64 lost_33_us{};
     std::ofstream csv;
 };
 
@@ -104,13 +123,21 @@ void FlushWindow(State& state) {
     }
 }
 
-} // namespace
+}
 
 namespace Detail {
 std::atomic<u64> g_present_count{};
 const bool g_enabled = Env() != nullptr;
+const double g_ns_per_tick = NanosecondsPerTick();
 std::array<std::atomic<u64>, CauseCount> g_stall_ns{};
-} // namespace Detail
+std::atomic<u64> g_present_crop{};
+}
+
+void NotePresentCrop(u32 width, u32 height) {
+    if (Detail::g_enabled) {
+        Detail::g_present_crop.store(u64{width} << 32 | height, std::memory_order_relaxed);
+    }
+}
 
 void OnPresent(std::chrono::steady_clock::time_point now) {
     Detail::g_present_count.fetch_add(1, std::memory_order_relaxed);
@@ -137,7 +164,7 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
                 for (const char* name : CauseNames) {
                     state.csv << ',' << name;
                 }
-                state.csv << '\n';
+                state.csv << ",crop_width,crop_height\n";
             } else {
                 LOG_ERROR(Core, "[framestats] cannot open {}", env);
             }
@@ -169,7 +196,11 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
         for (size_t i = 0; i < CauseCount; ++i) {
             state.csv << ',' << delta[i] / 1000;
         }
-        state.csv << '\n';
+        const u64 crop = Detail::g_present_crop.load(std::memory_order_relaxed);
+        state.csv << ',' << (crop >> 32) << ',' << static_cast<u32>(crop) << '\n';
+        if (state.presents % 8 == 0 || dt_us > 33'333) {
+            state.csv.flush();
+        }
     }
     if (state.window.size() >= WindowPresents) {
         FlushWindow(state);
@@ -225,4 +256,4 @@ void DumpNow(const std::filesystem::path& directory) {
     LOG_INFO(Core, "[diag] stats written to {}", path.string());
 }
 
-} // namespace Common::FrameStats
+}

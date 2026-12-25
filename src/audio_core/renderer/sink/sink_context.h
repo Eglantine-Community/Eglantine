@@ -4,44 +4,30 @@
 #pragma once
 
 #include <span>
+#include <string>
 
 #include "audio_core/renderer/sink/sink_info_base.h"
 #include "common/common_types.h"
 
+namespace Common::SaveState {
+class Archive;
+}
+
 namespace AudioCore::Renderer {
-/**
- * Manages output sinks.
- */
 class SinkContext {
 public:
-    /**
-     * Initialize the sink context.
-     *
-     * @param sink_infos - Workbuffer for the sinks.
-     * @param sink_count - Number of sinks in the buffer.
-     */
     void Initialize(std::span<SinkInfoBase> sink_infos, u32 sink_count);
 
-    /**
-     * Get a given index's info.
-     *
-     * @param index - Sink index to get.
-     * @return The sink info base for the given index.
-     */
     SinkInfoBase* GetInfo(u32 index);
 
-    /**
-     * Get the current number of sinks.
-     *
-     * @return The number of sinks.
-     */
     u32 GetCount() const;
 
+    void CaptureForSaveState(Common::SaveState::Archive& ar);
+    bool RestoreForSaveState(Common::SaveState::Archive& ar, std::string& error, bool apply);
+
 private:
-    /// Buffer of sink infos
     std::span<SinkInfoBase> sink_infos{};
-    /// Number of sinks in the buffer
     u32 sink_count{};
 };
 
-} // namespace AudioCore::Renderer
+}

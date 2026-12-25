@@ -13,7 +13,6 @@
 
 namespace Vulkan::Nvn {
 
-// The update template reads the same type-grouped order that replay uses for its scratch arrays.
 struct DescriptorTemplateLayout {
     enum Section : size_t { Buffers, Images, Views, Count };
     static constexpr std::array Strides{
@@ -28,6 +27,7 @@ struct DescriptorTemplateLayout {
         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
             return Images;
         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
             return Views;
         default:
             return Count;
@@ -93,4 +93,4 @@ struct DescriptorTemplateLayout {
     std::array<size_t, Count> counts{};
 };
 
-} // namespace Vulkan::Nvn
+}

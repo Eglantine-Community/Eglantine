@@ -96,6 +96,12 @@ public:
         }
     }
 
+    ~StatefulThreadWorker() {
+        for (auto& thread : threads) {
+            thread.request_stop();
+        }
+    }
+
     StatefulThreadWorker& operator=(const StatefulThreadWorker&) = delete;
     StatefulThreadWorker(const StatefulThreadWorker&) = delete;
 
@@ -123,14 +129,11 @@ public:
         });
     }
 
-    /// Tasks queued or running.
     [[nodiscard]] size_t PendingWork() const noexcept {
         return work_scheduled.load(std::memory_order_relaxed) -
                work_done.load(std::memory_order_relaxed);
     }
 
-    /// Runs one queued task on the calling thread, if there is one: for a thread that would
-    /// otherwise idle until other work finishes. Stateless workers only.
     bool TryRunOne() {
         static_assert(!with_state, "TryRunOne has no state to give the task");
         Task task;
@@ -148,7 +151,6 @@ public:
         return true;
     }
 
-    // Drops tasks no worker has started. Running tasks still finish.
     void ClearRequests() {
         std::scoped_lock lock{queue_mutex};
         work_scheduled -= requests.size();
@@ -170,4 +172,4 @@ private:
 
 using ThreadWorker = StatefulThreadWorker<>;
 
-} // namespace Common
+}

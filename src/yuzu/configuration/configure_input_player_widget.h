@@ -7,8 +7,9 @@
 #pragma once
 
 #include <array>
-#include <QFrame>
-#include <QPointer>
+#include <QImage>
+#include <QQuickImageProvider>
+#include <QWidget>
 
 #include "common/input.h"
 #include "common/settings_input.h"
@@ -21,34 +22,31 @@ class QLabel;
 using AnalogParam = std::array<Common::ParamPackage, Settings::NativeAnalog::NumAnalogs>;
 using ButtonParam = std::array<Common::ParamPackage, Settings::NativeButton::NumButtons>;
 
-// Widget for representing controller animations
-class PlayerControlPreview : public QFrame {
+class PlayerControlPreview : public QWidget {
     Q_OBJECT
 
 public:
-    explicit PlayerControlPreview(QWidget* parent);
+    explicit PlayerControlPreview(QWidget* parent = nullptr);
     ~PlayerControlPreview() override;
 
-    // Sets the emulated controller to be displayed
     void SetController(Core::HID::EmulatedController* controller);
 
-    // Disables events from the emulated controller
     void UnloadController();
 
-    // Starts blinking animation at the button specified
     void BeginMappingButton(std::size_t button_id);
 
-    // Starts moving animation at the stick specified
     void BeginMappingAnalog(std::size_t stick_id);
 
-    // Stops any ongoing animation
     void EndMapping();
 
-    // Handles emulated controller events
     void ControllerUpdate(Core::HID::ControllerTriggerType type);
 
-    // Updates input on scheduled interval
     void UpdateInput();
+
+    [[nodiscard]] QImage RenderImage(const QSize& size);
+
+signals:
+    void frameUpdated();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -105,7 +103,6 @@ private:
     void UpdateColors();
     void ResetInputs();
 
-    // Draw controller functions
     void DrawHandheldController(QPainter& p, QPointF center);
     void DrawDualController(QPainter& p, QPointF center);
     void DrawLeftController(QPainter& p, QPointF center);
@@ -113,7 +110,6 @@ private:
     void DrawProController(QPainter& p, QPointF center);
     void DrawGCController(QPainter& p, QPointF center);
 
-    // Draw body functions
     void DrawHandheldBody(QPainter& p, QPointF center);
     void DrawDualBody(QPainter& p, QPointF center);
     void DrawLeftBody(QPainter& p, QPointF center);
@@ -121,7 +117,6 @@ private:
     void DrawProBody(QPainter& p, QPointF center);
     void DrawGCBody(QPainter& p, QPointF center);
 
-    // Draw triggers functions
     void DrawProTriggers(QPainter& p, QPointF center,
                          const Common::Input::ButtonStatus& left_pressed,
                          const Common::Input::ButtonStatus& right_pressed);
@@ -156,7 +151,6 @@ private:
     void DrawRightZTriggersTopView(QPainter& p, QPointF center,
                                    const Common::Input::ButtonStatus& right_pressed);
 
-    // Draw joystick functions
     void DrawJoystick(QPainter& p, QPointF center, float size,
                       const Common::Input::ButtonStatus& pressed);
     void DrawJoystickSideview(QPainter& p, QPointF center, float angle, float size,
@@ -170,7 +164,6 @@ private:
                          const Common::Input::ButtonStatus& pressed);
     void DrawGCJoystick(QPainter& p, QPointF center, const Common::Input::ButtonStatus& pressed);
 
-    // Draw button functions
     void DrawCircleButton(QPainter& p, QPointF center, const Common::Input::ButtonStatus& pressed,
                           float button_size);
     void DrawRoundButton(QPainter& p, QPointF center, const Common::Input::ButtonStatus& pressed,
@@ -190,17 +183,13 @@ private:
                            const Common::Input::ButtonStatus& pressed);
     QColor GetButtonColor(QColor default_color, bool is_pressed, bool turbo);
 
-    // Draw battery functions
     void DrawBattery(QPainter& p, QPointF center, Common::Input::BatteryLevel battery);
 
-    // Draw icon functions
     void DrawSymbol(QPainter& p, QPointF center, Symbol symbol, float icon_size);
     void DrawArrow(QPainter& p, QPointF center, Direction direction, float size);
 
-    // Draw motion functions
     void Draw3dCube(QPainter& p, QPointF center, const Common::Vec<f32, 3>& euler, float size);
 
-    // Draw primitive types
     template <size_t N>
     void DrawPolygon(QPainter& p, const std::array<QPointF, N>& polygon);
     void DrawCircle(QPainter& p, QPointF center, float size);
@@ -230,4 +219,14 @@ private:
     Core::HID::TriggerValues trigger_values{};
     Core::HID::BatteryValues battery_values{};
     Core::HID::MotionState motion_values{};
+};
+
+class PlayerPreviewImageProvider : public QQuickImageProvider {
+public:
+    explicit PlayerPreviewImageProvider(PlayerControlPreview* preview_) : QQuickImageProvider(QQuickImageProvider::Image), preview(preview_) {}
+
+    QImage requestImage(const QString& id, QSize* size, const QSize& requestedSize) override;
+
+private:
+    PlayerControlPreview* preview;
 };

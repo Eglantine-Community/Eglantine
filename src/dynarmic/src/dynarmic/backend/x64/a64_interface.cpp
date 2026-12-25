@@ -37,13 +37,11 @@
 namespace Dynarmic::A64 {
 
 namespace {
-// Diagnostic (UserConfig::compile_origin_diagnostics): which JIT instances compiled each PC.
 void NoteCompileOrigin(const A64::LocationDescriptor& descriptor, unsigned instance) {
-    // Slots per PC: one per emulated core (instances of later processes share them).
     constexpr unsigned Slots = 8;
     struct Seen {
-        std::uint8_t cores{};                 ///< Slots that compiled this PC
-        std::uint64_t descriptors[Slots]{};   ///< Last full descriptor each slot compiled it with
+        std::uint8_t cores{};
+        std::uint64_t descriptors[Slots]{};
     };
     static std::mutex mutex;
     static std::unordered_map<std::uint64_t, Seen> compiled_by;
@@ -86,7 +84,7 @@ void NoteCompileOrigin(const A64::LocationDescriptor& descriptor, unsigned insta
 }
 
 std::atomic<unsigned> next_instance{};
-} // Anonymous namespace
+}
 
 using namespace Backend::X64;
 
@@ -135,7 +133,6 @@ public:
             return HaltReason::CodeGenerationFailure;
         }
         const CodePtr current_code_ptr = [this] {
-            // RSB optimization
             const u32 new_rsb_ptr = (jit_state.rsb_ptr - 1) & A64JitState::RSB_PTR_MASK;
             if (jit_state.GetUniqueHash() == jit_state.rsb_location_descriptors[new_rsb_ptr]) {
                 jit_state.rsb_ptr = new_rsb_ptr;
@@ -272,6 +269,30 @@ public:
         return is_executing;
     }
 
+    bool CompileAhead(IR::LocationDescriptor descriptor) {
+        if (is_executing || code_generation_failed ||
+            !PerformRequestedCacheInvalidation(
+                static_cast<HaltReason>(Atomic::Load(&jit_state.halt_reason)))) {
+            return false;
+        }
+        if (emitter.GetBasicBlock(descriptor)) {
+            return true;
+        }
+        if (block_of_code.SpaceRemaining() < block_of_code.GetTotalCodeSize() / 2 ||
+            !block_of_code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE)) {
+            return false;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        CodePtr entrypoint{};
+        if (const int error = CompileBlock(A64::LocationDescriptor{descriptor}, entrypoint)) {
+            MarkCodeGenerationFailure(error);
+            return false;
+        }
+        g_jit_stats.blocks_compiled_ahead.fetch_add(1, std::memory_order_relaxed);
+        g_jit_stats.compile_ahead_ns.fetch_add(ElapsedNs(start), std::memory_order_relaxed);
+        return true;
+    }
+
     std::string Disassemble() const {
         const size_t size = reinterpret_cast<const char*>(block_of_code.getCurr()) - reinterpret_cast<const char*>(block_of_code.GetCodeBegin());
         auto const* p = reinterpret_cast<const char*>(block_of_code.GetCodeBegin());
@@ -310,7 +331,6 @@ private:
     }
 
     void MarkCodeGenerationFailure(int error) {
-        // A failed emission can have partially patched the code cache.
         code_generation_failed = true;
         LOG_CRITICAL(Core_ARM, "Dynarmic A64 code generation failed at PC {:#x}: {}",
                      jit_state.pc, Xbyak::ConvertErrorToString(error));
@@ -332,9 +352,7 @@ private:
         if (auto block = emitter.GetBasicBlock(descriptor))
             return block->entrypoint;
 
-        constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
         if (block_of_code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE) {
-            // Immediately evacuate cache
             g_jit_stats.code_cache_full.fetch_add(1, std::memory_order_relaxed);
             next_usage_log_mib = 0;
             invalidate_entire_cache = true;
@@ -347,16 +365,13 @@ private:
             return nullptr;
         }
 
-        // JIT Compile
         const auto compile_start = std::chrono::steady_clock::now();
-        const auto get_code = [this](u64 vaddr) { return conf.callbacks->MemoryReadCode(vaddr); };
-        // LocationDescriptor ctor() does important ops (like tflags) do not skip
         auto const arch_descriptor = A64::LocationDescriptor{descriptor};
-        ir_block.Reset(arch_descriptor);
-        A64::Translate(ir_block, arch_descriptor, get_code, {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct});
-        Optimization::Optimize(ir_block, conf, polyfill_options);
+        conf.callbacks->CompileBegin();
         CodePtr entrypoint{};
-        if (const int error = emitter.Emit(ir_block, entrypoint)) {
+        const int error = CompileBlock(arch_descriptor, entrypoint);
+        conf.callbacks->CompileEnd();
+        if (error) {
             MarkCodeGenerationFailure(error);
             return nullptr;
         }
@@ -370,12 +385,25 @@ private:
                 LOG_INFO(Core_ARM, "JIT instance {} code cache: {} MiB used", instance_id, used_mib);
             }
         }
-        g_jit_stats.compile_ns.fetch_add(
-            std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                              std::chrono::steady_clock::now() - compile_start)
-                              .count()),
-            std::memory_order_relaxed);
+        g_jit_stats.compile_ns.fetch_add(ElapsedNs(compile_start), std::memory_order_relaxed);
+        if (!arch_descriptor.SingleStepping()) {
+            conf.callbacks->BlockCompiled(descriptor.Value());
+        }
         return entrypoint;
+    }
+
+    int CompileBlock(const A64::LocationDescriptor& descriptor, CodePtr& entrypoint) {
+        const auto get_code = [this](u64 vaddr) { return conf.callbacks->MemoryReadCode(vaddr); };
+        ir_block.Reset(descriptor);
+        A64::Translate(ir_block, descriptor, get_code, {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct});
+        Optimization::Optimize(ir_block, conf, polyfill_options);
+        return emitter.Emit(ir_block, entrypoint);
+    }
+
+    static std::uint64_t ElapsedNs(std::chrono::steady_clock::time_point start) {
+        return std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count());
     }
 
     bool PerformRequestedCacheInvalidation(HaltReason hr) {
@@ -401,6 +429,8 @@ private:
         }
         return true;
     }
+
+    static constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
 
     IR::Block ir_block = {LocationDescriptor(0, FP::FPCR(0), false)};
     const UserConfig conf;
@@ -536,8 +566,12 @@ bool Jit::IsExecuting() const {
     return impl->IsExecuting();
 }
 
+bool Jit::CompileAhead(u64 descriptor) {
+    return impl->CompileAhead(IR::LocationDescriptor{descriptor});
+}
+
 std::string Jit::Disassemble() const {
     return impl->Disassemble();
 }
 
-}  // namespace Dynarmic::A64
+}

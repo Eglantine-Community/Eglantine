@@ -115,7 +115,7 @@ Json FilesToJson(const std::vector<ManifestFile>& files) {
     }
     return array;
 }
-} // Anonymous namespace
+}
 
 const ManifestFile* Manifest::Find(std::string_view name) const {
     const auto it = std::ranges::find(files, name, &ManifestFile::name);
@@ -301,4 +301,4 @@ bool IsBlacklisted(const Profile& profile, u64 title_id) {
                                [&title](const std::string& entry) { return entry == title; });
 }
 
-} // namespace Core::Cloud
+}

@@ -26,7 +26,9 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_split.h"
+#include "video_core/host1x/host1x.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_null/null_rasterizer.h"
 
 namespace VideoCommon {
@@ -45,6 +47,14 @@ struct GpuSplitTestAccess {
         return split.write_position;
     }
 
+    static void SetPosition(GpuSplit& split, u64 position) {
+        split.write_position = position;
+    }
+
+    static void SetConsumed(GpuSplit& split, u64 position) {
+        split.consumed.store(position, std::memory_order_release);
+    }
+
     static u64 Word(const GpuSplit& split, u64 position) {
         return split.ring[position & GpuSplit::RingMask];
     }
@@ -61,7 +71,7 @@ struct GpuSplitTestAccess {
     }
 };
 
-} // namespace VideoCommon
+}
 
 namespace {
 
@@ -80,7 +90,6 @@ constexpr u64 ReplayWord(u32 method, u32 argument) {
     return (u64{method} << 8) | (u64{argument} << 32);
 }
 
-// Executable methods without memory or macro effects a null rasterizer cannot take.
 constexpr std::array<u32, 16> executable_methods{
     DrawBegin,
     DrawEnd,
@@ -118,7 +127,6 @@ struct Fixture {
         for (auto* engine : {&slow, &fast}) {
             engine->BindRasterizer(&rasterizer);
             VideoCommon::Dirty::SetupDirtyFlags(engine->dirty.tables);
-            // Give every register a flag so that a missed or extra write shows.
             for (u32 method = 0; method < Maxwell3D::Regs::NUM_REGS; ++method) {
                 if (engine->dirty.tables[1][method] == 0) {
                     engine->dirty.tables[1][method] =
@@ -126,7 +134,6 @@ struct Fixture {
                 }
             }
             engine->dirty.flags.reset();
-            // An unmapped buffer: the upload writes nothing, the offset still advances.
             engine->CallMethod(system, CbAddressHigh, 0x1, true);
             engine->CallMethod(system, CbAddressLow, 0x2000'0000, true);
             engine->CallMethod(system, CbSize, 0x10000, true);
@@ -182,7 +189,6 @@ struct Fixture {
 };
 
 u32 RandomArgument(std::mt19937& rng, u32 method, const Maxwell3D& engine) {
-    // Mostly values the register already holds or small ones, as the macros write them.
     switch (rng() % 4) {
     case 0:
         return engine.regs.reg_array[method];
@@ -192,7 +198,6 @@ u32 RandomArgument(std::mt19937& rng, u32 method, const Maxwell3D& engine) {
         break;
     }
     if (method == DrawBegin) {
-        // Instance id in bits 26-27: first, subsequent (an instanced loop) or unchanged.
         return (static_cast<u32>(rng() % 3) << 26) | (rng() % 8);
     }
     if (method == Maxwell3D::RootTables::SelectMethod) {
@@ -201,7 +206,7 @@ u32 RandomArgument(std::mt19937& rng, u32 method, const Maxwell3D& engine) {
     return rng() % 64;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Maxwell3D fast method dispatch matches CallMethod on random method streams",
           "[video_core][maxwell_fast_method]") {
@@ -232,7 +237,6 @@ TEST_CASE("Maxwell3D fast method dispatch matches CallMethod on random method st
                                        : f.state_methods[rng() % f.state_methods.size()];
                 f.CallMulti(method, words);
             } else if (kind < 94) {
-                // Track, track with filter, passthrough or replay.
                 f.Call(ShadowControl, rng() % 4, true);
             } else if (kind < 97) {
                 for (auto* engine : {&f.slow, &f.fast}) {
@@ -263,7 +267,6 @@ TEST_CASE("Maxwell3D fast method dispatch issues deferred instanced draws as Cal
     draw(subsequent);
     draw(subsequent);
     REQUIRE(f.fast.draw_manager.HasDeferredDraw());
-    // A constant buffer upload, a bind and state changes each end the loop.
     f.Call(CbData, 7, true);
     f.Compare();
     REQUIRE_FALSE(f.fast.draw_manager.HasDeferredDraw());
@@ -291,14 +294,12 @@ TEST_CASE("Maxwell3D constant buffer word runs match single CallMethod writes",
             f.Call(ShadowControl, rng() % 4, true);
             break;
         case 1:
-            // Near the end too, where words are dropped.
             f.Call(CbSize, rng() % 2 == 0 ? 0x10000 : 0x100 + rng() % 0x40, true);
             break;
         case 2:
             f.Call(CbOffset, rng() % 3 == 0 ? 0xF0 + (rng() % 8) * 4 : (rng() % 0x400) * 4, true);
             break;
         case 3:
-            // An instanced loop the first word ends.
             f.Call(DrawBegin, rng() % 2 == 0 ? 0 : subsequent, true);
             f.Call(DrawEnd, 0, true);
             break;
@@ -316,6 +317,33 @@ TEST_CASE("Maxwell3D constant buffer word runs match single CallMethod writes",
             break;
         }
         }
+        f.Compare();
+    }
+}
+
+TEST_CASE("Maxwell3D batched constant buffer words flush deferred draws in every shadow mode",
+          "[video_core][maxwell_fast_method]") {
+    Fixture f;
+    constexpr u32 subsequent = 1u << 26;
+    const std::array<u32, 4> methods{CbData, CbData + 3, CbData + 1, CbData + 2};
+    const std::array<u32, 4> arguments{0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00};
+    for (const u32 control : {0U, 1U, 2U, 3U}) {
+        CAPTURE(control);
+        f.Call(ShadowControl, control, true);
+        for (const u32 begin : {4U, subsequent | 1U, subsequent | 1U}) {
+            f.Call(DrawBegin, begin, true);
+            f.Call(MAXWELL3D_REG_INDEX(vertex_buffer.first), 0, true);
+            f.Call(MAXWELL3D_REG_INDEX(vertex_buffer.count), 3, true);
+            f.Call(DrawEnd, 0, true);
+        }
+        REQUIRE(f.slow.draw_manager.HasDeferredDraw());
+        REQUIRE(f.fast.draw_manager.HasDeferredDraw());
+        for (size_t i = 0; i < methods.size(); ++i) {
+            f.slow.CallMethod(f.system, methods[i], arguments[i], true);
+        }
+        f.fast.CallConstBufferWords(f.system, methods.data(), arguments.data(),
+                                    static_cast<u32>(methods.size()));
+        REQUIRE_FALSE(f.fast.draw_manager.HasDeferredDraw());
         f.Compare();
     }
 }
@@ -355,7 +383,6 @@ TEST_CASE("Maxwell3D state method runs match single CallMethod writes",
             ring[i] = kind | flags | ReplayWord(method, arg);
             f.slow.CallMethod(f.system, method, arg, (flags & is_last) != 0);
         }
-        // Append a stopper entry (executable method, HasSegment, or non-Method kind).
         switch (rng() % 3) {
         case 0:
             ring[run_len] = kind_method | (u64{DrawBegin} << 8);
@@ -365,7 +392,7 @@ TEST_CASE("Maxwell3D state method runs match single CallMethod writes",
                 kind | has_segment | ReplayWord(f.state_methods[0], 1);
             break;
         default:
-            ring[run_len] = 3; // Kind::Multi
+            ring[run_len] = 3;
             break;
         }
         const size_t consumed = f.fast.CallStateMethodRun(ring.data(), ring.size(), tagged);
@@ -458,6 +485,25 @@ TEST_CASE("GpuSplit CB batching respects device remaps within GPU big pages",
         REQUIRE(engine->regs.const_buffer.offset == 8);
     }
     f.Compare();
+
+    constexpr DAddr code = 0x11000;
+    auto& pages = Tegra::g_nx2_proven_code_pages[(code >> Tegra::Nx2WrittenPageBits) / 64];
+    const u64 saved_pages = pages.exchange(0);
+    const bool saved_flag = Tegra::g_nx2_has_proven_code.load();
+    SCOPE_EXIT {
+        pages.store(saved_pages);
+        Tegra::g_nx2_has_proven_code.store(saved_flag);
+    };
+    Tegra::Nx2MarkProvenCode(code, 4);
+    const std::array<u32, 2> data{1, 2};
+    const u64 before = Tegra::g_nx2_code_epoch.load();
+    f.memory.WriteBlockCached(0x100ff8, data.data(), sizeof(data));
+    CHECK(Tegra::g_nx2_code_epoch.load() == before);
+    f.memory.WriteBlockCached(0x100ffc, data.data(), sizeof(data));
+    const u64 after = Tegra::g_nx2_code_epoch.load();
+    CHECK(after > before);
+    f.memory.WriteWordsCached(0x100ffc, data.data(), data.size());
+    CHECK(Tegra::g_nx2_code_epoch.load() > after);
 }
 
 TEST_CASE("GpuSplit dispatch preserves mapped uploads and macro boundaries",
@@ -670,8 +716,8 @@ TEST_CASE("GpuSplit draw.begin repeat counts match separate entries",
           "[video_core][split_writes][draw_begin_coalesce]") {
     using Access = VideoCommon::GpuSplitTestAccess;
     constexpr auto None = VideoCommon::GpuSplit::Effect::None;
-    constexpr u32 first = 4;                  // InstanceId::First (bits 26-27), triangles
-    constexpr u32 subsequent = (1u << 26) | 4; // InstanceId::Subsequent
+    constexpr u32 first = 4;
+    constexpr u32 subsequent = (1u << 26) | 4;
     for (const u32 repeats : {0u, 1u, 254u, 255u, 256u, 600u}) {
         for (const bool counted_on_fast : {true, false}) {
             CAPTURE(repeats, counted_on_fast);
@@ -689,8 +735,6 @@ TEST_CASE("GpuSplit draw.begin repeat counts match separate entries",
                                                  true, None, false) == (i % 256 != 0));
                 separate.MacroWrite(&separate_engine, DrawBegin, subsequent);
             }
-            // The engine entry, the first begin, then one entry per 256 subsequent ones, each
-            // counting up to 255 repeats.
             const u64 entries = repeats / 256 + 1;
             REQUIRE(Access::End(counted) == 3 + entries);
             for (u64 i = 0; i < entries; ++i) {
@@ -733,10 +777,8 @@ TEST_CASE("GpuSplit counts a draw.begin repeat only into the unpublished entry b
     split.MacroWrite(&f.fast, DrawEnd, 0);
     REQUIRE(!repeat(subsequent, false));
     REQUIRE(!repeat(subsequent | 1, false));
-    // A different call kind (not from a macro) is another word.
     REQUIRE(!split.RepeatableMethod(&f.fast, DrawBegin, subsequent | 1, true, false, None, false));
     REQUIRE(Access::End(split) == 8);
-    // Verify: sent, flagged (bit 7), not counted.
     REQUIRE(!repeat(subsequent, true));
     REQUIRE(repeat(subsequent, true));
     REQUIRE(repeat(subsequent, true));
@@ -756,8 +798,6 @@ TEST_CASE("GpuSplit counts a draw.begin repeat only into the unpublished entry b
 
 TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]") {
     Fixture f;
-    // Per draw, as the back thread sees Ocarina's: state writes the front did not drop, a
-    // constant buffer update, three binds and a draw.
     std::vector<std::pair<u32, u32>> stream;
     std::mt19937 rng{1};
     for (u32 draw = 0; draw < 4096; ++draw) {
@@ -794,7 +834,6 @@ TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]
     const double fast_ns = run(f.fast);
     WARN("CallMethod: " << slow_ns << " ns per method, fast path " << fast_ns << " ns");
 
-    // Three constant buffer words (a draw macro's c[0][0x640..0x648]) one by one or as a run.
     constexpr std::array<u32, 3> methods{CbData, CbData + 1, CbData + 2};
     constexpr std::array<u32, 3> arguments{1, 2, 3};
     constexpr std::array entries{
@@ -823,4 +862,64 @@ TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]
     const double run_ns = words(true);
     WARN("Three constant buffer words: " << single_ns << " ns one by one, " << run_ns
                                          << " ns as a run (unmapped buffer)");
+}
+
+TEST_CASE("GpuSplit settles queued semaphore, mirror and syncpoint state",
+          "[video_core][maxwell_fast_method][split_acquires]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    using VideoCommon::AcquireUnsettled;
+    using VideoCommon::GpuSplit;
+    Fixture f;
+    f.system.Initialize();
+    Tegra::Nx2ClearAsyncReports();
+    GpuSplit split;
+    Access::Initialize(split, f.system, 10);
+    Access::SetConsumed(split, 0);
+    constexpr u64 device = (u64{1} << 40) | 0x1000;
+    constexpr GPUVAddr gpu = 0x100000;
+    split.NoteSemaphoreWrite(device, 7, true);
+    auto queued = split.QueuedSemaphoreWriteAt(device);
+    REQUIRE(queued);
+    CHECK(queued->payload == 7);
+    CHECK(queued->known);
+    CHECK(queued->position == 10);
+    AcquireUnsettled why = AcquireUnsettled::Count;
+    auto settled = split.SettledWordAt(f.memory, gpu, device, why);
+    REQUIRE(settled);
+    CHECK(settled->value == 7);
+    REQUIRE(settled->release);
+    CHECK(*settled->release == 10);
+    split.NoteSemaphoreWrite(device, 0, false);
+    CHECK_FALSE(split.SettledWordAt(f.memory, gpu, device, why));
+    CHECK(why == AcquireUnsettled::Unknown);
+    Access::SetPosition(split, 12);
+    split.NoteMirrorSemaphoreWrite(device, 9, true);
+    auto mirrored = split.QueuedMirrorSemaphoreWriteAt(device);
+    REQUIRE(mirrored);
+    CHECK(mirrored->payload == 9);
+    CHECK(mirrored->position == 12);
+    queued = split.QueuedSemaphoreWriteAt(device);
+    REQUIRE(queued);
+    CHECK(queued->payload == 9);
+    Access::SetConsumed(split, 12);
+    CHECK_FALSE(split.QueuedSemaphoreWriteAt(device));
+    CHECK_FALSE(split.QueuedMirrorSemaphoreWriteAt(device));
+
+    constexpr GPUVAddr shim = 0x4000;
+    f.memory.SetNativeSyncpointShim(shim);
+    Access::SetPosition(split, 20);
+    split.NoteSyncpointIncrement(5);
+    CHECK_FALSE(split.SyncpointIncrementLanded(5));
+    why = AcquireUnsettled::Count;
+    CHECK_FALSE(split.SettledWordAt(f.memory, shim + 5 * sizeof(u32), 0x2000, why));
+    CHECK(why == AcquireUnsettled::Elsewhere);
+    Access::SetConsumed(split, 20);
+    CHECK(split.SyncpointIncrementLanded(5));
+    settled = split.SettledWordAt(f.memory, shim + 5 * sizeof(u32), 0x2000, why);
+    REQUIRE(settled);
+    CHECK(settled->value ==
+          f.system.Host1x().GetSyncpointManager().GetGuestSyncpointValue(5));
+    CHECK_FALSE(settled->release);
+    f.memory.SetNativeSyncpointShim(0);
+    Tegra::Nx2ClearAsyncReports();
 }

@@ -6,34 +6,29 @@
 
 // Copyright Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
 
+#include <QMainWindow>
 #include <QMap>
 #include <QMessageBox>
-#include <QPushButton>
 #include <QString>
-#include <QTranslator>
+#include <QStringList>
 #include "common/fs/fs_util.h"
 #include "common/fs/path_util.h"
+#include "common/fs/profile_migration.h"
+#include "frontend_common/profile_import.h"
 #include "qt_common/config/qt_config.h"
 #include "qt_common/config/uisettings.h"
-#include "qt_common/qt_string_lookup.h"
 #include "user_data_migration.h"
-#include "yuzu/migration_dialog.h"
+#include "yuzu/migration_worker.h"
 
-// Needs to be included at the end due to https://bugreports.qt.io/browse/QTBUG-73263
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
-#include <QButtonGroup>
-#include <QCheckBox>
 #include <QCloseEvent>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QLocale>
 #include <QProgressDialog>
-#include <QRadioButton>
-#include <QThread>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -41,7 +36,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// The copy can't be stopped part way, so Escape and the close button must not hide the dialog.
 class CopyProgressDialog : public QProgressDialog {
 public:
     using QProgressDialog::QProgressDialog;
@@ -63,9 +57,6 @@ bool IsWithin(const fs::path& path, const fs::path& root) {
     return !relative.empty() && *relative.begin() != "..";
 }
 
-// Copies each tree over its destination, replacing files already there: the sources are the
-// folders in use, the destinations only hold what Eglantine created on its own. Checks for space
-// first, and on failure removes every file and folder it created. Returns an error message.
 QString CopyTrees(const std::vector<std::pair<fs::path, fs::path>>& trees, const fs::path& eden_dir,
                   CopyProgress& progress) {
     std::vector<fs::path> created;
@@ -144,140 +135,21 @@ QString CopyTrees(const std::vector<std::pair<fs::path, fs::path>>& trees, const
     return QString();
 }
 
-} // namespace
-
-UserDataMigrator::UserDataMigrator(QMainWindow* main_window) {
-    // NOTE: Logging is not initialized yet, do not produce logs here.
-
-    // Check migration if config directory does not exist
-    // TODO: ProfileManager messes with us a bit here, and force-creates the
-    // /nand/system/save/8000000000000010/su/avators/profiles.dat file. Find a way to reorder
-    // operations and have it create after this guy runs.
-    if (!std::filesystem::is_directory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir))) {
-        ShowMigrationPrompt(main_window);
-    }
 }
 
-void UserDataMigrator::ShowMigrationPrompt(QMainWindow* main_window) {
-    namespace fs = std::filesystem;
-    using namespace QtCommon::StringLookup;
-
-    MigrationDialog migration_prompt;
-    migration_prompt.setWindowTitle(QObject::tr("Migration"));
-
-    // mutually exclusive
-    QButtonGroup* group = new QButtonGroup(&migration_prompt);
-
-    // MACRO MADNESS, indeed
-
-#define BUTTON(clazz, name, text, tooltip, checkState)                                             \
-    clazz* name = new clazz(&migration_prompt);                                                    \
-    name->setText(text);                                                                           \
-    name->setToolTip(Lookup(tooltip));                                                             \
-    name->setChecked(checkState);                                                                  \
-    migration_prompt.addBox(name);
-
-    BUTTON(QCheckBox, clear_shaders, QObject::tr("Clear Shader Cache"), MigrationTooltipClearShader,
-           true)
-
-#define RADIO(name, text, tooltip, checkState, strategy)                                           \
-    BUTTON(QRadioButton, name, text, tooltip, checkState)                                          \
-    group->addButton(name, static_cast<int>(MigrationWorker::MigrationStrategy::strategy));
-
-    RADIO(keep_old, QObject::tr("Keep Old Data"), MigrationTooltipKeepOld, true, Copy)
-    RADIO(clear_old, QObject::tr("Clear Old Data"), MigrationTooltipClearOld, false, Move)
-    RADIO(link_old, QObject::tr("Link Old Directory"), MigrationTooltipLinkOld, false, Link)
-
-#undef RADIO
-#undef BUTTON
-
-    std::vector<Emulator> found{};
-
-    for (const Emulator& emu : legacy_emus)
-        if (fs::is_directory(emu.get_user_dir()))
-            found.emplace_back(emu);
-
-    if (found.empty()) {
+void UserDataMigrator::RecoverPendingImport() {
+    namespace Migration = Common::FS::ProfileMigration;
+    const auto state_dir = FrontendCommon::ProfileImportStateDirectory();
+    if (Migration::GetState(state_dir) != Migration::State::Pending) {
         return;
     }
-
-    // makes my life easier
-    qRegisterMetaType<Emulator>();
-
-    QString prompt_text = Lookup(MigrationPromptPrefix);
-
-    // natural language processing is a nightmare
-    for (const Emulator& emu : found) {
-        prompt_text = prompt_text % QStringLiteral("\n ") % emu.name();
-
-        QAbstractButton* button = migration_prompt.addButton(emu.name());
-
-        // This is cursed, but it's actually the most efficient way by a mile
-        button->setProperty("emulator", QVariant::fromValue(emu));
+    try {
+        Migration::Recover(state_dir);
+    } catch (const std::exception& e) {
+        QMessageBox::critical(nullptr, QObject::tr("Import recovery"),
+                              QObject::tr("An unfinished import could not be recovered:\n%1")
+                                  .arg(QString::fromUtf8(e.what())));
     }
-
-    prompt_text.append(QObject::tr("\n\n"));
-    prompt_text = prompt_text % QStringLiteral("\n\n") % Lookup(MigrationPrompt);
-
-    migration_prompt.setText(prompt_text);
-    migration_prompt.addButton(QObject::tr("No"), true);
-
-    migration_prompt.exec();
-
-    QAbstractButton* button = migration_prompt.clickedButton();
-
-    if (button->text() == QObject::tr("No")) {
-        return ShowMigrationCancelledMessage(main_window);
-    }
-
-    MigrationWorker::MigrationStrategy strategy =
-        static_cast<MigrationWorker::MigrationStrategy>(group->checkedId());
-
-    selected_emu = button->property("emulator").value<Emulator>();
-
-    MigrateUserData(main_window, clear_shaders->isChecked(), strategy);
-}
-
-void UserDataMigrator::ShowMigrationCancelledMessage(QMainWindow* main_window) {
-    QMessageBox::information(main_window, QObject::tr("Migration"),
-                             QObject::tr("You can manually re-trigger this prompt by deleting the "
-                                         "new config directory:\n%1")
-                                 .arg(QString::fromStdString(Common::FS::GetEdenPathString(
-                                     Common::FS::EdenPath::ConfigDir))),
-                             QMessageBox::Ok);
-}
-
-void UserDataMigrator::MigrateUserData(QMainWindow* main_window, const bool clear_shader_cache,
-                                       const MigrationWorker::MigrationStrategy strategy) {
-    // Create a dialog to let the user know it's migrating
-    QProgressDialog* progress = new QProgressDialog(main_window);
-    progress->setWindowTitle(QObject::tr("Migrating"));
-    progress->setLabelText(QObject::tr("Migrating, this may take a while..."));
-    progress->setRange(0, 0);
-    progress->setCancelButton(nullptr);
-    progress->setWindowModality(Qt::WindowModality::ApplicationModal);
-
-    QThread* thread = new QThread(main_window);
-    MigrationWorker* worker = new MigrationWorker(selected_emu, clear_shader_cache, strategy);
-    worker->moveToThread(thread);
-
-    thread->connect(thread, &QThread::started, worker, &MigrationWorker::process);
-
-    thread->connect(worker, &MigrationWorker::finished, progress,
-                    [=, this](const QString& success_text, const std::string& path) {
-                        progress->close();
-                        QMessageBox::information(main_window, QObject::tr("Migration"),
-                                                 success_text, QMessageBox::Ok);
-
-                        migrated = true;
-                        thread->quit();
-                    });
-
-    thread->connect(worker, &MigrationWorker::finished, worker, &QObject::deleteLater);
-    thread->connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-
-    thread->start();
-    progress->exec();
 }
 
 void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& config) {
@@ -305,7 +177,6 @@ void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& 
     for (const Emulator& emu : legacy_emus) {
         const fs::path legacy_dir = emu.get_user_dir();
         std::error_code ec;
-        // Linked migrations share the folder on purpose.
         if (!fs::is_directory(legacy_dir, ec) || fs::equivalent(legacy_dir, eden_dir, ec)) {
             continue;
         }
@@ -325,7 +196,6 @@ void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& 
         return;
     }
 
-    // Group by old root so each root is shown once, followed by the folder names under it.
     QMap<QString, QStringList> folders_by_root;
     for (const Move& move : moves) {
         QString name =
@@ -361,7 +231,6 @@ void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& 
         return;
     }
 
-    // Copy each folder once; a folder inside another one is copied with it.
     std::vector<std::pair<fs::path, fs::path>> trees;
     for (const Move& move : moves) {
         const bool covered = std::any_of(moves.begin(), moves.end(), [&](const Move& other) {

@@ -9,8 +9,8 @@
 
 class CloudProviderForm;
 
-/// Adds a plain backup location: the same provider form the shared profile dialog uses, without a
-/// profile or a lock.
+
+
 class CloudBackupDialog : public QDialog {
     Q_OBJECT
 

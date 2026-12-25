@@ -10,12 +10,14 @@
 #include <cstring>
 
 #include "common/logging.h"
+#include "common/settings.h"
 #include "common/string_util.h"
 #include "core/core.h"
 #include "core/file_sys/nup_container.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/file_sys/program_metadata.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/romfs_factory.h"
 #include "core/file_sys/vfs/vfs_vector.h"
@@ -29,7 +31,6 @@ namespace {
 
 using FileSys::NupContainer;
 
-// NACP stores 16 uncompressed language entries; map BCP-47 tags onto them.
 struct LanguageSlot {
     std::string_view tag;
     std::size_t index;
@@ -60,7 +61,6 @@ std::unique_ptr<FileSys::NACP> BuildNacp(const NupContainer::PackageInfo& base,
         return std::make_unique<FileSys::NACP>(
             std::make_shared<FileSys::VectorVfsFile>(base.nacp, "control.nacp"));
     }
-    // A package without a title name is still named after the dump it was made from.
     const std::string& effective_title =
         !base.title_name.empty() ? base.title_name : base.source_dump;
     if (effective_title.empty() && base.localized_titles.empty() && base.publisher.empty() &&
@@ -72,14 +72,11 @@ std::unique_ptr<FileSys::NACP> BuildNacp(const NupContainer::PackageInfo& base,
 
     for (const auto& [lang, name] : base.localized_titles) {
         for (const auto& slot : LanguageSlots) {
-            // The uncompressed RawNACP only stores 16 entries; Polish/Thai exist
-            // only in the compressed format, so they fall back to the default.
             if (slot.index < 16 && slot.tag == lang) {
                 CopyNameToEntry(nacp->raw.language_entries.language_entries[slot.index], name);
             }
         }
     }
-    // Slot 0 is en-us; an exact en-us localized title wins over the default title (SPEC 5.1).
     auto& english = nacp->raw.language_entries.language_entries[0];
     if (!effective_title.empty() && english.application_name[0] == '\0') {
         CopyNameToEntry(english, effective_title);
@@ -114,21 +111,19 @@ std::string DecodeVersion(u32 version) {
     return fmt::format("{}.{}.{}", version >> 16, (version >> 8) & 0xFF, version & 0xFF);
 }
 
-} // namespace
+}
 
 AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::size_t requested_program_index)
     : AppLoader(std::move(file_)), nup(std::make_unique<NupContainer>(file)) {
     if (nup->GetStatus() != ResultStatus::Success) {
         return;
     }
+    nup->KeepUnpackedFiles();
 
-    // Multi-program containers (SPEC §3.1.2) hold one base per program.
     const auto launch = nup->FindLaunchProgram(requested_program_index);
     const auto base_index = nup->FindBasePackage(launch);
     const auto update_index = nup->FindBestUpdatePackage(launch);
 
-    // The program comes from the base package; a standalone update container
-    // (SPEC §4.1.2) carries a complete patched tree and boots on its own.
     std::optional<std::size_t> program_index;
     std::optional<std::size_t> exefs_index;
     if (base_index && nup->GetExeFSDir(*base_index) != nullptr) {
@@ -150,9 +145,6 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::size_t requested_p
     const auto& program = nup->GetPackages()[*program_index];
     base_title_id = program.title_id;
 
-    // Title metadata lives on the base package (SPEC §5.1), which can still carry it when its
-    // ExeFS is empty and the program boots from the update. Take each field from the base when
-    // present, otherwise keep the program package's.
     NupContainer::PackageInfo metadata = program;
     if (base_index && *base_index != *program_index) {
         const auto& base = nup->GetPackages()[*base_index];
@@ -177,7 +169,6 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::size_t requested_p
                 *same = entry;
             }
         }
-        // A package's default and localized icons are one set, so they come from one package.
         if (!base.icon.empty() || !base.localized_icons.empty()) {
             metadata.icon = base.icon;
             metadata.localized_icons = base.localized_icons;
@@ -190,6 +181,13 @@ AppLoader_NUP::AppLoader_NUP(FileSys::VirtualFile file_, std::size_t requested_p
         exefs->GetFile("main.npdm") == nullptr) {
         LOG_ERROR(Loader, "NUP package has no usable ExeFS");
         return;
+    }
+    if (nup->FindPackage(NupContainer::PackageKind::Addon)) {
+        FileSys::ProgramMetadata program_metadata;
+        if (program_metadata.Load(exefs->GetFile("main.npdm")) == ResultStatus::Success &&
+            program_metadata.IsSwitch2()) {
+            upgrade_program_id = program_metadata.GetTitleID();
+        }
     }
     secondary_loader = std::make_unique<AppLoader_DeconstructedRomDirectory>(
             exefs, AppLoader_DeconstructedRomDirectory::ExeFSPatching::UpdatesAndMods);
@@ -241,8 +239,6 @@ AppLoader::LoadResult AppLoader_NUP::Load(Kernel::KProcess& process, Core::Syste
         return result;
     }
 
-    // Publish only after loading succeeds, before the guest can enumerate content.
-    // Switch 2 edition programs can retain their Switch 1 application's DLC IDs.
     FileSys::SetLooseAOC(nup->GetAddonRomFS(AddonApplicationId(), AlternateAddonApplicationId()),
                         base_title_id);
 
@@ -279,11 +275,23 @@ ResultStatus AppLoader_NUP::ReadProgramRomFS(u64 program_id, FileSys::VirtualFil
                                            program_ids.end()) {
         return ResultStatus::ErrorNoRomFS;
     }
-    // A standalone update carries the complete merged tree; a base+update pair
-    // overlays the update onto the base (SPEC §4.1.4).
-    const auto merged = nup->GetProgramRomFSDir(program_id);
+    auto merged = nup->GetProgramRomFSDir(program_id);
     if (merged == nullptr) {
         return ResultStatus::ErrorNoRomFS;
+    }
+    const auto dlc_disabled = [](u64 id) {
+        const auto& disabled = Settings::values.disabled_addons;
+        const auto it = disabled.find(id);
+        return it != disabled.end() && std::ranges::find(it->second, "DLC") != it->second.end();
+    };
+    if (program_id == base_title_id && upgrade_program_id != 0 && !dlc_disabled(base_title_id) &&
+        !dlc_disabled(upgrade_program_id) &&
+        !dlc_disabled(FileSys::GetBaseTitleID(upgrade_program_id))) {
+        if (const auto pack = nup->FindUpgradePack(upgrade_program_id)) {
+            merged = FileSys::NupContainer::MergeShadowDirs(merged, nup->GetRomFSDir(*pack));
+            LOG_INFO(Loader, "NUP upgrade pack {:016X} layered over the program RomFS",
+                     nup->GetPackages()[*pack].title_id);
+        }
     }
     out_file = FileSys::CreateRomFS(merged);
     if (out_file == nullptr) {
@@ -293,7 +301,6 @@ ResultStatus AppLoader_NUP::ReadProgramRomFS(u64 program_id, FileSys::VirtualFil
 }
 
 bool AppLoader_NUP::IsRomFSUpdatable() const {
-    // The update is already merged into the exposed RomFS.
     return false;
 }
 
@@ -341,7 +348,6 @@ ResultStatus AppLoader_NUP::ReadDisplayVersion(std::string& version) {
     if (nacp_file == nullptr) {
         return ResultStatus::ErrorNoControl;
     }
-    // Keep authentic control bytes intact while honoring the selected update and UI overrides.
     version = display_version.empty() ? nacp_file->GetVersionString() : display_version;
     return ResultStatus::Success;
 }
@@ -395,4 +401,4 @@ ResultStatus AppLoader_NUP::ReadNSOModules(Modules& modules) {
     return secondary_loader->ReadNSOModules(modules);
 }
 
-} // namespace Loader
+}

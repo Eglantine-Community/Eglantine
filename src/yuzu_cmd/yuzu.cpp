@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <iterator>
 #include <fstream>
 #include <vector>
@@ -27,6 +28,7 @@
 #include <optional>
 #include <regex>
 #include <string>
+#include <string_view>
 #include "common/fs/fs_util.h"
 #include "common/settings_enums.h"
 #include "core/launch_params.h"
@@ -43,12 +45,14 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/nx2_sampler.h"
+#include "common/param_package.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
+#include "core/det_mode.h"
 #include "core/crypto/key_manager.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/nup_writer.h"
@@ -57,7 +61,11 @@
 #include "core/hle/service/am/applet_manager.h"
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/loader/loader.h"
+#include "core/savestate/kernel_state.h"
+#include "core/savestate/savestate.h"
 #include "frontend_common/config.h"
+#include "hid_core/frontend/emulated_controller.h"
+#include "hid_core/hid_core.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
 #include "network/network.h"
@@ -82,7 +90,6 @@
 #endif
 
 #ifdef _WIN32
-// windows.h needs to be included before shellapi.h
 #include <windows.h>
 #include <shellapi.h>
 #include "common/windows/timer_resolution.h"
@@ -90,16 +97,10 @@
 
 #ifdef _WIN32
 extern "C" {
-// tells Nvidia and AMD drivers to use the dedicated GPU by default on laptops with switchable
-// graphics
 __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 
-// EDEN_NX2_CRASH_DUMP=<dir>: on an unhandled exception (a real crash; fastmem faults are handled
-// before this), write <dir>/eden-crash-<pid>.dmp. A debugger changes the timing enough to hide
-// some crashes, so this catches them at full speed. dbghelp.dll is loaded only then.
-// Prints a code address as module+offset (resolve with llvm-symbolizer and the module's PDB).
 static void PrintCodeAddress(const char* label, const void* address) {
     HMODULE module{};
     char name[MAX_PATH] = "?";
@@ -120,7 +121,6 @@ static LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* exception) {
     if (directory == nullptr || written.exchange(true)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    // The faulting address and stack first: they survive even if the dump fails.
     const EXCEPTION_RECORD& record = *exception->ExceptionRecord;
     std::fprintf(stderr, "Unhandled exception %#lx on thread %lu, info %#llx %#llx\n",
                  record.ExceptionCode, GetCurrentThreadId(),
@@ -153,8 +153,6 @@ static LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* exception) {
                                     FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file != INVALID_HANDLE_VALUE) {
         const ExceptionInformation information{GetCurrentThreadId(), exception, FALSE};
-        // MiniDumpWithThreadInfo; the larger MiniDumpWithIndirectlyReferencedMemory failed on
-        // Eden's address space and left an empty file.
         const BOOL ok = write(GetCurrentProcess(), GetCurrentProcessId(), file, 0x1000,
                               &information, nullptr, nullptr);
         const DWORD error = ok ? 0 : GetLastError();
@@ -263,12 +261,10 @@ static void OnStatusMessageReceived(const Network::StatusMessageEntry& msg) {
 
 struct SdlState {
     Core::System system{};
-    // Must outlive emu_window, which keeps a pointer to it.
     InputCommon::InputSubsystem input_subsystem{};
     std::unique_ptr<EmuWindow_SDL3> emu_window;
     bool network_initialized{};
 #ifdef YUZU_ENABLE_MCP
-    // Built-in MCP server (only with --mcp): destroyed before the system shuts down.
     std::unique_ptr<CliMcpHost> mcp_host;
     std::unique_ptr<Mcp::Server> mcp_server;
 #endif
@@ -276,10 +272,9 @@ struct SdlState {
 
 constexpr int kRestartExitCode = 75;
 static std::atomic_bool restart_requested{false};
+static std::atomic_bool guest_exit_requested{false};
+static std::atomic_bool savestate_apply_failed{false};
 
-// ExecuteProgram state for the restarted process: what the Qt frontend keeps in-process when it
-// reboots a game. Only read when the launcher sets EDEN_CLI_RESTART_HANDOFF, so a leftover file
-// never changes a normal launch.
 struct RestartHandoff {
     u64 program_id{};
     s32 program_index{};
@@ -301,8 +296,6 @@ static void GetRaw(std::istream& in, T& value) {
     in.read(reinterpret_cast<char*>(&value), sizeof(value));
 }
 
-// Bounds keep a damaged handoff from requesting huge allocations; the writer refuses anything the
-// reader would reject.
 constexpr u32 kHandoffMaxEntries = 256;
 constexpr u64 kHandoffMaxTotalSize = 64u << 20;
 
@@ -327,7 +320,6 @@ static bool WriteRestartHandoff(const RestartHandoff& handoff) {
     return !out.fail();
 }
 
-// Leaves the file in place; the caller removes it once the game has loaded.
 static std::optional<RestartHandoff> ReadRestartHandoff() {
     std::ifstream in{RestartHandoffPath(), std::ios::binary};
     RestartHandoff handoff;
@@ -356,10 +348,6 @@ static std::optional<RestartHandoff> ReadRestartHandoff() {
     return handoff;
 }
 
-// The Qt frontend copies data folders out of an older emulator's folder, but only updates its own
-// config (UserDataMigrator::ReconcileLegacyPaths). Follow it here: a path still inside such a
-// folder moves to the same place under the Eglantine folder once that holds the data, or when the
-// old folder is empty. Otherwise it is kept, so nothing is lost.
 static void FollowMovedLegacyPaths(SdlConfig& config) {
     namespace fs = std::filesystem;
     using Common::FS::EdenPath;
@@ -381,7 +369,6 @@ static void FollowMovedLegacyPaths(SdlConfig& config) {
     for (const EmuPath root : legacy_roots) {
         const fs::path legacy_dir = Common::FS::GetLegacyPath(root).lexically_normal();
         std::error_code ec;
-        // Linked migrations share the folder on purpose.
         if (!fs::is_directory(legacy_dir, ec) || fs::equivalent(legacy_dir, eden_dir, ec)) {
             continue;
         }
@@ -415,7 +402,6 @@ static std::atomic_bool pack_nup_cancel{false};
 static std::atomic_bool unpack_nup_cancel{false};
 static std::atomic_bool edit_nup_cancel{false};
 
-// eden-cli --pack-nup <dump> [<out.nup>]; the output defaults to <dump>.nup next to the dump.
 static bool PackNup(const std::string& source, const std::string& output) {
     const auto to_path = [](const std::string& utf8) {
         return std::filesystem::path{std::u8string{utf8.begin(), utf8.end()}};
@@ -456,7 +442,6 @@ static bool PackNup(const std::string& source, const std::string& output) {
     }
 }
 
-// eden-cli --unpack-nup <file.nup> [<out_dir>]; the output defaults to <name>/ next to the NUP.
 static bool UnpackNup(const std::string& source, const std::string& output) {
     const auto to_path = [](const std::string& utf8) {
         return std::filesystem::path{std::u8string{utf8.begin(), utf8.end()}};
@@ -553,8 +538,6 @@ static bool EditNup(const Core::LaunchParams& lp) {
     }
 }
 
-/// Hidden test hook (not in --help): builds a game's shader precache file without booting it.
-///   yuzu-cmd --build-warm <game file> <title id hex> <output dir>
 static bool BuildWarm(Core::System& system, int argc, char** argv) {
     namespace ShaderWarm = VideoCommon::ShaderWarm;
     if (argc < 5) {
@@ -583,7 +566,6 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     };
     const auto result = ShaderWarm::BuildWarmFilesWith(
         system, Common::FS::ToU8String(argv[2]), title_id, options, on_progress, {});
-    // The error can hold a Windows path: escape it so the summary stays valid JSON.
     std::string error;
     for (const char c : result.error) {
         switch (c) {
@@ -619,14 +601,14 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
+static void InstallSyncKeyScriptIfEnabled(Core::System& system);
+
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
 #endif
     Nx2Sampler::StartFromEnvironment();
-    // SDL calls SDL_AppIterate back to back by default, which kept a host core at 100% polling
-    // input; 240 Hz is plenty for input and the key script.
-    SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "240");
+    SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "1000");
     SdlState* state = new SdlState();
     *appstate = state;
 
@@ -635,11 +617,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         freopen("CONOUT$", "wb", stdout);
         freopen("CONOUT$", "wb", stderr);
     }
-    // Raise the CRT's open-file limit like the Qt frontend: loose RomFS folders keep thousands of
-    // files open through the VFS cache.
     _setmaxstdio(8192);
 #elif defined(__unix__) || defined(__APPLE__)
-    // Same for the open file limit (macOS shells default to 256).
     if (struct rlimit rl; getrlimit(RLIMIT_NOFILE, &rl) == 0) {
         rl.rlim_cur = std::min<rlim_t>(8192, rl.rlim_max);
         setrlimit(RLIMIT_NOFILE, &rl);
@@ -671,15 +650,12 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #endif
     SdlConfig config{lp.config_path};
     FollowMovedLegacyPaths(config);
-    // Before anything loads a GPU driver.
     Common::ConfigureDriverShaderCache(Settings::values.private_driver_shader_cache.GetValue(),
                                        Settings::values.driver_shader_cache_size.GetValue());
     Common::CreateDriverShaderCacheFolder();
 
     Core::ApplyLaunchParams(lp);
 
-    // Informational options already printed by ApplyLaunchParams; handle them before any
-    // archive operation so --help/--version never packs, unpacks or edits.
     if (lp.print_help || lp.print_version) {
         return SDL_APP_SUCCESS;
     }
@@ -710,7 +686,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     state->system.Initialize();
 
 
-    // Apply the command line arguments
     state->system.ApplySettings();
 
     switch (Settings::values.renderer_backend.GetValue()) {
@@ -750,7 +725,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     if (restarted) {
         auto handoff = ReadRestartHandoff();
         if (!handoff) {
-            // Booting as a frontend launch would clear the game's temp storage.
             LOG_CRITICAL(Frontend, "Restart handoff {} is missing or damaged, not booting",
                          Common::FS::PathToUTF8String(RestartHandoffPath()));
             return SDL_APP_FAILURE;
@@ -763,6 +737,27 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         LOG_INFO(Frontend, "Restarted by the game: program index {}, {} user channel entries",
                  handoff->program_index, state->system.GetUserChannel().size());
     }
+    if (const char* load_state = std::getenv("EDEN_NX2_SAVESTATE_LOAD"); restarted &&
+        load_state != nullptr && load_state[0] != '\0') {
+        LOG_INFO(Frontend, "Restarted by the game: EDEN_NX2_SAVESTATE_LOAD applied to the first "
+                           "launch only and is ignored");
+    } else if (load_state != nullptr && load_state[0] != '\0') {
+        Core::SaveState::PrepareFreshBootLoad(state->system, std::filesystem::path{load_state});
+        state->system.RegisterFreshProcessHook(
+            [path = std::filesystem::path{load_state}](Core::System& system) {
+                const auto result = Core::SaveState::LoadIntoFreshProcess(system, path);
+                using HookResult = Core::System::FreshProcessHookResult;
+                if (result != Core::SaveState::Result::Success) {
+                    LOG_CRITICAL(Frontend, "Save state fresh-boot load {}: {}; stopping emulation",
+                                 path.string(), Core::SaveState::ResultToString(result));
+                    savestate_apply_failed = true;
+                    return HookResult::Failed;
+                }
+                LOG_INFO(Frontend, "Save state fresh-boot load {}: {}", path.string(),
+                         Core::SaveState::ResultToString(result));
+                return HookResult::Applied;
+            });
+    }
     const Core::SystemResultStatus load_result = state->system.Load(*state->emu_window, lp.filepath, load_parameters);
     switch (load_result) {
     case Core::SystemResultStatus::Success:
@@ -770,7 +765,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             std::error_code ec;
             std::filesystem::remove(RestartHandoffPath(), ec);
         }
-        break; // Expected case
+        break;
     case Core::SystemResultStatus::ErrorGetLoader:
         LOG_CRITICAL(Frontend, "Failed to obtain loader for {}!", lp.filepath);
         return SDL_APP_FAILURE;
@@ -808,7 +803,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         }
     }
 
-    // Core is loaded, start the GPU (makes the GPU contexts current to this thread)
     state->system.GPU().Start();
     state->system.GetCpuManager().OnGpuReady();
 
@@ -820,12 +814,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
     }
 
-    // don't do anything, SDL3 already exists for us :D
-    state->system.RegisterExitCallback([] {});
+    state->system.RegisterExitCallback([] { guest_exit_requested = true; });
 
-    // A game executing a program (e.g. restarting after a settings change) writes its launch state
-    // to the restart handoff and quits with kRestartExitCode; the launcher boots the same file again
-    // with EDEN_CLI_RESTART_HANDOFF set. Mirrors MainWindow::OnExecuteProgram.
     state->system.RegisterExecuteProgramCallback([system = &state->system](std::size_t program_index) {
         RestartHandoff handoff{
             .program_index = static_cast<s32>(program_index),
@@ -837,7 +827,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                 static_cast<s32>(previous_program_id - FileSys::GetBaseTitleID(previous_program_id));
             handoff.program_id = previous_program_id;
         }
-        // Without the handoff, a relaunch would boot as a frontend launch and clear temp storage.
         if (!WriteRestartHandoff(handoff)) {
             LOG_CRITICAL(Frontend, "ExecuteProgram: could not write {}, not restarting",
                          Common::FS::PathToUTF8String(RestartHandoffPath()));
@@ -848,7 +837,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         restart_requested = true;
     });
 
-    // QLaunch launched applications (should) now reload shader cache.
     static std::mutex shader_cache_reload_mutex;
     state->system.RegisterApplicationChangedCallback([&state](u64 changed_program_id) {
         if (!Settings::values.use_disk_shader_cache.GetValue()) {
@@ -871,15 +859,16 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         state->system.Run();
     });
 
+    InstallSyncKeyScriptIfEnabled(state->system);
     void(state->system.Run());
     if (state->system.DebuggerEnabled())
         state->system.InitializeDebugger();
 
 #ifdef YUZU_ENABLE_MCP
-    // eden-cli starts the MCP server only when asked (--mcp), so unattended runs never collide
-    // with a desktop emulator holding the port.
     if (lp.mcp_enable) {
         Mcp::ServerConfig mcp_config;
+        mcp_config.bind_address =
+            lp.mcp_address.value_or(Settings::values.mcp_address.GetValue());
         mcp_config.port = lp.mcp_port.value_or(Settings::values.mcp_port.GetValue());
         mcp_config.allow_writes = lp.mcp_allow_writes || Settings::values.mcp_allow_writes.GetValue();
         mcp_config.bearer_token = Settings::values.mcp_token.GetValue();
@@ -894,13 +883,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #endif
     return SDL_APP_CONTINUE;
 }
-// EDEN_NX2_KEY_SCRIPT="seconds:code,seconds:-code,..." (or "@<file>"): press (code) or release (-code) keyboard
-// keys, by SDL scancode, that many seconds after start. Lets hidden test runs drive menus.
-double Nx2KeyClockSeconds(); // emu_window_sdl3.cpp
+double Nx2KeyClockSeconds();
 
-// EDEN_NX2_DIAG_DIR=<dir>: keys.txt there is read and removed while the game runs, for scripted
-// control (tools/nx2/lab_ctl.py press). One entry per line: "<code>" press, "-<code>" release, or
-// "<code> <milliseconds>" press and release after that long. Codes are SDL scancodes.
 static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
     static const std::filesystem::path file = [] {
         const char* dir = std::getenv("EDEN_NX2_DIAG_DIR");
@@ -923,7 +907,6 @@ static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::Syst
         return;
     }
     last_check = now;
-    // Renamed first, so a writer replacing the file is never read halfway.
     const auto taken = std::filesystem::path{file}.replace_extension(".taken");
     std::error_code error;
     std::filesystem::rename(file, taken, error);
@@ -933,7 +916,6 @@ static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::Syst
     std::ifstream in{taken};
     std::string line;
     while (std::getline(in, line)) {
-        // "gpu low|high": sets the GPU accuracy, as the Qt app's Change GPU Mode hotkey.
         if (line.starts_with("gpu ")) {
             const bool high = line.substr(4) == "high";
             Settings::values.gpu_accuracy.SetValue(high ? Settings::GpuAccuracy::High
@@ -961,12 +943,147 @@ static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::Syst
     std::filesystem::remove(taken, error);
 }
 
-static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
-    struct KeyEvent {
-        double seconds; // when frame is 0
-        u64 frame;      // "f<frame>:code": after that many presents
-        int code;
+struct KeyEvent {
+    double seconds;
+    u64 frame;
+    int code;
+    bool framed;
+};
+
+struct SyncKeyMap {
+    std::vector<std::pair<int, Core::HID::NpadButton>> buttons;
+    std::array<std::array<int, 4>, 2> sticks{};
+    std::array<int, 2> modifiers{};
+    std::array<float, 2> modifier_scales{1.0f, 1.0f};
+};
+
+static int KeyboardCode(const Common::ParamPackage& param) {
+    if (param.Get("engine", std::string{}) != "keyboard") {
+        return 0;
+    }
+    const int code = param.Get("code", 0);
+    if (param.Get("toggle", 0) != 0 || param.Get("turbo", 0) != 0 ||
+        param.Get("inverted", 0) != 0) {
+        LOG_WARNING(Frontend,
+                    "Key script: key {} is bound with toggle, turbo or inverted; synced key "
+                    "scripts treat it as a plain hold",
+                    code);
+    }
+    return code;
+}
+
+static SyncKeyMap LoadSyncKeyMap() {
+    using Core::HID::NpadButton;
+    static constexpr std::array<NpadButton, 16> native_to_npad{
+        NpadButton::A,      NpadButton::B,      NpadButton::X,    NpadButton::Y,
+        NpadButton::StickL, NpadButton::StickR, NpadButton::L,    NpadButton::R,
+        NpadButton::ZL,     NpadButton::ZR,     NpadButton::Plus, NpadButton::Minus,
+        NpadButton::Left,   NpadButton::Up,     NpadButton::Right, NpadButton::Down,
     };
+    const auto& player = Settings::values.players.GetValue()[0];
+    SyncKeyMap map;
+    for (size_t i = 0; i < native_to_npad.size(); ++i) {
+        if (const int code = KeyboardCode(Common::ParamPackage{player.buttons[i]}); code != 0) {
+            map.buttons.emplace_back(code, native_to_npad[i]);
+        }
+    }
+    for (size_t s = 0; s < map.sticks.size(); ++s) {
+        const Common::ParamPackage analog{player.analogs[s]};
+        if (analog.Get("engine", std::string{}) != "analog_from_button") {
+            continue;
+        }
+        const std::array<const char*, 4> directions{"up", "down", "left", "right"};
+        for (size_t d = 0; d < directions.size(); ++d) {
+            map.sticks[s][d] =
+                KeyboardCode(Common::ParamPackage{analog.Get(directions[d], std::string{})});
+        }
+        map.modifiers[s] = KeyboardCode(Common::ParamPackage{analog.Get("modifier", std::string{})});
+        map.modifier_scales[s] = analog.Get("modifier_scale", 0.5f);
+    }
+    return map;
+}
+
+static Core::HID::InjectedInput KeyStateInput(const std::vector<int>& held,
+                                              const SyncKeyMap& map) {
+    const auto is_held = [&](int code) {
+        return code != 0 && std::ranges::find(held, code) != held.end();
+    };
+    Core::HID::InjectedInput input{};
+    for (const auto& [code, button] : map.buttons) {
+        if (is_held(code)) {
+            input.buttons |= button;
+        }
+    }
+    const auto stick = [&](size_t index) -> std::optional<Core::HID::AnalogStickState> {
+        const auto& keys = map.sticks[index];
+        const float amplitude =
+            is_held(map.modifiers[index]) ? map.modifier_scales[index] : 1.0f;
+        bool u = is_held(keys[0]);
+        bool d = is_held(keys[1]);
+        bool l = is_held(keys[2]);
+        bool r = is_held(keys[3]);
+        if (r && l) {
+            r = l = false;
+        }
+        if (u && d) {
+            u = d = false;
+        }
+        const float x = static_cast<float>(r) - static_cast<float>(l);
+        const float y = static_cast<float>(u) - static_cast<float>(d);
+        if (x == 0.0f && y == 0.0f) {
+            return std::nullopt;
+        }
+        const float angle = std::atan2(y, x);
+        return Core::HID::AnalogStickState{
+            .x = static_cast<s32>(
+                std::lround(std::cos(angle) * amplitude * Core::HID::HID_JOYSTICK_MAX)),
+            .y = static_cast<s32>(
+                std::lround(std::sin(angle) * amplitude * Core::HID::HID_JOYSTICK_MAX)),
+        };
+    };
+    input.left = stick(0);
+    input.right = stick(1);
+    return input;
+}
+
+static void InstallSyncKeyScript(const std::vector<KeyEvent>& script, Core::System& system) {
+    auto timeline = std::make_shared<std::vector<std::pair<u64, Core::HID::InjectedInput>>>();
+    const SyncKeyMap map = LoadSyncKeyMap();
+    std::vector<KeyEvent> events;
+    std::ranges::copy_if(script, std::back_inserter(events),
+                         [](const KeyEvent& e) { return e.framed; });
+    std::ranges::stable_sort(events, {}, &KeyEvent::frame);
+    std::vector<int> held;
+    for (size_t i = 0; i < events.size();) {
+        const u64 frame = events[i].frame;
+        for (; i < events.size() && events[i].frame == frame; ++i) {
+            const int code = events[i].code;
+            std::erase(held, code < 0 ? -code : code);
+            if (code > 0) {
+                held.push_back(code);
+            }
+        }
+        timeline->emplace_back(frame, KeyStateInput(held, map));
+    }
+    const auto injector = [timeline]() -> std::optional<Core::HID::InjectedInput> {
+        const u64 now = Core::g_nx2_present_count.load(std::memory_order_relaxed);
+        const auto after = std::ranges::upper_bound(
+            *timeline, now, {}, &std::pair<u64, Core::HID::InjectedInput>::first);
+        if (after == timeline->begin()) {
+            return std::nullopt;
+        }
+        return std::prev(after)->second;
+    };
+    auto& hid = system.HIDCore();
+    hid.GetEmulatedController(Core::HID::NpadIdType::Player1)->SetInputInjector(injector);
+    hid.GetEmulatedController(Core::HID::NpadIdType::Handheld)->SetInputInjector(injector);
+    LOG_INFO(Frontend,
+             "Key script: {} frame events on {} frames go through the npad injector, read at "
+             "guest time",
+             events.size(), timeline->size());
+}
+
+static const std::vector<KeyEvent>& KeyScript() {
     static const std::vector<KeyEvent> script = [] {
         std::vector<KeyEvent> events;
         const auto parse_event = [](const std::string& when,
@@ -978,8 +1095,10 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
                 return std::nullopt;
             }
 
-            KeyEvent event{.seconds = 0.0, .frame = 0, .code = static_cast<int>(code)};
+            KeyEvent event{
+                .seconds = 0.0, .frame = 0, .code = static_cast<int>(code), .framed = false};
             if (when.starts_with('f')) {
+                event.framed = true;
                 const auto digits = when.find_first_not_of(" \t\r\n\v\f", 1);
                 if (digits == std::string::npos || when[digits] == '-' ||
                     Common::ParseNumberPrefix(when.c_str() + digits, event.frame, std::strtoull,
@@ -994,8 +1113,6 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
             return event;
         };
         if (const char* text = std::getenv("EDEN_NX2_KEY_SCRIPT")) {
-            // "@<file>" reads the list from a file: long scripts in the environment slow down
-            // every getenv in the process.
             std::string list{text};
             if (!list.empty() && list[0] == '@') {
                 std::ifstream file{list.substr(1)};
@@ -1019,11 +1136,38 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
         }
         return events;
     }();
+    return script;
+}
+
+static bool KeySyncEnabled() {
+    static const bool sync = [] {
+        const char* value = std::getenv("EDEN_NX2_KEY_SYNC");
+        return Core::Det::g_mode_requested ||
+               (value != nullptr && *value != '\0' && std::string_view{value} != "0");
+    }();
+    return sync;
+}
+
+static void InstallSyncKeyScriptIfEnabled(Core::System& system) {
+    static bool installed = false;
+    if (KeySyncEnabled() && !installed) {
+        installed = true;
+        InstallSyncKeyScript(KeyScript(), system);
+    }
+}
+
+static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
+    const std::vector<KeyEvent>& script = KeyScript();
+    const bool sync = KeySyncEnabled();
     static size_t next = 0;
     const double elapsed = Nx2KeyClockSeconds();
     const u64 frame = Core::g_nx2_present_count.load();
-    while (next < script.size() && (script[next].frame != 0 ? script[next].frame <= frame
-                                                            : script[next].seconds <= elapsed)) {
+    while (next < script.size() && (script[next].framed ? script[next].frame <= frame
+                                                        : script[next].seconds <= elapsed)) {
+        if (sync && script[next].framed) {
+            ++next;
+            continue;
+        }
         const int code = script[next].code;
         LOG_INFO(Frontend, "Key script: {} key {} at {:.1f} s (frame {})",
                  code < 0 ? "release" : "press", code < 0 ? -code : code, elapsed, frame);
@@ -1037,21 +1181,271 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
     RunLiveKeys(input_subsystem, system);
 }
 
+static bool ParseSaveStatePresent(std::string_view field, u64& value) {
+    if (field.empty()) {
+        return false;
+    }
+    const auto [ptr, ec] = std::from_chars(field.data(), field.data() + field.size(), value, 10);
+    return ec == std::errc{} && ptr == field.data() + field.size();
+}
+
+struct SaveStateRewindPlan {
+    u64 save_at;
+    u64 load_at;
+    std::string file;
+};
+
+static const std::optional<SaveStateRewindPlan>& GetSaveStateRewindPlan() {
+    static const auto plan = []() -> std::optional<SaveStateRewindPlan> {
+        const char* value = std::getenv("EDEN_NX2_SAVESTATE_REWIND");
+        if (value == nullptr || value[0] == '\0') {
+            return std::nullopt;
+        }
+        const std::string_view text{value};
+        const size_t a = text.find(':');
+        const size_t b = a == std::string_view::npos ? a : text.find(':', a + 1);
+        if (b == std::string_view::npos || b + 1 >= text.size()) {
+            LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_REWIND: {}", text);
+            return std::nullopt;
+        }
+        u64 save_target = 0;
+        u64 load_target = 0;
+        if (!ParseSaveStatePresent(text.substr(0, a), save_target) ||
+            !ParseSaveStatePresent(text.substr(a + 1, b - a - 1), load_target)) {
+            LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_REWIND: {}", text);
+            return std::nullopt;
+        }
+        return SaveStateRewindPlan{save_target, load_target, std::string{text.substr(b + 1)}};
+    }();
+    return plan;
+}
+
+static u64 GetSaveStateRetryEvery() {
+    static const u64 retry_every = []() -> u64 {
+        const char* value = std::getenv("EDEN_NX2_SAVESTATE_RETRY");
+        if (value == nullptr || value[0] == '\0') {
+            return 0;
+        }
+        u64 parsed = 0;
+        if (!ParseSaveStatePresent(value, parsed)) {
+            LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_RETRY: {}", value);
+            return 0;
+        }
+        return parsed;
+    }();
+    return retry_every;
+}
+
+static bool SameSaveStateFile(const std::filesystem::path& a, const std::filesystem::path& b) {
+    std::error_code ec_a;
+    std::error_code ec_b;
+    const auto abs_a = std::filesystem::weakly_canonical(std::filesystem::absolute(a, ec_a), ec_a);
+    const auto abs_b = std::filesystem::weakly_canonical(std::filesystem::absolute(b, ec_b), ec_b);
+    if (ec_a || ec_b) {
+        return a.lexically_normal() == b.lexically_normal();
+    }
+    return abs_a == abs_b;
+}
+
+static void RunSaveStateRewind(Core::System& system) {
+    static int step = 0;
+    const auto& plan = GetSaveStateRewindPlan();
+    const u64 retry_every = GetSaveStateRetryEvery();
+    if (!plan || step >= 2) {
+        return;
+    }
+    static u64 save_at = plan ? plan->save_at : 0;
+    static u64 load_at = plan ? plan->load_at : 0;
+    static int retries = 0;
+    const u64 present = Core::g_nx2_present_count.load();
+    if (present < (step == 0 ? save_at : load_at)) {
+        return;
+    }
+    const bool was_running = !system.IsPaused();
+    system.Pause();
+    const auto result = step == 0 ? system.WriteSaveState(plan->file) : system.ReadSaveState(plan->file);
+    LOG_INFO(Frontend, "Save state rewind: {} at present {}: {}", step == 0 ? "save" : "load", present,
+             Core::SaveState::ResultToString(result));
+    if (step == 1 && result == Core::SaveState::Result::ApplyFailed) {
+        step = 2;
+        savestate_apply_failed = true;
+        LOG_CRITICAL(Frontend, "Save state rewind: apply failed; stopping emulation");
+        return;
+    }
+    if (step == 0) {
+        if (result == Core::SaveState::Result::Success) {
+            step = 1;
+        } else if (result == Core::SaveState::Result::Unsupported && retry_every != 0 &&
+                   retries < 30) {
+            ++retries;
+            const u64 after = Core::g_nx2_present_count.load();
+            const u64 max_u64 = (std::numeric_limits<u64>::max)();
+            save_at = after > max_u64 - retry_every ? max_u64 : after + retry_every;
+            const u64 delay = save_at - plan->save_at;
+            load_at = plan->load_at > max_u64 - delay ? max_u64 : plan->load_at + delay;
+            LOG_INFO(Frontend, "Save state rewind: trying the save again at present {}", save_at);
+        } else {
+            step = 2;
+        }
+    } else {
+        step = 2;
+    }
+    if (was_running) {
+        system.Run();
+    }
+}
+
+static void RunThreadDump(Core::System& system) {
+    static const auto start = std::chrono::steady_clock::now();
+    static std::vector<double> times = [] {
+        std::vector<double> out;
+        if (const char* value = std::getenv("EDEN_NX2_SS_THREAD_DUMP")) {
+            std::string text{value};
+            size_t pos = 0;
+            while (pos < text.size()) {
+                const char* begin = text.c_str() + pos;
+                char* parsed_end = nullptr;
+                const double parsed = std::strtod(begin, &parsed_end);
+                const size_t comma = text.find(',', pos);
+                const char* field_end =
+                    comma == std::string::npos ? text.c_str() + text.size() : text.c_str() + comma;
+                if (parsed_end == begin || parsed_end != field_end || !std::isfinite(parsed)) {
+                    LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SS_THREAD_DUMP: {}", text);
+                    out.clear();
+                    break;
+                }
+                out.push_back(parsed);
+                if (comma == std::string::npos) {
+                    break;
+                }
+                pos = comma + 1;
+                if (pos == text.size()) {
+                    LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SS_THREAD_DUMP: {}", text);
+                    out.clear();
+                    break;
+                }
+            }
+        }
+        std::sort(out.begin(), out.end(), std::greater<>{});
+        return out;
+    }();
+    if (times.empty() || system.ApplicationProcess() == nullptr) {
+        return;
+    }
+    const double now =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    if (now < times.back()) {
+        return;
+    }
+    times.pop_back();
+    const bool was_running = !system.IsPaused();
+    system.Pause();
+    LOG_INFO(Frontend, "Thread dump at {:.1f} s, present {}", now, Core::g_nx2_present_count.load());
+    Core::SaveState::KernelState::LogGuestThreads(system);
+    if (was_running) {
+        system.Run();
+    }
+}
+
+static void RunSaveStateTest(Core::System& system) {
+    if (savestate_apply_failed || restart_requested) {
+        return;
+    }
+    RunSaveStateRewind(system);
+    if (savestate_apply_failed || restart_requested) {
+        return;
+    }
+    RunThreadDump(system);
+    if (savestate_apply_failed || restart_requested) {
+        return;
+    }
+    static bool done = false;
+    static const auto request = []() -> std::optional<std::pair<u64, std::string>> {
+        const char* value = std::getenv("EDEN_NX2_SAVESTATE_TEST");
+        if (value == nullptr || value[0] == '\0') {
+            return std::nullopt;
+        }
+        const std::string_view text{value};
+        const size_t colon = text.find(':');
+        u64 present = 0;
+        if (colon == std::string_view::npos ||
+            !ParseSaveStatePresent(text.substr(0, colon), present) || colon + 1 >= text.size()) {
+            LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_TEST: {}", text);
+            return std::nullopt;
+        }
+        std::string file{text.substr(colon + 1)};
+        if (const auto& rewind = GetSaveStateRewindPlan(); rewind) {
+            if (SameSaveStateFile(rewind->file, file)) {
+                LOG_ERROR(Frontend,
+                          "Ignoring EDEN_NX2_SAVESTATE_TEST: it shares its file with "
+                          "EDEN_NX2_SAVESTATE_REWIND: {}",
+                          file);
+                return std::nullopt;
+            }
+        }
+        return std::pair{present, std::move(file)};
+    }();
+    if (done || !request || Core::g_nx2_present_count.load() < request->first) {
+        return;
+    }
+    done = true;
+    const bool was_running = !system.IsPaused();
+    system.Pause();
+    const auto start = std::chrono::steady_clock::now();
+    const auto saved = system.WriteSaveState(request->second);
+    const auto mid = std::chrono::steady_clock::now();
+    const bool load_ran = saved == Core::SaveState::Result::Success;
+    const auto loaded = load_ran ? system.ReadSaveState(request->second) : saved;
+    const auto end = std::chrono::steady_clock::now();
+    std::error_code error;
+    const bool written = load_ran || saved == Core::SaveState::Result::SyncFailed;
+    const auto size = written ? std::filesystem::file_size(request->second, error) : 0;
+    LOG_INFO(Frontend, "Save state test at present {}: save {} ({} ms, {} bytes), load {} ({} ms)",
+             Core::g_nx2_present_count.load(), Core::SaveState::ResultToString(saved),
+             std::chrono::duration_cast<std::chrono::milliseconds>(mid - start).count(),
+             error ? 0 : size,
+             load_ran ? Core::SaveState::ResultToString(loaded) : std::string_view{"skipped"},
+             std::chrono::duration_cast<std::chrono::milliseconds>(end - mid).count());
+    if (loaded == Core::SaveState::Result::ApplyFailed) {
+        savestate_apply_failed = true;
+        LOG_CRITICAL(Frontend, "Save state test: apply failed; stopping emulation");
+        return;
+    }
+    if (was_running) {
+        system.Run();
+    }
+}
+
 extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     SdlState *state = (SdlState *)appstate;
+    if (savestate_apply_failed) {
+        return SDL_APP_FAILURE;
+    }
     RunKeyScript(state->input_subsystem, state->system);
+    if (savestate_apply_failed) {
+        return SDL_APP_FAILURE;
+    }
+    if (!restart_requested) {
+        RunSaveStateTest(state->system);
+    }
+    if (savestate_apply_failed) {
+        return SDL_APP_FAILURE;
+    }
 #ifdef YUZU_ENABLE_MCP
     if (state->mcp_host) {
         state->mcp_host->DrainMainThread();
         if (state->mcp_host->QuitRequested()) {
-            return SDL_APP_SUCCESS;
+            return savestate_apply_failed ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
         }
     }
 #endif
     if (state->emu_window) {
         state->emu_window->ApplyPendingTitle();
     }
-    if (restart_requested) {
+    if (savestate_apply_failed) {
+        return SDL_APP_FAILURE;
+    }
+    if (restart_requested || guest_exit_requested) {
         return SDL_APP_SUCCESS;
     }
     return state->emu_window && state->emu_window->IsOpen() ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;
@@ -1068,13 +1462,10 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
         return;
     }
 #ifdef YUZU_ENABLE_MCP
-    state->mcp_server.reset(); // stops serving before the system goes away
+    state->mcp_server.reset();
     state->mcp_host.reset();
 #endif
     state->system.DetachDebugger();
-    // SDL calls this even when SDL_AppInit never powered the system on (no ROM given, --help or
-    // --version): the kernel is uninitialised then, and Pause()/ShutdownMainProcess() would
-    // dereference it.
     if (state->system.IsPoweredOn()) {
         void(state->system.Pause());
         state->system.ShutdownMainProcess();
@@ -1084,8 +1475,7 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
     if (network_initialized) {
         Network::Shutdown();
     }
-    if (restart_requested) {
-        // SDL3 maps SDL_APP_SUCCESS to exit code 0; quit SDL ourselves to return the restart code.
+    if (restart_requested && result == SDL_APP_SUCCESS && !savestate_apply_failed) {
         SDL_Quit();
         std::exit(kRestartExitCode);
     }

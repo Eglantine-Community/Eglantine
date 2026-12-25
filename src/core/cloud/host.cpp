@@ -8,7 +8,7 @@ namespace Core::Cloud {
 namespace {
 constexpr size_t MaxPathLength = 1024;
 constexpr size_t MaxSegmentLength = 255;
-} // Anonymous namespace
+}
 
 const char* ToString(Error error) {
     switch (error) {
@@ -58,7 +58,7 @@ bool IsValidPath(std::string_view path) {
             segment == "..") {
             return false;
         }
-        // Windows drops trailing spaces and dots, so two different names could land on one file.
+
         if (segment.front() == ' ' || segment.back() == ' ' || segment.back() == '.') {
             return false;
         }
@@ -96,4 +96,4 @@ std::string JoinPath(std::string_view prefix, std::string_view name) {
     return std::string{prefix} + '/' + std::string{name};
 }
 
-} // namespace Core::Cloud
+}

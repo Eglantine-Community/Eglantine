@@ -30,12 +30,13 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
+#include "common/env_gate.h"
+#include "common/game_ids.h"
 #include "common/settings.h"
 
 namespace Vulkan {
 namespace {
 
-// Helpers translating MemoryUsage to flags/usage
 
     [[maybe_unused]] VkMemoryPropertyFlags MemoryUsagePropertyFlags(MemoryUsage usage) {
         switch (usage) {
@@ -92,15 +93,11 @@ namespace {
         return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     }
 
-    /// Strict mode's over-budget allocations: the first ones and then every 256th are logged.
     [[nodiscard]] bool LogStrictFallback(std::atomic<u64>& counter) {
         const u64 n = counter.load(std::memory_order_relaxed);
         return n <= 32 || (n & 0xFF) == 0;
     }
 
-    // Buffers had no fallback when device memory ran out: the VK_ERROR_OUT_OF_DEVICE_MEMORY from
-    // vk::Check left the GPU thread and ended the process (an 8 GB RX 580 in Ocarina of Time).
-    // Like images: allow going over the budget, then use host memory, and only then fail.
     VkResult CreateBufferWithFallback(VmaAllocator allocator, const VkBufferCreateInfo& ci,
                                       const VmaAllocationCreateInfo& alloc_ci,
                                       VkDeviceSize min_alignment, VkBuffer& handle,
@@ -145,7 +142,7 @@ namespace {
                      ci.size, static_cast<u32>(ci.usage), static_cast<int>(result));
         return result;
     }
-} // namespace
+}
 
 const char* AllocationKindName(AllocationKind kind) {
     switch (kind) {
@@ -181,18 +178,16 @@ bool CountSpill(AllocationSpills& spills, AllocationKind kind, bool wanted_devic
     return true;
 }
 
-//MemoryCommit is now VMA-backed
 MemoryCommit::MemoryCommit(VmaAllocator alloc, VmaAllocation a,
                             const VmaAllocationInfo &info) noexcept
         : allocator{alloc}, allocation{a}, memory{info.deviceMemory},
             offset{info.offset}, size{info.size}, mapped_ptr{info.pMappedData} {
-    // Log GPU memory allocation
     if (GPU::Logging::IsActive() &&
         Settings::values.gpu_log_memory_tracking.GetValue()) {
         GPU::Logging::GPULogger::GetInstance().LogMemoryAllocation(
             reinterpret_cast<uintptr_t>(memory),
             static_cast<u64>(size),
-            0  // Memory property flags (not easily available from VMA)
+            0
         );
     }
 }
@@ -254,7 +249,6 @@ void MemoryCommit::Unmap()
 
 void MemoryCommit::Release() {
     if (allocation && allocator) {
-        // Log GPU memory deallocation
         if (GPU::Logging::IsActive() &&
             Settings::values.gpu_log_memory_tracking.GetValue() &&
             memory != VK_NULL_HANDLE) {
@@ -285,7 +279,6 @@ MemoryAllocator::MemoryAllocator(const Device &device_, VmaAllocator allocator_)
             buffer_image_granularity{
                     device_.GetPhysical().GetProperties().limits.bufferImageGranularity} {
 
-    // Preserve the previous "RenderDoc small heap" trimming behavior that we had in original vma minus the heap bug
     if (device.HasDebuggingToolAttached())
     {
         using namespace Common::Literals;
@@ -342,7 +335,6 @@ bool MemoryAllocator::CreateImageInSeparatePool(const VkImageCreateInfo& ci,
     pool_ci.usage = VMA_MEMORY_USAGE_UNKNOWN;
     pool_ci.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     u32 memory_type{};
-    // Keep the default small blocks and all required dedicated allocations.
     if (!dedicated.requiresDedicatedAllocation && memory.size > Device::SeparatePoolBlockSize / 2 &&
         memory.size <= Device::TransientImageBlockSize / 2 &&
         vmaFindMemoryTypeIndex(allocator, memory.memoryTypeBits, &pool_ci, &memory_type) == VK_SUCCESS) {
@@ -381,14 +373,11 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
                                        bool transient, AllocationKind kind) const
 {
     const VmaAllocationCreateInfo alloc_ci = {
-            // Best fit: images freed by the thousand leave holes in the blocks, which new ones
-            // should fill before VMA takes another block.
             .flags = static_cast<VmaAllocationCreateFlags>(VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT |
                                                            VMA_ALLOCATION_CREATE_STRATEGY_MIN_MEMORY_BIT) |
                      (dedicated ? VmaAllocationCreateFlags{VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT}
                                : VmaAllocationCreateFlags{0}),
             .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
-            // Strict: no silent fallback to a host memory type within the budget.
             .requiredFlags = device_strict ? VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT}
                                            : VkMemoryPropertyFlags{0},
             .preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
@@ -401,13 +390,9 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
     VkImage handle{};
     VmaAllocation allocation{};
     VmaAllocationInfo alloc_info{};
-    // Images this large (title 1's sparse texture arrays reach 4.5G texels, ~23 GB) are never
-    // backed: VMA would quietly place them in system memory once VRAM is full. They take the
-    // unbacked sparse fallback below.
     const u64 texels = u64{ci.extent.width} * ci.extent.height * ci.extent.depth * ci.arrayLayers;
     bool huge = false;
     if (texels > UnbackedImageTexelThreshold) {
-        // What counts is the memory the image needs, not its texels (see the policy header).
         const auto& dld = device.GetDispatchLoader();
         VkMemoryRequirements requirements{};
         VkImage probe{};
@@ -419,7 +404,37 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
                                         device.GetDeviceLocalMemory());
     }
     VkResult result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    if (!huge) {
+    const bool limited_amd = !huge && kind == AllocationKind::StorageImage &&
+                             device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY &&
+                             !device.IsIntegrated() &&
+                             Settings::GetCurrentProgramID() ==
+                                 Common::GameIds::MarioKartWorldProgramId &&
+                             Common::EnvGate("EGLANTINE_AMD_ATLAS_TILES") &&
+                             device.GetMainHeapSize() <= (u64{8} << 30);
+    if (limited_amd && !device_strict && ci.mipLevels > 1 &&
+        ci.format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && ci.format <= VK_FORMAT_BC7_SRGB_BLOCK) {
+        std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+        vmaGetHeapBudgets(allocator, budgets.data());
+        u32 host_types = 0;
+        bool pressure = false;
+        for (u32 i = 0; i < properties.memoryTypeCount; ++i) {
+            const auto& type = properties.memoryTypes[i];
+            if (properties.memoryHeaps[type.heapIndex].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+                const auto& heap = budgets[type.heapIndex];
+                pressure |= heap.budget != 0 && heap.usage > heap.budget * 3 / 4;
+            } else {
+                host_types |= 1u << i;
+            }
+        }
+        if (pressure && host_types != 0) {
+            auto host = alloc_ci;
+            host.memoryTypeBits = host_types;
+            host.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+            host.preferredFlags = 0;
+            result = vmaCreateImage(allocator, &ci, &host, &handle, &allocation, &alloc_info);
+        }
+    }
+    if (!huge && result != VK_SUCCESS) {
         if (transient && !dedicated &&
             CreateImageInSeparatePool(ci, alloc_ci, handle, allocation, alloc_info)) {
             result = VK_SUCCESS;
@@ -428,8 +443,6 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
         }
     }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge) {
-        // Over the device memory budget (Switch 2 titles fill 8 GB cards): let the driver page
-        // it out rather than failing the draw and aborting.
         static u32 logged{};
         if (logged++ < 32) {
             LOG_WARNING(Render_Vulkan,
@@ -456,13 +469,9 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
         }
     }
     if (result == VK_ERROR_FEATURE_NOT_PRESENT && device_strict && !huge) {
-        // Strict mode's required device-local flag matched no memory type the image accepts:
-        // take the host fallback below instead of failing.
         result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge) {
-        // Still out of device memory: a real image in host memory (slow, but valid) beats one
-        // with nothing bound, which AMD's drivers do not survive being sampled.
         VmaAllocationCreateInfo host = alloc_ci;
         host.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         host.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
@@ -470,7 +479,6 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
         host.preferredFlags = 0;
         result = vmaCreateImage(allocator, &ci, &host, &handle, &allocation, &alloc_info);
         if (result == VK_SUCCESS && device_strict && spills != nullptr) {
-            // The last resort of strict mode: every one is logged.
             spills->host_fallback_count.fetch_add(1, std::memory_order_relaxed);
             spills->host_fallback_bytes.fetch_add(alloc_info.size, std::memory_order_relaxed);
             LOG_WARNING(Render_Vulkan,
@@ -489,13 +497,10 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
                         ci.arrayLayers, static_cast<u32>(ci.format));
         }
     }
-    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && ci.imageType != VK_IMAGE_TYPE_1D) {
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !limited_amd && ci.imageType != VK_IMAGE_TYPE_1D) {
         if (!huge) {
             pressure_events.fetch_add(1, std::memory_order_relaxed);
         }
-        // Too big to back at all, e.g. title 1's sparse virtual texture arrays (8192x8192,
-        // 68 layers, ~23 GB): on the console only resident tiles have memory. Use an image with
-        // nothing bound, so views and copies still work, instead of aborting.
         if (vk::Image sparse = CreateUnbackedImage(ci)) {
             LOG_WARNING(Render_Vulkan,
                         "Image {}x{}x{} ({} levels, {} layers, format {}) does not fit; using an "
@@ -518,7 +523,6 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
         CountSpill(*spills, kind, true, property_flags, alloc_info.size);
     }
 
-    // Log GPU memory allocation for images
     if (GPU::Logging::IsActive() &&
         Settings::values.gpu_log_memory_tracking.GetValue()) {
         GPU::Logging::GPULogger::GetInstance().LogMemoryAllocation(
@@ -565,8 +569,6 @@ VmaAllocation MemoryAllocator::AllocateSparseMemory(const VkMemoryRequirements &
     };
     VmaAllocation allocation{};
     VmaAllocationInfo info{};
-    // In a pool of their own (see Device::SeparatePool); anything over half a block, or a pool
-    // allocation that fails, takes the default blocks.
     u32 memory_type{};
     if (requirements.size <= Device::SeparatePoolBlockSize / 2 &&
         vmaFindMemoryTypeIndex(allocator, requirements.memoryTypeBits, &alloc_ci, &memory_type) ==
@@ -602,8 +604,6 @@ bool MemoryAllocator::CreateBufferInSeparatePool(const VkBufferCreateInfo& ci, M
                                                  const VmaAllocationCreateInfo& alloc_ci,
                                                  VkBuffer& handle, VmaAllocation& allocation,
                                                  VmaAllocationInfo& alloc_info) const {
-    // The buffer cache's buffers, churned by its collector: in a pool of their own (see
-    // Device::SeparatePool). Anything over half a block takes the default blocks (dedicated).
     if (usage != MemoryUsage::DeviceLocal || ci.size > Device::SeparatePoolBlockSize / 2) {
         return false;
     }
@@ -638,12 +638,9 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
 
 vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
                                          AllocationKind kind) const {
-    // MESA will do memcpy() if not marked as host cached, so just force mark it for most buffers
     auto const anv_flags = (usage == MemoryUsage::Stream
         && device.GetDriverID() == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA)
         ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0;
-    // Strict: a DeviceLocal buffer gets no silent fallback to a host memory type within the
-    // budget (Stream buffers fall back to host memory by design).
     const bool strict = device_strict && usage == MemoryUsage::DeviceLocal;
     const VmaAllocationCreateInfo alloc_ci = {
         .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | MemoryUsageVmaFlags(usage),
@@ -667,7 +664,6 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
             VkResult result = vmaCreateBuffer(allocator, &ci, &alloc_ci, &handle, &allocation,
                                               &alloc_info);
             if (result != VK_SUCCESS) {
-                // Over the budget: device-local anyway, the driver pages.
                 VmaAllocationCreateInfo relaxed = alloc_ci;
                 relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
                 result = vmaCreateBuffer(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
@@ -683,7 +679,6 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
                     }
                 }
                 if (result != VK_SUCCESS) {
-                    // No device-local memory type can hold it: host memory, the last resort.
                     VmaAllocationCreateInfo host = relaxed;
                     host.requiredFlags = 0;
                     result = vmaCreateBuffer(allocator, &ci, &host, &handle, &allocation, &alloc_info);
@@ -712,7 +707,6 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
                    property_flags, alloc_info.size);
     }
 
-    // Log GPU memory allocation for buffers
     if (GPU::Logging::IsActive() &&
         Settings::values.gpu_log_memory_tracking.GetValue()) {
         GPU::Logging::GPULogger::GetInstance().LogMemoryAllocation(
@@ -801,12 +795,10 @@ MemoryCommit MemoryAllocator::Commit(const VkMemoryRequirements &reqs, MemoryUsa
     VkResult res = vmaAllocateMemory(allocator, &reqs, &ci, &a, &info);
 
     if (res != VK_SUCCESS) {
-        // Relax 1: drop budget constraint
         auto ci2 = ci;
         ci2.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         res = vmaAllocateMemory(allocator, &reqs, &ci2, &a, &info);
 
-        // Relax 2: if we preferred DEVICE_LOCAL, drop that preference
         if (res != VK_SUCCESS && (ci.preferredFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
             auto ci3 = ci2;
             ci3.preferredFlags &= ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -819,7 +811,6 @@ MemoryCommit MemoryAllocator::Commit(const VkMemoryRequirements &reqs, MemoryUsa
 }
 
 MemoryCommit MemoryAllocator::Commit(const vk::Buffer &buffer, MemoryUsage usage) {
-    // Allocate memory appropriate for this buffer automatically
     const auto vma_usage = MemoryUsageVma(usage);
 
     VmaAllocationCreateInfo ci{};
@@ -836,7 +827,6 @@ MemoryCommit MemoryAllocator::Commit(const vk::Buffer &buffer, MemoryUsage usage
     VmaAllocation a{};
     VmaAllocationInfo info{};
 
-    // Let VMA infer memory requirements from the buffer
     VkResult res = vmaAllocateMemoryForBuffer(allocator, raw, &ci, &a, &info);
 
     if (res != VK_SUCCESS) {
@@ -881,4 +871,4 @@ void LogMemoryStatistics(const Device& device) {
     }
 }
 
-} // namespace Vulkan
+}

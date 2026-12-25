@@ -37,7 +37,7 @@ std::atomic<u64> temp_counter{0};
 
 struct ProcessResult {
     int exit_code{-1};
-    std::string output; ///< stdout and stderr, merged.
+    std::string output;
 };
 
 #ifdef _WIN32
@@ -55,7 +55,7 @@ std::wstring Widen(std::string_view text) {
     return out;
 }
 
-/// Quotes one argument the way the MSVC runtime parses a command line.
+
 void AppendQuoted(std::wstring& command_line, const std::wstring& argument) {
     command_line.push_back(L'"');
     size_t backslashes = 0;
@@ -210,7 +210,7 @@ Status DescribeFailure(int exit_code, std::string_view output) {
         return lower.find(needle) != std::string::npos;
     };
 
-    // rclone exits 3 for a missing directory or file.
+
     if (exit_code == 3 || contains("not found") || contains("doesn't exist") ||
         contains("no such file") || contains("no such object")) {
         return Status::Fail(Error::NotFound, Trim(output));
@@ -252,7 +252,7 @@ struct TempFile {
     TempFile(const TempFile&) = delete;
     TempFile& operator=(const TempFile&) = delete;
 };
-} // Anonymous namespace
+}
 
 RcloneHost::RcloneHost(RcloneConfig config_) : config{std::move(config_)} {
     while (config.remote.size() > 1 && config.remote.back() == '/') {
@@ -462,4 +462,4 @@ Status RcloneHost::Delete(std::string_view path) {
     return RunCommand({"deletefile", RemotePath(path)}, output);
 }
 
-} // namespace Core::Cloud
+}

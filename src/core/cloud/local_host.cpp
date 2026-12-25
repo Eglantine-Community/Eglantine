@@ -47,7 +47,7 @@ Status WriteExclusive(const fs::path& path, std::span<const u8> data) {
     }
     return Status::Ok();
 }
-} // Anonymous namespace
+}
 
 LocalHost::LocalHost(fs::path root_) : root{std::move(root_)} {}
 
@@ -228,4 +228,4 @@ Status LocalHost::Delete(std::string_view path) {
     return Status::Ok();
 }
 
-} // namespace Core::Cloud
+}

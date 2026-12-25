@@ -3,14 +3,14 @@
 
 #include "video_core/upscaler.h"
 
+#include "common/settings.h"
+
 namespace VideoCore::Upscaler {
 
-// Eglantine has no upscaler setting and no NVIDIA DLSS runtime: VTX-HLE runs the game's own
-// network where the device can (cooperative matrices), FSR elsewhere.
 Settings::Upscaler Effective() {
-    return Settings::Upscaler::Auto;
+    return Settings::values.upscaler.GetValue();
 }
 
 void ResetSession() noexcept {}
 
-} // namespace VideoCore::Upscaler
+}

@@ -51,6 +51,7 @@
 #include "common/vtx_hle_settings.h"
 #include "qt_common/config/shared_translation.h"
 #include "qt_common/qt_compat.h"
+#include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/vtx_hle_grey.h"
 
 namespace ConfigurationShared {
@@ -84,7 +85,6 @@ QPushButton* Widget::CreateRestoreGlobalButton(bool using_global, QWidget* paren
     restore_button->setObjectName(QStringLiteral("RestoreButton%1").arg(restore_button_count));
     restore_button->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
 
-    // Workaround for dark theme causing min-width to be much larger than 0
     restore_button->setStyleSheet(
         QStringLiteral("QAbstractButton#%1 { min-width: 0px }").arg(restore_button->objectName()));
 
@@ -547,8 +547,6 @@ void Widget::SetupComponent(const QString& label, std::function<void()>& load_fu
     layout->setContentsMargins(0, 0, 0, 0);
 
     if (other_setting == nullptr) {
-        // A paired setting without the Paired specialization gets a widget of its own, and
-        // several settings can share it, so they must not each save their own checkbox to it
         auto* const paired_setting = setting.PairedSetting();
         if (paired_setting != nullptr &&
             paired_setting->Specialization() == Settings::Specialization::Paired) {
@@ -815,8 +813,6 @@ void Widget::SetUnavailable(const QString& reason, const QString& label_suffix) 
     }
     unavailable = make_unavailable;
 
-    // The controls are the layout's direct widgets; the restore-global button of a custom
-    // configuration is not greyed, it is how a custom value is dropped.
     constexpr const char* was_enabled_property = "vtxHleWasEnabled";
     QLayout* const row = layout();
     for (int index = 0; row != nullptr && index < row->count(); ++index) {
@@ -833,11 +829,9 @@ void Widget::SetUnavailable(const QString& reason, const QString& label_suffix) 
         }
     }
 
-    // The text that names the setting: the label, or the checkbox of a bool.
     const auto retitle = [&](const QString& title, const auto& apply) {
         if (unavailable) {
             available_title = title;
-            // "GPU Mode:" reads "GPU Mode (Emulated GPU only):"
             QString suffixed = title;
             if (suffixed.endsWith(QLatin1Char(':'))) {
                 suffixed.chop(1);
@@ -917,6 +911,35 @@ Widget* Builder::BuildWidget(Settings::BasicSetting* setting,
     return BuildWidget(setting, apply_funcs, request, true, 1.0f, other_setting, suffix);
 }
 
+SettingRow* Builder::BuildRow(Settings::BasicSetting* setting,
+                              std::vector<std::function<void(bool)>>& apply_funcs,
+                              QObject* row_parent, RequestType request, bool managed,
+                              float multiplier, Settings::BasicSetting* other_setting,
+                              const QString& suffix) const {
+    if (IsAndroidOnly(*setting)) {
+        return nullptr;
+    }
+
+    if (!Settings::IsConfiguringGlobal() && !setting->Switchable()) {
+        return nullptr;
+    }
+
+    if (setting->Specialization() == Settings::Specialization::Paired) {
+        LOG_DEBUG(Frontend, "\"{}\" has specialization Paired: ignoring", setting->GetLabel());
+        return nullptr;
+    }
+
+    SettingRow* const row =
+        new SettingRow(setting, *translations, *combobox_translations, row_parent, runtime_lock,
+                       apply_funcs, request, managed, multiplier, other_setting, suffix);
+    if (row->Valid()) {
+        if (const auto* const entry = Settings::VtxHle::Find(setting->GetLabel())) {
+            vtx_hle->Track(row, *entry);
+        }
+    }
+    return row;
+}
+
 const ComboboxTranslationMap& Builder::ComboboxTranslations() const {
     return *combobox_translations;
 }
@@ -925,4 +948,4 @@ VtxHleGrey& Builder::VtxHle() const {
     return *vtx_hle;
 }
 
-} // namespace ConfigurationShared
+}

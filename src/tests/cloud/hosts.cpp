@@ -57,7 +57,7 @@ std::vector<std::string> ListPaths(const Host& host, std::string_view prefix = {
     }
     return paths;
 }
-} // Anonymous namespace
+}
 
 TEST_CASE("Cloud paths stay inside the save folder", "[cloud]") {
     CHECK(IsValidPath("manifest.json"));
@@ -160,7 +160,7 @@ TEST_CASE("LocalHost preconditions protect the lock file", "[cloud]") {
     REQUIRE(host.Download("claims/device.json", downloaded));
     CHECK(Text(downloaded) == "third");
 
-    // Nothing of the rejected writes may be left behind.
+
     fs::recursive_directory_iterator it{directory.path};
     for (const auto& item : it) {
         CHECK(item.path().filename().string().find(".eglantine-tmp") == std::string::npos);
@@ -225,7 +225,7 @@ TEST_CASE("RcloneHost round-trips like any other host", "[cloud][rclone]") {
     CHECK(has("saves/title/save.bin"));
     CHECK(has("saves/title"));
 
-    // The atomic lock is not available through rclone, so callers must not ask for it.
+
     Precondition absent{};
     absent.kind = Precondition::Kind::Absent;
     CHECK(host.Upload("claims/device.json", Bytes("x"), absent).error == Error::Unsupported);

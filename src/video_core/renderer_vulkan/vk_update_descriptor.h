@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <variant>
@@ -52,8 +53,6 @@ union DescriptorUpdateEntry {
 static_assert(sizeof(DescriptorUpdateEntry) == 24);
 
 class UpdateDescriptorQueue final {
-    // This should be plenty for the vast majority of cases. Most desktop platforms only
-    // provide up to 3 swapchain images.
     static constexpr size_t FRAMES_IN_FLIGHT = 8;
 
 public:
@@ -92,6 +91,14 @@ public:
 
     void AddSampledImage(VkImageView image_view, VkSampler sampler) {
         AddImageInfo(image_view, sampler);
+    }
+
+    void AddEntries(std::span<const DescriptorUpdateEntry> entries) {
+        if (entries.empty()) {
+            return;
+        }
+        std::memcpy(payload_cursor, entries.data(), entries.size() * sizeof(DescriptorUpdateEntry));
+        payload_cursor += entries.size();
     }
 
     void AddImage(VkImageView image_view) {
@@ -195,8 +202,7 @@ private:
     std::unique_ptr<DescriptorUpdateEntry[]> payload;
 };
 
-// TODO: should these be separate classes instead?
 using GuestDescriptorQueue = UpdateDescriptorQueue;
 using ComputePassDescriptorQueue = UpdateDescriptorQueue;
 
-} // namespace Vulkan
+}

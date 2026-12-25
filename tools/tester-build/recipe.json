@@ -37,6 +37,15 @@
         "bin": "."
       }
     },
+    "git": {
+      "version": "2.56.1.2",
+      "when_missing": "git",
+      "windows-x86_64": {
+        "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+        "sha256": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+        "bin": "cmd"
+      }
+    },
     "glslang": {
       "version": "16.6.0",
       "windows-x86_64": {
@@ -59,6 +68,8 @@
     ],
     "windows": [],
     "linux": [
+      "-DCMAKE_C_COMPILER=clang",
+      "-DCMAKE_CXX_COMPILER=clang++",
       "-DCPMUTIL_FORCE_BUNDLED=ON",
       "-DYUZU_USE_BUNDLED_QT=ON",
       "-DYUZU_USE_BUNDLED_FFMPEG=ON",
@@ -71,6 +82,7 @@
     "yuzu"
   ],
   "windows": {
+    "vs_bootstrapper": "https://aka.ms/vs/18/stable/vs_buildtools.exe",
     "winget": [
       {
         "provides": "msvc",
@@ -88,7 +100,6 @@
     "apt": {
       "verified": true,
       "packages": [
-        "build-essential",
         "git",
         "ca-certificates",
         "pkg-config",
@@ -119,7 +130,10 @@
         "libxcb-cursor0",
         "libsm6",
         "libice6",
-        "libjpeg-turbo8"
+        "libjpeg-turbo8",
+        "clang",
+        "lld",
+        "make"
       ]
     },
     "pacman": {
@@ -153,14 +167,14 @@
         "xcb-util-wm",
         "libsm",
         "libice",
-        "libjpeg-turbo"
+        "libjpeg-turbo",
+        "clang",
+        "lld"
       ]
     },
     "dnf": {
       "verified": false,
       "packages": [
-        "gcc",
-        "gcc-c++",
         "make",
         "git",
         "ca-certificates",
@@ -190,7 +204,9 @@
         "xcb-util-wm",
         "libSM",
         "libICE",
-        "libjpeg-turbo"
+        "libjpeg-turbo",
+        "clang",
+        "lld"
       ]
     }
   }

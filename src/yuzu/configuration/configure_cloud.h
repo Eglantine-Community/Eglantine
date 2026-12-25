@@ -15,8 +15,8 @@ namespace Core::Cloud {
 class Manager;
 }
 
-/// Settings page for plain backups: this PC's own saves copied to a location you own, with no
-/// shared profile and no lock.
+
+
 class ConfigureCloud : public QWidget {
     Q_OBJECT
 

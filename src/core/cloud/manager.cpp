@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 
 namespace {
 constexpr std::string_view ProfileFileName = "profile.json";
-} // Anonymous namespace
+}
 
 Manager::Manager(fs::path config_path_) : config_path{std::move(config_path_)} {}
 
@@ -94,7 +94,7 @@ Status Manager::AddProfile(Host& host, std::string_view base, bool create, std::
         return read;
     }
 
-    // Picking the same place twice is harmless when it holds the same profile.
+
     for (const CloudProfileLink& link : config.profiles) {
         bool same_place = false;
         if (provider.kind == ProviderKind::Folder && !link.root.empty()) {
@@ -231,7 +231,7 @@ Status Manager::UpdateBackup(std::string_view id, const ProviderConfig& provider
         return Status::Fail(Error::NotFound, "no such backup");
     }
 
-    // The label stays as it was; editing changes where it points, not its name.
+
     it->provider = provider;
     it->auto_backup = auto_backup;
     return Save();
@@ -280,4 +280,4 @@ std::optional<CloudProfileLink> Manager::Find(std::string_view profile_id) const
     return *it;
 }
 
-} // namespace Core::Cloud
+}

@@ -30,10 +30,10 @@ std::string CurrentExceptionType() {
     return "of unknown type";
 }
 
-} // namespace
+}
 
 std::optional<std::string> TryGetHostTimeZone() {
-#if __cpp_lib_chrono >= 201907L && !defined(MINGW)
+#if __cpp_lib_chrono >= 201907L
     try {
         return std::string{std::chrono::get_tzdb().current_zone()->name()};
     } catch (const std::runtime_error& error) {
@@ -78,9 +78,8 @@ void TryAppendRingLine(std::mutex& mutex, const std::atomic<std::size_t>& capaci
             lines.pop_front();
         }
     } catch (const std::exception&) {
-        // The log ring is best effort, including when memory is exhausted.
     }
 }
 
-} // namespace Log
-} // namespace Common
+}
+}

@@ -9,16 +9,15 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
-# Set the RPATH for Qt Libraries
-# This must be done before the `yuzu` target is created
 if (YUZU_USE_BUNDLED_QT AND LINUX)
     set(CMAKE_BUILD_RPATH "${CMAKE_BINARY_DIR}/bin/lib/")
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Qml Quick QuickWidgets QuickControls2)
 
 add_executable(yuzu
     Info.plist
+    stl_compat_shim.cpp
     about_dialog.cpp
     about_dialog.h
     aboutdialog.ui
@@ -51,66 +50,95 @@ add_executable(yuzu
     configuration/configure_cloud.h
     configuration/configure_applets.cpp
     configuration/configure_applets.h
-    configuration/configure_applets.ui
     configuration/configure_audio.cpp
     configuration/configure_audio.h
-    configuration/configure_audio.ui
     configuration/configure_camera.cpp
     configuration/configure_camera.h
     configuration/configure_camera.ui
     configuration/configure_cpu.cpp
     configuration/configure_cpu.h
-    configuration/configure_cpu.ui
-    configuration/configure_cpu_debug.cpp
-    configuration/configure_cpu_debug.h
-    configuration/configure_cpu_debug.ui
-    configuration/configure_debug.cpp
-    configuration/configure_debug.h
-    configuration/configure_debug.ui
     configuration/configure_debug_controller.cpp
     configuration/configure_debug_controller.h
     configuration/configure_debug_controller.ui
     configuration/configure_debug_tab.cpp
     configuration/configure_debug_tab.h
-    configuration/configure_debug_tab.ui
     configuration/configure_dialog.cpp
     configuration/configure_dialog.h
     configuration/configure_filesystem.cpp
     configuration/configure_filesystem.h
-    configuration/configure_filesystem.ui
     configuration/configure_general.cpp
     configuration/configure_general.h
-    configuration/configure_general.ui
     configuration/configure_graphics.cpp
     configuration/configure_graphics.h
     configuration/nvidia_dlss_panel.cpp
     configuration/nvidia_dlss_panel.h
-    configuration/configure_graphics.ui
     configuration/configure_frame_generation.cpp
     configuration/configure_frame_generation.h
     configuration/configure_graphics_advanced.cpp
     configuration/configure_graphics_advanced.h
-    configuration/configure_graphics_advanced.ui
     configuration/configure_graphics_extensions.cpp
     configuration/configure_graphics_extensions.h
-    configuration/configure_graphics_extensions.ui
     configuration/configure_performance.cpp
     configuration/configure_performance.h
+    configuration/configure_search.cpp
+    configuration/configure_search.h
+    configuration/qml_tab.cpp
+    configuration/qml_tab.h
+    configuration/setting_row.cpp
+    configuration/setting_row.h
+    configuration/settings_theme.cpp
+    configuration/settings_theme.h
+    qml/ConfigureApplets.qml
+    qml/ConfigureAudio.qml
+    qml/ConfigureCpu.qml
+    qml/ConfigureDebugTab.qml
+    qml/ConfigureFilesystem.qml
+    qml/ConfigureFrameGeneration.qml
+    qml/ConfigureGeneral.qml
+    qml/ConfigureGraphics.qml
+    qml/ConfigureGraphicsAdvanced.qml
+    qml/ConfigureGraphicsExtensions.qml
+    qml/ConfigureGpu.qml
+    qml/ConfigureHotkeys.qml
+    qml/ConfigureInputAdvanced.qml
+    qml/ConfigureInputPlayer.qml
+    qml/ConfigureNetwork.qml
+    qml/ConfigureProfileManager.qml
+    qml/ConfigureRam.qml
+    qml/ConfigureShaders.qml
+    qml/ConfigureSystem.qml
+    qml/ConfigureUi.qml
+    qml/ConfigureWeb.qml
+    qml/ConsoleInputBar.qml
+    qml/TitleBar.qml
+    qml/QuickStart.qml
+    qml/PerformanceFeatureRow.qml
+    qml/PerformanceVendorPage.qml
+    qml/InputBindingButton.qml
+    qml/SettingRow.qml
+    qml/SettingsButton.qml
+    qml/SettingsCard.qml
+    qml/SettingsCheckBox.qml
+    qml/SettingsComboBox.qml
+    qml/SettingsPage.qml
+    qml/SettingsRadioButton.qml
+    qml/SettingsSearchField.qml
+    qml/SettingsSearchResults.qml
+    qml/SettingsSlider.qml
+    qml/SettingsSpinBox.qml
+    qml/SettingsTextField.qml
+    qml/SettingsToolTip.qml
     configuration/configure_hotkeys.cpp
     configuration/configure_hotkeys.h
-    configuration/configure_hotkeys.ui
     configuration/configure_input.cpp
     configuration/configure_input.h
-    configuration/configure_input.ui
     configuration/configure_input_advanced.cpp
     configuration/configure_input_advanced.h
-    configuration/configure_input_advanced.ui
     configuration/configure_input_per_game.cpp
     configuration/configure_input_per_game.h
     configuration/configure_input_per_game.ui
     configuration/configure_input_player.cpp
     configuration/configure_input_player.h
-    configuration/configure_input_player.ui
     configuration/configure_input_player_widget.cpp
     configuration/configure_input_player_widget.h
     configuration/configure_input_profile_dialog.cpp
@@ -136,16 +164,13 @@ add_executable(yuzu
     configuration/profile_utils.h
     configuration/configure_profile_manager.cpp
     configuration/configure_profile_manager.h
-    configuration/configure_profile_manager.ui
     configuration/configure_ringcon.cpp
     configuration/configure_ringcon.h
     configuration/configure_ringcon.ui
     configuration/configure_network.cpp
     configuration/configure_network.h
-    configuration/configure_network.ui
     configuration/configure_system.cpp
     configuration/configure_system.h
-    configuration/configure_system.ui
     configuration/configure_tas.cpp
     configuration/configure_tas.h
     configuration/configure_tas.ui
@@ -158,15 +183,15 @@ add_executable(yuzu
     configuration/configure_touch_widget.h
     configuration/configure_ui.cpp
     configuration/configure_ui.h
-    configuration/configure_ui.ui
     configuration/configure_hd_rumble.cpp
     configuration/configure_hd_rumble.h
+    configuration/configure_switch2.cpp
+    configuration/configure_switch2.h
     configuration/configure_vibration.cpp
     configuration/configure_vibration.h
     configuration/configure_vibration.ui
     configuration/configure_web.cpp
     configuration/configure_web.h
-    configuration/configure_web.ui
     configuration/input_profiles.cpp
     configuration/input_profiles.h
     configuration/shared_widget.cpp
@@ -194,6 +219,12 @@ add_executable(yuzu
     loading_screen.h
 
     main.cpp
+
+    quick_start.h
+    quick_start_dialog.cpp
+    quick_start_dialog.h
+    quick_start_model.cpp
+    quick_start_model.h
 
     multiplayer/chat_room.cpp
     multiplayer/chat_room.h
@@ -235,6 +266,12 @@ add_executable(yuzu
     util/overlay_dialog.cpp
     util/overlay_dialog.h
     util/overlay_dialog.ui
+    util/theme_icon_provider.cpp
+    util/theme_icon_provider.h
+    util/title_bar.cpp
+    util/title_bar.h
+    util/window_decoration.cpp
+    util/window_decoration.h
     util/sequence_dialog/sequence_dialog.cpp
     util/sequence_dialog/sequence_dialog.h
     util/url_request_interceptor.cpp
@@ -248,7 +285,6 @@ add_executable(yuzu
 
     yuzu.qrc
     yuzu.rc
-    migration_dialog.h migration_dialog.cpp
     nup_dialogs.h nup_dialogs.cpp
     music_extract_dialog.h music_extract_dialog.cpp
     shader_warm_dialog.h shader_warm_dialog.cpp
@@ -288,19 +324,11 @@ add_executable(yuzu
 
 set_target_properties(yuzu PROPERTIES OUTPUT_NAME "eglantine")
 
-# Shipped next to the executable: the NX2 switches a GUI launch cannot set another way. Read at
-# startup (LoadNx2Switches in main.cpp); a user copy in %APPDATA%\eglantine overrides it.
 add_custom_command(TARGET yuzu POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${PROJECT_SOURCE_DIR}/dist/nx2_switches.txt" "$<TARGET_FILE_DIR:yuzu>/nx2_switches.txt"
     VERBATIM)
 
-# HD Rumble ships as its own library, not linked in, so it can be left out of a build or swapped
-# for a newer one without rebuilding the emulator. On Windows it has to sit beside the executable:
-# that is where LoadLibrary looks, and the loader prefers the executable's directory precisely so a
-# user can drop in a different renhdrum.dll. RENHDRUM_DLL is the library the packager bundles;
-# RENHDRUM_LIBRARY in the environment still wins over it, and so does a file next to the exe when
-# the build embeds no path (which is the case on Windows).
 if (WIN32 AND ENABLE_RENHDRUM AND RENHDRUM_DLL)
     if (NOT EXISTS "${RENHDRUM_DLL}")
         message(FATAL_ERROR "RENHDRUM_DLL does not exist: ${RENHDRUM_DLL}")
@@ -357,11 +385,8 @@ if (ENABLE_QT_TRANSLATION)
     option(GENERATE_QT_TRANSLATION "Generate en.ts as the translation source file" OFF)
     option(WORKAROUND_BROKEN_LUPDATE "Run lupdate directly through CMake if Qt's convenience wrappers don't work" OFF)
 
-    # Update source TS file if enabled
     if (GENERATE_QT_TRANSLATION)
         get_target_property(SRCS yuzu SOURCES)
-        # these calls to qt_create_translation also creates a rule to generate en.qm which conflicts with providing english plurals
-        # so we have to set a OUTPUT_LOCATION so that we don't have multiple rules to generate en.qm
         set_source_files_properties(${YUZU_QT_LANGUAGES}/en.ts PROPERTIES OUTPUT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/translations")
         if (WORKAROUND_BROKEN_LUPDATE)
             add_custom_command(OUTPUT ${YUZU_QT_LANGUAGES}/en.ts
@@ -386,7 +411,6 @@ if (ENABLE_QT_TRANSLATION)
                 -target-language en_US)
         endif()
 
-        # Generate plurals into dist/english_plurals/generated_en.ts so it can be used to revise dist/english_plurals/en.ts
         set(GENERATED_PLURALS_FILE ${PROJECT_SOURCE_DIR}/dist/english_plurals/generated_en.ts)
         set_source_files_properties(${GENERATED_PLURALS_FILE} PROPERTIES OUTPUT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/plurals")
         if (WORKAROUND_BROKEN_LUPDATE)
@@ -409,17 +433,13 @@ if (ENABLE_QT_TRANSLATION)
         add_custom_target(translation ALL DEPENDS ${YUZU_QT_LANGUAGES}/en.ts ${GENERATED_PLURALS_FILE})
     endif()
 
-    # Find all TS files except en.ts
     file(GLOB_RECURSE LANGUAGES_TS ${YUZU_QT_LANGUAGES}/*.ts)
     list(REMOVE_ITEM LANGUAGES_TS ${YUZU_QT_LANGUAGES}/en.ts)
 
-    # Compile TS files to QM files
     qt_add_translation(LANGUAGES_QM ${LANGUAGES_TS})
 
-    # Compile english plurals TS file to en.qm
     qt_add_translation(LANGUAGES_QM ${PROJECT_SOURCE_DIR}/dist/english_plurals/en.ts)
 
-    # Build a QRC file from the QM file list
     set(LANGUAGES_QRC ${CMAKE_CURRENT_BINARY_DIR}/languages.qrc)
     file(WRITE ${LANGUAGES_QRC} "<RCC><qresource prefix=\"languages\">\n")
     foreach (QM ${LANGUAGES_QM})
@@ -428,7 +448,6 @@ if (ENABLE_QT_TRANSLATION)
     endforeach (QM)
     file(APPEND ${LANGUAGES_QRC} "</qresource></RCC>")
 
-    # Add the QRC file to package in all QM files
     qt_add_resources(LANGUAGES ${LANGUAGES_QRC})
 else()
     set(LANGUAGES)
@@ -440,11 +459,9 @@ target_sources(yuzu
         ${LANGUAGES}
         ${THEMES})
 
-# TODO(crueter): Move Assets.car/icon/icns handling to its own Module.
 if (APPLE)
     target_sources(yuzu PRIVATE util/macos_sleep.cpp util/macos_sleep.h)
 
-    # Xcode will automatically generate the Assets.car and icns file for us.
     set(_dist "${CMAKE_SOURCE_DIR}/dist")
     if (CMAKE_GENERATOR MATCHES "Xcode")
         set(_icons "${_dist}/eglantine.icon")
@@ -452,10 +469,8 @@ if (APPLE)
         set_target_properties(yuzu PROPERTIES
             XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME eglantine
             MACOSX_BUNDLE_ICON_FILE eglantine
-            # Also force xcode to manage signing for us.
             XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED ON
             XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED ON)
-    # Otherwise, we'll use our own.
     else()
         set(_icons "${_dist}/eglantine.icns" "${_dist}/Assets.car")
     endif()
@@ -476,28 +491,21 @@ if (APPLE)
         XCODE_FILE_ATTRIBUTES "CodeSignOnCopy")
     target_sources(yuzu PRIVATE ${MOLTENVK_LIBRARY})
 elseif(WIN32)
-    # compile as a win32 gui application instead of a console application
     target_link_libraries(yuzu PRIVATE Qt6::EntryPointPrivate)
-    if(MSVC)
-        target_link_libraries(yuzu PRIVATE version.lib)
-        set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
-    elseif(MINGW)
-        set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "-Wl,--subsystem,windows")
-        target_link_libraries(yuzu PRIVATE dwmapi)
-    endif()
+    target_link_libraries(yuzu PRIVATE wintrust crypt32)
+    target_link_libraries(yuzu PRIVATE version.lib)
+    set_target_properties(yuzu PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
 endif()
 
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
 
 if (ENABLE_MCP_SERVER)
-    target_sources(yuzu PRIVATE mcp_host_qt.cpp mcp_host_qt.h
-        configuration/configure_mcp.cpp configuration/configure_mcp.h)
+    target_sources(yuzu PRIVATE mcp_host_qt.cpp mcp_host_qt.h)
     target_link_libraries(yuzu PRIVATE mcp)
     target_compile_definitions(yuzu PRIVATE YUZU_ENABLE_MCP)
 endif()
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
-target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Charts Qt6::Concurrent)
-# Unpacks NVIDIA's files from the Streamline release (nvidia_dlss_panel.cpp).
+target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Charts Qt6::Concurrent)
 target_link_libraries(yuzu PRIVATE ZLIB::ZLIB)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (ENABLE_OPENGL)
@@ -527,9 +535,6 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
-    # Copy the Qt DLLs and plugins next to the executable. WINDEPLOYQT_EXECUTABLE was never set, so
-    # this step ran the emulator itself with windeployqt's arguments and failed every build that
-    # uses an installed Qt (the Windows release workflow).
     if (TARGET Qt6::windeployqt)
         set(WINDEPLOYQT_EXECUTABLE "$<TARGET_FILE:Qt6::windeployqt>")
     else()
@@ -538,14 +543,8 @@ if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
     endif()
     if (WINDEPLOYQT_EXECUTABLE)
         set(YUZU_EXE_DIR "$<TARGET_FILE_DIR:yuzu>")
-        # MSYS2's Qt also has the GLib network information plugin. It pulls in GIO, which reads every
-        # app and mail client registration in the registry as soon as it loads, so malware sandboxes
-        # flag the package. Windows uses the Network List Manager plugin instead.
         set(YUZU_WINDEPLOYQT_EXTRA_ARGS "")
-        if (MINGW)
-            set(YUZU_WINDEPLOYQT_EXTRA_ARGS --exclude-plugins qglib)
-        endif()
-        add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "$<TARGET_FILE:yuzu>" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 1 ${YUZU_WINDEPLOYQT_EXTRA_ARGS})
+        add_custom_command(TARGET yuzu POST_BUILD COMMAND ${WINDEPLOYQT_EXECUTABLE} "$<TARGET_FILE:yuzu>" --dir "${YUZU_EXE_DIR}" --libdir "${YUZU_EXE_DIR}" --plugindir "${YUZU_EXE_DIR}/plugins" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --no-translations --verbose 1 ${YUZU_WINDEPLOYQT_EXTRA_ARGS})
     else()
         message(WARNING "windeployqt not found: copy the Qt DLLs next to the executable yourself")
     endif()
@@ -560,7 +559,6 @@ if (YUZU_ROOM)
 endif()
 
 if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
-    # needed for vma
     target_compile_options(yuzu PRIVATE
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
@@ -568,24 +566,108 @@ if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
 endif()
 
-if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
+if (NOT MSVC)
     set_property(SOURCE startup_checks.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions)
 endif()
 
-# Remember that the linker is incredibly stupid.
 target_link_libraries(yuzu PRIVATE OpenSSL::SSL OpenSSL::Crypto SDL3::SDL3)
 
-# NX archive conversion and editing (nx_tools.cpp) runs nxformat in the process, linked statically,
-# or in MinGW builds loaded from nxformat.dll next to the executable.
 if (TARGET eglantine_nxformat)
     target_sources(yuzu PRIVATE nx_tools.h nx_tools.cpp)
     target_link_libraries(yuzu PRIVATE eglantine_nxformat)
     target_compile_definitions(yuzu PRIVATE EGLANTINE_NX_TOOLS)
-    if (MINGW)
-        target_sources(yuzu PRIVATE nx_tools_loader.cpp)
-        add_custom_command(TARGET yuzu POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${EGLANTINE_NXFORMAT_DLL}"
-                    "$<TARGET_FILE_DIR:yuzu>")
-    endif()
 endif()
 create_target_directory_groups(yuzu)
+
+if (YUZU_TESTS)
+    add_test(NAME eglantine-launch-info
+             COMMAND ${CMAKE_COMMAND}
+                     -DEGLANTINE=$<TARGET_FILE:yuzu>
+                     -P ${CMAKE_SOURCE_DIR}/src/tests/qt_launch_info/check.cmake)
+endif()
+
+if (YUZU_QT_UI_TESTS)
+    add_executable(qt-ui-tests
+        tests/settings_restart_ui.cpp
+        tests/settings_restart_ui.h
+        configuration/configuration_shared.cpp
+        configuration/configuration_shared.h
+    )
+    target_link_libraries(qt-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(qt-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME qt-ui-tests COMMAND qt-ui-tests)
+    set_tests_properties(qt-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    create_target_directory_groups(qt-ui-tests)
+    add_executable(titlebar-ui-tests
+        tests/title_bar_ui.cpp
+        tests/title_bar_ui.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
+        util/title_bar.cpp
+        util/title_bar.h
+        util/window_decoration.cpp
+        util/window_decoration.h
+        yuzu.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
+    )
+    target_link_libraries(titlebar-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(titlebar-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME titlebar-ui-tests COMMAND titlebar-ui-tests)
+    set_tests_properties(titlebar-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(titlebar-ui-tests)
+    add_executable(qml-tab-ui-tests
+        tests/qml_tab_ui.cpp
+        tests/qml_tab_ui.h
+        configuration/configuration_shared.cpp
+        configuration/configuration_shared.h
+        configuration/qml_tab.cpp
+        configuration/qml_tab.h
+        configuration/settings_theme.cpp
+        configuration/settings_theme.h
+        yuzu.qrc
+    )
+    target_link_libraries(qml-tab-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(qml-tab-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME qml-tab-ui-tests COMMAND qml-tab-ui-tests)
+    set_tests_properties(qml-tab-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    create_target_directory_groups(qml-tab-ui-tests)
+    if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
+        target_compile_options(qt-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(titlebar-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+        target_compile_options(qml-tab-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+    endif()
+endif()
+
+if (NOT QT6_IS_SHARED_LIBS_BUILD)
+    qt6_import_qml_plugins(yuzu)
+    if (YUZU_QT_UI_TESTS)
+        qt6_import_qml_plugins(titlebar-ui-tests)
+        qt6_import_qml_plugins(qml-tab-ui-tests)
+    endif()
+endif()

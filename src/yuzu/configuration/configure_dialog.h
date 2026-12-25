@@ -43,6 +43,10 @@ class ConfigureShaders;
 class ConfigureRam;
 class ConfigureUi;
 class ConfigureWeb;
+class QQuickWidget;
+class QKeyEvent;
+class QResizeEvent;
+class SettingsSearch;
 
 class HotkeyRegistry;
 
@@ -70,7 +74,6 @@ public:
 
     void ApplyConfiguration();
 
-    /// Selects the Profiles tab of the System category.
     void SelectProfilesTab();
 
 private slots:
@@ -79,26 +82,37 @@ private slots:
 signals:
     void LanguageChanged(const QString& locale);
     void ExternalContentDirsChanged();
-    // Emitted before the dialog closes as if OK was pressed.
     void OpenVersionManagerRequested();
-    // Emitted before the dialog closes as if OK was pressed.
     void LaunchExperimentalBuildRequested(const QString& install_dir);
+    void RestartEmulatorRequested();
+    void RestartGameRequested();
 
 private:
     void changeEvent(QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void RetranslateUI();
 
     void HandleApplyButtonClicked();
 
     void SetConfiguration();
     void PopulateSelectionList();
+    void UpdateSearchColors();
+    void UpdateSearchPopup();
+    void ActivateSearchResult(int category, int tab, QObject* target);
+    void HighlightSearchTarget(QWidget* target);
+    [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
+    void RequestRestart(const Settings::RestartChanges& changes);
 
     std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
     int profiles_category{};
     int profiles_index{};
+    std::unique_ptr<SettingsSearch> search;
+    std::unique_ptr<QQuickWidget> search_results;
 
     Core::System& system;
+    Settings::SettingsSnapshot applied_settings;
     std::unique_ptr<ConfigurationShared::Builder> builder;
     std::vector<ConfigurationShared::Tab*> tab_group;
 

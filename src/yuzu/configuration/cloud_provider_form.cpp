@@ -38,7 +38,7 @@ QSpinBox* MakePort(QWidget* parent, u16 fallback) {
     return spin;
 }
 
-} // Anonymous namespace
+}
 
 CloudProviderForm::CloudProviderForm(QWidget* parent) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
@@ -329,7 +329,7 @@ void CloudProviderForm::UpdatePage() {
     for (std::size_t i = 0; i < pages.size(); ++i) {
         pages[i]->setVisible(static_cast<int>(i) == index);
     }
-    // A page built while hidden has not laid its rows out yet.
+
     if (index >= 0 && index < static_cast<int>(pages.size())) {
         if (QLayout* layout = pages[static_cast<size_t>(index)]->layout(); layout != nullptr) {
             layout->activate();
@@ -343,7 +343,7 @@ void CloudProviderForm::UpdatePage() {
 }
 
 void CloudProviderForm::UpdatePortForKind() {
-    // Only fills empty ports, so a typed port is never replaced.
+
     const u16 fallback = Core::Cloud::DefaultPort(Kind());
     if (fallback == 0) {
         return;
@@ -365,7 +365,7 @@ void CloudProviderForm::UseSystemSshKey() {
             continue;
         }
 
-        // Never show a private key on screen; remember it and say where it came from.
+
         kept_key = QString::fromUtf8(file.readAll()).toStdString();
         kept_key_hint = tr("Using %1").arg(path);
         sftp_key->clear();
@@ -507,7 +507,7 @@ void CloudProviderForm::SetConfig(const ProviderConfig& config) {
             config.auth == ProviderAuth::PublicKey ? config.key_passphrase : config.password));
         sftp_key_login->setChecked(config.auth == ProviderAuth::PublicKey);
         sftp_password_login->setChecked(config.auth != ProviderAuth::PublicKey);
-        // Never show a stored private key; say one is there and let a pasted key replace it.
+
         kept_key = config.private_key;
         kept_key_hint = config.private_key.empty()
                             ? QString()

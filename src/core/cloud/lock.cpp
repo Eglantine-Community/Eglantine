@@ -19,7 +19,7 @@ namespace {
 using Json = nlohmann::json;
 constexpr s64 ClaimFormatVersion = 1;
 constexpr std::string_view ClaimsPrefix = "claims";
-} // Anonymous namespace
+}
 
 std::string Lock::ClaimPath(std::string_view device_id) {
     return fmt::format("{}/{}.json", ClaimsPrefix, device_id);
@@ -88,7 +88,7 @@ Status Lock::WriteClaim(u64 seq, u64 heartbeat) const {
         ClaimPath(device_id),
         std::span<const u8>{reinterpret_cast<const u8*>(text.data()), text.size()}, absent);
     if (written.error == Error::Unsupported || written.error == Error::PreconditionFailed) {
-        // No compare-and-create here, or an older claim of ours is in the way.
+
         written = host.Upload(ClaimPath(device_id),
                               std::span<const u8>{reinterpret_cast<const u8*>(text.data()),
                                                   text.size()});
@@ -118,7 +118,7 @@ Lock::Result Lock::Acquire(std::chrono::milliseconds settle, std::chrono::millis
         return {State::Granted, own, {}};
     }
 
-    // Take one more than anyone else so an incumbent stays ahead of us.
+
     u64 max_seq = 0;
     std::vector<Entry> entries;
     if (const Status listed = host.List(ClaimsPrefix, entries); listed) {
@@ -141,14 +141,14 @@ Lock::Result Lock::Acquire(std::chrono::milliseconds settle, std::chrono::millis
         return {State::Failed, {}, written.message};
     }
 
-    // Give a claim written at the same moment time to reach the host.
+
     std::this_thread::sleep_for(settle);
 
     const auto start = std::chrono::steady_clock::now();
     const auto poll = std::max(std::chrono::milliseconds{50}, stale / 10);
     const auto give_up = stale * 2 + settle * 4;
 
-    // Per device: last heartbeat seen and when it last changed.
+
     std::map<std::string, std::pair<u64, std::chrono::steady_clock::time_point>> seen;
 
     const auto fail = [this](std::string message) {
@@ -164,7 +164,7 @@ Lock::Result Lock::Acquire(std::chrono::milliseconds settle, std::chrono::millis
         std::vector<Entry> listing;
         const Status listed = host.List(ClaimsPrefix, listing);
         if (!listed) {
-            // A failed listing is not proof that our claim vanished; retry until the deadline.
+
             if (now - start > give_up) {
                 return fail(listed.message);
             }
@@ -188,7 +188,7 @@ Lock::Result Lock::Acquire(std::chrono::milliseconds settle, std::chrono::millis
             return {State::Failed, {}, "our claim disappeared from the host"};
         }
 
-        // Refresh what we know: a heartbeat that moves means that device is running.
+
         bool alive_ahead = false;
         for (const Claim& claim : claims) {
             if (claim.device_id == device_id) {
@@ -288,4 +288,4 @@ void Lock::Release() {
     held = false;
 }
 
-} // namespace Core::Cloud
+}

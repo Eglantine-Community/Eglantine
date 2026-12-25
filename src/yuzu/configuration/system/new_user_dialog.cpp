@@ -94,7 +94,7 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     ui->modeTabs->addTab(tr("Cloud shared profile"));
     ui->modeTabs->setExpanding(false);
 
-    // Editing an existing account never changes where it lives.
+
     if (m_editing) {
         ui->modeTabs->hide();
         ui->cloudSection->hide();
@@ -103,11 +103,7 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     m_scene = new QGraphicsScene;
     ui->image->setScene(m_scene);
 
-    // setup
 
-    // Byte reversing here is incredibly wack, but basically the way I've implemented it
-    // is such that when you view it, it will match the folder name always.
-    // TODO: Add UUID changing
     if (!m_editing) {
         ui->uuid->setText(QString::fromStdString(uuid.RawString()).toUpper());
     } else {
@@ -126,8 +122,6 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     setImage(GetIcon(uuid));
     updateRevertButton();
 
-    // 20 characters to match the lobby nickname limit; verifyUser() also holds the name to the
-    // 32 byte profile field, because a character can take more than one byte
     QRegularExpressionValidator* username_validator =
         new QRegularExpressionValidator(QRegularExpression(QStringLiteral(".{1,20}")), this);
     ui->username->setValidator(username_validator);
@@ -138,7 +132,6 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
 
     verifyUser();
 
-    // Connections
     connect(ui->uuid, &QLineEdit::textEdited, this, &::NewUserDialog::verifyUser);
     connect(ui->username, &QLineEdit::textEdited, this, &::NewUserDialog::verifyUser);
 
@@ -160,8 +153,6 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     });
     UpdateCloudState();
     ScheduleAdjustSize();
-
-    // dialog
     avatar_dialog = new ProfileAvatarDialog(this);
 }
 
@@ -187,7 +178,6 @@ void NewUserDialog::selectImage() {
         return;
     }
 
-    // Profile image must be 256x256
     QPixmap image(file);
     if (image.width() != 256 || image.height() != 256) {
         image = image.scaled(256, 256, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
@@ -212,7 +202,6 @@ void NewUserDialog::setAvatar() {
 bool NewUserDialog::LoadAvatarData() {
     constexpr u64 AvatarImageDataId = 0x010000000000080AULL;
 
-    // Attempt to load avatar data archive from installed firmware
     auto* bis_system = QtCommon::system->GetFileSystemController().GetSystemNANDContents();
     if (!bis_system) {
         QMessageBox::warning(this, tr("No firmware available"),
@@ -267,7 +256,6 @@ bool NewUserDialog::LoadAvatarData() {
         return false;
     }
 
-    // Load the image data into the dialog
     avatar_dialog->LoadImages(images);
     return true;
 }
@@ -345,7 +333,7 @@ std::vector<uint8_t> NewUserDialog::DecompressYaz0(const FileSys::VirtualFile& f
 }
 
 void NewUserDialog::setImage(const QPixmap& pixmap) {
-    // Keep the picture at its own size; only the preview is small.
+
     m_pixmap = pixmap;
     m_scene->clear();
     m_scene->addPixmap(pixmap.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
@@ -375,7 +363,7 @@ void NewUserDialog::verifyUser() {
     auto* ok_button = ui->buttonBox->button(QDialogButtonBox::Ok);
     if (IsCloudMode()) {
         ok_button->setEnabled(cloud_ready);
-        // The local checks do not apply here; a green tick next to an empty field lies.
+
         ui->uuidVerified->clear();
         ui->usernameVerified->clear();
         return;
@@ -386,7 +374,6 @@ void NewUserDialog::verifyUser() {
 
     const bool uuid_good = ui->uuid->hasAcceptableInput();
     const bool username_shape_good = ui->username->hasAcceptableInput();
-    // The name is stored in a fixed 32 byte field, and one character is not always one byte
     const bool username_fits = static_cast<std::size_t>(ui->username->text().toUtf8().size()) <=
                                Service::Account::profile_username_size;
     const bool username_good = username_shape_good && username_fits;
@@ -414,7 +401,6 @@ void NewUserDialog::verifyUser() {
     }
 }
 
-// TODO: Move UUID
 void NewUserDialog::dispatchUser() {
     User user{};
     if (forced_uuid) {
@@ -427,7 +413,6 @@ void NewUserDialog::dispatchUser() {
 
     QByteArray bytes = QByteArray::fromHex(ui->uuid->text().toLatin1());
 
-    // convert to 16 u8's
     std::array<u8, 16> uuid_arr;
     std::copy_n(reinterpret_cast<const u8*>(bytes.constData()), 16, uuid_arr.begin());
 
@@ -443,13 +428,13 @@ void NewUserDialog::dispatchUser() {
 }
 
 namespace {
-/// The dialog shows UUIDs byte-reversed so the text matches the save folder name on disk.
+
 QString ReversedUuidText(std::string_view raw) {
     QByteArray bytes = QByteArray::fromHex(QByteArray::fromStdString(std::string{raw}).toLower());
     std::reverse(bytes.begin(), bytes.end());
     return QString::fromLatin1(bytes.toHex().toUpper());
 }
-} // Anonymous namespace
+}
 
 bool NewUserDialog::IsCloudMode() const {
     return !m_editing && cloud != nullptr && ui->modeTabs->currentIndex() == 1;
@@ -470,13 +455,13 @@ void NewUserDialog::UpdateCloudState() {
     }
 
     if (!IsCloudMode()) {
-        // A plain profile on this PC.
+
         SetImageControlsEnabled(true);
         pending_account_uuid.reset();
         forced_uuid.reset();
         cloud_ready = true;
         ui->username->setReadOnly(false);
-        // A UUID taken from a folder belongs to that folder, never to a local profile.
+
         if (ui->uuid->isReadOnly()) {
             generateUUID();
         }
@@ -551,7 +536,7 @@ void NewUserDialog::UpdateCloudState() {
     Core::Cloud::Profile profile{};
     const Core::Cloud::Status status = cloud->ReadProfileAt(root, profile);
 
-    // The account id must be the same on every PC, so it is never typed here.
+
     ui->uuid->setReadOnly(true);
     ui->generate->setEnabled(false);
 
@@ -564,7 +549,7 @@ void NewUserDialog::UpdateCloudState() {
         provider->SetStatus(
             tr("This folder already holds the shared profile \"%1\". You will join it.")
                 .arg(QString::fromStdString(profile.name)));
-        // The picture belongs to the profile, not to this PC.
+
         if (const auto avatar = Core::Cloud::LoadProfileAvatar(root); avatar) {
             const QImage image = QImage::fromData(avatar->data(), static_cast<int>(avatar->size()));
             if (!image.isNull()) {
@@ -574,7 +559,7 @@ void NewUserDialog::UpdateCloudState() {
         }
         pending_account_uuid.reset();
         cloud_ready = true;
-        // The picture belongs to the profile; only its creator replaces it.
+
         SetImageControlsEnabled(false);
     } else if (status.error == Core::Cloud::Error::NotFound) {
         SetImageControlsEnabled(true);
@@ -599,8 +584,8 @@ void NewUserDialog::UpdateCloudState() {
 }
 
 void NewUserDialog::ScheduleAdjustSize() {
-    // The layout is only final after this signal returns, so size on the next loop turn. The
-    // minimum follows the visible provider page, so a page can never be squeezed out of view.
+
+
     QMetaObject::invokeMethod(
         this,
         [this] {
@@ -674,7 +659,7 @@ bool NewUserDialog::ApplyRemoteProfile(const Core::Cloud::ProviderConfig& config
         return false;
     }
 
-    // The picture travels with the profile.
+
     if (create && !isDefaultAvatar()) {
         QByteArray encoded;
         QBuffer buffer{&encoded};
@@ -779,7 +764,7 @@ bool NewUserDialog::ApplyCloudProfile() {
         return false;
     }
 
-    // Only the profile's creator writes its picture; joining never replaces it.
+
     if (create && !isDefaultAvatar()) {
         QByteArray encoded;
         QBuffer buffer{&encoded};

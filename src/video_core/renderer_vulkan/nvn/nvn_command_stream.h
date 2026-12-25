@@ -11,9 +11,6 @@
 
 namespace Vulkan::Nvn {
 
-/// One producer on the replay thread, one worker for Vulkan command recording. The worker
-/// never allocates, submits or recycles command buffers. Drain before accessing the pool or
-/// handing a raw command buffer to another recorder.
 class CommandStream {
 public:
     explicit CommandStream(const vk::DeviceDispatch& direct);
@@ -23,9 +20,16 @@ public:
 
     [[nodiscard]] static const vk::DeviceDispatch& Dispatch(const vk::DeviceDispatch& direct);
     static void Drain();
+    [[nodiscard]] static bool Active();
+    static void Defer(void (*fn)(void*, void*), void* first, void* second);
+    static void Kick();
 
-    /// Vulkan takes an untyped pointer for this command. Only the descriptor builder knows
-    /// how many bytes to retain until the worker consumes them.
+    [[nodiscard]] static bool QueueTemplate(const vk::DeviceDispatch& direct, VkCommandBuffer cmd,
+                                            VkDescriptorUpdateTemplate update_template,
+                                            VkPipelineLayout layout,
+                                            std::span<const VkDescriptorBufferInfo> buffers,
+                                            std::span<const VkDescriptorImageInfo> images,
+                                            std::span<const VkBufferView> views);
     static void PushTemplate(vk::CommandBuffer cmd, VkDescriptorUpdateTemplate update_template,
                              VkPipelineLayout layout, u32 set, std::span<const std::byte> data);
 
@@ -34,4 +38,4 @@ private:
     std::unique_ptr<Impl> impl;
 };
 
-} // namespace Vulkan::Nvn
+}

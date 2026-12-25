@@ -37,16 +37,16 @@ add_library(input_common STATIC
     main.h
 )
 
-if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+if (NOT MSVC)
     target_compile_options(input_common PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     set_property(SOURCE drivers/udp_client.cpp APPEND PROPERTY COMPILE_DEFINITIONS BOOST_ASIO_VERSION_NAMESPACE=eglantine_input_asio)
 endif()
 
 if (MSVC)
     target_compile_options(input_common PRIVATE
-        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+        /we4242
+        /we4254
+        /we4800
     )
 else()
     target_compile_options(input_common PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wconversion>)
@@ -99,6 +99,16 @@ if (ENABLE_LIBUSB)
     target_compile_definitions(input_common PRIVATE ENABLE_LIBUSB)
 endif()
 
+if (ENABLE_SW2_NATIVE_CONTROLLERS)
+    target_sources(input_common PRIVATE
+        drivers/switch2_dsp.cpp
+        drivers/switch2_dsp.h
+        drivers/switch2_native.cpp
+        drivers/switch2_native.h)
+    target_link_libraries(input_common PUBLIC sw2_input_bridge)
+    target_compile_definitions(input_common PUBLIC ENABLE_SW2_NATIVE_CONTROLLERS)
+endif()
+
 create_target_directory_groups(input_common)
 target_link_libraries(input_common PUBLIC hid_core PRIVATE common Boost::headers)
 
@@ -109,14 +119,10 @@ if (ENABLE_RENHDRUM AND NOT ANDROID)
         target_compile_definitions(input_common PRIVATE RENHDRUM_SDL_HDRUMBLE)
     endif()
     if (RENHDRUM_LIBRARY_PATH)
-        # A generated header rather than -DRENHDRUM_LIBRARY_PATH="...": CMake mangles the quotes
-        # of a compile definition that carries a path, and the loader then looks for a truncated
-        # filename. Fail the build here if the packager named something that is not there.
         if (NOT EXISTS "${RENHDRUM_LIBRARY_PATH}")
             message(FATAL_ERROR
                 "RENHDRUM_LIBRARY_PATH does not exist: ${RENHDRUM_LIBRARY_PATH}")
         endif()
-        # The path lands inside a C++ string literal: escape what a literal cannot carry raw.
         string(REPLACE "\\" "\\\\" RENHDRUM_LIBRARY_PATH_ESCAPED "${RENHDRUM_LIBRARY_PATH}")
         string(REPLACE "\"" "\\\"" RENHDRUM_LIBRARY_PATH_ESCAPED "${RENHDRUM_LIBRARY_PATH_ESCAPED}")
         string(REPLACE "\r" "" RENHDRUM_LIBRARY_PATH_ESCAPED "${RENHDRUM_LIBRARY_PATH_ESCAPED}")

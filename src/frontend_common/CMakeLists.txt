@@ -18,13 +18,15 @@ add_library(frontend_common STATIC
     play_time_manager.h
     settings_generator.h settings_generator.cpp
     mod_manager.h mod_manager.cpp
-    nx_archive.h nx_archive.cpp)
+    nx_archive.h nx_archive.cpp
+    profile_import.cpp profile_import.h)
 
-if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+if (NOT MSVC)
     target_compile_options(frontend_common PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     set_property(SOURCE
         mod_manager.cpp
         nx_archive.cpp
+        profile_import.cpp
         tester_build.cpp
         update_checker.cpp
         APPEND PROPERTY COMPILE_OPTIONS -fexceptions
@@ -32,13 +34,10 @@ if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
 endif()
 
 if (ENABLE_UPDATE_CHECKER)
-    # Embed tools/tester-build/recipe.json for branches that predate the file. The tests target
-    # compiles the same generated source.
     set(TESTER_RECIPE_JSON_FILE ${PROJECT_SOURCE_DIR}/tools/tester-build/recipe.json)
     set(TESTER_RECIPE_SOURCE ${CMAKE_BINARY_DIR}/src/frontend_common/tester_recipe.cpp)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${TESTER_RECIPE_JSON_FILE})
     file(READ ${TESTER_RECIPE_JSON_FILE} TESTER_RECIPE_JSON)
-    # Adjacent literals, because MSVC limits a single literal to about 16 KB.
     set(TESTER_RECIPE_LITERAL "")
     string(LENGTH "${TESTER_RECIPE_JSON}" TESTER_RECIPE_LENGTH)
     set(TESTER_RECIPE_OFFSET 0)
