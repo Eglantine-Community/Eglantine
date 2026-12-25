@@ -2,76 +2,216 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
+import QtQuick.Layouts
 
 Rectangle {
     id: root
 
     color: theme.window
 
+    function iconUrl(name, active) {
+        const c = active ? theme.highlightedText : theme.text;
+        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(c))
+               + "&rev=" + theme.revision;
+    }
+
     Rectangle {
+        id: panel
         anchors.fill: parent
         anchors.margins: 8
         anchors.rightMargin: 0
         radius: 12
         color: theme.alternateBase
-    }
-
-    ListView {
-        id: list
-        objectName: "selectorList"
-        anchors.fill: parent
-        anchors.margins: 16
-        anchors.rightMargin: 8
-        spacing: 2
+        border.width: 1
+        border.color: theme.border
         clip: true
-        model: frame.categories
-        currentIndex: frame.currentCategory
 
-        onCountChanged: positionViewAtIndex(frame.currentCategory, ListView.Contain)
-        keyNavigationEnabled: false
-        activeFocusOnTab: true
-        boundsBehavior: Flickable.StopAtBounds
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 8
+            spacing: 8
 
-        Keys.onUpPressed: frame.selectCategory(Math.max(0, frame.currentCategory - 1))
-        Keys.onDownPressed: frame.selectCategory(Math.min(count - 1, frame.currentCategory + 1))
+            Item {
+                id: gameHeaderBox
+                visible: frame.gameHeader !== null
+                Layout.fillWidth: true
+                Layout.preferredHeight: visible ? headerCol.implicitHeight + 10 : 0
 
-        delegate: Rectangle {
-            id: item
+                Column {
+                    id: headerCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    spacing: 8
 
-            required property string modelData
-            required property int index
-            readonly property bool current: index === frame.currentCategory
+                    RowLayout {
+                        width: parent.width
+                        spacing: 10
 
-            objectName: "category_" + index
-            width: list.width
-            height: 32
-            radius: 8
-            color: current ? theme.highlight
-                           : (hover.hovered ? theme.midlight : "transparent")
+                        Rectangle {
+                            Layout.preferredWidth: 52
+                            Layout.preferredHeight: 52
+                            radius: 8
+                            color: theme.base
+                            border.width: 1
+                            border.color: theme.border
+                            clip: true
 
-            Accessible.role: Accessible.ListItem
-            Accessible.name: modelData
-            Accessible.selected: current
+                            Image {
+                                objectName: "gameIcon"
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                source: frame.gameHeader ? frame.gameHeader.iconSource : ""
+                                fillMode: Image.PreserveAspectCrop
+                                smooth: true
+                                cache: false
+                                visible: source.length > 0
+                            }
+                        }
 
-            Text {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 8
-                verticalAlignment: Text.AlignVCenter
-                text: item.modelData
-                color: item.current ? theme.highlightedText : theme.text
-                font.pixelSize: theme.fontSize + 1
-                elide: Text.ElideRight
+                        Column {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 2
+
+                            Text {
+                                width: parent.width
+                                text: frame.gameHeader ? frame.gameHeader.gameName : ""
+                                color: theme.text
+                                font.pixelSize: theme.fontSize
+                                font.bold: true
+                                wrapMode: Text.WordWrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: {
+                                    if (!frame.gameHeader) {
+                                        return "";
+                                    }
+                                    const ver = frame.gameHeader.version;
+                                    const tid = frame.gameHeader.titleId;
+                                    if (ver.length > 0 && tid.length > 0) {
+                                        return "v" + ver + " \u00B7 " + tid;
+                                    }
+                                    return tid.length > 0 ? tid : ver;
+                                }
+                                color: theme.disabledText
+                                font.pixelSize: Math.max(10, theme.fontSize - 2)
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: theme.border
+                    }
+                }
             }
 
-            HoverHandler {
-                id: hover
-            }
+            ListView {
+                id: list
+                objectName: "selectorList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 2
+                clip: true
+                model: frame.categoryItems
+                currentIndex: frame.currentCategory
 
-            TapHandler {
-                onTapped: {
-                    frame.selectCategory(item.index);
-                    list.forceActiveFocus();
+                onCountChanged: positionViewAtIndex(frame.currentCategory, ListView.Contain)
+                keyNavigationEnabled: false
+                activeFocusOnTab: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Keys.onUpPressed: frame.selectCategory(Math.max(0, frame.currentCategory - 1))
+                Keys.onDownPressed: frame.selectCategory(Math.min(count - 1, frame.currentCategory + 1))
+
+                delegate: Item {
+                    id: wrapper
+
+                    required property var modelData
+                    required property int index
+                    readonly property bool hasSep: Boolean(modelData.separator) && index > 0
+
+                    width: list.width
+                    height: 36 + (hasSep ? 13 : 0)
+
+                    Rectangle {
+                        visible: wrapper.hasSep
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        y: 6
+                        height: 1
+                        color: theme.border
+                    }
+
+                    Rectangle {
+                        id: item
+
+                        readonly property bool current: wrapper.index === frame.currentCategory
+
+                        objectName: "category_" + wrapper.index
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 36
+                        radius: 8
+                        color: current ? theme.highlight
+                                       : (hover.hovered ? theme.midlight : "transparent")
+
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: wrapper.modelData.name
+                        Accessible.selected: current
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 9
+
+                            Image {
+                                visible: Boolean(wrapper.modelData.icon)
+                                         && wrapper.modelData.icon.length > 0
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
+                                Layout.alignment: Qt.AlignVCenter
+                                source: visible ? root.iconUrl(wrapper.modelData.icon, item.current)
+                                                : ""
+                                sourceSize.width: 16
+                                sourceSize.height: 16
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                                text: wrapper.modelData.name
+                                color: item.current ? theme.highlightedText : theme.text
+                                font.pixelSize: theme.fontSize + 1
+                                font.bold: item.current
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        HoverHandler {
+                            id: hover
+                        }
+
+                        TapHandler {
+                            onTapped: {
+                                frame.selectCategory(wrapper.index);
+                                list.forceActiveFocus();
+                            }
+                        }
+                    }
                 }
             }
         }

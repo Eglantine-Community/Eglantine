@@ -115,9 +115,10 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigureDialog::HandleApplyButtonClicked);
-    search->SetActivateHandler([this](int category, int tab, QObject* target) {
-        ActivateSearchResult(category, tab, target);
-    });
+    search->SetActivateHandler(
+        [this](int category, int tab, QObject* target, const QString& anchor) {
+            ActivateSearchResult(category, tab, target, anchor);
+        });
     search_results = std::make_unique<QQuickWidget>(this);
     search_results->setObjectName(QStringLiteral("settingsSearchResults"));
     search_results->setResizeMode(QQuickWidget::SizeRootObjectToView);
@@ -288,10 +289,11 @@ void ConfigureDialog::UpdateSearchPopup() {
     search_results->raise();
 }
 
-void ConfigureDialog::ActivateSearchResult(int category, int tab, QObject* target) {
+void ConfigureDialog::ActivateSearchResult(int category, int tab, QObject* target,
+                                           const QString& anchor) {
     frame->Select(category, tab);
     QPointer<QObject> target_guard = target;
-    QTimer::singleShot(0, this, [target_guard] {
+    QTimer::singleShot(0, this, [target_guard, anchor] {
         QObject* target_object = target_guard.data();
         if (target_object == nullptr) {
             return;
@@ -314,6 +316,14 @@ void ConfigureDialog::ActivateSearchResult(int category, int tab, QObject* targe
                     QMetaObject::invokeMethod(
                         root, "revealSetting",
                         Q_ARG(QVariant, QVariant::fromValue(static_cast<QObject*>(row))));
+                }
+            }
+        } else if (auto* qml_tab = qobject_cast<ConfigurationShared::QmlTab*>(target_object)) {
+            QQuickWidget* view = qml_tab->QuickView();
+            if (view != nullptr) {
+                view->setFocus(Qt::OtherFocusReason);
+                if (QQuickItem* root = view->rootObject(); root != nullptr && !anchor.isEmpty()) {
+                    QMetaObject::invokeMethod(root, "revealAnchor", Q_ARG(QVariant, anchor));
                 }
             }
         }
@@ -395,7 +405,8 @@ void ConfigureDialog::PopulateSelectionList() {
     std::vector<SettingsSearch::Page> search_pages;
     for (const SettingsCategoryInfo& info : settings_categories) {
         const int row = static_cast<int>(categories.size());
-        ConfigurationShared::SettingsFrame::Category category{tr(info.label), {}};
+        ConfigurationShared::SettingsFrame::Category category{
+            tr(info.label), {}, QString::fromUtf8(info.icon), info.separator};
         for (const SettingsPage page_id : info.pages) {
             for (QWidget* page : pages_of(page_id)) {
                 const int index = static_cast<int>(category.tabs.size());

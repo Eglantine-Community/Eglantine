@@ -715,6 +715,10 @@ if (YUZU_QT_UI_TESTS)
         util/qml_menu.h
         util/qml_status_bar.cpp
         util/qml_status_bar.h
+        util/theme_icon_provider.cpp
+        util/theme_icon_provider.h
+        ${PROJECT_SOURCE_DIR}/src/qt_common/icons.cpp
+        ${PROJECT_SOURCE_DIR}/src/qt_common/icons.h
         yuzu.qrc
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
         ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc

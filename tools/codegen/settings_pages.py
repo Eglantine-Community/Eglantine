@@ -26,19 +26,32 @@ def enumerator(symbol):
     return "".join(part.capitalize() for part in symbol.split("-"))
 
 
+def parse_category(form, kind):
+    options, rest = plist(form[2:])
+    allowed = {"pages", "icon", "separator"}
+    if rest or not set(options).issubset(allowed) or "pages" not in options or not isinstance(
+            form[1], str):
+        raise ValueError(f"{kind} {form[1]!r}: expected a label, :pages, and optional :icon/:separator")
+    pages = [enumerator(page) for page in options["pages"]]
+    if not pages:
+        raise ValueError(f"{kind} {form[1]!r} has no pages")
+    icon = options.get("icon", "")
+    if not isinstance(icon, str):
+        raise ValueError(f"{kind} {form[1]!r}: :icon must be a string")
+    separator = bool(options.get("separator", False))
+    return form[1], icon, separator, pages
+
+
 def read_table(source):
     categories = []
+    game_categories = []
     game_tabs = []
     for form in read_file(source):
         head = form[0]
         if head == "defcategory":
-            options, rest = plist(form[2:])
-            if rest or set(options) != {"pages"} or not isinstance(form[1], str):
-                raise ValueError(f"defcategory {form[1]!r}: expected a label and :pages")
-            pages = [enumerator(page) for page in options["pages"]]
-            if not pages:
-                raise ValueError(f"defcategory {form[1]!r} has no pages")
-            categories.append((form[1], pages))
+            categories.append(parse_category(form, "defcategory"))
+        elif head == "defgamecategory":
+            game_categories.append(parse_category(form, "defgamecategory"))
         elif head == "defgametab":
             options, rest = plist(form[2:])
             if rest or set(options) != {"label"}:
@@ -46,18 +59,23 @@ def read_table(source):
             game_tabs.append((enumerator(form[1]), options["label"]))
         else:
             raise ValueError(f"unknown form {head}")
-    return categories, game_tabs
+    return categories, game_categories, game_tabs
 
 
 def generate(source):
-    categories, game_tabs = read_table(source)
+    categories, game_categories, game_tabs = read_table(source)
     pages = []
-    for _, category_pages in categories:
+    for _, _, _, category_pages in categories:
+        pages += [page for page in category_pages if page not in pages]
+    for _, _, _, category_pages in game_categories:
         pages += [page for page in category_pages if page not in pages]
     pages += [page for page, _ in game_tabs if page not in pages]
-    if len({page for _, category_pages in categories for page in category_pages}) != sum(
-            len(category_pages) for _, category_pages in categories):
+    if len({page for _, _, _, category_pages in categories for page in category_pages}) != sum(
+            len(category_pages) for _, _, _, category_pages in categories):
         raise ValueError("a page is listed in more than one category")
+    if len({page for _, _, _, category_pages in game_categories for page in category_pages}) != sum(
+            len(category_pages) for _, _, _, category_pages in game_categories):
+        raise ValueError("a per-game page is listed in more than one category")
     if len({page for page, _ in game_tabs}) != len(game_tabs):
         raise ValueError("a per-game tab is listed twice")
 
@@ -70,6 +88,8 @@ def generate(source):
         "};",
         "struct SettingsCategoryInfo {",
         "    const char* label;",
+        "    const char* icon;",
+        "    bool separator;",
         "    std::span<const SettingsPage> pages;",
         "};",
         "struct GameTabInfo {",
@@ -77,15 +97,29 @@ def generate(source):
         "    const char* label;",
         "};",
     ]
-    for index, (_, category_pages) in enumerate(categories):
+    for index, (_, _, _, category_pages) in enumerate(categories):
         entries = ", ".join(f"SettingsPage::{page}" for page in category_pages)
         lines.append(f"inline constexpr std::array<SettingsPage, {len(category_pages)}> "
                      f"settings_category_pages_{index}{{{{{entries}}}}};")
     lines.append(f"inline constexpr std::array<SettingsCategoryInfo, {len(categories)}> "
                  "settings_categories{{")
-    for index, (label, _) in enumerate(categories):
-        lines.append(f"    {{QT_TRANSLATE_NOOP({cxx_string(CATEGORY_CONTEXT)}, {cxx_string(label)}), "
-                     f"settings_category_pages_{index}}},")
+    for index, (label, icon, separator, _) in enumerate(categories):
+        sep_literal = "true" if separator else "false"
+        lines.append(
+            f"    {{QT_TRANSLATE_NOOP({cxx_string(CATEGORY_CONTEXT)}, {cxx_string(label)}), "
+            f"{cxx_string(icon)}, {sep_literal}, settings_category_pages_{index}}},")
+    lines.append("}};")
+    for index, (_, _, _, category_pages) in enumerate(game_categories):
+        entries = ", ".join(f"SettingsPage::{page}" for page in category_pages)
+        lines.append(f"inline constexpr std::array<SettingsPage, {len(category_pages)}> "
+                     f"game_category_pages_{index}{{{{{entries}}}}};")
+    lines.append(f"inline constexpr std::array<SettingsCategoryInfo, {len(game_categories)}> "
+                 "game_categories{{")
+    for index, (label, icon, separator, _) in enumerate(game_categories):
+        sep_literal = "true" if separator else "false"
+        lines.append(
+            f"    {{QT_TRANSLATE_NOOP({cxx_string(GAME_TAB_CONTEXT)}, {cxx_string(label)}), "
+            f"{cxx_string(icon)}, {sep_literal}, game_category_pages_{index}}},")
     lines.append("}};")
     lines.append(f"inline constexpr std::array<GameTabInfo, {len(game_tabs)}> game_tabs{{{{")
     for page, label in game_tabs:

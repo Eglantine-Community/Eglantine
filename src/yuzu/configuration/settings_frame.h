@@ -10,10 +10,12 @@
 #include <QRect>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 
 #include "yuzu/configuration/settings_theme.h"
 
 class QDialog;
+class QQuickImageProvider;
 class QQuickWidget;
 class QStackedWidget;
 class QWidget;
@@ -25,12 +27,15 @@ class SettingsFrame : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(QStringList categories READ categories NOTIFY structureChanged)
+    Q_PROPERTY(QVariantList categoryItems READ categoryItems NOTIFY structureChanged)
     Q_PROPERTY(QStringList tabs READ tabs NOTIFY currentChanged)
+    Q_PROPERTY(QString currentCategoryName READ currentCategoryName NOTIFY currentChanged)
     Q_PROPERTY(int currentCategory READ currentCategory NOTIFY currentChanged)
     Q_PROPERTY(int currentTab READ currentTab NOTIFY currentChanged)
     Q_PROPERTY(QString footerNote READ footerNote NOTIFY structureChanged)
     Q_PROPERTY(bool applyVisible READ applyVisible CONSTANT)
     Q_PROPERTY(bool searchVisible READ searchVisible CONSTANT)
+    Q_PROPERTY(QObject* gameHeader READ gameHeader NOTIFY gameHeaderChanged)
 
 public:
     struct Tab {
@@ -40,6 +45,8 @@ public:
     struct Category {
         QString name;
         std::vector<Tab> tabs;
+        QString icon{};
+        bool separator{};
     };
 
     SettingsFrame(QDialog* dialog, QWidget* side_panel, SettingsSearch* search,
@@ -48,6 +55,7 @@ public:
 
     void SetCategories(std::vector<Category> categories);
     void SetFooterNote(const QString& note);
+    void SetGameHeader(QObject* header, QQuickImageProvider* icon_provider);
     void Select(int category, int tab);
     void SelectPage(QWidget* page);
     void RefreshPalette();
@@ -60,7 +68,9 @@ public:
     }
 
     [[nodiscard]] QStringList categories() const;
+    [[nodiscard]] QVariantList categoryItems() const;
     [[nodiscard]] QStringList tabs() const;
+    [[nodiscard]] QString currentCategoryName() const;
     [[nodiscard]] int currentCategory() const {
         return current_category;
     }
@@ -76,6 +86,9 @@ public:
     [[nodiscard]] bool searchVisible() const {
         return search != nullptr;
     }
+    [[nodiscard]] QObject* gameHeader() const {
+        return game_header;
+    }
 
     Q_INVOKABLE void selectCategory(int category);
     Q_INVOKABLE void selectTab(int tab);
@@ -86,6 +99,7 @@ public:
 signals:
     void structureChanged();
     void currentChanged();
+    void gameHeaderChanged();
     void applyRequested();
 
 private:
@@ -101,6 +115,7 @@ private:
     QQuickWidget* tab_bar{};
     QQuickWidget* footer{};
     QStackedWidget* stack{};
+    QObject* game_header{};
     std::unordered_map<QWidget*, QWidget*> containers;
     std::vector<Category> category_list;
     std::vector<int> remembered_tabs;

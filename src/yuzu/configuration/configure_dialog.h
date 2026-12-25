@@ -98,7 +98,7 @@ private:
     void PopulateSelectionList();
     void UpdateSearchColors();
     void UpdateSearchPopup();
-    void ActivateSearchResult(int category, int tab, QObject* target);
+    void ActivateSearchResult(int category, int tab, QObject* target, const QString& anchor);
     [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
     void RequestRestart(const Settings::RestartChanges& changes);
 

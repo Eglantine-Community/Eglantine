@@ -13,14 +13,17 @@
 #include <QPalette>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QVariantMap>
 
 #include "yuzu/configuration/configure_search.h"
+#include "yuzu/util/theme_icon_provider.h"
 
 namespace ConfigurationShared {
 
@@ -41,7 +44,7 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     } else {
         sidebar = MakeView(QStringLiteral("qrc:/qml/SettingsSidebar.qml"), -1);
         sidebar->setObjectName(QStringLiteral("settingsSidebar"));
-        sidebar->setFixedWidth(190);
+        sidebar->setFixedWidth(204);
         body->addWidget(sidebar);
     }
 
@@ -76,6 +79,7 @@ QQuickWidget* SettingsFrame::MakeView(const QString& source, int height) {
     auto* view = new QQuickWidget(dialog);
     view->setResizeMode(QQuickWidget::SizeRootObjectToView);
     view->setClearColor(dialog->palette().color(QPalette::Window));
+    view->engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{dialog});
     view->rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
     view->rootContext()->setContextProperty(QStringLiteral("frame"), this);
     if (search != nullptr) {
@@ -86,6 +90,17 @@ QQuickWidget* SettingsFrame::MakeView(const QString& source, int height) {
     }
     view->setSource(QUrl{source});
     return view;
+}
+
+void SettingsFrame::SetGameHeader(QObject* header, QQuickImageProvider* icon_provider) {
+    if (sidebar != nullptr && icon_provider != nullptr) {
+        sidebar->engine()->addImageProvider(QStringLiteral("pergame"), icon_provider);
+    }
+    game_header = header;
+    if (sidebar != nullptr) {
+        sidebar->setFixedWidth(game_header != nullptr ? 236 : 204);
+    }
+    emit gameHeaderChanged();
 }
 
 void SettingsFrame::RefreshPalette() {
@@ -230,6 +245,19 @@ QStringList SettingsFrame::categories() const {
     return names;
 }
 
+QVariantList SettingsFrame::categoryItems() const {
+    QVariantList items;
+    items.reserve(static_cast<qsizetype>(category_list.size()));
+    for (const Category& category : category_list) {
+        QVariantMap item;
+        item.insert(QStringLiteral("name"), category.name);
+        item.insert(QStringLiteral("icon"), category.icon);
+        item.insert(QStringLiteral("separator"), category.separator);
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
 QStringList SettingsFrame::tabs() const {
     QStringList names;
     if (current_category >= 0 && current_category < static_cast<int>(category_list.size())) {
@@ -238,6 +266,13 @@ QStringList SettingsFrame::tabs() const {
         }
     }
     return names;
+}
+
+QString SettingsFrame::currentCategoryName() const {
+    if (current_category >= 0 && current_category < static_cast<int>(category_list.size())) {
+        return category_list[current_category].name;
+    }
+    return {};
 }
 
 void SettingsFrame::selectCategory(int category) {

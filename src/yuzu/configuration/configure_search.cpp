@@ -11,6 +11,7 @@
 #include <QStringList>
 #include <QWidget>
 
+#include "yuzu/configuration/qml_tab.h"
 #include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/settings_theme.h"
 
@@ -42,7 +43,8 @@ void SettingsSearch::SetPages(std::vector<Page> pages) {
     RebuildResults();
 }
 
-void SettingsSearch::SetActivateHandler(std::function<void(int, int, QObject*)> handler) {
+void SettingsSearch::SetActivateHandler(
+    std::function<void(int, int, QObject*, const QString&)> handler) {
     activate_handler_ = std::move(handler);
 }
 
@@ -64,21 +66,25 @@ void SettingsSearch::BuildIndex() {
             continue;
         }
         const QString base_path =
-            page.categoryName + QStringLiteral(" > ") + page.tabName;
+            page.categoryName.compare(page.tabName, Qt::CaseInsensitive) == 0
+                ? page.categoryName
+                : page.categoryName + QStringLiteral(" > ") + page.tabName;
         const auto add_row = [&](QString title, const QString& description, QObject* target,
-                                 const QString& group) {
+                                 const QString& group, const QString& anchor) {
             title = CleanText(title);
             if (title.isEmpty() || title.size() > 120) {
                 return;
             }
             QString path = base_path;
-            if (!group.isEmpty() && group.compare(page.tabName, Qt::CaseInsensitive) != 0) {
+            if (!group.isEmpty() && group.compare(page.tabName, Qt::CaseInsensitive) != 0 &&
+                group.compare(page.categoryName, Qt::CaseInsensitive) != 0) {
                 path += QStringLiteral(" > ") + group;
             }
             Entry entry;
             entry.category = page.category;
             entry.tab = page.tab;
             entry.target = target;
+            entry.anchor = anchor;
             entry.title = title;
             entry.path = path;
             entry.title_lower = title.toLower();
@@ -89,7 +95,14 @@ void SettingsSearch::BuildIndex() {
 
         const auto rows = page.page->findChildren<ConfigurationShared::SettingRow*>();
         for (ConfigurationShared::SettingRow* row : rows) {
-            add_row(row->searchTitle(), CleanText(row->displayToolTip()), row, row->searchGroup());
+            add_row(row->searchTitle(), CleanText(row->displayToolTip()), row, row->searchGroup(),
+                    QString{});
+        }
+
+        if (auto* qml_tab = qobject_cast<ConfigurationShared::QmlTab*>(page.page)) {
+            for (const auto& item : qml_tab->SearchItems()) {
+                add_row(item.title, CleanText(item.description), qml_tab, item.group, item.anchor);
+            }
         }
     }
 }
@@ -203,6 +216,6 @@ void SettingsSearch::activate(int index) {
     const Entry entry = results_[index];
     SetResultsVisible(false);
     if (activate_handler_) {
-        activate_handler_(entry.category, entry.tab, entry.target.data());
+        activate_handler_(entry.category, entry.tab, entry.target.data(), entry.anchor);
     }
 }
