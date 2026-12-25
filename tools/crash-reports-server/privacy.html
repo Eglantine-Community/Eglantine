@@ -34,7 +34,8 @@ without sending leaves an automatic pending report on your computer for the next
 <h2>What a report contains</h2>
 <p>The application builds a report from a fixed list of fields. The server accepts only the fields
 allowed for the report kind and rejects any report with unknown fields, unknown values or values
-of the wrong shape.</p>
+of the wrong shape. Reports are private to authorised maintainers; players can access or delete
+their own report with its report ID and deletion key.</p>
 
 <h3>Common fields</h3>
 <ul>
@@ -128,9 +129,13 @@ report ID and deletion key (the application shows the ID and stores the key loca
 
 <h2>Retention and security</h2>
 <p>Reports, including any description, log and attachments, are stored in a private SQLite
-database with owner-only permissions on the server. Access to the operator pages is restricted to
-the server's loopback interface and an authentication token. Transport is encrypted with HTTPS.
-No system is perfectly secure, but we minimise what is stored and how long it is kept.</p>
+database with owner-only permissions on the server. Reports are not public and cannot be browsed
+by the general public. Eglantine maintainers can open the private report browser and maintenance
+API by signing in with a GitHub account that is an active member of the project's configured
+GitHub organization, or with a server-side administrator credential available only on the server.
+GitHub sees that sign-in and membership check under GitHub's privacy policy; the report server does
+not send report contents to GitHub. Transport is encrypted with HTTPS. No system is perfectly
+secure, but we minimise what is stored and how long it is kept.</p>
 
 <h2>Changes</h2>
 <p>We may update this notice when the fields change or the law requires it. A changed notice gets

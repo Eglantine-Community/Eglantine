@@ -9,11 +9,13 @@ standard-library server, its SQLite store, the privacy notice, and tests.
 
 ## Files
 
-- `server.py` — upload API on `127.0.0.1:8770`, local-only admin on `127.0.0.1:8780`, SQLite
-  retention cleanup and strict schema validation for automatic and manual reports.
+- `server.py` — upload API on `127.0.0.1:8770`, authenticated admin frontend and agent API on
+  `127.0.0.1:8780`, SQLite retention cleanup and strict schema validation for automatic and
+  manual reports.
 - `privacy.html` — public GDPR privacy notice served at `/privacy`.
 - `test_server.py` — unit tests covering validation, upload, access, deletion, rate limiting,
-  retention cleanup, admin auth, and client/server setting allowlist parity.
+  retention cleanup, GitHub organization auth, agent API, admin auth, and client/server setting
+  allowlist parity.
 - `eglantine-reports.service` — systemd unit for `/opt/eglantine-reports`.
 - `nginx-reports.conf` — nginx server block for `reports.eglantine-emu.org`.
 
@@ -26,9 +28,11 @@ CRASH_REPORTS_MIN_FREE_MIB=0 \
 python3 -I server.py
 ```
 
-The server refuses admin requests unless `CRASH_REPORTS_ADMIN_TOKEN` is set (or
-`CRASH_REPORTS_LOCAL_LOGIN=1` on loopback for development). Never publish port 8780 or the admin
-token.
+The admin interface requires either GitHub OAuth organization login, the direct-loopback admin
+token, or `CRASH_REPORTS_LOCAL_LOGIN=1` on loopback for development. Reports are never public.
+Agents authenticate to `/admin/api/` with a GitHub bearer token belonging to an active member of
+an allowed organization. Never publish port 8780 directly; expose it only through the
+authenticated `/admin/` nginx location.
 
 ## Tests
 
@@ -46,7 +50,12 @@ directory):
 | `CRASH_REPORTS_DATA_DIR` | `./data` | SQLite database directory, owner-only. |
 | `CRASH_REPORTS_HOST` / `CRASH_REPORTS_PORT` | `127.0.0.1` / `8770` | Public upload bind address. Keep loopback behind nginx. |
 | `CRASH_REPORTS_ADMIN_HOST` / `CRASH_REPORTS_ADMIN_PORT` | `127.0.0.1` / `8780` | Admin bind address. Keep loopback. |
-| `CRASH_REPORTS_ADMIN_TOKEN` | empty | Required to open the admin page; use Basic `admin:<token>` or Bearer. |
+| `CRASH_REPORTS_ADMIN_TOKEN` | empty | Direct-loopback admin token using Basic `admin:<token>` or Bearer. Rejected through nginx. |
+| `CRASH_REPORTS_ADMIN_PATH` | empty | Public URL prefix for admin links and cookies, e.g. `/admin`. |
+| `CRASH_REPORTS_GITHUB_CLIENT_ID` / `CRASH_REPORTS_GITHUB_CLIENT_SECRET` | empty | GitHub OAuth App credentials; both enable browser and organization login. |
+| `CRASH_REPORTS_GITHUB_ORGS` | `Eglantine-Community` | Comma-separated GitHub organizations allowed to browse reports and use the agent API. |
+| `CRASH_REPORTS_GITHUB_API` / `CRASH_REPORTS_GITHUB_OAUTH` / `CRASH_REPORTS_GITHUB_AUTHORIZE` | GitHub URLs | Overridable GitHub endpoints for tests. |
+| `CRASH_REPORTS_SESSION_SECRET` | admin token or random | HMAC key for authenticated browser session cookies. |
 | `CRASH_REPORTS_RETENTION_DAYS` | `90` | Automatic report deletion age. |
 | `CRASH_REPORTS_MAX_BYTES` | `16777216` | Largest accepted JSON report. |
 | `CRASH_REPORTS_MAX_LOG_BYTES` | `524288` | Largest accepted redacted log field. |
@@ -80,3 +89,6 @@ directory):
 - Reports are deleted after the configured retention period; players can delete immediately with
   their key from the desktop app or `DELETE /v1/reports/<id>`.
 - nginx must have `access_log off` for the reports hostname (see `nginx-reports.conf`).
+- The frontend and agent API are restricted to members of the configured GitHub organizations.
+  GitHub sees OAuth sign-ins and token verification requests; report contents are not sent to
+  GitHub. The server verifies tokens in memory and does not log them or store them.

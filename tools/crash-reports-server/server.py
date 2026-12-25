@@ -7,6 +7,7 @@ import datetime as dt
 import hashlib
 import hmac
 import html
+import http.cookies
 import http.server
 import json
 import logging
@@ -19,7 +20,9 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections import deque
 from pathlib import Path
 
@@ -110,6 +113,15 @@ class ConfigError(ValueError):
     pass
 
 
+def normalize_admin_path(value):
+    value = (value or "").strip()
+    if not value or value == "/":
+        return ""
+    if not value.startswith("/"):
+        value = "/" + value
+    return value.rstrip("/")
+
+
 def load_dotenv(path):
     if not path.exists():
         return {}
@@ -177,6 +189,37 @@ class Config:
         self.upload_port = env_int(merged, "CRASH_REPORTS_PORT", 8770, 0, 65535)
         self.admin_host = env_value("CRASH_REPORTS_ADMIN_HOST", "127.0.0.1", merged)
         self.admin_port = env_int(merged, "CRASH_REPORTS_ADMIN_PORT", 8780, 0, 65535)
+        self.admin_path = normalize_admin_path(env_value("CRASH_REPORTS_ADMIN_PATH", "", merged))
+        self.github_client_id = env_value("CRASH_REPORTS_GITHUB_CLIENT_ID", "", merged)
+        self.github_client_secret = env_value("CRASH_REPORTS_GITHUB_CLIENT_SECRET", "", merged)
+        self.github_orgs = [
+            org.strip()
+            for org in env_value(
+                "CRASH_REPORTS_GITHUB_ORGS", "Eglantine-Community", merged
+            ).split(",")
+            if org.strip()
+        ]
+        self.github_api = env_value(
+            "CRASH_REPORTS_GITHUB_API", "https://api.github.com", merged
+        ).rstrip("/")
+        self.github_oauth = env_value(
+            "CRASH_REPORTS_GITHUB_OAUTH",
+            "https://github.com/login/oauth/access_token",
+            merged,
+        )
+        self.github_authorize = env_value(
+            "CRASH_REPORTS_GITHUB_AUTHORIZE",
+            "https://github.com/login/oauth/authorize",
+            merged,
+        )
+        self.session_secret = (
+            env_value("CRASH_REPORTS_SESSION_SECRET", "", merged)
+            or self.admin_token
+            or secrets.token_urlsafe(32)
+        )
+        self.github_enabled = bool(
+            self.github_client_id and self.github_client_secret and self.github_orgs
+        )
         self.local_login = env_value("CRASH_REPORTS_LOCAL_LOGIN", "0", merged) in {"1", "true", "yes"}
         self.privacy_file = Path(env_value(
             "CRASH_REPORTS_PRIVACY_FILE",
@@ -432,9 +475,18 @@ class Store:
                 build_tag TEXT NOT NULL,
                 program_id TEXT NOT NULL,
                 body TEXT NOT NULL,
-                outcome TEXT NOT NULL DEFAULT ''
+                outcome TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                attachment_count INTEGER NOT NULL DEFAULT 0
             )
         """)
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(reports)")}
+        if "description" not in columns:
+            self.db.execute("ALTER TABLE reports ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+        if "attachment_count" not in columns:
+            self.db.execute(
+                "ALTER TABLE reports ADD COLUMN attachment_count INTEGER NOT NULL DEFAULT 0"
+            )
         self.db.execute("CREATE INDEX IF NOT EXISTS reports_received ON reports(received_at)")
         self.db.commit()
 
@@ -461,11 +513,26 @@ class Store:
         game = report.get("game")
         program_id = game["program_id"] if game else ""
         body = json.dumps(report, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        description = report.get("description", "")
+        if not isinstance(description, str):
+            description = ""
+        attachments = report.get("attachments")
+        attachment_count = len(attachments) if isinstance(attachments, list) else 0
         with self.lock:
             self.db.execute(
-                "INSERT INTO reports (id, key_hash, received_at, kind, build_tag, program_id, body) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (report_id, key_hash, now, report["kind"], report["build"]["tag"], program_id, body),
+                "INSERT INTO reports (id, key_hash, received_at, kind, build_tag, program_id, body, "
+                "description, attachment_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    report_id,
+                    key_hash,
+                    now,
+                    report["kind"],
+                    report["build"]["tag"],
+                    program_id,
+                    body,
+                    description,
+                    attachment_count,
+                ),
             )
             self.db.commit()
         return report_id, delete_key
@@ -510,10 +577,18 @@ class Store:
     def list_reports(self):
         with self.lock:
             rows = self.db.execute(
-                "SELECT id, received_at, kind, build_tag, program_id, outcome "
-                "FROM reports ORDER BY received_at DESC"
+                "SELECT id, received_at, kind, build_tag, program_id, outcome, description, "
+                "attachment_count, length(body) FROM reports ORDER BY received_at DESC"
             ).fetchall()
         return rows
+
+    def delete_by_id(self, report_id):
+        with self.lock:
+            deleted = self.db.execute(
+                "DELETE FROM reports WHERE id = ?", (report_id,)
+            ).rowcount
+            self.db.commit()
+        return deleted != 0
 
     def cleanup(self, retention_days, now=None):
         now = int(time.time() if now is None else now)
@@ -524,11 +599,144 @@ class Store:
         return deleted
 
 
+class GitHubAuthError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class GitHubAuth:
+    def __init__(self, config):
+        self.config = config
+        self.lock = threading.Lock()
+        self.cache = {}
+
+    def request(self, method, url, data=None, headers=None):
+        all_headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "EglantineCrashReports",
+        }
+        all_headers.update(headers or {})
+        request = urllib.request.Request(url, data=data, headers=all_headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                return response.status, response.read(2_000_000)
+        except urllib.error.HTTPError as error:
+            try:
+                return error.code, error.read(2_000_000)
+            except Exception:
+                return error.code, b""
+            finally:
+                error.close()
+        except Exception:
+            return 0, b""
+
+    def json_request(self, method, url, data=None, headers=None):
+        status, raw = self.request(method, url, data=data, headers=headers)
+        try:
+            value = json.loads(raw.decode("utf-8"))
+        except Exception:
+            value = None
+        return status, value
+
+    def exchange_code(self, code, redirect_uri):
+        body = urllib.parse.urlencode(
+            {
+                "client_id": self.config.github_client_id,
+                "client_secret": self.config.github_client_secret,
+                "code": code,
+                "redirect_uri": redirect_uri,
+            }
+        ).encode("utf-8")
+        status, value = self.json_request(
+            "POST",
+            self.config.github_oauth,
+            data=body,
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+        if status != 200 or not isinstance(value, dict):
+            raise GitHubAuthError(502, "GitHub login could not be completed.")
+        if value.get("error"):
+            raise GitHubAuthError(401, "GitHub refused the login request.")
+        token = value.get("access_token")
+        if not isinstance(token, str) or not token or len(token) > 512:
+            raise GitHubAuthError(401, "GitHub returned no access token.")
+        return token
+
+    def verify_token(self, token):
+        if not isinstance(token, str) or not token or len(token) > 512:
+            raise GitHubAuthError(401, "GitHub token is missing or invalid.")
+        key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        now = time.time()
+        with self.lock:
+            cached = self.cache.get(key)
+            if cached and cached[0] > now:
+                if isinstance(cached[1], GitHubAuthError):
+                    raise cached[1]
+                return dict(cached[1])
+        headers = {"Authorization": f"Bearer {token}"}
+        try:
+            status, user = self.json_request(
+                "GET", self.config.github_api + "/user", headers=headers
+            )
+            if status in (401, 403):
+                raise GitHubAuthError(401, "GitHub token is invalid.")
+            if status != 200 or not isinstance(user, dict):
+                raise GitHubAuthError(502, "GitHub could not verify the account.")
+            login = user.get("login")
+            if not isinstance(login, str) or not login or len(login) > 100:
+                raise GitHubAuthError(502, "GitHub returned an invalid account.")
+            matched = []
+            for org in self.config.github_orgs:
+                status, membership = self.json_request(
+                    "GET",
+                    self.config.github_api
+                    + "/user/memberships/orgs/"
+                    + urllib.parse.quote(org, safe=""),
+                    headers=headers,
+                )
+                if status == 200 and isinstance(membership, dict) and membership.get("state") == "active":
+                    matched.append(org)
+            if not matched:
+                status, listed = self.json_request(
+                    "GET",
+                    self.config.github_api + "/user/orgs?per_page=100",
+                    headers=headers,
+                )
+                if status == 200 and isinstance(listed, list):
+                    names = {
+                        item.get("login", "").casefold()
+                        for item in listed
+                        if isinstance(item, dict) and isinstance(item.get("login"), str)
+                    }
+                    for org in self.config.github_orgs:
+                        if org.casefold() in names and org not in matched:
+                            matched.append(org)
+            if not matched:
+                raise GitHubAuthError(
+                    403,
+                    f"GitHub account {login} is not a member of an allowed organization.",
+                )
+            identity = {"via": "github", "login": login, "orgs": matched}
+            with self.lock:
+                self.cache[key] = (now + 120, identity)
+            return dict(identity)
+        except GitHubAuthError as error:
+            with self.lock:
+                self.cache[key] = (now + 60, error)
+            raise
+
+
 class App:
     def __init__(self, config):
         self.config = config
         self.store = Store(config.data_dir)
         self.limiter = RateLimiter(config.hourly_per_ip, config.daily_limit)
+        self.github = GitHubAuth(config)
         self.started = time.time()
         self.stopped = threading.Event()
 
@@ -748,6 +956,8 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
     server_version = "EglantineCrashAdmin"
     sys_version = ""
     protocol_version = "HTTP/1.1"
+    session_cookie = "eglantine_reports_session"
+    state_cookie = "eglantine_reports_oauth_state"
 
     def log_message(self, format, *args):
         return
@@ -759,112 +969,660 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
     def app(self):
         return self.server.app
 
-    def authorized(self):
-        if self.app.config.admin_token:
-            header = self.headers.get("Authorization", "")
-            if header.startswith("Bearer "):
-                return hmac.compare_digest(header[7:], self.app.config.admin_token)
-            if header.startswith("Basic "):
-                try:
-                    decoded = base64.b64decode(header[6:]).decode("utf-8")
-                except Exception:
-                    return False
-                if ":" in decoded:
-                    user, password = decoded.split(":", 1)
-                    return user == "admin" and hmac.compare_digest(password, self.app.config.admin_token)
-            return False
-        if self.app.config.local_login:
-            return self.client_address[0] in ("127.0.0.1", "::1")
-        return False
+    @property
+    def config(self):
+        return self.app.config
 
-    def send_text(self, status, text, content_type="text/plain; charset=utf-8"):
-        body = text.encode("utf-8")
+    @property
+    def identity(self):
+        return getattr(self, "_identity", None) or {"via": "none", "login": "", "orgs": []}
+
+    def admin_url(self, path):
+        return self.config.admin_path + path
+
+    def callback_url(self):
+        return self.config.public_url + self.config.admin_path + "/auth/github/callback"
+
+    def is_proxied(self):
+        return bool(
+            self.headers.get("X-Real-IP")
+            or self.headers.get("X-Forwarded-For")
+            or self.headers.get("X-Eglantine-Admin-Proxy")
+        )
+
+    def send_bytes(self, status, body, content_type, extra_headers=None, csp=None, head_only=False):
         self.send_response(status)
         security_headers(self, content_type)
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'")
+        if csp is not None:
+            self.send_header("Content-Security-Policy", csp)
+        for name, value in extra_headers or ():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if not head_only:
+            self.wfile.write(body)
 
-    def require_auth(self):
-        if not self.app.config.admin_token and not self.app.config.local_login:
-            self.send_text(503, "admin_disabled\n")
+    def send_text(self, status, text, content_type="text/plain; charset=utf-8"):
+        self.send_bytes(
+            status,
+            text.encode("utf-8"),
+            content_type,
+            csp="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'",
+        )
+
+    def send_html(self, status, text):
+        self.send_bytes(
+            status,
+            text.encode("utf-8"),
+            "text/html; charset=utf-8",
+            csp="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self'",
+        )
+
+    def send_json(self, status, value, extra_headers=None):
+        body = json.dumps(value, ensure_ascii=False).encode("utf-8")
+        self.send_bytes(status, body, "application/json; charset=utf-8", extra_headers=extra_headers)
+
+    def send_error_json(self, status, code, message):
+        self.send_json(status, {"error": {"code": code, "message": message}})
+
+    def send_redirect(self, location, extra_cookies=None):
+        self.send_response(302)
+        security_headers(self, "text/plain; charset=utf-8")
+        self.send_header("Location", location)
+        for cookie in extra_cookies or ():
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def cookie_value(self, name):
+        raw = self.headers.get("Cookie", "")
+        if not raw:
+            return ""
+        jar = http.cookies.SimpleCookie()
+        try:
+            jar.load(raw)
+        except Exception:
+            return ""
+        morsel = jar.get(name)
+        return morsel.value if morsel is not None else ""
+
+    def cookie_header(self, name, value, max_age):
+        path = self.config.admin_path or "/"
+        secure = "; Secure" if self.config.public_url.startswith("https://") else ""
+        return f"{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
+
+    def session_token(self, identity):
+        payload = {
+            "login": identity["login"],
+            "orgs": identity["orgs"],
+            "via": "github",
+            "exp": int(time.time()) + 12 * 3600,
+        }
+        raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        data = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        signature = hmac.new(
+            self.config.session_secret.encode("utf-8"), data.encode("ascii"), hashlib.sha256
+        ).hexdigest()
+        return data + "." + signature
+
+    def session_identity(self):
+        token = self.cookie_value(self.session_cookie)
+        if not token or "." not in token:
+            return None
+        data, signature = token.rsplit(".", 1)
+        expected = hmac.new(
+            self.config.session_secret.encode("utf-8"), data.encode("ascii"), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            return None
+        try:
+            padded = data + "=" * (-len(data) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        except Exception:
+            return None
+        if not isinstance(payload, dict) or payload.get("via") != "github":
+            return None
+        if not isinstance(payload.get("login"), str) or not isinstance(payload.get("orgs"), list):
+            return None
+        expires = payload.get("exp")
+        if not isinstance(expires, int) or expires < time.time():
+            return None
+        return {
+            "via": "github",
+            "login": payload["login"],
+            "orgs": [org for org in payload["orgs"] if isinstance(org, str)],
+        }
+
+    def admin_header_token(self):
+        if self.is_proxied() or not self.config.admin_token:
             return False
-        if not self.authorized():
+        header = self.headers.get("Authorization", "")
+        if header.startswith("Bearer "):
+            return hmac.compare_digest(header[7:], self.config.admin_token)
+        if header.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(header[6:]).decode("utf-8")
+            except Exception:
+                return False
+            if ":" in decoded:
+                user, password = decoded.split(":", 1)
+                return user == "admin" and hmac.compare_digest(password, self.config.admin_token)
+        return False
+
+    def auth_identity(self):
+        session = self.session_identity()
+        if session:
+            return session, None
+        if self.admin_header_token():
+            return {"via": "admin", "login": "admin", "orgs": []}, None
+        if (
+            not self.is_proxied()
+            and self.config.local_login
+            and self.client_address[0] in ("127.0.0.1", "::1")
+        ):
+            return {"via": "local", "login": "local", "orgs": []}, None
+        header = self.headers.get("Authorization", "")
+        if header.startswith("Bearer ") and self.config.github_enabled:
+            token = header[7:].strip()
+            if self.config.admin_token and hmac.compare_digest(token, self.config.admin_token):
+                return None, (
+                    403,
+                    "forbidden",
+                    "Admin token access is limited to localhost.",
+                )
+            try:
+                return self.app.github.verify_token(token), None
+            except GitHubAuthError as error:
+                code = "invalid_github_token" if error.status == 401 else "github_forbidden"
+                return None, (error.status, code, error.message)
+        return None, None
+
+    def require_auth(self, json_api=False):
+        if not (self.config.admin_token or self.config.local_login or self.config.github_enabled):
+            if json_api:
+                self.send_error_json(503, "admin_disabled", "The admin interface is disabled.")
+            else:
+                self.send_text(503, "admin_disabled\n")
+            return False
+        identity, failure = self.auth_identity()
+        if identity is not None:
+            self._identity = identity
+            return True
+        if failure is not None:
+            status, code, message = failure
+            if json_api:
+                self.send_json(
+                    status,
+                    {"error": {"code": code, "message": message}},
+                    extra_headers=(("WWW-Authenticate", "Bearer"),),
+                )
+            else:
+                self.send_text(status, message + "\n")
+            return False
+        if self.config.github_enabled:
+            if json_api:
+                self.send_json(
+                    401,
+                    {
+                        "error": {
+                            "code": "auth_required",
+                            "message": "A GitHub token for an allowed organization member is required.",
+                        }
+                    },
+                    extra_headers=(("WWW-Authenticate", "Bearer"),),
+                )
+            elif self.command == "GET":
+                self.send_redirect(self.admin_url("/auth/github/login"))
+            else:
+                self.send_text(401, "GitHub authentication required.\n")
+            return False
+        if self.is_proxied():
+            if not self.config.github_enabled:
+                if json_api:
+                    self.send_error_json(
+                        503, "github_login_disabled", "GitHub login is not configured."
+                    )
+                else:
+                    self.send_text(503, "GitHub login is not configured.\n")
+                return False
+            if json_api:
+                self.send_error_json(403, "forbidden", "Admin token access is limited to localhost.")
+            else:
+                self.send_text(403, "Admin token access is limited to localhost.\n")
+            return False
+        if json_api:
+            self.send_json(
+                401,
+                {"error": {"code": "auth_required", "message": "Authentication is required."}},
+                extra_headers=(("WWW-Authenticate", 'Basic realm="Eglantine crash reports"'),),
+            )
+        else:
             self.send_response(401)
             security_headers(self, "text/plain; charset=utf-8")
-            self.send_header("WWW-Authenticate", "Basic realm=\"Eglantine crash reports\"")
+            self.send_header("WWW-Authenticate", 'Basic realm="Eglantine crash reports"')
             self.send_header("Content-Length", "0")
             self.end_headers()
-            return False
-        return True
+        return False
+
+    def handle_github_login(self):
+        if not self.config.github_enabled:
+            self.send_text(503, "GitHub login is not configured.\n")
+            return
+        state = secrets.token_urlsafe(24)
+        query = urllib.parse.urlencode(
+            {
+                "client_id": self.config.github_client_id,
+                "redirect_uri": self.callback_url(),
+                "scope": "read:org",
+                "state": state,
+                "allow_signup": "false",
+            }
+        )
+        self.send_redirect(
+            self.config.github_authorize + "?" + query,
+            extra_cookies=(self.cookie_header(self.state_cookie, state, 600),),
+        )
+
+    def handle_github_callback(self, query):
+        if not self.config.github_enabled:
+            self.send_text(503, "GitHub login is not configured.\n")
+            return
+        clear_state = self.cookie_header(self.state_cookie, "", 0)
+        state = query.get("state", [""])[0]
+        expected = self.cookie_value(self.state_cookie)
+        if not state or not expected or not hmac.compare_digest(state, expected):
+            self.send_bytes(
+                400,
+                b"Invalid GitHub login state.\n",
+                "text/plain; charset=utf-8",
+                extra_headers=(("Set-Cookie", clear_state),),
+            )
+            return
+        if query.get("error"):
+            self.send_bytes(
+                403,
+                b"GitHub login was cancelled.\n",
+                "text/plain; charset=utf-8",
+                extra_headers=(("Set-Cookie", clear_state),),
+            )
+            return
+        code = query.get("code", [""])[0]
+        if not code:
+            self.send_bytes(
+                400,
+                b"GitHub login code is missing.\n",
+                "text/plain; charset=utf-8",
+                extra_headers=(("Set-Cookie", clear_state),),
+            )
+            return
+        try:
+            token = self.app.github.exchange_code(code, self.callback_url())
+            identity = self.app.github.verify_token(token)
+        except GitHubAuthError as error:
+            self.send_bytes(
+                error.status,
+                (error.message + "\n").encode("utf-8"),
+                "text/plain; charset=utf-8",
+                extra_headers=(("Set-Cookie", clear_state),),
+            )
+            return
+        session = self.session_token(identity)
+        self.send_redirect(
+            self.admin_url("/"),
+            extra_cookies=(
+                clear_state,
+                self.cookie_header(self.session_cookie, session, 12 * 3600),
+            ),
+        )
+
+    def handle_github_logout(self):
+        clear_session = self.cookie_header(self.session_cookie, "", 0)
+        self.send_redirect(self.admin_url("/"), extra_cookies=(clear_session,))
+
+    def report_summaries(self, query):
+        q = query.get("q", [""])[0].strip().casefold()
+        kind = query.get("kind", [""])[0].strip()
+        rows = self.app.store.list_reports()
+        items = []
+        for row in rows:
+            summary = {
+                "id": row[0],
+                "received_at": dt.datetime.fromtimestamp(row[1], tz=dt.UTC).isoformat(),
+                "kind": row[2],
+                "build_tag": row[3],
+                "program_id": row[4],
+                "outcome": row[5],
+                "description": row[6] or "",
+                "attachment_count": row[7] or 0,
+                "size_bytes": row[8] or 0,
+            }
+            if kind and summary["kind"] != kind:
+                continue
+            if q:
+                haystack = " ".join(
+                    str(summary[key])
+                    for key in ("id", "kind", "build_tag", "program_id", "outcome", "description")
+                ).casefold()
+                if q not in haystack:
+                    continue
+            items.append(summary)
+        return items
+
+    def page_shell(self, title, content):
+        login = self.identity.get("login", "")
+        via = self.identity.get("via", "")
+        account = ""
+        if via == "github":
+            account = (
+                f'<span class="account">Signed in as {html.escape(login)} · '
+                f'<a href="{html.escape(self.admin_url("/auth/logout"))}">Sign out</a></span>'
+            )
+        return (
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            f"<title>{html.escape(title)}</title><style>"
+            "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;margin:0;background:#f5f5f8;color:#1b1b1f;}"
+            "main{max-width:78rem;margin:0 auto;padding:1.5rem;}"
+            "header{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;}"
+            "h1{font-size:1.45rem;margin:0;}h2{font-size:1.05rem;margin:1.5rem 0 .5rem;}"
+            "a{color:#9f2d5a;}table{border-collapse:collapse;width:100%;background:#fff;border-radius:8px;overflow:hidden;}"
+            "th,td{border-bottom:1px solid #e7e7ec;padding:.45rem .55rem;text-align:left;vertical-align:top;font-size:.92rem;}"
+            "th{background:#eeeef3;}tr:last-child td{border-bottom:0;}"
+            ".desc{max-width:20rem;overflow-wrap:anywhere;}.muted{color:#666;}"
+            ".account{font-size:.9rem;color:#555;}form.search{display:flex;gap:.5rem;margin:1rem 0;}"
+            "input[type=search]{min-width:18rem;padding:.4rem .5rem;border:1px solid #bbb;border-radius:6px;}"
+            "button{padding:.4rem .7rem;border:1px solid #aaa;border-radius:6px;background:#fff;cursor:pointer;}"
+            "button.danger{border-color:#c33;color:#a11;}"
+            ".card{background:#fff;border-radius:8px;padding:1rem;margin:.8rem 0;}"
+            "pre{background:#f0f0f4;padding:.8rem;border-radius:6px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;}"
+            ".attachments{display:grid;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr));gap:1rem;}"
+            "figure{margin:0;background:#fff;border:1px solid #e0e0e6;border-radius:8px;padding:.6rem;}"
+            "figure img{display:block;max-width:100%;max-height:28rem;margin:0 auto;border-radius:4px;background:#222;}"
+            "figcaption{font-size:.85rem;margin-top:.4rem;color:#555;}"
+            "</style></head><body><main><header><h1>"
+            f"{html.escape(title)}</h1>{account}</header>{content}</main></body></html>"
+        )
+
+    def handle_index(self, query):
+        summaries = self.report_summaries(query)
+        q = query.get("q", [""])[0]
+        rows = []
+        for item in summaries:
+            link = self.admin_url("/report/" + urllib.parse.quote(item["id"]))
+            rows.append(
+                f'<tr><td><a href="{html.escape(link)}">{html.escape(item["id"])}</a></td>'
+                f'<td>{html.escape(item["received_at"])}</td>'
+                f'<td>{html.escape(item["kind"])}</td>'
+                f'<td>{html.escape(item["build_tag"])}</td>'
+                f'<td>{html.escape(item["program_id"])}</td>'
+                f'<td class="desc">{html.escape(item["description"])}</td>'
+                f'<td>{item["attachment_count"]}</td>'
+                f'<td>{html.escape(item["outcome"])}</td></tr>'
+            )
+        content = (
+            f'<p class="muted">Stored reports: {len(summaries)} · Retention: '
+            f'{self.config.retention_days} days. These reports are private to maintainers.</p>'
+            f'<form class="search" method="get" action="{html.escape(self.admin_url("/"))}">'
+            f'<input type="search" name="q" value="{html.escape(q)}" placeholder="Search reports">'
+            '<button type="submit">Search</button></form>'
+            "<table><tr><th>ID</th><th>Received</th><th>Kind</th><th>Build</th><th>Game</th>"
+            "<th>Description</th><th>Images</th><th>Outcome</th></tr>"
+            + "".join(rows)
+            + "</table>"
+        )
+        self.send_html(200, self.page_shell("Eglantine crash reports", content))
+
+    def handle_detail(self, report_id):
+        row = self.app.store.get(report_id)
+        if row is None:
+            self.send_text(404, "Report not found.\n")
+            return
+        body = row["body"]
+        attachments = body.get("attachments")
+        attachment_html = ""
+        if isinstance(attachments, list) and attachments:
+            figures = []
+            for attachment in attachments:
+                if not isinstance(attachment, dict):
+                    continue
+                name = attachment.get("name", "")
+                kind = attachment.get("kind", "")
+                mime = attachment.get("mime", "")
+                data = attachment.get("data_base64", "")
+                if mime not in ("image/png", "image/jpeg") or not isinstance(data, str):
+                    continue
+                if not re.fullmatch(r"[A-Za-z0-9+/=]+", data):
+                    continue
+                figures.append(
+                    f'<figure><img src="data:{mime};base64,{data}" alt="{html.escape(str(name))}">'
+                    f'<figcaption>{html.escape(str(kind))} · {html.escape(str(name))} · '
+                    f'{len(data) * 3 // 4} bytes</figcaption></figure>'
+                )
+            if figures:
+                attachment_html = (
+                    '<h2>Attachments</h2><div class="attachments">'
+                    + "".join(figures)
+                    + "</div>"
+                )
+        description = body.get("description")
+        description_html = ""
+        if isinstance(description, str) and description:
+            description_html = f"<h2>Description</h2><pre>{html.escape(description)}</pre>"
+        log = body.get("log")
+        log_html = ""
+        if isinstance(log, str) and log:
+            log_html = (
+                f'<h2>Log <span class="muted">({len(log.encode("utf-8"))} bytes)</span></h2>'
+                f"<pre>{html.escape(log)}</pre>"
+            )
+        display = dict(body)
+        display.pop("log", None)
+        if isinstance(display.get("attachments"), list):
+            display["attachments"] = [
+                {
+                    **{key: value for key, value in item.items() if key != "data_base64"},
+                    "data_base64": f"<{len(item.get('data_base64', ''))} base64 characters omitted>",
+                }
+                if isinstance(item, dict)
+                else item
+                for item in display["attachments"]
+            ]
+        raw = json.dumps(display, ensure_ascii=False, indent=2, sort_keys=True)
+        content = (
+            f'<p><a href="{html.escape(self.admin_url("/"))}">← All reports</a></p>'
+            f"<h2>{html.escape(report_id)}</h2>"
+            f'<div class="card">Kind: <strong>{html.escape(row["kind"])}</strong> · '
+            f'Build: {html.escape(row["build_tag"])} · '
+            f'Received: {dt.datetime.fromtimestamp(row["received_at"], tz=dt.UTC).isoformat()} · '
+            f'Outcome: {html.escape(row["outcome"])}</div>'
+            f"{description_html}{attachment_html}{log_html}"
+            "<h2>Report fields</h2>"
+            f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
+            f'<form method="post" action="{html.escape(self.admin_url("/delete/" + report_id))}">'
+            '<button class="danger" type="submit">Delete report</button></form>'
+        )
+        self.send_html(200, self.page_shell("Report " + report_id, content))
+
+    def handle_api_me(self):
+        self.send_json(
+            200,
+            {
+                "login": self.identity.get("login", ""),
+                "via": self.identity.get("via", ""),
+                "orgs": self.identity.get("orgs", []),
+            },
+        )
+
+    def handle_api_list(self, query):
+        summaries = self.report_summaries(query)
+        try:
+            limit = int(query.get("limit", ["100"])[0])
+        except ValueError:
+            limit = 100
+        try:
+            offset = int(query.get("offset", ["0"])[0])
+        except ValueError:
+            offset = 0
+        limit = max(1, min(limit, 500))
+        offset = max(0, offset)
+        page = summaries[offset : offset + limit]
+        self.send_json(
+            200,
+            {"reports": page, "total": len(summaries), "limit": limit, "offset": offset},
+        )
+
+    def handle_api_detail(self, report_id):
+        row = self.app.store.get(report_id)
+        if row is None:
+            self.send_error_json(404, "not_found", "Report not found.")
+            return
+        self.send_json(
+            200,
+            {
+                "id": row["id"],
+                "received_at": dt.datetime.fromtimestamp(row["received_at"], tz=dt.UTC).isoformat(),
+                "kind": row["kind"],
+                "build_tag": row["build_tag"],
+                "program_id": row["program_id"],
+                "outcome": row["outcome"],
+                "report": row["body"],
+            },
+        )
+
+    def handle_api_attachment(self, report_id, index):
+        row = self.app.store.get(report_id)
+        if row is None:
+            self.send_error_json(404, "not_found", "Report not found.")
+            return
+        attachments = row["body"].get("attachments")
+        if not isinstance(attachments, list) or index < 0 or index >= len(attachments):
+            self.send_error_json(404, "not_found", "Attachment not found.")
+            return
+        attachment = attachments[index]
+        if not isinstance(attachment, dict):
+            self.send_error_json(404, "not_found", "Attachment not found.")
+            return
+        mime = attachment.get("mime")
+        data = attachment.get("data_base64")
+        if mime not in ("image/png", "image/jpeg") or not isinstance(data, str):
+            self.send_error_json(404, "not_found", "Attachment not found.")
+            return
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except Exception:
+            self.send_error_json(404, "not_found", "Attachment not found.")
+            return
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", str(attachment.get("name", "image")))
+        self.send_bytes(
+            200,
+            raw,
+            mime,
+            extra_headers=(("Content-Disposition", f'inline; filename="{name}"'),),
+        )
 
     def do_GET(self):
-        if not self.require_auth():
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        if path == "/auth/github/login":
+            self.handle_github_login()
             return
-        path = urllib.parse.urlsplit(self.path).path
-        if path == "/":
-            rows = self.app.store.list_reports()
-            items = "".join(
-                f"<tr><td><a href=\"/report/{html.escape(r[0])}\">{html.escape(r[0])}</a></td>"
-                f"<td>{dt.datetime.fromtimestamp(r[1], tz=dt.UTC).isoformat()}</td>"
-                f"<td>{html.escape(r[2])}</td><td>{html.escape(r[3])}</td>"
-                f"<td>{html.escape(r[4])}</td><td>{html.escape(r[5])}</td></tr>"
-                for r in rows
-            )
-            page = (
-                "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-                "<title>Eglantine crash reports</title>"
-                "<style>body{font-family:system-ui,sans-serif;margin:2rem;}table{border-collapse:collapse;}"
-                "td,th{border-bottom:1px solid #ddd;padding:.35rem .5rem;text-align:left;}</style>"
-                "</head><body><h1>Eglantine crash reports</h1>"
-                f"<p>Stored reports: {len(rows)}. Retention: {self.app.config.retention_days} days.</p>"
-                "<table><tr><th>ID</th><th>Received</th><th>Kind</th><th>Build</th><th>Game</th><th>Outcome</th></tr>"
-                f"{items}</table></body></html>"
-            )
-            self.send_text(200, page, "text/html; charset=utf-8")
+        if path == "/auth/github/callback":
+            self.handle_github_callback(query)
+            return
+        if path == "/auth/logout":
+            self.handle_github_logout()
+            return
+        json_api = path.startswith("/api/")
+        if not self.require_auth(json_api):
+            return
+        if path in ("/", ""):
+            self.handle_index(query)
             return
         if path.startswith("/report/"):
-            report_id = path[len("/report/"):]
-            row = self.app.store.get(report_id)
-            if row is None:
-                self.send_text(404, "Report not found.\n")
-                return
-            body_text = json.dumps(row["body"], ensure_ascii=False, indent=2, sort_keys=True)
-            page = (
-                "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-                "<title>Report</title><style>body{font-family:system-ui,sans-serif;margin:2rem;}"
-                "pre{background:#f4f4f6;padding:1rem;overflow:auto;}</style></head><body>"
-                f"<p><a href=\"/\">All reports</a></p><h1>{html.escape(report_id)}</h1>"
-                f"<p>Kind: {html.escape(row['kind'])} · Build: {html.escape(row['build_tag'])} · "
-                f"Received: {dt.datetime.fromtimestamp(row['received_at'], tz=dt.UTC).isoformat()}</p>"
-                f"<form method=\"post\" action=\"/delete/{html.escape(report_id)}\">"
-                "<button type=\"submit\">Delete report</button></form>"
-                f"<pre>{html.escape(body_text)}</pre></body></html>"
-            )
-            self.send_text(200, page, "text/html; charset=utf-8")
+            self.handle_detail(path[len("/report/"):])
             return
-        self.send_text(404, "Not found.\n")
+        if path == "/api/me":
+            self.handle_api_me()
+            return
+        if path == "/api/reports":
+            self.handle_api_list(query)
+            return
+        if path.startswith("/api/reports/"):
+            rest = path[len("/api/reports/"):]
+            parts = rest.split("/")
+            if not parts[0] or not REPORT_ID_RE.fullmatch(parts[0]):
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            if len(parts) == 1:
+                self.handle_api_detail(parts[0])
+                return
+            if len(parts) == 3 and parts[1] == "attachments" and parts[2].isdigit():
+                self.handle_api_attachment(parts[0], int(parts[2]))
+                return
+        if json_api:
+            self.send_error_json(404, "not_found", "Not found.")
+        else:
+            self.send_text(404, "Not found.\n")
 
     def do_POST(self):
-        if not self.require_auth():
-            return
         path = urllib.parse.urlsplit(self.path).path
+        if not self.require_auth(path.startswith("/api/")):
+            return
         if path.startswith("/delete/"):
             report_id = path[len("/delete/"):]
-            with self.app.store.lock:
-                deleted = self.app.store.db.execute("DELETE FROM reports WHERE id = ?", (report_id,)).rowcount
-                self.app.store.db.commit()
-            if deleted == 0:
+            if not REPORT_ID_RE.fullmatch(report_id):
                 self.send_text(404, "Report not found.\n")
-            else:
-                self.send_response(303)
-                security_headers(self, "text/plain; charset=utf-8")
-                self.send_header("Location", "/")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
+                return
+            if not self.app.store.delete_by_id(report_id):
+                self.send_text(404, "Report not found.\n")
+                return
+            self.send_response(303)
+            security_headers(self, "text/plain; charset=utf-8")
+            self.send_header("Location", self.admin_url("/"))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
-        self.send_text(404, "Not found.\n")
+        if path.startswith("/api/"):
+            self.send_error_json(404, "not_found", "Not found.")
+        else:
+            self.send_text(404, "Not found.\n")
+
+    def do_DELETE(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if not self.require_auth(path.startswith("/api/")):
+            return
+        if path.startswith("/api/reports/"):
+            report_id = path[len("/api/reports/"):]
+            if not REPORT_ID_RE.fullmatch(report_id):
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            if not self.app.store.delete_by_id(report_id):
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            self.send_response(204)
+            security_headers(self, "application/json; charset=utf-8")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path.startswith("/api/"):
+            self.send_error_json(404, "not_found", "Not found.")
+        else:
+            self.send_text(404, "Not found.\n")
+
+    def do_PUT(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/api/"):
+            self.send_error_json(405, "method_not_allowed", "Method not allowed.")
+        else:
+            self.send_text(405, "Method not allowed.\n")
+
+    def do_PATCH(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/api/"):
+            self.send_error_json(405, "method_not_allowed", "Method not allowed.")
+        else:
+            self.send_text(405, "Method not allowed.\n")
 
 
 class ThreadedServer(http.server.ThreadingHTTPServer):
@@ -902,8 +1660,10 @@ def serve(config, ready=None):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     logging.info("uploads on %s, admin on %s", upload.server_address, admin.server_address)
-    if not config.admin_token and not config.local_login:
-        logging.info("admin disabled until CRASH_REPORTS_ADMIN_TOKEN is configured")
+    if config.github_enabled:
+        logging.info("admin GitHub login enabled for organizations: %s", ", ".join(config.github_orgs))
+    elif not config.admin_token and not config.local_login:
+        logging.info("admin disabled until CRASH_REPORTS_ADMIN_TOKEN or GitHub login is configured")
     try:
         while not stopping.wait(1):
             pass
