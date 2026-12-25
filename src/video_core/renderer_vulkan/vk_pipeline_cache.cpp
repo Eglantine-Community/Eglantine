@@ -75,6 +75,7 @@
 #include "video_core/renderer_vulkan/vk_bindless_table.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/shader_cache.h"
@@ -1077,6 +1078,13 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
                        !maxwell3d->regs.IsMeshEnabled();
     auto& dirty = maxwell3d->dirty;
     const bool new_engine = graphics_key_engine != maxwell3d;
+    const bool mesh_draw =
+        maxwell3d->GetNativeMacroEngine().native_turing && maxwell3d->regs.IsMeshEnabled();
+    if (vertex_input_lent && !mesh_draw) {
+        vertex_input_lent = false;
+        dirty.flags[Dirty::VertexInput] = true;
+        dirty.pipeline_state_dirty = true;
+    }
     const u64 memory = reuse ? gpu_memory->GetID() : 0;
     const u64 map = reuse ? gpu_memory->GetMapSerial() : 0;
     const u64 invalidation = reuse ? InvalidationSerial() : 0;
@@ -1113,6 +1121,17 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
         graphics_key.state.Refresh(*maxwell3d, dynamic_features);
         graphics_key.state.use_array_instance_id.Assign(draw_state.use_array_instance_id);
         NormalizeSampleMask(graphics_key.state, device);
+    }
+    if (mesh_draw) {
+        if (!mesh_vertex_inputs_seeded) {
+            mesh_vertex_inputs_seeded = true;
+            for (const auto& [key, pipeline] : graphics_cache) {
+                if (pipeline && pipeline->IsMeshPipeline()) {
+                    mesh_vertex_inputs.Add(key);
+                }
+            }
+        }
+        vertex_input_lent |= mesh_vertex_inputs.Lend(graphics_key);
     }
     const auto& fragment = shader_infos[static_cast<size_t>(Maxwell::ShaderType::Pixel)];
     graphics_key.state.RefreshFragmentDepthClampRange(

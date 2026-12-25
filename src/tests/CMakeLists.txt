@@ -63,6 +63,7 @@ add_executable(tests
     video_core/spirv_ssbo_aliasing.cpp
     video_core/spirv_fragment_shuffle.cpp
     video_core/mesh_fallback.cpp
+    video_core/mesh_vertex_input.cpp
     video_core/spirv_software_matrix.cpp
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
