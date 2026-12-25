@@ -8,25 +8,28 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <fmt/ranges.h>
 
-#include <array>
-#include <span>
-
 #include <QImage>
 #include <QKeyEvent>
 #include <QPalette>
+#include <QPointer>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QQuickWidget>
+#include <QResizeEvent>
 #include <QScreen>
 #include <QString>
+#include <QTimer>
 #include <QUrl>
 
 #include "common/fs/fs_util.h"
@@ -54,11 +57,15 @@
 #include "yuzu/configuration/configure_input_per_game.h"
 #include "yuzu/configuration/configure_network.h"
 #include "yuzu/configuration/configure_per_game.h"
-#include "yuzu/configuration/vtx_hle_grey.h"
 #include "yuzu/configuration/configure_per_game_addons.h"
 #include "yuzu/configuration/configure_per_game_tweaks.h"
+#include "yuzu/configuration/configure_performance.h"
+#include "yuzu/configuration/configure_search.h"
 #include "yuzu/configuration/configure_system.h"
+#include "yuzu/configuration/qml_tab.h"
+#include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/settings_frame.h"
+#include "yuzu/configuration/vtx_hle_grey.h"
 #include "yuzu/util/image_store_provider.h"
 #include "yuzu/util/util.h"
 
@@ -70,11 +77,36 @@ namespace SettingsPages {
 
 using namespace SettingsPages;
 
+namespace {
+
+class PerGameInfoTab final : public ConfigurationShared::QmlTab {
+public:
+    PerGameInfoTab(ConfigurePerGame* game, ImageStoreProvider* icon_store, QWidget* parent)
+        : QmlTab(nullptr, parent) {
+        setAccessibleName(ConfigurePerGame::tr("Details"));
+        View()->engine()->addImageProvider(QStringLiteral("pergame"), icon_store);
+        const QString group = ConfigurePerGame::tr("Game Details");
+        AddSearchItem(ConfigurePerGame::tr("Game Name"), group);
+        AddSearchItem(ConfigurePerGame::tr("Title ID"), group);
+        AddSearchItem(ConfigurePerGame::tr("Filename"), group);
+        AddSearchItem(ConfigurePerGame::tr("Format"), group);
+        AddSearchItem(ConfigurePerGame::tr("Version"), group);
+        AddSearchItem(ConfigurePerGame::tr("Size"), group);
+        AddSearchItem(ConfigurePerGame::tr("Developer"), group);
+        Expose(QStringLiteral("game"), game);
+        LoadQml(QUrl{QStringLiteral("qrc:/qml/PerGameInfo.qml")});
+    }
+
+    void ApplyConfiguration() override {}
+    void SetConfiguration() override {}
+};
+
+}
+
 ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::string& file_name,
                                    std::vector<VkDeviceInfo::Record>& vk_device_records_,
                                    Core::System& system_)
-    : QDialog(parent), title_id{title_id_},
-      system{system_},
+    : QDialog(parent), title_id{title_id_}, system{system_},
       builder{std::make_unique<ConfigurationShared::Builder>(this, !system_.IsPoweredOn())},
       tab_group{std::make_shared<std::vector<ConfigurationShared::Tab*>>()},
       vk_device_records{vk_device_records_} {
@@ -83,6 +115,8 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
                                                 : fmt::format("{:016X}", title_id);
     game_config = std::make_unique<QtConfig>(config_file_name, Config::ConfigType::PerGameConfig);
     addons_tab = std::make_unique<ConfigurePerGameAddons>(system_, this);
+    details_icon_store = new ImageStoreProvider;
+    info_tab = std::make_unique<PerGameInfoTab>(this, details_icon_store, this);
     input_tab = std::make_unique<ConfigureInputPerGame>(system_, game_config.get(), this);
     network_tab = std::make_unique<ConfigureNetwork>(system_, this);
     BuildSettingTabs();
@@ -92,31 +126,42 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
                 &ConfigurePerGame::ApplyRecommendedSettings);
     }
 
-    info_view = new QQuickWidget(this);
-    info_view->setObjectName(QStringLiteral("perGameInfo"));
-    info_view->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    info_view->setClearColor(palette().color(QPalette::Window));
-    info_view->setFixedWidth(330);
-    icon_store = new ImageStoreProvider;
-    info_view->engine()->addImageProvider(QStringLiteral("pergame"), icon_store);
-
-    frame = new ConfigurationShared::SettingsFrame(this, info_view, nullptr, system.IsPoweredOn());
+    search = std::make_unique<SettingsSearch>(this);
+    UpdateSearchColors();
+    frame =
+        new ConfigurationShared::SettingsFrame(this, nullptr, search.get(), system.IsPoweredOn());
+    sidebar_icon_store = new ImageStoreProvider;
+    frame->SetGameHeader(this, sidebar_icon_store);
     frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigurePerGame::HandleApplyButtonClicked);
     connect(frame, &ConfigurationShared::SettingsFrame::currentChanged, this,
             &ConfigurePerGame::OnPageChanged);
 
-    info_view->rootContext()->setContextProperty(QStringLiteral("theme"), &frame->Theme());
-    info_view->rootContext()->setContextProperty(QStringLiteral("game"), this);
-    info_view->setSource(QUrl{QStringLiteral("qrc:/qml/PerGameInfo.qml")});
+    search->SetActivateHandler(
+        [this](int category, int tab, QObject* target, const QString& anchor) {
+            ActivateSearchResult(category, tab, target, anchor);
+        });
+    search_results = std::make_unique<QQuickWidget>(this);
+    search_results->setObjectName(QStringLiteral("settingsSearchResults"));
+    search_results->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    search_results->setClearColor(Qt::transparent);
+    search_results->setAttribute(Qt::WA_TranslucentBackground);
+    search_results->setFocusPolicy(Qt::NoFocus);
+    search_results->rootContext()->setContextProperty(QStringLiteral("settingsSearch"),
+                                                      search.get());
+    search_results->setSource(QUrl(QStringLiteral("qrc:/qml/SettingsSearchResults.qml")));
+    search_results->hide();
+    connect(search.get(), &SettingsSearch::resultsVisibleChanged, this,
+            [this] { UpdateSearchPopup(); });
+    connect(search.get(), &SettingsSearch::resultsChanged, this, [this] { UpdateSearchPopup(); });
 
     AddTabs();
 
     setFocusPolicy(Qt::ClickFocus);
     setWindowTitle(tr("Properties"));
     setMinimumWidth(900);
-    resize(980, 607);
+    resize(1080, 700);
 
     addons_tab->SetTitleId(title_id);
 
@@ -127,21 +172,24 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
         resize(UISettings::values.game_properties_size);
     }
     if (const QScreen* current_screen = parent ? parent->screen() : screen()) {
-        const int available_height = std::max(1, current_screen->availableGeometry().height() - 64);
-        resize(width(), std::min(height(), available_height));
+        const QSize available = current_screen->availableGeometry().size() - QSize{48, 64};
+        resize(size().boundedTo(available));
     }
 }
 
 ConfigurePerGame::~ConfigurePerGame() {
     UISettings::values.game_properties_size = size();
     frame->blockSignals(true);
-    delete info_view;
-    info_view = nullptr;
     delete frame;
     frame = nullptr;
+    search_results.reset();
 }
 
 void ConfigurePerGame::OnPageChanged() {
+    if (search) {
+        search->dismiss();
+    }
+    UpdateSearchPopup();
     QWidget* const page = frame->CurrentPage();
     if (rebuilding_tabs || page == last_page) {
         return;
@@ -159,12 +207,13 @@ void ConfigurePerGame::BuildSettingTabs() {
     cpu_tab = std::make_unique<ConfigureCpu>(system, tab_group, *builder, this);
     graphics_advanced_tab =
         std::make_unique<ConfigureGraphicsAdvanced>(system, tab_group, *builder, this);
-    graphics_advanced_tab->SetUpMeshShaderMode(vk_device_records);
     graphics_extensions_tab =
         std::make_unique<ConfigureGraphicsExtensions>(system, tab_group, *builder, this);
     graphics_tab = std::make_unique<ConfigureGraphics>(
         system, vk_device_records, [&]() { graphics_advanced_tab->ExposeComputeOption(); },
         [](Settings::AspectRatio, Settings::ResolutionSetup) {}, tab_group, *builder, this);
+    shaders_tab =
+        std::make_unique<ConfigureShaders>(system, tab_group, *builder, vk_device_records, this);
     frame_gen_tab = std::make_unique<ConfigureFrameGeneration>(system, tab_group, *builder, this);
     system_tab = std::make_unique<ConfigureSystem>(system, tab_group, *builder, this);
     applets_tab = std::make_unique<ConfigureApplets>(system, tab_group, *builder, this);
@@ -177,12 +226,16 @@ void ConfigurePerGame::AddTabs() {
             return addons_tab.get();
         case SettingsPage::Tweaks:
             return tweaks_tab.get();
+        case SettingsPage::GameInfo:
+            return info_tab.get();
         case SettingsPage::System:
             return system_tab.get();
         case SettingsPage::Cpu:
             return cpu_tab.get();
         case SettingsPage::Graphics:
             return graphics_tab.get();
+        case SettingsPage::Shaders:
+            return shaders_tab.get();
         case SettingsPage::GraphicsAdvanced:
             return graphics_advanced_tab.get();
         case SettingsPage::GraphicsExtensions:
@@ -201,15 +254,29 @@ void ConfigurePerGame::AddTabs() {
             return nullptr;
         }
     };
-    ConfigurationShared::SettingsFrame::Category category;
-    for (const GameTabInfo& info : game_tabs) {
-        if (QWidget* const page = page_of(info.page)) {
-            category.tabs.push_back({tr(info.label), page});
+
+    std::vector<ConfigurationShared::SettingsFrame::Category> categories;
+    std::vector<SettingsSearch::Page> search_pages;
+    for (const SettingsCategoryInfo& info : game_categories) {
+        const int row = static_cast<int>(categories.size());
+        ConfigurationShared::SettingsFrame::Category category{
+            tr(info.label), {}, QString::fromUtf8(info.icon), info.separator};
+        for (const SettingsPage page_id : info.pages) {
+            if (QWidget* const page = page_of(page_id)) {
+                const int index = static_cast<int>(category.tabs.size());
+                const QString tab_name = page->accessibleName();
+                category.tabs.push_back({tab_name, page});
+                search_pages.push_back({row, index, category.name, tab_name, page});
+            }
+        }
+        if (!category.tabs.empty()) {
+            categories.push_back(std::move(category));
         }
     }
-    std::vector<ConfigurationShared::SettingsFrame::Category> categories;
-    categories.push_back(std::move(category));
     frame->SetCategories(std::move(categories));
+    if (search) {
+        search->SetPages(std::move(search_pages));
+    }
 }
 
 void ConfigurePerGame::ApplySettingTabs() {
@@ -229,6 +296,9 @@ void ConfigurePerGame::ApplyRecommendedSettings(const std::set<std::string>& key
     rebuilding_tabs = true;
     BuildSettingTabs();
     AddTabs();
+    if (tweaks_tab != nullptr) {
+        frame->SelectPage(tweaks_tab.get());
+    }
     rebuilding_tabs = false;
     last_page = frame->CurrentPage();
     tweaks_tab->RefreshRecommendations();
@@ -269,8 +339,7 @@ void ConfigurePerGame::RequestRestart(const Settings::RestartChanges& changes) {
     if (!changes.RequiresAnyRestart()) {
         return;
     }
-    const auto choice =
-        ConfigurationShared::AskRestart(this, changes, system.IsPoweredOn());
+    const auto choice = ConfigurationShared::AskRestart(this, changes, system.IsPoweredOn());
     if (choice == ConfigurationShared::RestartChoice::Emulator) {
         emit RestartEmulatorRequested();
     } else if (choice == ConfigurationShared::RestartChoice::Game) {
@@ -286,11 +355,12 @@ void ConfigurePerGame::RequestRestart(const Settings::RestartChanges& changes) {
 void ConfigurePerGame::changeEvent(QEvent* event) {
     if (event->type() == QEvent::LanguageChange) {
         RetranslateUI();
-    } else if ((event->type() == QEvent::PaletteChange ||
-                event->type() == QEvent::ApplicationPaletteChange) &&
-               frame != nullptr) {
-        frame->RefreshPalette();
-        info_view->setClearColor(palette().color(QPalette::Window));
+    } else if (event->type() == QEvent::PaletteChange ||
+               event->type() == QEvent::ApplicationPaletteChange) {
+        UpdateSearchColors();
+        if (frame != nullptr) {
+            frame->RefreshPalette();
+        }
     }
 
     QDialog::changeEvent(event);
@@ -307,6 +377,83 @@ void ConfigurePerGame::keyPressEvent(QKeyEvent* event) {
     QDialog::keyPressEvent(event);
 }
 
+void ConfigurePerGame::resizeEvent(QResizeEvent* event) {
+    QDialog::resizeEvent(event);
+    UpdateSearchPopup();
+}
+
+void ConfigurePerGame::UpdateSearchColors() {
+    if (search) {
+        search->SetPalette(palette());
+    }
+}
+
+void ConfigurePerGame::UpdateSearchPopup() {
+    if (!search || !search_results) {
+        return;
+    }
+    if (!search->resultsVisible()) {
+        search_results->hide();
+        return;
+    }
+    constexpr int popup_width = 380;
+    const int count = search->resultCount();
+    const int rows = std::min(count, 6);
+    const int popup_height = count == 0 ? 64 : 12 + rows * 46;
+    int x = width() - popup_width - 16;
+    int y = 48;
+    if (const QRect field = frame->SearchFieldRect(); field.isValid()) {
+        x = field.right() + 1 - popup_width;
+        y = field.bottom() + 5;
+    }
+    x = std::clamp(x, 8, std::max(8, width() - popup_width - 8));
+    y = std::clamp(y, 8, std::max(8, height() - popup_height - 8));
+    search_results->setGeometry(x, y, popup_width, popup_height);
+    search_results->show();
+    search_results->raise();
+}
+
+void ConfigurePerGame::ActivateSearchResult(int category, int tab, QObject* target,
+                                            const QString& anchor) {
+    frame->Select(category, tab);
+    QPointer<QObject> target_guard = target;
+    QTimer::singleShot(0, this, [target_guard, anchor] {
+        QObject* target_object = target_guard.data();
+        if (target_object == nullptr) {
+            return;
+        }
+        if (auto* row = qobject_cast<ConfigurationShared::SettingRow*>(target_object)) {
+            auto* view = qobject_cast<QQuickWidget*>(row->parent());
+            if (view == nullptr) {
+                for (QObject* ancestor = row->parent(); ancestor != nullptr;
+                     ancestor = ancestor->parent()) {
+                    view = qobject_cast<QQuickWidget*>(ancestor);
+                    if (view != nullptr) {
+                        break;
+                    }
+                }
+            }
+            row->highlight();
+            if (view != nullptr) {
+                view->setFocus(Qt::OtherFocusReason);
+                if (QQuickItem* root = view->rootObject()) {
+                    QMetaObject::invokeMethod(
+                        root, "revealSetting",
+                        Q_ARG(QVariant, QVariant::fromValue(static_cast<QObject*>(row))));
+                }
+            }
+        } else if (auto* qml_tab = qobject_cast<ConfigurationShared::QmlTab*>(target_object)) {
+            QQuickWidget* view = qml_tab->QuickView();
+            if (view != nullptr) {
+                view->setFocus(Qt::OtherFocusReason);
+                if (QQuickItem* root = view->rootObject(); root != nullptr && !anchor.isEmpty()) {
+                    QMetaObject::invokeMethod(root, "revealAnchor", Q_ARG(QVariant, anchor));
+                }
+            }
+        }
+    });
+}
+
 void ConfigurePerGame::RetranslateUI() {
     if (frame == nullptr) {
         return;
@@ -314,7 +461,6 @@ void ConfigurePerGame::RetranslateUI() {
     setWindowTitle(tr("Properties"));
     frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     frame->Retranslate();
-    info_view->engine()->retranslate();
     AddTabs();
 }
 
@@ -323,8 +469,14 @@ void ConfigurePerGame::SetIcon(const std::vector<u8>& bytes) {
     if (!image.loadFromData(bytes.data(), static_cast<int>(bytes.size()))) {
         return;
     }
-    icon_store->Set(QStringLiteral("icon"),
-                    image.scaled(256, 256, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    const QImage scaled =
+        image.scaled(256, 256, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (sidebar_icon_store != nullptr) {
+        sidebar_icon_store->Set(QStringLiteral("icon"), scaled);
+    }
+    if (details_icon_store != nullptr) {
+        details_icon_store->Set(QStringLiteral("icon"), scaled);
+    }
     icon_source = QStringLiteral("image://pergame/icon?r=%1").arg(++icon_revision);
 }
 

@@ -114,7 +114,7 @@ void ConfigureGraphicsExtensions::Setup(const ConfigurationShared::Builder& buil
 
     for (auto* setting :
          Settings::values.linkage.by_category[Settings::Category::RendererHacks]) {
-        if (Settings::IsConfiguringGlobal() && ConfigureShaders::IsShaderSetting(setting->Id())) {
+        if (ConfigureShaders::IsShaderSetting(setting->Id())) {
             continue;
         }
         auto* row = builder.BuildRow(setting, apply_funcs, View());

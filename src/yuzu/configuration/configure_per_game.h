@@ -41,16 +41,20 @@ class ConfigureGraphics;
 class ConfigureGraphicsAdvanced;
 class ConfigureGraphicsExtensions;
 class ConfigureInputPerGame;
+class ConfigureShaders;
 class ConfigureSystem;
 class ConfigureNetwork;
 class ConfigurePerGameTweaks;
 class ConfigureApplets;
 
 class QKeyEvent;
+class QResizeEvent;
 class ImageStoreProvider;
 class QQuickWidget;
+class SettingsSearch;
 
 namespace ConfigurationShared {
+class QmlTab;
 class SettingsFrame;
 }
 
@@ -84,11 +88,15 @@ signals:
 private:
     void changeEvent(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void OnPageChanged();
     void SetIcon(const std::vector<u8>& bytes);
     void RetranslateUI();
 
     void HandleApplyButtonClicked();
+    void UpdateSearchColors();
+    void UpdateSearchPopup();
+    void ActivateSearchResult(int category, int tab, QObject* target, const QString& anchor);
 
     void LoadConfiguration();
 
@@ -102,9 +110,11 @@ private:
     FileSys::VirtualFile file;
     u64 title_id;
 
+    std::unique_ptr<SettingsSearch> search;
     ConfigurationShared::SettingsFrame* frame{};
-    QQuickWidget* info_view{};
-    ImageStoreProvider* icon_store{};
+    std::unique_ptr<QQuickWidget> search_results;
+    ImageStoreProvider* sidebar_icon_store{};
+    ImageStoreProvider* details_icon_store{};
     bool rebuilding_tabs{};
     QWidget* last_page{};
     int icon_revision{};
@@ -125,12 +135,14 @@ private:
     std::shared_ptr<std::vector<ConfigurationShared::Tab*>> tab_group;
 
     std::unique_ptr<ConfigurePerGameAddons> addons_tab;
+    std::unique_ptr<ConfigurationShared::QmlTab> info_tab;
     std::unique_ptr<ConfigureAudio> audio_tab;
     std::unique_ptr<ConfigureCpu> cpu_tab;
     std::unique_ptr<ConfigureFrameGeneration> frame_gen_tab;
     std::unique_ptr<ConfigureGraphicsAdvanced> graphics_advanced_tab;
     std::unique_ptr<ConfigureGraphicsExtensions> graphics_extensions_tab;
     std::unique_ptr<ConfigureGraphics> graphics_tab;
+    std::unique_ptr<ConfigureShaders> shaders_tab;
     std::unique_ptr<ConfigureInputPerGame> input_tab;
     std::unique_ptr<ConfigureSystem> system_tab;
     std::unique_ptr<ConfigureNetwork> network_tab;

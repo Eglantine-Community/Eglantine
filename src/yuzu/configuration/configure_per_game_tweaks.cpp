@@ -42,6 +42,10 @@ ConfigurePerGameTweaks::ConfigurePerGameTweaks(u64 title_id, const Core::System&
     }
 
     RefreshRecommendations();
+    if (preset != nullptr) {
+        AddSearchItem(tr("Recommended Settings"), tr("Recommended Settings"),
+                      tr("Apply curated recommended settings for this game"));
+    }
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigurePerGameTweaks.qml")));
 }

@@ -36,6 +36,8 @@
 ConfigurePerGameAddons::ConfigurePerGameAddons(Core::System& system_, QWidget* parent)
     : QmlTab(nullptr, parent), system{system_} {
     setAccessibleName(tr("Add-Ons"));
+    AddSearchItem(tr("Mods, Updates & DLCs"), tr("Add-Ons"),
+                  tr("Enable, disable, or import game patches, updates, DLCs, and mods"));
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigurePerGameAddons.qml")));
 }

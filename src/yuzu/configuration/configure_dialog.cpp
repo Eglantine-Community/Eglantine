@@ -396,6 +396,7 @@ void ConfigureDialog::PopulateSelectionList() {
             return input_tab->GetSubTabs();
         case SettingsPage::Addons:
         case SettingsPage::Tweaks:
+        case SettingsPage::GameInfo:
         case SettingsPage::InputProfiles:
             break;
         }

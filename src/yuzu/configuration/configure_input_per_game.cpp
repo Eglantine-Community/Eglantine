@@ -16,6 +16,7 @@ ConfigureInputPerGame::ConfigureInputPerGame(Core::System& system_, QtConfig* co
     : QmlPanel(parent), profiles(std::make_unique<InputProfiles>()), system{system_},
       config{config_} {
     setObjectName(QStringLiteral("ConfigureInputPerGame"));
+    setAccessibleName(tr("Input Profiles"));
     Settings::values.players.SetGlobal(false);
 
     profile_options.append(tr("Use global input configuration"));

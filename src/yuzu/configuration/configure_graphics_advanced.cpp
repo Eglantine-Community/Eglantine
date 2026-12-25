@@ -57,7 +57,7 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
 
     for (auto* setting :
          Settings::values.linkage.by_category[Settings::Category::RendererAdvanced]) {
-        if (Settings::IsConfiguringGlobal() && ConfigureShaders::IsShaderSetting(setting->Id())) {
+        if (ConfigureShaders::IsShaderSetting(setting->Id())) {
             continue;
         }
         if (Settings::IsGameTweak(setting->GetLabel())) {
@@ -78,9 +78,6 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
         }
         if (setting->Id() == Settings::values.enable_compute_pipelines.Id()) {
             compute_row_ = row;
-        }
-        if (setting->Id() == Settings::values.mesh_shader_mode.Id()) {
-            mesh_shader_mode = row;
         }
         built.emplace(setting->Id(), row);
         remaining_ids.push_back(setting->Id());
@@ -158,11 +155,6 @@ void ConfigureGraphicsAdvanced::ApplyConfiguration() {
     for (const auto& func : apply_funcs) {
         func(is_powered_on);
     }
-}
-
-void ConfigureGraphicsAdvanced::SetUpMeshShaderMode(
-    const std::vector<VkDeviceInfo::Record>& records) {
-    ConfigureShaders::SetUpMeshShaderMode(mesh_shader_mode, records, apply_funcs);
 }
 
 void ConfigureGraphicsAdvanced::ExposeComputeOption() {

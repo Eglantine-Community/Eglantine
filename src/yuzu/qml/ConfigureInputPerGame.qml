@@ -48,5 +48,10 @@ Rectangle {
                 }
             }
         }
+
+        Item {
+            width: 1
+            height: 12
+        }
     }
 }

@@ -44,7 +44,6 @@ public:
     void SetConfiguration() override;
 
     void ExposeComputeOption();
-    void SetUpMeshShaderMode(const std::vector<VkDeviceInfo::Record>& records);
 
     [[nodiscard]] QVariantList accuracyRows() const;
     [[nodiscard]] QVariantList textureRows() const;
@@ -61,5 +60,4 @@ private:
     std::vector<ConfigurationShared::SettingRow*> video_rows_;
     std::vector<ConfigurationShared::SettingRow*> vram_rows_;
     ConfigurationShared::SettingRow* compute_row_{};
-    ConfigurationShared::SettingRow* mesh_shader_mode{};
 };
