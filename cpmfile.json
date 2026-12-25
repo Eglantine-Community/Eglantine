@@ -329,7 +329,8 @@
             "0002-eglantine-ipc-commands.patch",
             "0003-kernel-types.patch",
             "0004-results.patch",
-            "0005-vulkan-registry-complete.patch"
+            "0005-vulkan-registry-complete.patch",
+            "0006-nvsass-shader-recompiler.patch"
         ],
         "repo": "scarletnx/xspe",
         "version": "6f99783ce80ee6a765ff1608460987b2a04a1653"

@@ -121,6 +121,16 @@ generate_declarative("${DECLARATIVE_CODEGEN_DIR}/nvn.py"
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/src/video_core/nvn/nvn_functions.inc")
 
+generate_declarative("${DECLARATIVE_CODEGEN_DIR}/nvsass.py"
+    --xspe "${xspe_SOURCE_DIR}"
+    --output "${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend")
+file(GLOB declarative_nvsass CONFIGURE_DEPENDS
+    "${xspe_SOURCE_DIR}/src/isa/nvsass/gen/sm53-enc.lisp"
+    "${xspe_SOURCE_DIR}/src/isa/nvsass/gen/sm86-enc.lisp"
+    "${xspe_SOURCE_DIR}/src/isa/nvsass/sass128*.lisp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${declarative_nvsass})
+
 set(ctil_build "${PROJECT_BINARY_DIR}/ctil")
 if (EXISTS "${ctil_build}/CMakeCache.txt")
     load_cache("${ctil_build}" READ_WITH_PREFIX ctil_cached_ CMAKE_HOME_DIRECTORY)
