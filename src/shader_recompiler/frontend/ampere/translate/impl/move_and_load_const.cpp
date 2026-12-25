@@ -154,6 +154,23 @@ void TranslatorVisitor::ULDC(const Instruction& insn) {
     const u32 opcode = insn.Bits(0, 12);
     const u32 dest = insn.Bits(16, 8);
     const u32 width = insn.Bits(73, 3);
+    if (opcode == 0xab9U && insn.Bits(91, 1) != 0U) {
+        const u32 offset = ConstantOffset(insn);
+        if (insn.Bits(54, 5) != 0U || (offset % 4U) != 0U) {
+            throw RuntimeError("Invalid native uniform bindless constant load address");
+        }
+        const IR::U64 address = BindlessCbufAddress(insn.Bits(24, 8), offset);
+        if (width == 4U) {
+            UR(dest, ir.LoadGlobal32(address));
+        } else if (width == 5U) {
+            const IR::Value vector{ir.LoadGlobal64(address)};
+            UR(dest, IR::U32{ir.CompositeExtract(vector, 0)});
+            UR(dest + 1U, IR::U32{ir.CompositeExtract(vector, 1)});
+        } else {
+            throw NotImplementedException("Ampere bindless ULDC width {}", width);
+        }
+        return;
+    }
     const u32 bank = CbufBank(insn);
     const IR::U32 index{ir.Imm32(bank)};
     const IR::U32 offset{

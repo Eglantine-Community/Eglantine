@@ -646,6 +646,9 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
     case BufferMethods::SemaphoreAddressHigh:
     case BufferMethods::SemaphoreAddressLow:
     case BufferMethods::SemaphoreSequencePayload:
+    case BufferMethods::SemaphoreAddrLo:
+    case BufferMethods::SemaphoreAddrHi:
+    case BufferMethods::SemaphorePayloadLo:
     case BufferMethods::SyncpointPayload:
     case BufferMethods::WrcacheFlush:
         break;

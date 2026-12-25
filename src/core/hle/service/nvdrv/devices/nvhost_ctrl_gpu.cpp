@@ -221,10 +221,26 @@ void ApplyNx2Characteristics(GC& gc) {
 }
 
 void ApplyNx2CharacteristicsTail(std::span<u8> block) {
+    constexpr size_t Switch1CharacteristicsSize = 0xa0;
+    if (block.size() > Switch1CharacteristicsSize) {
+        std::fill(block.begin() + Switch1CharacteristicsSize, block.end(), u8{0});
+    }
     constexpr size_t MaxSubcontextsOffset = 0xb4;
     constexpr u32 MaxSubcontexts = 64;
     if (block.size() >= MaxSubcontextsOffset + sizeof(MaxSubcontexts)) {
         std::memcpy(block.data() + MaxSubcontextsOffset, &MaxSubcontexts, sizeof(MaxSubcontexts));
+    }
+    constexpr size_t GraphicsPreemptionOffset = 0xb8;
+    constexpr u32 GraphicsPreemptionModes = 0x3;
+    if (block.size() >= GraphicsPreemptionOffset + sizeof(GraphicsPreemptionModes)) {
+        std::memcpy(block.data() + GraphicsPreemptionOffset, &GraphicsPreemptionModes,
+                    sizeof(GraphicsPreemptionModes));
+    }
+    constexpr size_t ComputePreemptionOffset = 0xbc;
+    constexpr u32 ComputePreemptionModes = 0x7;
+    if (block.size() >= ComputePreemptionOffset + sizeof(ComputePreemptionModes)) {
+        std::memcpy(block.data() + ComputePreemptionOffset, &ComputePreemptionModes,
+                    sizeof(ComputePreemptionModes));
     }
 }
 

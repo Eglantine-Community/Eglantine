@@ -207,14 +207,20 @@ void TranslatorVisitor::SUST(const Instruction& insn) {
 void TranslatorVisitor::SUST_D(const Instruction& insn) {
     const u32 size = insn.Bits(73, 3), dimension = insn.Bits(61, 3);
     const u32 data = insn.Bits(32, 8), coord = insn.Bits(24, 8);
-    const u32 binding = insn.Bits(54, 5), offset = insn.Bits(40, 14);
+    const u32 raw_binding = insn.Bits(54, 5), offset = insn.Bits(40, 14);
+    const u32 resolved_binding =
+        raw_binding >= FirstRootTableBank ? PackedRootTableBank : raw_binding;
+    const u32 byte_offset =
+        offset * 4U +
+        (raw_binding >= FirstRootTableBank ? (raw_binding - FirstRootTableBank) * RootTableBytes
+                                           : 0U);
     const bool byte_address = insn.Bits(72, 1) != 0;
     const bool strong = (insn.words[2] & ~0xf00U) == 0x0010a000U;
-    const IR::Value handle = TextureDescriptorHandle(binding, offset);
+    const IR::Value handle = TextureDescriptorHandle(raw_binding, offset);
     const u32 store_bytes = size < 2U ? 1U : size < 4U ? 2U : 4U << (size - 4U);
     u32 texel_bytes = store_bytes;
     if (byte_address) {
-        const u32 raw = env.ReadCbufValue(binding, offset * 4U);
+        const u32 raw = env.ReadCbufValue(resolved_binding, byte_offset);
         texel_bytes = TexelBytes(env.ReadTexturePixelFormat(raw));
         if (!texel_bytes || texel_bytes > store_bytes || store_bytes % texel_bytes) {
             throw NotImplementedException("Unsupported byte-addressed surface store");

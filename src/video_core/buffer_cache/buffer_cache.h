@@ -702,7 +702,7 @@ void BufferCache<P>::Nx2TraceComputeBufferInputs() {
 template <class P>
 bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, u32 cbuf_index,
                                                u32 cbuf_offset, bool is_written,
-                                               u32 indirect_offset) {
+                                               u32 indirect_offset, bool is_bindless_cbuf) {
     if (stage >= NUM_STAGES || ssbo_index >= NUM_STORAGE_BUFFERS) {
         LOG_ERROR(HW_GPU, "Invalid graphics storage buffer binding: stage {}, index {}", stage,
                   ssbo_index);
@@ -728,8 +728,79 @@ bool BufferCache<P>::BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, 
         }
     }
 
-    const auto& cbufs = maxwell3d->state.shader_stages[stage];
-    GPUVAddr ssbo_addr = cbufs.const_buffers[cbuf_index].address + cbuf_offset;
+    const auto& cbuf = maxwell3d->state.shader_stages[stage].const_buffers[cbuf_index];
+    const u32 min_root_bytes = is_bindless_cbuf ? sizeof(u64) : 2 * sizeof(u64);
+    const bool root_table =
+        cbuf_index == 17 && !cbuf.enabled && maxwell3d->root_tables.loaded &&
+        cbuf_offset % 4 == 0 &&
+        cbuf_offset + min_root_bytes <= sizeof(maxwell3d->root_tables.tables);
+    if (is_bindless_cbuf) {
+        u64 raw_desc{};
+        if (root_table) {
+            const auto* const words =
+                reinterpret_cast<const u8*>(maxwell3d->root_tables.tables.data());
+            std::memcpy(&raw_desc, words + cbuf_offset, sizeof(raw_desc));
+        } else if (cbuf.enabled) {
+            raw_desc = gpu_memory->Read<u64>(cbuf.address + cbuf_offset);
+        }
+        const GPUVAddr decoded_addr = (raw_desc & 0x00001fffffffffffULL) << 4;
+        const u64 decoded_size = ((raw_desc >> 45) & 0x3ffffULL) << 4;
+        Binding& slot = channel_state->storage_buffers[stage][ssbo_index];
+        Binding next = StorageBufferBinding(decoded_addr, cbuf_index, is_written, false, false,
+                                            std::optional<u64>{decoded_addr},
+                                            std::optional<u64>{decoded_size});
+        if (slot.buffer_id && slot.buffer_id != NULL_BUFFER_ID &&
+            slot.device_addr == next.device_addr && slot.gpu_addr == next.gpu_addr &&
+            slot.size == next.size) {
+            next.buffer_id = slot.buffer_id;
+        }
+        slot = next;
+        return (slot.buffer_id != NULL_BUFFER_ID);
+    }
+    if (root_table) {
+        const auto* const words =
+            reinterpret_cast<const u8*>(maxwell3d->root_tables.tables.data());
+        u64 root_addr{};
+        u64 root_size{};
+        std::memcpy(&root_addr, words + cbuf_offset, sizeof(root_addr));
+        std::memcpy(&root_size, words + cbuf_offset + sizeof(u64), sizeof(root_size));
+        if (indirect_offset != ~0U) {
+            if (root_addr == 0) {
+                channel_state->storage_buffers[stage][ssbo_index] = NULL_BINDING;
+                return false;
+            }
+            const GPUVAddr ssbo_addr = root_addr + indirect_offset;
+            const bool native_pointer = maxwell3d->GetNativeMacroEngine().native_turing &&
+                                        !IsNvnGraphicsStorageDescriptor(stage, cbuf_index,
+                                                                       cbuf_offset, indirect_offset);
+            Binding& slot = channel_state->storage_buffers[stage][ssbo_index];
+            Binding next = StorageBufferBinding(ssbo_addr, cbuf_index, is_written, native_pointer,
+                                                true);
+            if (slot.buffer_id && slot.buffer_id != NULL_BUFFER_ID &&
+                slot.device_addr == next.device_addr && slot.gpu_addr == next.gpu_addr &&
+                slot.size == next.size) {
+                next.buffer_id = slot.buffer_id;
+            }
+            slot = next;
+            return (slot.buffer_id != NULL_BUFFER_ID);
+        }
+        const bool native_pointer = maxwell3d->GetNativeMacroEngine().native_turing &&
+                                    !IsNvnGraphicsStorageDescriptor(stage, cbuf_index, cbuf_offset,
+                                                                   indirect_offset);
+        Binding& slot = channel_state->storage_buffers[stage][ssbo_index];
+        Binding next = StorageBufferBinding(
+            root_addr, cbuf_index, is_written, native_pointer, false,
+            std::optional<u64>{root_addr},
+            native_pointer ? std::optional<u64>{0} : std::optional<u64>{root_size});
+        if (slot.buffer_id && slot.buffer_id != NULL_BUFFER_ID &&
+            slot.device_addr == next.device_addr && slot.gpu_addr == next.gpu_addr &&
+            slot.size == next.size) {
+            next.buffer_id = slot.buffer_id;
+        }
+        slot = next;
+        return (slot.buffer_id != NULL_BUFFER_ID);
+    }
+    GPUVAddr ssbo_addr = cbuf.address + cbuf_offset;
     if (indirect_offset != ~0U) {
         const GPUVAddr holder = gpu_memory->Read<u64>(ssbo_addr);
         if (holder == 0) {
@@ -768,7 +839,8 @@ void BufferCache<P>::BindGraphicsTextureBuffer(size_t stage, size_t tbo_index, G
 
 template <class P>
 void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
-                                              bool is_written, u32 indirect_offset) {
+                                              bool is_written, u32 indirect_offset,
+                                              bool is_bindless_cbuf) {
     if (ssbo_index >= channel_state->compute_storage_buffers.size()) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Storage buffer index {} exceeds maximum storage buffer count",
                   ssbo_index);
@@ -803,6 +875,22 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
 
     const auto& cbufs = launch_desc.const_buffer_config;
     GPUVAddr ssbo_addr = cbufs[cbuf_index].Address() + cbuf_offset;
+    if (is_bindless_cbuf) {
+        const u64 raw_desc = gpu_memory->Read<u64>(ssbo_addr);
+        const GPUVAddr decoded_addr = (raw_desc & 0x00001fffffffffffULL) << 4;
+        const u64 decoded_size = ((raw_desc >> 45) & 0x3ffffULL) << 4;
+        Binding& slot = channel_state->compute_storage_buffers[ssbo_index];
+        Binding next = StorageBufferBinding(decoded_addr, cbuf_index, is_written, false, false,
+                                            std::optional<u64>{decoded_addr},
+                                            std::optional<u64>{decoded_size});
+        if (slot.buffer_id && slot.buffer_id != NULL_BUFFER_ID &&
+            slot.device_addr == next.device_addr && slot.gpu_addr == next.gpu_addr &&
+            slot.size == next.size) {
+            next.buffer_id = slot.buffer_id;
+        }
+        slot = next;
+        return;
+    }
     if (indirect_offset != ~0U) {
         const GPUVAddr holder = gpu_memory->Read<u64>(ssbo_addr);
         if (holder == 0) {
@@ -3858,8 +3946,11 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 
 template <class P>
 Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
-                                             bool native_pointer, bool table_pointer) const {
-    const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);
+                                             bool native_pointer, bool table_pointer,
+                                             std::optional<u64> explicit_gpu_addr,
+                                             std::optional<u64> explicit_size) const {
+    const GPUVAddr gpu_addr =
+        explicit_gpu_addr ? *explicit_gpu_addr : gpu_memory->Read<u64>(ssbo_addr);
 
     if (gpu_addr == 0) {
         return NULL_BINDING;
@@ -3896,7 +3987,9 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
             return StorageBufferSize(memory_layout_size, 0, native_pointer, table_pointer,
                                      is_written, limit);
         }
-        const u64 size_word = native_pointer ? 0 : gpu_memory->Read<u64>(ssbo_addr + 8);
+        const u64 size_word = explicit_size ? *explicit_size
+                              : native_pointer ? 0
+                                               : gpu_memory->Read<u64>(ssbo_addr + 8);
         return StorageBufferSize(memory_layout_size, size_word, native_pointer, table_pointer,
                                  is_written);
     }();

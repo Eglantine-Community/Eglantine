@@ -36,12 +36,14 @@ namespace {
 struct StorageBufferAddr {
     auto operator<=>(const StorageBufferAddr&) const noexcept = default;
     bool operator==(const StorageBufferAddr& other) const noexcept {
-        return index == other.index && offset == other.offset && indirect == other.indirect;
+        return index == other.index && offset == other.offset && indirect == other.indirect &&
+               is_bindless_cbuf == other.is_bindless_cbuf;
     }
 
     u32 index;
     u32 offset;
     u32 indirect{~0U};
+    bool is_bindless_cbuf{false};
 };
 
 struct StorageInst {
@@ -85,6 +87,8 @@ struct StorageInfo {
     size_t table_budget{};
     size_t table_used{};
     StorageBufferSet counted;
+    bool can_route{};
+    size_t nvn_reserve{};
     small_vector<StorageBufferAddr, 8> table_candidates;
 };
 
@@ -1249,6 +1253,203 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
     return candidates;
 }
 
+std::optional<StorageBufferAddr> TrackBindlessCbufDescriptor(const LowAddrInfo& addr) {
+    if (addr.value.IsImmediate() || addr.high.IsImmediate()) {
+        return std::nullopt;
+    }
+    const IR::Inst* const low_inst{addr.value.InstRecursive()};
+    if (low_inst->GetOpcode() != IR::Opcode::ShiftLeftLogical32 ||
+        !low_inst->Arg(1).IsImmediate() || low_inst->Arg(1).U32() != 4U ||
+        low_inst->Arg(0).IsImmediate()) {
+        return std::nullopt;
+    }
+    const std::optional<StorageBufferAddr> lo_word{CbufWord(low_inst->Arg(0).InstRecursive())};
+    if (!lo_word || !Common::IsAligned(lo_word->offset, 8)) {
+        return std::nullopt;
+    }
+    const IR::Inst* const high_inst{addr.high.InstRecursive()};
+    if (high_inst->GetOpcode() != IR::Opcode::BitwiseOr32) {
+        return std::nullopt;
+    }
+    const auto is_lo_carry = [&](const IR::Value& v) {
+        if (v.IsImmediate()) {
+            return false;
+        }
+        const IR::Inst* const inst{v.InstRecursive()};
+        return inst->GetOpcode() == IR::Opcode::ShiftRightLogical32 &&
+               inst->Arg(1).IsImmediate() && inst->Arg(1).U32() == 28U &&
+               !inst->Arg(0).IsImmediate() && CbufWord(inst->Arg(0).InstRecursive()) == lo_word;
+    };
+    const auto is_hi_shifted = [&](const IR::Value& v) {
+        if (v.IsImmediate()) {
+            return false;
+        }
+        const IR::Inst* const shl{v.InstRecursive()};
+        if (shl->GetOpcode() != IR::Opcode::ShiftLeftLogical32 || !shl->Arg(1).IsImmediate() ||
+            shl->Arg(1).U32() != 4U || shl->Arg(0).IsImmediate()) {
+            return false;
+        }
+        const IR::Inst* const masked{shl->Arg(0).InstRecursive()};
+        if (masked->GetOpcode() != IR::Opcode::BitwiseAnd32) {
+            return false;
+        }
+        IR::Value src{masked->Arg(0)};
+        IR::Value mask{masked->Arg(1)};
+        if (src.IsImmediate()) {
+            std::swap(src, mask);
+        }
+        if (src.IsImmediate() || !mask.IsImmediate() || mask.U32() != 0x1fffU) {
+            return false;
+        }
+        const std::optional<StorageBufferAddr> hi_word{CbufWord(src.InstRecursive())};
+        return hi_word && hi_word->index == lo_word->index &&
+               hi_word->offset == lo_word->offset + 4U;
+    };
+    const bool matched = (is_hi_shifted(high_inst->Arg(0)) && is_lo_carry(high_inst->Arg(1))) ||
+                         (is_hi_shifted(high_inst->Arg(1)) && is_lo_carry(high_inst->Arg(0)));
+    if (!matched) {
+        return std::nullopt;
+    }
+    return StorageBufferAddr{
+        .index = lo_word->index,
+        .offset = lo_word->offset,
+        .indirect = ~0U,
+        .is_bindless_cbuf = true,
+    };
+}
+
+struct BindlessCbufTable {
+    StorageBufferAddr first;
+    u32 stride{};
+};
+
+std::optional<BindlessCbufTable> TrackBindlessCbufTable(const LowAddrInfo& addr) {
+    const auto find_term = [](const IR::Value& root, auto&& match) -> const IR::Inst* {
+        std::vector<IR::Value> pending{root};
+        std::unordered_set<const IR::Inst*> visited;
+        while (!pending.empty()) {
+            const IR::Value term{pending.back()};
+            pending.pop_back();
+            if (term.IsImmediate() || !visited.insert(term.InstRecursive()).second) {
+                continue;
+            }
+            const IR::Inst* const inst{term.InstRecursive()};
+            if (inst->GetOpcode() == IR::Opcode::IAdd32) {
+                pending.push_back(inst->Arg(1));
+                pending.push_back(inst->Arg(0));
+            } else if (const IR::Inst* const found{match(inst)}) {
+                return found;
+            }
+        }
+        return nullptr;
+    };
+    const IR::Inst* const descriptor{
+        find_term(addr.value, [](const IR::Inst* inst) -> const IR::Inst* {
+            if (inst->GetOpcode() != IR::Opcode::ShiftLeftLogical32 ||
+                !inst->Arg(1).IsImmediate() || inst->Arg(1).U32() != 4U ||
+                inst->Arg(0).IsImmediate()) {
+                return nullptr;
+            }
+            const IR::Inst* const low{inst->Arg(0).InstRecursive()};
+            if (low->GetOpcode() != IR::Opcode::CompositeExtractU32x2 ||
+                !low->Arg(1).IsImmediate() || low->Arg(1).U32() != 0U ||
+                low->Arg(0).IsImmediate()) {
+                return nullptr;
+            }
+            const IR::Inst* const read{low->Arg(0).InstRecursive()};
+            return read->GetOpcode() == IR::Opcode::GetCbufU32x2 && read->Arg(0).IsImmediate() &&
+                           !read->Arg(1).IsImmediate()
+                       ? read
+                       : nullptr;
+        })};
+    if (!descriptor) {
+        return std::nullopt;
+    }
+    const auto is_descriptor = [descriptor](const IR::Inst* inst) -> std::optional<bool> {
+        return inst == descriptor ? std::optional{true} : std::nullopt;
+    };
+    const IR::Inst* const high{find_term(addr.high, [&](const IR::Inst* inst) -> const IR::Inst* {
+        if (inst->GetOpcode() != IR::Opcode::BitwiseAnd32 || !inst->Arg(1).IsImmediate() ||
+            inst->Arg(1).U32() != 0x1ffffU) {
+            return nullptr;
+        }
+        return IR::BreadthFirstSearch(inst->Arg(0), is_descriptor) ? inst : nullptr;
+    })};
+    const auto slots{DynamicPointerSlots(descriptor->Arg(1))};
+    if (!high || !slots) {
+        return std::nullopt;
+    }
+    return BindlessCbufTable{
+        .first{.index = descriptor->Arg(0).U32(), .offset = slots->first, .is_bindless_cbuf = true},
+        .stride = slots->second,
+    };
+}
+
+size_t NvnStorageBufferReserve(const IR::Program& program) {
+    static constexpr size_t num_buffers{16};
+    static constexpr u32 descriptors_begin{0x110};
+    static constexpr u32 descriptors_end{0x610};
+    flat_set<u32> descriptors;
+    for (const IR::Block* const block : program.post_order_blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            switch (inst.GetOpcode()) {
+            case IR::Opcode::GetCbufU8:
+            case IR::Opcode::GetCbufS8:
+            case IR::Opcode::GetCbufU16:
+            case IR::Opcode::GetCbufS16:
+            case IR::Opcode::GetCbufU32:
+            case IR::Opcode::GetCbufF32:
+            case IR::Opcode::GetCbufU32x2:
+                break;
+            default:
+                continue;
+            }
+            const IR::Value index{inst.Arg(0)};
+            const IR::Value offset{inst.Arg(1)};
+            if (!index.IsImmediate() || (index.U32() == 0 && !offset.IsImmediate())) {
+                return num_buffers;
+            }
+            if (index.U32() == 0 && offset.U32() >= descriptors_begin &&
+                offset.U32() < descriptors_end) {
+                descriptors.insert(offset.U32() / 0x10);
+            }
+        }
+    }
+    return (std::min)(descriptors.size(), num_buffers);
+}
+
+bool CollectBindlessCbufTable(const BindlessCbufTable& table, StorageInfo& info) {
+    static constexpr u32 max_slots{16};
+    static constexpr u32 root_table_bank{17};
+    static constexpr u32 root_table_size{256};
+    info.tables_seen = true;
+    if (!info.tables_enabled) {
+        return false;
+    }
+    bool any_bound{false};
+    for (u32 slot = 0; slot < max_slots; ++slot) {
+        StorageBufferAddr buffer{table.first};
+        buffer.offset += slot * table.stride;
+        if (buffer.index == root_table_bank &&
+            buffer.offset / root_table_size != table.first.offset / root_table_size) {
+            break;
+        }
+        if (!info.set.contains(buffer) && !info.counted.contains(buffer)) {
+            if (info.table_used + info.nvn_reserve >= info.table_budget) {
+                break;
+            }
+            ++info.table_used;
+        }
+        info.set.insert(buffer);
+        any_bound = true;
+    }
+    if (!any_bound) {
+        return false;
+    }
+    info.native_runtime_bounds = true;
+    return true;
+}
+
 void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, Environment& env,
                            const TrackingConditions& conditions) {
     static constexpr Bias nvn_bias{
@@ -1260,6 +1461,24 @@ void CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
     const std::optional<LowAddrInfo> low_addr_info{TrackLowAddress(&inst)};
     if (!low_addr_info) {
         return;
+    }
+    if (const std::optional<StorageBufferAddr> bindless_cbuf{
+            TrackBindlessCbufDescriptor(*low_addr_info)}) {
+        info.set.insert(*bindless_cbuf);
+        info.to_replace.push_back(StorageInst{
+            .storage_buffer = *bindless_cbuf,
+            .inst = &inst,
+            .block = &block,
+        });
+        return;
+    }
+    if (info.can_route && env.IsNativeProgram() && !IsGlobalMemoryWrite(inst) &&
+        IsRuntimeRoutable(inst)) {
+        if (const auto table{TrackBindlessCbufTable(*low_addr_info)}) {
+            if (CollectBindlessCbufTable(*table, info)) {
+                return;
+            }
+        }
     }
     const IR::U32 low_addr{low_addr_info->value};
     const std::optional<StorageBufferAddr> paired_pointer{
@@ -1392,6 +1611,9 @@ IR::U32 StorageOffset(IR::Block& block, IR::Inst& inst, StorageBufferAddr buffer
         offset = ir.UConvert(32, IR::U64{inst.Arg(0)});
     }
     IR::U32 low_cbuf{ir.GetCbuf(ir.Imm32(buffer.index), ir.Imm32(buffer.offset))};
+    if (buffer.is_bindless_cbuf) {
+        low_cbuf = ir.ShiftLeftLogical(low_cbuf, ir.Imm32(4));
+    }
 
     low_cbuf = ir.BitwiseAnd(low_cbuf, ir.Imm32(~(alignment - 1U)));
     return ir.ISub(offset, low_cbuf);
@@ -1877,6 +2099,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
     TrackingConditions conditions{program};
     StorageInfo info;
     info.bind_competing_loaded = host_info.support_int64;
+    info.can_route = host_info.support_int64;
+    info.nvn_reserve = NvnStorageBufferReserve(program);
     info.iterator_words = CollectIteratorWords(program);
     info.atomic_pointers = CollectAtomicPointers(program);
     const auto collect = [&] {
@@ -1896,6 +2120,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         paired.iterator_words = std::move(info.iterator_words);
         paired.atomic_pointers = std::move(info.atomic_pointers);
         paired.bind_competing_loaded = false;
+        paired.can_route = info.can_route;
+        paired.nvn_reserve = info.nvn_reserve;
         info = std::move(paired);
         collect();
     }
@@ -1904,6 +2130,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         with_tables.iterator_words = info.iterator_words;
         with_tables.atomic_pointers = info.atomic_pointers;
         with_tables.bind_competing_loaded = info.bind_competing_loaded;
+        with_tables.can_route = info.can_route;
+        with_tables.nvn_reserve = info.nvn_reserve;
         with_tables.tables_enabled = true;
         with_tables.table_budget = max_ssbos - info.set.size();
         with_tables.counted = info.set;
@@ -1925,6 +2153,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
             .count = 1,
             .is_written = info.writes.contains(storage_buffer),
             .indirect_offset = storage_buffer.indirect,
+            .is_bindless_cbuf = storage_buffer.is_bindless_cbuf,
         });
     }
     for (const StorageInst& storage_inst : info.to_replace) {
@@ -1966,7 +2195,8 @@ void JoinStorageInfo(Info& base, Info& source, size_t limit) {
         auto it{std::ranges::find_if(descriptors, [&desc](const auto& existing) {
             return desc.cbuf_index == existing.cbuf_index &&
                    desc.cbuf_offset == existing.cbuf_offset && desc.count == existing.count &&
-                   desc.indirect_offset == existing.indirect_offset;
+                   desc.indirect_offset == existing.indirect_offset &&
+                   desc.is_bindless_cbuf == existing.is_bindless_cbuf;
         })};
         if (it != descriptors.end()) {
             it->is_written |= desc.is_written;

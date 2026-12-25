@@ -181,6 +181,7 @@ struct StorageBufferDescriptor {
     bool is_written;
     u32 indirect_offset{~0U};
     bool is_atomic_target{};
+    bool is_bindless_cbuf{false};
 
     auto operator<=>(const StorageBufferDescriptor&) const = default;
 };
