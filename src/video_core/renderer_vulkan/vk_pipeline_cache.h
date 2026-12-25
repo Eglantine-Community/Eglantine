@@ -121,6 +121,26 @@ struct ShaderPools {
     Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_block{32};
 };
 
+enum class ComputeRebuildDecision {
+    Replace,
+    Defer,
+    Reject,
+};
+
+[[nodiscard]] inline ComputeRebuildDecision DecideComputeRebuild(bool has_working_pipeline,
+                                                                 bool candidate_built,
+                                                                 bool candidate_bound,
+                                                                 bool rebuild_async) {
+    if (!has_working_pipeline) {
+        return ComputeRebuildDecision::Replace;
+    }
+    if (candidate_built) {
+        return candidate_bound ? ComputeRebuildDecision::Replace
+                               : ComputeRebuildDecision::Reject;
+    }
+    return rebuild_async ? ComputeRebuildDecision::Defer : ComputeRebuildDecision::Replace;
+}
+
 struct ComputePipelineVariant {
     std::unique_ptr<ComputePipeline> pipeline;
     std::vector<std::pair<u32, u32>> null_pointer_slots;
@@ -130,7 +150,7 @@ struct ComputePipelineVariant {
 
 struct ComputePipelineCacheEntry {
     std::unique_ptr<ComputePipeline> pipeline;
-    std::unique_ptr<ComputePipeline> pending;
+    std::unique_ptr<ComputePipelineCacheEntry> pending_rebuild;
     std::vector<ComputePipelineVariant> alternates;
     std::string failure;
     std::vector<std::pair<u32, u32>> null_pointer_slots;
