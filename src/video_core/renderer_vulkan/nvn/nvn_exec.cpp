@@ -785,6 +785,7 @@ private:
         vk::CommandBuffer cmd;
         bool ended{};
         bool has_gpu_work{false};
+        bool has_gpu_span{false};
         std::vector<VkSemaphore> wait_semaphores;
         std::vector<u64> wait_values;
         u64 signal_value{};
@@ -888,6 +889,8 @@ private:
                            const Rescale::CopyRegion& region, bool dst_covered);
     void NoteGpuWrite(Storage& s);
     void UploadStorage(Storage& s);
+    void PauseGpuSpan();
+    void ResumeGpuSpan();
     void SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight);
     void UploadSparseImported(Storage& s, const Pool& pool, std::vector<u32>& tiles,
                               const AstcBcTranscoder* transcoder,
@@ -1092,6 +1095,13 @@ void Recorder::BeginSegment(bool keep_shadows) {
     if (flight.gpu_prof) {
         segment.prof_begin = flight.gpu_prof->StampSegment(segment.cmd);
     }
+    if (impl.counters_engine && impl.counters_engine->WantsGpuSpans()) {
+        if (!flight.gpu_spans) {
+            flight.gpu_spans = std::make_unique<GpuSpanFlight>();
+        }
+        impl.counters_engine->BeginGpuSpan(segment.cmd, *flight.gpu_spans, true);
+        segment.has_gpu_span = true;
+    }
     segments.push_back(std::move(segment));
     pending_src_stages = 0;
     pending_src_access = 0;
@@ -1134,6 +1144,9 @@ void Recorder::EndSegment(bool flush_shadows) {
     if (flight.gpu_prof) {
         const u32 end = flight.gpu_prof->StampSegment(segment.cmd);
         flight.gpu_prof->Add(segment.prof_begin, end, GpuProf::Tag{.kind = GpuProf::Kind::Segment});
+    }
+    if (segment.has_gpu_span) {
+        impl.counters_engine->EndGpuSpan(segment.cmd, *flight.gpu_spans);
     }
     if (impl.async_submit && CommandStream::Active() && &command_dispatch != &impl.dld) {
         impl.DeferEndCommandBuffer(segment.raw);
@@ -2808,6 +2821,20 @@ bool Recorder::CopyTextureScaled(Storage& src, Storage& dst, u32 src_layer, u32 
     return true;
 }
 
+void Recorder::PauseGpuSpan() {
+    EndDrawPass(BreakCause::ContentsUpload);
+    impl.counters_engine->EndGpuSpan(Cmd(), *flight.gpu_spans);
+    segments.back().has_gpu_span = false;
+}
+
+void Recorder::ResumeGpuSpan() {
+    if (segments.back().has_gpu_span) {
+        return;
+    }
+    impl.counters_engine->BeginGpuSpan(Cmd(), *flight.gpu_spans, false);
+    segments.back().has_gpu_span = true;
+}
+
 void Recorder::UploadStorage(Storage& s) {
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
     const bool again = s.origin != StorageOrigin::None || s.force_upload;
@@ -2960,6 +2987,16 @@ void Recorder::UploadStorage(Storage& s) {
     auto log_staged = log_hashed;
     auto log_filled = log_hashed;
     UploadStats upload_stats;
+    constexpr u64 MinUntimedUpload = u64{256} << 10;
+    const bool untimed = size >= MinUntimedUpload && segments.back().has_gpu_span;
+    if (untimed) {
+        PauseGpuSpan();
+    }
+    const auto resume_gpu_span = [&] {
+        if (untimed) {
+            ResumeGpuSpan();
+        }
+    };
     bool on_gpu = false;
     if ((s.astc_gpu || s.host.bc_standin) && impl.astc_gpu_enabled &&
         plan.decode == UploadPlan::Decode::Astc) {
@@ -2993,6 +3030,7 @@ void Recorder::UploadStorage(Storage& s) {
             scratch.resize_destructive(static_cast<size_t>(size));
             if (!memory || !ReadUploadBytes(*memory, pool.address + s.pool_offset, scratch.data(),
                                             static_cast<size_t>(size))) {
+                resume_gpu_span();
                 return;
             }
             data = scratch.data();
@@ -3008,6 +3046,7 @@ void Recorder::UploadStorage(Storage& s) {
             } else if (std::exchange(s.contents_valid, false)) {
                 impl.NoteBindlessStorageChanged(s);
             }
+            resume_gpu_span();
             LogOnce(fmt::format("storage staging ({}x{}x{}, format {:#x}, {} bytes) failed: {}",
                                 s.extent.width, s.extent.height, s.layers, s.desc.format,
                                 plan.staging_size, exception.what()));
@@ -3034,6 +3073,7 @@ void Recorder::UploadStorage(Storage& s) {
             MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         }
     }
+    resume_gpu_span();
     if (Debug::Get().upload_log ||
         (Common::FrameStats::Enabled() &&
          std::chrono::steady_clock::now() - log_begin >= std::chrono::milliseconds{1})) {
