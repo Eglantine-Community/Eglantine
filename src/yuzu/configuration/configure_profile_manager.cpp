@@ -119,6 +119,9 @@ ConfigureProfileManager::ConfigureProfileManager(Core::System& system_, QWidget*
     connect(confirm_dialog_, &ConfigureProfileManagerDeleteDialog::deleteUser, this,
             &ConfigureProfileManager::DeleteUser);
 
+    AddSearchItem(tr("User Profiles"), tr("Profile Manager"),
+                  tr("Add, rename, switch, or delete console user profiles and avatars"));
+
     SetConfiguration();
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureProfileManager.qml")));

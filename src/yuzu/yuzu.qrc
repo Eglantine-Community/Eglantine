@@ -33,7 +33,6 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ConfigureInputPlayer.qml">qml/ConfigureInputPlayer.qml</file>
         <file alias="ConfigureNetwork.qml">qml/ConfigureNetwork.qml</file>
         <file alias="ConfigureProfileManager.qml">qml/ConfigureProfileManager.qml</file>
-        <file alias="ConfigureRam.qml">qml/ConfigureRam.qml</file>
         <file alias="ConfigureShaders.qml">qml/ConfigureShaders.qml</file>
         <file alias="ConfigureSystem.qml">qml/ConfigureSystem.qml</file>
         <file alias="ConfigureUi.qml">qml/ConfigureUi.qml</file>

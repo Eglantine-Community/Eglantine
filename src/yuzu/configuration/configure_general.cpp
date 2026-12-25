@@ -9,11 +9,10 @@
 
 #include "yuzu/configuration/configure_general.h"
 
-#include <algorithm>
+#include <array>
+#include <unordered_map>
 #include <utility>
 
-#include <QDir>
-#include <QFileDialog>
 #include <QQuickWidget>
 #include <QUrl>
 #include <QVariant>
@@ -26,6 +25,19 @@
 #include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
 #include "yuzu/util/qml_message_box.h"
+
+namespace {
+
+QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(rows.size()));
+    for (auto* row : rows) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}
+
+}
 
 ConfigureGeneral::ConfigureGeneral(const Core::System& system_,
                                    std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
@@ -40,20 +52,17 @@ ConfigureGeneral::ConfigureGeneral(const Core::System& system_,
 
 ConfigureGeneral::~ConfigureGeneral() = default;
 
-void ConfigureGeneral::SetConfiguration() {
-    UpdateExternalContentList();
-}
+void ConfigureGeneral::SetConfiguration() {}
 
 void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
-    std::vector<Settings::BasicSetting*> settings;
-    for (auto* setting : UISettings::values.linkage.by_category[Settings::Category::UiGeneral]) {
-        settings.push_back(setting);
-    }
+    std::unordered_map<u32, ConfigurationShared::SettingRow*> built;
+    std::vector<u32> remaining_ids;
 
-    for (auto* setting : settings) {
+    for (auto* setting : UISettings::values.linkage.by_category[Settings::Category::UiGeneral]) {
         if (setting->Id() == UISettings::values.update_channel.Id() ||
             setting->Id() == UISettings::values.update_variant.Id() ||
-            setting->Id() == UISettings::values.check_for_updates.Id()) {
+            setting->Id() == UISettings::values.check_for_updates.Id() ||
+            setting->Id() == UISettings::values.custom_window_decoration.Id()) {
             continue;
         }
         auto* row = builder.BuildRow(setting, apply_funcs, View());
@@ -64,14 +73,49 @@ void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
             row->deleteLater();
             continue;
         }
-        row->SetSearchGroup(tr("General"));
-        row_list.push_back(row);
+        built.emplace(setting->Id(), row);
+        remaining_ids.push_back(setting->Id());
     }
 
-    std::sort(row_list.begin(), row_list.end(),
-              [](ConfigurationShared::SettingRow* lhs, ConfigurationShared::SettingRow* rhs) {
-                  return lhs->Setting()->Id() < rhs->Setting()->Id();
-              });
+    const auto take = [&](u32 id, std::vector<ConfigurationShared::SettingRow*>& dest,
+                          const QString& group) {
+        const auto it = built.find(id);
+        if (it == built.end()) {
+            return;
+        }
+        it->second->SetSearchGroup(group);
+        dest.push_back(it->second);
+        built.erase(it);
+    };
+
+    const QString behavior_group = tr("Behavior & Startup");
+    const std::array behavior_order{
+        UISettings::values.confirm_before_stopping.Id(),
+        UISettings::values.pause_when_in_background.Id(),
+        UISettings::values.hide_mouse.Id(),
+        UISettings::values.select_user_on_boot.Id(),
+        UISettings::values.start_in_home_menu.Id(),
+        UISettings::values.quickstart_completed.Id(),
+    };
+    for (const u32 id : behavior_order) {
+        take(id, behavior_rows_, behavior_group);
+    }
+
+    const QString platform_group = tr("Platform & Migration");
+    take(UISettings::values.enable_gamemode.Id(), platform_rows_, platform_group);
+#ifdef __unix__
+    take(UISettings::values.gui_force_x11.Id(), platform_rows_, platform_group);
+#endif
+    take(UISettings::values.check_legacy_paths.Id(), platform_rows_, platform_group);
+
+    for (const u32 id : remaining_ids) {
+        take(id, behavior_rows_, behavior_group);
+    }
+
+    if (canReset()) {
+        AddSearchItem(tr("Reset All Settings"), tr("Reset"),
+                      tr("Reset all global and per-game settings back to defaults."));
+    }
 
 #ifdef ENABLE_UPDATE_CHECKER
     updates_page = std::make_unique<ConfigureUpdates>(system, builder);
@@ -118,69 +162,18 @@ void ConfigureGeneral::ApplyConfiguration() {
 #ifdef ENABLE_UPDATE_CHECKER
     updates_page->ApplyConfiguration();
 #endif
-
-    std::vector<std::string> new_dirs;
-    new_dirs.reserve(static_cast<size_t>(external_directories_.size()));
-    for (const QString& dir : external_directories_) {
-        new_dirs.push_back(dir.toStdString());
-    }
-    if (new_dirs != Settings::values.external_content_dirs) {
-        Settings::values.external_content_dirs = std::move(new_dirs);
-        emit ExternalContentDirsChanged();
-    }
-}
-
-void ConfigureGeneral::UpdateExternalContentList() {
-    QStringList dirs;
-    dirs.reserve(static_cast<qsizetype>(Settings::values.external_content_dirs.size()));
-    for (const auto& dir : Settings::values.external_content_dirs) {
-        dirs.push_back(QString::fromStdString(dir));
-    }
-    if (dirs == external_directories_) {
-        return;
-    }
-    external_directories_ = std::move(dirs);
-    emit externalDirectoriesChanged();
-}
-
-void ConfigureGeneral::addExternalContentDirectory() {
-    const QString dir_path = QFileDialog::getExistingDirectory(
-        this, tr("Select External Content Directory..."), QString());
-    if (dir_path.isEmpty()) {
-        return;
-    }
-    QString normalized_path = QDir::toNativeSeparators(dir_path);
-    if (!normalized_path.endsWith(QDir::separator())) {
-        normalized_path.append(QDir::separator());
-    }
-    if (external_directories_.contains(normalized_path)) {
-        QmlMessageBox::information(this, tr("Directory Already Added"),
-                                   tr("This directory is already in the list."));
-        return;
-    }
-    external_directories_.append(normalized_path);
-    emit externalDirectoriesChanged();
-}
-
-void ConfigureGeneral::removeExternalContentDirectory(int index) {
-    if (index < 0 || index >= external_directories_.size()) {
-        return;
-    }
-    external_directories_.removeAt(index);
-    emit externalDirectoriesChanged();
 }
 
 void ConfigureGeneral::resetDefaults() {
     ResetDefaults();
 }
 
-QVariantList ConfigureGeneral::rows() const {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(row_list.size()));
-    for (auto* row : row_list) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
+QVariantList ConfigureGeneral::behaviorRows() const {
+    return ToVariantList(behavior_rows_);
+}
+
+QVariantList ConfigureGeneral::platformRows() const {
+    return ToVariantList(platform_rows_);
 }
 
 bool ConfigureGeneral::canReset() const {

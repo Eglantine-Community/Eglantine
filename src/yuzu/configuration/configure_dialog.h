@@ -39,7 +39,6 @@ class ConfigureNetwork;
 class ConfigureGpu;
 class ConfigurePerformance;
 class ConfigureShaders;
-class ConfigureRam;
 class ConfigureUi;
 class ConfigureWeb;
 class QQuickWidget;
@@ -131,7 +130,6 @@ private:
     std::unique_ptr<Performance::State> performance_state;
     std::unique_ptr<ConfigureGpu> performance_gpu_tab;
     std::unique_ptr<ConfigureShaders> performance_shaders_tab;
-    std::unique_ptr<ConfigureRam> performance_ram_tab;
     std::unique_ptr<ConfigureProfileManager> profile_tab;
     std::unique_ptr<ConfigureSystem> system_tab;
     std::unique_ptr<ConfigureWeb> web_tab;

@@ -7,7 +7,7 @@ SettingsPage {
     spacing: 12
 
     SettingsCard {
-        title: qsTr("System")
+        title: qsTr("Console")
 
         Repeater {
             model: page.systemRows
@@ -21,14 +21,14 @@ SettingsPage {
             visible: page.localeWarning.length > 0
             width: parent.width
             text: page.localeWarning
-            color: theme.text
+            color: "#d98e00"
             font.pixelSize: theme.fontSize
             wrapMode: Text.WordWrap
         }
     }
 
     SettingsCard {
-        title: qsTr("Core")
+        title: qsTr("Emulation & Speed")
 
         Repeater {
             model: page.coreRows

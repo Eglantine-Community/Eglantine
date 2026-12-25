@@ -191,24 +191,3 @@ private:
     std::vector<ConfigurationShared::SettingRow*> compilation_rows;
     std::vector<ConfigurationShared::SettingRow*> cache_rows;
 };
-
-class ConfigureRam : public ConfigurationShared::QmlTab {
-    Q_OBJECT
-
-    Q_PROPERTY(QVariantList generalRows READ generalRows CONSTANT)
-
-public:
-    explicit ConfigureRam(const Core::System& system_, const ConfigurationShared::Builder& builder,
-                          QWidget* parent = nullptr);
-    ~ConfigureRam() override;
-
-    void ApplyConfiguration() override;
-    void SetConfiguration() override;
-
-    [[nodiscard]] QVariantList generalRows() const;
-
-private:
-    const Core::System& system;
-    std::vector<std::function<void(bool)>> apply_funcs;
-    std::vector<ConfigurationShared::SettingRow*> general_rows;
-};

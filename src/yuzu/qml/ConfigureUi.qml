@@ -52,23 +52,16 @@ SettingsPage {
 
     SettingsCard {
         spacing: 8
-        title: qsTr("General")
-
-        Text {
-            width: parent.width
-            text: qsTr("Note: Changing language will apply your configuration.")
-            color: theme.text
-            font.pixelSize: theme.fontSize
-            wrapMode: Text.WordWrap
-        }
+        title: qsTr("Appearance")
+        subtitle: qsTr("Changing the interface language applies your current configuration.")
 
         RowLayout {
             width: parent.width
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: 160
+                Layout.maximumWidth: 160
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Interface language:")
                 color: theme.text
@@ -91,8 +84,8 @@ SettingsPage {
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: 160
+                Layout.maximumWidth: 160
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Theme:")
                 color: theme.text
@@ -111,6 +104,16 @@ SettingsPage {
         }
 
         SettingsCheckBox {
+            visible: page.showCustomTitleBar
+            width: parent.width
+            text: qsTr("Use the custom window title bar")
+            toolTip: qsTr("Draws the title bar in the app theme instead of the system one.\nRequires a restart.")
+            tooltipHost: uiRoot
+            checked: page.customWindowDecoration
+            onToggled: page.customWindowDecoration = checked
+        }
+
+        SettingsCheckBox {
             width: parent.width
             text: qsTr("Show Session Timer in Status Bar")
             checked: page.showSessionTimer
@@ -120,41 +123,48 @@ SettingsPage {
 
     SettingsCard {
         spacing: 8
-        title: qsTr("Game List")
+        title: qsTr("Game Library")
 
-        SettingsCheckBox {
+        GridLayout {
             width: parent.width
-            text: qsTr("Show Add-Ons Column")
-            checked: page.showAddOns
-            onToggled: page.showAddOns = checked
-        }
+            columns: 2
+            columnSpacing: 16
+            rowSpacing: 4
 
-        SettingsCheckBox {
-            width: parent.width
-            text: qsTr("Show Size Column")
-            checked: page.showSize
-            onToggled: page.showSize = checked
-        }
+            SettingsCheckBox {
+                Layout.fillWidth: true
+                text: qsTr("Show Add-Ons Column")
+                checked: page.showAddOns
+                onToggled: page.showAddOns = checked
+            }
 
-        SettingsCheckBox {
-            width: parent.width
-            text: qsTr("Show File Types Column")
-            checked: page.showTypes
-            onToggled: page.showTypes = checked
-        }
+            SettingsCheckBox {
+                Layout.fillWidth: true
+                text: qsTr("Show Size Column")
+                checked: page.showSize
+                onToggled: page.showSize = checked
+            }
 
-        SettingsCheckBox {
-            width: parent.width
-            text: qsTr("Show Play Time Column")
-            checked: page.showPlayTime
-            onToggled: page.showPlayTime = checked
-        }
+            SettingsCheckBox {
+                Layout.fillWidth: true
+                text: qsTr("Show File Types Column")
+                checked: page.showTypes
+                onToggled: page.showTypes = checked
+            }
 
-        SettingsCheckBox {
-            width: parent.width
-            text: qsTr("Show Path Column")
-            checked: page.showPath
-            onToggled: page.showPath = checked
+            SettingsCheckBox {
+                Layout.fillWidth: true
+                text: qsTr("Show Play Time Column")
+                checked: page.showPlayTime
+                onToggled: page.showPlayTime = checked
+            }
+
+            SettingsCheckBox {
+                Layout.fillWidth: true
+                text: qsTr("Show Path Column")
+                checked: page.showPath
+                onToggled: page.showPath = checked
+            }
         }
 
         RowLayout {
@@ -162,8 +172,8 @@ SettingsPage {
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: 160
+                Layout.maximumWidth: 160
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Folder Icon Size:")
                 color: theme.text
@@ -186,8 +196,8 @@ SettingsPage {
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: 160
+                Layout.maximumWidth: 160
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Row 1 Text:")
                 color: theme.text
@@ -210,8 +220,8 @@ SettingsPage {
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: 160
+                Layout.maximumWidth: 160
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Row 2 Text:")
                 color: theme.text
@@ -228,19 +238,36 @@ SettingsPage {
                 }
             }
         }
+
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: theme.border
+        }
+
+        RowLayout {
+            width: parent.width
+            spacing: 8
+
+            SettingsCheckBox {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                text: qsTr("Cache Game List Metadata")
+                checked: page.cacheGameList
+                onToggled: page.cacheGameList = checked
+            }
+
+            SettingsButton {
+                text: qsTr("Reset Metadata Cache")
+                onClicked: page.resetMetadataCache()
+            }
+        }
     }
 
     SettingsCard {
         spacing: 8
         title: qsTr("Performance Overlay")
-
-        Text {
-            width: parent.width
-            text: qsTr("Items (checked items are drawn in this order; drag a row to reorder):")
-            color: theme.text
-            font.pixelSize: theme.fontSize
-            wrapMode: Text.WordWrap
-        }
+        subtitle: qsTr("Checked items are drawn in order. Drag the handle to reorder.")
 
         Rectangle {
             id: overlayListBox
@@ -401,8 +428,8 @@ SettingsPage {
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: 160
+                Layout.maximumWidth: 160
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Position:")
                 color: theme.text
@@ -437,8 +464,8 @@ SettingsPage {
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: 160
+                Layout.maximumWidth: 160
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Screenshots Path:")
                 color: theme.text
@@ -465,8 +492,8 @@ SettingsPage {
             spacing: 8
 
             Text {
-                Layout.preferredWidth: 150
-                Layout.maximumWidth: 150
+                Layout.preferredWidth: 160
+                Layout.maximumWidth: 160
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Resolution:")
                 color: theme.text

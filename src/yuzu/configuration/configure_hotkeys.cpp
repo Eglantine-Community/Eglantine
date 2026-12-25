@@ -148,6 +148,7 @@ void ConfigureHotkeys::Populate(const HotkeyRegistry& registry) {
     }
     group_objects_.clear();
     hotkey_groups_.clear();
+    ClearSearchItems();
 
     for (const auto& [group_key, group_actions] : registry.hotkey_groups) {
         const QString group_key_q = QString::fromStdString(group_key);
@@ -155,14 +156,17 @@ void ConfigureHotkeys::Populate(const HotkeyRegistry& registry) {
 
         for (const auto& [action_key, hotkey] : group_actions) {
             const QString action_key_q = QString::fromStdString(action_key);
-            auto* action = new HotkeyAction(
-                action_key_q, TranslateHotkeyKey(action_key_q),
-                hotkey.keyseq.toString(QKeySequence::NativeText),
-                QString::fromStdString(hotkey.controller_keyseq), group);
-            connect(action, &HotkeyAction::hotkeyChanged, this, &ConfigureHotkeys::UpdateColumnWidths);
+            const QString action_name = TranslateHotkeyKey(action_key_q);
+            const QString seq = hotkey.keyseq.toString(QKeySequence::NativeText);
+            const QString ctrl_seq = QString::fromStdString(hotkey.controller_keyseq);
+            auto* action = new HotkeyAction(action_key_q, action_name, seq, ctrl_seq, group);
+            connect(action, &HotkeyAction::hotkeyChanged, this,
+                    &ConfigureHotkeys::UpdateColumnWidths);
             connect(action, &HotkeyAction::controllerHotkeyChanged, this,
                     &ConfigureHotkeys::UpdateColumnWidths);
             group->appendAction(action);
+            AddSearchItem(action_name, tr("Hotkey Settings"),
+                          group->name() + QLatin1Char(' ') + seq + QLatin1Char(' ') + ctrl_seq);
         }
 
         group_objects_.push_back(group);

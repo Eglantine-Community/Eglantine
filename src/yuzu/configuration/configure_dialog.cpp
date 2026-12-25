@@ -94,7 +94,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
           std::make_unique<ConfigureGpu>(*performance_state, vk_device_records, this)},
       performance_shaders_tab{
           std::make_unique<ConfigureShaders>(system_, *builder, vk_device_records, this)},
-      performance_ram_tab{std::make_unique<ConfigureRam>(system_, *builder, this)},
       profile_tab{std::make_unique<ConfigureProfileManager>(system_, this)},
       system_tab{std::make_unique<ConfigureSystem>(system_, nullptr, *builder, this)},
       web_tab{std::make_unique<ConfigureWeb>(this)} {
@@ -146,7 +145,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     applied_settings = CaptureState();
 
     connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged);
-    connect(general_tab.get(), &ConfigureGeneral::ExternalContentDirsChanged, this,
+    connect(filesystem_tab.get(), &ConfigureFilesystem::ExternalContentDirsChanged, this,
             &ConfigureDialog::ExternalContentDirsChanged);
     connect(general_tab.get(), &ConfigureGeneral::OpenVersionManagerRequested, this, [this] {
         emit OpenVersionManagerRequested();
@@ -187,7 +186,6 @@ void ConfigureDialog::ApplyConfiguration() {
     frame_gen_tab->ApplyConfiguration();
     performance_state->Apply();
     performance_shaders_tab->ApplyConfiguration();
-    performance_ram_tab->ApplyConfiguration();
     audio_tab->ApplyConfiguration();
     debug_tab_tab->ApplyConfiguration();
     web_tab->ApplyConfiguration();
@@ -387,8 +385,6 @@ void ConfigureDialog::PopulateSelectionList() {
             return {performance_gpu_tab.get()};
         case SettingsPage::Shaders:
             return {performance_shaders_tab.get()};
-        case SettingsPage::Ram:
-            return {performance_ram_tab.get()};
         case SettingsPage::Audio:
             return {audio_tab.get()};
         case SettingsPage::Controls:

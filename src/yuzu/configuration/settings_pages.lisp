@@ -5,7 +5,7 @@
 (defcategory "System" :pages (system profiles network filesystem applets))
 (defcategory "CPU" :pages (cpu))
 (defcategory "Graphics" :pages (graphics graphics-advanced graphics-extensions frame-generation))
-(defcategory "Performance" :pages (gpu shaders ram))
+(defcategory "Performance" :pages (gpu shaders))
 (defcategory "Audio" :pages (audio))
 (defcategory "Controls" :pages (controls))
 

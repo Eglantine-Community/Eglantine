@@ -7,10 +7,11 @@ SettingsPage {
     spacing: 12
 
     SettingsCard {
-        title: qsTr("General")
+        visible: page.cpuRows.length > 0
+        title: qsTr("CPU")
 
         Repeater {
-            model: page.generalRows
+            model: page.cpuRows
             delegate: SettingRow {
                 required property var modelData
                 row: modelData
@@ -19,11 +20,11 @@ SettingsPage {
     }
 
     SettingsCard {
-        visible: page.showBackend
-        title: qsTr("CPU Backend")
+        visible: page.memoryRows.length > 0
+        title: qsTr("Clocks & Memory")
 
         Repeater {
-            model: page.backendRows
+            model: page.memoryRows
             delegate: SettingRow {
                 required property var modelData
                 row: modelData

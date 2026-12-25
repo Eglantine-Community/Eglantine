@@ -9,7 +9,10 @@
 #include "yuzu/util/qml_progress_dialog.h"
 
 #include <filesystem>
+#include <string>
+#include <vector>
 
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QUrl>
@@ -17,18 +20,39 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/settings.h"
-#include "qt_common/config/uisettings.h"
 #include "qt_common/qt_compat.h"
-#include "qt_common/util/game.h"
 
 ConfigureFilesystem::ConfigureFilesystem(QWidget* parent) : QmlTab(nullptr, parent) {
     setAccessibleName(tr("Filesystem"));
+    RegisterSearchItems();
     SetConfiguration();
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureFilesystem.qml")));
 }
 
 ConfigureFilesystem::~ConfigureFilesystem() = default;
+
+void ConfigureFilesystem::RegisterSearchItems() {
+    const QString storage = tr("Storage Directories");
+    AddSearchItem(tr("NAND Directory"), storage, tr("Emulated console NAND storage location"));
+    AddSearchItem(tr("SD Card Directory"), storage, tr("Emulated SD card directory"));
+    AddSearchItem(tr("Save Data Directory"), storage, tr("Save data path and migration"));
+
+    const QString external = tr("External Content");
+    AddSearchItem(tr("External Content Directories"), external,
+                  tr("Directories scanned for DLCs and updates without installing to NAND"));
+
+    const QString gamecard = tr("Gamecard");
+    AddSearchItem(tr("Gamecard Inserted"), gamecard);
+    AddSearchItem(tr("Gamecard Current Game"), gamecard);
+    AddSearchItem(tr("Gamecard Path"), gamecard);
+
+    const QString mods = tr("Mods & Dumps");
+    AddSearchItem(tr("Mod Load Root"), mods, tr("Directory where game mods and patches are loaded"));
+    AddSearchItem(tr("Dump Root"), mods, tr("Directory for dumped game files"));
+    AddSearchItem(tr("Dump Decompressed NSOs"), mods);
+    AddSearchItem(tr("Dump ExeFS"), mods);
+}
 
 void ConfigureFilesystem::SetConfiguration() {
     nand_path_ = QString::fromStdString(
@@ -47,7 +71,7 @@ void ConfigureFilesystem::SetConfiguration() {
     gamecard_current_game_ = Settings::values.gamecard_current_game.GetValue();
     dump_exefs_ = Settings::values.dump_exefs.GetValue();
     dump_nso_ = Settings::values.dump_nso.GetValue();
-    cache_game_list_ = UISettings::values.cache_game_list.GetValue();
+    UpdateExternalContentList();
 }
 
 void ConfigureFilesystem::ApplyConfiguration() {
@@ -63,10 +87,59 @@ void ConfigureFilesystem::ApplyConfiguration() {
 
     Settings::values.gamecard_inserted = gamecard_inserted_;
     Settings::values.gamecard_current_game = gamecard_current_game_;
+    Settings::values.gamecard_path = gamecard_path_.toStdString();
     Settings::values.dump_exefs = dump_exefs_;
     Settings::values.dump_nso = dump_nso_;
 
-    UISettings::values.cache_game_list = cache_game_list_;
+    std::vector<std::string> new_dirs;
+    new_dirs.reserve(static_cast<size_t>(external_directories_.size()));
+    for (const QString& dir : external_directories_) {
+        new_dirs.push_back(dir.toStdString());
+    }
+    if (new_dirs != Settings::values.external_content_dirs) {
+        Settings::values.external_content_dirs = std::move(new_dirs);
+        emit ExternalContentDirsChanged();
+    }
+}
+
+void ConfigureFilesystem::UpdateExternalContentList() {
+    QStringList dirs;
+    dirs.reserve(static_cast<qsizetype>(Settings::values.external_content_dirs.size()));
+    for (const auto& dir : Settings::values.external_content_dirs) {
+        dirs.push_back(QString::fromStdString(dir));
+    }
+    if (dirs == external_directories_) {
+        return;
+    }
+    external_directories_ = std::move(dirs);
+    emit externalDirectoriesChanged();
+}
+
+void ConfigureFilesystem::addExternalContentDirectory() {
+    const QString dir_path = QFileDialog::getExistingDirectory(
+        this, tr("Select External Content Directory..."), QString());
+    if (dir_path.isEmpty()) {
+        return;
+    }
+    QString normalized_path = QDir::toNativeSeparators(dir_path);
+    if (!normalized_path.endsWith(QDir::separator())) {
+        normalized_path.append(QDir::separator());
+    }
+    if (external_directories_.contains(normalized_path)) {
+        QmlMessageBox::information(this, tr("Directory Already Added"),
+                                   tr("This directory is already in the list."));
+        return;
+    }
+    external_directories_.append(normalized_path);
+    emit externalDirectoriesChanged();
+}
+
+void ConfigureFilesystem::removeExternalContentDirectory(int index) {
+    if (index < 0 || index >= external_directories_.size()) {
+        return;
+    }
+    external_directories_.removeAt(index);
+    emit externalDirectoriesChanged();
 }
 
 void ConfigureFilesystem::browseNand() {
@@ -91,10 +164,6 @@ void ConfigureFilesystem::browseDump() {
 
 void ConfigureFilesystem::browseLoad() {
     SetDirectory(DirectoryTarget::Load);
-}
-
-void ConfigureFilesystem::resetMetadataCache() {
-    QtCommon::Game::ResetMetadata();
 }
 
 void ConfigureFilesystem::SetDirectory(DirectoryTarget target) {
@@ -140,7 +209,7 @@ void ConfigureFilesystem::SetDirectory(DirectoryTarget target) {
         return;
     }
 
-    if (str.back() != QChar::fromLatin1('/')) {
+    if (target != DirectoryTarget::Gamecard && str.back() != QChar::fromLatin1('/')) {
         str.append(QChar::fromLatin1('/'));
     }
 
@@ -369,12 +438,4 @@ void ConfigureFilesystem::setDumpExefs(bool dump) {
     }
     dump_exefs_ = dump;
     emit dumpExefsChanged();
-}
-
-void ConfigureFilesystem::setCacheGameList(bool cache) {
-    if (cache_game_list_ == cache) {
-        return;
-    }
-    cache_game_list_ = cache;
-    emit cacheGameListChanged();
 }

@@ -37,7 +37,7 @@ ConfigureCpu::ConfigureCpu(const Core::System& system_,
                            std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
                            const ConfigurationShared::Builder& builder, QWidget* parent)
     : QmlTab(std::move(group), parent), system{system_} {
-    setAccessibleName(tr("CPU"));
+    setAccessibleName(tr("CPU & Memory"));
     Setup(builder);
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureCpu.qml")));
@@ -48,33 +48,34 @@ ConfigureCpu::~ConfigureCpu() = default;
 void ConfigureCpu::SetConfiguration() {}
 
 void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
-    std::vector<Settings::BasicSetting*> settings;
-    const auto push = [&](Settings::Category category) {
-        for (const auto setting : Settings::values.linkage.by_category[category]) {
-            settings.push_back(setting);
-        }
-    };
-
-    push(Settings::Category::Cpu);
-
-    std::vector<ConfigurationShared::SettingRow*> unsafe_hold;
-    for (const auto setting : settings) {
+    const auto add_row = [&](Settings::BasicSetting* setting,
+                             std::vector<ConfigurationShared::SettingRow*>& dest,
+                             const QString& group) {
         auto* row = builder.BuildRow(setting, apply_funcs, View());
         if (row == nullptr) {
-            continue;
+            return;
         }
         if (!row->Valid()) {
             row->deleteLater();
-            continue;
+            return;
         }
+        row->SetSearchGroup(group);
+        dest.push_back(row);
+    };
 
-        if (setting->Id() == Settings::values.cpu_backend.Id()) {
-            row->SetSearchGroup(tr("CPU Backend"));
-            backend_rows.push_back(row);
-        } else if (setting->Id() == Settings::values.prefer_3d_vcache.Id()) {
-            row->SetSearchGroup(tr("General"));
-            general_rows.push_back(row);
-        }
+    const QString cpu_group = tr("CPU");
+#if defined(HAS_NCE) || defined(HAS_SCARLETNX)
+    add_row(&Settings::values.cpu_backend, cpu_rows_, cpu_group);
+#endif
+    add_row(&Settings::values.prefer_3d_vcache, cpu_rows_, cpu_group);
+    add_row(&Settings::values.cpu_clock, cpu_rows_, cpu_group);
+
+    const QString memory_group = tr("Clocks & Memory");
+    add_row(&Settings::values.gpu_clock, memory_rows_, memory_group);
+    add_row(&Settings::values.memory_layout_mode, memory_rows_, memory_group);
+    for (auto* const setting :
+         Settings::values.linkage.by_category[Settings::Category::RendererMemory]) {
+        add_row(setting, memory_rows_, memory_group);
     }
 }
 
@@ -85,18 +86,10 @@ void ConfigureCpu::ApplyConfiguration() {
     }
 }
 
-QVariantList ConfigureCpu::backendRows() const {
-    return ToVariantList(backend_rows);
+QVariantList ConfigureCpu::cpuRows() const {
+    return ToVariantList(cpu_rows_);
 }
 
-QVariantList ConfigureCpu::generalRows() const {
-    return ToVariantList(general_rows);
-}
-
-bool ConfigureCpu::showBackend() const {
-#if defined(HAS_NCE) || defined(HAS_SCARLETNX)
-    return true;
-#else
-    return false;
-#endif
+QVariantList ConfigureCpu::memoryRows() const {
+    return ToVariantList(memory_rows_);
 }

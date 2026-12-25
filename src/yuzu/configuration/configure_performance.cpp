@@ -470,52 +470,10 @@ void VendorPage::selectNone() {
 
 }
 
-ConfigureRam::ConfigureRam(const Core::System& system_, const ConfigurationShared::Builder& builder,
-                           QWidget* parent)
-    : QmlTab(nullptr, parent), system{system_} {
-    setAccessibleName(tr("RAM"));
-    for (auto* const setting :
-         Settings::values.linkage.by_category[Settings::Category::RendererMemory]) {
-        auto* const row = builder.BuildRow(setting, apply_funcs, View());
-        if (row == nullptr) {
-            continue;
-        }
-        if (!row->Valid()) {
-            row->deleteLater();
-            continue;
-        }
-        row->SetSearchGroup(tr("General"));
-        general_rows.push_back(row);
-    }
-
-    Expose(QStringLiteral("page"), this);
-    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureRam.qml")));
-}
-
-ConfigureRam::~ConfigureRam() = default;
-
-QVariantList ConfigureRam::generalRows() const {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(general_rows.size()));
-    for (auto* row : general_rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
-}
-
-void ConfigureRam::ApplyConfiguration() {
-    const bool is_powered_on = system.IsPoweredOn();
-    for (const auto& func : apply_funcs) {
-        func(is_powered_on);
-    }
-}
-
-void ConfigureRam::SetConfiguration() {}
-
 ConfigureGpu::ConfigureGpu(Performance::State& state_,
                            const std::vector<VkDeviceInfo::Record>& records, QWidget* parent)
     : QmlTab(nullptr, parent), state(state_) {
-    setAccessibleName(tr("GPU"));
+    setAccessibleName(tr("GPU Tuning"));
     const Performance::Context context = Performance::MakeContext(records);
 
     constexpr std::array platforms{Performance::Platform::Nvidia, Performance::Platform::Amd,
@@ -554,6 +512,21 @@ ConfigureGpu::ConfigureGpu(Performance::State& state_,
             "Opens %1 in the default editor so flags without a control on this page can be added "
             "by hand. The file is created if it does not exist.")
             .arg(QString::fromStdString(Performance::State::SwitchFilePath().string()));
+
+    const QString group = tr("GPU Vendor");
+    AddSearchItem(tr("GPU Vendor Switches"), group,
+                  tr("Switch 2 performance flags written to nx2_switches.txt"));
+    std::set<std::string> seen_lines;
+    for (const Performance::Platform platform : platforms) {
+        for (const Performance::Feature& feature : Performance::FeaturesFor(platform)) {
+            const std::string line = Performance::Line(feature);
+            if (seen_lines.insert(line).second) {
+                AddSearchItem(TranslatePerformance(feature.title), group,
+                              QString::fromStdString(line) + QLatin1Char(' ') +
+                                  TranslatePerformance(feature.description));
+            }
+        }
+    }
 
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureGpu.qml")));

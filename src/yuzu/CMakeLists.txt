@@ -93,7 +93,6 @@ add_executable(yuzu
     qml/ConfigureInputPlayer.qml
     qml/ConfigureNetwork.qml
     qml/ConfigureProfileManager.qml
-    qml/ConfigureRam.qml
     qml/ConfigureShaders.qml
     qml/ConfigureSystem.qml
     qml/ConfigureUi.qml
