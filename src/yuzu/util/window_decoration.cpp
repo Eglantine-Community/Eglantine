@@ -320,6 +320,10 @@ bool WindowDecoration::eventFilter(QObject* watched, QEvent* event) {
         }
         break;
     case QEvent::Resize:
+        if (widget != nullptr && !widget->isVisible() && CanDecorate(widget)) {
+            widget->setAttribute(Qt::WA_PendingResizeEvent);
+            return true;
+        }
         if (widget != nullptr && widget->property(DecorationProperty).toBool()) {
             UpdateTitleBarGeometry(widget);
         }
