@@ -449,6 +449,23 @@ TEST_CASE("HashProgramStage depends on code and the hashed control bytes only", 
     }
 }
 
+TEST_CASE("NVN early fragment tests follow fragment control and distinguish cached programs",
+          "[nvn][shaders][shader-refresh]") {
+    using namespace Vulkan::Nvn;
+    std::vector<u8> control(VC::MinimumControlBytes, 0);
+    const auto code = PatternBytes(0x100, 9);
+    control[0x56] = STAGE_FRAGMENT;
+    const u64 late = HashOf(control, code);
+    CHECK_FALSE(ForceEarlyFragmentTests(STAGE_FRAGMENT, control));
+    control[0x5b] = 1;
+    CHECK(ForceEarlyFragmentTests(STAGE_FRAGMENT, control));
+    CHECK(HashOf(control, code) != late);
+    CHECK_FALSE(ForceEarlyFragmentTests(STAGE_VERTEX, control));
+    CHECK_FALSE(ForceEarlyFragmentTests(STAGE_COMPUTE, control));
+    control.resize(0x5b);
+    CHECK_FALSE(ForceEarlyFragmentTests(STAGE_FRAGMENT, control));
+}
+
 TEST_CASE("Shader cache identity includes the compute driver bank layout",
           "[nvn][shader-refresh]") {
     std::vector<u8> control(VC::ComputeControlBytes, 0);
