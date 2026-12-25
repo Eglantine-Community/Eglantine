@@ -6,29 +6,24 @@
 namespace Shader::Ampere {
 
 void TranslatorVisitor::VOTE(const Instruction& insn) {
-    const bool is_uniform = insn.Bits(0, 12) == 0x886;
-    const u32 dest = insn.Bits(16, 8);
-    const u32 pred_target = insn.Bits(81, 3);
+    const bool is_uniform = Sm86::InfoOf(insn).is_uniform;
+    const u32 dest = Sm86::Rd(insn);
+    const u32 pred_target = Sm86::PredD(insn);
     const u32 mode = insn.Bits(72, 2);
-    const IR::U1 pred = P(insn.Bits(87, 4));
+    const IR::U1 pred = P(Sm86::PredS(insn));
 
     const IR::U1 vote_res = mode == 0U   ? ir.VoteAll(pred)
                             : mode == 1U ? ir.VoteAny(pred)
                                          : ir.VoteEqual(pred);
     const IR::U32 ballot = ir.SubgroupBallot(pred);
-    if (is_uniform) {
-        SetUP(pred_target, vote_res);
-        UR(dest, ballot);
-    } else {
-        SetP(pred_target, vote_res);
-        R(dest, ballot);
-    }
+    SetPred(is_uniform, pred_target, vote_res);
+    SetReg(is_uniform, dest, ballot);
 }
 
 void TranslatorVisitor::R2UR(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
-    const u32 guard = insn.Bits(12, 4);
-    const u32 pred_dest = insn.Bits(81, 3);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 guard = Sm86::GuardPred(insn);
+    const u32 pred_dest = Sm86::PredD(insn);
     if (guard == 15U || (dest == 63U && pred_dest == 7U)) {
         return;
     }
@@ -43,7 +38,7 @@ void TranslatorVisitor::R2UR(const Instruction& insn) {
         return;
     }
     const IR::U32 broadcast =
-        ir.ShuffleIndex(R(insn.Bits(24, 8)), first_lane, ir.Imm32(31U), ir.Imm32(0U));
+        ir.ShuffleIndex(R(Sm86::Ra(insn)), first_lane, ir.Imm32(31U), ir.Imm32(0U));
     if (guard == 7U) {
         UR(dest, broadcast);
     } else {
@@ -52,15 +47,15 @@ void TranslatorVisitor::R2UR(const Instruction& insn) {
 }
 
 void TranslatorVisitor::REDUX(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     if (dest == 63U) {
         return;
     }
-    const IR::U32 src = R(insn.Bits(24, 8));
+    const IR::U32 src = R(Sm86::Ra(insn));
     const u32 mode = insn.words[2] & ~0x200U;
     const bool is_max = mode == 0x14000U;
     const bool is_min = mode == 0x10000U;
-    const bool is_signed = insn.Bits(73, 1) != 0;
+    const bool is_signed = insn.Bits(73, 1) != 0U;
     const bool is_or = insn.words[2] == 0x4000U;
     const bool is_xor = insn.words[2] == 0x8000U;
 

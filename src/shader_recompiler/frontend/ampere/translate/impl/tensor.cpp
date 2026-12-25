@@ -34,8 +34,8 @@ namespace {
 }
 
 void TranslatorVisitor::MOVM(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
-    const IR::U32 src = R(insn.Bits(24, 8));
+    const u32 dest = Sm86::Rd(insn);
+    const IR::U32 src = R(Sm86::Ra(insn));
     const IR::U32 lane = ir.LaneId();
 
     const IR::U32 base_lane = ir.IAdd(
@@ -52,16 +52,16 @@ void TranslatorVisitor::MOVM(const Instruction& insn) {
 }
 
 void TranslatorVisitor::LDSM(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const u32 count = 1U << insn.Bits(72, 2);
     const bool transpose = insn.Bits(78, 1) != 0U;
-    const bool uniform_offset = insn.Bits(91, 1) != 0U;
-    const u32 ra = insn.Bits(24, 8);
+    const bool uniform_offset = Sm86::CbufCx(insn) != 0U;
+    const u32 ra = Sm86::Ra(insn);
     const s32 signed_off = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
 
     IR::U32 row_addr = R(ra);
     if (uniform_offset) {
-        const u32 ureg = insn.Bits(32, 8);
+        const u32 ureg = Sm86::Rb(insn);
         if (ureg != 63U) {
             row_addr = ir.IAdd(row_addr, UR(ureg));
         }
@@ -108,10 +108,10 @@ void TranslatorVisitor::HMMA(const Instruction& insn) {
     if (!mode) {
         throw NotImplementedException("HMMA encountered without EDEN_NX2_TENSOR enabled");
     }
-    const u32 dest = insn.Bits(16, 8);
-    const u32 a = insn.Bits(24, 8);
-    const u32 b = insn.Bits(32, 8);
-    const u32 c = insn.Bits(64, 8);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 a = Sm86::Ra(insn);
+    const u32 b = Sm86::Rb(insn);
+    const u32 c = Sm86::Rc(insn);
     const u32 depth = insn.Bits(75, 1) ? 16U : 8U;
     const bool fp32_accumulator = insn.Bits(76, 1) != 0;
     const bool short_depth = depth == 8U;
@@ -133,7 +133,7 @@ void TranslatorVisitor::HMMA(const Instruction& insn) {
     const IR::U32 c0 = c == 255U ? ir.Imm32(0U) : R(c);
     const IR::U32 c1 = c == 255U ? ir.Imm32(0U) : R(c + 1U);
 
-    if (!fp32_accumulator && *mode == "compact" && insn.Bits(12, 4) == 7U) {
+    if (!fp32_accumulator && *mode == "compact" && Sm86::GuardPred(insn) == 7U) {
         const IR::Value result =
             ir.TensorMulAdd(ir.CompositeConstruct(a0, a1, a2, a3), ir.CompositeConstruct(b0, b1),
                             ir.CompositeConstruct(c0, c1), depth);

@@ -106,9 +106,9 @@ void TranslatorVisitor::SetUP(u32 idx, const IR::U1& value) {
 }
 
 IR::U1 TranslatorVisitor::EvalGuard(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 pred_bits = insn.Bits(12, 4);
-    return UsesUniformGuardPredicate(opcode) ? UP(pred_bits) : P(pred_bits);
+    const u32 opcode = Sm86::OpcodeBits(insn);
+    const u32 pred_bits = Sm86::GuardPred(insn);
+    return Pred(UsesUniformGuardPredicate(opcode), pred_bits);
 }
 
 u32 TranslatorVisitor::CbufBank(const Instruction& insn) const noexcept {
@@ -139,43 +139,45 @@ IR::U32 TranslatorVisitor::MeshDriverOffset(u32 bank, u32 offset) {
 IR::U32 TranslatorVisitor::ReadCbuf32(const Instruction& insn) {
     const u32 bank = CbufBank(insn);
     const u32 offset = ConstantOffset(insn);
-    if (insn.Bits(91, 1) || bank >= 18U || (offset % 4U) != 0U) {
+    if (Sm86::CbufCx(insn) || bank >= 18U || (offset % 4U) != 0U) {
         throw RuntimeError("Invalid native constant buffer address");
     }
     return ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
 }
 
 IR::U32 TranslatorVisitor::AluSourceU32(const Instruction& insn, u32 which) {
+    const Sm86::OpcodeInfo& info = Sm86::InfoOf(insn);
     if (which == 0U) {
-        return R(insn.Bits(24, 8));
+        return Reg(info.is_uniform, Sm86::Ra(insn));
     }
-    const u32 form = insn.Bits(9, 3);
-    if (form < 1U || form > 7U) {
-        throw RuntimeError("Invalid native ALU source form {}", form);
+    const Sm86::AluForm form = info.form != Sm86::AluForm::None
+                                   ? info.form
+                                   : static_cast<Sm86::AluForm>(Sm86::AluFormBits(insn));
+    if (form == Sm86::AluForm::None) {
+        throw RuntimeError("Invalid native ALU source form {}", Sm86::AluFormBits(insn));
     }
-    const bool wide = which == 1U ? (form == 4U || form == 5U || form == 6U)
-                                  : (form == 2U || form == 3U || form == 7U);
+    const bool wide = which == 1U ? Sm86::IsWideBForm(form) : Sm86::IsWideCForm(form);
     if (wide) {
-        if (form == 6U || form == 7U) {
-            const u32 reg = insn.Bits(32, 8);
+        if (form == Sm86::AluForm::UR || form == Sm86::AluForm::RU) {
+            const u32 reg = Sm86::Rb(insn);
             if (reg > 63U) {
                 throw RuntimeError("Invalid native uniform source register UR{}", reg);
             }
             return UR(reg);
         }
-        if (form == 4U || form == 2U) {
-            return ir.Imm32(insn.words[1]);
+        if (form == Sm86::AluForm::IR || form == Sm86::AluForm::RI) {
+            return ir.Imm32(Sm86::Imm32(insn));
         }
         return ReadCbuf32(insn);
     }
-    const bool upper = which == 1U ? (form == 2U || form == 3U || form == 7U) : true;
-    return R(insn.Bits(upper ? 64U : 32U, 8));
+    const bool upper = which == 1U ? Sm86::IsWideCForm(form) : true;
+    return Reg(info.is_uniform, upper ? Sm86::Rc(insn) : Sm86::Rb(insn));
 }
 
 IR::F32 TranslatorVisitor::ReadCbufF32(const Instruction& insn) {
     const u32 bank = CbufBank(insn);
     const u32 offset = ConstantOffset(insn);
-    if (insn.Bits(91, 1) || bank >= 18U || (offset % 4U) != 0U) {
+    if (Sm86::CbufCx(insn) || bank >= 18U || (offset % 4U) != 0U) {
         throw RuntimeError("Invalid native constant buffer address");
     }
     return ir.GetFloatCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
@@ -183,38 +185,34 @@ IR::F32 TranslatorVisitor::ReadCbufF32(const Instruction& insn) {
 
 IR::F32 TranslatorVisitor::AluSourceF32(const Instruction& insn, u32 which) {
     if (which == 0U) {
-        const u32 reg = insn.Bits(24, 8);
-        const bool abs = insn.Bits(73, 1) != 0U;
-        const bool neg = insn.Bits(72, 1) != 0U;
-        return ir.FPAbsNeg(F(reg), abs, neg);
+        return ir.FPAbsNeg(F(Sm86::Ra(insn)), Sm86::AAbs(insn) != 0U, Sm86::ANeg(insn) != 0U);
     }
-    const u32 form = insn.Bits(9, 3);
-    if (form < 1U || form > 7U) {
-        throw RuntimeError("Invalid native ALU source form {}", form);
+    const Sm86::AluForm form = Sm86::InfoOf(insn).form != Sm86::AluForm::None
+                                   ? Sm86::InfoOf(insn).form
+                                   : static_cast<Sm86::AluForm>(Sm86::AluFormBits(insn));
+    if (form == Sm86::AluForm::None) {
+        throw RuntimeError("Invalid native ALU source form {}", Sm86::AluFormBits(insn));
     }
-    const bool wide = which == 1U ? (form == 4U || form == 5U || form == 6U)
-                                  : (form == 2U || form == 3U || form == 7U);
+    const bool wide = which == 1U ? Sm86::IsWideBForm(form) : Sm86::IsWideCForm(form);
     if (wide) {
-        if (form == 6U || form == 7U) {
-            const u32 reg = insn.Bits(32, 8);
+        if (form == Sm86::AluForm::UR || form == Sm86::AluForm::RU) {
+            const u32 reg = Sm86::Rb(insn);
             if (reg > 63U) {
                 throw RuntimeError("Invalid native uniform source register UR{}", reg);
             }
-            const bool abs = insn.Bits(62, 1) != 0U;
-            const bool neg = insn.Bits(63, 1) != 0U;
-            return ir.FPAbsNeg(ir.BitCast<IR::F32>(UR(reg)), abs, neg);
+            return ir.FPAbsNeg(ir.BitCast<IR::F32>(UR(reg)), Sm86::Slot1Abs(insn) != 0U,
+                               Sm86::Slot1Neg(insn) != 0U);
         }
-        if (form == 4U || form == 2U) {
-            return ir.Imm32(std::bit_cast<f32>(insn.words[1]));
+        if (form == Sm86::AluForm::IR || form == Sm86::AluForm::RI) {
+            return ir.Imm32(std::bit_cast<f32>(Sm86::Imm32(insn)));
         }
-        const bool abs = insn.Bits(62, 1) != 0U;
-        const bool neg = insn.Bits(63, 1) != 0U;
-        return ir.FPAbsNeg(ReadCbufF32(insn), abs, neg);
+        return ir.FPAbsNeg(ReadCbufF32(insn), Sm86::Slot1Abs(insn) != 0U,
+                           Sm86::Slot1Neg(insn) != 0U);
     }
-    const bool upper = which == 1U ? (form == 2U || form == 3U || form == 7U) : true;
-    const u32 reg = insn.Bits(upper ? 64U : 32U, 8);
-    const bool abs = insn.Bits(upper ? 74U : 62U, 1) != 0U;
-    const bool neg = insn.Bits(upper ? 75U : 63U, 1) != 0U;
+    const bool upper = which == 1U ? Sm86::IsWideCForm(form) : true;
+    const u32 reg = upper ? Sm86::Rc(insn) : Sm86::Rb(insn);
+    const bool abs = (upper ? Sm86::Slot2Abs(insn) : Sm86::Slot1Abs(insn)) != 0U;
+    const bool neg = (upper ? Sm86::Slot2Neg(insn) : Sm86::Slot1Neg(insn)) != 0U;
     return ir.FPAbsNeg(F(reg), abs, neg);
 }
 
@@ -235,25 +233,25 @@ void TranslatorVisitor::D(u32 reg, const IR::F64& value) {
 
 IR::F64 TranslatorVisitor::AluSourceF64(const Instruction& insn, u32 which) {
     if (which == 0U) {
-        return IR::F64{ir.FPAbsNeg(D(insn.Bits(24, 8)), insn.Bits(73, 1) != 0U,
-                                   insn.Bits(72, 1) != 0U)};
+        return IR::F64{
+            ir.FPAbsNeg(D(Sm86::Ra(insn)), Sm86::AAbs(insn) != 0U, Sm86::ANeg(insn) != 0U)};
     }
-    const u32 form = insn.Bits(9, 3);
-    if (form != 1U && form != 3U && form != 5U) {
-        throw RuntimeError("Invalid native double source form {}", form);
+    const Sm86::AluForm form = Sm86::InfoOf(insn).form;
+    if (form != Sm86::AluForm::RR && form != Sm86::AluForm::RC && form != Sm86::AluForm::CR) {
+        throw RuntimeError("Invalid native double source form {}", Sm86::AluFormBits(insn));
     }
-    if (form == (which == 1U ? 5U : 3U)) {
+    if (form == (which == 1U ? Sm86::AluForm::CR : Sm86::AluForm::RC)) {
         const u32 bank = CbufBank(insn);
         const u32 offset = ConstantOffset(insn);
         const IR::U32 low = ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
         const IR::U32 high = ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset + 4U));
         return IR::F64{ir.FPAbsNeg(ir.PackDouble2x32(ir.CompositeConstruct(low, high)),
-                                   insn.Bits(62, 1) != 0U, insn.Bits(63, 1) != 0U)};
+                                   Sm86::Slot1Abs(insn) != 0U, Sm86::Slot1Neg(insn) != 0U)};
     }
-    const bool upper = which == 2U || form == 3U;
-    return IR::F64{ir.FPAbsNeg(D(insn.Bits(upper ? 64U : 32U, 8)),
-                               insn.Bits(upper ? 74U : 62U, 1) != 0U,
-                               insn.Bits(upper ? 75U : 63U, 1) != 0U)};
+    const bool upper = which == 2U || form == Sm86::AluForm::RC;
+    return IR::F64{ir.FPAbsNeg(D(upper ? Sm86::Rc(insn) : Sm86::Rb(insn)),
+                               (upper ? Sm86::Slot2Abs(insn) : Sm86::Slot1Abs(insn)) != 0U,
+                               (upper ? Sm86::Slot2Neg(insn) : Sm86::Slot1Neg(insn)) != 0U)};
 }
 
 IR::Value TranslatorVisitor::TextureDescriptorHandle(u32 binding, u32 word_offset) {

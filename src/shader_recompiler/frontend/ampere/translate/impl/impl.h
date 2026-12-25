@@ -151,6 +151,19 @@ public:
     void SetP(u32 idx, const IR::U1& value);
     void SetUP(u32 idx, const IR::U1& value);
 
+    [[nodiscard]] IR::U32 Reg(bool is_uniform, u32 reg) {
+        return is_uniform ? UR(reg) : R(reg);
+    }
+    void SetReg(bool is_uniform, u32 reg, const IR::U32& value) {
+        is_uniform ? UR(reg, value) : R(reg, value);
+    }
+    [[nodiscard]] IR::U1 Pred(bool is_uniform, u32 pred4) {
+        return is_uniform ? UP(pred4) : P(pred4);
+    }
+    void SetPred(bool is_uniform, u32 idx, const IR::U1& value) {
+        is_uniform ? SetUP(idx, value) : SetP(idx, value);
+    }
+
 private:
     [[nodiscard]] constexpr IR::Reg Gpr(u32 reg) const noexcept {
         return reg == 255U ? IR::Reg::RZ : static_cast<IR::Reg>(reg);

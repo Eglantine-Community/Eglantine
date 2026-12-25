@@ -95,49 +95,41 @@ void EmitConstantLoad(IR::IREmitter& ir, const IR::U32& cbuf_idx, const IR::U32&
 }
 
 void TranslatorVisitor::MOV(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
+    const Sm86::OpcodeInfo& info = Sm86::InfoOf(insn);
+    const u32 dest = Sm86::Rd(insn);
     const u32 lane_mask = insn.Bits(72, 4);
-    if (opcode == 0x202 && std::popcount(lane_mask) == 1 && !insn.Bits(76, 16) &&
-        !insn.Bits(40, 24)) {
+    if (info.opcode == Sm86::Opcode::MOV_RR && std::popcount(lane_mask) == 1 &&
+        !insn.Bits(76, 16) && !insn.Bits(40, 24)) {
         const u32 target_lane = static_cast<u32>(std::countr_zero(lane_mask));
         const IR::U1 match{
             ir.IEqual(ir.BitwiseAnd(ir.LaneId(), ir.Imm32(3U)), ir.Imm32(target_lane))};
-        const IR::U32 src{R(insn.Bits(32, 8))};
+        const IR::U32 src{R(Sm86::Rb(insn))};
         R(dest, IR::U32{ir.Select(match, src, R(dest))});
         return;
     }
-    if (opcode == 0x802) {
-        R(dest, ir.Imm32(insn.words[1]));
-    } else if (opcode == 0xc02) {
-        R(dest, UR(insn.words[1]));
-    } else if (opcode == 0x202) {
-        R(dest, R(insn.Bits(32, 8)));
-    } else {
-        R(dest, ReadCbuf32(insn));
-    }
+    R(dest, AluSourceU32(insn, 1U));
 }
 
 void TranslatorVisitor::UMOV(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
-    if (opcode == 0x882) {
-        UR(dest, ir.Imm32(insn.words[1]));
+    const Sm86::OpcodeInfo& info = Sm86::InfoOf(insn);
+    const u32 dest = Sm86::Rd(insn);
+    if (info.has_imm) {
+        UR(dest, ir.Imm32(Sm86::Imm32(insn)));
     } else {
-        UR(dest, UR(insn.words[1]));
+        UR(dest, UR(Sm86::Imm32(insn)));
     }
 }
 
 void TranslatorVisitor::LDC(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const u32 width = insn.Bits(73, 3);
     const u32 mode = insn.Bits(78, 2);
     const u32 bank = CbufBank(insn);
     const IR::U32 imm_bank{ir.Imm32(bank)};
     const IR::U32 address{
-        insn.Bits(24, 8) == 255U && mode == 0U
+        Sm86::Ra(insn) == 255U && mode == 0U
             ? MeshDriverOffset(bank, ConstantOffset(insn))
-            : IR::U32{ir.IAdd(R(insn.Bits(24, 8)), ir.Imm32(IndexedConstantOffset(insn)))}};
+            : IR::U32{ir.IAdd(R(Sm86::Ra(insn)), ir.Imm32(IndexedConstantOffset(insn)))}};
 
     IR::U32 index{imm_bank};
     IR::U32 offset{address};
@@ -151,14 +143,13 @@ void TranslatorVisitor::LDC(const Instruction& insn) {
 }
 
 void TranslatorVisitor::ULDC(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const u32 width = insn.Bits(73, 3);
     const u32 bank = CbufBank(insn);
     const IR::U32 index{ir.Imm32(bank)};
     const IR::U32 offset{
-        opcode == 0xabb && insn.Bits(24, 8) != 63U
-            ? IR::U32{ir.IAdd(UR(insn.Bits(24, 8)), ir.Imm32(IndexedConstantOffset(insn)))}
+        Sm86::OpcodeOf(insn) == Sm86::Opcode::ULDC_IDX && Sm86::Ra(insn) != 63U
+            ? IR::U32{ir.IAdd(UR(Sm86::Ra(insn)), ir.Imm32(IndexedConstantOffset(insn)))}
             : MeshDriverOffset(bank, ConstantOffset(insn))};
     EmitConstantLoad(ir, index, offset, width, [&](u32 component, const IR::U32& value) {
         UR(dest + component, value);
@@ -166,22 +157,22 @@ void TranslatorVisitor::ULDC(const Instruction& insn) {
 }
 
 void TranslatorVisitor::S2R(const Instruction& insn) {
-    R(insn.Bits(16, 8), ReadSpecialRegister(ir, insn.Bits(72, 8)));
+    R(Sm86::Rd(insn), ReadSpecialRegister(ir, Sm86::SpecialReg(insn)));
 }
 
 void TranslatorVisitor::S2UR(const Instruction& insn) {
-    UR(insn.Bits(16, 8), ReadSpecialRegister(ir, insn.Bits(72, 8)));
+    UR(Sm86::Rd(insn), ReadSpecialRegister(ir, Sm86::SpecialReg(insn)));
 }
 
 void TranslatorVisitor::CS2R(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const IR::U32 zero{ir.Imm32(0U)};
     R(dest, zero);
     R(dest + 1U, zero);
 }
 
 void TranslatorVisitor::LEPC(const Instruction& insn, u32 index) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     if (dest == 255U) {
         return;
     }

@@ -51,7 +51,7 @@ namespace {
 }
 
 void TranslatorVisitor::FFMA(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const IR::F32 a = AluSourceF32(insn, 0U);
     const IR::F32 b = AluSourceF32(insn, 1U);
     const IR::F32 c = AluSourceF32(insn, 2U);
@@ -66,7 +66,7 @@ void TranslatorVisitor::FFMA(const Instruction& insn) {
 }
 
 void TranslatorVisitor::FMUL(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const u32 scale = insn.Bits(84, 3);
     IR::F32 a = AluSourceF32(insn, 0U);
     const IR::F32 b = AluSourceF32(insn, 1U);
@@ -88,9 +88,8 @@ void TranslatorVisitor::FMUL(const Instruction& insn) {
 }
 
 void TranslatorVisitor::FADD(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
-    const u32 form = insn.Bits(9, 3);
-    const u32 b_which = (form == 2U || form == 3U || form == 7U) ? 2U : 1U;
+    const u32 dest = Sm86::Rd(insn);
+    const u32 b_which = Sm86::IsWideCForm(Sm86::InfoOf(insn).form) ? 2U : 1U;
     const IR::F32 a = AluSourceF32(insn, 0U);
     const IR::F32 b = AluSourceF32(insn, b_which);
     const IR::FpControl control =
@@ -105,24 +104,24 @@ void TranslatorVisitor::FADD(const Instruction& insn) {
 
 void TranslatorVisitor::DADD(const Instruction& insn) {
     const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
-    D(insn.Bits(16, 8),
+    D(Sm86::Rd(insn),
       IR::F64{ir.FPAdd(AluSourceF64(insn, 0U), AluSourceF64(insn, 2U), control)});
 }
 
 void TranslatorVisitor::DMUL(const Instruction& insn) {
     const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
-    D(insn.Bits(16, 8),
+    D(Sm86::Rd(insn),
       IR::F64{ir.FPMul(AluSourceF64(insn, 0U), AluSourceF64(insn, 1U), control)});
 }
 
 void TranslatorVisitor::DFMA(const Instruction& insn) {
     const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
-    D(insn.Bits(16, 8), IR::F64{ir.FPFma(AluSourceF64(insn, 0U), AluSourceF64(insn, 1U),
-                                         AluSourceF64(insn, 2U), control)});
+    D(Sm86::Rd(insn), IR::F64{ir.FPFma(AluSourceF64(insn, 0U), AluSourceF64(insn, 1U),
+                                       AluSourceF64(insn, 2U), control)});
 }
 
 void TranslatorVisitor::FMNMX(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const IR::F32 a = AluSourceF32(insn, 0U);
     const IR::F32 b = AluSourceF32(insn, 1U);
     const IR::FpControl control{
@@ -131,7 +130,7 @@ void TranslatorVisitor::FMNMX(const Instruction& insn) {
         .fmz_mode = insn.Bits(80, 1) != 0U ? IR::FmzMode::FTZ : IR::FmzMode::None,
     };
 
-    const u32 pred_bits = insn.Bits(87, 4);
+    const u32 pred_bits = Sm86::PredS(insn);
     IR::F32 result;
     if (pred_bits == 7U) {
         result = ir.FPMin(a, b, control);
@@ -150,7 +149,7 @@ void TranslatorVisitor::FMNMX(const Instruction& insn) {
 }
 
 void TranslatorVisitor::MUFU(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const u32 op = insn.Bits(74, 6);
     const bool is_fp16 = insn.Bits(73, 1) != 0U;
 
@@ -158,10 +157,11 @@ void TranslatorVisitor::MUFU(const Instruction& insn) {
         if (!is_fp16) {
             return AluSourceF32(insn, 1U);
         }
-        const IR::Value unpacked = ir.UnpackFloat2x16(R(insn.Bits(32, 8)));
+        const IR::Value unpacked = ir.UnpackFloat2x16(R(Sm86::Rb(insn)));
         const IR::F16 half{ir.CompositeExtract(unpacked, insn.Bits(60, 1))};
         const IR::F32 promoted{ir.FPConvert(32, half)};
-        return IR::F32{ir.FPAbsNeg(promoted, insn.Bits(62, 1) != 0U, insn.Bits(63, 1) != 0U)};
+        return IR::F32{
+            ir.FPAbsNeg(promoted, Sm86::Slot1Abs(insn) != 0U, Sm86::Slot1Neg(insn) != 0U)};
     }();
 
     if (op == 0U || op == 1U) {
@@ -207,15 +207,14 @@ void TranslatorVisitor::MUFU(const Instruction& insn) {
 }
 
 void TranslatorVisitor::IPA(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
-    const u32 attr_index_raw = insn.Bits(64, 8);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 attr_index_raw = Sm86::Rc(insn);
     const auto attribute = static_cast<IR::Attribute>(attr_index_raw);
-    const bool is_indexed = opcode == 0x526U && insn.Bits(24, 8) != 63U;
+    const bool is_indexed = Sm86::OpcodeOf(insn) == Sm86::Opcode::IPA_U && Sm86::Ra(insn) != 63U;
 
     IR::F32 value =
         is_indexed
-            ? ir.GetAttributeIndexed(ir.IAdd(UR(insn.Bits(24, 8)), ir.Imm32(attr_index_raw * 4U)))
+            ? ir.GetAttributeIndexed(ir.IAdd(UR(Sm86::Ra(insn)), ir.Imm32(attr_index_raw * 4U)))
             : ir.GetAttribute(attribute);
 
     const bool is_legacy = IR::IsLegacyAttribute(attribute);
@@ -244,15 +243,15 @@ void TranslatorVisitor::IPA(const Instruction& insn) {
 }
 
 void TranslatorVisitor::FSEL(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const IR::F32 a = AluSourceF32(insn, 0U);
     const IR::F32 b = AluSourceF32(insn, 1U);
-    const IR::U1 cond = P(insn.Bits(87, 4));
+    const IR::U1 cond = P(Sm86::PredS(insn));
     F(dest, IR::F32{ir.Select(cond, a, b)});
 }
 
 void TranslatorVisitor::FSET(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const IR::F32 a = AluSourceF32(insn, 0U);
     const IR::F32 b = AluSourceF32(insn, 1U);
     const IR::FpControl control{
@@ -264,7 +263,8 @@ void TranslatorVisitor::FSET(const Instruction& insn) {
     const auto compare_op = static_cast<Maxwell::FPCompareOp>(insn.Bits(76, 4));
     const auto combine = static_cast<Maxwell::BooleanOp>(insn.Bits(74, 2));
     const IR::U1 cmp_result = Maxwell::FloatingPointCompare(ir, a, b, compare_op, control);
-    const IR::U1 combined = Maxwell::PredicateCombine(ir, cmp_result, P(insn.Bits(87, 4)), combine);
+    const IR::U1 combined =
+        Maxwell::PredicateCombine(ir, cmp_result, P(Sm86::PredS(insn)), combine);
 
     R(dest, IR::U32{ir.Select(combined, ir.Imm32(0x3f800000U), ir.Imm32(0U))});
 }
@@ -281,12 +281,12 @@ void TranslatorVisitor::FSETP(const Instruction& insn) {
     const auto compare_op = static_cast<Maxwell::FPCompareOp>(insn.Bits(76, 4));
     const auto combine = static_cast<Maxwell::BooleanOp>(insn.Bits(74, 2));
     const IR::U1 cmp_result = Maxwell::FloatingPointCompare(ir, a, b, compare_op, control);
-    const IR::U1 accum = P(insn.Bits(87, 4));
+    const IR::U1 accum = P(Sm86::PredS(insn));
 
     const IR::U1 res_a = Maxwell::PredicateCombine(ir, cmp_result, accum, combine);
     const IR::U1 res_b = Maxwell::PredicateCombine(ir, ir.LogicalNot(cmp_result), accum, combine);
-    SetP(insn.Bits(81, 3), res_a);
-    SetP(insn.Bits(84, 3), res_b);
+    SetP(Sm86::PredD(insn), res_a);
+    SetP(Sm86::PredDN(insn), res_b);
 }
 
 }

@@ -42,76 +42,57 @@ namespace {
 }
 
 void TranslatorVisitor::LOP3(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool is_uniform = opcode == 0x292 || opcode == 0x892;
-    const u32 dest = insn.Bits(16, 8);
+    const Sm86::OpcodeInfo& info = Sm86::InfoOf(insn);
+    const bool is_uniform = info.is_uniform;
+    const u32 dest = Sm86::Rd(insn);
     const u32 lut = insn.Bits(72, 8);
-    const u32 pred_target = insn.Bits(81, 3);
+    const u32 pred_target = Sm86::PredD(insn);
 
-    const IR::U32 a = is_uniform ? UR(insn.Bits(24, 8)) : R(insn.Bits(24, 8));
-    const IR::U32 c = is_uniform ? UR(insn.Bits(64, 8)) : R(insn.Bits(64, 8));
-    IR::U32 b;
-    if (opcode == 0x812 || opcode == 0x892) {
-        b = ir.Imm32(insn.words[1]);
-    } else if (opcode == 0x292) {
-        b = UR(insn.Bits(32, 8));
-    } else {
-        b = AluSourceU32(insn, 1);
-    }
+    const IR::U32 a = AluSourceU32(insn, 0U);
+    const IR::U32 c = AluSourceU32(insn, 2U);
+    const IR::U32 b = AluSourceU32(insn, 1U);
 
     const IR::U32 res = Maxwell::ApplyLUT(ir, a, b, c, lut);
-    if (is_uniform) {
-        UR(dest, res);
-        SetUP(pred_target, ir.INotEqual(res, ir.Imm32(0U)));
-    } else {
-        R(dest, res);
-        SetP(pred_target, ir.INotEqual(res, ir.Imm32(0U)));
-    }
+    SetReg(is_uniform, dest, res);
+    SetPred(is_uniform, pred_target, ir.INotEqual(res, ir.Imm32(0U)));
 }
 
 void TranslatorVisitor::SHF(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool is_uniform = opcode == 0x299 || opcode == 0x499 || opcode == 0x899;
+    const Sm86::OpcodeInfo& info = Sm86::InfoOf(insn);
+    const bool is_uniform = info.is_uniform;
     const u32 zero_reg = is_uniform ? 63U : 255U;
-    const u32 dest = insn.Bits(16, 8);
-    const auto read_reg = [&](u32 reg) { return is_uniform ? UR(reg) : R(reg); };
-    const auto write_reg = [&](u32 reg, const IR::U32& val) {
-        is_uniform ? UR(reg, val) : R(reg, val);
-    };
+    const u32 dest = Sm86::Rd(insn);
 
-    const bool wrap = insn.Bits(75, 1) != 0;
-    if (opcode == 0x419 || opcode == 0x499) {
-        const IR::U32 shift = read_reg(insn.Bits(64, 8));
-        write_reg(dest, SafeShiftLeft32(ir, ir.Imm32(insn.words[1]), shift, wrap));
+    const bool wrap = insn.Bits(75, 1) != 0U;
+    if (info.form == Sm86::AluForm::RI) {
+        const IR::U32 shift = Reg(is_uniform, Sm86::Rc(insn));
+        SetReg(is_uniform, dest, SafeShiftLeft32(ir, ir.Imm32(Sm86::Imm32(insn)), shift, wrap));
         return;
     }
 
-    const bool is_imm = opcode == 0x819 || opcode == 0x899;
-    const u32 low_reg = insn.Bits(24, 8);
-    const u32 high_reg = insn.Bits(64, 8);
-    const bool right = insn.Bits(76, 1) != 0;
-    const bool high_result = insn.Bits(80, 1) != 0;
+    const u32 low_reg = Sm86::Ra(insn);
+    const u32 high_reg = Sm86::Rc(insn);
+    const bool right = insn.Bits(76, 1) != 0U;
+    const bool high_result = insn.Bits(80, 1) != 0U;
     const u32 data_type = insn.Bits(73, 2);
     const bool is_signed = data_type == 2U;
 
-    const IR::U32 low_val = read_reg(low_reg);
-    const IR::U32 high_val = read_reg(high_reg);
-    const IR::U32 shift = is_imm            ? ir.Imm32(insn.words[1])
-                          : opcode == 0xa19 ? ReadCbuf32(insn)
-                          : opcode == 0xc19 ? UR(insn.Bits(32, 8))
-                                            : read_reg(insn.Bits(32, 8));
+    const IR::U32 low_val = Reg(is_uniform, low_reg);
+    const IR::U32 high_val = Reg(is_uniform, high_reg);
+    const IR::U32 shift = AluSourceU32(insn, 1U);
 
     if (data_type == 3U && !high_result && high_reg == zero_reg) {
-        write_reg(dest, right ? SafeShiftRight32(ir, low_val, shift, false, wrap)
-                              : SafeShiftLeft32(ir, low_val, shift, wrap));
+        SetReg(is_uniform, dest,
+               right ? SafeShiftRight32(ir, low_val, shift, false, wrap)
+                     : SafeShiftLeft32(ir, low_val, shift, wrap));
         return;
     }
     if ((data_type == 3U || is_signed) && high_result && right && low_reg == zero_reg) {
-        write_reg(dest, SafeShiftRight32(ir, high_val, shift, is_signed, wrap));
+        SetReg(is_uniform, dest, SafeShiftRight32(ir, high_val, shift, is_signed, wrap));
         return;
     }
     if (!high_result && right && high_reg == zero_reg) {
-        write_reg(dest, SafeShiftRight32(ir, low_val, shift, false, wrap));
+        SetReg(is_uniform, dest, SafeShiftRight32(ir, low_val, shift, false, wrap));
         return;
     }
 
@@ -123,16 +104,17 @@ void TranslatorVisitor::SHF(const Instruction& insn) {
                             : is_signed ? ir.ShiftRightArithmetic(packed, safe_shift)
                                         : ir.ShiftRightLogical(packed, safe_shift);
     const IR::Value unpacked = ir.UnpackUint2x32(shifted);
-    write_reg(dest, IR::U32{ir.CompositeExtract(unpacked, high_result ? 1U : 0U)});
+    SetReg(is_uniform, dest, IR::U32{ir.CompositeExtract(unpacked, high_result ? 1U : 0U)});
 }
 
 void TranslatorVisitor::SGXT(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
-    const u32 count = insn.words[1];
-    const bool is_signed = insn.Bits(73, 1) != 0;
-    const IR::U32 src = R(insn.Bits(24, 8));
-    if (insn.Bits(0, 12) == 0x21a) {
-        const IR::U32 bits = ir.UMin(R(insn.Bits(32, 8)), ir.Imm32(32U));
+    const Sm86::OpcodeInfo& info = Sm86::InfoOf(insn);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 count = Sm86::Imm32(insn);
+    const bool is_signed = insn.Bits(73, 1) != 0U;
+    const IR::U32 src = R(Sm86::Ra(insn));
+    if (info.form == Sm86::AluForm::RR) {
+        const IR::U32 bits = ir.UMin(R(Sm86::Rb(insn)), ir.Imm32(32U));
         R(dest, ir.BitFieldExtract(src, ir.Imm32(0U), bits, is_signed));
         return;
     }
@@ -146,40 +128,40 @@ void TranslatorVisitor::SGXT(const Instruction& insn) {
 }
 
 void TranslatorVisitor::BMSK(const Instruction& insn) {
-    const IR::U32 start = R(insn.Bits(24, 8));
-    const IR::U32 width = R(insn.Bits(32, 8));
+    const IR::U32 start = R(Sm86::Ra(insn));
+    const IR::U32 width = R(Sm86::Rb(insn));
     const IR::U32 low_bits{ir.Select(
         ir.IGreaterThanEqual(width, ir.Imm32(32U), false), ir.Imm32(0xffffffffU),
         ir.ISub(ir.ShiftLeftLogical(ir.Imm32(1U), width), ir.Imm32(1U)))};
-    R(insn.Bits(16, 8), IR::U32{ir.Select(ir.IGreaterThanEqual(start, ir.Imm32(32U), false),
-                                          ir.Imm32(0U), ir.ShiftLeftLogical(low_bits, start))});
+    R(Sm86::Rd(insn), IR::U32{ir.Select(ir.IGreaterThanEqual(start, ir.Imm32(32U), false),
+                                        ir.Imm32(0U), ir.ShiftLeftLogical(low_bits, start))});
 }
 
 void TranslatorVisitor::PRMT(const Instruction& insn) {
-    const bool is_uniform = insn.Bits(0, 12) == 0x896;
-    const u32 dest = insn.Bits(16, 8);
-    const IR::U32 a = is_uniform ? UR(insn.Bits(24, 8)) : R(insn.Bits(24, 8));
-    const IR::U32 c = is_uniform ? UR(insn.Bits(64, 8)) : R(insn.Bits(64, 8));
-    const u32 sel = insn.words[1] & 0xffffU;
-
-    const auto write_dst = [&](const IR::U32& val) { is_uniform ? UR(dest, val) : R(dest, val); };
+    const bool is_uniform = Sm86::InfoOf(insn).is_uniform;
+    const u32 dest = Sm86::Rd(insn);
+    const IR::U32 a = Reg(is_uniform, Sm86::Ra(insn));
+    const IR::U32 c = Reg(is_uniform, Sm86::Rc(insn));
+    const u32 sel = Sm86::Imm32(insn) & 0xffffU;
 
     if (sel == 0x5410U) {
-        write_dst(ir.BitFieldInsert(a, c, ir.Imm32(16U), ir.Imm32(16U)));
+        SetReg(is_uniform, dest, ir.BitFieldInsert(a, c, ir.Imm32(16U), ir.Imm32(16U)));
         return;
     }
     if (sel == 0x5432U) {
-        write_dst(ir.BitFieldInsert(ir.ShiftRightLogical(a, ir.Imm32(16U)), c, ir.Imm32(16U),
-                                    ir.Imm32(16U)));
+        SetReg(is_uniform, dest,
+               ir.BitFieldInsert(ir.ShiftRightLogical(a, ir.Imm32(16U)), c, ir.Imm32(16U),
+                                 ir.Imm32(16U)));
         return;
     }
     if (sel == 0x7610U) {
-        write_dst(ir.BitFieldInsert(c, a, ir.Imm32(0U), ir.Imm32(16U)));
+        SetReg(is_uniform, dest, ir.BitFieldInsert(c, a, ir.Imm32(0U), ir.Imm32(16U)));
         return;
     }
     if (sel == 0x7632U) {
-        write_dst(ir.BitFieldInsert(c, ir.ShiftRightLogical(a, ir.Imm32(16U)), ir.Imm32(0U),
-                                    ir.Imm32(16U)));
+        SetReg(is_uniform, dest,
+               ir.BitFieldInsert(c, ir.ShiftRightLogical(a, ir.Imm32(16U)), ir.Imm32(0U),
+                                 ir.Imm32(16U)));
         return;
     }
 
@@ -194,45 +176,38 @@ void TranslatorVisitor::PRMT(const Instruction& insn) {
                 : ir.BitFieldExtract(source, ir.Imm32(pos), ir.Imm32(8U), false);
         result = ir.BitFieldInsert(result, byte_val, ir.Imm32(i * 8U), ir.Imm32(8U));
     }
-    write_dst(result);
+    SetReg(is_uniform, dest, result);
 }
 
 void TranslatorVisitor::FLO(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool is_uniform = opcode == 0x2bd;
-    const u32 dest = insn.Bits(16, 8);
-    IR::U32 src = is_uniform ? UR(insn.Bits(32, 8)) : AluSourceU32(insn, 1);
-    if (!is_uniform && insn.Bits(63, 1)) {
+    const bool is_uniform = Sm86::InfoOf(insn).is_uniform;
+    const u32 dest = Sm86::Rd(insn);
+    IR::U32 src = AluSourceU32(insn, 1U);
+    if (!is_uniform && Sm86::Slot1Neg(insn) != 0U) {
         src = ir.BitwiseNot(src);
     }
-    const bool is_signed = !is_uniform && insn.Bits(73, 1);
+    const bool is_signed = !is_uniform && insn.Bits(73, 1) != 0U;
     IR::U32 res = is_signed ? ir.FindSMsb(src) : ir.FindUMsb(src);
-    if (insn.Bits(74, 1)) {
+    if (insn.Bits(74, 1) != 0U) {
         const IR::U1 not_found = ir.IEqual(res, ir.Imm32(-1));
         res = IR::U32{ir.Select(not_found, res, ir.BitwiseXor(res, ir.Imm32(31U)))};
     }
-    is_uniform ? UR(dest, res) : R(dest, res);
+    SetReg(is_uniform, dest, res);
 }
 
 void TranslatorVisitor::POPC(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool is_uniform = opcode == 0x2bf;
-    const u32 dest = insn.Bits(16, 8);
-    IR::U32 src = is_uniform ? UR(insn.Bits(32, 8)) : AluSourceU32(insn, 1);
-    if (insn.Bits(63, 1)) {
+    const bool is_uniform = Sm86::InfoOf(insn).is_uniform;
+    const u32 dest = Sm86::Rd(insn);
+    IR::U32 src = AluSourceU32(insn, 1U);
+    if (Sm86::Slot1Neg(insn) != 0U) {
         src = ir.BitwiseNot(src);
     }
-    const IR::U32 count = ir.BitCount(src);
-    is_uniform ? UR(dest, count) : R(dest, count);
+    SetReg(is_uniform, dest, ir.BitCount(src));
 }
 
 void TranslatorVisitor::BREV(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool is_uniform = opcode == 0x2be;
-    const u32 dest = insn.Bits(16, 8);
-    const IR::U32 src = is_uniform ? UR(insn.Bits(32, 8)) : R(insn.words[1]);
-    const IR::U32 rev = ir.BitReverse(src);
-    is_uniform ? UR(dest, rev) : R(dest, rev);
+    const bool is_uniform = Sm86::InfoOf(insn).is_uniform;
+    SetReg(is_uniform, Sm86::Rd(insn), ir.BitReverse(AluSourceU32(insn, 1U)));
 }
 
 }

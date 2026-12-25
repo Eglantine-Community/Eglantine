@@ -83,22 +83,19 @@ namespace {
 }
 
 void TranslatorVisitor::ISETP(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool is_uniform = opcode == 0x28c || opcode == 0x88c;
-    const bool is_signed = insn.Bits(73, 1) != 0;
+    const bool is_uniform = Sm86::InfoOf(insn).is_uniform;
+    const bool is_signed = insn.Bits(73, 1) != 0U;
     const auto combine = static_cast<Maxwell::BooleanOp>(insn.Bits(74, 2));
     const auto cmp_op = static_cast<Maxwell::CompareOp>(insn.Bits(76, 3));
-    const u32 dst_a = insn.Bits(81, 3);
-    const u32 dst_b = insn.Bits(84, 3);
-    const u32 accum = insn.Bits(87, 4);
+    const u32 dst_a = Sm86::PredD(insn);
+    const u32 dst_b = Sm86::PredDN(insn);
+    const u32 accum = Sm86::PredS(insn);
 
-    const IR::U32 a = is_uniform ? UR(insn.Bits(24, 8)) : R(insn.Bits(24, 8));
-    const IR::U32 b = opcode == 0x88c  ? ir.Imm32(insn.words[1])
-                      : opcode == 0x28c ? UR(insn.Bits(32, 8))
-                                        : AluSourceU32(insn, 1);
+    const IR::U32 a = AluSourceU32(insn, 0U);
+    const IR::U32 b = AluSourceU32(insn, 1U);
 
     IR::U1 comparison;
-    if (!is_uniform && insn.Bits(72, 1)) {
+    if (!is_uniform && insn.Bits(72, 1) != 0U) {
         const IR::U1 low_pred = P(insn.Bits(68, 4));
         const IR::U1 eq_hi = ir.IEqual(a, b);
         switch (cmp_op) {
@@ -125,49 +122,36 @@ void TranslatorVisitor::ISETP(const Instruction& insn) {
         comparison = Maxwell::IntegerCompare(ir, a, b, cmp_op, is_signed);
     }
 
-    const IR::U1 accum_pred = is_uniform ? UP(accum) : P(accum);
+    const IR::U1 accum_pred = Pred(is_uniform, accum);
     const IR::U1 res_a = Maxwell::PredicateCombine(ir, comparison, accum_pred, combine);
     const IR::U1 res_b =
         Maxwell::PredicateCombine(ir, ir.LogicalNot(comparison), accum_pred, combine);
 
-    if (is_uniform) {
-        SetUP(dst_a, res_a);
-        SetUP(dst_b, res_b);
-    } else {
-        SetP(dst_a, res_a);
-        SetP(dst_b, res_b);
-    }
+    SetPred(is_uniform, dst_a, res_a);
+    SetPred(is_uniform, dst_b, res_b);
 }
 
 void TranslatorVisitor::SEL(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool is_uniform = opcode == 0x287 || opcode == 0x887;
-    const u32 dest = insn.Bits(16, 8);
-    const u32 pred_bits = insn.Bits(87, 4);
-
-    const IR::U32 a = is_uniform ? UR(insn.Bits(24, 8)) : R(insn.Bits(24, 8));
-    const IR::U32 b = opcode == 0x887   ? ir.Imm32(insn.words[1])
-                      : is_uniform       ? UR(insn.Bits(32, 8))
-                                         : AluSourceU32(insn, 1);
-    const IR::U1 cond = is_uniform ? UP(pred_bits) : P(pred_bits);
-    const IR::U32 res{ir.Select(cond, a, b)};
-    is_uniform ? UR(dest, res) : R(dest, res);
+    const bool is_uniform = Sm86::InfoOf(insn).is_uniform;
+    const IR::U32 a = AluSourceU32(insn, 0U);
+    const IR::U32 b = AluSourceU32(insn, 1U);
+    const IR::U1 cond = Pred(is_uniform, Sm86::PredS(insn));
+    SetReg(is_uniform, Sm86::Rd(insn), IR::U32{ir.Select(cond, a, b)});
 }
 
 void TranslatorVisitor::PLOP3(const Instruction& insn) {
-    const bool is_uniform = insn.Bits(0, 12) == 0x89c;
-    const u32 target1 = insn.Bits(81, 3);
-    const u32 target2 = is_uniform ? 7U : insn.Bits(84, 3);
+    const bool is_uniform = Sm86::InfoOf(insn).is_uniform;
+    const u32 target1 = Sm86::PredD(insn);
+    const u32 target2 = is_uniform ? 7U : Sm86::PredDN(insn);
     if (target1 == 7U && target2 == 7U) {
         return;
     }
 
     const u32 lut1 = insn.Bits(64, 3) | (insn.Bits(72, 5) << 3);
-    const u32 lut2 = insn.Bits(16, 8);
-    const IR::U1 pa = is_uniform ? UP(insn.Bits(87, 4)) : P(insn.Bits(87, 4));
-    const IR::U1 pb = is_uniform ? UP(insn.Bits(77, 4)) : P(insn.Bits(77, 4));
-    const IR::U1 pc =
-        (is_uniform || insn.Bits(67, 1) != 0) ? UP(insn.Bits(68, 4)) : P(insn.Bits(68, 4));
+    const u32 lut2 = Sm86::Rd(insn);
+    const IR::U1 pa = Pred(is_uniform, Sm86::PredS(insn));
+    const IR::U1 pb = Pred(is_uniform, insn.Bits(77, 4));
+    const IR::U1 pc = Pred(is_uniform || insn.Bits(67, 1) != 0U, insn.Bits(68, 4));
 
     const IR::U1 res1 =
         target1 != 7U ? EvalPredLUT3(ir, pa, pb, pc, lut1) : ir.Imm1(false);
@@ -183,12 +167,12 @@ void TranslatorVisitor::PLOP3(const Instruction& insn) {
 }
 
 void TranslatorVisitor::P2R(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     if (dest == 255U) {
         return;
     }
-    const IR::U32 src = R(insn.Bits(24, 8));
-    const u32 mask = insn.words[1] & 0x7fU;
+    const IR::U32 src = R(Sm86::Ra(insn));
+    const u32 mask = Sm86::Imm32(insn) & 0x7fU;
     const u32 offset = insn.Bits(76, 2) * 8U;
 
     IR::U32 insert = ir.Imm32(0U);
@@ -204,8 +188,8 @@ void TranslatorVisitor::P2R(const Instruction& insn) {
 }
 
 void TranslatorVisitor::R2P(const Instruction& insn) {
-    const IR::U32 src = R(insn.Bits(24, 8));
-    const u32 mask = insn.words[1] & 0x7fU;
+    const IR::U32 src = R(Sm86::Ra(insn));
+    const u32 mask = Sm86::Imm32(insn) & 0x7fU;
     const u32 offset = insn.Bits(76, 2) * 8U;
     for (u32 k = 0; k < 7U; ++k) {
         if (((mask >> k) & 1U) == 0U) {
@@ -217,11 +201,11 @@ void TranslatorVisitor::R2P(const Instruction& insn) {
 }
 
 void TranslatorVisitor::UP2UR(const Instruction& insn) {
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     if (dest == 63U) {
         return;
     }
-    const u32 mask = insn.words[1] & 0x7fU;
+    const u32 mask = Sm86::Imm32(insn) & 0x7fU;
     IR::U32 acc = ir.Imm32(0U);
     for (u32 k = 0; k < 7U; ++k) {
         if (((mask >> k) & 1U) == 0U) {
@@ -234,8 +218,8 @@ void TranslatorVisitor::UP2UR(const Instruction& insn) {
 
 void TranslatorVisitor::CSMTEST(const Instruction& insn) {
     const IR::U1 always_false = ir.Imm1(false);
-    SetP(insn.Bits(81, 3), always_false);
-    SetP(insn.Bits(84, 3), always_false);
+    SetP(Sm86::PredD(insn), always_false);
+    SetP(Sm86::PredDN(insn), always_false);
 }
 
 }

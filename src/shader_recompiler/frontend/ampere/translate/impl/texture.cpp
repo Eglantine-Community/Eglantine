@@ -158,22 +158,22 @@ void WriteTextureResultsU32(TranslatorVisitor& v, u32 dest, u32 second_dest, u32
 }
 
 void TranslatorVisitor::TEX(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 mask = insn.Bits(72, 4);
-    const u32 dest = insn.Bits(16, 8);
-    const u32 second_dest = insn.Bits(64, 8);
+    const Sm86::OpcodeInfo& op_info = Sm86::InfoOf(insn);
+    const u32 mask = Sm86::TexMask(insn);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 second_dest = Sm86::TexRd2(insn);
     const bool f16 = insn.Bits(79, 1) != 0U;
     const bool depth_compare = insn.Bits(78, 1) != 0U;
     const bool ndv = insn.Bits(77, 1) != 0U;
     const bool offsets = insn.Bits(76, 1) != 0U;
-    const u32 dimension = insn.Bits(61, 3);
+    const u32 dimension = Sm86::TexDim(insn);
     const u32 lod = insn.Bits(87, 3);
-    const u32 source_a = insn.Bits(24, 8);
-    const u32 source_b = insn.Bits(32, 8);
+    const u32 source_a = Sm86::Ra(insn);
+    const u32 source_b = Sm86::Rb(insn);
 
     constexpr std::array<u32, 8> CoordinateCount{1, 2, 3, 3, 2, 3, 0, 4};
     const u32 coordinates = CoordinateCount[dimension];
-    const u32 handle_slot = opcode == 0x361U ? 1U : 0U;
+    const u32 handle_slot = op_info.is_bindless ? 1U : 0U;
     const bool has_lod = lod == 2U || lod == 3U || lod == 6U || lod == 7U;
     const u32 count = coordinates + handle_slot + (has_lod ? 1U : 0U) + (offsets ? 1U : 0U) +
                       (depth_compare ? 1U : 0U);
@@ -188,12 +188,12 @@ void TranslatorVisitor::TEX(const Instruction& insn) {
 
     const IR::Value coords = BuildFloatTextureCoords(*this, dimension, reg_at);
     const IR::Value handle = [&]() -> IR::Value {
-        if (opcode == 0xb60U) {
-            return TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+        if (op_info.opcode == Sm86::Opcode::TEX) {
+            return TextureDescriptorHandle(Sm86::CbufBankRaw(insn), insn.Bits(40, 14));
         }
-        if (opcode == 0xf60U) {
-            const u32 handle_register = insn.Bits(40, 6);
-            if (insn.Bits(91, 1) != 0U || handle_register == 63U) {
+        if (op_info.is_uniform_handle) {
+            const u32 handle_register = Sm86::TexUHandle(insn);
+            if (Sm86::CbufCx(insn) != 0U || handle_register == 63U) {
                 return UR(handle_register);
             }
             return ir.BitwiseOr(ir.BitwiseAnd(UR(handle_register), ir.Imm32(0xfffffU)),
@@ -244,32 +244,32 @@ void TranslatorVisitor::TEX(const Instruction& insn) {
 }
 
 void TranslatorVisitor::TLD4(const Instruction& insn, u32 index) {
-    const u32 opcode = insn.Bits(0, 12);
-    if (opcode == 0x364U) {
-        const u32 a = insn.Bits(24, 8);
+    const Sm86::OpcodeInfo& op_info = Sm86::InfoOf(insn);
+    if (op_info.is_bindless) {
+        const u32 a = Sm86::Ra(insn);
         const IR::Value coords = ir.CompositeConstruct(F(a), F(a + 1U));
         IR::TextureInstInfo info{};
         info.type.Assign(Shader::TextureType::Color2D);
         info.gather_component.Assign(insn.Bits(87, 2));
-        const IR::Value sample = ir.ImageGather(R(insn.Bits(32, 8)), coords, {}, {}, info);
-        u32 mask = insn.Bits(72, 4);
-        if (insn.Bits(64, 8) == 255U) {
+        const IR::Value sample = ir.ImageGather(R(Sm86::Rb(insn)), coords, {}, {}, info);
+        u32 mask = Sm86::TexMask(insn);
+        if (Sm86::TexRd2(insn) == 255U) {
             u32 first_two = 0U;
             for (u32 bit = 0; bit < 4U && std::popcount(first_two) < 2; ++bit)
                 first_two |= mask & (1U << bit);
             mask = first_two;
         }
-        WriteTextureResultsF32(*this, insn.Bits(16, 8), insn.Bits(64, 8), mask, sample, false);
+        WriteTextureResultsF32(*this, Sm86::Rd(insn), Sm86::TexRd2(insn), mask, sample, false);
         return;
     }
-    const bool bindless = opcode == 0xf63U;
-    const bool array = insn.Bits(61, 3) == 5U;
+    const bool bindless = op_info.is_uniform_handle;
+    const bool array = Sm86::TexDim(insn) == 5U;
     const bool f16 = !bindless && insn.Bits(79, 2) == 1U;
-    const u32 mask = insn.Bits(72, 4);
-    const u32 dest = insn.Bits(16, 8);
-    const u32 second_dest = insn.Bits(64, 8);
-    const u32 source_a = insn.Bits(24, 8);
-    const u32 source_b = insn.Bits(32, 8);
+    const u32 mask = Sm86::TexMask(insn);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 second_dest = Sm86::TexRd2(insn);
+    const u32 source_a = Sm86::Ra(insn);
+    const u32 source_b = Sm86::Rb(insn);
     const u32 offset_mode = insn.Bits(76, 2);
     const bool depth = insn.Bits(78, 1) != 0U;
 
@@ -339,16 +339,16 @@ void TranslatorVisitor::TLD4(const Instruction& insn, u32 index) {
 }
 
 void TranslatorVisitor::TLD(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 mask = insn.Bits(72, 4);
-    const u32 dest = insn.Bits(16, 8);
-    const u32 second_dest = insn.Bits(64, 8);
-    const bool f16 = opcode == 0xb66U && insn.Bits(79, 2) == 1U;
-    const u32 dimension = insn.Bits(61, 3);
+    const Sm86::OpcodeInfo& op_info = Sm86::InfoOf(insn);
+    const u32 mask = Sm86::TexMask(insn);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 second_dest = Sm86::TexRd2(insn);
+    const bool f16 = op_info.opcode == Sm86::Opcode::TLD && insn.Bits(79, 2) == 1U;
+    const u32 dimension = Sm86::TexDim(insn);
     const bool array = dimension == 5U;
     const bool volume = dimension == 2U;
-    const u32 source_a = insn.Bits(24, 8);
-    const u32 source_b = insn.Bits(32, 8);
+    const u32 source_a = Sm86::Ra(insn);
+    const u32 source_b = Sm86::Rb(insn);
 
     const auto read_array = [&](u32 reg) {
         return ir.BitFieldExtract(R(reg), ir.Imm32(0U), ir.Imm32(16U));
@@ -360,7 +360,7 @@ void TranslatorVisitor::TLD(const Instruction& insn) {
     IR::U32 lod_val = ir.Imm32(0U);
     IR::U32 ms;
 
-    if (opcode == 0x367U) {
+    if (op_info.is_bindless) {
         constexpr std::array<u32, 8> CoordinateCount{1, 2, 3, 0, 0, 3, 0, 0};
         const u32 coordinates = CoordinateCount[dimension];
         const u32 count = coordinates + 1U;
@@ -378,8 +378,8 @@ void TranslatorVisitor::TLD(const Instruction& insn) {
             coords = ir.CompositeConstruct(R(reg_at(1U)), R(reg_at(2U)), read_array(reg_at(0U)));
         }
         handle = R(reg_at(coordinates));
-    } else if (opcode == 0xf66U) {
-        handle = UR(insn.Bits(40, 6));
+    } else if (op_info.is_uniform_handle) {
+        handle = UR(Sm86::TexUHandle(insn));
         if (dimension == 0U) {
             coords = R(source_a);
         } else if (dimension == 1U) {
@@ -439,21 +439,21 @@ void TranslatorVisitor::TLD(const Instruction& insn) {
 }
 
 void TranslatorVisitor::TMML(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 mask = insn.Bits(72, 4);
+    const Sm86::OpcodeInfo& op_info = Sm86::InfoOf(insn);
+    const u32 mask = Sm86::TexMask(insn);
     if ((mask & 0b1100U) != 0U) {
         throw NotImplementedException("TMML BA results are not implemented");
     }
-    const u32 dest = insn.Bits(16, 8);
-    const u32 second_dest = insn.Bits(64, 8);
-    const u32 source_a = insn.Bits(24, 8);
-    const u32 source_b = insn.Bits(32, 8);
-    const u32 dimension = insn.Bits(61, 3);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 second_dest = Sm86::TexRd2(insn);
+    const u32 source_a = Sm86::Ra(insn);
+    const u32 source_b = Sm86::Rb(insn);
+    const u32 dimension = Sm86::TexDim(insn);
 
     constexpr std::array<u32, 4> CoordinateCount{1, 2, 3, 3};
     const u32 coordinates = CoordinateCount[dimension];
     const u32 in_a =
-        (source_b == 255U || opcode == 0x36aU) ? coordinates : (coordinates + 1U) / 2U;
+        (source_b == 255U || op_info.is_bindless) ? coordinates : (coordinates + 1U) / 2U;
     const auto reg_at = [&](u32 i) -> u32 {
         if (i < in_a) {
             return source_a == 255U ? 255U : source_a + i;
@@ -463,13 +463,13 @@ void TranslatorVisitor::TMML(const Instruction& insn) {
 
     const IR::Value coords = BuildFloatTextureCoords(*this, dimension, reg_at);
     const IR::Value handle = [&]() -> IR::Value {
-        if (opcode == 0xf69U) {
-            return UR(insn.Bits(40, 6));
+        if (op_info.is_uniform_handle) {
+            return UR(Sm86::TexUHandle(insn));
         }
-        if (opcode == 0x36aU) {
+        if (op_info.is_bindless) {
             return R(source_b);
         }
-        return TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+        return TextureDescriptorHandle(Sm86::CbufBankRaw(insn), insn.Bits(40, 14));
     }();
 
     IR::TextureInstInfo info{};
@@ -496,19 +496,18 @@ void TranslatorVisitor::TMML(const Instruction& insn) {
 }
 
 void TranslatorVisitor::TXD(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool bindless = opcode == 0xf6cU;
-    const u32 dimension = insn.Bits(61, 3);
+    const bool bindless = Sm86::InfoOf(insn).is_uniform_handle;
+    const u32 dimension = Sm86::TexDim(insn);
     const bool array = dimension == 5U;
-    const u32 coords_base = insn.Bits(24, 8);
-    const u32 deriv_base = insn.Bits(32, 8);
-    const u32 dest = insn.Bits(16, 8);
-    const u32 high = insn.Bits(64, 8);
-    const u32 mask = insn.Bits(72, 4);
+    const u32 coords_base = Sm86::Ra(insn);
+    const u32 deriv_base = Sm86::Rb(insn);
+    const u32 dest = Sm86::Rd(insn);
+    const u32 high = Sm86::TexRd2(insn);
+    const u32 mask = Sm86::TexMask(insn);
 
-    const IR::Value handle = bindless
-                                 ? IR::Value{UR(insn.Bits(40, 6))}
-                                 : TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+    const IR::Value handle =
+        bindless ? IR::Value{UR(Sm86::TexUHandle(insn))}
+                 : TextureDescriptorHandle(Sm86::CbufBankRaw(insn), insn.Bits(40, 14));
 
     const IR::Value coords = [&]() -> IR::Value {
         if (!array) {
@@ -530,16 +529,15 @@ void TranslatorVisitor::TXD(const Instruction& insn) {
 }
 
 void TranslatorVisitor::TXQ(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool bindless = opcode == 0x370U;
-    const u32 dest = insn.Bits(16, 8);
-    const u32 second_dest = insn.Bits(64, 8);
-    const u32 ra = insn.Bits(24, 8);
-    const u32 mask = insn.Bits(72, 4);
+    const bool bindless = Sm86::InfoOf(insn).is_bindless;
+    const u32 dest = Sm86::Rd(insn);
+    const u32 second_dest = Sm86::TexRd2(insn);
+    const u32 ra = Sm86::Ra(insn);
+    const u32 mask = Sm86::TexMask(insn);
 
-    const IR::Value handle = bindless
-                                 ? IR::Value{R(ra)}
-                                 : TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+    const IR::Value handle =
+        bindless ? IR::Value{R(ra)}
+                 : TextureDescriptorHandle(Sm86::CbufBankRaw(insn), insn.Bits(40, 14));
     const IR::U32 lod = R(bindless ? ra + 1U : ra);
     const IR::U1 skip_mips = ir.Imm1(((mask >> 3) & 1U) == 0U);
     const IR::Value query = ir.ImageQueryDimension(handle, lod, skip_mips);

@@ -181,20 +181,21 @@ void PromoteHalfPair(IR::IREmitter& ir, IR::F16F32F64& lhs, IR::F16F32F64& rhs) 
 
 TranslatorVisitor::HalfOperand TranslatorVisitor::HalfSource(const Instruction& insn, u32 which) {
     if (which == 0U) {
-        return {R(insn.Bits(24, 8)), insn.Bits(74, 2), insn.Bits(73, 1) != 0U,
-                insn.Bits(72, 1) != 0U};
+        return {R(Sm86::Ra(insn)), insn.Bits(74, 2), Sm86::AAbs(insn) != 0U,
+                Sm86::ANeg(insn) != 0U};
     }
-    const u32 form = insn.Bits(9, 3);
-    const bool wide = which == 1U ? (form == 4U || form == 5U) : (form == 2U || form == 3U);
+    const Sm86::AluForm form = Sm86::InfoOf(insn).form;
+    const bool wide = which == 1U ? (form == Sm86::AluForm::IR || form == Sm86::AluForm::CR)
+                                  : (form == Sm86::AluForm::RI || form == Sm86::AluForm::RC);
     if (wide) {
-        if (form == 2U || form == 4U) {
-            return {ir.Imm32(insn.words[1]), 0U, false, false};
+        if (form == Sm86::AluForm::RI || form == Sm86::AluForm::IR) {
+            return {ir.Imm32(Sm86::Imm32(insn)), 0U, false, false};
         }
-        return {ReadCbuf32(insn), insn.Bits(60, 2), insn.Bits(62, 1) != 0U,
-                insn.Bits(63, 1) != 0U};
+        return {ReadCbuf32(insn), insn.Bits(60, 2), Sm86::Slot1Abs(insn) != 0U,
+                Sm86::Slot1Neg(insn) != 0U};
     }
-    const bool upper = which == 2U || form == 2U || form == 3U;
-    return {R(insn.Bits(upper ? 64U : 32U, 8)), insn.Bits(upper ? 81U : 60U, 2),
+    const bool upper = which == 2U || form == Sm86::AluForm::RI || form == Sm86::AluForm::RC;
+    return {R(upper ? Sm86::Rc(insn) : Sm86::Rb(insn)), insn.Bits(upper ? 81U : 60U, 2),
             insn.Bits(upper ? 83U : 62U, 1) != 0U, insn.Bits(upper ? 84U : 63U, 1) != 0U};
 }
 
@@ -333,10 +334,10 @@ void TranslatorVisitor::HMUL2(const Instruction& insn) {
 }
 
 void TranslatorVisitor::HADD2(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const HalfOperand a = HalfSource(insn, 0U);
-    const HalfOperand b = HalfSource(insn, opcode == 0x230U ? 1U : 2U);
+    const HalfOperand b =
+        HalfSource(insn, Sm86::InfoOf(insn).form == Sm86::AluForm::RR ? 1U : 2U);
 
     if (insn.Bits(78, 1) != 0U) {
         const IR::Value unpacked = ir.UnpackFloat2x16(b.value);
@@ -450,9 +451,9 @@ void TranslatorVisitor::HFMA2(const Instruction& insn) {
 }
 
 void TranslatorVisitor::HSET2(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
-    const auto [res_lhs, res_rhs] = EvalHalfCompare(insn, opcode == 0x233U ? 1U : 2U);
+    const u32 dest = Sm86::Rd(insn);
+    const auto [res_lhs, res_rhs] =
+        EvalHalfCompare(insn, Sm86::InfoOf(insn).form == Sm86::AluForm::RR ? 1U : 2U);
 
     const u32 true_val = insn.Bits(71, 1) != 0U ? 0x3c00U : 0xffffU;
     const IR::U32 out_lhs{ir.Select(res_lhs, ir.Imm32(true_val), ir.Imm32(0U))};
@@ -461,25 +462,23 @@ void TranslatorVisitor::HSET2(const Instruction& insn) {
 }
 
 void TranslatorVisitor::HSETP2(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const auto [res_lhs, res_rhs] = EvalHalfCompare(insn, opcode == 0x234U ? 1U : 2U);
+    const auto [res_lhs, res_rhs] =
+        EvalHalfCompare(insn, Sm86::InfoOf(insn).form == Sm86::AluForm::RR ? 1U : 2U);
 
     if (insn.Bits(71, 1) != 0U) {
         const IR::U1 combined = ir.LogicalAnd(res_lhs, res_rhs);
-        SetP(insn.Bits(81, 3), combined);
-        SetP(insn.Bits(84, 3), ir.LogicalNot(combined));
+        SetP(Sm86::PredD(insn), combined);
+        SetP(Sm86::PredDN(insn), ir.LogicalNot(combined));
     } else {
-        SetP(insn.Bits(81, 3), res_lhs);
-        SetP(insn.Bits(84, 3), res_rhs);
+        SetP(Sm86::PredD(insn), res_lhs);
+        SetP(Sm86::PredDN(insn), res_rhs);
     }
 }
 
 void TranslatorVisitor::HMNMX2(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const HalfOperand a = HalfSource(insn, 0U);
-    const HalfOperand b = opcode == 0x840U ? HalfOperand{ir.Imm32(insn.words[1]), 0U, false, false}
-                                           : HalfSource(insn, 1U);
+    const HalfOperand b = HalfSource(insn, 1U);
 
     auto [lhs_a, rhs_a] = Maxwell::Extract(ir, a.value, static_cast<Maxwell::Swizzle>(a.swizzle));
     auto [lhs_b, rhs_b] = Maxwell::Extract(ir, b.value, static_cast<Maxwell::Swizzle>(b.swizzle));
@@ -584,17 +583,19 @@ void TranslatorVisitor::F2IP(const Instruction& insn) {
 }
 
 void TranslatorVisitor::F2I(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
-    const u32 mode = insn.words[2] & ~(opcode == 0xd05U ? 0x08000000U : 0U);
-    const bool half = opcode == 0x305U && (mode & ~0xc100U) == 0x00103000U;
+    const Sm86::OpcodeInfo& info = Sm86::InfoOf(insn);
+    const u32 dest = Sm86::Rd(insn);
+    const bool is_ur = info.form == Sm86::AluForm::UR;
+    const bool is_rr = info.form == Sm86::AluForm::RR;
+    const u32 mode = insn.words[2] & ~(is_ur ? 0x08000000U : 0U);
+    const bool half = is_rr && (mode & ~0xc100U) == 0x00103000U;
     const bool small = mode == 0x00212800U;
     const bool floor = (mode & ~0x10100U) == 0x00207000U;
     const bool nearest = (mode & ~0x10100U) == 0x00203000U;
     const bool round_up = (mode & ~0x10100U) == 0x0020b000U;
-    const bool signed_byte = opcode == 0x305U && mode == 0x0021e100U;
-    const bool short_trunc = opcode == 0x305U && (mode & ~0x100U) == 0x0021e800U;
-    const bool unsigned_byte = opcode == 0x305U && (mode & ~0x10000U) == 0x0020e000U;
+    const bool signed_byte = is_rr && mode == 0x0021e100U;
+    const bool short_trunc = is_rr && (mode & ~0x100U) == 0x0021e800U;
+    const bool unsigned_byte = is_rr && (mode & ~0x10000U) == 0x0020e000U;
     const bool is_signed = insn.Bits(72, 1) != 0U;
     const bool ftz = insn.Bits(80, 1) != 0U;
 
@@ -603,16 +604,14 @@ void TranslatorVisitor::F2I(const Instruction& insn) {
     bool abs = false;
     bool neg = false;
     if (half) {
-        const IR::Value unpacked = ir.UnpackFloat2x16(R(insn.Bits(32, 8)));
+        const IR::Value unpacked = ir.UnpackFloat2x16(R(Sm86::Rb(insn)));
         const IR::F16 lane{ir.CompositeExtract(unpacked, insn.Bits(60, 1))};
         op_a = IR::F32{ir.FPConvert(32, lane)};
     } else {
-        base = opcode == 0xb05U
-                   ? ReadCbufF32(insn)
-                   : (opcode == 0xd05U ? ir.BitCast<IR::F32>(UR(insn.Bits(32, 8)))
-                                       : F(insn.Bits(32, 8)));
-        abs = opcode != 0xd05U && insn.Bits(62, 1) != 0U;
-        neg = opcode != 0xd05U && insn.Bits(63, 1) != 0U;
+        base = info.has_cbuf ? ReadCbufF32(insn)
+                             : (is_ur ? ir.BitCast<IR::F32>(UR(Sm86::Rb(insn))) : F(Sm86::Rb(insn)));
+        abs = !is_ur && Sm86::Slot1Abs(insn) != 0U;
+        neg = !is_ur && Sm86::Slot1Neg(insn) != 0U;
         op_a = IR::F32{ir.FPAbsNeg(base, abs, neg)};
     }
 
@@ -692,14 +691,13 @@ void TranslatorVisitor::F2I(const Instruction& insn) {
 }
 
 void TranslatorVisitor::FRND(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
-    const IR::U32 raw = opcode == 0xb07U ? ReadCbuf32(insn) : R(insn.Bits(32, 8));
+    const u32 dest = Sm86::Rd(insn);
+    const IR::U32 raw = AluSourceU32(insn, 1U);
     const bool half = insn.Bits(75, 2) == 1U;
     const IR::F32 base =
         half ? IR::F32{ir.FPConvert(32, IR::F16{ir.CompositeExtract(ir.UnpackFloat2x16(raw), 0U)})}
              : ir.BitCast<IR::F32>(raw);
-    const IR::F32 src{ir.FPAbsNeg(base, insn.Bits(62, 1) != 0U, insn.Bits(63, 1) != 0U)};
+    const IR::F32 src{ir.FPAbsNeg(base, Sm86::Slot1Abs(insn) != 0U, Sm86::Slot1Neg(insn) != 0U)};
     const IR::FmzMode fmz = insn.Bits(80, 1) != 0U ? IR::FmzMode::FTZ : IR::FmzMode::None;
     const IR::F32 rounded = RoundFloat32(ir, src, insn.Bits(78, 2), fmz);
     if (half) {
@@ -711,15 +709,13 @@ void TranslatorVisitor::FRND(const Instruction& insn) {
 }
 
 void TranslatorVisitor::I2F(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
+    const Sm86::OpcodeInfo& info = Sm86::InfoOf(insn);
+    const u32 dest = Sm86::Rd(insn);
     const bool is_signed = insn.Bits(74, 1) != 0U;
 
-    const bool uniform = opcode == 0xd06U;
-    const IR::U32 raw = opcode == 0x906U ? ir.Imm32(insn.words[1])
-                        : uniform        ? UR(insn.Bits(32, 8))
-                                         : R(insn.Bits(32, 8));
-    if (opcode == 0x906U || (insn.words[2] & ~0xdc00U) == (uniform ? 0x08200000U : 0x00200000U)) {
+    const bool uniform = info.form == Sm86::AluForm::UR;
+    const IR::U32 raw = AluSourceU32(insn, 1U);
+    if (info.has_imm || (insn.words[2] & ~0xdc00U) == (uniform ? 0x08200000U : 0x00200000U)) {
         if (insn.Bits(75, 2) == 1U) {
             R(dest, ConvertI32ToF16Bits(ir, raw, is_signed, insn.Bits(78, 2)));
         } else
@@ -740,8 +736,8 @@ void TranslatorVisitor::I2F(const Instruction& insn) {
 }
 
 void TranslatorVisitor::I2FP(const Instruction& insn) {
-    F(insn.Bits(16, 8), ConvertI32ToF32Rounded(ir, AluSourceU32(insn, 1U), insn.Bits(74, 1) != 0U,
-                                               insn.Bits(78, 2)));
+    F(Sm86::Rd(insn), ConvertI32ToF32Rounded(ir, AluSourceU32(insn, 1U), insn.Bits(74, 1) != 0U,
+                                             insn.Bits(78, 2)));
 }
 
 }

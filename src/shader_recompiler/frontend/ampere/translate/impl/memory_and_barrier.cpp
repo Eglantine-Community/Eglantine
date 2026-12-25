@@ -112,13 +112,13 @@ IR::U64 TranslatorVisitor::GlobalAddress(const Instruction& insn, bool is_unifor
 }
 
 void TranslatorVisitor::LDG(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
+    const Sm86::Opcode op = Sm86::OpcodeOf(insn);
+    const u32 dest = Sm86::Rd(insn);
     const u32 size = insn.Bits(73, 3);
-    const bool descriptor =
-        opcode == 0x981U && (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c1e1100U;
-    const bool strong = StrongGlobalFence() && opcode == 0x981U && insn.Bits(78, 1) != 0U;
-    const IR::U64 address = GlobalAddress(insn, opcode == 0x981U, 32U, descriptor);
+    const bool is_u = op == Sm86::Opcode::LDG;
+    const bool descriptor = is_u && (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c1e1100U;
+    const bool strong = StrongGlobalFence() && is_u && insn.Bits(78, 1) != 0U;
+    const IR::U64 address = GlobalAddress(insn, is_u, 32U, descriptor);
 
     if (strong) {
         ir.DeviceMemoryBarrier();
@@ -166,13 +166,13 @@ void TranslatorVisitor::LDG(const Instruction& insn) {
 }
 
 void TranslatorVisitor::STG(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 data = insn.Bits(32, 8);
+    const Sm86::Opcode op = Sm86::OpcodeOf(insn);
+    const u32 data = Sm86::Rb(insn);
     const u32 size = insn.Bits(73, 3);
-    const bool descriptor =
-        opcode == 0x986U && (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c101100U;
-    const bool strong = StrongGlobalFence() && opcode == 0x986U && insn.Bits(78, 1) != 0U;
-    const IR::U64 address = GlobalAddress(insn, opcode == 0x986U, 64U, descriptor);
+    const bool is_u = op == Sm86::Opcode::STG;
+    const bool descriptor = is_u && (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c101100U;
+    const bool strong = StrongGlobalFence() && is_u && insn.Bits(78, 1) != 0U;
+    const IR::U64 address = GlobalAddress(insn, is_u, 64U, descriptor);
 
     if (strong) {
         ir.DeviceMemoryBarrier();
@@ -216,15 +216,14 @@ void TranslatorVisitor::STG(const Instruction& insn) {
 }
 
 void TranslatorVisitor::ATOMG(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
+    const bool is_u = Sm86::OpcodeOf(insn) == Sm86::Opcode::ATOMG;
+    const u32 dest = Sm86::Rd(insn);
     const u64 offset = static_cast<u64>(static_cast<s64>(SignExtend24(insn.Bits(40, 24))));
-    const IR::U64 base =
-        opcode == 0x9a8U ? PackU64Ur(insn.Bits(64, 6)) : PackU64Gpr(insn.Bits(24, 8));
+    const IR::U64 base = is_u ? PackU64Ur(insn.Bits(64, 6)) : PackU64Gpr(Sm86::Ra(insn));
     const IR::U64 address = AddSignedOffset64(ir, base, offset);
-    const IR::U32 data = R(insn.Bits(32, 8));
+    const IR::U32 data = R(Sm86::Rb(insn));
     IR::U32 result;
-    switch (opcode == 0x9a8U ? 0U : insn.Bits(87, 4)) {
+    switch (is_u ? 0U : insn.Bits(87, 4)) {
     case 0: result = ir.GlobalAtomicIAdd(address, data); break;
     case 1: result = ir.GlobalAtomicIMin(address, data, false); break;
     case 2: result = ir.GlobalAtomicIMax(address, data, false); break;
@@ -288,12 +287,13 @@ void TranslatorVisitor::RED(const Instruction& insn) {
 }
 
 void TranslatorVisitor::LDS_STS(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool store = opcode != 0x984U;
+    const Sm86::Opcode op = Sm86::OpcodeOf(insn);
+    const bool store = op != Sm86::Opcode::LDS;
     const u32 width = insn.Bits(73, 3);
     const u32 stride = insn.Bits(78, 2);
-    const bool uniform_base = (opcode == 0x984U || opcode == 0x988U) && insn.Bits(91, 1) != 0U;
-    const u32 ra = insn.Bits(24, 8);
+    const bool uniform_base =
+        (op == Sm86::Opcode::LDS || op == Sm86::Opcode::STS) && Sm86::CbufCx(insn) != 0U;
+    const u32 ra = Sm86::Ra(insn);
     const u32 raw_off = insn.Bits(40, 24);
 
     std::optional<IR::U32> addr;
@@ -301,7 +301,7 @@ void TranslatorVisitor::LDS_STS(const Instruction& insn) {
         addr = stride != 0U ? IR::U32{ir.ShiftLeftLogical(R(ra), ir.Imm32(stride + 1U))} : R(ra);
     }
     if (uniform_base) {
-        const u32 ureg = insn.Bits(opcode == 0x988U ? 64U : 32U, 8);
+        const u32 ureg = op == Sm86::Opcode::STS ? Sm86::Rc(insn) : Sm86::Rb(insn);
         if (ureg != 63U) {
             addr = addr ? IR::U32{ir.IAdd(*addr, UR(ureg))} : UR(ureg);
         }
@@ -437,15 +437,15 @@ void TranslatorVisitor::LDGSTS(const Instruction& insn, bool load_global) {
 }
 
 void TranslatorVisitor::LDL_STL(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool store = opcode == 0x387U || opcode == 0x987U;
+    const Sm86::Opcode op = Sm86::OpcodeOf(insn);
+    const bool store = op == Sm86::Opcode::STL_NOU || op == Sm86::Opcode::STL;
     const u32 size = insn.Bits(73, 3);
     const auto [bit_size, is_signed] = SharedLocalBitSize(size);
-    const u32 ra = insn.Bits(24, 8);
+    const u32 ra = Sm86::Ra(insn);
     const u32 raw_off = insn.Bits(40, 24);
 
     IR::U32 offset = ra == 255U ? ir.Imm32(raw_off) : AddByteOffset32(ir, R(ra), raw_off);
-    if (insn.Bits(91, 1) != 0U) {
+    if (Sm86::CbufCx(insn) != 0U) {
         const u32 ureg = insn.Bits(store ? 64U : 32U, 6);
         if (ureg != 63U) {
             offset = IR::U32{ir.IAdd(offset, UR(ureg))};
@@ -542,19 +542,18 @@ void TranslatorVisitor::BAR_SYNC() {
 }
 
 void TranslatorVisitor::ALD_AST(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const bool store = opcode == 0x322U;
+    const bool store = Sm86::OpcodeOf(insn) == Sm86::Opcode::AST;
     const bool patch = insn.Bits(76, 1) != 0;
     const u32 address = insn.Bits(40, 10);
     const u32 components = insn.Bits(74, 2) + 1U;
     if (store && !patch && address == 0x5cU && components == 1U) {
         return;
     }
-    const u32 value_reg = store ? insn.Bits(32, 8) : insn.Bits(16, 8);
+    const u32 value_reg = store ? Sm86::Rb(insn) : Sm86::Rd(insn);
     if (!store && value_reg == 255U) {
         return;
     }
-    const IR::U32 vertex = R(store ? insn.Bits(64, 8) : insn.Bits(32, 8));
+    const IR::U32 vertex = R(store ? Sm86::Rc(insn) : Sm86::Rb(insn));
     const u32 base_attr = address / 4U;
     for (u32 i = 0; i < components; ++i) {
         if (patch) {
@@ -576,14 +575,14 @@ void TranslatorVisitor::ALD_AST(const Instruction& insn) {
 }
 
 void TranslatorVisitor::OUT(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
+    const u32 dest = Sm86::Rd(insn);
     const u32 type = insn.Bits(78, 2);
     if (type == 0U) {
-        R(dest, R(insn.Bits(24, 8)));
+        R(dest, R(Sm86::Ra(insn)));
         return;
     }
-    const IR::U32 raw_stream = opcode == 0x324U ? R(insn.Bits(32, 8)) : ir.Imm32(insn.words[1]);
+    const IR::U32 raw_stream =
+        Sm86::OpcodeOf(insn) == Sm86::Opcode::OUT_RR ? R(Sm86::Rb(insn)) : ir.Imm32(Sm86::Imm32(insn));
     const IR::U32 stream = ir.BitwiseAnd(raw_stream, ir.Imm32(3U));
     if ((type & 1U) != 0U) {
         ir.EmitVertex(stream);
@@ -595,18 +594,17 @@ void TranslatorVisitor::OUT(const Instruction& insn) {
 }
 
 void TranslatorVisitor::ISBE(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
     const Stage stage = env.ShaderStage();
     if (options.geometry || stage == Stage::TessellationControl || stage == Stage::TessellationEval) {
-        R(insn.Bits(16, 8), R(insn.Bits(24, 8)));
+        R(Sm86::Rd(insn), R(Sm86::Ra(insn)));
         return;
     }
     if (stage != Stage::Task && stage != Stage::Mesh) {
         throw NotImplementedException("Stage buffer access outside task and mesh programs");
     }
-    const IR::U32 addr = IR::U32{ir.IAdd(R(insn.Bits(24, 8)), ir.Imm32(insn.Bits(40, 24)))};
-    if (opcode == 0x923U) {
-        const u32 dest = insn.Bits(16, 8);
+    const IR::U32 addr = IR::U32{ir.IAdd(R(Sm86::Ra(insn)), ir.Imm32(insn.Bits(40, 24)))};
+    if (Sm86::OpcodeOf(insn) == Sm86::Opcode::ISBERD) {
+        const u32 dest = Sm86::Rd(insn);
         if (insn.Bits(79, 1) != 0U) {
             R(dest, ir.IsbeReadOutput(addr));
             return;

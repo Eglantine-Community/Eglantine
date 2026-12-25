@@ -134,10 +134,10 @@ enum class ShuffleMode : u32 {
 }
 
 void TranslatorVisitor::SULD(const Instruction& insn) {
-    const u32 channels = insn.Bits(72, 4);
-    const u32 dimension = insn.Bits(61, 3);
-    const IR::Value coords = MakeSurfaceCoords(*this, insn.Bits(24, 8), dimension);
-    const IR::Value handle = TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+    const u32 channels = Sm86::TexMask(insn);
+    const u32 dimension = Sm86::TexDim(insn);
+    const IR::Value coords = MakeSurfaceCoords(*this, Sm86::Ra(insn), dimension);
+    const IR::Value handle = TextureDescriptorHandle(Sm86::CbufBankRaw(insn), insn.Bits(40, 14));
 
     IR::TextureInstInfo info{};
     info.type.Assign(SurfaceDimensionToType(dimension));
@@ -152,7 +152,7 @@ void TranslatorVisitor::SULD(const Instruction& insn) {
         ir.DeviceMemoryBarrier();
     }
 
-    u32 dest = insn.Bits(16, 8);
+    u32 dest = Sm86::Rd(insn);
     for (u32 component = 0U; component < 4U; ++component) {
         if (((channels >> component) & 1U) == 0U) {
             continue;
@@ -162,16 +162,16 @@ void TranslatorVisitor::SULD(const Instruction& insn) {
 }
 
 void TranslatorVisitor::SUST(const Instruction& insn) {
-    const u32 channels = insn.Bits(72, 4);
-    const u32 dimension = insn.Bits(61, 3);
-    const u32 data = insn.Bits(32, 8);
+    const u32 channels = Sm86::TexMask(insn);
+    const u32 dimension = Sm86::TexDim(insn);
+    const u32 data = Sm86::Rb(insn);
     const bool strong = (insn.words[2] & ~0xfffU) == 0x0010a000U;
 
-    const IR::Value coords = MakeSurfaceCoords(*this, insn.Bits(24, 8), dimension);
+    const IR::Value coords = MakeSurfaceCoords(*this, Sm86::Ra(insn), dimension);
     const IR::Value handle =
-        insn.Bits(0, 12) == 0x99cU
-            ? IR::Value{R(insn.Bits(64, 8))}
-            : TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+        Sm86::InfoOf(insn).is_bindless
+            ? IR::Value{R(Sm86::Rc(insn))}
+            : TextureDescriptorHandle(Sm86::CbufBankRaw(insn), insn.Bits(40, 14));
 
     IR::TextureInstInfo info{};
     info.type.Assign(SurfaceDimensionToType(dimension));
@@ -267,19 +267,19 @@ void TranslatorVisitor::SUST_D(const Instruction& insn) {
 }
 
 void TranslatorVisitor::SUATOM(const Instruction& insn) {
-    const u32 dimension = insn.Bits(61, 3);
+    const u32 dimension = Sm86::TexDim(insn);
     const u32 operation = insn.Bits(87, 4);
-    const IR::Value coords = MakeSurfaceCoords(*this, insn.Bits(24, 8), dimension);
+    const IR::Value coords = MakeSurfaceCoords(*this, Sm86::Ra(insn), dimension);
     const IR::Value handle =
-        insn.Bits(0, 12) == 0x394U
-            ? IR::Value{R(insn.Bits(64, 8))}
-            : TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+        Sm86::InfoOf(insn).is_bindless
+            ? IR::Value{R(Sm86::Rc(insn))}
+            : TextureDescriptorHandle(Sm86::CbufBankRaw(insn), insn.Bits(40, 14));
 
     IR::TextureInstInfo info{};
     info.type.Assign(SurfaceDimensionToType(dimension));
     info.image_format.Assign(ImageFormat::R32_UINT);
 
-    const IR::U32 operand = R(insn.Bits(32, 8));
+    const IR::U32 operand = R(Sm86::Rb(insn));
     IR::Value result;
     if (operation == 0U) {
         result = ir.ImageAtomicIAdd(handle, coords, operand, info);
@@ -290,21 +290,21 @@ void TranslatorVisitor::SUATOM(const Instruction& insn) {
     } else {
         throw NotImplementedException("Invalid Ampere SUATOM operation {}", operation);
     }
-    R(insn.Bits(16, 8), IR::U32{result});
+    R(Sm86::Rd(insn), IR::U32{result});
 }
 
 void TranslatorVisitor::SURED(const Instruction& insn) {
-    const u32 dimension = insn.Bits(61, 3);
+    const u32 dimension = Sm86::TexDim(insn);
     const bool is_signed = insn.Bits(73, 3) == 1U;
     const u32 operation = insn.Bits(87, 4);
-    const IR::Value coords = MakeSurfaceCoords(*this, insn.Bits(24, 8), dimension);
-    const IR::Value handle = TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+    const IR::Value coords = MakeSurfaceCoords(*this, Sm86::Ra(insn), dimension);
+    const IR::Value handle = TextureDescriptorHandle(Sm86::CbufBankRaw(insn), insn.Bits(40, 14));
 
     IR::TextureInstInfo info{};
     info.type.Assign(SurfaceDimensionToType(dimension));
     info.image_format.Assign(ImageFormat::R32_UINT);
 
-    const IR::U32 operand = R(insn.Bits(32, 8));
+    const IR::U32 operand = R(Sm86::Rb(insn));
     switch (operation) {
     case 0U:
         (void)ir.ImageAtomicIAdd(handle, coords, operand, info);
@@ -330,19 +330,19 @@ void TranslatorVisitor::SURED(const Instruction& insn) {
 }
 
 void TranslatorVisitor::SHFL(const Instruction& insn) {
-    const u32 opcode = insn.Bits(0, 12);
-    const u32 dest = insn.Bits(16, 8);
-    const IR::U32 src = R(insn.Bits(24, 8));
+    const Sm86::Opcode op = Sm86::OpcodeOf(insn);
+    const u32 dest = Sm86::Rd(insn);
+    const IR::U32 src = R(Sm86::Ra(insn));
     const ShuffleMode mode = static_cast<ShuffleMode>(insn.Bits(58, 2));
-    const u32 pred = opcode == 0xf89U ? 7U : insn.Bits(81, 3);
+    const u32 pred = op == Sm86::Opcode::SHFL_II ? 7U : Sm86::PredD(insn);
 
-    const bool index_is_imm = opcode != 0x589U;
-    const bool mask_is_imm = opcode != 0x989U;
+    const bool index_is_imm = op != Sm86::Opcode::SHFL_RI;
+    const bool mask_is_imm = op != Sm86::Opcode::SHFL_IR;
     const u32 index_imm = insn.Bits(53, 5);
     const u32 mask_imm = insn.Bits(40, 13);
 
-    const IR::U32 index = index_is_imm ? ir.Imm32(index_imm) : R(insn.Bits(32, 8));
-    const IR::U32 mask = mask_is_imm ? ir.Imm32(mask_imm) : R(insn.Bits(64, 8));
+    const IR::U32 index = index_is_imm ? ir.Imm32(index_imm) : R(Sm86::Rb(insn));
+    const IR::U32 mask = mask_is_imm ? ir.Imm32(mask_imm) : R(Sm86::Rc(insn));
 
     static constexpr u32 QuadMask = (28U << 8) | 3U;
     if (mask_is_imm && mask_imm == QuadMask && index_is_imm &&
@@ -365,8 +365,8 @@ void TranslatorVisitor::SHFL(const Instruction& insn) {
 }
 
 void TranslatorVisitor::MATCH_ALL(const Instruction& insn) {
-    const u32 source = insn.Bits(24, 8);
-    const u32 target = insn.Bits(81, 3);
+    const u32 source = Sm86::Ra(insn);
+    const u32 target = Sm86::PredD(insn);
     const bool is_u64 = insn.Bits(73, 1) != 0U;
 
     const IR::U32 active = ir.SubgroupBallot(ir.Imm1(true));
