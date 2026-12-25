@@ -2074,7 +2074,7 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   <kind> <key hash>` for every run-time compile (a `slow pipeline compile` warning over 50 ms),
   `[nvn] pipeline compile time: ...` totals and `[nvn] pipeline cache async workers: ...` (thread
   count, peak jobs queued or running, first job queued to last done) with the counts. The async
-  worker count is `clamp(hardware threads / 4, 2, 6)`; `EDEN_NX2_NVN_ASYNC_WORKERS=<n>` forces it.
+  worker count is `clamp(hardware threads / 3, 2, 4)`.
 - **Asynchronous compiles** (`PipelineCacheOptions::async_compile`, set from
   `Settings::values.use_asynchronous_shaders` when the cache opens; off = every lookup is
   synchronous exactly as described above). `GetGraphics` / `GetCompute` take an optional

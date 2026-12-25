@@ -121,8 +121,7 @@ code is not migrated twice.
     align target versions when the corresponding prebuilt artifacts are rebuilt.
 - Split root `CMakeLists.txt` into focused modules; remove obsolete compiler
   branches, warning suppressions and stale docs/options.
-- Keep CMake + CPM; remove old copied CMake machinery from
-  `externals/cmake-modules` once replaced.
+- Keep CMake + CPM; the copied CMake modules live in `CMakeModules`.
 
 **Exit:** clean C++26 Clang build on every currently supported platform
 (Linux x86_64/aarch64, Android, Windows `clang-cl`, macOS and FreeBSD where
