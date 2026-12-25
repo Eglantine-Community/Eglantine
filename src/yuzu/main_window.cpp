@@ -4736,9 +4736,9 @@ bool MainWindow::LaunchRestartedInstance() {
     QProcess process;
 #ifdef _WIN32
     process.setProgram(QStringLiteral("cmd.exe"));
-    process.setArguments(
-        {QStringLiteral("/c"),
-         QStringLiteral("ping -n 2 127.0.0.1 > NUL && start \"\" \"%1\"").arg(target)});
+    process.setNativeArguments(
+        QStringLiteral("/s /c \"ping -n 2 127.0.0.1 > NUL && start \"\" \"%1\"\"")
+            .arg(QDir::toNativeSeparators(target)));
     return process.startDetached();
 #else
     auto environment = QProcessEnvironment::systemEnvironment();
