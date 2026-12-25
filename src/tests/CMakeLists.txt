@@ -148,6 +148,8 @@ add_executable(tests
     video_core/vertex_repack.cpp
     video_core/virtual_range_cache.cpp
     video_core/query_copy.cpp
+    video_core/query_prefix_scan.cpp
+    video_core/query_resolve.cpp
     video_core/texture_readback.cpp
     video_core/ampere_lowering.cpp
     video_core/ampere_direct.cpp
@@ -305,6 +307,25 @@ target_compile_definitions(tests PRIVATE
     EGLANTINE_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures")
 
 add_test(NAME tests COMMAND tests)
+
+# Adapted from https://github.com/zortos293/lichii/pull/2876
+set(QUERY_SCAN_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/query_scan_shaders)
+set(QUERY_SCAN_HOST_SHADERS ${PROJECT_SOURCE_DIR}/src/video_core/host_shaders)
+foreach(QUERY_SCAN_SHADER IN ITEMS queries_prefix_scan_sum queries_prefix_scan_sum_nosubgroups)
+    string(TOUPPER ${QUERY_SCAN_SHADER}_CHECKED_SPV QUERY_SCAN_VARIABLE)
+    set(QUERY_SCAN_HEADER ${QUERY_SCAN_SHADER_DIR}/${QUERY_SCAN_SHADER}_checked_spv.h)
+    add_custom_command(
+        OUTPUT ${QUERY_SCAN_HEADER}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${QUERY_SCAN_SHADER_DIR}"
+        COMMAND ${GLSLANGVALIDATOR} -V -DQUERY_SCAN_CHECK_BOUNDS
+                --variable-name ${QUERY_SCAN_VARIABLE} -o ${QUERY_SCAN_HEADER}
+                ${QUERY_SCAN_HOST_SHADERS}/${QUERY_SCAN_SHADER}.comp --target-env spirv1.3
+        MAIN_DEPENDENCY ${QUERY_SCAN_HOST_SHADERS}/${QUERY_SCAN_SHADER}.comp
+        DEPENDS ${QUERY_SCAN_HOST_SHADERS}/queries_prefix_scan_common.glsl
+    )
+    target_sources(tests PRIVATE ${QUERY_SCAN_HEADER})
+endforeach()
+target_include_directories(tests PRIVATE ${QUERY_SCAN_SHADER_DIR})
 
 if(NOT MSVC)
     target_compile_options(tests PRIVATE
