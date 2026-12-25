@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -6,18 +9,26 @@
 
 #include "yuzu/configuration/configure_input.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
 #include <QDialog>
 #include <QList>
+#include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 
+#include "common/joycon2_mouse.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/hle/service/am/applet_manager.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/switch2_native.h"
+#include "sw2_input_bridge.h"
+#endif
 #include "qt_common/qt_compat.h"
 #include "yuzu/configuration/configure_camera.h"
 #include "yuzu/configuration/configure_debug_controller.h"
@@ -25,6 +36,7 @@
 #include "yuzu/configuration/configure_input_player.h"
 #include "yuzu/configuration/configure_motion_touch.h"
 #include "yuzu/configuration/configure_ringcon.h"
+#include "yuzu/configuration/configure_switch2.h"
 #include "yuzu/configuration/configure_touchscreen_advanced.h"
 #include "yuzu/configuration/configure_vibration.h"
 #include "yuzu/configuration/input_profiles.h"
@@ -117,8 +129,18 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
     connect(advanced, &ConfigureInputAdvanced::CallCameraDialog, [this] {
         CallConfigureDialog<ConfigureCamera>(*this, input_subsystem);
     });
+    connect(advanced, &ConfigureInputAdvanced::CallSwitch2ConfigDialog,
+            [this] { openSwitch2ConfigDialog(); });
 
     LoadConfiguration();
+}
+
+bool ConfigureInput::sw2Available() const {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    return true;
+#else
+    return false;
+#endif
 }
 
 void ConfigureInput::setConsoleDocked(bool docked) {
@@ -145,6 +167,75 @@ void ConfigureInput::setMotionEnabled(bool enabled) {
     emit consoleSettingsChanged();
 }
 
+void ConfigureInput::setSw2MouseEnabled(bool enabled) {
+    if (sw2_mouse_enabled_ == enabled) {
+        return;
+    }
+    sw2_mouse_enabled_ = enabled;
+    ApplySwitch2QuickControls();
+    emit sw2SettingsChanged();
+}
+
+void ConfigureInput::setSw2MouseSource(int source) {
+    const int clamped = std::clamp(source, 0, 3);
+    if (sw2_mouse_source_ == clamped) {
+        return;
+    }
+    sw2_mouse_source_ = clamped;
+    ApplySwitch2QuickControls();
+    emit sw2SettingsChanged();
+}
+
+void ConfigureInput::setSw2MouseHand(int hand) {
+    const int clamped = std::clamp(hand, 0, 5);
+    if (sw2_mouse_hand_ == clamped) {
+        return;
+    }
+    sw2_mouse_hand_ = clamped;
+    ApplySwitch2QuickControls();
+    emit sw2SettingsChanged();
+}
+
+void ConfigureInput::setSw2MouseSensitivity(int sensitivity) {
+    const int clamped = std::clamp(sensitivity, 1, 1000);
+    if (sw2_mouse_sensitivity_ == clamped) {
+        return;
+    }
+    sw2_mouse_sensitivity_ = clamped;
+    ApplySwitch2QuickControls();
+    emit sw2SettingsChanged();
+}
+
+void ConfigureInput::setSw2GlAction(int action) {
+    const int clamped = std::clamp(action, 0, 23);
+    if (sw2_gl_action_ == clamped) {
+        return;
+    }
+    sw2_gl_action_ = clamped;
+    ApplySwitch2QuickControls();
+    emit sw2SettingsChanged();
+}
+
+void ConfigureInput::setSw2GrAction(int action) {
+    const int clamped = std::clamp(action, 0, 23);
+    if (sw2_gr_action_ == clamped) {
+        return;
+    }
+    sw2_gr_action_ = clamped;
+    ApplySwitch2QuickControls();
+    emit sw2SettingsChanged();
+}
+
+void ConfigureInput::setSw2CAction(int action) {
+    const int clamped = std::clamp(action, 0, 23);
+    if (sw2_c_action_ == clamped) {
+        return;
+    }
+    sw2_c_action_ = clamped;
+    ApplySwitch2QuickControls();
+    emit sw2SettingsChanged();
+}
+
 QVariantList ConfigureInput::connectedPlayers() const {
     QVariantList list;
     list.reserve(connected_flags_.size());
@@ -160,8 +251,8 @@ void ConfigureInput::SetConnectedFlag(std::size_t player_index, bool checked) {
     }
     const bool changed = connected_flags_[player_index] != checked;
     connected_flags_[player_index] = checked;
-    if (changed && player_controllers[player_index] != nullptr
-        && player_controllers[player_index]->connected() != checked) {
+    if (changed && player_controllers[player_index] != nullptr &&
+        player_controllers[player_index]->connected() != checked) {
         player_controllers[player_index]->ConnectPlayer(checked);
     }
 }
@@ -193,8 +284,8 @@ void ConfigureInput::setPlayerConnected(int player_index, bool connected) {
     if (player_index < 0 || static_cast<std::size_t>(player_index) >= connected_flags_.size()) {
         return;
     }
-    const bool reconnect_first = !connected && player_index < 7
-                                 && connected_flags_[static_cast<std::size_t>(player_index + 1)];
+    const bool reconnect_first = !connected && player_index < 7 &&
+                                 connected_flags_[static_cast<std::size_t>(player_index + 1)];
     PropagatePlayerNumberChanged(static_cast<std::size_t>(player_index), connected,
                                  reconnect_first);
 }
@@ -212,6 +303,42 @@ void ConfigureInput::openVibrationDialog() {
 
 void ConfigureInput::openMotionDialog() {
     CallConfigureDialog<ConfigureMotionTouch>(*this, input_subsystem);
+}
+
+void ConfigureInput::toggleSw2Scan() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (InputCommon::IsSwitch2Scanning()) {
+        InputCommon::StopSwitch2ActiveScan();
+    } else {
+        const int scan_mode = std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2);
+        const std::uint32_t duration_ms = (scan_mode == 2) ? 0u : 45000u;
+        InputCommon::TriggerSwitch2ActiveScan(duration_ms);
+        QTimer::singleShot(1500, this, [this] { UpdateAllInputDevices(); });
+        QTimer::singleShot(3500, this, [this] { UpdateAllInputDevices(); });
+    }
+    RefreshSwitch2QuickStatus();
+#endif
+}
+
+void ConfigureInput::toggleSw2JoinSplit() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const QString msg = ToggleSwitch2JoyConJoinSplit(system.HIDCore());
+    if (msg != sw2_status_text_) {
+        sw2_status_text_ = msg;
+        emit sw2StateChanged();
+    }
+    UpdateAllInputDevices();
+#endif
+}
+
+void ConfigureInput::openSwitch2ConfigDialog() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    CallConfigureDialog<ConfigureSwitch2>(*this, system.HIDCore());
+    LoadSwitch2QuickControls();
+    if (advanced != nullptr) {
+        advanced->ReloadSwitch2Controls();
+    }
+#endif
 }
 
 QList<QWidget*> ConfigureInput::GetSubTabs() const {
@@ -233,13 +360,13 @@ void ConfigureInput::ApplyConfiguration() {
     advanced->ApplyConfiguration();
 
     const bool pre_docked_mode = Settings::IsDockedMode();
-    Settings::values.use_docked_mode.SetValue(console_docked_
-                                                 ? Settings::ConsoleMode::Docked
-                                                 : Settings::ConsoleMode::Handheld);
+    Settings::values.use_docked_mode.SetValue(console_docked_ ? Settings::ConsoleMode::Docked
+                                                              : Settings::ConsoleMode::Handheld);
     OnDockedModeChanged(pre_docked_mode, console_docked_, system);
 
     Settings::values.vibration_enabled.SetValue(vibration_enabled_);
     Settings::values.motion_enabled.SetValue(motion_enabled_);
+    ApplySwitch2QuickControls();
     Settings::values.players.SetGlobal(was_global);
 }
 
@@ -251,7 +378,81 @@ void ConfigureInput::LoadConfiguration() {
 
     vibration_enabled_ = Settings::values.vibration_enabled.GetValue();
     motion_enabled_ = Settings::values.motion_enabled.GetValue();
+    LoadSwitch2QuickControls();
     emit consoleSettingsChanged();
+}
+
+void ConfigureInput::LoadSwitch2QuickControls() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    sw2_mouse_enabled_ = Settings::values.sw2_mouse_enabled.GetValue();
+    sw2_mouse_source_ = std::clamp(Settings::values.switch2_mouse_source.GetValue(), 0, 3);
+    sw2_mouse_hand_ = std::clamp(Settings::values.sw2_mouse_hand_override.GetValue(), 0, 5);
+    sw2_mouse_sensitivity_ = std::clamp(Settings::values.sw2_mouse_sensitivity.GetValue(), 1, 1000);
+    sw2_gl_action_ = std::clamp(Settings::values.sw2_btn_gl_action.GetValue(), 0, 23);
+    sw2_gr_action_ = std::clamp(Settings::values.sw2_btn_gr_action.GetValue(), 0, 23);
+    sw2_c_action_ = std::clamp(Settings::values.sw2_btn_c_action.GetValue(), 0, 23);
+    emit sw2SettingsChanged();
+    RefreshSwitch2QuickStatus();
+#endif
+}
+
+void ConfigureInput::ApplySwitch2QuickControls() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    Settings::values.sw2_mouse_enabled.SetValue(sw2_mouse_enabled_);
+    Settings::values.switch2_mouse_source.SetValue(sw2_mouse_source_);
+    Settings::values.sw2_mouse_hand_override.SetValue(sw2_mouse_hand_);
+    Settings::values.sw2_mouse_sensitivity.SetValue(sw2_mouse_sensitivity_);
+    auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
+    mouse_hub.SetMouseSource(static_cast<Common::Input::MouseSource>(sw2_mouse_source_));
+    mouse_hub.SetHandOverride(static_cast<Common::Input::MouseHandOverride>(sw2_mouse_hand_));
+    mouse_hub.SetSensitivityPercent(sw2_mouse_sensitivity_);
+    mouse_hub.SetSensorEnabled(sw2_mouse_enabled_ &&
+                               sw2_mouse_hand_ !=
+                                   static_cast<int>(Common::Input::MouseHandOverride::Off));
+    Settings::values.sw2_btn_gl_action.SetValue(sw2_gl_action_);
+    Settings::values.sw2_btn_gr_action.SetValue(sw2_gr_action_);
+    Settings::values.sw2_btn_c_action.SetValue(sw2_c_action_);
+    InputCommon::ApplySwitch2LiveSettings();
+#endif
+}
+
+void ConfigureInput::RefreshSwitch2QuickStatus() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const auto infos = InputCommon::GetSwitch2DeviceInfos();
+    QString status;
+    if (infos.empty()) {
+        status = tr("No Switch 2 controllers connected");
+    } else {
+        QStringList parts;
+        for (const auto& d : infos) {
+            const QString tr_str = (d.transport == SW2_TRANSPORT_USB)              ? tr("USB")
+                                   : (d.transport == SW2_TRANSPORT_BLE_WINUSB_HCI) ? tr("HCI")
+                                                                                   : tr("BLE");
+            parts << QStringLiteral("%1 (%2 %3Hz %4ms %5%)")
+                         .arg(QString::fromStdString(d.name))
+                         .arg(tr_str)
+                         .arg(d.polling_hz, 0, 'f', 0)
+                         .arg(d.ci_ms, 0, 'f', 1)
+                         .arg(d.battery_percent);
+        }
+        status = parts.join(QStringLiteral(" | "));
+    }
+    const bool scanning = InputCommon::IsSwitch2Scanning();
+    const std::uint32_t remaining_ms = InputCommon::GetSwitch2ScanRemainingMs();
+    const std::uint32_t remaining_s = (remaining_ms + 999u) / 1000u;
+    QString badge;
+    if (scanning && remaining_s > 0u) {
+        badge = tr("Scanner: Active (%1s)").arg(remaining_s);
+    } else {
+        badge = scanning ? tr("Scanner: Active") : tr("Scanner: Idle (Radio Free)");
+    }
+    if (status != sw2_status_text_ || badge != sw2_scanner_badge_ || scanning != sw2_scanning_) {
+        sw2_status_text_ = status;
+        sw2_scanner_badge_ = badge;
+        sw2_scanning_ = scanning;
+        emit sw2StateChanged();
+    }
+#endif
 }
 
 void ConfigureInput::LoadPlayerControllerIndices() {

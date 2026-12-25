@@ -112,7 +112,7 @@ jobs:
             mesa-common-dev nasm ninja-build qt6-base-private-dev qt6-declarative-dev \
             qt6-charts-dev qt6-tools-dev libdrm-dev libx11-dev \
             pkg-config zlib1g-dev libva-dev libvdpau-dev \
-            spirv-tools spirv-headers libusb-1.0-0-dev \
+            spirv-tools spirv-headers libusb-1.0-0-dev libdbus-1-dev \
             libboost-dev libboost-fiber-dev libboost-context-dev \
             libopus-dev libasound2-dev ccache \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
@@ -242,11 +242,12 @@ jobs:
       # looks for it (SDL_GetBasePath). Upstream publishes no Linux library of its own.
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+
       - name: Build RenHDrum
         shell: bash
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch v0.5.0 \
+          git clone --depth 1 --branch v0.8.0 \
             https://github.com/trzz1214/RenHDrum "$RUNNER_TEMP/renhdrum"
           cd "$RUNNER_TEMP/renhdrum"
           cargo build --release --locked
@@ -266,8 +267,9 @@ jobs:
           test -x build/release/bin/eden-cli
           strip build/release/bin/eglantine build/release/bin/eden-cli
           test -f build/release/bin/librenhdrum.so
+          cp dist/72-eglantine-input.rules build/release/bin/72-eglantine-input.rules
           tar -czf "eglantine-${SHA}-${PLATFORM}.tar.gz" \
-            -C build/release/bin eglantine eden-cli librenhdrum.so
+            -C build/release/bin eglantine eden-cli librenhdrum.so 72-eglantine-input.rules
           ls -la "eglantine-${SHA}-${PLATFORM}.tar.gz"
 
       # A self-contained AppImage: linuxdeploy bundles every library the two programs need except
@@ -314,8 +316,9 @@ jobs:
           export ARCH="$arch"
           # RenHDrum is dlopen'd, so linuxdeploy cannot discover it as a dependency: staged
           # beside the executables, where the loader's base-path search finds it
-          mkdir -p AppDir/usr/bin
+          mkdir -p AppDir/usr/bin AppDir/usr/share/eglantine
           cp build/release/bin/librenhdrum.so AppDir/usr/bin/
+          cp dist/72-eglantine-input.rules AppDir/usr/share/eglantine/
           "$tools/linuxdeploy-$arch.AppImage" --appdir AppDir \
             --executable build/release/bin/eglantine \
             --executable build/release/bin/eden-cli \

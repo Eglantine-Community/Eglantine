@@ -265,6 +265,9 @@ enum class NpadStyleSet : u32 {
     Lucia = 1U << 9,
     Lagoon = 1U << 10,
     Lager = 1U << 11,
+    JoyDual2 = 1U << 12,
+    JoyLeft2 = 1U << 13,
+    JoyRight2 = 1U << 14,
     SystemExt = 1U << 29,
     System = 1U << 30,
 
@@ -328,9 +331,36 @@ struct NpadStyleTag {
         BitField<9, 1, u32> lucia;
         BitField<10, 1, u32> lagoon;
         BitField<11, 1, u32> lager;
+        BitField<12, 1, u32> joycon_dual_2;
+        BitField<13, 1, u32> joycon_left_2;
+        BitField<14, 1, u32> joycon_right_2;
         BitField<29, 1, u32> system_ext;
         BitField<30, 1, u32> system;
     };
+
+    [[nodiscard]] constexpr bool RequestsJoyDual2() const noexcept {
+        return raw != NpadStyleSet::All && True(raw & NpadStyleSet::JoyDual2);
+    }
+
+    [[nodiscard]] constexpr bool RequestsJoyLeft2() const noexcept {
+        return raw != NpadStyleSet::All && True(raw & NpadStyleSet::JoyLeft2);
+    }
+
+    [[nodiscard]] constexpr bool RequestsJoyRight2() const noexcept {
+        return raw != NpadStyleSet::All && True(raw & NpadStyleSet::JoyRight2);
+    }
+
+    [[nodiscard]] constexpr bool SupportsJoyDual() const noexcept {
+        return True(raw & NpadStyleSet::JoyDual) || RequestsJoyDual2();
+    }
+
+    [[nodiscard]] constexpr bool SupportsJoyLeft() const noexcept {
+        return True(raw & NpadStyleSet::JoyLeft) || RequestsJoyLeft2();
+    }
+
+    [[nodiscard]] constexpr bool SupportsJoyRight() const noexcept {
+        return True(raw & NpadStyleSet::JoyRight) || RequestsJoyRight2();
+    }
 };
 static_assert(sizeof(NpadStyleTag) == 4, "NpadStyleTag is an invalid size");
 
