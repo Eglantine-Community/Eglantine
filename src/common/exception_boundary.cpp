@@ -13,6 +13,7 @@
 #include <typeinfo>
 #endif
 
+#include "common/crash_record.h"
 #include "common/exception_boundary.h"
 #include "common/logging.h"
 
@@ -50,6 +51,9 @@ std::optional<std::string> TryGetHostTimeZone() {
 void ReportUncaughtException(const std::exception_ptr& exception) {
     try {
         std::rethrow_exception(exception);
+    } catch (const std::bad_alloc& error) {
+        CrashRecord::SetOutOfMemory(true);
+        LOG_CRITICAL(Debug, "Uncaught exception {}: {}", CurrentExceptionType(), error.what());
     } catch (const std::exception& error) {
         LOG_CRITICAL(Debug, "Uncaught exception {}: {}", CurrentExceptionType(), error.what());
     } catch (...) {

@@ -218,6 +218,8 @@ add_library(
     fs/symlink.h fs/symlink.cpp
     cpu_features.cpp
     cpu_features.h
+    crash_record.cpp
+    crash_record.h
     httplib.h
     net/ca_store.h net/net.h net/net.cpp
     container/unordered_map.h container/unordered_set.h)

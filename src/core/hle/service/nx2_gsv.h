@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/frame_stats.h"
 #include "common/alignment.h"
 #include "common/div_ceil.h"
 #include "common/frame_capture_list.h"
@@ -2307,6 +2308,7 @@ private:
         }
         const auto paced = std::chrono::steady_clock::now();
         VideoCommon::Nx2Spikes::OnPresent(entered, waited, composited, paced);
+        Common::FrameStats::NoteGuestPresent(paced);
         Nx2Sampler::NotePresent();
         if (const auto* const process = system.ApplicationProcess(); process != nullptr) {
             if (const u64 address = process->GetOotDeltaAddress(); address != 0) {

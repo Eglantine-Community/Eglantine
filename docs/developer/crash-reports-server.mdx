@@ -1,0 +1,92 @@
+---
+title: Crash Report Server
+sidebar_label: Crash Report Server
+---
+
+# Crash Report Server
+
+The opt-in crash reporter sends reports to the Eglantine report service at
+`https://reports.eglantine-emu.org`. Its server lives in
+`tools/crash-reports-server/` and uses only the Python standard library plus SQLite.
+
+## Runtime behaviour
+
+- `tools/crash-reports-server/server.py` serves the upload and privacy API on port 8770 by
+  default, bound to `127.0.0.1`.
+- A separate admin interface listens on `127.0.0.1:8780` and refuses every request until
+  `CRASH_REPORTS_ADMIN_TOKEN` is configured. Use HTTP Basic (`admin:<token>`) or a Bearer token,
+  and reach it through an SSH tunnel. It is never proxied publicly.
+- Reports are stored in `reports.sqlite3` under `CRASH_REPORTS_DATA_DIR`. The server stores a
+  SHA-256 hash of each report's deletion key, never the key itself.
+- Reports are deleted automatically after `CRASH_REPORTS_RETENTION_DAYS` (default 90).
+- Request logs are disabled and the server does not log or store sender addresses. Per-IP rate
+  limits keep only a salted hash in memory, re-seeded on every restart. Behind nginx, set
+  `CRASH_REPORTS_TRUST_PROXY=1` so the limiter reads `X-Real-IP` without storing it.
+- No other upload endpoints exist. The upload handler only reads bounded JSON bodies (default
+  16 MiB) and validates every field against the fixed schema in `server.py`. The optional `log`
+  text field is capped by `CRASH_REPORTS_MAX_LOG_BYTES` (default 512 KiB).
+- Manual reports (`kind: manual`) may additionally contain `description` (at most 4,000
+  characters) and up to 64 `attachments` (`name`, `kind`, `mime`, `data_base64`). Attachment
+  kinds are `screenshot`, `color_attachment` and `present`; MIME types are `image/png` and
+  `image/jpeg`. Each attachment is capped by `CRASH_REPORTS_MAX_ATTACHMENT_BYTES` (default 2 MiB)
+  and the total decoded attachment size is capped at 8 MiB. Automatic report kinds reject
+  descriptions and attachments.
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/healthz` | Liveness check. |
+| `GET` | `/v1/status` | Whether reports are accepted, size limit, retention days and privacy URL. |
+| `POST` | `/v1/reports` | Upload a validated report. Returns `id` and `delete_key`. |
+| `GET` | `/v1/reports/<id>` | Retrieve a report copy with header `X-Delete-Key`. |
+| `DELETE` | `/v1/reports/<id>` | Delete a report with header `X-Delete-Key`. |
+| `GET` | `/privacy` | Public privacy notice. |
+| `GET` | `/` | Public information page. |
+
+The privacy notice is templated from `tools/crash-reports-server/privacy.html`. Update the policy
+version in both `server.py` and `src/yuzu/crash_report.h` if the collected fields or purpose
+change. The current version is 3 (manual bug reports with optional description, log and frame
+images).
+
+## Local development
+
+```sh
+cd tools/crash-reports-server
+CRASH_REPORTS_DATA_DIR=/tmp/eglantine-reports \
+  CRASH_REPORTS_LOCAL_LOGIN=1 \
+  CRASH_REPORTS_MIN_FREE_MIB=0 \
+  python3 -I server.py
+```
+
+Run the server tests from the repository root:
+
+```sh
+python3 -I -m unittest discover -s tools/crash-reports-server -p 'test_*.py'
+```
+
+Set `EGLANTINE_CRASH_REPORT_URL=http://127.0.0.1:8770` for an Eglantine build under test.
+
+## Server deployment
+
+The reference unit is `tools/crash-reports-server/eglantine-reports.service`. It runs as the
+unprivileged `eglantine-reports` user, reads `/etc/eglantine-reports.env`, and can only write
+`/var/lib/eglantine-reports`. Generate a random admin token for that file; do not commit it.
+
+The nginx virtual host for `reports.eglantine-emu.org` proxies `/` to `127.0.0.1:8770` with
+`proxy_set_header X-Real-IP $http_cf_connecting_ip;` and must turn access logging off for this host.
+`tools/crash-reports-server/nginx-reports.conf` is the matching server block and allows 20 MiB
+request bodies for base64 attachments.
+
+Useful operator commands on the server:
+
+```sh
+systemctl status eglantine-reports
+journalctl -u eglantine-reports
+curl -fsS https://reports.eglantine-emu.org/healthz
+curl -fsS https://reports.eglantine-emu.org/v1/status
+sqlite3 /var/lib/eglantine-reports/reports.sqlite3 'select count(*) from reports'
+```
+
+To view reports, open an SSH tunnel to `127.0.0.1:8780` and sign in with the admin token. Back up
+`/var/lib/eglantine-reports` privately; the database contains the reports.

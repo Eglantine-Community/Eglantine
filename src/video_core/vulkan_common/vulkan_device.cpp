@@ -17,6 +17,7 @@
 #include <optional>
 #include <thread>
 #include <tuple>
+#include "common/crash_record.h"
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <utility>
@@ -1009,6 +1010,8 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
 
 void Device::ReportLoss() const {
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
+    Common::CrashRecord::WriteHere(Common::CrashRecord::Kind::DeviceLost,
+                                   std::source_location::current(), "device_lost");
 
     std::this_thread::sleep_for(std::chrono::seconds{15});
 }

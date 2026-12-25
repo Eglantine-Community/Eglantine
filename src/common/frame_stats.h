@@ -117,7 +117,9 @@ private:
 
 void NotePresentCrop(u32 width, u32 height);
 void OnPresent(std::chrono::steady_clock::time_point now);
+void NoteGuestPresent(std::chrono::steady_clock::time_point now);
 [[nodiscard]] u64 PresentCount();
+[[nodiscard]] u64 LastPresentNs() noexcept;
 
 void DumpNow(const std::filesystem::path& directory);
 

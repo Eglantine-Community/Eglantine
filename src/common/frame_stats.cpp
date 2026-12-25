@@ -127,6 +127,7 @@ void FlushWindow(State& state) {
 
 namespace Detail {
 std::atomic<u64> g_present_count{};
+std::atomic<u64> g_last_present_ns{};
 const bool g_enabled = Env() != nullptr;
 const double g_ns_per_tick = NanosecondsPerTick();
 std::array<std::atomic<u64>, CauseCount> g_stall_ns{};
@@ -139,8 +140,15 @@ void NotePresentCrop(u32 width, u32 height) {
     }
 }
 
-void OnPresent(std::chrono::steady_clock::time_point now) {
+void NoteGuestPresent(std::chrono::steady_clock::time_point now) {
+    const u64 ns = static_cast<u64>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+    Detail::g_last_present_ns.store(ns, std::memory_order_relaxed);
     Detail::g_present_count.fetch_add(1, std::memory_order_relaxed);
+}
+
+void OnPresent(std::chrono::steady_clock::time_point now) {
+    NoteGuestPresent(now);
     if (!Detail::g_enabled) {
         return;
     }
@@ -209,6 +217,10 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
 
 u64 PresentCount() {
     return Detail::g_present_count.load(std::memory_order_relaxed);
+}
+
+u64 LastPresentNs() noexcept {
+    return Detail::g_last_present_ns.load(std::memory_order_relaxed);
 }
 
 
