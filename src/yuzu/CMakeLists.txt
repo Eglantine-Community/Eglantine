@@ -711,6 +711,8 @@ if (YUZU_QT_UI_TESTS)
         configuration/settings_frame.h
         configuration/settings_theme.cpp
         configuration/settings_theme.h
+        util/image_store_provider.cpp
+        util/image_store_provider.h
         util/qml_menu.cpp
         util/qml_menu.h
         util/qml_status_bar.cpp

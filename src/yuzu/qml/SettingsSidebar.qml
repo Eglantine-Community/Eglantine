@@ -62,10 +62,11 @@ Rectangle {
                                 anchors.fill: parent
                                 anchors.margins: 1
                                 source: frame.gameHeader ? frame.gameHeader.iconSource : ""
-                                fillMode: Image.PreserveAspectCrop
+                                fillMode: Image.PreserveAspectFit
                                 smooth: true
                                 cache: false
-                                visible: source.length > 0
+                                visible: frame.gameHeader !== null
+                                         && frame.gameHeader.iconSource.length > 0
                             }
                         }
 
@@ -98,7 +99,7 @@ Rectangle {
                                     }
                                     return tid.length > 0 ? tid : ver;
                                 }
-                                color: theme.disabledText
+                                color: theme.placeholderText
                                 font.pixelSize: Math.max(10, theme.fontSize - 2)
                                 elide: Text.ElideRight
                             }
@@ -108,7 +109,8 @@ Rectangle {
                     Rectangle {
                         width: parent.width
                         height: 1
-                        color: theme.border
+                        color: theme.mid
+                        opacity: 0.45
                     }
                 }
             }
@@ -149,7 +151,8 @@ Rectangle {
                         anchors.rightMargin: 8
                         y: 6
                         height: 1
-                        color: theme.border
+                        color: theme.mid
+                        opacity: 0.45
                     }
 
                     Rectangle {

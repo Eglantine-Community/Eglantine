@@ -242,7 +242,8 @@ SettingsPage {
         Rectangle {
             width: parent.width
             height: 1
-            color: theme.border
+            color: theme.mid
+            opacity: 0.45
         }
 
         RowLayout {

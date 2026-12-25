@@ -84,7 +84,7 @@ Item {
         width: root.width - 28
         visible: root.subtitle.length > 0
         text: root.subtitle
-        color: theme.disabledText
+        color: theme.placeholderText
         font.pixelSize: Math.max(11, theme.fontSize - 1)
         wrapMode: Text.WordWrap
     }

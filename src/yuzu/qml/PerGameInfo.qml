@@ -31,7 +31,7 @@ SettingsPage {
                     anchors.fill: parent
                     anchors.margins: 1
                     source: game.iconSource
-                    fillMode: Image.PreserveAspectCrop
+                    fillMode: Image.PreserveAspectFit
                     smooth: true
                     cache: false
                     visible: game.iconSource.length > 0
@@ -56,7 +56,7 @@ SettingsPage {
                     width: parent.width
                     visible: game.developer.length > 0
                     text: game.developer
-                    color: theme.disabledText
+                    color: theme.placeholderText
                     font.pixelSize: theme.fontSize
                     elide: Text.ElideRight
                 }
@@ -67,7 +67,7 @@ SettingsPage {
                               .arg(game.format)
                               .arg(game.version)
                               .arg(game.size)
-                    color: theme.disabledText
+                    color: theme.placeholderText
                     font.pixelSize: Math.max(11, theme.fontSize - 1)
                     elide: Text.ElideRight
                 }
@@ -77,7 +77,8 @@ SettingsPage {
         Rectangle {
             width: parent.width
             height: 1
-            color: theme.border
+            color: theme.mid
+            opacity: 0.45
         }
 
         Column {

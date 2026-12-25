@@ -151,7 +151,7 @@ Rectangle {
                     anchors.centerIn: parent
                     anchors.verticalCenterOffset: 1
                     text: tab.modelData
-                    color: tab.current ? theme.text : theme.disabledText
+                    color: theme.text
                     font.pixelSize: theme.fontSize
                     font.bold: tab.current
                 }

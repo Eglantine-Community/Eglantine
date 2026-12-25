@@ -4,6 +4,48 @@
 #pragma once
 
 #include <QObject>
+#include <QString>
+
+class TestGameHeader : public QObject {
+    Q_OBJECT
+
+    Q_PROPERTY(QString gameName READ gameName CONSTANT)
+    Q_PROPERTY(QString titleId READ titleId CONSTANT)
+    Q_PROPERTY(QString fileName READ fileName CONSTANT)
+    Q_PROPERTY(QString format READ format CONSTANT)
+    Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QString size READ size CONSTANT)
+    Q_PROPERTY(QString developer READ developer CONSTANT)
+    Q_PROPERTY(QString iconSource READ iconSource CONSTANT)
+
+public:
+    explicit TestGameHeader(QObject* parent = nullptr) : QObject(parent) {}
+
+    [[nodiscard]] QString gameName() const {
+        return QStringLiteral("The Legend of Zelda: Ocarina of Time");
+    }
+    [[nodiscard]] QString titleId() const {
+        return QStringLiteral("0400486024DEC000");
+    }
+    [[nodiscard]] QString fileName() const {
+        return QStringLiteral("oot_nx2_v1.2.0.nsp");
+    }
+    [[nodiscard]] QString format() const {
+        return QStringLiteral("NSP");
+    }
+    [[nodiscard]] QString version() const {
+        return QStringLiteral("1.2.0");
+    }
+    [[nodiscard]] QString size() const {
+        return QStringLiteral("8.42 GiB");
+    }
+    [[nodiscard]] QString developer() const {
+        return QStringLiteral("Nintendo");
+    }
+    [[nodiscard]] QString iconSource() const {
+        return QStringLiteral("image://pergame/icon?r=1");
+    }
+};
 
 class QmlMenuUiTest : public QObject {
     Q_OBJECT
@@ -17,6 +59,9 @@ private slots:
     void escapeClosesWithoutTriggering();
     void submenuOpensAndTriggersLeaf();
     void settingsFrameDestroysWithoutContextErrors();
+    void settingsPagesCompileAndIconsResolve();
+    void settingsFrameOrganizationAndNavigation();
+    void settingsFramePerGameHeaderAndDetails();
     void statusItemsBehaveLikeWidgets();
     void statusBarMessagesExpire();
     void sliderPopupClampsAndEmits();
