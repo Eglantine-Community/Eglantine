@@ -239,7 +239,7 @@ private:
     NvResult GetSyncRoMap(IoctlGetSyncRoMap& params);
     bool nx2_syncpoint_shim{};
 
-    bool Nx2Map(u64 gpu_address, u64 cpu_address, u64 size);
+    bool Nx2Map(u64 gpu_address, u64 cpu_address, u64 size, bool image_alias = false);
     void Nx2Unmap(u64 gpu_address, u64 size);
     NvCore::SessionId nx2_session{};
     struct Nx2DeviceRange {

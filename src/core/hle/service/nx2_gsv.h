@@ -1765,14 +1765,54 @@ struct Nx2NativeObjects {
         bool window_pool{};
         bool decoder{};
         bool gpu_read{};
-        u32 gpu_maps{};
-        bool mapped_here{};
+        bool mapped_image{};
+        bool owns_backing{};
+        enum class Primary { None, Borrowed, Owned };
+        Primary primary{};
+        std::vector<u64> alias_gpu_vas;
     };
     std::mutex mutex;
     std::map<u32, Memory> memories;
     std::map<u32, Image> images;
+    static constexpr u64 FirstAliasVa = 0xB000000000ULL;
+    static constexpr u64 AliasVaEnd = 0xC000000000ULL;
+    u64 next_alias_va{FirstAliasVa};
+    u32 active_aliases{};
     u32 next_memory{1};
     u32 next_image{1};
+
+    enum class Backing { None, Identity, Other };
+    struct ImageMapping {
+        u64 address;
+        bool map;
+    };
+
+    std::optional<ImageMapping> ReserveImageMapping(Image& image, u64 address, Backing backing) {
+        const bool owns_backing = image.owns_backing || backing == Backing::None;
+        if (image.primary == Image::Primary::None &&
+            (owns_backing || backing == Backing::Identity)) {
+            image.primary = owns_backing ? Image::Primary::Owned : Image::Primary::Borrowed;
+            image.owns_backing = owns_backing;
+            return ImageMapping{address, owns_backing};
+        }
+        const u64 aligned_size = (image.size + 0xFFFFULL) & ~0xFFFFULL;
+        if (aligned_size > AliasVaEnd - next_alias_va) {
+            return std::nullopt;
+        }
+        const u64 alias = next_alias_va;
+        next_alias_va += aligned_size;
+        image.owns_backing = owns_backing;
+        image.alias_gpu_vas.push_back(alias);
+        ++active_aliases;
+        return ImageMapping{alias, true};
+    }
+
+    void ReleaseAliases(u32 count) {
+        active_aliases -= count;
+        if (active_aliases == 0) {
+            next_alias_va = FirstAliasVa;
+        }
+    }
 };
 
 inline std::optional<Nx2NativeImageInfo> Nx2DescribeNativeImage(Nx2NativeObjects& objects,
@@ -1848,6 +1888,7 @@ public:
         RegisterHandlersTipc({
             {1, &INx2ChatGsvSession::GetEventId, "GetEventId (guessed)"},
             {11, &INx2ChatGsvSession::GetEvent, "GetEvent (guessed)"},
+            {103, &INx2ChatGsvSession::OpenVirtualDisplay, "OpenVirtualDisplay"},
         });
     }
 
@@ -1873,6 +1914,13 @@ private:
         IPC::ResponseBuilder rb{ctx, 2, 1, 0};
         rb.Push(ResultSuccess);
         rb.PushCopyObjects(ctx, event->GetReadableEvent());
+    }
+
+    void OpenVirtualDisplay(HLERequestContext& ctx) {
+        LOG_DEBUG(Service, "nx2:chat:gsv TIPC 103 [2]={:#x} [3]={:#x} [4]={:#x}",
+                  ctx.CommandBuffer()[2], ctx.CommandBuffer()[3], ctx.CommandBuffer()[4]);
+        IPC::ResponseBuilder rb{ctx, 2};
+        rb.Push(ResultSuccess);
     }
 
     KernelHelpers::ServiceContext m_context;
@@ -4906,18 +4954,20 @@ private:
 
     void DestroyNativeMemory(HLERequestContext& ctx) {
         const u32 id = ctx.CommandBuffer()[2];
-        std::vector<std::optional<std::pair<u64, u64>>> unmaps;
+        std::vector<DecoderMappingDrop> drops;
         {
             std::scoped_lock lk{m_objects->mutex};
             for (auto& [image_id, image] : m_objects->images) {
-                if (image.memory == id && image.mapped_here) {
-                    unmaps.push_back(TakeDecoderMapping(image));
+                if (image.memory == id &&
+                    (image.primary != Nx2NativeObjects::Image::Primary::None ||
+                     !image.alias_gpu_vas.empty())) {
+                    drops.push_back(TakeDecoderMapping(image));
                 }
             }
             m_objects->memories.erase(id);
         }
-        for (const auto& range : unmaps) {
-            DropDecoderMapping(range);
+        for (const auto& drop : drops) {
+            DropDecoderMapping(drop);
         }
         LOG_DEBUG(Service, "nx2:gsv 112 DestroyNativeMemory id {}", id);
         TipcReplyWords(ctx, {});
@@ -4950,15 +5000,25 @@ private:
     void CreateNativeImage(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
         std::scoped_lock lk{m_objects->mutex};
+        const u32 count = std::max<u32>(w[18], 1);
+        const bool chat = ctx.GetCommand() == 1211;
+        const auto layout = Nx2CalculateImageLayout(w + 2);
         const u32 id = m_objects->next_image;
+        m_objects->next_image += count;
+        for (u32 i = 0; i < (chat ? count : 1); ++i) {
+            auto& member = m_objects->images[id + i];
+            member.memory = w[19];
+            std::copy_n(w + 2, member.preference.size(), member.preference.begin());
+            member.size = layout.size;
+            member.offset = layout.size * i;
+            if (chat) {
+                member.mapped_image = true;
+            }
+        }
         auto& image = m_objects->images[id];
-        image.count = std::max<u32>(w[18], 1);
-        m_objects->next_image += image.count;
-        image.memory = w[19];
-        std::copy_n(w + 2, image.preference.size(), image.preference.begin());
-        image.size = Nx2CalculateImageLayout(w + 2).size;
-        LOG_INFO(Service, "nx2:gsv 429 CreateNativeImage memory={} count={} size={:#x} -> id {}",
-                 w[19], w[18], image.size, id);
+        image.count = count;
+        LOG_INFO(Service, "nx2:gsv {} CreateNativeImage memory={} count={} size={:#x} -> id {}",
+                 ctx.GetCommand(), w[19], w[18], image.size, id);
         TipcReplyWords(ctx, {id});
     }
 
@@ -5024,44 +5084,69 @@ private:
 
     bool QueryDecoderImage(HLERequestContext& ctx, u32 handle) {
         const bool map = ctx.GetCommand() == 426;
-        u64 address{};
+        u64 cpu_address{};
+        u64 gpu_address{};
+        u64 query_base{};
         u64 size{};
         u64 offset{};
         u32 dimensions{};
         bool register_mapping = false;
+        bool image_alias = false;
         {
             std::scoped_lock lk{m_objects->mutex};
             const auto image = m_objects->images.find(handle);
-            if (image == m_objects->images.end() || !image->second.decoder) {
+            if (image == m_objects->images.end() || !image->second.mapped_image) {
                 return false;
             }
             const auto memory = m_objects->memories.find(image->second.memory);
             if (memory == m_objects->memories.end() || memory->second.address == 0) {
                 return false;
             }
-            image->second.gpu_read = true;
+            if (image->second.decoder) {
+                image->second.gpu_read = true;
+            } else {
+                query_base = memory->second.address;
+            }
             offset = image->second.offset;
             size = image->second.size;
             dimensions = image->second.preference[2];
             if (map) {
-                address = memory->second.address + offset;
-                register_mapping = image->second.gpu_maps++ == 0 &&
-                                   !Nvidia::Devices::Nx2GpuMemoryRegistry::Get().DeviceAddressOf(address);
-                image->second.mapped_here |= register_mapping;
+                cpu_address = memory->second.address + offset;
+                auto& registry = Nvidia::Devices::Nx2GpuMemoryRegistry::Get();
+                const auto device = registry.DeviceAddressOf(cpu_address);
+                using Backing = Nx2NativeObjects::Backing;
+                Backing backing = Backing::None;
+                if (device) {
+                    const bool identity =
+                        image->second.decoder || registry.HasImageIdentity(cpu_address, size);
+                    backing = identity ? Backing::Identity : Backing::Other;
+                }
+                const auto mapping =
+                    m_objects->ReserveImageMapping(image->second, cpu_address, backing);
+                if (!mapping) {
+                    return false;
+                }
+                gpu_address = mapping->address;
+                register_mapping = mapping->map;
+                image_alias = !image->second.decoder && !image->second.owns_backing;
             }
         }
         if (register_mapping) {
-            Nvidia::Devices::Nx2GpuMemoryRegistry::Get().Register(address, size);
+            Nvidia::Devices::Nx2GpuMemoryRegistry::Get().MapAt(gpu_address, cpu_address, size,
+                                                               image_alias);
         }
-        LOG_INFO(Service, "nx2:gsv {} decoder image {} at {:#x}+{:#x}{}", ctx.GetCommand(), handle,
-                 address, size, register_mapping ? ", mapped for the GPU" : "");
+        LOG_INFO(Service, "nx2:gsv {} native image {} at {:#x}+{:#x}{}", ctx.GetCommand(), handle,
+                 gpu_address, size, register_mapping ? ", mapped for the GPU" : "");
         std::array<u32, 37> words{};
         if (map) {
-            const u64 last = address + size - 1;
-            words[0] = static_cast<u32>(address);
-            words[1] = static_cast<u32>(address >> 32);
+            const u64 last = gpu_address + size - 1;
+            words[0] = static_cast<u32>(gpu_address);
+            words[1] = static_cast<u32>(gpu_address >> 32);
             words[2] = static_cast<u32>(last);
             words[3] = static_cast<u32>(last >> 32);
+        } else {
+            words[2] = static_cast<u32>(query_base);
+            words[3] = static_cast<u32>(query_base >> 32);
         }
         u32* const desc = words.data() + 4;
         desc[0] = 1;
@@ -5078,40 +5163,84 @@ private:
         return true;
     }
 
+    struct DecoderMappingDrop {
+        std::vector<std::pair<u64, u64>> unmaps;
+        std::optional<std::pair<u64, u64>> release;
+        u32 aliases{};
+    };
+
     void UnmapNativeImage(HLERequestContext& ctx) {
+        using Primary = Nx2NativeObjects::Image::Primary;
         const auto* w = ctx.CommandBuffer();
         const u32 handle = w[2];
-        std::optional<std::pair<u64, u64>> unmap;
+        const u64 unmap_va = Pair(w, 4);
+        DecoderMappingDrop drop;
         {
             std::scoped_lock lk{m_objects->mutex};
             if (const auto image = m_objects->images.find(handle);
-                image != m_objects->images.end() && image->second.gpu_maps != 0 &&
-                --image->second.gpu_maps == 0) {
-                unmap = TakeDecoderMapping(image->second);
+                image != m_objects->images.end()) {
+                auto& img = image->second;
+                auto alias_it = std::ranges::find(img.alias_gpu_vas, unmap_va);
+                if (alias_it != img.alias_gpu_vas.end()) {
+                    img.alias_gpu_vas.erase(alias_it);
+                    drop.aliases = 1;
+                    drop.unmaps.emplace_back(unmap_va, img.size);
+                } else if (img.primary != Primary::None) {
+                    const auto memory = m_objects->memories.find(img.memory);
+                    const u64 cpu_addr =
+                        memory != m_objects->memories.end() && memory->second.address != 0
+                            ? memory->second.address + img.offset
+                            : 0;
+                    if (unmap_va == 0 || unmap_va == cpu_addr) {
+                        if (img.primary == Primary::Owned && cpu_addr != 0) {
+                            drop.unmaps.emplace_back(cpu_addr, img.size);
+                        }
+                        img.primary = Primary::None;
+                    }
+                }
+                if (img.primary == Primary::None && img.alias_gpu_vas.empty() &&
+                    img.owns_backing) {
+                    drop.release = TakeDecoderMapping(img).release;
+                }
             }
         }
-        LOG_DEBUG(Service, "nx2:gsv 427 image {} [{:#x}, {:#x}]", handle, Pair(w, 4), Pair(w, 6));
-        DropDecoderMapping(unmap);
+        LOG_DEBUG(Service, "nx2:gsv 427 image {} [{:#x}, {:#x}]", handle, unmap_va, Pair(w, 6));
+        DropDecoderMapping(drop);
         TipcReplyWords(ctx, {});
     }
 
-    std::optional<std::pair<u64, u64>> TakeDecoderMapping(Nx2NativeObjects::Image& image) {
-        image.gpu_maps = 0;
-        if (!std::exchange(image.mapped_here, false)) {
-            return std::nullopt;
+    DecoderMappingDrop TakeDecoderMapping(Nx2NativeObjects::Image& image) {
+        DecoderMappingDrop drop;
+        using Primary = Nx2NativeObjects::Image::Primary;
+        const auto primary = std::exchange(image.primary, Primary::None);
+        drop.aliases = static_cast<u32>(image.alias_gpu_vas.size());
+        for (const u64 alias_va : image.alias_gpu_vas) {
+            drop.unmaps.emplace_back(alias_va, image.size);
         }
+        image.alias_gpu_vas.clear();
+        const bool had_backing = std::exchange(image.owns_backing, false);
         const auto memory = m_objects->memories.find(image.memory);
-        if (memory == m_objects->memories.end() || memory->second.address == 0) {
-            return std::nullopt;
+        if (had_backing && memory != m_objects->memories.end() && memory->second.address != 0) {
+            const u64 cpu_address = memory->second.address + image.offset;
+            if (primary == Primary::Owned) {
+                drop.unmaps.emplace_back(cpu_address, image.size);
+            }
+            drop.release = std::pair{cpu_address, image.size};
         }
-        return std::pair{memory->second.address + image.offset, image.size};
+        return drop;
     }
 
-    static void DropDecoderMapping(const std::optional<std::pair<u64, u64>>& range) {
-        if (range) {
-            auto& registry = Nvidia::Devices::Nx2GpuMemoryRegistry::Get();
-            registry.Unmap(range->first, range->second);
-            registry.ReleaseBacking(range->first, range->second);
+    void DropDecoderMapping(const DecoderMappingDrop& drop) {
+        auto& registry = Nvidia::Devices::Nx2GpuMemoryRegistry::Get();
+        for (const auto& [va, sz] : drop.unmaps) {
+            registry.Unmap(va, sz);
+        }
+        if (drop.release) {
+            registry.ReleaseBacking(drop.release->first, drop.release->second);
+        }
+        if (drop.aliases != 0) {
+            std::scoped_lock lk{m_objects->mutex};
+            m_objects->ReleaseAliases(drop.aliases);
         }
     }
 
@@ -5129,6 +5258,7 @@ private:
             image.size = layout.size;
             image.offset = layout.size * i;
             image.decoder = true;
+            image.mapped_image = true;
         }
         LOG_INFO(Service, "nx2:gsv 911 decoder images {}..{} code={} {}x{} in memory {}", first,
                  first + count - 1, layout.code, layout.width, layout.height, w[19]);
@@ -5165,15 +5295,15 @@ private:
 
     void DestroyNativeImage(HLERequestContext& ctx) {
         const u32 id = ctx.CommandBuffer()[2];
-        std::optional<std::pair<u64, u64>> unmap;
+        DecoderMappingDrop drop;
         {
             std::scoped_lock lk{m_objects->mutex};
             if (const auto image = m_objects->images.find(id); image != m_objects->images.end()) {
-                unmap = TakeDecoderMapping(image->second);
+                drop = TakeDecoderMapping(image->second);
                 m_objects->images.erase(image);
             }
         }
-        DropDecoderMapping(unmap);
+        DropDecoderMapping(drop);
         TipcReplyWords(ctx, {});
     }
 
@@ -5199,7 +5329,8 @@ private:
                 state.memories.push_back({id, 0, memory.size, memory.address});
             }
             for (const auto& [id, image] : m_objects->images) {
-                if (image.gpu_maps != 0 || image.mapped_here) {
+                if (image.primary != Nx2NativeObjects::Image::Primary::None ||
+                    !image.alias_gpu_vas.empty() || image.owns_backing) {
                     out.refusal = fmt::format(
                         "native image {} has an outstanding decoder GPU mapping", id);
                     return false;
@@ -5257,6 +5388,7 @@ private:
             image.window_pool = saved.window_pool != 0;
             image.decoder = saved.decoder != 0;
             image.gpu_read = saved.gpu_read != 0;
+            image.mapped_image = image.decoder;
         }
         m_objects->next_memory = state.next_memory;
         m_objects->next_image = state.next_image;

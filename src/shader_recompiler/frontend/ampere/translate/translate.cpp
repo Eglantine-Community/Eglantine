@@ -219,7 +219,7 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.FSETP(insn);
             break;
 
-        case 0x304:
+        case 0x304: case 0xb04: case 0xd04:
             visitor.F2F(insn);
             break;
         case 0x310:
