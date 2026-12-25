@@ -37,7 +37,11 @@ constexpr char NativeFrameProperty[] = "eglantineNativeFrameHwnd";
 constexpr char BackgroundName[] = "windowRoundedBackground";
 constexpr int WindowResizeMargin = 5;
 constexpr int DwmWindowCornerPreference = 33;
+constexpr int DwmWindowBorderColor = 34;
 constexpr int DwmRoundCorner = 2;
+constexpr int DwmDoNotRoundCorner = 1;
+constexpr unsigned long DwmColorDefault = 0xFFFFFFFFUL;
+constexpr unsigned long DwmColorNone = 0xFFFFFFFEUL;
 
 bool resize_cursor_active{};
 
@@ -51,6 +55,14 @@ bool CanResizeVertically(const QWidget* window) {
            window->minimumHeight() != window->maximumHeight();
 }
 
+#ifdef _WIN32
+int NativeResizeBorderThickness(HWND hwnd) {
+    const UINT dpi = GetDpiForWindow(hwnd);
+    return GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
+           GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+#endif
+
 int ResizeMarginAt(const QWidget* window) {
     Q_UNUSED(window);
 #ifdef _WIN32
@@ -58,9 +70,7 @@ int ResizeMarginAt(const QWidget* window) {
     if (id != 0) {
         const HWND hwnd = reinterpret_cast<HWND>(id);
         if (IsWindow(hwnd)) {
-            const UINT dpi = GetDpiForWindow(hwnd);
-            const int physical = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
-                                 GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            const int physical = NativeResizeBorderThickness(hwnd);
             const qreal scale = window->devicePixelRatioF();
             if (scale > 0.0) {
                 return qMax(WindowResizeMargin, qRound(physical / scale));
@@ -350,8 +360,13 @@ void ApplyRoundedCorners(QWidget* window) {
     if (!IsWindow(hwnd)) {
         return;
     }
-    const int preference = DwmRoundCorner;
+    const bool square = window->isMaximized() || window->isFullScreen();
+    const bool decorated = window->property(DecorationProperty).toBool();
+    const int preference =
+        square ? DwmDoNotRoundCorner : (decorated ? DwmRoundCorner : 0);
     DwmSetWindowAttribute(hwnd, DwmWindowCornerPreference, &preference, sizeof(preference));
+    const DWORD border = square ? DwmColorNone : DwmColorDefault;
+    DwmSetWindowAttribute(hwnd, DwmWindowBorderColor, &border, sizeof(border));
 #else
     if (UsesClientSideRoundedCorners()) {
         window->setAttribute(Qt::WA_TranslucentBackground, true);
@@ -404,12 +419,23 @@ bool WindowDecoration::nativeEventFilter(const QByteArray& event_type, void* mes
         return false;
     }
     switch (msg->message) {
-    case WM_NCCALCSIZE:
+    case WM_NCCALCSIZE: {
         if (msg->wParam == 0) {
             return false;
         }
+        if (IsZoomed(msg->hwnd) && !window->isFullScreen()) {
+            auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(msg->lParam);
+            if (params != nullptr) {
+                const int border = NativeResizeBorderThickness(msg->hwnd);
+                params->rgrc[0].left += border;
+                params->rgrc[0].top += border;
+                params->rgrc[0].right -= border;
+                params->rgrc[0].bottom -= border;
+            }
+        }
         *result = 0;
         return true;
+    }
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(msg->lParam);
         const HMONITOR monitor = MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST);

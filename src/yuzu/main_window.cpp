@@ -5766,6 +5766,7 @@ void MainWindow::ShowFullscreen() {
             fullscreen_window->setGeometry(screen_geometry.x(), screen_geometry.y(),
                                            screen_geometry.width(), screen_geometry.height());
         }
+        WindowChrome::ApplyRoundedCorners(fullscreen_window);
 #endif
         return;
     }
@@ -5810,6 +5811,9 @@ void MainWindow::HideFullscreen() {
         window->raise();
         window->show();
     }
+#ifdef _WIN32
+    WindowChrome::ApplyRoundedCorners(window);
+#endif
 }
 
 void MainWindow::ToggleWindowMode() {

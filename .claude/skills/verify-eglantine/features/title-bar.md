@@ -51,8 +51,11 @@ Set `EGLANTINE_UI_EVIDENCE_DIR` to keep the grabbed screenshots and the
 - Config key: `custom_window_decoration` in `qt-config.ini`, default on
   outside macOS, restart required.
 - Windows decorated windows keep their native resizable frame styles
-  (`WS_THICKFRAME`, `WS_CAPTION`) and use native caption hit testing while the
-  client area fills the window; non-Windows uses `Qt::FramelessWindowHint`.
+  (`WS_THICKFRAME`, `WS_CAPTION`) and use native caption hit testing;
+  `WM_NCCALCSIZE` keeps the client area full-window for normal windows and
+  insets it by the resize border while maximized. DWM rounded corners and
+  border colors are disabled while maximized or fullscreen. Non-Windows uses
+  `Qt::FramelessWindowHint`.
 
 ## Gaps
 
