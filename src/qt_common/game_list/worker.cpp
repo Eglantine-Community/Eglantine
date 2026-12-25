@@ -164,7 +164,8 @@ void GetMetadataFromControlNCA(const FileSys::PatchManager& patch_manager, const
     std::tie(icon, name) = GetGameListCachedObject(
         fmt::format("{:016X}", patch_manager.GetTitleID()), {}, [&patch_manager, &nca] {
             const auto [nacp, icon_f] = patch_manager.ParseControlNCA(nca);
-            return std::make_pair(icon_f->ReadAllBytes(), nacp->GetApplicationName());
+            return std::make_pair(FileSys::ReadDeliveredBytes(*icon_f, icon_f->GetSize()),
+                                  nacp->GetApplicationName());
         });
 }
 

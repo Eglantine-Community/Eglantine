@@ -292,7 +292,8 @@ void ConfigurePerGame::LoadConfiguration() {
         scene->clear();
 
         QPixmap map;
-        const auto bytes = control.second->ReadAllBytes();
+        const auto bytes = FileSys::ReadDeliveredBytes(*control.second,
+                                                       control.second->GetSize());
         map.loadFromData(bytes.data(), static_cast<u32>(bytes.size()));
 
         scene->addPixmap(map.scaled(ui->icon_view->width(), ui->icon_view->height(),
