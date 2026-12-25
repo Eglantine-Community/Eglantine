@@ -335,8 +335,28 @@ public:
             return false;
         }
         auto* msg = static_cast<MSG*>(message);
-        if (msg->message != WM_GETMINMAXINFO ||
-            msg->hwnd != reinterpret_cast<HWND>(window->winId())) {
+        if (msg->hwnd != reinterpret_cast<HWND>(window->winId())) {
+            return false;
+        }
+        if (msg->message == WM_NCHITTEST) {
+            if (!window->isFullScreen()) {
+                const QPoint cursor_pos = QCursor::pos();
+                const QPoint client_pos = window->mapFromGlobal(cursor_pos);
+                if (auto* title_bar = window->findChild<TitleBar*>(
+                        QStringLiteral("titleBar"))) {
+                    if (title_bar->isVisible()) {
+                        const QRect title_bar_in_window{
+                            title_bar->mapTo(window, QPoint{}), title_bar->size()};
+                        if (title_bar_in_window.contains(client_pos)) {
+                            *result = HTCAPTION;
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        if (msg->message != WM_GETMINMAXINFO) {
             return false;
         }
         auto* info = reinterpret_cast<MINMAXINFO*>(msg->lParam);
@@ -5794,6 +5814,13 @@ void MainWindow::ShowFullscreen() {
     auto* const screen = UsesQtFullscreenState() ? nullptr : GuessCurrentScreen(fullscreen_window);
     if (!screen) {
         fullscreen_window->showFullScreen();
+#ifdef _WIN32
+        if (auto* const fullscreen_screen = GuessCurrentScreen(fullscreen_window)) {
+            const QRect screen_geometry = fullscreen_screen->geometry();
+            fullscreen_window->setGeometry(screen_geometry.x(), screen_geometry.y(),
+                                           screen_geometry.width(), screen_geometry.height());
+        }
+#endif
         return;
     }
 
