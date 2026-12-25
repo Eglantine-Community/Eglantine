@@ -100,14 +100,12 @@ add_library(shader_recompiler STATIC
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/stubs.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/move_pred_warp.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/float_double.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/int_logic_video.cpp
     frontend/maxwell/translate/impl/atomic_operations_global_memory.cpp
     frontend/maxwell/translate/impl/atomic_operations_shared_memory.cpp
-    frontend/maxwell/translate/impl/bitfield_extract.cpp
-    frontend/maxwell/translate/impl/bitfield_insert.cpp
     frontend/maxwell/translate/impl/common_encoding.h
     frontend/maxwell/translate/impl/common_funcs.cpp
     frontend/maxwell/translate/impl/common_funcs.h
-    frontend/maxwell/translate/impl/find_leading_one.cpp
     frontend/maxwell/translate/impl/floating_point_conversion_floating_point.cpp
     frontend/maxwell/translate/impl/floating_point_conversion_integer.cpp
     frontend/maxwell/translate/impl/half_floating_point_add.cpp
@@ -119,28 +117,13 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/half_floating_point_set_predicate.cpp
     frontend/maxwell/translate/impl/impl.cpp
     frontend/maxwell/translate/impl/impl.h
-    frontend/maxwell/translate/impl/integer_add.cpp
-    frontend/maxwell/translate/impl/integer_add_three_input.cpp
-    frontend/maxwell/translate/impl/integer_compare.cpp
-    frontend/maxwell/translate/impl/integer_compare_and_set.cpp
     frontend/maxwell/translate/impl/integer_floating_point_conversion.cpp
-    frontend/maxwell/translate/impl/integer_funnel_shift.cpp
-    frontend/maxwell/translate/impl/integer_minimum_maximum.cpp
-    frontend/maxwell/translate/impl/integer_popcount.cpp
-    frontend/maxwell/translate/impl/integer_scaled_add.cpp
-    frontend/maxwell/translate/impl/integer_set_predicate.cpp
-    frontend/maxwell/translate/impl/integer_shift_left.cpp
-    frontend/maxwell/translate/impl/integer_shift_right.cpp
-    frontend/maxwell/translate/impl/integer_multiply.cpp
-    frontend/maxwell/translate/impl/integer_short_multiply_add.cpp
     frontend/maxwell/translate/impl/integer_to_integer_conversion.cpp
     frontend/maxwell/translate/impl/internal_stage_buffer_entry_read.cpp
     frontend/maxwell/translate/impl/load_constant.h
-    frontend/maxwell/translate/impl/load_effective_address.cpp
     frontend/maxwell/translate/impl/load_store_attribute.cpp
     frontend/maxwell/translate/impl/load_store_local_shared.cpp
     frontend/maxwell/translate/impl/load_store_memory.cpp
-    frontend/maxwell/translate/impl/logic_operation.cpp
     frontend/maxwell/translate/impl/logic_operation_three_input.cpp
     frontend/maxwell/translate/impl/surface_atomic_operations.cpp
     frontend/maxwell/translate/impl/surface_load_store.cpp
@@ -155,9 +138,6 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/texture_query.cpp
     frontend/maxwell/translate/impl/video_helper.cpp
     frontend/maxwell/translate/impl/video_helper.h
-    frontend/maxwell/translate/impl/video_minimum_maximum.cpp
-    frontend/maxwell/translate/impl/video_multiply_add.cpp
-    frontend/maxwell/translate/impl/video_set_predicate.cpp
     frontend/maxwell/translate/translate.cpp
     frontend/maxwell/translate/translate.h
     frontend/maxwell/translate_program.cpp
