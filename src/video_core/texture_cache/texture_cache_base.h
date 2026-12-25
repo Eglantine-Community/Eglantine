@@ -219,12 +219,11 @@ class TextureCache : public VideoCommon::ChannelSetupCaches<TextureCacheChannelI
     using AsyncBuffer = typename P::AsyncBuffer;
     using BufferType = typename P::BufferType;
 
-    static constexpr u32 LayerUploadMinSize = 64U << 20;
     static constexpr size_t LargeScratchCapacity = 64U << 20;
 
     bool UploadInChunks(Image& image);
 
-    [[nodiscard]] bool UploadsByLayer(const ImageBase& image) const noexcept;
+    [[nodiscard]] static bool UploadsByLayer(const ImageBase& image) noexcept;
 
     void MarkLayersWritten(Image& image, ImageId image_id, DAddr cpu_addr, size_t size);
 
