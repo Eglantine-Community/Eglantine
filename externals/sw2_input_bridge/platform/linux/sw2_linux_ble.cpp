@@ -747,6 +747,7 @@ struct LinuxBleTransport::Impl {
         uint16_t cmd_handle{0x0014};
         uint16_t rumble_handle{0x001A};
         uint16_t input_handle{0x0012};
+        bool logged_first_report{false};
         std::atomic<bool> alive{true};
         std::jthread rx_thread;
         std::jthread rumble_thread;
@@ -867,7 +868,14 @@ struct LinuxBleTransport::Impl {
             return;
         }
 
-        AttRequest(fd, {0x02u, 0xF7u, 0x00u}, 1000);
+        const auto mtu_response = AttRequest(fd, {0x02u, 0xF7u, 0x00u}, 1000);
+        if (mtu_response.size() >= 3 && mtu_response[0] == 0x03u) {
+            std::fprintf(stderr, "[SW2 BLE] %s MTU=%u\n", dev.mac.c_str(),
+                         static_cast<unsigned>(mtu_response[1] |
+                                               (static_cast<unsigned>(mtu_response[2]) << 8)));
+        } else {
+            std::fprintf(stderr, "[SW2 BLE] %s MTU exchange failed\n", dev.mac.c_str());
+        }
         auto services = DiscoverAttServices(fd);
         for (auto& service : services) {
             DiscoverAttCharacteristics(fd, service);
@@ -948,17 +956,17 @@ struct LinuxBleTransport::Impl {
                        1000);
         }
 
-        const uint8_t feat = (s->kind == SW2_KIND_JOYCON2_LEFT ||
-                              s->kind == SW2_KIND_JOYCON2_RIGHT)
-                                 ? 0xB7u
-                                 : 0xA7u;
+        const uint8_t feat = 0x07u;
         const uint8_t led_cmd[12] = {0x09, 0x91, 0x01, 0x07, 0x00, 0x04,
                                      0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
+        const uint8_t preset_cmd[12] = {0x0A, 0x91, 0x01, 0x02, 0x00, 0x04,
+                                        0x00, 0x00, 0x03, 0x00, 0x00, 0x00};
         const uint8_t feat_set[12] = {0x0C, 0x91, 0x01, 0x02, 0x00, 0x04,
                                       0x00, 0x00, feat, 0x00, 0x00, 0x00};
         const uint8_t feat_en[12] = {0x0C, 0x91, 0x01, 0x04, 0x00, 0x04,
                                      0x00, 0x00, feat, 0x00, 0x00, 0x00};
         SendAttWriteCmd(fd, s->cmd_handle, led_cmd, sizeof(led_cmd));
+        SendAttWriteCmd(fd, s->cmd_handle, preset_cmd, sizeof(preset_cmd));
         SendAttWriteCmd(fd, s->cmd_handle, feat_set, sizeof(feat_set));
         SendAttWriteCmd(fd, s->cmd_handle, feat_en, sizeof(feat_en));
         if (s->kind == SW2_KIND_JOYCON2_LEFT || s->kind == SW2_KIND_JOYCON2_RIGHT) {
@@ -1013,6 +1021,11 @@ struct LinuxBleTransport::Impl {
                     const uint16_t handle =
                         static_cast<uint16_t>(pdu[1] | (static_cast<uint16_t>(pdu[2]) << 8));
                     if (handle == s->input_handle) {
+                        if (!s->logged_first_report) {
+                            s->logged_first_report = true;
+                            std::fprintf(stderr, "[SW2 BLE] first input report len=%zd\n",
+                                         n - 3);
+                        }
                         sw2_bridge_ingest_report(static_cast<uint32_t>(s->slot), 0x05u,
                                                  pdu.data() + 3, static_cast<size_t>(n - 3),
                                                  SteadyNowUs());
