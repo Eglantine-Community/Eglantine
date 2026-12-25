@@ -311,40 +311,6 @@ public:
     }
 };
 
-class MaximizedWorkAreaFilter final : public QObject, public QAbstractNativeEventFilter {
-public:
-    explicit MaximizedWorkAreaFilter(QWidget* window) : QObject{window}, window{window} {
-        qApp->installNativeEventFilter(this);
-    }
-
-    bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override {
-        if (type != "windows_generic_MSG") {
-            return false;
-        }
-        auto* msg = static_cast<MSG*>(message);
-        if (msg->message != WM_GETMINMAXINFO ||
-            msg->hwnd != reinterpret_cast<HWND>(window->winId())) {
-            return false;
-        }
-        auto* info = reinterpret_cast<MINMAXINFO*>(msg->lParam);
-        const HMONITOR monitor = MonitorFromWindow(msg->hwnd, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO monitor_info{};
-        monitor_info.cbSize = sizeof(monitor_info);
-        if (!GetMonitorInfoW(monitor, &monitor_info)) {
-            return false;
-        }
-        info->ptMaxPosition.x = monitor_info.rcWork.left - monitor_info.rcMonitor.left;
-        info->ptMaxPosition.y = monitor_info.rcWork.top - monitor_info.rcMonitor.top;
-        info->ptMaxSize.x = monitor_info.rcWork.right - monitor_info.rcWork.left;
-        info->ptMaxSize.y = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
-        *result = 0;
-        return true;
-    }
-
-private:
-    QWidget* window;
-};
-
 struct TitlebarFilter final : QObject {
     bool dark;
     explicit TitlebarFilter(bool is_dark) : QObject(qApp), dark(is_dark) {}
@@ -4563,9 +4529,9 @@ bool MainWindow::LaunchRestartedInstance() {
     QProcess process;
 #ifdef _WIN32
     process.setProgram(QStringLiteral("cmd.exe"));
-    process.setArguments(
-        {QStringLiteral("/c"),
-         QStringLiteral("ping -n 2 127.0.0.1 > NUL && start \"\" \"%1\"").arg(target)});
+    process.setNativeArguments(
+        QStringLiteral("/s /c \"ping -n 2 127.0.0.1 > NUL && start \"\" \"%1\"\"")
+            .arg(QDir::toNativeSeparators(target)));
     return process.startDetached();
 #else
     auto environment = QProcessEnvironment::systemEnvironment();
@@ -5639,6 +5605,14 @@ void MainWindow::ShowFullscreen() {
     auto* const screen = UsesQtFullscreenState() ? nullptr : GuessCurrentScreen(fullscreen_window);
     if (!screen) {
         fullscreen_window->showFullScreen();
+#ifdef _WIN32
+        if (auto* const fullscreen_screen = GuessCurrentScreen(fullscreen_window)) {
+            const QRect screen_geometry = fullscreen_screen->geometry();
+            fullscreen_window->setGeometry(screen_geometry.x(), screen_geometry.y(),
+                                           screen_geometry.width(), screen_geometry.height());
+        }
+        WindowChrome::ApplyRoundedCorners(fullscreen_window);
+#endif
         return;
     }
 
@@ -5682,6 +5656,9 @@ void MainWindow::HideFullscreen() {
         window->raise();
         window->show();
     }
+#ifdef _WIN32
+    WindowChrome::ApplyRoundedCorners(window);
+#endif
 }
 
 void MainWindow::ToggleWindowMode() {
@@ -7658,7 +7635,7 @@ void MainWindow::SetupWindowDecoration() {
     }
     custom_window_decoration = true;
 #ifdef _WIN32
-    new MaximizedWorkAreaFilter(this);
+    WindowChrome::MarkDecorated(this);
 #endif
     title_bar = new TitleBar(this, this);
     menu_bar_container = new QWidget(this);
@@ -7669,7 +7646,9 @@ void MainWindow::SetupWindowDecoration() {
     layout->addWidget(ui->menubar);
     setMenuWidget(menu_bar_container);
     ui->menubar->show();
+#ifndef _WIN32
     setWindowFlag(Qt::FramelessWindowHint, true);
+#endif
     WindowChrome::AttachRoundedBackground(this);
     WindowChrome::ApplyRoundedCorners(this);
 #endif

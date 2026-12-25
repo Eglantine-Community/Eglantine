@@ -850,7 +850,7 @@ if (YUZU_QT_UI_TESTS)
     )
     target_link_libraries(titlebar-ui-tests PRIVATE
         common frontend_common qt_common input_common
-        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+        Qt6::GuiPrivate Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
     if (UNIX AND NOT APPLE)
         target_link_libraries(titlebar-ui-tests PRIVATE Qt6::DBus)
     endif()
@@ -920,5 +920,22 @@ if (YUZU_QT_UI_TESTS)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+    endif()
+endif()
+
+if (NOT QT6_IS_SHARED_LIBS_BUILD)
+    qt6_import_qml_plugins(yuzu)
+    if (YUZU_QT_UI_TESTS)
+        foreach(qml_test_target
+                qt-ui-tests
+                quickstart-ui-tests
+                qml-menu-ui-tests
+                qml-dialogs-ui-tests
+                software-keyboard-ui-tests
+                game-library-ui-tests
+                titlebar-ui-tests
+                qml-tab-ui-tests)
+            qt6_import_qml_plugins(${qml_test_target})
+        endforeach()
     endif()
 endif()

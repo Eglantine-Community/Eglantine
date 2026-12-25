@@ -154,6 +154,9 @@ temporary directory:
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/titlebar-ui-tests
 ```
 
+It covers caption hit testing outside the title bar buttons, native window
+survival when Windows resizes a dialog before it is shown, and edge resizing of
+modal decorated dialogs such as the configuration window.
 
 The test executables create a temporary directory for the run, sets
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `HOME`, and the working

@@ -91,6 +91,26 @@ void TitleBar::RefreshTheme() {
     theme_->Update(qApp->palette());
 }
 
+bool TitleBar::IsCaptionPoint(const QPoint& position) const {
+    QQuickItem* root = rootObject();
+    if (root == nullptr || !isVisible()) {
+        return false;
+    }
+    for (const char* name :
+         {"titleBarMinimizeButton", "titleBarMaximizeButton", "titleBarCloseButton"}) {
+        auto* item = root->findChild<QQuickItem*>(QString::fromLatin1(name));
+        if (item == nullptr || !item->isVisible()) {
+            continue;
+        }
+        const QPointF origin = item->mapToItem(root, QPointF{0.0, 0.0});
+        const QRectF rect{origin, QSizeF{item->width(), item->height()}};
+        if (rect.contains(position)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void TitleBar::changeEvent(QEvent* event) {
     if (event->type() == QEvent::PaletteChange ||
         event->type() == QEvent::ApplicationPaletteChange) {
