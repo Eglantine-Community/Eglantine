@@ -138,6 +138,7 @@ if (declarative_sm53_ir)
     list(SORT declarative_sm53_ir)
     generate_declarative("${DECLARATIVE_CODEGEN_DIR}/shader_ir.py"
         --arch sm53
+        --check-complete
         --xspe "${xspe_SOURCE_DIR}"
         --ir-emitter "${PROJECT_SOURCE_DIR}/src/shader_recompiler/frontend/ir/ir_emitter.h"
         --root "${PROJECT_SOURCE_DIR}/src"

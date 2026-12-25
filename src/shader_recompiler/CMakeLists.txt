@@ -103,6 +103,7 @@ add_library(shader_recompiler STATIC
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/int_logic_video.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/half_convert.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/memory_atomic.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/surface_texture.cpp
     frontend/maxwell/translate/impl/common_encoding.h
     frontend/maxwell/translate/impl/common_funcs.cpp
     frontend/maxwell/translate/impl/common_funcs.h
@@ -112,17 +113,6 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/impl.h
     frontend/maxwell/translate/impl/load_constant.h
     frontend/maxwell/translate/impl/logic_operation_three_input.cpp
-    frontend/maxwell/translate/impl/surface_atomic_operations.cpp
-    frontend/maxwell/translate/impl/surface_load_store.cpp
-    frontend/maxwell/translate/impl/texture_fetch.cpp
-    frontend/maxwell/translate/impl/texture_fetch_swizzled.cpp
-    frontend/maxwell/translate/impl/texture_gather.cpp
-    frontend/maxwell/translate/impl/texture_gather_swizzled.cpp
-    frontend/maxwell/translate/impl/texture_gradient.cpp
-    frontend/maxwell/translate/impl/texture_load.cpp
-    frontend/maxwell/translate/impl/texture_load_swizzled.cpp
-    frontend/maxwell/translate/impl/texture_mipmap_level.cpp
-    frontend/maxwell/translate/impl/texture_query.cpp
     frontend/maxwell/translate/impl/video_helper.cpp
     frontend/maxwell/translate/impl/video_helper.h
     frontend/maxwell/translate/translate.cpp
