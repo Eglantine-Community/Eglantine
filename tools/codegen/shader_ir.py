@@ -151,6 +151,7 @@ TYPE_MAP = {
     "ir-f16f32f64": "IR::F16F32F64",
     "ir-f32f64": "IR::F32F64",
     "ir-u32u64": "IR::U32U64",
+    "ir-u16u32u64": "IR::U16U32U64",
     "ir-u8u16u32u64": "IR::U8U16U32U64",
     "ir-val": "IR::Value",
     "ir-value": "IR::Value",
@@ -492,9 +493,9 @@ class Emitter:
         args = node[1:]
 
         if hk == "u32":
-            return f"static_cast<u32>({self.emit_expr(args[0])})" if not isinstance(args[0], int) else f"{args[0]}U"
+            return f"static_cast<u32>({self.emit_expr(args[0])})" if not isinstance(args[0], int) else f"u32{{{args[0]}}}"
         if hk == "u64":
-            return f"static_cast<u64>({self.emit_expr(args[0])})" if not isinstance(args[0], int) else f"{args[0]}ULL"
+            return f"static_cast<u64>({self.emit_expr(args[0])})" if not isinstance(args[0], int) else f"u64{{{args[0]}}}"
         if hk == "s32":
             return f"static_cast<s32>({self.emit_expr(args[0])})"
         if hk == "s64":
@@ -505,6 +506,12 @@ class Emitter:
             return f"static_cast<u8>({self.emit_expr(args[0])})"
         if hk == "u16":
             return f"static_cast<u16>({self.emit_expr(args[0])})"
+        if hk == "int":
+            return f"static_cast<int>({self.emit_expr(args[0])})"
+        if hk == "f32":
+            return f"static_cast<f32>({self.emit_expr(args[0])})"
+        if hk == "f64":
+            return f"static_cast<f64>({self.emit_expr(args[0])})"
         if hk == "bool":
             return f"static_cast<bool>({self.emit_expr(args[0])})"
         if hk == "cast":
@@ -521,12 +528,20 @@ class Emitter:
             return f"IR::U32{{{self.emit_expr(args[0])}}}"
         if hk == "as-u64":
             return f"IR::U64{{{self.emit_expr(args[0])}}}"
+        if hk == "as-u32u64":
+            return f"IR::U32U64{{{self.emit_expr(args[0])}}}"
+        if hk == "as-u16u32u64":
+            return f"IR::U16U32U64{{{self.emit_expr(args[0])}}}"
         if hk == "as-f16":
             return f"IR::F16{{{self.emit_expr(args[0])}}}"
         if hk == "as-f32":
             return f"IR::F32{{{self.emit_expr(args[0])}}}"
         if hk == "as-f64":
             return f"IR::F64{{{self.emit_expr(args[0])}}}"
+        if hk == "as-f16f32f64":
+            return f"IR::F16F32F64{{{self.emit_expr(args[0])}}}"
+        if hk == "post-inc!":
+            return f"({self.emit_expr(args[0])}++)"
         if hk == "as-val":
             return f"IR::Value{{{self.emit_expr(args[0])}}}"
         if hk == "as-reg":
@@ -769,8 +784,12 @@ class Emitter:
             return f"{vp}{reg_reads[hk]}(static_cast<IR::Reg>({self.emit_expr(args[0])}))"
         if hk == "read-x-reg":
             return f"{vp}X({self.emit_expr(args[0])})"
+        if hk == "read-l-reg":
+            return f"{vp}L({self.emit_expr(args[0])})"
         if hk == "read-f-reg":
             return f"{vp}F({self.emit_expr(args[0])})"
+        if hk == "read-d-reg":
+            return f"{vp}D({self.emit_expr(args[0])})"
         return None
 
     def _emit_sm86_expr(self, hk, args):
@@ -854,6 +873,23 @@ class Emitter:
             last = is_value and idx == len(stmts) - 1
             lines.extend(self.emit_stmt(stmt, indent=indent, is_value=last))
         return lines
+
+    def emit_cond_test(self, node):
+        s = self.emit_expr(node)
+        if s.startswith("(") and s.endswith(")"):
+            depth = 0
+            balanced = True
+            for i, ch in enumerate(s):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0 and i != len(s) - 1:
+                        balanced = False
+                        break
+            if balanced and depth == 0:
+                return s[1:-1]
+        return s
 
     def emit_stmt(self, node, indent=4, is_value=False):
         pad = " " * indent
@@ -947,7 +983,7 @@ class Emitter:
             return [f"{pad}std::swap({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
 
         if hk == "when":
-            lines = [f"{pad}if ({self.emit_expr(args[0])}) {{"]
+            lines = [f"{pad}if ({self.emit_cond_test(args[0])}) {{"]
             lines.extend(self.emit_body(args[1:], indent=indent + 4, is_value=False))
             lines.append(f"{pad}}}")
             return lines
@@ -959,7 +995,7 @@ class Emitter:
             return lines
 
         if hk == "if":
-            lines = [f"{pad}if ({self.emit_expr(args[0])}) {{"]
+            lines = [f"{pad}if ({self.emit_cond_test(args[0])}) {{"]
             lines.extend(self.emit_stmt(args[1], indent=indent + 4, is_value=is_value))
             if len(args) >= 3:
                 lines.append(f"{pad}}} else {{")
@@ -974,9 +1010,9 @@ class Emitter:
                 if isinstance(test, Sym) and test.lower() in ("t", "else"):
                     prefix = f"{pad}}} else {{" if idx > 0 else f"{pad}{{"
                 elif idx == 0:
-                    prefix = f"{pad}if ({self.emit_expr(test)}) {{"
+                    prefix = f"{pad}if ({self.emit_cond_test(test)}) {{"
                 else:
-                    prefix = f"{pad}}} else if ({self.emit_expr(test)}) {{"
+                    prefix = f"{pad}}} else if ({self.emit_cond_test(test)}) {{"
                 lines.append(prefix)
                 lines.extend(self.emit_body(body, indent=indent + 4, is_value=is_value))
             lines.append(f"{pad}}}")
@@ -1053,12 +1089,17 @@ class Emitter:
         if hk == "throw-logic":
             msg_args = ", ".join(self.emit_expr(a) for a in args)
             return [f"{pad}throw LogicError({msg_args});"]
+        if hk == "log-debug":
+            msg_args = ", ".join(self.emit_expr(a) for a in args)
+            return [f"{pad}LOG_DEBUG(Shader, {msg_args});"]
         if hk == "log-warn":
             msg_args = ", ".join(self.emit_expr(a) for a in args)
             return [f"{pad}LOG_WARNING(Shader, {msg_args});"]
         if hk == "log-critical":
             msg_args = ", ".join(self.emit_expr(a) for a in args)
             return [f"{pad}LOG_CRITICAL(Shader, {msg_args});"]
+        if hk == "unreachable":
+            return [f"{pad}UNREACHABLE();"]
 
         if self.arch == "sm53":
             vp = self.v_prefix
@@ -1067,6 +1108,12 @@ class Emitter:
                 return [f"{pad}{vp}{reg_writes[hk]}(static_cast<IR::Reg>({self.emit_expr(args[0])}), {self.emit_expr(args[1])});"]
             if hk == "write-x-reg":
                 return [f"{pad}{vp}X({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+            if hk == "write-l-reg":
+                return [f"{pad}{vp}L({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+            if hk == "write-f-reg":
+                return [f"{pad}{vp}F({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
+            if hk == "write-d-reg":
+                return [f"{pad}{vp}D({self.emit_expr(args[0])}, {self.emit_expr(args[1])});"]
             flag_writes = {
                 "set-z-flag": "SetZFlag",
                 "set-s-flag": "SetSFlag",

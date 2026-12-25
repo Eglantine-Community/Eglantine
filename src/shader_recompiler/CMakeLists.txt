@@ -101,24 +101,16 @@ add_library(shader_recompiler STATIC
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/move_pred_warp.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/float_double.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/int_logic_video.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/maxwell/ir/half_convert.cpp
     frontend/maxwell/translate/impl/atomic_operations_global_memory.cpp
     frontend/maxwell/translate/impl/atomic_operations_shared_memory.cpp
     frontend/maxwell/translate/impl/common_encoding.h
     frontend/maxwell/translate/impl/common_funcs.cpp
     frontend/maxwell/translate/impl/common_funcs.h
-    frontend/maxwell/translate/impl/floating_point_conversion_floating_point.cpp
-    frontend/maxwell/translate/impl/floating_point_conversion_integer.cpp
-    frontend/maxwell/translate/impl/half_floating_point_add.cpp
-    frontend/maxwell/translate/impl/half_floating_point_fused_multiply_add.cpp
     frontend/maxwell/translate/impl/half_floating_point_helper.cpp
     frontend/maxwell/translate/impl/half_floating_point_helper.h
-    frontend/maxwell/translate/impl/half_floating_point_multiply.cpp
-    frontend/maxwell/translate/impl/half_floating_point_set.cpp
-    frontend/maxwell/translate/impl/half_floating_point_set_predicate.cpp
     frontend/maxwell/translate/impl/impl.cpp
     frontend/maxwell/translate/impl/impl.h
-    frontend/maxwell/translate/impl/integer_floating_point_conversion.cpp
-    frontend/maxwell/translate/impl/integer_to_integer_conversion.cpp
     frontend/maxwell/translate/impl/internal_stage_buffer_entry_read.cpp
     frontend/maxwell/translate/impl/load_constant.h
     frontend/maxwell/translate/impl/load_store_attribute.cpp
