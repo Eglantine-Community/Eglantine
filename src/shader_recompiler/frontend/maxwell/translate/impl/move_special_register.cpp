@@ -168,13 +168,7 @@ enum class SpecialRegister : u64 {
 }
 
 void TranslatorVisitor::S2R(u64 insn) {
-    union {
-        u64 raw;
-        BitField<0, 8, IR::Reg> dest_reg;
-        BitField<20, 8, SpecialRegister> src_reg;
-    } const s2r{insn};
-
-    X(s2r.dest_reg, Read(ir, s2r.src_reg));
+    X(Sm53::Rd(insn), Read(ir, static_cast<SpecialRegister>(Sm53::Sr(insn))));
 }
 
 }

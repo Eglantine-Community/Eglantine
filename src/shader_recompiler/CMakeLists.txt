@@ -93,7 +93,6 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/indirect_branch_table_track.h
     frontend/maxwell/instruction.h
     frontend/maxwell/location.h
-    frontend/maxwell/maxwell.inc
     frontend/maxwell/opcodes.cpp
     frontend/maxwell/opcodes.h
     frontend/maxwell/structured_control_flow.cpp
