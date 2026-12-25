@@ -566,11 +566,11 @@ void ConfigureGpu::openSwitchesFile() {
     QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(path.string())));
 }
 
-ConfigureShaders::ConfigureShaders(const Core::System& system_,
-                                   const ConfigurationShared::Builder& builder,
-                                   const std::vector<VkDeviceInfo::Record>& records,
-                                   QWidget* parent)
-    : QmlTab(nullptr, parent), system{system_} {
+ConfigureShaders::ConfigureShaders(
+    const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
+    const ConfigurationShared::Builder& builder, const std::vector<VkDeviceInfo::Record>& records,
+    QWidget* parent)
+    : QmlTab(std::move(group), parent), system{system_} {
     setAccessibleName(tr("Shaders"));
     auto& values = Settings::values;
     const auto add_row = [&](Settings::BasicSetting* setting,

@@ -7,10 +7,24 @@ SettingsPage {
     spacing: 12
 
     SettingsCard {
-        title: qsTr("Audio")
+        visible: page.deviceRows.length > 0
+        title: qsTr("Output & Devices")
 
         Repeater {
-            model: page.rows
+            model: page.deviceRows
+            delegate: SettingRow {
+                required property var modelData
+                row: modelData
+            }
+        }
+    }
+
+    SettingsCard {
+        visible: page.playbackRows.length > 0
+        title: qsTr("Volume & Latency")
+
+        Repeater {
+            model: page.playbackRows
             delegate: SettingRow {
                 required property var modelData
                 row: modelData

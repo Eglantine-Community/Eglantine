@@ -168,6 +168,7 @@ class ConfigureShaders : public ConfigurationShared::QmlTab {
 
 public:
     explicit ConfigureShaders(const Core::System& system_,
+                              std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
                               const ConfigurationShared::Builder& builder,
                               const std::vector<VkDeviceInfo::Record>& records,
                               QWidget* parent = nullptr);

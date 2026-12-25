@@ -92,8 +92,8 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
       performance_state{std::make_unique<Performance::State>()},
       performance_gpu_tab{
           std::make_unique<ConfigureGpu>(*performance_state, vk_device_records, this)},
-      performance_shaders_tab{
-          std::make_unique<ConfigureShaders>(system_, *builder, vk_device_records, this)},
+      performance_shaders_tab{std::make_unique<ConfigureShaders>(
+          system_, nullptr, *builder, vk_device_records, this)},
       profile_tab{std::make_unique<ConfigureProfileManager>(system_, this)},
       system_tab{std::make_unique<ConfigureSystem>(system_, nullptr, *builder, this)},
       web_tab{std::make_unique<ConfigureWeb>(this)} {

@@ -7,18 +7,11 @@ SettingsPage {
     spacing: 12
 
     SettingsCard {
-        title: qsTr("Hacks")
-
-        Text {
-            width: parent.width
-            text: qsTr("Changing these options from their default may cause issues. Novitii cavete!")
-            color: theme.disabledText
-            font.pixelSize: theme.fontSize
-            wrapMode: Text.WordWrap
-        }
+        visible: page.extensionRows.length > 0
+        title: qsTr("Vulkan Extensions")
 
         Repeater {
-            model: page.hackRows
+            model: page.extensionRows
             delegate: SettingRow {
                 required property var modelData
                 row: modelData
@@ -27,10 +20,26 @@ SettingsPage {
     }
 
     SettingsCard {
-        title: qsTr("Vulkan Extensions")
+        visible: page.unswizzleRows.length > 0
+        title: qsTr("GPU Unswizzle")
+        subtitle: qsTr("Compute-assisted BCn 3D texture decoding. Disable if you hit driver timeouts or glitches.")
 
         Repeater {
-            model: page.extensionRows
+            model: page.unswizzleRows
+            delegate: SettingRow {
+                required property var modelData
+                row: modelData
+            }
+        }
+    }
+
+    SettingsCard {
+        visible: page.hackRows.length > 0
+        title: qsTr("Hacks")
+        subtitle: qsTr("Changing these options from their defaults may cause instability or visual issues.")
+
+        Repeater {
+            model: page.hackRows
             delegate: SettingRow {
                 required property var modelData
                 row: modelData

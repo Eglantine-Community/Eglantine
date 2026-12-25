@@ -38,8 +38,8 @@ class ConfigureGraphics : public ConfigurationShared::QmlTab {
 
     Q_PROPERTY(QVariantList apiRows READ apiRows CONSTANT)
     Q_PROPERTY(QVariantList pathRows READ pathRows CONSTANT)
-    Q_PROPERTY(QVariantList graphicsRows READ graphicsRows CONSTANT)
     Q_PROPERTY(QVariantList displayRows READ displayRows CONSTANT)
+    Q_PROPERTY(QVariantList upscalingRows READ upscalingRows CONSTANT)
     Q_PROPERTY(QColor backgroundColor READ backgroundColor NOTIFY backgroundColorChanged)
     Q_PROPERTY(bool backgroundColorCustom READ backgroundColorCustom
                    NOTIFY backgroundColorCustomChanged)
@@ -62,8 +62,8 @@ public:
 
     [[nodiscard]] QVariantList apiRows() const;
     [[nodiscard]] QVariantList pathRows() const;
-    [[nodiscard]] QVariantList graphicsRows() const;
     [[nodiscard]] QVariantList displayRows() const;
+    [[nodiscard]] QVariantList upscalingRows() const;
     [[nodiscard]] QColor backgroundColor() const {
         return bg_color_;
     }
@@ -115,8 +115,8 @@ private:
 
     std::vector<ConfigurationShared::SettingRow*> api_rows_;
     std::vector<ConfigurationShared::SettingRow*> path_rows_;
-    std::vector<ConfigurationShared::SettingRow*> graphics_rows_;
     std::vector<ConfigurationShared::SettingRow*> display_rows_;
+    std::vector<ConfigurationShared::SettingRow*> upscaling_rows_;
     ConfigurationShared::SettingRow* api_row_{};
     ConfigurationShared::SettingRow* vulkan_row_{};
     ConfigurationShared::SettingRow* path_row_{};
