@@ -251,7 +251,7 @@ if (VulkanMemoryAllocator_ADDED)
 endif()
 
 # cpp-jwt
-if (ENABLE_WEB_SERVICE OR ENABLE_UPDATE_CHECKER)
+if (ENABLE_WEB_SERVICE OR ANDROID)
     AddJsonPackage(cpp-jwt)
 endif()
 

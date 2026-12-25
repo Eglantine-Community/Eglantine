@@ -271,11 +271,8 @@ if (ENABLE_UPDATE_CHECKER)
         common/update_checker.cpp
         common/net_heads.cpp
         common/update_installer.cpp
-        common/tester_build.cpp
-        ../frontend_common/update_checker.cpp
-        ../frontend_common/update_installer.cpp
-        ../frontend_common/tester_build.cpp
-        ${CMAKE_BINARY_DIR}/src/frontend_common/tester_recipe.cpp)
+        common/tester_build.cpp)
+    target_link_libraries(tests PRIVATE nlohmann_json::nlohmann_json)
 endif()
 
 target_link_libraries(tests PRIVATE common core input_common video_core frontend_common Opus::opus)

@@ -155,7 +155,7 @@ if (NOT YUZU_STATIC_ROOM)
     find_package(gamemode)
     find_package(frozen)
 
-    if (ENABLE_WEB_SERVICE OR ENABLE_UPDATE_CHECKER)
+    if (ENABLE_WEB_SERVICE OR ANDROID)
         find_package(cpp-jwt)
     endif()
 

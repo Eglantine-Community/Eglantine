@@ -1255,7 +1255,7 @@ TEST_CASE("UsableSystemQt and the configure flags it adds", "[tester]") {
         Write(libs / "cmake" / name / (name + "Config.cmake"), "");
     };
     for (const char* module :
-         {"", "Core", "Gui", "Widgets", "Charts", "Concurrent", "Qml", "Quick", "QuickWidgets",
+         {"", "Core", "Gui", "Widgets", "Concurrent", "Qml", "Quick", "QuickWidgets",
           "QuickControls2"}) {
         add_module(module);
     }

@@ -1124,7 +1124,7 @@ fs::path UsableSystemQt(std::string_view version, std::string_view libs, int min
     }
     const auto cmake = lib_dir / "cmake";
     std::error_code ec;
-    for (const char* module : {"", "Core", "Gui", "Widgets", "Charts", "Concurrent", "Qml", "Quick",
+    for (const char* module : {"", "Core", "Gui", "Widgets", "Concurrent", "Qml", "Quick",
                                "QuickWidgets", "QuickControls2", "DBus"}) {
         const std::string name = std::string{"Qt6"} + module;
         if (!fs::is_regular_file(cmake / name / (name + "Config.cmake"), ec)) {

@@ -68,7 +68,7 @@ Defaults shown as “platform-dependent” vary according to the conditions in C
 | `YUZU_STATIC_BUILD` | `OFF` | Use static libraries and executables where available. |
 | `YUZU_LEGACY` | `OFF` | Apply compatibility patches for some older GPUs at a performance cost. |
 | `NIGHTLY_BUILD` | `OFF` | Add Nightly qualifiers to the update checker and build metadata. |
-| `ENABLE_UPDATE_CHECKER` | `OFF` | Enable update checking for Qt and Android. |
+| `ENABLE_UPDATE_CHECKER` | `ON` when `ENABLE_QT` or Android is enabled; otherwise `OFF` | Enable update checking, update settings, and Version Manager for Qt and Android. |
 | `EGLANTINE_UPDATE_REPO` | `Eglantine-Community/Eglantine` | GitHub owner/repository read by the update checker. |
 | `EGLANTINE_RELEASE_PLATFORM` | Empty | Release asset platform identifier for the build. |
 | `EGLANTINE_FOLLOW_BRANCH` | Empty | Update repository branch followed by tester builds. |

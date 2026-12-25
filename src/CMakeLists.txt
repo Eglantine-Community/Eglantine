@@ -176,6 +176,7 @@ if(ENABLE_QT)
     add_subdirectory(yuzu)
     if (WIN32 AND ENABLE_UPDATE_CHECKER)
         add_subdirectory(updater)
+        add_dependencies(yuzu eglantine-updater)
     endif()
 endif()
 
