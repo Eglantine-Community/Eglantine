@@ -80,6 +80,7 @@ add_executable(yuzu
     qml/ConfigureApplets.qml
     qml/ConfigureAudio.qml
     qml/ConfigureCpu.qml
+    qml/ConfigureDebugMcp.qml
     qml/ConfigureDebugTab.qml
     qml/ConfigureFilesystem.qml
     qml/ConfigureFrameGeneration.qml

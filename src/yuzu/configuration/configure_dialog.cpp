@@ -361,6 +361,11 @@ void ConfigureDialog::PopulateSelectionList() {
             return {web_tab.get()};
         case SettingsPage::Debug:
             return {debug_tab_tab.get()};
+        case SettingsPage::Mcp:
+            if (QWidget* const mcp_page = debug_tab_tab->McpPage()) {
+                return {mcp_page};
+            }
+            return {};
         case SettingsPage::System:
             return {system_tab.get()};
         case SettingsPage::Profiles:
