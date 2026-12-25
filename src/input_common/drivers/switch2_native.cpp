@@ -588,6 +588,7 @@ void Switch2Native::PollThread(std::stop_token st) {
                         slot_dsp[slot].link_stats.Reset();
                         slot_dsp[slot].combo_detector.Reset();
                         slot_dsp[slot].has_motion = false;
+                        slot_dsp[slot].logged_motion = false;
                         slot_dsp[slot].last_activity_us = 0;
                         slot_dsp[slot].sleep_sent = false;
                         slot_dsp[slot].shoulder_held = false;
@@ -702,6 +703,19 @@ void Switch2Native::PollThread(std::stop_token st) {
                 dsp.sleep_sent = false;
                 dsp.link_stats.Reset();
                 dsp.combo_detector.Reset();
+                const std::uint32_t side =
+                    ptype == PadType::Left    ? SW2_RUMBLE_SIDE_LEFT
+                    : ptype == PadType::Right ? SW2_RUMBLE_SIDE_RIGHT
+                                              : SW2_RUMBLE_SIDE_BOTH;
+                PlayConnectionRumble(slot, side);
+            }
+            if (!dsp.logged_motion && snap.seq != 0) {
+                dsp.logged_motion = true;
+                LOG_INFO(Input,
+                         "Switch2Native: slot={} first motion accel=({:.3f},{:.3f},{:.3f}) "
+                         "gyro=({:.4f},{:.4f},{:.4f})",
+                         slot, snap.accel_x, snap.accel_y, snap.accel_z, snap.gyro_x, snap.gyro_y,
+                         snap.gyro_z);
             }
             if (newly_connected || reload_cfg) {
                 sw2_bridge_set_deadzone(slot, stick_dz);
@@ -1334,6 +1348,52 @@ std::vector<Sw2DeviceInfo> Switch2Native::GetDeviceInfos() const {
         });
     }
     return out;
+}
+
+void Switch2Native::PlayConnectionRumble(std::uint32_t slot, std::uint32_t side) {
+    if (!runtime) {
+        return;
+    }
+    const std::uint32_t gen = test_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (test_thread.joinable()) {
+        test_thread.request_stop();
+        test_thread.join();
+    }
+    test_thread = std::jthread([this, slot, side, gen](std::stop_token st) {
+        Common::SetCurrentThreadName("Switch2ConnectRumble");
+        sw2_bridge_set_test_mode(true);
+        const auto running = [&] {
+            return !st.stop_requested() &&
+                   test_generation.load(std::memory_order_acquire) == gen;
+        };
+        const auto pulse = [&](int duration_ms) {
+            const auto end =
+                std::chrono::steady_clock::now() + std::chrono::milliseconds(duration_ms);
+            while (running() && std::chrono::steady_clock::now() < end) {
+                sw2_bridge_submit_test_vibration(slot, side, 0.55f, 180.0f, 0.20f, 360.0f, 0,
+                                                 1.0f, SteadyNowUs());
+                runtime->WakeRumbleSlot(slot);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        };
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        if (running()) {
+            pulse(90);
+        }
+        if (running()) {
+            sw2_bridge_submit_test_vibration(slot, side, 0.0f, 160.0f, 0.0f, 320.0f, 0, 1.0f,
+                                             SteadyNowUs());
+            runtime->WakeRumbleSlot(slot);
+            std::this_thread::sleep_for(std::chrono::milliseconds(70));
+        }
+        if (running()) {
+            pulse(120);
+        }
+        sw2_bridge_stop_all_vibration(SteadyNowUs());
+        runtime->WakeAllRumble();
+        std::this_thread::sleep_for(std::chrono::milliseconds(85));
+        sw2_bridge_set_test_mode(false);
+    });
 }
 
 void Switch2Native::StopAllRumble() {

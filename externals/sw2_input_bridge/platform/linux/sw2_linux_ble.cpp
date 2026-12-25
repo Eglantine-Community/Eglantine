@@ -140,6 +140,37 @@ bool SendAttWriteCmd(int fd, uint16_t handle, const uint8_t* data, size_t len) n
     return ::send(fd, pdu.data(), 3 + len, MSG_NOSIGNAL) == static_cast<ssize_t>(3 + len);
 }
 
+bool SendCommandWait(int fd, uint16_t cmd_handle, uint16_t resp_handle, const uint8_t* data,
+                     size_t len) {
+    if (!SendAttWriteCmd(fd, cmd_handle, data, len)) {
+        return false;
+    }
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   deadline - std::chrono::steady_clock::now())
+                                   .count();
+        pollfd pfd{fd, POLLIN, 0};
+        if (::poll(&pfd, 1, static_cast<int>(std::max<int64_t>(remaining, 1))) <= 0) {
+            return false;
+        }
+        std::array<uint8_t, 512> buffer{};
+        const ssize_t received = ::recv(fd, buffer.data(), buffer.size(), 0);
+        if (received <= 0) {
+            return false;
+        }
+        if (received >= 4 && buffer[0] == 0x1Bu) {
+            const uint16_t handle =
+                static_cast<uint16_t>(buffer[1] | (static_cast<uint16_t>(buffer[2]) << 8));
+            if (handle == resp_handle) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool SendAttWriteReq(int fd, uint16_t handle, const uint8_t* data, size_t len) noexcept {
     if (fd < 0 || !data || len == 0 || len > 240) {
         return false;
@@ -943,12 +974,9 @@ struct LinuxBleTransport::Impl {
         }
 
         const uint8_t cccd_on[2] = {0x01u, 0x00u};
-        AttRequest(fd,
-                   {0x12u, static_cast<uint8_t>(input_char->cccd_handle & 0xFF),
-                    static_cast<uint8_t>((input_char->cccd_handle >> 8) & 0xFF), cccd_on[0],
-                    cccd_on[1]},
-                   1000);
+        uint16_t cmd_resp_handle = 0;
         if (cmd_resp_char != nullptr && cmd_resp_char->cccd_handle != 0) {
+            cmd_resp_handle = cmd_resp_char->value_handle;
             AttRequest(fd,
                        {0x12u, static_cast<uint8_t>(cmd_resp_char->cccd_handle & 0xFF),
                         static_cast<uint8_t>((cmd_resp_char->cccd_handle >> 8) & 0xFF), cccd_on[0],
@@ -965,18 +993,36 @@ struct LinuxBleTransport::Impl {
                                       0x00, 0x00, feat, 0x00, 0x00, 0x00};
         const uint8_t feat_en[12] = {0x0C, 0x91, 0x01, 0x04, 0x00, 0x04,
                                      0x00, 0x00, feat, 0x00, 0x00, 0x00};
-        SendAttWriteCmd(fd, s->cmd_handle, led_cmd, sizeof(led_cmd));
-        SendAttWriteCmd(fd, s->cmd_handle, preset_cmd, sizeof(preset_cmd));
-        SendAttWriteCmd(fd, s->cmd_handle, feat_set, sizeof(feat_set));
-        SendAttWriteCmd(fd, s->cmd_handle, feat_en, sizeof(feat_en));
+        const bool led_ok =
+            cmd_resp_handle != 0 &&
+            SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, led_cmd, sizeof(led_cmd));
+        const bool preset_ok =
+            cmd_resp_handle != 0 &&
+            SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, preset_cmd, sizeof(preset_cmd));
+        const bool feat_set_ok =
+            cmd_resp_handle != 0 &&
+            SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, feat_set, sizeof(feat_set));
+        const bool feat_en_ok =
+            cmd_resp_handle != 0 &&
+            SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, feat_en, sizeof(feat_en));
         if (s->kind == SW2_KIND_JOYCON2_LEFT || s->kind == SW2_KIND_JOYCON2_RIGHT) {
             std::array<uint8_t, 12> grip_cmd{};
             const size_t glen = sw2_bridge_build_charging_grip_enable_command(
                 true, grip_cmd.data(), grip_cmd.size());
-            if (glen > 0) {
-                SendAttWriteCmd(fd, s->cmd_handle, grip_cmd.data(), glen);
+            if (glen > 0 && cmd_resp_handle != 0) {
+                SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, grip_cmd.data(), glen);
             }
         }
+        std::fprintf(stderr,
+                     "[SW2 BLE] %s init led=%d preset=%d feat_set=%d feat_en=%d resp=0x%04x\n",
+                     dev.mac.c_str(), led_ok ? 1 : 0, preset_ok ? 1 : 0, feat_set_ok ? 1 : 0,
+                     feat_en_ok ? 1 : 0, cmd_resp_handle);
+
+        AttRequest(fd,
+                   {0x12u, static_cast<uint8_t>(input_char->cccd_handle & 0xFF),
+                    static_cast<uint8_t>((input_char->cccd_handle >> 8) & 0xFF), cccd_on[0],
+                    cccd_on[1]},
+                   1000);
 
         Sw2ControllerRegistration reg{};
         reg.device_key = key;
