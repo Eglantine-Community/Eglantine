@@ -6,8 +6,10 @@
 #include "platform/linux/sw2_linux_ble.h"
 
 #include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <poll.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -175,6 +177,74 @@ std::string FindBluezAdapterPath(DBusConnection* bus) {
     return found;
 }
 
+bool ParseSwitch2ManufacturerData(const std::vector<uint8_t>& bytes, uint16_t& out_pid) {
+    const auto read_u16 = [&](size_t off) -> uint16_t {
+        return static_cast<uint16_t>(bytes[off]) | (static_cast<uint16_t>(bytes[off + 1]) << 8);
+    };
+    if (bytes.size() >= 7 && read_u16(3) == SW2_NINTENDO_VID) {
+        out_pid = read_u16(5);
+        return true;
+    }
+    if (bytes.size() >= 9 && read_u16(0) == SW2_NINTENDO_BLE_COMPANY_ID &&
+        read_u16(5) == SW2_NINTENDO_VID) {
+        out_pid = read_u16(7);
+        return true;
+    }
+    if (bytes.size() >= 9 && read_u16(5) == SW2_NINTENDO_VID) {
+        out_pid = read_u16(7);
+        return true;
+    }
+    return false;
+}
+
+bool SetBluezDiscoveryFilter(DBusConnection* bus, const std::string& adapter_path) {
+    DBusError err{};
+    dbus_error_init(&err);
+    DBusMessage* msg = dbus_message_new_method_call(
+        "org.bluez", adapter_path.c_str(), "org.bluez.Adapter1", "SetDiscoveryFilter");
+    if (!msg) {
+        return false;
+    }
+    DBusMessageIter args{};
+    DBusMessageIter dict{};
+    dbus_message_iter_init_append(msg, &args);
+    dbus_message_iter_open_container(&args, DBUS_TYPE_ARRAY, "{sv}", &dict);
+    const auto append_entry = [&](const char* key, const char* value) {
+        DBusMessageIter entry{};
+        DBusMessageIter variant{};
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, nullptr, &entry);
+        dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &key);
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "s", &variant);
+        dbus_message_iter_append_basic(&variant, DBUS_TYPE_STRING, &value);
+        dbus_message_iter_close_container(&entry, &variant);
+        dbus_message_iter_close_container(&dict, &entry);
+    };
+    append_entry("Transport", "le");
+    {
+        DBusMessageIter entry{};
+        DBusMessageIter variant{};
+        const char* key = "DuplicateData";
+        dbus_bool_t value = 1;
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, nullptr, &entry);
+        dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &key);
+        dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "b", &variant);
+        dbus_message_iter_append_basic(&variant, DBUS_TYPE_BOOLEAN, &value);
+        dbus_message_iter_close_container(&entry, &variant);
+        dbus_message_iter_close_container(&dict, &entry);
+    }
+    dbus_message_iter_close_container(&args, &dict);
+    DBusMessage* reply = dbus_connection_send_with_reply_and_block(bus, msg, 1000, &err);
+    dbus_message_unref(msg);
+    if (reply) {
+        dbus_message_unref(reply);
+    }
+    if (dbus_error_is_set(&err)) {
+        dbus_error_free(&err);
+        return false;
+    }
+    return true;
+}
+
 void SetBluezDiscovery(bool start) {
     DBusError err{};
     dbus_error_init(&err);
@@ -191,6 +261,9 @@ void SetBluezDiscovery(bool start) {
     std::string adapter_path = FindBluezAdapterPath(bus);
     if (adapter_path.empty()) {
         adapter_path = "/org/bluez/hci0";
+    }
+    if (start) {
+        SetBluezDiscoveryFilter(bus, adapter_path);
     }
     DBusMessage* msg = dbus_message_new_method_call(
         "org.bluez", adapter_path.c_str(), "org.bluez.Adapter1",
@@ -256,6 +329,7 @@ std::vector<DiscoveredBluezDevice> QueryBluezSwitch2Devices(std::string& diag_ou
                         std::string addr;
                         bool is_random = false;
                         bool matched = false;
+                        bool service_match = false;
                         uint16_t pid = 0;
 
                         DBusMessageIter prop_dict{};
@@ -285,6 +359,22 @@ std::vector<DiscoveredBluezDevice> QueryBluezSwitch2Devices(std::string& diag_ou
                                     if (s && std::strcmp(s, "random") == 0) {
                                         is_random = true;
                                     }
+                                } else if (std::strcmp(p_name, "UUIDs") == 0 &&
+                                           dbus_message_iter_get_arg_type(&var) ==
+                                               DBUS_TYPE_ARRAY) {
+                                    DBusMessageIter uuids{};
+                                    dbus_message_iter_recurse(&var, &uuids);
+                                    while (dbus_message_iter_get_arg_type(&uuids) ==
+                                           DBUS_TYPE_STRING) {
+                                        const char* uuid = nullptr;
+                                        dbus_message_iter_get_basic(&uuids, &uuid);
+                                        if (uuid &&
+                                            strcasecmp(uuid,
+                                                       "ab7de9be-89fe-49ad-828f-118f09df7fd0") == 0) {
+                                            service_match = true;
+                                        }
+                                        dbus_message_iter_next(&uuids);
+                                    }
                                 } else if (std::strcmp(p_name, "ManufacturerData") == 0 &&
                                            dbus_message_iter_get_arg_type(&var) ==
                                                DBUS_TYPE_ARRAY) {
@@ -309,19 +399,19 @@ std::vector<DiscoveredBluezDevice> QueryBluezSwitch2Devices(std::string& diag_ou
                                                 DBUS_TYPE_ARRAY) {
                                                 DBusMessageIter bytes_it{};
                                                 dbus_message_iter_recurse(&mvar, &bytes_it);
-                                                const uint8_t* raw = nullptr;
-                                                int n = 0;
-                                                dbus_message_iter_get_fixed_array(&bytes_it, &raw,
-                                                                                  &n);
-                                                if (raw != nullptr && n >= 7) {
-                                                    const uint16_t vid =
-                                                        static_cast<uint16_t>(raw[3]) |
-                                                        (static_cast<uint16_t>(raw[4]) << 8);
-                                                    pid = static_cast<uint16_t>(raw[5]) |
-                                                          (static_cast<uint16_t>(raw[6]) << 8);
-                                                    if (vid == SW2_NINTENDO_VID) {
-                                                        matched = true;
-                                                    }
+                                                std::vector<uint8_t> bytes;
+                                                while (dbus_message_iter_get_arg_type(&bytes_it) ==
+                                                       DBUS_TYPE_BYTE) {
+                                                    unsigned char byte = 0;
+                                                    dbus_message_iter_get_basic(&bytes_it, &byte);
+                                                    bytes.push_back(byte);
+                                                    dbus_message_iter_next(&bytes_it);
+                                                }
+                                                uint16_t parsed_pid = 0;
+                                                if (ParseSwitch2ManufacturerData(bytes,
+                                                                                 parsed_pid)) {
+                                                    pid = parsed_pid;
+                                                    matched = true;
                                                 }
                                             }
                                         }
@@ -332,7 +422,7 @@ std::vector<DiscoveredBluezDevice> QueryBluezSwitch2Devices(std::string& diag_ou
                             dbus_message_iter_next(&prop_dict);
                         }
 
-                        if (matched && !addr.empty()) {
+                        if ((matched || service_match) && !addr.empty()) {
                             uint32_t kind = SW2_KIND_PRO_CONTROLLER2;
                             if (pid == SW2_PID_JOYCON2_LEFT) {
                                 kind = SW2_KIND_JOYCON2_LEFT;
