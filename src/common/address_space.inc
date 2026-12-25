@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: 2021 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+
 #include "common/address_space.h"
 #include "common/assert.h"
 
@@ -254,6 +256,10 @@ ALLOC_MEMBER_CONST()::FlatAllocator(VaType virt_start_, VaType va_limit_)
 ALLOC_MEMBER(VaType)::Allocate(VaType size) {
     std::scoped_lock lock(this->block_mutex);
 
+    if (current_linear_alloc_end + size > this->va_limit && this->blocks.back().Unmapped()) {
+        current_linear_alloc_end = std::max(virt_start, this->blocks.back().virt);
+    }
+
     VaType alloc_start{UnmappedVa};
     VaType alloc_end{current_linear_alloc_end + size};
 
@@ -292,7 +298,7 @@ ALLOC_MEMBER(VaType)::Allocate(VaType size) {
         current_linear_alloc_end = alloc_start + size;
     } else {
         if (this->blocks.size() <= 2) {
-            ASSERT_MSG(false, "Unexpected allocator state!");
+            return {};
         }
 
         auto search_predecessor{std::next(this->blocks.begin())};
