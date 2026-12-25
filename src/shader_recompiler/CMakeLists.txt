@@ -69,10 +69,10 @@ add_library(shader_recompiler STATIC
     frontend/ampere/program_capture.h
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/move_fp_warp.cpp
     ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/int_logic_pred.cpp
-    frontend/ampere/translate/impl/fp16_and_convert.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/fp16_convert.cpp
+    ${DECLARATIVE_GENERATED_DIR}/shader_recompiler/frontend/ampere/ir/memory_barrier.cpp
     frontend/ampere/translate/impl/impl.cpp
     frontend/ampere/translate/impl/impl.h
-    frontend/ampere/translate/impl/memory_and_barrier.cpp
     frontend/ampere/translate/impl/surface_and_warp.cpp
     frontend/ampere/translate/impl/tensor.cpp
     frontend/ampere/translate/impl/texture.cpp

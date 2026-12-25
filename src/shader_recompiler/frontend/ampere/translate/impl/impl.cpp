@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <bit>
+#include <utility>
 
 #include "common/settings.h"
 #include "common/switches.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ampere/control_flow.h"
 #include "shader_recompiler/frontend/ampere/translate/impl/impl.h"
+#include "shader_recompiler/frontend/maxwell/translate/impl/common_funcs.h"
+#include "shader_recompiler/frontend/maxwell/translate/impl/half_floating_point_helper.h"
 #include "shader_recompiler/program_header.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 
@@ -285,40 +288,118 @@ IR::FpControl TranslatorVisitor::MakeFpControl(u32 rnd_bits, bool ftz) const {
     };
 }
 
+TranslatorVisitor::HalfOperand TranslatorVisitor::HalfSource(const Instruction& insn, u32 which) {
+    if (which == 0U) {
+        return {R(Sm86::Ra(insn)), insn.Bits(74, 2), Sm86::AAbs(insn) != 0U,
+                Sm86::ANeg(insn) != 0U};
+    }
+    const Sm86::AluForm form = Sm86::InfoOf(insn).form;
+    const bool wide = which == 1U ? (form == Sm86::AluForm::IR || form == Sm86::AluForm::CR)
+                                  : (form == Sm86::AluForm::RI || form == Sm86::AluForm::RC);
+    if (wide) {
+        if (form == Sm86::AluForm::RI || form == Sm86::AluForm::IR) {
+            return {ir.Imm32(Sm86::Imm32(insn)), 0U, false, false};
+        }
+        return {ReadCbuf32(insn), insn.Bits(60, 2), Sm86::Slot1Abs(insn) != 0U,
+                Sm86::Slot1Neg(insn) != 0U};
+    }
+    const bool upper = which == 2U || form == Sm86::AluForm::RI || form == Sm86::AluForm::RC;
+    return {R(upper ? Sm86::Rc(insn) : Sm86::Rb(insn)), insn.Bits(upper ? 81U : 60U, 2),
+            insn.Bits(upper ? 83U : 62U, 1) != 0U, insn.Bits(upper ? 84U : 63U, 1) != 0U};
+}
+
+std::pair<IR::U1, IR::U1> TranslatorVisitor::EvalHalfCompare(const Instruction& insn, u32 b_which) {
+    const HalfOperand a = HalfSource(insn, 0U);
+    const HalfOperand b = HalfSource(insn, b_which);
+
+    auto [lhs_a, rhs_a] = Maxwell::Extract(ir, a.value, static_cast<Maxwell::Swizzle>(a.swizzle));
+    auto [lhs_b, rhs_b] = Maxwell::Extract(ir, b.value, static_cast<Maxwell::Swizzle>(b.swizzle));
+    if (lhs_a.Type() != lhs_b.Type()) {
+        if (lhs_a.Type() == IR::Type::F16) {
+            lhs_a = ir.FPConvert(32, lhs_a);
+            rhs_a = ir.FPConvert(32, rhs_a);
+        }
+        if (lhs_b.Type() == IR::Type::F16) {
+            lhs_b = ir.FPConvert(32, lhs_b);
+            rhs_b = ir.FPConvert(32, rhs_b);
+        }
+    }
+    lhs_a = ir.FPAbsNeg(lhs_a, a.abs, a.neg);
+    rhs_a = ir.FPAbsNeg(rhs_a, a.abs, a.neg);
+    lhs_b = ir.FPAbsNeg(lhs_b, b.abs, b.neg);
+    rhs_b = ir.FPAbsNeg(rhs_b, b.abs, b.neg);
+
+    const IR::FpControl control{
+        .no_contraction = false,
+        .rounding = IR::FpRounding::DontCare,
+        .fmz_mode = insn.Bits(80, 1) != 0U ? IR::FmzMode::FTZ : IR::FmzMode::None,
+    };
+    const auto compare_op = static_cast<Maxwell::FPCompareOp>(insn.Bits(76, 4));
+    const auto combine = static_cast<Maxwell::BooleanOp>(insn.Bits(69, 2));
+    const IR::U1 pred = P(insn.Bits(87, 4));
+    const IR::U1 cmp_lhs = Maxwell::FloatingPointCompare(ir, lhs_a, lhs_b, compare_op, control);
+    const IR::U1 cmp_rhs = Maxwell::FloatingPointCompare(ir, rhs_a, rhs_b, compare_op, control);
+    return {Maxwell::PredicateCombine(ir, cmp_lhs, pred, combine),
+            Maxwell::PredicateCombine(ir, cmp_rhs, pred, combine)};
+}
+
+IR::U64 TranslatorVisitor::PackU64Gpr(u32 reg) {
+    if (reg == 255U) {
+        return ir.Imm64(u64{0});
+    }
+    return ir.PackUint2x32(ir.CompositeConstruct(R(reg), R(reg + 1U)));
+}
+
+IR::U64 TranslatorVisitor::PackU64Ur(u32 ureg) {
+    if (ureg >= 63U) {
+        return ir.Imm64(u64{0});
+    }
+    return ir.PackUint2x32(ir.CompositeConstruct(UR(ureg), UR(ureg + 1U)));
+}
+
+IR::U64 TranslatorVisitor::GlobalAddress(const Instruction& insn, bool is_uniform_opcode,
+                                         u32 ureg_bit, bool is_descriptor) {
+    const u32 ra = insn.Bits(24, 8);
+    const u32 raw_off = insn.Bits(40, 24);
+    const auto sign_extend24 = [](u32 raw) noexcept -> s32 {
+        return static_cast<s32>(raw << 8) >> 8;
+    };
+    if (!is_uniform_opcode || is_descriptor) {
+        const IR::U64 base = PackU64Gpr(ra);
+        const u64 offset =
+            (ra == 255U) ? u64{raw_off} : static_cast<u64>(static_cast<s64>(sign_extend24(raw_off)));
+        return offset == 0 ? base : IR::U64{ir.IAdd(base, ir.Imm64(offset))};
+    }
+    const u32 ureg = insn.Bits(ureg_bit, 6);
+    IR::U32 base_lo = ureg >= 63U ? ir.Imm32(0U) : UR(ureg);
+    IR::U32 base_hi = ureg >= 63U ? ir.Imm32(0U) : UR(ureg + 1U);
+    if (ra != 255U) {
+        const IR::U32 idx_lo = R(ra);
+        if (ureg >= 63U) {
+            base_lo = idx_lo;
+            base_hi = insn.Bits(90, 1) != 0U ? R(ra + 1U) : ir.Imm32(0U);
+        } else {
+            const IR::U32 sum_lo = ir.IAdd(base_lo, idx_lo);
+            const IR::U1 carry = ir.GetCarryFromOp(sum_lo);
+            const IR::U32 carry_u32{ir.Select(carry, ir.Imm32(1U), ir.Imm32(0U))};
+            IR::U32 sum_hi =
+                insn.Bits(90, 1) != 0U ? IR::U32{ir.IAdd(base_hi, R(ra + 1U))} : base_hi;
+            sum_hi = ir.IAdd(sum_hi, carry_u32);
+            base_lo = sum_lo;
+            base_hi = sum_hi;
+        }
+    }
+    const IR::U64 base = ir.PackUint2x32(ir.CompositeConstruct(base_lo, base_hi));
+    const u64 offset = static_cast<u64>(static_cast<s64>(sign_extend24(raw_off)));
+    return offset == 0 ? base : IR::U64{ir.IAdd(base, ir.Imm64(offset))};
+}
+
 IR::Value TranslatorVisitor::TextureDescriptorHandle(u32 binding, u32 word_offset) {
     const u32 byte_offset = word_offset * 4U;
     if (binding == env.TextureBoundBuffer()) {
         return ir.Imm32(byte_offset);
     }
     return ir.GetCbuf(ir.Imm32(binding), ir.Imm32(byte_offset));
-}
-
-void TranslatorVisitor::EXIT() {
-    if (env.ShaderStage() != Stage::Fragment) {
-        return;
-    }
-    const ProgramHeader sph{env.SPH()};
-    u32 src_reg{0U};
-    for (u32 render_target = 0; render_target < 8U; ++render_target) {
-        if (!sph.ps.HasOutputComponents(render_target)) {
-            continue;
-        }
-        const std::array<bool, 4> mask{sph.ps.EnabledOutputComponents(render_target)};
-        for (u32 component = 0; component < 4U; ++component) {
-            if (!mask[component]) {
-                ++src_reg;
-                continue;
-            }
-            ir.SetFragColor(render_target, component, ir.BitCast<IR::F32>(R(src_reg)));
-            ++src_reg;
-        }
-    }
-    if (sph.ps.omap.sample_mask != 0) {
-        ir.SetSampleMask(R(src_reg));
-    }
-    if (sph.ps.omap.depth != 0) {
-        ir.SetFragDepth(ir.BitCast<IR::F32>(R(src_reg + 1U)));
-    }
 }
 
 }

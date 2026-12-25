@@ -1155,6 +1155,8 @@ class Emitter:
             return [f"{pad}LOG_CRITICAL(Shader, {msg_args});"]
         if hk == "unreachable":
             return [f"{pad}UNREACHABLE();"]
+        if hk == "discard":
+            return [f"{pad}(void)({self.emit_expr(args[0])});"]
 
         if self.arch == "sm53":
             vp = self.v_prefix
@@ -1589,7 +1591,10 @@ def _compile_sm86_rule(form, sm86_encs, base_emitter, method_lines, defined_ops)
         | set(base_emitter.enums)
         | set(base_emitter.helpers)
         | bound
-        | {"strict_fp_contraction", "code", "options", "uses_async_copy", "required_texture_buffer", "branch_targets"}
+        | {"strict_fp_contraction", "strict-fp-contraction", "code", "options",
+           "uses_async_copy", "uses-async-copy",
+           "required_texture_buffer", "required-texture-buffer",
+           "branch_targets", "branch-targets"}
     )
     free_syms = set()
     for stmt in body:
@@ -1637,7 +1642,10 @@ def _compile_sm86_rule(form, sm86_encs, base_emitter, method_lines, defined_ops)
                 + f" default: return {default_code}; }} }}()"
             )
 
-    bound |= {"strict_fp_contraction", "code", "options", "uses_async_copy", "required_texture_buffer", "branch_targets"}
+    bound |= {"strict_fp_contraction", "strict-fp-contraction", "code", "options",
+              "uses_async_copy", "uses-async-copy",
+              "required_texture_buffer", "required-texture-buffer",
+              "branch_targets", "branch-targets"}
     em = base_emitter.clone_ctx(field_exprs, v_prefix="", ir_expr="ir", bound=bound)
     defined_ops.append(method_name)
     method_lines.append(f"void TranslatorVisitor::{method_name}({', '.join(param_decls)}) {{")
