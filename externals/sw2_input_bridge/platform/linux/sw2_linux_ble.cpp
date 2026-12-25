@@ -97,6 +97,10 @@ bool ParseMacString(const std::string& mac, Sw2BdAddr& out_bd, uint64_t& out_key
     return true;
 }
 
+#ifdef SW2_ENABLE_DBUS
+bool ReadBluezAdapterAddress(Sw2BdAddr& out_bd);
+#endif
+
 bool ReadLocalAdapterAddress(Sw2BdAddr& out_bd) {
     for (const char* path : {"/sys/class/bluetooth/hci0/address",
                              "/sys/class/bluetooth/hci1/address",
@@ -116,6 +120,11 @@ bool ReadLocalAdapterAddress(Sw2BdAddr& out_bd) {
             return true;
         }
     }
+#ifdef SW2_ENABLE_DBUS
+    if (ReadBluezAdapterAddress(out_bd)) {
+        return true;
+    }
+#endif
     return false;
 }
 
@@ -462,6 +471,64 @@ bool SetBluezDiscoveryFilter(DBusConnection* bus, const std::string& adapter_pat
         return false;
     }
     return true;
+}
+
+bool ReadBluezAdapterAddress(Sw2BdAddr& out_bd) {
+    DBusError err{};
+    dbus_error_init(&err);
+    DBusConnection* bus = dbus_bus_get(DBUS_BUS_SYSTEM, &err);
+    if (!bus || dbus_error_is_set(&err)) {
+        if (dbus_error_is_set(&err)) {
+            dbus_error_free(&err);
+        }
+        if (bus) {
+            dbus_connection_unref(bus);
+        }
+        return false;
+    }
+    std::string adapter_path = FindBluezAdapterPath(bus);
+    if (adapter_path.empty()) {
+        adapter_path = "/org/bluez/hci0";
+    }
+    DBusMessage* msg = dbus_message_new_method_call(
+        "org.bluez", adapter_path.c_str(), "org.freedesktop.DBus.Properties", "Get");
+    if (!msg) {
+        dbus_connection_unref(bus);
+        return false;
+    }
+    DBusMessageIter args{};
+    dbus_message_iter_init_append(msg, &args);
+    const char* interface_name = "org.bluez.Adapter1";
+    const char* property_name = "Address";
+    dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &interface_name);
+    dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &property_name);
+    DBusMessage* reply = dbus_connection_send_with_reply_and_block(bus, msg, 1500, &err);
+    dbus_message_unref(msg);
+    bool found = false;
+    if (reply != nullptr && !dbus_error_is_set(&err)) {
+        DBusMessageIter result{};
+        if (dbus_message_iter_init(reply, &result) &&
+            dbus_message_iter_get_arg_type(&result) == DBUS_TYPE_VARIANT) {
+            DBusMessageIter variant{};
+            dbus_message_iter_recurse(&result, &variant);
+            if (dbus_message_iter_get_arg_type(&variant) == DBUS_TYPE_STRING) {
+                const char* address = nullptr;
+                dbus_message_iter_get_basic(&variant, &address);
+                if (address) {
+                    uint64_t key = 0;
+                    found = ParseMacString(address, out_bd, key);
+                }
+            }
+        }
+    }
+    if (dbus_error_is_set(&err)) {
+        dbus_error_free(&err);
+    }
+    if (reply) {
+        dbus_message_unref(reply);
+    }
+    dbus_connection_unref(bus);
+    return found;
 }
 
 void SetBluezDiscovery(bool start) {
