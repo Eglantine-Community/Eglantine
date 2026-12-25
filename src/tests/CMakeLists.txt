@@ -24,6 +24,7 @@ add_executable(tests
     core/nx2_video_ready.cpp
     core/kernel_finish_termination.cpp
     core/kernel_light_lock.cpp
+    core/kernel_object_list.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp

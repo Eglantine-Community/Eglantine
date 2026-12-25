@@ -612,7 +612,7 @@ if (YUZU_QT_UI_TESTS)
     )
     target_link_libraries(titlebar-ui-tests PRIVATE
         common frontend_common qt_common input_common
-        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+        Qt6::GuiPrivate Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
     if (UNIX AND NOT APPLE)
         target_link_libraries(titlebar-ui-tests PRIVATE Qt6::DBus)
     endif()

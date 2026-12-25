@@ -20,4 +20,7 @@ private slots:
     void framelessAndSkippedWindowsKeepNativeDecoration();
     void decoratedDialogClosesFromTitleBar();
     void roundedCornersFollowTheme();
+    void resizeBeforeShowKeepsNativeWindow();
+    void titleBarButtonsAreNotCaption();
+    void modalDialogResizesFromEdge();
 };
