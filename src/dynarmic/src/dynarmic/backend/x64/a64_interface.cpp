@@ -278,7 +278,7 @@ public:
         if (emitter.GetBasicBlock(descriptor)) {
             return true;
         }
-        if (block_of_code.SpaceRemaining() < block_of_code.GetTotalCodeSize() / 2 ||
+        if (block_of_code.IsHalfFull() ||
             !block_of_code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE)) {
             return false;
         }
@@ -379,7 +379,7 @@ private:
         if (conf.compile_origin_diagnostics) {
             NoteCompileOrigin(arch_descriptor, instance_id);
             const std::size_t used_mib =
-                (block_of_code.GetTotalCodeSize() - block_of_code.SpaceRemaining()) >> 20;
+                block_of_code.SpaceUsed() >> 20;
             if (used_mib >= next_usage_log_mib) {
                 next_usage_log_mib = used_mib + 16;
                 LOG_INFO(Core_ARM, "JIT instance {} code cache: {} MiB used", instance_id, used_mib);
