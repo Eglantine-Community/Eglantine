@@ -2049,7 +2049,8 @@ void Context::Impl::CompleteMain() {
 Context::Context(const Device& device, Scheduler& scheduler, PresentManager& present_manager,
                  Core::Frontend::EmuWindow& render_window, VideoCore::ShaderNotify& shader_notify,
                  VideoCore::LoadProgressSink& load_progress,
-                 std::function<void()> on_queue_submit)
+                 std::function<void()> on_queue_submit,
+                 VideoCommon::ShaderWarm::LibraryProgramSource library_programs)
     : impl{std::make_unique<Impl>(
           device, scheduler.submit_mutex,
           std::make_unique<PresentManagerTarget>(device, present_manager, render_window),
@@ -2057,7 +2058,8 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
               .in_pass_queries = Settings::values.nvn_in_pass_queries.GetValue(),
               .shader_notify = &shader_notify,
               .load_progress = &load_progress,
-              .on_queue_submit = std::move(on_queue_submit)},
+              .on_queue_submit = std::move(on_queue_submit),
+              .library_programs = std::move(library_programs)},
           std::make_unique<PresentFrameGen>())} {
 }
 

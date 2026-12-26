@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <memory>
+#include <stop_token>
 
 #include "common/logging.h"
 #include "common/settings.h"
@@ -15,6 +16,7 @@
 #include "video_core/host1x/host1x.h"
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
+#include "video_core/shader_warm/shader_warm_builder.h"
 #include "video_core/video_core.h"
 
 namespace {
@@ -23,6 +25,10 @@ std::unique_ptr<VideoCore::RendererBase> CreateRenderer(Core::System& system, Co
     [[maybe_unused]] auto& device_memory = system.Host1x().MemoryManager();
     switch (Settings::values.renderer_backend.GetValue()) {
     case Settings::RendererBackend::Vulkan:
+        return std::make_unique<Vulkan::RendererVulkan>(
+            emu_window, device_memory, gpu, std::move(context), [&system](std::stop_token stop) {
+                return VideoCommon::ShaderWarm::ReadLibraryPrograms(system, std::move(stop));
+            });
     case Settings::RendererBackend::Null:
         return std::make_unique<Vulkan::RendererVulkan>(emu_window, device_memory, gpu, std::move(context));
     default:

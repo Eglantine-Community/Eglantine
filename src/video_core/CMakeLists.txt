@@ -274,6 +274,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_draw_log.cpp
     renderer_vulkan/nvn/nvn_draw_mesh.cpp
     renderer_vulkan/nvn/nvn_draw_plan.h
+    renderer_vulkan/nvn/nvn_pipeline_backlog.h
     renderer_vulkan/nvn/nvn_draw_resources.cpp
     renderer_vulkan/nvn/nvn_draw_resources.h
     renderer_vulkan/nvn/nvn_draw_shadow.cpp
@@ -308,6 +309,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pipeline_disk.cpp
     renderer_vulkan/nvn/nvn_pipeline_disk.h
     renderer_vulkan/nvn/nvn_pipeline_gpl.cpp
+    renderer_vulkan/nvn/nvn_pipeline_warmup.cpp
     renderer_vulkan/nvn/nvn_input_use.cpp
     renderer_vulkan/nvn/nvn_program_warmup.cpp
     renderer_vulkan/nvn/nvn_compute_chain.h

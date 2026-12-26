@@ -252,6 +252,9 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
     options.shader_notify = impl.options.shader_notify;
     options.load_progress = impl.options.load_progress;
     options.raw_miss_reporting = true;
+    if (!shader_refresh) {
+        options.library_programs = impl.options.library_programs;
+    }
     if (options.async_compile) {
         LOG_INFO(Render_Vulkan,
                  "[nvn] asynchronous shaders on: run-time pipeline compiles run on workers; the "
