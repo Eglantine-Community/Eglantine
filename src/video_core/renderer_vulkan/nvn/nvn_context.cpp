@@ -17,6 +17,7 @@
 #include <fmt/ranges.h>
 
 #include "common/diag_request.h"
+#include "common/frame_stats.h"
 #include "common/game_presets.h"
 #include "common/assert.h"
 #include "common/logging.h"
@@ -1884,6 +1885,7 @@ void Context::Impl::CompleteMain() {
                 stats.reported_frames_slow.fetch_add(frame.reported_ns > SLOW_FRAME_NS ? 1 : 0,
                                                      std::memory_order_relaxed);
                 stats.reported_span_ns.fetch_add(frame.elapsed_ns, std::memory_order_relaxed);
+                Common::FrameStats::Count(Common::FrameStats::Counter::GpuSpan, frame.elapsed_ns);
                 stats.reported_idle_ns.fetch_add(frame.idle_ns, std::memory_order_relaxed);
                 stats.reported_gpu_ns.fetch_add(frame.reported_ns, std::memory_order_relaxed);
             }
