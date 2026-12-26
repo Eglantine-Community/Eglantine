@@ -516,6 +516,36 @@ void Run(Nvn::Context& context, u64& seq, std::vector<u64> list) {
 }
 
 
+TEST_CASE("NVN smart BC keeps fine single-level textures in BC7", "[nvn][astc]") {
+    using S = Nvn::AstcStandin;
+    constexpr s32 astc_4x4 = 0x79;
+    constexpr s32 astc_8x6 = 0x7f;
+    constexpr s32 astc_8x8 = 0x80;
+    Nvn::SmartBc smart;
+    smart.enabled = smart.bc1 = smart.bc45 = smart.bc7 = true;
+    Nvn::Storage s;
+    s.extent = {64, 64, 1};
+    s.levels = 1;
+    for (const s32 format : {astc_4x4, astc_8x6}) {
+        s.desc.format = format;
+        CHECK(Nvn::SmartFilterFor(s, S::Bc1, smart) == S::Bc7);
+        CHECK(Nvn::SmartFilterFor(s, S::Bc3, smart) == S::Bc7);
+        CHECK(Nvn::SmartFilterFor(s, S::Bc4, smart) == S::Bc4);
+        CHECK(Nvn::SmartFilterFor(s, S::Bc5, smart) == S::Bc5);
+    }
+    s.desc.format = astc_8x8;
+    CHECK(Nvn::SmartFilterFor(s, S::Bc1, smart) == S::Bc1);
+    s.desc.format = astc_4x4;
+    s.levels = 2;
+    CHECK(Nvn::SmartFilterFor(s, S::Bc3, smart) == S::Bc3);
+    s.levels = 1;
+    smart.bc7 = false;
+    CHECK(Nvn::SmartFilterFor(s, S::Bc1, smart) == S::Bc1);
+    smart.bc7 = true;
+    s.extent = {2, 2, 1};
+    CHECK(Nvn::SmartFilterFor(s, S::Bc1, smart) == S::Bc3);
+}
+
 TEST_CASE("NVN staging copies fragmented guest pages and rejects a missing slice", "[nvn]") {
     constexpr u64 VA = 0x1000'0041;
     constexpr size_t SIZE = (5 << 20) + 37;

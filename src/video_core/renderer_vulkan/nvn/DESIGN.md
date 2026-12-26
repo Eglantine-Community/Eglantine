@@ -538,7 +538,9 @@ classifies again (`Recorder::RefitStandin`): bytes that no longer fit (alpha in 
 BC4/BC5) recreate the stand-in as BC3 for good (old image and views retired after the submission,
 logged, counted). A partial upload or a texture copy into or out of a smart stand-in first pins it
 to BC3 (`PinStandin`: copies need one format on both sides, and a later format change must not
-drop copied texels). An sRGB view rules BC4/BC5 out for its storage (one already BC4/BC5 is
+drop copied texels). A single-level texture with a footprint finer than 8x8 that would be BC1 or BC3
+becomes BC7 instead (`SmartFilterFor`): games ship interface art that way, and BC1/BC3 steps show on
+its flat gradients. The BC scratch then always carries the BC7 `modes` buffer. An sRGB view rules BC4/BC5 out for its storage (one already BC4/BC5 is
 recreated at an upload the view forces). Overlap transfers between stand-ins of two formats are
 refused, as between RGBA8 and BC ones. With smart stand-ins the BC1/BC3 colour blocks are refined
 (`bc_encoder.comp` REFINE): the better of the box fit and the extremes along the principal axis,
@@ -546,7 +548,8 @@ then least-squares refits and single 565-code steps, each kept when the error of
 texels inside the level drops; the emulated path's modes (0, 1, no REFINE) encode the same bits
 as before. Switches:
 `EDEN_NX2_NVN_SMART_BC=0` (BC3 everywhere, box fit: the old behaviour), `EDEN_NX2_NVN_SMART_BC1=0`
-(opaque stays BC3), `EDEN_NX2_NVN_SMART_BC45=0` (L to BC1, LA to BC3), `EDEN_NX2_NVN_BC_REFINE=0`
+(opaque stays BC3), `EDEN_NX2_NVN_SMART_BC45=0` (L to BC1, LA to BC3), `EDEN_NX2_NVN_SMART_BC7=0` (single-level
+textures stay BC1/BC3), `EDEN_NX2_NVN_BC_REFINE=0`
 (box fit); the startup line names them. The census adds `as BC4` /
 `as BC5` and a `smart BC so far` line (scans per class, MiB scanned and scan time, re-classified,
 pinned by copies); the 60-present window line counts the same per window.

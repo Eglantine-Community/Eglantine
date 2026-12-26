@@ -4142,7 +4142,7 @@ bool Recorder::RefitStandin(Storage& s, const u8* data, u64 size) {
             s.standin_empty = false;
             s.standin_class = channels;
             const AstcStandin chosen =
-                SmartFilterFor(s, SmartStandinFor(channels, srgb, impl.smart_bc));
+                SmartFilterFor(s, SmartStandinFor(channels, srgb, impl.smart_bc), impl.smart_bc);
             return chosen == current || Restandin(s, chosen, true);
         }
         if (!empty && !StandinHolds(current, channels)) {
@@ -4166,7 +4166,8 @@ bool Recorder::RefitStandin(Storage& s, const u8* data, u64 size) {
     if (s.standin_srgb_view && (current == AstcStandin::Bc4 || current == AstcStandin::Bc5)) {
         s.pending_standin.reset();
         return Restandin(s,
-                         SmartFilterFor(s, SmartStandinFor(s.standin_class, true, impl.smart_bc)));
+                         SmartFilterFor(s, SmartStandinFor(s.standin_class, true, impl.smart_bc),
+                                        impl.smart_bc));
     }
     return true;
 }

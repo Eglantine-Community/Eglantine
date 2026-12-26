@@ -327,6 +327,9 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
                                 std::getenv("EDEN_NX2_NVN_BC_REFINE"));
         const bool bc45_unsupported = smart_bc.bc45 && !BcGpuEncoder::SupportsBc45(device);
         smart_bc.bc45 = smart_bc.bc45 && !bc45_unsupported;
+        const char* const smart_bc7 = std::getenv("EDEN_NX2_NVN_SMART_BC7");
+        smart_bc.bc7 = smart_bc.enabled && BcGpuEncoder::SupportsBc7(device) &&
+                       (smart_bc7 == nullptr || std::string_view{smart_bc7} != "0");
         LOG_INFO(Render_Vulkan, "[nvn] ASTC stand-ins: {}{}{}{}", AstcStandinName(astc_standin),
                  astc_standin == AstcStandin::Bc7 ? fmt::format(" (quality {})", bc7_quality)
                                                   : std::string{},
@@ -335,15 +338,16 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
                                         : " (the device cannot run the BC encoder)",
                  astc_standin == AstcStandin::Bc3
                      ? fmt::format(", smart BC {}{} (EDEN_NX2_NVN_SMART_BC, _SMART_BC1, "
-                                   "_SMART_BC45, _BC_REFINE)",
+                                   "_SMART_BC45, _SMART_BC7, _BC_REFINE)",
                                    SmartBcName(smart_bc),
                                    bc45_unsupported ? "; the device cannot hold BC4/BC5" : "")
                      : std::string{});
         if (astc_standin != AstcStandin::Rgba8) {
             const bool bc7 = astc_standin == AstcStandin::Bc7;
-            bc_encoder_future = std::async(std::launch::async, [this, bc7] {
+            const bool encode_bc7 = bc7 || smart_bc.bc7;
+            bc_encoder_future = std::async(std::launch::async, [this, encode_bc7] {
                 Common::SetCurrentThreadName("NvnBcInit");
-                return std::make_unique<BcGpuEncoder>(device, bc7);
+                return std::make_unique<BcGpuEncoder>(device, encode_bc7);
             });
             if (!bc7 && !smart_bc.refine && astc_gpu_enabled && AstcBcTranscoder::Supported(device)) {
                 astc_bc_future = std::async(std::launch::async, [this] {
@@ -493,7 +497,7 @@ ScaledCopyGpu* Context::Impl::ScaledCopy() {
 std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratchFrom(std::shared_ptr<BcScratch>& slot,
                                                                u64 budget, u32 width, u32 height,
                                                                u32 layers) {
-    const bool bc7 = astc_standin == AstcStandin::Bc7;
+    const bool bc7 = astc_standin == AstcStandin::Bc7 || smart_bc.bc7;
     if (slot && slot->Fits(width, height, layers, bc7)) {
         return slot;
     }
@@ -528,7 +532,7 @@ std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratchFrom(std::shared_ptr<B
 }
 
 std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratch(u32 width, u32 height, u32 layers) {
-    const bool bc7 = astc_standin == AstcStandin::Bc7;
+    const bool bc7 = astc_standin == AstcStandin::Bc7 || smart_bc.bc7;
     for (size_t i = 0; i < bc_scratches.size(); ++i) {
         if (bc_scratches[i] && bc_scratches[i]->Fits(width, height, layers, bc7)) {
             if (i != 0) {

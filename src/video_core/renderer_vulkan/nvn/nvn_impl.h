@@ -436,9 +436,16 @@ struct Storage : std::enable_shared_from_this<Storage> {
     Tegra::Texture::ASTC::Channels standin_class{Tegra::Texture::ASTC::Channels::Rgba};
 };
 
-inline AstcStandin SmartFilterFor(const Storage& s, AstcStandin standin) {
+inline AstcStandin SmartFilterFor(const Storage& s, AstcStandin standin, const SmartBc& smart) {
     if (s.extent.width < 4 || s.extent.height < 4) {
         return AstcStandin::Bc3;
+    }
+    if (smart.bc7 && s.levels == 1 &&
+        (standin == AstcStandin::Bc1 || standin == AstcStandin::Bc3)) {
+        const BlockInfo block = FormatBlockInfo(s.desc.format);
+        if (block.width * block.height < 64) {
+            return AstcStandin::Bc7;
+        }
     }
     return standin;
 }

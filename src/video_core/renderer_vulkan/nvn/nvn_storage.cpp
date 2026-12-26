@@ -703,7 +703,8 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
                                                     VideoCore::Surface::IsPixelFormatSRGB(
                                                         s.host.pixel_format) ||
                                                         s.standin_srgb_view,
-                                                    smart_bc)));
+                                                    smart_bc),
+                                 smart_bc));
 }
 
 void Context::Impl::SetStandin(Storage& s, AstcStandin standin) {
