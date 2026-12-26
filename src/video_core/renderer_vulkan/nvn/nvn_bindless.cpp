@@ -34,8 +34,8 @@ constexpr u32 TEXTURE_BINDINGS = Shader::BINDLESS_BINDING_COUNT - 1;
 }
 
 [[nodiscard]] bool NeedsBindlessPrime(const Context::Impl& impl, const Storage& s) noexcept {
-    if (s.image || s.image_failed || s.samples != VK_SAMPLE_COUNT_1_BIT ||
-        s.scale_owner != nullptr) {
+    if (s.image || s.image_failed || s.released_superseded ||
+        s.samples != VK_SAMPLE_COUNT_1_BIT || s.scale_owner != nullptr) {
         return false;
     }
     constexpr VkImageUsageFlags attachment = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |

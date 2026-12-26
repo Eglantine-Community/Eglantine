@@ -120,6 +120,11 @@ void NoteUpscale(Context::Impl& impl, const auto& job, const char* stage) {
                                                          : Stage::Bilinear;
         impl.upscaled_input_width = job.input_rect.width;
         impl.upscaled_input_height = job.input_rect.height;
+        const u64 size = u64{job.input_rect.width} << 32 | job.input_rect.height;
+        const u64 previous = impl.stats.render_size.exchange(size, std::memory_order_relaxed);
+        if (previous != 0 && previous != size) {
+            impl.stats.render_size_changes.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     impl.upscaled_output_width = job.output_rect.width;
     impl.upscaled_output_height = job.output_rect.height;

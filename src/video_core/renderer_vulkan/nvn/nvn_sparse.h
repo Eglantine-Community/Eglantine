@@ -30,7 +30,10 @@ struct SparseAliasKey {
 };
 struct SparseAliasKeyHash {
     size_t operator()(const SparseAliasKey& key) const noexcept {
-        return static_cast<size_t>(key.source * 0x9E3779B97F4A7C15ULL ^ key.shape);
+        u64 mixed = key.source * 0x9E3779B97F4A7C15ULL ^ key.shape;
+        mixed ^= mixed >> 32;
+        mixed *= 0xD6E8FEB86659FD93ULL;
+        return static_cast<size_t>(mixed ^ (mixed >> 32));
     }
 };
 
@@ -103,6 +106,14 @@ public:
         return budget_;
     }
     [[nodiscard]] bool HasRoom() const;
+    struct BlockAllocationTotals {
+        u64 count{};
+        u64 nanoseconds{};
+    };
+    [[nodiscard]] BlockAllocationTotals BlockAllocations() const {
+        std::scoped_lock lock{mutex_};
+        return block_allocations_;
+    }
 
 private:
     struct Block {
@@ -133,6 +144,7 @@ private:
     u64 shared_extra_refs_{0};
     u64 used_{0};
     u64 free_generation_{0};
+    BlockAllocationTotals block_allocations_;
     u32 empty_blocks_{0};
 };
 
@@ -191,6 +203,7 @@ public:
     void ContentChanged(u64 begin, u64 end);
     void NoteGpuWrite(std::optional<u32> level);
     [[nodiscard]] bool HoldsGpuContents() const;
+    [[nodiscard]] static bool MappedTilesBound(std::span<const u8> flags);
     void MarkAllDirty();
 
     [[nodiscard]] bool HasWork() const {

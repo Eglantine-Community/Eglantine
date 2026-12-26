@@ -231,8 +231,14 @@ u32 SparsePagePool::AllocateLocked(u32 memory_type_bits) {
         .memoryTypeBits = memory_type_bits,
     };
     Block block;
+    const auto allocation_begin = std::chrono::steady_clock::now();
     block.allocation =
         allocator_.AllocateSparseMemory(requirements, block.where.memory, block.where.offset);
+    ++block_allocations_.count;
+    block_allocations_.nanoseconds +=
+        static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now() - allocation_begin)
+                             .count());
     if (block.allocation == VK_NULL_HANDLE) {
         return DropOneParkedLocked() ? AllocateLocked(memory_type_bits) : NoPage;
     }
@@ -664,8 +670,13 @@ void SparseBacking::NoteGpuWrite(std::optional<u32> level) {
     }
 }
 
+bool SparseBacking::MappedTilesBound(std::span<const u8> flags) {
+    return std::ranges::none_of(
+        flags, [](u8 value) { return (value & (Mapped | Bound)) == Mapped; });
+}
+
 bool SparseBacking::HoldsGpuContents() const {
-    if (!share_ || !pool_) {
+    if (!share_ || !pool_ || !MappedTilesBound(tile_flags_)) {
         return false;
     }
     std::vector<u32> pages;
@@ -1149,6 +1160,13 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
         BindUnit(impl, s, tail, id, false, image_binds, opaque_binds);
         unbound_now.push_back({tail, id, first, deferred_free_.size() - first});
     };
+    using PhaseClock = std::chrono::steady_clock;
+    std::array<PhaseClock::time_point, 6> phases;
+    phases.fill(PhaseClock::now());
+    const auto phase_done = [&](size_t phase) {
+        std::fill(phases.begin() + phase, phases.end(), PhaseClock::now());
+    };
+    const auto blocks_before = pool_->BlockAllocations();
     bool exhausted = false;
     const u64 generation = pool_->FreeGeneration();
     ++impl.sparse_prepare_epoch;
@@ -1227,12 +1245,15 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
     starved_only_ = starved_ != 0;
     starved_generation_ = generation;
     bool queued = false;
+    phase_done(1);
     if (!image_binds.empty() || !opaque_binds.empty()) {
         gpu_noted_levels_ = 0;
         impl.FlushSubmitBatch();
+        phase_done(2);
         if (impl.mario_kart_world) {
             CompactSparseImageBinds(image_binds, granule_x_, granule_y_);
         }
+        phase_done(3);
         const VkSparseImageMemoryBindInfo image_info{
             .image = *s.image,
             .bindCount = static_cast<u32>(image_binds.size()),
@@ -1323,6 +1344,7 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
         }
         impl.stats.virtual_sparse_binds.fetch_add(image_binds.size() + opaque_binds.size(),
                                                   std::memory_order_relaxed);
+        phase_done(4);
     }
     if (!queued) {
         for (const ReboundTile& rebound : rebound_now) {
@@ -1347,6 +1369,22 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
     }
     for (const u32 id : uploads.tails) {
         tail_flags_[id] &= static_cast<u8>(~Dirty);
+    }
+    phase_done(5);
+    if (phases[5] - phases[0] >= std::chrono::milliseconds{5}) {
+        const auto span = [&](size_t phase) {
+            return std::chrono::duration<double, std::milli>(phases[phase] - phases[phase - 1])
+                .count();
+        };
+        const auto blocks = pool_->BlockAllocations();
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] slow sparse prepare {}x{}x{}: pages {:.1f} ms ({} blocks in {:.1f} ms), "
+                 "flush {:.1f}, compact {:.1f}, submit {:.1f}, retire {:.1f}; {} tiles bound, "
+                 "{} rebound",
+                 s.extent.width, s.extent.height, layout_.layers, span(1),
+                 blocks.count - blocks_before.count,
+                 static_cast<double>(blocks.nanoseconds - blocks_before.nanoseconds) / 1e6, span(2),
+                 span(3), span(4), span(5), bound_now.size(), rebound_now.size());
     }
     return true;
 }

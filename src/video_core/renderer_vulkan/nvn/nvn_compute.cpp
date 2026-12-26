@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <set>
 #include <vector>
 #include <unordered_set>
@@ -232,6 +233,11 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             TextureOfId(VC::TextureIdOf(static_cast<u32>(height_handle)));
         const auto& ground = TextureOfId(resources.mkw_ground_id);
         if (is_height_map(height, 6)) {
+            if (height->storage->sparse && height->storage->sparse->HasWork()) {
+                EndPass(BreakCause::ContentsUpload);
+                host->HostNoteTouched(height->storage);
+                host->HostEnsureContents(*height->storage, false, "GrassHeight");
+            }
             const bool intact = height->storage->sparse && height->storage->sparse->HoldsGpuContents();
             const bool substitute = !intact && resources.mkw_ground_id != 0 &&
                                     is_height_map(ground, 18) &&
@@ -239,13 +245,20 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             if (substitute) {
                 height_handle = (saved_handle & ~u64{0xFFFFF}) | resources.mkw_ground_id;
             }
-            static std::array<Common::BootCounter, 6> reported;
+            constexpr u32 MAX_LINES = 200;
             const size_t pass = near_blades ? 2 : scatter ? 1 : 0;
-            if (reported[pass * 2 + (substitute ? 1 : 0)].First()) {
-                LOG_INFO(Render_Vulkan, "[nvn] MKW grass {} using {} (R16 height map {})",
+            const u8 source = intact ? u8{1} : substitute ? u8{2} : u8{3};
+            if (std::exchange(resources.mkw_grass_source[pass], source) != source &&
+                resources.mkw_grass_source_lines < MAX_LINES) {
+                ++resources.mkw_grass_source_lines;
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] MKW grass {} using {} (R16 height map {}, {} units without memory) "
+                         "at present {}",
                          near_blades ? "near blades" : scatter ? "scatter" : "cull",
                          substitute ? "RG16 ground channel" : "R16 height map",
-                         intact ? "intact" : "incomplete");
+                         intact ? "intact" : "incomplete",
+                         height->storage->sparse ? height->storage->sparse->StarvedUnits() : 0,
+                         impl.stats.presents.load(std::memory_order_relaxed));
             }
         }
     }

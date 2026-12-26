@@ -662,7 +662,7 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   their bytes (`VerifySparse`, the CPU may write without flushing). At the next use
   `Recorder::SyncSparse` binds 64 KiB pages (`SparsePagePool`, a budget of 40% of the device-local heaps,
   between 1 and 12 GiB) with `vkQueueBindSparse` for the newly mapped tiles, takes the pages of unmapped
-  tiles back, and uploads only the mapped tiles that are dirty (staging per 64 MiB chunk). A tile
+  tiles back, and uploads only the mapped tiles that are dirty (staged in 16 MiB chunks). A tile
   nobody mapped, or one that found no page, reads as zero (`residencyNonResidentStrict`). Host
   sparse blocks that do not tile the guest's (ASTC with a 5-texel footprint decoded to RGBA8), a
   host mip tail that starts inside the guest's tiled levels, a shared mip tail, or a failing
@@ -687,11 +687,18 @@ Only adjacent blocks of the same aspect, layer, mip, row, height, memory object 
 merge; bound blocks also need consecutive physical offsets. Unbinds merge without a
 physical-offset condition. Each record remains one host-block row, including clipped edge
 blocks. Sorting and compacting do not change page ownership, residency, uploads, mip tails,
-the memory budget or the existing wait before changing atlas residency. With the current
+the memory budget or the order of residency changes. With the current
 BC3 page allocation a full 512x512 guest tile uses two row binds instead of four individual
 256x256 block binds, with the same 256 KiB backing. The neighboring-tile GPU test and the
 per-block mapping comparison cover holes, remaps and physical-offset preservation. These
 checks pass in the incremental build; no gameplay speedup is claimed.
+
+**Sparse binds do not wait on the CPU.** `Recorder::SyncSparse` always gives `Prepare` the storage
+to retain, also when the submission being recorded already uses the image. Commands that are
+recorded but not submitted run after the bind either way, submitted ones are covered by the wait on
+`last_replay_submit_semaphore`, and later submissions wait for the sparse timeline. Detached pages
+stay reserved until their bind completes. More than eight pending binds, or a caller that retains
+nothing (save states), still wait on a fence.
 
 **MKW coarse atlas levels.** The host blocks and opaque mip tail outside the guest's
 tiled levels now retain backing for every MKW array layer even when no guest virtual
@@ -727,11 +734,35 @@ in one imported range is read by the GPU in place: untiled into the scratch buff
 transcoded straight from ASTC. Its snapshot records the tracked generation instead of a hash.
 Batches cover at most 512 tiles of one buffer. Every other tile (untracked, across two imported
 runs, misaligned, pending mirror writes, depth, decoded formats) stays in the list for the staged
-path, which waits for its staging slots only when it still has bulk work. AMD's two-pass ASTC path
+path, which waits for staging slots only past its budget per flight (see below). AMD's two-pass ASTC path
 is unchanged. `sparse_imported` in the state line counts the tiles. The regression test uploads and
 remaps tiles from a contiguous and a split pool, and a dense texture from both. Mario Kart World
 does not reach this path: its sparse pools (flags 0x18c) have no imported backing, so its tiles still
 take the staged path.
+
+**Upload bursts do not wait on the GPU (2026-12-25, not measured yet).** A staged sparse sync above
+32 MiB used to alternate two 16 MiB staging buffers and wait for the GPU before it reused one, and
+again at its end. That wait included the sparse bind the segment depends on. A flight now holds up to
+128 MiB of such staging (`SparseStagingBudget`): the sync takes 16 MiB chunks from the flight's staging,
+records all copies and never waits. Only a sync that does not fit in what is left of the budget uses
+the two-buffer path with its waits (`upload_gpu_wait`). All tiles still arrive in the submission that
+first samples them.
+
+**Guest copies of first-use textures run beside the replay.** The GPU untile and ASTC to BC paths of a
+`CPU_NO_ACCESS` pool copy the guest bytes into staging. From 1 MiB on `Recorder::CopyGuestToStaging`
+starts that copy on the decode workers and the replay goes on recording. `SubmitSegments` waits for
+the open copies before it flushes staging and submits (`FinishGuestCopies`, which also takes over the
+remaining slices), so no submission can read unfinished staging. Every page is checked to be mapped
+first, otherwise the copy is synchronous. A copy that still fails marks its storage for another upload.
+The workers read through `ReadGuestInBackground`; `SetGuestMemory` returns only when no read of the
+old memory is running. Staging above 8 MiB is rounded up to 8 MiB steps and reused from
+`LargeStagingCache` (at most 256 MiB, oldest out first, a buffer at most four times the request)
+instead of two slots that kept the largest buffers.
+
+The frame statistics split the cost, also in the always-on `[frame]` lines: `upload_bind` (sparse
+bind preparation), `upload_buffers` (new staging or scratch, for every user of the flight's staging),
+`upload_fill` (copy, hash and decode on the replay thread), `upload_gpu_wait` and `upload_join` (wait for
+background copies, at the submission, so outside `tex_upload`). The others lie mostly within `tex_upload`.
 
 **Tiny BC copies and coarse initialization (2026-11-14 live investigation).** A game copy
 may end at a tiny ASTC mip edge while its BC stand-in destination does not end at a 4x4
@@ -754,7 +785,7 @@ keeps non-sparse images at the front. Image creation, replacement, demotion and 
 update that prefix together with the byte count. Trimming walks only this prefix, skipping lazy
 storages and sparse tile backings. `TrimStorageCache` keeps the
 cache under `ContextOptions::storage_cache_budget_bytes` (6 GiB): a pass runs when the cache is over
-the budget and has grown by 1/32 of it since the last pass or 30 presents went by, and drops
+the budget and has grown by 1/32 of it since the last pass or 120 presents went by, and drops
 storages only the cache holds, oldest first, until the cache is at 90% of the budget. First the
 GPU-written ones that a later GPU write replaced (`StorageSuperseded`: the later-written storages
 of the pool, which took the bytes over at their own use, cover every byte of its span; a storage
@@ -764,7 +795,7 @@ the same pool bytes in ever other shapes (a changing resolution, a frame graph) 
 one image per shape until the pool is finalized (`EvictPoolStorages`).
 
 Two more rules (`EDEN_NX2_NVN_TRIM_LEGACY=1` turns them and the passes at presents off). A pass
-also runs every 30 presents, cache over the budget or not: textures die and storages age without
+also runs every 120 presents, cache over the budget or not: textures die and storages age without
 a new image being made. **Age**: an idle render target (colour or depth attachment usage) unused
 for `EDEN_NX2_NVN_TRIM_AGE_PRESENTS` presents (300, 0 off; `Storage::last_used_present`) is
 dropped under the budget too when it costs nothing to rebuild: it holds guest bytes or nothing
@@ -776,11 +807,61 @@ same kinds as over the cache budget (superseded, then guest bytes, oldest first)
 game re-creates every frame). A superseded target that a texture still names is released once it
 has been idle for 60 presents, 16 under device pressure and 4 when usage is over the budget
 (`StorageTrimPlan::SupersededTargetIdle`): its texels are dead, and a game that steps its
-resolution leaves a whole set behind at each step. GPU-written storages that are not superseded
-stay in every case:
+resolution leaves a whole set behind at each step. Such a target may still be registered in the
+bindless texture table. It is then released only in a virtual or CPU-inaccessible pool, when
+targets written after its last write or sync cover all of its bytes and none of them shares its
+texel layout (`PinnedTargetSuperseded`), and when every submission received by the pass that first
+found it covered has completed (`PinnedReadsDone`): bindless reads are not tracked, and a slot must
+not change under a draw that still samples it. Its image outlives every submission up to the
+releasing present, its slots get the dummy texture, and priming does not bring it back; its next
+real use does.
+GPU-written storages that are not superseded stay, because
 the replay never writes GPU texels to guest memory, so nothing could rebuild them, and a texture
-re-created over the same bytes in the same shape gets them back. `EDEN_NX2_NVN_STORAGE_BUDGET_MIB`
-replaces the 6144 MiB budget.
+re-created over the same bytes in the same shape gets them back.
+`EDEN_NX2_NVN_STORAGE_BUDGET_MIB` replaces the 6144 MiB budget.
+
+**Between the passes.** The full pass comes every 120 presents, or at once when usage is over the
+budget. While usage is only above the pressure threshold (85% of the budget), a pass that releases
+superseded GPU targets and nothing else runs every 16 presents, or 4 when the last one left some
+untested or waiting for submissions (`StorageTrimPlan::superseded_only`): images holding guest
+bytes, unused targets that are not superseded and targets re-created soon after a release are left
+to the full pass. Before `EnsureImage` creates a colour or depth image that does not fit in the rest
+of the budget, `ReclaimForImage` frees recycled spares and then superseded targets no texture names
+and no unfinished submission uses, up to the missing bytes, at most 4 times per present and not
+again in a present in which nothing could be freed. A pass tests at most 1024 targets and keeps 256
+of those tests for targets a texture still names; when it runs out, the next pass goes on after the
+last target tested, so old targets that stay valid cannot hide newer ones that are superseded.
+
+**Dead targets give their image away.** A frame graph that packs its targets differently per view
+asks for the same image at another pool offset, which is another `Storage`. Under device pressure
+`EnsureImage` first looks for a superseded target with the same create info that no texture names,
+no bindless slot holds, no unfinished submission uses and that has been idle for 16 presents, and
+moves its `VkImage` to the new storage (`TakeSupersededImage`): no allocation, no destroy and no
+second copy in memory. The candidates are listed again every 4 presents. Superseded targets the
+trim releases become spares too, except while usage is over the budget; under pressure one may take
+a quarter of the spare budget (at most 16 of 64 MiB), other images 1/32. New contents start
+undefined either way.
+
+**Spilled render targets.** A render target that VMA placed in host memory while the budget was
+full is copied to a new device-local image at its next use as an attachment, once usage is below
+the pressure threshold by 1/32 of the budget (`SpillReturnCredit`, at most 64 MiB per memory
+reading, every 2 presents). If the new image lands in host memory too, no other is tried for 600
+presents. Off for `limited_amd_vram` (Mario Kart World on AMD cards of 8 GiB or less).
+
+`storage_use(...)` in the `[nvn] replay` status line shows, as of the last 120 presents, the MiB of
+GPU-written images, of those in the bindless table and of those no texture names, and the images
+that are in host memory now (the `spilled` counters of the memory line are cumulative). Then the
+totals of targets released from the bindless table, of passes that ran out of tests, of MiB freed
+before creating a render target and of targets returned to device memory, and the highest device
+usage read since the previous status line.
+
+`targets_new(shape/place/again/taken_over)` counts new render-target images: a size and format not
+seen before, a known one at another pool offset, one at an offset where it was before (the cache had
+dropped it), and how many took a dead target's image. `render_size(now/changes)` is the input of the
+last replaced upscale and how often it changed. `gpu_time(frames/over16/span_ms/idle_ms/reported_ms)`
+is what timestamp reports told the title: presented frames with reports, those reported longer than
+16.67 ms, and the sums of the time from a frame's first to its last report, of the idle and upload
+gaps left out of it, and of the time reported after the GPU clock divisor.
 
 `mem(... storage_cache(MB/superseded/aged/pressure_evicted)=` in the `[nvn] replay` status line
 and the `[nvn] storage census` lines show it: the second has the idle GPU-written images and how

@@ -849,7 +849,7 @@ Context::Impl::~Impl() {
     bc_scratch_ring = {};
     bc_scratches.clear();
     staging_cache = {};
-    large_staging_cache = {};
+    large_staging_cache.Clear();
     download_cache = {};
     quad_indirect.reset();
     camera_motion_pass.reset();
@@ -1581,23 +1581,11 @@ vk::Buffer Context::Impl::AcquireStaging(u64 size) {
                 return std::move(buffer);
             }
         }
-    } else if (size > STAGING_CHUNK && size <= (u64{128} << 20)) {
+    } else if (size > STAGING_CHUNK) {
         std::scoped_lock lock{staging_cache_mutex};
-        size_t best = large_staging_cache.size();
-        u64 best_size = ~u64{0};
-        for (size_t i = 0; i < large_staging_cache.size(); ++i) {
-            if (!large_staging_cache[i]) {
-                continue;
-            }
-            const u64 buf_size = large_staging_cache[i].Mapped().size();
-            if (buf_size >= size && buf_size <= size * 2 && buf_size < best_size) {
-                best = i;
-                best_size = buf_size;
-            }
-        }
-        if (best < large_staging_cache.size()) {
+        if (vk::Buffer buffer = large_staging_cache.Take(size)) {
             stats.staging_chunks_reused.fetch_add(1, std::memory_order_relaxed);
-            return std::move(large_staging_cache[best]);
+            return buffer;
         }
     }
     return CreateHostBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -1626,6 +1614,92 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
         }
     }
     return CreateHostBuffer(alloc_size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+}
+
+void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
+    const bool timeline = Debug::Timeline();
+    const size_t kept = flight.keepalive.size();
+    const size_t touched = flight.touched.size();
+    std::array<std::chrono::steady_clock::time_point, 8> times{};
+    const auto mark = [&](size_t index) {
+        if (timeline) {
+            times[index + 1] = std::chrono::steady_clock::now();
+        }
+    };
+    if (timeline) {
+        times[0] = std::chrono::steady_clock::now();
+    }
+    if (!flight.command_buffers.empty()) {
+        std::scoped_lock lock{free_commands_mutex};
+        free_command_buffers.insert(free_command_buffers.end(), flight.command_buffers.begin(),
+                                    flight.command_buffers.end());
+    }
+    mark(0);
+    if (gpu_complete && !flight.staging.empty() &&
+        !device_lost.load(std::memory_order_acquire)) {
+        std::vector<vk::Buffer> evicted;
+        std::scoped_lock lock{staging_cache_mutex};
+        auto free = staging_cache.begin();
+        for (auto& buffer : flight.staging) {
+            const u64 buf_size = buffer.Mapped().size();
+            if (buf_size == STAGING_CHUNK) {
+                free = std::find_if(free, staging_cache.end(),
+                                    [](const auto& slot) { return !slot; });
+                if (free != staging_cache.end()) {
+                    *free++ = std::move(buffer);
+                }
+            } else if (buf_size > STAGING_CHUNK) {
+                large_staging_cache.Put(std::move(buffer), buf_size, evicted);
+            }
+        }
+    }
+    flight.staging.clear();
+    mark(1);
+    if (!flight.arena.empty()) {
+        draw_resources->ReleaseArenas(flight.arena);
+    }
+    if (!flight.shadow.empty()) {
+        draw_resources->ReleaseShadows(flight.shadow);
+    }
+    if (!flight.scratch_shadows.empty()) {
+        draw_resources->ReleaseShadows(flight.scratch_shadows);
+    }
+    mark(2);
+    if (!flight.descriptor_pools.empty()) {
+        if ((gpu_complete || flight.semaphore == VK_NULL_HANDLE) &&
+            !device_lost.load(std::memory_order_acquire)) {
+            draw_resources->ReleaseDescriptorPools(flight.descriptor_pools);
+        } else {
+            flight.descriptor_pools.clear();
+        }
+    }
+    mark(3);
+    if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire) &&
+        flight.download.Mapped().size() <= (u64{16} << 20)) {
+        std::scoped_lock lock{download_cache_mutex};
+        for (auto& slot : download_cache) {
+            if (!slot) {
+                slot = std::move(flight.download);
+                break;
+            }
+        }
+    }
+    flight.download.reset();
+    mark(4);
+    flight.keepalive.clear();
+    mark(5);
+    flight.touched.clear();
+    mark(6);
+    if (timeline) {
+        const auto us = [&](size_t index) {
+            return std::chrono::duration<double, std::micro>(times[index + 1] - times[index]).count();
+        };
+        Debug::TimelineEvent(
+            "retired", flight.seq,
+            fmt::format("commands={:.0f} staging={:.0f} chunks={:.0f} pools={:.0f} download={:.0f} "
+                        "keepalive={:.0f}/{} touched={:.0f}/{}",
+                        us(0), us(1), us(2), us(3), us(4), us(5), kept, us(6), touched));
+    }
 }
 
 void Context::Impl::CompleteMain() {
@@ -1734,7 +1808,17 @@ void Context::Impl::CompleteMain() {
         if (Debug::Timeline()) {
             Debug::TimelineEvent("gpu_done", flight->seq);
         }
+        std::array<std::chrono::steady_clock::time_point, 5> landing{};
+        const auto mark_landing = [&](size_t index) {
+            if (Debug::Timeline()) {
+                landing[index] = std::chrono::steady_clock::now();
+            }
+        };
+        const size_t landing_plans = flight->line_merges.size();
+        const size_t landing_reports = flight->counters ? flight->counters->timestamps.size() : 0;
+        mark_landing(0);
         flight->line_merges.clear();
+        mark_landing(1);
 
         if (flight->download && !flight->readbacks.empty() &&
             !device_lost.load(std::memory_order_acquire)) {
@@ -1774,10 +1858,12 @@ void Context::Impl::CompleteMain() {
                 }
             }
         }
+        mark_landing(2);
         if ((flight->counters || flight->gpu_spans) && counters_engine) {
             counters_engine->Complete(flight->counters.get(), flight->gpu_spans.get(),
                                       guest.load(std::memory_order_acquire), report_clock);
         }
+        mark_landing(3);
         if (flight->is_present) {
             report_clock.EndFrame();
         }
@@ -1887,104 +1973,56 @@ void Context::Impl::CompleteMain() {
             std::erase_if(pool->gpu_dirty,
                           [&](const Pool::Dirty& dirty) { return dirty.seq == flight->seq; });
         }
-        if (!flight->command_buffers.empty()) {
-            std::scoped_lock lock{free_commands_mutex};
-            free_command_buffers.insert(free_command_buffers.end(), flight->command_buffers.begin(),
-                                        flight->command_buffers.end());
-        }
-        if (gpu_complete && !flight->staging.empty() &&
-            !device_lost.load(std::memory_order_acquire)) {
-            std::scoped_lock lock{staging_cache_mutex};
-            auto free = staging_cache.begin();
-            for (auto& buffer : flight->staging) {
-                const u64 buf_size = buffer.Mapped().size();
-                if (buf_size == STAGING_CHUNK) {
-                    free = std::find_if(free, staging_cache.end(),
-                                        [](const auto& slot) { return !slot; });
-                    if (free != staging_cache.end()) {
-                        *free++ = std::move(buffer);
-                    }
-                } else if (buf_size > STAGING_CHUNK && buf_size <= (u64{128} << 20)) {
-                    size_t target = large_staging_cache.size();
-                    u64 smallest = ~u64{0};
-                    for (size_t i = 0; i < large_staging_cache.size(); ++i) {
-                        if (!large_staging_cache[i]) {
-                            target = i;
-                            break;
-                        }
-                        const u64 cur_size = large_staging_cache[i].Mapped().size();
-                        if (cur_size < smallest) {
-                            smallest = cur_size;
-                            target = i;
-                        }
-                    }
-                    if (target < large_staging_cache.size() &&
-                        (!large_staging_cache[target] || buf_size > smallest)) {
-                        std::swap(large_staging_cache[target], buffer);
-                    }
-                }
-            }
-        }
-        flight->staging.clear();
-        if (!flight->arena.empty()) {
-            draw_resources->ReleaseArenas(flight->arena);
-        }
-        if (!flight->shadow.empty()) {
-            draw_resources->ReleaseShadows(flight->shadow);
-        }
-        if (!flight->scratch_shadows.empty()) {
-            draw_resources->ReleaseShadows(flight->scratch_shadows);
-        }
-        if (!flight->descriptor_pools.empty()) {
-            if ((gpu_complete || flight->semaphore == VK_NULL_HANDLE) &&
-                !device_lost.load(std::memory_order_acquire)) {
-                draw_resources->ReleaseDescriptorPools(flight->descriptor_pools);
-            } else {
-                flight->descriptor_pools.clear();
-            }
-        }
-        if (gpu_complete && flight->download && !device_lost.load(std::memory_order_acquire) &&
-            flight->download.Mapped().size() <= (u64{16} << 20)) {
-            std::scoped_lock lock{download_cache_mutex};
-            for (auto& slot : download_cache) {
-                if (!slot) {
-                    slot = std::move(flight->download);
-                    break;
-                }
-            }
-        }
-        flight->download.reset();
-        flight->keepalive.clear();
-        flight->touched.clear();
-        {
-            const u64 current = gpu_completed_seq.load(std::memory_order_relaxed);
-            if (flight->seq > current) {
-                gpu_completed_seq.store(flight->seq, std::memory_order_release);
-            }
-        }
-
-        {
-            std::scoped_lock callback_lock{callback_mutex};
-            bool is_stopping;
+        const auto publish = [&] {
             {
-                std::scoped_lock lock{state_mutex};
-                is_stopping = stopping;
+                const u64 current = gpu_completed_seq.load(std::memory_order_relaxed);
+                if (flight->seq > current) {
+                    gpu_completed_seq.store(flight->seq, std::memory_order_release);
+                }
             }
-            if (completion_callback && !is_stopping) {
-                completion_callback(flight->seq);
+
+            {
+                std::scoped_lock callback_lock{callback_mutex};
+                bool is_stopping;
+                {
+                    std::scoped_lock lock{state_mutex};
+                    is_stopping = stopping;
+                }
+                if (completion_callback && !is_stopping) {
+                    completion_callback(flight->seq);
+                }
             }
-        }
+            if (Debug::Timeline()) {
+                Debug::TimelineEvent("complete", flight->seq);
+            }
+            {
+                std::scoped_lock lock{wait_mutex};
+                u64 current = completed_seq.load(std::memory_order_relaxed);
+                if (flight->seq > current) {
+                    completed_seq.store(flight->seq, std::memory_order_release);
+                }
+            }
+            wait_cv.notify_all();
+        };
         if (Debug::Timeline()) {
-            Debug::TimelineEvent("complete", flight->seq);
-        }
-        {
-            std::scoped_lock lock{wait_mutex};
-            u64 current = completed_seq.load(std::memory_order_relaxed);
-            if (flight->seq > current) {
-                completed_seq.store(flight->seq, std::memory_order_release);
+            mark_landing(4);
+            u64 landing_bytes = 0;
+            for (const InFlight::Readback& readback : flight->readbacks) {
+                landing_bytes += readback.size;
             }
+            const auto part = [&](size_t index) {
+                return std::chrono::duration_cast<std::chrono::microseconds>(landing[index + 1] -
+                                                                             landing[index])
+                    .count();
+            };
+            Debug::TimelineEvent(
+                "landed", flight->seq,
+                fmt::format("plans={}/{} readbacks={}/{}/{} reports={}/{} other={}", part(0),
+                            landing_plans, part(1), flight->readbacks.size(), landing_bytes,
+                            part(2), landing_reports, part(3)));
         }
-        wait_cv.notify_all();
+        ReleaseFlight(*flight, gpu_complete);
+        publish();
         {
             std::scoped_lock lock{state_mutex};
             queue_finish_requests.erase(flight->seq);
@@ -2293,7 +2331,18 @@ void Context::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
 }
 
 void Context::SetGuestMemory(VC::GuestMemory* memory) {
-    impl->guest.store(memory, std::memory_order_release);
+    impl->guest.store(memory, std::memory_order_seq_cst);
+    while (impl->background_guest_reads.load(std::memory_order_seq_cst) != 0) {
+        std::this_thread::yield();
+    }
+}
+
+bool Context::Impl::ReadGuestInBackground(u64 address, u8* destination, size_t size) {
+    background_guest_reads.fetch_add(1, std::memory_order_seq_cst);
+    VC::GuestMemory* const memory = guest.load(std::memory_order_seq_cst);
+    const bool read = memory != nullptr && memory->Read(address, destination, size);
+    background_guest_reads.fetch_sub(1, std::memory_order_seq_cst);
+    return read;
 }
 
 ContextStats Context::Stats() const {
@@ -2342,6 +2391,7 @@ ContextStats Context::Stats() const {
         .alias_unsupported = s.alias_unsupported.load(relaxed),
         .alias_events = s.alias_events.load(relaxed),
         .storages_created = s.storages_created.load(relaxed),
+        .storages_recycled = s.storages_recycled.load(relaxed),
         .storages_reused = s.storages_reused.load(relaxed),
         .storages_evicted = s.storages_evicted.load(relaxed),
         .storages_superseded_evicted = s.storages_superseded_evicted.load(relaxed),
@@ -2853,6 +2903,31 @@ std::string Context::DescribeState() const {
         s.sparse_imported_tiles.load(),
         s.storage_cache_bytes.load() >> 20, s.storages_superseded_evicted.load(),
         s.storages_aged_evicted.load(), s.storages_pressure_evicted.load());
+    text += fmt::format(
+        " storage_use(gpu_written/bindless/unnamed MiB={}/{}/{} spilled_now(n/MiB)={}/{} "
+        "released(bindless)={} trim_capped={} reclaimed_for_new_MiB={} returned_to_vram={} "
+        "device_peak_MiB={})",
+        s.storage_gpu_bytes.load() >> 20, s.storage_gpu_pinned_bytes.load() >> 20,
+        s.storage_gpu_unnamed_bytes.load() >> 20, s.storage_spilled_count.load(),
+        s.storage_spilled_bytes.load() >> 20, s.storages_pinned_released.load(),
+        s.storage_trim_capped.load(), s.allocation_reclaimed_bytes.load() >> 20,
+        s.storages_returned_to_device.load(),
+        impl->stats.device_peak_bytes.exchange(0, std::memory_order_relaxed) >> 20);
+    text += fmt::format(
+        " image_reuse(allocated/recycled/taken_over={}/{}/{} freed(over_limit/too_large)={}/{} "
+        "spares_MiB={})",
+        s.images_allocated.load(), s.storages_recycled.load(), s.storages_taken_over.load(),
+        s.spare_images_freed.load(), s.images_too_large_to_spare.load(),
+        s.spare_image_bytes.load() >> 20);
+    const u64 render_size = s.render_size.load();
+    text += fmt::format(
+        " targets_new(shape/place/again/taken_over)={}/{}/{}/{} render_size(now/changes)={}x{}/{} "
+        "gpu_time(frames/over16/span_ms/idle_ms/reported_ms)={}/{}/{}/{}/{}",
+        s.targets_new_shape.load(), s.targets_new_place.load(), s.targets_same_place.load(),
+        s.storages_taken_over.load(), render_size >> 32, render_size & 0xFFFFFFFF,
+        s.render_size_changes.load(), s.reported_frames.load(), s.reported_frames_slow.load(),
+        s.reported_span_ns.load() / 1'000'000, s.reported_idle_ns.load() / 1'000'000,
+        s.reported_gpu_ns.load() / 1'000'000);
     if (const LineGuardStats& g = *impl->line_guard_stats;
         g.line_bytes.load() + g.exact_bytes.load() != 0) {
         text += fmt::format(" wbl[lineMiB={} exactMiB={} armed={} hot={} waits={}/{}ms timeouts={} "

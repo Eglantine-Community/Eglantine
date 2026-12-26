@@ -155,6 +155,7 @@ struct ContextStats {
     u64 alias_unsupported{};
     u64 alias_events{};
     u64 storages_created{};
+    u64 storages_recycled{};
     u64 storages_reused{};
     u64 storages_evicted{};
     u64 storages_superseded_evicted{};
