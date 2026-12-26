@@ -28,6 +28,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_backlog.h"
 #include "video_core/renderer_vulkan/nvn/nvn_camera_motion.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier_track.h"
+#include "video_core/renderer_vulkan/nvn/nvn_binding_repeats.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
@@ -947,6 +948,7 @@ private:
     PassReadTracker pass_reads;
     [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan) const;
     void NotePassReads(const DrawPlan& plan);
+    BindingRepeats binding_repeats;
     void NoteIndirectReads(const BufferRef* args, u64 args_size, const BufferRef* count);
     bool targets_dirty{true};
     bool pipeline_dirty{true};

@@ -7858,6 +7858,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
             draw.Handle(header)) {
             if (ReplayCauseOf(op) == Common::FrameStats::Cause::ReplayDraw) {
                 impl.stats.draw_records.fetch_add(1, std::memory_order_relaxed);
+                Common::FrameStats::Count(Common::FrameStats::Counter::Draws, 1);
             }
             index += words;
             continue;

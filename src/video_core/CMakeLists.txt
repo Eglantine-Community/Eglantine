@@ -244,6 +244,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_scaled_copy.cpp
     renderer_vulkan/nvn/nvn_scaled_copy.h
     renderer_vulkan/nvn/nvn_barrier_track.h
+    renderer_vulkan/nvn/nvn_binding_repeats.h
     renderer_vulkan/nvn/nvn_command_stream.cpp
     renderer_vulkan/nvn/nvn_command_stream.h
     renderer_vulkan/nvn/nvn_compute.cpp
