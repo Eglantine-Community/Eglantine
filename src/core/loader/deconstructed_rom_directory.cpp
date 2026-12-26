@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include "common/alignment.h"
@@ -32,7 +33,7 @@
 #include "core/hle/kernel/k_address_space_info.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
-#include "core/hle/service/filesystem/filesystem.h"
+#include "core/hle/service/filesystem_types.h"
 #include "core/loader/deconstructed_rom_directory.h"
 #include "core/loader/nso.h"
 
@@ -674,7 +675,8 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
                          bounds.region_end > bounds.code_base &&
                          code_size_u64 <= bounds.region_end - bounds.code_base &&
                          *pinned <= bounds.region_end - bounds.code_base - code_size_u64 &&
-                         *pinned <= static_cast<u64>(std::numeric_limits<std::uintptr_t>::max());
+                         std::cmp_less_equal(*pinned,
+                                             std::numeric_limits<std::uintptr_t>::max());
         if (valid_pin && bounds.is_39bit) {
             using Type = Kernel::KAddressSpaceInfo::Type;
             const u64 layout_program_id = metadata.GetTitleID();

@@ -4,7 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
+#include "audio_core/adsp/apps/audio_renderer.h"
 #include "audio_core/renderer/command/effect/light_limiter.h"
 
 namespace AudioCore::Renderer {
@@ -135,10 +135,11 @@ void LightLimiterVersion1Command::Process(const AudioRenderer::CommandListProces
     auto state_{reinterpret_cast<LightLimiterInfo::State*>(state)};
 
     if (effect_enabled) {
-        if (parameter.state == LightLimiterInfo::ParameterState::Updating) {
-            UpdateLightLimiterEffectParameter(parameter, *state_);
-        } else if (parameter.state == LightLimiterInfo::ParameterState::Initialized) {
+        if (parameter.state == LightLimiterInfo::ParameterState::Initialized ||
+            state_->look_ahead_sample_buffers[0].empty()) {
             InitializeLightLimiterEffect(parameter, *state_, workbuffer);
+        } else if (parameter.state == LightLimiterInfo::ParameterState::Updating) {
+            UpdateLightLimiterEffectParameter(parameter, *state_);
         }
     }
 
@@ -178,10 +179,11 @@ void LightLimiterVersion2Command::Process(const AudioRenderer::CommandListProces
     auto state_{reinterpret_cast<LightLimiterInfo::State*>(state)};
 
     if (effect_enabled) {
-        if (parameter.state == LightLimiterInfo::ParameterState::Updating) {
-            UpdateLightLimiterEffectParameter(parameter, *state_);
-        } else if (parameter.state == LightLimiterInfo::ParameterState::Initialized) {
+        if (parameter.state == LightLimiterInfo::ParameterState::Initialized ||
+            state_->look_ahead_sample_buffers[0].empty()) {
             InitializeLightLimiterEffect(parameter, *state_, workbuffer);
+        } else if (parameter.state == LightLimiterInfo::ParameterState::Updating) {
+            UpdateLightLimiterEffectParameter(parameter, *state_);
         }
     }
 

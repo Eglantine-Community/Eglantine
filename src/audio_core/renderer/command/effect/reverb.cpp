@@ -7,7 +7,7 @@
 #include <numbers>
 #include <ranges>
 
-#include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
+#include "audio_core/adsp/apps/audio_renderer.h"
 #include "audio_core/renderer/command/effect/reverb.h"
 #include <ranges>
 
@@ -407,10 +407,11 @@ void ReverbCommand::Process(const AudioRenderer::CommandListProcessor& processor
     auto state_{reinterpret_cast<ReverbInfo::State*>(state)};
 
     if (effect_enabled) {
-        if (parameter.state == ReverbInfo::ParameterState::Updating) {
-            UpdateReverbEffectParameter(parameter, *state_);
-        } else if (parameter.state == ReverbInfo::ParameterState::Initialized) {
+        if (parameter.state == ReverbInfo::ParameterState::Initialized ||
+            state_->fdn_delay_lines[0].buffer.empty()) {
             InitializeReverbEffect(parameter, *state_, workbuffer, long_size_pre_delay_supported);
+        } else if (parameter.state == ReverbInfo::ParameterState::Updating) {
+            UpdateReverbEffectParameter(parameter, *state_);
         }
     }
     ApplyReverbEffect(parameter, *state_, effect_enabled, input_buffers, output_buffers,

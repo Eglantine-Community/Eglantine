@@ -16,6 +16,7 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
@@ -86,6 +87,21 @@ MemoryManager::MemoryManager(Core::System& system_, u64 address_space_bits_,
 
 void MemoryManager::SetNativeSyncpointShim(GPUVAddr address) {
     native_syncpoint_shim.store(address, std::memory_order_release);
+}
+
+bool MemoryManager::OverlapsSyncpointShim(GPUVAddr address, u64 size) const {
+    const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+    return shim != 0 && size != 0 && address < shim + NumShimSyncpoints * sizeof(u32) &&
+           address + size > shim;
+}
+
+std::optional<u32> MemoryManager::SyncpointShimId(GPUVAddr address) const {
+    const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+    if (shim == 0 || address < shim || address >= shim + NumShimSyncpoints * sizeof(u32) ||
+        !Common::IsAligned(address - shim, sizeof(u32))) {
+        return std::nullopt;
+    }
+    return static_cast<u32>((address - shim) / sizeof(u32));
 }
 
 MemoryManager::~MemoryManager() = default;
@@ -361,7 +377,7 @@ std::optional<DAddr> MemoryManager::CachedAddress(GPUVAddr gpu_addr, u64 serial)
     };
     static constexpr size_t CacheSize = 2048;
     static thread_local std::array<CachedPage, CacheSize> cache{};
-    static const bool use_cache = std::getenv("EDEN_NX2_NO_TRANSLATION_CACHE") == nullptr;
+    static const bool use_cache = Common::Switch::Get("EDEN_NX2_NO_TRANSLATION_CACHE") == nullptr;
     constexpr u64 SubpageBits = 12;
     constexpr u64 SubpageMask = (u64{1} << SubpageBits) - 1;
     const u64 owner_id = (u64{unique_identifier} << 1) | 1;

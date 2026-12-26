@@ -42,6 +42,7 @@
 #include "common/assert.h"
 #include "common/bit_field.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/nx2_profile.h"
 
@@ -744,7 +745,7 @@ struct MacroJITx64Impl final : public Xbyak::CodeGenerator, public DynamicCached
     std::span<const u32> code;
 };
 
-void MacroJITx64Impl::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, u32 method) {
+[[clang::no_sanitize("function")]] void MacroJITx64Impl::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, u32 method) {
     ASSERT_OR_EXECUTE(program != nullptr, { return; });
     JITState state{};
     state.maxwell3d = &maxwell3d;
@@ -1294,22 +1295,22 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
         maxwell3d.RefreshParameters();
         const auto context = reinterpret_cast<std::uintptr_t>(this);
         static std::unordered_set<std::uintptr_t> captured_contexts;
-        static const bool capture = std::getenv("EDEN_NATIVE_FRAME_CAPTURE") != nullptr;
+        static const bool capture = Common::Switch::Get("EDEN_NATIVE_FRAME_CAPTURE") != nullptr;
         if (capture && captured_contexts.insert(context).second) {
             std::ofstream dump("native-graphics-mme-" + std::to_string(context) + ".bin", std::ios::binary);
             dump.write(reinterpret_cast<const char*>(native_code.data()), sizeof(native_code));
         }
-        if (static const bool log_calls = std::getenv("EDEN_NX2_MME_LOG") != nullptr; log_calls) {
+        if (static const bool log_calls = Common::Switch::Get("EDEN_NX2_MME_LOG") != nullptr; log_calls) {
             LOG_DEBUG(HW_GPU, "Native MME context={:#x}", context);
             LOG_DEBUG(HW_GPU, "Native MME start={:#x}, parameters={}, data={:08x}", method, parameters.size(), fmt::join(parameters, ","));
         }
         auto& fifo = native_fifo;
         native_interpreter.active_dram = &maxwell3d.GetNativeDataRam();
-        if (static const char* const record_path = std::getenv("EDEN_NX2_MME_RECORD"); record_path != nullptr) {
+        if (static const char* const record_path = Common::Switch::Get("EDEN_NX2_MME_RECORD"); record_path != nullptr) {
             static std::ofstream record{record_path, std::ios::binary};
             static u32 recorded{};
             static u64 to_skip = [] {
-                const char* value = std::getenv("EDEN_NX2_MME_RECORD_SKIP");
+                const char* value = Common::Switch::Get("EDEN_NX2_MME_RECORD_SKIP");
                 return value != nullptr ? std::strtoull(value, nullptr, 10) : 0ULL;
             }();
             if (to_skip > 0) {
@@ -1387,7 +1388,7 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                         if (address == DmaReadFifoed) {
                             fifo.push_back(word);
                         } else if (ram + i < native_interpreter.active_dram->size()) {
-                            if (static const bool mme_dump = std::getenv("EDEN_NX2_MME_DUMP") != nullptr;
+                            if (static const bool mme_dump = Common::Switch::Get("EDEN_NX2_MME_DUMP") != nullptr;
                                 mme_dump && ram + i == 0x27 && (*native_interpreter.active_dram)[0x27] != word) {
                                 LOG_INFO(HW_GPU, "MME data RAM[0x27] {:#x} -> {:#x} by 3D engine {} (DMA from {:#x})",
                                          (*native_interpreter.active_dram)[0x27], word, fmt::ptr(&maxwell3d), source);
@@ -1400,7 +1401,7 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
             };
 #ifdef ARCHITECTURE_x86_64
         static const bool use_jit = [] {
-            const char* value = std::getenv("EDEN_NX2_MME_JIT");
+            const char* value = Common::Switch::Get("EDEN_NX2_MME_JIT");
             return value == nullptr || value[0] != '0';
         }();
         if (use_jit) {
@@ -1424,11 +1425,11 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
         }
 #endif
         static const bool use_memo = [] {
-            const char* value = std::getenv("EDEN_NX2_MME_MEMO");
+            const char* value = Common::Switch::Get("EDEN_NX2_MME_MEMO");
             return value == nullptr || value[0] != '0';
         }();
         if (use_memo) {
-            if (static const bool memo_stats = std::getenv("EDEN_NX2_MME_MEMO_STATS") != nullptr;
+            if (static const bool memo_stats = Common::Switch::Get("EDEN_NX2_MME_MEMO_STATS") != nullptr;
                 memo_stats && (++native_calls & 0xffffff) == 0) {
                 const auto& stats = native_memo.GetStatistics();
                 LOG_INFO(HW_GPU,
@@ -1470,7 +1471,27 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
         }
         if (!result.success) {
             native_execution_failed = true;
-            if (static const bool diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
+            if (static bool logged{};
+                !logged && method == 0x1e7) {
+                logged = true;
+                std::string detail;
+                const u32 first = result.pc > 8 ? result.pc - 8 : 0;
+                for (u32 pc = first; pc < result.pc + 16 && pc * 3 + 2 < native_code.size();
+                     ++pc) {
+                    const auto d = TuringMacroInterpreter::Decode(
+                        {native_code[pc * 3 + 2], native_code[pc * 3 + 1], native_code[pc * 3]});
+                    detail += fmt::format(
+                        "\n  pc={:#x} end={} op={}/{} imm={:#x}/{:#x} dst={}/{} a={}/{} "
+                        "b={}/{} out={}/{} emit={}/{}",
+                        pc, d.end, d.op[0], d.op[1], d.imm[0], d.imm[1], d.dst[0], d.dst[1],
+                        d.src_a[0], d.src_a[1], d.src_b[0], d.src_b[1], d.out_method[0],
+                        d.out_method[1], d.out_emit[0], d.out_emit[1]);
+                }
+                LOG_ERROR(HW_GPU,
+                          "Native MME failure detail: start={:#x} pc={:#x} params=[{}] code:{}",
+                          method, result.pc, fmt::join(parameters, ","), detail);
+            }
+            if (static const bool diagnostics = Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
                 diagnostics) {
                 std::ofstream dump("native-mme-" + std::to_string(method) + ".bin", std::ios::binary);
                 dump.write(reinterpret_cast<const char*>(native_code.data()), sizeof(native_code));

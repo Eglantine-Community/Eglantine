@@ -10,7 +10,7 @@
   `RestartRequirement::Emulator` and prompts for an emulator restart.
 - **Performance > Shaders** contains compilation and cache settings, including
   driver shader cache options that also require an emulator restart.
-- **Performance > RAM** contains JIT code cache settings.
+- **Performance > RAM** contains memory settings.
 
 ## How to get to it (user POV)
 
@@ -24,11 +24,12 @@ Eglantine shows the **Restart Required** prompt.
 
 The page code is `ConfigurePerformance`, `ConfigureGpu`, `ConfigureShaders`,
 and `ConfigureRam` in `src/yuzu/configuration/configure_performance.cpp`.
-The GPU page sets accessible name `GPU` and creates a `QFrame` named
-`performanceOptions` with a divider named `performanceOptionsDivider`. Each
+The GPU page sets accessible name `GPU`, creates a `QFrame` named
+`performanceOptions` with a divider named `performanceOptionsDivider`, and has
+an `openNx2SwitchesButton` push button that opens the user switches file. Each
 switch is a `QCheckBox` whose text comes from the feature title in
 `ConfigurePerformance`; status labels show `Recommended`, `Optional`,
-`Unsupported`, or `Set by environment`.
+`Unsupported`, or `Set by --set`.
 
 The snapshot seam is already covered by
 `SettingsRestartUiTest::snapshotClassifiesRestartRequirements()` and the
@@ -55,8 +56,8 @@ expected block under the isolated config directory. Keep the evidence copy of
   Vulkan device. On a machine with no detected graphics device the page shows a
   warning and may mark features unsupported; do not weaken assertions to hide
   hardware-dependent status.
-- An environment variable with the same name as a switch overrides the file for
-  that launch. Isolate environment variables when testing `State`.
+- `--set NAME=value` overrides the file for that launch. Start tests of `State`
+  without `--set`.
 - The `nx2_switches.txt` path is
   `$XDG_CONFIG_HOME/eglantine/nx2_switches.txt`; never write the user's real
   file during verification.

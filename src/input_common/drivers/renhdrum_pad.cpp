@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "common/switches.h"
 #include "input_common/drivers/renhdrum_pad.h"
 
 #ifdef ENABLE_RENHDRUM
@@ -196,7 +197,7 @@ const RenHDrumApi& Api() {
         constexpr const char* name = "librenhdrum.so";
 #endif
         std::vector<std::string> candidates;
-        if (const char* override_path = std::getenv("RENHDRUM_LIBRARY");
+        if (const char* override_path = Common::Switch::Get("RENHDRUM_LIBRARY");
             override_path != nullptr && *override_path != '\0') {
             candidates.emplace_back(override_path);
         }
@@ -273,8 +274,6 @@ const RenHDrumApi& Api() {
     return api;
 }
 
-constexpr Uint16 NintendoVendorId = 0x057E;
-constexpr Uint16 SonyVendorId = 0x054C;
 constexpr Uint16 MicrosoftVendorId = 0x045E;
 constexpr std::array<Uint8, 10> NeutralPacket{0x10, 0, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40};
 constexpr int DualSenseAudioMaxAttempts = 10;

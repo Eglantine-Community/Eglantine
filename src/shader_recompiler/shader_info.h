@@ -224,6 +224,7 @@ struct ImageBufferDescriptor {
     u32 count;
     u32 size_shift;
     u32 handle_program{~0U};
+    bool is_atomic{};
 
     auto operator<=>(const ImageBufferDescriptor&) const = default;
 };
@@ -386,7 +387,6 @@ struct Info {
     bool raw_global_last_hit{};
     bool raw_global_store_alias{};
     bool uses_atomic_image_u32{};
-    bool uses_shadow_lod{};
     bool uses_rescaling_uniform{};
     bool uses_cbuf_indirect{};
     bool uses_render_area{};
@@ -407,7 +407,6 @@ struct Info {
     bool requires_layer_emulation{};
     IR::Attribute emulated_layer{};
 
-    u32 used_clip_distances{};
 
     boost::container::static_vector<ConstantBufferDescriptor, MAX_CBUFS>
         constant_buffer_descriptors;
@@ -432,6 +431,23 @@ u32 NumDescriptors(const Descriptors& descriptors) {
     u32 num{};
     for (const auto& desc : descriptors) {
         num += desc.count;
+    }
+    return num;
+}
+
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_SET = 2;
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_MIN = 64;
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_MAX = 4096;
+
+[[nodiscard]] inline bool IsSeparateTextureArray(const TextureDescriptor& desc) noexcept {
+    return !desc.bindless && desc.count >= SEPARATE_TEXTURE_ARRAY_MIN &&
+           desc.count <= SEPARATE_TEXTURE_ARRAY_MAX;
+}
+
+[[nodiscard]] inline u32 NumSeparateTextureElements(const Info& info) noexcept {
+    u32 num{};
+    for (const auto& desc : info.texture_descriptors) {
+        num += IsSeparateTextureArray(desc) ? desc.count : 0;
     }
     return num;
 }

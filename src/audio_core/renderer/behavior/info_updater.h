@@ -9,7 +9,7 @@
 #include <span>
 
 #include "common/common_types.h"
-#include "core/hle/service/audio/errors.h"
+#include "core/hle/service/audio_types.h"
 
 namespace Kernel {
 class KProcess;
@@ -50,6 +50,7 @@ public:
                          Kernel::KProcess* process_handle, BehaviorInfo& behaviour);
 
     bool adopt_attached_pools{};
+    bool renew_effects{};
 
     Result UpdateVoiceChannelResources(VoiceContext& voice_context);
 

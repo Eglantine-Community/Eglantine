@@ -11,11 +11,6 @@
 # otherwise we have to do weird shenanigans with library linking and stuff
 # Or just add a CPMUtil thing to propagate packages
 
-# Explicitly declare this option here to propagate to the oaknut CPM call
-option(DYNARMIC_TESTS "Build tests" ${BUILD_TESTING})
-
-# Dynarmic has cmake_minimum_required(3.12) and we may want to override
-# some of its variables, which is only possible in 3.13+
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 
 # Disable tests/tools in all externals supporting the standard option name
@@ -56,11 +51,6 @@ if (NOT TARGET stb::headers)
     add_library(stb::headers ALIAS stb)
 endif()
 
-AddJsonPackage(NAME zbic DOWNLOAD_ONLY)
-set(ZBIC_INCLUDE_DIR
-    "${zbic_SOURCE_DIR}/src"
-    PARENT_SCOPE)
-
 # ItaniumDemangle (Windows only)
 if (WIN32 AND NOT TARGET LLVM::Demangle)
     add_library(demangle demangle/ItaniumDemangle.cpp)
@@ -80,24 +70,6 @@ AddJsonPackage(httplib)
 if (YUZU_STATIC_ROOM)
     return()
 endif()
-
-# Oaknut
-if (ARCHITECTURE_arm64 OR DYNARMIC_TESTS)
-    AddJsonPackage(oaknut)
-endif()
-
-# biscuit
-if (ARCHITECTURE_riscv64)
-    AddJsonPackage(biscuit)
-endif()
-
-# Lagoon
-if (ARCHITECTURE_loongarch64)
-    AddJsonPackage(lagoon)
-endif()
-
-# Vulkan stuff
-AddDependentPackages(vulkan-headers vulkan-utility-libraries)
 
 # frozen
 AddJsonPackage(frozen)
@@ -197,7 +169,7 @@ if (YUZU_USE_BUNDLED_SIRIT)
     AddJsonPackage(sirit-ci)
 else()
     AddJsonPackage(sirit)
-    if(MSVC AND CXX_CLANG)
+    if(CXX_CLANG_CL)
         target_compile_options(siritobj PRIVATE
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-error=unused-command-line-argument>
         )
@@ -249,7 +221,7 @@ if (ENABLE_RESHADE)
 endif()
 
 # Catch2
-if (YUZU_TESTS OR DYNARMIC_TESTS)
+if (YUZU_TESTS)
     AddJsonPackage(catch2)
 endif()
 
@@ -257,9 +229,6 @@ endif()
 if (MSVC)
     add_subdirectory(getopt)
 endif()
-
-# Glad
-add_subdirectory(glad)
 
 # libusb
 if (ENABLE_LIBUSB)
@@ -282,7 +251,7 @@ if (VulkanMemoryAllocator_ADDED)
 endif()
 
 # cpp-jwt
-if (ENABLE_WEB_SERVICE OR ENABLE_UPDATE_CHECKER)
+if (ENABLE_WEB_SERVICE OR ANDROID)
     AddJsonPackage(cpp-jwt)
 endif()
 
@@ -305,8 +274,6 @@ add_subdirectory(nx_tzdb)
 add_library(tz tz/tz/tz.cpp)
 target_include_directories(tz PUBLIC ./tz)
 
-add_library(bc_decoder bc_decoder/bc_decoder.cpp)
-target_include_directories(bc_decoder PUBLIC ./bc_decoder)
 
 if (NOT TARGET RenderDoc::API)
     add_library(renderdoc INTERFACE)

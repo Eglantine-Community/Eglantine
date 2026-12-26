@@ -6,13 +6,17 @@ Eden is a very complicated piece of software, there are many knobs and toggles t
 
 This guide primarily describes such knobs and toggles. Normal configuration options are described within the emulator itself and will not be covered in detail.
 
+## Quick Start
+
+The first launch opens a Quick Start guide with a welcome page, optional data import, the basic theme, language and graphics settings, game folders, Player 1 controller setup, and optional firmware and keys. Every step is optional: **Skip setup** closes it and **Next** moves forward. The choices are applied when you press **Finish**. Reopen it any time from **Help > Quick Start**, and clear **Quick Start completed** under **Emulation > Configure > General** to have it shown again on the next launch.
+
 ## Requirements
 
 The emulator is very demanding on hardware and requires a decent mid-range computer or cellphone.
 
 See [the requirements page](https://archive.is/sv83h) for recommended and minimum specs.
 
-The GPU needs to support OpenGL 4.6 ([compatibility list](https://opengl.gpuinfo.org/)) or Vulkan 1.1 ([compatibility list](https://vulkan.gpuinfo.org/)). The CPU must support FMA for an optimal gameplay experience.
+The GPU needs to support Vulkan 1.1 ([compatibility list](https://vulkan.gpuinfo.org/)). The CPU must support FMA for an optimal gameplay experience.
 
 If your GPU doesn't support or is just behind by a minor version, see Mesa environment variables below (*nix only*).
 
@@ -43,7 +47,7 @@ On Windows, a `user` directory next to the executable takes priority over the gl
 
 ### Environment variables
 
-Throughout this guide, environment variables are mentioned. They may be set globally or locally (for example, in a script). Prefer local settings so they are easy to undo if they cause regressions. Variables that override a setting you can change in the emulator's configuration window are listed in [Environment Variables](./EnvironmentVariables.mdx).
+Throughout this guide, environment variables are mentioned. They may be set globally or locally (for example, in a script). Prefer local settings so they are easy to undo if they cause regressions. The emulator's own `EDEN_*` and `EGLANTINE_*` options are not environment variables: pass them with `--set`, as described in [Launch Switches](./EnvironmentVariables.mdx).
 
 On Windows, create a `.bat` file alongside the emulator executable:
 

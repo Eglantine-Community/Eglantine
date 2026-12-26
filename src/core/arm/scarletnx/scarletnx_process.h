@@ -10,7 +10,6 @@
 #include <mutex>
 #include <optional>
 #include <signal.h>
-#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -23,6 +22,8 @@
 struct CPU;
 struct snx_recompiler;
 struct snx_recompiled;
+struct SnxArmCPU;
+struct SnxArmExec;
 
 namespace Kernel {
 class KProcess;
@@ -49,19 +50,11 @@ public:
     ScarletNxProcess(System& system, Kernel::KProcess& process);
     ~ScarletNxProcess();
 
-    static bool ShouldUse(System& system, const Kernel::KProcess& process);
-    static constexpr std::string_view MemoryModeFallback(bool fastmem, bool reactive_flushing) {
-        if (!fastmem) {
-            return "requires fastmem";
-        }
-        if (reactive_flushing) {
-            return "requires Reactive Flushing disabled";
-        }
-        return {};
-    }
+    static bool CanRun(System& system, const Kernel::KProcess& process);
 
     Function FindFunction(u64 pc, u64* generation = nullptr);
     void Resolve(u64 pc);
+    void (*FindBlock32(u32 pc, bool thumb))(SnxArmCPU*);
 
     void InvalidateCacheRange(u64 addr, u64 size);
     void ClearInstructionCache();
@@ -72,6 +65,7 @@ public:
 
 private:
     friend class ArmScarletNx64;
+    friend class ArmScarletNx32;
 
     struct CodeRange {
         u64 addr;
@@ -102,6 +96,7 @@ private:
     u8* m_arena{};
     const std::size_t m_compile_instruction_budget;
     snx_recompiler* m_recompiler{};
+    SnxArmExec* m_exec32{};
     std::unique_ptr<ScarletNxProfile> m_profile;
 
     std::mutex m_compile_mutex;

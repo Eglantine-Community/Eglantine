@@ -7,17 +7,14 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "audio_core/common/feature_support.h"
+#include "audio_core/common.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/behavior/info_updater.h"
-#include "audio_core/renderer/effect/effect_context.h"
-#include "audio_core/renderer/effect/effect_reset.h"
-#include "audio_core/renderer/memory/memory_pool_info.h"
-#include "audio_core/renderer/mix/mix_context.h"
+#include "audio_core/renderer/effect.h"
+#include "audio_core/renderer/memory.h"
+#include "audio_core/renderer/mix.h"
 #include "audio_core/renderer/performance/performance_manager.h"
-#include "audio_core/renderer/sink/circular_buffer_sink_info.h"
-#include "audio_core/renderer/sink/device_sink_info.h"
-#include "audio_core/renderer/sink/sink_context.h"
+#include "audio_core/renderer/sink.h"
 #include "audio_core/renderer/splitter/splitter_context.h"
 #include "audio_core/renderer/voice/voice_context.h"
 
@@ -274,13 +271,15 @@ Result InfoUpdater::UpdateEffectsVersion1(EffectContext& effect_context, const b
 
     for (u32 i = 0; i < effect_count; i++) {
         auto effect_info{&effect_context.GetInfo(i)};
-        if (effect_info->GetType() != in_params[i].type) {
+        auto in_param{in_params[i]};
+        in_param.is_new = in_param.is_new || renew_effects;
+        if (effect_info->GetType() != in_param.type) {
             effect_info->ForceUnmapBuffers(pool_mapper);
-            ResetEffect(effect_info, in_params[i].type);
+            ResetEffect(effect_info, in_param.type);
         }
 
         BehaviorInfo::ErrorInfo error_info{};
-        effect_info->Update(error_info, in_params[i], pool_mapper);
+        effect_info->Update(error_info, in_param, pool_mapper);
         if (error_info.error_code.IsError()) {
             behaviour.AppendError(error_info);
         }
@@ -321,13 +320,15 @@ Result InfoUpdater::UpdateEffectsVersion2(EffectContext& effect_context, const b
 
     for (u32 i = 0; i < effect_count; i++) {
         auto effect_info{&effect_context.GetInfo(i)};
-        if (effect_info->GetType() != in_params[i].type) {
+        auto in_param{in_params[i]};
+        in_param.is_new = in_param.is_new || renew_effects;
+        if (effect_info->GetType() != in_param.type) {
             effect_info->ForceUnmapBuffers(pool_mapper);
-            ResetEffect(effect_info, in_params[i].type);
+            ResetEffect(effect_info, in_param.type);
         }
 
         BehaviorInfo::ErrorInfo error_info{};
-        effect_info->Update(error_info, in_params[i], pool_mapper);
+        effect_info->Update(error_info, in_param, pool_mapper);
 
         if (error_info.error_code.IsError()) {
             behaviour.AppendError(error_info);
@@ -335,7 +336,7 @@ Result InfoUpdater::UpdateEffectsVersion2(EffectContext& effect_context, const b
 
         effect_info->StoreStatus(out_params[i], renderer_active);
 
-        if (in_params[i].is_new) {
+        if (in_param.is_new) {
             effect_info->InitializeResultState(effect_context.GetDspSharedResultState(i));
             effect_info->InitializeResultState(effect_context.GetResultState(i));
         }

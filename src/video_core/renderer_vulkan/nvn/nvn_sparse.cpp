@@ -273,11 +273,16 @@ bool SparsePagePool::HasRoom() const {
 }
 
 
+bool UseAmdMkwAtlasTiles(const Device& device) {
+    return device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY &&
+           std::getenv("EDEN_NX2_SPARSE_UNBACKED") == nullptr &&
+           std::getenv("EGLANTINE_AMD_ATLAS_TILES") != nullptr;
+}
+
 std::shared_ptr<SparseBacking> SparseBacking::Make(const Storage& s, const Device& device,
                                                    u64 pool_size, bool terrain_windows,
                                                    const char*& reason) {
-    if (!device.IsSparseResidencyImageSupported(VK_IMAGE_TYPE_2D) ||
-        !device.CanUseUnbackedSparseImages()) {
+    if (!device.IsSparseResidencyImageSupported(VK_IMAGE_TYPE_2D)) {
         reason = "the device has no sparse residency images";
         return nullptr;
     }
@@ -288,6 +293,19 @@ std::shared_ptr<SparseBacking> SparseBacking::Make(const Storage& s, const Devic
     const bool terrain_window = terrain_windows && (s.desc.format == 1 || s.desc.format == 6 ||
                                                     s.desc.format == 18) &&
                                 s.layout.size >= SPARSE_TILE_BYTES && s.levels == 1;
+    const bool amd_terrain = terrain_windows && (IsMkwTerrainMap(s) || terrain_window) &&
+                             device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY &&
+                             std::getenv("EDEN_NX2_SPARSE_UNBACKED") == nullptr &&
+                             std::getenv("EGLANTINE_AMD_TERRAIN_TILES") != nullptr;
+    const bool amd_atlas = terrain_windows && s.layers > 1 &&
+                           (s.desc.format == 0x26 || s.desc.format == 0x32 ||
+                            (s.layers == 68 && s.levels == 12 && s.extent.width == 8192 &&
+                             s.extent.height == 8192)) &&
+                           UseAmdMkwAtlasTiles(device);
+    if (!amd_terrain && !amd_atlas && !device.CanUseUnbackedSparseImages()) {
+        reason = "sparse residency disabled by driver policy";
+        return nullptr;
+    }
     if (s.layout.size < MIN_SPARSE_STORAGE_BYTES && !terrain_window) {
         reason = "smaller than 8 MiB";
         return nullptr;
@@ -306,6 +324,10 @@ std::shared_ptr<SparseBacking> SparseBacking::Make(const Storage& s, const Devic
     if (!layout) {
         reason = "no tile layout (not 2D, multisampled, packaged, or too small for tiles)";
         return nullptr;
+    }
+    if ((amd_terrain && !terrain_window) || amd_atlas) {
+        LOG_INFO(Render_Vulkan, "[nvn] AMD tile layout {}x{}x{} format {:#x}, {} tiles",
+                 s.extent.width, s.extent.height, s.layers, s.desc.format, layout->TileCount());
     }
     return FromLayout(std::move(*layout));
 }
@@ -551,6 +573,25 @@ void SparseBacking::MarkTileDirty(u32 id) {
     }
 }
 
+void SparseBacking::MarkTailDirty(u32 layer) {
+    if ((tail_flags_[layer] & Mapped) != 0) {
+        tail_flags_[layer] |= Dirty;
+        Queue(tail_flags_[layer], layer, true);
+    }
+}
+
+void SparseBacking::CurrentUnits(std::vector<u32>& tiles, std::vector<u32>& tails) const {
+    const auto collect = [](const std::vector<u8>& flags, u8 needed, std::vector<u32>& out) {
+        for (size_t id = 0; id < flags.size(); ++id) {
+            if ((flags[id] & (needed | Dirty)) == needed) {
+                out.push_back(static_cast<u32>(id));
+            }
+        }
+    };
+    collect(tile_flags_, Mapped | Bound, tiles);
+    collect(tail_flags_, persistent_tails_ ? Bound : Mapped | Bound, tails);
+}
+
 u32 SparseBacking::NextVerifyTile() {
     const u32 count = layout_.TileCount();
     for (u32 scanned = 0; scanned < (std::min)(count, VERIFY_SCAN_LIMIT); ++scanned) {
@@ -662,9 +703,6 @@ bool SparseGuestSnapshot::TrackedWrite(const Pool& pool) const {
 
 void SparseBacking::CaptureOverwrites(Context::Impl& impl, const Storage& s,
                                       std::span<const u32> tiles) {
-    if (!share_ || tiles.empty()) {
-        return;
-    }
     std::array<SparseTileSource, 64> batch;
     while (!tiles.empty()) {
         auto sources = std::span{batch}.first((std::min)(batch.size(), tiles.size()));

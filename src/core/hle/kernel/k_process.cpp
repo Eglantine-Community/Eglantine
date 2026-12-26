@@ -7,11 +7,19 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <random>
+#include <span>
+#include <thread>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
-#include "core/arm/dynarmic/arm_dynarmic.h"
-#include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "common/switches.h"
+#include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
@@ -21,12 +29,11 @@
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/k_worker_task_manager.h"
 
-#include "core/arm/dynarmic/arm_dynarmic_32.h"
-#include "core/arm/dynarmic/arm_dynarmic_64.h"
 #ifdef HAS_NCE
 #include "core/arm/nce/arm_nce.h"
 #endif
 #ifdef HAS_SCARLETNX
+#include "core/arm/scarletnx/arm_scarletnx_32.h"
 #include "core/arm/scarletnx/arm_scarletnx_64.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
 #endif
@@ -118,6 +125,23 @@ void GenerateRandom(std::span<u64> out_random) {
     std::generate(out_random.begin(), out_random.end(), [&] { return distribution(rng); });
 }
 
+bool CompileAheadEnabled() {
+    const char* const value = Common::Switch::Get("EDEN_NX2_JIT_AHEAD");
+    return value == nullptr || value[0] != '0';
+}
+
+std::filesystem::path JitJournalPath(u64 program_id, std::span<const u8> build_id) {
+    if (std::ranges::all_of(build_id, [](u8 byte) { return byte == 0; })) {
+        return {};
+    }
+    const char* const own_dir = Common::Switch::Get("EDEN_NX2_JIT_JOURNAL_DIR");
+    const auto dir = own_dir != nullptr && *own_dir != '\0'
+                         ? std::filesystem::path{own_dir}
+                         : Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "jit_blocks";
+    return dir / fmt::format("{:016x}.{:02x}.bin", program_id,
+                             fmt::join(build_id.first(16), ""));
+}
+
 }
 
 void KProcess::Finalize(KernelCore& kernel) {
@@ -161,6 +185,10 @@ void KProcess::Finalize(KernelCore& kernel) {
         m_resource_limit->Close(kernel);
     }
 
+    m_compile_ahead_closed.store(true);
+    while (m_compile_ahead_users.load() != 0) {
+        std::this_thread::yield();
+    }
     for (auto& interface : m_arm_interfaces) {
         interface.reset();
     }
@@ -1184,6 +1212,18 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
 #endif
 }
 
+bool KProcess::CompileAhead(size_t core_index) {
+    m_compile_ahead_users.fetch_add(1);
+    SCOPE_EXIT {
+        m_compile_ahead_users.fetch_sub(1);
+    };
+    if (m_compile_ahead_closed.load()) {
+        return false;
+    }
+    Core::ArmInterface* const interface = m_arm_interfaces[core_index].get();
+    return interface != nullptr && interface->CompileAhead();
+}
+
 Result KProcess::InitializeInterfaces(KernelCore& kernel) {
     auto exclusive_monitor =
         Core::MakeExclusiveMonitor(this->GetMemory(), Core::Hardware::NUM_CPU_CORES);
@@ -1195,31 +1235,22 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
             interfaces[i] = std::make_unique<Core::ArmNce>(kernel.System(), true, i);
     } else
 #endif
+    {
 #ifdef HAS_SCARLETNX
-    if (Core::ScarletNxProcess::ShouldUse(kernel.System(), *this)) {
+        R_UNLESS(Core::ScarletNxProcess::CanRun(kernel.System(), *this), ResultOutOfResource);
         auto scarletnx = std::make_shared<Core::ScarletNxProcess>(kernel.System(), *this);
         for (auto& interface : interfaces) {
-            interface = std::make_unique<Core::ArmScarletNx64>(scarletnx);
+            if (this->Is64Bit()) {
+                interface = std::make_unique<Core::ArmScarletNx64>(scarletnx);
+            } else {
+                interface = std::make_unique<Core::ArmScarletNx32>(scarletnx);
+            }
         }
         LOG_INFO(Core_ARM, "Using ScarletNX for process {:016X} (native Sail)", m_program_id);
-    } else
+#else
+        LOG_CRITICAL(Core_ARM, "No CPU backend can run process {:016X}", m_program_id);
+        R_THROW(ResultOutOfResource);
 #endif
-    if (this->Is64Bit()) {
-        for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
-            auto interface = std::make_unique<Core::ArmDynarmic64>(
-                kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
-            R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
-            interfaces[i] = std::move(interface);
-        }
-    } else {
-        for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
-            auto interface = std::make_unique<Core::ArmDynarmic32>(
-                kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
-            R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
-            interfaces[i] = std::move(interface);
-        }
     }
     m_exclusive_monitor = std::move(exclusive_monitor);
     m_arm_interfaces = std::move(interfaces);

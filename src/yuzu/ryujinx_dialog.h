@@ -4,26 +4,20 @@
 #pragma once
 
 #include <filesystem>
-#include <QDialog>
+#include "yuzu/util/qml_dialog.h"
 
-namespace Ui {
-class RyujinxDialog;
-}
-
-class RyujinxDialog : public QDialog {
+class RyujinxDialog : public QmlDialog {
     Q_OBJECT
 
 public:
     explicit RyujinxDialog(std::filesystem::path eden_path, std::filesystem::path ryu_path,
                            QWidget* parent = nullptr);
-    ~RyujinxDialog();
+    ~RyujinxDialog() override;
 
-private slots:
-    void fromEden();
-    void fromRyujinx();
+    Q_INVOKABLE void fromEden();
+    Q_INVOKABLE void fromRyujinx();
 
 private:
-    Ui::RyujinxDialog* ui;
     std::filesystem::path m_eden;
     std::filesystem::path m_ryu;
 };

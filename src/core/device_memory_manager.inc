@@ -189,33 +189,48 @@ DeviceMemoryManager<Traits>::~DeviceMemoryManager() = default;
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::HintCold(DAddr address, size_t size) {
+    const std::array<std::pair<DAddr, u64>, 1> ranges{{{address, size}}};
+    HintColdRanges(ranges);
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::HintColdRanges(
+    std::span<const std::pair<DAddr, u64>> ranges) {
     struct Run {
         u64 physical_offset;
         VAddr virtual_address;
         u64 size;
     };
-    if (Common::ColdHintModeInEffect() == Settings::ColdHintMode::Off) {
+    if (Common::ColdHintModeInEffect() == Settings::ColdHintMode::Off || ranges.empty()) {
+        return;
+    }
+    const auto merged = MergeColdHintRanges(ranges, device_as_size);
+    if (merged.empty()) {
         return;
     }
     std::vector<Run> runs;
-    const size_t page_end = Common::DivCeil(address + size, Memory::YUZU_PAGESIZE);
-    for (size_t page = address >> Memory::YUZU_PAGEBITS; page < page_end; ++page) {
-        const u32 compressed = tracked_entries[page].compressed_physical_ptr;
-        if (compressed == 0) {
-            continue;
-        }
-        const u64 physical = u64{compressed - 1} << Memory::YUZU_PAGEBITS;
-        const VAddr vaddr = ExtractCPUBacking(page).second;
-        if (!runs.empty()) {
-            Run& last = runs.back();
-            const bool contiguous_view =
-                last.virtual_address == 0 ? vaddr == 0 : last.virtual_address + last.size == vaddr;
-            if (last.physical_offset + last.size == physical && contiguous_view) {
-                last.size += Memory::YUZU_PAGESIZE;
+    std::shared_lock lk{mapping_guard};
+    for (const auto& [begin, end] : merged) {
+        const size_t page_end = Common::DivCeil(end, Memory::YUZU_PAGESIZE);
+        for (size_t page = begin >> Memory::YUZU_PAGEBITS; page < page_end; ++page) {
+            const u32 compressed = tracked_entries[page].compressed_physical_ptr;
+            if (compressed == 0) {
                 continue;
             }
+            const u64 physical = u64{compressed - 1} << Memory::YUZU_PAGEBITS;
+            const VAddr vaddr = ExtractCPUBacking(page).second;
+            if (!runs.empty()) {
+                Run& last = runs.back();
+                const bool contiguous_view =
+                    last.virtual_address == 0 ? vaddr == 0
+                                              : last.virtual_address + last.size == vaddr;
+                if (last.physical_offset + last.size == physical && contiguous_view) {
+                    last.size += Memory::YUZU_PAGESIZE;
+                    continue;
+                }
+            }
+            runs.push_back({physical, vaddr, Memory::YUZU_PAGESIZE});
         }
-        runs.push_back({physical, vaddr, Memory::YUZU_PAGESIZE});
     }
     if (runs.empty()) {
         return;
@@ -491,7 +506,7 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
     if (size <= Memory::YUZU_PAGESIZE - page_offset) {
         const DAddr guest_page = address & ~static_cast<DAddr>(Memory::YUZU_PAGEMASK);
         TranslationCache& cache = Translations();
-        for (const TranslationEntry& entry : cache.slots) {
+        for (const TranslationEntry& entry : cache.entries) {
             if (entry.guest_page == guest_page && entry.host_ptr != nullptr) {
                 std::memcpy(dest_pointer, entry.host_ptr + page_offset, size);
                 return;
@@ -502,7 +517,7 @@ void DeviceMemoryManager<Traits>::ReadBlock(DAddr address, void* dest_pointer, s
         const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
         if (phys_addr != 0) {
             auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::YUZU_PAGEBITS));
-            cache.slots[cache.cursor] = TranslationEntry{.guest_page = guest_page, .host_ptr = mem_ptr};
+            cache.entries[cache.cursor] = TranslationEntry{.guest_page = guest_page, .host_ptr = mem_ptr};
             cache.cursor = (cache.cursor + 1) & 3U;
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;
@@ -556,7 +571,7 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
     if (size <= Memory::YUZU_PAGESIZE - page_offset) {
         const DAddr guest_page = address & ~static_cast<DAddr>(Memory::YUZU_PAGEMASK);
         TranslationCache& cache = Translations();
-        for (const TranslationEntry& entry : cache.slots) {
+        for (const TranslationEntry& entry : cache.entries) {
             if (entry.guest_page == guest_page && entry.host_ptr != nullptr) {
                 std::memcpy(dest_pointer, entry.host_ptr + page_offset, size);
                 return;
@@ -567,7 +582,7 @@ void DeviceMemoryManager<Traits>::ReadBlockUnsafe(DAddr address, void* dest_poin
         const auto phys_addr = tracked_entries[page_index].compressed_physical_ptr;
         if (phys_addr != 0) {
             auto* const mem_ptr = GetPointerFromRaw<u8>((PAddr(phys_addr - 1) << Memory::YUZU_PAGEBITS));
-            cache.slots[cache.cursor] = TranslationEntry{.guest_page = guest_page, .host_ptr = mem_ptr};
+            cache.entries[cache.cursor] = TranslationEntry{.guest_page = guest_page, .host_ptr = mem_ptr};
             cache.cursor = (cache.cursor + 1) & 3U;
             std::memcpy(dest_pointer, mem_ptr + page_offset, size);
             return;

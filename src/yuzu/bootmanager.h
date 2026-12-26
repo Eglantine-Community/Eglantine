@@ -106,7 +106,7 @@ public:
 
     void focusOutEvent(QFocusEvent* event) override;
 
-    bool InitRenderTarget();
+    void InitRenderTarget();
 
     void ReleaseRenderTarget();
 
@@ -146,15 +146,9 @@ private:
 
     void OnMinimalClientAreaChangeRequest(std::pair<u32, u32> minimal_size) override;
 
-    bool InitializeOpenGL();
-    bool InitializeVulkan();
-    void InitializeNull();
-    bool LoadOpenGL();
-    QStringList GetUnsupportedGLExtensions() const;
 
     std::shared_ptr<InputCommon::InputSubsystem> input_subsystem;
 
-    std::shared_ptr<Core::Frontend::GraphicsContext> main_context;
 
     QImage screenshot_image;
 

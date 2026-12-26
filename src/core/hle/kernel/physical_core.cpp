@@ -13,12 +13,14 @@
 #include "common/progress_counter.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/debugger/debugger.h"
 #include "core/debugger/det_log.h"
-#include "core/det_mode.h"
+#include "core/debugger/trace_hooks.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
@@ -26,14 +28,12 @@
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
 #include "core/savestate/enabled.h"
+#include "video_core/nx2_spikes.h"
 
 namespace Kernel {
 
 PhysicalCore::PhysicalCore(KernelCore& kernel, std::size_t core_index)
-    : m_core_index{core_index}
-{
-    m_is_single_core = !kernel.IsMulticore();
-}
+    : m_core_index{core_index} {}
 PhysicalCore::~PhysicalCore() = default;
 
 void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
@@ -99,16 +99,12 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                 const bool slice = Core::Det::g_slices_requested &&
                                    Core::Det::SliceTraceWanted(
                                        system.CoreTiming().GetGlobalTimeNs().count());
-                const u64 cycles_before = slice ? system.CoreTiming().ExecutedCycles() : 0;
-                const s64 downcount_before = system.CoreTiming().GetDowncount();
                 hr = interface->RunThread(thread);
                 if (slice) {
                     Kernel::Svc::ThreadContext context{};
                     interface->GetContext(context);
-                    Core::Det::OnSlice(system, m_core_index, thread->GetThreadId(),
-                                       system.CoreTiming().ExecutedCycles() - cycles_before,
-                                       context.pc, context.lr, static_cast<u64>(hr),
-                                       downcount_before);
+                    Core::Det::OnSlice(system, m_core_index, thread->GetThreadId(), context.pc,
+                                       context.lr, static_cast<u64>(hr));
                 }
             }
 
@@ -161,11 +157,36 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                     return;
                 }
             }
+            if (svc == static_cast<u32>(Svc::SvcId::SleepThread) && process->Is64Bit()) {
+                static const bool svc_trace = std::getenv("EDEN_NX2_SVC_TRACE") != nullptr;
+                if (!svc_trace && !system.DebuggerEnabled() && !Core::SaveState::Enabled() &&
+                    !Core::Det::Enabled() && !VideoCommon::Nx2Spikes::Counting() &&
+                    Core::Trace::g_svc_hook.load(std::memory_order_relaxed) == nullptr) {
+                    const s64 ns = static_cast<s64>(interface->GetSvcArgument(0));
+                    if (ns <= 0) {
+                        thread->SetEnteredKernel();
+                        switch (static_cast<Svc::YieldType>(ns)) {
+                        case Svc::YieldType::WithoutCoreMigration:
+                            KScheduler::YieldWithoutCoreMigration(kernel);
+                            break;
+                        case Svc::YieldType::WithCoreMigration:
+                            KScheduler::YieldWithCoreMigration(kernel);
+                            break;
+                        case Svc::YieldType::ToAnyThread:
+                            KScheduler::YieldToAnyThread(kernel);
+                            break;
+                        default:
+                            break;
+                        }
+                        return;
+                    }
+                }
+            }
             Svc::Call(system, svc);
             return;
         }
 
-        if (interrupt || m_is_single_core) {
+        if (interrupt) {
             return;
         }
     }
@@ -229,7 +250,7 @@ void PhysicalCore::LogBacktrace(KernelCore& kernel) {
 
 void PhysicalCore::Idle(KernelCore& kernel) {
     static const long long spin_setting = [] {
-        const char* text = std::getenv("EDEN_NX2_IDLE_SPIN_US");
+        const char* text = Common::Switch::Get("EDEN_NX2_IDLE_SPIN_US");
         return text ? std::strtoll(text, nullptr, 10) : -1LL;
     }();
     long long spin_us = spin_setting;
@@ -244,14 +265,22 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         }
 #endif
     }
+    if (KProcess* const process = kernel.ApplicationProcess()) {
+        while (!m_is_interrupted.load(std::memory_order_acquire) &&
+               process->CompileAhead(m_core_index)) {
+        }
+    }
     const auto spin = std::chrono::microseconds{spin_us};
     if (spin.count() > 0) {
         static constexpr bool idle_pause = true;
         const KProcess* process = kernel.ApplicationProcess();
         const bool pause = idle_pause && process != nullptr && process->IsSwitch2();
         const auto deadline = std::chrono::steady_clock::now() + spin;
-        while (!m_is_interrupted.load(std::memory_order_acquire) &&
-               std::chrono::steady_clock::now() < deadline) {
+        u32 spins = 0;
+        while (!m_is_interrupted.load(std::memory_order_acquire)) {
+            if ((spins++ & 31) == 0 && std::chrono::steady_clock::now() >= deadline) {
+                break;
+            }
             if (pause) {
                 Common::CpuRelax();
             } else {
@@ -260,7 +289,9 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         }
     }
     std::unique_lock lk{m_guard};
+    m_is_sleeping_on_cv = true;
     m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(); });
+    m_is_sleeping_on_cv = false;
 }
 
 bool PhysicalCore::IsInterrupted() const {
@@ -268,25 +299,24 @@ bool PhysicalCore::IsInterrupted() const {
 }
 
 void PhysicalCore::Interrupt() {
-    if (m_is_single_core && Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
-        Core::Det::OnHostInterrupt(m_core_index);
-        return;
+    bool notify = false;
+    {
+        std::scoped_lock lk{m_guard};
+
+        auto* arm_interface = m_arm_interface;
+        auto* thread = m_current_thread;
+
+        m_is_interrupted = true;
+        notify = m_is_sleeping_on_cv;
+
+        if (arm_interface != nullptr) {
+            arm_interface->SignalInterrupt(thread);
+        }
     }
 
-    std::scoped_lock lk{m_guard};
-
-    auto* arm_interface = m_arm_interface;
-    auto* thread = m_current_thread;
-
-    m_is_interrupted = true;
-
-    m_on_interrupt.notify_one();
-
-    if (arm_interface == nullptr) {
-        return;
+    if (notify) {
+        m_on_interrupt.notify_one();
     }
-
-    arm_interface->SignalInterrupt(thread);
 }
 
 void PhysicalCore::ClearInterrupt() {

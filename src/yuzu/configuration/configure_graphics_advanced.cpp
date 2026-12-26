@@ -7,31 +7,44 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <vector>
-#include <QLabel>
-#include <qnamespace.h>
+#include "yuzu/configuration/configure_graphics_advanced.h"
+
+#include <array>
+#include <unordered_map>
+#include <utility>
+
+#include <QQuickWidget>
+#include <QUrl>
+#include <QVariant>
+
 #include "common/game_presets.h"
 #include "common/settings.h"
 #include "core/core.h"
-#include "qt_common/config/shared_translation.h"
-#include "ui_configure_graphics_advanced.h"
-#include "yuzu/configuration/configuration_shared.h"
 #include "yuzu/configuration/configure_performance.h"
-#include "yuzu/configuration/configure_graphics_advanced.h"
+#include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
 
+namespace {
+
+QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(rows.size()));
+    for (auto* row : rows) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}
+
+}
+
 ConfigureGraphicsAdvanced::ConfigureGraphicsAdvanced(
-    const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group_,
+    const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
     const ConfigurationShared::Builder& builder, QWidget* parent)
-    : Tab(group_, parent), ui{std::make_unique<Ui::ConfigureGraphicsAdvanced>()}, system{system_} {
-
-    ui->setupUi(this);
-
+    : QmlTab(std::move(group), parent), system{system_} {
+    setAccessibleName(tr("Advanced"));
     Setup(builder);
-
-    SetConfiguration();
-
-    checkbox_enable_compute_pipelines->setVisible(false);
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureGraphicsAdvanced.qml")));
 }
 
 ConfigureGraphicsAdvanced::~ConfigureGraphicsAdvanced() = default;
@@ -39,47 +52,101 @@ ConfigureGraphicsAdvanced::~ConfigureGraphicsAdvanced() = default;
 void ConfigureGraphicsAdvanced::SetConfiguration() {}
 
 void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builder) {
-    auto& normal_layout = *ui->normal_target->layout();
+    std::unordered_map<u32, ConfigurationShared::SettingRow*> built;
+    std::vector<u32> remaining_ids;
 
-    std::map<u32, QWidget*> normal_hold{};
-
-    for (auto setting :
+    for (auto* setting :
          Settings::values.linkage.by_category[Settings::Category::RendererAdvanced]) {
-        if (Settings::IsConfiguringGlobal() &&
-            ConfigureShaders::IsShaderSetting(setting->Id())) {
+        if (ConfigureShaders::IsShaderSetting(setting->Id())) {
             continue;
         }
         if (Settings::IsGameTweak(setting->GetLabel())) {
             continue;
         }
-        ConfigurationShared::Widget* widget =
+        auto* row =
             setting->Id() == Settings::values.driver_shader_cache_size.Id()
-                ? builder.BuildWidget(setting, apply_funcs, nullptr,
-                                      ConfigurationShared::RequestType::SpinBox, tr(" GiB"))
-                : builder.BuildWidget(setting, apply_funcs);
-
-        if (widget == nullptr) {
+                ? builder.BuildRow(setting, apply_funcs, View(),
+                                   ConfigurationShared::RequestType::SpinBox, true, 1.0f, nullptr,
+                                   tr(" GiB"))
+                : builder.BuildRow(setting, apply_funcs, View());
+        if (row == nullptr) {
             continue;
         }
-        if (!widget->Valid()) {
-            widget->deleteLater();
+        if (!row->Valid()) {
+            row->deleteLater();
             continue;
         }
-
-        const auto id = setting->Id();
-
-        normal_hold.emplace(id, widget);
-
         if (setting->Id() == Settings::values.enable_compute_pipelines.Id()) {
-            checkbox_enable_compute_pipelines = widget;
+            compute_row_ = row;
         }
-        if (setting->Id() == Settings::values.mesh_shader_mode.Id()) {
-            mesh_shader_mode = widget;
-        }
+        built.emplace(setting->Id(), row);
+        remaining_ids.push_back(setting->Id());
     }
 
-    for (const auto& [id, widget] : normal_hold) {
-        normal_layout.addWidget(widget);
+    const auto take = [&](u32 id, std::vector<ConfigurationShared::SettingRow*>& dest,
+                          const QString& group) {
+        const auto it = built.find(id);
+        if (it == built.end()) {
+            return;
+        }
+        it->second->SetSearchGroup(group);
+        dest.push_back(it->second);
+        built.erase(it);
+    };
+
+    const QString accuracy_group = tr("Accuracy & Synchronization");
+    const std::array accuracy_order{
+        Settings::values.gpu_accuracy.Id(),
+        Settings::values.dma_accuracy.Id(),
+        Settings::values.gpu_fence_behavior.Id(),
+        Settings::values.use_reactive_flushing.Id(),
+        Settings::values.sync_memory_operations.Id(),
+        Settings::values.barrier_feedback_loops.Id(),
+        Settings::values.enable_buffer_history.Id(),
+    };
+    for (const u32 id : accuracy_order) {
+        take(id, accuracy_rows_, accuracy_group);
+    }
+
+    const QString texture_group = tr("Textures & Filtering");
+    const std::array texture_order{
+        Settings::values.max_anisotropy.Id(),
+        Settings::values.accelerate_astc.Id(),
+        Settings::values.astc_recompression.Id(),
+        Settings::values.nvn_smart_bc.Id(),
+    };
+    for (const u32 id : texture_order) {
+        take(id, texture_rows_, texture_group);
+    }
+
+    const QString video_group = tr("Video & Frame Pacing");
+    const std::array video_order{
+        Settings::values.nvdec_emulation.Id(),
+        Settings::values.use_video_framerate.Id(),
+        Settings::values.frame_pacing_mode.Id(),
+    };
+    for (const u32 id : video_order) {
+        take(id, video_rows_, video_group);
+    }
+
+    const QString vram_group = tr("VRAM & Compatibility");
+    const std::array vram_order{
+        Settings::values.vram_usage_mode.Id(),
+        Settings::values.vram_reserve_mib.Id(),
+        Settings::values.renderer_force_max_clock.Id(),
+        Settings::values.force_maxwell_vertex.Id(),
+        Settings::values.enable_compute_pipelines.Id(),
+    };
+    for (const u32 id : vram_order) {
+        take(id, vram_rows_, vram_group);
+    }
+
+    for (const u32 id : remaining_ids) {
+        take(id, vram_rows_, vram_group);
+    }
+
+    if (compute_row_ != nullptr) {
+        compute_row_->setVisible(false);
     }
 }
 
@@ -90,23 +157,24 @@ void ConfigureGraphicsAdvanced::ApplyConfiguration() {
     }
 }
 
-void ConfigureGraphicsAdvanced::changeEvent(QEvent* event) {
-    if (event->type() == QEvent::LanguageChange) {
-        RetranslateUI();
-    }
-
-    QWidget::changeEvent(event);
-}
-
-void ConfigureGraphicsAdvanced::RetranslateUI() {
-    ui->retranslateUi(this);
-}
-
-void ConfigureGraphicsAdvanced::SetUpMeshShaderMode(
-    const std::vector<VkDeviceInfo::Record>& records) {
-    ConfigureShaders::SetUpMeshShaderMode(mesh_shader_mode, records, apply_funcs);
-}
-
 void ConfigureGraphicsAdvanced::ExposeComputeOption() {
-    checkbox_enable_compute_pipelines->setVisible(true);
+    if (compute_row_ != nullptr) {
+        compute_row_->setVisible(true);
+    }
+}
+
+QVariantList ConfigureGraphicsAdvanced::accuracyRows() const {
+    return ToVariantList(accuracy_rows_);
+}
+
+QVariantList ConfigureGraphicsAdvanced::textureRows() const {
+    return ToVariantList(texture_rows_);
+}
+
+QVariantList ConfigureGraphicsAdvanced::videoRows() const {
+    return ToVariantList(video_rows_);
+}
+
+QVariantList ConfigureGraphicsAdvanced::vramRows() const {
+    return ToVariantList(vram_rows_);
 }

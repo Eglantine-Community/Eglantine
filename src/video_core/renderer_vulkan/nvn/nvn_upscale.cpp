@@ -15,6 +15,7 @@
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/host_shaders/blit_color_srgb_to_linear_frag_spv.h"
 #include "video_core/host_shaders/full_screen_triangle_vert_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
@@ -23,6 +24,7 @@
 #ifdef EGLANTINE_STREAMLINE
 #include "video_core/renderer_vulkan/nvn/nvn_game_dlss.h"
 #endif
+#include "video_core/legends_za_upscale.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/surface.h"
@@ -578,9 +580,10 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
             : 1000.0f / 30.0f;
     const bool reset = job.reset || !state.has_last_time || frame_time_ms > 250.0f;
 
-    static const char* const sharpen_override = std::getenv("EDEN_NX2_TEMPORAL_SHARPEN");
+    static const char* const sharpen_override = Common::Switch::Get("EDEN_NX2_TEMPORAL_SHARPEN");
     const int slider = Settings::values.fsr_sharpening_slider.GetValue();
-    bool sharpen = slider < 200;
+    bool sharpen = slider < 200 &&
+                   Settings::GetCurrentProgramID() != VideoCommon::LegendsZA::ProgramId;
     f32 stops = static_cast<f32>(slider) / 100.0f;
     if (sharpen_override != nullptr && *sharpen_override != '\0') {
         sharpen = std::string_view{sharpen_override} != "off";
@@ -942,7 +945,8 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
     }
     const bool dlss_requested = backend == VideoCore::Upscaler::Backend::Dlss ||
                                 backend == VideoCore::Upscaler::Backend::Dlaa;
-    static const char* const replacement_override = std::getenv("EDEN_NX2_DLSS_REPLACEMENT");
+    const bool fsr_replacement = setting == Settings::Upscaler::Fsr && job.game_dlss;
+    static const char* const replacement_override = Common::Switch::Get("EDEN_NX2_DLSS_REPLACEMENT");
     const std::string_view replacement =
         replacement_override != nullptr ? std::string_view{replacement_override} : std::string_view{};
     const bool skip_dlss = replacement == "fsr" || replacement == "fsr1";
@@ -981,7 +985,8 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
             return true;
         }
     }
-    if (dlss_requested && !skip_fsr3 && job.game_dlss && !dlaa_input_too_large) {
+    if ((dlss_requested || fsr_replacement) && !skip_fsr3 && job.game_dlss &&
+        !dlaa_input_too_large) {
         if (EvaluateFsr3(job)) {
             stage = same_extent ? "FSR 3.1 (native AA)" : "FSR 3.1";
             return true;
@@ -1489,6 +1494,12 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
     job.jitter[1] = p.jitter[1] * input_pixels;
     job.motion_scale[0] = p.motion_scale[0] * motion_pixels / static_cast<f32>(job.motion_width);
     job.motion_scale[1] = p.motion_scale[1] * motion_pixels / static_cast<f32>(job.motion_height);
+    if (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId) {
+        const auto scale =
+            VideoCommon::LegendsZA::MotionScale(job.motion_width, job.motion_height);
+        job.motion_scale[0] = scale[0] * motion_pixels;
+        job.motion_scale[1] = scale[1] * motion_pixels;
+    }
     job.pre_exposure = p.pre_exposure;
     job.reset = p.history_reset != 0;
     job.depth_inverted = (p.flags & VC::DLSS_FLAG_DEPTH_INVERTED) != 0;

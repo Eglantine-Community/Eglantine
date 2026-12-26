@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "common/scope_exit.h"
+#include "common/switches.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
@@ -517,7 +518,7 @@ void BufferCacheRuntime::WaitSubmittedTick(u64 tick) {
         return;
     }
     static const bool stats = [] {
-        const char* value = std::getenv("EDEN_NX2_LIST_COPY_STATS");
+        const char* value = Common::Switch::Get("EDEN_NX2_LIST_COPY_STATS");
         return value != nullptr && value[0] == '1';
     }();
     using Clock = std::chrono::steady_clock;
@@ -566,7 +567,7 @@ void BufferCacheRuntime::Finish() {
 namespace {
 bool UploadHoistEnabled() {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_UPLOAD_HOIST");
+        const char* value = Common::Switch::Get("EDEN_NX2_UPLOAD_HOIST");
         return value == nullptr || value[0] != '0';
     }();
     return enabled;

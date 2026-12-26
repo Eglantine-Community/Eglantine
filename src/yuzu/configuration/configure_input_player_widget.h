@@ -7,8 +7,7 @@
 #pragma once
 
 #include <array>
-#include <QFrame>
-#include <QPointer>
+#include <QQuickPaintedItem>
 
 #include "common/input.h"
 #include "common/settings_input.h"
@@ -16,16 +15,14 @@
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_types.h"
 
-class QLabel;
-
 using AnalogParam = std::array<Common::ParamPackage, Settings::NativeAnalog::NumAnalogs>;
 using ButtonParam = std::array<Common::ParamPackage, Settings::NativeButton::NumButtons>;
 
-class PlayerControlPreview : public QFrame {
+class PlayerControlPreview : public QQuickPaintedItem {
     Q_OBJECT
 
 public:
-    explicit PlayerControlPreview(QWidget* parent);
+    explicit PlayerControlPreview(QQuickItem* parent = nullptr);
     ~PlayerControlPreview() override;
 
     void SetController(Core::HID::EmulatedController* controller);
@@ -42,8 +39,10 @@ public:
 
     void UpdateInput();
 
-protected:
-    void paintEvent(QPaintEvent* event) override;
+    void paint(QPainter* painter) override;
+
+signals:
+    void frameUpdated();
 
 private:
     enum class Direction : std::size_t {

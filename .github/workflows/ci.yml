@@ -191,7 +191,6 @@ jobs:
       sha: ${{ needs.prepare.outputs.sha }}
       version: ${{ needs.prepare.outputs.version }}
       display: ${{ needs.prepare.outputs.display }}
-      display_pgo: ${{ needs.prepare.outputs.display_pgo }}
       refspec: ${{ needs.prepare.outputs.refspec }}
       tag: ${{ needs.prepare.outputs.tag }}
       release: ${{ needs.prepare.outputs.kind == 'stable' || needs.prepare.outputs.kind == 'rc' }}
@@ -216,6 +215,7 @@ jobs:
       tag: ${{ needs.prepare.outputs.tag }}
       release: ${{ needs.prepare.outputs.kind == 'stable' || needs.prepare.outputs.kind == 'rc' }}
       nightly: ${{ needs.prepare.outputs.nightly == 'true' }}
+      follow_branch: ${{ needs.prepare.outputs.kind == 'branch' && needs.prepare.outputs.branch || '' }}
       runner: ${{ vars.MACOS_RUNNER || 'macos-26' }}
       save_cache: ${{ inputs.save_cache || (needs.prepare.outputs.kind == 'daily') }}
 

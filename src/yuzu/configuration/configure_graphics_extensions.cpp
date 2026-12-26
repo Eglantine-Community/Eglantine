@@ -7,31 +7,43 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <vector>
-#include <QCheckBox>
-#include <QLabel>
-#include <QSlider>
-#include <qnamespace.h>
+#include "yuzu/configuration/configure_graphics_extensions.h"
+
+#include <array>
+#include <unordered_map>
+#include <utility>
+
+#include <QQuickWidget>
+#include <QUrl>
+#include <QVariant>
+
 #include "common/settings.h"
 #include "core/core.h"
-#include "qt_common/config/shared_translation.h"
-#include "ui_configure_graphics_extensions.h"
-#include "yuzu/configuration/configuration_shared.h"
 #include "yuzu/configuration/configure_performance.h"
-#include "yuzu/configuration/configure_graphics_extensions.h"
+#include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
 
+namespace {
+
+QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(rows.size()));
+    for (auto* row : rows) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}
+
+}
+
 ConfigureGraphicsExtensions::ConfigureGraphicsExtensions(
-    const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group_,
+    const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
     const ConfigurationShared::Builder& builder, QWidget* parent)
-    : Tab(group_, parent), ui{std::make_unique<Ui::ConfigureGraphicsExtensions>()},
-      system{system_} {
-
-    ui->setupUi(this);
-
+    : QmlTab(std::move(group), parent), system{system_} {
+    setAccessibleName(tr("Hacks & Extensions"));
     Setup(builder);
-
-    SetConfiguration();
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureGraphicsExtensions.qml")));
 }
 
 ConfigureGraphicsExtensions::~ConfigureGraphicsExtensions() = default;
@@ -39,69 +51,123 @@ ConfigureGraphicsExtensions::~ConfigureGraphicsExtensions() = default;
 void ConfigureGraphicsExtensions::SetConfiguration() {}
 
 void ConfigureGraphicsExtensions::Setup(const ConfigurationShared::Builder& builder) {
-    auto& layout = *ui->populate_target->layout();
+    std::unordered_map<u32, ConfigurationShared::SettingRow*> ext_built;
+    std::vector<u32> ext_ids;
 
-    std::map<u32, QWidget*> hold{};
-
-    for (auto setting :
+    for (auto* setting :
          Settings::values.linkage.by_category[Settings::Category::RendererExtensions]) {
-        ConfigurationShared::Widget* widget = [&]() {
+        auto* row = [&]() {
             if (setting->Id() == Settings::values.sample_shading.Id()) {
-                return builder.BuildWidget(
-                    setting, apply_funcs, ConfigurationShared::RequestType::Slider, true, 1.0f,
-                    nullptr, tr("%", "Sample Shading percentage (e.g. 50%)"));
-            } else {
-                return builder.BuildWidget(setting, apply_funcs);
+                return builder.BuildRow(
+                    setting, apply_funcs, View(), ConfigurationShared::RequestType::Slider, true,
+                    1.0f, nullptr, tr("%", "Sample Shading percentage (e.g. 50%)"));
             }
+            return builder.BuildRow(setting, apply_funcs, View());
         }();
-
-        if (widget == nullptr) {
+        if (row == nullptr) {
             continue;
         }
-        if (!widget->Valid()) {
-            widget->deleteLater();
+        if (!row->Valid()) {
+            row->deleteLater();
             continue;
         }
-
-        hold.emplace(setting->Id(), widget);
-
 #ifdef __APPLE__
         if (setting->Id() == Settings::values.dyna_state.Id()) {
-            widget->setEnabled(false);
-            widget->setToolTip(tr("Extended Dynamic State is disabled on macOS due to MoltenVK "
-                                  "compatibility issues that cause black screens."));
+            row->setEnabled(false);
+            row->SetToolTipText(tr("Extended Dynamic State is disabled on macOS due to MoltenVK "
+                                   "compatibility issues that cause black screens."));
         }
 #endif
+        ext_built.emplace(setting->Id(), row);
+        ext_ids.push_back(setting->Id());
     }
 
-    for (const auto& [id, widget] : hold) {
-        layout.addWidget(widget);
+    const auto take_from = [](auto& map, u32 id,
+                              std::vector<ConfigurationShared::SettingRow*>& dest,
+                              const QString& group) {
+        const auto it = map.find(id);
+        if (it == map.end()) {
+            return static_cast<ConfigurationShared::SettingRow*>(nullptr);
+        }
+        auto* row = it->second;
+        row->SetSearchGroup(group);
+        dest.push_back(row);
+        map.erase(it);
+        return row;
+    };
+
+    const QString ext_group = tr("Vulkan Extensions");
+    const std::array ext_order{
+        Settings::values.dyna_state.Id(),
+        Settings::values.vertex_input_dynamic_state.Id(),
+        Settings::values.sample_shading.Id(),
+    };
+    for (const u32 id : ext_order) {
+        take_from(ext_built, id, extension_rows, ext_group);
+    }
+    for (const u32 id : ext_ids) {
+        take_from(ext_built, id, extension_rows, ext_group);
     }
 
-    auto& hacks = *ui->hacks_target->layout();
-    std::map<u32, QWidget*> hacks_hold{};
+    std::unordered_map<u32, ConfigurationShared::SettingRow*> hack_built;
+    std::vector<u32> hack_ids;
 
-    for (auto setting : Settings::values.linkage.by_category[Settings::Category::RendererHacks]) {
-        if (Settings::IsConfiguringGlobal() &&
-            ConfigureShaders::IsShaderSetting(setting->Id())) {
+    for (auto* setting :
+         Settings::values.linkage.by_category[Settings::Category::RendererHacks]) {
+        if (ConfigureShaders::IsShaderSetting(setting->Id())) {
             continue;
         }
-        auto* widget = builder.BuildWidget(setting, apply_funcs);
-
-        if (widget == nullptr) {
+        auto* row = builder.BuildRow(setting, apply_funcs, View());
+        if (row == nullptr) {
             continue;
         }
-
-        if (!widget->Valid()) {
-            widget->deleteLater();
+        if (!row->Valid()) {
+            row->deleteLater();
             continue;
         }
-
-        hacks_hold.emplace(setting->Id(), widget);
+        hack_built.emplace(setting->Id(), row);
+        hack_ids.push_back(setting->Id());
     }
 
-    for (const auto& [id, widget] : hacks_hold) {
-        hacks.addWidget(widget);
+    const QString unswizzle_group = tr("GPU Unswizzle");
+    unswizzle_enabled_row_ = take_from(hack_built, Settings::values.gpu_unswizzle_enabled.Id(),
+                                       unswizzle_rows, unswizzle_group);
+    unswizzle_sub_rows_[0] = take_from(hack_built, Settings::values.gpu_unswizzle_texture_size.Id(),
+                                       unswizzle_rows, unswizzle_group);
+    unswizzle_sub_rows_[1] = take_from(hack_built, Settings::values.gpu_unswizzle_stream_size.Id(),
+                                       unswizzle_rows, unswizzle_group);
+    unswizzle_sub_rows_[2] = take_from(hack_built, Settings::values.gpu_unswizzle_chunk_size.Id(),
+                                       unswizzle_rows, unswizzle_group);
+
+    if (unswizzle_enabled_row_ != nullptr) {
+        connect(unswizzle_enabled_row_, &ConfigurationShared::SettingRow::checkedChanged, this,
+                &ConfigureGraphicsExtensions::UpdateUnswizzleControls);
+        UpdateUnswizzleControls();
+    }
+
+    const QString hacks_group = tr("Hacks");
+    const std::array hack_order{
+        Settings::values.skip_cpu_inner_invalidation.Id(),
+        Settings::values.async_presentation.Id(),
+        Settings::values.fix_bloom_effects.Id(),
+    };
+    for (const u32 id : hack_order) {
+        take_from(hack_built, id, hack_rows, hacks_group);
+    }
+    for (const u32 id : hack_ids) {
+        take_from(hack_built, id, hack_rows, hacks_group);
+    }
+}
+
+void ConfigureGraphicsExtensions::UpdateUnswizzleControls() {
+    if (unswizzle_enabled_row_ == nullptr) {
+        return;
+    }
+    const bool enabled = unswizzle_enabled_row_->checked();
+    for (auto* row : unswizzle_sub_rows_) {
+        if (row != nullptr) {
+            row->setControlEnabled(enabled);
+        }
     }
 }
 
@@ -112,14 +178,14 @@ void ConfigureGraphicsExtensions::ApplyConfiguration() {
     }
 }
 
-void ConfigureGraphicsExtensions::changeEvent(QEvent* event) {
-    if (event->type() == QEvent::LanguageChange) {
-        RetranslateUI();
-    }
-
-    QWidget::changeEvent(event);
+QVariantList ConfigureGraphicsExtensions::extensionRows() const {
+    return ToVariantList(extension_rows);
 }
 
-void ConfigureGraphicsExtensions::RetranslateUI() {
-    ui->retranslateUi(this);
+QVariantList ConfigureGraphicsExtensions::unswizzleRows() const {
+    return ToVariantList(unswizzle_rows);
+}
+
+QVariantList ConfigureGraphicsExtensions::hackRows() const {
+    return ToVariantList(hack_rows);
 }

@@ -34,6 +34,9 @@ import sys
 import time
 import zlib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import switches
+
 KEY = re.compile(r"^[0-9a-f]{16}$")
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -72,7 +75,7 @@ def wait_frames(diag, count, timeout):
     start = frame(diag)
     while start is None:
         if time.time() > deadline:
-            sys.exit("no diag-state.json: is the emulator running with EDEN_NX2_DIAG_DIR?")
+            sys.exit("no diag-state.json: is the emulator running with --set EDEN_NX2_DIAG_DIR=<dir>?")
         time.sleep(0.25)
         start = frame(diag)
     while (frame(diag) or 0) < start + count:
@@ -210,7 +213,7 @@ def command_launch(args):
         environment["EDEN_NX2_HIDE_WINDOW"] = "1"
     if args.keys:
         environment["EDEN_NX2_KEY_SCRIPT"] = args.keys
-    for item in args.env or []:
+    for item in (args.env or []) + (args.set or []):
         name, _, value = item.partition("=")
         environment[name] = value
     for stale in os.listdir(args.diag_dir):
@@ -218,7 +221,8 @@ def command_launch(args):
             os.unlink(os.path.join(args.diag_dir, stale))
     binary = args.binary or os.path.join(REPO, "build", "bin", "eden-cli")
     log = open(os.path.join(args.diag_dir, "emulator.log"), "w")
-    command = [binary] + (["-c", args.config] if args.config else []) + ["-g", args.game]
+    environment, settings = switches.split(environment)
+    command = [binary] + settings + (["-c", args.config] if args.config else []) + ["-g", args.game]
     process = subprocess.Popen(command, env=environment, stdout=log,
                                stderr=subprocess.STDOUT, start_new_session=True, cwd=REPO)
     write_atomic(os.path.join(args.diag_dir, "emulator.pid"), str(process.pid))
@@ -383,10 +387,11 @@ def main():
     launch = commands.add_parser("launch", help="start eden-cli with the diagnostics enabled")
     launch.add_argument("--game", required=True)
     launch.add_argument("--dump-dir")
-    launch.add_argument("--tensor", action="store_true", help="set EDEN_NX2_TENSOR=1")
-    launch.add_argument("--hidden", action="store_true", help="set EDEN_NX2_HIDE_WINDOW=1")
+    launch.add_argument("--tensor", action="store_true", help="--set EDEN_NX2_TENSOR=1")
+    launch.add_argument("--hidden", action="store_true", help="--set EDEN_NX2_HIDE_WINDOW=1")
     launch.add_argument("--keys", help="EDEN_NX2_KEY_SCRIPT (\"seconds:code,...\" or \"@file\")")
-    launch.add_argument("--env", action="append", help="extra NAME=VALUE")
+    launch.add_argument("--env", action="append", help="extra environment NAME=VALUE")
+    launch.add_argument("--set", action="append", help="extra switch NAME=VALUE, passed as eden-cli --set")
     launch.add_argument("--max-seconds", type=int, default=900,
                         help="stop the emulator after this long (0: never)")
     launch.add_argument("--binary")

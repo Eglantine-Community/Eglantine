@@ -21,6 +21,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/vulkan_common/streamline.h"
 #include "video_core/vulkan_common/streamline_api.h"
 
@@ -56,7 +57,7 @@ State& GetState() {
 }
 
 int LogLevel() {
-    const char* const value = std::getenv("EDEN_NX2_DLSS_LOG");
+    const char* const value = Common::Switch::Get("EDEN_NX2_DLSS_LOG");
     return value ? std::atoi(value) : 0;
 }
 
@@ -82,7 +83,7 @@ void LogFromStreamline(sl::LogType type, const char* message) {
 
 std::vector<std::filesystem::path> SearchDirs() {
     std::vector<std::filesystem::path> dirs;
-    if (const char* const dir = std::getenv("EDEN_STREAMLINE_DIR"); dir && *dir) {
+    if (const char* const dir = Common::Switch::Get("EDEN_STREAMLINE_DIR"); dir && *dir) {
         dirs.emplace_back(dir);
     }
     dirs.push_back(UserFolder());

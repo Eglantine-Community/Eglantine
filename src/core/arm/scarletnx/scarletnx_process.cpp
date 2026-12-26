@@ -17,6 +17,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/arm/scarletnx/scarletnx_api.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
@@ -46,7 +47,7 @@ constexpr u64 CodeWindow(u64 pc) {
 }
 
 size_t ReadJitBudget() {
-    const auto budget = ParseScarletNxJitBudget(std::getenv("EDEN_SCARLETNX_JIT_BUDGET"));
+    const auto budget = ParseScarletNxJitBudget(Common::Switch::Get("EDEN_SCARLETNX_JIT_BUDGET"));
     if (!budget) {
         LOG_WARNING(Core_ARM, "Invalid EDEN_SCARLETNX_JIT_BUDGET (expected {}..{}); using {}",
                     ScarletNxDefaultJitBudget, ScarletNxMaxJitBudget, ScarletNxDefaultJitBudget);
@@ -532,7 +533,7 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
 
     m_recompiler = snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE);
     ASSERT(m_recompiler && "cannot create the recompiler");
-    const char* unit_cache = std::getenv("EDEN_SCARLETNX_UNIT_CACHE");
+    const char* unit_cache = Common::Switch::Get("EDEN_SCARLETNX_UNIT_CACHE");
     snx_recompiler_set_unit_cache(m_recompiler, unit_cache && std::string_view{unit_cache} == "1");
     snx_recompiler_set_jobs(m_recompiler, 2);
     snx_recompiler_set_hook_direct_calls(m_recompiler, 1);
@@ -544,15 +545,15 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
     constexpr bool inprocess_loader = true;
     constexpr bool file_backed_rx = false;
 #elif defined(__linux__) && defined(ARCHITECTURE_x86_64)
-    const char* loader = std::getenv("EDEN_SCARLETNX_INPROCESS_LOADER");
+    const char* loader = Common::Switch::Get("EDEN_SCARLETNX_INPROCESS_LOADER");
     const bool inprocess_loader = loader && std::string_view{loader} == "1";
     if (inprocess_loader) {
         snx_recompiler_set_inprocess_delta_loader(m_recompiler, 1);
-        const char* prune_helpers = std::getenv("EDEN_SCARLETNX_PRUNE_HELPERS");
+        const char* prune_helpers = Common::Switch::Get("EDEN_SCARLETNX_PRUNE_HELPERS");
         snx_recompiler_set_prune_rtlib(m_recompiler,
                                       !prune_helpers || std::string_view{prune_helpers} != "0");
     }
-    const char* backing = std::getenv("EDEN_SCARLETNX_FILE_RX");
+    const char* backing = Common::Switch::Get("EDEN_SCARLETNX_FILE_RX");
     const bool file_backed_rx = inprocess_loader && backing && std::string_view{backing} == "1";
     if (file_backed_rx) {
         snx_recompiler_set_file_backed_rx(m_recompiler, 1);
@@ -561,7 +562,7 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
     constexpr bool inprocess_loader = false;
     constexpr bool file_backed_rx = false;
 #endif
-    if (const char* value = std::getenv("EDEN_SCARLETNX_PROFILE");
+    if (const char* value = Common::Switch::Get("EDEN_SCARLETNX_PROFILE");
         value && std::string_view{value} == "1") {
         m_profile = std::make_unique<ScarletNxProfile>(m_compile_instruction_budget, inprocess_loader,
                                                        file_backed_rx);
@@ -589,33 +590,26 @@ ScarletNxProcess::~ScarletNxProcess() {
         snx_recompiled_free(module);
     }
     snx_recompiler_free(m_recompiler);
+    snx_arm_exec_free(m_exec32);
 }
 
-bool ScarletNxProcess::ShouldUse(System& system, const Kernel::KProcess& process) {
-    if (Settings::values.cpu_backend.GetValue() != Settings::CpuBackend::ScarletNx)
-        return false;
-    const auto fallback = [](std::string_view reason) {
-        LOG_WARNING(Core_ARM, "ScarletNX: {}; using Dynarmic", reason);
+bool ScarletNxProcess::CanRun(System& system, const Kernel::KProcess& process) {
+    const auto unsupported = [](std::string_view reason) {
+        LOG_CRITICAL(Core_ARM, "ScarletNX {}", reason);
         return false;
     };
     if (!process.IsApplication())
-        return false;
-    if (!process.Is64Bit())
-        return fallback("requires an AArch64 application");
-    if (!system.Kernel().IsMulticore())
-        return fallback("requires multicore");
-    if (system.DebuggerEnabled() || Settings::values.cpu_accuracy.GetValue() == Settings::CpuAccuracy::Debugging)
-        return fallback("does not support the debugger");
+        return unsupported("only runs the application process");
+    if (system.DebuggerEnabled())
+        LOG_WARNING(Core_ARM, "ScarletNX cannot single step or set breakpoints");
     const auto& buffer = system.DeviceMemory().buffer;
-    const bool fastmem = Settings::IsFastmemEnabled() && buffer.VirtualBasePointer() &&
-                         buffer.VirtualSize() == ArenaSize;
-    if (const auto reason =
-            MemoryModeFallback(fastmem, Settings::values.use_reactive_flushing.GetValue());
-        !reason.empty()) {
-        return fallback(reason);
-    }
+    if (!Settings::IsFastmemEnabled() || !buffer.VirtualBasePointer())
+        return unsupported("requires fastmem");
+    if (buffer.VirtualSize() < (process.Is64Bit() ? ArenaSize : u64{1} << 32))
+        return unsupported("requires a host arena covering the guest address space: "
+                           "39 bits for a 64-bit application, 32 bits for a 32-bit one");
     if (snx_recompiler_abi() != SNX_ABI || !snx_recompiler_has(SNX_RECOMPILER_FLAG_NATIVE))
-        return fallback("incompatible recompiler library");
+        return unsupported("was built against an incompatible recompiler library");
     return true;
 }
 
@@ -805,7 +799,30 @@ void ScarletNxProcess::Resolve(u64 pc) {
     }
 }
 
+SnxArmBlock ScarletNxProcess::FindBlock32(u32 pc, bool thumb) {
+    std::scoped_lock compile_lk{m_compile_mutex};
+    const auto range = GetCodeRange(pc & ~u32{3});
+    if (!range) {
+        return nullptr;
+    }
+    if (!m_exec32) {
+        char error[256];
+        m_exec32 = snx_arm_exec_new(error, sizeof(error));
+        if (!m_exec32) {
+            LOG_CRITICAL(Core_ARM, "ScarletNX has no A32 compiler: {}", error);
+            return nullptr;
+        }
+    }
+    const SnxArmExecRange code{range->addr, nullptr, range->size};
+    return snx_arm_exec_block(m_exec32, &code, 1, pc, thumb, m_arena);
+}
+
 void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
+    std::scoped_lock compile_lk{m_compile_mutex};
+    if (m_exec32) {
+        constexpr u64 MaxBlockBytes = 0x1000;
+        snx_arm_exec_forget(m_exec32, addr - std::min(addr, MaxBlockBytes), addr + size);
+    }
     std::scoped_lock lk{m_mutex};
     m_code_generation.fetch_add(1, std::memory_order_acq_rel);
     for (auto& [window, modules] : m_windows) {
@@ -833,6 +850,10 @@ void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
 }
 
 void ScarletNxProcess::ClearInstructionCache() {
+    std::scoped_lock compile_lk{m_compile_mutex};
+    if (m_exec32) {
+        snx_arm_exec_forget(m_exec32, 0, u64{1} << 32);
+    }
     std::scoped_lock lk{m_mutex};
     m_code_generation.fetch_add(1, std::memory_order_acq_rel);
     for (const auto& [window, modules] : m_windows) {

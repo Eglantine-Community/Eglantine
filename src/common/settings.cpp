@@ -24,6 +24,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/time_zone.h"
 
 #if defined(__linux__ ) && defined(ARCHITECTURE_arm64)
@@ -34,23 +35,25 @@ namespace Settings {
 
 template <>
 void Setting<CpuBackend, true>::LoadString(const std::string& input) {
-    if (input == ToString(CpuBackend::Dynarmic)) {
-        SetValue(CpuBackend::Dynarmic);
-        return;
-    }
 #ifdef HAS_NCE
     if (input == ToString(CpuBackend::Nce)) {
         SetValue(CpuBackend::Nce);
         return;
     }
 #endif
-#ifdef HAS_SCARLETNX
+#if defined(HAS_SCARLETNX) && !defined(__ANDROID__)
     if (input == ToString(CpuBackend::ScarletNx)) {
         SetValue(CpuBackend::ScarletNx);
         return;
     }
 #endif
     SetValue(GetDefault());
+}
+
+template <>
+void Setting<RendererBackend, true>::LoadString(const std::string& input) {
+    SetValue(input == ToString(RendererBackend::Null) ? RendererBackend::Null
+                                                      : RendererBackend::Vulkan);
 }
 
 #ifndef CANNOT_EXPLICITLY_INSTANTIATE
@@ -70,7 +73,6 @@ SWITCHABLE(AstcDecodeMode, true);
 SWITCHABLE(AstcRecompression, true);
 SWITCHABLE(AudioMode, true);
 SWITCHABLE(CpuBackend, true);
-SWITCHABLE(CpuAccuracy, true);
 SWITCHABLE(FullscreenMode, true);
 SWITCHABLE(GpuAccuracy, true);
 SWITCHABLE(Language, true);
@@ -99,21 +101,6 @@ SWITCHABLE(ConfirmStop, true);
 #endif
 
 Values values;
-
-u32 EffectiveJitCodeCacheSizeMiB(u32 configured_size_mib) {
-    if constexpr (!JitCodeCacheSizeConfigurable) {
-        return 128;
-    }
-
-    if (const char* env = std::getenv("EDEN_JIT_CODE_CACHE_MB"); env && *env != '\0') {
-        char* end = nullptr;
-        const unsigned long parsed = std::strtoul(env, &end, 10);
-        if (end != env && *end == '\0') {
-            return static_cast<u32>(std::clamp<u64>(parsed, JitCodeCacheMinMiB, JitCodeCacheMaxMiB));
-        }
-    }
-    return configured_size_mib;
-}
 
 std::string GetTimeZoneString(TimeZone time_zone) {
     const auto time_zone_index = static_cast<std::size_t>(time_zone);
@@ -149,6 +136,12 @@ void LogSettings() {
     LOG_INFO(Config, "Eden Configuration:");
     for (auto const& e : settings_list)
         LOG_INFO(Config, "{}", e);
+    if (const u16 knobs = values.debug_knobs.GetValue(); knobs != 0) {
+        LOG_WARNING(Config,
+                    "Debug knobs are set to {}. They change how games are emulated; set them to 0 "
+                    "unless a developer asked for this value",
+                    knobs);
+    }
 #define LOG_PATH(NAME) \
     LOG_INFO(Config, #NAME ": {}", Common::FS::PathToUTF8String(Common::FS::GetEdenPath(Common::FS::EdenPath::NAME)))
     LOG_PATH(CacheDir);
@@ -192,11 +185,11 @@ bool IsGPUFenceBehaviorAccurate() {
     return values.gpu_fence_behavior.GetValue() == GpuFenceBehavior::Accurate;
 }
 
+bool IsReactiveFlushingEnabled() {
+    return values.use_reactive_flushing.GetValue() && IsNceEnabled();
+}
+
 bool IsFastmemEnabled() {
-    if (values.cpu_accuracy.GetValue() == Settings::CpuAccuracy::Debugging)
-        return bool(values.cpuopt_fastmem);
-    else if (values.cpu_accuracy.GetValue() == CpuAccuracy::Unsafe)
-        return bool(values.cpuopt_unsafe_host_mmu);
 #if defined(__linux__) && defined(ARCHITECTURE_arm64)
     return getpagesize() == 4096;
 #elif !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32) && !defined(__linux__) && !defined(__FreeBSD__)
@@ -212,7 +205,7 @@ void SetNceEnabled(bool is_39bit) {
     const bool is_nce_selected = values.cpu_backend.GetValue() == CpuBackend::Nce;
     if (is_nce_selected && !IsFastmemEnabled()) {
         LOG_WARNING(Common, "Fastmem is required to natively execute code in a performant manner, "
-                            "falling back to Dynarmic");
+                            "cannot run natively");
     }
     if (is_nce_selected && !is_39bit) {
         LOG_WARNING(
@@ -261,12 +254,12 @@ NvnHleChoice ChooseNvnHle(const char* environment, GraphicsPath setting, bool sw
 }
 
 NvnHleChoice ResolveNvnHle() {
-    return ChooseNvnHle(std::getenv("EDEN_NX2_NVN_HLE"), values.graphics_path.GetValue(),
+    return ChooseNvnHle(Common::Switch::Get("EDEN_NX2_NVN_HLE"), values.graphics_path.GetValue(),
                         current_program_is_switch2);
 }
 
 bool EmulatedBindlessTable() {
-    const char* const environment = std::getenv("EDEN_NX2_BINDLESS_TABLE");
+    const char* const environment = Common::Switch::Get("EDEN_NX2_BINDLESS_TABLE");
     const bool enabled = environment == nullptr || environment[0] != '0';
     return enabled && current_program_is_switch2 && !ResolveNvnHle().hle;
 }
@@ -278,7 +271,7 @@ const char* NvnHleReasonText(NvnHleReason reason) {
     case NvnHleReason::EnvironmentOff:
         return "EDEN_NX2_NVN_HLE=0";
     case NvnHleReason::SettingHle:
-        return "Graphics path setting: VTX-HLE (NVN)";
+        return "Graphics path setting: NVN (VTX-HLE)";
     case NvnHleReason::SettingEmulated:
         return "Graphics path setting: Emulated GPU";
     case NvnHleReason::NotSwitch2:
@@ -318,71 +311,7 @@ float Volume() {
 }
 
 const char* TranslateCategory(Category category) {
-    switch (category) {
-    case Category::Android:
-        return "Android";
-    case Category::Audio:
-        return "Audio";
-    case Category::Core:
-        return "Core";
-    case Category::Cpu:
-    case Category::CpuDebug:
-    case Category::CpuUnsafe:
-        return "Cpu";
-    case Category::Overlay:
-        return "Overlay";
-    case Category::Renderer:
-    case Category::RendererAdvanced:
-    case Category::RendererHacks:
-    case Category::RendererDebug:
-    case Category::RendererExtensions:
-    case Category::RendererMemory:
-        return "Renderer";
-    case Category::System:
-    case Category::SystemAudio:
-        return "System";
-    case Category::DataStorage:
-        return "Data Storage";
-    case Category::Debugging:
-    case Category::DebuggingGraphics:
-        return "Debugging";
-    case Category::GpuDriver:
-        return "GpuDriver";
-    case Category::LibraryApplet:
-        return "LibraryApplet";
-    case Category::Miscellaneous:
-        return "Miscellaneous";
-    case Category::Network:
-        return "Network";
-    case Category::WebService:
-        return "WebService";
-    case Category::AddOns:
-        return "DisabledAddOns";
-    case Category::Controls:
-        return "Controls";
-    case Category::Ui:
-    case Category::UiGeneral:
-        return "UI";
-    case Category::UiAudio:
-        return "UiAudio";
-    case Category::UiLayout:
-        return "UILayout";
-    case Category::UiGameList:
-        return "UIGameList";
-    case Category::Screenshots:
-        return "Screenshots";
-    case Category::Shortcuts:
-        return "Shortcuts";
-    case Category::Multiplayer:
-        return "Multiplayer";
-    case Category::Services:
-        return "Services";
-    case Category::Paths:
-        return "Paths";
-    case Category::MaxEnum:
-        break;
-    }
-    return "Miscellaneous";
+#include "common/settings_sections.inc"
 }
 
 void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info) {
@@ -618,18 +547,6 @@ void ToggleSlowMode() {
         SetSpeedMode(SpeedMode::Slow);
     else
         SetSpeedMode(SpeedMode::Standard);
-}
-
-bool IsOpenGL() {
-    const auto backend = Settings::values.renderer_backend.GetValue();
-    switch (backend) {
-    case RendererBackend::OpenGL_GLSL:
-    case RendererBackend::OpenGL_GLASM:
-    case RendererBackend::OpenGL_SPIRV:
-        return true;
-    default:
-        return false;
-    }
 }
 
 }

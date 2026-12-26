@@ -295,7 +295,7 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
     CHECK(snx_recompiled_function(module.get(), Entry) == nullptr);
 }
 
-TEST_CASE("ScarletNX matches Dynarmic's PAuth hints and authenticated returns", "[scarletnx][pauth]") {
+TEST_CASE("ScarletNX matches PAuth hints and authenticated returns", "[scarletnx][pauth]") {
     constexpr u64 Entry = 0x10000;
     constexpr u64 Return = Entry + 0x200;
     constexpr u32 UndefinedWord = 0x00001234;
@@ -451,7 +451,7 @@ TEST_CASE("ScarletNX keeps valid register PAuth operations as identities", "[sca
     expect_undefined(SNX_RECOMPILER_A64_MAX, 0xdac143de);
 }
 
-TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pauth]") {
+TEST_CASE("ScarletNX PACGA matches the identity model", "[scarletnx][pauth]") {
     constexpr u64 Entry = 0x10000;
     constexpr u64 Return = Entry + 0x200;
     constexpr u64 Pointer = 0xfedcba9876543210;
@@ -869,13 +869,6 @@ TEST_CASE("ScarletNX links direct calls within a batch and retires a changed cal
     CHECK(snx_lookup(&cpu, callee) == snx_recompiled_function(other.get(), callee));
 }
 
-TEST_CASE("ScarletNX requires fastmem without reactive flushing", "[scarletnx][cpu-backend]") {
-    using Core::ScarletNxProcess;
-    CHECK(ScarletNxProcess::MemoryModeFallback(false, false) == "requires fastmem");
-    CHECK(ScarletNxProcess::MemoryModeFallback(false, true) == "requires fastmem");
-    CHECK(ScarletNxProcess::MemoryModeFallback(true, true) == "requires Reactive Flushing disabled");
-    CHECK(ScarletNxProcess::MemoryModeFallback(true, false).empty());
-}
 
 TEST_CASE("ScarletNX accepts only bounded decimal JIT budgets", "[scarletnx][jit-budget]") {
     using Core::ParseScarletNxJitBudget;

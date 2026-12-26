@@ -23,17 +23,16 @@
 #include "common/game_presets.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
-#include "core/det_mode.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "core/gpu_dirty_memory_manager.h"
-#include "core/hle/service/nvdrv/nvdata.h"
+#include "core/hle/service/nvdrv_types.h"
 #include "core/perf_stats.h"
 #include "video_core/cdma_pusher.h"
-#include "video_core/control/channel_state.h"
-#include "video_core/control/scheduler.h"
+#include "video_core/control.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/engines/kepler_compute.h"
@@ -160,9 +159,13 @@ struct GPU::Impl {
         writes.clear();
         std::function<void(PAddr, size_t)> callback_writes(
             [&writes](PAddr address, size_t size) { writes.emplace_back(address, size); });
+        std::scoped_lock gather_lock{gather_mutex};
         system.GatherGPUDirtyMemory(callback_writes);
         if (!writes.empty()) {
             renderer->ReadRasterizer()->OnCacheInvalidations(writes);
+        }
+        for (auto& manager : system.GetGPUDirtyMemoryManager()) {
+            manager.ClearGathered();
         }
     }
 
@@ -170,6 +173,26 @@ struct GPU::Impl {
         for (auto& manager : system.GetGPUDirtyMemoryManager()) {
             manager.ForEachPending(callback);
         }
+    }
+
+    void BeginPendingCpuWriteReadback(DAddr address) {
+        for (auto& manager : system.GetGPUDirtyMemoryManager()) {
+            manager.BeginReadback(address);
+        }
+    }
+
+    void EndPendingCpuWriteReadback() {
+        for (auto& manager : system.GetGPUDirtyMemoryManager()) {
+            manager.EndReadback();
+        }
+    }
+
+    u64 PendingCpuWriteGeneration() {
+        u64 generation = 0;
+        for (auto& manager : system.GetGPUDirtyMemoryManager()) {
+            generation += manager.Generation();
+        }
+        return generation;
     }
 
     void OnCommandListEnd() {
@@ -197,7 +220,6 @@ struct GPU::Impl {
     }
 
     bool WaitForSyncOperation(const u64 fence) {
-        Core::Det::GpuWaitPoint(system, "sync-operation");
         std::unique_lock lck{sync_request_mutex};
         sync_request_cv.wait(lck, [this, fence] {
             return CurrentSyncRequestFence() >= fence || sync_requests_cancelled;
@@ -261,7 +283,7 @@ struct GPU::Impl {
 
     void Start() {
         Settings::UpdateGPUAccuracy();
-        gpu_thread.StartThread(*renderer, renderer->Context(), scheduler,
+        gpu_thread.StartThread(*renderer, scheduler,
                                [this] { CancelSyncOperations(); });
     }
 
@@ -273,21 +295,7 @@ struct GPU::Impl {
         sync_cv.notify_all();
     }
 
-    void ObtainContext() {
-        if (!cpu_context) {
-            cpu_context = renderer->GetRenderWindow().CreateSharedContext();
-        }
-        cpu_context->MakeCurrent();
-    }
-
-    void ReleaseContext() {
-        cpu_context->DoneCurrent();
-    }
-
     std::chrono::nanoseconds VideoClockNow() const {
-        if (Core::Det::ModeActive()) {
-            return system.CoreTiming().GetGlobalTimeNs();
-        }
         return std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch());
     }
@@ -359,7 +367,7 @@ struct GPU::Impl {
                      reads.load(std::memory_order_relaxed));
         }
         static const bool readback_stats = [] {
-            const char* value = std::getenv("EDEN_NX2_READBACK_STATS");
+            const char* value = Common::Switch::Get("EDEN_NX2_READBACK_STATS");
             return value && value[0] == '1';
         }();
         using Clock = std::chrono::steady_clock;
@@ -525,10 +533,9 @@ struct GPU::Impl {
 
     const bool is_async;
 
-    std::unique_ptr<Core::Frontend::GraphicsContext> cpu_context;
-
     Tegra::Control::Scheduler scheduler;
     std::mutex channel_mutex;
+    std::mutex gather_mutex;
     ::Common::unordered_map<s32, std::shared_ptr<Tegra::Control::ChannelState>> channels;
     std::vector<std::shared_ptr<Control::ChannelState>> retired_channels;
     Tegra::Control::ChannelState* current_channel{};
@@ -588,6 +595,18 @@ void GPU::InvalidateGPUCache() {
 
 void GPU::ForEachPendingCpuWrite(const std::function<void(DAddr, size_t)>& callback) {
     impl->ForEachPendingCpuWrite(callback);
+}
+
+void GPU::BeginPendingCpuWriteReadback(DAddr address) {
+    impl->BeginPendingCpuWriteReadback(address);
+}
+
+void GPU::EndPendingCpuWriteReadback() {
+    impl->EndPendingCpuWriteReadback();
+}
+
+u64 GPU::PendingCpuWriteGeneration() {
+    return impl->PendingCpuWriteGeneration();
 }
 
 void GPU::OnCommandListEnd() {
@@ -723,14 +742,6 @@ void GPU::NotifyShutdown() {
 
 void GPU::WaitForIdle() {
     impl->WaitForIdle();
-}
-
-void GPU::ObtainContext() {
-    impl->ObtainContext();
-}
-
-void GPU::ReleaseContext() {
-    impl->ReleaseContext();
 }
 
 void GPU::PushGPUEntries(s32 channel, Tegra::CommandList&& entries) {

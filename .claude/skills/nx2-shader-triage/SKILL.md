@@ -35,7 +35,7 @@ same on every GPU.
   before blaming the current code.
 - **HMMA (0x23c) "set EDEN_NX2_TENSOR to emulate" is opt-in, not a gap.** Unset, the program is
   rejected and `KeplerCompute` draws a plain-upscale stand-in (only Donkey Kong Bananza emulates by
-  default). `EDEN_NX2_TENSOR=1` forces the FFMA emulation for every title, which changes the
+  default). `--set EDEN_NX2_TENSOR=1` forces the FFMA emulation for every title, which changes the
   image. Don't add it to a run command "to see more rejections" without saying it alters the
   output. For a colour cast or tint, A/B three ways before anything else: TENSOR unset,
   `=1`, `=stub` (every HMMA returns C). A tint that stays with `stub` isn't the HMMA emulation.
@@ -44,9 +44,11 @@ tools/nx2/catalog.py find <key or hash>`): programs others already identified (t
   culling computes) with how they were found. Add every program you identify (`catalog.py add`, or
   the shader lab's Catalogue box), and before committing run `catalog.py status` / `merge` as
   AGENTS.md says.
-- **A running Qt build with `EDEN_NX2_DEBUG_SERVER` answers live** (`tools/nx2/debug_mcp.py --call`:
+- **A running Qt build with the debug server (Qt setting Start Debug Session Automatically or `EDEN_NX2_DEBUG_SERVER`) answers live** (`tools/nx2/debug_mcp.py --call`:
   screenshot, `reject_shaders`, `capture_frame`, `read_memory`, `input_sequence`;
-  `docs/nx2/debug-mcp.mdx`). Use it before asking for a relaunch, and restore every reject.
+  `docs/nx2/debug-mcp.mdx`). The Qt setting starts the server at game boot; check the port/log
+  before saying it is unavailable. Use it before asking for a relaunch, prefer live switches over
+  a restart, and restore every reject.
 - **Visual bugs (tint, missing effect): drive the game yourself** with `lab_ctl.py` (hidden
   `eden-cli`, scripted keys, capture plus RGB stats), not by asking the user for runs. Load
   `nx2-lab-automation` for the run mechanics; the investigation procedure is in
@@ -84,7 +86,7 @@ program-level context (uniform-bank use, call linkage) can differ.
 ### 3. Dump run (when the log is exhausted)
 
 ```bash
-EDEN_NX2_SHADER_DUMP=<existing plain dir> EDEN_NX2_TENSOR=1 <repo>/build/bin/eglantine
+<repo>/build/bin/eglantine --set "EDEN_NX2_SHADER_DUMP=<existing plain dir>" --set EDEN_NX2_TENSOR=1
 ```
 
 Writes `<key>-gfx-<addr>.bin` / `-cs-` (16 bytes per instruction, no header), rejected programs

@@ -45,9 +45,11 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/nx2_sampler.h"
+#include "common/param_package.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
 #include "common/string_util.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
@@ -56,12 +58,14 @@
 #include "core/file_sys/nup_writer.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/vfs/vfs_real.h"
-#include "core/hle/service/am/applet_manager.h"
-#include "core/hle/service/filesystem/filesystem.h"
+#include "core/hle/service/am.h"
+#include "core/hle/service/filesystem_types.h"
 #include "core/loader/loader.h"
 #include "core/savestate/kernel_state.h"
 #include "core/savestate/savestate.h"
 #include "frontend_common/config.h"
+#include "hid_core/frontend/emulated_controller.h"
+#include "hid_core/hid_core.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
 #include "network/network.h"
@@ -71,9 +75,6 @@
 #include "video_core/renderer_base.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #include "yuzu_cmd/emu_window/emu_window_sdl3.h"
-#ifdef HAS_OPENGL
-#include "yuzu_cmd/emu_window/emu_window_sdl3_gl.h"
-#endif
 #include "yuzu_cmd/emu_window/emu_window_sdl3_null.h"
 #include "yuzu_cmd/emu_window/emu_window_sdl3_vk.h"
 #ifdef YUZU_ENABLE_MCP
@@ -113,7 +114,7 @@ static void PrintCodeAddress(const char* label, const void* address) {
 
 static LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* exception) {
     static std::atomic<bool> written{};
-    const char* directory = std::getenv("EDEN_NX2_CRASH_DUMP");
+    const char* directory = Common::Switch::Get("EDEN_NX2_CRASH_DUMP");
     if (directory == nullptr || written.exchange(true)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
@@ -268,6 +269,7 @@ struct SdlState {
 
 constexpr int kRestartExitCode = 75;
 static std::atomic_bool restart_requested{false};
+static std::atomic_bool guest_exit_requested{false};
 static std::atomic_bool savestate_apply_failed{false};
 
 struct RestartHandoff {
@@ -596,13 +598,16 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
+static void InstallSyncKeyScriptIfEnabled(Core::System& system);
+
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
 #endif
-    Nx2Sampler::StartFromEnvironment();
-    SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "240");
-    SdlState* state = new SdlState();
+    if (!Common::Switch::ApplyArguments(argc, argv)) {
+        return SDL_APP_FAILURE;
+    }
+    SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "1000");    SdlState* state = new SdlState();
     *appstate = state;
 
 #ifdef _WIN32
@@ -643,6 +648,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #endif
     SdlConfig config{lp.config_path};
     FollowMovedLegacyPaths(config);
+    Nx2Sampler::StartFromSwitches();
     Common::ConfigureDriverShaderCache(Settings::values.private_driver_shader_cache.GetValue(),
                                        Settings::values.driver_shader_cache_size.GetValue());
     Common::CreateDriverShaderCacheFolder();
@@ -682,13 +688,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     state->system.ApplySettings();
 
     switch (Settings::values.renderer_backend.GetValue()) {
-#ifdef HAS_OPENGL
-    case Settings::RendererBackend::OpenGL_GLSL:
-    case Settings::RendererBackend::OpenGL_GLASM:
-    case Settings::RendererBackend::OpenGL_SPIRV:
-        state->emu_window = std::make_unique<EmuWindow_SDL3_GL>(&state->input_subsystem, state->system, lp.fullscreen);
-        break;
-#endif
     case Settings::RendererBackend::Vulkan:
         state->emu_window = std::make_unique<EmuWindow_SDL3_VK>(&state->input_subsystem, state->system, lp.fullscreen);
         break;
@@ -730,7 +729,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         LOG_INFO(Frontend, "Restarted by the game: program index {}, {} user channel entries",
                  handoff->program_index, state->system.GetUserChannel().size());
     }
-    if (const char* load_state = std::getenv("EDEN_NX2_SAVESTATE_LOAD"); restarted &&
+    if (const char* load_state = Common::Switch::Get("EDEN_NX2_SAVESTATE_LOAD"); restarted &&
         load_state != nullptr && load_state[0] != '\0') {
         LOG_INFO(Frontend, "Restarted by the game: EDEN_NX2_SAVESTATE_LOAD applied to the first "
                            "launch only and is ignored");
@@ -807,7 +806,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
     }
 
-    state->system.RegisterExitCallback([] {});
+    state->system.RegisterExitCallback([] { guest_exit_requested = true; });
 
     state->system.RegisterExecuteProgramCallback([system = &state->system](std::size_t program_index) {
         RestartHandoff handoff{
@@ -842,16 +841,14 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 
         state->system.Pause();
         state->system.GPU().WaitForIdle();
-        state->system.GPU().ObtainContext();
-
         state->system.Renderer().ReadRasterizer()->LoadDiskResources(
             changed_program_id, std::stop_token{},
             [](VideoCore::LoadCallbackStage, size_t, size_t) {});
 
-        state->system.GPU().ReleaseContext();
         state->system.Run();
     });
 
+    InstallSyncKeyScriptIfEnabled(state->system);
     void(state->system.Run());
     if (state->system.DebuggerEnabled())
         state->system.InitializeDebugger();
@@ -859,6 +856,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #ifdef YUZU_ENABLE_MCP
     if (lp.mcp_enable) {
         Mcp::ServerConfig mcp_config;
+        mcp_config.bind_address =
+            lp.mcp_address.value_or(Settings::values.mcp_address.GetValue());
         mcp_config.port = lp.mcp_port.value_or(Settings::values.mcp_port.GetValue());
         mcp_config.allow_writes = lp.mcp_allow_writes || Settings::values.mcp_allow_writes.GetValue();
         mcp_config.bearer_token = Settings::values.mcp_token.GetValue();
@@ -877,7 +876,7 @@ double Nx2KeyClockSeconds();
 
 static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
     static const std::filesystem::path file = [] {
-        const char* dir = std::getenv("EDEN_NX2_DIAG_DIR");
+        const char* dir = Common::Switch::Get("EDEN_NX2_DIAG_DIR");
         return dir && *dir ? std::filesystem::path{dir} / "keys.txt" : std::filesystem::path{};
     }();
     if (file.empty()) {
@@ -933,12 +932,147 @@ static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::Syst
     std::filesystem::remove(taken, error);
 }
 
-static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
-    struct KeyEvent {
-        double seconds;
-        u64 frame;
-        int code;
+struct KeyEvent {
+    double seconds;
+    u64 frame;
+    int code;
+    bool framed;
+};
+
+struct SyncKeyMap {
+    std::vector<std::pair<int, Core::HID::NpadButton>> buttons;
+    std::array<std::array<int, 4>, 2> sticks{};
+    std::array<int, 2> modifiers{};
+    std::array<float, 2> modifier_scales{1.0f, 1.0f};
+};
+
+static int KeyboardCode(const Common::ParamPackage& param) {
+    if (param.Get("engine", std::string{}) != "keyboard") {
+        return 0;
+    }
+    const int code = param.Get("code", 0);
+    if (param.Get("toggle", 0) != 0 || param.Get("turbo", 0) != 0 ||
+        param.Get("inverted", 0) != 0) {
+        LOG_WARNING(Frontend,
+                    "Key script: key {} is bound with toggle, turbo or inverted; synced key "
+                    "scripts treat it as a plain hold",
+                    code);
+    }
+    return code;
+}
+
+static SyncKeyMap LoadSyncKeyMap() {
+    using Core::HID::NpadButton;
+    static constexpr std::array<NpadButton, 16> native_to_npad{
+        NpadButton::A,      NpadButton::B,      NpadButton::X,    NpadButton::Y,
+        NpadButton::StickL, NpadButton::StickR, NpadButton::L,    NpadButton::R,
+        NpadButton::ZL,     NpadButton::ZR,     NpadButton::Plus, NpadButton::Minus,
+        NpadButton::Left,   NpadButton::Up,     NpadButton::Right, NpadButton::Down,
     };
+    const auto& player = Settings::values.players.GetValue()[0];
+    SyncKeyMap map;
+    for (size_t i = 0; i < native_to_npad.size(); ++i) {
+        if (const int code = KeyboardCode(Common::ParamPackage{player.buttons[i]}); code != 0) {
+            map.buttons.emplace_back(code, native_to_npad[i]);
+        }
+    }
+    for (size_t s = 0; s < map.sticks.size(); ++s) {
+        const Common::ParamPackage analog{player.analogs[s]};
+        if (analog.Get("engine", std::string{}) != "analog_from_button") {
+            continue;
+        }
+        const std::array<const char*, 4> directions{"up", "down", "left", "right"};
+        for (size_t d = 0; d < directions.size(); ++d) {
+            map.sticks[s][d] =
+                KeyboardCode(Common::ParamPackage{analog.Get(directions[d], std::string{})});
+        }
+        map.modifiers[s] = KeyboardCode(Common::ParamPackage{analog.Get("modifier", std::string{})});
+        map.modifier_scales[s] = analog.Get("modifier_scale", 0.5f);
+    }
+    return map;
+}
+
+static Core::HID::InjectedInput KeyStateInput(const std::vector<int>& held,
+                                              const SyncKeyMap& map) {
+    const auto is_held = [&](int code) {
+        return code != 0 && std::ranges::find(held, code) != held.end();
+    };
+    Core::HID::InjectedInput input{};
+    for (const auto& [code, button] : map.buttons) {
+        if (is_held(code)) {
+            input.buttons |= button;
+        }
+    }
+    const auto stick = [&](size_t index) -> std::optional<Core::HID::AnalogStickState> {
+        const auto& keys = map.sticks[index];
+        const float amplitude =
+            is_held(map.modifiers[index]) ? map.modifier_scales[index] : 1.0f;
+        bool u = is_held(keys[0]);
+        bool d = is_held(keys[1]);
+        bool l = is_held(keys[2]);
+        bool r = is_held(keys[3]);
+        if (r && l) {
+            r = l = false;
+        }
+        if (u && d) {
+            u = d = false;
+        }
+        const float x = static_cast<float>(r) - static_cast<float>(l);
+        const float y = static_cast<float>(u) - static_cast<float>(d);
+        if (x == 0.0f && y == 0.0f) {
+            return std::nullopt;
+        }
+        const float angle = std::atan2(y, x);
+        return Core::HID::AnalogStickState{
+            .x = static_cast<s32>(
+                std::lround(std::cos(angle) * amplitude * Core::HID::HID_JOYSTICK_MAX)),
+            .y = static_cast<s32>(
+                std::lround(std::sin(angle) * amplitude * Core::HID::HID_JOYSTICK_MAX)),
+        };
+    };
+    input.left = stick(0);
+    input.right = stick(1);
+    return input;
+}
+
+static void InstallSyncKeyScript(const std::vector<KeyEvent>& script, Core::System& system) {
+    auto timeline = std::make_shared<std::vector<std::pair<u64, Core::HID::InjectedInput>>>();
+    const SyncKeyMap map = LoadSyncKeyMap();
+    std::vector<KeyEvent> events;
+    std::ranges::copy_if(script, std::back_inserter(events),
+                         [](const KeyEvent& e) { return e.framed; });
+    std::ranges::stable_sort(events, {}, &KeyEvent::frame);
+    std::vector<int> held;
+    for (size_t i = 0; i < events.size();) {
+        const u64 frame = events[i].frame;
+        for (; i < events.size() && events[i].frame == frame; ++i) {
+            const int code = events[i].code;
+            std::erase(held, code < 0 ? -code : code);
+            if (code > 0) {
+                held.push_back(code);
+            }
+        }
+        timeline->emplace_back(frame, KeyStateInput(held, map));
+    }
+    const auto injector = [timeline]() -> std::optional<Core::HID::InjectedInput> {
+        const u64 now = Core::g_nx2_present_count.load(std::memory_order_relaxed);
+        const auto after = std::ranges::upper_bound(
+            *timeline, now, {}, &std::pair<u64, Core::HID::InjectedInput>::first);
+        if (after == timeline->begin()) {
+            return std::nullopt;
+        }
+        return std::prev(after)->second;
+    };
+    auto& hid = system.HIDCore();
+    hid.GetEmulatedController(Core::HID::NpadIdType::Player1)->SetInputInjector(injector);
+    hid.GetEmulatedController(Core::HID::NpadIdType::Handheld)->SetInputInjector(injector);
+    LOG_INFO(Frontend,
+             "Key script: {} frame events on {} frames go through the npad injector, read at "
+             "guest time",
+             events.size(), timeline->size());
+}
+
+static const std::vector<KeyEvent>& KeyScript() {
     static const std::vector<KeyEvent> script = [] {
         std::vector<KeyEvent> events;
         const auto parse_event = [](const std::string& when,
@@ -950,8 +1084,10 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
                 return std::nullopt;
             }
 
-            KeyEvent event{.seconds = 0.0, .frame = 0, .code = static_cast<int>(code)};
+            KeyEvent event{
+                .seconds = 0.0, .frame = 0, .code = static_cast<int>(code), .framed = false};
             if (when.starts_with('f')) {
+                event.framed = true;
                 const auto digits = when.find_first_not_of(" \t\r\n\v\f", 1);
                 if (digits == std::string::npos || when[digits] == '-' ||
                     Common::ParseNumberPrefix(when.c_str() + digits, event.frame, std::strtoull,
@@ -965,7 +1101,7 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
             }
             return event;
         };
-        if (const char* text = std::getenv("EDEN_NX2_KEY_SCRIPT")) {
+        if (const char* text = Common::Switch::Get("EDEN_NX2_KEY_SCRIPT")) {
             std::string list{text};
             if (!list.empty() && list[0] == '@') {
                 std::ifstream file{list.substr(1)};
@@ -989,11 +1125,37 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
         }
         return events;
     }();
+    return script;
+}
+
+static bool KeySyncEnabled() {
+    static const bool sync = [] {
+        const char* value = Common::Switch::Get("EDEN_NX2_KEY_SYNC");
+        return value != nullptr && *value != '\0' && std::string_view{value} != "0";
+    }();
+    return sync;
+}
+
+static void InstallSyncKeyScriptIfEnabled(Core::System& system) {
+    static bool installed = false;
+    if (KeySyncEnabled() && !installed) {
+        installed = true;
+        InstallSyncKeyScript(KeyScript(), system);
+    }
+}
+
+static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
+    const std::vector<KeyEvent>& script = KeyScript();
+    const bool sync = KeySyncEnabled();
     static size_t next = 0;
     const double elapsed = Nx2KeyClockSeconds();
     const u64 frame = Core::g_nx2_present_count.load();
-    while (next < script.size() && (script[next].frame != 0 ? script[next].frame <= frame
-                                                            : script[next].seconds <= elapsed)) {
+    while (next < script.size() && (script[next].framed ? script[next].frame <= frame
+                                                        : script[next].seconds <= elapsed)) {
+        if (sync && script[next].framed) {
+            ++next;
+            continue;
+        }
         const int code = script[next].code;
         LOG_INFO(Frontend, "Key script: {} key {} at {:.1f} s (frame {})",
                  code < 0 ? "release" : "press", code < 0 ? -code : code, elapsed, frame);
@@ -1023,7 +1185,7 @@ struct SaveStateRewindPlan {
 
 static const std::optional<SaveStateRewindPlan>& GetSaveStateRewindPlan() {
     static const auto plan = []() -> std::optional<SaveStateRewindPlan> {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_REWIND");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAVESTATE_REWIND");
         if (value == nullptr || value[0] == '\0') {
             return std::nullopt;
         }
@@ -1048,7 +1210,7 @@ static const std::optional<SaveStateRewindPlan>& GetSaveStateRewindPlan() {
 
 static u64 GetSaveStateRetryEvery() {
     static const u64 retry_every = []() -> u64 {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_RETRY");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAVESTATE_RETRY");
         if (value == nullptr || value[0] == '\0') {
             return 0;
         }
@@ -1125,7 +1287,7 @@ static void RunThreadDump(Core::System& system) {
     static const auto start = std::chrono::steady_clock::now();
     static std::vector<double> times = [] {
         std::vector<double> out;
-        if (const char* value = std::getenv("EDEN_NX2_SS_THREAD_DUMP")) {
+        if (const char* value = Common::Switch::Get("EDEN_NX2_SS_THREAD_DUMP")) {
             std::string text{value};
             size_t pos = 0;
             while (pos < text.size()) {
@@ -1187,7 +1349,7 @@ static void RunSaveStateTest(Core::System& system) {
     }
     static bool done = false;
     static const auto request = []() -> std::optional<std::pair<u64, std::string>> {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_TEST");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAVESTATE_TEST");
         if (value == nullptr || value[0] == '\0') {
             return std::nullopt;
         }
@@ -1271,7 +1433,7 @@ extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     if (savestate_apply_failed) {
         return SDL_APP_FAILURE;
     }
-    if (restart_requested) {
+    if (restart_requested || guest_exit_requested) {
         return SDL_APP_SUCCESS;
     }
     return state->emu_window && state->emu_window->IsOpen() ? SDL_APP_CONTINUE : SDL_APP_SUCCESS;

@@ -4,92 +4,105 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "yuzu/configuration/configure_frame_generation.h"
+
+#include <algorithm>
 #include <array>
-#include <map>
-#include <QCheckBox>
-#include <QFrame>
-#include <QGroupBox>
-#include <QLabel>
-#include <QScrollArea>
-#include <QVBoxLayout>
+#include <utility>
+
+#include <QQuickWidget>
+#include <QUrl>
+#include <QVariant>
+
 #include "common/settings.h"
 #include "core/core.h"
-#include "yuzu/configuration/configure_frame_generation.h"
+#include "yuzu/configuration/setting_row.h"
 #include "yuzu/configuration/shared_widget.h"
 
 namespace {
 
-std::array<u32, 6> DependentSettings() {
-    return {Settings::values.frame_gen_type.Id(),         Settings::values.frame_gen_multiplier.Id(),
-            Settings::values.frame_gen_target_rate.Id(),  Settings::values.frame_gen_flow_scale_auto.Id(),
-            Settings::values.frame_gen_flow_scale.Id(),   Settings::values.frame_gen_queue_target.Id()};
+std::array<u32, 7> DependentSettings() {
+    return {Settings::values.frame_gen_type.Id(),
+            Settings::values.frame_gen_multiplier.Id(),
+            Settings::values.frame_gen_target_rate.Id(),
+            Settings::values.frame_gen_flow_scale_auto.Id(),
+            Settings::values.frame_gen_flow_scale.Id(),
+            Settings::values.frame_gen_queue_target.Id(),
+            Settings::values.frame_gen_dump_flow.Id()};
 }
 
 }
 
 ConfigureFrameGeneration::ConfigureFrameGeneration(
-    const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group_,
+    const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
     const ConfigurationShared::Builder& builder, QWidget* parent)
-    : Tab(group_, parent), system{system_} {
+    : QmlTab(std::move(group), parent), system{system_} {
     setAccessibleName(tr("Frame Generation"));
 
-    auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-    auto* scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    outer->addWidget(scroll);
-
-    auto* content = new QWidget;
-    auto* layout = new QVBoxLayout(content);
-    scroll->setWidget(content);
-
-    auto* box = new QGroupBox(tr("Frame Generation"), content);
-    auto* box_layout = new QVBoxLayout(box);
-    auto* description = new QLabel(
-        tr("Inserts generated frames between the frames a game renders, for smoother motion at "
-           "the cost of some latency and artifacts around fast-moving edges."),
-        box);
-    description->setWordWrap(true);
-    box_layout->addWidget(description);
-    layout->addWidget(box);
-    layout->addStretch(1);
-
-    std::map<u32, ConfigurationShared::Widget*> widgets;
     for (auto* setting : Settings::values.linkage.by_category[Settings::Category::Renderer]) {
         if (!IsFrameGenerationSetting(setting->Id())) {
             continue;
         }
-        auto* widget = builder.BuildWidget(setting, apply_funcs);
-        if (widget == nullptr) {
+        auto* row = builder.BuildRow(setting, apply_funcs, View());
+        if (row == nullptr) {
             continue;
         }
-        if (!widget->Valid()) {
-            widget->deleteLater();
+        if (!row->Valid()) {
+            row->deleteLater();
             continue;
         }
-        widgets.emplace(setting->Id(), widget);
+        row->SetSearchGroup(tr("Frame Generation"));
+        row_list.push_back(row);
     }
-    for (const auto& [id, widget] : widgets) {
-        box_layout->addWidget(widget);
-    }
+    std::sort(row_list.begin(), row_list.end(),
+              [](ConfigurationShared::SettingRow* lhs, ConfigurationShared::SettingRow* rhs) {
+                  return lhs->Setting()->Id() < rhs->Setting()->Id();
+              });
 
-    if (const auto it = widgets.find(Settings::values.frame_gen.Id());
-        it != widgets.end() && it->second->checkbox != nullptr) {
-        QCheckBox* enabled = it->second->checkbox;
-        for (const u32 id : DependentSettings()) {
-            if (const auto dep = widgets.find(id); dep != widgets.end()) {
-                dep->second->setVisible(enabled->isChecked());
-                connect(enabled, &QCheckBox::toggled, dep->second, &QWidget::setVisible);
+    ConfigurationShared::SettingRow* enabled = nullptr;
+    ConfigurationShared::SettingRow* auto_flow = nullptr;
+    ConfigurationShared::SettingRow* flow_scale = nullptr;
+    for (auto* row : row_list) {
+        const u32 id = row->Setting()->Id();
+        if (id == Settings::values.frame_gen.Id()) {
+            enabled = row;
+        } else if (id == Settings::values.frame_gen_flow_scale_auto.Id()) {
+            auto_flow = row;
+        } else if (id == Settings::values.frame_gen_flow_scale.Id()) {
+            flow_scale = row;
+        }
+    }
+    const auto update_dependents = [this, enabled, auto_flow, flow_scale]() {
+        const bool active = enabled != nullptr && enabled->checked();
+        for (u32 id : DependentSettings()) {
+            for (auto* row : row_list) {
+                if (row->Setting()->Id() == id) {
+                    row->setVisible(active);
+                }
             }
         }
+        if (flow_scale != nullptr && auto_flow != nullptr) {
+            flow_scale->setControlEnabled(active && !auto_flow->checked());
+        }
+    };
+    if (enabled != nullptr) {
+        update_dependents();
+        connect(enabled, &ConfigurationShared::SettingRow::checkedChanged, this,
+                update_dependents);
     }
+    if (auto_flow != nullptr) {
+        connect(auto_flow, &ConfigurationShared::SettingRow::checkedChanged, this,
+                update_dependents);
+    }
+
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureFrameGeneration.qml")));
 }
 
 ConfigureFrameGeneration::~ConfigureFrameGeneration() = default;
 
 bool ConfigureFrameGeneration::IsFrameGenerationSetting(u32 id) {
-    if (id == Settings::values.frame_gen.Id() || id == Settings::values.frame_gen_dump_flow.Id()) {
+    if (id == Settings::values.frame_gen.Id()) {
         return true;
     }
     for (const u32 dependent : DependentSettings()) {
@@ -108,3 +121,12 @@ void ConfigureFrameGeneration::ApplyConfiguration() {
 }
 
 void ConfigureFrameGeneration::SetConfiguration() {}
+
+QVariantList ConfigureFrameGeneration::rows() const {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(row_list.size()));
+    for (auto* row : row_list) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}

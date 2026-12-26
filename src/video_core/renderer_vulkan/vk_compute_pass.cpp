@@ -9,6 +9,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <memory>
 #include <numeric>
@@ -22,6 +23,7 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/div_ceil.h"
+#include "common/switches.h"
 #include "common/vector_math.h"
 #include "video_core/host_shaders/astc_bc_comp_spv.h"
 #include "video_core/host_shaders/astc_decoder_comp_spv.h"
@@ -199,7 +201,11 @@ struct AstcPushConstants {
     u32 block_height_mask;
     u32 native_tiling;
     u32 srgb;
+    u32 level_extent_pad;
+    std::array<u32, 2> level_extent;
 };
+static_assert(offsetof(AstcPushConstants, level_extent) == 40);
+static_assert(sizeof(AstcPushConstants) == 48);
 
 constexpr std::array<VkDescriptorSetLayoutBinding, 2> BC_ENCODER_DESCRIPTOR_SET_BINDINGS{{
     {
@@ -831,10 +837,13 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
             const void* const descriptor_data{compute_pass_descriptor_queue.UpdateData()};
             auto params = MakeBlockLinearSwizzle2DParams(swizzle, info);
             params.layer_stride = input_layer_stride;
+            const std::array<u32, 2> level_extent{
+                (std::max)(info.size.width >> swizzle.level, 1U),
+                (std::max)(info.size.height >> swizzle.level, 1U)};
             const u32 num_dispatches_x = Common::DivCeil(swizzle.num_tiles.width, 8U);
             const u32 num_dispatches_y = Common::DivCeil(swizzle.num_tiles.height, 8U);
             scheduler.Record([this, num_dispatches_x, num_dispatches_y, block_dims, params,
-                              srgb = VideoCore::Surface::IsPixelFormatSRGB(info.format),
+                              level_extent, srgb = VideoCore::Surface::IsPixelFormatSRGB(info.format),
                               descriptor_data](vk::CommandBuffer cmdbuf) {
                 const AstcPushConstants uniforms{
                     .blocks_dims = block_dims,
@@ -845,6 +854,8 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
                     .block_height_mask = params.block_height_mask,
                     .native_tiling = params.native_tiling,
                     .srgb = srgb,
+                    .level_extent_pad = 0,
+                    .level_extent = level_extent,
                 };
                 const VkDescriptorSet set = descriptor_allocator.Commit();
                 device.GetLogical().UpdateDescriptorSet(set, *descriptor_template, descriptor_data);
@@ -873,8 +884,12 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
         ASSERT(params.origin == (std::array<u32, 3>{0, 0, 0}));
         ASSERT(params.destination == (std::array<s32, 3>{0, 0, 0}));
         ASSERT(params.bytes_per_block_log2 == 4);
+        const std::array<u32, 2> level_extent{
+            (std::max)(info.size.width >> swizzle.level, 1U),
+            (std::max)(info.size.height >> swizzle.level, 1U)};
         scheduler.Record([this, num_dispatches_x, num_dispatches_y, num_dispatches_z, block_dims,
-                          params, srgb = VideoCore::Surface::IsPixelFormatSRGB(info.format),
+                          params, level_extent,
+                          srgb = VideoCore::Surface::IsPixelFormatSRGB(info.format),
                           descriptor_data](vk::CommandBuffer cmdbuf) {
             const AstcPushConstants uniforms{
                 .blocks_dims = block_dims,
@@ -885,6 +900,8 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
                 .block_height_mask = params.block_height_mask,
                 .native_tiling = params.native_tiling,
                 .srgb = srgb,
+                .level_extent_pad = 0,
+                .level_extent = level_extent,
             };
             const VkDescriptorSet set = descriptor_allocator.Commit();
             device.GetLogical().UpdateDescriptorSet(set, *descriptor_template, descriptor_data);
@@ -921,7 +938,7 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
     });
     scheduler.InvalidateDescriptorBuffer();
     static const bool flush_only = [] {
-        const char* value = std::getenv("EDEN_NX2_ASTC_FLUSH");
+        const char* value = Common::Switch::Get("EDEN_NX2_ASTC_FLUSH");
         return value == nullptr || value[0] != '0';
     }();
     if (!target.wait) {

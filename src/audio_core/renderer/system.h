@@ -11,16 +11,16 @@
 
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/command/command_processing_time_estimator.h"
-#include "audio_core/renderer/effect/effect_context.h"
-#include "audio_core/renderer/memory/memory_pool_info.h"
-#include "audio_core/renderer/mix/mix_context.h"
+#include "audio_core/renderer/effect.h"
+#include "audio_core/renderer/memory.h"
+#include "audio_core/renderer/mix.h"
 #include "audio_core/renderer/performance/performance_manager.h"
-#include "audio_core/renderer/sink/sink_context.h"
+#include "audio_core/renderer/sink.h"
 #include "audio_core/renderer/splitter/splitter_context.h"
-#include "audio_core/renderer/upsampler/upsampler_manager.h"
+#include "audio_core/renderer/upsampler.h"
 #include "audio_core/renderer/voice/voice_context.h"
 #include "common/thread.h"
-#include "core/hle/service/audio/errors.h"
+#include "core/hle/service/audio_types.h"
 
 namespace Core {
 namespace Memory {
@@ -110,6 +110,7 @@ public:
 
     void SetAdoptAttachedPools(bool adopt) {
         adopt_attached_pools = adopt;
+        renew_effects = adopt;
     }
 
     void SendCommandToDsp();
@@ -177,6 +178,7 @@ private:
     u64 render_start_tick{};
     f32 drop_voice_param{1.0f};
     bool adopt_attached_pools{};
+    bool renew_effects{};
     void ReplaySavedMixes();
     Result SortReplayedMixes();
     bool CheckVoicesForSaveState(const VoiceSaveState& in, std::string& error) const;

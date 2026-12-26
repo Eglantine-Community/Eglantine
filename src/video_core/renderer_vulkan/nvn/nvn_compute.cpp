@@ -18,6 +18,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/scope_exit.h"
+#include "common/switches.h"
 
 #include "shader_recompiler/frontend/ampere/instruction.h"
 #include "video_core/upscaler.h"
@@ -226,7 +227,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                                static_cast<u32>(Settings::values.anti_aliasing.GetValue()));
         });
     }
-    static const bool dlss_trace = std::getenv("EDEN_NX2_DLSS_TRACE") != nullptr;
+    static const bool dlss_trace = Common::Switch::Get("EDEN_NX2_DLSS_TRACE") != nullptr;
     if (dlss_trace) {
         static Common::BootCounter boot;
         static std::unordered_set<u64> traced_programs;
@@ -264,7 +265,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     const bool uses_tensor = ComputeProgramUsesTensorMath(program_hash, program.code[STAGE_COMPUTE],
                                                           control->inst_bytes);
     static const bool movie_network_replace = [] {
-        const char* value = std::getenv("EDEN_NX2_UPSCALE_REPLACE");
+        const char* value = Common::Switch::Get("EDEN_NX2_UPSCALE_REPLACE");
         return value == nullptr || std::string_view{value} != "0";
     }();
     const auto is_movie_colour = [](const std::shared_ptr<Texture>& tex) {

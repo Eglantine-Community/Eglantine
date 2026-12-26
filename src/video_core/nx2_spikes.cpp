@@ -18,6 +18,7 @@
 
 #include "common/log_ring.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_spikes.h"
@@ -30,6 +31,11 @@
 #endif
 
 namespace VideoCommon::Nx2Spikes {
+
+namespace Detail {
+std::atomic<int> g_counting{};
+}
+
 namespace {
 
 namespace Profile = Nx2Profile;
@@ -61,14 +67,6 @@ constexpr std::array<const char*, NumEvents> event_names{
     "CPU write waits for a GPU cache lock",
     "page protection changes",
     "read traps hit",
-    "JIT blocks compiled",
-    "JIT fastmem recompiles",
-    "JIT invalidations",
-    "JIT cache clears",
-    "JIT code cache full (all code dropped)",
-    "JIT compiles already done on another core",
-    "JIT compiles already done on this core",
-    "JIT compiles of a dropped block (same FPCR)",
     "SVCs",
     "SVC sleep/yield",
     "SVC WaitSynchronization",
@@ -77,8 +75,7 @@ constexpr std::array<const char*, NumEvents> event_names{
     "SVC IPC"};
 constexpr std::array<const char*, NumEvents> event_units{
     nullptr, nullptr, nullptr, nullptr, "bytes", "bytes", nullptr, "pages", nullptr, nullptr,
-    nullptr, "bytes", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    nullptr, nullptr, nullptr};
+    nullptr, nullptr, nullptr, nullptr, nullptr};
 constexpr size_t GuestThreadsPerSpike = 8;
 
 double Ms(Clock::duration d) {
@@ -86,7 +83,6 @@ double Ms(Clock::duration d) {
 }
 
 std::atomic<bool> g_enabled{};
-std::atomic<int> g_counting{};
 
 struct alignas(64) Shard {
     std::array<std::atomic<u64>, NumEvents> count{};
@@ -525,7 +521,7 @@ void SamplerLoop(std::stop_token stop) {
 void StartFromEnvironment() {
     static std::once_flag once;
     std::call_once(once, [] {
-        const char* const value = std::getenv("EDEN_NX2_SPIKES");
+        const char* const value = Common::Switch::Get("EDEN_NX2_SPIKES");
         if (value == nullptr || value[0] == '\0' || value[0] == '0') {
             return;
         }
@@ -535,7 +531,7 @@ void StartFromEnvironment() {
             std::scoped_lock lock{state.mutex};
             state.min_ms = ms;
         }
-        if (const char* const ratio = std::getenv("EDEN_NX2_SPIKES_RATIO"); ratio != nullptr) {
+        if (const char* const ratio = Common::Switch::Get("EDEN_NX2_SPIKES_RATIO"); ratio != nullptr) {
             const double value_ratio = std::atof(ratio);
             if (value_ratio > 0.0) {
                 auto& state = GetState();
@@ -568,7 +564,7 @@ void SetEnabled(bool enabled) {
             Profile::SetEnabled(true);
         }
         Profile::g_publish.store(true, std::memory_order_relaxed);
-        g_counting.fetch_add(1, std::memory_order_relaxed);
+        Detail::g_counting.fetch_add(1, std::memory_order_relaxed);
         state.turned_ring_on = Common::Log::RingCapacity() == 0;
         if (state.turned_ring_on) {
             Common::Log::SetRingCapacity(RingLines);
@@ -582,7 +578,7 @@ void SetEnabled(bool enabled) {
         return;
     }
     g_enabled.store(false, std::memory_order_relaxed);
-    g_counting.fetch_sub(1, std::memory_order_relaxed);
+    Detail::g_counting.fetch_sub(1, std::memory_order_relaxed);
     FinishPending(state, std::nullopt, true);
     lock.unlock();
     GetSampler().thread = {};
@@ -603,10 +599,6 @@ void Configure(double min_ms, double ratio) {
     std::scoped_lock lock{state.mutex};
     state.min_ms = min_ms;
     state.ratio = ratio;
-}
-
-bool Counting() {
-    return g_counting.load(std::memory_order_relaxed) > 0;
 }
 
 void Note(Event event, Clock::duration time, u64 amount) {
@@ -787,7 +779,7 @@ struct Window::Impl {
 };
 
 Window::Window() : impl{std::make_unique<Impl>()} {
-    g_counting.fetch_add(1, std::memory_order_relaxed);
+    Detail::g_counting.fetch_add(1, std::memory_order_relaxed);
     impl->started = Clock::now();
     impl->events = ReadEvents();
     impl->guest = TakeGuestSnapshot();
@@ -798,7 +790,7 @@ Window::Window() : impl{std::make_unique<Impl>()} {
 
 Window::~Window() {
     if (!impl->finished) {
-        g_counting.fetch_sub(1, std::memory_order_relaxed);
+        Detail::g_counting.fetch_sub(1, std::memory_order_relaxed);
     }
 }
 
@@ -820,7 +812,7 @@ WindowReport Window::Finish(size_t max_threads) {
 #endif
     if (!impl->finished) {
         impl->finished = true;
-        g_counting.fetch_sub(1, std::memory_order_relaxed);
+        Detail::g_counting.fetch_sub(1, std::memory_order_relaxed);
     }
     return report;
 }

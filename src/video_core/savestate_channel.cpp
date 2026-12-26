@@ -10,7 +10,7 @@
 #include <fmt/format.h>
 
 #include "common/savestate/archive.h"
-#include "video_core/control/channel_state.h"
+#include "video_core/control.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/engines/fermi_2d.h"
 #include "video_core/engines/kepler_compute.h"

@@ -21,7 +21,6 @@
 #include "common/logging.h"
 #include "common/scratch_buffer.h"
 #include "core/debugger/det_log.h"
-#include "core/det_mode.h"
 #include "core/guest_memory.h"
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_handle_table.h"
@@ -38,6 +37,18 @@ namespace Service {
 
 namespace {
 std::atomic<u64> g_next_creation_node_id{1};
+std::atomic<u64> g_last_ipc_call_id{0};
+}
+
+u64 NextIpcCallId() {
+    return g_last_ipc_call_id.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+void ReserveIpcCallIds(u64 last_used) {
+    u64 current = g_last_ipc_call_id.load(std::memory_order_relaxed);
+    while (current < last_used && !g_last_ipc_call_id.compare_exchange_weak(
+                                      current, last_used, std::memory_order_relaxed)) {
+    }
 }
 
 std::shared_ptr<const CreationNode> MakeCreationNode(
@@ -162,7 +173,6 @@ HLERequestContext::HLERequestContext(Kernel::KernelCore& kernel_, Core::Memory::
     , kernel{kernel_}
     , memory{memory_}
 {
-    cmd_buf[0] = 0;
     if (thread != nullptr) {
         thread->Open(kernel);
     }
@@ -460,15 +470,6 @@ void HLERequestContext::WriteGuestBuffer(Common::ProcessAddress address, const v
     if (Core::Det::Enabled()) {
         det_output_hash = Common::CityHash64WithSeed(static_cast<const char*>(buffer), size,
                                                      det_output_hash ^ 0x9e3779b97f4a7c15ULL);
-    }
-    if (Core::Det::ModeActive()) {
-        const auto* bytes = static_cast<const u8*>(buffer);
-        if (Core::Det::DeferReplyWrite(
-                [&mem = memory, address, data = std::vector<u8>(bytes, bytes + size)] {
-                    mem.WriteBlock(address, data.data(), data.size());
-                })) {
-            return;
-        }
     }
     memory.WriteBlock(address, buffer, size);
 }

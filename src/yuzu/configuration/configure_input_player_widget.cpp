@@ -5,15 +5,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <QMenu>
+#include <QIcon>
 #include <QPainter>
 #include <QTimer>
 
 #include "hid_core/frontend/emulated_controller.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
 
-PlayerControlPreview::PlayerControlPreview(QWidget* parent) : QFrame(parent) {
+PlayerControlPreview::PlayerControlPreview(QQuickItem* parent) : QQuickPaintedItem(parent) {
     is_controller_set = false;
+    setAntialiasing(true);
+    connect(this, &PlayerControlPreview::frameUpdated, this, [this] { update(); });
     QTimer* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, QOverload<>::of(&PlayerControlPreview::UpdateInput));
 
@@ -125,7 +127,7 @@ void PlayerControlPreview::ResetInputs() {
         .analog = {.value = 0, .properties = {0, 1, 0}},
         .pressed = {.value = false},
     });
-    update();
+    emit frameUpdated();
 }
 
 void PlayerControlPreview::ControllerUpdate(Core::HID::ControllerTriggerType type) {
@@ -214,7 +216,8 @@ void PlayerControlPreview::UpdateInput() {
         }
     }
     if (needs_redraw) {
-        update();
+        needs_redraw = false;
+        emit frameUpdated();
     }
 
     if (mapping_active) {
@@ -222,14 +225,18 @@ void PlayerControlPreview::UpdateInput() {
     }
 }
 
-void PlayerControlPreview::paintEvent(QPaintEvent* event) {
-    QFrame::paintEvent(event);
-    QPainter p(this);
+void PlayerControlPreview::paint(QPainter* painter) {
+    if (!is_controller_set) {
+        return;
+    }
+    QPainter& p = *painter;
     p.setRenderHint(QPainter::Antialiasing);
     constexpr qreal preview_width = 500.0;
     constexpr qreal preview_height = 330.0;
-    const qreal scale = std::min({1.0, width() / preview_width, height() / preview_height});
-    p.translate(QRectF(rect()).center());
+    const QSizeF size{width(), height()};
+    const qreal scale =
+        std::min({1.0, size.width() / preview_width, size.height() / preview_height});
+    p.translate(QRectF(QPointF{}, size).center());
     p.scale(scale, scale);
     const QPointF center{};
 

@@ -4,23 +4,18 @@
 #include <filesystem>
 #include "qt_common/abstract/frontend.h"
 #include "qt_common/util/fs.h"
-#include "ryujinx_dialog.h"
-#include "ui_ryujinx_dialog.h"
+#include <QUrl>
+#include "yuzu/ryujinx_dialog.h"
 
 RyujinxDialog::RyujinxDialog(std::filesystem::path eden_path, std::filesystem::path ryu_path,
                              QWidget* parent)
-    : QDialog(parent), ui(new Ui::RyujinxDialog), m_eden(eden_path.make_preferred()),
-      m_ryu(ryu_path.make_preferred()) {
-    ui->setupUi(this);
-
-    connect(ui->eden, &QPushButton::clicked, this, &RyujinxDialog::fromEden);
-    connect(ui->ryujinx, &QPushButton::clicked, this, &RyujinxDialog::fromRyujinx);
-    connect(ui->cancel, &QPushButton::clicked, this, &RyujinxDialog::reject);
+    : QmlDialog(parent), m_eden(eden_path.make_preferred()), m_ryu(ryu_path.make_preferred()) {
+    setObjectName(QStringLiteral("ryujinxDialog"));
+    setWindowTitle(tr("Ryujinx Link"));
+    LoadQml(QUrl{QStringLiteral("qrc:/qml/RyujinxLink.qml")});
 }
 
-RyujinxDialog::~RyujinxDialog() {
-    delete ui;
-}
+RyujinxDialog::~RyujinxDialog() = default;
 
 void RyujinxDialog::fromEden() {
     accept();

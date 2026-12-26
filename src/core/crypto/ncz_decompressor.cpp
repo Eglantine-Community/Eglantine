@@ -11,12 +11,14 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <zstd.h>
 
 #include "common/common_types.h"
 #include "common/logging.h"
+#include "common/zbic_compression.h"
 #include "common/zstd_compression.h"
 #include "core/crypto/aes_util.h"
 #include "core/crypto/key_manager.h"
@@ -89,7 +91,7 @@ std::optional<std::pair<std::vector<Section>, std::optional<BlockHeader>>> Parse
         s.size = static_cast<s64>(Le(e + 8, 8));
         if (s.offset < 0 || s.size < 0 ||
             s.size > (std::numeric_limits<s64>::max)() - s.offset ||
-            static_cast<u64>(s.offset + s.size) > (std::numeric_limits<std::size_t>::max)()) {
+            std::cmp_greater(s.offset + s.size, (std::numeric_limits<std::size_t>::max)())) {
             LOG_ERROR(Crypto, "Invalid NCZ extent in section {}", i);
             return std::nullopt;
         }
@@ -197,8 +199,12 @@ private:
         const std::span<u8> output{cache.get(), static_cast<std::size_t>(want)};
         if (csize < want) {
             const auto comp = source->ReadBytes(csize, offset);
-            if (comp.size() != csize ||
-                Common::Compression::DecompressDataZSTD(comp, output) != want) {
+            const auto decodes = [&] {
+                const int written = Common::Compression::DecompressDataZSTDWithXspe(output, comp);
+                return (written >= 0 && static_cast<u64>(written) == want) ||
+                       Common::Compression::DecompressDataZSTD(comp, output) == want;
+            };
+            if (comp.size() != csize || !decodes()) {
                 LOG_ERROR(Crypto, "Could not decode NCZBLOCK {} at offset {:#x}", id, offset);
                 return false;
             }

@@ -83,7 +83,7 @@ std::vector<double> Tail(const std::vector<double>& frames, double span_ms) {
 }
 
 bool IsKeyThread(const std::string& name) {
-    return name == "GPU" || name == "GPUBack" || name == "CPUThread" || name == "VulkanWorker" ||
+    return name == "GPU" || name == "GPUBack" || name == "VulkanWorker" ||
            name == "VulkanPresent" || name.starts_with("CPUCore_");
 }
 
@@ -97,9 +97,6 @@ QString DescribeThread(const std::string& name) {
     if (name.starts_with("CPUCore_")) {
         return QObject::tr("Guest CPU core %1 (includes guest spin-waits)")
             .arg(QString::fromStdString(name.substr(8)));
-    }
-    if (name == "CPUThread") {
-        return QObject::tr("Guest CPU (single core)");
     }
     if (name == "VulkanWorker") {
         return QObject::tr("Vulkan submit worker");

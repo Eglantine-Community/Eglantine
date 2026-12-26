@@ -15,6 +15,7 @@
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/switches.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
@@ -437,7 +438,7 @@ SdkProcNames FindSdkProcNames(std::span<const u8> image) {
 }
 
 std::filesystem::path OutputDirectory() {
-    if (const char* directory = std::getenv("EDEN_NX2_NVN_OUTPUT_DIR");
+    if (const char* directory = Common::Switch::Get("EDEN_NX2_NVN_OUTPUT_DIR");
         directory != nullptr && *directory != '\0') {
         return std::filesystem::path{directory};
     }
@@ -958,7 +959,7 @@ bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInte
         if (!bridge->shut_down.load(std::memory_order_acquire)) {
             return false;
         }
-        Kernel::Svc::ThreadContext ctx;
+        Kernel::Svc::ThreadContext ctx{};
         cpu.GetContext(ctx);
         ctx.r[0] = 0;
         ctx.v[0] = {0, 0};
@@ -1187,7 +1188,7 @@ bool Bridge::Dispatch(Core::System* system, GuestPort& port, const void* owner_,
         return false;
     }
     const u32 index = svc - Thunk::SvcBase;
-    Kernel::Svc::ThreadContext ctx;
+    Kernel::Svc::ThreadContext ctx{};
     port.GetContext(ctx);
     if (ctx.pc - 4 != region_base + Thunk::SlotOffset(index)) {
         return false;

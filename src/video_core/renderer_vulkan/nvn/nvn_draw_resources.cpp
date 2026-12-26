@@ -17,6 +17,7 @@
 #include "common/logging.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
@@ -231,7 +232,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
     options.title_id = title_id;
     options.game_build_id = build_id;
     const auto discovery = Discovery::PolicyForEnvironment(
-        !shader_refresh && Discovery::HasIdentity(title_id, build_id), std::getenv("EDEN_NX2_NVN_PORTABLE_DISCOVERY"));
+        !shader_refresh && Discovery::HasIdentity(title_id, build_id), Common::Switch::Get("EDEN_NX2_NVN_PORTABLE_DISCOVERY"));
     options.record_portable_discovery = discovery.record;
     options.read_portable_discovery = discovery.read;
     options.revision = Common::g_scm_rev;
@@ -256,7 +257,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
              options.sync_diet ? "one barrier (nvn_sync_diet)"
                                : "barrier plus the render passes' two external dependencies");
     options.driver_cache_file = Settings::values.use_vulkan_driver_pipeline_cache.GetValue();
-    const char* const own_dir = std::getenv("EDEN_NX2_NVN_CACHE_DIR");
+    const char* const own_dir = Common::Switch::Get("EDEN_NX2_NVN_CACHE_DIR");
     const bool isolated_cache = own_dir != nullptr && *own_dir != '\0';
     const auto shader_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
     const auto title_dir = shader_dir / fmt::format("{:016x}", title_id);
@@ -854,10 +855,12 @@ std::shared_ptr<ArenaChunk> DrawResources::AcquireArena(u64 min_size) {
 }
 
 void DrawResources::ReleaseArenas(std::vector<std::shared_ptr<ArenaChunk>>& chunks) {
-    std::scoped_lock lock{arena_mutex};
-    for (auto& chunk : chunks) {
-        if (chunk->size == ARENA_CHUNK_SIZE && free_arenas.size() < 8) {
-            free_arenas.push_back(std::move(chunk));
+    {
+        std::scoped_lock lock{arena_mutex};
+        for (auto& chunk : chunks) {
+            if (chunk->size == ARENA_CHUNK_SIZE && free_arenas.size() < 8) {
+                free_arenas.push_back(std::move(chunk));
+            }
         }
     }
     chunks.clear();
@@ -866,17 +869,31 @@ void DrawResources::ReleaseArenas(std::vector<std::shared_ptr<ArenaChunk>>& chun
 std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
     {
         std::scoped_lock lock{shadow_mutex};
+        auto best = free_shadows.end();
         for (auto it = free_shadows.begin(); it != free_shadows.end(); ++it) {
-            if ((*it)->size >= min_size) {
-                std::shared_ptr<ShadowChunk> chunk = std::move(*it);
-                free_shadows.erase(it);
-                chunk->used = 0;
-                return chunk;
+            if ((*it)->size >= min_size &&
+                !(min_size <= SHADOW_KEEP_MAX && (*it)->size > SHADOW_KEEP_MAX) &&
+                (best == free_shadows.end() || (*it)->size < (*best)->size)) {
+                best = it;
+                if ((*it)->size == (std::max)(min_size, SHADOW_CHUNK_SIZE)) {
+                    break;
+                }
             }
+        }
+        if (best != free_shadows.end()) {
+            std::swap(*best, free_shadows.back());
+            auto chunk = std::move(free_shadows.back());
+            free_shadows.pop_back();
+            chunk->used = 0;
+            return chunk;
         }
     }
     auto chunk = std::make_shared<ShadowChunk>();
-    chunk->size = ((std::max)(min_size, SHADOW_CHUNK_SIZE) + 255) / 256 * 256;
+    const u64 granularity = impl.limited_amd_vram && min_size > SHADOW_KEEP_MAX
+                                ? SHADOW_CHUNK_SIZE
+                                : 256;
+    chunk->size = ((std::max)(min_size, SHADOW_CHUNK_SIZE) + granularity - 1) /
+                  granularity * granularity;
     try {
         chunk->buffer = impl.CreateHostBuffer(chunk->size, SHADOW_USAGE, MemoryUsage::DeviceLocal,
                                               AllocationKind::Shadow);
@@ -890,18 +907,21 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
 }
 
 void DrawResources::ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& chunks) {
-    std::scoped_lock lock{shadow_mutex};
-    u64 free_bytes = 0;
-    for (const auto& existing : free_shadows) {
-        free_bytes += existing->size;
-    }
-    for (auto& chunk : chunks) {
-        if (chunk->size <= SHADOW_KEEP_MAX && free_shadows.size() < MAX_FREE_SHADOWS &&
-            free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
-            free_bytes += chunk->size;
-            free_shadows.push_back(std::move(chunk));
-        } else {
-            counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
+    {
+        std::scoped_lock lock{shadow_mutex};
+        u64 free_bytes = 0;
+        for (const auto& existing : free_shadows) {
+            free_bytes += existing->size;
+        }
+        for (auto& chunk : chunks) {
+            const u64 keep_max = impl.limited_amd_vram ? (u64{64} << 20) : SHADOW_KEEP_MAX;
+            if (chunk->size <= keep_max && free_shadows.size() < MAX_FREE_SHADOWS &&
+                free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
+                free_bytes += chunk->size;
+                free_shadows.push_back(std::move(chunk));
+            } else {
+                counters.shadow_chunks_destroyed.fetch_add(1, std::memory_order_relaxed);
+            }
         }
     }
     chunks.clear();
@@ -950,10 +970,12 @@ std::shared_ptr<vk::DescriptorPool> DrawResources::AcquireDescriptorPool(u32 max
 
 void DrawResources::ReleaseDescriptorPools(
     std::vector<std::shared_ptr<vk::DescriptorPool>>& pools) {
-    std::scoped_lock lock{descriptor_pool_mutex};
-    for (auto& pool : pools) {
-        if (pool && free_descriptor_pools.size() < MAX_FREE_DESCRIPTOR_POOLS) {
-            free_descriptor_pools.push_back(std::move(pool));
+    {
+        std::scoped_lock lock{descriptor_pool_mutex};
+        for (auto& pool : pools) {
+            if (pool && free_descriptor_pools.size() < MAX_FREE_DESCRIPTOR_POOLS) {
+                free_descriptor_pools.push_back(std::move(pool));
+            }
         }
     }
     pools.clear();

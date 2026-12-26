@@ -1,0 +1,822 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <array>
+#include <span>
+
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QColor>
+#include <QDialog>
+#include <QDir>
+#include <QImage>
+#include <QMainWindow>
+#include <QMenu>
+#include <QMetaObject>
+#include <QPainter>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWidget>
+#include <QSignalSpy>
+#include <QTest>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantMap>
+
+#include "find_item.h"
+#include "qml_menu_ui.h"
+#include "qt_common/icons.h"
+#include "yuzu/configuration/profile_sidebar.h"
+#include "yuzu/configuration/settings_frame.h"
+#include "yuzu/util/image_store_provider.h"
+#include "yuzu/util/qml_menu.h"
+#include "yuzu/util/qml_status_bar.h"
+
+namespace SettingsPages {
+
+#include "yuzu/configuration/settings_pages.inc"
+
+}
+
+namespace {
+
+QStringList* captured_warnings = nullptr;
+
+void CaptureWarnings(QtMsgType type, const QMessageLogContext&, const QString& message) {
+    if (captured_warnings != nullptr && type != QtDebugMsg) {
+        captured_warnings->append(message);
+    }
+}
+
+QmlMenuPopup* ActivePopup() {
+    return qobject_cast<QmlMenuPopup*>(QApplication::activePopupWidget());
+}
+
+QList<QQuickItem*> FindItems(QQuickItem* item, const QString& name) {
+    QList<QQuickItem*> found;
+    if (item == nullptr) {
+        return found;
+    }
+    if (item->objectName() == name) {
+        found.push_back(item);
+    }
+    for (QQuickItem* child : item->childItems()) {
+        found.append(FindItems(child, name));
+    }
+    return found;
+}
+
+class TestProfileSidebar final : public ProfileSidebarSource {
+public:
+    TestProfileSidebar() {
+        profiles_ = QVariantList{
+            QVariantMap{{QStringLiteral("index"), 0},
+                        {QStringLiteral("username"), QStringLiteral("Eden")},
+                        {QStringLiteral("uuid"), QStringLiteral("0000000000000000")},
+                        {QStringLiteral("avatar"), QString{}}},
+            QVariantMap{{QStringLiteral("index"), 1},
+                        {QStringLiteral("username"), QStringLiteral("Alex")},
+                        {QStringLiteral("uuid"), QStringLiteral("1111111111111111")},
+                        {QStringLiteral("avatar"), QString{}}},
+        };
+        current_index_ = 0;
+        current_username_ = profiles_[0].toMap().value(QStringLiteral("username")).toString();
+    }
+
+    [[nodiscard]] QVariantList profiles() const override {
+        return profiles_;
+    }
+    [[nodiscard]] int currentProfileIndex() const override {
+        return current_index_;
+    }
+    [[nodiscard]] QString currentUsername() const override {
+        return current_username_;
+    }
+    [[nodiscard]] QString currentAvatar() const override {
+        return current_avatar_;
+    }
+    [[nodiscard]] bool addEnabled() const override {
+        return add_enabled_;
+    }
+    void selectProfile(int index) override {
+        selected.push_back(index);
+        if (index < 0 || index >= profiles_.size()) {
+            return;
+        }
+        current_index_ = index;
+        current_username_ = profiles_[index].toMap().value(QStringLiteral("username")).toString();
+        emit currentUserChanged();
+    }
+    void addUser() override {
+        ++add_calls;
+    }
+    void attachQmlEngine(QQmlEngine*) override {
+        ++attach_calls;
+    }
+
+    QVariantList profiles_;
+    QString current_username_;
+    QString current_avatar_;
+    int current_index_{};
+    bool add_enabled_{true};
+    QList<int> selected;
+    int add_calls{};
+    int attach_calls{};
+};
+
+void ClickQuickItem(QQuickWidget* view, QQuickItem* item) {
+    if (view == nullptr || item == nullptr) {
+        return;
+    }
+    const QPointF scene = item->mapToScene(QPointF{item->width() / 2, item->height() / 2});
+    QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, scene.toPoint());
+}
+
+}
+
+void QmlMenuUiTest::displayTextStripsMnemonics() {
+    QCOMPARE(QmlMenu::DisplayText(QStringLiteral("&File")), QStringLiteral("File"));
+    QCOMPARE(QmlMenu::DisplayText(QStringLiteral("Save && &Quit")), QStringLiteral("Save & Quit"));
+    QCOMPARE(QmlMenu::Mnemonic(QStringLiteral("Save && &Quit")), QLatin1Char('q'));
+    QCOMPARE(QmlMenu::Mnemonic(QStringLiteral("Plain")), QChar{});
+}
+
+void QmlMenuUiTest::entriesDescribeActions() {
+    QMenu menu;
+    QAction* open = menu.addAction(QStringLiteral("&Open"));
+    open->setShortcut(QKeySequence{QStringLiteral("Ctrl+O")});
+    menu.addSeparator();
+    QActionGroup group{&menu};
+    QAction* first = menu.addAction(QStringLiteral("&Tree View"));
+    first->setCheckable(true);
+    first->setChecked(true);
+    group.addAction(first);
+    QAction* hidden = menu.addAction(QStringLiteral("Hidden"));
+    hidden->setVisible(false);
+    QAction* disabled = menu.addAction(QStringLiteral("Disabled"));
+    disabled->setEnabled(false);
+    QMenu* sub = menu.addMenu(QStringLiteral("&More"));
+    sub->addAction(QStringLiteral("Leaf"));
+
+    const QVariantList entries = QmlMenu::Entries(menu.actions());
+    QCOMPARE(entries.size(), 5);
+    const QVariantMap open_entry = entries[0].toMap();
+    QCOMPARE(open_entry.value(QStringLiteral("text")).toString(), QStringLiteral("Open"));
+    QCOMPARE(open_entry.value(QStringLiteral("mnemonic")).toString(), QStringLiteral("o"));
+    QCOMPARE(open_entry.value(QStringLiteral("shortcut")).toString(),
+             QKeySequence{QStringLiteral("Ctrl+O")}.toString(QKeySequence::NativeText));
+    QVERIFY(entries[1].toMap().value(QStringLiteral("separator")).toBool());
+    const QVariantMap radio = entries[2].toMap();
+    QVERIFY(radio.value(QStringLiteral("checkable")).toBool());
+    QVERIFY(radio.value(QStringLiteral("checked")).toBool());
+    QVERIFY(radio.value(QStringLiteral("radio")).toBool());
+    QVERIFY(!entries[3].toMap().value(QStringLiteral("enabled")).toBool());
+    QVERIFY(entries[4].toMap().value(QStringLiteral("hasSubmenu")).toBool());
+}
+
+void QmlMenuUiTest::menuBarListsMenusAndExposesShortcuts() {
+    QMainWindow window;
+    auto* bar = new QmlMenuBar{&window};
+    bar->setNativeMenuBar(false);
+    window.setMenuWidget(bar);
+    auto* file = new QMenu{&window};
+    file->setTitle(QStringLiteral("&File"));
+    QAction* quit = file->addAction(QStringLiteral("E&xit"));
+    quit->setShortcut(QKeySequence{QStringLiteral("Ctrl+Q")});
+    auto* help = new QMenu{&window};
+    help->setTitle(QStringLiteral("&Help"));
+    bar->addMenu(file);
+    bar->addMenu(help);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 1000));
+
+    QCOMPARE(bar->status(), QQuickWidget::Ready);
+    const QVariantList menus = bar->menus();
+    QCOMPARE(menus.size(), 2);
+    QCOMPARE(menus[0].toMap().value(QStringLiteral("text")).toString(), QStringLiteral("File"));
+    QVERIFY(window.actions().contains(quit));
+
+    QAction* late = file->addAction(QStringLiteral("Late"));
+    QVERIFY(window.actions().contains(late));
+
+    help->menuAction()->setVisible(false);
+    QVERIFY(!bar->menus()[1].toMap().value(QStringLiteral("visible")).toBool());
+}
+
+void QmlMenuUiTest::menuPopupSizesToContent() {
+    QMainWindow window;
+    auto* bar = new QmlMenuBar{&window};
+    bar->setNativeMenuBar(false);
+    window.setMenuWidget(bar);
+    auto* file = new QMenu{&window};
+    file->setTitle(QStringLiteral("&File"));
+    for (int i = 0; i < 8; ++i) {
+        file->addAction(QStringLiteral("Entry %1").arg(i));
+    }
+    bar->addMenu(file);
+    window.resize(400, 300);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 1000));
+
+    bar->openMenu(0);
+    QTRY_VERIFY_WITH_TIMEOUT(ActivePopup() != nullptr, 1000);
+    QmlMenuPopup* popup = ActivePopup();
+    QVERIFY(popup->isVisible());
+    QCOMPARE(popup->entries().size(), 8);
+    QVERIFY2(popup->height() > 150, qPrintable(QString::number(popup->height())));
+    QVERIFY(popup->width() >= 180);
+    popup->closeAll();
+}
+
+void QmlMenuUiTest::execTriggersChosenAction() {
+    QWidget host;
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host, 1000));
+    QMenu menu;
+    menu.addAction(QStringLiteral("First"));
+    menu.addSeparator();
+    QAction* second = menu.addAction(QStringLiteral("Second"));
+    QSignalSpy triggered{second, &QAction::triggered};
+    QSignalSpy menu_triggered{&menu, &QMenu::triggered};
+    QSignalSpy shown{&menu, &QMenu::aboutToShow};
+
+    QTimer::singleShot(50, [] {
+        QmlMenuPopup* popup = ActivePopup();
+        QVERIFY(popup != nullptr);
+        QCOMPARE(popup->entries().size(), 3);
+        popup->activate(2);
+    });
+    QAction* chosen = QmlMenu::Exec(&menu, host.mapToGlobal(QPoint{10, 10}), &host);
+    QCOMPARE(chosen, second);
+    QCOMPARE(triggered.count(), 1);
+    QCOMPARE(menu_triggered.count(), 1);
+    QCOMPARE(shown.count(), 1);
+}
+
+void QmlMenuUiTest::escapeClosesWithoutTriggering() {
+    QWidget host;
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host, 1000));
+    QMenu menu;
+    QAction* only = menu.addAction(QStringLiteral("Only"));
+    QSignalSpy triggered{only, &QAction::triggered};
+    QSignalSpy hidden{&menu, &QMenu::aboutToHide};
+
+    QTimer::singleShot(50, [] {
+        QmlMenuPopup* popup = ActivePopup();
+        QVERIFY(popup != nullptr);
+        popup->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(popup));
+        QTest::keyClick(popup, Qt::Key_Escape);
+    });
+    QCOMPARE(QmlMenu::Exec(&menu, host.mapToGlobal(QPoint{10, 10}), &host),
+             static_cast<QAction*>(nullptr));
+    QCOMPARE(triggered.count(), 0);
+    QCOMPARE(hidden.count(), 1);
+}
+
+void QmlMenuUiTest::submenuOpensAndTriggersLeaf() {
+    QWidget host;
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host, 1000));
+    QMenu menu;
+    QMenu* sub = menu.addMenu(QStringLiteral("&More"));
+    QAction* leaf = sub->addAction(QStringLiteral("&Leaf"));
+    QSignalSpy triggered{leaf, &QAction::triggered};
+    QSignalSpy parent_triggered{&menu, &QMenu::triggered};
+
+    QTimer::singleShot(50, [] {
+        QmlMenuPopup* popup = ActivePopup();
+        QVERIFY(popup != nullptr);
+        popup->openSubmenu(0, 0, 24, true);
+        QTimer::singleShot(50, [] {
+            QmlMenuPopup* child = ActivePopup();
+            QVERIFY(child != nullptr);
+            QVERIFY(child->activateMnemonic(QStringLiteral("l")));
+        });
+    });
+    QCOMPARE(QmlMenu::Exec(&menu, host.mapToGlobal(QPoint{10, 10}), &host), leaf);
+    QCOMPARE(triggered.count(), 1);
+    QCOMPARE(parent_triggered.count(), 1);
+}
+
+void QmlMenuUiTest::settingsFrameDestroysWithoutContextErrors() {
+    QStringList warnings;
+    auto* previous = qInstallMessageHandler(CaptureWarnings);
+    captured_warnings = &warnings;
+    {
+        QDialog dialog;
+        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false);
+        frame->SetCategories(
+            {{QStringLiteral("General"), {{QStringLiteral("General"), nullptr}}}});
+        dialog.resize(640, 480);
+        dialog.show();
+        QApplication::processEvents();
+        frame->RefreshPalette();
+        QApplication::processEvents();
+        dialog.close();
+    }
+    captured_warnings = nullptr;
+    qInstallMessageHandler(previous);
+
+    QStringList errors;
+    for (const QString& warning : warnings) {
+        if (warning.contains(QStringLiteral("of null")) ||
+            warning.contains(QStringLiteral("ReferenceError"))) {
+            errors.push_back(warning);
+        }
+    }
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+}
+
+void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
+    QCOMPARE(SettingsPages::settings_categories.size(), static_cast<size_t>(7));
+    QCOMPARE(SettingsPages::game_categories.size(), static_cast<size_t>(5));
+
+    for (const auto& category : SettingsPages::settings_categories) {
+        const QString icon = QString::fromUtf8(category.icon);
+        QVERIFY2(!icon.isEmpty(), category.label);
+        QVERIFY2(!QtCommon::Icons::Pixmap(icon, 16, Qt::white).isNull(),
+                 qPrintable(QStringLiteral("Missing Lucide icon: ") + icon));
+    }
+    for (const auto& category : SettingsPages::game_categories) {
+        const QString icon = QString::fromUtf8(category.icon);
+        QVERIFY2(!icon.isEmpty(), category.label);
+        QVERIFY2(!QtCommon::Icons::Pixmap(icon, 16, Qt::white).isNull(),
+                 qPrintable(QStringLiteral("Missing Lucide icon: ") + icon));
+    }
+
+    QQmlEngine engine;
+    const std::array qml_files{
+        "qrc:/qml/SettingsSidebar.qml",
+        "qrc:/qml/SettingsFrameTabs.qml",
+        "qrc:/qml/SettingsFooter.qml",
+        "qrc:/qml/SettingsPage.qml",
+        "qrc:/qml/SettingsCard.qml",
+        "qrc:/qml/ConfigureGeneral.qml",
+        "qrc:/qml/ConfigureUi.qml",
+        "qrc:/qml/ConfigureFilesystem.qml",
+        "qrc:/qml/ConfigureSystem.qml",
+        "qrc:/qml/ConfigureCpu.qml",
+        "qrc:/qml/ConfigureGraphics.qml",
+        "qrc:/qml/ConfigureGraphicsAdvanced.qml",
+        "qrc:/qml/ConfigureGraphicsExtensions.qml",
+        "qrc:/qml/ConfigureFrameGeneration.qml",
+        "qrc:/qml/ConfigureShaders.qml",
+        "qrc:/qml/ConfigureGpu.qml",
+        "qrc:/qml/ConfigureAudio.qml",
+        "qrc:/qml/ConfigureDebugTab.qml",
+        "qrc:/qml/ConfigureDebugMcp.qml",
+        "qrc:/qml/PerGameInfo.qml",
+        "qrc:/qml/ConfigureInputPerGame.qml",
+        "qrc:/qml/ProfileSwitcher.qml",
+    };
+    for (const char* path : qml_files) {
+        QQmlComponent component(&engine, QUrl{QString::fromLatin1(path)});
+        QVERIFY2(component.status() == QQmlComponent::Ready,
+                 qPrintable(QString::fromLatin1(path) + QStringLiteral(": ") +
+                            component.errorString()));
+    }
+}
+
+void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
+    QStringList warnings;
+    auto* previous = qInstallMessageHandler(CaptureWarnings);
+    captured_warnings = &warnings;
+    {
+        QDialog dialog;
+        SettingsTheme page_theme;
+        page_theme.Update(dialog.palette());
+        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, true);
+        frame->SetFooterNote(
+            QStringLiteral("Some settings are only available when a game is not running."));
+
+        auto* sample_page = new QQuickWidget(&dialog);
+        sample_page->setResizeMode(QQuickWidget::SizeRootObjectToView);
+        sample_page->setClearColor(dialog.palette().color(QPalette::Window));
+        sample_page->rootContext()->setContextProperty(QStringLiteral("theme"), &page_theme);
+        sample_page->setSource(QUrl{QStringLiteral("qrc:/qml/SettingsPage.qml")});
+        QVERIFY(sample_page->status() == QQuickWidget::Ready);
+
+        auto* anchor_page = new QQuickWidget(&dialog);
+        anchor_page->setResizeMode(QQuickWidget::SizeRootObjectToView);
+        anchor_page->setClearColor(dialog.palette().color(QPalette::Window));
+        anchor_page->rootContext()->setContextProperty(QStringLiteral("theme"), &page_theme);
+        const QByteArray anchor_qml = R"(
+            import QtQuick
+            SettingsPage {
+                spacing: 12
+                SettingsCard {
+                    objectName: "cpuCard"
+                    title: "CPU"
+                    Text { text: "Backend and V-Cache pinning"; color: theme.text }
+                }
+                SettingsCard {
+                    objectName: "memoryCard"
+                    title: "Clocks & Memory"
+                    subtitle: "Clock overrides and guest memory settings"
+                    Text { text: "Memory layout and cold hint"; color: theme.text }
+                }
+            }
+        )";
+        auto* comp = new QQmlComponent(anchor_page->engine(), anchor_page);
+        comp->setData(anchor_qml, QUrl{QStringLiteral("qrc:/qml/AnchorTest.qml")});
+        QVERIFY2(comp->status() == QQmlComponent::Ready, qPrintable(comp->errorString()));
+        auto* root_item = qobject_cast<QQuickItem*>(comp->create(anchor_page->rootContext()));
+        QVERIFY(root_item != nullptr);
+        anchor_page->setContent(QUrl{QStringLiteral("qrc:/qml/AnchorTest.qml")}, comp, root_item);
+
+        std::vector<ConfigurationShared::SettingsFrame::Category> categories;
+        for (const auto& info : SettingsPages::settings_categories) {
+            ConfigurationShared::SettingsFrame::Category category;
+            category.name = QString::fromUtf8(info.label);
+            category.icon = QString::fromUtf8(info.icon);
+            category.separator = info.separator;
+            if (category.name == QStringLiteral("Graphics")) {
+                category.tabs = {
+                    {QStringLiteral("Graphics"), sample_page},
+                    {QStringLiteral("Shaders"), nullptr},
+                    {QStringLiteral("Frame Generation"), nullptr},
+                    {QStringLiteral("Advanced"), nullptr},
+                    {QStringLiteral("Hacks & Extensions"), nullptr},
+                };
+            } else if (category.name == QStringLiteral("Performance")) {
+                category.tabs = {
+                    {QStringLiteral("CPU & Memory"), anchor_page},
+                    {QStringLiteral("GPU Tuning"), nullptr},
+                };
+            } else if (category.name == QStringLiteral("Audio")) {
+                category.tabs = {{QStringLiteral("Audio"), sample_page}};
+            } else if (category.name == QStringLiteral("Controls")) {
+                for (int i = 1; i <= 8; ++i) {
+                    category.tabs.push_back({QStringLiteral("Player %1").arg(i), nullptr});
+                }
+                category.tabs.push_back({QStringLiteral("Advanced"), nullptr});
+                category.tabs.push_back({QStringLiteral("Hotkeys"), nullptr});
+            } else if (category.name == QStringLiteral("Debug")) {
+                category.tabs = {
+                    {QStringLiteral("Debug"), nullptr},
+                    {QStringLiteral("MCP & Servers"), nullptr},
+                };
+            } else {
+                category.tabs = {
+                    {category.name, sample_page},
+                    {QStringLiteral("UI"), nullptr},
+                    {QStringLiteral("Updates"), nullptr},
+                    {QStringLiteral("Web"), nullptr},
+                };
+            }
+            categories.push_back(std::move(category));
+        }
+
+        frame->SetCategories(std::move(categories));
+        dialog.resize(1120, 720);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+        QTest::qWait(30);
+
+        auto* sidebar = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsSidebar"));
+        auto* tab_bar = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsTabBar"));
+        QVERIFY(sidebar != nullptr && sidebar->rootObject() != nullptr);
+        QVERIFY(tab_bar != nullptr && tab_bar->rootObject() != nullptr);
+        auto* profile_footer =
+            FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileFooter"));
+        QVERIFY(profile_footer != nullptr);
+        QVERIFY(!profile_footer->isVisible());
+        QCOMPARE(frame->categories().size(), 7);
+
+        frame->Select(3, 0);
+        QTest::qWait(40);
+        QMetaObject::invokeMethod(anchor_page->rootObject(), "revealAnchor",
+                                  Q_ARG(QVariant, QStringLiteral("Clocks & Memory")));
+        QTest::qWait(40);
+        auto* mem_card = FindItem(anchor_page->rootObject(), QStringLiteral("memoryCard"));
+        QVERIFY(mem_card != nullptr);
+        QCOMPARE(mem_card->property("highlighted").toBool(), true);
+
+        const QString evidence_dir = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
+        if (!evidence_dir.isEmpty()) {
+            QDir().mkpath(evidence_dir);
+            dialog.grab().save(evidence_dir + QStringLiteral("/settings-global-performance.png"));
+        }
+
+        frame->Select(4, 0);
+        QTest::qWait(40);
+        auto* single_title =
+            FindItem(tab_bar->rootObject(), QStringLiteral("settingsSingleTitle"));
+        QVERIFY(single_title != nullptr);
+        QVERIFY(single_title->isVisible());
+        QCOMPARE(single_title->property("text").toString(), QStringLiteral("Audio"));
+
+        frame->Select(5, 0);
+        QTest::qWait(40);
+        if (!evidence_dir.isEmpty()) {
+            dialog.grab().save(evidence_dir + QStringLiteral("/settings-global-controls.png"));
+        }
+
+        dialog.close();
+        sample_page->setSource(QUrl{});
+        anchor_page->setSource(QUrl{});
+    }
+    captured_warnings = nullptr;
+    qInstallMessageHandler(previous);
+
+    QStringList errors;
+    for (const QString& warning : warnings) {
+        if (warning.contains(QStringLiteral("of null")) ||
+            warning.contains(QStringLiteral("ReferenceError"))) {
+            errors.push_back(warning);
+        }
+    }
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+}
+
+void QmlMenuUiTest::settingsFramePerGameHeaderAndDetails() {
+    QStringList warnings;
+    auto* previous = qInstallMessageHandler(CaptureWarnings);
+    captured_warnings = &warnings;
+    {
+        QDialog dialog;
+        SettingsTheme page_theme;
+        page_theme.Update(dialog.palette());
+        TestGameHeader game_header{&dialog};
+        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false);
+        auto* sidebar_icons = new ImageStoreProvider;
+        QImage icon_img(256, 256, QImage::Format_ARGB32);
+        icon_img.fill(QColor(0x52, 0x38, 0x6b));
+        {
+            QPainter p(&icon_img);
+            p.setPen(Qt::white);
+            p.drawRect(16, 16, 224, 224);
+        }
+        sidebar_icons->Set(QStringLiteral("icon"), icon_img);
+        frame->SetGameHeader(&game_header, sidebar_icons);
+        frame->SetFooterNote(
+            QStringLiteral("Some settings are only available when a game is not running."));
+
+        auto* details_page = new QQuickWidget(&dialog);
+        details_page->setResizeMode(QQuickWidget::SizeRootObjectToView);
+        details_page->setClearColor(dialog.palette().color(QPalette::Window));
+        auto* details_icons = new ImageStoreProvider;
+        details_icons->Set(QStringLiteral("icon"), icon_img);
+        details_page->engine()->addImageProvider(QStringLiteral("pergame"), details_icons);
+        details_page->rootContext()->setContextProperty(QStringLiteral("theme"), &page_theme);
+        details_page->rootContext()->setContextProperty(QStringLiteral("game"), &game_header);
+        details_page->setSource(QUrl{QStringLiteral("qrc:/qml/PerGameInfo.qml")});
+        QVERIFY2(details_page->status() == QQuickWidget::Ready,
+                 qPrintable(details_page->errors().isEmpty()
+                                ? QString{}
+                                : details_page->errors().first().toString()));
+
+        std::vector<ConfigurationShared::SettingsFrame::Category> categories;
+        for (const auto& info : SettingsPages::game_categories) {
+            ConfigurationShared::SettingsFrame::Category category;
+            category.name = QString::fromUtf8(info.label);
+            category.icon = QString::fromUtf8(info.icon);
+            category.separator = info.separator;
+            if (category.name == QStringLiteral("Game")) {
+                category.tabs = {
+                    {QStringLiteral("Add-Ons"), nullptr},
+                    {QStringLiteral("Tweaks"), nullptr},
+                    {QStringLiteral("Details"), details_page},
+                };
+            } else {
+                category.tabs = {{category.name, nullptr}};
+            }
+            categories.push_back(std::move(category));
+        }
+        frame->SetCategories(std::move(categories));
+        frame->Select(0, 2);
+
+        dialog.resize(1080, 680);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+        QTest::qWait(50);
+
+        auto* sidebar = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsSidebar"));
+        QVERIFY(sidebar != nullptr);
+        QCOMPARE(sidebar->width(), 236);
+        auto* game_icon = FindItem(sidebar->rootObject(), QStringLiteral("gameIcon"));
+        QVERIFY(game_icon != nullptr);
+        QVERIFY(game_icon->isVisible());
+
+        auto* name_field = FindItem(details_page->rootObject(), QStringLiteral("display_name"));
+        auto* tid_field = FindItem(details_page->rootObject(), QStringLiteral("display_title_id"));
+        QVERIFY(name_field != nullptr);
+        QVERIFY(tid_field != nullptr);
+        QCOMPARE(name_field->property("text").toString(), game_header.gameName());
+        QCOMPARE(tid_field->property("text").toString(), game_header.titleId());
+
+        const QString evidence_dir = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
+        if (!evidence_dir.isEmpty()) {
+            QDir().mkpath(evidence_dir);
+            dialog.grab().save(evidence_dir + QStringLiteral("/settings-pergame-details.png"));
+        }
+
+        dialog.close();
+        details_page->setSource(QUrl{});
+    }
+    captured_warnings = nullptr;
+    qInstallMessageHandler(previous);
+
+    QStringList errors;
+    for (const QString& warning : warnings) {
+        if (warning.contains(QStringLiteral("of null")) ||
+            warning.contains(QStringLiteral("ReferenceError"))) {
+            errors.push_back(warning);
+        }
+    }
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+}
+
+void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
+    QDialog dialog;
+    TestProfileSidebar profile;
+    auto* general_page = new QWidget(&dialog);
+    auto* profile_page = new QWidget(&dialog);
+    profile_page->setObjectName(QStringLiteral("profileManagerPage"));
+    auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false, &profile,
+                                                         profile_page);
+    frame->SetFooterNote(
+        QStringLiteral("Some settings are only available when a game is not running."));
+
+    std::vector<ConfigurationShared::SettingsFrame::Category> categories;
+    categories.push_back({QStringLiteral("General"),
+                          {{QStringLiteral("General"), general_page}},
+                          QStringLiteral("settings"), false});
+    categories.push_back({QStringLiteral("System"),
+                          {{QStringLiteral("System"), general_page},
+                           {QStringLiteral("Profiles"), profile_page}},
+                          QStringLiteral("microchip"), false});
+    frame->SetCategories(std::move(categories));
+
+    dialog.resize(1120, 720);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    QTest::qWait(50);
+
+    auto* sidebar = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsSidebar"));
+    QVERIFY(sidebar != nullptr && sidebar->rootObject() != nullptr);
+    QCOMPARE(profile.attach_calls, 1);
+
+    auto* footer = FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileFooter"));
+    QVERIFY(footer != nullptr && footer->isVisible());
+    auto* profile_name = FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileName"));
+    QVERIFY(profile_name != nullptr);
+    QCOMPARE(profile_name->property("text").toString(), QStringLiteral("Eden"));
+    auto* profile_subtitle =
+        FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileSubtitle"));
+    QVERIFY(profile_subtitle != nullptr);
+    QCOMPARE(profile_subtitle->property("text").toString(), QStringLiteral("Switch user"));
+
+    auto* profile_button = FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileButton"));
+    QVERIFY(profile_button != nullptr);
+    ClickQuickItem(sidebar, profile_button);
+
+    auto* popup = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsProfileSwitcher"));
+    QVERIFY(popup != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    auto* popup_root = popup->rootObject();
+    QVERIFY(popup_root != nullptr);
+
+    const QString evidence_dir = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
+    if (!evidence_dir.isEmpty()) {
+        QDir().mkpath(evidence_dir);
+        dialog.grab().save(evidence_dir + QStringLiteral("/settings-sidebar-profile.png"));
+        popup->grab().save(evidence_dir + QStringLiteral("/settings-sidebar-profile-switcher.png"));
+    }
+
+    auto* title = FindItem(popup_root, QStringLiteral("profileSwitcherTitle"));
+    QVERIFY(title != nullptr);
+    QCOMPARE(title->property("text").toString(), QStringLiteral("Switch user"));
+    auto* list = FindItem(popup_root, QStringLiteral("profileSwitcherList"));
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->property("count").toInt(), 2);
+
+    QQuickItem* second_row = nullptr;
+    for (QQuickItem* row : FindItems(popup_root, QStringLiteral("profileSwitcherRow"))) {
+        if (row->property("index").toInt() == 1) {
+            second_row = row;
+            break;
+        }
+    }
+    QVERIFY(second_row != nullptr);
+    ClickQuickItem(popup, second_row);
+    QCOMPARE(profile.selected, QList<int>{1});
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+    QCOMPARE(profile.currentProfileIndex(), 1);
+    QTRY_COMPARE(profile_name->property("text").toString(), QStringLiteral("Alex"));
+
+    ClickQuickItem(sidebar, profile_button);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    auto* close_button = FindItem(popup_root, QStringLiteral("profileSwitcherCloseButton"));
+    QVERIFY(close_button != nullptr);
+    ClickQuickItem(popup, close_button);
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+
+    ClickQuickItem(sidebar, profile_button);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    auto* add_button = FindItem(popup_root, QStringLiteral("profileSwitcherAddButton"));
+    QVERIFY(add_button != nullptr);
+    QVERIFY(add_button->isEnabled());
+    ClickQuickItem(popup, add_button);
+    QCOMPARE(profile.add_calls, 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+
+    ClickQuickItem(sidebar, profile_button);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    auto* manage_button = FindItem(popup_root, QStringLiteral("profileSwitcherManageButton"));
+    QVERIFY(manage_button != nullptr);
+    ClickQuickItem(popup, manage_button);
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+    QCOMPARE(frame->currentCategory(), 1);
+    QCOMPARE(frame->currentTab(), 1);
+
+    dialog.close();
+}
+
+void QmlMenuUiTest::statusItemsBehaveLikeWidgets() {
+    QWidget host;
+    auto* bar = new QmlStatusBar{&host};
+    StatusItem* button = bar->AddItem(StatusItem::Button, QStringLiteral("GPUStatusBarButton"),
+                                      QStringLiteral("gpu"));
+    StatusItem* label = bar->AddItem(StatusItem::Label, QStringLiteral("label"));
+    host.resize(640, 120);
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host, 1000));
+    QCOMPARE(bar->status(), QQuickWidget::Ready);
+    QCOMPARE(bar->items().size(), 2);
+    QCOMPARE(button->textColor().alpha(), 0);
+    QCOMPARE(bar->gpuAccurateColor().alpha(), 0);
+    QCOMPARE(bar->gpuAccurateText().alpha(), 0);
+    button->setTextColor(QColor{});
+    QCOMPARE(button->textColor().alpha(), 0);
+    bar->SetBadgeColors(QColor{}, QColor{}, QColor{});
+    QCOMPARE(bar->gpuFastColor().alpha(), 0);
+
+    QSignalSpy clicked{button, &StatusItem::clicked};
+    button->click();
+    QCOMPARE(clicked.count(), 1);
+    QVERIFY(!button->isChecked());
+    button->setCheckable(true);
+    button->click();
+    QVERIFY(button->isChecked());
+    button->setDisabled(true);
+    button->click();
+    QCOMPARE(clicked.count(), 2);
+
+    QSignalSpy menu{label, &StatusItem::customContextMenuRequested};
+    label->requestContextMenu(3, 4);
+    QCOMPARE(menu.count(), 1);
+    QCOMPARE(menu.first().first().toPoint(), QPoint(3, 4));
+
+    label->setText(QStringLiteral("60 FPS"));
+    QCOMPARE(label->text(), QStringLiteral("60 FPS"));
+    label->hide();
+    QVERIFY(label->isHidden());
+    label->clear();
+    QVERIFY(label->text().isEmpty());
+}
+
+void QmlMenuUiTest::statusBarMessagesExpire() {
+    QWidget host;
+    auto* bar = new QmlStatusBar{&host};
+    QSignalSpy changed{bar, &QmlStatusBar::messageChanged};
+    bar->showMessage(QStringLiteral("State saved"), 50);
+    QCOMPARE(bar->currentMessage(), QStringLiteral("State saved"));
+    QTRY_VERIFY_WITH_TIMEOUT(bar->currentMessage().isEmpty(), 1000);
+    QCOMPARE(changed.count(), 2);
+    bar->showMessage(QStringLiteral("Busy"));
+    QTest::qWait(80);
+    QCOMPARE(bar->currentMessage(), QStringLiteral("Busy"));
+}
+
+void QmlMenuUiTest::sliderPopupClampsAndEmits() {
+    QWidget host;
+    QmlSliderPopup popup{&host};
+    QCOMPARE(popup.status(), QQuickWidget::Ready);
+    popup.setMaximum(200);
+    QSignalSpy changed{&popup, &QmlSliderPopup::valueChanged};
+    popup.setValue(250);
+    QCOMPARE(popup.value(), 200);
+    popup.setValue(200);
+    QCOMPARE(changed.count(), 1);
+    popup.userSetValue(-5);
+    QCOMPARE(popup.value(), 0);
+    QCOMPARE(changed.count(), 2);
+}
+
+int main(int argc, char** argv) {
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")) {
+        qputenv("QT_QUICK_BACKEND", "software");
+    }
+    QApplication app{argc, argv};
+    QmlMenuUiTest test;
+    return QTest::qExec(&test, argc, argv);
+}

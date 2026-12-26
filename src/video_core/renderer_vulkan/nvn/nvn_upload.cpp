@@ -20,6 +20,7 @@
 
 #include "common/frame_stats.h"
 #include "common/cityhash.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
@@ -199,6 +200,25 @@ bool ReadUploadBytes(VC::GuestMemory& memory, u64 address, u8* destination, size
     return complete.load(std::memory_order_relaxed);
 }
 
+u64 HashGuestLevel(const Storage& s, const UploadPlan& plan, u32 level, const u8* data, u64 size) {
+    const u32 block_bytes = FormatBlockInfo(s.desc.format).bytes;
+    u64 hash = 0;
+    for (const UploadPiece& piece : plan.pieces) {
+        if (piece.level != level || piece.guest_offset >= size) {
+            continue;
+        }
+        const u64 available = size - piece.guest_offset;
+        const u64 used = plan.linear
+                             ? available
+                             : Tegra::Texture::CalculateSize(true, block_bytes, piece.cols,
+                                                             piece.rows, piece.slices,
+                                                             piece.tile_h, piece.tile_d);
+        hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(data + piece.guest_offset),
+                                          static_cast<size_t>((std::min)(used, available)), hash);
+    }
+    return hash;
+}
+
 u64 HashGuestBytes(const u8* data, u64 size) {
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::CoherencyCheck};
     return Common::CityHash64(reinterpret_cast<const char*>(data), static_cast<size_t>(size));
@@ -282,7 +302,7 @@ void DecodeBlocks(const HostFormat& host, const BlockInfo& block, std::span<cons
 
 static void DumpDecodedLevel(const Storage& s, const UploadPlan& plan, const UploadPiece& piece,
                              const u8* rgba) {
-    static const char* const directory = std::getenv("EDEN_NX2_NVN_DUMP_ASTC");
+    static const char* const directory = Common::Switch::Get("EDEN_NX2_NVN_DUMP_ASTC");
     static std::atomic<u32> written{0};
     if (directory == nullptr || *directory == 0 || plan.decode != UploadPlan::Decode::Astc ||
         piece.level != 0 || piece.layer != 0 || piece.width < 256 || piece.slices != 1 ||

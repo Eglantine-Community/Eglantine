@@ -1,53 +1,66 @@
 // SPDX-FileCopyrightText: 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <QUrl>
+
 #include "common/settings.h"
 #include "core/core.h"
 #include "frontend_common/config.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
-#include "ui_configure_input_per_game.h"
 #include "yuzu/configuration/configure_input_per_game.h"
 #include "yuzu/configuration/input_profiles.h"
 
 ConfigureInputPerGame::ConfigureInputPerGame(Core::System& system_, QtConfig* config_,
                                              QWidget* parent)
-    : QWidget(parent), ui(std::make_unique<Ui::ConfigureInputPerGame>()),
-      profiles(std::make_unique<InputProfiles>()), system{system_}, config{config_} {
-    ui->setupUi(this);
-    const std::array labels = {
-        ui->label_player_1, ui->label_player_2, ui->label_player_3, ui->label_player_4,
-        ui->label_player_5, ui->label_player_6, ui->label_player_7, ui->label_player_8,
-    };
-    profile_comboboxes = {
-        ui->profile_player_1, ui->profile_player_2, ui->profile_player_3, ui->profile_player_4,
-        ui->profile_player_5, ui->profile_player_6, ui->profile_player_7, ui->profile_player_8,
-    };
-
+    : QmlPanel(parent), profiles(std::make_unique<InputProfiles>()), system{system_},
+      config{config_} {
+    setObjectName(QStringLiteral("ConfigureInputPerGame"));
+    setAccessibleName(tr("Input Profiles"));
     Settings::values.players.SetGlobal(false);
 
+    profile_options.append(tr("Use global input configuration"));
     const auto& profile_names = profiles->GetInputProfileNames();
-    const auto populate_profiles = [this, &profile_names](size_t player_index) {
-        const auto previous_profile =
+    for (const auto& profile_name : profile_names) {
+        profile_options.append(QString::fromStdString(profile_name));
+    }
+    for (std::size_t player_index = 0; player_index < PlayerCount; ++player_index) {
+        const auto& previous_profile =
             Settings::values.players.GetValue()[player_index].profile_name;
-
-        auto* const player_combobox = profile_comboboxes[player_index];
-        player_combobox->addItem(tr("Use global input configuration"));
-
-        for (size_t index = 0; index < profile_names.size(); ++index) {
-            const auto& profile_name = profile_names[index];
-            player_combobox->addItem(QString::fromStdString(profile_name));
-            if (profile_name == previous_profile) {
-                player_combobox->setCurrentIndex(static_cast<int>(index + 1));
+        for (std::size_t index = 0; index < profile_names.size(); ++index) {
+            if (profile_names[index] == previous_profile) {
+                selected[player_index] = static_cast<int>(index + 1);
             }
         }
-    };
-    for (size_t index = 0; index < profile_comboboxes.size(); ++index) {
-        labels[index]->setText(tr("Player %1 profile").arg(index + 1));
-        populate_profiles(index);
     }
 
     LoadConfiguration();
+
+    Expose(QStringLiteral("perGameInput"), this);
+    LoadQml(QUrl{QStringLiteral("qrc:/qml/ConfigureInputPerGame.qml")});
+}
+
+ConfigureInputPerGame::~ConfigureInputPerGame() = default;
+
+QVariantList ConfigureInputPerGame::selections() const {
+    QVariantList list;
+    for (const int index : selected) {
+        list.append(index);
+    }
+    return list;
+}
+
+void ConfigureInputPerGame::setSelection(int player_index, int option_index) {
+    if (player_index < 0 || player_index >= static_cast<int>(PlayerCount) || option_index < 0 ||
+        option_index >= profile_options.size()) {
+        return;
+    }
+    auto& current = selected[static_cast<std::size_t>(player_index)];
+    if (current == option_index) {
+        return;
+    }
+    current = option_index;
+    emit selectionsChanged();
 }
 
 void ConfigureInputPerGame::ApplyConfiguration() {
@@ -59,13 +72,11 @@ void ConfigureInputPerGame::LoadConfiguration() {
     static constexpr size_t HANDHELD_INDEX = 8;
 
     auto& hid_core = system.HIDCore();
-    for (size_t player_index = 0; player_index < profile_comboboxes.size(); ++player_index) {
+    for (size_t player_index = 0; player_index < PlayerCount; ++player_index) {
         Settings::values.players.SetGlobal(false);
 
         auto* emulated_controller = hid_core.GetEmulatedControllerByIndex(player_index);
-        auto* const player_combobox = profile_comboboxes[player_index];
-
-        const auto selection_index = player_combobox->currentIndex();
+        const auto selection_index = selected[player_index];
         if (selection_index == 0) {
             Settings::values.players.GetValue()[player_index].profile_name = "";
             if (player_index == 0) {
@@ -75,7 +86,7 @@ void ConfigureInputPerGame::LoadConfiguration() {
             emulated_controller->ReloadFromSettings();
             continue;
         }
-        const auto profile_name = player_combobox->itemText(selection_index).toStdString();
+        const auto profile_name = profile_options.value(selection_index).toStdString();
         if (profile_name.empty()) {
             continue;
         }

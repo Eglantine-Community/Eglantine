@@ -15,6 +15,7 @@
 #include "common/diag_request.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
@@ -608,7 +609,8 @@ DynamicFixedState MakeDynamicFixedState(const GraphicsFixedState& state) {
         break;
     }
     const bool nvn_ccw = VCN::PolygonState::FrontFace(state.polygon) != 0;
-    out.front_face = VulkanFrontFaceCcw(nvn_ccw, Debug::Get().face == 1)
+    const bool positive_height = (state.window_origin == 0) != Debug::Get().flip_viewport;
+    out.front_face = VulkanFrontFaceCcw(nvn_ccw, positive_height, Debug::Get().face == 1)
                          ? VK_FRONT_FACE_COUNTER_CLOCKWISE
                          : VK_FRONT_FACE_CLOCKWISE;
     switch (VCN::PolygonState::CullFace(state.polygon)) {
@@ -902,7 +904,7 @@ void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u3
 }
 
 static bool RawGlobalMemorySupported(const Device& device) {
-    static const bool disabled = std::getenv("EDEN_NX2_NVN_NO_RAW_GLOBAL") != nullptr;
+    static const bool disabled = Common::Switch::Get("EDEN_NX2_NVN_NO_RAW_GLOBAL") != nullptr;
     const bool supported = !disabled && device.IsBufferDeviceAddressSupported() &&
                            device.IsShaderInt64Supported() &&
                            device.IsDescriptorAliasingSupported();
@@ -993,7 +995,6 @@ Shader::Profile MakeProfile(const Device& device) {
             device.IsExtShaderDemoteToHelperInvocationSupported(),
         .support_int64_atomics = device.IsExtShaderAtomicInt64Supported(),
         .support_shared_int64_atomics = device.IsSharedInt64AtomicsSupported(),
-        .support_derivative_control = true,
         .support_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
         .support_native_ndc = device.IsExtDepthClipControlSupported(),
         .support_scaled_attributes = !device.MustEmulateScaledFormats(),
@@ -1021,7 +1022,6 @@ Shader::Profile MakeProfile(const Device& device) {
 
         .has_broken_spirv_clamp = driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS,
         .has_broken_spirv_position_input = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
-        .has_broken_unsigned_image_offsets = false,
         .has_broken_signed_operations = false,
         .has_broken_fp16_float_controls = driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY,
         .has_broken_fp32_denorm_flush = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
@@ -1035,7 +1035,7 @@ Shader::Profile MakeProfile(const Device& device) {
         .support_cooperative_hmma =
             VideoCommon::LowersNativeTensorPrograms(Settings::GetCurrentProgramID()) &&
             CooperativeMatrixLoweringEnabled(device.IsCooperativeHmmaSupported(),
-                                             std::getenv("EDEN_NX2_TENSOR")) &&
+                                             Common::Switch::Get("EDEN_NX2_TENSOR")) &&
             TestCooperativeHmma(device),
         .has_broken_spirv_fragment_shuffle =
             (subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
@@ -1086,8 +1086,8 @@ Shader::HostTranslateInfo MakeHostInfo(const Device& device, const Shader::Profi
             profile.support_raw_global_memory &&
             (Common::DiagRequest::TrySwitchEnabled("TRY_RO_MIRROR_EXACT") ||
              Common::DiagRequest::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH")),
-        .compute_storage64 = std::getenv("EDEN_NX2_TRY_COMPUTE_STORAGE64") != nullptr &&
-                             std::getenv("EDEN_NX2_TRY_COMPUTE_STORAGE64")[0] == '1',
+        .compute_storage64 = Common::Switch::Get("EDEN_NX2_TRY_COMPUTE_STORAGE64") != nullptr &&
+                             Common::Switch::Get("EDEN_NX2_TRY_COMPUTE_STORAGE64")[0] == '1',
         .skip_rescaling_pass = !Settings::values.resolution_info.active,
     };
     host_info.support_handle_table_arrays =
@@ -1488,24 +1488,24 @@ TranslationSwitches CurrentTranslationSwitches() {
         switches.resolution_up_factor_bits = std::bit_cast<u32>(scaling.up_factor);
         switches.resolution_down_factor_bits = std::bit_cast<u32>(scaling.down_factor);
     }
-    if (const char* value = std::getenv("EDEN_NX2_FP32_DENORM_PRESERVE")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_FP32_DENORM_PRESERVE")) {
         switches.fp32_denorm_preserve = value[0] == '1';
     }
-    if (const char* value = std::getenv("EDEN_NAN_OUTPUTS")) {
+    if (const char* value = Common::Switch::Get("EDEN_NAN_OUTPUTS")) {
         const char mode = value[0];
         switches.nan_outputs = (mode == 'm' || mode == 'z' || mode == 'b') ? mode : '\0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_UNDEF_ZERO")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_UNDEF_ZERO")) {
         switches.undef_is_zero = value[0] != '0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_TENSOR")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_TENSOR")) {
         switches.tensor_mode_set = true;
         switches.tensor_mode = value;
     }
-    if (const char* value = std::getenv("EDEN_NX2_LEAN_SSBO")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_LEAN_SSBO")) {
         switches.lean_global_memory = value[0] != '0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_STRONG_GLOBAL_FENCE")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_STRONG_GLOBAL_FENCE")) {
         switches.strong_global_fence = value[0] == '1';
     }
     switches.raw_coverage = VideoCommon::RawCoverageEnabled();

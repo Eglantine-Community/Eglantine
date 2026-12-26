@@ -10,6 +10,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include "common/switches.h"
 #include "video_core/engines/maxwell_3d.h"
 
 namespace Vulkan {
@@ -29,7 +30,7 @@ inline bool StaticVertexRepackSelected(const char* override_value, u32 stride_al
 }
 
 inline bool StaticVertexRepackEnabled(u32 stride_alignment) {
-    return StaticVertexRepackSelected(std::getenv("EGLANTINE_EXPERIMENTAL_STATIC_VERTEX_REPACK"),
+    return StaticVertexRepackSelected(Common::Switch::Get("EGLANTINE_EXPERIMENTAL_STATIC_VERTEX_REPACK"),
                                       stride_alignment);
 }
 
@@ -69,7 +70,7 @@ inline std::optional<VertexRepackParameters> MakeVertexRepackParameters(u32 offs
 
 inline bool VertexRepackEnabled() {
     static const bool enabled = [] {
-        const char* value = std::getenv("EGLANTINE_TEST_VERTEX_REPACK");
+        const char* value = Common::Switch::Get("EGLANTINE_TEST_VERTEX_REPACK");
         return !value || std::strcmp(value, "0") != 0;
     }();
     return enabled;

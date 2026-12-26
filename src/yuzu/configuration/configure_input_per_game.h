@@ -6,40 +6,52 @@
 
 #pragma once
 
+#include <array>
 #include <memory>
 
-#include <QWidget>
+#include <QStringList>
+#include <QVariantList>
 
 #include "qt_common/config/qt_config.h"
-#include "ui_configure_input_per_game.h"
 #include "yuzu/configuration/input_profiles.h"
-
-class QComboBox;
+#include "yuzu/util/qml_panel.h"
 
 namespace Core {
 class System;
 }
 
-class Config;
-
-class ConfigureInputPerGame : public QWidget {
+class ConfigureInputPerGame : public QmlPanel {
     Q_OBJECT
 
+    Q_PROPERTY(QStringList profileOptions READ profileOptions CONSTANT)
+    Q_PROPERTY(QVariantList selections READ selections NOTIFY selectionsChanged)
+
 public:
+    static constexpr std::size_t PlayerCount = 8;
+
     explicit ConfigureInputPerGame(Core::System& system_, QtConfig* config_,
                                    QWidget* parent = nullptr);
+    ~ConfigureInputPerGame() override;
 
     void ApplyConfiguration();
 
+    [[nodiscard]] QStringList profileOptions() const {
+        return profile_options;
+    }
+    [[nodiscard]] QVariantList selections() const;
+
+    Q_INVOKABLE void setSelection(int player_index, int option_index);
+
+signals:
+    void selectionsChanged();
+
 private:
     void LoadConfiguration();
-
     void SaveConfiguration();
 
-    std::unique_ptr<Ui::ConfigureInputPerGame> ui;
     std::unique_ptr<InputProfiles> profiles;
-
-    std::array<QComboBox*, 8> profile_comboboxes;
+    QStringList profile_options;
+    std::array<int, PlayerCount> selected{};
 
     Core::System& system;
     QtConfig* config;

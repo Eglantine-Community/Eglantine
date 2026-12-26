@@ -59,6 +59,16 @@ TEST_CASE("VTX-HLE settings: settings with a reader on the HLE path are never li
                                        "vram_usage_mode",
                                        "use_docked_mode",
                                        "scaling_filter",
+                                       "anti_aliasing",
+                                       "post_shader_enabled",
+                                       "post_shader_chain",
+                                       "frame_gen",
+                                       "frame_gen_type",
+                                       "frame_gen_multiplier",
+                                       "frame_gen_target_rate",
+                                       "frame_gen_flow_scale",
+                                       "frame_gen_flow_scale_auto",
+                                       "frame_gen_queue_target",
                                        "fsr_sharpening_slider",
                                        "use_vsync",
                                        "max_anisotropy",
@@ -75,26 +85,15 @@ TEST_CASE("VTX-HLE settings: settings with a reader on the HLE path are never li
     }
 }
 
-TEST_CASE("VTX-HLE settings: presentation passes and frame generation are not applied yet",
-          "[settings][vtxhle]") {
-    for (const std::string_view key : {"anti_aliasing", "post_shader_enabled", "post_shader_chain",
-                                       "frame_gen", "frame_gen_type"}) {
-        INFO(key);
-        const Entry* const entry = Find(key);
-        REQUIRE(entry != nullptr);
-        REQUIRE(entry->reason == Reason::NotYetSupported);
-    }
+TEST_CASE("VTX-HLE settings: the optical flow dump is not applied yet", "[settings][vtxhle]") {
+    const Entry* const entry = Find("frame_gen_dump_flow");
+    REQUIRE(entry != nullptr);
+    REQUIRE(entry->reason == Reason::NotYetSupported);
 }
 
 TEST_CASE("VTX-HLE path: the global page follows the selected path", "[settings][vtxhle]") {
     REQUIRE(IsActive(Global(GraphicsPath::Hle)));
     REQUIRE_FALSE(IsActive(Global(GraphicsPath::Emulated)));
-}
-
-TEST_CASE("VTX-HLE path: the Vulkan renderer is required", "[settings][vtxhle]") {
-    PathQuery query = Global(GraphicsPath::Hle);
-    query.vulkan = false;
-    REQUIRE_FALSE(IsActive(query));
 }
 
 TEST_CASE("VTX-HLE path: a Switch 1 program always uses the emulated GPU", "[settings][vtxhle]") {
@@ -128,7 +127,6 @@ TEST_CASE("VTX-HLE path: a running game's actual path beats the selection", "[se
     query.running_hle = false;
     REQUIRE_FALSE(IsActive(query));
 
-    query.vulkan = false;
     query.running_hle = true;
     REQUIRE(IsActive(query));
 }

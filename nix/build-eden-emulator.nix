@@ -11,7 +11,7 @@
   # platforms, and those decisions are CMake code rather than manifest data,
   # so a reader has to be told what this platform never downloads:
   #   vulkan-validation-layers  inside `if (ANDROID AND YUZU_DOWNLOAD_ANDROID_VVL)`
-  #   llvm-mingw                the clang-cl (Windows) branch
+  #   clang_rt_builtins         the clang-cl (Windows) runtime builtins
   #   linkernsbypass            never AddJsonPackage'd in CMakeLists.txt
   # (conditions, not line numbers: the numbers drifted twice in four days)
   #
@@ -24,7 +24,7 @@
   # build sandbox has no network.
   skipDeps ? [
     "vulkan-validation-layers"
-    "llvm-mingw"
+    "clang_rt_builtins"
     "linkernsbypass"
   ] ++ lib.optional (!pkgs.stdenv.hostPlatform.isDarwin) "moltenvk"
 ,
@@ -194,6 +194,30 @@ let
       lib.removeAttrs (fetchable (manifestOf src)) skipDeps
     );
 
+  plFontsOf =
+    xspe:
+    let
+      pins = builtins.fromJSON (builtins.readFile "${xspe}/cpmfile.json");
+    in
+    pkgs.linkFarm "eglantine-shared-fonts" (
+      map
+        (key: {
+          name = builtins.baseNameOf pins.${key}.url;
+          path = pkgs.fetchurl {
+            url = pins.${key}.url;
+            hash = hashOf pins.${key}.hash;
+          };
+        })
+        [
+          "noto-sans-jp-subset"
+          "noto-sans-sc-subset"
+          "noto-sans-tc-subset"
+          "noto-sans-kr-subset"
+          "yuzu-oss-extension"
+          "noto-sans"
+        ]
+    );
+
   customDirFlags =
     src: deps:
     lib.mapAttrsToList
@@ -301,7 +325,9 @@ in
         '' + (args.preConfigure or "");
 
         # see CPM manifest resolution above
-        cmakeFlags = [ "-DCPMUTIL_FORCE_SYSTEM=OFF" ] ++ customDirFlags src deps ++ cmakeFlags
+        cmakeFlags = [ "-DCPMUTIL_FORCE_SYSTEM=OFF" ] ++ customDirFlags src deps
+        ++ lib.optional (deps ? xspe) "-DEGLANTINE_PL_FONT_DIR=${plFontsOf deps.xspe}"
+        ++ cmakeFlags
         ++ lib.optional ccache "-DUSE_CCACHE=ON";
       }
       // lib.removeAttrs args [

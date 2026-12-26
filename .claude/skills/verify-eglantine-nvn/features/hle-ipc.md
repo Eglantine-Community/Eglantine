@@ -13,7 +13,7 @@
 - `src/core/hle/nvn/sdk_device_info.cpp`, `sdk_dlss_layout.cpp`,
   `sdk_impl_table.cpp` and headers
 - Shared ABI files under `src/video_core/nvn/`: `nvn_types.h`,
-  `nvn_enums.inc`, `nvn_functions.inc`, `nvn_signatures.inc`,
+  `nvn_functions.inc`, `.patch/xspe`,
   `guest_layouts.h`, `state_layouts.h`
 
 ## Behavior and risk

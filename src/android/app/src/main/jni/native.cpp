@@ -53,6 +53,7 @@ extern "C" {
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/string_util.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "frontend_common/play_time_manager.h"
 #include "core/constants.h"
@@ -79,10 +80,9 @@ extern "C" {
 #include "core/frontend/applets/web_browser.h"
 #include "common/android/applets/web_browser.h"
 #include "core/file_sys/common_funcs.h"
-#include "core/hle/service/am/applet_manager.h"
-#include "core/hle/service/am/frontend/applets.h"
-#include "core/hle/service/filesystem/filesystem.h"
-#include "core/hle/service/set/system_settings_server.h"
+#include "core/hle/service/am.h"
+#include "core/hle/service/filesystem_types.h"
+#include "core/hle/service/set.h"
 #include "core/loader/loader.h"
 #include "frontend_common/config.h"
 #include "frontend_common/firmware_manager.h"
@@ -445,14 +445,11 @@ void EmulationSession::ReloadDiskShaderCache(u64 program_id) {
 
     m_system.Pause();
     m_system.GPU().WaitForIdle();
-    m_system.GPU().ObtainContext();
 
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Prepare, 0, 0);
     m_system.Renderer().ReadRasterizer()->LoadDiskResources(program_id, std::stop_token{},
                                                             LoadDiskCacheProgress);
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Complete, 0, 0);
-
-    m_system.GPU().ReleaseContext();
 
     if (!was_paused)
         m_system.Run();
@@ -958,6 +955,23 @@ jint Java_org_yuzu_yuzu_1emu_NativeLibrary_getAppletCaptureHeight(JNIEnv* env, j
     return static_cast<jint>(VideoCore::Capture::LinearHeight);
 }
 
+void Java_org_yuzu_yuzu_1emu_NativeLibrary_setRunSwitches(JNIEnv* env, jclass clazz,
+                                                          jobjectArray assignments) {
+    Common::Switch::Clear(Common::Switch::Source::CommandLine);
+    const jsize count = env->GetArrayLength(assignments);
+    for (jsize i = 0; i < count; ++i) {
+        const auto element = static_cast<jstring>(env->GetObjectArrayElement(assignments, i));
+        const std::string assignment = Common::Android::GetJString(env, element);
+        env->DeleteLocalRef(element);
+        const auto equals = assignment.find('=');
+        if (equals == std::string::npos ||
+            !Common::Switch::Set(std::string_view{assignment}.substr(0, equals),
+                                 std::string_view{assignment}.substr(equals + 1))) {
+            LOG_WARNING(Frontend, "Ignoring run switch {}", assignment);
+        }
+    }
+}
+
 void Java_org_yuzu_yuzu_1emu_NativeLibrary_initializeSystem(JNIEnv* env, jclass clazz,
                                                             jboolean reload) {
     if (!reload) {
@@ -996,7 +1010,7 @@ jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getCpuBackend(JNIEnv* env, jclass 
         return Common::Android::ToJString(env, "NCE");
     }
 
-    return Common::Android::ToJString(env, "JIT");
+    return Common::Android::ToJString(env, "ScarletNX");
 }
 
 jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getGpuDriver(JNIEnv* env, jobject jobj) {

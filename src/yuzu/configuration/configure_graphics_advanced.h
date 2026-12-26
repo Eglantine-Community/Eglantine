@@ -1,29 +1,38 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
-#include <memory>
+#include <functional>
 #include <vector>
-#include <QWidget>
+
+#include <QVariantList>
+
 #include "qt_common/util/vk.h"
-#include "yuzu/configuration/configuration_shared.h"
+#include "yuzu/configuration/qml_tab.h"
 
 namespace Core {
 class System;
 }
 
-namespace Ui {
-class ConfigureGraphicsAdvanced;
-}
-
 namespace ConfigurationShared {
 class Builder;
-class Widget;
+class SettingRow;
 }
 
-class ConfigureGraphicsAdvanced : public ConfigurationShared::Tab {
+class ConfigureGraphicsAdvanced : public ConfigurationShared::QmlTab {
     Q_OBJECT
+
+    Q_PROPERTY(QVariantList accuracyRows READ accuracyRows CONSTANT)
+    Q_PROPERTY(QVariantList textureRows READ textureRows CONSTANT)
+    Q_PROPERTY(QVariantList videoRows READ videoRows CONSTANT)
+    Q_PROPERTY(QVariantList vramRows READ vramRows CONSTANT)
 
 public:
     explicit ConfigureGraphicsAdvanced(
@@ -35,19 +44,20 @@ public:
     void SetConfiguration() override;
 
     void ExposeComputeOption();
-    void SetUpMeshShaderMode(const std::vector<VkDeviceInfo::Record>& records);
+
+    [[nodiscard]] QVariantList accuracyRows() const;
+    [[nodiscard]] QVariantList textureRows() const;
+    [[nodiscard]] QVariantList videoRows() const;
+    [[nodiscard]] QVariantList vramRows() const;
 
 private:
     void Setup(const ConfigurationShared::Builder& builder);
-    void changeEvent(QEvent* event) override;
-    void RetranslateUI();
-
-    std::unique_ptr<Ui::ConfigureGraphicsAdvanced> ui;
 
     const Core::System& system;
-
     std::vector<std::function<void(bool)>> apply_funcs;
-
-    QWidget* checkbox_enable_compute_pipelines{};
-    ConfigurationShared::Widget* mesh_shader_mode{};
+    std::vector<ConfigurationShared::SettingRow*> accuracy_rows_;
+    std::vector<ConfigurationShared::SettingRow*> texture_rows_;
+    std::vector<ConfigurationShared::SettingRow*> video_rows_;
+    std::vector<ConfigurationShared::SettingRow*> vram_rows_;
+    ConfigurationShared::SettingRow* compute_row_{};
 };

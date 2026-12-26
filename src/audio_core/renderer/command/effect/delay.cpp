@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "audio_core/adsp/apps/audio_renderer/command_list_processor.h"
+#include "audio_core/adsp/apps/audio_renderer.h"
 #include "audio_core/renderer/command/effect/delay.h"
 
 namespace AudioCore::Renderer {
@@ -186,10 +186,11 @@ void DelayCommand::Process(const AudioRenderer::CommandListProcessor& processor)
     auto state_{reinterpret_cast<DelayInfo::State*>(state)};
 
     if (effect_enabled) {
-        if (parameter.state == DelayInfo::ParameterState::Updating) {
-            SetDelayEffectParameter(parameter, *state_);
-        } else if (parameter.state == DelayInfo::ParameterState::Initialized) {
+        if (parameter.state == DelayInfo::ParameterState::Initialized ||
+            state_->delay_lines[0].buffer.empty()) {
             InitializeDelayEffect(parameter, *state_, workbuffer);
+        } else if (parameter.state == DelayInfo::ParameterState::Updating) {
+            SetDelayEffectParameter(parameter, *state_);
         }
     }
     ApplyDelayEffect(parameter, *state_, effect_enabled, input_buffers, output_buffers,

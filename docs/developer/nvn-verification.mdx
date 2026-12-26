@@ -35,6 +35,7 @@ Configure a test build if one does not exist:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
   -DBUILD_TESTING=ON -DYUZU_TESTS=ON
 ninja -C build -j"$(nproc)" tests
 ```
@@ -44,7 +45,7 @@ against the MSVC ABI, as described in [Build](../Build):
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+  -DBUILD_TESTING=ON -DYUZU_TESTS=ON -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
 cmake --build build --target tests --parallel
 ```
 
@@ -147,7 +148,8 @@ Every NVN GPU test file uses the shared fixture; only
 `nvn_pipeline_library` for a device, saving and restoring the settings and
 `EDEN_NX2_NVN_HLE` when the device is destroyed. Tests that need raw-global,
 buffer device address or host import pass `.nvn_hle = true`, so they run in a
-plain `[nvn]` invocation without an environment variable.
+plain `[nvn]` invocation without a switch. Pass emulator switches to `tests`
+as `--set NAME=value`.
 
 To run one tag expression on every local device:
 

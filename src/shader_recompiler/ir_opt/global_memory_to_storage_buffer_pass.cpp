@@ -22,6 +22,7 @@
 #include <boost/container/small_vector.hpp>
 
 #include "common/alignment.h"
+#include "common/switches.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/basic_block.h"
@@ -660,7 +661,9 @@ struct TrackingConditions {
                         const auto mask = extract->Arg(arg).Resolve();
                         if (mask.IsImmediate() && std::has_single_bit(mask.U32())) {
                             if (auto result = Bit(extract->Arg(1 - arg),
-                                                  std::countr_zero(mask.U32()), depth - 1)) {
+                                                  static_cast<u32>(
+                                                      std::countr_zero(mask.U32())),
+                                                  depth - 1)) {
                                 result->second = result->second != is_zero;
                                 return *result;
                             }
@@ -1868,7 +1871,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         return;
     }
     static const bool wide_ssbos = [] {
-        const char* const value = std::getenv("EDEN_NX2_WIDE_COMPUTE_SSBOS");
+        const char* const value = Common::Switch::Get("EDEN_NX2_WIDE_COMPUTE_SSBOS");
         return !(value && value[0] == '0');
     }();
     const size_t max_ssbos{

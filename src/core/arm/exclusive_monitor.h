@@ -1,9 +1,11 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
 
 #include <memory>
+#include <vector>
 
 #include "common/common_types.h"
 
@@ -15,20 +17,22 @@ namespace Core {
 
 class ExclusiveMonitor {
 public:
-    virtual ~ExclusiveMonitor();
+    ExclusiveMonitor(Memory::Memory& memory, std::size_t num_cores);
+    ~ExclusiveMonitor();
 
-    virtual u8 ExclusiveRead8(std::size_t core_index, VAddr addr) = 0;
-    virtual u16 ExclusiveRead16(std::size_t core_index, VAddr addr) = 0;
-    virtual u32 ExclusiveRead32(std::size_t core_index, VAddr addr) = 0;
-    virtual u64 ExclusiveRead64(std::size_t core_index, VAddr addr) = 0;
-    virtual u128 ExclusiveRead128(std::size_t core_index, VAddr addr) = 0;
-    virtual void ClearExclusive(std::size_t core_index) = 0;
+    u32 ExclusiveRead32(std::size_t core_index, VAddr addr);
+    bool ExclusiveWrite32(std::size_t core_index, VAddr addr, u32 value);
+    void ClearExclusive(std::size_t core_index);
 
-    virtual bool ExclusiveWrite8(std::size_t core_index, VAddr vaddr, u8 value) = 0;
-    virtual bool ExclusiveWrite16(std::size_t core_index, VAddr vaddr, u16 value) = 0;
-    virtual bool ExclusiveWrite32(std::size_t core_index, VAddr vaddr, u32 value) = 0;
-    virtual bool ExclusiveWrite64(std::size_t core_index, VAddr vaddr, u64 value) = 0;
-    virtual bool ExclusiveWrite128(std::size_t core_index, VAddr vaddr, u128 value) = 0;
+private:
+    struct alignas(64) Reservation {
+        VAddr address{};
+        u32 value{};
+        bool valid{};
+    };
+
+    Memory::Memory& m_memory;
+    std::vector<Reservation> m_reservations;
 };
 
 std::unique_ptr<Core::ExclusiveMonitor> MakeExclusiveMonitor(Memory::Memory& memory,

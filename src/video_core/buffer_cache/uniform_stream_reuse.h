@@ -15,6 +15,7 @@
 #include <type_traits>
 
 #include "common/common_types.h"
+#include "common/switches.h"
 #include "video_core/buffer_cache/buffer_bytes_equal.h"
 #include "video_core/nx2_draw_stats.h"
 
@@ -29,10 +30,13 @@ concept StreamUniformReusable = requires(R& runtime, u32 size) {
     { runtime.CurrentTick() } -> std::convertible_to<u64>;
 };
 
-inline const bool g_uniform_stream_reuse_enabled = [] {
-    const char* const value = std::getenv("EDEN_NX2_UBOREUSE");
-    return value == nullptr || value[0] != '0';
-}();
+inline bool g_uniform_stream_reuse_enabled{};
+inline const Common::Switch::Latch g_uniform_stream_reuse_enabled_latch{[] {
+    g_uniform_stream_reuse_enabled = [] {
+        const char* const value = Common::Switch::Get("EDEN_NX2_UBOREUSE");
+        return value == nullptr || value[0] != '0';
+    }();
+}};
 
 [[nodiscard]] inline bool UniformStreamReuseEnabled() noexcept {
     return g_uniform_stream_reuse_enabled;
@@ -46,7 +50,7 @@ inline const bool g_uniform_stream_reuse_enabled = [] {
 template <class Ref>
 class UniformStreamReuse {
 public:
-    static constexpr u32 MaxBytes = 4096;
+    static constexpr u32 MaxBytes = 32768;
     static constexpr size_t NumStages = 5;
     static constexpr size_t NumSlots = 18;
 

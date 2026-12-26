@@ -22,6 +22,7 @@
 #include "common/bit_field.h"
 #include "common/common_types.h"
 #include "common/scratch_buffer.h"
+#include "common/switches.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/engines/puller.h"
 
@@ -220,7 +221,7 @@ public:
 
     static bool ResnapshotEnabled() {
         static const bool enabled = [] {
-            const char* value = std::getenv("EDEN_NX2_RESNAPSHOT");
+            const char* value = Common::Switch::Get("EDEN_NX2_RESNAPSHOT");
             return value == nullptr || value[0] != '0';
         }();
         return enabled;

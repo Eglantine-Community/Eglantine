@@ -19,10 +19,11 @@
 #include "common/assert.h"
 #include "common/cityhash.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/object_pool.h"
-#include "video_core/control/channel_state.h"
+#include "video_core/control.h"
 #include "video_core/dirty_flags.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/engines/kepler_compute.h"
@@ -40,6 +41,10 @@ namespace VideoCommon {
 
 void ShaderCache::InvalidateRegion(VAddr addr, size_t size) {
     std::scoped_lock lock{invalidation_mutex};
+    if (!page_filter.Any(addr, size)) {
+        RemovePendingShaders();
+        return;
+    }
     InvalidatePagesInRegion(addr, size);
     RemovePendingShaders();
 }
@@ -49,6 +54,12 @@ void ShaderCache::InvalidateRegions(std::span<const std::pair<DAddr, size_t>> se
         return;
     }
     std::scoped_lock lock{invalidation_mutex};
+    if (!std::ranges::any_of(sequences, [this](const auto& range) {
+            return page_filter.Any(range.first, range.second);
+        })) {
+        RemovePendingShaders();
+        return;
+    }
     for (const auto& [addr, size] : sequences) {
         InvalidatePagesInRegion(addr, size);
     }
@@ -360,7 +371,7 @@ void ShaderCache::GetGraphicsEnvironments(GraphicsEnvironments& result,
 
 bool ShaderCache::LegacyVertexLowering(u64 unique_hash) const {
     if (Settings::values.force_maxwell_vertex.GetValue() ||
-        std::getenv("EDEN_TEST_FORCE_LEGACY_VERTEX")) {
+        Common::Switch::Get("EDEN_TEST_FORCE_LEGACY_VERTEX")) {
         return true;
     }
     std::scoped_lock lock{legacy_vertex_mutex};

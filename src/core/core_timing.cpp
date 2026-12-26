@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from https://github.com/zortos293/Lichii/pull/1016 and https://github.com/zortos293/Lichii/pull/1733
 
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -8,14 +9,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 #include "common/cpu_features.h"
 #include "common/logging.h"
+#include "common/switches.h"
+#include "common/thread_cpu_clock.h"
 
 #ifdef _WIN32
 #include "common/windows/timer_resolution.h"
@@ -23,12 +30,9 @@
 
 #include "common/settings.h"
 #include "core/core_timing.h"
-#include "core/det_mode.h"
-#include "core/hardware_properties.h"
+#include "core/host_wait_margin.h"
 
 namespace Core::Timing {
-
-constexpr s64 MAX_SLICE_LENGTH = 10000;
 
 constexpr u32 CPU_CLOCK_BASE_MHZ = 1020;
 constexpr u32 CPU_CLOCK_BOOST_MHZ = 1734;
@@ -46,6 +50,57 @@ constexpr u32 CpuClockTargetMhz(Settings::CpuClock clock) {
 }
 
 namespace {
+
+struct HostWaitWindow {
+    s64 start{};
+    std::optional<u64> cpu_start;
+    u64 waits{};
+    u64 woken{};
+    s64 sleep_ns{};
+    s64 precise_ns{};
+    std::vector<s64> wake_late;
+    std::vector<s64> event_late;
+    std::vector<s64> one_shot_late;
+};
+
+thread_local HostWaitWindow t_host_wait;
+thread_local HostWaitMargin t_host_wait_margin;
+
+void LogHostWait(s64 now) {
+    HostWaitWindow& w = t_host_wait;
+    const auto percentiles = [](std::vector<s64>& late) -> std::array<s64, 3> {
+        if (late.empty()) {
+            return {};
+        }
+        std::sort(late.begin(), late.end());
+        return {late[late.size() / 2] / 1000, late[late.size() * 99 / 100] / 1000,
+                late.back() / 1000};
+    };
+    const auto wake = percentiles(w.wake_late);
+    const auto event = percentiles(w.event_late);
+    const auto one_shot = percentiles(w.one_shot_late);
+    const f64 seconds = static_cast<f64>(now - w.start) / 1e9;
+    const std::optional<u64> cpu = Common::CurrentThreadCpuTimeNs();
+    LOG_INFO(Core_Timing,
+             "HostTiming wait: {} waits, {} woken by new events, OS sleep {:.1f} ms/s, "
+             "precise wait {:.1f} ms/s, margin {} us; wake late p50/p99/max {}/{}/{} us; {} events "
+             "late p50/p99/max {}/{}/{} us, {} of them one-shot p50/p99/max {}/{}/{} us; thread "
+             "CPU {}",
+             w.waits, w.woken, static_cast<f64>(w.sleep_ns) / 1e6 / seconds,
+             static_cast<f64>(w.precise_ns) / 1e6 / seconds, t_host_wait_margin.Estimate() / 1000,
+             wake[0], wake[1], wake[2], w.event_late.size(), event[0], event[1], event[2],
+             w.one_shot_late.size(), one_shot[0], one_shot[1], one_shot[2],
+             cpu && w.cpu_start
+                 ? fmt::format("{:.1f}%", static_cast<f64>(*cpu - *w.cpu_start) / 1e7 / seconds)
+                 : std::string{"unknown"});
+    w.start = now;
+    w.cpu_start = cpu;
+    w.waits = w.woken = 0;
+    w.sleep_ns = w.precise_ns = 0;
+    w.wake_late.clear();
+    w.event_late.clear();
+    w.one_shot_late.clear();
+}
 
 struct EventRegistry {
     std::mutex mutex;
@@ -128,34 +183,69 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
     stop_requested.store(false, std::memory_order_release);
     on_thread_init = std::move(on_thread_init_);
     event_fifo_id = 0;
-    cpu_ticks.store(0, std::memory_order_relaxed);
-    cycle_remainder = 0;
-    if (is_multicore) {
-        timer_thread = std::jthread([this](std::stop_token stop_token) {
-            Common::SetCurrentThreadName("HostTiming");
-            Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
-            Common::SetCurrentThreadToPerformanceCores();
-            on_thread_init();
-            has_started = true;
+    if (const char* stats = Common::Switch::Get("EDEN_NX2_HOSTTIMING_STATS")) {
+        host_wait_stats.store(std::strtol(stats, nullptr, 10) != 0, std::memory_order_relaxed);
+    } else {
+        host_wait_stats.store(false, std::memory_order_relaxed);
+    }
+    timer_thread = std::jthread([this](std::stop_token stop_token) {
+        Common::SetCurrentThreadName("HostTiming");
+        Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
+        Common::SetCurrentThreadToPerformanceCores();
+        on_thread_init();
+        has_started = true;
 
-            while (!stop_token.stop_requested()) {
-                while (!paused && !stop_token.stop_requested()) {
-                    paused_set = false;
-                    if (auto const next_time = Advance(); next_time) {
-                        auto const wait_time = *next_time - GetGlobalTimeNs().count();
-                        if (wait_time > 0) {
-                            event.WaitFor(std::chrono::nanoseconds(wait_time));
-                        }
-                    } else {
-                        wait_set = true;
-                        event.Wait();
+        while (!stop_token.stop_requested()) {
+            while (!paused && !stop_token.stop_requested()) {
+                paused_set = false;
+                if (auto const next_time = Advance(); next_time) {
+                    auto const wait_time = *next_time - GetGlobalTimeNs().count();
+                    if (wait_time > 0) {
+                        event.WaitFor(std::chrono::nanoseconds(wait_time));
                     }
-                    wait_set = false;
+                } else {
+                    wait_set = true;
+                    event.Wait();
                 }
-                paused_set = true;
-                pause_event.Wait();
+                wait_set = false;
             }
-        });
+            paused_set = true;
+            pause_event.Wait();
+        }
+    });
+}
+
+void CoreTiming::WaitForEvent(s64 next_time, std::optional<s64> one_shot_time) {
+    const s64 start = GetGlobalTimeNs().count();
+    if (next_time <= start) {
+        return;
+    }
+    const s64 margin = t_host_wait_margin.Get(start);
+    const bool precise = one_shot_time && *one_shot_time - margin <= start;
+    const s64 wake = one_shot_time ? (std::min)(next_time, *one_shot_time - margin) : next_time;
+    const bool signalled = precise ? event.SpinFor(std::chrono::nanoseconds{next_time - start})
+                                   : event.SleepFor(std::chrono::nanoseconds{wake - start});
+    const s64 end = GetGlobalTimeNs().count();
+    if (precise) {
+        t_host_wait_margin.OnPreciseWait(end - start);
+    } else if (!signalled) {
+        t_host_wait_margin.OnOversleep(end - wake);
+    }
+    if (!host_wait_stats.load(std::memory_order_relaxed)) {
+        return;
+    }
+    HostWaitWindow& w = t_host_wait;
+    ++w.waits;
+    w.woken += signalled;
+    (precise ? w.precise_ns : w.sleep_ns) += end - start;
+    if (!precise && !signalled) {
+        w.wake_late.push_back(end - wake);
+    }
+    if (w.start == 0) {
+        w.start = end;
+        w.cpu_start = Common::CurrentThreadCpuTimeNs();
+    } else if (end - w.start >= 1'000'000'000) {
+        LogHostWait(end);
     }
 }
 
@@ -209,29 +299,16 @@ bool CoreTiming::HasPendingEvents() const {
     return !(wait_set && event_queue.empty());
 }
 
-std::chrono::nanoseconds CoreTiming::HostSafeNow() const {
-    if (Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
-        if (const auto request_time = Core::Det::CurrentRequestTimeNs()) {
-            return std::chrono::nanoseconds{*request_time};
-        }
-    }
-    return GetGlobalTimeNs();
-}
-
 void CoreTiming::ScheduleEvent(std::chrono::nanoseconds ns_into_future,
                                const std::shared_ptr<EventType>& event_type, bool absolute_time) {
     std::chrono::nanoseconds next_time;
     {
         std::scoped_lock scope{basic_lock};
-        next_time = absolute_time ? ns_into_future : HostSafeNow() + ns_into_future;
+        next_time = absolute_time ? ns_into_future : GetGlobalTimeNs() + ns_into_future;
 
         auto h{event_queue.emplace(Event{next_time.count(), event_fifo_id++, event_type, 0})};
         (*h).handle = h;
     }
-    if (Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
-        Core::Det::NoteHostSchedule(event_type->name, next_time.count());
-    }
-
     event.Set();
 }
 
@@ -242,16 +319,12 @@ void CoreTiming::ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
     std::chrono::nanoseconds next_time;
     {
         std::scoped_lock scope{basic_lock};
-        next_time = absolute_time ? start_time : HostSafeNow() + start_time;
+        next_time = absolute_time ? start_time : GetGlobalTimeNs() + start_time;
 
         auto h{event_queue.emplace(
             Event{next_time.count(), event_fifo_id++, event_type, resched_time.count()})};
         (*h).handle = h;
     }
-    if (Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
-        Core::Det::NoteHostSchedule(event_type->name, next_time.count());
-    }
-
     event.Set();
 }
 
@@ -280,86 +353,8 @@ void CoreTiming::UnscheduleEvent(const std::shared_ptr<EventType>& event_type,
     }
 }
 
-static u64 GetNextTickCount(u64 next_ticks) {
-    if (Settings::values.use_custom_cpu_ticks.GetValue()) {
-        return Settings::values.cpu_ticks.GetValue();
-    }
-    return next_ticks;
-}
-
-void CoreTiming::AddTicks(u64 ticks_to_add) {
-    const u64 ticks = GetNextTickCount(ticks_to_add);
-    cpu_ticks.store(cpu_ticks.load(std::memory_order_relaxed) + ticks, std::memory_order_relaxed);
-    downcount -= static_cast<s64>(ticks);
-}
-
-void CoreTiming::AddExecutedCycles(u64 cycles) {
-    if (exact_cycles) {
-        cycles += cycle_remainder;
-        cycle_remainder = cycles % Core::Hardware::NUM_CPU_CORES;
-        const u64 ticks = cycles / Core::Hardware::NUM_CPU_CORES;
-        cpu_ticks.store(cpu_ticks.load(std::memory_order_relaxed) + ticks,
-                        std::memory_order_relaxed);
-        downcount -= static_cast<s64>(ticks);
-        return;
-    }
-    AddTicks(std::max<u64>(cycles / Core::Hardware::NUM_CPU_CORES, 1));
-}
-
-void CoreTiming::Idle() {
-    AddTicks(1000U);
-}
-
-bool CoreTiming::SkipToNextEvent() {
-    s64 next;
-    {
-        std::scoped_lock lock{basic_lock};
-        if (event_queue.empty()) {
-            return false;
-        }
-        next = event_queue.top().time;
-    }
-    const s64 now = GetGlobalTimeNs().count();
-    if (next <= now) {
-        return true;
-    }
-    using Ratio = Common::WallClock::CPUTickToNsRatio;
-    const u64 current_ticks = cpu_ticks.load(std::memory_order_relaxed);
-    u64 ticks = (static_cast<u64>(next - now) * Ratio::den + Ratio::num - 1) / Ratio::num;
-    while (static_cast<s64>(Common::WallClock::CPUTickToNS(current_ticks + ticks)) < next) {
-        ++ticks;
-    }
-    cpu_ticks.store(current_ticks + ticks, std::memory_order_relaxed);
-    downcount -= static_cast<s64>(ticks);
-    return true;
-}
-
-std::optional<s64> CoreTiming::NextEventTime() const {
-    std::scoped_lock lock{basic_lock};
-    if (event_queue.empty()) {
-        return std::nullopt;
-    }
-    return event_queue.top().time;
-}
-
-std::string CoreTiming::NextEventName() const {
-    std::scoped_lock lock{basic_lock};
-    if (event_queue.empty()) {
-        return {};
-    }
-    const auto type = event_queue.top().type.lock();
-    return type ? type->name : std::string{"(gone)"};
-}
-
-void CoreTiming::ResetTicks() {
-    downcount = MAX_SLICE_LENGTH;
-}
-
 u64 CoreTiming::GetClockTicks() const {
-    u64 fres = is_multicore
-                   ? Common::g_wall_clock.GetCNTPCT()
-                   : Common::g_wall_clock.CPUTickToGuestCNTPCT(
-                         cpu_ticks.load(std::memory_order_relaxed));
+    u64 fres = Common::g_wall_clock.GetCNTPCT();
     if (const u32 target = CpuClockTargetMhz(Settings::values.cpu_clock.GetValue());
         target != CPU_CLOCK_BASE_MHZ && !Settings::CurrentProgramIsSwitch2()) {
         fres = fres * target / CPU_CLOCK_BASE_MHZ;
@@ -373,43 +368,47 @@ u64 CoreTiming::GetClockTicks() const {
 }
 
 u64 CoreTiming::GetGPUTicks() const {
-    return is_multicore
-        ? Common::g_wall_clock.GetGPUTick()
-        : Common::WallClock::CPUTickToGPUTick(cpu_ticks.load(std::memory_order_relaxed));
+    return Common::g_wall_clock.GetGPUTick();
 }
 
 std::optional<s64> CoreTiming::Advance() {
+    return AdvanceEvents().next;
+}
+
+CoreTiming::NextEvents CoreTiming::AdvanceEvents() {
     if (IsStopRequested()) {
-        return std::nullopt;
+        return {};
     }
 
     std::scoped_lock lock{advance_lock, basic_lock};
     global_timer = GetGlobalTimeNs().count();
 
     while (!event_queue.empty() && event_queue.top().time <= global_timer) {
-        if (exact_cycles && Core::Det::RepliesHeld()) {
-            break;
-        }
         const Event& evt = event_queue.top();
 
         if (const auto event_type{evt.type.lock()}) {
             const auto evt_time = evt.time;
             const auto evt_sequence_num = event_type->sequence_number;
+            const std::chrono::nanoseconds late{GetGlobalTimeNs().count() - evt_time};
+            if (host_wait_stats.load(std::memory_order_relaxed)) {
+                t_host_wait.event_late.push_back(late.count());
+                if (evt.reschedule_time == 0) {
+                    t_host_wait.one_shot_late.push_back(late.count());
+                }
+            }
 
             if (evt.reschedule_time == 0) {
                 event_queue.pop();
 
                 basic_lock.unlock();
 
-                event_type->callback(
-                    evt_time, std::chrono::nanoseconds{GetGlobalTimeNs().count() - evt_time});
+                event_type->callback(evt_time, late);
 
                 basic_lock.lock();
             } else {
                 basic_lock.unlock();
 
-                const auto new_schedule_time{event_type->callback(
-                    evt_time, std::chrono::nanoseconds{GetGlobalTimeNs().count() - evt_time})};
+                const auto new_schedule_time{event_type->callback(evt_time, late)};
 
                 basic_lock.lock();
 
@@ -435,11 +434,16 @@ std::optional<s64> CoreTiming::Advance() {
         global_timer = GetGlobalTimeNs().count();
     }
 
-    if (!event_queue.empty()) {
-        return event_queue.top().time;
-    } else {
-        return std::nullopt;
+    if (event_queue.empty()) {
+        return {};
     }
+    NextEvents next{.next = event_queue.top().time, .one_shot = std::nullopt};
+    for (const Event& e : event_queue) {
+        if (e.reschedule_time == 0 && (!next.one_shot || e.time < *next.one_shot)) {
+            next.one_shot = e.time;
+        }
+    }
+    return next;
 }
 
 std::shared_ptr<EventType> CoreTiming::FindEventType(std::string_view name,
@@ -473,8 +477,6 @@ TimingStateSnapshot CoreTiming::CaptureState() const {
     std::vector<std::shared_ptr<EventType>> event_types;
     {
         std::scoped_lock lock{advance_lock, basic_lock};
-        snapshot.cpu_ticks = cpu_ticks;
-        snapshot.downcount = downcount;
         snapshot.global_timer = global_timer;
         snapshot.event_fifo_id = event_fifo_id;
         snapshot.pause_end_time = pause_end_time.load(std::memory_order_relaxed);
@@ -533,8 +535,6 @@ bool CoreTiming::RestoreState(const TimingStateSnapshot& snapshot,
     {
         std::scoped_lock lock{advance_lock, basic_lock};
         std::swap(event_queue, new_queue);
-        cpu_ticks = snapshot.cpu_ticks;
-        downcount = snapshot.downcount;
         global_timer = snapshot.global_timer;
         event_fifo_id = snapshot.event_fifo_id;
         pause_end_time.store(snapshot.pause_end_time, std::memory_order_relaxed);
@@ -557,17 +557,11 @@ void CoreTiming::Reset() {
 }
 
 std::chrono::nanoseconds CoreTiming::GetGlobalTimeNs() const noexcept {
-    return is_multicore
-        ? Common::g_wall_clock.GetTimeNS()
-        : std::chrono::nanoseconds{
-              Common::WallClock::CPUTickToNS(cpu_ticks.load(std::memory_order_relaxed))};
+    return Common::g_wall_clock.GetTimeNS();
 }
 
 std::chrono::microseconds CoreTiming::GetGlobalTimeUs() const noexcept {
-    return is_multicore
-        ? Common::g_wall_clock.GetTimeUS()
-        : std::chrono::microseconds{
-              Common::WallClock::CPUTickToUS(cpu_ticks.load(std::memory_order_relaxed))};
+    return Common::g_wall_clock.GetTimeUS();
 }
 
 #ifdef _WIN32

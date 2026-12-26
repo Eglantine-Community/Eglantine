@@ -93,6 +93,8 @@ add_library(
     free_region_manager.h
     fs/file.cpp
     fs/file.h
+    fs/file_lock.cpp
+    fs/file_lock.h
     fs/fs.cpp
     fs/fs.h
     fs/fs_paths.h
@@ -101,6 +103,8 @@ add_library(
     fs/fs_util.h
     fs/path_util.cpp
     fs/path_util.h
+    fs/profile_migration.cpp
+    fs/profile_migration.h
     hash.h
     heap_tracker.cpp
     heap_tracker.h
@@ -138,6 +142,10 @@ add_library(
     ${CMAKE_CURRENT_BINARY_DIR}/scm_rev.cpp
     scm_rev.h
     scope_exit.h
+    helper_team.cpp
+    helper_team.h
+    slim_mutex.cpp
+    slim_mutex.h
     spin_recursive_mutex.h
     scratch_buffer.h
     settings.cpp
@@ -150,6 +158,8 @@ add_library(
     settings_setting.h
     settings_restart.cpp
     settings_restart.h
+    switches.cpp
+    switches.h
     vtx_hle_settings.cpp
     vtx_hle_settings.h
     frame_stats.cpp
@@ -179,6 +189,8 @@ add_library(
     swap.h
     thread.cpp
     thread.h
+    thread_cpu_clock.cpp
+    thread_cpu_clock.h
     driver_shader_cache.cpp
     driver_shader_cache.h
     adpf.cpp
@@ -202,6 +214,7 @@ add_library(
     vector_math.h
     zbic_compression.cpp
     zbic_compression.h
+    xspe_trap.cpp
     zstd_compression.cpp
     zstd_compression.h
     fs/ryujinx_compat.h fs/ryujinx_compat.cpp
@@ -212,14 +225,68 @@ add_library(
     net/ca_store.h net/net.h net/net.cpp
     container/unordered_map.h container/unordered_set.h)
 
+if (ANDROID)
+    set(codec_processor "${ANDROID_ABI}")
+elseif (APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(codec_processor "${CMAKE_OSX_ARCHITECTURES}")
+else()
+    set(codec_processor "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+
+set(codec_plan "")
+set(codec_kernel_definition "")
+if (codec_processor MATCHES "^(x86_64|amd64|AMD64)$")
+    set(codec_isa x86)
+    set(codec_kernel_definition CODEC_KERNEL_X86)
+elseif (codec_processor MATCHES "^(aarch64|arm64|ARM64|arm64-v8a)$")
+    set(codec_isa a64)
+    set(codec_kernel_definition CODEC_KERNEL_A64)
+endif()
+if (codec_kernel_definition)
+    set(codec_plan_file "${DECLARATIVE_GENERATED_DIR}/common/codecs_kernels.lisp")
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/decomphw.py"
+        --ctil "${ctil_program}"
+        --xspe "${xspe_SOURCE_DIR}"
+        --isa ${codec_isa}
+        --output "${codec_plan_file}")
+    set(codec_plan --source "${codec_plan_file}")
+endif()
+
+generate_xspe_engine(codecs xspe_codecs src/common/codecs.lisp common/xspe_codecs.c
+    --include common/codecs_memory.h
+    --source lib/package.lisp
+    --source "${PROJECT_SOURCE_DIR}/src/common/xspe_no_plan.lisp"
+    --source lib/util.lisp
+    --source lib/hosts.lisp
+    ${codec_plan}
+    --source lib/decomphw.lisp
+    --source lib/inflate.lisp
+    --source lib/zstd.lisp
+    --package lib
+    --extract os/horizon/loader/lz4.lisp
+        define-lz4-decoder lz4-flat-r8 lz4-flat-r16 lz4-flat-r32 lz4-flat-r64
+        lz4-flat-w8 lz4-flat-w16 lz4-flat-w32 lz4-flat-w64)
+
+add_library(xspe_common STATIC "${DECLARATIVE_GENERATED_DIR}/common/xspe_codecs.c")
+set_target_properties(xspe_common PROPERTIES C_STANDARD 11)
+target_compile_definitions(xspe_common PRIVATE ${codec_kernel_definition})
+target_include_directories(xspe_common PRIVATE
+    "${PROJECT_SOURCE_DIR}/src"
+    "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
+    "${xspe_SOURCE_DIR}/tools/btil/src")
+target_compile_options(xspe_common PRIVATE $<$<COMPILE_LANGUAGE:C>:$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>>)
+target_link_libraries(xspe_common PRIVATE common)
+target_link_libraries(common PRIVATE xspe_common)
+
 set_source_files_properties(zbic_compression.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${ZBIC_INCLUDE_DIR}"
-    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-Wno-unused-function;-Wno-missing-declarations;-Wno-shadow>;$<$<CXX_COMPILER_ID:MSVC>:/wd4505;/wd5245>")
+    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:AppleClang,Clang>:-Wno-unused-function;-Wno-missing-declarations;-Wno-shadow>;$<$<CXX_COMPILER_ID:MSVC>:/wd4505;/wd5245>")
 
-if (NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+if (NOT MSVC)
     target_sources(common PRIVATE boost_throw_exception.cpp)
     target_compile_options(common PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     target_compile_options(common_exception_boundary PRIVATE -fexceptions)
+    set_property(SOURCE fs/profile_migration.cpp APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
 endif()
 target_link_libraries(common PRIVATE common_exception_boundary)
 
@@ -274,12 +341,6 @@ else()
         COMPILE_OPTIONS
         "-Wno-implicit-fallthrough;-Wno-missing-declarations;-Wno-missing-field-initializers")
 
-    if(CXX_GCC AND CMAKE_BUILD_TYPE MATCHES "Debug")
-        set_property(
-            SOURCE stb.cpp
-            APPEND
-            PROPERTY COMPILE_OPTIONS ";-O2")
-    endif()
 endif()
 
 if(CXX_CLANG)
@@ -300,12 +361,8 @@ endif()
 target_link_libraries(common PRIVATE OpenSSL::SSL)
 target_link_libraries(common PUBLIC Boost::filesystem Boost::context httplib::httplib nlohmann_json::nlohmann_json)
 
-if (lz4_ADDED)
-    target_include_directories(common PRIVATE ${lz4_SOURCE_DIR}/lib)
-endif()
-
 target_link_libraries(common PUBLIC fmt::fmt stb::headers Threads::Threads)
-target_link_libraries(common PRIVATE lz4::lz4 zstd::zstd)
+target_link_libraries(common PRIVATE zstd::zstd)
 
 if (WIN32)
     target_link_libraries(common PRIVATE LLVM::Demangle)

@@ -14,6 +14,7 @@
 
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/nvn/timestamp_mode.h"
 
 namespace VideoCommon::Nvn {
@@ -23,6 +24,9 @@ std::mutex tick_source_mutex;
 std::function<u64()> tick_source;
 std::mutex guest_clock_mutex;
 std::function<u64()> guest_clock;
+std::atomic<u64> deterministic_report_base{0};
+std::atomic<u64> deterministic_report_index{0};
+constexpr u64 DeterministicReportStepNs = 1000;
 std::atomic<int> mode_override{-1};
 
 }
@@ -59,7 +63,7 @@ TimestampMode CurrentTimestampMode() {
         return static_cast<TimestampMode>(forced);
     }
     static const TimestampMode mode = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_TIMESTAMPS");
+        const char* value = Common::Switch::Get("EDEN_NX2_NVN_TIMESTAMPS");
         bool valid = true;
         const TimestampMode result = TimestampModeFromValue(value, valid);
         if (!valid) {
@@ -110,7 +114,7 @@ s64 GpuClockMap::Map(s64 gpu_ns, s64 now_ns) {
 
 GpuClockMap::Policy GpuClockMap::PolicyFromEnvironment() {
     static const Policy policy = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_TS_OFFSET");
+        const char* value = Common::Switch::Get("EDEN_NX2_NVN_TS_OFFSET");
         return value != nullptr && std::string_view{value} == "global" ? Policy::Global
                                                                          : Policy::Window;
     }();
@@ -163,6 +167,17 @@ u64 LegacyReportTicks() {
            CurrentGpuClockDivisor();
 }
 
+void SetDeterministicReportBase(u64 guest_ns) {
+    deterministic_report_base.store(guest_ns, std::memory_order_relaxed);
+    deterministic_report_index.store(0, std::memory_order_release);
+}
+
+u64 NextDeterministicReportNanoseconds() {
+    const u64 index = deterministic_report_index.fetch_add(1, std::memory_order_acq_rel) + 1;
+    return deterministic_report_base.load(std::memory_order_relaxed) +
+           index * DeterministicReportStepNs;
+}
+
 u64 LegacyReportField() {
     const u64 ticks = LegacyReportTicks();
     return Settings::CurrentProgramIsSwitch2() ? GpuTicksToNanoseconds(ticks) : ticks;
@@ -170,7 +185,7 @@ u64 LegacyReportField() {
 
 bool TimestampTraceEnabled() {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_TSTRACE");
+        const char* value = Common::Switch::Get("EDEN_NX2_NVN_TSTRACE");
         return value != nullptr && std::string_view{value} != "0";
     }();
     return enabled;

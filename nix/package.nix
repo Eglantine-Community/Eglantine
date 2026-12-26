@@ -82,7 +82,6 @@ let
   #   gamemode         Linux only, loaded by the running process rather than
   #                    linked; upstream installs the distro's dev package
   #   qt6.qtbase       Core, Gui, Widgets and Concurrent all live here
-  #   qt6.qtcharts     listed in YUZU_QT_COMPONENTS, so required unconditionally
   #   qt6.qtwayland    the wayland platform plugin the wrapper hook needs
   #
   # Removed from the inherited Eden list because nothing here uses them:
@@ -179,14 +178,6 @@ let
       hash = "sha256-PdeN2ArmqznAThe1KE5d9v6CglA8e81Rm8hH9lCZVKY=";
     })
     (pinTo {
-      pkg = pkgs.lz4;
-      owner = "lz4";
-      repo = "lz4";
-      version = "ebb370ca83";
-      rev = "ebb370ca83";
-      hash = "sha256-/dG1n59SKBaEBg72pAWltAtVmJ2cXxlFFhP+klrkTos=";
-    })
-    (pinTo {
       pkg = pkgs.cubeb;
       owner = "mozilla";
       repo = "cubeb";
@@ -218,7 +209,6 @@ let
       ffmpeg-headless
       openssl
       qt6.qtbase
-      qt6.qtcharts
       sdl3Pinned
     ]
     ++ pinnedDeps
@@ -228,7 +218,6 @@ let
       # come from the binary cache instead of being compiled from the manifest.
       enet
       nlohmann_json
-      oaknut
       zlib
 
       # libusb's manifest entry carries one patch, 0001-netbsd-gettime.patch,
@@ -255,7 +244,7 @@ buildEdenEmulator (
     nativeBuildInputs = nativeDeps;
     buildInputs = deps;
 
-    stdenv = if pgo then llvmPackages_23.stdenv else pkgs.stdenv;
+    stdenv = if isDarwin && !pgo then pkgs.stdenv else llvmPackages_23.stdenv;
 
     extraNativeBuildInputs = pgoBintools;
 
@@ -281,12 +270,10 @@ buildEdenEmulator (
       "-DSDL3_FORCE_SYSTEM=ON"
       "-Denet_FORCE_SYSTEM=ON"
       "-Dnlohmann_json_FORCE_SYSTEM=ON"
-      "-Doaknut_FORCE_SYSTEM=ON"
       "-Dlibusb_FORCE_SYSTEM=ON"
       "-Dfmt_FORCE_SYSTEM=ON"
       "-DSimpleIni_FORCE_SYSTEM=ON"
       "-Dxbyak_FORCE_SYSTEM=ON"
-      "-Dlz4_FORCE_SYSTEM=ON"
       "-Dcubeb_FORCE_SYSTEM=ON"
       "-DVulkanHeaders_FORCE_SYSTEM=ON"
       "-DVulkanUtilityLibraries_FORCE_SYSTEM=ON"
@@ -311,8 +298,8 @@ buildEdenEmulator (
       #    not a workflow input (checking env vars is impure)
       # 3. SDL3 is built from source for Nix's reproducibility reasons
       #    (not downloaded, but Cachix is integrated in CI)
-      # 4. Nixpkgs currently ships GCC 16, which is stricter than
-      #    Ubuntu's GCC 13, so -Werror is disabled to avoid build failures
+      # 4. Clang diagnostics and third-party warning flags differ from CI, so
+      #    -Werror is disabled for the Nix package
       # 5. FFmpeg is the nixpkgs build, not upstream's bundled static one.
       #    Upstream bundles 9.0.2 because its tar.gz linked Ubuntu's
       #    libavcodec.so.60 (absent on users' machines), needed libva 2.20
@@ -371,7 +358,6 @@ buildEdenEmulator (
   }
     // lib.optionalAttrs isDarwin {
 
-    # dynarmic dependencies on darwin
     extraNativeBuildInputs = pgoBintools ++ [
       pkgs.darwin.bootstrap_cmds # mig
       pkgs.darwin.DarwinTools # sw_ver

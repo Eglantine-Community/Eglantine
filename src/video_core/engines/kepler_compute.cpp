@@ -11,6 +11,7 @@
 #include <atomic>
 #include <bit>
 #include <bitset>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <optional>
@@ -23,6 +24,7 @@
 #include "common/game_ids.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "shader_recompiler/exception.h"
 #include "core/core.h"
 #include "video_core/gpu_split.h"
@@ -35,11 +37,13 @@
 #include "video_core/texture_cache/texture_cache_base.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/native_upscale.h"
+#include "video_core/legends_za_upscale.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/game_dlss_status.h"
 #include "video_core/memory_manager.h"
 #include "video_core/native_query_trace.h"
 #include "video_core/ocarina_upscale.h"
+#include "video_core/upscaler.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
 #endif
@@ -49,42 +53,6 @@
 #include "video_core/native_tensor_programs.h"
 
 namespace Tegra::Engines {
-
-KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
-    : memory_manager{memory_manager_}
-    , upload_state{memory_manager, regs.upload}
-{
-    if (std::getenv("EDEN_NX2_QMD_TRACE")) {
-        native_qmd.trace = [this](std::string_view event, u64 address, s32 value) {
-            LOG_INFO(HW_GPU, "QMD trace {} {:#x} {} (engine {} as {})", event, address, value,
-                     fmt::ptr(this), memory_manager.GetID());
-        };
-    }
-    native_qmd.skipped_release = [](u64 address, std::size_t slot, std::span<const u32, 4> words) {
-        static std::unordered_set<u32> logged;
-        if (!logged.insert(words[1]).second) return;
-        LOG_WARNING(HW_GPU, "Native QMD {:#x} skipped release slot {} with unsupported format, words={:08x}",
-                    address, slot, fmt::join(words, ","));
-    };
-    execution_mask.reset();
-    execution_mask[KEPLER_COMPUTE_REG_INDEX(exec_upload)] = true;
-    execution_mask[KEPLER_COMPUTE_REG_INDEX(data_upload)] = true;
-    execution_mask[KEPLER_COMPUTE_REG_INDEX(launch)] = true;
-    native_plain_methods.set();
-    for (const u32 method : {0x45U, 0x46U, 0x47U, 0x48U, 0xaeU, 0xafU, 0xb0U, 0x107U, 0x6c3U,
-                             static_cast<u32>(KEPLER_COMPUTE_REG_INDEX(exec_upload)),
-                             static_cast<u32>(KEPLER_COMPUTE_REG_INDEX(data_upload))}) {
-        native_plain_methods[method] = false;
-    }
-    if (std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr) {
-        native_plain_methods[0x5a] = false;
-        for (u32 method = 0xc6; method <= 0x108; ++method) {
-            native_plain_methods[method] = false;
-        }
-    }
-}
-
-KeplerCompute::~KeplerCompute() = default;
 
 void KeplerCompute::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     rasterizer = rasterizer_;
@@ -170,7 +138,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         native_executing_macro_logged = native_executing_macro;
         native_executing_macro.reset();
         static const u32 watch = [] {
-            const char* value = std::getenv("EDEN_NX2_SEM_WATCH");
+            const char* value = Common::Switch::Get("EDEN_NX2_SEM_WATCH");
             return value ? static_cast<u32>(std::strtoull(value, nullptr, 16)) : 0U;
         }();
         const bool watched = watch != 0 && std::ranges::any_of(native_parameters,
@@ -179,7 +147,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             LOG_INFO(HW_GPU, "Semaphore watch: compute macro start={:#x} parameters={:08x}",
                      native_macro_positions[entry], fmt::join(native_parameters, ","));
         }
-        if (static const bool mme_dump = std::getenv("EDEN_NX2_MME_DUMP") != nullptr; mme_dump) {
+        if (static const bool mme_dump = Common::Switch::Get("EDEN_NX2_MME_DUMP") != nullptr; mme_dump) {
             if (!native_mme_dumped && native_macro_positions[entry] == 0xda) {
                 native_mme_dumped = true;
                 std::ofstream dump(fmt::format("native-compute-mme-{}.bin", fmt::ptr(this)),
@@ -196,7 +164,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         const u32 start = native_macro_positions[entry];
         const auto emit = [&](u32 address, u32 value) {
             static u32 diagnostic_writes{};
-            static const bool log_emits = std::getenv("EDEN_NX2_SEM_WATCH_EMITS") != nullptr;
+            static const bool log_emits = Common::Switch::Get("EDEN_NX2_SEM_WATCH_EMITS") != nullptr;
             if (watched && log_emits) LOG_INFO(HW_GPU, "Semaphore watch: compute macro emit {:#x} = {:#x}", address, value);
             if (diagnostic_writes++ < 4096) LOG_DEBUG(HW_GPU, "Native compute MME emit method={:#x}, value={:#x}", address, value);
             if (address >= 0xe00) return false;
@@ -206,7 +174,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         };
 #ifdef ARCHITECTURE_x86_64
         static const bool use_jit = [] {
-            const char* value = std::getenv("EDEN_NX2_MME_JIT");
+            const char* value = Common::Switch::Get("EDEN_NX2_MME_JIT");
             return value == nullptr || value[0] != '0';
         }();
         if (use_jit && !watched) {
@@ -230,7 +198,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
 #endif
         static const bool use_memo = [] {
-            const char* value = std::getenv("EDEN_NX2_MME_MEMO");
+            const char* value = Common::Switch::Get("EDEN_NX2_MME_MEMO");
             return value == nullptr || value[0] != '0';
         }();
         auto& memo = native_macro->native_memo;
@@ -268,7 +236,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             memo.Store(start, native_memo_parameters, interpreter.data_ram_reads,
                        interpreter.data_ram_writes, native_macro->native_writes);
         }
-        if (static const bool mme_dump = std::getenv("EDEN_NX2_MME_DUMP") != nullptr;
+        if (static const bool mme_dump = Common::Switch::Get("EDEN_NX2_MME_DUMP") != nullptr;
             mme_dump && (*native_macro->native_interpreter.active_dram)[0x27] != dram0_before) {
             LOG_INFO(HW_GPU, "MME data RAM[0x27] {:#x} -> {:#x} by engine {} macro start={:#x}",
                      dram0_before, (*native_macro->native_interpreter.active_dram)[0x27], fmt::ptr(this),
@@ -276,7 +244,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
         if (!result.success) {
             native_macro->native_execution_failed = true;
-            if (static const bool diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
+            if (static const bool diagnostics = Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
                 diagnostics) {
                 std::ofstream dump("native-compute-mme.bin", std::ios::binary);
                 dump.write(reinterpret_cast<const char*>(native_macro->native_code.data()), sizeof(native_macro->native_code));
@@ -305,7 +273,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         LOG_DEBUG(HW_GPU, "Native inline QMD: address={:#x}, program={:#x}, control={:#x}, grid={}/{}/{}",
             address, program, control, native_registers[0xc8 + 12],
             native_registers[0xc8 + 13] & 0xffff, native_registers[0xc8 + 14] & 0xffff);
-        if (static const bool diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
+        if (static const bool diagnostics = Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
             diagnostics) {
             std::ofstream dump("native-inline-qmd.bin", std::ios::binary);
             dump.write(reinterpret_cast<const char*>(native_registers.data() + 0xc8), 256);
@@ -355,7 +323,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
         if (method == 0xae || (method == 0xaf && !(argument & 2)) ||
             (method == 0xb0 && ((argument & 15) == 0 || (argument & 15) == 1))) return true;
-        static const bool qmd_diagnostics = std::getenv("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
+        static const bool qmd_diagnostics = Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr;
         if ((argument & 15) == 12 && qmd_diagnostics) {
             static u32 captured{};
             if (captured++ == 0 && memory_manager.IsFullyMappedRange(qmd_address, 256)) {
@@ -408,7 +376,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                             Tegra::Nx2SemaphoreWaiters::Get().OnWrite(*device, value);
                         }
                         static const u64 watch = [] {
-                            const char* text = std::getenv("EDEN_NX2_SEM_WATCH");
+                            const char* text = Common::Switch::Get("EDEN_NX2_SEM_WATCH");
                             return text ? u64{std::strtoull(text, nullptr, 16)} : u64{};
                         }();
                         if (watch != 0 && (address & ~u64{0xf}) == watch) {
@@ -434,7 +402,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                     });
                 } else {
                     static const u64 watch = [] {
-                        const char* text = std::getenv("EDEN_NX2_SEM_WATCH");
+                        const char* text = Common::Switch::Get("EDEN_NX2_SEM_WATCH");
                         return text ? u64{std::strtoull(text, nullptr, 16)} : u64{};
                     }();
                     if (watch != 0 && (address & ~u64{0xf}) == (watch & ~u64{0xf})) {
@@ -544,17 +512,31 @@ void KeplerCompute::CallMethod(Core::System& system, u32 method, u32 method_argu
 }
 
 void KeplerCompute::CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) {
-    if (native_mode) {
-        if (front_macros && !VideoCommon::GpuSplit::OnBackThread()) [[unlikely]] {
-            ReleaseFront();
+    if (amount == 0) {
+        return;
+    }
+    if (native_mode && front_macros && !VideoCommon::GpuSplit::OnBackThread()) [[unlikely]] {
+        ReleaseFront();
+    }
+    if (method == KEPLER_COMPUTE_REG_INDEX(data_upload) &&
+        (!native_mode || upload_state.CanFastLinearBatch())) {
+        const u32 last = base_start[amount - 1];
+        if (native_mode && method < native_registers.size()) {
+            native_registers[method] = last;
         }
+        regs.reg_array[method] = last;
+        upload_address = current_dma_segment;
+        upload_dirty = current_dirty;
+        current_dirty = false;
+        upload_state.ProcessData(base_start, amount);
+        return;
+    }
+    if (native_mode) {
         if (method < native_plain_methods.size() && native_plain_methods[method]) {
-            if (amount > 0) {
-                const u32 last = base_start[amount - 1];
-                native_registers[method] = last;
-                if (method < Regs::NUM_REGS) {
-                    regs.reg_array[method] = last;
-                }
+            const u32 last = base_start[amount - 1];
+            native_registers[method] = last;
+            if (method < Regs::NUM_REGS) {
+                regs.reg_array[method] = last;
             }
             return;
         }
@@ -672,7 +654,7 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
         dlss_chain.pending.insert(program);
     }
     static const bool network_replace = [] {
-        const char* value = std::getenv("EDEN_NX2_UPSCALE_REPLACE");
+        const char* value = Common::Switch::Get("EDEN_NX2_UPSCALE_REPLACE");
         return value == nullptr || std::string_view{value} != "0";
     }();
     if (network_replace && !dlss_chain.active &&
@@ -818,11 +800,17 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
             ++dlss_chain.rejected;
             return output_pass ? FinishDlssEvaluation() : false;
         }
-        if (rejected->second.matrix_multiply && rejected->second.upscale_failures < 2) {
-            if (UpscaleInsteadOfNativeProgram()) {
+        if (rejected->second.matrix_multiply) {
+            if (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId &&
+                TryLegendsZAUpscale()) {
                 return true;
             }
-            ++rejected->second.upscale_failures;
+            if (rejected->second.upscale_failures < 2) {
+                if (UpscaleInsteadOfNativeProgram()) {
+                    return true;
+                }
+                ++rejected->second.upscale_failures;
+            }
         }
         if (output_pass) {
             return FinishDlssEvaluation();
@@ -851,6 +839,10 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
             ++dlss_chain.rejected;
         } else if (matrix_multiply) {
             DescribeNativeResources(qmd);
+            if (Settings::GetCurrentProgramID() == VideoCommon::LegendsZA::ProgramId &&
+                TryLegendsZAUpscale()) {
+                return true;
+            }
             if (CopySceneForStarFoxCutsceneNetwork()) {
                 return true;
             }
@@ -890,8 +882,10 @@ bool IsDlssFormatPair(const Texture::TICEntry& input, const Texture::TICEntry& o
 
 VideoCore::GameDlssReason KeplerCompute::GameDlssBlocker() const {
     using VideoCore::GameDlssReason;
-    static const bool forced_replacement = std::getenv("EDEN_NX2_DLSS_REPLACEMENT") != nullptr;
-    if (forced_replacement || IsXenobladeDlss()) {
+    static const bool forced_replacement = Common::Switch::Get("EDEN_NX2_DLSS_REPLACEMENT") != nullptr;
+    if (forced_replacement || IsXenobladeDlss() ||
+        VideoCore::Upscaler::Effective() == Settings::Upscaler::Fsr ||
+        VideoCore::Upscaler::Effective() == Settings::Upscaler::Bilinear) {
         return GameDlssReason::TurnedOff;
     }
     if (rasterizer->UsesNvidiaDlss()) {
@@ -1068,6 +1062,227 @@ bool KeplerCompute::FinishDlssEvaluation() {
     return UpscaleInsteadOfNativeProgram();
 }
 
+bool KeplerCompute::ProcessLegendsZA(u64 program_id, u64 native_key) {
+    namespace ZA = VideoCommon::LegendsZA;
+    if (program_id != ZA::ProgramId) {
+        return false;
+    }
+    if (native_key == ZA::PrepassKey) {
+        CaptureLegendsZAInputs();
+        return false;
+    }
+    if (native_key == ZA::OutputKey) {
+        (void)TryLegendsZAUpscale();
+        return true;
+    }
+    return false;
+}
+
+void KeplerCompute::CaptureLegendsZAInputs() {
+    namespace ZA = VideoCommon::LegendsZA;
+    legends_za.jitter.reset();
+    legends_za.motion.reset();
+    legends_za.depth.reset();
+    const auto& cb = launch_description.const_buffer_config[0];
+    if (!(launch_description.const_buffer_enable_mask & 1) || cb.size.Value() < 0x288 ||
+        !memory_manager.IsFullyMappedRange(cb.Address(), 0x288)) {
+        return;
+    }
+    const auto word = [&](u32 offset) { return memory_manager.Read<u32>(cb.Address() + offset); };
+    const std::array<u32, 2> output_size{word(0x160), word(0x164)};
+    const u32 width = word(0x188) + 1;
+    const u32 height = word(0x18c) + 1;
+    if (!ZA::ValidOutputSize(output_size[0], output_size[1]) ||
+        !ZA::ValidRegion(width, height, output_size[0], output_size[1])) {
+        return;
+    }
+    const auto image = [&](u32 offset) -> std::optional<Texture::TICEntry> {
+        if (offset + sizeof(u32) > cb.size.Value()) {
+            return std::nullopt;
+        }
+        const u32 index = memory_manager.Read<u32>(cb.Address() + offset) & 0xfffff;
+        if (index == 0 || index > regs.tic.limit) {
+            return std::nullopt;
+        }
+        return GetTICEntry(index);
+    };
+    const auto color = image(ZA::PrepassColorOffset);
+    if (!color) {
+        return;
+    }
+    const std::array<f32, 2> offset{
+        std::bit_cast<f32>(word(ZA::JitterOffset)),
+        std::bit_cast<f32>(word(ZA::JitterOffset + 4))};
+    if (!std::isfinite(offset[0]) || !std::isfinite(offset[1]) ||
+        std::abs(offset[0]) > 1.0f || std::abs(offset[1]) > 1.0f) {
+        return;
+    }
+    legends_za.jitter =
+        LegendsZAState::Jitter{color->Address(), width, height, offset, output_size};
+    legends_za.motion = image(ZA::PrepassMotionOffset);
+    legends_za.depth = image(ZA::PrepassDepthOffset);
+}
+
+bool KeplerCompute::TryLegendsZAUpscale() {
+    namespace ZA = VideoCommon::LegendsZA;
+    const auto& cb = launch_description.const_buffer_config[0];
+    constexpr u32 needed = ZA::RenderLastColumnOffset + 4;
+    if (!(launch_description.const_buffer_enable_mask & 1) || cb.size.Value() < needed ||
+        !memory_manager.IsFullyMappedRange(cb.Address(), needed)) {
+        return false;
+    }
+    const auto word = [&](u32 offset) { return memory_manager.Read<u32>(cb.Address() + offset); };
+    const std::array<u32, 2> last_pixel{word(ZA::RenderLastColumnOffset),
+                                        word(ZA::RenderLastRowOffset)};
+    const std::array<u32, 2> output_region{word(0x35c), word(0x358)};
+    const std::array<f32, 2> output_jitter{std::bit_cast<f32>(word(0x388)),
+                                           std::bit_cast<f32>(word(0x38c))};
+    if (!ZA::ValidOutputSize(output_region[0], output_region[1])) {
+        return false;
+    }
+    const auto image = [&](u32 offset) -> std::optional<Texture::TICEntry> {
+        if (offset + sizeof(u32) > cb.size.Value()) {
+            return std::nullopt;
+        }
+        const u32 index = memory_manager.Read<u32>(cb.Address() + offset) & 0xfffff;
+        if (index == 0 || index > regs.tic.limit) {
+            return std::nullopt;
+        }
+        return GetTICEntry(index);
+    };
+    const auto input = image(ZA::OutputColorInputOffset);
+    const auto output = image(ZA::OutputColorOffset);
+    const auto plain = [](const Texture::TICEntry& tic) {
+        return (tic.texture_type == Texture::TextureType::Texture2D ||
+                tic.texture_type == Texture::TextureType::Texture2DNoMipmap) &&
+               tic.IsBlockLinear() && tic.Depth() == 1 && tic.BaseLayer() == 0 &&
+               tic.max_mip_level == 0 && tic.Address() != 0;
+    };
+    const auto input_format = [&](const Texture::TICEntry& tic)
+        -> std::optional<Tegra::RenderTargetFormat> {
+        if (tic.format == Texture::TextureFormat::B10G11R11) {
+            return Tegra::RenderTargetFormat::B10G11R11_FLOAT;
+        }
+        if (tic.format == Texture::TextureFormat::R16G16B16A16) {
+            return Tegra::RenderTargetFormat::R16G16B16A16_FLOAT;
+        }
+        return std::nullopt;
+    };
+    if (!input || !output || !plain(*input) || !plain(*output) ||
+        output->format != Texture::TextureFormat::B10G11R11 || !input_format(*input) ||
+        output_region[0] > output->Width() || output_region[1] > output->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> region{last_pixel[0] + 1, last_pixel[1] + 1};
+    if (region[0] == 0 || region[1] == 0 || region[0] > input->Width() ||
+        region[1] > input->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> render_size =
+        legends_za.jitter ? legends_za.jitter->output_size : std::array<u32, 2>{};
+    std::array<u32, 2> input_region{region[0], region[1]};
+    if (render_size[0] != 0 && render_size[1] != 0 &&
+        (render_size[0] != input->Width() || render_size[1] != input->Height())) {
+        const auto scale = [&](u32 value, u32 input_extent, u32 render_extent) {
+            return std::max<u32>(1, static_cast<u32>((u64{value} * input_extent + render_extent - 1) /
+                                                    render_extent));
+        };
+        input_region = {scale(region[0], input->Width(), render_size[0]),
+                        scale(region[1], input->Height(), render_size[1])};
+    }
+    if (input_region[0] > input->Width() || input_region[1] > input->Height()) {
+        return false;
+    }
+    const std::array<u32, 2> upscale_region{output->Width(), output->Height()};
+    const auto surface = [](const Texture::TICEntry& tic, Tegra::RenderTargetFormat format) {
+        Fermi2D::Surface result{};
+        result.format = format;
+        result.linear = Fermi2D::MemoryLayout::BlockLinear;
+        result.block_width.Assign(tic.block_width);
+        result.block_height.Assign(tic.block_height);
+        result.block_depth.Assign(tic.block_depth);
+        result.depth = 1;
+        result.width = tic.Width();
+        result.height = tic.Height();
+        result.addr_upper = static_cast<u32>(tic.Address() >> 32);
+        result.addr_lower = static_cast<u32>(tic.Address());
+        return result;
+    };
+    const auto in_format = *input_format(*input);
+    bool applied = false;
+    bool temporal = false;
+    if (legends_za.jitter && legends_za.motion) {
+        const auto& captured = *legends_za.jitter;
+        const auto& motion = *legends_za.motion;
+        const auto depth = legends_za.depth ? &*legends_za.depth : nullptr;
+        const bool depth_valid =
+            depth != nullptr && plain(*depth) && depth->format == Texture::TextureFormat::Z32 &&
+            depth->Address() != input->Address() && depth->Address() != output->Address() &&
+            depth->Address() != motion.Address() && depth->Width() == input->Width() &&
+            depth->Height() == input->Height();
+        const std::array<u32, 2> captured_region{captured.width, captured.height};
+        if (captured_region == region && captured.color == input->Address() &&
+            ZA::MatchesOutput(region, captured.offset, last_pixel, output_region, output_jitter) &&
+            plain(motion) && motion.format == Texture::TextureFormat::R16G16 &&
+            motion.Address() != input->Address() && motion.Address() != output->Address() &&
+            input->Address() != output->Address() && motion.Width() >= input_region[0] &&
+            motion.Height() >= input_region[1]) {
+            std::array<f32, 2> jitter = captured.offset;
+            if (input_region[0] != region[0] || input_region[1] != region[1]) {
+                jitter[0] *= static_cast<f32>(input_region[0]) / static_cast<f32>(region[0]);
+                jitter[1] *= static_cast<f32>(input_region[1]) / static_cast<f32>(region[1]);
+            }
+            applied = rasterizer->AccelerateTemporalUpscale(
+                surface(*input, in_format),
+                surface(*output, Tegra::RenderTargetFormat::B10G11R11_FLOAT),
+                surface(motion, Tegra::RenderTargetFormat::R16G16_FLOAT),
+                depth_valid ? depth : nullptr, jitter,
+                ZA::MotionScale(input_region[0], input_region[1]), true, input_region,
+                upscale_region);
+            temporal = applied;
+        }
+    }
+    if (!applied) {
+        const Fermi2D::Config config{
+            .operation = Fermi2D::Operation::SrcCopy,
+            .filter = Fermi2D::Filter::Bilinear,
+            .must_accelerate = true,
+            .dst_x0 = 0,
+            .dst_y0 = 0,
+            .dst_x1 = static_cast<s32>(upscale_region[0]),
+            .dst_y1 = static_cast<s32>(upscale_region[1]),
+            .src_x0 = 0,
+            .src_y0 = 0,
+            .src_x1 = static_cast<s32>(input_region[0]),
+            .src_y1 = static_cast<s32>(input_region[1]),
+        };
+        applied = rasterizer->AccelerateSurfaceCopy(
+            surface(*input, in_format),
+            surface(*output, Tegra::RenderTargetFormat::B10G11R11_FLOAT), config);
+    }
+    static std::array<u32, 10> logged{};
+    const std::array<u32, 10> state{input->Width(), input->Height(), input_region[0],
+                                    input_region[1], output->Width(), output->Height(),
+                                    upscale_region[0], upscale_region[1],
+                                    legends_za.motion ? legends_za.motion->Width() : 0U,
+                                    legends_za.motion ? legends_za.motion->Height() : 0U};
+    if (logged != state) {
+        logged = state;
+        LOG_INFO(HW_GPU,
+                 "Legends ZA upscale: input {}x{} region {}x{} motion {}x{} -> output {}x{} "
+                 "region {}x{} {} applied={}",
+                 input->Width(), input->Height(), input_region[0], input_region[1], state[8],
+                 state[9], output->Width(), output->Height(), upscale_region[0],
+                 upscale_region[1], temporal ? "temporal" : "blit", applied);
+    }
+    if (applied) {
+        legends_za.jitter.reset();
+        legends_za.motion.reset();
+        legends_za.depth.reset();
+    }
+    return applied;
+}
+
 bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 shader_hash) {
     using namespace VideoCommon::OcarinaUpscale;
     const bool input_pass = IsInputPass(native_key, shader_hash);
@@ -1085,7 +1300,7 @@ bool KeplerCompute::ProcessOcarinaUpscale(u64 program_id, u64 native_key, u64 sh
     }
     const bool dlss = rasterizer->UsesNvidiaDlss();
     static const bool copy_aa = [] {
-        const char* env = std::getenv("EDEN_NX2_OOT_AA");
+        const char* env = Common::Switch::Get("EDEN_NX2_OOT_AA");
         return env != nullptr && env[0] == '0';
     }();
     if (program_id != Common::GameIds::OcarinaOfTimeProgramId || (!input_pass && !output_pass) ||
@@ -1363,6 +1578,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         output->Width() == 1920 && output->Height() == 1080;
     bool have_pair = upscale_pair(input, output, !starfox_conversion);
     bool fortunes_weave = false;
+    bool compact_parameters = false;
     if (!have_pair) {
         input = image(0x328);
         output = image(0x348);
@@ -1415,6 +1631,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                 out->Width() <= in->Width() * 4) {
                 input = in;
                 output = out;
+                compact_parameters = from == 0x60U;
                 have_pair = true;
                 break;
             }
@@ -1522,6 +1739,28 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     std::array<s32, 4> src_rect{0, 0, static_cast<s32>(input->Width()), static_cast<s32>(input->Height())};
     std::array<s32, 4> dst_rect{0, 0, static_cast<s32>(output->Width()), static_cast<s32>(output->Height())};
     bool partial_rect = false;
+    bool decoded_regions = false;
+    if (compact_parameters && cbuf.size.Value() >= 0x30 &&
+        launch_description.block_dim_y == 1 && launch_description.block_dim_z == 1) {
+        std::array<u32, 12> parameters{};
+        memory_manager.ReadBlock(cbuf_address, parameters.data(), sizeof(parameters));
+        const auto regions = DecodeNativeUpscaleRegions(
+            parameters,
+            {launch_description.block_dim_x.Value(), launch_description.grid_dim_x.Value(),
+             launch_description.grid_dim_y.Value(), launch_description.grid_dim_z.Value()},
+            {input->Width(), input->Height()}, {output->Width(), output->Height()});
+        if (regions) {
+            src_rect = {static_cast<s32>(regions->source[0]), static_cast<s32>(regions->source[1]),
+                        static_cast<s32>(regions->source[2]), static_cast<s32>(regions->source[3])};
+            dst_rect = {static_cast<s32>(regions->destination[0]),
+                        static_cast<s32>(regions->destination[1]),
+                        static_cast<s32>(regions->destination[2]),
+                        static_cast<s32>(regions->destination[3])};
+            partial_rect = true;
+            decoded_regions = true;
+        }
+    }
+    if (!decoded_regions) {
     if (std::vector<u32> words; ReadConstBufferWords(0, words) && words.size() >= 12) {
         const auto rect = [&](size_t first, const Texture::TICEntry& tic) -> std::optional<std::array<s32, 4>> {
             const u32 x0 = words[first], y0 = words[first + 1], x1 = words[first + 2], y1 = words[first + 3];
@@ -1545,6 +1784,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
             }
         }
     }
+    }
     const Fermi2D::Config config{
         .operation = (shared_exponent_input && output->format == Texture::TextureFormat::B10G11R11)
                          ? Fermi2D::Operation::SrcCopySquare
@@ -1562,7 +1802,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         .src_y1 = src_rect[3],
     };
     static const u32 sample_at = [] {
-        const char* value = std::getenv("EDEN_NX2_SAMPLE_AT");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAMPLE_AT");
         return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : ~0U;
     }();
     if (static u32 sampled{}; sample_at != ~0U && sampled++ == sample_at) {
@@ -1610,19 +1850,19 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         source.format = RTFormat::B10G11R11_FLOAT;
     }
     if (static const u64 override_source = [] {
-            const char* value = std::getenv("EDEN_NX2_UPSCALE_SOURCE");
+            const char* value = Common::Switch::Get("EDEN_NX2_UPSCALE_SOURCE");
             return value ? std::strtoull(value, nullptr, 16) : 0ULL;
         }();
         override_source != 0) {
         source.addr_upper = static_cast<u32>(override_source >> 32);
         source.addr_lower = static_cast<u32>(override_source);
-        if (const char* value = std::getenv("EDEN_NX2_UPSCALE_SOURCE_FORMAT")) {
+        if (const char* value = Common::Switch::Get("EDEN_NX2_UPSCALE_SOURCE_FORMAT")) {
             source.format = static_cast<RTFormat>(std::strtoul(value, nullptr, 16));
         }
     }
     const auto upscale_temporally = [&] {
         static const bool enabled = [] {
-            const char* value = std::getenv("EDEN_NX2_TEMPORAL_UPSCALE");
+            const char* value = Common::Switch::Get("EDEN_NX2_TEMPORAL_UPSCALE");
             return value == nullptr || std::string_view{value} != "0";
         }();
         if (!fortunes_weave || !enabled || !dlss_motion_vectors ||
@@ -1663,7 +1903,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                  changes);
     }
     static const u32 trace_at = [] {
-        const char* value = std::getenv("EDEN_NX2_TRACE_AFTER_UPSCALE");
+        const char* value = Common::Switch::Get("EDEN_NX2_TRACE_AFTER_UPSCALE");
         return value ? static_cast<u32>(std::strtoul(value, nullptr, 10)) : 30U;
     }();
     if (static u32 count{}; ++count == trace_at) g_nx2_trace_draws_after_upscale = 40;
@@ -1699,7 +1939,7 @@ bool KeplerCompute::ReadConstBufferWords(u32 slot, std::vector<u32>& words) cons
 namespace {
 bool PhotoUpscaleEnabled() {
     static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_PHOTO_UPSCALE");
+        const char* value = Common::Switch::Get("EDEN_NX2_PHOTO_UPSCALE");
         return value == nullptr || value[0] != '0';
     }();
     return enabled;
@@ -1982,6 +2222,43 @@ struct KeplerCompute::FrontState {
     u32 bind_pointer{};
     MacroEngine* macro{};
 };
+
+KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
+    : memory_manager{memory_manager_}
+    , upload_state{memory_manager, regs.upload}
+{
+    if (Common::Switch::Get("EDEN_NX2_QMD_TRACE")) {
+        native_qmd.trace = [this](std::string_view event, u64 address, s32 value) {
+            LOG_INFO(HW_GPU, "QMD trace {} {:#x} {} (engine {} as {})", event, address, value,
+                     fmt::ptr(this), memory_manager.GetID());
+        };
+    }
+    native_qmd.skipped_release = [](u64 address, std::size_t slot, std::span<const u32, 4> words) {
+        static std::unordered_set<u32> logged;
+        if (!logged.insert(words[1]).second) return;
+        LOG_WARNING(HW_GPU, "Native QMD {:#x} skipped release slot {} with unsupported format, words={:08x}",
+                    address, slot, fmt::join(words, ","));
+    };
+    execution_mask.reset();
+    execution_mask[KEPLER_COMPUTE_REG_INDEX(exec_upload)] = true;
+    execution_mask[KEPLER_COMPUTE_REG_INDEX(data_upload)] = true;
+    execution_mask[KEPLER_COMPUTE_REG_INDEX(launch)] = true;
+    native_plain_methods.set();
+    for (const u32 method : {0x45U, 0x46U, 0x47U, 0x48U, 0xaeU, 0xafU, 0xb0U, 0x107U, 0x6c3U,
+                             static_cast<u32>(KEPLER_COMPUTE_REG_INDEX(exec_upload)),
+                             static_cast<u32>(KEPLER_COMPUTE_REG_INDEX(data_upload))}) {
+        native_plain_methods[method] = false;
+    }
+    if (Common::Switch::Get("EDEN_NATIVE_DRAW_DIAGNOSTICS") != nullptr) {
+        native_plain_methods[0x5a] = false;
+        for (u32 method = 0xc6; method <= 0x108; ++method) {
+            native_plain_methods[method] = false;
+        }
+    }
+}
+
+
+KeplerCompute::~KeplerCompute() = default;
 
 KeplerCompute::FrontState& KeplerCompute::Front(VideoCommon::GpuSplit& split) {
     if (!front) [[unlikely]] {

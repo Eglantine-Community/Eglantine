@@ -3,31 +3,69 @@
 
 #pragma once
 
-#include <QDialog>
-
+#include <map>
 #include <string>
 #include <vector>
 
-class QCheckBox;
-class QComboBox;
-class QLabel;
-class QSlider;
-class QSpinBox;
-class QVBoxLayout;
-class QWidget;
+#include <QString>
+#include <QVariantList>
+
+#include "yuzu/util/qml_dialog.h"
 
 namespace Core::HID {
 class HIDCore;
 }
 
-namespace InputCommon {
-struct RenHDrumOption;
-}
-
 void ShowRenHDrumNoControllerWarningOnce(QWidget* parent);
 
-class ConfigureHdRumble : public QDialog {
+class RenHDrumHardwareDialog : public QmlDialog {
     Q_OBJECT
+
+    Q_PROPERTY(QVariantList devices READ devices CONSTANT)
+
+public:
+    explicit RenHDrumHardwareDialog(QWidget* parent);
+    ~RenHDrumHardwareDialog() override;
+
+    [[nodiscard]] QVariantList devices() const;
+};
+
+class RenHDrumWarningDialog : public QmlDialog {
+    Q_OBJECT
+
+    Q_PROPERTY(int countdown READ countdown NOTIFY countdownChanged)
+
+public:
+    explicit RenHDrumWarningDialog(QWidget* parent, int countdown_);
+    ~RenHDrumWarningDialog() override;
+
+    [[nodiscard]] int countdown() const {
+        return remaining;
+    }
+
+    Q_INVOKABLE void showSupportedHardware();
+    Q_INVOKABLE void confirm();
+
+signals:
+    void countdownChanged();
+
+protected:
+    void reject() override {}
+
+private:
+    int remaining;
+};
+
+class ConfigureHdRumble : public QmlDialog {
+    Q_OBJECT
+
+    Q_PROPERTY(bool libraryLoaded READ libraryLoaded CONSTANT)
+    Q_PROPERTY(QString libraryNames READ libraryNames CONSTANT)
+    Q_PROPERTY(bool controllerConnected READ controllerConnected CONSTANT)
+    Q_PROPERTY(QVariantList cards READ cards CONSTANT)
+    Q_PROPERTY(QVariantList rows READ rows NOTIFY valuesChanged)
+    Q_PROPERTY(bool xboxNoTriggers READ xboxNoTriggers CONSTANT)
+    Q_PROPERTY(bool rawInputOffered READ rawInputOffered NOTIFY rawInputOfferedChanged)
 
 public:
     explicit ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* parent);
@@ -35,33 +73,61 @@ public:
 
     void ApplyConfiguration();
 
+    [[nodiscard]] bool libraryLoaded() const;
+    [[nodiscard]] QString libraryNames() const;
+    [[nodiscard]] bool controllerConnected() const {
+        return active_device != 0u;
+    }
+    [[nodiscard]] QVariantList cards() const {
+        return card_list;
+    }
+    [[nodiscard]] QVariantList rows() const;
+    [[nodiscard]] bool xboxNoTriggers() const {
+        return xbox_triggers_state == 0;
+    }
+    [[nodiscard]] bool rawInputOffered() const {
+        return raw_input_offered;
+    }
+
+    Q_INVOKABLE void setValue(const QString& key, int value);
+    Q_INVOKABLE void restoreDefaults();
+    Q_INVOKABLE void testRumble();
+    Q_INVOKABLE void showSupportedHardware();
+    Q_INVOKABLE void enableRawInput();
+
+signals:
+    void valuesChanged();
+    void rawInputOfferedChanged();
+
 private:
     struct OptionRow {
         std::string key;
-        int table_index{-1};
+        QString label;
+        QString help;
+        QStringList choices;
+        int kind{};
+        int min{};
+        int max{};
+        int step{1};
         int def{};
-        QCheckBox* check{};
-        QSlider* slider{};
-        QSpinBox* spin{};
-        QComboBox* combo{};
-        QWidget* container{};
+        int table_index{-1};
     };
 
-    QWidget* CreateDeviceCard(unsigned device, bool connected);
-    QWidget* CreateAdvancedRows(unsigned device);
-    void AddRow(QVBoxLayout* col, bool& first, const InputCommon::RenHDrumOption& opt,
-                int table_index, int def);
-    void TestRumble();
+    void BuildCards();
+    QVariantList AddRows(unsigned device, int tier);
+    int AddRow(const OptionRow& row);
     void LoadConfiguration();
-    void RestoreDefaults();
-    void UpdateEnabledState();
+    [[nodiscard]] int Normalize(const OptionRow& row, int value) const;
+    [[nodiscard]] int RowValue(const std::string& key) const;
+    [[nodiscard]] bool RowEnabled(const OptionRow& row) const;
 
     Core::HID::HIDCore& hid_core;
-    QWidget* body{};
     int test_generation{};
-
-    std::vector<OptionRow> rows;
-
-    QLabel* xbox_no_triggers{};
+    unsigned active_device{};
     int xbox_triggers_state{-1};
+    bool raw_input_offered{};
+
+    std::vector<OptionRow> option_rows;
+    std::map<std::string, int> values;
+    QVariantList card_list;
 };
