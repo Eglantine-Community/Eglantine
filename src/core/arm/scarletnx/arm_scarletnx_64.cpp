@@ -127,7 +127,7 @@ void ArmScarletNx64::Svc(CPU* cpu, u32 imm) {
 }
 
 bool ArmScarletNx64::TryScalarSvc(u32 svc) {
-    auto* bridge = NvnHle::Bridge::ScalarCandidate(svc);
+    auto* bridge = NvnHle::Bridge::FastCandidate(svc);
     if (!bridge || m_interrupt.load(std::memory_order_acquire)) {
         return false;
     }
@@ -148,10 +148,38 @@ bool ArmScarletNx64::TryScalarSvc(u32 svc) {
     }
     u64 x0 = m_cpu.x[0];
     const std::array<u64, 4> args{m_cpu.x[1], m_cpu.x[2], m_cpu.x[3], m_cpu.x[4]};
-    if (!bridge->TryHandleScalar(system, &process, svc, pc, x0, args)) {
+    if (bridge->TryHandleScalar(system, &process, svc, pc, x0, args)) {
+        m_cpu.x[0] = x0;
+        m_cpu.excl_on = 0;
+        return true;
+    }
+    if (!bridge->DirectCallsOn()) {
         return false;
     }
-    m_cpu.x[0] = x0;
+    Kernel::Svc::ThreadContext ctx{};
+    for (std::size_t i = 0; i < ctx.r.size(); ++i) {
+        ctx.r[i] = m_cpu.x[i];
+    }
+    ctx.fp = m_cpu.x[29];
+    ctx.lr = m_cpu.x[30];
+    ctx.sp = m_cpu.x[31];
+    ctx.pc = pc;
+    ctx.pstate = get_nzcv(&m_cpu);
+    std::memcpy(ctx.v.data(), m_cpu.v, sizeof(m_cpu.v));
+    ctx.fpcr = m_cpu.fpcr;
+    ctx.fpsr = m_cpu.fpsr;
+    ctx.tpidr = m_cpu.tpidr;
+    if (!bridge->TryHandleDirect(system, &process, svc, ctx)) {
+        return false;
+    }
+    constexpr std::size_t DirectIntegerRegisters = 9;
+    constexpr std::size_t DirectVectorRegisters = 8;
+    for (std::size_t i = 0; i < DirectIntegerRegisters; ++i) {
+        m_cpu.x[i] = ctx.r[i];
+    }
+    for (std::size_t i = 0; i < DirectVectorRegisters; ++i) {
+        std::memcpy(&m_cpu.v[i], &ctx.v[i], sizeof(ctx.v[i]));
+    }
     m_cpu.excl_on = 0;
     return true;
 }

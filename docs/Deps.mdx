@@ -44,6 +44,8 @@ If you are on **Windows** and building with **clang-cl**, you may go [back home]
 
 Dependencies are declared in [`cpmfile.json`](https://github.com/Eglantine-Community/Eglantine/blob/nx2/cpmfile.json). CPM downloads missing dependencies; on supported Unix-like builds, packages may be resolved from the system unless CPM is forced to bundle. `CPMUTIL_FORCE_SYSTEM=ON` requests system packages.
 
+The public-domain [tzdb_to_nx 230326 release archive](https://git.eden-emu.dev/eden-emu/tzdb_to_nx/releases/tag/230326) is bundled in `externals/nx_tzdb/230326.tar.gz` so clean builds do not depend on the archive server. CMake verifies its SHA-512 against the existing pin in `cpmfile.json` before extraction. Nix uses the same bundled archive. An explicit `YUZU_TZDB_PATH` or `nx_tzdb_CUSTOM_DIR` still takes precedence; a future version without a bundled archive uses the ordinary dependency download path. The archive contains generated IANA timezone data, not console firmware; see the [upstream licensing statement](https://git.eden-emu.dev/eden-emu/tzdb_to_nx).
+
 | Dependency | Minimum version / condition |
 | --- | --- |
 | [Boost](https://www.boost.org/users/download/) | 1.84 |

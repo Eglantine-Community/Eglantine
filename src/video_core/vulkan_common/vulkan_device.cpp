@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <chrono>
 #include <cstdlib>
@@ -27,6 +28,8 @@
 #include "common/assert.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
+#include "common/env_gate.h"
+#include "common/frame_stats.h"
 #include "common/game_ids.h"
 #include "common/literals.h"
 #include "common/memory_detect.h"
@@ -797,8 +800,58 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     InitializeGPULogging();
 }
 
+namespace {
+std::atomic<PFN_vkAllocateMemory> allocate_memory{};
+std::atomic<PFN_vkFreeMemory> free_memory{};
+std::atomic<u64> memory_calls{};
+
+void NoteMemoryCall(const char* what, u64 bytes, u32 type,
+                    std::chrono::steady_clock::time_point start) {
+    const u64 calls = memory_calls.fetch_add(1, std::memory_order_relaxed) + 1;
+    const auto ms = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+    if (ms >= 4.0) {
+        LOG_INFO(Render_Vulkan,
+                 "slow memory call: {} {} KiB of type {} in {:.1f} ms ({} calls so far)", what,
+                 bytes >> 10, type, ms, calls);
+    }
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
+                                                   const VkMemoryAllocateInfo* info,
+                                                   const VkAllocationCallbacks* callbacks,
+                                                   VkDeviceMemory* memory) {
+    const Common::FrameStats::Scope stall{Common::FrameStats::Cause::VramAllocate};
+    const auto start = std::chrono::steady_clock::now();
+    const VkResult result =
+        allocate_memory.load(std::memory_order_relaxed)(device, info, callbacks, memory);
+    NoteMemoryCall("allocated", info->allocationSize, info->memoryTypeIndex, start);
+    return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL TimedFreeMemory(VkDevice device, VkDeviceMemory memory,
+                                           const VkAllocationCallbacks* callbacks) {
+    const Common::FrameStats::Scope stall{Common::FrameStats::Cause::VramFree};
+    const auto start = std::chrono::steady_clock::now();
+    free_memory.load(std::memory_order_relaxed)(device, memory, callbacks);
+    NoteMemoryCall("freed", 0, 0, start);
+}
+
+}
+
 VmaAllocator Device::CreateAllocator(bool externally_synchronized) const {
     VmaVulkanFunctions functions{};
+    const auto allocate = reinterpret_cast<PFN_vkAllocateMemory>(
+        dld.vkGetDeviceProcAddr(*logical, "vkAllocateMemory"));
+    const auto release = reinterpret_cast<PFN_vkFreeMemory>(
+        dld.vkGetDeviceProcAddr(*logical, "vkFreeMemory"));
+    if (allocate != nullptr && release != nullptr) {
+        allocate_memory.store(allocate, std::memory_order_relaxed);
+        free_memory.store(release, std::memory_order_relaxed);
+        functions.vkAllocateMemory = TimedAllocateMemory;
+        functions.vkFreeMemory = TimedFreeMemory;
+    }
     functions.vkGetInstanceProcAddr = dld.vkGetInstanceProcAddr;
     functions.vkGetDeviceProcAddr = dld.vkGetDeviceProcAddr;
 
@@ -1491,6 +1544,13 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.depth_clip_enable, features.depth_clip_enable,
                                        VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
 
+    if (const char* const value = std::getenv("EDEN_NX2_NV_GEOMETRY_PASSTHROUGH");
+        value != nullptr && std::string_view{value} == "0") {
+        RemoveExtension(extensions.geometry_shader_passthrough,
+                        VK_NV_GEOMETRY_SHADER_PASSTHROUGH_EXTENSION_NAME);
+        RemoveExtension(extensions.viewport_array2, VK_NV_VIEWPORT_ARRAY2_EXTENSION_NAME);
+    }
+
     extensions.descriptor_buffer = features.descriptor_buffer.descriptorBuffer &&
                                    Common::Switch::Get("EDEN_NX2_NO_DESCRIPTOR_BUFFER") == nullptr;
     RemoveExtensionFeatureIfUnsuitable(extensions.descriptor_buffer, features.descriptor_buffer,
@@ -1661,8 +1721,9 @@ void Device::RemoveUnsuitableExtensions() {
     } else if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::Auto &&
                mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY &&
                Settings::GetCurrentProgramID() == Common::GameIds::MarioKartWorldProgramId &&
-               std::getenv("EGLANTINE_AMD_NATIVE_MESH") != nullptr) {
-        LOG_INFO(Render_Vulkan, "AMD diagnostic: keeping native task/mesh shaders for NVN");
+               Settings::ResolveNvnHle().hle && Common::EnvGate("EGLANTINE_AMD_NATIVE_MESH")) {
+        LOG_INFO(Render_Vulkan, "AMD driver: keeping native task/mesh shaders for Mario Kart "
+                                "World (EGLANTINE_AMD_NATIVE_MESH=0 turns them off)");
     } else if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::Auto &&
                amd_task_on_compute_queue) {
         LOG_INFO(Render_Vulkan, "AMD driver: VK_EXT_mesh_shader disabled, task/mesh draws use the "

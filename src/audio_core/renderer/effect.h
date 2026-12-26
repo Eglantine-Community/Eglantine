@@ -1040,7 +1040,7 @@ public:
 }
 
 namespace AudioCore::Renderer {
-static void ResetEffect(EffectInfoBase* effect, const EffectInfoBase::Type type) {
+inline void ResetEffect(EffectInfoBase* effect, const EffectInfoBase::Type type) {
     *effect = {};
 
     switch (type) {

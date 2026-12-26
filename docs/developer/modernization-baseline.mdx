@@ -37,7 +37,7 @@ work; the same two are the acceptance comparison point.
 | Rebrand | Outward identity is mostly Eglantine, but `project(yuzu)`, `src/yuzu`, `src/yuzu_cmd`, 22 `YUZU_*` options, 365 `"yuzu/..."` includes, Android `org.yuzu.yuzu_emu`, and `eden-cli`/`eden-room` names remain. Legacy `EDEN_*` environment names and old `src/yuzu` translation locations persist. Compatibility aliases must precede mechanical renames. |
 | Backend gates | OpenGL/GLSL/GLASM/GLAD still compiles 103 files; NVN is opt-in and still calls legacy emulated-GPU lowering, so the legacy GPU path cannot be removed yet. Dynarmic remains required for A32, single-core/debugger/missing-fastmem/reactive-flushing and NCE/JIT paths; ScarletNX uses it as a fallback. ucas is not in the repository and Amberlith is local-only. No machine-readable driver-ban source exists yet. |
 | Data-oriented design | `dynamic_cast`/`typeid` are already absent from audited hot directories. Remaining virtual surfaces: `shader_recompiler/environment.h` (26), `video_core` (301, mostly `nvn_draw.h` `DrawHost`, `rasterizer_interface.h`, NVN `Sink`/`GuestMemory`), `core/hle/kernel` (34). First DoD candidates: page-tracker/guest-memory tracking, shader environment dispatch/IR storage, then NVN `DrawHost`/recorder tables. |
-| Frontend and HLE | 40 QML files (21 settings pages) still run in `QQuickWidget` inside Qt Widgets; 34 `.ui` forms and 73 QtWidgets classes remain. All frontends link directly to core; core also depends back on `frontend_common`. `tools/svc_generator.py` emits Python reprs and is not wired to CMake/CI. HLE dispatch is hand-written across 376 service classes and 393 function tables. Android is a direct-JNI frontend; Pi/xspe have no code. |
+| Frontend and HLE | 40 QML files (21 settings pages) still run in `QQuickWidget` inside Qt Widgets; 34 `.ui` forms and 73 QtWidgets classes remain. All frontends link directly to core; core also depends back on `frontend_common`. An old Python service generator emitted reprs and was not wired to CMake/CI. HLE dispatch is hand-written across 376 service classes and 393 function tables. Android is a direct-JNI frontend; Pi/xspe have no code. |
 
 ## Phase 1 changes and verification
 
@@ -49,7 +49,7 @@ The toolchain phase implements the decisions in
 - CMake requires the Clang family, sets C++26 with extensions off and rejects
   GCC, MSVC `cl.exe`, MinGW and MSYS2 at configure time.
 - Root CMake is split into `Options`, `ClangCompiler` and `Dependencies`
-  modules; the copied `externals/cmake-modules` have moved into
+  modules; the copied external CMake modules have moved into
   `CMakeModules` with comments removed.
 - `cpmfile.json` removes the MinGW-only FFmpeg artifact, keeps the remaining
   prebuilt OpenSSL/SDL3/sirit/FFmpeg CI entries as explicit platform overrides

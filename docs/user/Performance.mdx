@@ -143,6 +143,26 @@ Compressed sparse texture tiles with active host write tracking copy directly
 into staging memory. The renderer uses the tracked generation and offset to
 detect changes. Untracked tiles still use content hashes.
 
+The log records where slow frames spend their time without any setting. A `[frame] slow present`
+line appears for a frame over 1.4 times the median of the last 128 frames and over 8 ms, at most
+six per second; the next line gives the number that were left out. A `[frame] last 300 presents`
+line gives the frame-time percentiles and the mean time per frame for each cause. The causes run
+on several threads and can contain each other, so they do not add up to the frame time.
+`pipeline` includes the time that replay waited for a pipeline that another thread was compiling.
+
+`replay_draw`, `replay_dispatch`, `replay_copy`, `replay_sync` and `replay_submit` split
+`replay_exec` by the kind of command; what they leave over is state binding and list walking.
+`replay_cpu` is the CPU time inside `replay_exec`. When it is much lower than `replay_exec`, the
+thread was waiting or the system had paused it. `guest_idle0` to `guest_idle5` give the time each
+emulated CPU core had no thread to run, and `guest_present_cpu` gives the CPU time of the core
+that presents. A slow frame with little idle time on a core was held up by game code or by
+emulation on that core. A slow frame with mostly idle cores was waiting for something else.
+
+`jit_compile` is the time spent translating game code when a core first needs it, and `jit_wait` is
+the time the other cores stood still for it, added up over the cores. `file_read` is the time game
+file reads took. `vram_alloc` and `vram_free` are the driver calls that allocate and free video
+memory; a call of 4 ms or more also gets a `slow memory call` line.
+
 When you enable `EDEN_NX2_FRAME_STATS`, the CSV includes CPU timings in microseconds
 for graphics pipeline selection (`draw_pipeline`), descriptor building (`descriptors`),
 pass preparation (`prepare_pass`) and recording mirror write-back (`mirror_writeback`).
@@ -180,7 +200,8 @@ work to two pending recipes at a time. A draw or compute dispatch can take over 
 recipe. Observations sharing a key wait for pending variants before checking texture queries.
 
 With graphics pipeline libraries enabled, background workers can also warm reusable pipeline
-parts from the vertex and fragment interfaces the game has used. These hints only prepare
+parts from the vertex and fragment interfaces the game has used. For programs with an interface
+that was not drawn yet, they use the most common render pass. These hints only prepare
 translation and library parts; a real draw still validates the current state and texture queries.
 When a draw reaches work already queued by lookahead, it can take over the compile immediately.
 
@@ -193,11 +214,12 @@ On NVIDIA devices with a main VRAM heap of up to 8 GiB, Mario Kart World skips o
 graphics library warmup during play and caps the default NVN image cache at 3 GiB. It still
 loads saved pipeline recipes and builds pipelines as draws need them.
 
-On AMD's proprietary Vulkan driver, set `EGLANTINE_AMD_NATIVE_MESH=1` to keep supported
-native mesh shaders in Auto mode in Mario Kart World. For that game, `EGLANTINE_AMD_TERRAIN_TILES=1`
-and `EGLANTINE_AMD_ATLAS_TILES=1` enable sparse residency for eligible terrain maps and
-texture arrays respectively. An explicit `EDEN_NX2_SPARSE_UNBACKED` takes precedence over
-both tile switches. Unset the diagnostic switches to disable them. Even `0` enables them.
+On AMD's proprietary Vulkan driver, Mario Kart World on the NVN (VTX-HLE) path keeps native
+mesh shaders in Auto mode and uses sparse residency for eligible terrain maps and texture
+arrays. All three are on by default. If the game crashes or draws wrong, turn them off one at a
+time with `EGLANTINE_AMD_NATIVE_MESH=0`, `EGLANTINE_AMD_TERRAIN_TILES=0` and
+`EGLANTINE_AMD_ATLAS_TILES=0`. An explicit `EDEN_NX2_SPARSE_UNBACKED` takes precedence over
+both tile switches.
 
 On the same driver, Mario Kart World looks ahead up to 96 draws for graphics pipelines
 and submits ready work sooner when only one or two batches are in flight.

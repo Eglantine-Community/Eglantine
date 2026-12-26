@@ -49,8 +49,6 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | Variable | Described in |
 | --- | --- |
 | `EDEN_FS_TRACE_READ_SIZE` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
-| `EDEN_JIT_CODE_CACHE_MB` | [Environment Variables](./user/EnvironmentVariables.mdx), [Performance](./user/Performance.mdx) |
-| `EDEN_JIT_COMPILE_ORIGIN` | [Environment Variables](./user/EnvironmentVariables.mdx), [Debug Guidelines](./Debug.mdx) |
 | `EDEN_NX2_ALIAS_TICK_SKIP` | [Performance plan](./nx2/perf-optimization-plan.md) |
 | `EDEN_NX2_ASTC_FUSED` | [Known Game Issues](./user/KnownGameIssues.mdx) |
 | `EDEN_NX2_AUTO_STUB` | [Environment Variables](./user/EnvironmentVariables.mdx) |
@@ -63,14 +61,9 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | `EDEN_NX2_DEBUG_SERVER` | [Environment Variables](./user/EnvironmentVariables.mdx), [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_DEBUG_WRITE` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_DEFER_ACQUIRE` | [Performance plan](./nx2/perf-optimization-plan.md) |
-| `EDEN_NX2_DETERMINISTIC` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
-| `EDEN_NX2_DETERMINISTIC_GPU_US` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
-| `EDEN_NX2_DETERMINISTIC_REPLY_US` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
-| `EDEN_NX2_DETERMINISTIC_STALL_MS` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
 | `EDEN_NX2_DET_LOG` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
 | `EDEN_NX2_DET_LOG_MEM` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
 | `EDEN_NX2_DET_TRACE` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
-| `EDEN_NX2_DET_TRACE_HOST` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
 | `EDEN_NX2_DET_TRACE_MAX` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
 | `EDEN_NX2_DET_TRACE_RANGE` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
 | `EDEN_NX2_DET_TRACE_SLICES` | [NX2 Determinism Log](./nx2/determinism-log.mdx) |
@@ -99,7 +92,6 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | `EDEN_NX2_GUI_SS_TEST` | [SaveStates.mdx](./user/SaveStates.mdx) |
 | `EDEN_NX2_HOSTTIMING_STATS` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_HOST_IMPORT` | [Environment Variables](./user/EnvironmentVariables.mdx), [Performance](./user/Performance.mdx) |
-| `EDEN_NX2_HOT_PAGES` | [Performance plan](./nx2/perf-optimization-plan.md) |
 | `EDEN_NX2_IDLE_SPIN_US` | [Performance](./user/Performance.mdx) |
 | `EDEN_NX2_INLINE_DEFER` | [Environment Variables](./user/EnvironmentVariables.mdx), [Settings](./Settings.mdx) |
 | `EDEN_NX2_KEY_SCRIPT` | [NX2 Benchmarks](./nx2/benchmarks.mdx) |
@@ -111,7 +103,6 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | `EDEN_NX2_NO_SEPARATE_ARRAYS` | [Environment Variables](./user/EnvironmentVariables.mdx), [NX2 Separate Texture Array Set](./nx2/separate-texture-arrays.mdx) |
 | `EDEN_NX2_NVN_AREA_MINIFICATION` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_NVN_ASTC_STANDIN` | [Environment Variables](./user/EnvironmentVariables.mdx) |
-| `EDEN_NX2_NVN_ASYNC_WORKERS` | [GPU Troubleshooting](./user/GpuTroubleshooting.mdx) |
 | `EDEN_NX2_NVN_CACHE_DIR` | [nvn-verification.mdx](./developer/nvn-verification.mdx), [Development.mdx](./Development.mdx) |
 | `EDEN_NX2_NVN_CAPTURE_PRESENT` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_NVN_CONDITION_PREFETCH` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
@@ -144,7 +135,6 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | `EDEN_NX2_SAVESTATE_SAME_BUILD` | [SaveStates.mdx](./user/SaveStates.mdx) |
 | `EDEN_NX2_SAVESTATE_TEST` | [SaveStates.mdx](./user/SaveStates.mdx) |
 | `EDEN_NX2_SKIP_EMPTY_DRAW` | [Performance plan](./nx2/perf-optimization-plan.md) |
-| `EDEN_NX2_SKIP_MKW_MOVIE_UPLOAD` | [Settings](./Settings.mdx) |
 | `EDEN_NX2_SPARSE_UNBACKED` | [Performance](./user/Performance.mdx) |
 | `EDEN_NX2_SPIKES` | [Debug Guidelines](./Debug.mdx) |
 | `EDEN_NX2_SPLIT` | [Environment Variables](./user/EnvironmentVariables.mdx), [GPU Troubleshooting](./user/GpuTroubleshooting.mdx) |
@@ -227,6 +217,7 @@ These have no other page. Names, accepted values and defaults come from the sour
 | `EGLANTINE_EXPERIMENTAL_STATIC_VERTEX_REPACK` | `1` forces on, `0` forces off | Static vertex repacking. When unset, the device's stride alignment decides. |
 | `EDEN_VK_COMPUTE_BIND_CACHE` | On; `0` disables | Skips repeated compute pipeline binds. |
 | `EDEN_NX2_NO_DESCRIPTOR_BUFFER` | Presence | Disables `VK_EXT_descriptor_buffer`. |
+| `EDEN_NX2_NV_GEOMETRY_PASSTHROUGH` | On; `0` disables | Uses `VK_NV_geometry_shader_passthrough` and `VK_NV_viewport_array2`. `0` lowers those shaders to plain geometry stages, as on other vendors. |
 | `EDEN_NX2_VRAM_LIMIT_MIB` | MiB | Limits the device-local memory the renderer sees. |
 
 ### CPU, threads and timing
@@ -234,10 +225,10 @@ These have no other page. Names, accepted values and defaults come from the sour
 | Variable | Values | Effect |
 | --- | --- | --- |
 | `EDEN_HYBRID_CORES` | `0` disables | Thread placement on hybrid processors (Windows). |
-| `EDEN_NX2_REPLAY_CORE` | On; `0` disables | In Mario Kart World on hybrid processors with at least six performance cores (Windows), reserves one performance core for the VTX-HLE replay thread and runs command encoding on the efficiency cores. |
+| `EDEN_NX2_REPLAY_CORE` | On; `0` disables | On hybrid processors with at least six performance cores (Windows), reserves one performance core for the VTX-HLE replay thread, keeps every thread without a placement of its own off it, and runs command encoding on the efficiency cores. |
+| `EDEN_NX2_JIT_AHEAD` | On; `0` disables | Lets the JIT compile blocks ahead of first execution. |
+| `EDEN_NX2_JIT_JOURNAL_DIR` | Directory, default `jit_blocks` in the cache directory | Where saved JIT block journals are written. |
 | `EDEN_NX2_CNTFRQ` | Hz | Forces the guest counter frequency. |
-| `EDEN_NX2_CNTPCT_PAUSE` | `1` on, `0` off | Pauses the host in guest counter spin loops. On by default with SMT. |
-| `EDEN_NX2_INLINE_CNTPCT` | On; `0` disables | Reads the guest counter inline in JIT code. |
 | `EDEN_NX2_READ_TRAPS` | `0` disables | Read traps on guest memory. |
 | `EDEN_NX2_IPC_MIN_US` | Microseconds, default `50` | Minimum reply time for emulated services; `0` or less turns it off. |
 | `EDEN_PUNCH_HOLE` | On; `0` disables | Returns freed guest memory to the host (Linux). |
@@ -427,11 +418,11 @@ VTX-HLE runs the graphics API of a game directly. Some of these defaults depend 
 | `EDEN_NX2_NVN_ASYNC_SUBMIT` | On; `0` disables | Submits command buffers to the driver from a helper thread. |
 | `EDEN_NX2_NVN_ASYNC_RELEASE` | On; `0` disables | Releases finished resources on a helper thread. |
 | `EDEN_NX2_NVN_EXPAND_HELPERS` | `0` to `8` | Helper threads that expand command lists with the submitting thread. By default a quarter of the hardware threads, at most three. |
-| `EDEN_NX2_NVN_EARLY_IDLE_US` | Microseconds, `2000` by default; `0` disables | In Mario Kart World, how much recording time passes before work is submitted early when the GPU has finished everything handed to it. |
+| `EDEN_NX2_NVN_EARLY_IDLE_US` | Microseconds, `500` by default; `0` disables | How much recording time passes before work is submitted early when the GPU has finished everything handed to it. |
 | `EDEN_NX2_NVN_SPARSE_SHARE` | `1` on, `0` off | Shares sparse memory. On by default for Mario Kart World. |
 | `EDEN_NX2_NVN_UBO_SNAPSHOT` | `0` off, `2` CPU writes only, anything else strict | Copies uniform data at record time. Strict by default for Ocarina of Time and Mario Kart World, off elsewhere. |
 | `EDEN_NX2_NVN_BC7_QUALITY` | One digit | Quality of GPU BC7 encoding; an invalid value uses the default. |
-| `EDEN_NX2_NVN_SMART_BC1`, `EDEN_NX2_NVN_SMART_BC45` | On; `0` disables | Parts of `EDEN_NX2_NVN_SMART_BC`: BC1 for opaque textures, BC4 and BC5 for one and two channels. |
+| `EDEN_NX2_NVN_SMART_BC1`, `EDEN_NX2_NVN_SMART_BC45`, `EDEN_NX2_NVN_SMART_BC7` | On; `0` disables | Parts of `EDEN_NX2_NVN_SMART_BC`: BC1 for opaque textures, BC4 and BC5 for one and two channels, BC7 for fine single-level textures. |
 | `EDEN_NX2_NVN_BC_REFINE` | Off; any value except `0` enables | Refines smart BC encoding. |
 | `EDEN_NX2_NVN_BINDLESS_PRIME_MB` | MB, default `128` | Textures prepared ahead for bindless use. |
 | `EDEN_NX2_NVN_NO_ASTC_GPU`, `EDEN_NX2_NVN_NO_UNTILE_GPU`, `EDEN_NX2_NVN_NO_HOST_IMPORT` | Off; any value except `0` enables | Turns off GPU ASTC decoding, GPU untiling, or host memory import. |
@@ -452,6 +443,7 @@ VTX-HLE runs the graphics API of a game directly. Some of these defaults depend 
 | `EDEN_NX2_NVN_EARLY_SUBMIT_US`, `EDEN_NX2_NVN_EARLY_FIRST_US`, `EDEN_NX2_NVN_EARLY_PASS_US` | Microseconds, default `1500` (`0` disables), `300` and `4000` | Early submission timing. Setting any of them turns off per-game submission grouping. |
 | `EDEN_NX2_NVN_LEGACY_FIRST_UPLOAD` | Off; any value except `0` enables | Uses the old first-upload path. |
 | `EDEN_NX2_NVN_TIMESTAMPS` | `real` (default) or `legacy` | How GPU timestamps are produced. |
+| `EDEN_NX2_NVN_TS_IDLE` | `count` counts it | Whether the time the GPU waits for the emulator is part of the GPU time a game reads. |
 | `EDEN_NX2_NVN_TS_OFFSET` | `global`, otherwise per window | How the timestamp offset is chosen. |
 | `EDEN_NX2_NVN_OUTPUT_DIR` | Directory, default `nvn` in the log directory | Where VTX-HLE output goes. |
 
@@ -492,6 +484,7 @@ These can slow the game down or change what it draws.
 | `EDEN_NX2_TRY_DISPATCH_ORDER` | Off; any value except `0` enables | Orders dependent dispatches. On by default for games other than Mario Kart World. |
 | `EDEN_NX2_TRY_FLUSH_TRACKED`, `EDEN_NX2_TRY_STAGE_SPAN`, `EDEN_NX2_TRY_STORAGE_VRAM`, `EDEN_NX2_TRY_RAW_KEEP_ENTRIES`, `EDEN_NX2_TRY_REFUSED_SHADOW` | On; `0` disables | Tracked flushes, staged spans, storage in video memory, kept raw entries and shadows of refused ranges. |
 | `EDEN_NX2_TRY_STORAGE_VRAM_MAX_MIB` | MiB, default `64` | Largest storage buffer moved to video memory. |
+| `EDEN_NX2_TRY_BACK_COMPRESSIBLE` | Presence | Defers direct pool backing only for `GpuNoAccess` pools; without it compressible pools also defer backing. |
 | `EDEN_NX2_TRY_INVALIDATE_WRITEBACK` | Milliseconds up to `5000`, default `0` | Write-back on invalidation; `1` means 250 ms. |
 | `EDEN_NX2_TRY_VTXCOV_INPASS`, `EDEN_NX2_TRY_VTXCOV_SHADERWRITES`, `EDEN_NX2_TRY_VTXCOV_BOUND`, `EDEN_NX2_TRY_VTXCOV_BIGPOOL` | Switch | Parts of `EDEN_NX2_TRY_VTXCOV`. |
 
@@ -509,6 +502,7 @@ Only the test programs and test scripts read these.
 | `EDEN_NVN_SPIRV_VAL` | Path, or `none` to skip | SPIR-V validator. |
 | `EDEN_NVN_SPIRV_VAL_RESOLVED`, `EDEN_NVN_WORKER`, `EDEN_NVN_WORKERS` | Internal | Set by the test itself. |
 | `EDEN_NX2_TEST_FILTER_INPUT_RGBA`, `EDEN_NX2_TEST_FILTER_OUTPUT` | Path | Window filter test files. |
+| `EGLANTINE_DUMP_IR_DIR` | Directory | Writes generated IR dumps from the NVSASS IR equivalence test. |
 | `EDEN_SCARLETNX_TEST_DISK_PARENT` | Directory | Where the ScarletNX test keeps files. |
 | `EDEN_TEST_BC_ENCODER_BASE_SPV` | Path | Baseline shader for the BC encoder test. |
 | `EGLANTINE_SHADER_BENCH`, `EGLANTINE_SHADER_BENCH_OUT` | Path | Shader benchmark input and output. |

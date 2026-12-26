@@ -46,4 +46,6 @@
 (defhotkey "Toggle Renderdoc Capture" :context "ApplicationShortcut")
 (defhotkey "Toggle Slow Speed" :keys "Ctrl+X" :context "ApplicationShortcut")
 (defhotkey "Toggle Status Bar" :keys "Ctrl+S" :context "WindowShortcut")
+(defhotkey "Toggle Switch 2 Joy-Con Join/Split" :keys "Ctrl+J" :context "ApplicationShortcut")
+(defhotkey "Toggle Switch 2 PC Mouse Mode" :keys "F9" :context "ApplicationShortcut")
 (defhotkey "Toggle Turbo Speed" :keys "Ctrl+Z" :context "ApplicationShortcut")

@@ -55,10 +55,8 @@ code is not migrated twice.
   MinGW branches.
 - `src/yuzu`, `src/yuzu_cmd`, `yuzu` targets and `YUZU_*` identifiers remain
   alongside `eglantine`, `eden-cli` and `eden-room` output names.
-- Dynarmic is vendored in `src/dynarmic`; `src/core/arm/dynarmic` and fallback
-  logic for ScarletNX still exist.
-- OpenGL remains in `src/video_core/renderer_opengl`,
-  `src/shader_recompiler/backend/{glsl,glasm}`, `ENABLE_OPENGL` and GLAD.
+- Dynarmic has been removed; ScarletNX is the only CPU backend.
+- OpenGL, GLSL/GLASM and GLAD have been removed; Vulkan is the only renderer.
 - QML is partially adopted; many settings dialogs and applets remain Qt Widgets
   `.ui` classes.
 - Frontends link directly into `core`; the core/frontend IPC boundary is not yet
@@ -121,8 +119,7 @@ code is not migrated twice.
     align target versions when the corresponding prebuilt artifacts are rebuilt.
 - Split root `CMakeLists.txt` into focused modules; remove obsolete compiler
   branches, warning suppressions and stale docs/options.
-- Keep CMake + CPM; remove old copied CMake machinery from
-  `externals/cmake-modules` once replaced.
+- Keep CMake + CPM; the copied CMake modules live in `CMakeModules`.
 
 **Exit:** clean C++26 Clang build on every currently supported platform
 (Linux x86_64/aarch64, Android, Windows `clang-cl`, macOS and FreeBSD where
@@ -196,7 +193,7 @@ architecture.
 
 **Gate: do not remove Dynarmic until ScarletNX is stable.** Until that gate is
 recorded as passed, keep Dynarmic in the build as the existing fallback and do
-not delete its options, tests, dependencies or `src/dynarmic` sources. Freeze
+not delete its options, tests, dependencies or sources. Freeze
 Dynarmic feature work to bug fixes needed for current users.
 
 ScarletNX stability criteria (record results before the removal commit):
@@ -218,7 +215,7 @@ ScarletNX stability criteria (record results before the removal commit):
 After the gate passes:
 
 - Make ScarletNX mandatory and the only CPU backend.
-- Remove `src/dynarmic`, `src/core/arm/dynarmic`, superseded NCE paths,
+- Remove the vendored Dynarmic tree, superseded NCE paths,
   `DYNARMIC_*` options/tests/docs/CI, backend-selection settings and fallback
   logic.
 - Remove Dynarmic-only dependencies after auditing any remaining users

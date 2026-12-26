@@ -216,6 +216,48 @@ Rectangle {
         }
     }
 
+    component Sw2SliderRow: RowLayout {
+        id: sw2Row
+
+        property string labelText
+        property string settingKey
+        property int maximum
+
+        readonly property int currentValue: hdRumble.sw2Settings[settingKey] ?? 0
+
+        width: parent ? parent.width : 0
+        spacing: 8
+
+        Text {
+            Layout.fillWidth: true
+            text: sw2Row.labelText
+            color: theme.text
+            font.pixelSize: theme.fontSize
+            wrapMode: Text.WordWrap
+        }
+
+        SettingsSlider {
+            Layout.minimumWidth: 120
+            from: 0
+            to: sw2Row.maximum
+            stepSize: 1
+            snapMode: C.Slider.SnapAlways
+            value: sw2Row.currentValue
+            onMoved: hdRumble.setSw2Setting(sw2Row.settingKey, Math.round(value))
+        }
+
+        SettingsSpinBox {
+            Layout.preferredWidth: 120
+            from: 0
+            to: sw2Row.maximum
+            suffix: qsTr("%")
+            value: sw2Row.currentValue
+            onValueModified: function(value) {
+                hdRumble.setSw2Setting(sw2Row.settingKey, value);
+            }
+        }
+    }
+
     component DeviceCard: Rectangle {
         id: deviceCard
 
@@ -414,6 +456,50 @@ Rectangle {
                 spacing: 10
 
                 Callout {
+                    visible: hdRumble.sw2Available && hdRumble.sw2Connected
+                    text: qsTr("Native Switch 2 HD Rumble 2 Ready (switch2_native)") + "\n" + hdRumble.sw2StatusSummary
+                }
+
+                Column {
+                    visible: hdRumble.sw2Available
+                    width: parent ? parent.width : 0
+                    spacing: 8
+
+                    Flow {
+                        width: parent.width
+                        spacing: 6
+
+                        Repeater {
+                            model: hdRumble.sw2Tests
+
+                            delegate: SettingsButton {
+                                required property var modelData
+                                text: modelData.label
+                                onClicked: hdRumble.runSw2RumbleTest(modelData.kind)
+                            }
+                        }
+                    }
+
+                    Sw2SliderRow {
+                        labelText: qsTr("HD Rumble 2 Weak Boost:")
+                        settingKey: "weakBoost"
+                        maximum: 100
+                    }
+
+                    Sw2SliderRow {
+                        labelText: qsTr("Joy-Con 2 HD Rumble 2 Strength:")
+                        settingKey: "jc2Strength"
+                        maximum: 150
+                    }
+
+                    Sw2SliderRow {
+                        labelText: qsTr("Pro Controller 2 HD Rumble 2 Strength:")
+                        settingKey: "pro2Strength"
+                        maximum: 150
+                    }
+                }
+
+                Callout {
                     warning: true
                     text: qsTr("A third-party controller's PS5 / Switch / Xbox mode only says which protocol it speaks: it does not mean the pad carries the hardware this feature drives. The mode makes the emulator try; the motors have to be there.")
                 }
@@ -424,7 +510,7 @@ Rectangle {
                 }
 
                 Callout {
-                    visible: !hdRumble.controllerConnected
+                    visible: !hdRumble.controllerConnected && !(hdRumble.sw2Available && hdRumble.sw2Connected)
                     text: qsTr("No compatible controller detected. Connect a compatible controller to use this feature.")
                 }
 

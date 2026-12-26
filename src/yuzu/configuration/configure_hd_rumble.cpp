@@ -16,6 +16,9 @@
 #include "hid_core/hid_core.h"
 #include "hid_core/hid_types.h"
 #include "input_common/drivers/renhdrum_pad.h"
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/switch2_native.h"
+#endif
 #include "yuzu/configuration/configure_hd_rumble.h"
 #include "yuzu/util/qml_message_box.h"
 
@@ -106,6 +109,11 @@ void RenHDrumWarningDialog::confirm() {
 
 void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     static bool shown_this_launch = false;
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (InputCommon::IsSwitch2NativeConnected()) {
+        return;
+    }
+#endif
     if (shown_this_launch || InputCommon::GetRenHDrumConnectedKind() >= 0) {
         return;
     }
@@ -129,6 +137,36 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
 
     const int connected = InputCommon::GetRenHDrumConnectedKind();
     active_device = (connected >= 0 && connected <= 2) ? (1u << connected) : 0u;
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    sw2_connected_ = InputCommon::IsSwitch2NativeConnected();
+    if (sw2_connected_) {
+        sw2_status_summary_ =
+            QString::fromStdString(InputCommon::GetSwitch2NativeStatusSummary());
+    }
+    sw2_tests_ = {
+        QVariantMap{{QStringLiteral("label"), tr("5-Part Check")},
+                    {QStringLiteral("kind"),
+                     static_cast<int>(InputCommon::Sw2RumbleTestKind::Checkup5Part)}},
+        QVariantMap{{QStringLiteral("label"), tr("Test Left")},
+                    {QStringLiteral("kind"),
+                     static_cast<int>(InputCommon::Sw2RumbleTestKind::LeftSweep)}},
+        QVariantMap{{QStringLiteral("label"), tr("Test Right")},
+                    {QStringLiteral("kind"),
+                     static_cast<int>(InputCommon::Sw2RumbleTestKind::RightSweep)}},
+        QVariantMap{{QStringLiteral("label"), tr("Test Pro 2")},
+                    {QStringLiteral("kind"),
+                     static_cast<int>(InputCommon::Sw2RumbleTestKind::Pro2Sweep)}},
+        QVariantMap{{QStringLiteral("label"), tr("Test Both (Sync)")},
+                    {QStringLiteral("kind"),
+                     static_cast<int>(InputCommon::Sw2RumbleTestKind::BothSyncSweep)}},
+        QVariantMap{{QStringLiteral("label"), tr("Test 1-Up")},
+                    {QStringLiteral("kind"),
+                     static_cast<int>(InputCommon::Sw2RumbleTestKind::Chime1Up)}},
+        QVariantMap{{QStringLiteral("label"), tr("Test Coin")},
+                    {QStringLiteral("kind"),
+                     static_cast<int>(InputCommon::Sw2RumbleTestKind::ChimeCoin)}},
+    };
+#endif
     BuildCards();
     LoadConfiguration();
 
@@ -155,6 +193,53 @@ QString ConfigureHdRumble::libraryNames() const {
               "Linux: librenhdrum.so)");
 #else
     return tr("<b>librenhdrum.so</b> (Windows: renhdrum.dll, macOS: librenhdrum.dylib)");
+#endif
+}
+
+bool ConfigureHdRumble::sw2Available() const {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    return true;
+#else
+    return false;
+#endif
+}
+
+QVariantMap ConfigureHdRumble::sw2Settings() const {
+    return {
+        {QStringLiteral("weakBoost"),
+         std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100)},
+        {QStringLiteral("jc2Strength"),
+         std::clamp(Settings::values.switch2_jc2_rumble_strength.GetValue(), 0, 150)},
+        {QStringLiteral("pro2Strength"),
+         std::clamp(Settings::values.switch2_pro2_rumble_strength.GetValue(), 0, 150)},
+    };
+}
+
+void ConfigureHdRumble::setSw2Setting(const QString& key, int value) {
+    if (key == QStringLiteral("weakBoost")) {
+        Settings::values.switch2_rumble_weak_boost.SetValue(std::clamp(value, 0, 100));
+    } else if (key == QStringLiteral("jc2Strength")) {
+        Settings::values.switch2_jc2_rumble_strength.SetValue(std::clamp(value, 0, 150));
+    } else if (key == QStringLiteral("pro2Strength")) {
+        Settings::values.switch2_pro2_rumble_strength.SetValue(std::clamp(value, 0, 150));
+    } else {
+        return;
+    }
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::ApplySwitch2LiveSettings();
+#endif
+    emit sw2SettingsChanged();
+}
+
+void ConfigureHdRumble::runSw2RumbleTest(int kind) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (kind < static_cast<int>(InputCommon::Sw2RumbleTestKind::LeftSweep) ||
+        kind > static_cast<int>(InputCommon::Sw2RumbleTestKind::Checkup5Part)) {
+        return;
+    }
+    InputCommon::RunSwitch2RumbleTest(static_cast<InputCommon::Sw2RumbleTestKind>(kind));
+#else
+    (void)kind;
 #endif
 }
 
@@ -321,7 +406,14 @@ void ConfigureHdRumble::restoreDefaults() {
     for (const auto& row : option_rows) {
         values[row.key] = Normalize(row, row.def);
     }
+    Settings::values.switch2_rumble_weak_boost.SetValue(0);
+    Settings::values.switch2_jc2_rumble_strength.SetValue(100);
+    Settings::values.switch2_pro2_rumble_strength.SetValue(100);
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::ApplySwitch2LiveSettings();
+#endif
     emit valuesChanged();
+    emit sw2SettingsChanged();
 }
 
 void ConfigureHdRumble::showSupportedHardware() {
@@ -421,4 +513,7 @@ void ConfigureHdRumble::ApplyConfiguration() {
     for (const auto& [key, value] : values) {
         SetHdRumbleOptionValue(key, value);
     }
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::ApplySwitch2LiveSettings();
+#endif
 }

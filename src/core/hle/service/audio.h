@@ -391,6 +391,13 @@ public:
 
     bool CaptureSaveState(SaveStateBlob& out) override;
     bool RestoreSaveState(const SaveStateBlob& blob) override;
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        return SameBootPolicy::Restore;
+    }
+    bool CanRestoreSaveStateSameBoot(const SaveStateBlob& blob, std::string& why) override;
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override;
+    bool HoldForSaveState(std::string& why) override;
+    void ReleaseSaveStateHold() override;
 
 private:
     Result GetSampleRate(Out<u32> out_sample_rate);
@@ -1016,9 +1023,9 @@ public:
         RegisterHandlers(Xspe::nn::audio::sysmix::IUserSession, functions);
         drain_timer = Core::Timing::CreateEvent(
             "nx2:audsmx:u drain",
-            [streams = streams, &system = system, owner = session_id](
+            [state = streams, &system = system, owner = session_id](
                 s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
-                Drain(system, *streams, owner);
+                Drain(system, *state, owner);
                 return std::nullopt;
             });
         system.CoreTiming().ScheduleLoopingEvent(DrainInterval, DrainInterval, drain_timer);

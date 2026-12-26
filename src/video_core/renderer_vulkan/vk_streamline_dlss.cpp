@@ -327,7 +327,8 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         };
         if (options_changed) {
             const auto set = reinterpret_cast<PFun_slDLSSSetOptions*>(set_options);
-            if (const sl::Result result = set(viewport, options); result != sl::Result::eOk) {
+            if (const sl::Result result = set(viewport, options);
+                result != sl::Result::eOk && result != sl::Result::eWarnOutOfVRAM) {
                 if (!failed.exchange(true)) {
                     LOG_ERROR(Render_Vulkan,
                               "Streamline rejected the DLSS options (result {}); using FSR 3.1",
@@ -415,7 +416,8 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         const sl::Result result =
             api.evaluate_feature(sl::kFeatureDLSS, *frame, inputs, std::size(inputs),
                                  reinterpret_cast<sl::CommandBuffer*>(*cmdbuf));
-        if (result != sl::Result::eOk && !failed.exchange(true)) {
+        if (result != sl::Result::eOk && result != sl::Result::eWarnOutOfVRAM &&
+            !failed.exchange(true)) {
             LOG_ERROR(Render_Vulkan, "NVIDIA DLSS evaluation failed (Streamline result {}); "
                                      "using FSR 3.1 from now on",
                       static_cast<int>(result));
@@ -438,7 +440,7 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, output_written, {},
                                to_general);
-        if (result != sl::Result::eOk) {
+        if (result != sl::Result::eOk && result != sl::Result::eWarnOutOfVRAM) {
             clear_output();
         }
     });

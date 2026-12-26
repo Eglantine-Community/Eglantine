@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -10,6 +13,7 @@
 #include <memory>
 
 #include <QList>
+#include <QString>
 #include <QVariantList>
 #include <QWidget>
 
@@ -20,6 +24,8 @@ class System;
 namespace InputCommon {
 class InputSubsystem;
 }
+
+class QTimer;
 
 class ConfigureInputAdvanced;
 class ConfigureInputPlayer;
@@ -35,6 +41,17 @@ class ConfigureInput : public QWidget {
     Q_PROPERTY(bool vibrationEnabled READ vibrationEnabled WRITE setVibrationEnabled NOTIFY consoleSettingsChanged)
     Q_PROPERTY(bool motionEnabled READ motionEnabled WRITE setMotionEnabled NOTIFY consoleSettingsChanged)
     Q_PROPERTY(QVariantList connectedPlayers READ connectedPlayers NOTIFY connectedPlayersChanged)
+    Q_PROPERTY(bool sw2Available READ sw2Available CONSTANT)
+    Q_PROPERTY(QString sw2StatusText READ sw2StatusText NOTIFY sw2StateChanged)
+    Q_PROPERTY(QString sw2ScannerBadge READ sw2ScannerBadge NOTIFY sw2StateChanged)
+    Q_PROPERTY(bool sw2Scanning READ sw2Scanning NOTIFY sw2StateChanged)
+    Q_PROPERTY(bool sw2MouseEnabled READ sw2MouseEnabled WRITE setSw2MouseEnabled NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(int sw2MouseSource READ sw2MouseSource WRITE setSw2MouseSource NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(int sw2MouseHand READ sw2MouseHand WRITE setSw2MouseHand NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(int sw2MouseSensitivity READ sw2MouseSensitivity WRITE setSw2MouseSensitivity NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(int sw2GlAction READ sw2GlAction WRITE setSw2GlAction NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(int sw2GrAction READ sw2GrAction WRITE setSw2GrAction NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(int sw2CAction READ sw2CAction WRITE setSw2CAction NOTIFY sw2SettingsChanged)
 
 public:
     explicit ConfigureInput(Core::System& system_, QWidget* parent = nullptr);
@@ -63,14 +80,58 @@ public:
     void setMotionEnabled(bool enabled);
     [[nodiscard]] QVariantList connectedPlayers() const;
 
+    [[nodiscard]] bool sw2Available() const;
+    [[nodiscard]] QString sw2StatusText() const {
+        return sw2_status_text_;
+    }
+    [[nodiscard]] QString sw2ScannerBadge() const {
+        return sw2_scanner_badge_;
+    }
+    [[nodiscard]] bool sw2Scanning() const {
+        return sw2_scanning_;
+    }
+    [[nodiscard]] bool sw2MouseEnabled() const {
+        return sw2_mouse_enabled_;
+    }
+    void setSw2MouseEnabled(bool enabled);
+    [[nodiscard]] int sw2MouseSource() const {
+        return sw2_mouse_source_;
+    }
+    void setSw2MouseSource(int source);
+    [[nodiscard]] int sw2MouseHand() const {
+        return sw2_mouse_hand_;
+    }
+    void setSw2MouseHand(int hand);
+    [[nodiscard]] int sw2MouseSensitivity() const {
+        return sw2_mouse_sensitivity_;
+    }
+    void setSw2MouseSensitivity(int sensitivity);
+    [[nodiscard]] int sw2GlAction() const {
+        return sw2_gl_action_;
+    }
+    void setSw2GlAction(int action);
+    [[nodiscard]] int sw2GrAction() const {
+        return sw2_gr_action_;
+    }
+    void setSw2GrAction(int action);
+    [[nodiscard]] int sw2CAction() const {
+        return sw2_c_action_;
+    }
+    void setSw2CAction(int action);
+
     Q_INVOKABLE void setPlayerConnected(int player_index, bool connected);
     Q_INVOKABLE void restoreConsoleDefaults();
     Q_INVOKABLE void openVibrationDialog();
     Q_INVOKABLE void openMotionDialog();
+    Q_INVOKABLE void toggleSw2Scan();
+    Q_INVOKABLE void toggleSw2JoinSplit();
+    Q_INVOKABLE void openSwitch2ConfigDialog();
 
 signals:
     void consoleSettingsChanged();
     void connectedPlayersChanged();
+    void sw2StateChanged();
+    void sw2SettingsChanged();
 
 private:
     void UpdateDockedState(bool is_handheld);
@@ -82,6 +143,9 @@ private:
 
     void LoadConfiguration();
     void LoadPlayerControllerIndices();
+    void LoadSwitch2QuickControls();
+    void ApplySwitch2QuickControls();
+    void RefreshSwitch2QuickStatus();
 
     std::unique_ptr<InputProfiles> profiles;
 
@@ -95,6 +159,20 @@ private:
     bool vibration_enabled_ = true;
     bool motion_enabled_ = true;
     std::array<bool, 8> connected_flags_{};
+
+    QString sw2_status_text_;
+    QString sw2_scanner_badge_;
+    bool sw2_scanning_ = false;
+    bool sw2_mouse_enabled_ = true;
+    int sw2_mouse_source_ = 0;
+    int sw2_mouse_hand_ = 0;
+    int sw2_mouse_sensitivity_ = 100;
+    int sw2_gl_action_ = 0;
+    int sw2_gr_action_ = 0;
+    int sw2_c_action_ = 0;
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    QTimer* sw2_status_timer_ = nullptr;
+#endif
 
     Core::System& system;
 };

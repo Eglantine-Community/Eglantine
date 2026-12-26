@@ -22,6 +22,7 @@
 #include "common/common_types.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
+#include "common/frame_stats.h"
 #include "common/hex_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -854,6 +855,7 @@ Result IFile::Read(
     LOG_DEBUG(Service_FS, "called, option={}, offset={:#x}, length={}", option.value, offset,
               size);
 
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::FileRead};
     R_RETURN(
         backend->Read(reinterpret_cast<size_t*>(out_size.Get()), offset, out_buffer.data(), size));
 }
@@ -1238,6 +1240,7 @@ Result IStorage::Read(
     R_UNLESS(length >= 0, FileSys::ResultInvalidSize);
     R_UNLESS(offset >= 0, FileSys::ResultInvalidOffset);
 
+    const Common::FrameStats::Scope read_stall{Common::FrameStats::Cause::FileRead};
     static const s64 override_mbps = [] {
         const char* value = Common::Switch::Get("EDEN_NX2_FS_READ_MBPS");
         return value ? static_cast<s64>(std::strtoll(value, nullptr, 10)) : s64{-1};

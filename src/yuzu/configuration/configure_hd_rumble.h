@@ -9,6 +9,7 @@
 
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
 
 #include "yuzu/util/qml_dialog.h"
 
@@ -66,6 +67,11 @@ class ConfigureHdRumble : public QmlDialog {
     Q_PROPERTY(QVariantList rows READ rows NOTIFY valuesChanged)
     Q_PROPERTY(bool xboxNoTriggers READ xboxNoTriggers CONSTANT)
     Q_PROPERTY(bool rawInputOffered READ rawInputOffered NOTIFY rawInputOfferedChanged)
+    Q_PROPERTY(bool sw2Available READ sw2Available CONSTANT)
+    Q_PROPERTY(bool sw2Connected READ sw2Connected CONSTANT)
+    Q_PROPERTY(QString sw2StatusSummary READ sw2StatusSummary CONSTANT)
+    Q_PROPERTY(QVariantList sw2Tests READ sw2Tests CONSTANT)
+    Q_PROPERTY(QVariantMap sw2Settings READ sw2Settings NOTIFY sw2SettingsChanged)
 
 public:
     explicit ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* parent);
@@ -88,8 +94,21 @@ public:
     [[nodiscard]] bool rawInputOffered() const {
         return raw_input_offered;
     }
+    [[nodiscard]] bool sw2Available() const;
+    [[nodiscard]] bool sw2Connected() const {
+        return sw2_connected_;
+    }
+    [[nodiscard]] QString sw2StatusSummary() const {
+        return sw2_status_summary_;
+    }
+    [[nodiscard]] QVariantList sw2Tests() const {
+        return sw2_tests_;
+    }
+    [[nodiscard]] QVariantMap sw2Settings() const;
 
     Q_INVOKABLE void setValue(const QString& key, int value);
+    Q_INVOKABLE void setSw2Setting(const QString& key, int value);
+    Q_INVOKABLE void runSw2RumbleTest(int kind);
     Q_INVOKABLE void restoreDefaults();
     Q_INVOKABLE void testRumble();
     Q_INVOKABLE void showSupportedHardware();
@@ -98,6 +117,7 @@ public:
 signals:
     void valuesChanged();
     void rawInputOfferedChanged();
+    void sw2SettingsChanged();
 
 private:
     struct OptionRow {
@@ -126,6 +146,9 @@ private:
     unsigned active_device{};
     int xbox_triggers_state{-1};
     bool raw_input_offered{};
+    bool sw2_connected_{};
+    QString sw2_status_summary_;
+    QVariantList sw2_tests_;
 
     std::vector<OptionRow> option_rows;
     std::map<std::string, int> values;

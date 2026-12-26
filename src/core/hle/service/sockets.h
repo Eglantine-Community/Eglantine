@@ -292,6 +292,8 @@ class Socket;
 
 namespace Service::Sockets {
 
+void EndSocketWaits(bool end);
+
 class BSD_USA final : public ServiceFramework<BSD_USA> {
 public:
     class SelectNotifier;

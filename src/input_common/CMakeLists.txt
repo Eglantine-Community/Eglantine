@@ -99,6 +99,16 @@ if (ENABLE_LIBUSB)
     target_compile_definitions(input_common PRIVATE ENABLE_LIBUSB)
 endif()
 
+if (ENABLE_SW2_NATIVE_CONTROLLERS)
+    target_sources(input_common PRIVATE
+        drivers/switch2_dsp.cpp
+        drivers/switch2_dsp.h
+        drivers/switch2_native.cpp
+        drivers/switch2_native.h)
+    target_link_libraries(input_common PUBLIC sw2_input_bridge)
+    target_compile_definitions(input_common PUBLIC ENABLE_SW2_NATIVE_CONTROLLERS)
+endif()
+
 create_target_directory_groups(input_common)
 target_link_libraries(input_common PUBLIC hid_core PRIVATE common Boost::headers)
 

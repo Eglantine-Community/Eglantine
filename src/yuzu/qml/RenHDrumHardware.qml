@@ -136,7 +136,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             Layout.topMargin: 4
-            text: qsTr("<i>* Nintendo Switch here is the first console's hardware; Nintendo Switch 2 controllers are their own thing and are not on this list.</i>")
+            text: qsTr("<i>* Nintendo Switch 2 controllers (Joy-Con 2 L/R 057e:2067/2066 and Pro Controller 2 057e:2069) are driven directly by the built-in native switch2_native HD Rumble 2 engine (BLE + wired USB 5 ms).</i>")
             textFormat: Text.StyledText
             color: root.mutedText
             font.pixelSize: theme.fontSize

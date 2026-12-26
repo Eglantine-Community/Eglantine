@@ -880,7 +880,7 @@ This option can improve shader loading time significantly in cases where the Vul
   :tooltip "How the task and mesh shader geometry of Switch 2 games is drawn.
 Task/mesh shaders: the GPU's own task and mesh stages (VK_EXT_mesh_shader).
 Compute fallback: compute dispatches instead, for a driver that draws that geometry wrong or crashes.
-Auto: the compute fallback on AMD drivers, which lose the device with these task shaders, and the GPU's own stages elsewhere.
+Auto: the compute fallback on AMD drivers, which lose the device with these task shaders, and the GPU's own stages elsewhere. Mario Kart World on NVN (VTX-HLE) keeps the GPU's own stages on AMD's Windows driver.
 GPUs without VK_EXT_mesh_shader always use the compute fallback.
 Takes effect when a game starts."
   :default (enum "Auto")
@@ -1296,6 +1296,190 @@ Setting to Handheld can help improve performance for low end systems."
   :category "Controls")
 
 (defswitchable "hd_rumble_low_boost" :type "int"
+  :default 0
+  :category "Controls")
+
+(defsetting "sw2_rumble_gain" :type "int"
+  :default 100
+  :category "Controls")
+
+(defsetting "sw2_jc2_rumble_gain" :type "int"
+  :default 100
+  :category "Controls")
+
+(defsetting "sw2_pro2_rumble_gain" :type "int"
+  :default 100
+  :category "Controls")
+
+(defsetting "switch2_rumble_weak_boost" :type "int"
+  :default 0
+  :category "Controls")
+
+(defsetting "switch2_jc2_rumble_strength" :type "int"
+  :default 100
+  :category "Controls")
+
+(defsetting "switch2_pro2_rumble_strength" :type "int"
+  :default 100
+  :category "Controls")
+
+(defsetting "sw2_auto_connect" :type "bool"
+  :default t
+  :category "Controls")
+
+(defsetting "sw2_ble_scan_mode" :type "int"
+  :default 0
+  :category "Controls")
+
+(defsetting "sw2_ble_backend" :type "int"
+  :default 0
+  :category "Controls")
+
+(defsetting "sw2_sleep_on_exit" :type "bool"
+  :default t
+  :category "Controls")
+
+(defsetting "sw2_inactivity_sleep_min" :type "int"
+  :default 15
+  :category "Controls")
+
+(defsetting "sw2_stick_deadzone" :type "int"
+  :default 5
+  :category "Controls")
+
+(defswitchable "sw2_mouse_enabled" :type "bool"
+  :default t
+  :category "Controls")
+
+(defsetting "switch2_mouse_source" :type "int"
+  :default 0
+  :category "Controls")
+
+(defsetting "switch2_pc_mouse_cursor_mode" :type "int"
+  :default 0
+  :category "Controls")
+
+(defsetting "switch2_pc_mouse_click_map" :type "bool"
+  :default t
+  :category "Controls")
+
+(defsetting "switch2_pc_wasd_stick" :type "bool"
+  :default nil
+  :category "Controls")
+
+(defsetting "switch2_pc_wasd_up" :type "int"
+  :default 87
+  :category "Controls")
+
+(defsetting "switch2_pc_wasd_down" :type "int"
+  :default 83
+  :category "Controls")
+
+(defsetting "switch2_pc_wasd_left" :type "int"
+  :default 65
+  :category "Controls")
+
+(defsetting "switch2_pc_wasd_right" :type "int"
+  :default 68
+  :category "Controls")
+
+(defsetting "sw2_mouse_mode" :type "int"
+  :default 1
+  :category "Controls")
+
+(defswitchable "sw2_mouse_hand_override" :type "int"
+  :default 0
+  :category "Controls")
+
+(defswitchable "sw2_mouse_sensitivity" :type "int"
+  :default 100
+  :category "Controls")
+
+(defsetting "sw2_mouse_stabilizer" :type "int"
+  :default 1
+  :category "Controls")
+
+(defsetting "sw2_mouse_smoothing_1000hz" :type "bool"
+  :default t
+  :category "Controls")
+
+(defsetting "sw2_mouse_liftoff_threshold" :type "int"
+  :default 1000
+  :category "Controls")
+
+(defsetting "sw2_gyro_mode" :type "int"
+  :default 1
+  :category "Controls")
+
+(defsetting "sw2_gyro_horizon_lock" :type "bool"
+  :default nil
+  :category "Controls")
+
+(defsetting "sw2_gyro_soft_deadzone" :type "int"
+  :default 0
+  :category "Controls")
+
+(defsetting "sw2_djg_enabled" :type "bool"
+  :default nil
+  :category "Controls")
+
+(defsetting "sw2_djg_dominant_side" :type "int"
+  :default 1
+  :category "Controls")
+
+(defsetting "sw2_djg_trigger_action" :type "int"
+  :default 0
+  :category "Controls")
+
+(defsetting "sw2_gyro_bias_l" :type "std::string"
+  :default ""
+  :category "Controls")
+
+(defsetting "sw2_gyro_bias_r" :type "std::string"
+  :default ""
+  :category "Controls")
+
+(defsetting "sw2_gyro_bias_pro" :type "std::string"
+  :default ""
+  :category "Controls")
+
+(defsetting "sw2_mag_cal_l" :type "std::string"
+  :default ""
+  :category "Controls")
+
+(defsetting "sw2_mag_cal_r" :type "std::string"
+  :default ""
+  :category "Controls")
+
+(defsetting "sw2_mag_cal_pro" :type "std::string"
+  :default ""
+  :category "Controls")
+
+(defsetting "sw2_btn_preset" :type "int"
+  :default 0
+  :category "Controls")
+
+(defswitchable "sw2_btn_gl_action" :type "int"
+  :default 0
+  :category "Controls")
+
+(defswitchable "sw2_btn_gr_action" :type "int"
+  :default 0
+  :category "Controls")
+
+(defswitchable "sw2_btn_c_action" :type "int"
+  :default 0
+  :category "Controls")
+
+(defswitchable "sw2_btn_gl_chord" :type "u32"
+  :default 0
+  :category "Controls")
+
+(defswitchable "sw2_btn_gr_chord" :type "u32"
+  :default 0
+  :category "Controls")
+
+(defswitchable "sw2_btn_c_chord" :type "u32"
   :default 0
   :category "Controls")
 
@@ -2007,6 +2191,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_NVN_SMART_BC" :type string :category Graphics)
 (defswitch "EDEN_NX2_NVN_SMART_BC1" :type string :category Graphics)
 (defswitch "EDEN_NX2_NVN_SMART_BC45" :type string :category Graphics)
+(defswitch "EDEN_NX2_NVN_SMART_BC7" :type string :category Graphics)
 (defswitch "EDEN_NX2_NVN_SPARSE_SHARE" :type toggle :category Graphics)
 (defswitch "EDEN_NX2_NVN_STORAGE_BUDGET_MIB" :type integer :category Graphics :default "0")
 (defswitch "EDEN_NX2_NVN_STORAGE_CENSUS" :type toggle :category Diagnostics :default "0")
@@ -2017,6 +2202,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_NVN_THREADS" :type toggle :category Graphics :default "0")
 (defswitch "EDEN_NX2_NVN_TIMELINE" :type toggle :category Diagnostics :default "0")
 (defswitch "EDEN_NX2_NVN_TIMESTAMPS" :type string :category Graphics)
+(defswitch "EDEN_NX2_NVN_TS_IDLE" :type string :category Graphics)
 (defswitch "EDEN_NX2_NVN_TRIM_AGE_PRESENTS" :type integer :category Graphics :default "0")
 (defswitch "EDEN_NX2_NVN_TRIM_LEGACY" :type toggle :category Graphics :default "0")
 (defswitch "EDEN_NX2_NVN_TSTRACE" :type toggle :category Diagnostics :default "0")

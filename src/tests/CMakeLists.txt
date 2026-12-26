@@ -13,6 +13,8 @@ add_executable(tests
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     audio_core/xspe_dsp.cpp
+    audio_core/renderer_hold.cpp
+    audio_core/sink_restore.cpp
     common/test_shader_cache_isolation.cpp
     formal/explorer.h
     formal/frame_handoff.cpp
@@ -23,6 +25,7 @@ add_executable(tests
     core/nx2_video_ready.cpp
     core/kernel_finish_termination.cpp
     core/kernel_light_lock.cpp
+    core/kernel_object_list.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
@@ -55,6 +58,7 @@ add_executable(tests
     core/system_test_context.h
     video_core/ampere_logged_numeric.cpp
     video_core/pipeline_optimization.cpp
+    video_core/geometry_outputs.cpp
     video_core/spirv_screen_linear.cpp
     video_core/depth_clamp_clip.cpp
     video_core/spirv_nan_safe_min_max.cpp
@@ -75,6 +79,7 @@ add_executable(tests
     common/renderer_backend_settings.cpp
     common/event.cpp
     common/fibers.cpp
+    common/frame_stats.cpp
     common/game_presets.cpp
     common/settings_restart.cpp
     common/host_memory.cpp
@@ -95,6 +100,7 @@ add_executable(tests
     common/lz4_compression.cpp
     common/zbic_compression.cpp
     common/zstd_compression.cpp
+    input_common/switch2_native.cpp
     core/core_timing.cpp
     core/crypto_primitives.cpp
     core/host_wait_margin.cpp
@@ -201,11 +207,14 @@ add_executable(tests
     nvn/backing_log.cpp
     nvn/barrier_track.cpp
     nvn/bridge.cpp
+    nvn/compile_claims.cpp
     nvn/compute.cpp
     nvn/compute_census.cpp
     nvn/compute_legacy.cpp
     nvn/command_stream.cpp
     nvn/compute_vulkan.cpp
+    nvn/camera_motion.cpp
+    nvn/condition_lookahead.cpp
     nvn/condition_prefetch.cpp
     nvn/costsplit.cpp
     nvn/draw.cpp
@@ -216,6 +225,7 @@ add_executable(tests
     nvn/gpu_contents.cpp
     nvn/gpu_profile.cpp
     nvn/gpu_writes.cpp
+    nvn/handle_storage_memo.cpp
     nvn/hle_cmdbuf.cpp
     nvn/hle_cmdbuf_bind.cpp
     nvn/hle_core.cpp
@@ -233,6 +243,8 @@ add_executable(tests
     nvn/memory.cpp
     nvn/nvn_shader_containers.cpp
     nvn/pass_state.cpp
+    nvn/pending_write_index.cpp
+    nvn/input_use.cpp
     nvn/pipeline_cache.cpp
     nvn/pool_mirror.cpp
     nvn/present_chain.cpp
@@ -329,4 +341,16 @@ if(LINUX)
                      GetAudioStreamDevice GetAudioDeviceFormat)
         target_link_options(tests PRIVATE "-Wl,--wrap=SDL_${function}")
     endforeach()
+endif()
+
+if (ENABLE_SW2_NATIVE_CONTROLLERS)
+    add_executable(sw2_native_tests
+        input_common/switch2_native.cpp
+        ../input_common/drivers/switch2_dsp.cpp
+    )
+    target_include_directories(sw2_native_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(sw2_native_tests PRIVATE sw2_input_bridge Catch2::Catch2WithMain Threads::Threads)
+    target_compile_definitions(sw2_native_tests PRIVATE ENABLE_SW2_NATIVE_CONTROLLERS)
+    add_dependencies(tests sw2_native_tests)
+    add_test(NAME sw2_native_tests COMMAND sw2_native_tests)
 endif()

@@ -16,6 +16,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Qml Quick QuickWidgets QuickControl
 
 add_executable(yuzu
     Info.plist
+    stl_compat_shim.cpp
     about_dialog.cpp
     about_dialog.h
     applets/qt_amiibo_settings.cpp
@@ -247,6 +248,8 @@ add_executable(yuzu
     configuration/configure_ui.h
     configuration/configure_hd_rumble.cpp
     configuration/configure_hd_rumble.h
+    configuration/configure_switch2.cpp
+    configuration/configure_switch2.h
     configuration/configure_vibration.cpp
     configuration/configure_vibration.h
     configuration/configure_web.cpp

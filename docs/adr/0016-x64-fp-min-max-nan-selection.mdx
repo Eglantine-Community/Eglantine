@@ -10,12 +10,11 @@ sidebar_label: "0016 x64 FP min/max NaNs"
 
 ## Status
 
-Superseded: the recompiler this described has been removed with `src/dynarmic`.
+Superseded: the recompiler this described has been removed with Dynarmic.
 
 ## Context
 
-`EmitFPMinMaxNumeric` in
-`src/dynarmic/src/dynarmic/backend/x64/emit_x64_floating_point.cpp` emulates
+`EmitFPMinMaxNumeric` in the removed Dynarmic x64 backend emulates
 the Arm `FMINNM`/`FMAXNM` NaN rules with x64 SSE instructions, whose own NaN
 handling differs. The selection table used to live in a comment above the NaN
 path.

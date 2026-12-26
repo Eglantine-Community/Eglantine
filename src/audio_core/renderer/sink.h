@@ -12,12 +12,17 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <string>
 
 #include "audio_core/common.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/memory.h"
 #include "common/common_types.h"
 #include "common/fixed_point.h"
+
+namespace Common::SaveState {
+class Archive;
+}
 
 namespace AudioCore::Renderer {
 struct UpsamplerInfo;
@@ -167,6 +172,9 @@ public:
     SinkInfoBase* GetInfo(u32 index);
 
     u32 GetCount() const;
+
+    void CaptureForSaveState(Common::SaveState::Archive& ar);
+    bool RestoreForSaveState(Common::SaveState::Archive& ar, std::string& error, bool apply);
 
 private:
     std::span<SinkInfoBase> sink_infos{};
