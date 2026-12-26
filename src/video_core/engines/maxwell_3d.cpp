@@ -168,6 +168,8 @@ bool Maxwell3D::IsMethodExecutable(u32 method) {
     case MAXWELL3D_REG_INDEX(inline_index_4x8.index0):
     case MAXWELL3D_REG_INDEX(vertex_array_instance_first):
     case MAXWELL3D_REG_INDEX(vertex_array_instance_subsequent):
+    case MAXWELL3D_REG_INDEX(inline_draw.index_count):
+    case MAXWELL3D_REG_INDEX(inline_draw.vertex_count):
     case MAXWELL3D_REG_INDEX(draw_texture.src_y0):
     case RootTables::SelectMethod:
     case RootTables::LoadMethod:
@@ -396,6 +398,21 @@ std::array<u32, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
              MAXWELL3D_REG_INDEX(index_buffer.limit_addr_high),
              MAXWELL3D_REG_INDEX(index_buffer.limit_addr_low),
              MAXWELL3D_REG_INDEX(index_buffer.format),
+             MAXWELL3D_REG_INDEX(inline_draw.mode),
+             MAXWELL3D_REG_INDEX(inline_draw.instance_count),
+             MAXWELL3D_REG_INDEX(inline_draw.index_first),
+             MAXWELL3D_REG_INDEX(inline_draw.index_count),
+             MAXWELL3D_REG_INDEX(inline_draw.vertex_first),
+             MAXWELL3D_REG_INDEX(inline_draw.vertex_count),
+             size_t{0x154},
+             size_t{0x155},
+             size_t{0x156},
+             size_t{0x157},
+             size_t{0x158},
+             size_t{0x159},
+             size_t{0x15a},
+             size_t{0x15b},
+             size_t{0x15c},
              MAXWELL3D_REG_INDEX(render_enable.mode),
              MAXWELL3D_REG_INDEX(clear_report_value),
              MAXWELL3D_REG_INDEX(report_semaphore.address_high),
@@ -1786,6 +1803,8 @@ bool FrontSkipSame() {
     case MAXWELL3D_REG_INDEX(index_buffer8_subsequent):
     case MAXWELL3D_REG_INDEX(vertex_array_instance_first):
     case MAXWELL3D_REG_INDEX(vertex_array_instance_subsequent):
+    case MAXWELL3D_REG_INDEX(inline_draw.index_count):
+    case MAXWELL3D_REG_INDEX(inline_draw.vertex_count):
     case MAXWELL3D_REG_INDEX(draw_texture.src_y0):
         return true;
     default:
@@ -2693,6 +2712,12 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                     }
                     trace_line += "]";
                 }
+            } else if (address == 0x159) {
+                FrontDmaWrite(split, fs, value);
+            } else if (address == 0x15a) {
+                FrontDmaReduction(split, fs, value);
+            } else if (address == 0x15c) {
+                FrontDmaSync(fs, value);
             }
             return true;
         };
@@ -2725,7 +2750,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 const u32 address = pairs[i * 2];
                 const u32 value = pairs[i * 2 + 1];
                 if (address >= MacroRegistersStart || execution_mask[address] ||
-                    address == 0x157 || address == 0x158 ||
+                    (address >= 0x157 && address <= 0x15c) ||
                     (fs.unknown_count != 0 && fs.unknown_regs[address]) ||
                     IsDrawProgramRegister(address) || pending == out.size() / 2) [[unlikely]] {
                     flush();
@@ -2858,6 +2883,8 @@ void Maxwell3D::FrontTrackInstanceLoop(FrontState& fs, u32 method, u32 value) {
     case MAXWELL3D_REG_INDEX(draw_inline_index):
     case MAXWELL3D_REG_INDEX(inline_index_2x16.even):
     case MAXWELL3D_REG_INDEX(inline_index_4x8.index0):
+    case MAXWELL3D_REG_INDEX(inline_draw.index_count):
+    case MAXWELL3D_REG_INDEX(inline_draw.vertex_count):
         fs.instance_loop = false;
         break;
     default:
@@ -2913,6 +2940,67 @@ void Maxwell3D::FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& fs, u32 m
     } else if (ram < native_data_ram.size()) {
         const size_t copy_words = (std::min<size_t>)(words, native_data_ram.size() - ram);
         memory_manager.ReadWordsUnsafe(source, native_data_ram.data() + ram, copy_words);
+    }
+}
+
+void Maxwell3D::FrontDmaWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 count) {
+    fs.macro_draw_valid = false;
+    const GPUVAddr dest = (GPUVAddr{fs.regs[0x154] & 0x1ffffff} << 32) | fs.regs[0x155];
+    const u32 ram = fs.regs[0x156];
+    const u32 words = std::min<u32>(count, 0x1000);
+    if (words == 0) {
+        return;
+    }
+    std::array<u32, 0x1000> dma_words;
+    for (u32 i = 0; i < words; ++i) {
+        dma_words[i] = ram + i < native_data_ram.size() ? native_data_ram[ram + i] : 0U;
+    }
+    const size_t write_bytes = size_t{words} * sizeof(u32);
+    split.Drain(VideoCommon::DrainSite::MacroDmaRead);
+    split.Run(
+        [memory = &memory_manager, dest, data = dma_words.data(), write_bytes] {
+            memory->WriteBlock(dest, data, write_bytes);
+        },
+        VideoCommon::DrainSite::MacroDmaFlush, VideoCommon::GpuSplit::FastDrawNeutral);
+}
+
+void Maxwell3D::FrontDmaReduction(VideoCommon::GpuSplit& split, FrontState& fs, u32 control) {
+    fs.macro_draw_valid = false;
+    const GPUVAddr dest = (GPUVAddr{fs.regs[0x154] & 0x1ffffff} << 32) | fs.regs[0x155];
+    const u32 ram = fs.regs[0x156];
+    const bool is_64 = ((control >> 8) & 1) != 0;
+    const size_t bytes = is_64 ? sizeof(u64) : sizeof(u32);
+    const u64 lo = ram < native_data_ram.size() ? native_data_ram[ram] : 0U;
+    const u64 hi = ram + 1 < native_data_ram.size() ? native_data_ram[ram + 1] : 0U;
+    split.Drain(VideoCommon::DrainSite::MacroDmaRead);
+    split.Run(
+        [memory = &memory_manager, dest, bytes, is_64, control, lo, hi] {
+            if (memory->IsMemoryDirty(dest, bytes, VideoCommon::CacheType::BufferCache)) {
+                memory->FlushRegion(dest, bytes, VideoCommon::CacheType::BufferCache);
+            }
+            memory->FlushQueryResults(dest, bytes);
+            if (is_64) {
+                const u64 operand = lo | (hi << 32);
+                const u64 current = memory->Read<u64>(dest);
+                const u64 updated =
+                    TuringMacroInterpreter::ApplyDmaReduction<u64, s64>(control, current, operand);
+                memory->WriteBlock(dest, &updated, sizeof(updated));
+            } else {
+                const u32 operand = static_cast<u32>(lo);
+                const u32 current = memory->Read<u32>(dest);
+                const u32 updated =
+                    TuringMacroInterpreter::ApplyDmaReduction<u32, s32>(control, current, operand);
+                memory->WriteBlock(dest, &updated, sizeof(updated));
+            }
+        },
+        VideoCommon::DrainSite::MacroDmaFlush, VideoCommon::GpuSplit::FastDrawNeutral);
+}
+
+void Maxwell3D::FrontDmaSync(FrontState& fs, u32 value) {
+    fs.macro_draw_valid = false;
+    const u32 ram = fs.regs[0x156];
+    if (ram < native_data_ram.size()) {
+        native_data_ram[ram] = value;
     }
 }
 

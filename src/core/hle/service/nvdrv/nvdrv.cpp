@@ -36,6 +36,7 @@
 #include "core/hle/service/server_manager.h"
 #include "frontend_common/firmware_manager.h"
 #include "video_core/gpu.h"
+#include "video_core/native_qmd.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_gpu_latency.h"
 
@@ -137,12 +138,18 @@ Module::Module(Core::System& system)
     Tegra::Nx2ClearSparseRegions();
     Tegra::Nx2ClearGpuWrittenPages();
     Tegra::Nx2ClearAsyncReports();
+    Tegra::NativeQmdScheduler::ClearSharedStates();
     Devices::g_nx2_driver = false;
     Tegra::g_nx2_ampere = false;
     Core::g_nx2_present_count = 0;
     VideoCommon::Nx2GpuLatency::Reset();
     nx2_stub_builder = [this, &system](DeviceFD fd, const std::string& name) {
-        auto device = std::make_shared<Devices::nx2_stub_device>(system, name);
+        auto device = std::make_shared<Devices::nx2_stub_device>(
+            system, name,
+            [this](std::string event_name) {
+                return events_interface.CreateEvent(std::move(event_name));
+            },
+            [this](Kernel::KEvent* event) { events_interface.FreeEvent(event); });
         open_files.emplace(fd, device);
         return std::static_pointer_cast<Devices::nvdevice>(device);
     };
@@ -184,7 +191,9 @@ Module::Module(Core::System& system)
     };
 }
 
-Module::~Module() {}
+Module::~Module() {
+    open_files.clear();
+}
 
 namespace {
 JournalDevice JournalDeviceOf(const ::Common::unordered_map<DeviceFD, JournalDevice>& devices,

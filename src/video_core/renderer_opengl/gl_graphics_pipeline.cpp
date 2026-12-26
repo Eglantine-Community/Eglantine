@@ -303,42 +303,58 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 ASSERT(desc.count == 1);
                 buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
                                                        desc.cbuf_offset, desc.is_written,
-                                                       desc.indirect_offset);
+                                                       desc.indirect_offset,
+                                                       desc.is_bindless_cbuf);
                 ++ssbo_index;
             }
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
+        const auto cbuf_address = [&](u32 cbuf) -> VideoCommon::CbufBinding {
+            if (cbuf < cbufs.size() && cbufs[cbuf].enabled) {
+                return VideoCommon::CbufBinding{cbufs[cbuf].address, cbufs[cbuf].size};
+            }
+            if (cbuf == 17 && maxwell3d->root_tables.loaded) {
+                return VideoCommon::CbufBinding{
+                    0, static_cast<u32>(sizeof(maxwell3d->root_tables.tables)),
+                    reinterpret_cast<const u8*>(maxwell3d->root_tables.tables.data())};
+            }
+            return VideoCommon::CbufBinding{};
+        };
+        const auto read_cbuf_word = [&](u32 cbuf_index, u32 offset) -> u32 {
+            if (cbuf_index == 17 && !cbufs[17].enabled) {
+                const auto& tables{maxwell3d->root_tables.tables};
+                if (maxwell3d->root_tables.loaded && offset % 4 == 0 && offset < sizeof(tables)) {
+                    return tables[offset / 256][(offset % 256) / 4];
+                }
+                return 0;
+            }
+            return gpu_memory->Read<u32>(cbufs[cbuf_index].address + offset);
+        };
         const auto read_handle{[&](const auto& desc, u32 index) {
             if (desc.handle_program != ~0U) {
                 return TexturePair(VideoCommon::EvaluateTextureHandle(
-                                       info, desc.handle_program, *gpu_memory,
-                                       [&](u32 cbuf) -> GPUVAddr {
-                                           return cbuf < cbufs.size() && cbufs[cbuf].enabled
-                                                      ? cbufs[cbuf].address
-                                                      : GPUVAddr{};
-                                       },
+                                       info, desc.handle_program, *gpu_memory, cbuf_address,
                                        storage_buffer_alignment, index),
                                    via_header_index);
             }
-            ASSERT(cbufs[desc.cbuf_index].enabled);
+            ASSERT(cbufs[desc.cbuf_index].enabled ||
+                   (desc.cbuf_index == 17 && maxwell3d->root_tables.loaded));
             const u32 index_offset{Shader::DescriptorElementOffset(desc, index)};
             const u32 offset{desc.cbuf_offset + index_offset};
-            const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
             if constexpr (std::is_same_v<decltype(desc), const TextureDescriptor&> ||
                           std::is_same_v<decltype(desc), const TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
-                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled ||
+                           (desc.secondary_cbuf_index == 17 && maxwell3d->root_tables.loaded));
                     const u32 second_offset{desc.secondary_cbuf_offset};
-                    const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
-                                                 second_offset};
-                    const u32 lhs_raw{gpu_memory->Read<u32>(addr) << desc.shift_left};
-                    const u32 rhs_raw{gpu_memory->Read<u32>(separate_addr)
+                    const u32 lhs_raw{read_cbuf_word(desc.cbuf_index, offset) << desc.shift_left};
+                    const u32 rhs_raw{read_cbuf_word(desc.secondary_cbuf_index, second_offset)
                                       << desc.secondary_shift_left};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            return TexturePair(gpu_memory->Read<u32>(addr), via_header_index);
+            return TexturePair(read_cbuf_word(desc.cbuf_index, offset), via_header_index);
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {

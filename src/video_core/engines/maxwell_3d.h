@@ -2651,7 +2651,16 @@ public:
                 GeometryShaderDmFifo gs_dm_fifo;
                 L2CacheControl l2_cache_control;
                 InvalidateShaderCache invalidate_shader_cache;
-                INSERT_PADDING_BYTES_NOINIT(0xA8);
+                INSERT_PADDING_BYTES_NOINIT(0x40);
+                struct {
+                    u32 mode;
+                    u32 instance_count;
+                    u32 index_first;
+                    u32 index_count;
+                    u32 vertex_first;
+                    u32 vertex_count;
+                } inline_draw;
+                INSERT_PADDING_BYTES_NOINIT(0x50);
                 SyncInfo sync_info;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
                 u32 prim_circular_buffer_throttle;
@@ -3394,6 +3403,9 @@ private:
     bool FrontSkipsLoopWrite(FrontState& state, u32 method, u32 value, bool shadow_kept);
     void FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& state, u32 macro, u32 method,
                       u32 count);
+    void FrontDmaWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 count);
+    void FrontDmaReduction(VideoCommon::GpuSplit& split, FrontState& state, u32 control);
+    void FrontDmaSync(FrontState& state, u32 value);
     bool IsIndirectDrawMacro(FrontState& state, u32 method);
     void FrontRunIndirectRecord(Core::System& system, VideoCommon::GpuSplit& split,
                                 FrontState& state, GPUVAddr record);
@@ -3445,6 +3457,7 @@ ASSERT_REG_POSITION(mandated_early_z, 0x0210);
 ASSERT_REG_POSITION(gs_dm_fifo, 0x0214);
 ASSERT_REG_POSITION(l2_cache_control, 0x0218);
 ASSERT_REG_POSITION(invalidate_shader_cache, 0x021C);
+ASSERT_REG_POSITION(inline_draw, 0x0260);
 ASSERT_REG_POSITION(sync_info, 0x02C8);
 ASSERT_REG_POSITION(prim_circular_buffer_throttle, 0x02D0);
 ASSERT_REG_POSITION(flush_invalidate_rop_mini_cache, 0x02D4);

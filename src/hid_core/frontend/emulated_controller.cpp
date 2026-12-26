@@ -14,6 +14,8 @@
 #include <ranges>
 #include "common/thread.h"
 #include "common/assert.h"
+#include "common/galaxy_mouse.h"
+#include "common/joycon2_mouse.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/frontend/input_converter.h"
 #include "hid_core/hid_util.h"
@@ -644,6 +646,17 @@ bool EmulatedController::IsConfiguring() const {
     return is_configuring;
 }
 
+void EmulatedController::FeedJoyCon2MouseSample(int side, s32 dx, s32 dy, u16 quality_mq,
+                                                u16 surface_ms, bool on_surface,
+                                                u32 buttons) const {
+    const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
+    if (player_index >= Common::Input::JoyCon2MouseHub::MaxPorts) {
+        return;
+    }
+    Common::Input::JoyCon2MouseHub::Instance().ReportSample(player_index, side, dx, dy, quality_mq,
+                                                            surface_ms, on_surface, buttons);
+}
+
 void EmulatedController::SaveCurrentConfig() {
     const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
     auto& player = Settings::values.players.GetValue()[player_index];
@@ -1246,7 +1259,16 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
         return false;
     }
 
-    if (last_vibration_value[index] == vibration) {
+    const Common::Input::VibrationSide vib_side =
+        device_index == DeviceIndex::Left    ? Common::Input::VibrationSide::Left
+        : device_index == DeviceIndex::Right ? Common::Input::VibrationSide::Right
+                                             : Common::Input::VibrationSide::Both;
+    const bool streamed = output_devices[index]->IsVibrationStreamed();
+    const bool non_zero = vibration.low_amplitude != 0.0f || vibration.high_amplitude != 0.0f;
+    const bool holds = !non_zero || output_devices[index]->HoldsVibration(vib_side);
+
+    if (holds && last_vibration_value[index] == vibration &&
+        !(Settings::values.hd_rumble_enabled.GetValue() && streamed)) {
         return Settings::values.vibration_enabled.GetValue();
     }
 
@@ -1265,8 +1287,8 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
     }
 
     const bool hd_rumble_paces_packets =
-        Settings::values.hd_rumble_enabled.GetValue() &&
-        Settings::values.renhdrum_available.GetValue();
+        streamed || (Settings::values.hd_rumble_enabled.GetValue() &&
+                     Settings::values.renhdrum_available.GetValue());
     if (!Settings::values.enable_accurate_vibrations.GetValue() && !hd_rumble_paces_packets) {
         using std::chrono::duration_cast;
         using std::chrono::milliseconds;
@@ -1286,13 +1308,53 @@ bool EmulatedController::SetVibration(DeviceIndex device_index, const VibrationV
         strength > 0.7f ? Common::Input::VibrationAmplificationType::Exponential
                         : Common::Input::VibrationAmplificationType::Linear;
 
+    VibrationValue effective_vib = vibration;
+    auto& galaxy = Common::Input::GalaxyMouseModule::Instance();
+    bool fold_to_left = false;
+    if (galaxy.IsActiveForCurrentTitle() && player_index < 2 && index < 2) {
+        const auto gs = galaxy.ProcessRumbleSample(
+            player_index, static_cast<int>(index),
+            {vibration.low_amplitude, vibration.low_frequency, vibration.high_amplitude,
+             vibration.high_frequency},
+            &fold_to_left);
+        effective_vib.low_amplitude = gs.low_amp;
+        effective_vib.low_frequency = gs.low_freq;
+        effective_vib.high_amplitude = gs.high_amp;
+        effective_vib.high_frequency = gs.high_freq;
+    }
+
     const Common::Input::VibrationStatus status = {
-        .low_amplitude = (std::min)(vibration.low_amplitude * strength, 1.0f),
-        .low_frequency = vibration.low_frequency,
-        .high_amplitude = (std::min)(vibration.high_amplitude * strength, 1.0f),
-        .high_frequency = vibration.high_frequency,
+        .low_amplitude = (std::min)(effective_vib.low_amplitude * strength, 1.0f),
+        .low_frequency = effective_vib.low_frequency,
+        .high_amplitude = (std::min)(effective_vib.high_amplitude * strength, 1.0f),
+        .high_frequency = effective_vib.high_frequency,
         .type = type,
+        .side = vib_side,
     };
+
+    if (fold_to_left && output_devices[0]) {
+        const auto prev_l = galaxy.GetLastProcessedRumble(0, 0);
+        const auto folded = Common::Input::GalaxyMouseModule::FoldRightIntoLeft(
+            {(std::min)(prev_l.low_amp * strength, 1.0f), prev_l.low_freq,
+             (std::min)(prev_l.high_amp * strength, 1.0f), prev_l.high_freq},
+            {status.low_amplitude, status.low_frequency, status.high_amplitude,
+             status.high_frequency});
+        const Common::Input::VibrationStatus left_status = {
+            .low_amplitude = folded.low_amp,
+            .low_frequency = folded.low_freq,
+            .high_amplitude = folded.high_amp,
+            .high_frequency = folded.high_freq,
+            .type = type,
+            .side = Common::Input::VibrationSide::Left,
+        };
+        output_devices[4]->SetVibration(left_status);
+        return output_devices[0]->SetVibration(left_status) == Common::Input::DriverResult::Success;
+    }
+
+    if (galaxy.IsActiveForCurrentTitle() && player_index == 1 && galaxy.ShouldForwardP2RumbleToP1()) {
+        galaxy.ForwardP2RumbleToP1({status.low_amplitude, status.low_frequency,
+                                    status.high_amplitude, status.high_frequency});
+    }
 
     output_devices[4]->SetVibration(status);
 
@@ -1627,9 +1689,27 @@ void EmulatedController::SetSupportedNpadStyleTag(NpadStyleTag supported_styles)
         return;
     }
 
-    if (npad_type == NpadStyleIndex::Fullkey && supported_style_tag.joycon_dual) {
+    if (npad_type == NpadStyleIndex::Fullkey && supported_style_tag.SupportsJoyDual()) {
         LOG_WARNING(Service_HID, "Reconnecting controller type {} as Dual Joycons", npad_type.load());
         SetNpadStyleIndex(NpadStyleIndex::JoyconDual);
+        Connect();
+        return;
+    }
+
+    if ((npad_type == NpadStyleIndex::JoyconDual || IsControllerFullkey()) &&
+        supported_style_tag.SupportsJoyRight()) {
+        LOG_WARNING(Service_HID, "Reconnecting controller type {} as Right Joycon",
+                    npad_type.load());
+        SetNpadStyleIndex(NpadStyleIndex::JoyconRight);
+        Connect();
+        return;
+    }
+
+    if ((npad_type == NpadStyleIndex::JoyconDual || IsControllerFullkey()) &&
+        supported_style_tag.SupportsJoyLeft()) {
+        LOG_WARNING(Service_HID, "Reconnecting controller type {} as Left Joycon",
+                    npad_type.load());
+        SetNpadStyleIndex(NpadStyleIndex::JoyconLeft);
         Connect();
         return;
     }
@@ -1656,9 +1736,9 @@ bool EmulatedController::IsControllerSupported(bool use_temporary_value) const {
     switch (type) {
     case NpadStyleIndex::Fullkey:     return bool(supported_style_tag.fullkey);
     case NpadStyleIndex::Handheld:    return bool(supported_style_tag.handheld);
-    case NpadStyleIndex::JoyconDual:  return bool(supported_style_tag.joycon_dual);
-    case NpadStyleIndex::JoyconLeft:  return bool(supported_style_tag.joycon_left);
-    case NpadStyleIndex::JoyconRight: return bool(supported_style_tag.joycon_right);
+    case NpadStyleIndex::JoyconDual:  return supported_style_tag.SupportsJoyDual();
+    case NpadStyleIndex::JoyconLeft:  return supported_style_tag.SupportsJoyLeft();
+    case NpadStyleIndex::JoyconRight: return supported_style_tag.SupportsJoyRight();
     case NpadStyleIndex::GameCube:    return bool(supported_style_tag.gamecube);
     case NpadStyleIndex::Pokeball:    return bool(supported_style_tag.palma);
     case NpadStyleIndex::NES:         return bool(supported_style_tag.lark);

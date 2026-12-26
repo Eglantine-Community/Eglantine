@@ -188,7 +188,6 @@ public:
                         if (offset == -4096) stopped = true;
                         else {
                             next_pc = Word(std::int32_t(pc) + offset);
-                            // fallthrough termination when the branch is taken.
                             branch_cancels_end = (imm & 0x4000) != 0;
                         }
                     }
@@ -244,6 +243,38 @@ public:
     }
 
     using DataRam = std::array<Word, 0xc00>;
+
+    template <typename Unsigned, typename Signed>
+    static constexpr Unsigned ApplyDmaReduction(Word control, Unsigned current,
+                                                Unsigned operand) noexcept {
+        const Word op = control & 7;
+        const bool is_signed = ((control >> 4) & 3) == 1;
+        switch (op) {
+        case 0:
+            return current + operand;
+        case 1:
+            return is_signed ? static_cast<Unsigned>(std::min(static_cast<Signed>(current),
+                                                              static_cast<Signed>(operand)))
+                             : std::min(current, operand);
+        case 2:
+            return is_signed ? static_cast<Unsigned>(std::max(static_cast<Signed>(current),
+                                                              static_cast<Signed>(operand)))
+                             : std::max(current, operand);
+        case 3:
+            return current >= operand ? Unsigned{0} : current + 1;
+        case 4:
+            return (current == 0 || current > operand) ? operand : current - 1;
+        case 5:
+            return current & operand;
+        case 6:
+            return current | operand;
+        case 7:
+            return current ^ operand;
+        default:
+            return current;
+        }
+    }
+
     DataRam dram{};
     DataRam* active_dram{&dram};
     std::vector<Decoded> decoded;

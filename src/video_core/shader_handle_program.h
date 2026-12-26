@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cstring>
+#include <type_traits>
 #include <vector>
 
 #include "common/common_types.h"
@@ -17,6 +19,32 @@
 
 namespace VideoCommon {
 
+struct CbufBinding {
+    GPUVAddr address{};
+    u32 size{};
+    const u8* inline_data{};
+};
+
+template <typename T, typename CbufAddress, typename ReadMem>
+T ReadCbufValue(CbufAddress&& cbuf_address, u32 index, u32 offset, ReadMem&& read_mem) {
+    const auto binding{cbuf_address(index)};
+    if constexpr (std::is_same_v<std::decay_t<decltype(binding)>, CbufBinding>) {
+        if (offset > binding.size || binding.size - offset < sizeof(T)) {
+            return T{};
+        }
+        if (binding.inline_data != nullptr) {
+            T value{};
+            std::memcpy(&value, binding.inline_data + offset, sizeof(T));
+            return value;
+        }
+        if (binding.address == 0) {
+            return T{};
+        }
+        return read_mem(binding.address + offset);
+    } else {
+        return binding != 0 ? read_mem(binding + offset) : T{};
+    }
+}
 
 template <typename Memory, typename CbufAddress>
 GPUVAddr StorageBufferBase(const Shader::Info& info, u32 binding, Memory& gpu_memory,
@@ -25,12 +53,16 @@ GPUVAddr StorageBufferBase(const Shader::Info& info, u32 binding, Memory& gpu_me
         return 0;
     }
     const auto& descriptor{info.storage_buffers_descriptors[binding]};
-    const GPUVAddr cbuf{cbuf_address(descriptor.cbuf_index)};
-    if (cbuf == 0) {
+    GPUVAddr base{ReadCbufValue<u64>(
+        cbuf_address, descriptor.cbuf_index, descriptor.cbuf_offset,
+        [&](GPUVAddr addr) { return gpu_memory.template Read<u64>(addr); })};
+    if (descriptor.is_bindless_cbuf) {
+        base = (base & 0x00001fffffffffffULL) << 4;
+    }
+    if (base == 0) {
         return 0;
     }
-    GPUVAddr base{gpu_memory.template Read<u64>(cbuf + descriptor.cbuf_offset)};
-    if (base != 0 && descriptor.indirect_offset != ~0U) {
+    if (descriptor.indirect_offset != ~0U) {
         base = gpu_memory.template Read<u64>(base + descriptor.indirect_offset);
     }
     return base & ~(GPUVAddr{(std::max)(storage_alignment, u64{1})} - 1);
@@ -42,8 +74,9 @@ u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_mem
     return Shader::EvaluateHandleProgram(
                info.handle_programs[program],
                [&](u32 index, u32 offset) -> u32 {
-                   const GPUVAddr base{cbuf_address(index)};
-                   return base != 0 ? gpu_memory.template Read<u32>(base + offset) : 0U;
+                   return ReadCbufValue<u32>(
+                       cbuf_address, index, offset,
+                       [&](GPUVAddr addr) { return gpu_memory.template Read<u32>(addr); });
                },
                [&](u32 binding, u32 offset) -> u32 {
                    const GPUVAddr base{StorageBufferBase(info, binding, gpu_memory, cbuf_address,
@@ -73,8 +106,9 @@ void EvaluateTextureHandles(const Shader::Info& info, u32 program, Memory& gpu_m
                 return words[word].value;
             }
         }
-        const GPUVAddr base{cbuf_address(index)};
-        const u32 value{base != 0 ? gpu_memory.template Read<u32>(base + offset) : 0U};
+        const u32 value{ReadCbufValue<u32>(
+            cbuf_address, index, offset,
+            [&](GPUVAddr addr) { return gpu_memory.template Read<u32>(addr); })};
         if (num_words < words.size()) {
             words[num_words++] = {index, offset, value};
         }
@@ -116,9 +150,17 @@ public:
                          last_alignment == storage_alignment && last_element == element;
         if (unchanged) {
             for (const auto& input : cbuf_inputs) {
-                if (cbuf_address(input.index) != input.address) {
-                    unchanged = false;
-                    break;
+                const auto current = cbuf_address(input.index);
+                if constexpr (std::is_same_v<std::decay_t<decltype(current)>, CbufBinding>) {
+                    if (current.inline_data != nullptr || current.address != input.address) {
+                        unchanged = false;
+                        break;
+                    }
+                } else {
+                    if (current != input.address) {
+                        unchanged = false;
+                        break;
+                    }
                 }
             }
         }
@@ -139,20 +181,30 @@ public:
         valid = false;
         cbuf_inputs.clear();
         memory_inputs.clear();
+        bool uses_inline = false;
         RecordingMemory<Memory> recording{memory, memory_inputs};
         result = EvaluateTextureHandle(
             info, program, recording,
-            [&](u32 index) -> GPUVAddr {
-                const GPUVAddr address = cbuf_address(index);
-                cbuf_inputs.push_back({index, address});
-                return address;
+            [&](u32 index) {
+                const auto binding = cbuf_address(index);
+                if constexpr (std::is_same_v<std::decay_t<decltype(binding)>, CbufBinding>) {
+                    if (binding.inline_data != nullptr) {
+                        uses_inline = true;
+                    } else {
+                        cbuf_inputs.push_back({index, binding.address});
+                    }
+                    return binding;
+                } else {
+                    cbuf_inputs.push_back({index, binding});
+                    return binding;
+                }
             },
             storage_alignment, element);
         last_info = &info;
         last_program = program;
         last_alignment = storage_alignment;
         last_element = element;
-        valid = true;
+        valid = !uses_inline;
         return result;
     }
 

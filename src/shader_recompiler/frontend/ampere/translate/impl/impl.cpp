@@ -136,10 +136,30 @@ IR::U32 TranslatorVisitor::MeshDriverOffset(u32 bank, u32 offset) {
     return IR::U32{ir.Select(indirect, relative, direct)};
 }
 
+IR::U64 TranslatorVisitor::BindlessCbufAddress(u32 ur_index, u32 byte_offset) {
+    if (ur_index >= 63U || (ur_index & 1U) != 0U) {
+        throw RuntimeError("Invalid native bindless constant buffer register UR{}", ur_index);
+    }
+    const IR::U32 ur_lo = UR(ur_index);
+    const IR::U32 ur_hi = UR(ur_index + 1U);
+    const IR::U32 addr_lo = ir.ShiftLeftLogical(ur_lo, ir.Imm32(4U));
+    const IR::U32 addr_hi = ir.BitwiseOr(
+        ir.ShiftLeftLogical(ir.BitwiseAnd(ur_hi, ir.Imm32(0x1fffU)), ir.Imm32(4U)),
+        ir.ShiftRightLogical(ur_lo, ir.Imm32(28U)));
+    const IR::U64 base = ir.PackUint2x32(ir.CompositeConstruct(addr_lo, addr_hi));
+    return byte_offset != 0U ? IR::U64{ir.IAdd(base, ir.Imm64(u64{byte_offset}))} : base;
+}
+
 IR::U32 TranslatorVisitor::ReadCbuf32(const Instruction& insn) {
-    const u32 bank = CbufBank(insn);
     const u32 offset = ConstantOffset(insn);
-    if (insn.Bits(91, 1) || bank >= 18U || (offset % 4U) != 0U) {
+    if (insn.Bits(91, 1) != 0U) {
+        if (insn.Bits(54, 5) != 0U || (offset % 4U) != 0U) {
+            throw RuntimeError("Invalid native bindless constant buffer address");
+        }
+        return ir.LoadGlobal32(BindlessCbufAddress(insn.Bits(32, 6), offset));
+    }
+    const u32 bank = CbufBank(insn);
+    if (bank >= 18U || (offset % 4U) != 0U) {
         throw RuntimeError("Invalid native constant buffer address");
     }
     return ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
@@ -173,9 +193,15 @@ IR::U32 TranslatorVisitor::AluSourceU32(const Instruction& insn, u32 which) {
 }
 
 IR::F32 TranslatorVisitor::ReadCbufF32(const Instruction& insn) {
-    const u32 bank = CbufBank(insn);
     const u32 offset = ConstantOffset(insn);
-    if (insn.Bits(91, 1) || bank >= 18U || (offset % 4U) != 0U) {
+    if (insn.Bits(91, 1) != 0U) {
+        if (insn.Bits(54, 5) != 0U || (offset % 4U) != 0U) {
+            throw RuntimeError("Invalid native bindless constant buffer address");
+        }
+        return ir.BitCast<IR::F32>(ir.LoadGlobal32(BindlessCbufAddress(insn.Bits(32, 6), offset)));
+    }
+    const u32 bank = CbufBank(insn);
+    if (bank >= 18U || (offset % 4U) != 0U) {
         throw RuntimeError("Invalid native constant buffer address");
     }
     return ir.GetFloatCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
@@ -243,8 +269,16 @@ IR::F64 TranslatorVisitor::AluSourceF64(const Instruction& insn, u32 which) {
         throw RuntimeError("Invalid native double source form {}", form);
     }
     if (form == (which == 1U ? 5U : 3U)) {
-        const u32 bank = CbufBank(insn);
         const u32 offset = ConstantOffset(insn);
+        if (insn.Bits(91, 1) != 0U) {
+            if (insn.Bits(54, 5) != 0U || (offset % 4U) != 0U) {
+                throw RuntimeError("Invalid native bindless double constant buffer address");
+            }
+            const IR::Value vector = ir.LoadGlobal64(BindlessCbufAddress(insn.Bits(32, 6), offset));
+            return IR::F64{ir.FPAbsNeg(ir.PackDouble2x32(vector),
+                                       insn.Bits(62, 1) != 0U, insn.Bits(63, 1) != 0U)};
+        }
+        const u32 bank = CbufBank(insn);
         const IR::U32 low = ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
         const IR::U32 high = ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset + 4U));
         return IR::F64{ir.FPAbsNeg(ir.PackDouble2x32(ir.CompositeConstruct(low, high)),
@@ -257,11 +291,16 @@ IR::F64 TranslatorVisitor::AluSourceF64(const Instruction& insn, u32 which) {
 }
 
 IR::Value TranslatorVisitor::TextureDescriptorHandle(u32 binding, u32 word_offset) {
-    const u32 byte_offset = word_offset * 4U;
-    if (binding == env.TextureBoundBuffer()) {
+    u32 resolved_binding = binding;
+    u32 byte_offset = word_offset * 4U;
+    if (binding >= FirstRootTableBank) {
+        resolved_binding = PackedRootTableBank;
+        byte_offset += (binding - FirstRootTableBank) * RootTableBytes;
+    }
+    if (resolved_binding == env.TextureBoundBuffer()) {
         return ir.Imm32(byte_offset);
     }
-    return ir.GetCbuf(ir.Imm32(binding), ir.Imm32(byte_offset));
+    return ir.GetCbuf(ir.Imm32(resolved_binding), ir.Imm32(byte_offset));
 }
 
 void TranslatorVisitor::EXIT() {

@@ -855,9 +855,16 @@ u32 GraphicsEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
         }
     } else {
         const auto& cbuf{maxwell3d->state.shader_stages[stage_index].const_buffers[cbuf_index]};
-        ASSERT(cbuf.enabled);
-        if (cbuf_offset < cbuf.size) {
-            value = gpu_memory->Read<u32>(cbuf.address + cbuf_offset);
+        if (cbuf_index == 17 && !cbuf.enabled && maxwell3d->root_tables.loaded) {
+            const auto& words{maxwell3d->root_tables.tables};
+            if (cbuf_offset % 4 == 0 && cbuf_offset < sizeof(words)) {
+                value = words[cbuf_offset / 256][(cbuf_offset % 256) / 4];
+            }
+        } else {
+            ASSERT(cbuf.enabled);
+            if (cbuf_offset < cbuf.size) {
+                value = gpu_memory->Read<u32>(cbuf.address + cbuf_offset);
+            }
         }
     }
     cbuf_values.emplace(MakeCbufKey(cbuf_index, cbuf_offset), value);
@@ -968,6 +975,13 @@ bool GraphicsEnvironment::Detach(Tegra::MaxwellDeviceMemoryManager& device_memor
         copied.size = (std::min)(live.size, static_cast<u32>(Maxwell::MaxConstBufferSize));
         copied.bytes.resize(copied.size + sizeof(u32));
         gpu_memory->ReadBlockUnsafe(live.address, copied.bytes.data(), copied.size);
+    }
+    if (!copy.const_buffers[17].enabled && maxwell3d->root_tables.loaded) {
+        auto& root_buf{copy.const_buffers[17]};
+        root_buf.enabled = true;
+        root_buf.size = static_cast<u32>(sizeof(maxwell3d->root_tables.tables));
+        root_buf.bytes.resize(root_buf.size + sizeof(u32));
+        std::memcpy(root_buf.bytes.data(), maxwell3d->root_tables.tables.data(), root_buf.size);
     }
     copy.device_memory = &device_memory;
     copy.texture_pool_gpu = pool_address;

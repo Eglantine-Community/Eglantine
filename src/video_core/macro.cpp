@@ -1344,7 +1344,8 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                     maxwell3d.CallMethod(system, address, value, true);
                 }
                 constexpr u32 MemAddressA = 0x154, MemAddressB = 0x155, DataRamAddress = 0x156;
-                constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158;
+                constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158, DmaWrite = 0x159;
+                constexpr u32 DmaReduction = 0x15a, DmaSync = 0x15c;
                 if (address == DmaRead || address == DmaReadFifoed) {
                     read_memory = true;
                     const GPUVAddr source = (GPUVAddr{maxwell3d.GetRegisterValue(MemAddressA) & 0x1ffffff} << 32) |
@@ -1394,6 +1395,62 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                             }
                             (*native_interpreter.active_dram)[ram + i] = word;
                         }
+                    }
+                } else if (address == DmaWrite) {
+                    read_memory = true;
+                    const GPUVAddr dest =
+                        (GPUVAddr{maxwell3d.GetRegisterValue(MemAddressA) & 0x1ffffff} << 32) |
+                        maxwell3d.GetRegisterValue(MemAddressB);
+                    auto& memory = maxwell3d.GetMemoryManager();
+                    const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
+                    const u32 word_count = std::min<u32>(value, 0x1000);
+                    if (word_count > 0) {
+                        std::array<u32, 0x1000> dma_words;
+                        const auto& dram = *native_interpreter.active_dram;
+                        for (u32 i = 0; i < word_count; ++i) {
+                            dma_words[i] = ram + i < dram.size() ? dram[ram + i] : 0U;
+                        }
+                        memory.WriteBlock(dest, dma_words.data(), size_t{word_count} * sizeof(u32));
+                    }
+                } else if (address == DmaReduction) {
+                    read_memory = true;
+                    const GPUVAddr dest =
+                        (GPUVAddr{maxwell3d.GetRegisterValue(MemAddressA) & 0x1ffffff} << 32) |
+                        maxwell3d.GetRegisterValue(MemAddressB);
+                    auto& memory = maxwell3d.GetMemoryManager();
+                    const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
+                    const bool is_64 = ((value >> 8) & 1) != 0;
+                    const size_t bytes = is_64 ? sizeof(u64) : sizeof(u32);
+                    if (memory.IsMemoryDirty(dest, bytes, VideoCommon::CacheType::BufferCache)) {
+                        memory.FlushRegion(dest, bytes, VideoCommon::CacheType::BufferCache);
+                    }
+                    if (!VideoCommon::GpuSplit::Get().Active() ||
+                        VideoCommon::GpuSplit::OnBackThread()) {
+                        memory.FlushQueryResults(dest, bytes);
+                    }
+                    const auto& dram = *native_interpreter.active_dram;
+                    if (is_64) {
+                        const u64 lo = ram < dram.size() ? dram[ram] : 0U;
+                        const u64 hi = ram + 1 < dram.size() ? dram[ram + 1] : 0U;
+                        const u64 operand = lo | (hi << 32);
+                        const u64 current = memory.Read<u64>(dest);
+                        const u64 updated =
+                            TuringMacroInterpreter::ApplyDmaReduction<u64, s64>(value, current,
+                                                                                operand);
+                        memory.WriteBlock(dest, &updated, sizeof(updated));
+                    } else {
+                        const u32 operand = ram < dram.size() ? dram[ram] : 0U;
+                        const u32 current = memory.Read<u32>(dest);
+                        const u32 updated =
+                            TuringMacroInterpreter::ApplyDmaReduction<u32, s32>(value, current,
+                                                                                operand);
+                        memory.WriteBlock(dest, &updated, sizeof(updated));
+                    }
+                } else if (address == DmaSync) {
+                    read_memory = true;
+                    const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
+                    if (ram < native_interpreter.active_dram->size()) {
+                        (*native_interpreter.active_dram)[ram] = value;
                     }
                 }
                 return true;

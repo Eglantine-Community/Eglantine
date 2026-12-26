@@ -31,6 +31,10 @@
 #include "hid_core/hid_core.h"
 #include "hid_core/hid_types.h"
 #include "input_common/drivers/renhdrum_pad.h"
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/switch2_native.h"
+#include "sw2_input_bridge.h"
+#endif
 #include "yuzu/configuration/configure_hd_rumble.h"
 
 namespace {
@@ -174,8 +178,9 @@ void ShowSupportedHardware(QWidget* parent) {
     note->setWordWrap(true);
     layout->addWidget(note);
     auto* asterisk = MakeNote(
-        QObject::tr("<i>* Nintendo Switch here is the first console's hardware; Nintendo Switch 2 "
-                    "controllers are their own thing and are not on this list.</i>"));
+        QObject::tr("<i>* Nintendo Switch 2 controllers (Joy-Con 2 L/R 057e:2067/2066 and Pro "
+                    "Controller 2 057e:2069) are driven directly by the built-in native "
+                    "switch2_native HD Rumble 2 engine (BLE + wired USB 5 ms).</i>"));
     asterisk->setContentsMargins(0, 4, 0, 0);
     layout->addWidget(asterisk);
     auto* close = new QPushButton(QObject::tr("Close"));
@@ -254,10 +259,157 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
 
     const int connected = InputCommon::GetRenHDrumConnectedKind();
     const unsigned active = (connected >= 0 && connected <= 2) ? (1u << connected) : 0u;
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const bool sw2_connected = InputCommon::IsSwitch2NativeConnected();
+#else
+    const bool sw2_connected = false;
+#endif
     body = new QWidget;
     auto* body_col = new QVBoxLayout(body);
     body_col->setContentsMargins(0, 0, 0, 0);
     body_col->setSpacing(10);
+
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (sw2_connected) {
+        const std::string summary = InputCommon::GetSwitch2NativeStatusSummary();
+        body_col->addWidget(MakeCallout(
+            QMessageBox::Information,
+            tr("<b>Native Switch 2 HD Rumble 2 Ready (<code>switch2_native</code>)</b><br>%1")
+                .arg(QString::fromStdString(summary))));
+    }
+    {
+        auto* sw2_diag_row = new QHBoxLayout;
+        sw2_diag_row->setSpacing(6);
+        auto add_sw2_btn = [&](const QString& label, InputCommon::Sw2RumbleTestKind kind) {
+            auto* btn = new QPushButton(label);
+            connect(btn, &QPushButton::clicked, this, [kind] {
+                InputCommon::RunSwitch2RumbleTest(kind);
+            });
+            sw2_diag_row->addWidget(btn);
+        };
+        add_sw2_btn(tr("5-Part Check"), InputCommon::Sw2RumbleTestKind::Checkup5Part);
+        add_sw2_btn(tr("Test Left"), InputCommon::Sw2RumbleTestKind::LeftSweep);
+        add_sw2_btn(tr("Test Right"), InputCommon::Sw2RumbleTestKind::RightSweep);
+        add_sw2_btn(tr("Test Pro 2"), InputCommon::Sw2RumbleTestKind::Pro2Sweep);
+        add_sw2_btn(tr("Test Both (Sync)"), InputCommon::Sw2RumbleTestKind::BothSyncSweep);
+        add_sw2_btn(tr("Test 1-Up"), InputCommon::Sw2RumbleTestKind::Chime1Up);
+        add_sw2_btn(tr("Test Coin"), InputCommon::Sw2RumbleTestKind::ChimeCoin);
+        body_col->addLayout(sw2_diag_row);
+
+        auto* sw2_find_row = new QHBoxLayout;
+        sw2_find_row->setSpacing(6);
+        sw2_find_row->addWidget(new QLabel(tr("Find Controller:")));
+        const std::array<QString, 3> find_labels{
+            tr("Pro Controller 2"),
+            tr("Joy-Con 2 (L)"),
+            tr("Joy-Con 2 (R)"),
+        };
+        for (std::size_t i = 0; i < sw2_finder_tiles.size(); ++i) {
+            auto& tile = sw2_finder_tiles[i];
+            tile.btn = new QPushButton(find_labels[i]);
+            tile.btn->setEnabled(false);
+            tile.ring_btn = new QPushButton(tr("Ring 5s"));
+            tile.ring_btn->setEnabled(false);
+            tile.ring_btn->setMaximumWidth(72);
+            tile.hold_timer = new QTimer(this);
+            tile.hold_timer->setSingleShot(true);
+            tile.hold_timer->setInterval(250);
+            connect(tile.btn, &QPushButton::pressed, this, [this, i] {
+                auto& t = sw2_finder_tiles[i];
+                if (!t.has_slot) {
+                    return;
+                }
+                t.holding = false;
+                t.hold_timer->start();
+            });
+            connect(tile.hold_timer, &QTimer::timeout, this, [this, i] {
+                auto& t = sw2_finder_tiles[i];
+                if (!t.has_slot) {
+                    return;
+                }
+                t.holding = true;
+                InputCommon::StartSwitch2FinderHold(t.slot);
+                RefreshSw2FinderTiles();
+            });
+            connect(tile.btn, &QPushButton::released, this, [this, i] {
+                auto& t = sw2_finder_tiles[i];
+                t.hold_timer->stop();
+                if (t.holding) {
+                    t.holding = false;
+                    InputCommon::StopSwitch2Finder();
+                } else if (t.has_slot) {
+                    InputCommon::StartSwitch2FinderTap(t.slot);
+                }
+                RefreshSw2FinderTiles();
+            });
+            connect(tile.ring_btn, &QPushButton::clicked, this, [this, i] {
+                auto& t = sw2_finder_tiles[i];
+                if (!t.has_slot) {
+                    return;
+                }
+                if (InputCommon::IsSwitch2FinderActive() &&
+                    InputCommon::GetSwitch2FinderTargetSlot() == t.slot) {
+                    InputCommon::StopSwitch2Finder();
+                } else {
+                    InputCommon::StartSwitch2FinderRing(t.slot, 5000u);
+                }
+                RefreshSw2FinderTiles();
+            });
+            sw2_find_row->addWidget(tile.btn);
+            sw2_find_row->addWidget(tile.ring_btn);
+        }
+        sw2_find_row->addStretch(1);
+        body_col->addLayout(sw2_find_row);
+        body_col->addWidget(MakeNote(
+            tr("Click a connected controller for a short vibrate pulse, press and hold (>250 ms) "
+               "for the audible HD Rumble 2 locating chirp, or click Ring 5s for a 5-second "
+               "hands-free chime.")));
+
+        sw2_finder_timer = new QTimer(this);
+        connect(sw2_finder_timer, &QTimer::timeout, this,
+                &ConfigureHdRumble::RefreshSw2FinderTiles);
+        sw2_finder_timer->start(500);
+        RefreshSw2FinderTiles();
+
+        auto add_sw2_slider_row = [&](const QString& label_text, QSlider*& slider, QSpinBox*& spin,
+                                      int max_val, int initial, auto setter) {
+            auto* row = new QHBoxLayout;
+            row->setSpacing(8);
+            auto* lbl = new QLabel(label_text);
+            slider = new QSlider(Qt::Horizontal);
+            slider->setRange(0, max_val);
+            spin = new QSpinBox;
+            spin->setRange(0, max_val);
+            spin->setSuffix(QStringLiteral("%"));
+            const int clamped = std::clamp(initial, 0, max_val);
+            slider->setValue(clamped);
+            spin->setValue(clamped);
+            connect(slider, &QSlider::valueChanged, spin, &QSpinBox::setValue);
+            connect(spin, qOverload<int>(&QSpinBox::valueChanged), slider, &QSlider::setValue);
+            connect(spin, qOverload<int>(&QSpinBox::valueChanged), this,
+                    [setter, max_val](int v) {
+                        setter(std::clamp(v, 0, max_val));
+                        InputCommon::ApplySwitch2LiveSettings();
+                    });
+            row->addWidget(lbl);
+            row->addWidget(slider, 1);
+            row->addWidget(spin);
+            body_col->addLayout(row);
+        };
+        add_sw2_slider_row(tr("HD Rumble 2 Weak Boost:"), sw2_weak_boost_slider,
+                           sw2_weak_boost_spin, 100,
+                           Settings::values.switch2_rumble_weak_boost.GetValue(),
+                           [](int v) { Settings::values.switch2_rumble_weak_boost.SetValue(v); });
+        add_sw2_slider_row(tr("Joy-Con 2 HD Rumble 2 Strength:"), sw2_jc2_gain_slider,
+                           sw2_jc2_gain_spin, 150,
+                           Settings::values.switch2_jc2_rumble_strength.GetValue(),
+                           [](int v) { Settings::values.switch2_jc2_rumble_strength.SetValue(v); });
+        add_sw2_slider_row(
+            tr("Pro Controller 2 HD Rumble 2 Strength:"), sw2_pro2_gain_slider, sw2_pro2_gain_spin,
+            150, Settings::values.switch2_pro2_rumble_strength.GetValue(),
+            [](int v) { Settings::values.switch2_pro2_rumble_strength.SetValue(v); });
+    }
+#endif
     body_col->addWidget(MakeCallout(
         QMessageBox::Warning,
         tr("A third-party controller's PS5 / Switch / Xbox mode only says which protocol it "
@@ -276,7 +428,7 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
 #endif
     if (active != 0u) {
         body_col->addWidget(CreateDeviceCard(active, true));
-    } else {
+    } else if (!sw2_connected) {
         body_col->addWidget(MakeCallout(
             QMessageBox::Information,
             tr("No compatible controller detected. Connect a compatible controller to use "
@@ -368,7 +520,72 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     LoadConfiguration();
 }
 
-ConfigureHdRumble::~ConfigureHdRumble() = default;
+ConfigureHdRumble::~ConfigureHdRumble() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StopSwitch2Finder();
+#endif
+}
+
+void ConfigureHdRumble::RefreshSw2FinderTiles() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const auto infos = InputCommon::GetSwitch2DeviceInfos();
+    std::array<bool, 3> found_slot{false, false, false};
+    std::array<std::uint32_t, 3> matched_slot{0, 0, 0};
+    for (const auto& d : infos) {
+        if ((d.kind == SW2_KIND_PRO_CONTROLLER2 || d.kind == SW2_KIND_THIRD_PARTY_SW2) &&
+            !found_slot[0]) {
+            found_slot[0] = true;
+            matched_slot[0] = d.slot;
+        } else if (d.kind == SW2_KIND_JOYCON2_LEFT && !found_slot[1]) {
+            found_slot[1] = true;
+            matched_slot[1] = d.slot;
+        } else if (d.kind == SW2_KIND_JOYCON2_RIGHT && !found_slot[2]) {
+            found_slot[2] = true;
+            matched_slot[2] = d.slot;
+        }
+    }
+    const bool finder_active = InputCommon::IsSwitch2FinderActive();
+    const std::uint32_t finder_slot = InputCommon::GetSwitch2FinderTargetSlot();
+    const QString offline_css = QStringLiteral("color: rgba(128, 128, 128, 140);");
+    const QString active_css = QStringLiteral("font-weight: 600;");
+    for (std::size_t i = 0; i < sw2_finder_tiles.size(); ++i) {
+        auto& tile = sw2_finder_tiles[i];
+        if (tile.btn == nullptr || tile.ring_btn == nullptr) {
+            continue;
+        }
+        tile.has_slot = found_slot[i];
+        tile.slot = matched_slot[i];
+        if (!tile.has_slot) {
+            if (tile.holding) {
+                tile.holding = false;
+                if (tile.hold_timer != nullptr) {
+                    tile.hold_timer->stop();
+                }
+            }
+            tile.btn->setEnabled(false);
+            tile.ring_btn->setEnabled(false);
+            tile.btn->setStyleSheet(offline_css);
+            tile.ring_btn->setStyleSheet(offline_css);
+            tile.ring_btn->setText(tr("Ring 5s"));
+            const QString tip =
+                tr("Offline — connect this Switch 2 controller to locate it with HD Rumble 2.");
+            tile.btn->setToolTip(tip);
+            tile.ring_btn->setToolTip(tip);
+        } else {
+            const bool is_target = finder_active && finder_slot == tile.slot;
+            tile.btn->setEnabled(true);
+            tile.ring_btn->setEnabled(true);
+            tile.btn->setStyleSheet(is_target ? active_css : QString{});
+            tile.ring_btn->setStyleSheet(is_target ? active_css : QString{});
+            tile.ring_btn->setText(is_target ? tr("Stop") : tr("Ring 5s"));
+            tile.btn->setToolTip(
+                tr("Click briefly for a vibrate pulse, or hold (>250 ms) for an audible chirp."));
+            tile.ring_btn->setToolTip(is_target ? tr("Stop locating chirp")
+                                                : tr("Play a 5-second locating chirp"));
+        }
+    }
+#endif
+}
 
 namespace {
 
@@ -714,6 +931,11 @@ QWidget* ConfigureHdRumble::CreateAdvancedRows(unsigned device) {
 
 void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
     static bool shown_this_launch = false;
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (InputCommon::IsSwitch2NativeConnected()) {
+        return;
+    }
+#endif
     if (shown_this_launch || InputCommon::GetRenHDrumConnectedKind() >= 0) {
         return;
     }
@@ -873,6 +1095,18 @@ void ConfigureHdRumble::LoadConfiguration() {
             row.spin->setValue(std::clamp(value, row.spin->minimum(), row.spin->maximum()));
         }
     }
+    if (sw2_weak_boost_spin != nullptr) {
+        sw2_weak_boost_spin->setValue(
+            std::clamp(Settings::values.switch2_rumble_weak_boost.GetValue(), 0, 100));
+    }
+    if (sw2_jc2_gain_spin != nullptr) {
+        sw2_jc2_gain_spin->setValue(
+            std::clamp(Settings::values.switch2_jc2_rumble_strength.GetValue(), 0, 150));
+    }
+    if (sw2_pro2_gain_spin != nullptr) {
+        sw2_pro2_gain_spin->setValue(
+            std::clamp(Settings::values.switch2_pro2_rumble_strength.GetValue(), 0, 150));
+    }
     UpdateEnabledState();
 }
 
@@ -885,6 +1119,15 @@ void ConfigureHdRumble::RestoreDefaults() {
         } else if (row.spin != nullptr) {
             row.spin->setValue(std::clamp(row.def, row.spin->minimum(), row.spin->maximum()));
         }
+    }
+    if (sw2_weak_boost_spin != nullptr) {
+        sw2_weak_boost_spin->setValue(0);
+    }
+    if (sw2_jc2_gain_spin != nullptr) {
+        sw2_jc2_gain_spin->setValue(100);
+    }
+    if (sw2_pro2_gain_spin != nullptr) {
+        sw2_pro2_gain_spin->setValue(100);
     }
     UpdateEnabledState();
 }
@@ -946,4 +1189,19 @@ void ConfigureHdRumble::ApplyConfiguration() {
             SetOptionValue(row.key, row.spin->value());
         }
     }
+    if (sw2_weak_boost_spin != nullptr) {
+        Settings::values.switch2_rumble_weak_boost.SetValue(
+            std::clamp(sw2_weak_boost_spin->value(), 0, 100));
+    }
+    if (sw2_jc2_gain_spin != nullptr) {
+        Settings::values.switch2_jc2_rumble_strength.SetValue(
+            std::clamp(sw2_jc2_gain_spin->value(), 0, 150));
+    }
+    if (sw2_pro2_gain_spin != nullptr) {
+        Settings::values.switch2_pro2_rumble_strength.SetValue(
+            std::clamp(sw2_pro2_gain_spin->value(), 0, 150));
+    }
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::ApplySwitch2LiveSettings();
+#endif
 }

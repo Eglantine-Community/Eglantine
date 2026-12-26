@@ -167,6 +167,7 @@ function(cpm_download url file)
     foreach(i RANGE 5)
         file(DOWNLOAD ${url} ${file}
             ${args}
+            HTTPHEADER "User-Agent: Mozilla/5.0"
             STATUS ret)
 
         list(GET ret 0 code)

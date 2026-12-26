@@ -103,7 +103,7 @@ enum class ObtainBufferOperation : u32 {
 };
 
 static constexpr BufferId NULL_BUFFER_ID{0};
-static constexpr u32 DEFAULT_SKIP_CACHE_SIZE = static_cast<u32>(4_KiB);
+static constexpr u32 DEFAULT_SKIP_CACHE_SIZE = static_cast<u32>(32_KiB);
 
 struct Binding {
     DAddr device_addr{};
@@ -385,7 +385,8 @@ public:
     }
 
     bool BindGraphicsStorageBuffer(size_t stage, size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
-                                   bool is_written, u32 indirect_offset = ~0U);
+                                   bool is_written, u32 indirect_offset = ~0U,
+                                   bool is_bindless_cbuf = false);
 
     void UnbindGraphicsTextureBuffers(size_t stage) {
         if (channel_state->enabled_texture_buffers[stage] == 0) {
@@ -416,7 +417,8 @@ public:
     }
 
     void BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
-                                  bool is_written, u32 indirect_offset = ~0U);
+                                  bool is_written, u32 indirect_offset = ~0U,
+                                  bool is_bindless_cbuf = false);
 
     void UnbindComputeTextureBuffers() {
         if (channel_state->enabled_compute_texture_buffers == 0) {
@@ -877,9 +879,10 @@ private:
 
     void DeleteBuffer(BufferId buffer_id, bool do_not_mark = false);
 
-    [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
-                                               bool native_pointer = false,
-                                               bool table_pointer = false) const;
+    [[nodiscard]] Binding StorageBufferBinding(
+        GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written, bool native_pointer = false,
+        bool table_pointer = false, std::optional<u64> explicit_gpu_addr = std::nullopt,
+        std::optional<u64> explicit_size = std::nullopt) const;
 
     [[nodiscard]] TextureBufferBinding GetTextureBufferBinding(GPUVAddr gpu_addr, u32 size,
                                                                PixelFormat format);

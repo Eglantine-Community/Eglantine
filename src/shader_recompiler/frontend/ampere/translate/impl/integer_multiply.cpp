@@ -19,8 +19,8 @@ void TranslatorVisitor::IMAD(const Instruction& insn) {
     const auto read_pred = [&](u32 pred4) { return is_uniform ? UP(pred4) : P(pred4); };
 
     const bool extended = insn.Bits(74, 1) != 0;
-    const bool negate_c =
-        (opcode == 0xe24 && insn.Bits(63, 1) != 0) || (opcode != 0xe24 && insn.Bits(75, 1) != 0);
+    const bool negate_c = ((opcode == 0xe24 || opcode == 0x624) && insn.Bits(63, 1) != 0) ||
+                          (opcode != 0xe24 && opcode != 0x624 && insn.Bits(75, 1) != 0);
 
     const IR::U32 a_val = read_reg(a_reg);
     IR::U32 b_val;

@@ -6,10 +6,13 @@
 
 #include <memory>
 #include "common/input.h"
+#include "common/joycon2_mouse.h"
 #include "common/param_package.h"
+#include "common/settings.h"
 #include "input_common/drivers/camera.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/drivers/mouse.h"
+#include "input_common/drivers/raw_mouse_win.h"
 #include "input_common/drivers/tas_input.h"
 #include "input_common/drivers/touch_screen.h"
 #include "input_common/drivers/udp_client.h"
@@ -28,6 +31,9 @@
 #ifdef HAVE_SDL3
 #include "input_common/drivers/joycon.h"
 #include "input_common/drivers/sdl_driver.h"
+#endif
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/switch2_native.h"
 #endif
 
 #ifdef __ANDROID__
@@ -93,11 +99,21 @@ struct InputSubsystem::Impl {
         RegisterEngine("sdl", sdl);
         RegisterEngine("joycon", joycon);
 #endif
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        RegisterEngine("switch2_native", switch2_native);
+#endif
 
         Common::Input::RegisterInputFactory("touch_from_button",
                                             std::make_shared<TouchFromButton>());
         Common::Input::RegisterInputFactory("analog_from_button",
                                             std::make_shared<StickFromButton>());
+
+        auto& hub = Common::Input::JoyCon2MouseHub::Instance();
+        hub.SetAllSlotConfigs(Common::Input::JoyCon2MouseHub::DeserializeSlotConfigs(
+            Settings::values.sw2_mouse_slots_config.GetValue()));
+        if (hub.HasAnyRawPcMouseSlotConfigured()) {
+            RawMouseManager::Instance().Start();
+        }
     }
 
     template <typename Engine>
@@ -108,6 +124,7 @@ struct InputSubsystem::Impl {
     }
 
     void Shutdown() {
+        RawMouseManager::Instance().Stop();
         UnregisterEngine(update_engine);
         UnregisterEngine(keyboard);
         UnregisterEngine(mouse);
@@ -126,6 +143,9 @@ struct InputSubsystem::Impl {
 #ifdef HAVE_SDL3
         UnregisterEngine(sdl);
         UnregisterEngine(joycon);
+#endif
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        UnregisterEngine(switch2_native);
 #endif
 
         Common::Input::UnregisterInputFactory("touch_from_button");
@@ -153,6 +173,10 @@ struct InputSubsystem::Impl {
 #endif
         auto udp_devices = udp_client->GetInputDevices();
         devices.insert(devices.end(), udp_devices.begin(), udp_devices.end());
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        auto sw2_devices = switch2_native->GetInputDevices();
+        devices.insert(devices.end(), sw2_devices.begin(), sw2_devices.end());
+#endif
 #ifdef HAVE_SDL3
         auto joycon_devices = joycon->GetInputDevices();
         devices.insert(devices.end(), joycon_devices.begin(), joycon_devices.end());
@@ -194,6 +218,11 @@ struct InputSubsystem::Impl {
         }
         if (engine == joycon->GetEngineName()) {
             return joycon;
+        }
+#endif
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        if (engine == switch2_native->GetEngineName()) {
+            return switch2_native;
         }
 #endif
         return nullptr;
@@ -287,6 +316,11 @@ struct InputSubsystem::Impl {
             return true;
         }
 #endif
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        if (engine == switch2_native->GetEngineName()) {
+            return true;
+        }
+#endif
         return false;
     }
 
@@ -304,6 +338,9 @@ struct InputSubsystem::Impl {
         sdl->BeginConfiguration();
         joycon->BeginConfiguration();
 #endif
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        switch2_native->BeginConfiguration();
+#endif
     }
 
     void EndConfiguration() {
@@ -319,6 +356,9 @@ struct InputSubsystem::Impl {
 #ifdef HAVE_SDL3
         sdl->EndConfiguration();
         joycon->EndConfiguration();
+#endif
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        switch2_native->EndConfiguration();
 #endif
     }
 
@@ -352,6 +392,9 @@ struct InputSubsystem::Impl {
 #ifdef HAVE_SDL3
     std::shared_ptr<SDLDriver> sdl;
     std::shared_ptr<Joycons> joycon;
+#endif
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    std::shared_ptr<Switch2Native> switch2_native;
 #endif
 
 #ifdef __ANDROID__
