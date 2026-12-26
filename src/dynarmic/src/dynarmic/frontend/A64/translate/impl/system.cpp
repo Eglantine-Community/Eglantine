@@ -80,7 +80,7 @@ bool TranslatorVisitor::DSB(Imm<4> ) {
 }
 
 bool TranslatorVisitor::DMB(Imm<4> CRm) {
-#if defined(_M_X64) || defined(__x86_64__)
+#ifdef ARCHITECTURE_x86_64
     const u32 access = CRm.ZeroExtend() & 3U;
     if (access == 1U || access == 2U) {
         return true;
