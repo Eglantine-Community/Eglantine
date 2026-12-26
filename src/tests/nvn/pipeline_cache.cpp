@@ -48,6 +48,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/renderer_vulkan/nvn/nvn_discovery_writer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
+#include "video_core/renderer_vulkan/nvn/nvn_movie_network.h"
 #include "video_core/renderer_vulkan/nvn/nvn_program_warmup.h"
 #include "video_core/renderer_vulkan/nvn/nvn_recipe_schedule.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
@@ -4641,6 +4642,65 @@ TEST_CASE("NVN compute hints are handed out once while their program lives",
     Vulkan::Nvn::Detail::ProgramWarmup released;
     released.EnqueueCompute(view, std::make_shared<int>(0));
     CHECK_FALSE(released.NextCompute());
+}
+
+TEST_CASE("NVN compute hints marked first are handed out before the others",
+          "[nvn][nvn-shader-parts][pipeline-lookahead]") {
+    Vulkan::Nvn::Detail::ProgramWarmup warmup;
+    auto program = std::make_shared<TestProgram>(MakeTexturedFragment());
+    const auto enqueue = [&](u64 hash, bool first) {
+        auto view = program->View();
+        view.hash = hash;
+        warmup.EnqueueCompute(view, program, first);
+    };
+    enqueue(1, false);
+    enqueue(2, true);
+    enqueue(3, false);
+    enqueue(4, true);
+    for (const u64 expected : {2, 4, 1, 3}) {
+        REQUIRE(warmup.Ready());
+        const auto work = warmup.NextCompute();
+        REQUIRE(work);
+        CHECK(work->program.hash == expected);
+    }
+    CHECK_FALSE(warmup.NextCompute());
+}
+
+TEST_CASE("NVN movie network runs only when the whole chain is ready",
+          "[nvn][nvn-shader-parts][movie-network]") {
+    using Vulkan::Nvn::MovieNetwork;
+    CHECK(Vulkan::Nvn::IsMovieNetworkProgram({32, 1, 1}, true));
+    CHECK_FALSE(Vulkan::Nvn::IsMovieNetworkProgram({32, 1, 1}, false));
+    CHECK_FALSE(Vulkan::Nvn::IsMovieNetworkProgram({128, 1, 1}, true));
+
+    MovieNetwork network;
+    network.Begin(1, true);
+    network.Note(2, false);
+    CHECK_FALSE(network.Finish(3, true));
+    CHECK_FALSE(network.Runs(1));
+
+    network.Begin(1, true);
+    network.Note(2, true);
+    CHECK(network.Finish(3, true));
+    CHECK(network.Runs(1));
+    CHECK(network.Runs(2));
+    CHECK(network.Starts(1));
+    CHECK_FALSE(network.Starts(2));
+    CHECK(network.Ends(3));
+    CHECK_FALSE(network.Runs(4));
+
+    const auto sample = [&](u64 ns) {
+        u64 median = 0;
+        for (size_t i = 0; i < MovieNetwork::GPU_SAMPLES; ++i) {
+            median = network.NoteGpuTime(i == 0 ? 90'000'000 : ns);
+        }
+        return median;
+    };
+    CHECK(sample(5'000'000) == 5'000'000);
+    CHECK(network.Runs(1));
+    CHECK(sample(12'000'000) == 12'000'000);
+    CHECK(network.TooSlow());
+    CHECK_FALSE(network.Runs(1));
 }
 
 TEST_CASE("Recorded pipelines of the programs a game has loaded are prepared first",

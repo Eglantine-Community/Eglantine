@@ -2414,6 +2414,7 @@ void DrawContext::ResetPipelineCache(u64 generation) {
     last_kept = nullptr;
     compute_memo = {};
     last_compute_kept = nullptr;
+    impl.movie_network.Reset();
     shader_generation = generation;
 }
 

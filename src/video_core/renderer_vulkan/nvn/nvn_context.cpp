@@ -616,6 +616,32 @@ void Context::Impl::CompleteBcTimes(const BcUploadTimes& times) {
     }
 }
 
+void Context::Impl::CompleteMovieNetworkTimes(const InFlight::MovieNetworkTimes& times) {
+    std::array<u64, 2> ticks{};
+    if (!times.ended || device.GetLogical().GetQueryResults(
+                            *times.pool, 0, 2, sizeof(ticks), ticks.data(), sizeof(u64),
+                            VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+        return;
+    }
+    const u64 elapsed = (ticks[1] - ticks[0]) & times.mask;
+    const u64 median = movie_network.NoteGpuTime(
+        static_cast<u64>(static_cast<double>(elapsed) * times.period));
+    if (median == 0) {
+        return;
+    }
+    if (movie_network.TooSlow()) {
+        LOG_WARNING(Render_Vulkan,
+                    "[nvn] movie network takes {:.1f} ms of GPU time per frame (limit {:.1f}); the "
+                    "HLE upscale replaces it",
+                    static_cast<double>(median) / 1e6,
+                    static_cast<double>(MovieNetwork::GPU_BUDGET_NS) / 1e6);
+    } else if (!movie_network_time_logged) {
+        movie_network_time_logged = true;
+        LOG_INFO(Render_Vulkan, "[nvn] movie network: {:.1f} ms of GPU time per frame",
+                 static_cast<double>(median) / 1e6);
+    }
+}
+
 void Context::Impl::LogBcTimeWindow(u64 present) {
     const u64 uploads = bc_window.uploads.exchange(0, std::memory_order_relaxed);
     const u64 untimed = bc_window.untimed.exchange(0, std::memory_order_relaxed);
@@ -1767,6 +1793,9 @@ void Context::Impl::CompleteMain() {
         }
         if (flight->bc_times) {
             CompleteBcTimes(*flight->bc_times);
+        }
+        if (flight->movie_times) {
+            CompleteMovieNetworkTimes(*flight->movie_times);
         }
         for (InFlight::DebugImage& image : flight->debug_images) {
             if (gpu_complete && !device_lost.load(std::memory_order_acquire)) {

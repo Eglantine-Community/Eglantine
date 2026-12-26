@@ -323,6 +323,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pipeline_gpl.cpp
     renderer_vulkan/nvn/nvn_input_use.cpp
     renderer_vulkan/nvn/nvn_program_warmup.cpp
+    renderer_vulkan/nvn/nvn_compute_chain.h
+    renderer_vulkan/nvn/nvn_movie_network.h
     renderer_vulkan/nvn/nvn_compile_claims.h
     renderer_vulkan/nvn/nvn_input_use.h
     renderer_vulkan/nvn/nvn_program_warmup.h

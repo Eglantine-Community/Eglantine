@@ -58,6 +58,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_gpu_profile.h"
 #include "video_core/renderer_vulkan/nvn/nvn_frame_gen.h"
 #include "video_core/renderer_vulkan/nvn/nvn_host_import.h"
+#include "video_core/renderer_vulkan/nvn/nvn_movie_network.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_present_chain.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
@@ -557,6 +558,13 @@ struct InFlight {
     std::unique_ptr<GpuSpanFlight> gpu_spans;
     std::unique_ptr<GpuProf::Flight> gpu_prof;
     std::unique_ptr<BcUploadTimes> bc_times;
+    struct MovieNetworkTimes {
+        vk::QueryPool pool;
+        double period{1.0};
+        u64 mask{~u64{0}};
+        bool ended{};
+    };
+    std::unique_ptr<MovieNetworkTimes> movie_times;
 
     struct Capture {
         vk::Buffer buffer;
@@ -1534,6 +1542,9 @@ struct Context::Impl {
     u64 bc_window_first_present{};
     void CompleteBcTimes(const BcUploadTimes& times);
     void LogBcTimeWindow(u64 present);
+    MovieNetwork movie_network;
+    bool movie_network_time_logged{};
+    void CompleteMovieNetworkTimes(const InFlight::MovieNetworkTimes& times);
     bool untile_gpu_enabled{false};
     std::unique_ptr<UntileGpu> untile_gpu;
     std::future<std::unique_ptr<UntileGpu>> untile_gpu_future;

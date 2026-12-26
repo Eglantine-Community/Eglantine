@@ -19,6 +19,7 @@
 #include "common/settings.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
+#include "video_core/renderer_vulkan/nvn/nvn_movie_network.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sampler_aniso.h"
 #include "video_core/sampler_overrides.h"
@@ -428,9 +429,21 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
             parsed.control->has_compute_counts) {
             const auto& code = desc.code[STAGE_COMPUTE];
             const size_t bytes = (std::min<size_t>)(code.size(), parsed.control->inst_bytes);
-            if (!VideoCore::Upscaler::CodeUsesTensorMath({code.data(), bytes})) {
+            const bool tensor = VideoCore::Upscaler::CodeUsesTensorMath({code.data(), bytes});
+            const bool movie = IsMovieNetworkProgram(parsed.control->thread_group, tensor) &&
+                               cache_instance->Profile().support_cooperative_hmma;
+            if (movie) {
+                LOG_INFO(Render_Vulkan,
+                         "[nvn] movie network program {:016x} created: group {}x{}x{}, {} textures, "
+                         "{} images",
+                         hashes[STAGE_COMPUTE], parsed.control->thread_group[0],
+                         parsed.control->thread_group[1], parsed.control->thread_group[2],
+                         parsed.control->compute.texture_count,
+                         parsed.control->compute.image_count);
+            }
+            if (!tensor || movie) {
                 cache_instance->PrepareCompute(
-                    {hashes[STAGE_COMPUTE], &desc.control[STAGE_COMPUTE], &code}, program);
+                    {hashes[STAGE_COMPUTE], &desc.control[STAGE_COMPUTE], &code}, program, movie);
             }
         }
         compute_controls[desc.serial] = std::move(parsed);

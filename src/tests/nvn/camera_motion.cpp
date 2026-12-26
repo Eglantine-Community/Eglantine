@@ -108,6 +108,22 @@ TEST_CASE("Camera motion points at the previous position", "[nvn][camera_motion]
     CHECK(std::abs(moved[1]) < 0.01f);
 }
 
+TEST_CASE("Camera motion drops its history after a frame without an upscale",
+          "[nvn][camera_motion]") {
+    CameraMotion motion;
+    motion.Arm();
+    Note(motion, SceneDraw(1), Shifted(0.0f));
+    REQUIRE(motion.Begin(1920, 1080, Start));
+    motion.Finish(true, 2560);
+    motion.OnPresent();
+    Note(motion, SceneDraw(1), Shifted(0.0f));
+    motion.OnPresent();
+    Note(motion, SceneDraw(1), Shifted(0.0f));
+    const auto after = motion.Begin(1920, 1080, Start + 32ms);
+    REQUIRE(after);
+    CHECK(after->reset);
+}
+
 TEST_CASE("Camera motion drops its history on a camera cut", "[nvn][camera_motion]") {
     CameraMotion motion;
     motion.Arm();

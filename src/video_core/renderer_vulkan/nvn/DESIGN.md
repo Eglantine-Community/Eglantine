@@ -462,6 +462,16 @@ movie is composited by a fragment shader that loads a 2560x1440 RGBA8 sRGB image
 was dropped (`texture ... cannot be bound as a storage image of shader type 2`, one
 `replay_ops_unsupported` per frame) and the screen stayed black.
 
+The film itself first passes a tensor network of the game that removes coding steps, upscales
+1920x1080 to 2560x1440 and dithers. FSR1 alone leaves the steps visible as bars and blocks in dark
+frames, so the game's own programs run (`MovieNetwork`, `nvn_movie_network.h`). Their programs
+(tensor maths, 32 threads in x) are compiled before other warm-up work, when the game creates them.
+Until every program of the chain is ready, the replay skips the chain and runs FSR1; it never waits
+for a film shader. The programs compile on their own low-priority threads (2, or 1 with fewer than
+8 hardware threads), so a draw's pipeline does not queue behind them. FSR1 also stays when the device has no cooperative matrices, when a resolution
+scale is active, or when the median of nine film frames takes more than 8 ms of GPU time, about half
+of a 60 fps frame.
+
 The same holds for an NVN texture view of another format of the same texel size: the view can be
 registered as an image even when the texture's own format cannot be stored. Every uncompressed
 colour format that cannot be stored but whose texel size has a storable unsigned integer format
@@ -1278,6 +1288,13 @@ causes are its own (`Tag::hash_a` = the `VideoCommon::Nvn::Op` number). Op inter
 other kinds: they are not summed into `in intervals` and are listed apart as `ops top N` (one row
 per op number). It drains at every record outside passes (inside an open pass the stamps are
 issue-ordered, see above): read relative numbers.
+
+The upscaler has its own copy tags (`TimeUpscale` in `nvn_upscale.cpp`): `upscale-motion` (camera
+motion pass and its barriers), `upscale-input` (transitions of the inputs), `upscale-run` (DLSS,
+FSR 3.1 or FSR 1; for DLSS and FSR 3.1 only the evaluation) and `upscale-output` (barriers and the
+blit or sRGB pass into the game's image). The film upscaler uses the same path. The stamps drain,
+so the parts add up to the cost of the work, not to the idle time its barriers cause; use mode
+`frame` with and without a barrier for that.
 
 - **Recording (replay thread).** Every submission (and present) gets a `Flight`: a `VkQueryPool` of
   16384 timestamps (262144 in mode `ops`, one per replayed record of a ~10k-record OoT gameplay
@@ -2352,7 +2369,12 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
 - **Scene colour.** OoT's network does not sample the scene: its single texture is a packed R32_UINT (the
   colour sqrt-encoded as RGB9E5) written by the dispatch before it, itself fed by two earlier ones (an
   analysis at 1/4 size, a class map from a 192x128 LUT). While a replacement is possible the replay
-  remembers the textures the last 16 compute dispatches sample and write (`Impl::compute_chain`);
+  remembers the textures the last 16 compute dispatches sample and write (`Impl::compute_chain`).
+  Only the slots the translated program uses count (`ComputeChainEntryOf`): the other slots of the
+  handle tables keep handles of earlier programs, and a texture id they name can be registered again
+  for the scene colour, which then looked written by compute and sent the frame to the game's network.
+  Images reached through a handle in a uniform or storage buffer count like slots. A dispatch that is
+  skipped (not translated, no descriptors) records nothing;
   view bindings use their base texture's serial, because OoT's packing dispatch writes an R32 view
   of the base texture the network samples. `FindNetworkColour` takes the network input itself when no
   dispatch wrote it (DK) and otherwise the first sampled texture of its newest writer that is a float colour

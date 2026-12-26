@@ -524,6 +524,9 @@ private:
 
     void Dispatch(const VC::DispatchPayload& p);
     void PrefetchBoundCompute(u64 skip_hash);
+    [[nodiscard]] bool PrefetchMovieProgram(u64 hash, const VC::ProgramDesc& program,
+                                            const VC::NvnControl& control);
+    void TimeMovieNetwork(bool end);
 
     struct UpscaleImage {
         Texture* texture{};
@@ -571,7 +574,7 @@ private:
     [[nodiscard]] VideoCore::Upscaler::Backend SelectedUpscaleBackend(
         Settings::Upscaler requested) const;
     [[nodiscard]] bool NetworkReplacementWanted() const;
-    void NoteComputeChain();
+    void NoteComputeChain(const VC::DescriptorLayout& layout);
     [[nodiscard]] bool ComputeProgramUsesTensorMath(u64 hash, const std::vector<u8>& code,
                                                     u32 instruction_bytes);
     [[nodiscard]] bool ComputeProgramDecodesSrgb(u64 hash, const std::vector<u8>& code,
