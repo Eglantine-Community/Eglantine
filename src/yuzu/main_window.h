@@ -187,6 +187,8 @@ signals:
 
     void EmulationStopping();
 
+    void BootFinished(bool running);
+
     void UpdateThemedIcons();
 
     void UpdateInstallProgress();
@@ -270,9 +272,11 @@ private:
     void PreventOSSleep();
     void AllowOSSleep();
 
-    bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params,
-                 const std::optional<std::filesystem::path>& pending_savestate = std::nullopt,
-                 bool strict_savestate = false);
+    bool PrepareLoadROM(Service::AM::FrontendAppletParameters params,
+                        const std::optional<std::filesystem::path>& pending_savestate = std::nullopt,
+                        bool strict_savestate = false);
+    void FinishBootLoad();
+    void FinishBootCleanup();
     void OnFreshSavestateLoaded(const std::shared_ptr<int>& token, Core::SaveState::Result result,
                                 bool strict);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
@@ -584,6 +588,9 @@ private:
     bool controls_reload_queued = false;
     std::vector<std::size_t> game_input_profile_players;
 
+    struct BootState;
+    std::unique_ptr<BootState> boot_state;
+    QFutureWatcher<u32> boot_load_watcher;
     bool emulation_running = false;
     bool boot_in_progress = false;
     bool close_pending = false;

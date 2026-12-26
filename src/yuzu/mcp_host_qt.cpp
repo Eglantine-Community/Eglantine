@@ -10,6 +10,7 @@
 #include <memory>
 
 #include <QBuffer>
+#include <QEventLoop>
 #include <QImage>
 #include <QMetaObject>
 #include <QStandardItemModel>
@@ -119,8 +120,25 @@ std::string QtMcpHost::BootGame(const std::string& path) {
         if (window.emulation_running) {
             return "a game is already running; stop it first";
         }
+        if (window.boot_in_progress) {
+            return "a game is already booting";
+        }
+        QEventLoop loop;
+        bool booted = false;
+        const auto connection = QObject::connect(
+            &window, &MainWindow::BootFinished, &window,
+            [&](bool running) {
+                booted = running;
+                loop.quit();
+            },
+            Qt::DirectConnection);
         window.BootGame(QString::fromStdString(path), window.ApplicationAppletParameters());
-        return window.emulation_running ? std::string{} : "boot failed (see the timeline/logs)";
+        if (window.boot_in_progress) {
+            loop.exec();
+        }
+        QObject::disconnect(connection);
+        return (booted || window.emulation_running) ? std::string{}
+                                                    : "boot failed (see the timeline/logs)";
     });
 }
 

@@ -225,6 +225,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "input_common/main.h"
 
 #include "video_core/gpu.h"
+#include "video_core/rasterizer_interface.h"
 #include "video_core/pipeline_cache_backups.h"
 #include "video_core/renderer_base.h"
 #include "video_core/shader_notify.h"
@@ -486,6 +487,17 @@ static Settings::UpdateChannel ToSettingsChannel(UpdateChecker::Channel channel)
                                                     : Settings::UpdateChannel::Stable;
 }
 #endif
+
+struct MainWindow::BootState {
+    QString filename;
+    u64 title_id{};
+    QElapsedTimer boot_timer;
+    QElapsedTimer load_timer;
+    bool pending_savestate{};
+    bool hid_game_list{};
+    bool game_list_was_visible{};
+    bool placeholder_was_visible{};
+};
 
 MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
@@ -3066,9 +3078,9 @@ void MainWindow::AllowOSSleep() {
 #endif
 }
 
-bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params,
-                         const std::optional<std::filesystem::path>& pending_savestate,
-                         bool strict_savestate) {
+bool MainWindow::PrepareLoadROM(Service::AM::FrontendAppletParameters params,
+                                const std::optional<std::filesystem::path>& pending_savestate,
+                                bool strict_savestate) {
     if (QtCommon::emu_thread != nullptr)
         ShutdownGame();
 
@@ -3093,7 +3105,6 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         std::make_unique<QtWebBrowser>(*this),
         nullptr,
     });
-
 
     if (!QtCommon::Content::CheckGameFirmware(params.program_id))
         return false;
@@ -3129,19 +3140,47 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         QtCommon::system->RegisterFreshProcessHook({});
     }
 
-    const Core::SystemResultStatus result = [&] {
-        SCOPE_EXIT {
-            if (pending_savestate.has_value()) {
-                QtCommon::system->SetFreshBootCodeAslrOffset(std::nullopt);
-            }
-        };
-        return QtCommon::system->Load(*render_window, filename.toStdString(), params);
-    }();
+    return true;
+}
+
+void MainWindow::FinishBootCleanup() {
+    boot_in_progress = false;
+    UpdateMenuState();
+    LOG_INFO(Frontend, "Launch finished: elapsed_ms={} running={}",
+             boot_state ? boot_state->boot_timer.elapsed() : 0, emulation_running);
+    if (!emulation_running && !close_pending) {
+        game_list->SetScanEnabled(true);
+        game_list->PopulateAsync(UISettings::values.game_dirs);
+    }
+    if (close_pending) {
+        QTimer::singleShot(0, this, &QWidget::close);
+    }
+    boot_state.reset();
+    emit BootFinished(emulation_running);
+}
+
+void MainWindow::FinishBootLoad() {
+    if (!boot_state) {
+        return;
+    }
+
+    const auto result = static_cast<Core::SystemResultStatus>(boot_load_watcher.result());
+    if (boot_state->pending_savestate) {
+        QtCommon::system->SetFreshBootCodeAslrOffset(std::nullopt);
+    }
 
     if (result != Core::SystemResultStatus::Success) {
+        LOG_ERROR(Frontend, "Core load failed: elapsed_ms={}", boot_state->load_timer.elapsed());
+        if (boot_state->hid_game_list) {
+            game_list->setVisible(boot_state->game_list_was_visible);
+            game_list_placeholder->setVisible(boot_state->placeholder_was_visible);
+        }
+        loading_screen->hide();
+        loading_screen->Clear();
         switch (result) {
         case Core::SystemResultStatus::ErrorGetLoader:
-            LOG_CRITICAL(Frontend, "Failed to obtain loader for {}!", filename.toStdString());
+            LOG_CRITICAL(Frontend, "Failed to obtain loader for {}!",
+                         boot_state->filename.toStdString());
             QmlMessageBox::critical(this, tr("Error while loading ROM!"),
                                     tr("The ROM format is not supported."));
             break;
@@ -3178,11 +3217,124 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
             }
             break;
         }
-        return false;
+        FinishBootCleanup();
+        return;
     }
+
+    LOG_INFO(Frontend, "Core load completed: elapsed_ms={}", boot_state->load_timer.elapsed());
+    const QString filename = boot_state->filename;
+    const u64 title_id = boot_state->title_id;
     current_game_path = filename;
 
-    return true;
+    QtCommon::system->SetShuttingDown(false);
+    game_list->setDisabled(true);
+
+    emu_thread_abandoned = false;
+    QtCommon::emu_thread = std::make_unique<EmuThread>();
+    connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped,
+            Qt::QueuedConnection);
+    emit EmulationStarting();
+    QtCommon::emu_thread->start();
+
+    QtCommon::system->RegisterExecuteProgramCallback(
+        [this](std::size_t program_index_) { render_window->ExecuteProgram(program_index_); });
+
+    QtCommon::system->RegisterExitCallback([this] { render_window->Exit(); });
+
+    QtCommon::system->RegisterApplicationChangedCallback([this](u64 changed_program_id) {
+        if (QtCommon::emu_thread)
+            QtCommon::emu_thread->RequestDiskShaderCacheReload(changed_program_id);
+
+        QMetaObject::invokeMethod(
+            this, [this, changed_program_id] { this->OnApplicationChanged(changed_program_id); },
+            Qt::QueuedConnection);
+    });
+
+    connect(render_window, &GRenderWindow::Closed, this, &MainWindow::OnStopGame);
+    connect(render_window, &GRenderWindow::MouseActivity, this, &MainWindow::OnMouseActivity);
+
+    connect(QtCommon::emu_thread.get(), &EmuThread::LoadProgress, loading_screen,
+            &LoadingScreen::OnLoadProgress, Qt::QueuedConnection);
+
+    connect(
+        QtCommon::emu_thread.get(), &EmuThread::ShaderCacheReloadStarted, this,
+        [this] {
+            loading_screen->Prepare(QtCommon::system->GetAppLoader());
+            loading_screen->show();
+            render_window->hide();
+        },
+        Qt::QueuedConnection);
+
+    connect(
+        QtCommon::emu_thread.get(), &EmuThread::ShaderCacheReloadFinished, this,
+        [this] { loading_screen->OnLoadComplete(); }, Qt::QueuedConnection);
+
+    UpdateStatusButtons();
+    renderer_status_button->setDisabled(true);
+    graphics_path_button->setDisabled(true);
+    refresh_button->setDisabled(true);
+    SetFPSSuffix();
+
+    if (UISettings::values.hide_mouse || Settings::values.mouse_panning) {
+        render_window->installEventFilter(render_window);
+        render_window->setAttribute(Qt::WA_Hover, true);
+    }
+
+    if (UISettings::values.hide_mouse) {
+        mouse_hide_timer.start();
+    }
+
+    render_window->InitializeCamera();
+
+    std::string title_name;
+    std::string title_version;
+    const auto res = QtCommon::system->GetGameName(title_name);
+
+    const auto metadata = [title_id] {
+        const FileSys::PatchManager pm(title_id, QtCommon::system->GetFileSystemController(),
+                                       QtCommon::system->GetContentProvider());
+        return pm.GetControlMetadata();
+    }();
+    if (metadata.first != nullptr) {
+        title_version = metadata.first->GetVersionString();
+        title_name = metadata.first->GetApplicationName();
+    }
+    if (res != Loader::ResultStatus::Success || title_name.empty()) {
+        title_name = Common::FS::PathToUTF8String(
+            std::filesystem::path{Common::U16StringFromBuffer(filename.utf16(), filename.size())}
+                .filename());
+    }
+    const bool is_64bit = QtCommon::system->Kernel().ApplicationProcess()->Is64Bit();
+    const auto instruction_set_suffix = is_64bit ? tr("(64-bit)") : tr("(32-bit)");
+    title_name = tr("%1 %2", "%1 is the title name. %2 indicates if the title is 64-bit or 32-bit")
+                     .arg(QString::fromStdString(title_name), instruction_set_suffix)
+                     .toStdString();
+    LOG_INFO(Frontend, "Booting game: {:016X} | {} | {}", title_id, title_name, title_version);
+    const auto gpu_vendor = QtCommon::system->GPU().Renderer().GetDeviceVendor();
+    UpdateWindowTitle(title_name, title_version, gpu_vendor);
+
+    loading_screen->show();
+
+    emulation_running = true;
+    session_timer.start();
+    UpdateSessionTimer();
+    status_bar_update_timer.start(500);
+    if (Settings::values.fullscreen_on_launch.GetValue()) {
+        ui->action_Fullscreen->setChecked(true);
+    }
+    if (ui->action_Fullscreen->isChecked()) {
+        ShowFullscreen();
+    } else if (Settings::CurrentProgramIsSwitch2()) {
+        FitWindowToDisplay();
+    } else {
+        if (Settings::IsDockedMode()) {
+            ResetWindowSize1080();
+        } else {
+            ResetWindowSize720();
+        }
+    }
+    OnStartGame();
+    FinishBootCleanup();
 }
 
 bool MainWindow::SelectAndSetCurrentUser(
@@ -3231,19 +3383,12 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
     boot_in_progress = true;
     game_list->SetScanEnabled(false);
-    QElapsedTimer boot_timer;
-    boot_timer.start();
+    boot_state = std::make_unique<BootState>();
+    boot_state->boot_timer.start();
+    bool boot_handed_off = false;
     SCOPE_EXIT {
-        boot_in_progress = false;
-        UpdateMenuState();
-        LOG_INFO(Frontend, "Launch finished: elapsed_ms={} running={}", boot_timer.elapsed(),
-                 emulation_running);
-        if (!emulation_running && !close_pending) {
-            game_list->SetScanEnabled(true);
-            game_list->PopulateAsync(UISettings::values.game_dirs);
-        }
-        if (close_pending) {
-            QTimer::singleShot(0, this, &QWidget::close);
+        if (!boot_handed_off) {
+            FinishBootCleanup();
         }
     };
     if (emulation_running) {
@@ -3391,127 +3536,52 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         }
     }
 
-    QElapsedTimer load_timer;
-    load_timer.start();
-    if (!LoadROM(filename, params, pending_savestate, strict_savestate)) {
-        LOG_ERROR(Frontend, "Core load failed: elapsed_ms={}", load_timer.elapsed());
+    if (!PrepareLoadROM(params, pending_savestate, strict_savestate)) {
         return;
     }
-    LOG_INFO(Frontend, "Core load completed: elapsed_ms={}", load_timer.elapsed());
+    if (close_pending) {
+        return;
+    }
 
-    QtCommon::system->SetShuttingDown(false);
-    game_list->setDisabled(true);
-
-    emu_thread_abandoned = false;
-    QtCommon::emu_thread = std::make_unique<EmuThread>();
-    connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped,
-            Qt::QueuedConnection);
-    emit EmulationStarting();
-    QtCommon::emu_thread->start();
-
-    QtCommon::system->RegisterExecuteProgramCallback(
-        [this](std::size_t program_index_) { render_window->ExecuteProgram(program_index_); });
-
-    QtCommon::system->RegisterExitCallback([this] { render_window->Exit(); });
-
-    QtCommon::system->RegisterApplicationChangedCallback([this](u64 changed_program_id) {
-        if (QtCommon::emu_thread)
-            QtCommon::emu_thread->RequestDiskShaderCacheReload(changed_program_id);
-
-        QMetaObject::invokeMethod(
-            this, [this, changed_program_id] { this->OnApplicationChanged(changed_program_id); },
-            Qt::QueuedConnection);
-    });
-
-    connect(render_window, &GRenderWindow::Closed, this, &MainWindow::OnStopGame);
-    connect(render_window, &GRenderWindow::MouseActivity, this, &MainWindow::OnMouseActivity);
-
-    connect(QtCommon::emu_thread.get(), &EmuThread::LoadProgress, loading_screen,
-            &LoadingScreen::OnLoadProgress, Qt::QueuedConnection);
-
-    connect(
-        QtCommon::emu_thread.get(), &EmuThread::ShaderCacheReloadStarted, this,
-        [this] {
-            loading_screen->Prepare(QtCommon::system->GetAppLoader());
-            loading_screen->show();
-            render_window->hide();
-        },
-        Qt::QueuedConnection);
-
-    connect(
-        QtCommon::emu_thread.get(), &EmuThread::ShaderCacheReloadFinished, this,
-        [this] { loading_screen->OnLoadComplete(); }, Qt::QueuedConnection);
-
-    UpdateStatusButtons();
+    loading_screen->Clear();
+    if (loader != nullptr) {
+        loading_screen->Prepare(*loader);
+    } else {
+        loading_screen->OnLoadProgress(VideoCore::LoadCallbackStage::Prepare, 0, 0);
+    }
     if (ui->action_Single_Window_Mode->isChecked()) {
+        boot_state->game_list_was_visible = !game_list->isHidden();
+        boot_state->placeholder_was_visible = !game_list_placeholder->isHidden();
+        boot_state->hid_game_list = true;
         game_list->hide();
         game_list_placeholder->hide();
     }
-    renderer_status_button->setDisabled(true);
-    graphics_path_button->setDisabled(true);
-    refresh_button->setDisabled(true);
-    SetFPSSuffix();
-
-    if (UISettings::values.hide_mouse || Settings::values.mouse_panning) {
-        render_window->installEventFilter(render_window);
-        render_window->setAttribute(Qt::WA_Hover, true);
-    }
-
-    if (UISettings::values.hide_mouse) {
-        mouse_hide_timer.start();
-    }
-
-    render_window->InitializeCamera();
-
-    std::string title_name;
-    std::string title_version;
-    const auto res = QtCommon::system->GetGameName(title_name);
-
-    const auto metadata = [title_id] {
-        const FileSys::PatchManager pm(title_id, QtCommon::system->GetFileSystemController(),
-                                       QtCommon::system->GetContentProvider());
-        return pm.GetControlMetadata();
-    }();
-    if (metadata.first != nullptr) {
-        title_version = metadata.first->GetVersionString();
-        title_name = metadata.first->GetApplicationName();
-    }
-    if (res != Loader::ResultStatus::Success || title_name.empty()) {
-        title_name = Common::FS::PathToUTF8String(
-            std::filesystem::path{Common::U16StringFromBuffer(filename.utf16(), filename.size())}
-                .filename());
-    }
-    const bool is_64bit = QtCommon::system->Kernel().ApplicationProcess()->Is64Bit();
-    const auto instruction_set_suffix = is_64bit ? tr("(64-bit)") : tr("(32-bit)");
-    title_name = tr("%1 %2", "%1 is the title name. %2 indicates if the title is 64-bit or 32-bit")
-                     .arg(QString::fromStdString(title_name), instruction_set_suffix)
-                     .toStdString();
-    LOG_INFO(Frontend, "Booting game: {:016X} | {} | {}", title_id, title_name, title_version);
-    const auto gpu_vendor = QtCommon::system->GPU().Renderer().GetDeviceVendor();
-    UpdateWindowTitle(title_name, title_version, gpu_vendor);
-
-    loading_screen->Prepare(QtCommon::system->GetAppLoader());
     loading_screen->show();
 
-    emulation_running = true;
-    session_timer.start();
-    UpdateSessionTimer();
-    status_bar_update_timer.start(500);
-    if (Settings::values.fullscreen_on_launch.GetValue()) {
-        ui->action_Fullscreen->setChecked(true);
-    }
-    if (ui->action_Fullscreen->isChecked()) {
-        ShowFullscreen();
-    } else if (Settings::CurrentProgramIsSwitch2()) {
-        FitWindowToDisplay();
-    } else {
-        if (Settings::IsDockedMode()) {
-            ResetWindowSize1080();
-        } else {
-            ResetWindowSize720();
-        }
-    }
-    OnStartGame();
+    boot_state->filename = filename;
+    boot_state->title_id = title_id;
+    boot_state->pending_savestate = pending_savestate.has_value();
+    boot_state->load_timer.start();
+
+    auto* system = QtCommon::system.get();
+    auto* window = render_window;
+    const std::string load_path = filename.toStdString();
+    auto load_params = params;
+    connect(&boot_load_watcher, &QFutureWatcher<u32>::finished, this,
+            &MainWindow::FinishBootLoad, Qt::UniqueConnection);
+    boot_load_watcher.setFuture(QtConcurrent::run(
+        [system, window, load_path, load_params]() mutable -> u32 {
+            try {
+                return static_cast<u32>(system->Load(*window, load_path, load_params));
+            } catch (const std::exception& error) {
+                LOG_CRITICAL(Frontend, "Core load failed: {}", error.what());
+                return static_cast<u32>(Core::SystemResultStatus::ErrorUnknown);
+            } catch (...) {
+                LOG_CRITICAL(Frontend, "Core load failed with an unknown exception");
+                return static_cast<u32>(Core::SystemResultStatus::ErrorUnknown);
+            }
+        }));
+    boot_handed_off = true;
 }
 
 void MainWindow::OnFreshSavestateLoaded(const std::shared_ptr<int>& token,
