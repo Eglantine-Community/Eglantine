@@ -46,6 +46,7 @@ bool JitCompileDiagnostics() {
     const char* const value = std::getenv("EDEN_JIT_COMPILE_ORIGIN");
     return value != nullptr && value[0] != '\0' && value[0] != '0';
 }
+
 }
 
 using namespace Common::Literals;
@@ -212,7 +213,7 @@ void DynarmicCallbacks64::CallSVC(u32 svc) {
 
 #if defined(ARCHITECTURE_x86_64)
 bool ArmDynarmic64::TryScalarSvc(u32 svc) {
-    auto* const bridge = NvnHle::Bridge::ScalarCandidate(svc);
+    auto* const bridge = NvnHle::Bridge::FastCandidate(svc);
     if (!bridge) {
         return false;
     }
@@ -227,7 +228,17 @@ bool ArmDynarmic64::TryScalarSvc(u32 svc) {
         },
         [&](u64 pc, u64& cmd_va, const auto& values) {
             return bridge->TryHandleScalar(m_system, process, svc, pc, cmd_va, values);
-        });
+        },
+        [&](u64 pc) {
+            if (!bridge->DirectCallsOn()) {
+                return false;
+            }
+            return RunNvnDirectCall(*m_jit, pc, m_host_mxcsr, [&](Kernel::Svc::ThreadContext& ctx) {
+                ctx.tpidr = m_cb->m_tpidr_el0;
+                return bridge->TryHandleDirect(m_system, process, svc, ctx);
+            });
+        },
+        bridge->ReturnPredictionOn());
 }
 #endif
 
@@ -486,6 +497,7 @@ HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
         const bool use_scalar_svc =
             m_uses_wall_clock && !m_cb->m_debugger_enabled && m_cb->m_process->IsSwitch2();
         m_scalar_thread = use_scalar_svc ? thread : nullptr;
+        m_host_mxcsr = _mm_getcsr();
         const auto reason = m_jit->Run();
         m_scalar_thread = nullptr;
         return reason;

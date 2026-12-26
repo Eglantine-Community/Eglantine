@@ -138,6 +138,7 @@ private:
 #if defined(ARCHITECTURE_x86_64)
     [[nodiscard]] bool TryScalarSvc(u32 svc);
     Kernel::KThread* m_scalar_thread{};
+    u32 m_host_mxcsr{};
 #endif
 
     const Kernel::DebugWatchpoint* m_halted_watchpoint{};

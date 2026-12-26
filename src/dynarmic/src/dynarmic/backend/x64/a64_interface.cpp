@@ -265,6 +265,15 @@ public:
         jit_state.exclusive_state = 0;
     }
 
+    bool DropPredictedReturn() {
+        const u32 top = (jit_state.rsb_ptr - 1) & A64JitState::RSB_PTR_MASK;
+        if (jit_state.GetUniqueHash() != jit_state.rsb_location_descriptors[top]) {
+            return false;
+        }
+        jit_state.rsb_ptr = top;
+        return true;
+    }
+
     bool IsExecuting() const {
         return is_executing;
     }
@@ -560,6 +569,10 @@ void Jit::SetPstate(u32 value) {
 
 void Jit::ClearExclusiveState() {
     impl->ClearExclusiveState();
+}
+
+bool Jit::DropPredictedReturn() {
+    return impl->DropPredictedReturn();
 }
 
 bool Jit::IsExecuting() const {
