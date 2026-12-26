@@ -1484,6 +1484,10 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.depth_clip_control, features.depth_clip_control,
                                        VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME);
 
+    extensions.depth_clip_enable = features.depth_clip_enable.depthClipEnable;
+    RemoveExtensionFeatureIfUnsuitable(extensions.depth_clip_enable, features.depth_clip_enable,
+                                       VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
+
     extensions.descriptor_buffer = features.descriptor_buffer.descriptorBuffer &&
                                    std::getenv("EDEN_NX2_NO_DESCRIPTOR_BUFFER") == nullptr;
     RemoveExtensionFeatureIfUnsuitable(extensions.descriptor_buffer, features.descriptor_buffer,
@@ -1651,6 +1655,10 @@ void Device::RemoveUnsuitableExtensions() {
         LOG_INFO(Render_Vulkan, "Task/mesh shaders set to the compute fallback: "
                                 "VK_EXT_mesh_shader disabled");
         extensions.mesh_shader = false;
+    } else if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::Auto &&
+               mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY &&
+               std::getenv("EGLANTINE_AMD_NATIVE_MESH") != nullptr) {
+        LOG_INFO(Render_Vulkan, "AMD diagnostic: keeping native task/mesh shaders for NVN");
     } else if (extensions.mesh_shader && mesh_mode == Settings::MeshShaderMode::Auto &&
                amd_task_on_compute_queue) {
         LOG_INFO(Render_Vulkan, "AMD driver: VK_EXT_mesh_shader disabled, task/mesh draws use the "

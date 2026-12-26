@@ -34,6 +34,24 @@ inline NvResult Nx2UnknownIoctl(const char* device, Ioctl command, std::span<con
     return NvResult::Success;
 }
 
+inline constexpr bool Nx2RangeInside(u64 start, u64 size, u64 span_start, u64 span_size) {
+    return start >= span_start && start - span_start <= span_size &&
+           size <= span_size - (start - span_start);
+}
+
+template <typename Ranges>
+inline std::optional<u64> Nx2ImageAliasAddress(const Ranges& ranges, u64 cpu_address, u64 size) {
+    auto it = ranges.upper_bound({cpu_address, ~u64{0}});
+    while (it != ranges.begin()) {
+        --it;
+        const auto [base, length] = it->first;
+        if (Nx2RangeInside(cpu_address, size, base, length)) {
+            return it->second.address + (cpu_address - base);
+        }
+    }
+    return std::nullopt;
+}
+
 class Nx2GpuMemoryRegistry {
 public:
     using Listener = std::function<bool(u64 gpu_address, u64 cpu_address, u64 size)>;
@@ -52,12 +70,13 @@ public:
         MapAt(address, address, size);
     }
 
-    void MapAt(u64 gpu_address, u64 cpu_address, u64 size) {
+    void MapAt(u64 gpu_address, u64 cpu_address, u64 size, bool image_alias = false) {
         std::scoped_lock lk{mutex};
         TrimMappings(gpu_address, size);
-        mappings.push_back({gpu_address, cpu_address, size});
+        mappings.push_back({gpu_address, cpu_address, size, image_alias});
         for (auto& [owner, listener] : listeners) {
-            if (!listener.map(gpu_address, cpu_address, size)) {
+            auto& fn = image_alias && listener.alias ? listener.alias : listener.map;
+            if (!fn(gpu_address, cpu_address, size)) {
                 MarkUnsaveableLocked("GPU mapping listener rejected a live update");
             }
         }
@@ -147,12 +166,16 @@ public:
                                    ReleaseListener release_listener = {},
                                    SparseListener sparse_listener = {},
                                    BackListener back_listener = {},
-                                   TileListener tile_listener = {}) {
+                                   TileListener tile_listener = {},
+                                   Listener alias_listener = {}) {
         std::scoped_lock lk{mutex};
         const bool strict = Core::SaveState::Enabled();
-        for (const auto& m : mappings) {
-            if (!listener(m.gpu_address, m.cpu_address, m.size) && strict) {
-                return false;
+        for (const bool alias : {false, true}) {
+            auto& fn = alias && alias_listener ? alias_listener : listener;
+            for (const auto& m : mappings) {
+                if (m.image_alias == alias && !fn(m.gpu_address, m.cpu_address, m.size) && strict) {
+                    return false;
+                }
             }
         }
         if (sparse_listener) {
@@ -177,7 +200,8 @@ public:
                                                     std::move(release_listener),
                                                     std::move(sparse_listener),
                                                     std::move(back_listener),
-                                                    std::move(tile_listener)});
+                                                    std::move(tile_listener),
+                                                    std::move(alias_listener)});
         return true;
     }
 
@@ -339,6 +363,20 @@ public:
         return std::nullopt;
     }
 
+    bool HasImageIdentity(u64 address, u64 size) {
+        std::scoped_lock lk{mutex, device_mutex};
+        const auto next = device_ranges.upper_bound(address);
+        if (next == device_ranges.begin()) {
+            return false;
+        }
+        const auto& [start, range] = *std::prev(next);
+        return Nx2RangeInside(address, size, start, range.first) &&
+               std::ranges::any_of(mappings, [address, size](const auto& mapping) {
+                   return mapping.gpu_address == mapping.cpu_address &&
+                          Nx2RangeInside(address, size, mapping.gpu_address, mapping.size);
+               });
+    }
+
 private:
     std::mutex device_mutex;
     std::map<u64, std::pair<u64, u64>> device_ranges;
@@ -359,6 +397,7 @@ private:
         u64 gpu_address;
         u64 cpu_address;
         u64 size;
+        bool image_alias{};
     };
 
     struct Listeners {
@@ -368,6 +407,7 @@ private:
         SparseListener sparse;
         BackListener back;
         TileListener tile;
+        Listener alias;
     };
 
     void TrimMappings(u64 gpu_address, u64 size) {
@@ -381,10 +421,12 @@ private:
                 continue;
             }
             if (m.gpu_address < gpu_address) {
-                kept.push_back({m.gpu_address, m.cpu_address, gpu_address - m.gpu_address});
+                kept.push_back(
+                    {m.gpu_address, m.cpu_address, gpu_address - m.gpu_address, m.image_alias});
             }
             if (m_end > end) {
-                kept.push_back({end, m.cpu_address + (end - m.gpu_address), m_end - end});
+                kept.push_back(
+                    {end, m.cpu_address + (end - m.gpu_address), m_end - end, m.image_alias});
             }
         }
         mappings = std::move(kept);
@@ -445,8 +487,17 @@ private:
 
 class nx2_stub_device final : public nvdevice {
 public:
-    explicit nx2_stub_device(Core::System& system_, std::string name_)
-        : nvdevice{system_}, name{std::move(name_)} {}
+    using CreateEventFn = std::function<Kernel::KEvent*(std::string)>;
+    using FreeEventFn = std::function<void(Kernel::KEvent*)>;
+
+    explicit nx2_stub_device(Core::System& system_, std::string name_,
+                             CreateEventFn create_event_ = {}, FreeEventFn free_event_ = {})
+        : nvdevice{system_}, name{std::move(name_)}, create_event{std::move(create_event_)},
+          free_event{std::move(free_event_)} {}
+
+    ~nx2_stub_device() override {
+        ReleaseEvents();
+    }
 
     NvResult Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> input,
                     std::span<u8> output) override {
@@ -464,9 +515,36 @@ public:
     void OnOpen(NvCore::SessionId session_id, DeviceFD fd) override {
         LOG_WARNING(Service_NVDRV, "(STUBBED) {} opened as fd {}", name, fd);
     }
-    void OnClose(DeviceFD fd) override {}
+    void OnClose(DeviceFD fd) override {
+        ReleaseEvents();
+    }
+
+    Kernel::KEvent* QueryEvent(u32 event_id) override {
+        if (!create_event) {
+            return nullptr;
+        }
+        std::scoped_lock lock{events_mutex};
+        auto*& event = stub_events[event_id];
+        if (event == nullptr) {
+            event = create_event(fmt::format("{}Event{}", name, event_id));
+            LOG_WARNING(Service_NVDRV, "(STUBBED) {} QueryEvent event_id={}", name, event_id);
+        }
+        return event;
+    }
 
 private:
+    void ReleaseEvents() {
+        std::scoped_lock lock{events_mutex};
+        if (free_event) {
+            for (auto& [id, event] : stub_events) {
+                if (event != nullptr) {
+                    free_event(event);
+                }
+            }
+        }
+        stub_events.clear();
+    }
+
     NvResult Stub(DeviceFD fd, Ioctl command, std::span<const u8> input, std::span<u8> output,
                   std::span<u8> inline_output) {
         LOG_WARNING(Service_NVDRV, "(STUBBED) {} fd={} ioctl={:08X} group={:01X} command={:02X} in={:#x}",
@@ -478,6 +556,10 @@ private:
     }
 
     std::string name;
+    CreateEventFn create_event;
+    FreeEventFn free_event;
+    std::mutex events_mutex;
+    std::map<u32, Kernel::KEvent*> stub_events;
 };
 
 }

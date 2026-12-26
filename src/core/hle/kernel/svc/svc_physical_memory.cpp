@@ -26,9 +26,13 @@ Result SetHeapSize(Core::System& system, u64* out_address, u64 size) {
     R_UNLESS(size < max_heap_size, ResultInvalidSize);
 
     KProcessAddress address{};
-    R_TRY(GetCurrentProcess(system.Kernel())
-              .GetPageTable()
-              .SetHeapSize(std::addressof(address), size));
+    const Result res = GetCurrentProcess(system.Kernel())
+                           .GetPageTable()
+                           .SetHeapSize(std::addressof(address), size);
+    if (res.IsError()) {
+        LOG_ERROR(Kernel_SVC, "SetHeapSize failed: size={:#x}, result={:#x}", size, res.raw);
+        R_THROW(res);
+    }
 
     *out_address = GetInteger(address);
     R_SUCCEED();
@@ -79,7 +83,12 @@ Result MapPhysicalMemory(Core::System& system, u64 addr, u64 size) {
         R_THROW(ResultInvalidMemoryRegion);
     }
 
-    R_RETURN(page_table.MapPhysicalMemory(addr, size));
+    const Result res = page_table.MapPhysicalMemory(addr, size);
+    if (res.IsError()) {
+        LOG_ERROR(Kernel_SVC, "MapPhysicalMemory failed: addr={:#016x}, size={:#x}, result={:#x}",
+                  addr, size, res.raw);
+    }
+    R_RETURN(res);
 }
 
 Result UnmapPhysicalMemory(Core::System& system, u64 addr, u64 size) {

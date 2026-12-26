@@ -26,6 +26,7 @@
 #include "yuzu/configuration/configure_input_player.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
 #include "yuzu/configuration/configure_mouse_panning.h"
+#include "yuzu/configuration/configure_switch2_mouse.h"
 #include "yuzu/configuration/input_profiles.h"
 #include "yuzu/util/limitable_input_dialog.h"
 
@@ -100,6 +101,12 @@ QString GetButtonName(Common::Input::ButtonNames button_name) {
         return QObject::tr("Home");
     case Common::Input::ButtonNames::ButtonCapture:
         return QObject::tr("Capture");
+    case Common::Input::ButtonNames::ButtonC:
+        return QObject::tr("C");
+    case Common::Input::ButtonNames::ButtonGL:
+        return QObject::tr("GL");
+    case Common::Input::ButtonNames::ButtonGR:
+        return QObject::tr("GR");
     case Common::Input::ButtonNames::L1:
         return QObject::tr("L1");
     case Common::Input::ButtonNames::L2:
@@ -708,6 +715,19 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
         });
     }
 
+    if (player_index_ < 4 && !debug) {
+        auto* sw2_mouse_btn = new QPushButton(tr("Switch 2 Mouse..."), this);
+        sw2_mouse_btn->setToolTip(
+            tr("Configure Native Joy-Con 2, Dual PC Mouse (Raw Input), or Hybrid Joy-Con 1 + PC "
+               "Mouse for Player %1")
+                .arg(static_cast<int>(player_index_) + 1));
+        ui->horizontalLayout_5->addWidget(sw2_mouse_btn);
+        connect(sw2_mouse_btn, &QPushButton::clicked, this, [this] {
+            ConfigureSwitch2Mouse dialog(this, static_cast<int>(player_index));
+            dialog.exec();
+        });
+    }
+
     if (player_index_ == 0) {
         connect(ui->mousePanningButton, &QPushButton::clicked, [this, input_subsystem_] {
             const auto right_stick_param =
@@ -1091,7 +1111,7 @@ void ConfigureInputPlayer::SetConnectableControllers() {
     }
 
     if (npad_style_set.joycon_dual == 1) {
-        add_item(Core::HID::NpadStyleIndex::JoyconDual, tr("Dual Joycons"));
+        add_item(Core::HID::NpadStyleIndex::JoyconDual, tr("Dual Joycons (Joy-Con 2 Pair)"));
     }
 
     if (npad_style_set.joycon_left == 1) {

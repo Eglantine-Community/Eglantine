@@ -229,8 +229,7 @@ std::pair<IR::U1, IR::U1> TranslatorVisitor::EvalHalfCompare(const Instruction& 
 
 void TranslatorVisitor::F2F(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
-    const IR::F32 src = IR::F32{ir.FPAbsNeg(F(insn.Bits(32, 8)), insn.Bits(62, 1) != 0U,
-                                            insn.Bits(63, 1) != 0U)};
+    const IR::F32 src = AluSourceF32(insn, 1U);
     const IR::FpControl control{
         .no_contraction = false,
         .rounding = IR::FpRounding::RN,

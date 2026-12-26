@@ -151,9 +151,10 @@ void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
 
 bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 argument, bool is_last_call) {
     if (native_context && !front_macros) {
-        if (method == 0x45 || method == 0x47) native_compute_uploaded = true;
+        if (method == 0x45) native_compute_uploaded = true;
+        if (method == 0x47) native_compute_bound = true;
         native_macro = native_compute_uploaded ? &native_context->compute_engine : &native_context->engine;
-        native_macro_positions = native_compute_uploaded ? std::span<u32>{native_context->compute_positions} : std::span<u32>{native_context->positions};
+        native_macro_positions = native_compute_bound ? std::span<u32>{native_context->compute_positions} : std::span<u32>{native_context->positions};
     }
     if (method >= native_registers.size()) {
         LOG_ERROR(HW_GPU, "Native compute method out of range: {:#x}", method);
@@ -200,8 +201,81 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             if (watched && log_emits) LOG_INFO(HW_GPU, "Semaphore watch: compute macro emit {:#x} = {:#x}", address, value);
             if (diagnostic_writes++ < 4096) LOG_DEBUG(HW_GPU, "Native compute MME emit method={:#x}, value={:#x}", address, value);
             if (address >= 0xe00) return false;
-            VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
-            CallMethod(system, address, value, true);
+            {
+                VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
+                CallMethod(system, address, value, true);
+            }
+            constexpr u32 MemAddressA = 0x154, MemAddressB = 0x155, DataRamAddress = 0x156;
+            constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158, DmaWrite = 0x159;
+            constexpr u32 DmaReduction = 0x15a, DmaSync = 0x15c;
+            if (address == DmaRead || address == DmaReadFifoed) {
+                const GPUVAddr source =
+                    (GPUVAddr{native_registers[MemAddressA] & 0x1ffffff} << 32) |
+                    native_registers[MemAddressB];
+                const u32 ram = native_registers[DataRamAddress];
+                const u32 word_count = std::min<u32>(value, 0x1000);
+                const size_t read_bytes = size_t{word_count} * sizeof(u32);
+                if (memory_manager.IsMemoryDirty(source, read_bytes, VideoCommon::CacheType::BufferCache)) {
+                    memory_manager.FlushRegion(source, read_bytes, VideoCommon::CacheType::BufferCache);
+                }
+                if (!VideoCommon::GpuSplit::Get().Active() || VideoCommon::GpuSplit::OnBackThread()) {
+                    memory_manager.FlushQueryResults(source, read_bytes);
+                }
+                std::array<u32, 0x1000> dma_words;
+                memory_manager.ReadWordsUnsafe(source, dma_words.data(), word_count);
+                for (u32 i = 0; i < word_count; ++i) {
+                    if (address == DmaReadFifoed) {
+                        native_parameters.push_back(dma_words[i]);
+                    } else if (ram + i < native_macro->native_interpreter.active_dram->size()) {
+                        (*native_macro->native_interpreter.active_dram)[ram + i] = dma_words[i];
+                    }
+                }
+            } else if (address == DmaWrite) {
+                const GPUVAddr dest =
+                    (GPUVAddr{native_registers[MemAddressA] & 0x1ffffff} << 32) |
+                    native_registers[MemAddressB];
+                const u32 ram = native_registers[DataRamAddress];
+                const u32 word_count = std::min<u32>(value, 0x1000);
+                if (word_count > 0) {
+                    std::array<u32, 0x1000> dma_words;
+                    const auto& dram = *native_macro->native_interpreter.active_dram;
+                    for (u32 i = 0; i < word_count; ++i) {
+                        dma_words[i] = ram + i < dram.size() ? dram[ram + i] : 0U;
+                    }
+                    memory_manager.WriteBlock(dest, dma_words.data(), size_t{word_count} * sizeof(u32));
+                }
+            } else if (address == DmaReduction) {
+                const GPUVAddr dest =
+                    (GPUVAddr{native_registers[MemAddressA] & 0x1ffffff} << 32) |
+                    native_registers[MemAddressB];
+                const u32 ram = native_registers[DataRamAddress];
+                const bool is_64 = ((value >> 8) & 1) != 0;
+                const size_t bytes = is_64 ? sizeof(u64) : sizeof(u32);
+                if (memory_manager.IsMemoryDirty(dest, bytes, VideoCommon::CacheType::BufferCache)) {
+                    memory_manager.FlushRegion(dest, bytes, VideoCommon::CacheType::BufferCache);
+                }
+                if (!VideoCommon::GpuSplit::Get().Active() || VideoCommon::GpuSplit::OnBackThread()) {
+                    memory_manager.FlushQueryResults(dest, bytes);
+                }
+                const auto& dram = *native_macro->native_interpreter.active_dram;
+                if (is_64) {
+                    const u64 lo = ram < dram.size() ? dram[ram] : 0U;
+                    const u64 hi = ram + 1 < dram.size() ? dram[ram + 1] : 0U;
+                    const u64 updated = TuringMacroInterpreter::ApplyDmaReduction<u64, s64>(
+                        value, memory_manager.Read<u64>(dest), lo | (hi << 32));
+                    memory_manager.WriteBlock(dest, &updated, sizeof(updated));
+                } else {
+                    const u32 operand = ram < dram.size() ? dram[ram] : 0U;
+                    const u32 updated = TuringMacroInterpreter::ApplyDmaReduction<u32, s32>(
+                        value, memory_manager.Read<u32>(dest), operand);
+                    memory_manager.WriteBlock(dest, &updated, sizeof(updated));
+                }
+            } else if (address == DmaSync) {
+                const u32 ram = native_registers[DataRamAddress];
+                if (ram < native_macro->native_interpreter.active_dram->size()) {
+                    (*native_macro->native_interpreter.active_dram)[ram] = value;
+                }
+            }
             return true;
         };
 #ifdef ARCHITECTURE_x86_64
@@ -1979,6 +2053,7 @@ struct KeplerCompute::FrontState {
     std::optional<u32> executing_macro;
     std::vector<u32> parameters;
     bool compute_uploaded{};
+    bool compute_bound{};
     u32 bind_pointer{};
     MacroEngine* macro{};
 };
@@ -1993,6 +2068,7 @@ KeplerCompute::FrontState& KeplerCompute::Front(VideoCommon::GpuSplit& split) {
         native_parameters.clear();
         native_executing_macro.reset();
         front->compute_uploaded = native_compute_uploaded;
+        front->compute_bound = native_compute_bound;
         front->bind_pointer = native_bind_pointer;
         front->macro = native_macro;
         front_macros = true;
@@ -2023,6 +2099,7 @@ void KeplerCompute::ReleaseFront() {
     native_executing_macro = front->executing_macro;
     native_parameters = std::move(front->parameters);
     native_compute_uploaded = front->compute_uploaded;
+    native_compute_bound = front->compute_bound;
     native_bind_pointer = front->bind_pointer;
     native_macro = front->macro;
     front.reset();
@@ -2031,8 +2108,11 @@ void KeplerCompute::ReleaseFront() {
 }
 
 void KeplerCompute::FrontApply(FrontState& fs, u32 method, u32 argument) {
-    if (method == 0x45 || method == 0x47) {
+    if (method == 0x45) {
         fs.compute_uploaded = true;
+    }
+    if (method == 0x47) {
+        fs.compute_bound = true;
     }
     fs.registers[method] = argument;
     switch (method) {
@@ -2068,8 +2148,8 @@ MacroEngine& KeplerCompute::FrontMacroEngine(FrontState& fs) {
 
 std::span<u32> KeplerCompute::FrontMacroPositions(FrontState& fs) {
     if (native_context) {
-        return fs.compute_uploaded ? std::span<u32>{native_context->compute_positions}
-                                      : std::span<u32>{native_context->positions};
+        return fs.compute_bound ? std::span<u32>{native_context->compute_positions}
+                                : std::span<u32>{native_context->positions};
     }
     return native_macro_positions;
 }
@@ -2205,6 +2285,88 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
         FrontApply(fs, address, value);
         split.MacroWrite(this, address, value, FrontEffect(address));
         FrontNoteWrites(split, fs, address);
+        constexpr u32 MemAddressA = 0x154, MemAddressB = 0x155, DataRamAddress = 0x156;
+        constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158, DmaWrite = 0x159;
+        constexpr u32 DmaReduction = 0x15a, DmaSync = 0x15c;
+        if (address == DmaRead || address == DmaReadFifoed) {
+            const GPUVAddr source =
+                (GPUVAddr{fs.registers[MemAddressA] & 0x1ffffff} << 32) | fs.registers[MemAddressB];
+            const u32 ram = fs.registers[DataRamAddress];
+            const u32 words = std::min<u32>(value, 0x1000);
+            const size_t read_bytes = size_t{words} * sizeof(u32);
+            split.Drain(VideoCommon::DrainSite::MacroDmaRead);
+            const bool flush_buffers =
+                memory_manager.IsMemoryDirty(source, read_bytes, VideoCommon::CacheType::BufferCache);
+            split.Run(
+                [memory = &memory_manager, source, read_bytes, flush_buffers] {
+                    if (flush_buffers) {
+                        memory->FlushRegion(source, read_bytes, VideoCommon::CacheType::BufferCache);
+                    }
+                    memory->FlushQueryResults(source, read_bytes);
+                },
+                VideoCommon::DrainSite::MacroDmaFlush, VideoCommon::GpuSplit::FastDrawNeutral);
+            if (address == DmaReadFifoed) {
+                const size_t old_size = fs.parameters.size();
+                fs.parameters.resize(old_size + words);
+                memory_manager.ReadWordsUnsafe(source, fs.parameters.data() + old_size, words);
+            } else if (ram < macro.native_interpreter.active_dram->size()) {
+                const size_t copy_words =
+                    (std::min<size_t>)(words, macro.native_interpreter.active_dram->size() - ram);
+                memory_manager.ReadWordsUnsafe(
+                    source, macro.native_interpreter.active_dram->data() + ram, copy_words);
+            }
+        } else if (address == DmaWrite) {
+            const GPUVAddr dest =
+                (GPUVAddr{fs.registers[MemAddressA] & 0x1ffffff} << 32) | fs.registers[MemAddressB];
+            const u32 ram = fs.registers[DataRamAddress];
+            const u32 words = std::min<u32>(value, 0x1000);
+            if (words > 0) {
+                std::array<u32, 0x1000> dma_words;
+                const auto& dram = *macro.native_interpreter.active_dram;
+                for (u32 i = 0; i < words; ++i) {
+                    dma_words[i] = ram + i < dram.size() ? dram[ram + i] : 0U;
+                }
+                const size_t write_bytes = size_t{words} * sizeof(u32);
+                split.Drain(VideoCommon::DrainSite::MacroDmaRead);
+                split.Run(
+                    [memory = &memory_manager, dest, data = dma_words.data(), write_bytes] {
+                        memory->WriteBlock(dest, data, write_bytes);
+                    },
+                    VideoCommon::DrainSite::MacroDmaFlush, VideoCommon::GpuSplit::FastDrawNeutral);
+            }
+        } else if (address == DmaReduction) {
+            const GPUVAddr dest =
+                (GPUVAddr{fs.registers[MemAddressA] & 0x1ffffff} << 32) | fs.registers[MemAddressB];
+            const u32 ram = fs.registers[DataRamAddress];
+            const bool is_64 = ((value >> 8) & 1) != 0;
+            const size_t bytes = is_64 ? sizeof(u64) : sizeof(u32);
+            const auto& dram = *macro.native_interpreter.active_dram;
+            const u64 lo = ram < dram.size() ? dram[ram] : 0U;
+            const u64 hi = ram + 1 < dram.size() ? dram[ram + 1] : 0U;
+            split.Drain(VideoCommon::DrainSite::MacroDmaRead);
+            split.Run(
+                [memory = &memory_manager, dest, bytes, is_64, value, lo, hi] {
+                    if (memory->IsMemoryDirty(dest, bytes, VideoCommon::CacheType::BufferCache)) {
+                        memory->FlushRegion(dest, bytes, VideoCommon::CacheType::BufferCache);
+                    }
+                    memory->FlushQueryResults(dest, bytes);
+                    if (is_64) {
+                        const u64 updated = TuringMacroInterpreter::ApplyDmaReduction<u64, s64>(
+                            value, memory->Read<u64>(dest), lo | (hi << 32));
+                        memory->WriteBlock(dest, &updated, sizeof(updated));
+                    } else {
+                        const u32 updated = TuringMacroInterpreter::ApplyDmaReduction<u32, s32>(
+                            value, memory->Read<u32>(dest), static_cast<u32>(lo));
+                        memory->WriteBlock(dest, &updated, sizeof(updated));
+                    }
+                },
+                VideoCommon::DrainSite::MacroDmaFlush, VideoCommon::GpuSplit::FastDrawNeutral);
+        } else if (address == DmaSync) {
+            const u32 ram = fs.registers[DataRamAddress];
+            if (ram < macro.native_interpreter.active_dram->size()) {
+                (*macro.native_interpreter.active_dram)[ram] = value;
+            }
+        }
         return true;
     };
     if (!macro.native_jit) {

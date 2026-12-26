@@ -82,6 +82,9 @@ NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> i
                         },
                         [this](u64 gpu_address, u64 cpu_address, u64 size) {
                             return Nx2SparseTile(gpu_address, cpu_address, size);
+                        },
+                        [this](u64 gpu_address, u64 cpu_address, u64 size) {
+                            return Nx2Map(gpu_address, cpu_address, size, true);
                         }) &&
                     Core::SaveState::Enabled()) {
                     RollbackNx2Init();
@@ -138,7 +141,7 @@ void nvhost_as_gpu::OnOpen(NvCore::SessionId session_id, DeviceFD fd) {
     nx2_session = session_id;
 }
 
-bool nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
+bool nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size, bool image_alias) {
     std::scoped_lock lock(mutex);
     auto* session = container.GetSession(nx2_session);
     if (!gmmu || session == nullptr) {
@@ -147,7 +150,12 @@ bool nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
         return false;
     }
     Nx2DeviceRange range{};
-    if (const auto it = nx2_device_ranges.find({cpu_address, size}); it != nx2_device_ranges.end()) {
+    const auto parent =
+        image_alias ? Nx2ImageAliasAddress(nx2_device_ranges, cpu_address, size) : std::nullopt;
+    if (parent) {
+        range.address = *parent;
+    } else if (const auto it = nx2_device_ranges.find({cpu_address, size});
+               it != nx2_device_ranges.end()) {
         range = it->second;
     } else if (session->has_preallocated_area && session->mapper->IsInBounds(cpu_address, size)) {
         range = {session->mapper->Map(cpu_address, size), true};
@@ -175,8 +183,10 @@ bool nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
         }
     }
     const DAddr device_address = range.address;
-    nx2_device_ranges[{cpu_address, size}] = range;
-    Nx2GpuMemoryRegistry::Get().RecordDeviceRange(cpu_address, size, device_address);
+    if (!parent) {
+        nx2_device_ranges[{cpu_address, size}] = range;
+        Nx2GpuMemoryRegistry::Get().RecordDeviceRange(cpu_address, size, device_address);
+    }
     system.GPU().MapInOrder(
         gpu_address, size, [gmmu = gmmu, gpu_address, device_address, size] {
             gmmu->Map(gpu_address, device_address, size, Tegra::PTEKind::PITCH, false);

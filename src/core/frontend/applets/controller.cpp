@@ -42,7 +42,7 @@ void DefaultControllerApplet::ReconfigureControllers(ReconfigureCallback callbac
         const auto style = controller->GetNpadStyleIndex();
         keep_connected[index] =
             (style == NpadStyleIndex::Fullkey && parameters.allow_pro_controller) ||
-            (style == NpadStyleIndex::JoyconDual && parameters.allow_dual_joycons) ||
+            (style == NpadStyleIndex::JoyconDual && parameters.AllowsJoyDual()) ||
             (style == NpadStyleIndex::JoyconLeft && parameters.allow_left_joycon) ||
             (style == NpadStyleIndex::JoyconRight && parameters.allow_right_joycon) ||
             (style == NpadStyleIndex::Handheld && parameters.enable_single_mode && parameters.allow_handheld && !Settings::IsDockedMode()) ||
@@ -64,15 +64,15 @@ void DefaultControllerApplet::ReconfigureControllers(ReconfigureCallback callbac
         if (parameters.allow_pro_controller) {
             controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::Fullkey);
             controller->Connect(true);
-        } else if (parameters.allow_dual_joycons) {
+        } else if (parameters.AllowsJoyDual()) {
             controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::JoyconDual);
             controller->Connect(true);
         } else if (parameters.allow_left_joycon && parameters.allow_right_joycon) {
             if (index % 2 == 0) {
-                controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::JoyconLeft);
+                controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::JoyconRight);
                 controller->Connect(true);
             } else {
-                controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::JoyconRight);
+                controller->SetNpadStyleIndex(Core::HID::NpadStyleIndex::JoyconLeft);
                 controller->Connect(true);
             }
         } else if (index == 0 && parameters.enable_single_mode && parameters.allow_handheld &&

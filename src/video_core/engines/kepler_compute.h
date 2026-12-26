@@ -379,6 +379,7 @@ public:
 private:
     NativeMacroContext* native_context{};
     bool native_compute_uploaded{};
+    bool native_compute_bound{};
     MacroEngine* native_macro{};
     std::array<u32, 0x1000> native_registers{};
     std::bitset<0xe00> native_plain_methods;

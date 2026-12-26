@@ -20,10 +20,13 @@
 #include "common/driver_shader_cache.h"
 #include "common/fs/path_util.h"
 #include "common/game_presets.h"
+#include "common/galaxy_mouse.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "frontend_common/settings_generator.h"
+#include "render/galaxy_mouse_overlay.h"
 #include "render/performance_overlay.h"
+#include "input_common/drivers/raw_mouse_win.h"
 #include "render/shader_status_overlay.h"
 #ifdef HAS_RESHADE
 #include "configuration/configure_post_processing.h"
@@ -78,6 +81,8 @@
 #include "yuzu/nx_tools.h"
 #endif
 
+#include "common/joycon2_mouse.h"
+
 #include "applets/qt_amiibo_settings.h"
 #include "applets/qt_controller.h"
 #include "applets/qt_error.h"
@@ -88,6 +93,7 @@
 #include "configuration/configure_dialog.h"
 #include "configuration/configure_input.h"
 #include "configuration/configure_per_game.h"
+#include "configuration/configure_switch2.h"
 #include "configuration/configure_tas.h"
 
 #include "util/clickable_label.h"
@@ -250,6 +256,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/windows/timer_resolution.h"
 #include "core/core_timing.h"
 
+#include <QAbstractNativeEventFilter>
 #include <QPlatformSurfaceEvent>
 #include <QSettings>
 #include <dwmapi.h>
@@ -274,6 +281,40 @@ static inline void ApplyDarkToTopLevel(QWidget* w, bool on) {
 }
 
 namespace {
+class GameplayKeyFilter final : public QObject, public QAbstractNativeEventFilter {
+public:
+    explicit GameplayKeyFilter(QWidget* owner) : QObject{owner} {
+        qApp->installNativeEventFilter(this);
+    }
+
+    bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override {
+        if (type != "windows_generic_MSG") {
+            return false;
+        }
+        const auto& msg = *static_cast<const MSG*>(message);
+        if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN &&
+            msg.message != WM_KEYUP && msg.message != WM_SYSKEYUP) {
+            return false;
+        }
+        if (msg.wParam != VK_ESCAPE && msg.wParam != VK_MENU && msg.wParam != VK_APPS &&
+            msg.wParam != VK_F10 && msg.wParam != VK_F11) {
+            return false;
+        }
+        INPUT_MESSAGE_SOURCE source{};
+        if (!GetCurrentInputMessageSource(&source) || source.originId != IMO_INJECTED ||
+            !QtCommon::emu_thread || !QtCommon::emu_thread->IsRunning() ||
+            QApplication::activeModalWidget() || QApplication::activePopupWidget() ||
+            QApplication::activeWindow() != parent()) {
+            return false;
+        }
+        if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) {
+            LOG_INFO(Frontend, "Ignored injected gameplay navigation key {}", msg.wParam);
+        }
+        *result = 0;
+        return true;
+    }
+};
+
 struct TitlebarFilter final : QObject {
     bool dark;
     explicit TitlebarFilter(bool is_dark) : QObject(qApp), dark(is_dark) {}
@@ -440,6 +481,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     statusBar()->hide();
 
     qApp->installEventFilter(this);
+#ifdef _WIN32
+    if (qEnvironmentVariableIntValue("EGLANTINE_FILTER_INJECTED_NAV") == 1) {
+        new GameplayKeyFilter(this);
+    }
+#endif
     UpdateUITheme();
 
     SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
@@ -1858,6 +1904,33 @@ void MainWindow::InitializeHotkeys() {
         SetFPSSuffix();
     });
 
+    connect_shortcut(QStringLiteral("Toggle Switch 2 Joy-Con Join/Split"), [this] {
+        const QString msg = ToggleSwitch2JoyConJoinSplit(QtCommon::system->HIDCore());
+        statusBar()->showMessage(msg, 4000);
+    });
+
+    connect_shortcut(QStringLiteral("Toggle Switch 2 PC Mouse Mode"), [this] {
+        auto& hub = Common::Input::JoyCon2MouseHub::Instance();
+        const bool next = !hub.IsPcCaptureEnabled();
+        hub.SetPcCaptureEnabled(next);
+        Common::Input::GalaxyMouseModule::Instance().SetPcCaptureEnabled(next);
+        if (hub.HasAnyRawPcMouseSlotConfigured()) {
+            hub.SetAllRawSlotsSurfaceActive(next);
+        }
+        if (render_window != nullptr) {
+            if (next) {
+                render_window->installEventFilter(render_window);
+                render_window->setAttribute(Qt::WA_Hover, true);
+            } else {
+                render_window->ReleasePcMouseLock();
+            }
+        }
+        statusBar()->showMessage(
+            next ? tr("Switch 2 PC Mouse Mode & Cursor Lock: Enabled (F9 or Esc to release)")
+                 : tr("Switch 2 PC Mouse Mode: Paused (OS Cursor Released)"),
+            3000);
+    });
+
     connect_shortcut(QStringLiteral("Toggle Renderdoc Capture"), [] {
         if (Settings::values.enable_renderdoc_hotkey) {
             QtCommon::system->GetRenderdocAPI().ToggleCapture();
@@ -3110,6 +3183,12 @@ bool MainWindow::OnShutdownBegin() {
         shader_status_overlay->SetStatus({});
         shader_status_overlay->deleteLater();
         shader_status_overlay = nullptr;
+    }
+
+    if (galaxy_mouse_overlay) {
+        galaxy_mouse_overlay->hide();
+        galaxy_mouse_overlay->deleteLater();
+        galaxy_mouse_overlay = nullptr;
     }
 
     QtCommon::system->SetShuttingDown(true);
@@ -4980,6 +5059,10 @@ void MainWindow::OnLoadComplete() {
     loading_screen->OnLoadComplete();
 
     shader_status_overlay = new ShaderStatusOverlay(render_window);
+    galaxy_mouse_overlay = new GalaxyMouseOverlay(render_window);
+    if (Common::Input::GalaxyMouseModule::Instance().IsActiveForCurrentTitle()) {
+        InputCommon::RawMouseManager::Instance().Start();
+    }
     perf_overlay = new PerformanceOverlay(*QtCommon::system, this, render_window);
     perf_overlay->SetOptionsProvider([] {
         PerfOverlayOptions options;
@@ -6014,6 +6097,9 @@ void MainWindow::OnTogglePerfOverlay() {
 }
 
 void MainWindow::UpdateShaderStatusOverlay() {
+    if (galaxy_mouse_overlay) {
+        galaxy_mouse_overlay->RefreshOverlay();
+    }
     if (!shader_status_overlay) {
         return;
     }
@@ -6785,7 +6871,7 @@ void MainWindow::OnEmulatorUpdateAvailable() {
         if (UISettings::values.skipped_update.GetValue() == SkippedUpdateKey(release)) {
             return;
         }
-        if (UpdateChecker::IsChannelSwitch(UpdateChecker::BuildTag(), release.tag)) {
+        if (result.channel_switch) {
             return;
         }
     }

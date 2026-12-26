@@ -362,6 +362,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     bool force_upload{false};
     u64 last_used_seq{0};
     u64 last_used_present{0};
+    u64 retry_image_present{};
     u64 last_demoted_present{~u64{0}};
     u64 checked_seq{~u64{0}};
     u64 pool_gen_seen{~u64{0}};
@@ -926,6 +927,7 @@ struct Context::Impl {
     std::function<void(u64)> queue_finish_callback;
     std::mutex callback_mutex;
     std::atomic<bool> device_lost{false};
+    std::atomic<bool> det_replay_failure_noted{false};
     std::function<void(std::string)> failure_callback;
     std::mutex failure_mutex;
     bool stopping{false};
@@ -1023,6 +1025,7 @@ struct Context::Impl {
     VkBufferUsageFlags pool_usage{POOL_BUFFER_USAGE};
 
     bool mario_kart_world{};
+    bool limited_amd_vram{};
     bool mkw_lazy_raw{true};
     bool storage_snapshot{};
     std::atomic<bool> sync_replay{false};

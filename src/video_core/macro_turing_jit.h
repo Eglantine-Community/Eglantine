@@ -459,7 +459,7 @@ private:
                         jae(call_emit);
                         mov(r8d, ecx);
                         sub(r8d, 0x157);
-                        cmp(r8d, 1);
+                        cmp(r8d, 5);
                         jbe(call_emit);
                         mov(dword[st + rdx * 8 + offsetof(State, emit_buffer)], ecx);
                         mov(dword[st + rdx * 8 + (offsetof(State, emit_buffer) + 4)], eax);
