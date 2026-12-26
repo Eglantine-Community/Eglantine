@@ -66,6 +66,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_writes.h"
 #include "video_core/renderer_vulkan/nvn/nvn_storage_pressure.h"
+#include "video_core/renderer_vulkan/nvn/nvn_target_history.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
@@ -425,6 +426,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     bool wants_page_hashes{false};
     u64 last_rt_frame{0};
     u32 consecutive_rt_frames{0};
+    bool redrawn_view{false};
     u64 last_full_clear_frame{0};
     u64 trim_checked_gen{~u64{0}};
     u64 superseded_gen{~u64{0}};
