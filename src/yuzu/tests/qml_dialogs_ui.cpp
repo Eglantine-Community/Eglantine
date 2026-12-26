@@ -9,6 +9,7 @@
 #include <QColor>
 #include <QDialog>
 #include <QDir>
+#include <QGuiApplication>
 #include <QImage>
 #include <QPointer>
 #include <QQuickItem>
@@ -26,6 +27,7 @@
 #include "common/settings.h"
 #include "dep_hashes.h"
 #include "qml_dialogs_ui.h"
+#include "qt_common/config/uisettings.h"
 #include "yuzu/tests/find_item.h"
 #include "yuzu/about_dialog.h"
 #include "yuzu/checklist_dialog.h"
@@ -46,6 +48,8 @@
 #include "yuzu/util/qml_progress_dialog.h"
 #include "yuzu/util/sequence_dialog/sequence_dialog.h"
 #include "yuzu/util/theme_icon_provider.h"
+#include "yuzu/util/title_bar.h"
+#include "yuzu/util/window_decoration.h"
 
 namespace {
 
@@ -462,6 +466,54 @@ void QmlDialogsUiTest::messageDialogChoosesAndCancels() {
         QCOMPARE(dialog.ClickedStandardButton(), QmlMessageBox::No);
         QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
     }
+}
+
+void QmlDialogsUiTest::decoratedMessageBoxInsetsViewFromCorners() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    QmlMessageBox dialog{nullptr, QmlMessageBox::Icon::Question, QStringLiteral("Eglantine"),
+                         QStringLiteral("Are you sure you want to close Eglantine?"),
+                         QmlMessageBox::Yes | QmlMessageBox::No};
+    if (QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        QVERIFY(dialog.testAttribute(Qt::WA_TranslucentBackground));
+    }
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    RequireLoaded(dialog);
+    QQuickWidget* view = dialog.View();
+    QVERIFY(view != nullptr);
+    const QMargins margins = dialog.layout()->contentsMargins();
+    QCOMPARE(margins.left(), TitleBarCornerRadius);
+    QCOMPARE(margins.right(), TitleBarCornerRadius);
+    QCOMPARE(margins.bottom(), TitleBarCornerRadius);
+    QVERIFY(margins.top() >= TitleBarCornerRadius);
+    QVERIFY(view->geometry().left() >= TitleBarCornerRadius);
+    QVERIFY(view->geometry().right() <= dialog.width() - 1 - TitleBarCornerRadius);
+    QVERIFY(view->geometry().bottom() <= dialog.height() - 1 - TitleBarCornerRadius);
+    QVERIFY(!view->testAttribute(Qt::WA_TranslucentBackground));
+    QQuickItem* root = view->rootObject();
+    QVERIFY(FindItem(root, QStringLiteral("yesButton")) != nullptr);
+    QVERIFY(FindItem(root, QStringLiteral("noButton")) != nullptr);
+    QVERIFY(view->width() >= qCeil(root->property("implicitWidth").toDouble()));
+    QVERIFY(view->height() >= qCeil(root->property("implicitHeight").toDouble()));
+    QCOMPARE(dialog.findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly).size(), 1);
+}
+
+void QmlDialogsUiTest::plainDialogPreparesTranslucencyBeforeChildren() {
+    UISettings::values.custom_window_decoration = true;
+    WindowDecoration decoration{qApp};
+    QDialog dialog;
+    auto* view = new QQuickWidget(&dialog);
+    view->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    if (QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        QVERIFY(dialog.testAttribute(Qt::WA_TranslucentBackground));
+    }
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(view);
+    dialog.resize(320, 180);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    QCOMPARE(dialog.findChildren<TitleBar*>(QString(), Qt::FindDirectChildrenOnly).size(), 1);
 }
 
 void QmlDialogsUiTest::passwordPromptReturnsInput() {

@@ -81,6 +81,8 @@ private slots:
     void iconCropKeepsSquareInside();
     void modSelectReturnsCheckedMods();
     void messageDialogChoosesAndCancels();
+    void decoratedMessageBoxInsetsViewFromCorners();
+    void plainDialogPreparesTranslucencyBeforeChildren();
     void passwordPromptReturnsInput();
     void messageBoxMapsStandardButtons();
     void messageBoxCheckBoxReportsState();

@@ -11,12 +11,14 @@
 #include <QQuickWidget>
 #include <QVBoxLayout>
 
-#include "qt_common/config/uisettings.h"
 #include "yuzu/configuration/settings_theme.h"
 #include "yuzu/util/theme_icon_provider.h"
+#include "yuzu/util/title_bar.h"
+#include "yuzu/util/window_decoration.h"
 
-QmlDialog::QmlDialog(QWidget* parent)
-    : QDialog{parent}, theme{new SettingsTheme{this}}, view{new QQuickWidget{this}} {
+QmlDialog::QmlDialog(QWidget* parent) : QDialog{parent}, theme{new SettingsTheme{this}} {
+    WindowChrome::PrepareWindow(this);
+    view = new QQuickWidget{this};
     view->setObjectName(QStringLiteral("qmlDialogView"));
     view->setResizeMode(QQuickWidget::SizeRootObjectToView);
     view->engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{this});
@@ -45,9 +47,11 @@ void QmlDialog::LoadQml(const QUrl& source) {
         if (size.isValid() && !size.isEmpty()) {
             const bool decorated =
                 qApp->property("eglantineWindowDecorationActive").toBool() &&
-                UISettings::values.custom_window_decoration.GetValue();
+                (WindowChrome::IsDecorated(this) || WindowChrome::CanDecorate(this));
             if (decorated) {
-                size.rheight() += qMax(30, theme->fontSize() + 18);
+                size.rwidth() += 2 * TitleBarCornerRadius;
+                size.rheight() +=
+                    TitleBarCornerRadius + qMax(30, theme->fontSize() + 18);
             }
             resize(size);
         }
