@@ -424,12 +424,20 @@ void PipelineCache::Impl::LogCounts() const {
                  "[nvn] pipeline libraries: {} fast links ({} from parts compiled already), {} "
                  "built from earlier translations, {} compiled whole; {} optimized compiles "
                  "swapped in ({} failed, {} over 50 ms, {} ms in total, background); {} program "
-                 "stages lowered at creation; {} shader sets warmed; {} modules reused",
+                 "stages lowered at creation; {} shader sets and {} compute programs warmed; {} "
+                 "modules reused",
                  stat_gpl_fast_links.load(), stat_gpl_cached_links.load(), stat_gpl_reused.load(),
                  stat_gpl_whole.load(), stat_gpl_optimized.load(),
                  stat_gpl_optimize_failed.load(), stat_gpl_optimize_slow.load(),
                  stat_gpl_optimize_ns.load() / 1'000'000, stat_prepared.load(),
-                 stat_gpl_warmed.load(), stat_gpl_modules_reused.load());
+                 stat_gpl_warmed.load(), stat_compute_warmed.load(),
+                 stat_gpl_modules_reused.load());
+        const auto parts = library_cache->LinkedParts();
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] pipeline library parts ready/compiled when a draw needed them: vertex "
+                 "input {}/{}, geometry shaders {}/{}, fragment shader {}/{}, output {}/{}",
+                 parts[0].ready, parts[0].compiled, parts[1].ready, parts[1].compiled,
+                 parts[2].ready, parts[2].compiled, parts[3].ready, parts[3].compiled);
     }
 }
 
@@ -608,6 +616,12 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
         LOG_INFO(Render_Vulkan, "[nvn] pipeline compile workers: {} (hardware threads {})", threads,
                  hw);
         async_workers.reset(new Common::ThreadWorker(threads, "NvnPipelineAsync"));
+        const s64 helpers = std::clamp<s64>(hw / 2 - static_cast<s64>(threads), 0, 4);
+        if (helpers > 0) {
+            async_helpers.reset(new Common::ThreadWorker(static_cast<size_t>(helpers),
+                                                         "NvnPipelineHelper", {},
+                                                         Common::ThreadPlacement::Background));
+        }
     }
     constexpr size_t prepare_threads = 1;
     if (options.graphics_pipeline_library || options.prefetch_graphics) {
@@ -624,6 +638,9 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
             part_workers.reset(new Common::ThreadWorker(part_threads, "NvnPipelineParts"));
             optimize_workers.reset(new Common::ThreadWorker(optimize_threads, "NvnPipelineOptimize",
                                                             {}, Common::ThreadPlacement::Background));
+            warm_worker_count = std::clamp<size_t>(std::thread::hardware_concurrency() / 6, 1, 3);
+            warm_workers.reset(new Common::ThreadWorker(warm_worker_count, "NvnPipelineWarm", {},
+                                                        Common::ThreadPlacement::Background));
             LOG_INFO(Render_Vulkan,
                      "[nvn] nvn_pipeline_library on: graphics pipelines are fast-linked from "
                      "pipeline libraries when a draw needs them (cull, depth and stencil state {}), "
@@ -653,6 +670,7 @@ PipelineCache::Impl::~Impl() {
         loader.join();
     }
     workers.reset();
+    async_helpers.reset();
     async_workers.reset();
     if (options.shader_notify != nullptr) {
         std::scoped_lock lock{async_mutex};
@@ -661,6 +679,7 @@ PipelineCache::Impl::~Impl() {
         }
     }
     part_workers.reset();
+    warm_workers.reset();
     optimize_workers.reset();
     prepare_workers.reset();
     {
@@ -758,6 +777,7 @@ PipelineCacheStats PipelineCache::Impl::Stats() const {
     stats.gpl_whole = stat_gpl_whole;
     stats.gpl_optimized = stat_gpl_optimized;
     stats.gpl_shader_sets_warmed = stat_gpl_warmed;
+    stats.compute_programs_warmed = stat_compute_warmed;
     stats.programs_prepared = stat_prepared;
     {
         std::scoped_lock lock{pipeline_mutex};
@@ -1317,6 +1337,14 @@ void PipelineCache::Impl::QueueAsync(const std::shared_ptr<PendingKey>& key,
         AsyncDone();
         throw;
     }
+    HelpAsyncBacklog();
+}
+
+void PipelineCache::Impl::HelpAsyncBacklog() {
+    if (!async_helpers || async_workers->PendingWork() <= async_worker_count) {
+        return;
+    }
+    async_helpers->QueueWork([this] { static_cast<void>(async_workers->TryRunOne()); });
 }
 
 void PipelineCache::Impl::WaitPending(const std::shared_ptr<PendingKey>& pending) {
@@ -1365,6 +1393,7 @@ void PipelineCache::Impl::PrefetchSavedRecipe(std::shared_ptr<PendingKey> pendin
         AsyncDone();
         throw;
     }
+    HelpAsyncBacklog();
 }
 
 bool PipelineCache::Impl::WaitLoaderQueued() {
@@ -2237,8 +2266,18 @@ void PipelineCache::LogComputeFallback(const ComputeRequest& request, std::strin
     impl->LogComputeFallback(request, reason);
 }
 
+void PipelineCache::PrepareCompute(const StageProgram& program,
+                                   const std::shared_ptr<const void>& owner) {
+    impl->NoteLoadedPrograms({&program, 1});
+    if (impl->warm_workers && impl->options.prefetch_graphics) {
+        std::scoped_lock lock{impl->gpl_mutex};
+        impl->program_warmup.EnqueueCompute(program, owner);
+    }
+}
+
 void PipelineCache::PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
                                    std::shared_ptr<const void> owner) {
+    impl->NoteLoadedPrograms(stages);
     impl->PrepareProgram(stages, std::move(owner));
 }
 

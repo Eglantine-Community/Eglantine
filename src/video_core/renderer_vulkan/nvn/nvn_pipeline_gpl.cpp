@@ -245,52 +245,90 @@ void PipelineCache::Impl::ObserveProgram(const GraphicsRequest& request) {
     }
 }
 
+bool PipelineCache::Impl::WarmupMustYield() const {
+    return stopping.load() ||
+           live_recipe_compiles.load() >= (std::max)(async_worker_count, size_t{1});
+}
+
 void PipelineCache::Impl::QueueProgramWarmup() {
-    if (!optimize_workers || !options.prefetch_graphics || !loader_done.load() ||
-        live_recipe_compiles.load() || stopping.load() ||
-        !AllowSpeculativeLibraryWarmup(options.title_id, device) ||
-        stat_gpl_fast_links.load(std::memory_order_relaxed) == 0) {
+    if (!warm_workers || !options.prefetch_graphics ||
+        !(loader_done.load() || loaded_recipes_done.load()) || WarmupMustYield() ||
+        !AllowSpeculativeLibraryWarmup(options.title_id, device)) {
         return;
     }
     {
         std::scoped_lock lock{gpl_mutex};
-        if (warming_program || !program_warmup.Ready()) {
+        if (warming_programs >= warm_worker_count || !program_warmup.Ready()) {
             return;
         }
-        warming_program = true;
+        ++warming_programs;
         ++gpl_outstanding;
     }
     const auto done = [this] {
         {
             std::scoped_lock lock{gpl_mutex};
-            warming_program = false;
+            --warming_programs;
             --gpl_outstanding;
         }
         gpl_cv.notify_all();
     };
     try {
-        optimize_workers->QueueWork([this, done] {
+        warm_workers->QueueWork([this, done] {
             SCOPE_EXIT { done(); };
-            if (stopping.load() || live_recipe_compiles.load() ||
-                ShaderLog::Enabled() || !Debug::Get().dump_spirv.empty()) {
+            if (ShaderLog::Enabled() || !Debug::Get().dump_spirv.empty()) {
                 return;
             }
-            try {
-                std::optional<ProgramWarmup::Work> work;
-                {
-                    std::scoped_lock lock{gpl_mutex};
-                    work = program_warmup.Next();
-                }
-                if (work) {
+            while (!WarmupMustYield()) {
+                try {
+                    std::optional<ProgramWarmup::ComputeWork> compute_work;
+                    std::optional<ProgramWarmup::Work> work;
+                    {
+                        std::scoped_lock lock{gpl_mutex};
+                        compute_work = program_warmup.NextCompute();
+                        if (!compute_work) {
+                            work = program_warmup.Next();
+                        }
+                    }
+                    if (compute_work) {
+                        WarmCompute(*compute_work);
+                        continue;
+                    }
+                    if (!work) {
+                        return;
+                    }
                     WarmProgram(*work);
+                } catch (const std::exception& e) {
+                    LOG_DEBUG(Render_Vulkan, "[nvn] skipped program warmup: {}", e.what());
                 }
-            } catch (const std::exception& e) {
-                LOG_DEBUG(Render_Vulkan, "[nvn] skipped program warmup: {}", e.what());
             }
         });
     } catch (...) {
         done();
         throw;
+    }
+}
+
+void PipelineCache::Impl::WarmCompute(const ProgramWarmup::ComputeWork& work) {
+    const ComputeKey key{.hash = work.program.hash, .try_switch_hash = TrySwitchesHash()};
+    {
+        std::scoped_lock lock{pipeline_mutex};
+        if (compute.contains(key) || pending_compute.contains(key)) {
+            return;
+        }
+    }
+    const VC::NvnEnvironmentOptions environment{};
+    TranslateInput input;
+    input.purpose = TranslateInput::Purpose::ProgramHint;
+    input.oracle = &DEFAULT_ORACLE;
+    input.environment = &environment;
+    input.programs[STAGE_COMPUTE] = &work.program;
+    TranslateOutput translated;
+    if (!Translate(input, translated) || stopping.load()) {
+        return;
+    }
+    if (AssembleCompute(translated.stages[STAGE_COMPUTE], translated.compute_layout)) {
+        ++stat_compute_warmed;
+        ++new_since_vk_write;
     }
 }
 

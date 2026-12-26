@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -46,6 +47,12 @@ public:
                                  VkPipelineCache pipeline_cache,
                                  const std::shared_ptr<const void>& shaders);
 
+    struct PartCounts {
+        u64 ready{};
+        u64 compiled{};
+    };
+    [[nodiscard]] std::array<PartCounts, 4> LinkedParts() const;
+
 private:
     struct Key {
         std::vector<u32> words;
@@ -73,6 +80,8 @@ private:
     VkPipeline FindLibrary(const Key& key);
 
     const Device& device;
+    std::array<std::atomic<u64>, 4> parts_ready{};
+    std::array<std::atomic<u64>, 4> parts_compiled{};
     std::mutex mutex;
     std::unordered_map<Key, std::shared_ptr<Library>, KeyHash> libraries;
 };

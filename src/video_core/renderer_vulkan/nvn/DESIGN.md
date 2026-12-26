@@ -2206,6 +2206,11 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     (`PrepareProgram`, `programs_prepared`): its first draw starts at translation. The translation
     itself needs the draw (textures behind the handles, targets, vertex formats), so it cannot move
     to creation.
+  - **Recorded pipelines:** the portable recording is rebuilt by the loader in the order
+    `RecipeSchedule` gives: first the entries whose programs the game has all created (the last
+    batch of created programs first, each batch in the order of first use; up to 4 at a time), then the others (up to 2). The interface warmup
+    (`QueueProgramWarmup`) runs as soon as the first group is empty; it does not wait for the
+    entries of programs that are not loaded.
   - Disk cache unchanged: shader and pipeline records as on the default path, the boot preload
     compiles them whole, the optimized compiles fill `nvn_pipelines.vkcache`. After the preload,
     `QueueWarmShaderParts`, after a live fast link has opened the warmup gate, compiles the
@@ -2583,7 +2588,15 @@ each cache exact:
 - **Core placement.** On Windows hybrid CPUs with at least six performance cores, the last
   performance core is reserved for the replay thread (`Common::ReserveReplayCore`). Threads
   that asked for performance cores move to the others, and `NvnEncode` runs on the efficiency
-  cores. `EDEN_NX2_REPLAY_CORE=0` turns it off. Other titles keep the default placement.
+  cores. `EDEN_NX2_REPLAY_CORE=0` turns it off.
+- **Pipeline backlog.** When more compiles wait than there are `NvnPipelineAsync` workers, up to
+  four background `NvnPipelineHelper` threads (half the hardware threads less the workers) take
+  jobs from the same queue (`PipelineCache::Impl::HelpAsyncBacklog`). They have no queue order of
+  their own and run nothing while the workers keep up.
+- **Shadows of split pools.** A pool imported in pieces has a mirror buffer, but its direct storage
+  writes go to the imported piece (`Pool::SplitRun`). Such a write can use a shadow too: the shadow
+  records the piece as its `home`, and is flushed there before the mirror uploads an overlapping
+  range. `EDEN_NX2_TRY_REFUSED_SHADOW=0` turns this off.
 - **Graphics pipelines.** Each draw context keeps 512 sets of four entries. The hash selects
   a set, then replay compares the programs, targets and fixed state and validates the shader
   queries. A shader generation change clears graphics and compute entries together.

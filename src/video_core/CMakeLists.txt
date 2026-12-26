@@ -323,6 +323,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_pipeline_gpl.cpp
     renderer_vulkan/nvn/nvn_program_warmup.cpp
     renderer_vulkan/nvn/nvn_program_warmup.h
+    renderer_vulkan/nvn/nvn_recipe_schedule.cpp
+    renderer_vulkan/nvn/nvn_recipe_schedule.h
     renderer_vulkan/nvn/nvn_pipeline_impl.h
     renderer_vulkan/nvn/nvn_pipeline_log.cpp
     renderer_vulkan/nvn/nvn_pipeline_state.cpp

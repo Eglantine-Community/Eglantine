@@ -367,6 +367,7 @@ struct PipelineCacheStats {
     u64 gpl_whole{};
     u64 gpl_optimized{};
     u64 gpl_shader_sets_warmed{};
+    u64 compute_programs_warmed{};
     u64 programs_prepared{};
     u64 graphics_pipelines{};
     u64 compute_pipelines{};
@@ -396,6 +397,7 @@ public:
         const std::function<void(u64)>& look_ahead = {});
     void LogComputeFallback(const ComputeRequest& request, std::string_view reason);
 
+    void PrepareCompute(const StageProgram& program, const std::shared_ptr<const void>& owner);
     void PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
                         std::shared_ptr<const void> owner);
     void OnPresent();

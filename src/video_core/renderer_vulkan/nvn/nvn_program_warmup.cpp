@@ -66,6 +66,8 @@ void ProgramWarmup::Observe(const GraphicsRequest& request) {
         return;
     }
     const auto signature = Describe(vertex, fragment);
+    profiles_grew |= !by_location.contains(Locations(signature.vertex)) ||
+                     !by_fragment.contains(signature.fragment);
     Record(by_vertex[signature.vertex], request);
     Record(by_location[Locations(signature.vertex)], request);
     Record(by_fragment[signature.fragment], request);
@@ -112,7 +114,32 @@ void ProgramWarmup::Enqueue(const Stages& stages, const std::shared_ptr<const vo
     pending.push_back({vertex, fragment, owner});
 }
 
+void ProgramWarmup::EnqueueCompute(const StageProgram& program,
+                                   const std::shared_ptr<const void>& owner) {
+    if (!owner || !program.hash || !program.control || !program.code ||
+        attempted_compute.size() >= MAX_ATTEMPTS || !attempted_compute.insert(program.hash).second) {
+        return;
+    }
+    pending_compute.push_back({program, owner});
+}
+
+std::optional<ProgramWarmup::ComputeWork> ProgramWarmup::NextCompute() {
+    while (!pending_compute.empty()) {
+        const auto candidate = std::move(pending_compute.front());
+        pending_compute.pop_front();
+        if (auto owner = candidate.owner.lock()) {
+            return ComputeWork{candidate.program, std::move(owner)};
+        }
+        attempted_compute.erase(candidate.program.hash);
+    }
+    return {};
+}
+
 std::optional<ProgramWarmup::Work> ProgramWarmup::Next() {
+    if (pending.empty() && profiles_grew) {
+        pending.swap(unmatched);
+        profiles_grew = false;
+    }
     for (size_t i = 0; i < SCAN_LIMIT && !pending.empty(); ++i) {
         auto candidate = std::move(pending.back());
         pending.pop_back();
@@ -130,9 +157,14 @@ std::optional<ProgramWarmup::Work> ProgramWarmup::Next() {
             attempted.insert(program);
             if (attempted.size() == MAX_ATTEMPTS) {
                 pending.clear();
+                unmatched.clear();
             }
             return Work{vertex, fragment, std::move(owner), *recipe};
         }
+        if (unmatched.size() == MAX_CANDIDATES) {
+            unmatched.pop_back();
+        }
+        unmatched.push_front(std::move(candidate));
     }
     return {};
 }

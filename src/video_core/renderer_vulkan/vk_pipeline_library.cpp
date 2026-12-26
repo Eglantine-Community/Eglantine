@@ -530,11 +530,17 @@ bool GraphicsPipelineLibraryCache::PrepareParts(
         if (cached_parts_only || part_workers || all_cached) {
             handles[index] = FindLibrary(parts[index].key);
             if (handles[index] != VK_NULL_HANDLE) {
+                if (all_cached) {
+                    parts_ready[index].fetch_add(1, std::memory_order_relaxed);
+                }
                 continue;
             }
             if (cached_parts_only) {
                 return false;
             }
+        }
+        if (all_cached) {
+            parts_compiled[index].fetch_add(1, std::memory_order_relaxed);
         }
         missing.push_back(index);
     }
@@ -553,6 +559,16 @@ bool GraphicsPipelineLibraryCache::PrepareParts(
         }
     }
     return true;
+}
+
+std::array<GraphicsPipelineLibraryCache::PartCounts, 4>
+GraphicsPipelineLibraryCache::LinkedParts() const {
+    std::array<PartCounts, 4> counts{};
+    for (size_t index = 0; index < counts.size(); ++index) {
+        counts[index] = {parts_ready[index].load(std::memory_order_relaxed),
+                         parts_compiled[index].load(std::memory_order_relaxed)};
+    }
+    return counts;
 }
 
 bool GraphicsPipelineLibraryCache::WarmParts(const VkGraphicsPipelineCreateInfo& ci,

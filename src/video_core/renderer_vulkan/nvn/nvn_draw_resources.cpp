@@ -22,6 +22,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sampler_aniso.h"
 #include "video_core/sampler_overrides.h"
+#include "video_core/upscaler.h"
 
 VideoCommon::NvnCacheTransition VideoCommon::ClearShaderCachesForNvn(
     const std::filesystem::path& title_dir, bool mario_kart_world) {
@@ -418,6 +419,15 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
         ParsedComputeControl parsed;
         parsed.clear_grass_counter = VC::IsMkwGrassCull(desc.code[STAGE_COMPUTE]);
         parsed.control = VC::ParseControl(desc.control[STAGE_COMPUTE], parsed.error);
+        if (!shader_refresh && cache_instance && hashes[STAGE_COMPUTE] != 0 && parsed.control &&
+            parsed.control->has_compute_counts) {
+            const auto& code = desc.code[STAGE_COMPUTE];
+            const size_t bytes = (std::min<size_t>)(code.size(), parsed.control->inst_bytes);
+            if (!VideoCore::Upscaler::CodeUsesTensorMath({code.data(), bytes})) {
+                cache_instance->PrepareCompute(
+                    {hashes[STAGE_COMPUTE], &desc.control[STAGE_COMPUTE], &code}, program);
+            }
+        }
         compute_controls[desc.serial] = std::move(parsed);
     }
 }

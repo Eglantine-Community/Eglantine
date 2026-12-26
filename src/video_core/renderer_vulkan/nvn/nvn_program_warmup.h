@@ -33,12 +33,20 @@ public:
         Recipe recipe;
     };
 
+    struct ComputeWork {
+        StageProgram program;
+        std::shared_ptr<const void> owner;
+    };
+
     void Observe(const GraphicsRequest& request);
     void Enqueue(const Stages& stages, const std::shared_ptr<const void>& owner);
+    void EnqueueCompute(const StageProgram& program, const std::shared_ptr<const void>& owner);
     [[nodiscard]] std::optional<Work> Next();
+    [[nodiscard]] std::optional<ComputeWork> NextCompute();
 
     [[nodiscard]] bool Ready() const {
-        return !pending.empty() && !by_vertex.empty();
+        return !pending_compute.empty() ||
+               (!by_vertex.empty() && (!pending.empty() || (profiles_grew && !unmatched.empty())));
     }
 
 private:
@@ -88,6 +96,15 @@ private:
     std::set<Program> observed;
     std::set<Program> attempted;
     std::deque<Candidate> pending;
+    std::deque<Candidate> unmatched;
+    bool profiles_grew{};
+
+    struct ComputeCandidate {
+        StageProgram program;
+        std::weak_ptr<const void> owner;
+    };
+    std::set<u64> attempted_compute;
+    std::deque<ComputeCandidate> pending_compute;
 };
 
 }

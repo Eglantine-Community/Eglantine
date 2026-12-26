@@ -468,6 +468,8 @@ struct PipelineCache::Impl {
     void DeferOptimize(std::shared_ptr<GraphicsPipeline> pipeline, std::shared_ptr<ShaderSet> set,
                        const GraphicsFixedState& state, const RenderPassKey& targets);
     void ObserveProgram(const GraphicsRequest& request);
+    [[nodiscard]] bool WarmupMustYield() const;
+    void WarmCompute(const ProgramWarmup::ComputeWork& work);
     void QueueProgramWarmup();
     void WarmProgram(const ProgramWarmup::Work& work);
     void NoteGraphicsUsed(GraphicsPipeline& pipeline);
@@ -559,6 +561,9 @@ struct PipelineCache::Impl {
     void BuildObserved(const Key& key, const Discovery::Inputs& observation);
     std::condition_variable_any portable_cv;
     size_t portable_pending{};
+    void NoteLoadedPrograms(std::span<const StageProgram> stages);
+    std::vector<u64> loaded_programs;
+    std::atomic<bool> loaded_recipes_done{};
     Discovery::RotatingWriter discovery_primary;
     Discovery::RotatingWriter discovery_appender{Discovery::MAX_RECORDS / 2,
                                                 Discovery::MAX_FILE_BYTES / 2};
@@ -718,6 +723,8 @@ struct PipelineCache::Impl {
     std::unordered_set<ComputeKey, ComputeKeyHash> logged_rejected_compute;
     std::vector<std::pair<u64, std::string>> logged_fallbacks;
     std::unique_ptr<Common::ThreadWorker> async_workers;
+    std::unique_ptr<Common::ThreadWorker> async_helpers;
+    void HelpAsyncBacklog();
     std::mutex async_mutex;
     std::condition_variable async_cv;
     u64 async_outstanding{};
@@ -743,6 +750,7 @@ struct PipelineCache::Impl {
     std::atomic<u64> stat_gpl_whole{};
     std::atomic<u64> stat_gpl_optimized{};
     std::atomic<u64> stat_gpl_warmed{};
+    std::atomic<u64> stat_compute_warmed{};
     std::atomic<u64> stat_gpl_optimize_failed{};
     std::atomic<u64> stat_gpl_optimize_ns{};
     std::atomic<u64> stat_gpl_optimize_slow{};
@@ -757,11 +765,13 @@ struct PipelineCache::Impl {
     std::mutex gpl_mutex;
     std::condition_variable gpl_cv;
     ProgramWarmup program_warmup;
-    bool warming_program{};
+    size_t warming_programs{};
     u64 gpl_outstanding{};
     std::unordered_map<const GraphicsPipeline*, DeferredOptimize> deferred_optimizes;
     std::unique_ptr<Common::ThreadWorker> part_workers;
     std::unique_ptr<Common::ThreadWorker> optimize_workers;
+    std::unique_ptr<Common::ThreadWorker> warm_workers;
+    size_t warm_worker_count{};
     std::unique_ptr<Common::ThreadWorker> prepare_workers;
 
     std::jthread loader;

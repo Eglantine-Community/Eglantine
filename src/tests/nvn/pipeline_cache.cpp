@@ -46,6 +46,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_discovery_writer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 #include "video_core/renderer_vulkan/nvn/nvn_program_warmup.h"
+#include "video_core/renderer_vulkan/nvn/nvn_recipe_schedule.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
@@ -4063,6 +4064,96 @@ TEST_CASE("NVN program hints distinguish fragment passes and retain the matching
     CHECK(work->recipe.targets == pass.targets);
     CHECK(work->recipe.state.vertex_types == mesh.state.vertex_types);
     CHECK_FALSE(warmup.Next());
+}
+
+TEST_CASE("NVN program hints wait for a matching pipeline to be seen",
+          "[nvn][nvn-shader-parts][pipeline-lookahead]") {
+    Vulkan::Nvn::Detail::ProgramWarmup warmup;
+    const auto program = std::make_shared<std::array<TestProgram, 2>>(
+        std::array<TestProgram, 2>{MakeAddProgram(0, 2), MakeTexturedFragment()});
+    const auto upcoming = MakeGraphicsRequest((*program)[0], (*program)[1], nullptr);
+    warmup.Enqueue(upcoming.stages, program);
+    CHECK_FALSE(warmup.Ready());
+    CHECK_FALSE(warmup.Next());
+
+    const auto seen_vertex = MakeAddProgram(0, 3);
+    auto seen = MakeGraphicsRequest(seen_vertex, (*program)[1], nullptr);
+    seen.targets.color[0] = VK_FORMAT_R16G16B16A16_SFLOAT;
+    warmup.Observe(seen);
+    REQUIRE(warmup.Ready());
+    const auto work = warmup.Next();
+    REQUIRE(work);
+    CHECK(work->vertex.hash == (*program)[0].hash);
+    CHECK(work->recipe.targets == seen.targets);
+    CHECK_FALSE(warmup.Next());
+    CHECK_FALSE(warmup.Ready());
+}
+
+TEST_CASE("NVN compute hints are handed out once while their program lives",
+          "[nvn][nvn-shader-parts][pipeline-lookahead]") {
+    Vulkan::Nvn::Detail::ProgramWarmup warmup;
+    auto program = std::make_shared<TestProgram>(MakeTexturedFragment());
+    const auto view = program->View();
+    warmup.EnqueueCompute(view, program);
+    warmup.EnqueueCompute(view, program);
+    REQUIRE(warmup.Ready());
+    const auto work = warmup.NextCompute();
+    REQUIRE(work);
+    CHECK(work->program.hash == program->hash);
+    CHECK_FALSE(warmup.NextCompute());
+
+    Vulkan::Nvn::Detail::ProgramWarmup released;
+    released.EnqueueCompute(view, std::make_shared<int>(0));
+    CHECK_FALSE(released.NextCompute());
+}
+
+TEST_CASE("Recorded pipelines of the programs a game has loaded are prepared first",
+          "[nvn][pipeline-lookahead]") {
+    using Vulkan::Nvn::Detail::RecipeSchedule;
+    constexpr size_t COUNT = 100;
+    std::vector<RecipeSchedule::Hashes> recipes(COUNT);
+    for (size_t index = 0; index < COUNT; ++index) {
+        recipes[index][Vulkan::Nvn::STAGE_VERTEX] = 1000 + index / 2;
+        recipes[index][Vulkan::Nvn::STAGE_FRAGMENT] = 2000 + index;
+    }
+    RecipeSchedule schedule{recipes};
+    CHECK(schedule.LoadedDone());
+
+    schedule.OnProgramLoaded(1030, 0);
+    CHECK(schedule.LoadedDone());
+    schedule.OnProgramLoaded(2061, 0);
+    CHECK_FALSE(schedule.LoadedDone());
+    const auto urgent = schedule.Next();
+    REQUIRE(urgent);
+    CHECK(urgent->index == 61);
+    CHECK(urgent->loaded);
+    CHECK(schedule.LoadedDone());
+
+    const auto other = schedule.Next();
+    REQUIRE(other);
+    CHECK(other->index == 0);
+    CHECK_FALSE(other->loaded);
+    schedule.OnProgramLoaded(1000, 0);
+    schedule.OnProgramLoaded(2000, 0);
+    schedule.OnProgramLoaded(2061, 0);
+    CHECK(schedule.LoadedDone());
+
+    std::set<size_t> seen{61, 0};
+    for (const u64 hash : {1005, 2011, 2010, 1020, 2041, 2040}) {
+        schedule.OnProgramLoaded(hash, hash % 1000 < 20 ? 1 : 2);
+    }
+    for (const size_t index : {40, 41, 10, 11}) {
+        const auto pick = schedule.Next();
+        REQUIRE(pick);
+        CHECK(pick->loaded);
+        CHECK(pick->index == index);
+        seen.insert(index);
+    }
+    while (const auto pick = schedule.Next()) {
+        CHECK_FALSE(pick->loaded);
+        CHECK(seen.insert(pick->index).second);
+    }
+    CHECK(seen.size() == COUNT);
 }
 
 TEST_CASE("GPL: an interface hint warms reusable stages without bypassing live validation",
