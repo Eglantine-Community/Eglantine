@@ -2090,7 +2090,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     constexpr VkImageUsageFlags TARGET_USAGE =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     constexpr u64 PRESSURE_KEEP_PRESENTS = 4;
-    const u64 keep_gpu_presents = limited_amd_vram && plan.pressure ? 16 : 60;
+    const u64 keep_gpu_presents = plan.SupersededTargetIdle();
     const bool can_demote = at_present && (trim_for_budget || plan.pressure);
     const u64 done_seq = completed_seq.load(std::memory_order_acquire);
     struct Candidate {

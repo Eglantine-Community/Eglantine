@@ -39,6 +39,11 @@ struct StorageTrimPlan {
     static constexpr u64 MIN_IDLE = 16;
     static constexpr u64 PRESSURE_IDLE = 60;
     static constexpr u64 BUDGET_IDLE = 180;
+    static constexpr u64 HARD_TARGET_IDLE = 4;
+
+    [[nodiscard]] constexpr u64 SupersededTargetIdle() const {
+        return hard ? HARD_TARGET_IDLE : pressure ? MIN_IDLE : PRESSURE_IDLE;
+    }
 
     [[nodiscard]] constexpr bool DeferRebuiltTarget(u64 now, u64 demoted, u64 idle) const {
         return !hard && demoted <= now && now - demoted < BUDGET_IDLE * 4 &&

@@ -239,13 +239,16 @@ TEST_CASE("NVN storage trim bounds the working set without flushing it on hard p
     CHECK(hard.GuestImageTarget(90, false, false) == hard.working_set_target);
     CHECK(hard.GuestImageTarget(90, true, true) == hard.working_set_target);
     CHECK(hard.GuestImageTarget(200, false, true) == hard.target);
+    CHECK(hard.SupersededTargetIdle() == 4);
     const auto soft = plan(3000_MiB, 9_GiB);
     CHECK(soft.GuestImageTarget(30, true, false) > 3000_MiB);
     CHECK(soft.GuestImageTarget(90, true, false) == soft.target);
     CHECK(soft.GuestImageTarget(90, false, false) > 3000_MiB);
+    CHECK(soft.SupersededTargetIdle() == 16);
     const auto ordinary = plan(4200_MiB, 5_GiB);
     CHECK(ordinary.GuestImageTarget(90, true, false) > 4200_MiB);
     CHECK(ordinary.GuestImageTarget(180, true, false) == ordinary.budget_target);
+    CHECK(ordinary.SupersededTargetIdle() == 60);
     const auto small = PlanStorageTrim(600_MiB, 512_MiB, 1_GiB,
                                        Nvn::MeasureStoragePressure(1_GiB, 2_GiB, 0));
     CHECK(small.working_set_target <= small.budget_target);

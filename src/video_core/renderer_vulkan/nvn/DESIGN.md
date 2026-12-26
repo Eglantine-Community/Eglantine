@@ -763,7 +763,11 @@ budget**: when the device's usage plus the allocator's empty block space is over
 VK_EXT_memory_budget budget (the heartbeat's `device(usage/budget/slack)_MB`), the pass drops the
 same kinds as over the cache budget (superseded, then guest bytes, oldest first) by the excess and
 1/32 of the device budget, sparing storages used in the last 4 presents (the transient targets a
-game re-creates every frame). GPU-written storages that are not superseded stay in every case:
+game re-creates every frame). A superseded target that a texture still names is released once it
+has been idle for 60 presents, 16 under device pressure and 4 when usage is over the budget
+(`StorageTrimPlan::SupersededTargetIdle`): its texels are dead, and a game that steps its
+resolution leaves a whole set behind at each step. GPU-written storages that are not superseded
+stay in every case:
 the replay never writes GPU texels to guest memory, so nothing could rebuild them, and a texture
 re-created over the same bytes in the same shape gets them back. `EDEN_NX2_NVN_STORAGE_BUDGET_MIB`
 replaces the 6144 MiB budget.
