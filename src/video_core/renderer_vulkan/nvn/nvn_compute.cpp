@@ -238,7 +238,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                 host->HostNoteTouched(height->storage);
                 host->HostEnsureContents(*height->storage, false, "GrassHeight");
             }
-            const bool intact = height->storage->sparse && height->storage->sparse->HoldsGpuContents();
+            const auto holdings = height->storage->sparse
+                                      ? height->storage->sparse->HeldGpuContents()
+                                      : SparseBacking::GpuHoldings{};
+            const bool intact = holdings.Usable();
             const bool substitute = !intact && resources.mkw_ground_id != 0 &&
                                     is_height_map(ground, 18) &&
                                     ground->serial == resources.mkw_ground_serial;
@@ -247,16 +250,16 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             }
             constexpr u32 MAX_LINES = 200;
             const size_t pass = near_blades ? 2 : scatter ? 1 : 0;
-            const u8 source = intact ? u8{1} : substitute ? u8{2} : u8{3};
+            const u8 source = holdings.All() ? u8{1} : intact ? u8{4} : substitute ? u8{2} : u8{3};
             if (std::exchange(resources.mkw_grass_source[pass], source) != source &&
                 resources.mkw_grass_source_lines < MAX_LINES) {
                 ++resources.mkw_grass_source_lines;
                 LOG_INFO(Render_Vulkan,
-                         "[nvn] MKW grass {} using {} (R16 height map {}, {} units without memory) "
+                         "[nvn] MKW grass {} using {} (R16 height map {} of {} tiles, {} units without memory) "
                          "at present {}",
                          near_blades ? "near blades" : scatter ? "scatter" : "cull",
                          substitute ? "RG16 ground channel" : "R16 height map",
-                         intact ? "intact" : "incomplete",
+                         holdings.held, holdings.mapped,
                          height->storage->sparse ? height->storage->sparse->StarvedUnits() : 0,
                          impl.stats.presents.load(std::memory_order_relaxed));
             }

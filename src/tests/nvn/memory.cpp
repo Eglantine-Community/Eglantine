@@ -5699,8 +5699,10 @@ TEST_CASE("SparsePagePool keeps GPU-written pages until their guest memory chang
     SECTION("a write to the guest memory drops it") {
         pool.DropParked(key.source + PAGE, PAGE);
         CHECK(pool.ParkedBytes() == PAGE);
+        CHECK(pool.LastLoss(key.source) == Nvn::GpuContentLoss::None);
         pool.DropParked(key.source + PAGE - 1, 1);
         CHECK(pool.ParkedBytes() == 0);
+        CHECK(pool.LastLoss(key.source) == Nvn::GpuContentLoss::GuestWrite);
         const u32 map = pool.AcquireShared(key, ~0u, 2, reused);
         CHECK_FALSE(reused);
         pool.Free(map);

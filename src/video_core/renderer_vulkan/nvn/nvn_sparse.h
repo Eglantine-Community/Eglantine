@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -56,6 +57,17 @@ struct SparseGuestSnapshot {
     [[nodiscard]] bool TrackedWrite(const Pool& pool) const;
 };
 
+enum class GpuContentLoss : u8 {
+    None,
+    GuestWrite,
+    PoolGone,
+    Budget,
+    Superseded,
+    Stale,
+};
+
+[[nodiscard]] std::string_view GpuContentLossName(GpuContentLoss loss) noexcept;
+
 class SparsePagePool {
 public:
     static constexpr u32 NoPage = ~0u;
@@ -76,7 +88,8 @@ public:
     void MarkSharedStale(u32 page);
     void ClearSharedStale(u32 page);
     void NoteGpuWrite(u32 page);
-    void DropParked(u64 address, u64 size);
+    void DropParked(u64 address, u64 size, GpuContentLoss cause = GpuContentLoss::GuestWrite);
+    [[nodiscard]] GpuContentLoss LastLoss(u64 source) const;
     [[nodiscard]] bool HoldGpuContents(std::span<const u32> pages) const;
     [[nodiscard]] u64 GpuContentLosses() const noexcept {
         return gpu_content_losses_.load(std::memory_order_acquire);
@@ -138,6 +151,7 @@ private:
     std::vector<u8> stale_;
     std::vector<u8> gpu_written_;
     std::multimap<u64, u32> parked_;
+    std::unordered_map<u64, GpuContentLoss> losses_;
     std::atomic<u64> gpu_content_losses_{0};
     std::unordered_map<SparseAliasKey, u32, SparseAliasKeyHash> by_key_;
     std::unordered_map<u32, SparseAliasKey> key_of_;
@@ -202,7 +216,18 @@ public:
     }
     void ContentChanged(u64 begin, u64 end);
     void NoteGpuWrite(std::optional<u32> level);
-    [[nodiscard]] bool HoldsGpuContents() const;
+    struct GpuHoldings {
+        u32 mapped{};
+        u32 held{};
+
+        [[nodiscard]] bool All() const noexcept {
+            return mapped != 0 && held == mapped;
+        }
+        [[nodiscard]] bool Usable() const noexcept {
+            return mapped != 0 && mapped - held <= mapped / 8;
+        }
+    };
+    [[nodiscard]] GpuHoldings HeldGpuContents() const;
     [[nodiscard]] static bool MappedTilesBound(std::span<const u8> flags);
     void MarkAllDirty();
 

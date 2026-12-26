@@ -442,6 +442,17 @@ TEST_CASE("nvn sparse: a mapped tile without memory is reported", "[nvn][sparse]
     CHECK_FALSE(Backing::MappedTilesBound(incomplete));
 }
 
+TEST_CASE("nvn sparse: a few lost tiles leave a map usable", "[nvn][sparse]") {
+    using Holdings = Nvn::SparseBacking::GpuHoldings;
+    CHECK_FALSE(Holdings{}.Usable());
+    CHECK_FALSE(Holdings{}.All());
+    CHECK(Holdings{.mapped = 208, .held = 208}.All());
+    CHECK(Holdings{.mapped = 208, .held = 200}.Usable());
+    CHECK_FALSE(Holdings{.mapped = 208, .held = 200}.All());
+    CHECK_FALSE(Holdings{.mapped = 208, .held = 181}.Usable());
+    CHECK_FALSE(Holdings{.mapped = 208, .held = 0}.Usable());
+}
+
 TEST_CASE("nvn sparse: CPU writes mark only the mapped tiles they touch", "[nvn][sparse]") {
     Nvn::Storage s = MakeSparse(NVN_FORMAT_R8, 1024, 512, 1);
     auto layout = Nvn::BuildSparseLayout(s);

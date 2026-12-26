@@ -1383,6 +1383,7 @@ struct Context::Impl {
     [[nodiscard]] std::unordered_map<const Storage*, VC::TextureHolder> StorageHolders() const;
     void NoteTextureHoldersNow(VC::TextureHolderReport& report);
     std::shared_ptr<SparsePagePool> sparse_pages;
+    u32 mkw_height_refill_lines{};
     std::set<u64> sparse_virtual_pools;
     struct SparseUser {
         u64 serial;

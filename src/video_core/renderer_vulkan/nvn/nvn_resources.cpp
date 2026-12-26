@@ -1423,7 +1423,7 @@ void Context::Impl::DestroyNow(u64 serial) {
                 draw->ForgetGpuWrites(pool->address, pool->size);
             }
             if (sparse_pages) {
-                sparse_pages->DropParked(pool->address, pool->size);
+                sparse_pages->DropParked(pool->address, pool->size, GpuContentLoss::PoolGone);
             }
         }
         {
