@@ -954,6 +954,18 @@ static void FoldZeroExtendXToLong(IR::Inst& inst) {
     inst.ReplaceUsesWith(IR::Value{value});
 }
 
+static void FoldLowElement(IR::Inst& inst, bool is_32_bit) {
+    const auto source = inst.GetArg(0);
+    if (inst.GetArg(1).GetU8() != 0 || source.IsImmediate()) {
+        return;
+    }
+    const auto* const extend = source.GetInst();
+    const auto wanted = is_32_bit ? Op::ZeroExtendWordToQuad : Op::ZeroExtendLongToQuad;
+    if (extend->GetOpcode() == wanted) {
+        inst.ReplaceUsesWith(extend->GetArg(0));
+    }
+}
+
 static void ConstantPropagation(IR::Block& block) {
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
@@ -1118,6 +1130,10 @@ static void ConstantPropagation(IR::Block& block) {
         case Op::ZeroExtendHalfToLong:
         case Op::ZeroExtendWordToLong:
             FoldZeroExtendXToLong(inst);
+            break;
+        case Op::VectorGetElement32:
+        case Op::VectorGetElement64:
+            FoldLowElement(inst, opcode == Op::VectorGetElement32);
             break;
         case Op::ByteReverseWord:
         case Op::ByteReverseHalf:
