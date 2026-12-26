@@ -1491,6 +1491,13 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.depth_clip_enable, features.depth_clip_enable,
                                        VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
 
+    if (const char* const value = std::getenv("EDEN_NX2_NV_GEOMETRY_PASSTHROUGH");
+        value != nullptr && std::string_view{value} == "0") {
+        RemoveExtension(extensions.geometry_shader_passthrough,
+                        VK_NV_GEOMETRY_SHADER_PASSTHROUGH_EXTENSION_NAME);
+        RemoveExtension(extensions.viewport_array2, VK_NV_VIEWPORT_ARRAY2_EXTENSION_NAME);
+    }
+
     extensions.descriptor_buffer = features.descriptor_buffer.descriptorBuffer &&
                                    std::getenv("EDEN_NX2_NO_DESCRIPTOR_BUFFER") == nullptr;
     RemoveExtensionFeatureIfUnsuitable(extensions.descriptor_buffer, features.descriptor_buffer,

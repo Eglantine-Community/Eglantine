@@ -2424,6 +2424,12 @@ texture/buffer a draw bound, by reason.
   STORAGE usage for formats without storage support. Not ours: StencilExportEXT capability
   without the extension, shader_quad_control without maximal reconvergence (device setup), and a
   geometry shader whose inputs exceed maxGeometryInputComponents.
+- Geometry outputs: without `VK_NV_geometry_shader_passthrough` a passthrough shader is lowered to a plain
+  geometry stage that copied all 32 generics, 133 components with position and viewport index where most
+  devices allow 128. `DropUnreadGeometryOutputs` keeps the generics the fragment stage reads (their mask is
+  part of the stage key) and a stage still over the limits is rejected. `EDEN_NX2_NV_GEOMETRY_PASSTHROUGH=0`
+  runs the lowered form on NVIDIA. The vertex stage already converts depth for a passthrough shader, so the
+  lowered geometry stage must not convert it again.
 
 ## Black terrain root cause (cave, DK gsys terrain) and more diagnostics
 

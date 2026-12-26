@@ -55,6 +55,7 @@ add_executable(tests
     core/system_test_context.h
     video_core/ampere_logged_numeric.cpp
     video_core/pipeline_optimization.cpp
+    video_core/geometry_outputs.cpp
     video_core/spirv_screen_linear.cpp
     video_core/depth_clamp_clip.cpp
     video_core/spirv_nan_safe_min_max.cpp

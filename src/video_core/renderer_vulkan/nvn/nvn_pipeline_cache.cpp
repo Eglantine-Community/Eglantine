@@ -128,6 +128,7 @@ namespace {
 using Shader::Backend::SPIRV::EmitError;
 using Shader::Backend::SPIRV::TryEmitSPIRV;
 using Shader::Maxwell::ConvertLegacyToGeneric;
+using Shader::Maxwell::DropUnreadGeometryOutputs;
 
 u32 GeometryInputComponents(const Shader::IR::Program& program,
                             const Shader::RuntimeInfo& runtime_info) {
@@ -140,6 +141,20 @@ u32 GeometryInputComponents(const Shader::IR::Program& program,
         }
     }
     return locations * 4 + (loads.AnyComponent(Shader::IR::Attribute::PositionX) ? 4u : 0u);
+}
+
+u32 GeometryOutputComponents(const Shader::IR::Program& program) {
+    const Shader::VaryingState& stores{program.info.stores};
+    u32 components = 0;
+    for (u32 index = 0; index < Shader::IR::NUM_GENERICS; ++index) {
+        components += stores.Generic(index) ? 4u : 0u;
+    }
+    components += stores.AnyComponent(Shader::IR::Attribute::PositionX) ? 4u : 0u;
+    components += stores[Shader::IR::Attribute::Layer] ? 1u : 0u;
+    components += stores[Shader::IR::Attribute::ViewportIndex] ? 1u : 0u;
+    components += stores[Shader::IR::Attribute::PointSize] ? 1u : 0u;
+    components += stores.ClipDistances() ? 8u : 0u;
+    return components;
 }
 
 class ByteBuffer {
@@ -895,7 +910,7 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
         if (program.output_topology == Shader::OutputTopology::PointList) {
             info.fixed_state_point_size = point_size;
         }
-        info.convert_depth_mode = convert_depth;
+        info.convert_depth_mode = convert_depth && !program.is_geometry_passthrough;
         break;
     case STAGE_MESH:
         if (program.mesh.topology == 0) {
@@ -1077,7 +1092,20 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         const Shader::RuntimeInfo runtime_info =
             MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry, tessellation,
                             !is_compute && in.programs[STAGE_TASK] != nullptr);
-        const auto runtime = RuntimeKey(stage, runtime_info, bindings, in.extra_key, mesh_registers);
+        auto runtime = RuntimeKey(stage, runtime_info, bindings, in.extra_key, mesh_registers);
+        const bool emits_vertices =
+            stage == STAGE_GEOMETRY && !(program.is_geometry_passthrough &&
+                                         device.IsNvGeometryShaderPassthroughSupported());
+        if (emits_vertices) {
+            DropUnreadGeometryOutputs(program, in.programs[STAGE_FRAGMENT] != nullptr
+                                                   ? &programs[STAGE_FRAGMENT]
+                                                   : nullptr);
+            u32 kept = 0;
+            for (u32 index = 0; index < Shader::IR::NUM_GENERICS; ++index) {
+                kept |= program.info.stores.Generic(index) ? 1u << index : 0u;
+            }
+            runtime.Add(kept);
+        }
         if (reuse) {
             std::shared_ptr<const CachedStage> cached;
             {
@@ -1170,6 +1198,20 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
                 reject(source.hash, stage, "limits",
                        fmt::format("geometry stage exceeds maxGeometryInputComponents ({} > {})",
                                    components, limit));
+                return false;
+            }
+        }
+        if (emits_vertices) {
+            const auto& limits = device.GetPhysical().GetProperties().limits;
+            const u32 components = GeometryOutputComponents(program);
+            const u32 total = components * program.output_vertices;
+            if (components > limits.maxGeometryOutputComponents ||
+                total > limits.maxGeometryTotalOutputComponents) {
+                reject(source.hash, stage, "limits",
+                       fmt::format("geometry stage writes {} components per vertex, {} in total "
+                                   "(limits {} and {})",
+                                   components, total, limits.maxGeometryOutputComponents,
+                                   limits.maxGeometryTotalOutputComponents));
                 return false;
             }
         }
