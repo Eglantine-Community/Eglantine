@@ -1171,6 +1171,7 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
     submission.sampler_pool_snapshot = sampler_table.Snapshot();
     const u64 seq = ++next_seq;
     submission.seq = seq;
+    submission.completed_seq = completed_seq.load(std::memory_order_acquire);
     submission.queue = queue.index;
 
     Pending completion{seq, {}};
@@ -2689,8 +2690,34 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
     if (!event) {
         return;
     }
+    static const bool timeline = std::getenv("EDEN_NX2_NVN_TIMELINE") != nullptr;
+    using Clock = std::chrono::steady_clock;
+    std::array<Clock::time_point, 5> times{};
+    const auto mark = [&](size_t index) {
+        if (timeline) {
+            times[index] = Clock::now();
+        }
+    };
+    SCOPE_EXIT {
+        if (timeline) {
+            mark(4);
+            const auto us = [&](size_t index) {
+                return std::chrono::duration<double, std::micro>(times[index + 1] - times[index])
+                    .count();
+            };
+            LOG_INFO(HW_GPU,
+                     "[nvn] tl {} signal_cost 0 value={} event_lock={:.0f} write={:.0f} "
+                     "sink_lock={:.0f} notify={:.0f}",
+                     std::chrono::duration_cast<std::chrono::microseconds>(
+                         times[0].time_since_epoch())
+                         .count(),
+                     value, us(0), us(1), us(2), us(3));
+        }
+    };
+    mark(0);
     {
         std::lock_guard event_lock{impl->event_mutex};
+        mark(1);
         u32 written = value;
         if (mode == 1) {
             u32 current = 0;
@@ -2700,7 +2727,9 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
         }
         impl->GuestWrite(event->address, &written, sizeof(written));
     }
+    mark(2);
     std::lock_guard lock{impl->sink_mutex};
+    mark(3);
     impl->sink.NotifyEventCpu(event->address,
                               mode == 1 ? EventCpuChange::Add : EventCpuChange::Write, value);
 }

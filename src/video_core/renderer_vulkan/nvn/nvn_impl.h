@@ -59,6 +59,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_frame_gen.h"
 #include "video_core/renderer_vulkan/nvn/nvn_host_import.h"
 #include "video_core/renderer_vulkan/nvn/nvn_movie_network.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pending_write_index.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_present_chain.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
@@ -987,6 +988,7 @@ struct Context::Impl {
         std::atomic<u64> raw_global_ranges_dropped{};
         std::atomic<u64> raw_global_rebuilds{};
         std::atomic<u64> mesh_task_draws{};
+        std::atomic<u64> draw_records{};
     } stats;
 
     std::mutex state_mutex;
@@ -1197,8 +1199,11 @@ struct Context::Impl {
     size_t pending_inline{};
     u64 pending_pruned_done{~u64{0}};
     bool pending_prune_due{false};
-    std::unordered_map<u64, std::vector<u32>> pending_blocks;
-    std::vector<u32> pending_wide;
+    PendingWriteIndex pending_index;
+    SmallPendingWrites pending_small;
+    u64 pending_inline_begin{};
+    u64 pending_inline_end{};
+    void DropPendingInlineBytes(u64 begin, u64 end);
     bool noting_inline_pool_write{false};
     void IndexPendingPoolWrite(u32 index, bool add);
     void PushPendingPoolWrite(PendingPoolWrite&& write);
@@ -1457,6 +1462,7 @@ struct Context::Impl {
     void MirrorInvalidateAll();
     void ReleaseVramMirror(Pool& pool);
     std::vector<Pool*> vram_mirrored;
+    std::vector<Pool*> vram_storage_mirrored;
     struct PrefetchMirrorGroup {
         MirrorPrefetchMask pending;
         std::array<Pool*, MirrorPrefetchMask::Capacity> pools{};

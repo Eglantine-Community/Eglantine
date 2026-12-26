@@ -1240,6 +1240,13 @@ condition without the CPU seeing the completion.
     one; a reset right after a reset is no event. With 256 events OoT's main view (a query, report
     and reset around ~700 draws) ended its pass ~8 times for a full batch (`render_pass_break:
     ResetCounter`, ~15 per gameplay frame).
+  - Each report is a 16-byte GPU write, noted for uniform reads, the pending host write-back and the
+    uniform snapshots (`Recorder::NotePoolWrite`). The addresses of one pass are scattered, so no
+    range can be merged. `DrawContext::written_words` (`WrittenWords`) skips a write whose words are
+    already in the interval map; `ForgetGpuWrites` clears it with the map. `pending_small`
+    (`SmallPendingWrites`) keeps small pending writes as word masks of 512-byte blocks instead of
+    list entries, erased with their submission. `NoteHistory` skips pages already noted and is
+    dropped when `ForgetEpoch` moves.
   - **Queries across passes** (`nvn_in_pass_queries` off, or no `hostQueryReset`): a query runs
     outside render passes (it spans whole passes) and starts lazily before the first draw after a
     counter op
@@ -1524,10 +1531,12 @@ Life cycle (per `DrawContext`, i.e. per NVN queue; `Shadow{pool, begin, end, buf
    (`Recorder::ResolvePoolRange`: copies, clears, reports, conditions) and `DrawContext::ResolveBuffer`
    (inline updates, indirect arguments) do the same (`FlushShadowsOverlapping`; the open pass ends
    first, `BreakCause::ShadowAlias`).
-3. **End** (`FlushShadow`): shadow -> host copy, `NotePoolWrite` (host barrier at segment end). On a
-   guest CPU write while a shadow is live, `NotifyCpuWriteNow` ends the open pass and refreshes only
-   the overlapping bytes in the shadow before its eventual copy-back. Mirror entries refresh both
-   their mirror result and merge snapshot, preserving the CPU write while unrelated GPU changes
+3. **End** (`FlushShadow`): `WriteBackMerge` of the words that differ from the snapshot taken at creation
+   (`RecordShadowSnapshots`), so bytes the guest CPU or another view wrote meanwhile survive. A device
+   without the merge pipeline gets a plain shadow -> host copy. Then `NotePoolWrite`
+   (host barrier at segment end). On a guest CPU write while a shadow is live, `NotifyCpuWriteNow` ends the open pass and refreshes only
+   the overlapping bytes in the shadow before its eventual copy-back. Shadows with a snapshot refresh both
+   their result and the snapshot, preserving the CPU write while unrelated GPU changes
    remain eligible for write-back. Shadows still end no later than `Recorder::EndSegment`.
 
 **Barriers** (`ShadowCopyBatch`): the copies of one loop over shadows (the creations of one plan, the
@@ -1628,9 +1637,10 @@ not run.
    (`vram_bindings_host`) and `NotePoolWrite` makes its pages stale.
 2. A read-only storage range is served from the mirror after the same copy-in; inside a pass only when
    the mirror is current there (`MirrorCurrent`: valid and not CPU-written) or a live entry holds it.
-3. Indirect arguments and counts (`ResolveIndirectSource`): read from the mirror inside a live entry,
-   or where it is current and no entry of this command buffer overlaps; else as before (shadows flushed,
-   guest bytes).
+3. Indirect arguments and counts (`ResolveIndirectSource`): read from the mirror inside a live mirror
+   entry, or where it is current and no entry of this command buffer overlaps; else as before (shadows
+   flushed, guest bytes). A copy shadow in a pool over the storage size limit that also has a read-only
+   mirror takes the last route, because the mirror does not hold its writes.
 4. Vertex/index staging of a pool with a mirror reads the mirror (copy-in + `TRANSFER -> VERTEX_INPUT`
    barrier) instead of a per-pass staging copy.
 A copy-in never overwrites the bytes of a live entry (its GPU writes): those bytes are cut out of the
@@ -1946,6 +1956,8 @@ wrong objects. After MacNativeGames' TotK layer (MIT; `CREDITS.md`):
   `ReadUniformWord` (handle words, storage pointers) and `FreezeOracle` read the same bytes.
 - **Drop rule** (`UniformSnapshotTracker`, replay thread): every pool write the replay records
   (`Recorder::NotePoolWrite`, `HostNoteShadowedWrite`) is logged with its seq until no snapshot can need it.
+  Every submission carries the `completed_seq` read under the submit lock, and one without a snapshot reports
+  it too (`NoteCompleted`), so the log stays bounded while a scene has no uniforms to copy.
   A range is dropped (its bindings read memory again) when a write of a submission later than the capture's
   `completed_seq` overlaps it: earlier in the same submission, an earlier submission still unfinished in the
   submit call, or another queue's work replayed meanwhile (checked when the replay of the submission starts,

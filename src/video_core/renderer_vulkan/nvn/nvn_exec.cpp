@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -35,6 +36,7 @@
 #include "video_core/nx2.h"
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
+#include "video_core/renderer_vulkan/nvn/nvn_condition_lookahead.h"
 #include "video_core/renderer_vulkan/nvn/nvn_condition_prefetch.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
@@ -481,7 +483,7 @@ public:
         NotePoolWrite(pool, offset, size, false);
     }
     void HostNoteRawGlobalWrite(bool written_through) override {
-        condition_prefetch.Clear();
+        ClearPrefetchedConditions(true);
         host_barrier_needed = true;
         flight.raw_writes = true;
         if (!written_through) {
@@ -945,6 +947,7 @@ private:
     void ResetCounter(const VC::ResetCounterPayload& p);
     void SetRenderCondition(const VC::SetRenderConditionPayload& p);
     void EvaluateConditionOnCpu(Pool& pool_a, u64 offset_a, Pool& pool_b, u64 offset_b, u32 mode);
+    void ClearPrefetchedConditions(bool raw_write);
     void PrefetchConditions(u64 address, u32 mode, Pool& pool_a, u64 offset_a, Pool& pool_b,
                             u64 offset_b);
     [[nodiscard]] bool ResolveReportPairQuietly(u64 address, Pool*& pool_a, u64& offset_a,
@@ -1000,6 +1003,8 @@ private:
     std::vector<ConditionPrefetch::Entry> prefetch_batch;
     std::vector<CounterEngine::ConditionInput> prefetch_inputs;
     GranuleSet prefetch_written;
+    GranuleSet prefetch_keys;
+    ConditionLookahead condition_lookahead;
     bool barrier_pending{false};
     VkPipelineStageFlags pending_src_stages{0};
     VkAccessFlags pending_src_access{0};
@@ -1119,7 +1124,7 @@ void Recorder::BeginSegment(bool keep_shadows) {
     MarkWritten(ALL_STAGES, ALL_WRITES);
     tracked_buffer_writes_pending = false;
     buffer_ops.Clear();
-    condition_prefetch.Clear();
+    ClearPrefetchedConditions(false);
     segment_signaled = false;
     draw.OnSegmentBegin(keep_shadows);
 }
@@ -1133,7 +1138,7 @@ void Recorder::EndSegment(bool flush_shadows) {
     FlushLinearWritebacks();
     FoldOcclusion();
     ResolveCounterBatch();
-    condition_prefetch.Clear();
+    ClearPrefetchedConditions(false);
     in_segment_end = true;
     if (deferred_barrier.pending) {
         EmitDeferredBarrier();
@@ -7373,6 +7378,7 @@ void Recorder::SetRenderCondition(const VC::SetRenderConditionPayload& p) {
             !HasLinearWritebackOverlapping(*pool_a, offset_a, offset_a + sizeof(u64)) &&
             !HasLinearWritebackOverlapping(*pool_b, offset_b, offset_b + sizeof(u64))) {
             condition_slot = ahead->slot;
+            condition_prefetch.MarkUsed(*ahead);
             render_state = RenderState::Conditional;
             engine->Stats().conditions_prefetched.fetch_add(1, std::memory_order_relaxed);
             return;
@@ -7393,6 +7399,17 @@ void Recorder::SetRenderCondition(const VC::SetRenderConditionPayload& p) {
     UploadRange(*pool_a, offset_a, sizeof(u64));
     UploadRange(*pool_b, offset_b, sizeof(u64));
     EvaluateConditionOnCpu(*pool_a, offset_a, *pool_b, offset_b, p.mode & 1);
+}
+
+void Recorder::ClearPrefetchedConditions(bool raw_write) {
+    if (condition_prefetch.Empty()) {
+        return;
+    }
+    CounterEngineStats& stats = impl.counters_engine->Stats();
+    (raw_write ? stats.conditions_cleared_raw : stats.conditions_cleared_boundary)
+        .fetch_add(condition_prefetch.Size(), std::memory_order_relaxed);
+    stats.conditions_unused.fetch_add(condition_prefetch.Unused(), std::memory_order_relaxed);
+    condition_prefetch.Clear();
 }
 
 void Recorder::PrefetchConditions(u64 address, u32 mode, Pool& pool_a, u64 offset_a, Pool& pool_b,
@@ -7430,89 +7447,45 @@ void Recorder::PrefetchConditions(u64 address, u32 mode, Pool& pool_a, u64 offse
         return prefetch_written.Contains(at >> 3) || prefetch_written.Contains((at + 7) >> 3);
     };
     const bool ahead = Debug::Get().condition_prefetch;
-    constexpr size_t MAX_RECORDS_AHEAD = 4096;
-    size_t index = next_record;
-    for (size_t records = 0; ahead && index < current_list.size() && records < MAX_RECORDS_AHEAD &&
-                             prefetch_batch.size() < CounterEngine::MAX_CONDITION_BATCH;
-         ++records) {
-        const auto* header = reinterpret_cast<const VC::RecordHeader*>(&current_list[index]);
-        if (header->size < sizeof(VC::RecordHeader) || header->size % 8 != 0 ||
-            index + header->size / 8 > current_list.size()) {
-            break;
+    prefetch_keys.Clear();
+    const auto key = [](u64 at, u32 condition_mode) { return at << 1 | condition_mode; };
+    prefetch_keys.Insert(key(address, mode));
+    const auto visit = [&](const ConditionLookahead::Step& step) {
+        if (step.kind == ConditionLookahead::Kind::Write) {
+            mark(step.address, step.size);
+            return true;
         }
-        const auto op = static_cast<VC::Op>(header->op);
-        const size_t payload_size = header->size - sizeof(VC::RecordHeader);
-        if (op == VC::Op::End || op == VC::Op::WaitSync || op == VC::Op::WaitEvent) {
-            break;
-        }
-        if (op == VC::Op::ReportCounter && payload_size >= sizeof(VC::ReportCounterPayload)) {
-            mark(reinterpret_cast<const VC::ReportCounterPayload*>(header + 1)->address,
-                 2 * sizeof(u64));
-        } else if (op == VC::Op::ReportValue && payload_size >= sizeof(VC::ReportValuePayload)) {
-            mark(reinterpret_cast<const VC::ReportValuePayload*>(header + 1)->address, sizeof(u32));
-        } else if (op == VC::Op::UpdateUniformBuffer &&
-                   payload_size >= sizeof(VC::UpdateUniformBufferPayload)) {
-            const auto& update =
-                *reinterpret_cast<const VC::UpdateUniformBufferPayload*>(header + 1);
-            if (update.size <= 256) {
-                mark(update.address, update.size);
-            } else {
-                break;
+        Pool* next_a{};
+        Pool* next_b{};
+        u64 next_offset_a{};
+        u64 next_offset_b{};
+        if (step.condition_kind == 0 && !written(step.address) && !written(step.address + 16) &&
+            !prefetch_keys.Contains(key(step.address, step.mode)) &&
+            !condition_prefetch.Contains(step.address, step.mode) &&
+            ResolveReportPairQuietly(step.address, next_a, next_offset_a, next_b, next_offset_b) &&
+            (!counter_batch.HasReports() ||
+             (!counter_batch.Writes(next_a, next_offset_a, sizeof(u64)) &&
+              !counter_batch.Writes(next_b, next_offset_b, sizeof(u64)))) &&
+            !HasLinearWritebackOverlapping(*next_a, next_offset_a, next_offset_a + sizeof(u64)) &&
+            !HasLinearWritebackOverlapping(*next_b, next_offset_b, next_offset_b + sizeof(u64))) {
+            prefetch_keys.Insert(key(step.address, step.mode));
+            prefetch_batch.push_back({.address = step.address,
+                                      .mode = step.mode,
+                                      .pool_a = next_a,
+                                      .offset_a = next_offset_a,
+                                      .pool_b = next_b,
+                                      .offset_b = next_offset_b});
+            if (next_a->backing == Pool::Backing::Mirror) {
+                condition_upload_scratch.push_back({next_a, next_offset_a, sizeof(u64)});
             }
-        } else if (op == VC::Op::ClearBuffer && payload_size >= sizeof(VC::ClearBufferPayload)) {
-            const auto& clear = *reinterpret_cast<const VC::ClearBufferPayload*>(header + 1);
-            if (clear.size <= 256) {
-                mark(clear.address, clear.size);
-            } else {
-                break;
-            }
-        } else if (op == VC::Op::CopyBufferToBuffer &&
-                   payload_size >= sizeof(VC::CopyBufferToBufferPayload)) {
-            const auto& copy =
-                *reinterpret_cast<const VC::CopyBufferToBufferPayload*>(header + 1);
-            if (copy.size <= 256) {
-                mark(copy.dst, copy.size);
-            } else {
-                break;
-            }
-        } else if (op == VC::Op::SetRenderCondition &&
-                   payload_size >= sizeof(VC::SetRenderConditionPayload)) {
-            const auto& next = *reinterpret_cast<const VC::SetRenderConditionPayload*>(header + 1);
-            const u32 next_mode = next.mode & 1;
-            const auto same = [&](const ConditionPrefetch::Entry& c) {
-                return c.address == next.address && c.mode == next_mode;
-            };
-            Pool* next_a{};
-            Pool* next_b{};
-            u64 next_offset_a{};
-            u64 next_offset_b{};
-            if (next.kind == 0 && !written(next.address) && !written(next.address + 16) &&
-                std::ranges::none_of(prefetch_batch, same) &&
-                !condition_prefetch.Contains(next.address, next_mode) &&
-                ResolveReportPairQuietly(next.address, next_a, next_offset_a, next_b,
-                                         next_offset_b) &&
-                (!counter_batch.HasReports() ||
-                 (!counter_batch.Writes(next_a, next_offset_a, sizeof(u64)) &&
-                  !counter_batch.Writes(next_b, next_offset_b, sizeof(u64)))) &&
-                !HasLinearWritebackOverlapping(*next_a, next_offset_a,
-                                               next_offset_a + sizeof(u64)) &&
-                !HasLinearWritebackOverlapping(*next_b, next_offset_b,
-                                               next_offset_b + sizeof(u64))) {
-                prefetch_batch.push_back({.address = next.address,
-                                          .mode = next_mode,
-                                          .pool_a = next_a,
-                                          .offset_a = next_offset_a,
-                                          .pool_b = next_b,
-                                          .offset_b = next_offset_b});
-                if (next_a->backing == Pool::Backing::Mirror) {
-                    condition_upload_scratch.push_back({next_a, next_offset_a, sizeof(u64)});
-                }
-                if (next_b->backing == Pool::Backing::Mirror) {
-                    condition_upload_scratch.push_back({next_b, next_offset_b, sizeof(u64)});
-                }
+            if (next_b->backing == Pool::Backing::Mirror) {
+                condition_upload_scratch.push_back({next_b, next_offset_b, sizeof(u64)});
             }
         }
-        index += header->size / 8;
+        return prefetch_batch.size() < CounterEngine::MAX_CONDITION_BATCH;
+    };
+    if (ahead) {
+        condition_lookahead.Walk(next_record, visit);
     }
     const u32 count = static_cast<u32>(prefetch_batch.size());
     const u32 first_slot = engine.AllocateSlots(flight.seq, count);
@@ -7536,6 +7509,7 @@ void Recorder::PrefetchConditions(u64 address, u32 mode, Pool& pool_a, u64 offse
         engine.RecordConditions(cmd, prefetch_inputs, first_slot);
     }
     condition_slot = prefetch_batch.front().slot;
+    prefetch_batch.front().used = true;
     render_state = RenderState::Conditional;
     if (!ahead) {
         return;
@@ -7742,12 +7716,51 @@ void Recorder::WatchSnapshot(std::string tag, u64 peek_address, u32 size_overrid
     flight.watches.push_back(std::move(entry));
 }
 
+namespace {
+
+std::optional<Common::FrameStats::Cause> ReplayCauseOf(VC::Op op) {
+    using Common::FrameStats::Cause;
+    switch (op) {
+    case VC::Op::Draw:
+    case VC::Op::DrawIndexed:
+    case VC::Op::DrawTexture:
+    case VC::Op::DrawTransformFeedback:
+    case VC::Op::DrawMeshTasks:
+        return Cause::ReplayDraw;
+    case VC::Op::Dispatch:
+    case VC::Op::EvaluateDlss:
+        return Cause::ReplayDispatch;
+    case VC::Op::ClearTexture:
+    case VC::Op::ClearBuffer:
+    case VC::Op::CopyBufferToBuffer:
+    case VC::Op::CopyBufferToTexture:
+    case VC::Op::CopyTextureToBuffer:
+    case VC::Op::CopyTextureToTexture:
+        return Cause::ReplayCopy;
+    case VC::Op::FenceSync:
+    case VC::Op::SignalEvent:
+    case VC::Op::WaitSync:
+    case VC::Op::WaitEvent:
+    case VC::Op::Barrier:
+    case VC::Op::ReportValue:
+    case VC::Op::ReportCounter:
+    case VC::Op::ResetCounter:
+    case VC::Op::SetRenderCondition:
+        return Cause::ReplaySync;
+    default:
+        return std::nullopt;
+    }
+}
+
+}
+
 bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop, bool& release) {
     const bool resuming = std::exchange(resumed_wait, false);
     if (resuming) {
         piece_start = std::chrono::steady_clock::now();
     }
     current_list = list;
+    condition_lookahead.Reset(list);
     impl.ApplyLiveSwitches();
     const auto& debug = Debug::Get();
     const bool log_ops = debug.op_log && Debug::FrameSelected(impl.presents_recorded + 1);
@@ -7771,6 +7784,10 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         const auto op = static_cast<VC::Op>(header->op);
         const void* payload = header + 1;
         const size_t payload_size = header->size - sizeof(VC::RecordHeader);
+        std::optional<Common::FrameStats::Scope> op_timing;
+        if (const auto cause = ReplayCauseOf(op)) {
+            op_timing.emplace(*cause);
+        }
         if (flight.gpu_prof) {
             flight.gpu_prof->MarkOp(Cmd(), header->op, draw.PassOpen());
         }
@@ -7833,6 +7850,9 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         next_record = index + words;
         if (static_cast<u16>(op) >= static_cast<u16>(VC::Op::SetRenderTargets) &&
             draw.Handle(header)) {
+            if (ReplayCauseOf(op) == Common::FrameStats::Cause::ReplayDraw) {
+                impl.stats.draw_records.fetch_add(1, std::memory_order_relaxed);
+            }
             index += words;
             continue;
         }
@@ -7914,7 +7934,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
             }
             break;
         case VC::Op::WaitEvent:
-            condition_prefetch.Clear();
+            ClearPrefetchedConditions(false);
             if (require(sizeof(VC::WaitEventPayload))) {
                 const auto& wait = *static_cast<const VC::WaitEventPayload*>(payload);
                 if (!WaitEvent(wait, release)) {
@@ -7927,7 +7947,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
             }
             break;
         case VC::Op::WaitSync:
-            condition_prefetch.Clear();
+            ClearPrefetchedConditions(false);
             if (require(sizeof(VC::WaitSyncPayload))) {
                 WaitSync(*static_cast<const VC::WaitSyncPayload*>(payload));
             }
@@ -8951,6 +8971,7 @@ void Recorder::RecordPictureReadback(PictureReadback& readback, VkImage source_i
 }
 
 void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::ReplaySubmit};
     EndRenderCondition();
     EndDrawPass();
     FlushLinearWritebacks();
@@ -9299,6 +9320,7 @@ void Recorder::MaybeSubmitEarly() {
 }
 
 void Recorder::SubmitPiece(bool flush_shadows) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::ReplaySubmit};
     const bool flush = flush_shadows || segment_signaled;
     EndSegment(flush);
     SubmitSegments({});
@@ -9314,6 +9336,8 @@ public:
         if (submission.uniform_snapshot) {
             impl.uniform_snapshots.Arrive(submission.seq,
                                           submission.uniform_snapshot->completed_seq);
+        } else {
+            impl.uniform_snapshots.NoteCompleted(submission.completed_seq);
         }
     }
     ~SubmissionItem() override {
@@ -9374,6 +9398,7 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
         return {.done = true, .progressed = true};
     }
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::ReplayExecute};
+    const Common::FrameStats::CpuScope cpu{Common::FrameStats::Cause::ReplayCpu};
     Step step;
     bool failed = false;
     try {
@@ -9760,6 +9785,10 @@ void Context::Impl::FlushSubmitBatchAsync() {
     }
     if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
         return;
+    }
+    if (Debug::Timeline() && !submit_batch.entries.empty()) {
+        Debug::TimelineEvent("flush", submit_batch.entries.back().flight_seq,
+                             fmt::format("entries={}", submit_batch.entries.size()));
     }
     auto job = TakeSubmitBatch();
     try {

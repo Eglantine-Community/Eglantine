@@ -205,6 +205,7 @@ add_executable(tests
     nvn/command_stream.cpp
     nvn/compute_vulkan.cpp
     nvn/camera_motion.cpp
+    nvn/condition_lookahead.cpp
     nvn/condition_prefetch.cpp
     nvn/costsplit.cpp
     nvn/draw.cpp
@@ -215,6 +216,7 @@ add_executable(tests
     nvn/gpu_contents.cpp
     nvn/gpu_profile.cpp
     nvn/gpu_writes.cpp
+    nvn/handle_storage_memo.cpp
     nvn/hle_cmdbuf.cpp
     nvn/hle_cmdbuf_bind.cpp
     nvn/hle_core.cpp
@@ -232,6 +234,7 @@ add_executable(tests
     nvn/memory.cpp
     nvn/nvn_shader_containers.cpp
     nvn/pass_state.cpp
+    nvn/pending_write_index.cpp
     nvn/input_use.cpp
     nvn/pipeline_cache.cpp
     nvn/pool_mirror.cpp

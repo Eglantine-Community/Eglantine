@@ -28,9 +28,11 @@
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
+#include "video_core/nvn/shader/nvn_handle_program.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_diag_textures.h"
+#include "video_core/renderer_vulkan/nvn/nvn_handle_storage_memo.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pass_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
@@ -487,6 +489,8 @@ private:
     void ApplyMirrors(DrawPlan& plan, bool allow_create);
     void RecordMirrorCopies(bool before_vertex_input = false);
     void PrefetchMirrors();
+    void RecordShadowSnapshots();
+    [[nodiscard]] bool MirrorSnapshot(u64 begin, u64 size, Shadow& entry);
     void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
     std::vector<Shadow> shadows;
     static constexpr u8 NO_SHADOW = MAX_LIVE_SHADOWS;
@@ -764,6 +768,7 @@ private:
                                                            u32 element = 0) const;
     [[nodiscard]] BufferBinding ResolveStorageBinding(const VC::DescriptorBinding& binding,
                                                       u32 element) const;
+    mutable HandleStorageMemo<VC::HandleProgramBuffer> handle_storage_memo;
     struct TextureSlot {
         u32 id{~0u};
         TextureInfo info{};
@@ -1162,8 +1167,9 @@ private:
     std::vector<std::pair<BufferRef, u64>> uniform_texel_reads;
     std::vector<std::pair<u64, u64>> storage_texel_written;
     std::map<u64, u64> gpu_write_ranges;
-    static constexpr size_t RECENT_GPU_WRITES = 256;
+    static constexpr size_t RECENT_GPU_WRITES = 4096;
     std::array<std::pair<u64, u64>, RECENT_GPU_WRITES> recent_gpu_writes{};
+    WrittenWords written_words;
     u64 storage_texel_views_seq{~u64{0}};
     [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
                                                    u64& bytes, u64& guest,

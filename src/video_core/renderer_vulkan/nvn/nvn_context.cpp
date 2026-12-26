@@ -1865,7 +1865,16 @@ void Context::Impl::CompleteMain() {
         }
         mark_landing(3);
         if (flight->is_present) {
-            report_clock.EndFrame();
+            constexpr u64 SLOW_FRAME_NS = 16'666'667;
+            const VC::FrameReportSummary frame = report_clock.EndFrame();
+            if (frame.reports != 0) {
+                stats.reported_frames.fetch_add(1, std::memory_order_relaxed);
+                stats.reported_frames_slow.fetch_add(frame.reported_ns > SLOW_FRAME_NS ? 1 : 0,
+                                                     std::memory_order_relaxed);
+                stats.reported_span_ns.fetch_add(frame.elapsed_ns, std::memory_order_relaxed);
+                stats.reported_idle_ns.fetch_add(frame.idle_ns, std::memory_order_relaxed);
+                stats.reported_gpu_ns.fetch_add(frame.reported_ns, std::memory_order_relaxed);
+            }
         }
         if (flight->raw_writes) {
             const u64 next_epoch = split_raw_epoch.load(std::memory_order_relaxed) + 1;
@@ -2435,6 +2444,7 @@ ContextStats Context::Stats() const {
     stats.indirect_counted_draws = s.indirect_counted_draws.load(relaxed);
     stats.indirect_unsupported = s.indirect_unsupported.load(relaxed);
     stats.mesh_task_draws = s.mesh_task_draws.load(relaxed);
+    stats.draw_records = s.draw_records.load(relaxed);
     stats.raw_global_draws = s.raw_global_draws.load(relaxed);
     stats.raw_global_pools_skipped = s.raw_global_pools_skipped.load(relaxed);
     stats.raw_global_ranges_dropped = s.raw_global_ranges_dropped.load(relaxed);
@@ -2462,6 +2472,13 @@ ContextStats Context::Stats() const {
         stats.render_conditions_cpu = c.conditions_cpu.load(relaxed);
         stats.render_conditions_false = c.conditions_false.load(relaxed);
         stats.render_conditions_unresolved = c.conditions_unresolved.load(relaxed);
+        stats.render_condition_batches = c.condition_batches.load(relaxed);
+        stats.render_conditions_unused = c.conditions_unused.load(relaxed);
+        stats.render_conditions_cleared_raw = c.conditions_cleared_raw.load(relaxed);
+        stats.render_conditions_cleared_boundary = c.conditions_cleared_boundary.load(relaxed);
+        stats.counter_slot_waits = c.slot_waits.load(relaxed);
+        stats.counter_slot_wait_ns = c.slot_wait_ns.load(relaxed);
+        stats.counter_timestamp_reads = c.timestamp_reads.load(relaxed);
         stats.render_ops_gated = c.ops_gated.load(relaxed);
         stats.render_ops_skipped = c.ops_skipped.load(relaxed);
         stats.counter_reports_timestamp = c.reports_timestamp.load(relaxed);
@@ -2830,6 +2847,14 @@ std::string Context::DescribeState() const {
                             c.counter_reports_samples_uncounted, c.counter_occlusion_folds,
                             c.indirect_draws, c.indirect_counted_draws, c.indirect_unsupported,
                             c.mesh_task_draws);
+        text += fmt::format(" cond_ahead(cleared raw/boundary)={}/{} cond_slots(waits/ms)={}/{} "
+                            "timestamp_reads={}",
+                            c.render_conditions_cleared_raw, c.render_conditions_cleared_boundary,
+                            c.counter_slot_waits, c.counter_slot_wait_ns / 1'000'000,
+                            c.counter_timestamp_reads);
+        text += fmt::format(" draw_records={} cond_batches={} cond_ahead_unused={}",
+                            c.draw_records, c.render_condition_batches,
+                            c.render_conditions_unused);
         text += fmt::format(" pools(imported/mirrored: runs,no_import)={}/{}: {},{}",
                             c.pools_imported, c.pools_mirrored, c.pools_mirrored_discontiguous,
                             c.pools_mirrored_no_import);
@@ -2851,6 +2876,13 @@ std::string Context::DescribeState() const {
                 breaks(BreakCause::IndirectUpload), c.presents, breaks(BreakCause::ReportCounter),
                 breaks(BreakCause::ResetCounter), breaks(BreakCause::ReportRead),
                 breaks(BreakCause::RenderCondition));
+            text += " pass_break_causes=";
+            for (u32 cause = 0; cause < static_cast<u32>(BreakCause::Count); ++cause) {
+                if (const u64 count = draw.break_causes[cause].load(); count != 0) {
+                    text += fmt::format("[{}: {}]",
+                                        BreakCauseName(static_cast<BreakCause>(cause)), count);
+                }
+            }
         }
         text += fmt::format(" raw_global(draws/rebuilds/skipped/dropped)={}/{}/{}/{}",
                             c.raw_global_draws, c.raw_global_rebuilds, c.raw_global_pools_skipped,
@@ -3200,8 +3232,6 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
 
 namespace {
 
-constexpr u32 PENDING_BLOCK_SHIFT = 14;
-constexpr u64 PENDING_MAX_BLOCKS = 64;
 constexpr size_t PENDING_MAX_WRITES = 4096;
 
 bool PendingLive(const Context::Impl::PendingPoolWrite& write) {
@@ -3215,9 +3245,7 @@ bool Context::Impl::VisitPendingPoolWrites(u64 begin, u64 end, Visitor&& visit) 
     if (end <= begin || pending_pool_writes.size() == pending_dead) {
         return false;
     }
-    const u64 first = begin >> PENDING_BLOCK_SHIFT;
-    const u64 last = (end - 1) >> PENDING_BLOCK_SHIFT;
-    if (last - first >= PENDING_MAX_BLOCKS) {
+    if (PendingWriteIndex::IsWide(begin, end)) {
         for (u32 index = 0; index < static_cast<u32>(pending_pool_writes.size()); ++index) {
             if (PendingLive(pending_pool_writes[index]) && visit(index)) {
                 return true;
@@ -3225,52 +3253,27 @@ bool Context::Impl::VisitPendingPoolWrites(u64 begin, u64 end, Visitor&& visit) 
         }
         return false;
     }
-    for (const u32 index : pending_wide) {
-        if (visit(index)) {
-            return true;
-        }
-    }
-    for (u64 block = first; block <= last; ++block) {
-        const auto it = pending_blocks.find(block);
-        if (it == pending_blocks.end()) {
-            continue;
-        }
-        for (const u32 index : it->second) {
-            if (visit(index)) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return pending_index.Visit(begin, end, visit);
 }
 
 void Context::Impl::IndexPendingPoolWrite(u32 index, bool add) {
     const PendingPoolWrite& write = pending_pool_writes[index];
-    const auto apply = [&](std::vector<u32>& list) {
-        if (add) {
-            list.push_back(index);
-        } else if (const auto it = std::ranges::find(list, index); it != list.end()) {
-            *it = list.back();
-            list.pop_back();
-        }
-    };
-    const u64 first = write.begin >> PENDING_BLOCK_SHIFT;
-    const u64 last = (write.end - 1) >> PENDING_BLOCK_SHIFT;
-    if (last - first >= PENDING_MAX_BLOCKS) {
-        apply(pending_wide);
-        return;
-    }
-    for (u64 block = first; block <= last; ++block) {
-        if (add) {
-            apply(pending_blocks[block]);
-        } else if (const auto it = pending_blocks.find(block); it != pending_blocks.end()) {
-            apply(it->second);
-        }
+    if (add) {
+        pending_index.Add(index, write.begin, write.end);
+    } else {
+        pending_index.Remove(index, write.begin, write.end);
     }
 }
 
 void Context::Impl::PushPendingPoolWrite(PendingPoolWrite&& write) {
     if (!write.inline_bytes.empty()) {
+        if (pending_inline == 0) {
+            pending_inline_begin = write.begin;
+            pending_inline_end = write.end;
+        } else {
+            pending_inline_begin = (std::min)(pending_inline_begin, write.begin);
+            pending_inline_end = (std::max)(pending_inline_end, write.end);
+        }
         ++pending_inline;
     }
     if (write.seq <= pending_pruned_done) {
@@ -3323,14 +3326,7 @@ void Context::Impl::SettlePendingPoolWrites() {
 }
 
 void Context::Impl::RebuildPendingPoolIndex() {
-    if (pending_blocks.size() > 4 * pending_pool_writes.size() + 1024) {
-        pending_blocks.clear();
-    } else {
-        for (auto& [block, list] : pending_blocks) {
-            list.clear();
-        }
-    }
-    pending_wide.clear();
+    pending_index.Reset(pending_pool_writes.size());
     for (u32 index = 0; index < static_cast<u32>(pending_pool_writes.size()); ++index) {
         if (PendingLive(pending_pool_writes[index])) {
             IndexPendingPoolWrite(index, true);
@@ -3386,28 +3382,41 @@ void Context::Impl::NoteFlushedInlinePoolWrite(u64 address, const u8* data, u64 
     PrunePendingPoolWrites();
     const u64 end = address + size;
     RemovePendingPoolWritesWithin(address, end);
+    pending_small.Erase(address, end);
     CollapsePendingPoolWrites();
     PushPendingPoolWrite(
         {address, end, seq, std::vector<u8>(data, data + static_cast<size_t>(size))});
+}
+
+void Context::Impl::DropPendingInlineBytes(u64 begin, u64 end) {
+    if (pending_inline == 0) {
+        return;
+    }
+    VisitPendingPoolWrites(begin, end, [&](u32 index) {
+        PendingPoolWrite& write = pending_pool_writes[index];
+        if (!write.inline_bytes.empty() && write.begin < end && begin < write.end) {
+            write.inline_bytes = {};
+            --pending_inline;
+        }
+        return false;
+    });
 }
 
 void Context::Impl::NoteNonInlinePoolWrite(u64 address, u64 size, u64 seq) {
     if (size == 0 || noting_inline_pool_write) {
         return;
     }
-    PrunePendingPoolWrites();
     const u64 end = address + size;
-    RemovePendingPoolWritesWithin(address, end);
-    if (pending_inline != 0) {
-        VisitPendingPoolWrites(address, end, [&](u32 index) {
-            PendingPoolWrite& write = pending_pool_writes[index];
-            if (!write.inline_bytes.empty() && write.begin < end && address < write.end) {
-                write.inline_bytes = {};
-                --pending_inline;
-            }
-            return false;
-        });
+    if (WordBlock::Fits(address, end)) {
+        if (address < pending_inline_end && pending_inline_begin < end) {
+            DropPendingInlineBytes(address, end);
+        }
+        pending_small.Note(address, end, seq, gpu_completed_seq.load(std::memory_order_acquire));
+        return;
     }
+    PrunePendingPoolWrites();
+    RemovePendingPoolWritesWithin(address, end);
+    DropPendingInlineBytes(address, end);
     if (!pending_pool_writes.empty()) {
         PendingPoolWrite& last = pending_pool_writes.back();
         if (last.seq == seq && last.inline_bytes.empty() && address <= last.end &&
@@ -3445,15 +3454,7 @@ void Context::Impl::InvalidatePendingInlineBytesOverlapping(u64 address, u64 siz
     if (pending_inline == 0) {
         return;
     }
-    const u64 end = address + size;
-    VisitPendingPoolWrites(address, end, [&](u32 index) {
-        PendingPoolWrite& write = pending_pool_writes[index];
-        if (!write.inline_bytes.empty() && write.begin < end && address < write.end) {
-            write.inline_bytes = {};
-            --pending_inline;
-        }
-        return false;
-    });
+    DropPendingInlineBytes(address, address + size);
 }
 
 void Context::Impl::ErasePendingPoolWritesForSeq(u64 seq) {
@@ -3464,9 +3465,13 @@ void Context::Impl::ErasePendingPoolWritesForSeq(u64 seq) {
         }
     }
     SettlePendingPoolWrites();
+    pending_small.EraseSeq(seq);
 }
 
 bool Context::Impl::NeedsGpuFlushForUniform(u64 begin, u64 end, u64 current_seq) {
+    if (pending_small.Overlaps(begin, end, gpu_completed_seq.load(std::memory_order_acquire))) {
+        return true;
+    }
     if (end <= begin || pending_pool_writes.size() == pending_dead) {
         return false;
     }

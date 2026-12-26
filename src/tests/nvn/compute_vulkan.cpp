@@ -3297,6 +3297,95 @@ TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open a
     }
 }
 
+TEST_CASE("NVN render conditions: more conditions than one batch stay exact", "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!vulkan->device->IsExtConditionalRendering()) {
+        SKIP("VK_EXT_conditional_rendering is not available");
+    }
+    constexpr u32 COUNT = 700;
+    constexpr u64 POOL_BYTES = 512_KiB;
+    constexpr u64 PAIRS = 0x8000;
+    constexpr u64 STORES = 0x10000;
+    for (const bool import : {true, false}) {
+        for (const bool early : {false, true}) {
+            INFO("host import " << import << " early submit " << early);
+            FakeMemory memory;
+            u8* data = memory.Add(POOL_VA, POOL_BYTES);
+            std::memset(data, 0xCD, POOL_BYTES);
+            memory.Add(TEXTURE_POOL_VA, 1_MiB);
+            Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                         {.allow_host_import = import, .early_submit = early});
+            context.SetGuestMemory(&memory);
+            context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = POOL_BYTES,
+                                .flags = POOL_CPU_CACHED});
+            context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
+                                .flags = 1});
+            VC::TextureDesc target{};
+            target.target = 1;
+            target.format = 0x25;
+            target.width = 16;
+            target.height = 16;
+            target.depth = 1;
+            target.levels = 1;
+            target.serial = 10;
+            target.pool_serial = 2;
+            target.pool_offset = 0;
+            context.CreateTexture(target);
+            const auto store = StoreProgram(0, 0x1337);
+            context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, store));
+
+            const auto passes = [](u32 index) { return index % 3 != 0; };
+            for (u32 index = 0; index < COUNT; ++index) {
+                const u64 report[4]{index, u64{index} << 40, passes(index) ? index + 1 : index,
+                                    u64{index} << 41};
+                std::memcpy(data + PAIRS + index * 0x20, report, sizeof(report));
+            }
+
+            std::vector<u64> list;
+            const VC::RenderTargetRef color{.texture = {.serial = 10, .level = 0, .layer = 0}};
+            Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+                 {reinterpret_cast<const u8*>(&color), sizeof(color)});
+            Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+            Push(list, VC::Op::BindProgram,
+                 VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1u << 0});
+            for (u32 index = 0; index < COUNT; ++index) {
+                Push(list, VC::Op::SetRenderCondition,
+                     VC::SetRenderConditionPayload{
+                         .kind = 0, .mode = 1, .address = POOL_VA + PAIRS + index * 0x20});
+                const VC::BufferRange range{POOL_VA + STORES + index * 0x100, 16};
+                Push(list, VC::Op::BindStorageBuffers,
+                     VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+                     {reinterpret_cast<const u8*>(&range), sizeof(range)});
+                Push(list, VC::Op::Draw,
+                     VC::DrawPayload{.mode = 4, .first = 0, .count = 3, .instance_count = 1});
+                Push(list, VC::Op::SetRenderCondition, VC::SetRenderConditionPayload{.kind = 1});
+            }
+            PushEnd(list);
+            context.Submit(MakeSubmission(1, std::move(list), {VERTEX_PROGRAM, 10, 1, 2}));
+            REQUIRE(context.Wait(1, 60s));
+
+            const Vulkan::Nvn::ContextStats stats = context.Stats();
+            REQUIRE(stats.ops_failed == 0);
+            REQUIRE(stats.ops_unsupported == 0);
+            for (u32 index = 0; index < COUNT; ++index) {
+                INFO("condition " << index);
+                REQUIRE(WordAt(data, STORES + index * 0x100) ==
+                        (passes(index) ? 0x1337u : 0xCDCDCDCDu));
+            }
+            CHECK(stats.draw_records == COUNT);
+            CHECK(stats.render_condition_batches >= 3);
+            if (!early) {
+                CHECK(stats.render_condition_batches == 3);
+                CHECK(stats.render_conditions_gpu == COUNT);
+                CHECK(stats.render_conditions_unused == 0);
+            }
+        }
+    }
+}
+
 TEST_CASE("NVN draw: without render targets a draw rasterizes over NVN's no-target surface clip",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();

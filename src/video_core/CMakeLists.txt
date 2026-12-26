@@ -262,6 +262,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_command_stream.cpp
     renderer_vulkan/nvn/nvn_command_stream.h
     renderer_vulkan/nvn/nvn_compute.cpp
+    renderer_vulkan/nvn/nvn_condition_lookahead.h
     renderer_vulkan/nvn/nvn_condition_prefetch.h
     renderer_vulkan/nvn/nvn_context.cpp
     renderer_vulkan/nvn/nvn_context.h
@@ -301,6 +302,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_gpu_profile.cpp
     renderer_vulkan/nvn/nvn_gpu_profile.h
     renderer_vulkan/nvn/nvn_gpu_writes.h
+    renderer_vulkan/nvn/nvn_handle_storage_memo.h
     renderer_vulkan/nvn/nvn_host_import.cpp
     renderer_vulkan/nvn/nvn_host_import.h
     renderer_vulkan/nvn/nvn_impl.h
@@ -312,6 +314,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_quad_indirect.h
     renderer_vulkan/nvn/nvn_pass_state.h
     renderer_vulkan/nvn/nvn_pathdiff.cpp
+    renderer_vulkan/nvn/nvn_pending_write_index.h
     renderer_vulkan/nvn/nvn_pipeline_cache.cpp
     renderer_vulkan/nvn/nvn_pipeline_cache.h
     renderer_vulkan/nvn/nvn_discovery_writer.cpp
