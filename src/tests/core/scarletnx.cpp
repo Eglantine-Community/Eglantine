@@ -1159,6 +1159,15 @@ TEST_CASE("ScarletNX profiles cold compilation and native cache reuse", "[scarle
     CHECK(counters[SNX_PROFILE_CACHE_IMAGE_LOAD].ns >=
           counters[SNX_PROFILE_IMAGE_WRITE].ns + counters[SNX_PROFILE_DLOPEN].ns);
 
+    REQUIRE(snx_recompiler_set_cache(compiler.get(), nullptr) == 0);
+    counters = {};
+    compile();
+    compile();
+    CHECK(counters[SNX_PROFILE_CACHE_LOOKUP].calls == 0);
+    CHECK(counters[SNX_PROFILE_CACHE_READ].calls == 0);
+    CHECK(counters[SNX_PROFILE_CACHE_WRITE].calls == 0);
+    CHECK(counters[SNX_PROFILE_NATIVE_UNITS].successes == 2);
+
     counters = {};
     snx_recompiler_set_profile(compiler.get(), nullptr, nullptr);
     compile();

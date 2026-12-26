@@ -2371,6 +2371,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_WRITER_DEPS" :type toggle :category System :default "0")
 (defswitch "EDEN_NX_FS_TRACE_MATCH" :type string :category Diagnostics)
 (defswitch "EDEN_PUNCH_HOLE" :type toggle :category Cpu :default "1")
+(defswitch "EDEN_SCARLETNX_DISK_CACHE" :type toggle :category Cpu :default "1")
 (defswitch "EDEN_SCARLETNX_DISPATCH_CACHE" :type toggle :category Cpu)
 (defswitch "EDEN_SCARLETNX_FILE_RX" :type toggle :category Cpu)
 (defswitch "EDEN_SCARLETNX_INPROCESS_LOADER" :type toggle :category Cpu)

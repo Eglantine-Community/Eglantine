@@ -544,6 +544,8 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
     snx_recompiler_set_jobs(m_recompiler, 2);
     snx_recompiler_set_hook_direct_calls(m_recompiler, 1);
     snx_recompiler_set_local_links(m_recompiler, 1);
+    const char* disk_cache = Common::Switch::Get("EDEN_SCARLETNX_DISK_CACHE");
+    const bool disk_cache_enabled = !disk_cache || std::string_view{disk_cache} != "0";
     if (process.IsSwitch2()) {
         snx_recompiler_set_a64_target(m_recompiler, SNX_RECOMPILER_A64_MAX);
     }
@@ -560,7 +562,11 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
                                       !prune_helpers || std::string_view{prune_helpers} != "0");
     }
     const char* backing = Common::Switch::Get("EDEN_SCARLETNX_FILE_RX");
-    const bool file_backed_rx = inprocess_loader && backing && std::string_view{backing} == "1";
+    const bool file_backed_rx_requested = inprocess_loader && backing && std::string_view{backing} == "1";
+    const bool file_backed_rx = file_backed_rx_requested && disk_cache_enabled;
+    if (file_backed_rx_requested && !disk_cache_enabled) {
+        LOG_WARNING(Core_ARM, "ScarletNX disk RX requires the disk cache; using anonymous RX");
+    }
     if (file_backed_rx) {
         snx_recompiler_set_file_backed_rx(m_recompiler, 1);
     }
@@ -578,9 +584,13 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
                  file_backed_rx ? "disk" : inprocess_loader ? "anonymous" : "legacy");
     }
 
-    const auto cache = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "scarletnx-sail";
-    if (snx_recompiler_set_cache(m_recompiler, Common::FS::PathToUTF8String(cache).c_str()) != 0)
-        LOG_WARNING(Core_ARM, "no code cache: {}", snx_recompiler_error(m_recompiler));
+    if (disk_cache_enabled) {
+        const auto cache = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "scarletnx-sail";
+        if (snx_recompiler_set_cache(m_recompiler, Common::FS::PathToUTF8String(cache).c_str()) != 0)
+            LOG_WARNING(Core_ARM, "no code cache: {}", snx_recompiler_error(m_recompiler));
+    } else {
+        LOG_INFO(Core_ARM, "ScarletNX persistent module cache disabled");
+    }
 }
 
 ScarletNxProcess::~ScarletNxProcess() {
