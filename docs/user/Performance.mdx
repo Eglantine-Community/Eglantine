@@ -205,8 +205,13 @@ recipe. Observations sharing a key wait for pending variants before checking tex
 
 With graphics pipeline libraries enabled, background workers can also warm reusable pipeline
 parts from the vertex and fragment interfaces the game has used. For programs with an interface
-that was not drawn yet, they use the most common render pass. These hints only prepare
-translation and library parts; a real draw still validates the current state and texture queries.
+that was not drawn yet, they use the most common render pass. The workers first take the programs
+whose shader inputs and outputs are most like those of the programs the game has drawn so far, and
+those created just before or after a drawn one. They start nothing new while a draw waits for its
+pipeline.
+More workers run during loading screens and while the game shows light frames, such as a title
+screen or a menu. These hints only prepare translation and library parts; a real draw still
+validates the current state and texture queries.
 When a draw reaches work already queued by lookahead, it can take over the compile immediately.
 
 On NVIDIA and AMD's proprietary Vulkan driver, Mario Kart World keeps fast-linked graphics

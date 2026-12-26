@@ -2361,7 +2361,11 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     compute program goes straight to an idle thread of `prompt_workers`, otherwise to this queue.
     `CompileClaims` keeps one driver compile per compute shader in flight: a dispatch waits for it
     and raises its thread priority, then creates its own pipeline from the driver cache.
-    A quarter of the hardware threads (1 to 4) work on it.
+    A quarter of the hardware threads (1 to 4) work on it, half of them (1 to 8) in
+    light frames, three quarters (1 to 12) while the loading signal is on. A worker above the limit stops after its current program.
+  - **Loading signal** (`common/loading_signal.*`): each present reports the draw and dispatch
+    totals. The signal turns on after 0.5 s in which each frame has at most 64 draws and no
+    dispatch, and off after 15 other frames in a row. It only changes how many background workers run.
   - **Recorded pipelines:** the portable recording is rebuilt by the loader in the order
     `RecipeSchedule` gives: first the entries whose programs the game has all created (the last
     batch of created programs first, each batch in the order of first use; up to 4 at a time), then the others (up to 2). The interface warmup
