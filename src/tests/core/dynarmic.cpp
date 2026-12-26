@@ -20,6 +20,7 @@
 #include "core/arm/dynarmic/jit_block_journal.h"
 #include "core/arm/stall_gate.h"
 #include "dynarmic/interface/jit_stats.h"
+#include "dynarmic/tests/A32/testenv.h"
 #include "dynarmic/tests/A64/testenv.h"
 
 TEST_CASE("Dynarmic preserves live scalar and vector values across spills", "[dynarmic]") {
@@ -663,5 +664,58 @@ TEST_CASE("Dynarmic keeps live vectors when an instruction calls a helper", "[dy
         jit.SetPC(0);
         jit.Run();
         CHECK(jit.GetVectors() == expected);
+    }
+}
+
+TEST_CASE("Dynarmic preserves carry when folding shifted ARM32 adds", "[dynarmic][jit-carry]") {
+    for (const u32 operand : {0u, 0xbf7dd5fdu}) {
+        ArmTestEnv env;
+        Dynarmic::A32::UserConfig config{};
+        config.callbacks = &env;
+        config.code_cache_size = 8 * 1024 * 1024;
+        Dynarmic::A32::Jit jit{config};
+        env.code_mem = {0xe3a01aad, 0xe0914c41, 0xe0710422, 0xe0b43ac1, 0xe3740e4d, 0xeafffffe};
+        env.ticks_left = env.code_mem.size();
+        jit.SetCpsr(0x40000010);
+        jit.Regs()[2] = operand;
+        jit.Run();
+        const u32 shifted = operand >> 8;
+        const u32 expected_carry = shifted >= 0xad000;
+        CHECK(jit.Regs()[0] == shifted - 0xad000);
+        CHECK(jit.Regs()[4] == 0xad000);
+        CHECK(jit.Regs()[3] == 0xad000 + expected_carry);
+        CHECK((jit.Cpsr() & 0xf0000000) == 0);
+        CHECK(jit.Regs()[15] == 20);
+    }
+}
+
+TEST_CASE("Dynarmic preserves carry when adjacent add constants cancel", "[dynarmic][jit-carry]") {
+    for (const bool wide : {false, true}) {
+        for (const u64 carry : {0u, 1u}) {
+            A64TestEnv env;
+            Dynarmic::A64::UserConfig config{};
+            config.callbacks = &env;
+            config.code_cache_size = 8 * 1024 * 1024;
+            Dynarmic::A64::Jit jit{config};
+            env.code_mem = {0x11000404, 0x12800005, 0x6b02003f, 0x1a050083};
+            if (wide) {
+                for (auto& instruction : env.code_mem) {
+                    instruction |= 0x80000000;
+                }
+            }
+            env.code_mem.push_back(0x14000000);
+            env.ticks_left = env.code_mem.size();
+            const u64 initial = wide ? 0x1234567812345678ull : 0x12345678ull;
+            jit.SetRegister(0, initial);
+            jit.SetRegister(1, carry);
+            jit.SetRegister(2, 1);
+            jit.Run();
+            INFO("64-bit: " << wide << ", carry: " << carry);
+            CHECK(jit.GetRegister(3) == initial + carry);
+            CHECK(jit.GetRegister(4) == initial + 1);
+            CHECK(jit.GetRegister(5) == (wide ? ~u64{0} : u64{0xffffffff}));
+            CHECK((jit.GetPstate() & 0xf0000000) == (carry ? 0x60000000 : 0x80000000));
+            CHECK(jit.GetPC() == 16);
+        }
     }
 }
