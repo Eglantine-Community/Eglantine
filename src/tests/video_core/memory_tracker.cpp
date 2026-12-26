@@ -21,6 +21,7 @@
 #include "core/device_memory.h"
 #include "core/memory.h"
 #include "core/memory/rasterizer_read_traps.h"
+#include "core/memory/rasterizer_readback.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
 namespace {
@@ -646,6 +647,26 @@ TEST_CASE("Rasterizer read traps rearm only unprotected cached pages",
     traps.Disarm(0, 15, record);
     REQUIRE(changed == std::vector<Range>{{1, 4}, {5, 8}, {9, 12}});
     REQUIRE(traps.Empty());
+}
+
+TEST_CASE("Aliased readback consumes both virtual read traps", "[cpu_readback][read_traps]") {
+    Core::Memory::RasterizerReadTraps traps;
+    traps.Arm(1, 2, [](u64) { return true; }, [](u64, u64) {});
+    traps.Arm(3, 4, [](u64) { return true; }, [](u64, u64) {});
+    VideoCore::RasterizerDownloadArea area{};
+    unsigned downloads = 0;
+    const auto download = [&](DAddr address, size_t size) {
+        ++downloads;
+        return VideoCore::RasterizerDownloadArea{address, address + size, true};
+    };
+    const auto read = [&](u64 page) {
+        Core::Memory::ReadRasterizerCachedArea(
+            area, c, PAGE, [&] { traps.Disarm(page, page + 1, [](u64, u64) {}); }, download);
+    };
+    read(1);
+    read(3);
+    CHECK(downloads == 1);
+    CHECK(traps.Empty());
 }
 
 TEST_CASE("Rasterizer read traps handle fragmented images", "[cpu_readback][read_traps]") {

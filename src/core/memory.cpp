@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <algorithm>
 #include <cstdint>
@@ -44,6 +45,7 @@
 #include "core/memory/page_tracker.h"
 #include "core/memory/page_tracker_state.h"
 #include "core/memory/rasterizer_read_traps.h"
+#include "core/memory/rasterizer_readback.h"
 #include "video_core/gpu.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/host1x/host1x.h"
@@ -519,17 +521,13 @@ struct Memory::Impl final : PageClaimSink {
         if (vaddr == 0 || !AddressSpaceContains(*current_page_table, vaddr, size)) {
             return;
         }
-        if (!page_tracker_enabled.load(std::memory_order_relaxed)) [[likely]] {
-            MarkRegionClaim(vaddr, size, PageClaim{.device = cached}, false);
+        std::scoped_lock lk{read_trap_mutex};
+        if (!page_tracker_enabled.load(std::memory_order_relaxed) || page_tracker_state.Empty()) {
+            MarkRegionClaim(vaddr, size, PageClaim{.device = cached}, true);
             return;
         }
         const u64 page_begin = vaddr >> YUZU_PAGEBITS;
         const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
-        std::scoped_lock lk{read_trap_mutex};
-        if (page_tracker_state.Empty()) {
-            MarkRegionClaim(vaddr, size, PageClaim{.device = cached}, true);
-            return;
-        }
         page_tracker_state.SetDeviceCached(page_begin, page_end, cached);
     }
 
@@ -1034,13 +1032,11 @@ struct Memory::Impl final : PageClaimSink {
             read_area_generations[core] = generation;
         }
         gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
-            const DAddr end_address = address + size;
-            if (current_area.start_address <= address && end_address <= current_area.end_address)
-                [[likely]] {
-                return;
-            }
-            DisarmReadTraps(v_address, size);
-            current_area = system.GPU().OnCPURead(address, size);
+            ReadRasterizerCachedArea(current_area, address, size,
+                                     [&] { DisarmReadTraps(v_address, size); },
+                                     [&](DAddr addr, size_t bytes) {
+                                         return system.GPU().OnCPURead(addr, bytes);
+                                     });
         });
     }
 
@@ -1403,6 +1399,11 @@ bool Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size) {
 #endif
 
     return mapped && ptr != nullptr;
+}
+
+u64 Memory::ReadFastmemPageEntry(const Common::PageTable& table, u64 page) const {
+    std::scoped_lock lk{impl->read_trap_mutex};
+    return std::bit_cast<u64>(table.entries[page].Raw());
 }
 
 bool Memory::InvalidateSeparateHeap(void* fault_address) {

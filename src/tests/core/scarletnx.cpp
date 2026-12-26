@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,8 +15,10 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <semaphore>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -50,6 +55,16 @@
 #include "core/arm/scarletnx/scarletnx_dispatch_cache.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
+#include "core/core.h"
+#include "core/core_timing.h"
+#include "core/device_memory.h"
+#include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_resource_limit.h"
+#include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/memory.h"
+#include "core/memory/page_tracker.h"
+#include "tests/core/system_test_context.h"
 
 #if defined(__linux__) && defined(ARCHITECTURE_x86_64)
 extern "C" {
@@ -78,6 +93,13 @@ struct ImageFault {
 thread_local ImageFault* active_image_fault{};
 thread_local bool protect_fresh_image{};
 thread_local bool observe_file_map{};
+
+struct ProtectionPause {
+    void* address{};
+    std::binary_semaphore entered{0};
+    std::binary_semaphore proceed{0};
+};
+thread_local ProtectionPause* protection_pause{};
 
 struct Mapping {
     unsigned long start, end, inode;
@@ -117,7 +139,12 @@ int __wrap_mprotect(void* address, size_t size, int protection) {
         errno = EACCES;
         return -1;
     }
-    return __real_mprotect(address, size, protection);
+    const int result = __real_mprotect(address, size, protection);
+    if (result == 0 && protection_pause && address == protection_pause->address) {
+        protection_pause->entered.release();
+        protection_pause->proceed.acquire();
+    }
+    return result;
 }
 
 void* __wrap_mmap(void* address, size_t size, int prot, int flags, int fd, off_t offset) {
@@ -595,6 +622,107 @@ TEST_CASE("ScarletNX only retries data protection faults on cached backing", "[s
     fault.access = Core::ScarletNxAccess::Unknown;
     CHECK(fault.SelectAction({}) == ScarletNxFaultAction::NotDataProtectionFault);
 }
+
+#if defined(__linux__) && defined(ARCHITECTURE_x86_64)
+TEST_CASE("Fastmem fault classification waits for a protection transition",
+          "[scarletnx][fastmem][page_tracker]") {
+    using namespace std::chrono_literals;
+    constexpr u64 Address = 0x40000000;
+    constexpr size_t Page = Core::Memory::YUZU_PAGESIZE;
+    ScopedSystemTestContext environment;
+    Core::System system;
+    system.Initialize();
+    auto& kernel = system.Kernel();
+    Kernel::KThread bootstrap{kernel};
+    REQUIRE(Kernel::KThread::InitializeDummyThread(system, &bootstrap, nullptr).IsSuccess());
+    kernel.SetCurrentEmuThread(&bootstrap);
+    kernel.Initialize();
+    SCOPE_EXIT {
+        system.CoreTiming().ClearPendingEvents();
+        kernel.Shutdown();
+        kernel.SetCurrentEmuThread(nullptr);
+        kernel.UnregisterKernelObject(&bootstrap);
+    };
+    Kernel::KProcess process{kernel};
+    Kernel::KAutoObject::Create(&process);
+    SCOPE_EXIT { kernel.UnregisterKernelObject(&process); };
+    auto& process_table = process.GetPageTable();
+    auto& memory = process.GetMemory();
+    REQUIRE(process_table.Initialize(Kernel::Svc::CreateProcessFlag::AddressSpace64Bit, false,
+                                     false, false, Kernel::KMemoryManager::Pool::Application,
+                                     0x8000000, 0x1000, &kernel.GetSystemSystemResource(),
+                                     kernel.GetSystemResourceLimit(), memory, 0).IsSuccess());
+    SCOPE_EXIT { process_table.Finalize(); };
+    Kernel::Svc::CreateProcessParameter parameters{};
+    parameters.flags = Kernel::Svc::CreateProcessFlag::AddressSpace64Bit;
+    REQUIRE(process.Initialize(kernel, parameters, kernel.GetSystemResourceLimit(), false).IsSuccess());
+    SCOPE_EXIT { process.GetResourceLimit()->Close(kernel); };
+    memory.SetCurrentPageTable(process);
+    const bool tracker_enabled = GENERATE(false, true);
+    if (tracker_enabled) {
+        memory.EnablePageTracker();
+    }
+    auto& buffer = system.DeviceMemory().buffer;
+    REQUIRE(buffer.VirtualBasePointer());
+    auto& table = process_table.GetImpl();
+    table.fastmem_arena = buffer.VirtualBasePointer();
+    buffer.Map(Address, 0, Page, Common::MemoryPermission::Read | Common::MemoryPermission::Write,
+               false);
+    auto& entry = table.entries.GetAndFault(Address >> Core::Memory::YUZU_PAGEBITS);
+    entry.Store(false, Common::PageType::Memory, 1,
+                reinterpret_cast<uintptr_t>(buffer.BackingBasePointer()) - Address);
+    SCOPE_EXIT {
+        entry.Store(false, Common::PageType::Unmapped, 1, 0);
+        buffer.Unmap(Address, Page, false);
+        table.fastmem_arena = nullptr;
+    };
+    const u64 tracker = tracker_enabled ? memory.PageTracker().Register(Address, Page, false) : 0;
+    REQUIRE((!tracker_enabled || tracker != 0));
+    SCOPE_EXIT {
+        if (tracker) {
+            memory.PageTracker().Unregister(tracker);
+        }
+    };
+
+    ProtectionPause pause{.address = buffer.VirtualBasePointer() + Address};
+    std::thread writer{[&] {
+        protection_pause = &pause;
+        memory.RasterizerMarkRegionCached(Address, Page, true);
+        protection_pause = nullptr;
+    }};
+    const bool paused = pause.entered.try_acquire_for(5s);
+    if (!paused) {
+        pause.proceed.release();
+        writer.join();
+    }
+    REQUIRE(paused);
+    CHECK(entry.Type() == Common::PageType::Memory);
+    std::binary_semaphore started{0}, finished{0};
+    u64 observed{};
+    std::thread reader{[&] {
+        started.release();
+        observed = memory.ReadFastmemPageEntry(table, Address >> Core::Memory::YUZU_PAGEBITS);
+        finished.release();
+    }};
+    started.acquire();
+    const bool returned_while_protecting = finished.try_acquire_for(50ms);
+    pause.proceed.release();
+    writer.join();
+    reader.join();
+    CHECK_FALSE(returned_while_protecting);
+    CHECK(entry.Type() == Common::PageType::RasterizerCachedMemory);
+    const auto raw = std::bit_cast<Common::PageTable::PageEntryData::Data>(observed);
+    CHECK(static_cast<Common::PageType>(raw.type) == Common::PageType::RasterizerCachedMemory);
+    const Core::ScarletNxFault fault{
+        .access = Core::ScarletNxAccess::Write,
+        .exception = 1,
+        .protection_fault = true,
+        .page_type = static_cast<Common::PageType>(raw.type),
+        .backing = Common::PageTable::PageEntryData::ExtractPointer(raw, true),
+    };
+    CHECK(fault.SelectAction({}) == Core::ScarletNxFaultAction::InvalidateCache);
+}
+#endif
 
 TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidation epochs",
           "[scarletnx][dispatch-cache]") {

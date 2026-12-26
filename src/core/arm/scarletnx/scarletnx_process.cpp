@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -110,6 +111,11 @@ bool RetryFault(ScarletNxFaultScope* scope, ScarletNxFault fault) {
         }
 #endif
         using Entry = Common::PageTable::PageEntryData;
+        if (fault.protection_fault &&
+            (fault.access == ScarletNxAccess::Read || fault.IsWrite()) &&
+            static_cast<Common::PageType>(raw.type) == Common::PageType::Memory) {
+            raw = std::bit_cast<Entry::Data>(scope->memory->ReadFastmemPageEntry(*scope->page_table, page));
+        }
         fault.page_type = static_cast<Common::PageType>(raw.type);
         fault.block = Entry::ExtractBlock(raw);
         fault.marked = raw.marked != 0;
