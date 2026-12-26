@@ -4509,8 +4509,12 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         !pool.pending.load(std::memory_order_acquire) &&
         (pool.backing == Pool::Backing::Imported || pool.backing == Pool::Backing::DeviceLocal);
     if (direct && pool.backing == Pool::Backing::DeviceLocal && pool.upload_pending) {
-        impl.EnsureBacking(pool);
-        direct = pool.backing == Pool::Backing::DeviceLocal && !pool.upload_pending;
+        if (size <= UntileFlightBudget::Chunk) {
+            direct = false;
+        } else {
+            impl.EnsureBacking(pool);
+            direct = pool.backing == Pool::Backing::DeviceLocal && !pool.upload_pending;
+        }
     }
     VkBuffer direct_buffer = direct ? pool.Handle() : VK_NULL_HANDLE;
     u64 direct_offset = s.pool_offset;

@@ -602,6 +602,15 @@ void Context::Impl::EnsureBacking(Pool& pool) {
     }
 }
 
+bool Context::Impl::PrepareGuestVisibleBacking(Pool& pool) {
+    if ((pool.flags & PoolFlag::CpuNoAccess) != 0 || !HostImportEnabled() ||
+        !pool.pending.load(std::memory_order_acquire)) {
+        return false;
+    }
+    EnsureBacking(pool);
+    return true;
+}
+
 void Context::Impl::BackingMain() {
     for (;;) {
         std::shared_ptr<Pool> pool;
