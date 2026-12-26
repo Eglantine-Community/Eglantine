@@ -356,6 +356,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_untile_gpu.h
     renderer_vulkan/nvn/nvn_upload.cpp
     renderer_vulkan/nvn/nvn_upload.h
+    renderer_vulkan/nvn/nvn_camera_motion.cpp
+    renderer_vulkan/nvn/nvn_camera_motion.h
     renderer_vulkan/nvn/nvn_upscale.cpp
     renderer_vulkan/nvn/nvn_vertex_stage.h
     renderer_vulkan/nvn/nvn_vertex_stage_gpu.cpp

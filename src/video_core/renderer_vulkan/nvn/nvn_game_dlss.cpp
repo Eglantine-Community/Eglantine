@@ -21,6 +21,9 @@ sl::DLSSMode ModeFor(const Request& r) {
     if (ratio >= 0.99f) {
         return sl::DLSSMode::eDLAA;
     }
+    if (r.dynamic_resolution && ratio >= 0.5f) {
+        return sl::DLSSMode::eMaxQuality;
+    }
     if (ratio >= 0.65f) {
         return sl::DLSSMode::eMaxQuality;
     }

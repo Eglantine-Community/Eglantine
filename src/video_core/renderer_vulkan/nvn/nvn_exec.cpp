@@ -8335,6 +8335,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     impl.compute_chain_count = 0;
     impl.compute_chain_next = 0;
     impl.pass_depth_of_color.clear();
+    impl.camera_motion.OnPresent();
     GpuProf::Scope prof{flight.gpu_prof.get(), Cmd(),
                         flight.gpu_prof ? ProfStorage(GpuProf::Kind::Present, guest)
                                         : GpuProf::Tag{}};

@@ -2313,8 +2313,14 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   and that no compute dispatch of the chain wrote (the scene's R11G11B10F; the class map is excluded). No colour: the game's program runs.
 - **Depth, motion, twins.** The scene depth is the depth of the last render pass drawn into that colour
   (`Impl::pass_depth_of_color`, same size, standard Z); OoT has no velocity target and no jitter, so the
-  motion vectors are the host's optical flow (`UpscaleJob::host_inputs`) with the real depth instead of the
-  far plane (`EvaluateDlss`), pre-exposure 1 (LDR). With the Resolution setting the current twins of the
+  motion vectors come from the camera, or from the host's optical flow (`UpscaleJob::host_inputs`) when no
+  camera was found, with the real depth instead of the far plane (`EvaluateDlss`), pre-exposure 1 (LDR).
+  `CameraMotion` (`nvn_camera_motion.*`) reads the view-projection matrix of the draws that depth test
+  against the scene depth, jitters their viewport once that depth has been cleared, and
+  `CameraMotionPass` turns the depth and the current and previous matrices into motion vectors. It covers
+  camera movement only: an object that moves by itself gets the vector of a still one. The history restarts
+  after 250 ms without an upscale and when the view turns by more than about 45 degrees in one frame. The
+  Game and Bilinear upscaler settings and programs that decode sRGB do not use it. With the Resolution setting the current twins of the
   colour and the depth are used (`UpscaleTwinOf`; the game's DLSS keeps its stricter size rule), the
   rectangle scaled to their pixels; the output stays guest-sized. The scaled input must be no larger than the output on
   either axis, or at least as large on both by at most `DlaaCropSlack` (2 px: OoT's 854x480 at 3X is

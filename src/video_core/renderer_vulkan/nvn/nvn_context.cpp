@@ -826,6 +826,7 @@ Context::Impl::~Impl() {
     large_staging_cache = {};
     download_cache = {};
     quad_indirect.reset();
+    camera_motion_pass.reset();
     game_fsr3.clear();
     fsr3_gpu.reset();
     game_dlss.clear();

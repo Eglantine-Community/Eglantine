@@ -23,6 +23,7 @@
 
 #include "common/container/unordered_map.h"
 #include "shader_recompiler/bindless_table.h"
+#include "video_core/renderer_vulkan/nvn/nvn_camera_motion.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier_track.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/nvn/record.h"
@@ -539,6 +540,7 @@ private:
         VideoCore::Upscaler::Rect output_rect;
         UpscaleImage depth;
         UpscaleImage motion_vectors;
+        std::shared_ptr<CameraMotionPass::Target> camera_motion;
         UpscaleImage bias;
         UpscaleImage exposure;
         bool host_inputs{};
@@ -563,6 +565,8 @@ private:
     bool UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
                         const VideoCore::Upscaler::Rect& output_rect, u32 output_id,
                         bool decodes_srgb);
+    [[nodiscard]] bool WantsCameraMotion() const;
+    bool PrepareCameraMotion(UpscaleJob& job, bool scaled, std::shared_ptr<Texture>& depth);
     bool UpscaleMovieNetwork(Texture& input, Texture& output);
     [[nodiscard]] VideoCore::Upscaler::Backend SelectedUpscaleBackend(
         Settings::Upscaler requested) const;
@@ -627,6 +631,9 @@ private:
                                                       const PipelineLookahead* lookahead = nullptr);
     void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key, u64 skip_compute_hash = 0,
                                   size_t new_programs = 0);
+    [[nodiscard]] VkViewport HostViewport(u32 index) const;
+    [[nodiscard]] u32 DepthMode() const;
+    void NoteCameraMotion(u32 mode);
     void ApplyDynamicState(const GraphicsPipeline& pipeline);
 
     bool BuildDescriptors(PipelineBase& pipeline, DrawPlan& plan, bool graphics);
@@ -787,6 +794,7 @@ private:
     std::array<VC::ViewportRect, MAX_VIEWPORTS> viewports{};
     std::array<VC::ScissorRect, MAX_VIEWPORTS> scissors{};
     std::array<VC::DepthRange, MAX_VIEWPORTS> depth_ranges{};
+    std::array<f32, 2> viewport_jitter{};
     u32 viewports_set{};
     u32 scissors_set{};
     std::array<StageBindings, BIND_STAGES> stages{};

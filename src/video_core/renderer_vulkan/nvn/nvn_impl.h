@@ -42,6 +42,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_fsr3_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
+#include "video_core/renderer_vulkan/nvn/nvn_camera_motion.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
 #include "video_core/renderer_vulkan/nvn/nvn_scaled_copy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
@@ -799,6 +800,9 @@ struct Context::Impl {
     std::unique_ptr<Fsr3Gpu> fsr3_gpu;
     std::unordered_map<u32, Fsr3Gpu::Viewport> game_fsr3;
     bool game_fsr3_failed{};
+    CameraMotion camera_motion;
+    std::unique_ptr<CameraMotionPass> camera_motion_pass;
+    bool camera_motion_failed{};
     std::vector<VideoCore::Upscaler::Rect> game_dlss_outputs;
     bool ndsr_upscaled_since_present{};
     bool dlss_upscaled_since_present{};
