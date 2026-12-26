@@ -11,10 +11,8 @@
 #include "common/fs/file.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
-#include "common/logging.h"
 #include "common/settings.h"
 #include "video_core/renderer_vulkan/present/frame_gen.h"
-#include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -25,28 +23,9 @@ namespace Vulkan {
 namespace {
 
 constexpr size_t COLOR_CHANNELS = 4;
-constexpr u64 LSFG_REQUIRED_FRAMES = 2;
-constexpr u32 LSFG_RECURRENCE_FRAMES = 2;
 
 [[nodiscard]] f32 ManualFlowScale() {
     return static_cast<f32>(Settings::values.frame_gen_flow_scale.GetValue()) / 100.0f;
-}
-
-[[nodiscard]] f32 ConfiguredFlowScale(VkExtent2D guest_extent, VkExtent2D presented_extent) {
-    if (!Settings::values.frame_gen_flow_scale_auto.GetValue()) {
-        return ManualFlowScale();
-    }
-    if (guest_extent.width == 0 || presented_extent.width == 0) {
-        return 1.0f;
-    }
-
-    const f32 rendered_width = static_cast<f32>(guest_extent.width) *
-                               Settings::values.resolution_info.up_factor;
-    const f32 ratio = rendered_width / static_cast<f32>(presented_extent.width);
-
-    constexpr f32 FLOW_SCALE_STEPS = 20.0f;
-    const f32 stepped = std::ceil(ratio * FLOW_SCALE_STEPS) / FLOW_SCALE_STEPS;
-    return std::clamp(stepped, 0.25f, 1.0f);
 }
 
 bool IsBlueFirst(VkFormat format) {
@@ -161,18 +140,38 @@ VkImageCopy MakeCopyRegion(VkExtent2D extent) {
     };
 }
 
+}
+
+f32 FrameGenFlowScale(VkExtent2D guest_extent, VkExtent2D presented_extent) {
+    if (!Settings::values.frame_gen_flow_scale_auto.GetValue()) {
+        return ManualFlowScale();
+    }
+    if (guest_extent.width == 0 || presented_extent.width == 0) {
+        return 1.0f;
+    }
+
+    const f32 rendered_width = static_cast<f32>(guest_extent.width) *
+                               Settings::values.resolution_info.up_factor;
+    const f32 ratio = rendered_width / static_cast<f32>(presented_extent.width);
+
+    constexpr f32 FLOW_SCALE_STEPS = 20.0f;
+    const f32 stepped = std::ceil(ratio * FLOW_SCALE_STEPS) / FLOW_SCALE_STEPS;
+    return std::clamp(stepped, 0.25f, 1.0f);
+}
+
 void CopyPresentedFrame(vk::CommandBuffer cmdbuf, VkImage source, LsfgImage& destination,
                         VkExtent2D extent) {
     const auto make_barrier = MakeTransitionBarrier;
 
     const std::array before{
-        make_barrier(source, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+        make_barrier(source, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
                      VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
         make_barrier(destination.Handle(), VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                      destination.Layout(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
     };
-    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                           {}, {}, before);
+    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT, 0, {}, {}, before);
 
     cmdbuf.CopyImage(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination.Handle(),
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, MakeCopyRegion(extent));
@@ -191,46 +190,15 @@ void CopyPresentedFrame(vk::CommandBuffer cmdbuf, VkImage source, LsfgImage& des
     destination.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
 }
 
-}
-
 FrameGen::FrameGen(MemoryAllocator& memory_allocator_, Scheduler& scheduler_)
-    : owned_recorder{std::make_unique<PassRecorder>(scheduler_)},
-      recorder{*owned_recorder}, memory_allocator{memory_allocator_} {}
-
-FrameGen::FrameGen(MemoryAllocator& memory_allocator_, PassRecorder& recorder_)
-    : recorder{recorder_}, memory_allocator{memory_allocator_} {}
+    : memory_allocator{memory_allocator_}, scheduler{scheduler_} {}
 
 FrameGen::~FrameGen() {
-    if (!recorder.IsReplay()) {
-        recorder.Finish();
-    }
-    chain.reset();
-    fsr3_chain.reset();
-    apex_chain.reset();
-    VideoCore::FrameGen::ApexNr::Provider::Instance().Shutdown();
-}
-
-void FrameGen::RetireChains() {
-    if (!chain && !fsr3_chain && !apex_chain) {
-        return;
-    }
-    if (!recorder.IsReplay()) {
-        recorder.Finish();
-        chain.reset();
-        fsr3_chain.reset();
+    if (apex_chain) {
+        scheduler.Finish();
         apex_chain.reset();
-        return;
     }
-    const auto retire = [this](auto& object) {
-        if (!object) {
-            return;
-        }
-        std::shared_ptr<void> keep = std::move(object);
-        recorder.KeepAlive(std::move(keep));
-    };
-    retire(chain);
-    retire(fsr3_chain);
-    retire(apex_chain);
+    VideoCore::FrameGen::ApexNr::Provider::Instance().Shutdown();
 }
 
 void FrameGen::Process(const Device& device, Frame* frame, VkFormat format,
@@ -246,19 +214,29 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format,
     const bool use_lsfg = type == Settings::FrameGenType::Lsfg;
 
     if (!Settings::values.frame_gen.GetValue() || !supported) {
-        RetireChains();
+        if (chain || fsr3_chain || apex_chain) {
+            scheduler.Finish();
+            chain.reset();
+            fsr3_chain.reset();
+            apex_chain.reset();
+        }
         warm_streak = 0;
         apex_failed = false;
         last_generations = 0;
-        if (type != built_type) {
-            built_type = type;
-            frame_count = 0;
-        }
-        recorder.RequestOutsideRenderPassOperationContext();
         return;
     }
-    if (use_lsfg && unavailable) {
-        RetireChains();
+
+    if (use_lsfg && !shaders) {
+        shaders.emplace(device);
+    }
+    if (use_lsfg && (unavailable || !shaders->IsValid())) {
+        unavailable = true;
+        if (chain || fsr3_chain || apex_chain) {
+            scheduler.Finish();
+            chain.reset();
+            fsr3_chain.reset();
+            apex_chain.reset();
+        }
         warm_streak = 0;
         apex_failed = false;
         last_generations = 0;
@@ -271,28 +249,14 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format,
         return;
     }
 
-    if (use_lsfg) {
-        if (!shaders) {
-            shaders = std::make_shared<LsfgShaders>(device);
-        }
-        if (!shaders->IsValid()) {
-            unavailable = true;
-            RetireChains();
-            warm_streak = 0;
-            apex_failed = false;
-            last_generations = 0;
-            return;
-        }
-    }
-
     peak_guest_extent.width = std::max(peak_guest_extent.width, guest_extent.width);
     peak_guest_extent.height = std::max(peak_guest_extent.height, guest_extent.height);
 
     const VkExtent2D extent{.width = frame->width, .height = frame->height};
-    const f32 flow_scale = ConfiguredFlowScale(peak_guest_extent, extent);
-    const bool has_chain = use_apex ? static_cast<bool>(apex_chain)
-                          : use_fsr3 ? static_cast<bool>(fsr3_chain)
-                                     : static_cast<bool>(chain);
+    const f32 flow_scale = FrameGenFlowScale(peak_guest_extent, extent);
+    const bool has_chain = use_apex ? apex_chain.has_value()
+                          : use_fsr3 ? fsr3_chain.has_value()
+                                     : chain.has_value();
     const bool flow_changed =
         type != Settings::FrameGenType::ApexNr && built_flow_scale != flow_scale;
     if (!has_chain || built_type != type || built_extent.width != extent.width ||
@@ -318,16 +282,15 @@ void FrameGen::Process(const Device& device, Frame* frame, VkFormat format,
             generated = false;
         }
     } else if (use_fsr3 && fsr3_chain) {
-        recorder.RequestOutsideRenderPassOperationContext();
-        fsr3_chain->Process(device, recorder, *frame->image, *frame->storage_view, count);
+        scheduler.RequestOutsideRenderPassOperationContext();
+        fsr3_chain->Process(device, scheduler, *frame->image, *frame->storage_view, count);
     } else if (chain) {
-        const std::shared_ptr<LsfgChain> active = chain;
-        recorder.RequestOutsideRenderPassOperationContext();
-        recorder.Record([this, active, source = *frame->image, extent, count,
-                         dispatch = warm](vk::CommandBuffer cmdbuf) {
-            CopyPresentedFrame(cmdbuf, source, active->Input(count), extent);
+        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.Record([this, source = *frame->image, extent, count,
+                          dispatch = warm](vk::CommandBuffer cmdbuf) {
+            CopyPresentedFrame(cmdbuf, source, chain->Input(count), extent);
             if (dispatch) {
-                active->DispatchShared(cmdbuf, count);
+                chain->DispatchShared(cmdbuf, count);
             }
         });
 
@@ -346,7 +309,12 @@ size_t FrameGen::WantedGenerations(size_t capacity) {
     const bool supported = type == Settings::FrameGenType::Lsfg ||
                            type == Settings::FrameGenType::Fsr3 ||
                            type == Settings::FrameGenType::ApexNr;
-    if ((type == Settings::FrameGenType::Lsfg && unavailable) || !supported ||
+    if (!Settings::values.frame_gen.GetValue() || !supported) {
+        plan = {};
+        pacer.Reset();
+        return 0;
+    }
+    if ((type == Settings::FrameGenType::Lsfg && unavailable) ||
         (type == Settings::FrameGenType::ApexNr && apex_failed)) {
         plan = {};
         return 0;
@@ -376,10 +344,10 @@ void FrameGen::GenerateInto(const Device& device, Frame* destination, size_t gen
             return;
         }
         const f32 blend = static_cast<f32>(generation + 1) / static_cast<f32>(last_generations + 1);
-        const f32 flow_scale = ConfiguredFlowScale(peak_guest_extent, built_extent);
+        const f32 flow_scale = FrameGenFlowScale(peak_guest_extent, built_extent);
 
-        recorder.RequestOutsideRenderPassOperationContext();
-        fsr3_chain->Generate(device, recorder, *destination->image, *destination->storage_view,
+        scheduler.RequestOutsideRenderPassOperationContext();
+        fsr3_chain->Generate(device, scheduler, *destination->image, *destination->storage_view,
                              blend, flow_scale);
     } else if (chain) {
         if (!destination->storage_view) {
@@ -389,20 +357,22 @@ void FrameGen::GenerateInto(const Device& device, Frame* destination, size_t gen
                          *destination->storage_view);
 
         const VkExtent2D extent{.width = destination->width, .height = destination->height};
-        const std::shared_ptr<LsfgChain> active = chain;
 
-        recorder.RequestOutsideRenderPassOperationContext();
-        recorder.Record([active, count = last_count, generation_count = last_generations,
-                         generation, target = destination->index, image = *destination->image,
-                         extent](vk::CommandBuffer cmdbuf) {
-            active->DispatchGeneration(cmdbuf, count, generation_count, generation, target, image,
-                                       extent);
+        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.Record([this, count = last_count, generation_count = last_generations, generation,
+                          target = destination->index, image = *destination->image,
+                          extent](vk::CommandBuffer cmdbuf) {
+            chain->DispatchGeneration(cmdbuf, count, generation_count, generation, target, image,
+                                      extent);
         });
     }
 }
 
 void FrameGen::Rebuild(const Device& device, VkExtent2D extent, VkFormat format, f32 flow_scale) {
-    RetireChains();
+    scheduler.Finish();
+    chain.reset();
+    fsr3_chain.reset();
+    apex_chain.reset();
 
     built_flow_scale = flow_scale;
     const Settings::FrameGenType type = Settings::values.frame_gen_type.GetValue();
@@ -410,17 +380,15 @@ void FrameGen::Rebuild(const Device& device, VkExtent2D extent, VkFormat format,
     apex_failed = false;
 
     if (type == Settings::FrameGenType::ApexNr) {
-        apex_chain = std::make_shared<ApexNrFrameGen>(device, memory_allocator, recorder, extent,
-                                                      format);
+        apex_chain.emplace(device, memory_allocator, scheduler, extent, format);
         if (!apex_chain->IsValid()) {
             apex_failed = true;
             LOG_WARNING(Render_Vulkan, "Apex NR frame generation is unavailable");
         }
     } else if (type == Settings::FrameGenType::Fsr3) {
-        fsr3_chain = std::make_shared<Fsr3FrameGen>(device, memory_allocator, extent, format);
+        fsr3_chain.emplace(device, memory_allocator, extent, format);
     } else {
-        chain = std::make_shared<LsfgChain>(device, memory_allocator, *shaders, extent, format,
-                                            built_flow_scale);
+        chain.emplace(device, memory_allocator, *shaders, extent, format, built_flow_scale);
     }
     built_extent = extent;
     built_format = format;
@@ -445,17 +413,14 @@ void FrameGen::DumpDebugImages(u64 count) {
 
         vk::Buffer buffer = CreateWrappedBuffer(memory_allocator, size, MemoryUsage::Download);
 
-        if (recorder.IsReplay()) {
-            return;
-        }
-        recorder.RequestOutsideRenderPassOperationContext();
-        recorder.Record(
+        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.Record(
             [handle = image.Handle(), dst = *buffer, extent](vk::CommandBuffer cmdbuf) {
                 DownloadColorImage(
                     cmdbuf, handle, dst,
                     VkExtent3D{.width = extent.width, .height = extent.height, .depth = 1});
             });
-        recorder.Finish();
+        scheduler.Finish();
 
         buffer.Invalidate();
         const std::span<u8> mapped = buffer.Mapped();

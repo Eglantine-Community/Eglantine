@@ -36,7 +36,7 @@ Without a verdict, say "untested". Never turn `NOT REPRODUCED` into "works for m
    `flicker` sees single bad frames only; use `jump` when the picture changes for several frames. Look at the images yourself as well.
 4. **Build both sides.** They may differ only by the fix. Prefer one binary with an `env` or `ini`
    difference. Otherwise copy `build/bin/eden-cli` before and after the fix. Do not revert files
-   another session is editing; use a worktree.
+   another session is editing; ask the user before switching branches while another session is editing.
 5. **Run it:** `prove_fix.py run <proof> --broken-binary A --fixed-binary B --output <new dir>`.
    Three runs per side are the minimum. If the bug is intermittent, use the count the tool suggests
    and choose it before the run, not by repeating until the verdict is convenient.

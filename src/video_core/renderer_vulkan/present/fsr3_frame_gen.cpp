@@ -7,7 +7,6 @@
 #include <algorithm>
 
 #include "video_core/renderer_vulkan/present/fsr3_frame_gen.h"
-#include "video_core/renderer_vulkan/present/pass_recorder.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
@@ -293,20 +292,31 @@ void Fsr3FrameGen::CreatePipelines(const Device& device) {
     m_flow_desc_sets = CreateWrappedDescriptorSets(m_desc_pool, {*m_flow_desc_layout});
 }
 
-void Fsr3FrameGen::Process(const Device& device, PassRecorder& recorder, VkImage current_frame,
+void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
                            VkImageView, u64 frame_count) {
+    const FrameStep step = NextStep(device, frame_count);
+    if (step == FrameStep::Skip) {
+        return;
+    }
+    scheduler.Record([this, step, current_frame](vk::CommandBuffer cmdbuf) {
+        RecordStep(cmdbuf, step, current_frame);
+    });
+}
+
+void Fsr3FrameGen::RecordProcess(const Device& device, vk::CommandBuffer cmdbuf,
+                                 VkImage current_frame, u64 frame_count) {
+    RecordStep(cmdbuf, NextStep(device, frame_count), current_frame);
+}
+
+Fsr3FrameGen::FrameStep Fsr3FrameGen::NextStep(const Device& device, u64 frame_count) {
     if (!m_has_history) {
-        recorder.Record([this, current_frame](vk::CommandBuffer cmdbuf) {
-            CopyImageToTwo(cmdbuf, current_frame, *m_history_image, *m_current_image, m_extent);
-            DiscardForComputeWrite(cmdbuf, *m_motion_image);
-        });
         m_has_history = true;
         m_last_frame_count = frame_count;
-        return;
+        return FrameStep::History;
     }
 
     if (frame_count == m_last_frame_count) {
-        return;
+        return FrameStep::Skip;
     }
     m_last_frame_count = frame_count;
 
@@ -334,6 +344,21 @@ void Fsr3FrameGen::Process(const Device& device, PassRecorder& recorder, VkImage
         m_flow_descriptors_initialized = true;
     }
 
+    m_flow_valid = true;
+    return FrameStep::Flow;
+}
+
+void Fsr3FrameGen::RecordStep(vk::CommandBuffer cmdbuf, FrameStep step,
+                              VkImage current_frame) const {
+    if (step == FrameStep::Skip) {
+        return;
+    }
+    if (step == FrameStep::History) {
+        CopyImageToTwo(cmdbuf, current_frame, *m_history_image, *m_current_image, m_extent);
+        DiscardForComputeWrite(cmdbuf, *m_motion_image);
+        return;
+    }
+
     const u32 flow_w = m_flow_extent.width;
     const u32 flow_h = m_flow_extent.height;
     const FlowPushConstants constants{
@@ -345,60 +370,76 @@ void Fsr3FrameGen::Process(const Device& device, PassRecorder& recorder, VkImage
         .block_size = 2.0f,
     };
 
-    recorder.Record([this, constants, current_frame, flow_w, flow_h](vk::CommandBuffer cmdbuf) {
-        CopyImageToImage(cmdbuf, *m_current_image, *m_history_image, m_extent);
-        CopyImageToImage(cmdbuf, current_frame, *m_current_image, m_extent);
+    CopyImageToImage(cmdbuf, *m_current_image, *m_history_image, m_extent);
+    CopyImageToImage(cmdbuf, current_frame, *m_current_image, m_extent);
 
-        const auto barrier = MakeBarrier(*m_motion_image,
-                                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                                         VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_GENERAL,
-                                         VK_IMAGE_LAYOUT_GENERAL);
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, {}, {}, barrier);
+    const auto barrier = MakeBarrier(*m_motion_image,
+                                     VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                                     VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_GENERAL,
+                                     VK_IMAGE_LAYOUT_GENERAL);
+    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, {}, {}, barrier);
 
-        cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *m_flow_pipeline);
-        cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *m_flow_pipe_layout, 0,
-                                  m_flow_desc_sets[0], {});
-        cmdbuf.PushConstants(*m_flow_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
-        cmdbuf.Dispatch((flow_w + 15) / 16, (flow_h + 15) / 16, 1);
+    cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *m_flow_pipeline);
+    cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *m_flow_pipe_layout, 0,
+                              m_flow_desc_sets[0], {});
+    cmdbuf.PushConstants(*m_flow_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
+    cmdbuf.Dispatch((flow_w + 15) / 16, (flow_h + 15) / 16, 1);
 
-        BarrierComputeWriteToRead(cmdbuf, *m_motion_image);
-    });
-
-    m_flow_valid = true;
+    BarrierComputeWriteToRead(cmdbuf, *m_motion_image);
 }
 
-void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
-                           VkImageView current_view, u64 frame_count) {
-    PassRecorder recorder{scheduler};
-    Process(device, recorder, current_frame, current_view, frame_count);
-}
-
-VkDescriptorSet Fsr3FrameGen::InterpDescriptorSet(const Device& device,
-                                                  VkImageView destination_view) {
-    for (const auto& [view, set] : m_interp_targets) {
-        if (view == destination_view) {
-            return set;
-        }
+void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage destination,
+                            VkImageView destination_storage_view, float blend_factor,
+                            float flow_scale) {
+    if (!m_has_history || !m_flow_valid) {
+        return;
     }
+
     if (!m_interp_pool) {
-        const std::array pool_sizes{
-            VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64 * 3},
-            VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 64},
-        };
-        m_interp_pool = device.GetLogical().CreateDescriptorPool(VkDescriptorPoolCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-            .maxSets = 64,
-            .poolSizeCount = static_cast<u32>(pool_sizes.size()),
-            .pPoolSizes = pool_sizes.data(),
-        });
-        const std::vector<VkDescriptorSetLayout> layouts(64, *m_interp_desc_layout);
-        m_interp_sets = CreateWrappedDescriptorSets(m_interp_pool, layouts);
+        m_interp_pool.emplace(device, scheduler);
+        m_interp_allocator = m_interp_pool->Allocator(device, scheduler, *m_interp_desc_layout,
+                                                      DescriptorBankInfo{.textures = 3, .images = 1});
     }
-    if (m_interp_next >= m_interp_sets.size()) {
-        return VK_NULL_HANDLE;
+    const VkDescriptorSet set = m_interp_allocator.Commit();
+    WriteInterpolationSet(device, set, destination_storage_view);
+    scheduler.Record([this, set, destination, blend_factor, flow_scale](vk::CommandBuffer cmdbuf) {
+        RecordInterpolation(cmdbuf, set, destination, blend_factor, flow_scale);
+    });
+}
+
+void Fsr3FrameGen::RecordGenerate(const Device& device, vk::CommandBuffer cmdbuf,
+                                  VkImage destination, VkImageView destination_storage_view,
+                                  float blend_factor, float flow_scale,
+                                  std::vector<std::shared_ptr<void>>& keepalive) {
+    if (!m_has_history || !m_flow_valid) {
+        return;
     }
-    const VkDescriptorSet set = m_interp_sets[m_interp_next++];
+
+    struct Descriptors {
+        vk::DescriptorPool pool;
+        vk::DescriptorSets sets;
+    };
+    const std::array pool_sizes{
+        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3},
+        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1},
+    };
+    auto descriptors = std::make_shared<Descriptors>();
+    descriptors->pool = device.GetLogical().CreateDescriptorPool(VkDescriptorPoolCreateInfo{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = 1,
+        .poolSizeCount = static_cast<u32>(pool_sizes.size()),
+        .pPoolSizes = pool_sizes.data(),
+    });
+    descriptors->sets = CreateWrappedDescriptorSets(descriptors->pool, {*m_interp_desc_layout});
+    const VkDescriptorSet set = descriptors->sets[0];
+    keepalive.push_back(std::move(descriptors));
+    WriteInterpolationSet(device, set, destination_storage_view);
+    RecordInterpolation(cmdbuf, set, destination, blend_factor, flow_scale);
+}
+
+void Fsr3FrameGen::WriteInterpolationSet(const Device& device, VkDescriptorSet set,
+                                         VkImageView destination_storage_view) const {
     std::vector<VkDescriptorImageInfo> image_infos;
     image_infos.reserve(4);
     std::vector<VkWriteDescriptorSet> updates{
@@ -408,7 +449,7 @@ VkDescriptorSet Fsr3FrameGen::InterpDescriptorSet(const Device& device,
     };
 
     const VkDescriptorImageInfo dest_info{
-        .imageView = destination_view,
+        .imageView = destination_storage_view,
         .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
     };
     updates.push_back(VkWriteDescriptorSet{
@@ -420,22 +461,11 @@ VkDescriptorSet Fsr3FrameGen::InterpDescriptorSet(const Device& device,
         .pImageInfo = &dest_info,
     });
     device.GetLogical().UpdateDescriptorSets(updates, {});
-    m_interp_targets.emplace_back(destination_view, set);
-    return set;
 }
 
-void Fsr3FrameGen::Generate(const Device& device, PassRecorder& recorder, VkImage destination,
-                            VkImageView destination_storage_view, float blend_factor,
-                            float flow_scale) {
-    if (!m_has_history || !m_flow_valid) {
-        return;
-    }
-
-    const VkDescriptorSet set = InterpDescriptorSet(device, destination_storage_view);
-    if (set == VK_NULL_HANDLE) {
-        return;
-    }
-
+void Fsr3FrameGen::RecordInterpolation(vk::CommandBuffer cmdbuf, VkDescriptorSet set,
+                                       VkImage destination, float blend_factor,
+                                       float flow_scale) const {
     const u32 out_w = m_extent.width;
     const u32 out_h = m_extent.height;
     const InterpPushConstants constants{
@@ -447,22 +477,11 @@ void Fsr3FrameGen::Generate(const Device& device, PassRecorder& recorder, VkImag
         .flow_scale = flow_scale,
     };
 
-    recorder.Record([this, constants, out_w, out_h, set,
-                     destination](vk::CommandBuffer cmdbuf) {
-        DiscardForComputeWrite(cmdbuf, destination);
-        cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *m_interp_pipeline);
-        cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *m_interp_pipe_layout, 0,
-                                  set, {});
-        cmdbuf.PushConstants(*m_interp_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
-        cmdbuf.Dispatch((out_w + 15) / 16, (out_h + 15) / 16, 1);
-    });
-}
-
-void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage destination,
-                            VkImageView destination_storage_view, float blend_factor,
-                            float flow_scale) {
-    PassRecorder recorder{scheduler};
-    Generate(device, recorder, destination, destination_storage_view, blend_factor, flow_scale);
+    DiscardForComputeWrite(cmdbuf, destination);
+    cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *m_interp_pipeline);
+    cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *m_interp_pipe_layout, 0, set, {});
+    cmdbuf.PushConstants(*m_interp_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
+    cmdbuf.Dispatch((out_w + 15) / 16, (out_h + 15) / 16, 1);
 }
 
 }

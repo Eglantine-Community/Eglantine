@@ -90,15 +90,17 @@ void CopyOrBlit(vk::CommandBuffer cmdbuf, VkImage source, VkFormat source_format
 ApexNrFrameGen::ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator_,
                                Scheduler& scheduler_, VkExtent2D extent_, VkFormat format_)
     : owned_recorder{std::make_unique<PassRecorder>(scheduler_)},
-      recorder{*owned_recorder}, memory_allocator{memory_allocator_}, extent{extent_},
-      format{format_} {
+      recorder{*owned_recorder}, scheduler{&scheduler_}, memory_allocator{memory_allocator_},
+      extent{extent_}, format{format_} {
     Initialize(device);
 }
 
 ApexNrFrameGen::ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator_,
-                               PassRecorder& recorder_, VkExtent2D extent_, VkFormat format_)
-    : recorder{recorder_}, memory_allocator{memory_allocator_}, extent{extent_},
-      format{format_} {
+                               vk::CommandBuffer cmdbuf, VkExtent2D extent_, VkFormat format_)
+    : owned_recorder{std::make_unique<PassRecorder>(PassRecorder::ReplayHooks{})},
+      recorder{*owned_recorder}, current_cmdbuf{cmdbuf}, memory_allocator{memory_allocator_},
+      extent{extent_}, format{format_} {
+    recorder.Bind(cmdbuf, 0, nullptr);
     Initialize(device);
 }
 
@@ -176,13 +178,13 @@ ApexNrFrameGen::~ApexNrFrameGen() {
 
 ApexNrFrameGen::OwnedImage ApexNrFrameGen::CreateColorImage(const Device& device,
                                                              VkExtent2D image_extent,
-                                                             VkFormat image_format) {
+                                                             VkFormat format_) {
     OwnedImage result;
-    result.image = CreateWrappedImage(memory_allocator, image_extent, image_format,
+    result.image = CreateWrappedImage(memory_allocator, image_extent, format_,
                                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    result.view = CreateWrappedImageView(device, result.image, image_format);
+    result.view = CreateWrappedImageView(device, result.image, format_);
     result.extent = image_extent;
-    result.format = image_format;
+    result.format = format_;
     result.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     return result;
 }
@@ -231,12 +233,16 @@ ApexNrFrameGen::OwnedImage ApexNrFrameGen::CreateDepthImage(const Device& device
     return result;
 }
 
-void ApexNrFrameGen::Process(const Device& device, Frame& frame, u64 frame_count, bool generate,
-                             size_t generations) {
+void ApexNrFrameGen::Process(const Device& device, const Frame& frame, u64 frame_count,
+                             bool generate, size_t generations) {
     if (!valid || !flow) {
         return;
     }
-    flow->Process(device, recorder, *frame.image, *frame.storage_view, frame_count);
+    if (scheduler != nullptr) {
+        flow->Process(device, *scheduler, *frame.image, *frame.storage_view, frame_count);
+    } else {
+        flow->RecordProcess(device, current_cmdbuf, *frame.image, frame_count);
+    }
     if (!generate || generations == 0) {
         pending_reset = true;
         return;
@@ -256,7 +262,7 @@ void ApexNrFrameGen::Process(const Device& device, Frame& frame, u64 frame_count
     Fsr3FrameGen* flow_ptr = &*flow;
     const VkExtent2D image_extent = extent;
     recorder.RequestOutsideRenderPassOperationContext();
-    recorder.Record([this, &device, source, source_format, generations, reset, output_ptr,
+    recorder.Record([this, source, source_format, generations, reset, output_ptr,
                       backbuffer_ptr, depth_ptr, flow_ptr,
                       image_extent](vk::CommandBuffer cmdbuf) {
         const std::array<VkImageMemoryBarrier, 2> copy_start{
@@ -329,7 +335,8 @@ void ApexNrFrameGen::Process(const Device& device, Frame& frame, u64 frame_count
     });
 }
 
-void ApexNrFrameGen::GenerateInto(const Device& device, Frame& destination, size_t generation) {
+void ApexNrFrameGen::GenerateInto(const Device& device, const Frame& destination,
+                                  size_t generation) {
     (void)device;
     if (!valid || generation >= max_generations) {
         return;
@@ -362,6 +369,26 @@ void ApexNrFrameGen::GenerateInto(const Device& device, Frame& destination, size
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, {}, {}, end);
     });
+}
+
+void ApexNrFrameGen::RecordProcess(const Device& device, vk::CommandBuffer cmdbuf,
+                                   const Frame& frame, u64 frame_count, bool generate,
+                                   size_t generations) {
+    if (!valid || !flow) {
+        return;
+    }
+    recorder.Bind(cmdbuf, 0, nullptr);
+    current_cmdbuf = cmdbuf;
+    Process(device, frame, frame_count, generate, generations);
+}
+
+void ApexNrFrameGen::RecordGenerateInto(const Device& device, vk::CommandBuffer cmdbuf,
+                                        const Frame& destination, size_t generation) {
+    if (!valid || generation >= max_generations) {
+        return;
+    }
+    recorder.Bind(cmdbuf, 0, nullptr);
+    GenerateInto(device, destination, generation);
 }
 
 }

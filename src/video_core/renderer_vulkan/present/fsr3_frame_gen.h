@@ -7,34 +7,39 @@
 #pragma once
 
 #include <array>
-#include <utility>
+#include <memory>
+#include <optional>
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan {
 
 class Device;
-class PassRecorder;
 class Scheduler;
 
 class Fsr3FrameGen {
 public:
     explicit Fsr3FrameGen(const Device& device, MemoryAllocator& memory_allocator,
-                          VkExtent2D extent, VkFormat format, bool full_resolution_motion = false);
+                          VkExtent2D extent, VkFormat format,
+                          bool full_resolution_motion = false);
     ~Fsr3FrameGen();
 
-    void Process(const Device& device, PassRecorder& recorder, VkImage current_frame,
-                 VkImageView current_view, u64 frame_count);
     void Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
                  VkImageView current_view, u64 frame_count);
 
-    void Generate(const Device& device, PassRecorder& recorder, VkImage destination,
-                  VkImageView destination_storage_view, float blend_factor, float flow_scale);
     void Generate(const Device& device, Scheduler& scheduler, VkImage destination,
                   VkImageView destination_storage_view, float blend_factor, float flow_scale);
+
+    void RecordProcess(const Device& device, vk::CommandBuffer cmdbuf, VkImage current_frame,
+                       u64 frame_count);
+
+    void RecordGenerate(const Device& device, vk::CommandBuffer cmdbuf, VkImage destination,
+                        VkImageView destination_storage_view, float blend_factor, float flow_scale,
+                        std::vector<std::shared_ptr<void>>& keepalive);
 
     [[nodiscard]] bool IsReady() const {
         return m_initialized && m_has_history && m_flow_valid;
@@ -52,11 +57,20 @@ public:
         return m_flow_extent;
     }
 
-    [[nodiscard]] VkExtent2D Extent() const {
-        return m_extent;
-    }
-
 private:
+    enum class FrameStep {
+        Skip,
+        History,
+        Flow,
+    };
+
+    [[nodiscard]] FrameStep NextStep(const Device& device, u64 frame_count);
+    void RecordStep(vk::CommandBuffer cmdbuf, FrameStep step, VkImage current_frame) const;
+    void WriteInterpolationSet(const Device& device, VkDescriptorSet set,
+                               VkImageView destination_storage_view) const;
+    void RecordInterpolation(vk::CommandBuffer cmdbuf, VkDescriptorSet set, VkImage destination,
+                             float blend_factor, float flow_scale) const;
+
     void CreateResources(const Device& device);
     void CreateShaders(const Device& device);
     void CreatePipelines(const Device& device);
@@ -80,10 +94,8 @@ private:
 
     vk::DescriptorPool m_desc_pool;
     vk::DescriptorSets m_flow_desc_sets;
-    vk::DescriptorPool m_interp_pool;
-    vk::DescriptorSets m_interp_sets;
-    std::vector<std::pair<VkImageView, VkDescriptorSet>> m_interp_targets;
-    u32 m_interp_next{};
+    std::optional<DescriptorPool> m_interp_pool;
+    DescriptorAllocator m_interp_allocator;
 
     vk::Image m_history_image;
     vk::ImageView m_history_view;
@@ -101,7 +113,6 @@ private:
     bool m_flow_valid{};
 
     bool m_flow_descriptors_initialized{};
-    VkDescriptorSet InterpDescriptorSet(const Device& device, VkImageView destination_view);
 };
 
 }

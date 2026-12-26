@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <thread>
+#include "common/frame_stats.h"
 #include "common/progress_counter.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -256,6 +257,7 @@ void PhysicalCore::LogBacktrace(KernelCore& kernel) {
 }
 
 void PhysicalCore::Idle(KernelCore& kernel) {
+    const Common::FrameStats::GuestIdleScope idle{m_core_index};
     static const long long spin_setting = [] {
         const char* text = std::getenv("EDEN_NX2_IDLE_SPIN_US");
         return text ? std::strtoll(text, nullptr, 10) : -1LL;
@@ -271,6 +273,11 @@ void PhysicalCore::Idle(KernelCore& kernel) {
             spin_us = process->IsMkwDynamicFpsPatchApplied() && !Core::NvnHle::HleRunning() ? 20 : 100;
         }
 #endif
+    }
+    if (KProcess* const process = kernel.ApplicationProcess()) {
+        while (!m_is_interrupted.load(std::memory_order_acquire) &&
+               process->CompileAhead(m_core_index)) {
+        }
     }
     const auto spin = std::chrono::microseconds{spin_us};
     if (spin.count() > 0) {
@@ -291,7 +298,9 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         }
     }
     std::unique_lock lk{m_guard};
+    m_is_sleeping_on_cv = true;
     m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(); });
+    m_is_sleeping_on_cv = false;
 }
 
 bool PhysicalCore::IsInterrupted() const {
@@ -304,20 +313,24 @@ void PhysicalCore::Interrupt() {
         return;
     }
 
-    std::scoped_lock lk{m_guard};
+    bool notify;
+    {
+        std::scoped_lock lk{m_guard};
 
-    auto* arm_interface = m_arm_interface;
-    auto* thread = m_current_thread;
+        auto* arm_interface = m_arm_interface;
+        auto* thread = m_current_thread;
 
-    m_is_interrupted = true;
+        m_is_interrupted = true;
+        notify = m_is_sleeping_on_cv;
 
-    m_on_interrupt.notify_one();
-
-    if (arm_interface == nullptr) {
-        return;
+        if (arm_interface != nullptr) {
+            arm_interface->SignalInterrupt(thread);
+        }
     }
 
-    arm_interface->SignalInterrupt(thread);
+    if (notify) {
+        m_on_interrupt.notify_one();
+    }
 }
 
 void PhysicalCore::ClearInterrupt() {

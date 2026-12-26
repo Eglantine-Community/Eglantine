@@ -1,5 +1,5 @@
 {
-  "synced_commit": "782e4b1dc68353585a185d26a6054191b6dd7625",
+  "synced_commit": "f092d1f6ce7942e9f3ca20be8a8dc508e43d8f7c",
   "covered": [
     {
       "file": "src/core/hle/service/nvdrv/devices/nvhost_gpu.cpp",
@@ -55,7 +55,7 @@
       "what": "suspend on an unmet acquire",
       "from": "PendingAcquire acquire{\n            .address = regs.semaphore_address",
       "to": "void Puller::ProcessSemaphoreRelease(",
-      "hash": "006e465f776fe0c4"
+      "hash": "13729379320e3e4d"
     },
     {
       "file": "src/video_core/control/scheduler.cpp",

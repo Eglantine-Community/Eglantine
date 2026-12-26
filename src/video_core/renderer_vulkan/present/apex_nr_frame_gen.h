@@ -24,8 +24,8 @@ class ApexNrFrameGen {
 public:
     ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator, Scheduler& scheduler,
                    VkExtent2D extent, VkFormat format);
-    ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator, PassRecorder& recorder,
-                   VkExtent2D extent, VkFormat format);
+    ApexNrFrameGen(const Device& device, MemoryAllocator& memory_allocator,
+                   vk::CommandBuffer cmdbuf, VkExtent2D extent, VkFormat format);
     ~ApexNrFrameGen();
 
     [[nodiscard]] bool IsValid() const {
@@ -36,10 +36,16 @@ public:
         return max_generations;
     }
 
-    void Process(const Device& device, Frame& frame, u64 frame_count, bool generate,
+    void Process(const Device& device, const Frame& frame, u64 frame_count, bool generate,
                  size_t generations);
 
-    void GenerateInto(const Device& device, Frame& destination, size_t generation);
+    void GenerateInto(const Device& device, const Frame& destination, size_t generation);
+
+    void RecordProcess(const Device& device, vk::CommandBuffer cmdbuf, const Frame& frame,
+                       u64 frame_count, bool generate, size_t generations);
+
+    void RecordGenerateInto(const Device& device, vk::CommandBuffer cmdbuf,
+                            const Frame& destination, size_t generation);
 
 private:
     struct OwnedImage {
@@ -64,6 +70,8 @@ private:
 
     std::unique_ptr<PassRecorder> owned_recorder;
     PassRecorder& recorder;
+    Scheduler* scheduler{};
+    vk::CommandBuffer current_cmdbuf;
     MemoryAllocator& memory_allocator;
     VkExtent2D extent;
     VkFormat format;

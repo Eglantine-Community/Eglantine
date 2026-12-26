@@ -27,7 +27,7 @@ class Provider {
 public:
     static Provider& Instance();
 
-    bool Initialize(VkInstance instance, VkPhysicalDevice physical, VkDevice device,
+    bool Initialize(VkInstance instance, VkPhysicalDevice physical, VkDevice vk_device,
                     PFN_vkGetInstanceProcAddr get_instance_proc_addr,
                     PFN_vkGetDeviceProcAddr get_device_proc_addr,
                     const std::filesystem::path& provider_directory,

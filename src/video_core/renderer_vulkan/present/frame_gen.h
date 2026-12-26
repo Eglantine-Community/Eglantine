@@ -6,29 +6,34 @@
 
 #pragma once
 
-#include <memory>
 #include <optional>
 
 #include "common/common_types.h"
 #include "common/settings_enums.h"
+#include "video_core/renderer_vulkan/present/apex_nr_frame_gen.h"
 #include "video_core/renderer_vulkan/present/frame_gen_pacer.h"
+#include "video_core/renderer_vulkan/present/fsr3_frame_gen.h"
 #include "video_core/renderer_vulkan/present/lsfg_chain.h"
 #include "video_core/renderer_vulkan/present/lsfg_shaders.h"
-#include "video_core/renderer_vulkan/present/apex_nr_frame_gen.h"
-#include "video_core/renderer_vulkan/present/fsr3_frame_gen.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 
 namespace Vulkan {
 
 class Device;
-class PassRecorder;
 class Scheduler;
 struct Frame;
+
+constexpr u64 LSFG_REQUIRED_FRAMES = 2;
+constexpr u32 LSFG_RECURRENCE_FRAMES = 2;
+
+[[nodiscard]] f32 FrameGenFlowScale(VkExtent2D guest_extent, VkExtent2D presented_extent);
+
+void CopyPresentedFrame(vk::CommandBuffer cmdbuf, VkImage source, LsfgImage& destination,
+                        VkExtent2D extent);
 
 class FrameGen {
 public:
     explicit FrameGen(MemoryAllocator& memory_allocator, Scheduler& scheduler);
-    explicit FrameGen(MemoryAllocator& memory_allocator, PassRecorder& recorder);
     ~FrameGen();
 
     void Process(const Device& device, Frame* frame, VkFormat format, VkExtent2D guest_extent);
@@ -41,17 +46,15 @@ public:
 
 private:
     void Rebuild(const Device& device, VkExtent2D extent, VkFormat format, f32 flow_scale);
-    void RetireChains();
     void DumpDebugImages(u64 count);
 
-    std::unique_ptr<PassRecorder> owned_recorder;
-    PassRecorder& recorder;
     MemoryAllocator& memory_allocator;
+    Scheduler& scheduler;
 
-    std::shared_ptr<LsfgShaders> shaders;
-    std::shared_ptr<LsfgChain> chain;
-    std::shared_ptr<Fsr3FrameGen> fsr3_chain;
-    std::shared_ptr<ApexNrFrameGen> apex_chain;
+    std::optional<LsfgShaders> shaders;
+    std::optional<LsfgChain> chain;
+    std::optional<Fsr3FrameGen> fsr3_chain;
+    std::optional<ApexNrFrameGen> apex_chain;
     Settings::FrameGenType built_type{Settings::FrameGenType::Lsfg};
     bool apex_failed{};
     FrameGenPacer pacer;
