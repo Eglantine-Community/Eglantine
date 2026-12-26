@@ -54,6 +54,9 @@
 #include "video_core/renderer_vulkan/nvn/nvn_recipe_schedule.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
+#include "video_core/renderer_vulkan/nvn/nvn_absent_shapes.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_backlog.h"
+#include "video_core/renderer_vulkan/nvn/nvn_target_history.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
@@ -499,6 +502,293 @@ TEST_CASE("MaySkipUnbuiltDraw follows the emulated path's async skip rule", "[nv
     static_assert(!MaySkipUnbuiltDraw(false, false, 6, false));
     static_assert(MaySkipUnbuiltDraw(false, false, 7, false));
     static_assert(!MaySkipUnbuiltDraw(false, true, 1000, true));
+    SUCCEED();
+}
+
+TEST_CASE("A target cleared in this frame may be skipped sooner than one that is not",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    constexpr TargetHistory cleared{.last_drawn_frame = 100, .drawn_frames = 2, .cleared_frame = 101};
+    constexpr TargetHistory loaded{.last_drawn_frame = 100, .drawn_frames = 7, .cleared_frame = 100};
+    constexpr TargetHistory once{.last_drawn_frame = 101, .drawn_frames = 1, .cleared_frame = 101};
+    CHECK(RedrawnUse(cleared, 101, SOON_CLEARED_FRAMES) == TargetUse::Repeated);
+    CHECK(RedrawnUse(cleared, 101) == TargetUse::New);
+    CHECK(RedrawnUse(loaded, 101, SOON_CLEARED_FRAMES) == TargetUse::New);
+    CHECK(RedrawnUse(once, 101, SOON_CLEARED_FRAMES) == TargetUse::New);
+    CHECK(ClearedFramesNeeded(1920, 1080, false) == SOON_CLEARED_FRAMES);
+    CHECK(ClearedFramesNeeded(1920, 1080, true) == CLEARED_FRAMES);
+    CHECK(ClearedFramesNeeded(2048, 2048, false) == CLEARED_FRAMES);
+    CHECK(ClearedFramesNeeded(512, 1024, false) == CLEARED_FRAMES);
+}
+
+TEST_CASE("A map drawn twice and then kept is not skipped, a hole in a view is noticed",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    const auto use = [](u32 width, u32 height, u32 drawn_frames) {
+        return RedrawnUse({.last_drawn_frame = 101, .drawn_frames = drawn_frames, .cleared_frame = 101},
+                          101, ClearedFramesNeeded(width, height, false));
+    };
+    CHECK(use(2048, 2048, 2) == TargetUse::New);
+    CHECK(use(2048, 2048, 3) == TargetUse::New);
+    CHECK(use(2048, 2048, 4) == TargetUse::Repeated);
+    CHECK(use(1920, 1080, 2) == TargetUse::Repeated);
+    CHECK(UseAfterSkip(101, 101, 106, 106) == AfterSkip::Kept);
+    CHECK(UseAfterSkip(101, 102, 106, 106) == AfterSkip::Redrawn);
+}
+
+TEST_CASE("An image becomes a view after eight frames of drawing", "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    CHECK_FALSE(IsRedrawnView(1920, 1080, 1));
+    CHECK_FALSE(IsRedrawnView(1920, 1080, 7));
+    CHECK(IsRedrawnView(1920, 1080, 8));
+    CHECK_FALSE(IsRedrawnView(2048, 2048, 100));
+}
+
+TEST_CASE("Depth passes are told apart from coloured draws", "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    GraphicsFixedState state{};
+    state.depth_stencil = VideoCommon::Nvn::DepthStencilState::Defaults();
+    state.channel_mask = VideoCommon::Nvn::ChannelMaskState::Defaults();
+    CHECK_FALSE(LaysDownDepth(state, true));
+    const DynamicFixedState depth = MakeDynamicFixedState(state);
+    const bool writes = depth.depth_test_enable && depth.depth_write_enable;
+    CHECK(LaysDownDepth(state, false) == writes);
+    state.channel_mask = 0;
+    CHECK(LaysDownDepth(state, true) == writes);
+}
+
+TEST_CASE("A shape without its colour pipeline is left out of the depth pass too",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    using enum AbsentShapes::Partner;
+    AbsentShapes shapes;
+    CHECK_FALSE(shapes.Watches(100));
+    CHECK_FALSE(shapes.Hides(7, 100));
+    CHECK(shapes.DepthPassOf(7, 100) == Unknown);
+
+    shapes.NoteDepthPass(7, 100, false);
+    CHECK(shapes.DepthPassOf(7, 100) == Drawn);
+    shapes.NoteLeftOut(7, 9, 100);
+    CHECK(shapes.Watches(101));
+
+    REQUIRE(shapes.Hides(7, 101));
+    shapes.NoteDepthPass(7, 101, true);
+    CHECK(shapes.DepthPassOf(7, 101) == LeftOut);
+    CHECK(shapes.MissedLately(9, 101));
+    CHECK_FALSE(shapes.MissedLately(8, 101));
+
+    CHECK_FALSE(shapes.Hides(7, 102));
+    CHECK_FALSE(shapes.Hides(8, 101));
+    CHECK_FALSE(shapes.MissedLately(9, 102));
+    CHECK_FALSE(shapes.Watches(104));
+}
+
+TEST_CASE("A shape whose arguments move every frame is hidden by the scan of its own frame",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    AbsentShapes shapes;
+    for (u64 frame = 100; frame < 110; ++frame) {
+        VideoCommon::Nvn::DrawIndexedPayload draw{};
+        draw.indirect = 0x1000 * frame;
+        const u64 key = DrawShape::Of(draw).Key(1920, 1080);
+        REQUIRE_FALSE(shapes.Hides(key, frame));
+        shapes.Hide(key, frame);
+        REQUIRE(shapes.Hides(key, frame));
+        shapes.NoteDepthPass(key, frame, true);
+        REQUIRE(shapes.DepthPassOf(key, frame) == AbsentShapes::Partner::LeftOut);
+        REQUIRE(shapes.Watches(frame + 1));
+    }
+}
+
+TEST_CASE("A shape that stays uncoloured is left out by its depth program",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    using enum AbsentShapes::Partner;
+    constexpr u64 pipeline = 9;
+    constexpr u64 depth_program = 5;
+    AbsentShapes shapes;
+    const auto groups_of = [&](u64 frame, u64 buffer) {
+        VideoCommon::Nvn::DrawIndexedPayload draw{};
+        draw.index_address = buffer;
+        draw.indirect = frame;
+        return DepthGroups::Of(DrawShape::Of(draw), depth_program, 1920, 1080);
+    };
+    const auto replay = [&](u64 frame, u64 buffer) {
+        const u64 shape = frame * 100;
+        const DepthGroups groups = groups_of(frame, buffer);
+        const u64 group = shapes.HiddenGroup(shape, groups, frame);
+        shapes.NoteDepthPass(shape, frame, group != 0, groups, group);
+        const auto partner = shapes.DepthPassOf(shape, frame);
+        shapes.NoteLeftOut(shape, pipeline, frame);
+        return partner;
+    };
+    SECTION("the same buffer: open for two frames, then absent until it is ready") {
+        CHECK(replay(100, 0x1000) == Drawn);
+        CHECK(replay(101, 0x1000) == Drawn);
+        for (u64 frame = 102; frame < 120; ++frame) {
+            REQUIRE(replay(frame, 0x1000) == LeftOut);
+            REQUIRE(shapes.HiddenGroup(1, groups_of(frame, 0x2000), frame) == 0);
+            REQUIRE(shapes.HidesGroups(frame));
+            shapes.NoteReady(2, frame);
+            REQUIRE(shapes.HiddenGroup(2, groups_of(frame, 0x1000), frame) == 0);
+            REQUIRE(shapes.HiddenGroup(3, groups_of(frame, 0x1000), frame) != 0);
+        }
+        CHECK(shapes.HiddenGroup(3, groups_of(121, 0x1000), 121) == 0);
+        CHECK_FALSE(shapes.HidesGroups(121));
+    }
+    SECTION("a buffer that moves too: the whole depth program goes after the third frame") {
+        CHECK(replay(100, 0x1000) == Drawn);
+        CHECK(replay(101, 0x2000) == Drawn);
+        CHECK(replay(102, 0x3000) == Drawn);
+        for (u64 frame = 103; frame < 120; ++frame) {
+            REQUIRE(replay(frame, 0x1000 * frame) == LeftOut);
+        }
+    }
+}
+
+TEST_CASE("A scene start is held while it brings batches of missing pipelines",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    using namespace std::chrono_literals;
+    SceneStart scene;
+    const auto play = [&](u32 draws, u64 first, u64 count) {
+        for (u64 frame = first; frame < first + count; ++frame) {
+            scene.NoteDraws(draws, frame);
+        }
+    };
+    SECTION("a load: few draws, then a full scene") {
+        play(5, 100, 40);
+        REQUIRE(scene.MayHold(865, 140));
+        CHECK_FALSE(scene.Holds(SceneStart::FIRST_BATCH - 1, 140, true));
+        REQUIRE(scene.Holds(60, 140, true));
+        scene.NoteHeld(2s);
+        scene.NoteDraws(865, 140);
+        CHECK(scene.MayHold(20, 150));
+        CHECK_FALSE(scene.Holds(SceneStart::NEXT_BATCH - 1, 150, false));
+        CHECK(scene.Holds(SceneStart::NEXT_BATCH, 150, false));
+        CHECK(scene.AfterLoading());
+        CHECK(scene.Remaining() == 6s);
+        scene.NoteHeld(7s);
+        CHECK(scene.Remaining() == 0s);
+        CHECK_FALSE(scene.Holds(60, 151, true));
+        play(900, 151, 40);
+        CHECK_FALSE(scene.MayHold(900, 191));
+    }
+    SECTION("a cut during play is held for a tenth of a second at most") {
+        play(5, 100, 40);
+        REQUIRE(scene.Holds(60, 140, false));
+        CHECK_FALSE(scene.AfterLoading());
+        CHECK(scene.Remaining() == 100ms);
+        scene.NoteHeld(100ms);
+        CHECK_FALSE(scene.Holds(60, 141, false));
+        CHECK(scene.Holds(60, 142, true));
+    }
+    SECTION("play: a new room brings many pipelines into a running scene") {
+        play(700, 100, 40);
+        CHECK_FALSE(scene.MayHold(1100, 140));
+        CHECK(scene.MayHold(5000, 140));
+    }
+    SECTION("a small picture is no scene") {
+        play(5, 100, 40);
+        CHECK_FALSE(scene.MayHold(SceneStart::MIN_DRAWS - 1, 140));
+    }
+    SECTION("a scene drawn in several submissions counts as one frame") {
+        for (u64 frame = 100; frame < 140; ++frame) {
+            for (u32 i = 0; i < 3; ++i) {
+                scene.NoteDraws(200, frame);
+            }
+        }
+        CHECK_FALSE(scene.MayHold(1200, 140));
+    }
+}
+
+TEST_CASE("Missing pipelines are built largest first", "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    UrgentQueue<int> queue;
+    queue.Push(1, PipelineUrgency(128, 128, 3000));
+    queue.Push(2, PipelineUrgency(1920, 1080, 300));
+    queue.Push(3, PipelineUrgency(1920, 1080, 30000));
+    queue.Push(4, PipelineUrgency(1920, 1080, 300));
+    CHECK(queue.Pop() == 3);
+    CHECK(queue.Pop() == 2);
+    CHECK(queue.Pop() == 4);
+    CHECK(queue.Pop() == 1);
+    CHECK_FALSE(queue.Pop());
+    CHECK(PipelineUrgency(0, 0, 0) > 0);
+}
+
+TEST_CASE("A backlog is reported once it is over", "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    PipelineBacklog backlog;
+    CHECK_FALSE(backlog.Finish(100));
+    for (u64 frame = 100; frame < 110; ++frame) {
+        backlog.Note(1, {SkippedKind::TestsDepth, 1920, 1080, 600}, frame);
+        if (frame < 103) {
+            backlog.Note(2, {SkippedKind::ShadesDepth, 1920, 1080, 9000}, frame);
+        }
+    }
+    CHECK_FALSE(backlog.Finish(114));
+    const auto report = backlog.Finish(115);
+    REQUIRE(report);
+    CHECK(report->first == 100);
+    CHECK(report->frames == 10);
+    CHECK(report->draws == std::array<u32, 4>{3, 0, 10, 0});
+    REQUIRE(report->longest.size() == 2);
+    CHECK(report->longest[0].pipeline == 1);
+    CHECK(report->longest[0].Frames() == 10);
+    CHECK(report->longest[1].Frames() == 3);
+    CHECK_FALSE(backlog.Finish(130));
+}
+
+TEST_CASE("A target that is kept after a skipped draw is told from one that is redrawn",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    CHECK(UseAfterSkip(100, 100, 100, 101) == AfterSkip::Undecided);
+    CHECK(UseAfterSkip(100, 101, 101, 101) == AfterSkip::Redrawn);
+    CHECK(UseAfterSkip(100, 100, 102, 102) == AfterSkip::Undecided);
+    CHECK(UseAfterSkip(100, 100, 105, 105) == AfterSkip::Kept);
+    CHECK(UseAfterSkip(100, 100, 101, 161) == AfterSkip::Unused);
+    KeptPictures pictures;
+    CHECK_FALSE(pictures.Keeps(1920, 1080));
+    pictures.NoteKept(1920, 1080);
+    CHECK(pictures.Keeps(1920, 1080));
+    CHECK_FALSE(pictures.Keeps(1280, 720));
+}
+
+TEST_CASE("The colour draw and its depth pass have the same shape key",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    VideoCommon::Nvn::DrawIndexedPayload indexed{};
+    indexed.mode = 4;
+    indexed.count = 300;
+    indexed.index_address = 0x1000;
+    const u64 key = DrawShape::Of(indexed).Key(1920, 1080);
+    CHECK(DrawShape::Of(indexed).Key(1920, 1080) == key);
+    CHECK(DrawShape::Of(indexed).Key(2048, 2048) != key);
+    auto other = indexed;
+    other.index_address = 0x2000;
+    CHECK(DrawShape::Of(other).Key(1920, 1080) != key);
+    other = indexed;
+    other.base_instance = 1;
+    CHECK(DrawShape::Of(other).Key(1920, 1080) != key);
+    VideoCommon::Nvn::DrawPayload arrays{};
+    arrays.count = 300;
+    CHECK(DrawShape::Of(arrays, 0x1000).Key(1, 1) != DrawShape::Of(arrays, 0x2000).Key(1, 1));
+    CHECK_FALSE(DrawShape{}.Known());
+}
+
+TEST_CASE("A draw may be left out only of a target that is redrawn every frame",
+          "[nvn][nvn-target-history]") {
+    using namespace Vulkan::Nvn;
+    using enum TargetUse;
+    static_assert(RedrawnUse({}, 1) == New);
+    static_assert(RedrawnUse({100, 3, 100}, 100) == New);
+    static_assert(RedrawnUse({100, 4, 100}, 100) == Repeated);
+    static_assert(RedrawnUse({100, 7, 99}, 100) == New);
+    static_assert(RedrawnUse({100, 8, 99}, 100) == Repeated);
+    static_assert(RedrawnUse({96, 8, 99}, 100) == Repeated);
+    static_assert(RedrawnUse({95, 8, 99}, 100) == New);
+    static_assert(RedrawnUse({101, 8, 99}, 100) == New);
     SUCCEED();
 }
 

@@ -8,7 +8,8 @@
 - Draws and pass state: `nvn_draw.cpp`, `nvn_draw.h`, `nvn_draw_clear.cpp`,
   `nvn_draw_descriptors.cpp`, `nvn_draw_indirect.cpp`,
   `nvn_draw_mesh.cpp`, `nvn_draw_resources.cpp`, `nvn_draw_shadow.cpp`,
-  `nvn_draw_plan.h`, `nvn_pass_state.h`, `nvn_vertex_stage.h`,
+  `nvn_draw_plan.h`, `nvn_target_history.h`, `nvn_absent_shapes.h`,
+  `nvn_pipeline_backlog.h`, `nvn_pass_state.h`, `nvn_vertex_stage.h`,
   `nvn_vertex_stage_gpu.*`, `nvn_mesh_indirect.*`, `nvn_quad_indirect.*`,
   `nvn_alias_gpu.*`, `nvn_bindless.*`
 - Sync and hazards: `nvn_barrier.h`, `nvn_barrier_track.h`, `nvn_gpu_writes.h`,

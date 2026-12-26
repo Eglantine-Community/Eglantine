@@ -247,6 +247,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_raw_coverage.h
     renderer_vulkan/vk_viewport_scale.h
     renderer_vulkan/nvn/nvn_alias_gpu.cpp
+    renderer_vulkan/nvn/nvn_absent_shapes.h
     renderer_vulkan/nvn/nvn_alias_gpu.h
     renderer_vulkan/nvn/nvn_fsr3_gpu.cpp
     renderer_vulkan/nvn/nvn_fsr3_gpu.h
@@ -359,6 +360,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_sparse_layout.h
     renderer_vulkan/nvn/nvn_storage.cpp
     renderer_vulkan/nvn/nvn_texture_layout.cpp
+    renderer_vulkan/nvn/nvn_target_history.h
     renderer_vulkan/nvn/nvn_texture_layout.h
     renderer_vulkan/nvn/nvn_uniform_snapshot.cpp
     renderer_vulkan/nvn/nvn_uniform_snapshot.h

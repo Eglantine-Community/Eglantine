@@ -213,6 +213,35 @@ More workers run during loading screens and while the game shows light frames, s
 screen or a menu. These hints only prepare translation and library parts; a real draw still
 validates the current state and texture queries.
 When a draw reaches work already queued by lookahead, it can take over the compile immediately.
+The first draw in a submission whose pipeline is missing makes the lookahead read further into that
+submission, for about 1 ms at most, and queue the missing pipelines it finds at once, so the compile
+workers run in parallel while the draw waits.
+
+Some games draw a shape into the depth buffer first and colour it afterwards. While the colour
+pipeline of such a shape is being built, both draws are left out, so the object appears a few frames
+late instead of stopping the game. When the depth part was already drawn, the object can show as an
+uncoloured shape for up to three frames; after that, the depth draws with the same program are left
+out until its pipeline is ready, except those whose colour pipeline is known to be ready. If the
+emulator finds no separate depth draw for the shape, it can stay uncoloured until its pipeline is
+ready.
+
+At the start of a scene, after a loading screen, the emulator builds all missing pipelines together
+before it draws, for at most 8 seconds in total. At a cut without a loading screen the limit is
+0.1 seconds.
+
+A draw into a target that is cleared in the same frame may be left out once the target was drawn in
+two frames in a row (four if it is not wider than tall). It may be left out at once when the game has
+already redrawn the same images as a view for eight frames: wider than tall, with colour and a
+cleared depth buffer. Draws into images that are new to the game wait.
+
+Mario Kart World waits for every pipeline a draw needs.
+
+When all parts of a pipeline are ready, the draw links it at once instead of handing it to a worker.
+
+Fast-linked pipelines are compiled whole in the background: on up to four threads during loading
+screens, otherwise one at a time with a pause of at most 100 ms after each. A pipeline waits up to a
+minute for this while programs that the game created are still to be prepared, unless the GPU is busy
+for more than 60% of the time.
 
 On NVIDIA and AMD's proprietary Vulkan driver, Mario Kart World keeps fast-linked graphics
 pipelines during play to leave driver time for required builds. Set
