@@ -5124,6 +5124,83 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     pool.Free(priv);
 }
 
+TEST_CASE("SparsePagePool keeps GPU-written pages until their guest memory changes",
+          "[nvn][sparse]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    constexpr u64 PAGE = Nvn::SparsePagePool::PageBytes;
+    Nvn::SparsePagePool pool(*impl.allocator, 2 * PAGE);
+    const Nvn::SparseAliasKey key{0x1000'0000ULL, 0xABCDULL};
+    const Nvn::SparseAliasKey other_view{0x1000'0000ULL, 0x1234ULL};
+    const Nvn::SparseAliasKey elsewhere{0x2000'0000ULL, 0xABCDULL};
+    bool reused = false;
+
+    const u32 window = pool.AcquireShared(key, ~0u, 1, reused);
+    REQUIRE(window != Nvn::SparsePagePool::NoPage);
+    pool.NoteGpuWrite(window);
+    pool.Free(window);
+    CHECK(pool.ParkedBytes() == PAGE);
+
+    SECTION("a later view of the same memory sees the written page") {
+        const u32 map = pool.AcquireShared(key, ~0u, 2, reused);
+        CHECK(map == window);
+        CHECK(reused);
+        CHECK(pool.ParkedBytes() == 0);
+        CHECK(pool.SharedSavedBytes() == 0);
+        pool.MarkSharedStale(map);
+        pool.Free(map);
+        CHECK(pool.ParkedBytes() == 0);
+    }
+    SECTION("a peer can tell whether the pages still hold the GPU's result") {
+        const u32 map = pool.AcquireShared(key, ~0u, 2, reused);
+        const std::array held{map};
+        const std::array missing{map, Nvn::SparsePagePool::NoPage};
+        CHECK(pool.HoldGpuContents(held));
+        CHECK_FALSE(pool.HoldGpuContents(missing));
+        const u64 losses = pool.GpuContentLosses();
+        pool.MarkSharedStale(map);
+        CHECK_FALSE(pool.HoldGpuContents(held));
+        CHECK(pool.GpuContentLosses() == losses + 1);
+        pool.NoteGpuWrite(map);
+        pool.Free(map);
+    }
+    SECTION("a write to the guest memory drops it") {
+        pool.DropParked(key.source + PAGE, PAGE);
+        CHECK(pool.ParkedBytes() == PAGE);
+        pool.DropParked(key.source + PAGE - 1, 1);
+        CHECK(pool.ParkedBytes() == 0);
+        const u32 map = pool.AcquireShared(key, ~0u, 2, reused);
+        CHECK_FALSE(reused);
+        pool.Free(map);
+    }
+    SECTION("a GPU write through another view supersedes it") {
+        const u32 view = pool.AcquireShared(other_view, ~0u, 2, reused);
+        CHECK_FALSE(reused);
+        CHECK(pool.ParkedBytes() == PAGE);
+        pool.NoteGpuWrite(view);
+        CHECK(pool.ParkedBytes() == 0);
+        pool.MarkSharedStale(view);
+        pool.Free(view);
+    }
+    SECTION("live tiles take its room when the budget is full") {
+        CHECK(pool.HasRoom());
+        const u32 first = pool.AcquireShared(elsewhere, ~0u, 2, reused);
+        CHECK(pool.HasRoom());
+        const u32 second = pool.Allocate(~0u);
+        CHECK(second != Nvn::SparsePagePool::NoPage);
+        CHECK(pool.ParkedBytes() == 0);
+        CHECK_FALSE(pool.HasRoom());
+        pool.Free(first);
+        pool.Free(second);
+    }
+    pool.DropParked(0, ~u64{0});
+    CHECK(pool.UsedBytes() == 0);
+}
+
 TEST_CASE("NVN mirror pools retain partial-page GPU writes, trust full-page writes, and prefetch "
           "conditions",
           "[nvn][mirror]") {

@@ -1393,6 +1393,9 @@ void Context::Impl::NotifySparseWrite(u64 address, u64 size) {
     if (size == 0 || size > ~u64{0} - address) {
         return;
     }
+    if (sparse_pages) {
+        sparse_pages->DropParked(address, size);
+    }
     if (sparse_users_dirty) {
         sparse_physical_users.clear();
         for (const u64 serial : sparse_virtual_pools) {

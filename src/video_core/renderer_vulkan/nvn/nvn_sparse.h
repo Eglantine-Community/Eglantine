@@ -6,8 +6,11 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -69,6 +72,13 @@ public:
     [[nodiscard]] bool HoldsKey(u32 page, const SparseAliasKey& key) const;
     void MarkSharedStale(u32 page);
     void ClearSharedStale(u32 page);
+    void NoteGpuWrite(u32 page);
+    void DropParked(u64 address, u64 size);
+    [[nodiscard]] bool HoldGpuContents(std::span<const u32> pages) const;
+    [[nodiscard]] u64 GpuContentLosses() const noexcept {
+        return gpu_content_losses_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] u64 ParkedBytes() const;
     [[nodiscard]] SparseGuestSnapshot& GuestSnapshot(u32 page) {
         return snapshots_[page];
     }
@@ -103,6 +113,8 @@ private:
     };
 
     u32 AllocateLocked(u32 memory_type_bits);
+    void ReleaseLocked(u32 page);
+    bool DropOneParkedLocked();
 
     const MemoryAllocator& allocator_;
     const u64 budget_;
@@ -113,6 +125,9 @@ private:
     std::vector<u32> refs_;
     std::vector<u64> epoch_;
     std::vector<u8> stale_;
+    std::vector<u8> gpu_written_;
+    std::multimap<u64, u32> parked_;
+    std::atomic<u64> gpu_content_losses_{0};
     std::unordered_map<SparseAliasKey, u32, SparseAliasKeyHash> by_key_;
     std::unordered_map<u32, SparseAliasKey> key_of_;
     u64 shared_extra_refs_{0};
@@ -174,6 +189,8 @@ public:
             });
     }
     void ContentChanged(u64 begin, u64 end);
+    void NoteGpuWrite(std::optional<u32> level);
+    [[nodiscard]] bool HoldsGpuContents() const;
     void MarkAllDirty();
 
     [[nodiscard]] bool HasWork() const {
@@ -244,6 +261,10 @@ private:
     }
     void SetTilePagesStale(u32 id, bool stale);
     bool TilePagesCurrent(Context::Impl& impl, const Storage& s, u32 id);
+    [[nodiscard]] std::span<const u32> PagesOfTile(u32 id) const {
+        const size_t slots = static_cast<size_t>(host_per_x_) * host_per_y_;
+        return std::span{tile_pages_}.subspan(id * slots, slots);
+    }
 
     SparseLayout layout_;
     UploadPlan tail_plan_;
@@ -274,6 +295,8 @@ private:
     bool starved_logged_{false};
     bool share_{false};
     u64 shape_{0};
+    u64 gpu_noted_levels_{0};
+    u64 gpu_noted_losses_{0};
     bool persistent_tails_{false};
     bool starved_only_{false};
     u64 starved_generation_{0};

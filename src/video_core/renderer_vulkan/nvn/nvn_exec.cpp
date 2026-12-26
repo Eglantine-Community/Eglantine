@@ -2547,6 +2547,9 @@ void Recorder::NoteGpuWrite(Storage& s) {
         owner->scale_state = Rescale::AfterScaledWrite();
         return;
     }
+    if (s.sparse) {
+        s.sparse->NoteGpuWrite(write_level);
+    }
     const bool linear_wb = ShouldWriteBackLinear(impl, s);
     const bool keeps_guest_levels =
         write_level.has_value() && s.levels > 1 && s.levels <= 32 && !linear_wb && !s.sparse &&

@@ -28,6 +28,7 @@
 #include "video_core/nvn_draw_probe.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_backing_log.h"
+#include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
 
 namespace Vulkan::Nvn {
 
@@ -175,15 +176,25 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             resources.mkw_ground_id = id;
             resources.mkw_ground_serial = ground->serial;
         }
-    } else if (impl.mario_kart_world && (grass || near_blades) && resources.mkw_ground_id != 0 &&
-               is_height_map(TextureOfId(VC::TextureIdOf(static_cast<u32>(height_handle))), 6)) {
+    } else if (impl.mario_kart_world && (grass || near_blades)) {
+        const std::shared_ptr<Texture> height =
+            TextureOfId(VC::TextureIdOf(static_cast<u32>(height_handle)));
         const auto& ground = TextureOfId(resources.mkw_ground_id);
-        if (is_height_map(ground, 18) && ground->serial == resources.mkw_ground_serial) {
-            height_handle = (saved_handle & ~u64{0xFFFFF}) | resources.mkw_ground_id;
-            static std::array<Common::BootCounter, 3> reported;
-            if (reported[near_blades ? 2 : scatter].First()) {
-                LOG_INFO(Render_Vulkan, "[nvn] MKW grass {} using RG16 ground channel",
-                         near_blades ? "near blades" : scatter ? "scatter" : "cull");
+        if (is_height_map(height, 6)) {
+            const bool intact = height->storage->sparse && height->storage->sparse->HoldsGpuContents();
+            const bool substitute = !intact && resources.mkw_ground_id != 0 &&
+                                    is_height_map(ground, 18) &&
+                                    ground->serial == resources.mkw_ground_serial;
+            if (substitute) {
+                height_handle = (saved_handle & ~u64{0xFFFFF}) | resources.mkw_ground_id;
+            }
+            static std::array<Common::BootCounter, 6> reported;
+            const size_t pass = near_blades ? 2 : scatter ? 1 : 0;
+            if (reported[pass * 2 + (substitute ? 1 : 0)].First()) {
+                LOG_INFO(Render_Vulkan, "[nvn] MKW grass {} using {} (R16 height map {})",
+                         near_blades ? "near blades" : scatter ? "scatter" : "cull",
+                         substitute ? "RG16 ground channel" : "R16 height map",
+                         intact ? "intact" : "incomplete");
             }
         }
     }

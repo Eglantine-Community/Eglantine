@@ -660,6 +660,11 @@ range of its own (`0x7D00...`, 2 MiB aligned) and `nvnMemoryPoolMapVirtual` reac
   of the storages by kind and the largest ones every 900 presents. The `[nvn] replay stage`
   status line has `commit_MB` (process private bytes) next to the device heap usage.
 
+**Parked pages.** With sparse sharing on (Mario Kart World), a shared page that the GPU wrote is
+parked when its last image goes, keyed by source address and tile shape, and handed to the next
+image that maps the same source. It is dropped when the guest memory changes, another view writes
+the source, the pool memory goes away, or the page budget needs the room. See ADR 0021.
+
 ### Storage cache budget
 
 **MKW sparse binding batches (2026-11-14).** `SparseBacking::Prepare` compacts image binds
