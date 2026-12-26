@@ -11,6 +11,8 @@ add_library(input_common STATIC
     drivers/keyboard.h
     drivers/mouse.cpp
     drivers/mouse.h
+    drivers/raw_mouse_win.cpp
+    drivers/raw_mouse_win.h
     drivers/tas_input.cpp
     drivers/tas_input.h
     drivers/touch_screen.cpp
@@ -113,6 +115,10 @@ endif()
 
 create_target_directory_groups(input_common)
 target_link_libraries(input_common PUBLIC hid_core PRIVATE common Boost::headers)
+
+if (WIN32)
+    target_link_libraries(input_common PRIVATE user32 advapi32)
+endif()
 
 if (ENABLE_RENHDRUM AND NOT ANDROID)
     target_compile_definitions(input_common PRIVATE ENABLE_RENHDRUM)

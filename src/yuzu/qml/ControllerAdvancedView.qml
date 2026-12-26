@@ -804,6 +804,141 @@ Item {
                             }
                         }
                     }
+
+                    SettingsCard {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        title: qsTr("PC Mouse, Trackpad & Hybrid")
+                        readonly property var slot: root.advanced ? root.advanced.sw2MouseSlotSettings : ({})
+
+                        Text {
+                            width: parent.width
+                            text: qsTr("Configure independent PC mice, trackpads, or Joy-Con 1 controllers taped to a mouse for Players 1–4 without a Joy-Con 2.")
+                            color: theme.muted
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        SettingsComboBox {
+                            width: parent.width
+                            options: [
+                                { text: qsTr("Custom / Per-Hand Settings") },
+                                { text: qsTr("Native Joy-Con 2 (1:1 Hardware)") },
+                                { text: qsTr("Single PC Mouse / Laptop Trackpad (Right Hand)") },
+                                { text: qsTr("Dual PC Mice (Left + Right Independent)") },
+                                { text: qsTr("Hybrid: Joy-Con 1 Taped to Mouse / Trackpad (Right)") },
+                                { text: qsTr("Dual Hybrid: 2x Joy-Con 1 + 2x PC Mice") }
+                            ]
+                            currentIndex: root.advanced ? root.advanced.sw2MouseSlotSettings.preset ?? 0 : 0
+                            onActivated: function(index) {
+                                if (root.advanced) root.advanced.applySw2MousePreset(index);
+                            }
+                        }
+
+                        Text {
+                            text: qsTr("Left hand PC/trackpad sensitivity")
+                            color: theme.muted
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            SettingsSlider {
+                                Layout.fillWidth: true
+                                from: 1
+                                to: 1000
+                                stepSize: 1
+                                value: root.advanced ? root.advanced.sw2MouseSlotSettings.leftSensitivity ?? 100 : 100
+                                onMoved: if (root.advanced) root.advanced.setSw2MouseSlotInt("leftSensitivity", Math.round(value))
+                            }
+                            SettingsSpinBox {
+                                Layout.preferredWidth: 112
+                                from: 1
+                                to: 1000
+                                suffix: "%"
+                                value: root.advanced ? root.advanced.sw2MouseSlotSettings.leftSensitivity ?? 100 : 100
+                                onValueModified: function(v) {
+                                    if (root.advanced) root.advanced.setSw2MouseSlotInt("leftSensitivity", v);
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: qsTr("Right hand PC/trackpad sensitivity")
+                            color: theme.muted
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            SettingsSlider {
+                                Layout.fillWidth: true
+                                from: 1
+                                to: 1000
+                                stepSize: 1
+                                value: root.advanced ? root.advanced.sw2MouseSlotSettings.rightSensitivity ?? 100 : 100
+                                onMoved: if (root.advanced) root.advanced.setSw2MouseSlotInt("rightSensitivity", Math.round(value))
+                            }
+                            SettingsSpinBox {
+                                Layout.preferredWidth: 112
+                                from: 1
+                                to: 1000
+                                suffix: "%"
+                                value: root.advanced ? root.advanced.sw2MouseSlotSettings.rightSensitivity ?? 100 : 100
+                                onValueModified: function(v) {
+                                    if (root.advanced) root.advanced.setSw2MouseSlotInt("rightSensitivity", v);
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: qsTr("Hybrid / PC mouse activation")
+                            color: theme.muted
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            SettingsComboBox {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                options: [
+                                    { text: qsTr("Always Active") },
+                                    { text: qsTr("Auto on Motion") },
+                                    { text: qsTr("Toggle (F9)") }
+                                ]
+                                currentIndex: root.advanced ? root.advanced.sw2MouseSlotSettings.activation ?? 0 : 0
+                                onActivated: function(index) {
+                                    if (root.advanced) root.advanced.setSw2MouseSlotInt("activation", index);
+                                }
+                            }
+                            SettingsSpinBox {
+                                Layout.preferredWidth: 120
+                                from: 50
+                                to: 30000
+                                stepSize: 100
+                                suffix: qsTr(" ms")
+                                enabled: root.advanced && (root.advanced.sw2MouseSlotSettings.activation ?? 0) === 1
+                                value: root.advanced ? root.advanced.sw2MouseSlotSettings.timeoutMs ?? 1000 : 1000
+                                onValueModified: function(v) {
+                                    if (root.advanced) root.advanced.setSw2MouseSlotInt("timeoutMs", v);
+                                }
+                            }
+                        }
+
+                        SettingsCheckBox {
+                            width: parent.width
+                            text: qsTr("Spoof Joy-Con 2 rail-down IMU (recommended for Joy-Con 1 taped to a mouse)")
+                            checked: root.advanced ? root.advanced.sw2MouseSlotSettings.spoofImu ?? false : false
+                            onToggled: if (root.advanced) root.advanced.setSw2MouseSlotBool("spoofImu", checked)
+                        }
+
+                        SettingsButton {
+                            text: qsTr("Bind Mice & Live Test…")
+                            toolTip: qsTr("Bind each PC mouse or hybrid Joy-Con 1 per player and hand, and test live movement.")
+                            onClicked: if (root.advanced) root.advanced.openSwitch2MouseDialog()
+                        }
+                    }
                 }
             }
         }

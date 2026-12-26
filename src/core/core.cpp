@@ -14,6 +14,8 @@
 #include "common/cpu_features.h"
 #include "audio_core/audio_core.h"
 #include "common/fs/fs.h"
+#include "common/galaxy_mouse.h"
+#include "common/joycon2_mouse.h"
 #include "common/logging.h"
 #include "common/adpf.h"
 #include "common/settings.h"
@@ -432,6 +434,13 @@ struct System::Impl {
         LOG_INFO(Core, "Loading {} ({:016X}) ...", name, params.program_id);
 
         Settings::SetCurrentProgramID(params.program_id);
+        Common::Input::JoyCon2MouseHub::Instance().SetAllSlotConfigs(
+            Common::Input::JoyCon2MouseHub::DeserializeSlotConfigs(
+                Settings::values.sw2_mouse_slots_config.GetValue()));
+        Common::Input::GalaxyMouseModule::Instance().SetActiveTitleId(params.program_id);
+        Common::Input::GalaxyMouseModule::Instance().SetConfig(
+            Common::Input::GalaxyMouseConfig::Deserialize(
+                Settings::values.galaxy_mouse_config.GetValue()));
 
         LaunchTimestampCache::SaveLaunchTimestamp(params.program_id);
 
@@ -489,6 +498,8 @@ struct System::Impl {
     }
 
     void ShutdownMainProcess() {
+        Common::Input::GalaxyMouseModule::Instance().RequestRumbleStopAll();
+        Common::Input::GalaxyMouseModule::Instance().SetActiveTitleId(0);
         VideoCommon::Nx2Spikes::SetGuestThreadSource({});
         debug_service.reset();
         fresh_process_hook = {};

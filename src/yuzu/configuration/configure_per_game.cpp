@@ -52,6 +52,7 @@
 #include "yuzu/configuration/configure_per_game.h"
 #include "yuzu/configuration/vtx_hle_grey.h"
 #include "yuzu/configuration/configure_per_game_addons.h"
+#include "yuzu/configuration/configure_galaxy_mouse.h"
 #include "yuzu/configuration/configure_per_game_tweaks.h"
 #include "yuzu/configuration/configure_system.h"
 #include "yuzu/util/util.h"
@@ -76,6 +77,9 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
         tweaks_tab = std::make_unique<ConfigurePerGameTweaks>(title_id, system_, *builder, this);
         connect(tweaks_tab.get(), &ConfigurePerGameTweaks::ApplyRecommendedRequested, this,
                 &ConfigurePerGame::ApplyRecommendedSettings);
+    }
+    if (ConfigureGalaxyMouse::HasContent(title_id)) {
+        galaxy_mouse_tab = std::make_unique<ConfigureGalaxyMouse>(title_id, this);
     }
 
     ui->setupUi(this);
@@ -153,6 +157,9 @@ void ConfigurePerGame::AddTabs() {
     ui->tabWidget->addTab(frame_gen_tab.get(), tr("Frame Gen."));
     ui->tabWidget->addTab(audio_tab.get(), tr("Audio"));
     ui->tabWidget->addTab(input_tab.get(), tr("Input Profiles"));
+    if (galaxy_mouse_tab != nullptr) {
+        ui->tabWidget->addTab(galaxy_mouse_tab.get(), tr("Galaxy Mouse & Co-op"));
+    }
     ui->tabWidget->addTab(network_tab.get(), tr("Network"));
     ui->tabWidget->addTab(applets_tab.get(), tr("Applets"));
 }
@@ -189,6 +196,9 @@ void ConfigurePerGame::ApplyConfiguration() {
     }
     addons_tab->ApplyConfiguration();
     input_tab->ApplyConfiguration();
+    if (galaxy_mouse_tab != nullptr) {
+        galaxy_mouse_tab->ApplyConfiguration();
+    }
     network_tab->ApplyConfiguration();
     applets_tab->ApplyConfiguration();
 

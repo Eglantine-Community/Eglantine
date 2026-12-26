@@ -34,6 +34,7 @@ class ConfigureInputAdvanced : public ConfigurationShared::QmlTab {
     Q_PROPERTY(bool isWindows READ isWindows CONSTANT)
     Q_PROPERTY(bool sw2Available READ sw2Available CONSTANT)
     Q_PROPERTY(QVariantMap sw2Settings READ sw2Settings NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(QVariantMap sw2MouseSlotSettings READ sw2MouseSlotSettings NOTIFY sw2SettingsChanged)
     Q_PROPERTY(QString sw2StatusText READ sw2StatusText NOTIFY sw2StateChanged)
     Q_PROPERTY(QString sw2ScannerBadge READ sw2ScannerBadge NOTIFY sw2StateChanged)
     Q_PROPERTY(bool sw2Scanning READ sw2Scanning NOTIFY sw2StateChanged)
@@ -63,6 +64,9 @@ public:
     [[nodiscard]] bool sw2Available() const;
     [[nodiscard]] QVariantMap sw2Settings() const {
         return sw2_settings_;
+    }
+    [[nodiscard]] QVariantMap sw2MouseSlotSettings() const {
+        return sw2_mouse_slot_settings_;
     }
     [[nodiscard]] QString sw2StatusText() const {
         return sw2_status_text_;
@@ -100,6 +104,10 @@ public:
     Q_INVOKABLE void sw2FinderHold(int slot);
     Q_INVOKABLE void sw2FinderRing(int slot, int duration_ms);
     Q_INVOKABLE void sw2FinderStop();
+    Q_INVOKABLE void applySw2MousePreset(int preset_index);
+    Q_INVOKABLE void setSw2MouseSlotInt(const QString& key, int value);
+    Q_INVOKABLE void setSw2MouseSlotBool(const QString& key, bool value);
+    Q_INVOKABLE void openSwitch2MouseDialog();
 
 signals:
     void CallDebugControllerDialog();
@@ -117,10 +125,12 @@ signals:
 private:
     void LoadConfiguration();
     void RefreshSwitch2Status();
+    void ReloadSwitch2MouseSlotControls();
 
     std::array<std::array<QColor, 4>, 8> controllers_colors;
     QVariantMap options_;
     QVariantMap sw2_settings_;
+    QVariantMap sw2_mouse_slot_settings_;
     QString sw2_status_text_;
     QString sw2_scanner_badge_;
     QString sw2_device_signature_;
