@@ -1,6 +1,9 @@
 name: sw2-release-r3
 
 on:
+  push:
+    branches:
+      - release/v1.1.0-sw2-r3
   workflow_dispatch:
     inputs:
       pgo:
