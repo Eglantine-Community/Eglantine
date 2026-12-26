@@ -75,6 +75,7 @@ add_executable(tests
     common/cpu_layout.cpp
     common/event.cpp
     common/fibers.cpp
+    common/frame_stats.cpp
     common/game_presets.cpp
     common/settings_restart.cpp
     common/host_memory.cpp

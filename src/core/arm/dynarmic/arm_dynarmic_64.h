@@ -10,6 +10,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include "common/container/unordered_map.h"
 
@@ -126,6 +127,7 @@ private:
     std::optional<DynarmicCallbacks64> m_cb{};
     std::size_t m_core_index{};
     StallGate* m_gate{};
+    std::chrono::steady_clock::time_point m_compile_start{};
     std::shared_ptr<JitBlockJournal> m_journal;
     std::size_t m_journal_cursor{};
 

@@ -15,6 +15,7 @@
 #include <immintrin.h>
 #endif
 #include "common/cpu_features.h"
+#include "common/frame_stats.h"
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_64.h"
@@ -496,10 +497,13 @@ HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
         return TranslateHaltReason(run());
     }
     while (true) {
-        while (m_gate->stalls.load(std::memory_order_acquire) != 0) {
+        if (m_gate->stalls.load(std::memory_order_acquire) != 0) {
+            const Common::FrameStats::Scope stall{Common::FrameStats::Cause::JitWait};
+            while (m_gate->stalls.load(std::memory_order_acquire) != 0) {
 #if defined(__x86_64__) || defined(_M_X64)
-            _mm_pause();
+                _mm_pause();
 #endif
+            }
         }
         const Dynarmic::HaltReason hr = run();
         if (hr != StallHalt) {
@@ -509,6 +513,7 @@ HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
 }
 
 void DynarmicCallbacks64::CompileBegin() {
+    m_parent.m_compile_start = std::chrono::steady_clock::now();
     StallGate* gate = m_parent.m_gate;
     if (gate == nullptr) {
         return;
@@ -524,6 +529,11 @@ void DynarmicCallbacks64::CompileBegin() {
 }
 
 void DynarmicCallbacks64::CompileEnd() {
+    Common::FrameStats::AddStall(
+        Common::FrameStats::Cause::JitCompile,
+        static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now() - m_parent.m_compile_start)
+                             .count()));
     if (StallGate* gate = m_parent.m_gate) {
         gate->stalls.fetch_sub(1, std::memory_order_acq_rel);
     }
