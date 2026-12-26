@@ -7,12 +7,72 @@
 #include <cstddef>
 #include <functional>
 #include <unordered_map>
+#include <vector>
 
 #include "common/common_types.h"
 
 namespace Vulkan::Nvn {
 
 struct Pool;
+
+class GranuleSet {
+public:
+    void Clear() {
+        count = 0;
+        if (++epoch == 0) {
+            slots.assign(slots.size(), {});
+            epoch = 1;
+        }
+    }
+
+    void Insert(u64 granule) {
+        if ((count + 1) * 2 > slots.size()) {
+            Grow();
+        }
+        Slot& slot = slots[Locate(granule)];
+        if (slot.epoch != epoch) {
+            slot = {granule, epoch};
+            ++count;
+        }
+    }
+
+    [[nodiscard]] bool Contains(u64 granule) const {
+        return count != 0 && slots[Locate(granule)].epoch == epoch;
+    }
+
+    [[nodiscard]] size_t Size() const noexcept {
+        return count;
+    }
+
+private:
+    struct Slot {
+        u64 granule = 0;
+        u32 epoch = 0;
+    };
+
+    [[nodiscard]] size_t Locate(u64 granule) const {
+        const size_t mask = slots.size() - 1;
+        size_t index = static_cast<size_t>((granule * 0x9E3779B97F4A7C15ULL) >> 32) & mask;
+        while (slots[index].epoch == epoch && slots[index].granule != granule) {
+            index = (index + 1) & mask;
+        }
+        return index;
+    }
+
+    void Grow() {
+        std::vector<Slot> old(slots.empty() ? 1024 : slots.size() * 2);
+        old.swap(slots);
+        for (const Slot& slot : old) {
+            if (slot.epoch == epoch) {
+                slots[Locate(slot.granule)] = slot;
+            }
+        }
+    }
+
+    std::vector<Slot> slots;
+    size_t count = 0;
+    u32 epoch = 1;
+};
 
 class ConditionPrefetch {
 public:

@@ -1148,6 +1148,8 @@ private:
     std::vector<std::pair<BufferRef, u64>> uniform_texel_reads;
     std::vector<std::pair<u64, u64>> storage_texel_written;
     std::map<u64, u64> gpu_write_ranges;
+    static constexpr size_t RECENT_GPU_WRITES = 256;
+    std::array<std::pair<u64, u64>, RECENT_GPU_WRITES> recent_gpu_writes{};
     u64 storage_texel_views_seq{~u64{0}};
     [[nodiscard]] VkBufferView PoolTexelBufferView(const Texture* texture, BufferRef& ref,
                                                    u64& bytes, u64& guest,

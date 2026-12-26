@@ -997,7 +997,7 @@ private:
     ConditionPrefetch condition_prefetch;
     std::vector<ConditionPrefetch::Entry> prefetch_batch;
     std::vector<CounterEngine::ConditionInput> prefetch_inputs;
-    std::unordered_set<u64> prefetch_written;
+    GranuleSet prefetch_written;
     bool barrier_pending{false};
     VkPipelineStageFlags pending_src_stages{0};
     VkAccessFlags pending_src_access{0};
@@ -7386,17 +7386,17 @@ void Recorder::PrefetchConditions(u64 address, u32 mode, Pool& pool_a, u64 offse
     if (pool_b.backing == Pool::Backing::Mirror) {
         condition_upload_scratch.push_back({&pool_b, offset_b, sizeof(u64)});
     }
-    prefetch_written.clear();
+    prefetch_written.Clear();
     const auto mark = [&](u64 at, u64 size) {
         if (size == 0) {
             return;
         }
         for (u64 granule = at >> 3; granule <= (at + size - 1) >> 3; ++granule) {
-            prefetch_written.insert(granule);
+            prefetch_written.Insert(granule);
         }
     };
     const auto written = [&](u64 at) {
-        return prefetch_written.contains(at >> 3) || prefetch_written.contains((at + 7) >> 3);
+        return prefetch_written.Contains(at >> 3) || prefetch_written.Contains((at + 7) >> 3);
     };
     const bool ahead = Debug::Get().condition_prefetch;
     constexpr size_t MAX_RECORDS_AHEAD = 4096;

@@ -1863,7 +1863,6 @@ void Recorder::NotifyHostWrite(u64 address, u64 size) {
 }
 
 u64 Recorder::GpuWriteMarker() {
-    std::lock_guard lock{impl->sink_mutex};
     return impl->sink.GpuWriteMarker();
 }
 
@@ -2341,14 +2340,15 @@ void Recorder::Impl::AddBufferSpan(u64 begin, u64 end, u64 serial) {
     if (end <= begin) {
         return;
     }
-    const std::unique_lock lock{buffer_spans_mutex};
+    BufferSpanShard& shard = SpanShardOf(serial);
+    const std::unique_lock lock{shard.mutex};
     if (end - begin > BUFFER_SPAN_LARGE_LIMIT) {
-        buffer_spans_large.emplace(serial, BufferSpan{begin, end, serial});
+        shard.large.emplace(serial, BufferSpan{begin, end, serial});
     } else {
         const u64 first_chunk = begin >> BUFFER_SPAN_CHUNK_SHIFT;
         const u64 last_chunk = (end - 1) >> BUFFER_SPAN_CHUNK_SHIFT;
         for (u64 chunk = first_chunk; chunk <= last_chunk; ++chunk) {
-            buffer_span_chunks[chunk].emplace(serial, BufferSpan{begin, end, serial});
+            shard.chunks[chunk].emplace(serial, BufferSpan{begin, end, serial});
         }
     }
 }
@@ -2357,20 +2357,21 @@ void Recorder::Impl::RemoveBufferSpan(u64 begin, u64 end, u64 serial) {
     if (end <= begin) {
         return;
     }
-    const std::unique_lock lock{buffer_spans_mutex};
+    BufferSpanShard& shard = SpanShardOf(serial);
+    const std::unique_lock lock{shard.mutex};
     if (end - begin > BUFFER_SPAN_LARGE_LIMIT) {
-        buffer_spans_large.erase(serial);
+        shard.large.erase(serial);
     } else {
         const u64 first_chunk = begin >> BUFFER_SPAN_CHUNK_SHIFT;
         const u64 last_chunk = (end - 1) >> BUFFER_SPAN_CHUNK_SHIFT;
         for (u64 chunk = first_chunk; chunk <= last_chunk; ++chunk) {
-            const auto it = buffer_span_chunks.find(chunk);
-            if (it == buffer_span_chunks.end()) {
+            const auto it = shard.chunks.find(chunk);
+            if (it == shard.chunks.end()) {
                 continue;
             }
             it->second.erase(serial);
             if (it->second.empty()) {
-                buffer_span_chunks.erase(it);
+                shard.chunks.erase(it);
             }
         }
     }
@@ -2386,21 +2387,22 @@ void Recorder::BufferFinalize(u64 buffer_va) {
 }
 
 u32 Recorder::Impl::BufferBytesFrom(u64 address) {
-    const std::shared_lock lock{buffer_spans_mutex};
     u64 end = 0;
-    if (const auto it = buffer_span_chunks.find(address >> BUFFER_SPAN_CHUNK_SHIFT);
-        it != buffer_span_chunks.end()) {
-        for (const auto& entry : it->second) {
-            const BufferSpan& span = entry.second;
-            if (span.begin <= address && address < span.end) {
-                end = (std::max)(end, span.end);
-            }
-        }
-    }
-    for (const auto& entry : buffer_spans_large) {
-        const BufferSpan& span = entry.second;
+    const auto consider = [&](const BufferSpan& span) {
         if (span.begin <= address && address < span.end) {
             end = (std::max)(end, span.end);
+        }
+    };
+    for (BufferSpanShard& shard : buffer_span_shards) {
+        const std::shared_lock lock{shard.mutex};
+        if (const auto it = shard.chunks.find(address >> BUFFER_SPAN_CHUNK_SHIFT);
+            it != shard.chunks.end()) {
+            for (const auto& entry : it->second) {
+                consider(entry.second);
+            }
+        }
+        for (const auto& entry : shard.large) {
+            consider(entry.second);
         }
     }
     return static_cast<u32>((std::min<u64>)(end != 0 ? end - address : 0, 0xFFFF'FFFFu));

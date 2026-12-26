@@ -101,3 +101,26 @@ TEST_CASE("NVN condition prefetch: predicates whose slot the ring handed out aga
     prefetch.DropRecycled(12 + RING, RING);
     CHECK(prefetch.Empty());
 }
+
+TEST_CASE("NVN condition prefetch: a granule set forgets everything on clear", "[nvn]") {
+    Vulkan::Nvn::GranuleSet set;
+    REQUIRE(!set.Contains(0));
+    for (u64 round = 0; round < 3; ++round) {
+        for (u64 granule = 0; granule < 5000; ++granule) {
+            set.Insert(granule * 512 + round);
+            set.Insert(granule * 512 + round);
+        }
+        REQUIRE(set.Size() == 5000);
+        size_t found = 0;
+        size_t wrong = 0;
+        for (u64 granule = 0; granule < 5000; ++granule) {
+            found += set.Contains(granule * 512 + round) ? 1 : 0;
+            wrong += set.Contains(granule * 512 + round + 1) ? 1 : 0;
+        }
+        REQUIRE(found == 5000);
+        REQUIRE(wrong == 0);
+        set.Clear();
+        REQUIRE(set.Size() == 0);
+        REQUIRE(!set.Contains(round));
+    }
+}

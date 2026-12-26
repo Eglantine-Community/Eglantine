@@ -2251,9 +2251,17 @@ bool DrawContext::GpuWritten(u64 begin, u64 bytes) const {
 void DrawContext::NoteGpuWrite(u64 guest, u64 bytes) {
     u64 begin = guest;
     u64 end = guest + bytes;
+    auto& recent = recent_gpu_writes[((guest >> 4) ^ (guest >> 14)) % RECENT_GPU_WRITES];
+    if (recent.first <= begin && end <= recent.second) {
+        return;
+    }
+    recent = {begin, end};
     auto it = gpu_write_ranges.upper_bound(begin);
     if (it != gpu_write_ranges.begin()) {
         const auto previous = std::prev(it);
+        if (previous->second >= end) {
+            return;
+        }
         if (previous->second >= begin) {
             it = previous;
         }
@@ -2270,6 +2278,7 @@ void DrawContext::ForgetGpuWrites(u64 guest, u64 bytes) {
     if (gpu_write_ranges.empty() || bytes == 0) {
         return;
     }
+    recent_gpu_writes.fill({});
     const u64 end = guest + bytes;
     auto it = gpu_write_ranges.upper_bound(guest);
     if (it != gpu_write_ranges.begin()) {
