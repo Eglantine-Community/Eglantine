@@ -234,7 +234,7 @@ These have no other page. Names, accepted values and defaults come from the sour
 | Variable | Values | Effect |
 | --- | --- | --- |
 | `EDEN_HYBRID_CORES` | `0` disables | Thread placement on hybrid processors (Windows). |
-| `EDEN_NX2_REPLAY_CORE` | On; `0` disables | On hybrid processors with at least six performance cores (Windows), reserves one performance core for the VTX-HLE replay thread and runs command encoding on the efficiency cores. |
+| `EDEN_NX2_REPLAY_CORE` | On; `0` disables | On hybrid processors with at least six performance cores (Windows), reserves one performance core for the VTX-HLE replay thread, keeps every thread without a placement of its own off it, and runs command encoding on the efficiency cores. |
 | `EDEN_NX2_CNTFRQ` | Hz | Forces the guest counter frequency. |
 | `EDEN_NX2_CNTPCT_PAUSE` | `1` on, `0` off | Pauses the host in guest counter spin loops. On by default with SMT. |
 | `EDEN_NX2_INLINE_CNTPCT` | On; `0` disables | Reads the guest counter inline in JIT code. |
