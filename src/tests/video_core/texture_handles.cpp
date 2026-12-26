@@ -182,6 +182,53 @@ u32 EvaluateTableElement(const HandleProgram& shader, const Shader::TextureDescr
 }
 }
 
+TEST_CASE("A texture array indexed by a found bit has 32 elements",
+          "[video_core][texture_handles]") {
+    enum class FoundBitForm {
+        FindUMsb,
+        FindSMsb,
+        Xor31,
+        Select,
+    };
+    for (const auto form : {FoundBitForm::FindUMsb, FoundBitForm::FindSMsb, FoundBitForm::Xor31,
+                            FoundBitForm::Select}) {
+        CAPTURE(static_cast<int>(form));
+        HandleProgram shader;
+        shader.env.cbuf_values = {{{14, 0x300}, 0xabc}};
+        const Value found{shader.Emit(form == FoundBitForm::FindSMsb ? Opcode::FindSMsb32
+                                                                       : Opcode::FindUMsb32,
+                                      {shader.Storage(0)})};
+        Value index{found};
+        if (form == FoundBitForm::Xor31) {
+            index = Value{shader.Emit(Opcode::BitwiseXor32, {found, Value{31U}})};
+        } else if (form == FoundBitForm::Select) {
+            index = Value{shader.Emit(
+                Opcode::SelectU32,
+                {shader.Emit(Opcode::IEqual, {found, Value{~0U}}), found,
+                 shader.Emit(Opcode::BitwiseXor32, {found, Value{31U}})})};
+        }
+        const Value offset{shader.Emit(Opcode::ShiftLeftLogical32, {index, Value{3U}})};
+        auto& sample{shader.Sample(
+            shader.Emit(Opcode::GetCbufU32, {Value{14U}, shader.Add(offset, Value{0x300U})}))};
+        shader.Run();
+        const auto& descriptor = shader.Descriptor(sample);
+        CHECK(descriptor.handle_program == ~0U);
+        CHECK(descriptor.count == 32);
+        CHECK(descriptor.size_shift == 3);
+        CHECK(descriptor.cbuf_index == 14);
+        CHECK(descriptor.cbuf_offset == 0x300);
+        REQUIRE(sample.Arg(0).InstRecursive()->GetOpcode() == Opcode::UMin32);
+        CHECK(sample.Arg(0).InstRecursive()->Arg(1).U32() == 31);
+    }
+    HandleProgram shader;
+    shader.env.cbuf_values = {{{14, 0x300}, 0xabc}};
+    const Value offset{shader.Emit(Opcode::ShiftLeftLogical32, {shader.Storage(0), Value{3U}})};
+    auto& sample{shader.Sample(
+        shader.Emit(Opcode::GetCbufU32, {Value{14U}, shader.Add(offset, Value{0x300U})}))};
+    shader.Run();
+    CHECK(shader.Descriptor(sample).count > 32);
+}
+
 TEST_CASE("Sampled descriptors distinguish static and computed handles",
           "[video_core][texture_handles]") {
     HandleProgram shader;
