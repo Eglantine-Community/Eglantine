@@ -385,7 +385,16 @@ void ApplyRoundedCorners(QWidget* window) {
 
 }
 
+namespace {
+int active_decorations{};
+constexpr char DecorationActiveProperty[] = "eglantineWindowDecorationActive";
+}
+
 WindowDecoration::WindowDecoration(QObject* parent) : QObject{parent} {
+    ++active_decorations;
+    if (qApp != nullptr) {
+        qApp->setProperty(DecorationActiveProperty, true);
+    }
     qApp->installEventFilter(this);
 #ifdef _WIN32
     qApp->installNativeEventFilter(this);
@@ -393,6 +402,10 @@ WindowDecoration::WindowDecoration(QObject* parent) : QObject{parent} {
 }
 
 WindowDecoration::~WindowDecoration() {
+    --active_decorations;
+    if (active_decorations == 0 && qApp != nullptr) {
+        qApp->setProperty(DecorationActiveProperty, false);
+    }
 #ifdef _WIN32
     if (qApp != nullptr) {
         qApp->removeNativeEventFilter(this);

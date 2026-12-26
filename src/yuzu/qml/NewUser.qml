@@ -9,8 +9,8 @@ Rectangle {
 
     readonly property bool canAccept: newUser.uuidValid && newUser.usernameValid
 
-    implicitWidth: 420
-    implicitHeight: 230
+    implicitWidth: Math.max(420, content.implicitWidth + 24)
+    implicitHeight: content.implicitHeight + 24
     color: theme.window
     focus: true
 
@@ -43,6 +43,8 @@ Rectangle {
     }
 
     ColumnLayout {
+        id: content
+
         anchors.fill: parent
         anchors.margins: 12
         spacing: 10

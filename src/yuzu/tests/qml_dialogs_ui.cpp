@@ -7,16 +7,20 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QColor>
+#include <QDialog>
 #include <QDir>
 #include <QImage>
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QQmlContext>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QVBoxLayout>
 #include <QVariantMap>
+#include <QtMath>
 
 #include "common/fs/path_util.h"
 #include "common/settings.h"
@@ -29,6 +33,7 @@
 #include "yuzu/configuration/configure_mouse_panning.h"
 #include "yuzu/configuration/configure_tas.h"
 #include "yuzu/configuration/configure_touchscreen_advanced.h"
+#include "yuzu/configuration/settings_theme.h"
 #include "yuzu/deps_dialog.h"
 #include "yuzu/install_dialog.h"
 #include "yuzu/multiplayer/lobby_model.h"
@@ -40,6 +45,7 @@
 #include "yuzu/util/qml_message_box.h"
 #include "yuzu/util/qml_progress_dialog.h"
 #include "yuzu/util/sequence_dialog/sequence_dialog.h"
+#include "yuzu/util/theme_icon_provider.h"
 
 namespace {
 
@@ -61,6 +67,45 @@ void RequireLoaded(QmlDialog& dialog) {
     QVERIFY(view->rootObject() != nullptr);
 }
 
+}
+
+void QmlDialogsUiTest::newUserFitsContent() {
+    SettingsTheme theme;
+    TestNewUserModel model;
+    QDialog dialog;
+    theme.Update(dialog.palette());
+    auto* view = new QQuickWidget(&dialog);
+    view->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view->engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&dialog});
+    view->rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    view->rootContext()->setContextProperty(QStringLiteral("newUser"), &model);
+    view->rootContext()->setContextProperty(QStringLiteral("dialog"), &dialog);
+    view->setSource(QUrl(QStringLiteral("qrc:/qml/NewUser.qml")));
+    QCOMPARE(view->status(), QQuickWidget::Ready);
+    auto* root = view->rootObject();
+    QVERIFY(root != nullptr);
+    QVERIFY2(root->implicitHeight() > 230,
+             qPrintable(QString::number(root->implicitHeight())));
+    QVERIFY(root->implicitHeight() >= root->childrenRect().height() + 20);
+
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(view);
+    dialog.resize(qCeil(root->implicitWidth()), qCeil(root->implicitHeight()));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    QTest::qWait(30);
+
+    auto* ok = FindItem(root, QStringLiteral("okButton"));
+    auto* cancel = FindItem(root, QStringLiteral("cancelButton"));
+    QVERIFY(ok != nullptr && cancel != nullptr);
+    QVERIFY(ok->isVisible() && cancel->isVisible());
+    const QPointF ok_bottom = ok->mapToScene(QPointF{0.0, ok->height()});
+    const QPointF cancel_bottom = cancel->mapToScene(QPointF{0.0, cancel->height()});
+    QVERIFY(ok_bottom.y() <= root->height());
+    QVERIFY(cancel_bottom.y() <= root->height());
+    SaveScreenshot(&dialog, QStringLiteral("new-user.png"));
+    dialog.close();
 }
 
 void QmlDialogsUiTest::setPlayTimeLoadsAndSplitsTime() {

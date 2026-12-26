@@ -11,6 +11,7 @@
 #include <QQuickWidget>
 #include <QVBoxLayout>
 
+#include "qt_common/config/uisettings.h"
 #include "yuzu/configuration/settings_theme.h"
 #include "yuzu/util/theme_icon_provider.h"
 
@@ -39,9 +40,15 @@ void QmlDialog::Expose(const QString& name, QObject* object) {
 void QmlDialog::LoadQml(const QUrl& source) {
     view->setSource(source);
     if (QObject* root = view->rootObject()) {
-        const QSize size{root->property("implicitWidth").toInt(),
-                         root->property("implicitHeight").toInt()};
+        QSize size{root->property("implicitWidth").toInt(),
+                   root->property("implicitHeight").toInt()};
         if (size.isValid() && !size.isEmpty()) {
+            const bool decorated =
+                qApp->property("eglantineWindowDecorationActive").toBool() &&
+                UISettings::values.custom_window_decoration.GetValue();
+            if (decorated) {
+                size.rheight() += qMax(30, theme->fontSize() + 18);
+            }
             resize(size);
         }
     }

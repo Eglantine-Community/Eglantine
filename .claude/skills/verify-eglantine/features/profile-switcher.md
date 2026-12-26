@@ -46,6 +46,7 @@ With `EGLANTINE_UI_EVIDENCE_DIR` set, the test saves
 
 - The isolated target uses a test profile source, so it does not exercise the
   real `Service::Account::ProfileManager` save files or the `NewUserDialog`
-  form.
+  save path; `qml-dialogs-ui-tests` covers the New User form sizing with a
+  model stub.
 - Dragging the real settings window still needs a compositor or window
   manager.
