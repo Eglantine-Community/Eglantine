@@ -73,6 +73,7 @@
 #include "video_core/gpu.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
+#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #include "yuzu_cmd/emu_window/emu_window_sdl3.h"
 #ifdef HAS_OPENGL
@@ -601,9 +602,63 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     return result.ok;
 }
 
+static void ParseNx2SwitchFile(const std::filesystem::path& path,
+                               std::map<std::string, std::string>& entries) {
+    std::ifstream file{path};
+    constexpr const char* blank = " \t\r";
+    std::string line;
+    while (file && std::getline(file, line)) {
+        line.erase(0, line.find_first_not_of(blank));
+        line.erase(line.find_last_not_of(blank) + 1);
+        const auto eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) {
+            continue;
+        }
+        std::string name = line.substr(0, eq);
+        std::string value = line.substr(eq + 1);
+        name.erase(name.find_last_not_of(blank) + 1);
+        value.erase(0, value.find_first_not_of(blank));
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+            value = value.substr(1, value.size() - 2);
+        }
+        if (!name.empty()) {
+            entries.insert_or_assign(std::move(name), std::move(value));
+        }
+    }
+}
+
+static void LoadNx2SwitchFiles() {
+    std::map<std::string, std::string> entries;
+#ifdef _WIN32
+    ParseNx2SwitchFile(Common::FS::GetExeDirectory() / "nx2_switches.txt", entries);
+    const auto user_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
+#else
+#ifdef __linux__
+    std::error_code ec;
+    if (const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec); !ec) {
+        ParseNx2SwitchFile(exe.parent_path() / "nx2_switches.txt", entries);
+    }
+#endif
+    const auto user_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+#endif
+    ParseNx2SwitchFile(user_dir / "nx2_switches.txt", entries);
+    for (const auto& [name, value] : entries) {
+        if (std::getenv(name.c_str()) != nullptr) {
+            continue;
+        }
+#ifdef _WIN32
+        _putenv_s(name.c_str(), value.c_str());
+#else
+        setenv(name.c_str(), value.c_str(), 1);
+#endif
+    }
+}
+
 static void InstallSyncKeyScriptIfEnabled(Core::System& system);
 
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+    LoadNx2SwitchFiles();
+    Vulkan::Nvn::Debug::Reload();
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
 #endif

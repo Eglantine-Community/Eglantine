@@ -60,3 +60,7 @@ Settings that can also be overridden with environment variables are listed in [E
 :::note
 Shortcuts created before this fix stored `-qlaunch`, which the option parser split into the short options `-q -l -a -u nch`. Recreate the shortcut, or start the Qt app with `-f -- -qlaunch`, which passes the token through unchanged.
 :::
+
+## NX2 switches
+
+Like the Qt application, `eden-cli` reads the NX2 switches (`EDEN_NX2_*`, see [Performance](./Performance.mdx#performance-tab-and-nx2-switches)) from `nx2_switches.txt` at start: first the copy next to the executable, then the user's copy, whose entries win. The user's copy is the one the Qt **Performance** tab writes: in the user folder on Windows (`user` next to the executable in portable mode, otherwise `%APPDATA%\eglantine`) and in the configuration folder elsewhere. Each line is `NAME=value`; lines starting with `#` are comments. A variable already set in the environment overrides both files for that launch.
