@@ -307,11 +307,16 @@ endif()
 if (ENABLE_SW2_NATIVE_CONTROLLERS)
     add_executable(sw2_native_tests
         input_common/switch2_native.cpp
+        ../common/galaxy_mouse.cpp
+        ../input_common/drivers/raw_mouse_win.cpp
         ../input_common/drivers/switch2_dsp.cpp
         ../input_common/drivers/switch2_finder.cpp
     )
     target_include_directories(sw2_native_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(sw2_native_tests PRIVATE sw2_input_bridge Catch2::Catch2WithMain Threads::Threads)
-    target_compile_definitions(sw2_native_tests PRIVATE ENABLE_SW2_NATIVE_CONTROLLERS)
+    if (WIN32)
+        target_link_libraries(sw2_native_tests PRIVATE user32 advapi32)
+    endif()
+    target_compile_definitions(sw2_native_tests PRIVATE ENABLE_SW2_NATIVE_CONTROLLERS SW2_RAW_MOUSE_NO_LOGGING)
     add_test(NAME sw2_native_tests COMMAND sw2_native_tests)
 endif()

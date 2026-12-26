@@ -43,6 +43,7 @@
 #include "yuzu/configuration/configure_input.h"
 #include "yuzu/configuration/configure_input_advanced.h"
 #include "yuzu/configuration/configure_input_player.h"
+#include "yuzu/configuration/configure_switch2_mouse.h"
 #include "yuzu/configuration/configure_motion_touch.h"
 #include "yuzu/configuration/configure_ringcon.h"
 #include "yuzu/configuration/configure_switch2.h"
@@ -329,6 +330,11 @@ void ConfigureInput::SetupSwitch2QuickControls() {
     row2->addWidget(sw2_mouse_source_combo, 1);
     row2->addWidget(new QLabel(tr("Hand:"), sw2_quick_group));
     row2->addWidget(sw2_mouse_hand_combo, 1);
+    sw2_dual_mouse_btn = new QPushButton(tr("Dual / Hybrid Mouse..."), sw2_quick_group);
+    sw2_dual_mouse_btn->setToolTip(
+        tr("Configure independent Dual PC Mice (Raw Input) and Hybrid Joy-Con 1 + PC Mouse "
+           "per-hand settings for Players 1–4"));
+    row2->addWidget(sw2_dual_mouse_btn);
     outer->addLayout(row2);
 
     auto* row2b = new QHBoxLayout;
@@ -447,6 +453,10 @@ void ConfigureInput::SetupSwitch2QuickControls() {
         const QString msg = ToggleSwitch2JoyConJoinSplit(system.HIDCore());
         sw2_status_label->setText(msg);
         UpdateAllInputDevices();
+    });
+    connect(sw2_dual_mouse_btn, &QPushButton::clicked, this, [this] {
+        ConfigureSwitch2Mouse dialog(this, 0);
+        dialog.exec();
     });
 
     const auto live_apply = [this] { ApplySwitch2QuickControls(); };

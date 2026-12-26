@@ -132,12 +132,20 @@ private:
     struct Slot {
         u32 type_set;
         bool has_npad;
-        bool host_mouse_moves;
+        u32 player;
+        u32 side;
     };
-    static constexpr std::array<Slot, 3> Slots{{
-        {TypeJoyLeftJcms, true, false},
-        {TypeJoyRightJcms, true, true},
-        {TypeMerged, false, true},
+    static constexpr std::size_t MaxNmousePlayers = 4;
+    static constexpr std::array<Slot, 9> Slots{{
+        {TypeJoyLeftJcms, true, 0, 0},
+        {TypeJoyRightJcms, true, 0, 1},
+        {TypeMerged, false, 0, 1},
+        {TypeJoyLeftJcms, true, 1, 0},
+        {TypeJoyRightJcms, true, 1, 1},
+        {TypeJoyLeftJcms, true, 2, 0},
+        {TypeJoyRightJcms, true, 2, 1},
+        {TypeJoyLeftJcms, true, 3, 0},
+        {TypeJoyRightJcms, true, 3, 1},
     }};
 
     void WriteLayout();
@@ -149,10 +157,10 @@ private:
     s32 range_height{1080};
     bool show_cursor{true};
     bool last_written_show_cursor{false};
-    std::array<f32, 2> jc_pos_x{960.0f, 960.0f};
-    std::array<f32, 2> jc_pos_y{540.0f, 540.0f};
-    std::array<bool, 2> jc_pos_init{false, false};
-    std::array<bool, Slots.size()> pointer_enabled{true, true, true};
+    std::array<f32, MaxNmousePlayers * 2> jc_pos_x{};
+    std::array<f32, MaxNmousePlayers * 2> jc_pos_y{};
+    std::array<bool, MaxNmousePlayers * 2> jc_pos_init{};
+    std::array<bool, Slots.size()> pointer_enabled{};
     std::array<NmouseLifo, Slots.size()> lifos{};
 
     Common::ProcessAddress jcms_transfer_memory{};

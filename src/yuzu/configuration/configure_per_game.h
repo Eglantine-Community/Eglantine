@@ -44,6 +44,7 @@ class ConfigureInputPerGame;
 class ConfigureSystem;
 class ConfigureNetwork;
 class ConfigurePerGameTweaks;
+class ConfigureGalaxyMouse;
 class ConfigureApplets;
 
 class QGraphicsScene;
@@ -113,6 +114,7 @@ private:
     std::unique_ptr<ConfigureNetwork> network_tab;
     std::unique_ptr<ConfigureApplets> applets_tab;
     std::unique_ptr<ConfigurePerGameTweaks> tweaks_tab;
+    std::unique_ptr<ConfigureGalaxyMouse> galaxy_mouse_tab;
 
     std::vector<VkDeviceInfo::Record>& vk_device_records;
 };

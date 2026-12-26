@@ -22,11 +22,13 @@
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/raw_mouse_win.h"
 #include "input_common/drivers/switch2_native.h"
 #endif
 #include "qt_common/qt_compat.h"
 #include "ui_configure_input_advanced.h"
 #include "yuzu/configuration/configure_input_advanced.h"
+#include "yuzu/configuration/configure_switch2_mouse.h"
 
 ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QWidget* parent)
     : QWidget(parent), ui(std::make_unique<Ui::ConfigureInputAdvanced>()), hid_core{hid_core_} {
@@ -323,11 +325,95 @@ ConfigureInputAdvanced::ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QW
         0, 150, QStringLiteral("%"), sw2_pro2_strength_slider, sw2_pro2_strength_spin,
         [](int v) { Settings::values.switch2_pro2_rumble_strength.SetValue(v); });
 
+    auto* preset_lbl = new QLabel(tr("PC Mouse / Trackpad / Hybrid Preset"), ui->otherGroupBox);
+    sw2_mouse_preset_combo = new QComboBox(ui->otherGroupBox);
+    sw2_mouse_preset_combo->addItems({
+        tr("Custom / Per-Hand Settings"),
+        tr("Native Joy-Con 2 (1:1 Hardware)"),
+        tr("Single PC Mouse / Laptop Trackpad (Right Hand)"),
+        tr("Dual PC Mice (Left + Right Independent)"),
+        tr("Hybrid: Joy-Con 1 Taped to Mouse / Trackpad (Right)"),
+        tr("Dual Hybrid: 2x Joy-Con 1 + 2x PC Mice"),
+    });
+    sw2_mouse_preset_combo->setToolTip(
+        tr("Quickly configure Switch 2 mouse mode without needing a Joy-Con 2: regular PC mouse, "
+           "laptop trackpad, dual physical mice, or Joy-Con 1 taped onto a mouse."));
+    connect(sw2_mouse_preset_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (idx > 0) {
+                    ApplySwitch2MouseQuickPreset(idx);
+                }
+            });
+    ui->OtherGridLayout->addWidget(preset_lbl, 25, 0);
+    ui->OtherGridLayout->addWidget(sw2_mouse_preset_combo, 25, 1, 1, 2);
+
+    add_sw2_slider(
+        26, tr("Left Hand PC/Trackpad Sensitivity"),
+        tr("Independent optical sensitivity for Player 1 Left Mouse / Trackpad (1%-1000%)."), 1,
+        1000, QStringLiteral("%"), sw2_left_mouse_sens_slider, sw2_left_mouse_sens_spin,
+        [this](int) { ApplySwitch2MouseSlotQuickEdits(); });
+
+    add_sw2_slider(
+        27, tr("Right Hand PC/Trackpad Sensitivity"),
+        tr("Independent optical sensitivity for Player 1 Right Mouse / Trackpad (1%-1000%)."), 1,
+        1000, QStringLiteral("%"), sw2_right_mouse_sens_slider, sw2_right_mouse_sens_spin,
+        [this](int) { ApplySwitch2MouseSlotQuickEdits(); });
+
+    auto* act_lbl = new QLabel(tr("Hybrid / PC Mouse Activation"), ui->otherGroupBox);
+    auto* act_host = new QWidget(ui->otherGroupBox);
+    auto* act_row = new QHBoxLayout(act_host);
+    act_row->setContentsMargins(0, 0, 0, 0);
+    act_row->setSpacing(6);
+    sw2_raw_activation_combo = new QComboBox(act_host);
+    sw2_raw_activation_combo->addItems(
+        {tr("Always Active"), tr("Auto on Motion"), tr("Toggle (F9)")});
+    sw2_raw_timeout_spin = new QSpinBox(act_host);
+    sw2_raw_timeout_spin->setRange(50, 30000);
+    sw2_raw_timeout_spin->setSingleStep(100);
+    sw2_raw_timeout_spin->setSuffix(tr(" ms"));
+    sw2_raw_timeout_spin->setToolTip(
+        tr("Idle time before Auto on Motion exits mouse mode so you can lift a Joy-Con 1 back to "
+           "normal gyro/buttons."));
+    connect(sw2_raw_activation_combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (sw2_raw_timeout_spin != nullptr) {
+                    sw2_raw_timeout_spin->setEnabled(idx == 1);
+                }
+                ApplySwitch2MouseSlotQuickEdits();
+            });
+    connect(sw2_raw_timeout_spin, qOverload<int>(&QSpinBox::valueChanged), this,
+            [this](int) { ApplySwitch2MouseSlotQuickEdits(); });
+    act_row->addWidget(sw2_raw_activation_combo, 1);
+    act_row->addWidget(sw2_raw_timeout_spin);
+    ui->OtherGridLayout->addWidget(act_lbl, 28, 0);
+    ui->OtherGridLayout->addWidget(act_host, 28, 1, 1, 2);
+
+    sw2_raw_spoof_imu_check = new QCheckBox(
+        tr("Spoof Joy-Con 2 Rail-Down IMU (recommended for Joy-Con 1 taped to mouse)"),
+        ui->otherGroupBox);
+    sw2_raw_spoof_imu_check->setToolTip(
+        tr("Synthesizes rail-down gravity orientation while mouse mode is active so taped Joy-Con "
+           "1 controllers at an angle still pass Switch 2 orientation checks (real gyro stays "
+           "live)."));
+    connect(sw2_raw_spoof_imu_check, &QCheckBox::toggled, this,
+            [this](bool) { ApplySwitch2MouseSlotQuickEdits(); });
+    ui->OtherGridLayout->addWidget(sw2_raw_spoof_imu_check, 29, 0, 1, 3);
+
+    auto* dual_lbl = new QLabel(tr("Dual / Hybrid Mouse & Trackpad Binding"), ui->otherGroupBox);
+    sw2_dual_mouse_config_btn = new QPushButton(tr("Bind Mice && Live Test..."), ui->otherGroupBox);
+    connect(sw2_dual_mouse_config_btn, &QPushButton::clicked, this, [this] {
+        ConfigureSwitch2Mouse dialog(this, 0);
+        dialog.exec();
+        ReloadSwitch2MouseSlotControls();
+    });
+    ui->OtherGridLayout->addWidget(dual_lbl, 30, 0);
+    ui->OtherGridLayout->addWidget(sw2_dual_mouse_config_btn, 30, 1, 1, 2);
+
     auto* sw2_label = new QLabel(tr("Switch 2 Advanced Tuning && Calibration"), ui->otherGroupBox);
     auto* sw2_btn = new QPushButton(tr("Configure"), ui->otherGroupBox);
     connect(sw2_btn, &QPushButton::clicked, this, [this] { CallSwitch2ConfigDialog(); });
-    ui->OtherGridLayout->addWidget(sw2_label, 25, 0);
-    ui->OtherGridLayout->addWidget(sw2_btn, 25, 2);
+    ui->OtherGridLayout->addWidget(sw2_label, 31, 0);
+    ui->OtherGridLayout->addWidget(sw2_btn, 31, 2);
 
     auto* right_scroll = new QScrollArea(ui->mainInputAdvanced);
     right_scroll->setFrameShape(QFrame::NoFrame);
@@ -560,6 +646,191 @@ void ConfigureInputAdvanced::ReloadSwitch2Controls() {
         const int v = std::clamp(Settings::values.switch2_pro2_rumble_strength.GetValue(), 0, 150);
         sw2_pro2_strength_spin->setValue(v);
         sw2_pro2_strength_slider->setValue(v);
+    }
+    ReloadSwitch2MouseSlotControls();
+}
+
+void ConfigureInputAdvanced::ApplySwitch2MouseQuickPreset(int preset_index) {
+    using namespace Common::Input;
+    auto& hub = JoyCon2MouseHub::Instance();
+    auto cfgs = hub.GetAllSlotConfigs();
+    const std::string saved = Settings::values.sw2_mouse_slots_config.GetValue();
+    if (!saved.empty()) {
+        cfgs = JoyCon2MouseHub::DeserializeSlotConfigs(saved);
+    }
+
+    auto reset_hand = [](MouseSlotConfig& c) {
+        c.device_id.clear();
+        c.device_label.clear();
+        c.rotation_deg = 0;
+        c.invert_x = false;
+        c.invert_y = false;
+    };
+
+    switch (preset_index) {
+    case 1:
+        cfgs[0][0].mode = MouseSlotMode::NativeJoyCon2;
+        cfgs[0][1].mode = MouseSlotMode::NativeJoyCon2;
+        reset_hand(cfgs[0][0]);
+        reset_hand(cfgs[0][1]);
+        break;
+    case 2:
+        cfgs[0][0].mode = MouseSlotMode::Disabled;
+        cfgs[0][1].mode = MouseSlotMode::PcMouseOnly;
+        reset_hand(cfgs[0][1]);
+        cfgs[0][1].activation_mode = MouseActivationMode::AlwaysActive;
+        cfgs[0][1].spoof_rail_imu = true;
+        cfgs[0][1].map_pc_buttons = true;
+        break;
+    case 3:
+        cfgs[0][0].mode = MouseSlotMode::PcMouseOnly;
+        cfgs[0][1].mode = MouseSlotMode::PcMouseOnly;
+        cfgs[0][0].activation_mode = MouseActivationMode::AlwaysActive;
+        cfgs[0][1].activation_mode = MouseActivationMode::AlwaysActive;
+        cfgs[0][0].spoof_rail_imu = true;
+        cfgs[0][1].spoof_rail_imu = true;
+        cfgs[0][0].map_pc_buttons = true;
+        cfgs[0][1].map_pc_buttons = true;
+        break;
+    case 4:
+        cfgs[0][0].mode = MouseSlotMode::Disabled;
+        cfgs[0][1].mode = MouseSlotMode::HybridController;
+        reset_hand(cfgs[0][1]);
+        cfgs[0][1].activation_mode = MouseActivationMode::AutoOnMotion;
+        cfgs[0][1].motion_timeout_ms = 1000;
+        cfgs[0][1].spoof_rail_imu = true;
+        cfgs[0][1].map_pc_buttons = false;
+        break;
+    case 5:
+        cfgs[0][0].mode = MouseSlotMode::HybridController;
+        cfgs[0][1].mode = MouseSlotMode::HybridController;
+        cfgs[0][0].activation_mode = MouseActivationMode::AutoOnMotion;
+        cfgs[0][1].activation_mode = MouseActivationMode::AutoOnMotion;
+        cfgs[0][0].motion_timeout_ms = 1000;
+        cfgs[0][1].motion_timeout_ms = 1000;
+        cfgs[0][0].spoof_rail_imu = true;
+        cfgs[0][1].spoof_rail_imu = true;
+        cfgs[0][0].map_pc_buttons = false;
+        cfgs[0][1].map_pc_buttons = false;
+        break;
+    default:
+        return;
+    }
+
+    Settings::values.sw2_mouse_slots_config.SetValue(JoyCon2MouseHub::SerializeSlotConfigs(cfgs));
+    hub.SetAllSlotConfigs(cfgs);
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (hub.HasAnyRawPcMouseSlotConfigured()) {
+        InputCommon::RawMouseManager::Instance().Start();
+    }
+    InputCommon::ApplySwitch2LiveSettings();
+#endif
+    ReloadSwitch2MouseSlotControls();
+}
+
+void ConfigureInputAdvanced::ApplySwitch2MouseSlotQuickEdits() {
+    using namespace Common::Input;
+    auto& hub = JoyCon2MouseHub::Instance();
+    auto cfgs = hub.GetAllSlotConfigs();
+    const std::string saved = Settings::values.sw2_mouse_slots_config.GetValue();
+    if (!saved.empty()) {
+        cfgs = JoyCon2MouseHub::DeserializeSlotConfigs(saved);
+    }
+
+    if (sw2_left_mouse_sens_spin != nullptr) {
+        const int lv = std::clamp(sw2_left_mouse_sens_spin->value(), 1, 1000);
+        cfgs[0][0].sensitivity_x = lv;
+        cfgs[0][0].sensitivity_y = lv;
+    }
+    if (sw2_right_mouse_sens_spin != nullptr) {
+        const int rv = std::clamp(sw2_right_mouse_sens_spin->value(), 1, 1000);
+        cfgs[0][1].sensitivity_x = rv;
+        cfgs[0][1].sensitivity_y = rv;
+    }
+    if (sw2_raw_activation_combo != nullptr) {
+        const auto act = static_cast<MouseActivationMode>(
+            std::clamp(sw2_raw_activation_combo->currentIndex(), 0, 2));
+        cfgs[0][0].activation_mode = act;
+        cfgs[0][1].activation_mode = act;
+    }
+    if (sw2_raw_timeout_spin != nullptr) {
+        const int tms = std::clamp(sw2_raw_timeout_spin->value(), 50, 30000);
+        cfgs[0][0].motion_timeout_ms = tms;
+        cfgs[0][1].motion_timeout_ms = tms;
+    }
+    if (sw2_raw_spoof_imu_check != nullptr) {
+        const bool spoof = sw2_raw_spoof_imu_check->isChecked();
+        cfgs[0][0].spoof_rail_imu = spoof;
+        cfgs[0][1].spoof_rail_imu = spoof;
+    }
+
+    Settings::values.sw2_mouse_slots_config.SetValue(JoyCon2MouseHub::SerializeSlotConfigs(cfgs));
+    hub.SetAllSlotConfigs(cfgs);
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (hub.HasAnyRawPcMouseSlotConfigured()) {
+        InputCommon::RawMouseManager::Instance().Start();
+    }
+    InputCommon::ApplySwitch2LiveSettings();
+#endif
+}
+
+void ConfigureInputAdvanced::ReloadSwitch2MouseSlotControls() {
+    using namespace Common::Input;
+    auto cfgs = JoyCon2MouseHub::Instance().GetAllSlotConfigs();
+    const std::string saved = Settings::values.sw2_mouse_slots_config.GetValue();
+    if (!saved.empty()) {
+        cfgs = JoyCon2MouseHub::DeserializeSlotConfigs(saved);
+    }
+
+    const auto& cl = cfgs[0][0];
+    const auto& cr = cfgs[0][1];
+    int detected_preset = 0;
+    if (cl.mode == MouseSlotMode::NativeJoyCon2 && cr.mode == MouseSlotMode::NativeJoyCon2) {
+        detected_preset = 1;
+    } else if (cl.mode == MouseSlotMode::Disabled && cr.mode == MouseSlotMode::PcMouseOnly) {
+        detected_preset = 2;
+    } else if (cl.mode == MouseSlotMode::PcMouseOnly && cr.mode == MouseSlotMode::PcMouseOnly) {
+        detected_preset = 3;
+    } else if (cl.mode == MouseSlotMode::Disabled && cr.mode == MouseSlotMode::HybridController) {
+        detected_preset = 4;
+    } else if (cl.mode == MouseSlotMode::HybridController &&
+               cr.mode == MouseSlotMode::HybridController) {
+        detected_preset = 5;
+    }
+
+    if (sw2_mouse_preset_combo != nullptr) {
+        QSignalBlocker sb(sw2_mouse_preset_combo);
+        sw2_mouse_preset_combo->setCurrentIndex(detected_preset);
+    }
+    if (sw2_left_mouse_sens_spin != nullptr && sw2_left_mouse_sens_slider != nullptr) {
+        QSignalBlocker s1(sw2_left_mouse_sens_spin);
+        QSignalBlocker s2(sw2_left_mouse_sens_slider);
+        const int lv = std::clamp(cl.sensitivity_x, 1, 1000);
+        sw2_left_mouse_sens_spin->setValue(lv);
+        sw2_left_mouse_sens_slider->setValue(lv);
+    }
+    if (sw2_right_mouse_sens_spin != nullptr && sw2_right_mouse_sens_slider != nullptr) {
+        QSignalBlocker s1(sw2_right_mouse_sens_spin);
+        QSignalBlocker s2(sw2_right_mouse_sens_slider);
+        const int rv = std::clamp(cr.sensitivity_x, 1, 1000);
+        sw2_right_mouse_sens_spin->setValue(rv);
+        sw2_right_mouse_sens_slider->setValue(rv);
+    }
+    const auto& ref_slot = cr.UsesRawPcMouse() ? cr : cl;
+    if (sw2_raw_activation_combo != nullptr) {
+        QSignalBlocker sb(sw2_raw_activation_combo);
+        sw2_raw_activation_combo->setCurrentIndex(
+            std::clamp(static_cast<int>(ref_slot.activation_mode), 0, 2));
+    }
+    if (sw2_raw_timeout_spin != nullptr) {
+        QSignalBlocker sb(sw2_raw_timeout_spin);
+        sw2_raw_timeout_spin->setValue(std::clamp(ref_slot.motion_timeout_ms, 50, 30000));
+        sw2_raw_timeout_spin->setEnabled(ref_slot.activation_mode ==
+                                         MouseActivationMode::AutoOnMotion);
+    }
+    if (sw2_raw_spoof_imu_check != nullptr) {
+        QSignalBlocker sb(sw2_raw_spoof_imu_check);
+        sw2_raw_spoof_imu_check->setChecked(ref_slot.spoof_rail_imu);
     }
 }
 

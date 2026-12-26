@@ -78,6 +78,19 @@ private:
     QSpinBox* sw2_jc2_strength_spin{};
     QSlider* sw2_pro2_strength_slider{};
     QSpinBox* sw2_pro2_strength_spin{};
+    QComboBox* sw2_mouse_preset_combo{};
+    QSlider* sw2_left_mouse_sens_slider{};
+    QSpinBox* sw2_left_mouse_sens_spin{};
+    QSlider* sw2_right_mouse_sens_slider{};
+    QSpinBox* sw2_right_mouse_sens_spin{};
+    QComboBox* sw2_raw_activation_combo{};
+    QSpinBox* sw2_raw_timeout_spin{};
+    QCheckBox* sw2_raw_spoof_imu_check{};
+    QPushButton* sw2_dual_mouse_config_btn{};
+
+    void ApplySwitch2MouseQuickPreset(int preset_index);
+    void ApplySwitch2MouseSlotQuickEdits();
+    void ReloadSwitch2MouseSlotControls();
 
     Core::HID::HIDCore& hid_core;
 };

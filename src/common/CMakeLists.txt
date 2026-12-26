@@ -162,6 +162,8 @@ add_library(
     hdr.h
     frame_capture_list.cpp
     frame_capture_list.h
+    galaxy_mouse.cpp
+    galaxy_mouse.h
     slot_vector.h
     socket_types.h
     sparse_large_vector.cpp

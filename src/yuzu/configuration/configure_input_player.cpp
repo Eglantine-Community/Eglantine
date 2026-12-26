@@ -26,6 +26,7 @@
 #include "yuzu/configuration/configure_input_player.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
 #include "yuzu/configuration/configure_mouse_panning.h"
+#include "yuzu/configuration/configure_switch2_mouse.h"
 #include "yuzu/configuration/input_profiles.h"
 #include "yuzu/util/limitable_input_dialog.h"
 
@@ -711,6 +712,19 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
                 tr("Modifier Range: %1%").arg(slider_value));
             param.Set("modifier_scale", slider_value / 100.0f);
             emulated_controller->SetStickParam(analog_id, param);
+        });
+    }
+
+    if (player_index_ < 4 && !debug) {
+        auto* sw2_mouse_btn = new QPushButton(tr("Switch 2 Mouse..."), this);
+        sw2_mouse_btn->setToolTip(
+            tr("Configure Native Joy-Con 2, Dual PC Mouse (Raw Input), or Hybrid Joy-Con 1 + PC "
+               "Mouse for Player %1")
+                .arg(static_cast<int>(player_index_) + 1));
+        ui->horizontalLayout_5->addWidget(sw2_mouse_btn);
+        connect(sw2_mouse_btn, &QPushButton::clicked, this, [this] {
+            ConfigureSwitch2Mouse dialog(this, static_cast<int>(player_index));
+            dialog.exec();
         });
     }
 

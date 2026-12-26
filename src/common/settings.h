@@ -956,6 +956,10 @@ struct Values {
     Setting<int> sw2_stick_deadzone{linkage, 5, "sw2_stick_deadzone", Category::Controls};
     SwitchableSetting<bool> sw2_mouse_enabled{linkage, true, "sw2_mouse_enabled",
                                               Category::Controls};
+    SwitchableSetting<std::string> sw2_mouse_slots_config{linkage, "", "sw2_mouse_slots_config",
+                                                          Category::Controls};
+    SwitchableSetting<std::string> galaxy_mouse_config{linkage, "", "galaxy_mouse_config",
+                                                       Category::Controls};
     Setting<int> switch2_mouse_source{linkage, 0, "switch2_mouse_source", Category::Controls};
     Setting<int> switch2_pc_mouse_cursor_mode{linkage, 0, "switch2_pc_mouse_cursor_mode",
                                               Category::Controls};

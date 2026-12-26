@@ -108,6 +108,7 @@ private:
     QComboBox* sw2_mouse_hand_combo{};
     QSlider* sw2_mouse_sens_slider{};
     QLabel* sw2_mouse_sens_label{};
+    QPushButton* sw2_dual_mouse_btn{};
     QComboBox* sw2_gl_combo{};
     QComboBox* sw2_gr_combo{};
     QComboBox* sw2_c_combo{};
