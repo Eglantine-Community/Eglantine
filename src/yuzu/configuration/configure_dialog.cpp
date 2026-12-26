@@ -110,7 +110,9 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     search = std::make_unique<SettingsSearch>(this);
     UpdateSearchColors();
-    frame = new ConfigurationShared::SettingsFrame(this, nullptr, search.get(), system.IsPoweredOn());
+    frame = new ConfigurationShared::SettingsFrame(
+        this, nullptr, search.get(), system.IsPoweredOn(), profile_tab->SidebarSource(),
+        profile_tab.get());
     frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigureDialog::HandleApplyButtonClicked);

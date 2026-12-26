@@ -62,6 +62,7 @@ private slots:
     void settingsPagesCompileAndIconsResolve();
     void settingsFrameOrganizationAndNavigation();
     void settingsFramePerGameHeaderAndDetails();
+    void settingsSidebarProfileSwitcher();
     void statusItemsBehaveLikeWidgets();
     void statusBarMessagesExpire();
     void sliderPopupClampsAndEmits();

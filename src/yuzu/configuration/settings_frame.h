@@ -7,8 +7,11 @@
 #include <vector>
 
 #include <QObject>
+#include <QPointer>
 #include <QRect>
 #include <QString>
+
+#include "yuzu/configuration/profile_sidebar.h"
 #include <QStringList>
 #include <QVariantList>
 
@@ -36,6 +39,7 @@ class SettingsFrame : public QObject {
     Q_PROPERTY(bool applyVisible READ applyVisible CONSTANT)
     Q_PROPERTY(bool searchVisible READ searchVisible CONSTANT)
     Q_PROPERTY(QObject* gameHeader READ gameHeader NOTIFY gameHeaderChanged)
+    Q_PROPERTY(QObject* profileManager READ profileManager NOTIFY profileManagerChanged)
 
 public:
     struct Tab {
@@ -50,12 +54,14 @@ public:
     };
 
     SettingsFrame(QDialog* dialog, QWidget* side_panel, SettingsSearch* search,
-                  bool apply_visible);
+                  bool apply_visible, ProfileSidebarSource* profile_manager = nullptr,
+                  QWidget* profile_page = nullptr);
     ~SettingsFrame() override;
 
     void SetCategories(std::vector<Category> categories);
     void SetFooterNote(const QString& note);
     void SetGameHeader(QObject* header, QQuickImageProvider* icon_provider);
+    void SetProfileManager(ProfileSidebarSource* manager, QWidget* profile_page = nullptr);
     void Select(int category, int tab);
     void SelectPage(QWidget* page);
     void RefreshPalette();
@@ -89,23 +95,35 @@ public:
     [[nodiscard]] QObject* gameHeader() const {
         return game_header;
     }
+    [[nodiscard]] QObject* profileManager() const {
+        return profile_manager_;
+    }
 
     Q_INVOKABLE void selectCategory(int category);
     Q_INVOKABLE void selectTab(int tab);
     Q_INVOKABLE void accept();
     Q_INVOKABLE void reject();
     Q_INVOKABLE void apply();
+    Q_INVOKABLE void showProfileSwitcher();
+    Q_INVOKABLE void closeProfileSwitcher();
+    Q_INVOKABLE void setProfileSwitcherSize(qreal width, qreal height);
+    Q_INVOKABLE void selectProfile(int index);
+    Q_INVOKABLE void addProfile();
+    Q_INVOKABLE void openProfileManager();
 
 signals:
     void structureChanged();
     void currentChanged();
     void gameHeaderChanged();
+    void profileManagerChanged();
     void applyRequested();
 
 private:
     QQuickWidget* MakeView(const QString& source, int height);
     QWidget* Container(QWidget* page);
     void ShowCurrent();
+    void CreateProfileSwitcher();
+    void UpdateProfileSwitcherPosition();
 
     QDialog* dialog;
     SettingsSearch* search;
@@ -116,6 +134,9 @@ private:
     QQuickWidget* footer{};
     QStackedWidget* stack{};
     QObject* game_header{};
+    ProfileSidebarSource* profile_manager_{};
+    QWidget* profile_page_{};
+    QPointer<QQuickWidget> profile_popup_;
     std::unordered_map<QWidget*, QWidget*> containers;
     std::vector<Category> category_list;
     std::vector<int> remembered_tabs;

@@ -13,6 +13,7 @@ seam and the gaps that need a new in-process test.
 | Performance GPU and shader pages | **Emulation > Configure... > Performance** | Snapshot comparison seam, `nx2_switches` fingerprint; widget page needs Vulkan records | [performance-gpu-settings.md](./performance-gpu-settings.md) |
 | Game list | Main window game list | Main window actions and `UIGameList` config keys; full window needs a game directory | [game-list.md](./game-list.md) |
 | Custom title bar | Main window decoration | Covered by `titlebar-ui-tests` (`TitleBarUiTest`) | [title-bar.md](./title-bar.md) |
+| Settings profile switcher | Settings sidebar profile footer and **Switch user** popup | Covered by `qml-menu-ui-tests` (`QmlMenuUiTest::settingsSidebarProfileSwitcher`) | [profile-switcher.md](./profile-switcher.md) |
 | Controller configuration | **Emulation > Configure... > Controls** | `ConfigureInput` / `Controls` config section; full dialog needs HID and input subsystems | [controller-configuration.md](./controller-configuration.md) |
 
 Start with [settings-restart-prompt.md](./settings-restart-prompt.md) because it

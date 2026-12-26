@@ -40,22 +40,36 @@
 #include "core/core.h"
 #include "core/hle/service/acc.h"
 #include "core/hle/service/filesystem_types.h"
+#include "yuzu/configuration/profile_sidebar.h"
 
-class ProfileAvatarProvider final : public QQuickImageProvider {
+class ProfileAvatarStore {
 public:
-    ProfileAvatarProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
-
     void SetImage(const QString& id, const QPixmap& pixmap) {
         QMutexLocker locker(&mutex_);
         images_.insert(id, pixmap.toImage());
     }
 
+    QImage Image(const QString& id) const {
+        QMutexLocker locker(&mutex_);
+        return images_.value(id);
+    }
+
+private:
+    mutable QMutex mutex_;
+    QHash<QString, QImage> images_;
+};
+
+class ProfileAvatarProvider final : public QQuickImageProvider {
+public:
+    explicit ProfileAvatarProvider(std::shared_ptr<ProfileAvatarStore> store)
+        : QQuickImageProvider(QQuickImageProvider::Image), store_{std::move(store)} {}
+
+    void SetImage(const QString& id, const QPixmap& pixmap) {
+        store_->SetImage(id, pixmap);
+    }
+
     QImage requestImage(const QString& id, QSize* size, const QSize& requestedSize) override {
-        QImage image;
-        {
-            QMutexLocker locker(&mutex_);
-            image = images_.value(id);
-        }
+        QImage image = store_->Image(id.section(QLatin1Char('?'), 0, 0));
         if (image.isNull()) {
             return image;
         }
@@ -69,8 +83,48 @@ public:
     }
 
 private:
-    QMutex mutex_;
-    QHash<QString, QImage> images_;
+    std::shared_ptr<ProfileAvatarStore> store_;
+};
+
+class ProfileSidebarAdapter final : public ProfileSidebarSource {
+public:
+    explicit ProfileSidebarAdapter(ConfigureProfileManager* manager)
+        : ProfileSidebarSource{manager}, manager_{manager} {
+        connect(manager_, &ConfigureProfileManager::profilesChanged, this,
+                &ProfileSidebarSource::profilesChanged);
+        connect(manager_, &ConfigureProfileManager::currentUserChanged, this,
+                &ProfileSidebarSource::currentUserChanged);
+        connect(manager_, &ConfigureProfileManager::addEnabledChanged, this,
+                &ProfileSidebarSource::addEnabledChanged);
+    }
+
+    [[nodiscard]] QVariantList profiles() const override {
+        return manager_->profiles();
+    }
+    [[nodiscard]] int currentProfileIndex() const override {
+        return manager_->currentProfileIndex();
+    }
+    [[nodiscard]] QString currentUsername() const override {
+        return manager_->currentUsername();
+    }
+    [[nodiscard]] QString currentAvatar() const override {
+        return manager_->currentAvatar();
+    }
+    [[nodiscard]] bool addEnabled() const override {
+        return manager_->addEnabled();
+    }
+    void selectProfile(int index) override {
+        manager_->selectProfile(index);
+    }
+    void addUser() override {
+        manager_->addUser();
+    }
+    void attachQmlEngine(QQmlEngine* engine) override {
+        manager_->AttachQmlEngine(engine);
+    }
+
+private:
+    ConfigureProfileManager* manager_;
 };
 
 namespace {
@@ -111,9 +165,10 @@ ConfigureProfileManager::ConfigureProfileManager(Core::System& system_, QWidget*
     : QmlTab(nullptr, parent), profile_manager{system_.GetProfileManager()}, system{system_} {
     setAccessibleName(tr("Profiles"));
 
-    auto* provider = new ProfileAvatarProvider();
-    View()->engine()->addImageProvider(QStringLiteral("profiles"), provider);
-    avatar_provider_ = provider;
+    avatar_store_ = std::make_shared<ProfileAvatarStore>();
+    View()->engine()->addImageProvider(QStringLiteral("profiles"),
+                                       new ProfileAvatarProvider{avatar_store_});
+    sidebar_source_ = new ProfileSidebarAdapter(this);
 
     confirm_dialog_ = new ConfigureProfileManagerDeleteDialog(this);
     connect(confirm_dialog_, &ConfigureProfileManagerDeleteDialog::deleteUser, this,
@@ -188,6 +243,10 @@ void ConfigureProfileManager::UpdateCurrentUser() {
 
     const auto current_user = profile_manager.GetUser(static_cast<size_t>(requested));
     if (!current_user) {
+        current_index_ = -1;
+        current_username_.clear();
+        current_avatar_.clear();
+        emit currentUserChanged();
         return;
     }
 
@@ -201,10 +260,17 @@ QString ConfigureProfileManager::StoreAvatar(const Common::UUID& uuid) {
     const QString key = QStringLiteral("%1-%2")
                             .arg(QString::fromStdString(uuid.FormattedString()))
                             .arg(++avatar_revision_);
-    if (avatar_provider_ != nullptr) {
-        avatar_provider_->SetImage(key, GetIcon(uuid));
+    if (avatar_store_ != nullptr) {
+        avatar_store_->SetImage(key, GetIcon(uuid));
     }
     return QStringLiteral("image://profiles/%1").arg(key);
+}
+
+void ConfigureProfileManager::AttachQmlEngine(QQmlEngine* engine) const {
+    if (engine != nullptr && avatar_store_ != nullptr) {
+        engine->addImageProvider(QStringLiteral("profiles"),
+                                 new ProfileAvatarProvider{avatar_store_});
+    }
 }
 
 void ConfigureProfileManager::selectProfile(int index) {
@@ -268,7 +334,7 @@ void ConfigureProfileManager::saveImage(QPixmap pixmap, Common::UUID uuid) {
 }
 
 void ConfigureProfileManager::addUser() {
-    NewUserDialog* dialog = new NewUserDialog(this);
+    NewUserDialog* dialog = new NewUserDialog(window());
 
     connect(dialog, &NewUserDialog::userAdded, this, [dialog, this](User user) {
         const auto uuid = user.uuid;
@@ -305,7 +371,7 @@ void ConfigureProfileManager::EditUser(int index) {
     std::ranges::copy_if(profile.username, std::back_inserter(username),
                          [](u8 byte) { return byte != 0; });
 
-    NewUserDialog* dialog = new NewUserDialog(uuid.value(), username, tr("Edit User"), this);
+    NewUserDialog* dialog = new NewUserDialog(uuid.value(), username, tr("Edit User"), window());
 
     connect(dialog, &NewUserDialog::userAdded, this, [dialog, uuid, this](User user) {
         const auto uuid_val = uuid.value();
@@ -348,7 +414,8 @@ void ConfigureProfileManager::DeleteUser(int index) {
 }
 
 ConfigureProfileManagerDeleteDialog::ConfigureProfileManagerDeleteDialog(QWidget* parent)
-    : QmlDialog{parent}, avatars{new ProfileAvatarProvider()} {
+    : QmlDialog{parent},
+      avatars{new ProfileAvatarProvider{std::make_shared<ProfileAvatarStore>()}} {
     setObjectName(QStringLiteral("profileDeleteDialog"));
     setWindowTitle(tr("Confirm Delete"));
     setSizeGripEnabled(false);

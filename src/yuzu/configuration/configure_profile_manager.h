@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <memory>
+
 #include <QVariantList>
 
 #include <QString>
@@ -15,6 +17,9 @@
 #include "yuzu/util/qml_dialog.h"
 
 class ProfileAvatarProvider;
+class ProfileAvatarStore;
+class ProfileSidebarSource;
+class QQmlEngine;
 class ConfigureProfileManagerDeleteDialog;
 namespace Core {
 class System;
@@ -94,6 +99,10 @@ public:
     Q_INVOKABLE void selectProfile(int index);
     Q_INVOKABLE void showProfileMenu(int index, int global_x, int global_y);
     Q_INVOKABLE void addUser();
+    void AttachQmlEngine(QQmlEngine* engine) const;
+    [[nodiscard]] ProfileSidebarSource* SidebarSource() const {
+        return sidebar_source_;
+    }
 
 signals:
     void profilesChanged();
@@ -109,7 +118,8 @@ private:
     void DeleteUser(int index);
     void saveImage(QPixmap pixmap, Common::UUID uuid);
 
-    ProfileAvatarProvider* avatar_provider_{};
+    std::shared_ptr<ProfileAvatarStore> avatar_store_;
+    ProfileSidebarSource* sidebar_source_{};
     ConfigureProfileManagerDeleteDialog* confirm_dialog_{};
     Service::Account::ProfileManager& profile_manager;
     const Core::System& system;

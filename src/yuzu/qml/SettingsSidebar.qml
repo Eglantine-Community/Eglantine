@@ -217,6 +217,122 @@ Rectangle {
                     }
                 }
             }
+
+            Rectangle {
+                id: profileDivider
+                objectName: "settingsProfileDivider"
+                visible: frame.profileManager !== null
+                Layout.fillWidth: true
+                Layout.preferredHeight: visible ? 1 : 0
+                Layout.topMargin: 2
+                color: theme.mid
+                opacity: 0.45
+            }
+
+            Item {
+                id: profileFooter
+                objectName: "settingsProfileFooter"
+                visible: frame.profileManager !== null
+                Layout.fillWidth: true
+                Layout.preferredHeight: visible ? implicitHeight : 0
+                implicitHeight: Math.max(52, theme.fontSize + 40)
+
+                Rectangle {
+                    id: profileRow
+                    anchors.fill: parent
+                    radius: 8
+                    color: profileMouse.containsMouse ? theme.midlight : "transparent"
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 4
+                        anchors.rightMargin: 4
+                        anchors.topMargin: 8
+                        anchors.bottomMargin: 8
+                        spacing: 8
+
+                        Rectangle {
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            Layout.alignment: Qt.AlignVCenter
+                            radius: width / 2
+                            color: theme.base
+                            border.width: 1
+                            border.color: theme.mid
+                            clip: true
+
+                            Image {
+                                objectName: "settingsProfileAvatar"
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                source: frame.profileManager
+                                        && frame.profileManager.currentAvatar.length > 0
+                                        ? frame.profileManager.currentAvatar
+                                        : "image://themeicon/no_avatar?color="
+                                          + encodeURIComponent(String(theme.disabledText))
+                                          + "&rev=" + theme.revision
+                                sourceSize.width: 36
+                                sourceSize.height: 36
+                                fillMode: frame.profileManager
+                                          && frame.profileManager.currentAvatar.length > 0
+                                          ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                                cache: false
+                                smooth: true
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 1
+
+                            Text {
+                                objectName: "settingsProfileName"
+                                Layout.fillWidth: true
+                                text: frame.profileManager
+                                      && frame.profileManager.currentUsername.length > 0
+                                      ? frame.profileManager.currentUsername : qsTr("No profile")
+                                color: theme.text
+                                font.pixelSize: theme.fontSize + 1
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                objectName: "settingsProfileSubtitle"
+                                Layout.fillWidth: true
+                                text: qsTr("Switch user")
+                                color: theme.disabledText
+                                font.pixelSize: Math.max(10, theme.fontSize - 2)
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Image {
+                            Layout.preferredWidth: 16
+                            Layout.preferredHeight: 16
+                            Layout.alignment: Qt.AlignVCenter
+                            source: "image://themeicon/chevron-down?color="
+                                    + encodeURIComponent(String(theme.disabledText))
+                                    + "&rev=" + theme.revision
+                            sourceSize.width: 16
+                            sourceSize.height: 16
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                        }
+                    }
+
+                    MouseArea {
+                        id: profileMouse
+                        objectName: "settingsProfileButton"
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Switch user")
+                        onClicked: frame.showProfileSwitcher()
+                    }
+                }
+            }
         }
     }
 }

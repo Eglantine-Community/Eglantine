@@ -149,6 +149,7 @@ add_executable(yuzu
     qml/MessageBox.qml
     qml/PerGameInfo.qml
     qml/SettingsSidebar.qml
+    qml/ProfileSwitcher.qml
     qml/SettingsFrameTabs.qml
     qml/SettingsFooter.qml
     qml/PostProcessing.qml
@@ -229,6 +230,7 @@ add_executable(yuzu
     configuration/configure_per_game_addons.h
     configuration/configure_profile_manager.cpp
     configuration/configure_profile_manager.h
+    configuration/profile_sidebar.h
     configuration/configure_ringcon.cpp
     configuration/configure_ringcon.h
     configuration/configure_network.cpp
@@ -709,6 +711,7 @@ if (YUZU_QT_UI_TESTS)
         tests/qml_menu_ui.h
         configuration/settings_frame.cpp
         configuration/settings_frame.h
+        configuration/profile_sidebar.h
         configuration/settings_theme.cpp
         configuration/settings_theme.h
         util/image_store_provider.cpp

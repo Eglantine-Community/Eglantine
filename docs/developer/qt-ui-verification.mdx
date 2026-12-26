@@ -62,7 +62,11 @@ on Escape and opening a submenu. It also covers the QML status bar items
 the volume slider popup, and `SettingsFrame` organization (compiling all 21
 configuration QML files, verifying every global and per-game category Lucide
 icon resolves, single-tab header mode, card anchor reveal/highlighting, and the
-Per-Game compact sidebar header and `Details` tab).
+Per-Game compact sidebar header and `Details` tab). It also drives the settings
+sidebar's profile footer and **Switch user** popup: opening it, switching
+profiles, closing it, adding a profile, and navigating to **Manage profiles**.
+With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `settings-sidebar-profile.png`
+and `settings-sidebar-profile-switcher.png`.
 
 `qml-dialogs-ui-tests` (`src/yuzu/tests/qml_dialogs_ui.cpp`) loads the QML
 about, dependencies, Ryujinx link, set play time, touchscreen, TAS, mouse

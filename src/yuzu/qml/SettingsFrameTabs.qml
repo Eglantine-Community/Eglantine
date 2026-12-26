@@ -63,10 +63,11 @@ Rectangle {
             visible: root.canScrollLeft
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
+            z: 2
             width: 24
             height: 28
             radius: 6
-            color: leftHover.hovered ? theme.alternateBase : "transparent"
+            color: leftHover.hovered ? theme.alternateBase : theme.window
 
             Image {
                 anchors.centerIn: parent
@@ -91,10 +92,8 @@ Rectangle {
         ListView {
             id: tabs
             objectName: "settingsTabs"
-            anchors.left: leftScrollBtn.visible ? leftScrollBtn.right : parent.left
-            anchors.leftMargin: leftScrollBtn.visible ? 2 : 0
-            anchors.right: rightScrollBtn.visible ? rightScrollBtn.left : parent.right
-            anchors.rightMargin: rightScrollBtn.visible ? 2 : 0
+            anchors.left: parent.left
+            anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             orientation: ListView.Horizontal
@@ -186,10 +185,11 @@ Rectangle {
             visible: root.canScrollRight
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
+            z: 2
             width: 24
             height: 28
             radius: 6
-            color: rightHover.hovered ? theme.alternateBase : "transparent"
+            color: rightHover.hovered ? theme.alternateBase : theme.window
 
             Image {
                 anchors.centerIn: parent

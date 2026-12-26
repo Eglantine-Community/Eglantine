@@ -8,6 +8,7 @@
 
 #include <QDialog>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLayout>
 #include <QPalette>
@@ -16,20 +17,28 @@
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QScreen>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QtMath>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QVariantMap>
 
 #include "yuzu/configuration/configure_search.h"
+#include "yuzu/configuration/profile_sidebar.h"
 #include "yuzu/util/theme_icon_provider.h"
 
 namespace ConfigurationShared {
 
 SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSearch* search_,
-                             bool apply_visible_)
-    : QObject(dialog_), dialog{dialog_}, search{search_}, apply_visible{apply_visible_} {
+                             bool apply_visible_, ProfileSidebarSource* profile_manager,
+                             QWidget* profile_page)
+    : QObject(dialog_), dialog{dialog_}, search{search_}, apply_visible{apply_visible_},
+      profile_manager_{profile_manager},
+      profile_page_{profile_page != nullptr
+                        ? profile_page
+                        : qobject_cast<QWidget*>(profile_manager)} {
     theme.Update(dialog->palette());
 
     auto* root = new QVBoxLayout(dialog);
@@ -66,6 +75,13 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
 }
 
 SettingsFrame::~SettingsFrame() {
+    if (profile_popup_ != nullptr) {
+        QQuickWidget* popup = profile_popup_;
+        profile_popup_.clear();
+        popup->hide();
+        popup->setSource(QUrl{});
+        delete popup;
+    }
     for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
         if (view == nullptr) {
             continue;
@@ -88,8 +104,23 @@ QQuickWidget* SettingsFrame::MakeView(const QString& source, int height) {
     if (height > 0) {
         view->setFixedHeight(height);
     }
+    if (profile_manager_ != nullptr && source == QStringLiteral("qrc:/qml/SettingsSidebar.qml")) {
+        profile_manager_->attachQmlEngine(view->engine());
+    }
     view->setSource(QUrl{source});
     return view;
+}
+
+void SettingsFrame::SetProfileManager(ProfileSidebarSource* manager, QWidget* profile_page) {
+    if (profile_manager_ == manager && profile_page_ == profile_page) {
+        return;
+    }
+    profile_manager_ = manager;
+    profile_page_ = profile_page != nullptr ? profile_page : qobject_cast<QWidget*>(manager);
+    if (profile_manager_ != nullptr && sidebar != nullptr) {
+        profile_manager_->attachQmlEngine(sidebar->engine());
+    }
+    emit profileManagerChanged();
 }
 
 void SettingsFrame::SetGameHeader(QObject* header, QQuickImageProvider* icon_provider) {
@@ -111,6 +142,9 @@ void SettingsFrame::RefreshPalette() {
             view->setClearColor(palette.color(QPalette::Window));
         }
     }
+    if (profile_popup_ != nullptr) {
+        profile_popup_->setClearColor(Qt::transparent);
+    }
 }
 
 void SettingsFrame::Retranslate() {
@@ -118,6 +152,9 @@ void SettingsFrame::Retranslate() {
         if (view != nullptr) {
             view->engine()->retranslate();
         }
+    }
+    if (profile_popup_ != nullptr) {
+        profile_popup_->engine()->retranslate();
     }
 }
 
@@ -301,6 +338,124 @@ void SettingsFrame::reject() {
 
 void SettingsFrame::apply() {
     emit applyRequested();
+}
+
+void SettingsFrame::CreateProfileSwitcher() {
+    if (profile_popup_ != nullptr || profile_manager_ == nullptr) {
+        return;
+    }
+    auto* popup = new QQuickWidget(dialog);
+    popup->setObjectName(QStringLiteral("settingsProfileSwitcher"));
+    popup->setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+    popup->setAttribute(Qt::WA_TranslucentBackground);
+    popup->setClearColor(Qt::transparent);
+    popup->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    popup->setFocusPolicy(Qt::StrongFocus);
+    popup->engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{dialog});
+    profile_manager_->attachQmlEngine(popup->engine());
+    popup->rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    popup->rootContext()->setContextProperty(QStringLiteral("frame"), this);
+    popup->setSource(QUrl{QStringLiteral("qrc:/qml/ProfileSwitcher.qml")});
+    profile_popup_ = popup;
+    if (QQuickItem* root = popup->rootObject()) {
+        popup->resize(qMax(1, qCeil(root->implicitWidth())),
+                      qMax(1, qCeil(root->implicitHeight())));
+    }
+}
+
+void SettingsFrame::UpdateProfileSwitcherPosition() {
+    if (profile_popup_ == nullptr || sidebar == nullptr) {
+        return;
+    }
+    const QSize popup_size = profile_popup_->size();
+    const QPoint origin = sidebar->mapToGlobal(QPoint(0, 0));
+    int x = origin.x() + 8;
+    int y = origin.y() + sidebar->height() - 68 - popup_size.height();
+    QScreen* screen = sidebar->screen();
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen != nullptr) {
+        const QRect available = screen->availableGeometry();
+        x = std::clamp(x, available.left(),
+                       std::max(available.left(), available.right() - popup_size.width() + 1));
+        y = std::clamp(y, available.top(),
+                       std::max(available.top(), available.bottom() - popup_size.height() + 1));
+    }
+    profile_popup_->move(x, y);
+}
+
+void SettingsFrame::showProfileSwitcher() {
+    if (profile_manager_ == nullptr) {
+        return;
+    }
+    if (profile_popup_ == nullptr) {
+        CreateProfileSwitcher();
+    }
+    if (profile_popup_ == nullptr) {
+        return;
+    }
+    theme.Update(dialog->palette());
+    if (QQuickItem* root = profile_popup_->rootObject()) {
+        profile_popup_->resize(qMax(1, qCeil(root->implicitWidth())),
+                               qMax(1, qCeil(root->implicitHeight())));
+    }
+    UpdateProfileSwitcherPosition();
+    profile_popup_->show();
+    profile_popup_->raise();
+    profile_popup_->activateWindow();
+    profile_popup_->setFocus(Qt::PopupFocusReason);
+}
+
+void SettingsFrame::closeProfileSwitcher() {
+    if (profile_popup_ != nullptr) {
+        profile_popup_->hide();
+    }
+}
+
+void SettingsFrame::setProfileSwitcherSize(qreal width, qreal height) {
+    if (profile_popup_ == nullptr) {
+        return;
+    }
+    const int new_width = qMax(1, qCeil(width));
+    const int new_height = qMax(1, qCeil(height));
+    if (profile_popup_->width() == new_width && profile_popup_->height() == new_height) {
+        return;
+    }
+    profile_popup_->resize(new_width, new_height);
+    if (profile_popup_->isVisible()) {
+        UpdateProfileSwitcherPosition();
+    }
+}
+
+void SettingsFrame::selectProfile(int index) {
+    closeProfileSwitcher();
+    if (profile_manager_ != nullptr) {
+        profile_manager_->selectProfile(index);
+    }
+}
+
+void SettingsFrame::addProfile() {
+    closeProfileSwitcher();
+    if (profile_manager_ != nullptr) {
+        profile_manager_->addUser();
+    }
+}
+
+void SettingsFrame::openProfileManager() {
+    closeProfileSwitcher();
+    if (profile_page_ == nullptr) {
+        return;
+    }
+    for (int category = 0; category < static_cast<int>(category_list.size()); ++category) {
+        const auto& tabs = category_list[category].tabs;
+        for (int tab = 0; tab < static_cast<int>(tabs.size()); ++tab) {
+            if (tabs[tab].page == profile_page_) {
+                Select(category, tab);
+                return;
+            }
+        }
+    }
 }
 
 }

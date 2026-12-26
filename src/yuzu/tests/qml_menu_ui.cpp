@@ -29,6 +29,7 @@
 #include "find_item.h"
 #include "qml_menu_ui.h"
 #include "qt_common/icons.h"
+#include "yuzu/configuration/profile_sidebar.h"
 #include "yuzu/configuration/settings_frame.h"
 #include "yuzu/util/image_store_provider.h"
 #include "yuzu/util/qml_menu.h"
@@ -52,6 +53,86 @@ void CaptureWarnings(QtMsgType type, const QMessageLogContext&, const QString& m
 
 QmlMenuPopup* ActivePopup() {
     return qobject_cast<QmlMenuPopup*>(QApplication::activePopupWidget());
+}
+
+QList<QQuickItem*> FindItems(QQuickItem* item, const QString& name) {
+    QList<QQuickItem*> found;
+    if (item == nullptr) {
+        return found;
+    }
+    if (item->objectName() == name) {
+        found.push_back(item);
+    }
+    for (QQuickItem* child : item->childItems()) {
+        found.append(FindItems(child, name));
+    }
+    return found;
+}
+
+class TestProfileSidebar final : public ProfileSidebarSource {
+public:
+    TestProfileSidebar() {
+        profiles_ = QVariantList{
+            QVariantMap{{QStringLiteral("index"), 0},
+                        {QStringLiteral("username"), QStringLiteral("Eden")},
+                        {QStringLiteral("uuid"), QStringLiteral("0000000000000000")},
+                        {QStringLiteral("avatar"), QString{}}},
+            QVariantMap{{QStringLiteral("index"), 1},
+                        {QStringLiteral("username"), QStringLiteral("Alex")},
+                        {QStringLiteral("uuid"), QStringLiteral("1111111111111111")},
+                        {QStringLiteral("avatar"), QString{}}},
+        };
+        current_index_ = 0;
+        current_username_ = profiles_[0].toMap().value(QStringLiteral("username")).toString();
+    }
+
+    [[nodiscard]] QVariantList profiles() const override {
+        return profiles_;
+    }
+    [[nodiscard]] int currentProfileIndex() const override {
+        return current_index_;
+    }
+    [[nodiscard]] QString currentUsername() const override {
+        return current_username_;
+    }
+    [[nodiscard]] QString currentAvatar() const override {
+        return current_avatar_;
+    }
+    [[nodiscard]] bool addEnabled() const override {
+        return add_enabled_;
+    }
+    void selectProfile(int index) override {
+        selected.push_back(index);
+        if (index < 0 || index >= profiles_.size()) {
+            return;
+        }
+        current_index_ = index;
+        current_username_ = profiles_[index].toMap().value(QStringLiteral("username")).toString();
+        emit currentUserChanged();
+    }
+    void addUser() override {
+        ++add_calls;
+    }
+    void attachQmlEngine(QQmlEngine*) override {
+        ++attach_calls;
+    }
+
+    QVariantList profiles_;
+    QString current_username_;
+    QString current_avatar_;
+    int current_index_{};
+    bool add_enabled_{true};
+    QList<int> selected;
+    int add_calls{};
+    int attach_calls{};
+};
+
+void ClickQuickItem(QQuickWidget* view, QQuickItem* item) {
+    if (view == nullptr || item == nullptr) {
+        return;
+    }
+    const QPointF scene = item->mapToScene(QPointF{item->width() / 2, item->height() / 2});
+    QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, scene.toPoint());
 }
 
 }
@@ -291,6 +372,7 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
         "qrc:/qml/ConfigureDebugMcp.qml",
         "qrc:/qml/PerGameInfo.qml",
         "qrc:/qml/ConfigureInputPerGame.qml",
+        "qrc:/qml/ProfileSwitcher.qml",
     };
     for (const char* path : qml_files) {
         QQmlComponent component(&engine, QUrl{QString::fromLatin1(path)});
@@ -400,6 +482,10 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
         auto* tab_bar = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsTabBar"));
         QVERIFY(sidebar != nullptr && sidebar->rootObject() != nullptr);
         QVERIFY(tab_bar != nullptr && tab_bar->rootObject() != nullptr);
+        auto* profile_footer =
+            FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileFooter"));
+        QVERIFY(profile_footer != nullptr);
+        QVERIFY(!profile_footer->isVisible());
         QCOMPARE(frame->categories().size(), 7);
 
         frame->Select(3, 0);
@@ -544,6 +630,112 @@ void QmlMenuUiTest::settingsFramePerGameHeaderAndDetails() {
         }
     }
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
+}
+
+void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
+    QDialog dialog;
+    TestProfileSidebar profile;
+    auto* general_page = new QWidget(&dialog);
+    auto* profile_page = new QWidget(&dialog);
+    profile_page->setObjectName(QStringLiteral("profileManagerPage"));
+    auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false, &profile,
+                                                         profile_page);
+    frame->SetFooterNote(
+        QStringLiteral("Some settings are only available when a game is not running."));
+
+    std::vector<ConfigurationShared::SettingsFrame::Category> categories;
+    categories.push_back({QStringLiteral("General"),
+                          {{QStringLiteral("General"), general_page}},
+                          QStringLiteral("settings"), false});
+    categories.push_back({QStringLiteral("System"),
+                          {{QStringLiteral("System"), general_page},
+                           {QStringLiteral("Profiles"), profile_page}},
+                          QStringLiteral("microchip"), false});
+    frame->SetCategories(std::move(categories));
+
+    dialog.resize(1120, 720);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    QTest::qWait(50);
+
+    auto* sidebar = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsSidebar"));
+    QVERIFY(sidebar != nullptr && sidebar->rootObject() != nullptr);
+    QCOMPARE(profile.attach_calls, 1);
+
+    auto* footer = FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileFooter"));
+    QVERIFY(footer != nullptr && footer->isVisible());
+    auto* profile_name = FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileName"));
+    QVERIFY(profile_name != nullptr);
+    QCOMPARE(profile_name->property("text").toString(), QStringLiteral("Eden"));
+    auto* profile_subtitle =
+        FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileSubtitle"));
+    QVERIFY(profile_subtitle != nullptr);
+    QCOMPARE(profile_subtitle->property("text").toString(), QStringLiteral("Switch user"));
+
+    auto* profile_button = FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileButton"));
+    QVERIFY(profile_button != nullptr);
+    ClickQuickItem(sidebar, profile_button);
+
+    auto* popup = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsProfileSwitcher"));
+    QVERIFY(popup != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    auto* popup_root = popup->rootObject();
+    QVERIFY(popup_root != nullptr);
+
+    const QString evidence_dir = qEnvironmentVariable("EGLANTINE_UI_EVIDENCE_DIR");
+    if (!evidence_dir.isEmpty()) {
+        QDir().mkpath(evidence_dir);
+        dialog.grab().save(evidence_dir + QStringLiteral("/settings-sidebar-profile.png"));
+        popup->grab().save(evidence_dir + QStringLiteral("/settings-sidebar-profile-switcher.png"));
+    }
+
+    auto* title = FindItem(popup_root, QStringLiteral("profileSwitcherTitle"));
+    QVERIFY(title != nullptr);
+    QCOMPARE(title->property("text").toString(), QStringLiteral("Switch user"));
+    auto* list = FindItem(popup_root, QStringLiteral("profileSwitcherList"));
+    QVERIFY(list != nullptr);
+    QCOMPARE(list->property("count").toInt(), 2);
+
+    QQuickItem* second_row = nullptr;
+    for (QQuickItem* row : FindItems(popup_root, QStringLiteral("profileSwitcherRow"))) {
+        if (row->property("index").toInt() == 1) {
+            second_row = row;
+            break;
+        }
+    }
+    QVERIFY(second_row != nullptr);
+    ClickQuickItem(popup, second_row);
+    QCOMPARE(profile.selected, QList<int>{1});
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+    QCOMPARE(profile.currentProfileIndex(), 1);
+    QTRY_COMPARE(profile_name->property("text").toString(), QStringLiteral("Alex"));
+
+    ClickQuickItem(sidebar, profile_button);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    auto* close_button = FindItem(popup_root, QStringLiteral("profileSwitcherCloseButton"));
+    QVERIFY(close_button != nullptr);
+    ClickQuickItem(popup, close_button);
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+
+    ClickQuickItem(sidebar, profile_button);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    auto* add_button = FindItem(popup_root, QStringLiteral("profileSwitcherAddButton"));
+    QVERIFY(add_button != nullptr);
+    QVERIFY(add_button->isEnabled());
+    ClickQuickItem(popup, add_button);
+    QCOMPARE(profile.add_calls, 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+
+    ClickQuickItem(sidebar, profile_button);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+    auto* manage_button = FindItem(popup_root, QStringLiteral("profileSwitcherManageButton"));
+    QVERIFY(manage_button != nullptr);
+    ClickQuickItem(popup, manage_button);
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+    QCOMPARE(frame->currentCategory(), 1);
+    QCOMPARE(frame->currentTab(), 1);
+
+    dialog.close();
 }
 
 void QmlMenuUiTest::statusItemsBehaveLikeWidgets() {
