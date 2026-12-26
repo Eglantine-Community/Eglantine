@@ -1448,6 +1448,7 @@ struct Context::Impl {
     [[nodiscard]] VertexStageGpu* VertexStage();
     std::unique_ptr<WriteBackMerge> write_back_merge;
     bool write_back_merge_failed{false};
+    std::future<std::unique_ptr<WriteBackMerge>> write_back_merge_future;
     [[nodiscard]] WriteBackMerge* WriteBackMerger();
     PoolMirror* VramMirror(Pool& pool, bool create, bool storage = true);
     void AttachStorageState(Pool& pool, PoolMirror& mirror);
@@ -1690,6 +1691,7 @@ struct Context::Impl {
 
     void CreatePoolNow(const VC::PoolDesc& desc);
     void EnsureBacking(Pool& pool);
+    [[nodiscard]] bool PrepareGuestVisibleBacking(Pool& pool);
     void UploadWholePools(std::span<Pool* const> targets);
     struct ChunkWindow {
         u8* host;

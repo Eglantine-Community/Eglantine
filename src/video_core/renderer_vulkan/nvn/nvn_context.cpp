@@ -303,6 +303,14 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     trim_legacy = options.storage_trim_legacy.value_or(Debug::Get().trim_legacy);
     barrier_merge =
         BarrierMergeMask(options.barrier_merge.value_or(Debug::Get().try_barrier_merge));
+    if (pool_mirror_mode != 0) {
+        write_back_merge_future = std::async(std::launch::async, [this] {
+            Common::SetCurrentThreadName("NvnMergeInit");
+            Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
+            auto merge = std::make_unique<WriteBackMerge>();
+            return merge->Init(device) ? std::move(merge) : nullptr;
+        });
+    }
     astc_gpu_enabled = AstcGpuDecoder::Supported(device);
     if (astc_gpu_enabled) {
         astc_decoder_future = std::async(std::launch::async, [this] {
@@ -740,6 +748,9 @@ Context::Impl::~Impl() {
             }
         }
         commands.clear();
+    }
+    if (write_back_merge_future.valid()) {
+        write_back_merge_future.wait();
     }
     if (astc_decoder_future.valid()) {
         astc_decoder_future.wait();
@@ -1389,8 +1400,9 @@ VertexStageGpu* Context::Impl::VertexStage() {
 
 WriteBackMerge* Context::Impl::WriteBackMerger() {
     if (!write_back_merge && !write_back_merge_failed) {
-        auto merge = std::make_unique<WriteBackMerge>();
-        if (merge->Init(device)) {
+        auto merge = write_back_merge_future.valid() ? write_back_merge_future.get()
+                                                     : std::make_unique<WriteBackMerge>();
+        if (merge && merge->Init(device)) {
             merge->SetLineMode(Debug::Get().try_wb_lines != 0, Debug::Get().try_wb_lines);
             if (Debug::Get().wb_monitor) {
                 try {

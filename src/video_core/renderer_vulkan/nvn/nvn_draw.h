@@ -530,6 +530,7 @@ private:
     void PrefetchBoundCompute(u64 skip_hash);
     [[nodiscard]] bool PrefetchMovieProgram(u64 hash, const VC::ProgramDesc& program,
                                             const VC::NvnControl& control);
+    void PrepareDeferredMemory();
     void TimeMovieNetwork(bool end);
 
     struct UpscaleImage {
@@ -861,6 +862,7 @@ private:
     std::array<u32, 3> compute_thread_group{};
     std::shared_ptr<Texture> movie_network_input;
     u32 movie_network_skip{};
+    u64 memory_prepared_frame{};
 
     struct {
         VkRenderPass pass{};
