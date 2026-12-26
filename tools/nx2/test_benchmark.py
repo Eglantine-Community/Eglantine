@@ -91,6 +91,34 @@ class ConfigTest(unittest.TestCase):
                 self.assertIn("--capped", str(caught.exception))
 
 
+class SwitchOverrideTest(unittest.TestCase):
+    def test_scarletnx_overrides_reach_the_emulator_and_are_recorded_in_variants(self):
+        original = {"emulated": {"gpu": "emulated", "env": {"EDEN_NX2_PIPELINE_WORKERS": "4"}}}
+        variants = benchmark.apply_switch_overrides(
+            original, ["EDEN_SCARLETNX_PROFILE=1", "EDEN_SCARLETNX_JIT_BUDGET=8192",
+                       "EDEN_SCARLETNX_DISK_CACHE=0",
+                       "EDEN_NX2_PIPELINE_WORKERS=8"])
+        self.assertEqual(original["emulated"]["env"]["EDEN_NX2_PIPELINE_WORKERS"], "4")
+        self.assertEqual(variants["emulated"]["env"]["EDEN_NX2_PIPELINE_WORKERS"], "8")
+        with mock.patch.dict(os.environ, {"EDEN_SCARLETNX_PROFILE": "0"}, clear=True):
+            env = benchmark.benchmark_environment(Path("/scratch"), Path("/cache"),
+                                                  variants["emulated"], {})
+        rest, arguments = benchmark.switches.split(env)
+        self.assertNotIn("EDEN_SCARLETNX_PROFILE", rest)
+        self.assertIn("EDEN_SCARLETNX_PROFILE=1", arguments)
+        self.assertIn("EDEN_SCARLETNX_JIT_BUDGET=8192", arguments)
+        self.assertIn("EDEN_SCARLETNX_DISK_CACHE=0", arguments)
+        self.assertIn("EDEN_NX2_PIPELINE_WORKERS=8", arguments)
+
+    def test_managed_and_undeclared_switches_are_rejected(self):
+        variants = {"emulated": {"gpu": "emulated"}}
+        for assignment in ("EDEN_SCARLETNX_UNKNOWN=1", "EDEN_NX2_DEBUG_SERVER=127.0.0.1:0",
+                           "EDEN_SCARLETNX_PROFILE", "EDEN_SCARLETNX_PROFILE=1\0bad",
+                           "PATH=/tmp"):
+            with self.subTest(assignment=assignment), self.assertRaises(ValueError):
+                benchmark.apply_switch_overrides(variants, [assignment])
+
+
 class AtCapTest(unittest.TestCase):
     def check(self, frame_limit, rates):
         result = {}

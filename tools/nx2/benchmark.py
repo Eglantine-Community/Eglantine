@@ -227,7 +227,9 @@ def validate_variant(variant):
     ini = variant.get("ini", {})
     require(isinstance(env, dict) and isinstance(ini, dict), "env and ini must be objects")
     for key, value in env.items():
-        require(re.fullmatch(r"EDEN_NX2_[A-Z0-9_]+", key) and key not in MANAGED_ENV
+        allowed = (re.fullmatch(r"EDEN_NX2_[A-Z0-9_]+", key) or
+                   key.startswith("EDEN_SCARLETNX_") and key in switches.declared())
+        require(allowed and key not in MANAGED_ENV
                 and not key.startswith("EDEN_NX2_BENCH") and isinstance(value, str)
                 and "\0" not in value, f"invalid or managed environment variable: {key}")
     for section, settings in ini.items():
@@ -245,6 +247,18 @@ def validate_variant(variant):
                     and (not isinstance(value, float) or math.isfinite(value))
                     and not any(char in str(value) for char in "\r\n\0"),
                     f"invalid or managed INI setting: {section}.{key}")
+
+
+def apply_switch_overrides(variants, assignments):
+    overrides = {}
+    declared = switches.declared()
+    for assignment in assignments:
+        name, separator, value = assignment.partition("=")
+        require(separator and name in declared, f"--set needs a declared switch name=value: {assignment}")
+        overrides[name] = value
+    validate_variant({"gpu": "emulated", "env": overrides})
+    return {name: {**variant, "env": {**variant.get("env", {}), **overrides}}
+            for name, variant in variants.items()}
 
 
 def expand_slots(case):
@@ -1124,6 +1138,8 @@ def main():
     parser.add_argument("--binary", type=Path, default=ROOT / "build/bin/eden-cli")
     parser.add_argument("--case", action="append", help="select a case (repeatable)")
     parser.add_argument("--variant", action="append", help="select a variant (repeatable)")
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                        help="override a declared NX2 or ScarletNX switch for every variant")
     parser.add_argument("--repeats", type=int)
     parser.add_argument("--video-fps", type=int, default=30)
     parser.add_argument("--resolution", choices=RESOLUTIONS, help="override the internal render scale")
@@ -1152,6 +1168,7 @@ def main():
         manifest = args.manifest.resolve()
         args.manifest = manifest
         suite, cases, variants = load_suite(manifest, args.case, args.variant)
+        variants = apply_switch_overrides(variants, args.set)
         course_map = course_map_path(manifest, suite, cases)
         if course_map is not None:
             args.course_map = course_map
