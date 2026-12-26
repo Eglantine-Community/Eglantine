@@ -6949,7 +6949,7 @@ void Recorder::Suspend() {
     }
     SubmitPiece();
     const auto& entries = impl.submit_batch.entries;
-    if (impl.mario_kart_world && impl.mkw_coalesce_early_submit && impl.options.early_submit &&
+    if (impl.coalesce_early_submit && impl.options.early_submit &&
         SubmitAtEventWait(entries.size(), impl.gpu_submitted_seq.load(std::memory_order_relaxed),
                           impl.gpu_completed_seq.load(std::memory_order_relaxed)) &&
         std::ranges::any_of(entries, [](const auto& entry) { return entry.has_gpu_work; })) {
@@ -8986,7 +8986,7 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
             entry.has_gpu_work = segment.has_gpu_work;
             auto& ready = impl.submit_batch.ready_since;
             if (segment.has_gpu_work && ready == std::chrono::steady_clock::time_point{} &&
-                impl.mario_kart_world && impl.mkw_coalesce_early_submit && impl.options.early_submit) {
+                impl.coalesce_early_submit && impl.options.early_submit) {
                 ready = std::chrono::steady_clock::now();
             }
             impl.submit_batch.entries.push_back(std::move(entry));
@@ -9172,8 +9172,7 @@ void Recorder::MaybeSubmitEarly() {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
-    const u64 idle_us =
-        impl.mario_kart_world && impl.mkw_coalesce_early_submit ? impl.early_idle_us : 0;
+    const u64 idle_us = impl.coalesce_early_submit ? impl.early_idle_us : 0;
     if (ready != std::chrono::steady_clock::time_point{}) {
         const auto age = std::chrono::duration_cast<std::chrono::microseconds>(now - ready);
         const u64 submitted = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
@@ -9199,7 +9198,7 @@ void Recorder::MaybeSubmitEarly() {
     const bool idle_split =
         IdleSubmitDue(elapsed, idle_us, draw.PassOpen(), draw.HasShadows()) &&
         impl.ReplayGpuIdle(now);
-    if (!idle_split && impl.mkw_coalesce_early_submit) {
+    if (!idle_split && impl.coalesce_early_submit) {
         const u64 done = impl.gpu_completed_seq.load(std::memory_order_relaxed);
         const u64 busy_until = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
         if (done < busy_until && busy_until < flight.seq &&

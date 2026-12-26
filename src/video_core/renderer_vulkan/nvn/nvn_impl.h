@@ -1069,12 +1069,12 @@ struct Context::Impl {
     u64 sparse_prepare_epoch{0};
     std::optional<bool> mkw_bc3_atlas_supported;
     bool MkwBc3AtlasSupported();
-    bool mkw_coalesce_early_submit{};
+    bool coalesce_early_submit{};
     VkSemaphore last_replay_submit_semaphore{VK_NULL_HANDLE};
     u64 last_replay_submit_value{};
     bool async_submit{true};
     bool async_release{true};
-    u64 early_idle_us{2000};
+    u64 early_idle_us{500};
     bool gpu_idle_seen{};
     std::chrono::steady_clock::time_point gpu_idle_polled{};
     [[nodiscard]] bool ReplayGpuIdle(std::chrono::steady_clock::time_point now);

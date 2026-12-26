@@ -2576,12 +2576,12 @@ each cache exact:
   early submissions wait at least 3,500 microseconds per piece. Open passes and live shadows
   retain their longer threshold. Mario Kart World also waits up to 8 ms per piece while the
   GPU is still processing an earlier submission. When the timeline shows that the GPU finished
-  everything replay handed over, Mario Kart World submits after `EDEN_NX2_NVN_EARLY_IDLE_US`
-  (2,000 µs, 0 turns it off), or 1.5 times that inside a pass or with live shadows, and sends a
+  everything replay handed over, replay submits after `EDEN_NX2_NVN_EARLY_IDLE_US`
+  (500 µs, 0 turns it off), or 1.5 times that inside a pass or with live shadows, and sends a
   ready batch after the first-piece delay. In the timeline log, `piece` marks the hand-off and
   `submit` a finished `vkQueueSubmit`, which can come after `rec_end`.
-- **Core placement.** On Windows hybrid CPUs with at least six performance cores, Mario Kart World
-  reserves the last performance core for the replay thread (`Common::ReserveReplayCore`). Threads
+- **Core placement.** On Windows hybrid CPUs with at least six performance cores, the last
+  performance core is reserved for the replay thread (`Common::ReserveReplayCore`). Threads
   that asked for performance cores move to the others, and `NvnEncode` runs on the efficiency
   cores. `EDEN_NX2_REPLAY_CORE=0` turns it off. Other titles keep the default placement.
 - **Graphics pipelines.** Each draw context keeps 512 sets of four entries. The hash selects

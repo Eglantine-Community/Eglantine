@@ -1063,12 +1063,12 @@ void Context::Impl::Dispatch(Command& command) {
                          "[nvn] Mario Kart World: "
                          "exact buffer lookup cache and lazy raw mirror invalidation active");
             }
-            impl.PlaceReplayThreads(impl.mario_kart_world);
-            impl.mkw_coalesce_early_submit =
+            impl.PlaceReplayThreads(c.title_id != 0);
+            impl.coalesce_early_submit =
                 c.title_id != 0 && std::getenv("EDEN_NX2_NVN_EARLY_SUBMIT_US") == nullptr &&
                 std::getenv("EDEN_NX2_NVN_EARLY_FIRST_US") == nullptr &&
                 std::getenv("EDEN_NX2_NVN_EARLY_PASS_US") == nullptr;
-            if (impl.mkw_coalesce_early_submit && impl.options.early_submit) {
+            if (impl.coalesce_early_submit && impl.options.early_submit) {
                 LOG_INFO(Render_Vulkan, "[nvn] title {:#018x}: early submit coalesced; live "
                                         "passes, shadows, and queued GPU work avoid extra splits",
                          c.title_id);
