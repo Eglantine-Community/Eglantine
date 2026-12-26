@@ -10,10 +10,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <list>
 #include <map>
 #include <random>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -768,6 +770,7 @@ bool NupContainer::Parse() {
         }
     }
 
+    AdoptUncoveredChildren();
     if (!ValidateDirTree()) {
         status = Loader::ResultStatus::ErrorNUPBadFormat;
         return false;
@@ -781,6 +784,72 @@ bool NupContainer::Parse() {
         }
     }
     return true;
+}
+
+void NupContainer::AdoptUncoveredChildren() {
+    std::vector<s64> range_edges(children.size() + 1, 0);
+    for (const DirNode& dir : dirs) {
+        ++range_edges[dir.first_child];
+        --range_edges[static_cast<std::size_t>(dir.first_child) + dir.child_count];
+    }
+    std::vector<bool> covered(children.size(), false);
+    std::vector<bool> listed(dirs.size() + files.size(), false);
+    s64 open_ranges = 0;
+    for (std::size_t slot = 0; slot < children.size(); ++slot) {
+        open_ranges += range_edges[slot];
+        if (open_ranges > 0) {
+            covered[slot] = true;
+            listed[children[slot]] = true;
+        }
+    }
+    if (std::ranges::all_of(covered, std::identity{})) {
+        return;
+    }
+    std::set<u32> exefs_dirs;
+    for (const auto& package : packages) {
+        listed[package.root_dir] = true;
+        if (package.exefs_dir != NoDir) {
+            exefs_dirs.insert(package.exefs_dir);
+        }
+    }
+    std::map<u32, u32> claims;
+    std::set<u32> ambiguous;
+    for (u32 index = 0; index < dirs.size(); ++index) {
+        const DirNode& dir = dirs[index];
+        if (dir.child_count != 0 || dir.first_child >= children.size() ||
+            covered[dir.first_child] || exefs_dirs.contains(index)) {
+            continue;
+        }
+        if (!claims.emplace(dir.first_child, index).second) {
+            ambiguous.insert(dir.first_child);
+        }
+    }
+    for (const auto& [first, index] : claims) {
+        if (ambiguous.contains(first)) {
+            LOG_WARNING(Loader, "NUP: unlisted children at slot {} are claimed by several directories",
+                        first);
+            continue;
+        }
+        u32 count = 0;
+        while (first + count < children.size() && !covered[first + count] &&
+               (count == 0 || !claims.contains(first + count))) {
+            ++count;
+        }
+        const auto adopted = std::span{children}.subspan(first, count);
+        if (std::ranges::any_of(adopted, [&listed](u32 child) { return listed[child]; })) {
+            LOG_WARNING(Loader, "NUP: directory '{}' lists 0 children; the unlisted entries at its "
+                                "first child already belong to another directory",
+                        dirs[index].name);
+            continue;
+        }
+        for (const u32 child : adopted) {
+            listed[child] = true;
+        }
+        dirs[index].child_count = count;
+        LOG_WARNING(Loader, "NUP: directory '{}' lists 0 children; adopted the {} unlisted entries "
+                            "at its first child",
+                    dirs[index].name, count);
+    }
 }
 
 bool NupContainer::ValidateDirTree() const {

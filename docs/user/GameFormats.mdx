@@ -80,6 +80,8 @@ A dump that uses `program/<index>/` folders packs with the same commands: the pr
 
 If a package in a NUP records its `exefs/` folder but no RomFS, Eglantine uses the `romfs/` folder next to that `exefs/`, as in `program/<index>/`. Such archives open directly and don't need to be packed again.
 
+Some dumps record a folder, often the base game's `romfs/`, with no entries although its entries are stored right after it in the archive and no other folder lists them. Eglantine gives that folder its entries back and writes a warning naming it to the log, so the base game's files are found. An empty `exefs/` folder, or a folder whose unlisted entries also appear in another folder, is left as it is. The archive is not changed.
+
 When a Switch 2 Edition requests an add-on from the same application's Switch 1 or Switch 2 title ID, Eglantine can use the matching bundled RomFS from either ID. If both packages are present, it serves the exact ID requested. Existing NUP archives containing the add-on can be opened directly.
 
 NUP metadata is application-facing information, not game content: name, icon, display version and publisher. Metadata is written from the dump when packing and can be edited separately. It does not replace or change the title IDs or the underlying game packages. The name, icon and publisher stay on the base package, so they still appear in the game list when the base has no executable and the game boots from the bundled update.

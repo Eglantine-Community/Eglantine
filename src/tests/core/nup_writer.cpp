@@ -450,6 +450,74 @@ TEST_CASE("NUP rejects a directory that contains its own ancestor", "[nup]") {
             }) == Loader::ResultStatus::ErrorNUPBadFormat);
 }
 
+TEST_CASE("NUP adopts the unlisted children of a directory recorded as empty", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    std::string nup = ReadAll(archive);
+    const u64 toc = Le(nup, 0x08, 8);
+    const u64 dirs = toc + 0x30 + Le(nup, toc + 0x04, 4) * 0x40;
+    const u64 romfs_record = dirs + Le(nup, toc + 0x30 + 0x10, 4) * 0x18;
+    const u64 listed = Le(nup, romfs_record + 0x0C, 4);
+    REQUIRE(listed > 0);
+    SetLe(nup, romfs_record + 0x0C, 0, 4);
+    const auto hash = Sha256(std::string_view{nup}.substr(toc, Le(nup, 0x10, 8)));
+    std::copy(hash.begin(), hash.end(), nup.begin() + 0x18);
+
+    NupContainer container{std::make_shared<FileSys::VectorVfsFile>(
+        std::vector<u8>(nup.begin(), nup.end()), "Game.nup")};
+    REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+    REQUIRE(PackedTree(container.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
+}
+
+TEST_CASE("NUP keeps an empty directory whose unlisted children it cannot own", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    std::string nup = ReadAll(archive);
+    const u64 toc = Le(nup, 0x08, 8);
+    const u64 base_package = toc + 0x30;
+    const u64 update_package = base_package + 0x40;
+    const u64 dirs = base_package + Le(nup, toc + 0x04, 4) * 0x40;
+    const u64 slots = dirs + Le(nup, toc + 0x08, 8) * 0x18 + Le(nup, toc + 0x10, 8) * 0x50;
+    const auto empty_dir = [&](u64 index) {
+        const u64 record = dirs + index * 0x18;
+        REQUIRE(Le(nup, record + 0x0C, 4) > 0);
+        SetLe(nup, record + 0x0C, 0, 4);
+        return Le(nup, record + 0x08, 4);
+    };
+    const auto open = [&] {
+        const auto hash = Sha256(std::string_view{nup}.substr(toc, Le(nup, 0x10, 8)));
+        std::copy(hash.begin(), hash.end(), nup.begin() + 0x18);
+        return std::make_unique<NupContainer>(std::make_shared<FileSys::VectorVfsFile>(
+            std::vector<u8>(nup.begin(), nup.end()), "Game.nup"));
+    };
+
+    SECTION("the directory is a package's ExeFS") {
+        empty_dir(Le(nup, base_package + 0x0C, 4));
+        const auto container = open();
+        REQUIRE(container->GetStatus() == Loader::ResultStatus::Success);
+        REQUIRE(container->GetExeFSDir(0) == nullptr);
+        REQUIRE(PackedTree(container->GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
+    }
+
+    SECTION("another directory already lists one of the children") {
+        const u64 first = empty_dir(Le(nup, base_package + 0x10, 4));
+        SetLe(nup, slots + first * 4, Le(nup, update_package + 0x0C, 4), 4);
+        const auto container = open();
+        REQUIRE(container->GetStatus() == Loader::ResultStatus::Success);
+        REQUIRE(PackedTree(container->GetRomFSDir(0)).empty());
+        REQUIRE(PackedTree(container->GetExeFSDir(1)) ==
+                SourceTree(root / "updates/65536/exefs"));
+    }
+}
+
 TEST_CASE("NUP marks updates standalone when the dump has no base", "[nup]") {
     TempDir t;
     const auto root = t.path / "Game";
