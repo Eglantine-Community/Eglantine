@@ -446,6 +446,8 @@ private:
         VkBuffer snapshot{};
         u64 snapshot_offset{};
         bool snapshot_pending{false};
+        VkBuffer home{};
+        u64 home_offset{};
     };
     static constexpr size_t MAX_LIVE_SHADOWS = 128;
     struct ShadowDecision {

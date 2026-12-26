@@ -1307,14 +1307,23 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             ref.pool->backing == Pool::Backing::Imported && (write || impl.storage_mirror);
         const bool ubo_candidate = uniform && !write && impl.ubo_mirror && ref.pool != nullptr &&
                                    ref.pool->backing == Pool::Backing::Imported;
+        const bool split_shared = !unsized && !layout.uses_raw_global_memory &&
+                                  ref.direct_imported && impl.refused_shadow &&
+                                  debug.shadow_storage;
+        const bool split_candidate =
+            split_shared && write && !uniform &&
+            size <= (impl.pool_mirror_mode != 0 ? debug.refused_shadow_max_bytes
+                                                : debug.shadow_max_bytes);
         const bool shadowable =
-            ubo_candidate ||
+            ubo_candidate || split_candidate ||
             (storage_candidate && (impl.pool_mirror_mode != 0
                                        ? true
                                        : write && debug.shadow_storage && size <= debug.shadow_max_bytes));
         plan.shadow_candidates |= shadowable;
+        const bool split_reader = split_shared && !write && impl.pool_mirror_mode != 0;
         plan.UseRange(ref.pool, ref.pool_offset, size, write,
-                      static_cast<u32>(scratch_buffers.size()), shadowable, ubo_candidate,
+                      static_cast<u32>(scratch_buffers.size()), shadowable || split_reader,
+                      ubo_candidate,
                       ref.direct_imported);
         if (cs_mode != CostSplit::Mode::Count && !write) [[unlikely]] {
             CostSplitToRing(uniform ? CostSplit::Data::Uniform : CostSplit::Data::Storage, ref,
@@ -2781,12 +2790,14 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         if (plan.mirror_ranges) {
             for (const DrawPlan::RangeUse& use : plan.ranges) {
                 if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported) {
+                    FlushShadowsOverlapping(*use.pool, use.offset, use.size);
                     mirror_upload_scratch.push_back({use.pool, use.offset, use.size});
                 }
             }
         }
         if (plan.raw_global) {
             for (Pool* const mp : impl.raw_table.mirror_pools) {
+                FlushShadowsOverlapping(*mp, 0, mp->size);
                 mirror_upload_scratch.push_back({mp, 0, mp->size});
             }
         }

@@ -270,6 +270,10 @@ struct Pool {
         }
         return nullptr;
     }
+    [[nodiscard]] bool SharesGuestMemory() const noexcept {
+        return backing == Backing::Imported ||
+               (backing == Backing::Mirror && !split_runs.empty());
+    }
     [[nodiscard]] bool HasPendingMirrorWrite(u64 offset, u64 range_size) {
         if (range_size == 0) {
             return false;

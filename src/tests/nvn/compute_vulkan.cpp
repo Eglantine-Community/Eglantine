@@ -1466,6 +1466,100 @@ TEST_CASE("NVN storage VRAM: a written range of a refused pool goes through a co
         }
     }
 }
+
+TEST_CASE("NVN storage shadow: a pool split over host runs shadows ranges inside one run",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool storage_vram = GENERATE(false, true);
+    const bool enabled = GENERATE(false, true);
+    INFO("storage_vram " << storage_vram << " enabled " << enabled);
+    constexpr u64 RUN = 64_KiB;
+    constexpr u64 COPY = POOL_VA + RUN + 0x3000;
+    FakeMemory memory;
+    u8* first = memory.Add(POOL_VA, RUN);
+    u8* second = memory.Add(POOL_VA + RUN, RUN);
+    std::memset(first, 0xCD, RUN);
+    std::memset(second, 0xCD, RUN);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                                 {.early_submit = false,
+                                  .try_storage_vram = storage_vram,
+                                  .refused_shadow = enabled});
+    context.SetGuestMemory(&memory);
+    context.CreatePool(
+        {.serial = 1, .guest_address = POOL_VA, .size = 2 * RUN, .flags = POOL_CPU_CACHED});
+    context.CreateProgram(
+        MakeProgram(PROGRAM, FillProgramBase(0x20, 100), {.uniform = 1, .storage = 1}));
+    context.CreateProgram(
+        MakeProgram(PROGRAM_2, FillProgramBase(0x20, 200), {.uniform = 1, .storage = 1}));
+    context.CreateProgram(
+        MakeProgram(PROGRAM_COPY, CopyPlusOneProgram(), {.uniform = 1, .storage = 2}));
+    u64 seq = 0;
+    const auto run = [&](std::vector<u64> list) {
+        PushEnd(list);
+        context.Submit(
+            MakeSubmission(++seq, std::move(list), {1, PROGRAM, PROGRAM_2, PROGRAM_COPY}));
+        REQUIRE(context.Wait(seq, 20s));
+    };
+    const u64 target = POOL_VA + RUN + 0x1000;
+    std::vector<u64> list;
+    Dispatch(list, PROGRAM, target, 4096, 6);
+    Dispatch(list, PROGRAM_2, target, 4096, 3);
+    Push(list, VC::Op::CopyBufferToBuffer,
+         VC::CopyBufferToBufferPayload{.src = target, .dst = COPY, .size = 32});
+    run(std::move(list));
+    if (context.Stats().pools_split_imported == 0) {
+        SKIP("device could not import split runs");
+    }
+    const u32 expected[] = {200, 201, 202, 103, 104, 105, 0xCDCDCDCDu};
+    for (u32 i = 0; i < 7; ++i) {
+        INFO("word " << i);
+        REQUIRE(WordAt(second, 0x1000 + i * 4) == expected[i]);
+        REQUIRE(WordAt(second, 0x3000 + i * 4) == expected[i]);
+    }
+    REQUIRE(WordAt(second, 0x0FFC) == 0xCDCDCDCDu);
+    REQUIRE(WordAt(second, 0x2000) == 0xCDCDCDCDu);
+    REQUIRE(WordAt(first, 0x1000) == 0xCDCDCDCDu);
+    CHECK(context.Stats().shadow_creates == (enabled ? 1 : 0));
+
+    const u32 guest_word = 0x12345678;
+    memory.CpuWrite(target + 4 * 4, &guest_word, sizeof(guest_word));
+    list.clear();
+    Dispatch(list, PROGRAM, target, 4096, 2);
+    Dispatch(list, PROGRAM_2, target + 16 * 4, 4096, 3);
+    run(std::move(list));
+    REQUIRE(WordAt(second, 0x1000) == 100);
+    REQUIRE(WordAt(second, 0x1008) == 202);
+    REQUIRE(WordAt(second, 0x1010) == guest_word);
+    REQUIRE(WordAt(second, 0x1040) == 200);
+    CHECK(context.Stats().shadow_creates == (enabled ? 3 : 0));
+
+    list.clear();
+    Dispatch(list, PROGRAM, target, 4096, 3);
+    BindCompute2(list, PROGRAM_COPY, target, POOL_VA + 0x4000, 4096);
+    Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 3, .y = 1, .z = 1});
+    run(std::move(list));
+    for (u32 i = 0; i < 3; ++i) {
+        INFO("copied word " << i);
+        REQUIRE(WordAt(second, 0x1000 + i * 4) == 100 + i);
+        REQUIRE(WordAt(first, 0x4000 + i * 4) == 101 + i);
+    }
+
+    const u64 creates = context.Stats().shadow_creates;
+    list.clear();
+    Dispatch(list, PROGRAM, POOL_VA + RUN - 256, 4096, 66);
+    run(std::move(list));
+    REQUIRE(WordAt(first, RUN - 256) == 100);
+    REQUIRE(WordAt(first, RUN - 4) == 163);
+    REQUIRE(WordAt(second, 0) == 164);
+    REQUIRE(WordAt(second, 4) == 165);
+    CHECK(context.Stats().shadow_creates == creates);
+    REQUIRE(context.Stats().ops_failed == 0);
+    REQUIRE(context.Stats().ops_unsupported == 0);
+}
+
 TEST_CASE("NVN pool mirror: a written range stays in VRAM across submissions",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();
