@@ -198,6 +198,7 @@ add_executable(tests
     nvn/backing_log.cpp
     nvn/barrier_track.cpp
     nvn/bridge.cpp
+    nvn/compile_claims.cpp
     nvn/compute.cpp
     nvn/compute_census.cpp
     nvn/compute_legacy.cpp
@@ -231,6 +232,7 @@ add_executable(tests
     nvn/memory.cpp
     nvn/nvn_shader_containers.cpp
     nvn/pass_state.cpp
+    nvn/input_use.cpp
     nvn/pipeline_cache.cpp
     nvn/pool_mirror.cpp
     nvn/present_chain.cpp

@@ -1977,7 +1977,14 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     uint / scaled / disabled) of location k that the vertex shader is translated for (`MakeKeyState`
     fills it from the NVNformat with `ResolveVertexFormat`); formats, offsets, stream indices,
     strides and divisors are zeroed (`Disk::CanonicalizeState(state, mode)`), so draws that differ
-    only in layout share one `VkPipeline`. The pipeline is created with
+    only in layout share one `VkPipeline`. An input the game does not supply (`disabled`) reads
+    (0, 0, 0, 1.0f). A shader translated without the input holds that value as a constant. A shader
+    translated with a float, sint or uint input at that location is reused as it is
+    (`ShaderRecord::input_types`, `FeedMissingInputs`): `BuildVertexInput` adds the location on
+    binding 16 (stride 0), where the draw binds a buffer with exactly those four words. So the
+    warmup never has to guess which inputs a draw leaves out. The old way stays for static vertex
+    input, for 16 or fewer host bindings, for emulated scaled inputs and for programs with legacy
+    attributes. The pipeline is created with
     `VK_DYNAMIC_STATE_VERTEX_INPUT_EXT` and zero bindings. The shader translation reads the same
     type words (`VertexAttributeType`), so `RuntimeInfo::generic_input_types` and the SPIR-V
     content id (`HashRuntime`) depend on the type class only in both modes.
@@ -2210,6 +2217,41 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     (`PrepareProgram`, `programs_prepared`): its first draw starts at translation. The translation
     itself needs the draw (textures behind the handles, targets, vertex formats), so it cannot move
     to creation.
+  - **Finding a translated shader set** (`FindShaderSet`): sets are kept per program hashes and
+    compared by what their translation read. `VisibleState` drops the vertex types and colour types
+    of locations and slots the shaders do not use (all types stay when legacy attributes are
+    converted), and the exact topology when no geometry stage reads it. `NvnEnvironment` notes per
+    texture handle which answers were asked for (`TextureRead`); an answer nobody asked for is not
+    stored as a query. So a set warmed under a guessed pass serves the real draw unless a field that
+    was read differs. The log line `[nvn] shader sets for draws` counts hits and the reason of each
+    miss.
+    A stage keeps up to 4 translations, so it is also reused with another partner stage.
+  - **Interface warmup** (`ProgramWarmup`): covers vertex, tessellation, geometry, task and mesh
+    programs. A recipe is only reused for a program with the same set of stages. A program whose
+    interface was drawn before gets that pass first (the newest and the oldest in turn). For the others the
+    pass is guessed: the most used pass with the same colour output mask, else any pass with the
+    missing colour targets added, and per vertex location the attribute type seen most often. The
+    translated program then corrects the guess (`InputUse`): an input that only integer operations
+    use is prepared as uint, one that only float operations use as float. The draw's real state still
+    decides which shaders it gets, so a wrong guess costs background time only. The
+    pass only matters through its colour output types: on NVIDIA the parts of one shader pair for
+    another render pass cost under 5 us once the first are built. When other output or attribute
+    types turn up, up to 3 different recipes are prepared per program. Mesh programs go first:
+    their parts take the driver longest (up to 2.7 s). The lock of a running translation includes the
+    guessed state, so no draw waits for a wrong guess. Draws and program creation only leave a note
+    (`ProgramWarmup::Inbox`); the workers read the notes and choose the next program under their own
+    lock. `[nvn] program warmup notes` gives the time of both sides. The translated sets go to the same table as those of live compiles. The line
+    `[nvn] first use of programs after creation` tells how long before the first draw the programs
+    were created and whether the prepared recipe was the one used; `[nvn] program warmup` tells how
+    long draws waited for work the warmup had started. It handles up to 16384 programs and queues each
+    of them once, with the last copy the game created; a former queue limit of 4096 entries dropped the
+    programs that OoT creates first. An earlier limit of 2048 programs was reached 130 s into an OoT session, and programs
+    loaded later compiled their parts at the first draw.
+    Creating a program wakes a worker, so loading screens without presents are used too. A new
+    compute program goes straight to an idle thread of `prompt_workers`, otherwise to this queue.
+    `CompileClaims` keeps one driver compile per compute shader in flight: a dispatch waits for it
+    and raises its thread priority, then creates its own pipeline from the driver cache.
+    A quarter of the hardware threads (1 to 4) work on it.
   - **Recorded pipelines:** the portable recording is rebuilt by the loader in the order
     `RecipeSchedule` gives: first the entries whose programs the game has all created (the last
     batch of created programs first, each batch in the order of first use; up to 4 at a time), then the others (up to 2). The interface warmup

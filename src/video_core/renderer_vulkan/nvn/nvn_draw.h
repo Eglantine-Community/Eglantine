@@ -922,6 +922,7 @@ private:
     bool vertex_dirty{true};
     VertexInput vertex_input;
     u32 vertex_input_read{};
+    u64 vertex_input_types{};
     bool vertex_layout_dirty{true};
     bool vertex_input_set{false};
     std::vector<std::string> vertex_issues;

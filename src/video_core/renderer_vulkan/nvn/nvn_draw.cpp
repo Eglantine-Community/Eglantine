@@ -2620,9 +2620,13 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
                           MaySkipUnbuiltDraw(StoresGlobalMemory(request),
                                              depth_target.texture != nullptr, element_count,
                                              ShadesEarlierDepth(request.state));
-    std::shared_ptr<GraphicsPipeline> result =
-        resources.Cache().GetGraphics(request, may_skip ? &awaiting_async : nullptr,
-                                      [this, mode](u64 key) { PrefetchUpcomingGraphics(mode, key); });
+    std::shared_ptr<GraphicsPipeline> result;
+    {
+        const Common::FrameStats::AlwaysOnStall lookup{Common::FrameStats::Cause::PipelineCompile};
+        result = resources.Cache().GetGraphics(
+            request, may_skip ? &awaiting_async : nullptr,
+            [this, mode](u64 key) { PrefetchUpcomingGraphics(mode, key); });
+    }
     if (!result) {
         return nullptr;
     }
@@ -3211,10 +3215,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         host->HostUnsupported("Draw", "the bindless texture table cannot be created");
         return false;
     }
-    if (!active->mesh && (vertex_layout_dirty || vertex_input_read != active->attributes_read)) {
+    if (!active->mesh && (vertex_layout_dirty || vertex_input_read != active->attributes_read ||
+                          vertex_input_types != active->input_types)) {
         vertex_issues.clear();
-        BuildVertexInput(impl.device, fixed, active->attributes_read, vertex_input, vertex_issues);
+        BuildVertexInput(impl.device, fixed, active->attributes_read, active->input_types,
+                         vertex_input, vertex_issues);
         vertex_input_read = active->attributes_read;
+        vertex_input_types = active->input_types;
         vertex_layout_dirty = false;
         vertex_input_set = false;
         if (active->dynamic_vertex_input) {
@@ -3599,6 +3606,13 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             ++end;
         }
         cmd.BindVertexBuffers(s, end - s, buffers.data(), offsets.data());
+    }
+    if (!active->mesh && vertex_input.feeds_missing) {
+        const VkBuffer missing = resources.MissingInputBuffer();
+        if (!elide || !bound_state.TakeStream(MISSING_INPUT_BINDING, missing, 0)) {
+            const VkDeviceSize offset = 0;
+            cmd.BindVertexBuffers(MISSING_INPUT_BINDING, 1, &missing, &offset);
+        }
     }
     vertex_dirty = false;
     if (cs_mode == CostSplit::Mode::NoBind) [[unlikely]] {

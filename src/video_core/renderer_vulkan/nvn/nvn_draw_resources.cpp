@@ -169,6 +169,11 @@ DrawResources::DrawResources(Context::Impl& impl_)
     dummy_buffer = impl.CreateHostBuffer(DUMMY_BUFFER_SIZE, ARENA_USAGE, MemoryUsage::Upload);
     std::memset(dummy_buffer.Mapped().data(), 0, DUMMY_BUFFER_SIZE);
     dummy_buffer.Flush();
+    missing_input_buffer =
+        impl.CreateHostBuffer(sizeof(MISSING_INPUT_VALUE), ARENA_USAGE, MemoryUsage::Upload);
+    std::memcpy(missing_input_buffer.Mapped().data(), MISSING_INPUT_VALUE.data(),
+                sizeof(MISSING_INPUT_VALUE));
+    missing_input_buffer.Flush();
     sink_buffer =
         impl.CreateHostBuffer(SINK_SLICE_SIZE * SINK_SLICES, ARENA_USAGE, MemoryUsage::Upload);
     std::memset(sink_buffer.Mapped().data(), 0, SINK_SLICE_SIZE * SINK_SLICES);

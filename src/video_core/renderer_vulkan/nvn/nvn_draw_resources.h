@@ -391,9 +391,13 @@ struct DrawResources {
 
 
     vk::Buffer dummy_buffer;
+    vk::Buffer missing_input_buffer;
     std::array<DummyImage, 7> dummy_images;
     VkImageView DummyView(VkImageViewType type);
     VkBuffer DummyBuffer();
+    [[nodiscard]] VkBuffer MissingInputBuffer() const {
+        return *missing_input_buffer;
+    }
 
     vk::Buffer sink_buffer;
     [[nodiscard]] u64 SinkSlice(u64 program_hash, u32 stage, u32 slot);

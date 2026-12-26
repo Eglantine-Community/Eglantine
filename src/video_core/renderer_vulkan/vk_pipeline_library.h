@@ -53,6 +53,14 @@ public:
     };
     [[nodiscard]] std::array<PartCounts, 4> LinkedParts() const;
 
+    struct SharedWaits {
+        u64 count{};
+        u64 total_ns{};
+        u64 longest_ns{};
+    };
+    [[nodiscard]] SharedWaits WaitsForWarmParts() const;
+    [[nodiscard]] SharedWaits SlowDrawParts() const;
+
 private:
     struct Key {
         std::vector<u32> words;
@@ -71,17 +79,27 @@ private:
                                     VkPipelineCache pipeline_cache,
                                     const std::shared_ptr<const void>& shaders,
                                     bool cached_parts_only, Common::ThreadWorker* part_workers,
-                                    bool* all_cached);
+                                    bool* all_cached, bool warming);
 
     VkPipeline GetLibrary(Key key, const VkGraphicsPipelineCreateInfo& part_ci,
                           VkPipelineCache pipeline_cache,
-                          const std::shared_ptr<const void>& shaders);
+                          const std::shared_ptr<const void>& shaders, bool warming);
 
     VkPipeline FindLibrary(const Key& key);
 
     const Device& device;
     std::array<std::atomic<u64>, 4> parts_ready{};
     std::array<std::atomic<u64>, 4> parts_compiled{};
+    struct WaitCounter {
+        void Add(u64 ns);
+        [[nodiscard]] SharedWaits Read() const;
+
+        std::atomic<u64> count{};
+        std::atomic<u64> total_ns{};
+        std::atomic<u64> longest_ns{};
+    };
+    WaitCounter warm_waits;
+    WaitCounter slow_draw_parts;
     std::mutex mutex;
     std::unordered_map<Key, std::shared_ptr<Library>, KeyHash> libraries;
 };

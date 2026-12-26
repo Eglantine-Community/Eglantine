@@ -15,6 +15,7 @@
 #include <fmt/format.h>
 
 #include "common/boot_counter.h"
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/scope_exit.h"
@@ -527,8 +528,13 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         const auto compile_start =
             first_dispatch ? std::chrono::steady_clock::now()
                            : std::chrono::steady_clock::time_point{};
-        compute = resources.Cache().GetCompute(
-            request, nullptr, [this](u64 hash) { PrefetchUpcomingGraphics(last_mode, 0, hash); });
+        {
+            const Common::FrameStats::AlwaysOnStall lookup{
+                Common::FrameStats::Cause::PipelineCompile};
+            compute = resources.Cache().GetCompute(request, nullptr, [this](u64 hash) {
+                PrefetchUpcomingGraphics(last_mode, 0, hash);
+            });
+        }
         if (first_dispatch) {
             const auto compile_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                         std::chrono::steady_clock::now() - compile_start)
