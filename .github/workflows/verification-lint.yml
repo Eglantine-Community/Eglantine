@@ -34,6 +34,7 @@ jobs:
           python3 -I tools/test_portability_check.py
           python3 -I tools/test_agent_guard.py
           python3 -I tools/test_git_hooks.py
+          python3 -I tools/test_map_hook.py
           python3 -I tools/test_references.py
           python3 -I tools/test_modules.py
           python3 -I tools/test_todo.py
