@@ -10,6 +10,7 @@
 add_executable(tests
     main.cpp
     audio_core/effect_restore.cpp
+    audio_core/multi_tap_biquad.cpp
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     audio_core/renderer_hold.cpp
