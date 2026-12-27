@@ -50,6 +50,10 @@ Use these as the primary Switch 2/NX2 HLE references before adding or changing h
 - [NVIDIA Windows WDDM and private escape ABI](https://github.com/nvdriver/nvdriver-windows/blob/177706e14b54c97f4031c9c4fc9e92f5b670ed4f/src/common/abi/src/wddm.rs#L157) contains reverse-engineered `NvAdminDevice`/escape wire constants and layouts for NVIDIA Windows drivers. Use it for Windows NVIDIA direct-GPU or driver-ABI work; treat versioned layouts as specific to the recorded driver until verified on the target driver.
 - Every generated SPIR-V shader you create or change must be run through [ucas](https://github.com/scarletnx/ucas) before the change is called validated. Use its `simplify`/`spirv_simplify` workflow on the generated SPIR-V assembly (see its README and skill) and report the result. Quote the statement that ran and the proof kind; a sampled result is evidence, not proof.
 
+## Reference checkouts
+
+Mesa, the Vulkan spec, ScarletNX, xspe, ucas and Amberlith are read from local checkouts tracked in `tools/references.json`. Run `python3 -I tools/references.py status` to see where they are and whether they moved past the commit our facts were checked at, `grep <name> <pattern>` to search and `cite <name> <path>:<line>` for a permanent link. If one is missing or its drive is not mounted, tell the user; do not answer from memory as if it were verified. See `docs/developer/references.mdx`.
+
 ## Fixed means proven
 
 - Do not call a game bug fixed because the log is clean, the tests pass or one screenshot looks right. Follow `.claude/skills/prove-fix/SKILL.md` and give the verdict of `tools/nx2/prove_fix.py` with its GPU, driver and OS. Without one, say "untested" or "could not reproduce".
