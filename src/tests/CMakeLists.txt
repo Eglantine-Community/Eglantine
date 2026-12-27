@@ -105,6 +105,7 @@ add_executable(tests
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
     core/ncz_decompressor.cpp
+    core/savedata_path.cpp
     core/savestate_result.cpp
     core/savestate_svci_command.cpp
     core/firmware_manager.cpp
