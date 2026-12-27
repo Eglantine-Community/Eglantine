@@ -2229,10 +2229,15 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     down, and skipping it shows whatever the target held before (OoT's characters turned solid
     white at a scene cut). It may skip when `AbsentShapes` (nvn_absent_shapes.h) finds the depth
     draw of the same shape: the pair is matched by the draw arguments, the index buffer (or first
-    vertex stream) and the depth target's size. While a colour
+    vertex stream) and the depth target's size. Depth draws are logged per frame and indexed only
+    when a missing pipeline asks. While a colour
     pipeline is awaited, or when a submission has new programs, `FindAbsentShapes` reads the
     submission before it is replayed and hides the shape of every such draw whose pipeline is not
-    ready, so `LeavesOutDepthPass` leaves out the depth draw of the same frame. A missed colour draw
+    ready, so `LeavesOutDepthPass` leaves out the depth draw of the same frame. A pipeline that
+    exists but reads a texture handle the scan cannot see counts as ready (`WouldWait`): only the
+    real draw can tell, and a wrong guess would leave the depth out in every frame. A rejected
+    pipeline never comes, so it does not count as awaited. A guess that no skipped colour draw
+    confirms is trusted for three frames per pipeline (`TrustsPrediction`). A missed colour draw
     also hides its shape in the next frame, for depth and colour in different submissions. If the
     depth was already drawn, the shape is uncoloured in that frame. After two such frames in a row
     the depth draws with the same program and buffer are left out, after three all depth draws of
@@ -2242,7 +2247,8 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     `HoldSceneStart` (nvn_pipeline_backlog.h `SceneStart`) treats a scene start differently: when
     fewer than 10 of the last 30 frames had half as many draws as this submission, it requests every
     missing pipeline of the submission at once and, from 16 on, waits for them together before the
-    replay: 8 s at most when `Common::Loading::Active()` held within the last second, else 100 ms.
+    replay (the draws are counted during the replay when the submission's size already rules a scene
+    start out): 8 s at most when `Common::Loading::Active()` held within the last second, else 100 ms.
     In play, `UrgentQueue` orders awaited pipelines by target size and element
     count, and every compile worker takes the most urgent one first. Otherwise a draw with a depth target
     may skip, and a depth-less draw only when it has more than 6 elements; a depth-less draw of

@@ -583,6 +583,37 @@ TEST_CASE("A shape without its colour pipeline is left out of the depth pass too
     CHECK_FALSE(shapes.Watches(104));
 }
 
+TEST_CASE("A predicted wait is trusted only while skipped draws confirm it",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    constexpr u64 PIPELINE = 9;
+    AbsentShapes shapes;
+    const auto scan = [&](u64 shape, u64 frame) {
+        if (shapes.MissedLately(PIPELINE, frame) || shapes.TrustsPrediction(PIPELINE, frame)) {
+            shapes.Hide(shape, frame);
+        }
+        return shapes.Hides(shape, frame);
+    };
+
+    SECTION("never ready, with a new shape in every frame") {
+        for (u64 frame = 100; frame < 103; ++frame) {
+            CHECK(scan(1000 + frame, frame));
+            CHECK(scan(2000 + frame, frame));
+        }
+        for (u64 frame = 103; frame < 140; ++frame) {
+            CHECK_FALSE(scan(1000 + frame, frame));
+        }
+        CHECK_FALSE(shapes.Watches(140));
+        CHECK(shapes.TrustsPrediction(PIPELINE + 1, 140));
+    }
+    SECTION("skipped colour draws keep the depth pass out") {
+        for (u64 frame = 100; frame < 140; ++frame) {
+            CHECK(scan(1000 + frame, frame));
+            shapes.NoteLeftOut(1000 + frame, PIPELINE, frame);
+        }
+    }
+}
+
 TEST_CASE("A shape whose arguments move every frame is hidden by the scan of its own frame",
           "[nvn][nvn-absent-shapes]") {
     using namespace Vulkan::Nvn;
@@ -644,6 +675,82 @@ TEST_CASE("A shape that stays uncoloured is left out by its depth program",
             REQUIRE(replay(frame, 0x1000 * frame) == LeftOut);
         }
     }
+}
+
+TEST_CASE("Logged depth draws give the same answers as depth draws indexed at once",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    std::mt19937_64 random{11};
+    AbsentShapes logged{true};
+    AbsentShapes indexed{false};
+    u32 left_out = 0;
+    u32 grouped = 0;
+    for (u64 frame = 1; frame < 1500; ++frame) {
+        const bool missing = frame % 100 < 20;
+        for (u32 draw = 0; draw < 40; ++draw) {
+            const u64 shape = 1 + random() % 60;
+            const DepthGroups groups{1000 + shape % 7, 2000 + shape % 3};
+            const u64 group = indexed.HiddenGroup(shape, groups, frame);
+            REQUIRE(logged.HiddenGroup(shape, groups, frame) == group);
+            const bool hides = indexed.Hides(shape, frame);
+            REQUIRE(logged.Hides(shape, frame) == hides);
+            grouped += group != 0 ? 1 : 0;
+            left_out += hides ? 1 : 0;
+            logged.NoteDepthPass(shape, frame, hides || group != 0, groups, group);
+            indexed.NoteDepthPass(shape, frame, hides || group != 0, groups, group);
+            if (!missing) {
+                continue;
+            }
+            const u64 asked = 1 + random() % 70;
+            REQUIRE(logged.DepthPassOf(asked, frame) == indexed.DepthPassOf(asked, frame));
+            if (random() % 4 == 0) {
+                logged.NoteLeftOut(asked, 1 + asked % 5, frame);
+                indexed.NoteLeftOut(asked, 1 + asked % 5, frame);
+            }
+        }
+    }
+    CHECK(left_out > 100);
+    CHECK(grouped > 100);
+}
+
+TEST_CASE("A frame with very many depth draws keeps the latest of each shape",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    using enum AbsentShapes::Partner;
+    AbsentShapes shapes;
+    for (u32 i = 0; i < 400000; ++i) {
+        shapes.NoteDepthPass(1 + i % 90000, 50, i < 180000);
+    }
+    CHECK(shapes.DepthPassOf(1, 50) == Drawn);
+    CHECK(shapes.DepthPassOf(90000, 51) == Drawn);
+    CHECK(shapes.DepthPassOf(90001, 50) == Unknown);
+    shapes.NoteDepthPass(1, 50, true);
+    CHECK(shapes.DepthPassOf(1, 50) == LeftOut);
+    shapes.NoteDepthPass(1, 51, false);
+    CHECK(shapes.DepthPassOf(1, 51) == Drawn);
+    CHECK(shapes.DepthPassOf(2, 52) == Unknown);
+}
+
+TEST_CASE("An upper bound of the draws never rules out a scene start that the count allows",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    std::mt19937 random{3};
+    SceneStart scene;
+    u32 ruled_out = 0;
+    for (u64 frame = 1; frame < 3000; ++frame) {
+        const u32 draws = frame % 500 < 60 ? random() % 50 : 200 + random() % 400;
+        const u32 bound = draws + random() % 500;
+        if (!scene.MayHold(bound, frame)) {
+            ++ruled_out;
+            REQUIRE_FALSE(scene.MayHold(draws, frame));
+        }
+        scene.NoteDraws(draws, frame);
+    }
+    CHECK(ruled_out > 1000);
+    for (u64 frame = 3000; frame < 3040; ++frame) {
+        scene.NoteDraws(5, frame);
+    }
+    CHECK(scene.MayHold(900, 3040));
 }
 
 TEST_CASE("A scene start is held while it brings batches of missing pipelines",
@@ -2587,7 +2694,9 @@ TEST_CASE("NVN geometry stages are rejected before the driver sees them when it 
     }
     SECTION("not allowed") {
         VideoCommon::SetNativeGeometryAllowed(false);
+        CHECK(cache.WouldWait(request));
         CHECK(cache.GetGraphics(request) == nullptr);
+        CHECK_FALSE(cache.WouldWait(request));
         CHECK(cache.Stats().rejected_shaders == 1);
         CHECK(cache.Stats().graphics_pipelines == 0);
         request.stages[2] = {};
@@ -4537,6 +4646,25 @@ TEST_CASE("GPL: loading the disk cache respects driver cache and optimization po
         REQUIRE(stats.loaded == 1);
         REQUIRE(stats.compiled_at_runtime == 0);
         REQUIRE(stats.gpl_fast_links == 0);
+    }
+    SECTION("a scan that cannot read the texture handle expects no wait for a loaded pipeline") {
+        class PartialOracle final : public TextureOracle {
+        public:
+            [[nodiscard]] TextureInfo Query(u32, const VC::NvnHandleRecord&) const override {
+                throw Vulkan::Nvn::UncapturedTextureQuery{};
+            }
+        } partial;
+        PipelineCache warm{*vulkan->device, options};
+        warm.Flush();
+        REQUIRE(warm.Stats().loaded == 1);
+        REQUIRE(warm.Stats().gpl_shader_sets_warmed == 0);
+        CHECK_FALSE(warm.WouldWait(MakeGraphicsRequest(vertex, fragment, &partial)));
+        CHECK_FALSE(warm.WouldWait(request));
+        const TestProgram unseen = MakeAddProgram(0, 14);
+        CHECK(warm.WouldWait(MakeGraphicsRequest(unseen, fragment, &partial)));
+        bool not_ready = true;
+        REQUIRE(warm.GetGraphics(request, &not_ready) != nullptr);
+        CHECK_FALSE(not_ready);
     }
     SECTION("a cold driver links the saved parts and optimizes only on repeated use") {
         options.driver_cache_file = false;

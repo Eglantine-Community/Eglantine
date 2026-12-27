@@ -1524,6 +1524,15 @@ bool PipelineCache::Impl::WouldWait(const GraphicsRequest& source) {
     if (HasGraphics(key, request.oracle != nullptr ? *request.oracle : DEFAULT_ORACLE)) {
         return false;
     }
+    if (AnyStageRejected(key.hashes)) {
+        return false;
+    }
+    {
+        std::scoped_lock lock{pipeline_mutex};
+        if (failed_graphics.contains(key)) {
+            return false;
+        }
+    }
     if (!GplEnabled()) {
         return true;
     }
@@ -1690,13 +1699,9 @@ bool PipelineCache::Impl::HasGraphics(const GraphicsKey& key, const TextureOracl
     if (it == graphics.end()) {
         return false;
     }
-    try {
-        return std::ranges::any_of(it->second, [&](const auto& candidate) {
-            return candidate->QueriesMatch(oracle);
-        });
-    } catch (const UncapturedTextureQuery&) {
-        return false;
-    }
+    return std::ranges::any_of(it->second, [&](const auto& candidate) {
+        return candidate->QueriesMatch(oracle);
+    });
 }
 
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::LinkIfReady(
@@ -1752,7 +1757,11 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::LinkIfReady(
 void PipelineCache::Impl::RunAsyncGraphics(AsyncGraphicsJob& job,
                                            const std::shared_ptr<PendingKey>& key) {
     std::shared_ptr<GraphicsPipeline> pipeline;
-    const bool built = key->linked_by_draw.load() && HasGraphics(job.key, *job.oracle);
+    bool built = false;
+    try {
+        built = key->linked_by_draw.load() && HasGraphics(job.key, *job.oracle);
+    } catch (const UncapturedTextureQuery&) {
+    }
     if (!stopping.load() && !built) {
         try {
             pipeline = CompileGraphics(job.request, job.key, job.had_variants, job.speculative);

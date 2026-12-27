@@ -2975,7 +2975,8 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
             const u64 now = impl.stats.presents.load(std::memory_order_relaxed) + 1;
             lookahead->draw_waits = !StoresGlobalMemory(request) &&
                                     (absent_shapes.MissedLately(PipelineId(request), now) ||
-                                     resources.Cache().WouldWait(request));
+                                     (resources.Cache().WouldWait(request) &&
+                                      absent_shapes.TrustsPrediction(PipelineId(request), now)));
             return nullptr;
         }
         resources.Cache().PrefetchGraphics(request, lookahead->skip_key);
@@ -2984,8 +2985,10 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     const TargetUse target_use = CurrentTargetUse();
     const u64 frame = impl.stats.presents.load(std::memory_order_relaxed) + 1;
     const u64 shape = absent_shapes_enabled && shades_earlier_depth ? CurrentShapeKey() : 0;
-    const AbsentShapes::Partner partner =
-        shape != 0 ? absent_shapes.DepthPassOf(shape, frame) : AbsentShapes::Partner::Unknown;
+    const auto find_partner = [&] {
+        return shape != 0 ? absent_shapes.DepthPassOf(shape, frame)
+                          : AbsentShapes::Partner::Unknown;
+    };
     const bool draw_may_skip = MaySkipUnbuiltDraw(
         StoresGlobalMemory(request), depth_target.texture != nullptr, element_count,
         shades_earlier_depth && !absent_shapes_enabled);
@@ -3014,7 +3017,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
                  color_target_count, depth_target.texture ? " and depth" : "",
                  sized_width, sized_height, TargetUseName(target_use),
                  shades_earlier_depth ? ", shades earlier depth: " : "",
-                 shades_earlier_depth ? PartnerName(partner) : "", request.stages[0].hash,
+                 shades_earlier_depth ? PartnerName(find_partner()) : "", request.stages[0].hash,
                  request.stages[1].hash);
     }
     if (awaiting_async) {
@@ -3028,6 +3031,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         backlog.Note(PipelineId(request), {kind, sized_width, sized_height, element_count}, frame);
     }
     if (awaiting_async && shape != 0) {
+        const AbsentShapes::Partner partner = find_partner();
         absent_shapes.NoteLeftOut(shape, PipelineId(request), frame);
         if (partner == AbsentShapes::Partner::LeftOut) {
             ++counters.shapes_absent;
