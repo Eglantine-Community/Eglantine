@@ -26,6 +26,7 @@ add_executable(tests
     core/kernel_light_lock.cpp
     core/kernel_object_list.cpp
     core/vfs_vector.cpp
+    core/vfs_real_io.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
