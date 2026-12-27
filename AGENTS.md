@@ -72,6 +72,7 @@ Mesa, the Vulkan spec, ScarletNX, xspe, ucas and Amberlith are read from local c
 - "The to-do list" is `todo.txt`: one in the home folder of each of the ten modules in `tools/modules.json`, mirrored in the project root, which also holds work that belongs to no single module. `python3 -I tools/todo.py overview` lists them. It does not mean GitHub issues; file an issue only when the user asks for one.
 - Put follow-up work there as soon as you defer it: `python3 -I tools/todo.py add --module <module or path> --priority <A|B|C> "..."`. Passing the file or folder concerned records it as `at:<path>`, which is how the task reaches whoever touches that code next. One task, one entry. Finish one with `done <id>`. Do not edit the mirror by hand; run `sync` if someone did.
 - Before changing code, read its open items: `python3 -I tools/todo.py for <path>`. The files are private to the checkout and git-ignored. See `docs/developer/todo-files.mdx`.
+- At the end of a turn the [to-do guard](docs/developer/todo-guard.mdx) asks about gaps you named without an entry and about open items on files you changed. Do not add entries only to satisfy it.
 
 ## Fixed means proven
 

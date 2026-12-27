@@ -85,3 +85,8 @@ EOF
         echo "Warning: NOT checked, the shader catalogue status could not run (exit $status)." >&2
     fi
 fi
+
+guard="$top/tools/todo-guard.py"
+if [ -f "$guard" ]; then
+    "$PYTHON" -I "$guard" staged || true
+fi

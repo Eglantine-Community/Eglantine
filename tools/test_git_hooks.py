@@ -175,6 +175,20 @@ class GitHooksTest(unittest.TestCase):
         result = self.run_command("sh", "hooks/pre-commit", env=self.env, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_pre_commit_reminds_todo_guard_non_blocking(self):
+        self.stub_checks()
+        guard = self.repo / "tools" / "todo-guard.py"
+        guard.write_text("import sys\nprint('todo reminder')\nsys.exit(1)\n")
+        result = self.run_command("sh", "hooks/pre-commit", env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("todo reminder", result.stdout)
+
+    def test_pre_commit_skips_absent_todo_guard(self):
+        self.stub_checks()
+        result = self.run_command("sh", "hooks/pre-commit", env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("todo reminder", result.stdout)
+
     def test_pre_commit_catalogue_check_warns_when_it_cannot_run(self):
         self.stub_checks()
         tool = self.repo / "tools" / "nx2" / "catalog.py"
