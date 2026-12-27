@@ -596,7 +596,8 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
 - **Contents.** At the first use, `UploadStorage` reads the guest bytes (`GuestBytes`: host pointer,
   copy, or gathered through a virtual pool's mappings), unswizzles/decodes them
   (`PlanStorageUpload` + `FillStorageUpload`, Switch 2 GOB order via `native_tiling`, or Maxwell GOB
-  order when the device was created with the high storage class flag, `TextureDesc::maxwell_gob_layout`;
+  order when the device was created with the high storage class flag, `TextureDesc::maxwell_gob_layout`,
+  except textures made from a native image, whose texels the system writes in Switch 2 order;
   tiled storages without a decode on the GPU, above) and copies them
   in. Skipped when the caller overwrites the whole storage, for multisampled images and for GPU-only
   pools' storages after the first upload (their bytes never change again).
