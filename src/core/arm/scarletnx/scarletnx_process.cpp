@@ -15,11 +15,14 @@
 #include <ucontext.h>
 #endif
 
+#include "common/cityhash.h"
+#include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/switches.h"
 #include "core/arm/scarletnx/scarletnx_api.h"
+#include "core/arm/scarletnx/scarletnx_aot_profile.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
 #include "core/core.h"
@@ -586,6 +589,11 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
 
     if (disk_cache_enabled) {
         const auto cache = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "scarletnx-sail";
+        if (process.Is64Bit() && Settings::values.scarletnx_aot.GetValue() &&
+            Common::FS::CreateDirs(cache)) {
+            m_aot_profile = std::make_unique<ScarletNxAotProfile>(
+                cache / fmt::format("aot-profile-v2-{:016x}.txt", process.GetProgramId()));
+        }
         if (snx_recompiler_set_cache(m_recompiler, Common::FS::PathToUTF8String(cache).c_str()) != 0)
             LOG_WARNING(Core_ARM, "no code cache: {}", snx_recompiler_error(m_recompiler));
     } else {
@@ -719,6 +727,60 @@ void ScarletNxProcess::CountDispatchMiss(const Function& function) {
     m_profile->CountDispatch(function);
 }
 
+void ScarletNxProcess::PrepareCode(u64 address, std::size_t size) {
+    if (!size || address > UINT64_MAX - size) {
+        return;
+    }
+    std::scoped_lock compile_lk{m_compile_mutex};
+    const u64 end = address + size;
+    for (u64 pc = address; pc < end;) {
+        const auto range = GetCodeRange(pc);
+        if (!range || range->thunk_slot || range->size == 0) {
+            break;
+        }
+        std::vector<u8> snapshot(range->size);
+        if (!m_process.GetMemory().ReadBlockUnsafe(range->addr, snapshot.data(), snapshot.size())) {
+            break;
+        }
+        const snx_code_range code{range->addr, snapshot.data(), snapshot.size()};
+        constexpr std::size_t ProfilePageSize = 4096;
+        std::vector<u64> hints;
+        if (m_aot_profile) {
+            for (std::size_t offset = 0; offset < snapshot.size(); offset += ProfilePageSize) {
+                const auto page_size = std::min(ProfilePageSize, snapshot.size() - offset);
+                const u64 hash = Common::CityHash64(
+                    reinterpret_cast<const char*>(snapshot.data() + offset), page_size);
+                auto page_hints = m_aot_profile->Hints(hash, range->addr + offset, page_size);
+                hints.insert(hints.end(), page_hints.begin(), page_hints.end());
+            }
+        }
+        if (hints.empty() && pc != address) {
+            pc = range->addr + range->size;
+            continue;
+        }
+        if (pc == address) {
+            hints.push_back(pc);
+        }
+        std::sort(hints.begin(), hints.end());
+        hints.erase(std::unique(hints.begin(), hints.end()), hints.end());
+        LOG_INFO(Core_ARM, "ScarletNX AOT compiling {:#x}-{:#x}: {} entry hints", range->addr,
+                 range->addr + range->size, hints.size());
+        auto* module = snx_recompile_ranges(m_recompiler, &code, 1, hints.data(), hints.size());
+        if (module) {
+            std::scoped_lock lk{m_mutex};
+            auto& mod = m_windows[CodeWindow(pc)].emplace_back(Module{*range, 0, 0, module});
+            snx_recompiled_range(module, &mod.lo, &mod.hi);
+            m_nvn_dispatch.PublishModule(module);
+            LOG_INFO(Core_ARM, "ScarletNX AOT compiled {:#x}-{:#x}: {} functions", range->addr,
+                     range->addr + range->size, snx_recompiled_functions(module));
+        } else {
+            LOG_WARNING(Core_ARM, "ScarletNX AOT failed at {:#x}: {}", pc,
+                        snx_recompiler_error(m_recompiler));
+        }
+        pc = range->addr + range->size;
+    }
+}
+
 void ScarletNxProcess::Resolve(u64 pc) {
     using Profile = ScarletNxProfile;
     Profile::ResolveSample sample{m_profile.get()};
@@ -751,6 +813,7 @@ void ScarletNxProcess::Resolve(u64 pc) {
     }
 
     snx_recompiled* module{};
+    std::optional<u64> profile_hash;
     if (range) {
         sample.Start();
         std::vector<u8> snapshot(range->size);
@@ -770,6 +833,13 @@ void ScarletNxProcess::Resolve(u64 pc) {
         }
         sample.Record(Profile::Snapshot, read, snapshot.size());
         if (read) {
+            if (m_aot_profile && !range->thunk_slot) {
+                constexpr std::size_t ProfilePageSize = 4096;
+                const auto offset = static_cast<std::size_t>(pc - range->addr) & ~(ProfilePageSize - 1);
+                const auto size = std::min(ProfilePageSize, snapshot.size() - offset);
+                profile_hash = Common::CityHash64(
+                    reinterpret_cast<const char*>(snapshot.data() + offset), size);
+            }
             const snx_code_range code{range->addr, snapshot.data(), snapshot.size()};
             LOG_DEBUG(Core_ARM, "ScarletNX compiling from {:#x}", pc);
             sample.AttachLibrary(m_recompiler);
@@ -795,6 +865,9 @@ void ScarletNxProcess::Resolve(u64 pc) {
         std::scoped_lock lk{m_mutex};
         if (generation == CodeGeneration()) {
             if (module && snx_recompiled_function(module, pc)) {
+                if (profile_hash) {
+                    m_aot_profile->Record(*profile_hash, static_cast<u32>((pc - range->addr) % 4096));
+                }
                 auto& mod = m_windows[CodeWindow(pc)].emplace_back(Module{*range, 0, 0, module});
                 snx_recompiled_range(module, &mod.lo, &mod.hi);
                 m_nvn_dispatch.PublishModule(module);

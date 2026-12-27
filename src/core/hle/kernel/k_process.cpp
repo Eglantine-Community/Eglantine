@@ -1173,6 +1173,11 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
     ReprotectSegment(code_set.RODataSegment(), Svc::MemoryPermission::Read);
     ReprotectSegment(code_set.DataSegment(), Svc::MemoryPermission::ReadWrite);
 
+    if (Settings::values.scarletnx_aot.GetValue() && m_arm_interfaces[0]) {
+        const auto& code = code_set.CodeSegment();
+        m_arm_interfaces[0]->PrepareCode(GetInteger(base_addr + code.addr), code.size);
+    }
+
 #ifdef HAS_NCE
     const auto& patch = code_set.PatchSegment();
     const auto& post_patch = code_set.PostPatchSegment();

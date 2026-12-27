@@ -52,6 +52,7 @@
 #include "common/cpu_features.h"
 #include "common/scope_exit.h"
 #include "core/arm/scarletnx/scarletnx_api.h"
+#include "core/arm/scarletnx/scarletnx_aot_profile.h"
 #include "core/arm/scarletnx/scarletnx_dispatch_cache.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
@@ -210,6 +211,102 @@ int __wrap_snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* imag
 }
 
 #endif
+
+TEST_CASE("ScarletNX AOT profile reuses matching code and filters invalid entries", "[scarletnx][aot]") {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("scarletnx-aot-profile-" + std::to_string(
+                           std::chrono::steady_clock::now().time_since_epoch().count()));
+    SCOPE_EXIT { std::filesystem::remove(path); };
+    {
+        Core::ScarletNxAotProfile profile{path};
+        profile.Record(0x1234, 4);
+        profile.Record(0x1234, 4);
+        profile.Record(0x1234, 3);
+        profile.Record(0x1234, 4096);
+        profile.Record(0x5678, 8);
+    }
+    {
+        std::ofstream out{path, std::ios::app};
+        out << "bad record\n1234 ffffffff\n";
+    }
+    {
+        Core::ScarletNxAotProfile profile{path};
+        CHECK(profile.Hints(0x1234, 0x10000, 16) == std::vector<u64>{0x10004});
+        CHECK(profile.Hints(0x1234, 0x21000, 16) == std::vector<u64>{0x21004});
+        CHECK(profile.Hints(0x1234, 0x20000, 4).empty());
+        CHECK(profile.Hints(0x5678, 0x30000, 16) == std::vector<u64>{0x30008});
+        CHECK(profile.Hints(0x9999, 0x10000, 16).empty());
+    }
+}
+
+TEST_CASE("ScarletNX AOT discovers and invalidates executable code", "[scarletnx][aot]") {
+    constexpr u64 Entry = 0x10000;
+    constexpr std::array<u32, 4> code{0x94000002, 0xd65f03c0, 0xd2800540, 0xd65f03c0};
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 2);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    const snx_code_range range{Entry, code.data(), sizeof(code)};
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_ranges(compiler.get(), &range, 1, &Entry, 1), &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    REQUIRE(snx_recompiled_function(module.get(), Entry));
+    REQUIRE(snx_recompiled_function(module.get(), Entry + 8));
+    RtAPI runtime{};
+    snx_runtime_defaults(&runtime);
+    runtime.svc = +[](CPU*, u32) {};
+    runtime.undef = +[](CPU*, u64, u32) {};
+    runtime.brk = runtime.undef;
+    std::array<u8, 16> memory{};
+    CPU cpu{};
+    cpu.mem = memory.data();
+    cpu.rt = &runtime;
+    cpu.x[30] = Entry + 0x1000;
+    REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
+    snx_recompiled_call(module.get(), &cpu, Entry + 8);
+    CHECK(cpu.x[0] == 42);
+    CHECK(cpu.pc == Entry + 0x1000);
+    CHECK(snx_recompiled_invalidate(module.get(), Entry, sizeof(code), nullptr, nullptr) > 0);
+    CHECK_FALSE(snx_recompiled_function(module.get(), Entry));
+    CHECK_FALSE(snx_recompiled_function(module.get(), Entry + 8));
+}
+
+TEST_CASE("ScarletNX AOT compiles separate units on multiple workers", "[scarletnx][aot]") {
+    constexpr u64 Entry = 0x10000;
+    constexpr std::size_t FunctionCount = 10000;
+    std::vector<u32> code(FunctionCount * 2);
+    std::vector<u64> hints(FunctionCount);
+    for (std::size_t i = 0; i < FunctionCount; ++i) {
+        code[2 * i] = 0xd2800540;
+        code[2 * i + 1] = 0xd65f03c0;
+        hints[i] = Entry + i * 8;
+    }
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    std::unordered_set<std::thread::id> workers;
+    snx_recompiler_set_jobs(compiler.get(), 2);
+    snx_recompiler_set_progress(
+        compiler.get(),
+        +[](void* user, unsigned long long done, unsigned long long, unsigned long long,
+            unsigned long long) {
+            if (done) {
+                static_cast<std::unordered_set<std::thread::id>*>(user)->insert(
+                    std::this_thread::get_id());
+            }
+        },
+        &workers);
+    const snx_code_range range{Entry, code.data(), code.size() * sizeof(u32)};
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_ranges(compiler.get(), &range, 1, hints.data(), hints.size()),
+        &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    CHECK(snx_recompiled_functions(module.get()) == FunctionCount);
+    CHECK(workers.size() == 2);
+}
 
 TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "[scarletnx]") {
     constexpr u64 Entry = 0x10000;

@@ -67,6 +67,9 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
 #if defined(HAS_NCE) || defined(HAS_SCARLETNX)
     add_row(&Settings::values.cpu_backend, cpu_rows_, cpu_group);
 #endif
+#ifdef HAS_SCARLETNX
+    add_row(&Settings::values.scarletnx_aot, cpu_rows_, cpu_group);
+#endif
     add_row(&Settings::values.prefer_3d_vcache, cpu_rows_, cpu_group);
     add_row(&Settings::values.cpu_clock, cpu_rows_, cpu_group);
 

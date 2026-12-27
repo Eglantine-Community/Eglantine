@@ -68,6 +68,10 @@ std::string_view FaultAccess(const ScarletNxFault& fault) {
 
 }
 
+void ArmScarletNx64::PrepareCode(u64 address, std::size_t size) {
+    m_process->PrepareCode(address, size);
+}
+
 const RtAPI* ArmScarletNx64::Runtime() {
     static const RtAPI rt = [] {
         RtAPI api;

@@ -79,9 +79,9 @@ ExternalProject_Add(scarletnx-project
     PREFIX "${snx_prefix}"
     SOURCE_DIR "${snx_source}"
     BINARY_DIR "${snx_build}"
-    DOWNLOAD_NAME scarletnx-e6ab9ea.tar.gz
-    URL https://codeload.github.com/scarletnx/ScarletNX/tar.gz/e6ab9ea239be4070a7871ece3c77d02e238c6ca5
-    URL_HASH SHA512=fd5be217be4cfc2f6c52c75b6cf9c2b66088d0ccd54a63cf5c1aa5ff63577affce2abf679856229743bd82f8453d34090cba38256c8fb671df0dfe58934a173d
+    DOWNLOAD_NAME scarletnx-e1ceb81.tar.gz
+    URL https://codeload.github.com/scarletnx/ScarletNX/tar.gz/e1ceb819bd2b48d11322bafc7852584c6c0a5c84
+    URL_HASH SHA512=ad85cd27e1fc109ac753df0dbc5c3c78ca3aa85f0a440ecfefc0e3abedfaad4f01fdd3b587c9bc7d5d4208da8cf95b77ad52262ec8bddfdcb72839266dab8190
     PATCH_COMMAND ${snx_patch_commands}
     CMAKE_GENERATOR "${CMAKE_GENERATOR}"
     CMAKE_ARGS

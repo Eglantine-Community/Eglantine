@@ -37,6 +37,7 @@ namespace Core {
 
 class System;
 class ScarletNxProfile;
+class ScarletNxAotProfile;
 namespace Timing {
 class CoreTiming;
 }
@@ -54,6 +55,7 @@ public:
 
     Function FindFunction(u64 pc, u64* generation = nullptr);
     void Resolve(u64 pc);
+    void PrepareCode(u64 address, std::size_t size);
     void (*FindBlock32(u32 pc, bool thumb))(SnxArmCPU*);
 
     void InvalidateCacheRange(u64 addr, u64 size);
@@ -98,6 +100,7 @@ private:
     snx_recompiler* m_recompiler{};
     SnxArmExec* m_exec32{};
     std::unique_ptr<ScarletNxProfile> m_profile;
+    std::unique_ptr<ScarletNxAotProfile> m_aot_profile;
 
     std::mutex m_compile_mutex;
     std::mutex m_mutex;

@@ -385,6 +385,15 @@ Uses some extra memory and CPU time while a game runs, even when you never save.
   :min (enum "Nce") :max (enum "ScarletNx")
   :category "Cpu")
 
+(defswitchable "scarletnx_aot" :type "bool"
+  :text "ScarletNX multithreaded ahead-of-time compilation"
+  :tooltip "Compile executable code when modules load using multiple host threads. May increase loading time and memory use. Restart the game after changing this setting."
+  :default nil
+  :category "Cpu"
+  :specialization ("Default")
+  :save t
+  :runtime-modifiable nil)
+
 (defswitchable "cpu_clock" :type "CpuClock"
   :text "CPU Clocks"
   :tooltip "Raises the clock the emulated CPU reports, which removes some FPS limiters.
