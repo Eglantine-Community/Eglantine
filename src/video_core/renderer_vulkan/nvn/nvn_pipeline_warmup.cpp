@@ -146,6 +146,10 @@ void PipelineCache::Impl::ObserveProgram(const GraphicsRequest& request) {
     }
 }
 
+bool PipelineCache::Impl::DrawPipelinesMissing() const {
+    return async_outstanding.load() > movie_outstanding.load();
+}
+
 bool PipelineCache::Impl::WarmupMustYield() const {
     return stopping.load() || DrawPipelinesMissing() ||
            live_recipe_compiles.load() >= warm_worker_limit;
