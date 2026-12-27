@@ -1151,6 +1151,16 @@ waits, it does not limit the frame rate, so no code change was made and the defa
   `0` or `off` removes this extra limit; then only the window's textures bound the queue (OoT: 3,
   so up to 2 frames unfinished), and results the game reads back without a fence (OoT's
   auto-exposure sums) can be that many frames old.
+- *Window textures* (`functions_window.cpp`, `ChooseWindowSlot` in `present_pacing.h`):
+  `nvnWindowAcquireTexture` with a sync returns the oldest presented texture at once, also when the
+  display still holds it, like the SDK's `nn::wsi::nv` (it pops an ordered ring and hands out the
+  buffer's release fence). The wait until its last present completed and its display period ended is
+  in `nvnSyncWait` on that sync (`WaitWindowSync`). A game that never waits on the sync waits in
+  `nvnQueuePresentTexture`, so no game runs ahead of the display. Without a sync, in
+  `nvnQueueAcquireTexture`, or while the only free texture is on display, the acquire itself waits.
+  Tears of the Kingdom and Super Mario Bros. Wonder time the CPU part of a frame around the acquire
+  but not around the sync wait: with the wait inside the acquire every frame measured longer than
+  one display period and they chose present interval 2 (30 FPS).
 - *Force maximum clocks* (`renderer_force_max_clock`): `RendererVulkan` creates `TurboMode`; the
   scheduler's submit hook never fires for the replay's work, so the context's
   `ContextOptions::on_queue_submit` calls `TurboMode::QueueSubmitted` after every replay queue
