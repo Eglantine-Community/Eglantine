@@ -22,6 +22,7 @@ add_executable(tests
     visual/frame_check_tests.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
+    core/failed_gpu_start.cpp
     core/kernel_finish_termination.cpp
     core/kernel_light_lock.cpp
     core/kernel_object_list.cpp
