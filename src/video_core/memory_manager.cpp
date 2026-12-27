@@ -88,6 +88,21 @@ void MemoryManager::SetNativeSyncpointShim(GPUVAddr address) {
     native_syncpoint_shim.store(address, std::memory_order_release);
 }
 
+bool MemoryManager::OverlapsSyncpointShim(GPUVAddr address, u64 size) const {
+    const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+    return shim != 0 && size != 0 && address < shim + NumShimSyncpoints * sizeof(u32) &&
+           address + size > shim;
+}
+
+std::optional<u32> MemoryManager::SyncpointShimId(GPUVAddr address) const {
+    const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+    if (shim == 0 || address < shim || address >= shim + NumShimSyncpoints * sizeof(u32) ||
+        !Common::IsAligned(address - shim, sizeof(u32))) {
+        return std::nullopt;
+    }
+    return static_cast<u32>((address - shim) / sizeof(u32));
+}
+
 MemoryManager::~MemoryManager() = default;
 
 void MemoryManager::SetEntry(size_t position, MemoryManager::EntryType entry, bool is_big_page) {
@@ -1287,8 +1302,10 @@ boost::container::small_vector<std::pair<DAddr, std::size_t>, 32>
 MemoryManager::GetSubmappedDeviceRange(GPUVAddr gpu_addr, std::size_t size) const {
     boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> result{};
     if (IsWithinGPUAddressRange(gpu_addr)) {
-        GetSubmappedRangeImpl<false>(gpu_addr, (std::min)(size, address_space_size - gpu_addr),
-                                     result);
+        GetSubmappedRangeImpl<false>(
+            gpu_addr,
+            static_cast<std::size_t>((std::min<u64>)(size, address_space_size - gpu_addr)),
+            result);
     }
     return result;
 }

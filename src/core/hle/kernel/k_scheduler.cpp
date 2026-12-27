@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <bit>
+#include <thread>
 
 #include "common/assert.h"
 #include "common/bit_util.h"
 #include "common/fiber.h"
 #include "common/logging.h"
+#include "common/progress_counter.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -162,7 +164,7 @@ void KScheduler::OnThreadStart(KernelCore& kernel) {
 }
 
 u64 KScheduler::UpdateHighestPriorityThread(KernelCore& kernel, KThread* highest_thread) {
-    if (KThread* prev_highest_thread = m_state.highest_priority_thread;
+    if (KThread* prev_highest_thread = m_state.highest_priority_thread.load();
         prev_highest_thread != highest_thread) [[likely]] {
         if (prev_highest_thread != nullptr) [[likely]] {
             IncrementScheduledCount(prev_highest_thread);
@@ -186,7 +188,7 @@ u64 KScheduler::UpdateHighestPriorityThread(KernelCore& kernel, KThread* highest
             }
         }
 
-        std::atomic_ref{m_state.highest_priority_thread}.store(highest_thread);
+        m_state.highest_priority_thread.store(highest_thread);
         m_state.needs_scheduling = true;
         return (1ULL << m_core_id);
     } else {
@@ -347,7 +349,7 @@ void KScheduler::ScheduleImpl(KernelCore& kernel) {
     std::atomic_thread_fence(std::memory_order_seq_cst);
 
     KThread* const cur_thread{GetCurrentThreadPointer(kernel)};
-    KThread* highest_priority_thread{m_state.highest_priority_thread};
+    KThread* highest_priority_thread{m_state.highest_priority_thread.load()};
 
     if (m_state.interrupt_task_runnable) {
         highest_priority_thread = nullptr;
@@ -368,6 +370,7 @@ void KScheduler::ScheduleImpl(KernelCore& kernel) {
 void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
     KThread* const cur_thread{m_switch_cur_thread};
     KThread* highest_priority_thread{m_switch_highest_priority_thread};
+    u32 guard_spins = 0;
 
     if (!m_switch_from_schedule) {
         goto retry;
@@ -383,9 +386,15 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
             highest_priority_thread = m_idle_thread;
         }
 
+        guard_spins = 0;
         while (!highest_priority_thread->m_context_guard.try_lock()) {
             if (m_state.needs_scheduling.load(std::memory_order_seq_cst)) {
                 goto retry;
+            }
+            if (++guard_spins < 64) {
+                Common::CpuRelax();
+            } else {
+                std::this_thread::yield();
             }
         }
 
@@ -409,7 +418,7 @@ void KScheduler::ScheduleImplFiber(KernelCore& kernel) {
         m_state.needs_scheduling.store(false, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_seq_cst);
 
-        highest_priority_thread = m_state.highest_priority_thread;
+        highest_priority_thread = m_state.highest_priority_thread.load();
     }
 
     Reload(kernel, highest_priority_thread);
@@ -626,7 +635,7 @@ void KScheduler::YieldWithCoreMigration(KernelCore& kernel) {
 
                 if (KThread* running_on_suggested_core =
                         (suggested_core >= 0)
-                            ? kernel.Scheduler(suggested_core).m_state.highest_priority_thread
+                            ? kernel.Scheduler(suggested_core).m_state.highest_priority_thread.load()
                             : nullptr;
                     running_on_suggested_core != suggested) {
                     if ((suggested->GetPriority() > cur_thread.GetPriority()) ||
