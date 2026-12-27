@@ -35,6 +35,7 @@ jobs:
           python3 -I tools/test_agent_guard.py
           python3 -I tools/test_git_hooks.py
           python3 -I tools/test_references.py
+          python3 -I tools/nx2/test_lab_ctl.py
           python3 -I tools/nx2/test_prove_fix.py
           python3 -I tools/nx2/test_benchmark.py
           python3 -I tools/nx2/test_benchmark_step.py
