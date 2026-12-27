@@ -9,6 +9,7 @@
 #include <chrono>
 #include <memory>
 #include <QString>
+#include <QTimer>
 #include <QtGlobal>
 
 #include "yuzu/util/qml_panel.h"
@@ -137,6 +138,8 @@ private:
     qreal content_opacity = 1.0;
 
     std::unique_ptr<QPropertyAnimation> fadeout_animation;
+    QTimer first_frame_timer;
+    Clock::time_point first_frame_wait_start;
 
     VideoCore::LoadCallbackStage previous_stage;
 

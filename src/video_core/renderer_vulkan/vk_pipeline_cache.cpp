@@ -1423,6 +1423,19 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     used_pipelines_filename = cache_path("vulkan_used");
     mesh_pipeline_cache_filename = cache_path("vulkan_mesh");
     used_pipelines = LoadUsedPipelines(used_pipelines_filename, MaxUsedPipelineAge(device));
+    using namespace Common::Literals;
+    const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
+    const auto recent_count = std::ranges::count_if(
+        used_pipelines, [](const auto& entry) { return entry.second == 0; });
+    const bool limit_preload = host_ram != 0 && host_ram <= 18_GiB &&
+                               used_pipelines.size() > 4096 && recent_count >= 256;
+    const bool background_pipelines = BackgroundPipelinesEnabled() && !limit_preload;
+    if (limit_preload && !PreloadAllPipelines()) {
+        LOG_INFO(Render_Vulkan,
+                 "Limiting graphics preload to {} recently used pipelines from {} recorded "
+                 "on a memory-constrained host",
+                 recent_count, used_pipelines.size());
+    }
     layouts_filename = base_dir / "layouts.mythos.bin";
     LoadPipelineLayouts();
     used_pipelines_saved = std::chrono::steady_clock::now();
@@ -1584,17 +1597,19 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
             std::scoped_lock lock{state.mutex};
             disk_pipelines.insert(hash);
         }
+        const auto used = used_pipelines.find(hash);
         if (!PreloadAllPipelines() &&
             (used_pipelines.empty() ? queued_graphics >= MaxPipelinesWithoutUsedList
-                                    : !used_pipelines.contains(hash))) {
+                                    : used == used_pipelines.end() ||
+                                          (limit_preload && used->second != 0))) {
             ++skipped_pipelines;
             if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ReplayDiskRecordings)) {
                 std::scoped_lock lock{state.mutex};
                 if (skipped_disk_envs.insert_or_assign(key, std::move(envs)).second &&
-                    BackgroundPipelinesEnabled()) {
+                    background_pipelines) {
                     deferred_replay_keys.push_back(key);
                 }
-            } else if (BackgroundPipelinesEnabled()) {
+            } else if (background_pipelines) {
                 deferred_graphics.emplace_back(key, std::move(envs));
             }
             return;
@@ -2338,7 +2353,11 @@ void PipelineCache::EvictUnusedPipelines() {
     if (device.IsMoltenVK()) {
         return;
     }
-    const u64 EvictAfterFrames = [this] {
+    const bool memory_low = Common::MemoryIsLow();
+    const u64 EvictAfterFrames = [this, memory_low] {
+        if (memory_low) {
+            return 600ULL;
+        }
         const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
         return (device.IsIntegrated() || (host_ram != 0 && host_ram <= (u64{18} << 30))) ? 3600ULL
                                                                                         : 9000ULL;
@@ -2359,10 +2378,10 @@ void PipelineCache::EvictUnusedPipelines() {
                                    EstimatedBytesPerPipeline);
 #endif
     }();
-    const size_t keep_limit = retention_limit != 0 && !Common::MemoryIsLow() ? retention_limit : 0;
+    const size_t keep_limit = retention_limit != 0 && !memory_low ? retention_limit : 0;
     const u64 cutoff = frame_count - EvictAfterFrames;
     const bool keep_preloaded =
-        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::PipelineKeepPreloaded);
+        !memory_low && VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::PipelineKeepPreloaded);
     size_t built = 0;
     size_t kept = 0;
     std::vector<GraphicsPipeline*> cold;

@@ -107,6 +107,16 @@ LoadingScreen::LoadingScreen(QWidget* parent)
     });
     connect(this, &LoadingScreen::LoadProgress, this, &LoadingScreen::OnLoadProgress,
             Qt::QueuedConnection);
+    first_frame_timer.setInterval(1000);
+    connect(&first_frame_timer, &QTimer::timeout, this, [this] {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                                 Clock::now() - first_frame_wait_start)
+                                 .count();
+        detail_text = tr("Waiting for the first frame · %1:%2 elapsed")
+                          .arg(elapsed / 60)
+                          .arg(elapsed % 60, 2, 10, QLatin1Char('0'));
+        emit progressChanged();
+    });
     qRegisterMetaType<VideoCore::LoadCallbackStage>();
 
     Expose(QStringLiteral("loading"), this);
@@ -192,6 +202,7 @@ void LoadingScreen::SetBanner(const QImage& frame) {
 }
 
 void LoadingScreen::OnLoadComplete() {
+    first_frame_timer.stop();
     fadeout_animation->start(QPropertyAnimation::KeepWhenStopped);
 }
 
@@ -201,12 +212,22 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
     const bool stage_changed = stage != previous_stage;
     previous_stage = stage;
 
+    if (stage != VideoCore::LoadCallbackStage::Complete) {
+        first_frame_timer.stop();
+    }
+
     switch (stage) {
     case VideoCore::LoadCallbackStage::Prepare:
         ShowBusy(tr("Loading…"));
         return;
     case VideoCore::LoadCallbackStage::Complete:
-        ShowBusy(tr("Starting game…"));
+        if (stage_changed || !first_frame_timer.isActive()) {
+            ShowBusy(tr("Starting game…"));
+            detail_text = tr("Waiting for the first frame · 0:00 elapsed");
+            first_frame_wait_start = now;
+            first_frame_timer.start();
+            emit progressChanged();
+        }
         return;
     case VideoCore::LoadCallbackStage::Build:
         break;
@@ -292,6 +313,7 @@ QString LoadingScreen::FormatRemaining(std::chrono::seconds remaining) const {
 }
 
 void LoadingScreen::Clear() {
+    first_frame_timer.stop();
 #ifndef YUZU_QT_MOVIE_MISSING
     animation.reset();
     backing_buf.reset();
