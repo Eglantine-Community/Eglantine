@@ -6,7 +6,7 @@ When the user asks, you may create local commits, open pull requests, or file is
 
 ## Fix what the checks find
 
-- Before you say you are done with a code change, its errors and warnings must be fixed. In Claude Code the [agent guard](docs/developer/agent-guard.mdx) hands them to you; every other agent runs `python3 -I tools/agent-guard.py check` itself.
+- Before you say you are done with a code change, its errors and warnings must be fixed. In Claude Code the [agent guard](docs/developer/agent-guard.mdx) hands them to you, and in OpenCode the [hook bridge](docs/developer/opencode-hooks.mdx) does; every other agent runs `python3 -I tools/agent-guard.py check` itself.
 - Fix findings in your own change at the cause, without asking the user. Do not silence them with pragmas, casts, baselines or allowlists, and never use `--no-verify`.
 - Only tell the user about a finding when it is not yours, or when you could not fix it.
 

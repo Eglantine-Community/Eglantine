@@ -33,6 +33,7 @@ CMakeLists.txt.user*
 # Local notes and debugging tools
 todo.txt
 /.claude/settings.json
+/.opencode/
 /*.sh
 
 # kdevelop
