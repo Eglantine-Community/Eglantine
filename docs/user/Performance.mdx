@@ -40,6 +40,11 @@ uses a 100 MB/s delay on the full read for boot compatibility. Switch 1 keeps it
 on up to 64 KiB per read. For testing, set `EDEN_NX2_FS_READ_MBPS` to a positive rate in MB/s
 to use the 64 KiB cap on either system, or to `0` to disable the delay.
 
+Reads from `.nup` games run in parallel, so a short sound read does not wait for a long movie or
+level read. The log names game
+file reads of 50 ms or more as `slow game file read`. Many of these lines mean that the drive is
+slow for the game. Move the game to an internal SSD or connect the external drive to a USB 3 port.
+
 ## First-run stutter and caches
 
 The emulator and graphics driver compile shaders and pipelines as a game uses them. The first time an effect appears, compilation can cause a pause or uneven frame time. Later visits may be smoother when the persistent shader and pipeline caches are enabled. A game update, emulator update, driver change, or cleared cache can make compilation happen again.
