@@ -54,6 +54,19 @@ Use these as the primary Switch 2/NX2 HLE references before adding or changing h
 
 Mesa, the Vulkan spec, ScarletNX, xspe, ucas and Amberlith are read from local checkouts tracked in `tools/references.json`. Run `python3 -I tools/references.py status` to see where they are and whether they moved past the commit our facts were checked at, `grep <name> <pattern>` to search and `cite <name> <path>:<line>` for a permanent link. If one is missing or its drive is not mounted, tell the user; do not answer from memory as if it were verified. See `docs/developer/references.mdx`.
 
+## Where to start, by symptom
+
+| Symptom | Map section or skill | References |
+| --- | --- | --- |
+| Wrong or black on the emulated GPU but right on NVN | `.claude/skills/verify-eglantine-nvn/features/emulated-gpu.md` section for the symptom; compare both paths FIRST, NVN is the reference unless shown otherwise. With a capture of each, run `python3 -I tools/nx2/frame_compare.py <emulated dir> <nvn dir>` | `docs/nx2/frame-compare.mdx`, `docs/nx2/debug-mcp.mdx` |
+| Wrong on NVN only | `emulated-gpu.md` NVN column, `.claude/skills/verify-eglantine-nvn/features/README.md` | `.claude/skills/verify-eglantine-nvn/SKILL.md` |
+| Device lost or hang, including AMD only | `emulated-gpu.md` device-loss and sync sections, `nx2-vram-triage`, `nx2-pipeline-triage` | `docs/DriverBugs.mdx`, `docs/user/GpuTroubleshooting.mdx` |
+| NVN function behaves wrong | `emulated-gpu.md` NVN column, `.claude/skills/verify-eglantine-nvn/features/hle-ipc.md` | [ScarletNX horizon-nvn](https://scarletnx.github.io/manual/xspe-hooks/horizon-nvn/), `docs/developer/switchbrew.mdx` |
+| Rejected shader or failed pipeline | `nx2-shader-triage`, `nx2-pipeline-triage`, `emulated-gpu.md` pipeline and lowering section | `docs/nx2/debug-mcp.mdx` |
+| Out of VRAM | `nx2-vram-triage`, `emulated-gpu.md` buffer and rescale sections | `docs/user/GpuTroubleshooting.mdx` |
+| Stutter or low frame rate | `emulated-gpu.md` sync and present sections, `docs/nx2/perf-optimization-plan.md` | `docs/user/Performance.mdx`, `docs/nx2/debug-mcp.mdx` |
+| Vulkan validity or vendor behaviour | `nx2-driver-reference` | [Mesa](https://gitlab.freedesktop.org/mesa/mesa) ([docs](https://docs.mesa3d.org/)), [Vulkan spec](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html) |
+
 ## Fixed means proven
 
 - Do not call a game bug fixed because the log is clean, the tests pass or one screenshot looks right. Follow `.claude/skills/prove-fix/SKILL.md` and give the verdict of `tools/nx2/prove_fix.py` with its GPU, driver and OS. Without one, say "untested" or "could not reproduce".
