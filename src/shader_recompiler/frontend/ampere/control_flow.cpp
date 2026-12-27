@@ -695,7 +695,7 @@ struct AmpereBranchTableInfo {
         return reg == rd + 1U;
     }
     if (IsSurfaceLoadOpcode(op)) {
-        return reg < rd + SurfaceLoadRegisters(insn);
+        return reg >= rd && reg < rd + SurfaceLoadRegisters(insn);
     }
     if (op == 0x381 || op == 0x981 || op == 0xb60 || op == 0xf60 || op == 0x361 ||
         op == 0x364 || op == 0xb63 || op == 0xf63 || op == 0xb66 || op == 0xf66 || op == 0x367 ||
