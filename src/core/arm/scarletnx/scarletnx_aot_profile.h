@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -44,6 +45,26 @@ public:
             }
         }
         return hints;
+    }
+
+    template <typename IsKnown>
+    std::vector<u64> Batch(u64 hash, u64 address, std::size_t size, u64 pc,
+                           std::size_t limit, IsKnown is_known) const {
+        if (limit == 0) {
+            return {};
+        }
+        std::vector<u64> result{pc};
+        auto candidates = Hints(hash, address, size);
+        std::sort(candidates.begin(), candidates.end());
+        for (const auto candidate : candidates) {
+            if (result.size() >= limit) {
+                break;
+            }
+            if (candidate != pc && !is_known(candidate)) {
+                result.push_back(candidate);
+            }
+        }
+        return result;
     }
 
     void Record(u64 hash, u32 offset) {

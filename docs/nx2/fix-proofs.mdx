@@ -44,6 +44,11 @@ To reproduce a problem that requires an existing shader cache, pass `--shader-ca
 shader directory. The tool copies it independently into both sides before the first run; subsequent
 runs retain their side's changes. The source directory is not modified.
 
+To compare profile-guided ScarletNX startup, pass `--scarletnx-profile-seed` with the title's
+saved `aot-profile-v2-<program id>.txt`. Each trial gets a fresh module cache and its own copy of
+that profile; the source stays unchanged. If `--shader-cache-seed` is also set, each trial gets a
+fresh copy of that shader cache. Each result records the first 16 hexadecimal digits of the profile seed's SHA-256 digest.
+
 Both sides use your settings, except debug knobs: leftover knobs change how the emulator works, so the
 tool resets `debug_knobs` to 0 and says so. A proof cannot set another value.
 

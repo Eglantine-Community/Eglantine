@@ -349,11 +349,14 @@ input, debug server, and capture.
 For a trial without editing the suite, pass `--set NAME=VALUE` to the benchmark
 runner; repeat it for multiple declared NX2 or ScarletNX switches. These values
 override each selected variant's matching `env` values and are recorded in the
-output `suite.json`. For example, pass `--set EDEN_SCARLETNX_PROFILE=1` and
-`--set EDEN_SCARLETNX_INPROCESS_LOADER=1` to enable the loader and its profile.
+output `suite.json`. For example, pass `--set EDEN_SCARLETNX_PROFILE=1` to
+enable the ScarletNX profile, or `--set EDEN_SCARLETNX_INPROCESS_LOADER=0` to
+force the `dlopen` loader instead of the default in-process path.
 Add `--set EDEN_SCARLETNX_DISK_CACHE=0` to compare recompiling modules against
-loading the persistent compiled-module cache. Disk-backed RX requires that cache
-and falls back to anonymous RX when it is disabled.
+loading the persistent compiled-module cache; that cache is used only with the
+`dlopen` loader or disk-backed RX, because the in-process loader keeps modules
+in memory. Disk-backed RX requires that cache and falls back to anonymous RX
+when it is disabled.
 The runner rejects its own managed switches. Inherited `EDEN_` environment
 variables are cleared so they do not silently affect a comparison.
 

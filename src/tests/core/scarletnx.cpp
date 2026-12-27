@@ -236,7 +236,52 @@ TEST_CASE("ScarletNX AOT profile reuses matching code and filters invalid entrie
         CHECK(profile.Hints(0x1234, 0x20000, 4).empty());
         CHECK(profile.Hints(0x5678, 0x30000, 16) == std::vector<u64>{0x30008});
         CHECK(profile.Hints(0x9999, 0x10000, 16).empty());
+        profile.Record(0x1234, 8);
+        profile.Record(0x1234, 12);
+        const auto batch = profile.Batch(0x1234, 0x10000, 16, 0x10008, 2,
+                                         [](u64 pc) { return pc == 0x10004; });
+        CHECK(batch == std::vector<u64>{0x10008, 0x1000c});
+        CHECK(profile.Batch(0x1234, 0x10000, 16, 0x10008, 1,
+                            [](u64) { return false; }) == std::vector<u64>{0x10008});
+        CHECK(profile.Batch(0x9999, 0x10000, 16, 0x10008, 16,
+                            [](u64) { return false; }) == std::vector<u64>{0x10008});
+        CHECK(profile.Batch(0x1234, 0x10000, 16, 0x10008, 0,
+                            [](u64) { return false; }).empty());
     }
+}
+
+TEST_CASE("ScarletNX JIT batches separate profiled entries", "[scarletnx][profile-batch]") {
+    constexpr u64 Base = 0x10000;
+    constexpr std::array<u32, 6> Code{0xd2800020, 0xd65f03c0, 0xd2800040,
+                                      0xd65f03c0, 0xd2800060, 0xd65f03c0};
+    constexpr std::array<u64, 3> Entries{Base + 8, Base, Base + 16};
+    const snx_code_range range{Base, Code.data(), sizeof(Code)};
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_from(compiler.get(), &range, 1, Entries.data(), Entries.size(), 128,
+                           nullptr, nullptr),
+        &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    for (const auto entry : Entries) {
+        CHECK(snx_recompiled_function(module.get(), entry) != nullptr);
+    }
+    CHECK(snx_recompiled_invalidate(module.get(), Base, sizeof(u32), nullptr, nullptr) > 0);
+    CHECK(snx_recompiled_function(module.get(), Base) == nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + 8) != nullptr);
+    CHECK(snx_recompiled_function(module.get(), Base + 16) != nullptr);
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> limited{
+        snx_recompile_from(compiler.get(), &range, 1, Entries.data(), Entries.size(), 1,
+                           nullptr, nullptr),
+        &snx_recompiled_free};
+    REQUIRE(limited);
+    CHECK(snx_recompiled_function(limited.get(), Entries[0]) != nullptr);
+    CHECK(snx_recompiled_function(limited.get(), Entries[1]) == nullptr);
+    CHECK(snx_recompiled_function(limited.get(), Entries[2]) == nullptr);
 }
 
 TEST_CASE("ScarletNX AOT discovers and invalidates executable code", "[scarletnx][aot]") {
@@ -1477,6 +1522,7 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
 
     struct LoadStats {
         u64 mapped{};
+        u64 written{};
         bool cache_hit{};
     } stats;
     snx_recompiler_set_profile(
@@ -1485,6 +1531,9 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
             auto& load = *static_cast<LoadStats*>(context);
             if (stage == SNX_PROFILE_INPROCESS_MAP && ok) {
                 load.mapped = bytes;
+            }
+            if (stage == SNX_PROFILE_IMAGE_WRITE && ok) {
+                load.written = bytes;
             }
             if (stage == SNX_PROFILE_CACHE_LOOKUP && ok) {
                 load.cache_hit = true;
@@ -1502,8 +1551,8 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
     runtime.undef = +[](CPU* cpu, u64, u32) { *static_cast<bool*>(cpu->thread) = true; };
     runtime.brk = runtime.undef;
 
-    const auto run = [&](bool prune, bool expected_hit) {
-        CAPTURE(prune, expected_hit);
+    const auto run = [&](bool prune, bool expected_hit, bool legacy = false) {
+        CAPTURE(prune, expected_hit, legacy);
         stats = {};
         snx_recompiler_set_prune_rtlib(compiler.get(), prune);
         const std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
@@ -1512,7 +1561,12 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
         INFO(snx_recompiler_error(compiler.get()));
         REQUIRE(module);
         CHECK(stats.cache_hit == expected_hit);
-        CHECK((stats.mapped == 0) == expected_hit);
+        if (legacy) {
+            CHECK(stats.mapped == 0);
+            CHECK(stats.written > 0);
+        } else {
+            CHECK((stats.mapped == 0) == expected_hit);
+        }
 
         bool exception = false;
         CPU cpu{};
@@ -1526,7 +1580,7 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
         CHECK(cpu.x[0] == Counter);
         CHECK(cpu.v[0].d[0] == 2);
         CHECK(cpu.pc == cpu.x[30]);
-        return stats.mapped;
+        return legacy ? stats.written : stats.mapped;
     };
 
     const auto full = run(false, false);
@@ -1534,6 +1588,12 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
     CHECK(pruned < full);
     run(true, true);
     run(false, true);
+
+    snx_recompiler_set_inprocess_delta_loader(compiler.get(), 0);
+    REQUIRE(snx_recompiler_set_cache(compiler.get(), nullptr) == 0);
+    const auto legacy_full = run(false, false, true);
+    const auto legacy_pruned = run(true, false, true);
+    CHECK(legacy_pruned < legacy_full);
 }
 
 TEST_CASE("ScarletNX disk RX preserves dispatch and keeps only an unlinked read-only mapping",
@@ -1783,6 +1843,7 @@ TEST_CASE("ScarletNX rejects even a known cache hit without a verified W^X polic
         },
         &outcomes);
     snx_recompiler_set_inprocess_delta_loader(compiler.get(), 1);
+    CHECK(snx_recompiler_inprocess_loader_supported() == 1);
     REQUIRE(compile());
     CHECK(outcomes[SNX_PROFILE_CACHE_LOOKUP] == 1);
     CHECK(outcomes[SNX_PROFILE_DLOPEN] == 1);
@@ -1801,9 +1862,11 @@ TEST_CASE("ScarletNX rejects even a known cache hit without a verified W^X polic
             _exit(77);
         }
         outcomes = {};
+        const bool unsupported = snx_recompiler_inprocess_loader_supported() == 0;
         auto module = compile();
         const auto error = std::string_view{snx_recompiler_error(compiler.get())};
-        const bool ok = !module && error.find("verified W^X personality") != std::string_view::npos &&
+        const bool ok = unsupported && !module &&
+                        error.find("verified W^X personality") != std::string_view::npos &&
                         outcomes[SNX_PROFILE_CACHE_LOOKUP] == 0 &&
                         outcomes[SNX_PROFILE_DLOPEN] == 0 &&
                         outcomes[SNX_PROFILE_INPROCESS_LOAD] == 0 &&

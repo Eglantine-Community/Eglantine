@@ -915,14 +915,14 @@ def run_trial(args, capture_module, seed, case, name, variant, out, metadata, sh
         pid_path = scratch / "emulator.pid"
         command = ["timeout", "--kill-after=5s", f"{max_seconds}s", "/bin/sh", "-c",
                    'ulimit -c 0; printf "%s\\n" "$$" > "$1"; shift; exec "$@"',
-                   "benchmark", pid_path, args.binary, "-c", config, "-g", case["game"]]
+                   "benchmark", pid_path, args.binary]
         capture_env = (capture_module.background_environment(out) if args.background
                        else capture_module.capture_environment(
                            out, args.overlay_layout, args.overlay_corner))
         cache = shared_cache if shared_cache is not None else scratch / "cache"
         cache.mkdir(parents=True, exist_ok=True)
         env, settings = switches.split(benchmark_environment(scratch, cache, variant, capture_env))
-        command += settings
+        command += settings + ["-c", config, "-g", case["game"]]
         check_idle(args.binary, getattr(args, "ignored_pids", ()))
         deadline = time.monotonic() + max_seconds
         log_path = out / "emulator.log"

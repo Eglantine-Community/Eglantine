@@ -35,6 +35,20 @@ class ShaderCacheSeedTest(unittest.TestCase):
             self.assertEqual((source / "cache.bin").read_bytes(), b"warm")
 
 
+class ScarletNxProfileSeedTest(unittest.TestCase):
+    def test_trials_have_independent_profiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "profile.txt"
+            source.write_text("seed\n", encoding="utf-8")
+            for side in ("broken", "fixed"):
+                prove_fix.seed_scarletnx_profile(root / side, source, "0400486024DEC000")
+            relative = "eglantine/scarletnx-sail/aot-profile-v2-0400486024dec000.txt"
+            (root / "broken" / relative).write_text("changed\n", encoding="utf-8")
+            self.assertEqual((root / "fixed" / relative).read_text(encoding="utf-8"), "seed\n")
+            self.assertEqual(source.read_text(encoding="utf-8"), "seed\n")
+
+
 def runs(broken, fixed, /, **changes):
     result = []
     for side, outcomes in (("broken", broken), ("fixed", fixed)):

@@ -2386,6 +2386,7 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_SCARLETNX_INPROCESS_LOADER" :type toggle :category Cpu)
 (defswitch "EDEN_SCARLETNX_JIT_BUDGET" :type string :category Cpu)
 (defswitch "EDEN_SCARLETNX_PROFILE" :type toggle :category Diagnostics)
+(defswitch "EDEN_SCARLETNX_PROFILE_BATCH" :type toggle :category Cpu :default "1")
 (defswitch "EDEN_SCARLETNX_PRUNE_HELPERS" :type toggle :category Cpu)
 (defswitch "EDEN_SCARLETNX_UNIT_CACHE" :type toggle :category Cpu)
 (defswitch "EDEN_STREAMLINE_DIR" :type path :category System)
