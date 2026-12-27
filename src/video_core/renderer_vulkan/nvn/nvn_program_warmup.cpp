@@ -231,6 +231,17 @@ void ProgramWarmup::NoteFirstUse(const Observation& note) {
     }
 }
 
+std::optional<ProgramWarmup::Clock::time_point> ProgramWarmup::FinishSlow(
+    const Stages& stages, Clock::time_point finished) {
+    const auto it = programs.find(Identify(stages));
+    if (it == programs.end()) {
+        return std::nullopt;
+    }
+    auto& history = it->second;
+    history.slow_finished = finished;
+    return history.first_used;
+}
+
 std::optional<ProgramWarmup::Observation> ProgramWarmup::NoteOf(const GraphicsRequest& request) {
     if (!IsGraphicsProgram(request.stages)) {
         return {};
