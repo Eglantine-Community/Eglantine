@@ -125,23 +125,6 @@ void GenerateRandom(std::span<u64> out_random) {
     std::generate(out_random.begin(), out_random.end(), [&] { return distribution(rng); });
 }
 
-bool CompileAheadEnabled() {
-    const char* const value = Common::Switch::Get("EDEN_NX2_JIT_AHEAD");
-    return value == nullptr || value[0] != '0';
-}
-
-std::filesystem::path JitJournalPath(u64 program_id, std::span<const u8> build_id) {
-    if (std::ranges::all_of(build_id, [](u8 byte) { return byte == 0; })) {
-        return {};
-    }
-    const char* const own_dir = Common::Switch::Get("EDEN_NX2_JIT_JOURNAL_DIR");
-    const auto dir = own_dir != nullptr && *own_dir != '\0'
-                         ? std::filesystem::path{own_dir}
-                         : Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "jit_blocks";
-    return dir / fmt::format("{:016x}.{:02x}.bin", program_id,
-                             fmt::join(build_id.first(16), ""));
-}
-
 }
 
 void KProcess::Finalize(KernelCore& kernel) {
