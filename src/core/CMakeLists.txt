@@ -10,6 +10,7 @@
 add_library(core STATIC
     arm/arm_interface.cpp
     arm/arm_interface.h
+    arm/stall_gate.h
     arm/debug.cpp
     arm/debug.h
     arm/exclusive_monitor.cpp
@@ -446,6 +447,7 @@ add_library(core STATIC
     hle/nvn/bridge.cpp
     hle/nvn/bridge.h
     hle/nvn/config.h
+    hle/nvn/direct_calls.h
     hle/nvn/dynsym.cpp
     hle/nvn/dynsym.h
     hle/nvn/function_table.cpp

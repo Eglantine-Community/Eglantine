@@ -1,82 +1,11 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-find_program(SW2_CARGO_EXECUTABLE cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" "$ENV{HOME}/.cargo/bin")
-if (NOT SW2_CARGO_EXECUTABLE)
-    message(FATAL_ERROR "ENABLE_SW2_NATIVE_CONTROLLERS requires Rust/cargo in PATH")
-endif()
-
-if (WIN32)
-    if (DEFINED ENV{RUNNER_TEMP} AND NOT "$ENV{RUNNER_TEMP}" STREQUAL "")
-        file(TO_CMAKE_PATH "$ENV{RUNNER_TEMP}/sw2" SW2_RUST_TARGET_DIR)
-    else()
-        set(SW2_RUST_TARGET_DIR "${CMAKE_BINARY_DIR}/sw2")
-    endif()
-    set(SW2_RUST_DLL "${SW2_RUST_TARGET_DIR}/release/sw2_input_bridge_core.dll")
-    set(SW2_RUST_IMPLIB "${SW2_RUST_TARGET_DIR}/release/sw2_input_bridge_core.dll.lib")
-    set(SW2_RUST_STAGED_DLL "${CMAKE_BINARY_DIR}/bin/sw2_input_bridge_core.dll")
-    set(SW2_CARGO_ENV "CARGO_TARGET_DIR=${SW2_RUST_TARGET_DIR}")
-    set(SW2_MSVC_LINKER "$ENV{CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER}")
-    if (NOT SW2_MSVC_LINKER AND DEFINED ENV{VCToolsInstallDir})
-        file(TO_CMAKE_PATH "$ENV{VCToolsInstallDir}/bin/Hostx64/x64/link.exe" SW2_VC_LINK)
-        if (EXISTS "${SW2_VC_LINK}")
-            set(SW2_MSVC_LINKER "${SW2_VC_LINK}")
-        endif()
-    endif()
-    if (NOT SW2_MSVC_LINKER AND CMAKE_LINKER AND NOT CMAKE_LINKER MATCHES "/usr/bin/link")
-        set(SW2_MSVC_LINKER "${CMAKE_LINKER}")
-    endif()
-    if (SW2_MSVC_LINKER)
-        list(APPEND SW2_CARGO_ENV "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=${SW2_MSVC_LINKER}")
-    endif()
-    add_custom_command(
-        OUTPUT "${SW2_RUST_DLL}" "${SW2_RUST_IMPLIB}" "${SW2_RUST_STAGED_DLL}"
-        COMMAND ${CMAKE_COMMAND} -E env ${SW2_CARGO_ENV}
-            "${SW2_CARGO_EXECUTABLE}" build --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SW2_RUST_DLL}" "${SW2_RUST_STAGED_DLL}"
-        DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs"
-        COMMENT "Building sw2_input_bridge_core Rust cdylib"
-        VERBATIM
-    )
-    add_custom_target(sw2_input_bridge_rust_build DEPENDS "${SW2_RUST_IMPLIB}" "${SW2_RUST_STAGED_DLL}")
-    add_library(sw2_input_bridge_core SHARED IMPORTED GLOBAL)
-    set_target_properties(sw2_input_bridge_core PROPERTIES
-        IMPORTED_LOCATION "${SW2_RUST_STAGED_DLL}"
-        IMPORTED_IMPLIB "${SW2_RUST_IMPLIB}"
-    )
-    add_dependencies(sw2_input_bridge_core sw2_input_bridge_rust_build)
-else()
-    set(SW2_RUST_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/rust_target")
-    set(SW2_RUST_ARCHIVE "${SW2_RUST_TARGET_DIR}/release/libsw2_input_bridge_core.a")
-    set(SW2_POST_BUILD_CMD "")
-    if (UNIX AND NOT APPLE)
-        find_program(SW2_OBJCOPY_EXECUTABLE objcopy)
-        if (SW2_OBJCOPY_EXECUTABLE)
-            set(SW2_POST_BUILD_CMD COMMAND "${SW2_OBJCOPY_EXECUTABLE}" --localize-symbol=rust_eh_personality "${SW2_RUST_ARCHIVE}")
-        endif()
-    endif()
-    add_custom_command(
-        OUTPUT "${SW2_RUST_ARCHIVE}"
-        COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${SW2_RUST_TARGET_DIR}"
-            "${SW2_CARGO_EXECUTABLE}" build --release --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-        ${SW2_POST_BUILD_CMD}
-        DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs"
-        COMMENT "Building sw2_input_bridge_core Rust staticlib"
-        VERBATIM
-    )
-    add_custom_target(sw2_input_bridge_rust_build DEPENDS "${SW2_RUST_ARCHIVE}")
-    add_library(sw2_input_bridge_core STATIC IMPORTED GLOBAL)
-    set_target_properties(sw2_input_bridge_core PROPERTIES IMPORTED_LOCATION "${SW2_RUST_ARCHIVE}")
-    add_dependencies(sw2_input_bridge_core sw2_input_bridge_rust_build)
-endif()
-
 set(SW2_BRIDGE_SOURCES
     include/sw2_input_bridge.h
+    src/sw2_bridge_internal.h
+    src/sw2_bridge_core.cpp
+    src/sw2_bridge_rumble.cpp
     sw2_bridge_runtime.cpp
     sw2_bridge_runtime.h
 )
@@ -107,11 +36,13 @@ elseif (UNIX)
 endif()
 
 add_library(sw2_input_bridge STATIC ${SW2_BRIDGE_SOURCES})
-target_include_directories(sw2_input_bridge PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+target_include_directories(sw2_input_bridge
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
-target_link_libraries(sw2_input_bridge PUBLIC sw2_input_bridge_core)
 
 if (WIN32)
     target_link_libraries(sw2_input_bridge PRIVATE

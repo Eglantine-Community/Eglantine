@@ -11,10 +11,10 @@
 extern "C" {
 #endif
 
-// Flat, platform-agnostic C ABI for Switch 2 native controllers (Windows/macOS/Linux).
-// Phase 1+2: BLE + USB input, multi-controller lock-free slots, calibration, deadzone,
-// raw 6-axis IMU + 3-axis AK09919C magnetometer, optical mouse snapshot fields, and
-// full native HD Rumble 2 (Anti-Crackle / Anti-Chop / Anti-Cutout).
+
+
+
+
 
 #define SW2_BRIDGE_ABI_VERSION 2u
 #define SW2_MAX_SLOTS 16u
@@ -26,10 +26,10 @@ extern "C" {
 #define SW2_DIAG_RAW_PKT_COUNT 3u
 #define SW2_DIAG_UUID_LEN 48u
 
-// Verified Nintendo VID & Switch 2 PIDs:
-// - _refs/libjoy2/crates/joy2-protocol/src/advertising.rs:152-164
-// - _refs/joycon2android/docs/protocol.md:26-27
-// - _refs/Switch2Connect/src/usb_hid_controller.py:22-23
+
+
+
+
 #define SW2_NINTENDO_VID 0x057Eu
 #define SW2_NINTENDO_BLE_COMPANY_ID 0x0553u
 #define SW2_PID_JOYCON2_RIGHT 0x2066u
@@ -37,7 +37,7 @@ extern "C" {
 #define SW2_PID_PRO_CONTROLLER2 0x2069u
 #define SW2_PID_NSO_GAMECUBE 0x2073u
 
-// Controller kind values
+
 #define SW2_KIND_UNKNOWN 0u
 #define SW2_KIND_JOYCON2_LEFT 1u
 #define SW2_KIND_JOYCON2_RIGHT 2u
@@ -45,15 +45,15 @@ extern "C" {
 #define SW2_KIND_NSO_GAMECUBE 4u
 #define SW2_KIND_THIRD_PARTY_SW2 5u
 
-// Active transport values
+
 #define SW2_TRANSPORT_NONE 0u
 #define SW2_TRANSPORT_BLE 1u
 #define SW2_TRANSPORT_USB 2u
 #define SW2_TRANSPORT_BLE_WINUSB_HCI 3u
 
-// Canonical Report 0x05 button bitmask (bytes +4..+7 LE):
-// - _refs/switch2_controller_research/hid_reports.md:56-63
-// - _refs/fritchii_v65/drivers/switch2_driver.cpp:46-71
+
+
+
 #define SW2_BTN_Y          0x00000001u
 #define SW2_BTN_X          0x00000002u
 #define SW2_BTN_B          0x00000004u
@@ -82,12 +82,12 @@ extern "C" {
 #define SW2_BTN_GC_L_CLICK 0x40000000u
 #define SW2_BTN_GC_R_CLICK 0x80000000u
 
-// Rumble side selector
+
 #define SW2_RUMBLE_SIDE_BOTH 0u
 #define SW2_RUMBLE_SIDE_LEFT 1u
 #define SW2_RUMBLE_SIDE_RIGHT 2u
 
-// BLE link health state (Switch2Connect system_bt_pair_rumble.py:341-390)
+
 #define SW2_BLE_HEALTH_NORMAL 0u
 #define SW2_BLE_HEALTH_GUARDED 1u
 #define SW2_BLE_HEALTH_STARVED 2u
@@ -113,10 +113,10 @@ typedef struct Sw2RumbleDiagnostics {
     uint64_t neutral_interleaved;
     uint64_t last_input_gap_us;
     uint64_t max_input_gap_us;
-    uint64_t burst_count; // Count of RX input gaps > 35 ms
+    uint64_t burst_count;
     float ci_ms;
     float effective_hz;
-    float polling_hz; // Rolling 1-second RX packet count (immune to burst spikes)
+    float polling_hz;
     uint32_t pace_us;
     uint16_t conn_latency;
     uint8_t last_packet_id;
@@ -140,7 +140,7 @@ typedef struct Sw2StickCal {
 } Sw2StickCal;
 
 typedef struct Sw2ControllerRegistration {
-    uint64_t device_key; // 48-bit BLE MAC or stable USB identity hash
+    uint64_t device_key;
     uint16_t vendor_id;
     uint16_t product_id;
     uint32_t kind;
@@ -170,10 +170,10 @@ typedef struct Sw2ControllerSnapshot {
     uint8_t charging;
     uint8_t has_rumble_handle;
     uint16_t battery_mv;
-    uint8_t player_hint; // 0..7 saved player slot, 0xFF if unassigned
+    uint8_t player_hint;
     uint8_t stick_junk_guarded;
 
-    // Normalized sticks in [-1.0, 1.0] (+Y = up)
+
     float left_stick_x;
     float left_stick_y;
     float right_stick_x;
@@ -183,11 +183,11 @@ typedef struct Sw2ControllerSnapshot {
     uint16_t raw_right_x;
     uint16_t raw_right_y;
 
-    // NSO GameCube analog triggers [0.0, 1.0]
+
     float left_trigger;
     float right_trigger;
 
-    // Raw 6-axis IMU (ICM-42670-P): accel in G, gyro in rev/s (matching yuzu/Eglantine BasicMotion)
+
     float accel_x;
     float accel_y;
     float accel_z;
@@ -196,14 +196,14 @@ typedef struct Sw2ControllerSnapshot {
     float gyro_z;
     uint64_t imu_delta_us;
 
-    // Raw 3-axis magnetometer (AK09919C, 0.15 uT/LSB) from Report 0x05 offsets 0x19..0x1E
+
     int16_t mag_raw_x;
     int16_t mag_raw_y;
     int16_t mag_raw_z;
     uint8_t mag_valid;
     uint8_t _mag_pad;
 
-    // Raw optical mouse fields (Report 0x05 offsets 0x10..0x17) retained in ABI for Phase 4
+
     int16_t mouse_x;
     int16_t mouse_y;
     int16_t mouse_dx;
@@ -214,7 +214,7 @@ typedef struct Sw2ControllerSnapshot {
     uint8_t mouse_present;
     uint8_t _mouse_pad[2];
 
-    // Live link telemetry (used by Phase 1 diagnostics & Phase 2 adaptive rumble cadence)
+
     float ci_ms;
     float polling_hz;
     uint16_t conn_latency;
@@ -225,7 +225,7 @@ typedef struct Sw2ControllerSnapshot {
     char name[SW2_MAX_NAME_LEN];
 } Sw2ControllerSnapshot;
 
-// Core Rust FFI (platform-agnostic)
+
 uint32_t sw2_bridge_abi_version(void);
 void sw2_bridge_set_storage_dir(const char* utf8_dir);
 
@@ -234,28 +234,28 @@ void sw2_bridge_unregister_device(uint32_t slot_index);
 void sw2_bridge_update_connection_params(uint32_t slot_index, float ci_ms, uint16_t conn_latency,
                                          uint8_t has_rumble_handle);
 
-// Ingests a raw report (report_id = 0x05 BLE/USB body without ID byte, 0x09 USB Pro 2 body,
-// or 0x0A GameCube body) into slot_index's lock-free SeqLock snapshot.
+
+
 bool sw2_bridge_ingest_report(uint32_t slot_index, uint8_t report_id, const uint8_t* data,
                               size_t len, uint64_t now_us);
 
-// Normalizes a USB Report 0x09 3-byte button field into canonical Report 0x05 button bitmask.
+
 uint32_t sw2_bridge_pro2_report09_buttons(uint8_t b0, uint8_t b1, uint8_t b2);
 
-// Configures per-slot radial deadzone percentage (clamped to 0.0..20.0).
+
 void sw2_bridge_set_deadzone(uint32_t slot_index, float deadzone_percent);
 void sw2_bridge_recenter_slot(uint32_t slot_index);
 
-// Lock-free snapshot reader. Returns true if slot is connected and snapshot is consistent.
+
 bool sw2_bridge_read_snapshot(uint32_t slot_index, Sw2ControllerSnapshot* out_snapshot);
 uint32_t sw2_bridge_active_slot_count(void);
 
-// Persistent MAC -> Player slot memory for instant startup auto-assignment.
+
 uint8_t sw2_bridge_get_player_hint(uint64_t device_key);
 void sw2_bridge_set_player_hint(uint64_t device_key, uint8_t player_slot);
 
-// Phase 2 HD Rumble 2 API (Clean-Slate 1:1 Port of Switch2Connect / Longshot / libjoy2)
-// Legacy Phase 1 alias retained for ABI compatibility (forwards to sw2_bridge_submit_vibration).
+
+
 bool sw2_bridge_submit_vibration_noop(uint32_t slot_index, uint32_t side, float low_amp,
                                       float low_freq, float high_amp, float high_freq,
                                       int32_t nx2_mode, uint64_t now_us);
@@ -264,32 +264,32 @@ bool sw2_bridge_submit_vibration(uint32_t slot_index, uint32_t side, float low_a
                                  float low_freq, float high_amp, float high_freq,
                                  int32_t nx2_mode, float user_gain, uint64_t now_us);
 
-// Suppresses background emulated_controller idle/zero writes while manual UI sweep tests run.
+
 void sw2_bridge_set_test_mode(bool active);
 
 bool sw2_bridge_submit_test_vibration(uint32_t slot_index, uint32_t side, float low_amp,
                                       float low_freq, float high_amp, float high_freq,
                                       int32_t nx2_mode, float user_gain, uint64_t now_us);
 
-// Stops all active slots cleanly with 3x explicit neutral stop frames.
+
 void sw2_bridge_stop_all_vibration(uint64_t now_us);
 
-// Non-mutating check: returns true if slot_index currently has active or pending stop frames.
-// Sets *out_is_priority to true for stop frames or first-edge active frames.
+
+
 bool sw2_bridge_has_rumble_work(uint32_t slot_index, bool* out_is_priority);
 
-// Builds the next wire packet for slot_index (17B JC2 BLE, 33B Pro2 BLE, 43B Pro2 USB).
-// Call ONLY when slot_index is ready to transmit (increments rolling 4-bit packet_id).
-// Returns 0 when idle (zero radio traffic), or packet byte length when a packet must be sent.
+
+
+
 size_t sw2_bridge_build_rumble_packet(uint32_t slot_index, uint64_t now_us, uint8_t* out_buf,
                                       size_t out_cap, bool* out_is_active, bool* out_is_neutral);
 
-// Computes fixed transport-safe per-side BLE pacing interval in microseconds (no 33 ms backoff):
-// - 8000 us on <= 9 ms single links (Longshot switch2.rs:1317)
-// - 12000 us per-side min interval on 15 ms links (Switch2Connect system_bt_pair_rumble.py:25)
+
+
+
 uint32_t sw2_bridge_recommended_ble_pace_us(uint32_t slot_index, uint64_t now_us);
 
-// Returns how many BLE Joy-Con 2 slots are currently connected (lock-free atomic count).
+
 uint32_t sw2_bridge_ble_joycon2_count(void);
 
 void sw2_bridge_set_rumble_uuid(uint32_t slot_index, const char* uuid_utf8);
@@ -302,7 +302,7 @@ bool sw2_bridge_get_rumble_diagnostics(uint32_t slot_index, Sw2RumbleDiagnostics
 void sw2_bridge_set_rumble_weak_boost(float weak_boost_0_to_1);
 float sw2_bridge_get_rumble_weak_boost(void);
 
-// Pure 40-bit encoder helpers exposed for C++ unit/stress verification.
+
 void sw2_bridge_encode_hd_rumble2_frame(float low_amp, float low_freq, float high_amp,
                                         float high_freq, int32_t nx2_mode, float headroom,
                                         uint8_t out_frame5[5]);

@@ -154,7 +154,7 @@ QString ToggleSwitch2JoyConJoinSplit(Core::HID::HIDCore& hid_core) {
         p1->Connect();
         p1->SaveCurrentConfig();
         p2->SaveCurrentConfig();
-        return QObject::tr("Joined: Player 1 set to Dual Joy-Con 2.");
+        return QObject::tr("Joy-Con 2 joined into one controller for Player 1.");
     }
 
     p1->SetNpadStyleIndex(Core::HID::NpadStyleIndex::JoyconLeft);
@@ -163,13 +163,13 @@ QString ToggleSwitch2JoyConJoinSplit(Core::HID::HIDCore& hid_core) {
     p2->Connect();
     p1->SaveCurrentConfig();
     p2->SaveCurrentConfig();
-    return QObject::tr("Split: Player 1 = Left Joy-Con 2, Player 2 = Right Joy-Con 2.");
+    return QObject::tr("Joy-Con 2 split: Left is Player 1, Right is Player 2.");
 }
 
 ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core_)
     : QDialog(parent), hid_core{hid_core_} {
-    setWindowTitle(tr("Switch 2 Advanced Tuning && Power"));
-    setMinimumSize(640, 560);
+    setWindowTitle(tr("Switch 2 Controller Settings"));
+    setMinimumSize(700, 600);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(12, 12, 12, 12);
@@ -179,11 +179,14 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     auto* content_layout = new QVBoxLayout(content);
     content_layout->setSpacing(10);
 
-    auto* power_group = new QGroupBox(tr("Power, Transport && Live Telemetry"));
+    auto* power_group = new QGroupBox(tr("Connection and Power"));
     auto* power_layout = new QVBoxLayout(power_group);
     auto* dev_btn_row = new QHBoxLayout;
-    auto* sleep_btn = new QPushButton(tr("Sleep Controllers Now"));
-    auto_connect_check = new QCheckBox(tr("Auto-Connect Saved Controllers on Launch"));
+    scan_btn_ = new QPushButton(tr("Find Controllers"));
+    scan_btn_->setToolTip(tr("Search for Switch 2 controllers in pairing mode."));
+    auto* sleep_btn = new QPushButton(tr("Put Controllers to Sleep"));
+    auto_connect_check = new QCheckBox(tr("Reconnect controllers when Eglantine starts"));
+    dev_btn_row->addWidget(scan_btn_);
     dev_btn_row->addWidget(sleep_btn);
     dev_btn_row->addWidget(auto_connect_check, 1);
     power_layout->addLayout(dev_btn_row);
@@ -191,33 +194,31 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     auto* power_backend_form = new QFormLayout;
 #ifdef _WIN32
     ble_backend_combo = new QComboBox;
-    ble_backend_combo->addItems({tr("Standard WinRT (No Driver)"),
-                                 tr("WinUSB Direct HCI (133 Hz Spare CSR8510 Dongle)")});
-    power_backend_form->addRow(tr("Windows BLE Backend:"), ble_backend_combo);
+    ble_backend_combo->addItems({tr("Standard (recommended)"),
+                                 tr("Dedicated USB Bluetooth adapter (advanced)")});
+    power_backend_form->addRow(tr("Windows Bluetooth method:"), ble_backend_combo);
 #endif
 
     auto* sleep_row = new QHBoxLayout;
-    sleep_on_exit_check = new QCheckBox(tr("Sleep Controllers on Exit / PC Sleep"));
+    sleep_on_exit_check = new QCheckBox(tr("Put controllers to sleep when Eglantine closes"));
     inactivity_sleep_combo = new QComboBox;
     inactivity_sleep_combo->addItems(
-        {tr("Off"), tr("5 min"), tr("10 min"), tr("15 min"), tr("30 min")});
+        {tr("Never"), tr("5 minutes"), tr("10 minutes"), tr("15 minutes"), tr("30 minutes")});
     sleep_row->addWidget(sleep_on_exit_check, 1);
-    sleep_row->addWidget(new QLabel(tr("Inactivity Sleep:")));
+    sleep_row->addWidget(new QLabel(tr("Sleep after inactivity:")));
     sleep_row->addWidget(inactivity_sleep_combo);
     power_backend_form->addRow(sleep_row);
     power_layout->addLayout(power_backend_form);
 
-    pair_status_label = new QLabel(tr("Ready"));
+    pair_status_label = new QLabel(tr("Controllers appear here when connected."));
     power_layout->addWidget(pair_status_label);
 
-    diag_status_label = new QLabel(tr("BLE Diagnostics: checking..."));
-    diag_status_label->setWordWrap(true);
-    power_layout->addWidget(diag_status_label);
+    diag_status_label = new QLabel;
+    diag_status_label->setVisible(false);
 
-    devices_table = new QTableWidget(0, 8);
+    devices_table = new QTableWidget(0, 4);
     devices_table->setHorizontalHeaderLabels(
-        {tr("Controller"), tr("Transport"), tr("Rate (Hz)"), tr("CI (ms)"),
-         tr("Avg/Worst Gap (ms)"), tr("Stalls/min"), tr("Battery"), tr("Mouse Surface")});
+        {tr("Controller"), tr("Connection"), tr("Battery"), tr("Status")});
     devices_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     devices_table->setSelectionMode(QAbstractItemView::NoSelection);
     devices_table->verticalHeader()->setVisible(false);
@@ -226,44 +227,48 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     power_layout->addWidget(devices_table);
     content_layout->addWidget(power_group);
 
-    auto* mouse_group = new QGroupBox(tr("Optical Mouse Advanced"));
+    auto* mouse_group = new QGroupBox(tr("Joy-Con 2 Mouse"));
     auto* mouse_form = new QFormLayout(mouse_group);
-    mouse_1000hz_check = new QCheckBox(tr("1000 Hz Optical Mouse Smoothing"));
+    mouse_1000hz_check = new QCheckBox(tr("Smooth mouse movement"));
     mouse_form->addRow(mouse_1000hz_check);
 
     mouse_stab_combo = new QComboBox;
-    mouse_stab_combo->addItems({tr("Raw"), tr("Stable"), tr("VStable")});
-    mouse_form->addRow(tr("Optical Stabilizer:"), mouse_stab_combo);
+    mouse_stab_combo->addItems({tr("Off (raw)"), tr("Balanced"), tr("Maximum smoothing")});
+    mouse_form->addRow(tr("Movement stabilizer:"), mouse_stab_combo);
 
-    mouse_form->addRow(tr("Lift-Off Threshold:"),
-                       MakeSliderRow(mouse_liftoff_slider, mouse_liftoff_spin, 100, 2500, {}));
+    mouse_liftoff_slider = nullptr;
+    mouse_liftoff_spin = nullptr;
+    auto* liftoff_row = MakeSliderRow(mouse_liftoff_slider, mouse_liftoff_spin, 100, 2500, {});
+    mouse_liftoff_slider->setToolTip(tr("How far you lift the Joy-Con before the pointer stops."));
+    mouse_form->addRow(tr("Lift-off distance:"), liftoff_row);
     content_layout->addWidget(mouse_group);
 
-    auto* gyro_group = new QGroupBox(tr("Gyro && Motion (9-Axis / 6-Axis && DJG)"));
+    auto* gyro_group = new QGroupBox(tr("Motion and Gyro"));
     auto* gyro_form = new QFormLayout(gyro_group);
     gyro_mode_combo = new QComboBox;
-    gyro_mode_combo->addItems({tr("6-Axis Only (ICM-42670-P)"),
-                               tr("9-Axis Assist (AK09919C Magnetometer)")});
-    gyro_form->addRow(tr("Gyro Mode:"), gyro_mode_combo);
+    gyro_mode_combo->addItems({tr("Standard gyro"), tr("Enhanced (uses compass, less drift)")});
+    gyro_form->addRow(tr("Gyro mode:"), gyro_mode_combo);
 
-    horizon_lock_check = new QCheckBox(tr("Horizon Lock (Roll Compensation)"));
+    horizon_lock_check = new QCheckBox(tr("Keep motion level horizontally"));
     gyro_form->addRow(horizon_lock_check);
-    gyro_form->addRow(tr("Soft Deadzone (0.1 deg/s steps):"),
+    gyro_form->addRow(tr("Ignore tiny motion:"),
                       MakeSliderRow(soft_dz_slider, soft_dz_spin, 0, 50, {}));
 
-    djg_enabled_check = new QCheckBox(tr("Enable Dual Joy-Con Gyro (DJG) Fusion"));
+    djg_enabled_check = new QCheckBox(tr("Combine both Joy-Con 2 motion sensors"));
     gyro_form->addRow(djg_enabled_check);
     djg_dom_combo = new QComboBox;
-    djg_dom_combo->addItems({tr("Left"), tr("Right"), tr("None (Additive)")});
-    gyro_form->addRow(tr("DJG Dominant Side:"), djg_dom_combo);
+    djg_dom_combo->addItems({tr("Left"), tr("Right"), tr("Equal")});
+    gyro_form->addRow(tr("Main Joy-Con:"), djg_dom_combo);
     djg_trigger_combo = new QComboBox;
     djg_trigger_combo->addItems(
-        {tr("Switch Dominant Side"), tr("Switch Gyro Side"), tr("Single Side Toggle")});
-    gyro_form->addRow(tr("DJG Trigger Action:"), djg_trigger_combo);
+        {tr("Change main Joy-Con"), tr("Switch motion source"), tr("Toggle one Joy-Con")});
+    gyro_form->addRow(tr("Shortcut button action:"), djg_trigger_combo);
 
     auto* cal_row = new QHBoxLayout;
-    auto* cal_gyro_btn = new QPushButton(tr("Calibrate Gyro (2 s Stationary)"));
-    auto* cal_mag_btn = new QPushButton(tr("Calibrate Magnetometer (Figure-8)"));
+    auto* cal_gyro_btn = new QPushButton(tr("Calibrate Gyro"));
+    cal_gyro_btn->setToolTip(tr("Hold the controller still for 2 seconds."));
+    auto* cal_mag_btn = new QPushButton(tr("Calibrate Compass"));
+    cal_mag_btn->setToolTip(tr("Move the controller in a figure-8 for 7 seconds."));
     cal_row->addWidget(cal_gyro_btn);
     cal_row->addWidget(cal_mag_btn);
     gyro_form->addRow(cal_row);
@@ -271,13 +276,12 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     gyro_form->addRow(cal_status_label);
     content_layout->addWidget(gyro_group);
 
-    auto* btn_group = new QGroupBox(tr("GL / GR / C Presets && Custom Chords"));
+    auto* btn_group = new QGroupBox(tr("GL, GR and C Buttons"));
     auto* btn_form = new QFormLayout(btn_group);
     btn_preset_combo = new QComboBox;
     btn_preset_combo->addItems(
-        {tr("Default Native"), tr("Shooter (GL=B, GR=R3, C=Sens Cycle)"),
-         tr("Action (GL=L, GR=R, C=DJG)"), tr("Mouse Hybrid (GL=L, GR=R, C=Right Overlay)")});
-    btn_form->addRow(tr("Quick Preset:"), btn_preset_combo);
+        {tr("Default"), tr("Shooter"), tr("Action"), tr("Mouse-focused")});
+    btn_form->addRow(tr("Preset:"), btn_preset_combo);
 
     gl_chord_combo = new QComboBox;
     gr_chord_combo = new QComboBox;
@@ -285,27 +289,28 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     PopulateChordCombo(gl_chord_combo);
     PopulateChordCombo(gr_chord_combo);
     PopulateChordCombo(c_chord_combo);
-    btn_form->addRow(tr("GL Custom Chord:"), gl_chord_combo);
-    btn_form->addRow(tr("GR Custom Chord:"), gr_chord_combo);
-    btn_form->addRow(tr("C Custom Chord:"), c_chord_combo);
+    btn_form->addRow(tr("Custom chord for GL:"), gl_chord_combo);
+    btn_form->addRow(tr("Custom chord for GR:"), gr_chord_combo);
+    btn_form->addRow(tr("Custom chord for C:"), c_chord_combo);
     content_layout->addWidget(btn_group);
 
-    auto* stick_rumble_group = new QGroupBox(tr("Sticks && Native HD Rumble 2"));
+    auto* stick_rumble_group = new QGroupBox(tr("Joysticks and Vibration"));
     auto* sr_layout = new QVBoxLayout(stick_rumble_group);
     auto* sr_form = new QFormLayout;
-    sr_form->addRow(tr("Stick Radial Deadzone:"),
+    sr_form->addRow(tr("Stick deadzone:"),
                     MakeSliderRow(stick_dz_slider, stick_dz_spin, 0, 20, QStringLiteral("%")));
     sr_form->addRow(
-        tr("HD Rumble 2 Weak Boost:"),
+        tr("Light vibration boost:"),
         MakeSliderRow(weak_boost_slider, weak_boost_spin, 0, 100, QStringLiteral("%")));
     sr_form->addRow(
-        tr("Joy-Con 2 HD Rumble 2 Strength:"),
+        tr("Joy-Con 2 vibration strength:"),
         MakeSliderRow(jc2_gain_slider, jc2_gain_spin, 0, 150, QStringLiteral("%")));
     sr_form->addRow(
-        tr("Pro Controller 2 HD Rumble 2 Strength:"),
+        tr("Pro Controller 2 vibration strength:"),
         MakeSliderRow(pro2_gain_slider, pro2_gain_spin, 0, 150, QStringLiteral("%")));
     sr_layout->addLayout(sr_form);
 
+    sr_layout->addWidget(new QLabel(tr("Test vibration:")));
     auto* rumble_test_row = new QHBoxLayout;
     auto add_test_btn = [&](const QString& label, int kind_val) {
         auto* btn = new QPushButton(label);
@@ -318,13 +323,13 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
 #endif
         rumble_test_row->addWidget(btn);
     };
-    add_test_btn(tr("5-Part Check"), 6);
-    add_test_btn(tr("Test Left"), 0);
-    add_test_btn(tr("Test Right"), 1);
-    add_test_btn(tr("Test Pro 2"), 2);
-    add_test_btn(tr("Test Both (Sync)"), 3);
-    add_test_btn(tr("Test 1-Up"), 4);
-    add_test_btn(tr("Test Coin"), 5);
+    add_test_btn(tr("Check All"), 6);
+    add_test_btn(tr("Left"), 0);
+    add_test_btn(tr("Right"), 1);
+    add_test_btn(tr("Pro Controller"), 2);
+    add_test_btn(tr("Both"), 3);
+    add_test_btn(tr("1-Up"), 4);
+    add_test_btn(tr("Coin"), 5);
     auto* stop_rumble_btn = new QPushButton(tr("Stop"));
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     connect(stop_rumble_btn, &QPushButton::clicked, this,
@@ -351,10 +356,21 @@ ConfigureSwitch2::ConfigureSwitch2(QWidget* parent, Core::HID::HIDCore& hid_core
     footer->addWidget(button_box);
     root->addLayout(footer);
 
+    connect(scan_btn_, &QPushButton::clicked, this, [this] {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        if (InputCommon::IsSwitch2Scanning()) {
+            InputCommon::StopSwitch2ActiveScan();
+        } else {
+            const int scan_mode = std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2);
+            InputCommon::TriggerSwitch2ActiveScan(scan_mode == 2 ? 0u : 45000u);
+        }
+        RefreshLiveDevices();
+#endif
+    });
     connect(sleep_btn, &QPushButton::clicked, this, [this] {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
         InputCommon::SleepSwitch2Controllers();
-        pair_status_label->setText(tr("Sent sleep command to connected Switch 2 controllers."));
+        pair_status_label->setText(tr("Put connected Switch 2 controllers to sleep."));
 #endif
     });
     connect(cal_gyro_btn, &QPushButton::clicked, this, [this] {
@@ -586,39 +602,27 @@ void ConfigureSwitch2::RefreshLiveDevices() {
         devices_table->setItem(
             i, 0,
             new QTableWidgetItem(
-                QStringLiteral("P%1 %2").arg(d.port + 1).arg(QString::fromStdString(d.name))));
-#ifdef __APPLE__
-        const QString ble_label = tr("CoreBluetooth");
-#elif defined(__linux__)
-        const QString ble_label = tr("BlueZ");
-#else
-        const QString ble_label = tr("BLE");
-#endif
-        const QString tr_str = (d.transport == SW2_TRANSPORT_USB)              ? tr("USB")
-                               : (d.transport == SW2_TRANSPORT_BLE_WINUSB_HCI) ? tr("WinUSB HCI")
-                                                                               : ble_label;
-        devices_table->setItem(i, 1, new QTableWidgetItem(tr_str));
-        devices_table->setItem(i, 2,
-                               new QTableWidgetItem(QString::number(d.polling_hz, 'f', 1)));
-        devices_table->setItem(i, 3, new QTableWidgetItem(QString::number(d.ci_ms, 'f', 2)));
+                QStringLiteral("Player %1 - %2").arg(d.port + 1).arg(QString::fromStdString(d.name))));
+        const QString transport = (d.transport == SW2_TRANSPORT_USB)                ? tr("USB")
+                                  : (d.transport == SW2_TRANSPORT_BLE_WINUSB_HCI) ? tr("Bluetooth (USB adapter)")
+                                                                                  : tr("Bluetooth");
+        devices_table->setItem(i, 1, new QTableWidgetItem(transport));
         devices_table->setItem(
-            i, 4,
-            new QTableWidgetItem(QStringLiteral("%1 / %2")
-                                     .arg(d.avg_gap_ms, 0, 'f', 1)
-                                     .arg(d.worst_gap_ms, 0, 'f', 0)));
-        devices_table->setItem(i, 5, new QTableWidgetItem(QString::number(d.stalls_per_min)));
-        devices_table->setItem(
-            i, 6,
+            i, 2,
             new QTableWidgetItem(QStringLiteral("%1%%2")
                                      .arg(d.battery_percent)
-                                     .arg(d.charging ? tr(" (Chg)") : QString{})));
+                                     .arg(d.charging ? tr(" (charging)") : QString{})));
         const bool is_jc2 =
             (d.kind == SW2_KIND_JOYCON2_LEFT || d.kind == SW2_KIND_JOYCON2_RIGHT);
         devices_table->setItem(
-            i, 7,
-            new QTableWidgetItem(is_jc2 ? (d.on_surface ? tr("On Surface") : tr("Lifted"))
-                                        : tr("N/A")));
+            i, 3,
+            new QTableWidgetItem(is_jc2 ? (d.on_surface ? tr("On surface") : tr("Lifted"))
+                                        : tr("Ready")));
     }
+    scan_btn_->setText(InputCommon::IsSwitch2Scanning() ? tr("Stop Searching")
+                                                        : tr("Find Controllers"));
+    pair_status_label->setToolTip(
+        QString::fromStdString(InputCommon::GetSwitch2DiagnosticsText()));
     diag_status_label->setText(
         tr("BLE Diagnostics: %1")
             .arg(QString::fromStdString(InputCommon::GetSwitch2DiagnosticsText())));

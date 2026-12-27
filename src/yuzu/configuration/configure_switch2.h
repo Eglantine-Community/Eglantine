@@ -9,6 +9,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QPushButton;
 class QSlider;
 class QSpinBox;
 class QTableWidget;
@@ -41,6 +42,7 @@ private:
     Core::HID::HIDCore& hid_core;
     QTimer* refresh_timer{};
 
+    QPushButton* scan_btn_{};
     QCheckBox* auto_connect_check{};
     QComboBox* ble_backend_combo{};
     QCheckBox* sleep_on_exit_check{};

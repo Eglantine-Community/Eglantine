@@ -4,6 +4,12 @@ Read and follow the AI policy found in `docs/policies/AI.mdx`, and the coding po
 
 When the user asks, you may create local commits, open pull requests, or file issues on their behalf. Follow the [AI policy](docs/policies/AI.mdx) and use the [default PR template](.github/PULL_REQUEST_TEMPLATE.md) for pull requests. Push commits only when the user explicitly authorizes it.
 
+## Fix what the checks find
+
+- Before you say you are done with a code change, its errors and warnings must be fixed. In Claude Code the [agent guard](docs/developer/agent-guard.mdx) hands them to you; every other agent runs `python3 -I tools/agent-guard.py check` itself.
+- Fix findings in your own change at the cause, without asking the user. Do not silence them with pragmas, casts, baselines or allowlists, and never use `--no-verify`.
+- Only tell the user about a finding when it is not yours, or when you could not fix it.
+
 ## Issue ownership
 
 - Before working on a tracked issue, read the description of its GitHub Project for project-specific instructions. Those instructions apply alongside this file.
@@ -62,7 +68,8 @@ user-visible or developer-facing behavior, settings, defaults, commands, paths,
 environment variables, or workflows, update the matching page under `docs/` in
 the same commit. If no page exists, add one and link it from `docs/index.mdx`
 and the relevant user or developer index. Verify claims against the current
-source and check links in the pages you change. All documentation content
+source and run `python3 -I tools/knowledge.py check`, which finds paths, links, test
+tags and switches that no longer exist. All documentation content
 lives under `docs/`. The site rebuild runs through
 `.github/workflows/docs-dispatch.yml` when documentation changes reach
 `nx2` or `nx2-experimental`.
@@ -72,7 +79,7 @@ lives under `docs/`. The site rebuild runs through
 - Build: `ninja -C build -j$(nproc) yuzu eden-cli tests` (`bin/eglantine` is the Qt app, `bin/eden-cli` the SDL one used for unattended runs). All unit tests: `python3 -I tools/run-tests.py` (four parallel parts). Lowering tests: `./build/bin/tests "[ampere]"`.
 - Skills under `.claude/skills/`: `nx2-shader-triage` (rejected native shaders, lowering, visual bugs) and `nx2-lab-automation` (booting a game hidden, scripted keys, frame capture with `tools/nx2/lab_ctl.py`).
 - Bound every unattended emulator run (`lab_ctl.py launch --max-seconds`, then `lab_ctl.py stop`): a forgotten hidden instance holds the user's GPU.
-- Live debug server (Qt setting **Start Debug Session Automatically** / `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545`, adapter `tools/nx2/debug_mcp.py`): status, screenshots, log tail, frame captures, shader rejects, guest memory reads and input on a running game, without a relaunch. The Qt setting starts the server at game boot; check the port/log before saying it is unavailable. See `docs/nx2/debug-mcp.md`. Prefer a live experiment or live switch over asking the user for a restart or new build; do not propose a relaunch when a live switch can test the hypothesis. Restore every hash, skip and switch you change, and never start or stop an emulator the user launched.
+- Live debug server (Qt setting **Start Debug Session Automatically** / `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545`, adapter `tools/nx2/debug_mcp.py`): status, screenshots, log tail, frame captures, shader rejects, guest memory reads and input on a running game, without a relaunch. The Qt setting starts the server at game boot; check the port/log before saying it is unavailable. See `docs/nx2/debug-mcp.mdx`. Prefer a live experiment or live switch over asking the user for a restart or new build; do not propose a relaunch when a live switch can test the hypothesis. Restore every hash, skip and switch you change, and never start or stop an emulator the user launched.
 
 ## Shader catalogue
 

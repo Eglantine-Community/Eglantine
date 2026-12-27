@@ -49,7 +49,7 @@ The toolchain phase implements the decisions in
 - CMake requires the Clang family, sets C++26 with extensions off and rejects
   GCC, MSVC `cl.exe`, MinGW and MSYS2 at configure time.
 - Root CMake is split into `Options`, `ClangCompiler` and `Dependencies`
-  modules; the copied `externals/cmake-modules` have moved into
+  modules; the copied external CMake modules have moved into
   `CMakeModules` with comments removed.
 - `cpmfile.json` removes the MinGW-only FFmpeg artifact, keeps the remaining
   prebuilt OpenSSL/SDL3/sirit/FFmpeg CI entries as explicit platform overrides

@@ -1993,6 +1993,32 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
 
 }
 
+std::string ServiceNameOfHandle(Core::System& system, u32 handle) {
+    auto* process = system.ApplicationProcess();
+    if (process == nullptr) {
+        return "unknown";
+    }
+    Kernel::KScopedAutoObject object =
+        process->GetHandleTable().GetObjectWithoutPseudoHandle(system.Kernel(), handle);
+    if (object.IsNull()) {
+        return "unknown";
+    }
+    const auto* client = object->DynamicCast<Kernel::KClientSession*>();
+    const auto* session = client != nullptr ? client->GetParent() : nullptr;
+    if (session == nullptr) {
+        return "unknown";
+    }
+    if (const auto manager =
+            system.Kernel().FindSessionRequestManager(&session->GetServerSession());
+        manager && manager->HasSessionHandler()) {
+        if (const char* name = manager->SessionHandler().HandlerName(); name != nullptr) {
+            return name;
+        }
+    }
+    const std::string port = ResolvePortName(system, session->GetParent());
+    return port.empty() ? "unknown" : port;
+}
+
 Result Save(Core::System& system, Archive& ar) {
     auto* process = system.ApplicationProcess();
     if (process == nullptr) {

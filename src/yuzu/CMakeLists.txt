@@ -21,6 +21,10 @@ add_executable(yuzu
     about_dialog.cpp
     about_dialog.h
     aboutdialog.ui
+    crash_report.cpp
+    crash_report.h
+    crash_report_dialog.cpp
+    crash_report_dialog.h
     applets/qt_amiibo_settings.cpp
     applets/qt_amiibo_settings.h
     applets/qt_amiibo_settings.ui
@@ -103,6 +107,8 @@ add_executable(yuzu
     qml/ConfigureSystem.qml
     qml/ConfigureUi.qml
     qml/ConfigureWeb.qml
+    qml/CrashReportDialog.qml
+    qml/SentReportsDialog.qml
     qml/ConsoleInputBar.qml
     qml/TitleBar.qml
     qml/QuickStart.qml
@@ -606,7 +612,7 @@ if (YUZU_QT_UI_TESTS)
     )
     target_link_libraries(titlebar-ui-tests PRIVATE
         common frontend_common qt_common input_common
-        Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
+        Qt6::GuiPrivate Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickWidgets Qt6::QuickControls2 Qt6::Test)
     if (UNIX AND NOT APPLE)
         target_link_libraries(titlebar-ui-tests PRIVATE Qt6::DBus)
     endif()
@@ -649,5 +655,13 @@ if (YUZU_QT_UI_TESTS)
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+    endif()
+endif()
+
+if (NOT QT6_IS_SHARED_LIBS_BUILD)
+    qt6_import_qml_plugins(yuzu)
+    if (YUZU_QT_UI_TESTS)
+        qt6_import_qml_plugins(titlebar-ui-tests)
+        qt6_import_qml_plugins(qml-tab-ui-tests)
     endif()
 endif()

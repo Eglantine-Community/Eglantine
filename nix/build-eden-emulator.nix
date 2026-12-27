@@ -189,9 +189,12 @@ let
     src:
     let
       patchRoot = patchRootOf src;
+      manifest = manifestOf src;
+      localTzdb = "${src}/externals/nx_tzdb/${manifest.tzdb.version}.tar.gz";
+      excluded = skipDeps ++ lib.optional (builtins.pathExists localTzdb) "tzdb";
     in
     lib.mapAttrs (name: entry: mkDep patchRoot name entry) (
-      lib.removeAttrs (fetchable (manifestOf src)) skipDeps
+      lib.removeAttrs (fetchable manifest) excluded
     );
 
   customDirFlags =

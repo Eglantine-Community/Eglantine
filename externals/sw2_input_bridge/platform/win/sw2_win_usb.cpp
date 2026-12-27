@@ -47,7 +47,7 @@ uint64_t SteadyNowUs() noexcept {
 }
 
 uint64_t HashDevicePathKey(uint16_t pid, const std::string& serial_or_path) noexcept {
-    // High bit distinguishes USB keys from 48-bit BLE MAC keys when serial is unavailable
+
     uint64_t h = 0x5553420000000000ULL | (static_cast<uint64_t>(pid) << 32);
     uint32_t fnv = 2166136261u;
     for (unsigned char c : serial_or_path) {
@@ -57,7 +57,7 @@ uint64_t HashDevicePathKey(uint16_t pid, const std::string& serial_or_path) noex
     return h | static_cast<uint64_t>(fnv);
 }
 
-// HidHide application visibility helper (_refs/fritchii_v65/drivers/switch2_driver.cpp:190-280)
+
 uint32_t HidHideCtl(uint32_t function_code) noexcept {
     return (32769u << 16) | (0x0001u << 14) | (function_code << 2);
 }
@@ -142,9 +142,9 @@ void EnsureHidHideVisibility() {
     CloseHandle(hh);
 }
 
-// Verified Switch 2 USB Interface 1 bulk OUT init sequence:
-// - _refs/fritchii_v65/drivers/switch2_driver.cpp:173-187
-// - _refs/procon2-mac/Sources/procon2/ProCon2.swift:34-59
+
+
+
 std::vector<std::vector<uint8_t>> BuildUsbStartupCommands() {
     return {
         {0x03, 0x91, 0x00, 0x0D, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
@@ -308,7 +308,7 @@ struct UsbDeviceWorker {
     std::jthread rumble_thread;
 };
 
-} // namespace
+}
 
 struct WinUsbTransport::Impl {
     std::atomic<bool> running{false};
@@ -347,7 +347,7 @@ struct WinUsbTransport::Impl {
             reg.kind = (worker->info.pid == SW2_PID_NSO_GAMECUBE) ? SW2_KIND_NSO_GAMECUBE
                                                                   : SW2_KIND_PRO_CONTROLLER2;
             reg.transport = SW2_TRANSPORT_USB;
-            reg.ci_ms = 2.0f; // 500 Hz nominal wired USB polling
+            reg.ci_ms = 2.0f;
             reg.conn_latency = 0;
             reg.has_rumble_handle = 1;
             std::snprintf(reg.serial, sizeof(reg.serial), "%s", worker->info.serial.c_str());
@@ -364,7 +364,7 @@ struct WinUsbTransport::Impl {
             const uint32_t sidx = static_cast<uint32_t>(worker->slot_index);
             sw2_bridge_set_rumble_uuid(sidx, "USB-HID-0x02");
 
-            // Dedicated 5 ms (200 Hz) USB Pro Controller 2 Report 0x02 HD Rumble 2 writer thread
+
             if (worker->info.pid == SW2_PID_PRO_CONTROLLER2) {
                 worker->rumble_wake_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
                 if (sidx < SW2_MAX_SLOTS && worker->rumble_wake_event) {
@@ -394,7 +394,7 @@ struct WinUsbTransport::Impl {
                                 WaitForSingleObject(worker->rumble_wake_event, 50);
                             } else if (hr_timer) {
                                 LARGE_INTEGER due{};
-                                due.QuadPart = -50'000LL; // 5 ms high-res wait
+                                due.QuadPart = -50'000LL;
                                 SetWaitableTimer(hr_timer, &due, 0, nullptr, nullptr, FALSE);
                                 WaitForSingleObject(hr_timer, INFINITE);
                             }
@@ -423,10 +423,10 @@ struct WinUsbTransport::Impl {
                         const uint64_t write_us = SteadyNowUs() - t0;
                         sw2_bridge_record_rumble_tx(sidx, wok != FALSE, write_us, pkt.data(),
                                                     pkt_len, is_neutral);
-                        // High-resolution 5 ms (200 Hz) USB streaming pace (NO coarse Sleep()!)
+
                         if (hr_timer) {
                             LARGE_INTEGER due{};
-                            due.QuadPart = -50'000LL; // 5.0 ms in 100 ns units
+                            due.QuadPart = -50'000LL;
                             SetWaitableTimer(hr_timer, &due, 0, nullptr, nullptr, FALSE);
                             WaitForSingleObject(hr_timer, INFINITE);
                         }
@@ -596,6 +596,6 @@ void WinUsbTransport::WakeAllRumble() {
     }
 }
 
-} // namespace Sw2Bridge::Win
+}
 
-#endif // _WIN32
+#endif

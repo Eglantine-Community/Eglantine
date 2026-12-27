@@ -10,24 +10,24 @@ Eglantine includes a built-in native driver (`switch2_native`) for Nintendo Swit
 
 ## Opening Switch 2 Settings
 
-Everyday Switch 2 controls live directly in **Emulation > Configure > Controls** (live device status, **Scanner: Idle (Radio Free)** / **Scanner: Active** badge, **Scan / Add Controller** / **Stop Scanning**, **Join / Split Pair**, Joy-Con 2 Mouse On/Off, **Active Mouse Hand / Override**, **Mouse Sensitivity**, and **GL / GR / C Quick Remap**). Deep tuning and power settings live under **Configure > Controls > Advanced** (**Switch 2 BLE Scanner Mode** + **Switch 2 Advanced Tuning & Power > Configure**). Per-game overrides for Joy-Con 2 mouse and GL/GR/C buttons are available under **Properties > Input**. All settings apply live in-game without restarting and are saved to `qt-config.ini`.
+Switch 2 controls live under **Emulation > Configure > Controls > Advanced > Switch 2 Controllers**. The card shows connected controllers, **Find Controllers** / **Stop Searching**, **Join / Split Joy-Con**, Joy-Con 2 mouse options and mouse sensitivity. **Open Settings...** contains the remaining connection, motion, vibration and GL/GR/C settings, while **Show advanced settings** reveals the tuning options in the card. Per-game overrides for Joy-Con 2 mouse and GL/GR/C buttons are available under **Properties > Input**. All settings apply live in-game without restarting and are saved to `qt-config.ini`.
 
 ### BLE Scanner Auto-Stop, Pairing & Live Pairing Help
 
-- **? Pairing Help (Interactive Newcomer Guide)**: A non-blocking, collapsible checklist tucked right beside **Scan / Add Controller** in **Configure > Controls** (hidden by default; zero popups). Click **? Pairing Help** to expand live step-by-step checkmarks (OS Bluetooth check, active scan countdown + inline **Start Scan** button, **Joy-Con 2 (L)** / **Joy-Con 2 (R)** / **Pro Controller 2** live connection ticks, **Scanner stopped automatically (Radio Free)**, and automatic troubleshooting hints if Bluetooth is off, a stale OS pairing is detected, or a scan times out). Click **? Pairing Help** again or **×** to fold it away.
+- **Find Controllers**: Starts a manual search from the **Switch 2 Controllers** card in **Configure > Controls > Advanced** (or from **Open Settings...**). Connected controllers and search progress appear in the card.
 - **Auto-Stop After Connect (Recommended, Default)**: On launch, BLE scanning stops automatically as soon as your Joy-Con 2 pair or Pro Controller 2 connects (or after a 25-second startup window), freeing 100% of 2.4 GHz radio airtime for HD Rumble 2 and optical mouse tracking. Stopping the scanner never disconnects active controllers.
 - **Drop Recovery**: If one half of an active Joy-Con 2 pair or a connected Pro Controller 2 drops unexpectedly, scanning reopens automatically for up to 30 seconds until it reconnects, then stops again. Intentional sleep does not reopen scanning.
 - **Scan / Add Controller (Stop Scanning)**: Opens a 30-second manual scan window anytime so you can add a second Joy-Con 2 pair or a Pro Controller 2 on demand without disrupting active controllers.
 - **Always Scan (Hot-Join)**: Optional continuous background scanning available in **Configure > Controls > Advanced > Switch 2 BLE Scanner Mode**.
 - **Auto-Connect Saved Controllers on Launch**: Automatically reconnects previously paired controllers into their saved player slots when Eglantine starts.
 - **Join / Split Pair**: Switches live between Player 1 Dual Joy-Con 2 and split Player 1 (Left) + Player 2 (Right). A configurable hotkey (**Toggle Switch 2 Joy-Con Join/Split**, default `Ctrl+J`) is available under **Configure > Hotkeys**.
-- **Rumble Diagnostics**: Includes **5-Part Check**, **Test Left**, **Test Right**, **Test Pro 2**, **Test Both (Sync)**, **Test 1-Up**, and **Test Coin** under **Controls > Advanced > Switch 2 Advanced Tuning & Power**.
+- **Rumble Diagnostics**: Includes **Check All**, **Left**, **Right**, **Pro Controller**, **Both**, **1-Up**, and **Coin** under **Controls > Advanced > Switch 2 Controllers > Open Settings...**.
 
 ### Joy-Con 2 Optical Mouse Mode & Built-In PC Mouse Emulation
 
 Physical Joy-Con 2 optical sensors feed directly into Eglantine's guest Switch 2 `Nmouse` / `Jcms` mouse subsystem without moving the host OS desktop cursor. Users without physical Joy-Con 2 hardware (or playing with DualSense, Xbox, Pro 1, or Keyboard in **Dual Joycons (Joy-Con 2 Pair)** mode) can also use their regular PC mouse directly as a virtual Joy-Con 2 mouse.
 
-- **Joy-Con 2 Mouse Input Source** (live in **Configure > Controls**):
+- **Mouse input** (live in **Configure > Controls > Advanced > Switch 2 Controllers**):
   - **Auto (Joy-Con 2 / PC Mouse)** *(Default)*: Physical Joy-Con 2 optical sensors own the stream whenever placed on a surface; otherwise, relative PC mouse movement inside the focused game window feeds `Nmouse` / `Jcms` automatically.
   - **Physical Joy-Con 2 Only**: Uses physical Joy-Con 2 optical sensors exclusively.
   - **PC Mouse Only**: Always drives guest Joy-Con 2 mouse input from your PC mouse (completely independent of legacy **Mouse Panning** and **USB Mouse** toggles).
@@ -35,7 +35,7 @@ Physical Joy-Con 2 optical sensors feed directly into Eglantine's guest Switch 2
 - **Map PC Mouse Clicks to R/ZR (or L/ZL)** (in **Controls > Advanced**, default ON): Maps Left/Right PC mouse clicks to Joy-Con 2 shoulder buttons (`R`/`ZR`, or `L`/`ZL` when **Force Left Joy-Con 2** is selected) only while the game window is focused and PC mouse emulation is active.
 - **Quick Toggle Hotkey**: Press `F9` (**Toggle Switch 2 PC Mouse Mode**, configurable under **Configure > Hotkeys**) to pause or resume PC mouse emulation mid-game without leaving fullscreen.
 
-- **Active Mouse Hand / Override** (live in **Configure > Controls** and per-game **Properties > Input**):
+- **Mouse hand** (live in **Configure > Controls > Advanced > Switch 2 Controllers** and per-game **Properties > Input**):
   - **Auto (Dual / Surface Detect)**: Default real Switch 2 behavior — both Left and Right Joy-Con 2 sensors report natively when placed on a surface (`surface < Lift-Off Threshold`).
   - **Force Right Joy-Con 2**: Routes the Right Joy-Con 2 optical sensor as the primary active mouse (including games that only read mouse slot 0) and suppresses Left optical noise.
   - **Force Left Joy-Con 2**: Routes the Left Joy-Con 2 optical sensor as the primary active mouse (ideal for left-handed play or single-cursor games) and suppresses Right optical noise.

@@ -21,6 +21,8 @@ namespace Core::HID {
 class HIDCore;
 }
 
+class QTimer;
+
 class ConfigureInputAdvanced : public ConfigurationShared::QmlTab {
     Q_OBJECT
 
@@ -30,6 +32,9 @@ class ConfigureInputAdvanced : public ConfigurationShared::QmlTab {
     Q_PROPERTY(bool isWindows READ isWindows CONSTANT)
     Q_PROPERTY(bool sw2Available READ sw2Available CONSTANT)
     Q_PROPERTY(QVariantMap sw2Settings READ sw2Settings NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(QString sw2StatusText READ sw2StatusText NOTIFY sw2StateChanged)
+    Q_PROPERTY(QString sw2ScannerBadge READ sw2ScannerBadge NOTIFY sw2StateChanged)
+    Q_PROPERTY(bool sw2Scanning READ sw2Scanning NOTIFY sw2StateChanged)
 
 public:
     explicit ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QWidget* parent = nullptr);
@@ -49,6 +54,15 @@ public:
     [[nodiscard]] QVariantMap sw2Settings() const {
         return sw2_settings_;
     }
+    [[nodiscard]] QString sw2StatusText() const {
+        return sw2_status_text_;
+    }
+    [[nodiscard]] QString sw2ScannerBadge() const {
+        return sw2_scanner_badge_;
+    }
+    [[nodiscard]] bool sw2Scanning() const {
+        return sw2_scanning_;
+    }
 
     Q_INVOKABLE void chooseColor(int player_index, int button_index);
     Q_INVOKABLE void setOption(const QString& key, bool value);
@@ -60,6 +74,8 @@ public:
     Q_INVOKABLE void openRingControllerDialog();
     Q_INVOKABLE void openCameraDialog();
     Q_INVOKABLE void openSwitch2ConfigDialog();
+    Q_INVOKABLE void toggleSw2Scan();
+    Q_INVOKABLE void toggleSw2JoinSplit();
 
 signals:
     void CallDebugControllerDialog();
@@ -71,13 +87,19 @@ signals:
     void playerColorsChanged();
     void optionsChanged();
     void sw2SettingsChanged();
+    void sw2StateChanged();
 
 private:
     void LoadConfiguration();
+    void RefreshSwitch2Status();
 
     std::array<std::array<QColor, 4>, 8> controllers_colors;
     QVariantMap options_;
     QVariantMap sw2_settings_;
+    QString sw2_status_text_;
+    QString sw2_scanner_badge_;
+    bool sw2_scanning_ = false;
+    QTimer* sw2_status_timer_ = nullptr;
 
     Core::HID::HIDCore& hid_core;
 };

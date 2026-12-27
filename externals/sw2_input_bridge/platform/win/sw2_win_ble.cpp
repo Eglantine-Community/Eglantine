@@ -61,32 +61,32 @@ namespace abi_bt = ABI::Windows::Devices::Bluetooth;
 namespace abi_adv = ABI::Windows::Devices::Bluetooth::Advertisement;
 namespace abi_gatt = ABI::Windows::Devices::Bluetooth::GenericAttributeProfile;
 
-// Verified SPI addresses & feature flags:
-// - _refs/fritchii_v65/drivers/switch2_ble_winrt.cpp:71-78
-// - _refs/Switch2Connect/src/controller.py:2585-2597,2711
-constexpr uint16_t kNintendoBleManufacturerId = SW2_NINTENDO_BLE_COMPANY_ID; // 0x0553
+
+
+
+constexpr uint16_t kNintendoBleManufacturerId = SW2_NINTENDO_BLE_COMPANY_ID;
 constexpr uint32_t kAddrControllerInfo = 0x00013000;
 constexpr uint32_t kAddrUserCal1 = 0x001FC042;
 constexpr uint32_t kAddrFactoryCal1 = 0x000130A8;
 constexpr uint32_t kAddrUserCal2 = 0x001FC062;
 constexpr uint32_t kAddrFactoryCal2 = 0x000130E8;
 
-// Console feature mask (0x01|0x02|0x04|0x20|0x80 = 0xA7: buttons, sticks, IMU, battery, mag)
-// without phantom ZL/ZR bits (_refs/working_recomp/dkb-pc-recomp/runtime/switch2_proto.h:47).
+
+
 constexpr uint8_t kS2Pro2Features = 0xA7u;
 constexpr uint8_t kS2JoyCon2Features = 0xB7u;
 constexpr uint8_t kS2GameCubeFeatures = 0x27u;
 
-// Verified Switch 2 BLE GATT UUIDs:
-// - _refs/working_recomp/dkb-pc-recomp/runtime/switch2_proto.h:34-41,252-254
-// - _refs/fritchii_v65/drivers/switch2_ble_winrt.cpp:80-94
-// - _refs/libjoy2/crates/joy2-protocol/src/uuid.rs:6-68
+
+
+
+
 constexpr GUID kSw2ServiceUuid = {
     0xab7de9be, 0x89fe, 0x49ad, {0x82, 0x8f, 0x11, 0x8f, 0x09, 0xdf, 0x7f, 0xd0}};
 constexpr GUID kInputReportUuid = {
     0xab7de9be, 0x89fe, 0x49ad, {0x82, 0x8f, 0x11, 0x8f, 0x09, 0xdf, 0x7f, 0xd2}};
-// Vendor report-rate descriptor on Input characteristic (write {0x85, 0x00} before Notify):
-// _refs/working_recomp/dkb-pc-recomp/runtime/switch2_proto.h:38-39, switch2_win.c:340-379
+
+
 constexpr GUID kRateDescriptorUuid = {
     0x679d5510, 0x5a24, 0x4dee, {0x95, 0x57, 0x95, 0xdf, 0x80, 0x48, 0x6e, 0xcb}};
 constexpr GUID kVibrationPro2Uuid = {
@@ -358,9 +358,9 @@ bool WriteCccdNotify(abi_gatt::IGattCharacteristic* ch) {
            st == abi_gatt::GattCommunicationStatus_Success;
 }
 
-// Writes Switch 2 vendor report-rate descriptor (679D5510-5A24-4DEE-9557-95DF80486ECB = {0x85, 0x00})
-// on the Input characteristic before subscribing, moving Joy-Con 2 off its idle report cadence
-// (_refs/working_recomp/dkb-pc-recomp/runtime/switch2_win.c:340-379, switch2_proto.h:35-39).
+
+
+
 void WriteRateDescriptor(abi_gatt::IGattCharacteristic* input_ch) {
     if (!input_ch) {
         return;
@@ -405,7 +405,7 @@ void WriteRateDescriptor(abi_gatt::IGattCharacteristic* input_ch) {
     }
 }
 
-// Verified SPI stick calibration unpacking (_refs/fritchii_v65/drivers/switch2_ble_winrt.cpp:282-312)
+
 bool DecodeCalBytes(const std::vector<uint8_t>& raw, Sw2StickCal& out) {
     if (raw.size() < 9) {
         return false;
@@ -453,9 +453,9 @@ struct CandidateTarget {
     std::string device_id;
 };
 
-// Single shared wake event for the deterministic 15 ms BLE rumble coordinator
-// (1:1 port of _refs/working_recomp/dkb-pc-recomp/runtime/switch2_win.c:310-318,653-656
-//  and _refs/working_recomp/Longshot/builder/crates/build-core/src/switch2/ble.rs:534-540).
+
+
+
 std::atomic<HANDLE> g_ble_coordinator_wake_event{nullptr};
 
 const char* RumbleUuidStringForKind(uint32_t kind) noexcept {
@@ -541,9 +541,9 @@ ComPtr<abi_wss::IBuffer> MakeBufferWithFactory(abi_wss::IBufferFactory* factory,
     return buf;
 }
 
-// Fire-and-forget WinRT WriteWithoutResponse matching dkb-pc-recomp/runtime/switch2_win.c:310-318
-// and Longshot/builder/crates/build-core/src/switch2/ble.rs:534-540 verbatim:
-// NO GattWriteResult*, NO put_Completed callback, NO write_in_flight wait!
+
+
+
 bool WriteFireAndForget(abi_gatt::IGattCharacteristic* ch, abi_wss::IBufferFactory* factory,
                         const uint8_t* data, size_t len, uint64_t* out_elapsed_us = nullptr) {
     if (!ch || !factory || !data || len == 0) {
@@ -560,7 +560,7 @@ bool WriteFireAndForget(abi_gatt::IGattCharacteristic* ch, abi_wss::IBufferFacto
     if (out_elapsed_us) {
         *out_elapsed_us = SteadyNowUs() - t0;
     }
-    // Immediately release `op` — WriteWithoutResponse requires zero completion wait!
+
     return SUCCEEDED(hr);
 }
 
@@ -583,7 +583,7 @@ struct BleDeviceSession {
     ComPtr<abi_gatt::IGattCharacteristic> cmd_write_char;
     ComPtr<abi_gatt::IGattCharacteristic> cmd_resp_char;
 
-    // 1-second player LED keepalive timestamp (dkb-pc-recomp/runtime/switch2.c:9-10,296,432)
+
     uint64_t next_led_keepalive_us{0};
     uint64_t last_host_tx_us{0};
     uint8_t led_pattern{0x01};
@@ -605,8 +605,8 @@ struct BleDeviceSession {
         if (!cmd_write_char) {
             return false;
         }
-        // 8-byte Switch 2 BLE command header: [cmd, 0x91, 0x01, sub, 0x00, len, 0x00, 0x00]
-        // (_refs/switch2_controller_research/commands.md:12-23)
+
+
         std::vector<uint8_t> pkt(8 + payload.size(), 0);
         pkt[0] = cmd;
         pkt[1] = 0x91u;
@@ -674,9 +674,9 @@ struct BleDeviceSession {
         }
         const uint32_t sidx = static_cast<uint32_t>(slot_index);
         sw2_bridge_set_rumble_uuid(sidx, RumbleUuidStringForKind(kind));
-        // Index LED pattern by assigned Player port (0 -> 0x01 = 1 LED for BOTH L & R of Player 1),
-        // matching dkb-pc-recomp/runtime/switch2.c:296 (`s2_led_pattern[s->pad->index & 7]`) —
-        // NEVER by raw bridge slot_index!
+
+
+
         led_pattern = DesiredLedPattern();
         const uint64_t now_us = SteadyNowUs();
         last_host_tx_us = now_us;
@@ -728,7 +728,7 @@ struct BleDeviceSession {
     }
 };
 
-} // namespace
+}
 
 struct WinBleTransport::Impl {
     std::atomic<bool> running{false};
@@ -759,9 +759,9 @@ struct WinBleTransport::Impl {
     std::jthread rumble_coordinator_thread;
     std::jthread worker_thread;
 
-    // Deterministic single-thread 15 ms BLE rumble + 1 s LED keepalive loop
-    // (1:1 port of _refs/working_recomp/dkb-pc-recomp/runtime/switch2_win.c:310-318,653-656
-    //  and _refs/working_recomp/dkb-pc-recomp/runtime/switch2.c:425-434).
+
+
+
     void RumbleCoordinatorLoop(std::stop_token st) {
         const HRESULT mta_hr = RoInitialize(RO_INIT_MULTITHREADED);
         ComPtr<abi_wss::IBufferFactory> factory;
@@ -787,9 +787,9 @@ struct WinBleTransport::Impl {
 
             const uint64_t now_us = SteadyNowUs();
 
-            // 1-second player LED keepalive (prevents 10 s idle BLE disconnect, switch2.c:9-10,432).
-            // Only send when idle (no host TX within 1 s) or when Player port LED actually changes,
-            // so LED writes on cmd_write_char NEVER collide with active 15 ms rumble packets!
+
+
+
             for (const auto& s : active_list) {
                 const uint8_t desired_led = s->DesiredLedPattern();
                 const bool led_changed = (desired_led != s->led_pattern);
@@ -828,8 +828,8 @@ struct WinBleTransport::Impl {
                 continue;
             }
 
-            // Deterministic slot order so alternating stagger (L -> R -> L -> R at 7.5 ms) never
-            // flips randomly with hash-map iteration order (_refs/Switch2Connect/src/system_bt_pair_rumble.py:18-20).
+
+
             std::sort(work_list.begin(), work_list.end(),
                       [](const auto& a, const auto& b) { return a->slot_index < b->slot_index; });
 
@@ -845,10 +845,10 @@ struct WinBleTransport::Impl {
             }
 
             const uint64_t tick_now = SteadyNowUs();
-            // Stagger multi-controller BLE writes evenly across the 15 ms period:
-            // - 1 controller: 1 write every 15.0 ms (66.7 Hz)
-            // - 2 controllers (L & R): alternating 1 write every 7.5 ms -> each side gets exact
-            //   15.0 ms (66.7 Hz) with ZERO back-to-back HCI TX collisions!
+
+
+
+
             const size_t m = work_list.size();
             const auto& s = work_list[static_cast<size_t>(tick_counter % m)];
             const uint32_t sidx = static_cast<uint32_t>(s->slot_index);
@@ -943,8 +943,8 @@ struct WinBleTransport::Impl {
             FAILED(insp.As(&adv_watcher)) || !adv_watcher) {
             return;
         }
-        // Passive scanning listens cleanly for Switch 2 0x0553 advertisements without stealing HCI
-        // airtime via active SCAN_REQ bursts.
+
+
         adv_watcher->put_ScanningMode(abi_adv::BluetoothLEScanningMode_Passive);
 
         auto handler = Callback<
@@ -964,9 +964,9 @@ struct WinBleTransport::Impl {
                     return S_OK;
                 }
 
-                // Path A: Official Switch 2 manufacturer data (Company ID 0x0553)
-                // (_refs/switch2_controller_research/bluetooth_interface.md:32-47,
-                //  _refs/libjoy2/crates/joy2-protocol/src/advertising.rs:152-164)
+
+
+
                 ComPtr<abi_wfc::IVector<abi_adv::BluetoothLEManufacturerData*>> mfg_list;
                 if (SUCCEEDED(adv->get_ManufacturerData(&mfg_list)) && mfg_list) {
                     unsigned int count = 0;
@@ -1018,7 +1018,7 @@ struct WinBleTransport::Impl {
                     }
                 }
 
-                // Path B: 3rd-party Switch 2-protocol pads advertising Switch 2 GATT service UUID
+
                 ComPtr<abi_wfc::IVector<GUID>> svc_uuids;
                 if (SUCCEEDED(adv->get_ServiceUuids(&svc_uuids)) && svc_uuids) {
                     unsigned int ucount = 0;
@@ -1213,7 +1213,7 @@ struct WinBleTransport::Impl {
             }
         }
 
-        // Open GattSession + MaintainConnection
+
         std::mutex sess_mutex;
         std::condition_variable sess_cv;
         bool gatt_active = false;
@@ -1438,7 +1438,7 @@ struct WinBleTransport::Impl {
             return;
         }
 
-        // Subscribe command response notify
+
         auto cmd_handler = Callback<
             abi_wf::ITypedEventHandler<abi_gatt::GattCharacteristic*,
                                        abi_gatt::GattValueChangedEventArgs*>>(
@@ -1513,8 +1513,8 @@ struct WinBleTransport::Impl {
             }
         }
 
-        // Read controller info (VID/PID/Serial) from SPI 0x00013000
-        // (_refs/fritchii_v65/drivers/switch2_ble_winrt.cpp:1397-1440)
+
+
         uint16_t vid = target.advertised_vid;
         uint16_t pid = target.advertised_pid;
         std::vector<uint8_t> info_bytes;
@@ -1536,9 +1536,9 @@ struct WinBleTransport::Impl {
         session->product_id = pid;
         session->kind = KindFromVidPid(vid, pid);
 
-        // Cross-check Left/Right/Pro/GC identity directly against the exposed GATT vibration UUID
-        // (_refs/Joy2Win-vgamepad/controllers/hd_rumble.py:28-29) so L & R can never swap even if
-        // SPI identity read fails or returns a generic PID.
+
+
+
         if (vib_l && !vib_r && !vib_pro) {
             session->kind = SW2_KIND_JOYCON2_LEFT;
             if (session->product_id == 0) {
@@ -1561,8 +1561,8 @@ struct WinBleTransport::Impl {
             }
         }
 
-        // Check if Windows Bluetooth Settings holds a stale OS pairing that fights bondless BLE
-        // (_refs/switch2_controller_research/bluetooth_interface.md:8).
+
+
         ComPtr<abi_bt::IBluetoothLEDevice2> dev2;
         if (SUCCEEDED(dev.As(&dev2)) && dev2) {
             ComPtr<abi_wde::IDeviceInformation> dev_info;
@@ -1585,8 +1585,8 @@ struct WinBleTransport::Impl {
             }
         }
 
-        // Reconcile feature mask for Joy-Con 2 & GameCube (ZERO legacy Switch 1 0x01..0x03 0x30
-        // packet: matches dkb-pc-recomp/runtime/switch2.c:313-351 verbatim)
+
+
         if (session->kind == SW2_KIND_JOYCON2_LEFT || session->kind == SW2_KIND_JOYCON2_RIGHT) {
             if (!initial_jc2) {
                 const std::vector<uint8_t> feat_payload = {kS2JoyCon2Features, 0x00, 0x00, 0x00};
@@ -1603,7 +1603,7 @@ struct WinBleTransport::Impl {
             }
         }
 
-        // Local-MAC bonding when discovered in pairing mode (_refs/fritchii_v65/drivers/switch2_ble_winrt.cpp:1463-1483)
+
         if (target.is_pairing && local_bt_mac != 0) {
             std::vector<uint8_t> mac_payload(14, 0);
             mac_payload[0] = 0x00;
@@ -1625,7 +1625,7 @@ struct WinBleTransport::Impl {
             session->WriteCommand(0x15, 0x03, {0x00});
         }
 
-        // Cache vibration characteristic handle (used by Phase 2; no rumble writes in Phase 1)
+
         if (pid == SW2_PID_PRO_CONTROLLER2) {
             session->rumble_char = vib_pro;
         } else if (pid == SW2_PID_JOYCON2_LEFT) {
@@ -1639,8 +1639,8 @@ struct WinBleTransport::Impl {
             session->rumble_char = write_chars[0].ch;
         }
 
-        // Read SPI stick calibration (User -> Factory fallback)
-        // (_refs/fritchii_v65/drivers/switch2_ble_winrt.cpp:1485-1504)
+
+
         Sw2StickCal cal1{};
         Sw2StickCal cal2{};
         if (session->kind != SW2_KIND_NSO_GAMECUBE) {
@@ -1663,9 +1663,9 @@ struct WinBleTransport::Impl {
             }
         }
 
-        // Custom 7.5 ms (ci=6, 133 Hz) WinRT connection parameter request with automatic fallback
-        // to ThroughputOptimized (15 ms):
-        // _refs/Switch2NativeControllerDriver/src/ble_parameters.hpp:9-33, ble.cpp:124-145.
+
+
+
         class CustomBleConnectionParameters final
             : public Microsoft::WRL::RuntimeClass<
                   Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRt>,
@@ -1712,11 +1712,11 @@ struct WinBleTransport::Impl {
                 if (!d6) {
                     return;
                 }
-                // Close old request first (ble.cpp:125-128: closing after a new request can reset
-                // the link to OS default even while another request remains alive).
+
+
                 CloseWinRtObject(slot_req);
 
-                // First try explicit 7.5 ms (ci=6, 133 Hz) parameters (verified on Windows 11)
+
                 auto custom6 = Microsoft::WRL::Make<CustomBleConnectionParameters>(6u);
                 if (custom6) {
                     ComPtr<abi_bt::IBluetoothLEPreferredConnectionParametersRequest> nr6;
@@ -1734,7 +1734,7 @@ struct WinBleTransport::Impl {
                     }
                 }
 
-                // Fallback to Windows ThroughputOptimized preset (15.0 ms)
+
                 ComPtr<abi_bt::IBluetoothLEPreferredConnectionParametersStatics> ps;
                 ComPtr<abi_bt::IBluetoothLEPreferredConnectionParameters> pref;
                 if (FAILED(GetWinRtActivationFactory(
@@ -1781,7 +1781,7 @@ struct WinBleTransport::Impl {
             read_conn_params(dev6.Get(), ci_ms, conn_lat);
         }
 
-        // Register slot in Rust lock-free core BEFORE subscribing to ConnectionParametersChanged
+
         Sw2ControllerRegistration reg{};
         reg.device_key = addr;
         reg.vendor_id = vid;
@@ -1803,8 +1803,8 @@ struct WinBleTransport::Impl {
         }
 
         if (dev6) {
-            // Read-only telemetry listener for live ci_ms / conn_latency (ZERO retry storms:
-            // matches dkb-pc-recomp/runtime/switch2_win.c:95-113,587 & Switch2Connect virtual_controller.py:843-848)
+
+
             auto params_handler = Callback<
                 abi_wf::ITypedEventHandler<abi_bt::BluetoothLEDevice*, IInspectable*>>(
                 [weak = std::weak_ptr<BleDeviceSession>(session)](
@@ -1843,7 +1843,7 @@ struct WinBleTransport::Impl {
         const uint8_t ble_report_id =
             (session->kind == SW2_KIND_NSO_GAMECUBE) ? 0x0Au : 0x05u;
 
-        // Subscribe to input report notifications -> directly push into this slot's lock-free core
+
         auto input_handler = Callback<
             abi_wf::ITypedEventHandler<abi_gatt::GattCharacteristic*,
                                        abi_gatt::GattValueChangedEventArgs*>>(
@@ -1866,8 +1866,8 @@ struct WinBleTransport::Impl {
                 return S_OK;
             });
 
-        // Write vendor report-rate descriptor (679D5510... = {0x85, 0x00}) before subscribing to
-        // input notifications (_refs/working_recomp/dkb-pc-recomp/runtime/switch2_win.c:376-378)
+
+
         WriteRateDescriptor(session->input_char.Get());
 
         if (FAILED(session->input_char->add_ValueChanged(input_handler.Get(),
@@ -1908,7 +1908,7 @@ struct WinBleTransport::Impl {
 
         session->RegisterRumbleTelemetry();
 
-        // Insert into active sessions map cleanly — NEVER close/re-request slot 0's ThroughputOptimized!
+
         {
             std::scoped_lock lk{sessions_mutex};
             connecting_addrs.erase(addr);
@@ -2007,7 +2007,7 @@ struct WinBleTransport::Impl {
                 break;
             }
 
-            // Spawn isolated async connection workers so 6-8 controllers connect in parallel
+
             for (auto& candidate : batch) {
                 std::scoped_lock tlk{connect_threads_mutex};
                 if (connect_threads.size() > 16) {
@@ -2169,7 +2169,7 @@ void WinBleTransport::SetScanMode(uint32_t mode) {
     impl_->queue_cv.notify_all();
 }
 
-void WinBleTransport::WakeRumbleSlot(uint32_t /*slot_index*/) {
+void WinBleTransport::WakeRumbleSlot(uint32_t ) {
     HANDLE ev = g_ble_coordinator_wake_event.load(std::memory_order_acquire);
     if (ev) {
         SetEvent(ev);

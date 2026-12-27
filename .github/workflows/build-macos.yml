@@ -95,9 +95,6 @@ jobs:
             nlohmann-json openssl pkg-config qt@6 sdl3 speexdsp zlib zstd cmake catch2 molten-vk \
             vulkan-loader spirv-tools vulkan-utility-libraries ccache
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
       - name: Configure
         shell: bash
         run: |
@@ -153,6 +150,9 @@ jobs:
       # see it either: build it from the pinned release (the same recipe nix/renhdrum.nix uses)
       # and stage it into the bundle beside the executables, where the loader looks. Upstream
       # publishes no macOS library of its own.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Build RenHDrum library
         shell: bash
         run: |

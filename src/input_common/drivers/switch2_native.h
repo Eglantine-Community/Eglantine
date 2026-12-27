@@ -146,6 +146,7 @@ private:
         Sw2PairComboDetector combo_detector{};
         Sw2MotionSample last_motion{};
         bool has_motion{false};
+        bool logged_motion{false};
         std::uint64_t last_activity_us{0};
         bool sleep_sent{false};
         bool shoulder_held{false};
@@ -167,6 +168,7 @@ private:
     int FindBridgeSlotForIdentifier(const PadIdentifier& identifier) const;
     void EnsureRuntimeStarted();
     void ApplyCalibrationsToSlot(SlotDspState& dsp, PadType ptype) const;
+    void PlayConnectionRumble(std::uint32_t slot, std::uint32_t side);
 
     std::unique_ptr<Sw2Bridge::Runtime> runtime;
     std::string storage_dir_utf8;

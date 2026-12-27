@@ -601,6 +601,15 @@ void Context::Impl::EnsureBacking(Pool& pool) {
     }
 }
 
+bool Context::Impl::PrepareGuestVisibleBacking(Pool& pool) {
+    if ((pool.flags & PoolFlag::CpuNoAccess) != 0 || !HostImportEnabled() ||
+        !pool.pending.load(std::memory_order_acquire)) {
+        return false;
+    }
+    EnsureBacking(pool);
+    return true;
+}
+
 void Context::Impl::BackingMain() {
     for (;;) {
         std::shared_ptr<Pool> pool;
@@ -1421,6 +1430,9 @@ void Context::Impl::DestroyNow(u64 serial) {
             for (auto& [owner_queue, draw] : draw_contexts) {
                 static_cast<void>(owner_queue);
                 draw->ForgetGpuWrites(pool->address, pool->size);
+            }
+            if (sparse_pages) {
+                sparse_pages->DropParked(pool->address, pool->size, GpuContentLoss::PoolGone);
             }
         }
         {
