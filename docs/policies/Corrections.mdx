@@ -25,4 +25,5 @@ strengthen it.
 | Ask before downloading an SDK or toolchain or accepting its licence, and name the system package to install | `tools/portability-check.py` never downloads anything; a missing toolchain is a `SKIPPED` line that says what to install |
 | Fix detected errors and warnings yourself instead of leaving them to the user | `tools/agent-guard.py` keeps a Claude Code session working until they are gone ([Agent guard](../developer/agent-guard.mdx)); `hooks/pre-push` blocks errors for everyone |
 | Do not ask for a relaunch when a live switch can test it | `AGENTS.md` |
+| Do not wait for the user's decision before a live debug experiment; announce it, watch for a freeze and restore it | `nx2-debug-server` skill |
 | Work on a branch in the existing checkout; never create another folder (worktree or clone) | `tools/checkout-guard.py`: `hooks/post-checkout` fails `git worktree add` for everyone with the tracked hooks; the Claude Code hook in [Development](../Development.mdx#extra-checkouts) blocks it beforehand |
