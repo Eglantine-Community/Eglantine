@@ -3,9 +3,9 @@
 
 #include "common/background_writer.h"
 
-#include <exception>
 #include <utility>
 
+#include "common/exception_boundary.h"
 #include "common/thread.h"
 
 namespace Common {
@@ -28,9 +28,7 @@ bool BackgroundWriter::Append(std::string_view text) {
             ++dropped;
             return false;
         }
-        try {
-            pending.append(text);
-        } catch (const std::exception&) {
+        if (!TryAppendBackgroundText(pending, text)) {
             ++dropped;
             return false;
         }
