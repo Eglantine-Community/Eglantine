@@ -236,9 +236,11 @@ add_executable(tests
     nvn/lifecycle.cpp
     nvn/line_guard.cpp
     nvn/memory.cpp
+    nvn/memory_policy.cpp
     nvn/nvn_shader_containers.cpp
     nvn/pass_state.cpp
     nvn/pending_write_index.cpp
+    nvn/image_set_memo.cpp
     nvn/input_use.cpp
     nvn/pipeline_cache.cpp
     nvn/pool_mirror.cpp
@@ -248,7 +250,9 @@ add_executable(tests
     nvn/binding_repeats.cpp
     nvn/raw_global.cpp
     nvn/recorder.cpp
+    nvn/standin_upgrade.cpp
     nvn/rescale.cpp
+    nvn/depth_resample.cpp
     nvn/screenshot.cpp
     nvn/sampler_aniso.cpp
     nvn/sdk_device_info.cpp
@@ -271,6 +275,7 @@ add_executable(tests
     nvn/write_back.cpp
     temp_path.cpp
     temp_path.h
+    yuzu/perf_metrics.cpp
 )
 
 create_target_directory_groups(tests)
