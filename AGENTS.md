@@ -67,6 +67,12 @@ Mesa, the Vulkan spec, ScarletNX, xspe, ucas and Amberlith are read from local c
 | Stutter or low frame rate | `emulated-gpu.md` sync and present sections, `docs/nx2/perf-optimization-plan.md` | `docs/user/Performance.mdx`, `docs/nx2/debug-mcp.mdx` |
 | Vulkan validity or vendor behaviour | `nx2-driver-reference` | [Mesa](https://gitlab.freedesktop.org/mesa/mesa) ([docs](https://docs.mesa3d.org/)), [Vulkan spec](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html) |
 
+## To-do list
+
+- "The to-do list" is `todo.txt`: one in the home folder of each of the ten modules in `tools/modules.json`, mirrored in the project root, which also holds work that belongs to no single module. `python3 -I tools/todo.py overview` lists them. It does not mean GitHub issues; file an issue only when the user asks for one.
+- Put follow-up work there as soon as you defer it: `python3 -I tools/todo.py add --module <module or path> --priority <A|B|C> "..."`. Passing the file or folder concerned records it as `at:<path>`, which is how the task reaches whoever touches that code next. One task, one entry. Finish one with `done <id>`. Do not edit the mirror by hand; run `sync` if someone did.
+- Before changing code, read its open items: `python3 -I tools/todo.py for <path>`. The files are private to the checkout and git-ignored. See `docs/developer/todo-files.mdx`.
+
 ## Fixed means proven
 
 - Do not call a game bug fixed because the log is clean, the tests pass or one screenshot looks right. Follow `.claude/skills/prove-fix/SKILL.md` and give the verdict of `tools/nx2/prove_fix.py` with its GPU, driver and OS. Without one, say "untested" or "could not reproduce".
