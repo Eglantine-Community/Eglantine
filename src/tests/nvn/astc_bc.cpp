@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <string>
 #include <memory>
@@ -30,17 +31,78 @@
 #include "video_core/texture_cache/types.h"
 #include "video_core/textures/astc.h"
 #include "video_core/textures/decoders.h"
+#include "video_core/textures/workers.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
 using namespace Vulkan::Nvn;
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 using VideoCore::Surface::PixelFormat;
+
+TEST_CASE("NVN batched ASTC decode matches row workers across slices", "[nvn][astc]") {
+    constexpr u32 width = 129;
+    constexpr u32 height = 65;
+    constexpr u32 depth = 2;
+    std::vector<u8> blocks(17 * 9 * depth * 16, 0xff);
+    for (size_t i = 0; i < blocks.size(); i += 16) {
+        blocks[i] = 0xfc;
+        blocks[i + 1] = 0xfd;
+        blocks[i + 9] = static_cast<u8>(i / 16);
+    }
+    std::vector<u8> expected(width * height * depth * 4);
+    std::vector<u8> decoded(expected.size());
+    for (bool srgb : {false, true}) {
+        std::ranges::fill(decoded, 0);
+        Tegra::Texture::ASTC::Decompress(blocks, width, height, depth, 8, 8, expected, srgb);
+        Tegra::Texture::ASTC::Decompress(blocks, width, height, depth, 8, 8, decoded, srgb, false);
+        CHECK(decoded == expected);
+        CHECK(decoded.front() != decoded[width * height * 4]);
+        CHECK(decoded.back() == 0xff);
+    }
+}
+
+TEST_CASE("NVN small ASTC decodes do not wait for the shared workers", "[nvn][astc]") {
+    std::promise<void> release;
+    const std::shared_future<void> released = release.get_future().share();
+    auto& workers = Tegra::Texture::GetThreadWorkers();
+    workers.QueueWork([released] { released.wait(); });
+    auto decode = std::async(std::launch::async, [] {
+        bool complete = true;
+        for (const u32 size : {33U, 48U, 57U, 64U}) {
+            for (const u32 block : {4U, 5U, 8U, 12U}) {
+                const u32 blocks_wide = (size + block - 1) / block;
+                std::vector<u8> blocks(blocks_wide * blocks_wide * 16, 0xff);
+                for (size_t i = 0; i < blocks.size(); i += 16) {
+                    blocks[i] = 0xfc;
+                    blocks[i + 1] = 0xfd;
+                    blocks[i + 9] = static_cast<u8>(i / 16);
+                }
+                std::vector<u8> expected(size * size * 4);
+                std::vector<u8> decoded(expected.size());
+                Tegra::Texture::ASTC::Decompress(blocks, size, size, 1, block, block, expected,
+                                                 false, false);
+                Tegra::Texture::ASTC::Decompress(blocks, size, size, 1, block, block, decoded,
+                                                 false, true);
+                complete &= decoded == expected && decoded.back() == 0xff;
+            }
+        }
+        return complete;
+    });
+    const bool independent =
+        decode.wait_for(std::chrono::seconds{10}) == std::future_status::ready;
+    release.set_value();
+    CHECK(independent);
+    CHECK(decode.get());
+    workers.WaitForRequests();
+}
 
 HostFormat AstcRgba8StandIn(PixelFormat pixel_format, bool srgb) {
     HostFormat host{};
@@ -50,39 +112,6 @@ HostFormat AstcRgba8StandIn(PixelFormat pixel_format, bool srgb) {
     host.storage = !srgb;
     host.needs_transcode = true;
     return host;
-}
-
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const Vulkan::vk::Exception&) {
-        return nullptr;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
 }
 
 std::array<u8, 16> VoidExtentBlock(const std::array<u16, 4>& rgba) {
@@ -1311,7 +1340,7 @@ TEST_CASE("NVN ASTC stand-in: BC7 keeps alpha cut-outs", "[nvn]") {
     }
 }
 
-TEST_CASE("NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk", "[nvn]") {
+TEST_CASE("NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk", "[.bc-encode-bench]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -1976,7 +2005,7 @@ TEST_CASE("NVN smart BC: refined BC1/BC3 endpoints against the box fit", "[nvn]"
     }
 }
 
-TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format", "[nvn]") {
+TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format", "[.bc-encode-bench]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");

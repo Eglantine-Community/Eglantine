@@ -13,9 +13,12 @@
 
 #include <fmt/format.h>
 
+#include "common/boot_counter.h"
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
+#include "video_core/nvn/nvn_types.h"
 #include "video_core/nvn/shader/nvn_handle_program.h"
 #include "video_core/pathdiff.h"
 #include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
@@ -25,6 +28,23 @@
 #include "video_core/renderer_vulkan/nvn/nvn_sampler_aniso.h"
 
 namespace Vulkan::Nvn {
+
+bool CanBindAsTypedPlaceholder(const Storage& s, Shader::TextureType type, bool is_image,
+                               bool maintenance5) {
+    if (is_image || s.type != VK_IMAGE_TYPE_2D || s.layers != 1 ||
+        s.samples != VK_SAMPLE_COUNT_1_BIT || s.host.depth || s.host.stencil) {
+        return false;
+    }
+    const bool row = type == Shader::TextureType::Color1D && maintenance5;
+    const bool volume = type == Shader::TextureType::Color3D;
+    const bool cube = type == Shader::TextureType::ColorCube ||
+                      type == Shader::TextureType::ColorArrayCube;
+    if (!row && !volume && !cube) {
+        return false;
+    }
+    return row || volume || s.extent.width == s.extent.height;
+}
+
 namespace {
 
 constexpr u64 MAX_UNIFORM_RANGE = 65536;
@@ -220,12 +240,22 @@ bool IsTextureBuffer(const Texture& texture) {
            texture.host.format != VK_FORMAT_UNDEFINED;
 }
 
+bool SamplesStencil(const Texture& texture) {
+    if (!texture.storage || !texture.storage->host.depth || !texture.storage->host.stencil) {
+        return false;
+    }
+    constexpr u8 STENCIL_MODE = static_cast<u8>(VC::NVNtextureDepthStencilMode::STENCIL);
+    return texture.desc.stencil ||
+           (texture.desc.view.set_dsmode && texture.desc.view.dsmode == STENCIL_MODE);
+}
+
 TextureInfo InfoOfTexture(const Texture& texture) {
     const s32 target = texture.desc.view.set_target ? texture.desc.view.target : texture.desc.target;
     TextureInfo info;
     info.type = TypeOfTarget(target);
     info.format = ShaderFormatOf(texture.host.pixel_format);
-    info.is_integer = VideoCore::Surface::IsPixelFormatInteger(texture.host.pixel_format);
+    info.is_integer = VideoCore::Surface::IsPixelFormatInteger(texture.host.pixel_format) ||
+                      SamplesStencil(texture);
     return info;
 }
 
@@ -333,6 +363,18 @@ std::optional<u32> DrawContext::ReadHandleWord(u32 stage, const VC::HandleRef& r
     }
 }
 
+std::optional<u32> DrawContext::ReadUniformHandlePair(u32 stage, const VC::HandleRef& first,
+                                                      const VC::HandleRef& second,
+                                                      VC::HandleWordKind kind) const {
+    const std::optional<u32> a = ReadUniformWord(stage, first.slot, first.byte_offset);
+    const std::optional<u32> b = ReadUniformWord(stage, second.slot, second.byte_offset);
+    if (!a && !b) {
+        return std::nullopt;
+    }
+    return static_cast<u32>(VC::RebaseHandleWord(a.value_or(0) | b.value_or(0), kind,
+                                                 texture_pool_base, sampler_pool_base));
+}
+
 BufferBinding DrawContext::ResolveStorageBinding(const VC::DescriptorBinding& binding,
                                                  u32 element) const {
     const u32 stage = static_cast<u32>(binding.stage);
@@ -355,6 +397,41 @@ BufferBinding DrawContext::ResolveStorageBinding(const VC::DescriptorBinding& bi
         break;
     case VC::StorageSource::UniformBufferWord: {
         const u32 offset = binding.storage_offset + element * VC::StorageBufferStride;
+        if (stage < BIND_STAGES && binding.slot < stages[stage].uniform.size() &&
+            binding.slot < uniform_cache[stage].size()) {
+            const auto& range = stages[stage].uniform[binding.slot];
+            const u64 address = range.address + offset;
+            std::array<u32, 3> words;
+            if (range.address && offset + sizeof(words) <= range.size &&
+                !InlineUpdatePending(address, sizeof(words))) {
+                if (usnap.Active()) {
+                    const auto index = uniform_cache[stage][binding.slot].snapshot_index;
+                    if (const auto* bytes = usnap.CachedBytes(index, address, sizeof(words))) {
+                        std::memcpy(words.data(), bytes, sizeof(words));
+                        return {u64{words[0]} | u64{words[1]} << 32, words[2]};
+                    }
+                    if (ReadSnapshotBytes(address, words.data(), sizeof(words))) {
+                        return {u64{words[0]} | u64{words[1]} << 32, words[2]};
+                    }
+                } else if (const auto& cached = uniform_cache[stage][binding.slot];
+                           cached.address == range.address && cached.binding_size == range.size &&
+                           cached.ref.pool && offset + sizeof(words) <= cached.ref.range &&
+                           cached.pool_gen == impl.pool_generation.load(std::memory_order_acquire) &&
+                           cached.mapping_gen == impl.mkw_mapping_generation) {
+                    const Pool& pool = *cached.ref.pool;
+                    const u64 at = cached.ref.pool_offset + offset;
+                    if (!pool.pending.load(std::memory_order_acquire) && pool.host &&
+                        at + sizeof(words) <= pool.size) {
+                        std::memcpy(words.data(), pool.host + at, sizeof(words));
+                        if (host && impl.pending_inline) {
+                            impl.ApplyPendingInlineWrites(address, reinterpret_cast<u8*>(words.data()),
+                                                          sizeof(words), host->HostFlight().seq);
+                        }
+                        return {u64{words[0]} | u64{words[1]} << 32, words[2]};
+                    }
+                }
+            }
+        }
         const auto lo = ReadUniformWord(stage, binding.slot, offset);
         const auto hi = ReadUniformWord(stage, binding.slot, offset + 4);
         const auto size = ReadUniformWord(stage, binding.slot, offset + 8);
@@ -376,14 +453,7 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
                                                       u32 element) const {
     const u32 stage = static_cast<u32>(binding.stage);
     if (VC::IsUniformHandlePair(binding)) {
-        const VC::HandleRef other = VC::HandleElement(binding.sampler, element);
-        const std::optional<u32> first = ReadUniformWord(stage, ref.slot, ref.byte_offset);
-        const std::optional<u32> second = ReadUniformWord(stage, other.slot, other.byte_offset);
-        if (!first || !second) {
-            return std::nullopt;
-        }
-        return static_cast<u32>(VC::RebaseHandleWord(*first | *second, kind, texture_pool_base,
-                                                     sampler_pool_base));
+        return ReadUniformHandlePair(stage, ref, VC::HandleElement(binding.sampler, element), kind);
     }
     if (ref.source != VC::HandleSource::Program) {
         return ReadHandleWord(stage, ref, kind);
@@ -392,24 +462,39 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
     const auto word = VC::EvaluateHandleProgram(
         binding.handle_program, impl.device.GetStorageBufferAlignment(),
         [&](u32 bank, u32 offset) -> u32 {
+            if (bank == VC::DriverBank && stage < VC::ShaderStageCount && stage < BIND_STAGES) {
+                return VC::ReadStorageTableWord(binding.stage, stages[stage].storage, offset);
+            }
             if (bank >= VC::FirstUniformBank) {
                 return ReadUniformWord(stage, bank - VC::FirstUniformBank, offset).value_or(0);
             }
             return 0;
         },
         [&](u32 index) -> VC::HandleProgramBuffer {
-            for (const VC::DescriptorBinding& storage : layout.bindings) {
-                if (storage.role == VC::DescriptorRole::StorageBuffer &&
-                    storage.stage == binding.stage && storage.storage_index == index) {
-                    const BufferBinding resolved = ResolveStorageBinding(storage, 0);
-                    return {resolved.address, resolved.size};
-                }
-            }
-            return {};
+            return handle_storage_memo.Get(
+                &layout, stage, index, [&]() -> VC::HandleProgramBuffer {
+                    for (const VC::DescriptorBinding& storage : layout.bindings) {
+                        if (storage.role == VC::DescriptorRole::StorageBuffer &&
+                            storage.stage == binding.stage && storage.storage_index == index) {
+                            const BufferBinding resolved = ResolveStorageBinding(storage, 0);
+                            return {resolved.address, resolved.size};
+                        }
+                    }
+                    return {};
+                });
         },
         [&](u64 address) -> std::optional<u32> {
             u32 value = 0;
-            if (memory == nullptr || !memory->Read(address, &value, sizeof(value))) {
+            if (memory == nullptr) {
+                return std::nullopt;
+            }
+            if ((address & 0xFFFu) <= 0xFFCu) {
+                if (const u8* const bytes = memory->Pointer(address)) {
+                    std::memcpy(&value, bytes, sizeof(value));
+                    return value;
+                }
+            }
+            if (!memory->Read(address, &value, sizeof(value))) {
                 return std::nullopt;
             }
             return value;
@@ -707,9 +792,9 @@ void WriteStorageTable(u32 stage, const StageBindings& bindings, u8* out) {
             if (base + (slot + 1) * VC::StorageBufferStride > DRIVER_BANK_SIZE) {
                 break;
             }
-            std::memcpy(entry, &binding.address, sizeof(u64));
-            const u32 size = static_cast<u32>((std::min<u64>)(binding.size, 0xFFFFFFFFull));
-            std::memcpy(entry + 8, &size, sizeof(u32));
+            const auto words = VC::StorageTableEntry(binding.address, binding.size);
+            static_assert(sizeof(words) == VC::StorageBufferStride);
+            std::memcpy(entry, words.data(), sizeof(words));
         }
     }
 }
@@ -732,21 +817,30 @@ void FillDriverBank(u32 stage, const StageBindings& bindings, std::span<const u8
 }
 
 void FillHandleBank(const StageBindings& bindings, u8* out) {
-    std::memset(out, 0, VC::HandleBankEnd);
+    static_assert(VC::HandleStride == sizeof(u64));
+    static_assert(VC::CombinedHandleEnd == VC::SeparateTextureBase);
+    static_assert(VC::ImageHandleBase >= VC::CombinedHandleBase &&
+                  VC::ImageHandleEnd <= VC::CombinedHandleEnd);
+    std::memset(out, 0, VC::CombinedHandleBase);
     const auto put = [&](u32 offset, u64 value) {
-        const u32 word = static_cast<u32>(value);
+        const u64 word = static_cast<u32>(value);
         std::memcpy(out + offset, &word, sizeof(word));
     };
     for (u32 slot = 0; slot < VC::CombinedHandleSlots; ++slot) {
-        put(VC::CombinedHandleBase + slot * VC::HandleStride, bindings.combined[slot]);
-    }
-    for (u32 slot = 0; slot < VC::ImageHandleSlots; ++slot) {
-        if (bindings.image[slot] != 0) {
-            put(VC::ImageHandleBase + slot * VC::HandleStride, bindings.image[slot]);
+        const u32 offset = VC::CombinedHandleBase + slot * VC::HandleStride;
+        u64 value = bindings.combined[slot];
+        if (offset >= VC::ImageHandleBase && offset < VC::ImageHandleEnd) {
+            const u64 image = bindings.image[(offset - VC::ImageHandleBase) / VC::HandleStride];
+            if (image != 0) {
+                value = image;
+            }
         }
+        put(offset, value);
     }
     for (u32 slot = 0; slot < VC::SeparateTextureSlots; ++slot) {
         put(VC::SeparateTextureBase + slot * VC::HandleStride, bindings.separate_texture[slot]);
+    }
+    for (u32 slot = 0; slot < VC::SeparateSamplerSlots; ++slot) {
         put(VC::SeparateSamplerBase + slot * VC::HandleStride, bindings.separate_sampler[slot]);
     }
 }
@@ -824,9 +918,7 @@ const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
     key.format = s.host.bc_standin ? StandinViewFormat(texture.host, s.host) : texture.host.format;
     key.aspect = s.aspect;
     if (s.host.depth && s.host.stencil) {
-        const bool want_stencil = texture.desc.stencil ||
-                                  (texture.desc.view.set_dsmode && texture.desc.view.dsmode == 2);
-        key.aspect = want_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+        key.aspect = SamplesStencil(texture) ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
     }
     key.base_level = (std::min)(level_base, s.levels - 1);
     key.levels = texture.desc.view.set_levels && texture.desc.view.nlevels != 0
@@ -940,6 +1032,7 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
 }
 
 bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::BuildDescriptors};
     plan.graphics = graphics;
     plan.flight = &host->HostFlight();
     plan.images_resolved = pass_open;
@@ -972,9 +1065,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     scratch_views.clear();
     scratch_template_ok = pipe.update_template != VK_NULL_HANDLE;
     prof_zero_size = false;
-    std::array<BufferRef, BIND_STAGES> driver_bank{};
+    std::array<VkDescriptorBufferInfo, BIND_STAGES> driver_bank{};
+    alignas(64) std::array<u8, DRIVER_BANK_SIZE> bank;
     bool mesh_indirect_bank_filled = false;
-    std::array<BufferRef, BIND_STAGES> handle_bank{};
+    std::array<VkDescriptorBufferInfo, BIND_STAGES> handle_bank{};
     const Context::Impl::RawGlobalTable* raw_table = nullptr;
     u64 coverage_ring = 0;
     const Context::Impl::RawWriteThroughTable* alias_table = nullptr;
@@ -1048,7 +1142,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         u32 stage;
         u32 slot;
     };
-    const bool can_reuse_buffers = pass_open || !host->HostHasLinearWritebacks();
+    const bool can_reuse_buffers = (pass_open || !host->HostHasLinearWritebacks()) &&
+                                   impl.state_cache;
     const auto backing_matches = [&](const CachedBuffer& cached) {
         if (cached.pool_gen != impl.pool_generation.load(std::memory_order_acquire) ||
             cached.mapping_gen != impl.mkw_mapping_generation ||
@@ -1064,7 +1159,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     };
     const auto buffer_info = [&](const BufferBinding& binding, bool write, bool uniform,
                                  const SinkSite* sink = nullptr,
-                                 CachedBuffer* slot_cache = nullptr) {
+                                 CachedBuffer* slot_cache = nullptr, bool imported_only = false) {
         const auto fallback = [&]() {
             if (write && !uniform && sink != nullptr) {
                 return VkDescriptorBufferInfo{
@@ -1093,7 +1188,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                          : DescReason::StorageUnbound);
             return fallback();
         }
-        const u64 current_seq = host->HostFlight().seq;
+        const u64 current_seq = plan.flight->seq;
         u64 size = 0;
         BufferRef ref;
         bool resolved = false;
@@ -1141,6 +1236,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             }
             resolved = ResolveBuffer(binding.address, size, write, ref, ShadowPolicy::Defer);
             if (resolved && slot_cache != nullptr && !unsized && ref.pool != nullptr &&
+                (!imported_only || ref.pool->backing == Pool::Backing::Imported) &&
                 !ref.pool->pending.load(std::memory_order_acquire) && !ref.pool->upload_pending) {
                 *slot_cache = {
                     .ref = ref,
@@ -1152,19 +1248,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 };
             }
         }
-        const size_t snapshot_range = uniform && !write && usnap.Active()
+        const size_t snapshot_range = (uniform || impl.storage_snapshot) && !write && usnap.Active()
                                           ? usnap.Find(binding.address, size)
                                           : UniformSnapshotView::npos;
-        bool overlaps = false;
-        if (!unsized && !inline_updates.empty()) {
-            for (const InlineUpdate& update : inline_updates) {
-                if (update.address < binding.address + size &&
-                    binding.address < update.address + update.size) {
-                    overlaps = true;
-                    break;
-                }
-            }
-        }
+        const bool overlaps = !unsized && InlineUpdatePending(binding.address, size);
         const bool misaligned = resolved && uniform && (ref.offset % 256) != 0;
         const auto check_needs_gpu_source = [&] {
             return resolved && !write && snapshot_range == UniformSnapshotView::npos &&
@@ -1203,6 +1290,12 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                           use_private_copy);
         }
         if (use_private_copy) {
+            if (uniform && !write && !unsized && overlaps && !flush_inline_to_pool &&
+                snapshot_range == UniformSnapshotView::npos && !misaligned && !usnap.Active()) {
+                if (const auto cached = CachedUniformCopy(binding.address, size, current_seq)) {
+                    return *cached;
+                }
+            }
             if (write) {
                 host->HostUnsupported("Draw", "storage buffer under an inline uniform update");
             }
@@ -1258,17 +1351,26 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         const Debug::Config& debug = Debug::Get();
         const bool storage_candidate =
             !uniform && !unsized && (!layout.uses_raw_global_memory || impl.try_storage_vram) &&
-            ref.pool->backing == Pool::Backing::Imported;
+            ref.pool->backing == Pool::Backing::Imported && (write || impl.storage_mirror);
         const bool ubo_candidate = uniform && !write && impl.ubo_mirror && ref.pool != nullptr &&
                                    ref.pool->backing == Pool::Backing::Imported;
+        const bool split_shared = !unsized && !layout.uses_raw_global_memory &&
+                                  ref.direct_imported && impl.refused_shadow &&
+                                  debug.shadow_storage;
+        const bool split_candidate =
+            split_shared && write && !uniform &&
+            size <= (impl.pool_mirror_mode != 0 ? debug.refused_shadow_max_bytes
+                                                : debug.shadow_max_bytes);
         const bool shadowable =
-            ubo_candidate ||
+            ubo_candidate || split_candidate ||
             (storage_candidate && (impl.pool_mirror_mode != 0
                                        ? true
                                        : write && debug.shadow_storage && size <= debug.shadow_max_bytes));
         plan.shadow_candidates |= shadowable;
+        const bool split_reader = split_shared && !write && impl.pool_mirror_mode != 0;
         plan.UseRange(ref.pool, ref.pool_offset, size, write,
-                      static_cast<u32>(scratch_buffers.size()), shadowable, ubo_candidate,
+                      static_cast<u32>(scratch_buffers.size()), shadowable || split_reader,
+                      ubo_candidate,
                       ref.direct_imported);
         if (cs_mode != CostSplit::Mode::Count && !write) [[unlikely]] {
             CostSplitToRing(uniform ? CostSplit::Data::Uniform : CostSplit::Data::Storage, ref,
@@ -1277,23 +1379,50 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         return VkDescriptorBufferInfo{ref.buffer, ref.offset, size};
     };
 
-    const bool snapshot_binds = can_reuse_buffers && usnap.Active() && inline_updates.empty() &&
-                                cs_mode == CostSplit::Mode::Count;
-    const auto uploaded_uniform = [&](const BufferBinding& range, const CachedBuffer& cached) {
-        const auto info = usnap.Uploaded(cached.snapshot_index, range.address,
-                                         (std::min)(range.size, MAX_UNIFORM_RANGE));
-        Pool* pool = nullptr;
-        u64 offset = 0;
-        if (!info.buffer || !backing_matches(cached) ||
-            !impl.ResolveBuffer(range.address, info.range, pool, offset) ||
-            pool != cached.ref.pool || offset % 256 != 0) {
+    const bool reuse_bindings = can_reuse_buffers && cs_mode == CostSplit::Mode::Count;
+    const auto reuse_uniform = [&](const BufferBinding& range, const CachedBuffer& cached) {
+        const u64 size = (std::min)(range.size, MAX_UNIFORM_RANGE);
+        const BufferRef& ref = cached.ref;
+        const bool exact = cached.address == range.address && cached.binding_size == range.size &&
+                           ref.range == size;
+        const auto info = usnap.Active() ? usnap.Uploaded(cached.snapshot_index, range.address, size)
+                                         : VkDescriptorBufferInfo{};
+        if ((!exact && !info.buffer) || !backing_matches(cached)) {
             return false;
         }
-        impl.NoteUse(*pool, plan.flight->seq);
+        if (!info.buffer) {
+            if (ref.pool->backing != Pool::Backing::Imported || ref.offset % 256 != 0 ||
+                usnap.Find(range.address, size) != UniformSnapshotView::npos) {
+                return false;
+            }
+            impl.NoteUse(*ref.pool, plan.flight->seq);
+            plan.shadow_candidates |= impl.ubo_mirror;
+            plan.UseRange(ref.pool, ref.pool_offset, size, false,
+                          static_cast<u32>(scratch_buffers.size()), impl.ubo_mirror, impl.ubo_mirror);
+            AppendBufferInfo(scratch_buffers, ref.buffer, ref.offset, size);
+            return true;
+        }
+        u64 offset = ref.pool_offset;
+        if (!exact) {
+            Pool* pool = nullptr;
+            if (!impl.ResolveBuffer(range.address, info.range, pool, offset) ||
+                pool != cached.ref.pool) {
+                return false;
+            }
+        }
+        if (offset % 256 != 0) {
+            return false;
+        }
+        impl.NoteUse(*cached.ref.pool, plan.flight->seq);
         ++counters.uniform_snapshot_binds;
-        scratch_buffers.push_back(info);
+        AppendBufferInfo(scratch_buffers, info.buffer, info.offset, info.range);
         return true;
     };
+    const auto append_buffer = [&](const VkDescriptorBufferInfo& info) {
+        AppendBufferInfo(scratch_buffers, info.buffer, info.offset, info.range);
+    };
+    const HandleStorageMemo<VC::HandleProgramBuffer>::Scope handle_storage{handle_storage_memo,
+                                                                         &layout};
     const bool rescaling = impl.RescaleFactor().Active();
     u32 texture_index = 0;
     u32 image_index = 0;
@@ -1308,7 +1437,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 case VC::DescriptorRole::DriverTable: {
                     if (mesh_indirect_bank.buffer && (stage == STAGE_TASK || stage == STAGE_MESH)) {
                         if (!mesh_indirect_bank_filled) {
-                            u8* const pointer = mesh_indirect_bank_cpu;
+                            u8* const pointer = bank.data();
                             FillDriverBank(STAGE_TASK, stages[STAGE_TASK], PushConstants(false),
                                            mesh_dims, 0, texture_pool_base, sampler_pool_base,
                                            pointer);
@@ -1320,6 +1449,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                                     std::span<u8>{pointer, DRIVER_BANK_SIZE},
                                                     alias_header);
                             }
+                            std::memcpy(mesh_indirect_bank_cpu, pointer, bank.size());
                             ++counters.driver_bank_uploads;
                             mesh_indirect_bank_filled = true;
                         }
@@ -1328,9 +1458,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                                    mesh_indirect_bank.range});
                         break;
                     }
-                    BufferRef& ref = driver_bank[stage];
+                    VkDescriptorBufferInfo& ref = driver_bank[stage];
                     if (!ref.buffer) {
-                        const u64 seq = host->HostFlight().seq;
+                        const u64 seq = plan.flight->seq;
                         const u64 raw_generation = raw_table ? raw_table->generation + 1 : 0;
                         const void* raw_device = raw_table ? raw_table->device.get() : nullptr;
                         if (binding.stage == VC::ShaderStage::Compute) {
@@ -1344,8 +1474,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 cache.alias_gen != alias_generation ||
                                 cache.groups != compute_groups ||
                                 cache.layout != pipe.compute_layout) {
-                                u8* pointer = nullptr;
-                                cache.ref = AllocArena(DRIVER_BANK_SIZE, 256, &pointer);
+                                u8* destination = nullptr;
+                                cache.ref = AllocArena(DRIVER_BANK_SIZE, 256, &destination);
+                                u8* const pointer = bank.data();
                                 ++counters.driver_bank_uploads;
                                 FillComputeBank(pipe.compute_layout, pointer);
                                 if (raw_table != nullptr) {
@@ -1353,6 +1484,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                                         std::span<u8>{pointer, DRIVER_BANK_SIZE},
                                                         alias_header);
                                 }
+                                std::memcpy(destination, pointer, bank.size());
                                 cache.seq = seq;
                                 cache.uniform_gen = compute_uniform_gen;
                                 cache.storage_gen = storage_gen[STAGE_COMPUTE];
@@ -1365,7 +1497,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 cache.groups = compute_groups;
                                 cache.layout = pipe.compute_layout;
                             }
-                            ref = cache.ref;
+                            ref = {cache.ref.buffer, cache.ref.offset, DRIVER_BANK_SIZE};
                         } else {
                             BankCache& cache = driver_banks[stage];
                             const u64 pool_bases = u64{texture_pool_base} << 32 | sampler_pool_base;
@@ -1374,8 +1506,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 cache.d != raw_device || cache.e != mesh_draw_gen ||
                                 cache.f != coverage_ring || cache.g != alias_generation ||
                                 cache.h != pool_bases) {
-                                u8* pointer = nullptr;
-                                cache.ref = AllocArena(DRIVER_BANK_SIZE, 256, &pointer);
+                                u8* destination = nullptr;
+                                cache.ref = AllocArena(DRIVER_BANK_SIZE, 256, &destination);
+                                u8* const pointer = bank.data();
                                 ++counters.driver_bank_uploads;
                                 FillDriverBank(stage, stages[stage], PushConstants(false), mesh_dims,
                                                mesh_first, texture_pool_base, sampler_pool_base,
@@ -1385,6 +1518,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                                         std::span<u8>{pointer, DRIVER_BANK_SIZE},
                                                         alias_header);
                                 }
+                                std::memcpy(destination, pointer, bank.size());
                                 cache.seq = seq;
                                 cache.a = storage_gen[stage];
                                 cache.b = push_gen[0];
@@ -1395,17 +1529,17 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 cache.g = alias_generation;
                                 cache.h = pool_bases;
                             }
-                            ref = cache.ref;
+                            ref = {cache.ref.buffer, cache.ref.offset, DRIVER_BANK_SIZE};
                         }
                     }
-                    scratch_buffers.push_back({ref.buffer, ref.offset, DRIVER_BANK_SIZE});
+                    append_buffer(ref);
                     break;
                 }
                 case VC::DescriptorRole::HandleTable: {
-                    BufferRef& ref = handle_bank[stage];
+                    VkDescriptorBufferInfo& ref = handle_bank[stage];
                     if (!ref.buffer) {
                         BankCache& cache = handle_banks[stage];
-                        const u64 seq = host->HostFlight().seq;
+                        const u64 seq = plan.flight->seq;
                         if (cache.seq != seq || cache.a != handle_gen[stage]) {
                             u8* pointer = nullptr;
                             cache.ref = AllocArena(VC::HandleBankEnd, 256, &pointer);
@@ -1414,9 +1548,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                             cache.seq = seq;
                             cache.a = handle_gen[stage];
                         }
-                        ref = cache.ref;
+                        ref = {cache.ref.buffer, cache.ref.offset, VC::HandleBankEnd};
                     }
-                    scratch_buffers.push_back({ref.buffer, ref.offset, VC::HandleBankEnd});
+                    append_buffer(ref);
                     break;
                 }
                 case VC::DescriptorRole::ProgramConstants:
@@ -1428,7 +1562,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     const size_t block = binding.stage == VC::ShaderStage::Compute ? 1 : 0;
                     if (UsesPushConstantBank(stage, slot)) {
                         BankCache& cache = push_banks[block];
-                        const u64 seq = host->HostFlight().seq;
+                        const u64 seq = plan.flight->seq;
                         if (cache.seq != seq || cache.a != push_gen[block]) {
                             u8* pointer = nullptr;
                             cache.ref = AllocArena(VC::PushConstantBankSize, 256, &pointer);
@@ -1447,9 +1581,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     const BufferBinding range =
                         slot < stages[stage].uniform.size() ? stages[stage].uniform[slot]
                                                             : BufferBinding{};
-                    if (!snapshot_binds || !slot_cache || !range.address ||
-                        !uploaded_uniform(range, *slot_cache)) {
-                        scratch_buffers.push_back(buffer_info(range, false, true, &site, slot_cache));
+                    if (!reuse_bindings || !slot_cache || !range.address || !range.size ||
+                        InlineUpdatePending(range.address, range.size) ||
+                        !reuse_uniform(range, *slot_cache)) {
+                        append_buffer(buffer_info(range, false, true, &site, slot_cache));
                     }
                     break;
                 }
@@ -1471,10 +1606,34 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 } else if (binding.storage_source == VC::StorageSource::ComputeStorageEntry &&
                            slot < storage_cache[STAGE_COMPUTE].size()) {
                     slot_cache = &storage_cache[STAGE_COMPUTE][slot];
+                } else if (binding.storage_source == VC::StorageSource::UniformBufferWord ||
+                           binding.storage_source == VC::StorageSource::ComputeUniformEntry) {
+                    const u64 key = (resolved.address >> 4) ^ (resolved.address >> 12) ^
+                                    (resolved.address >> 20);
+                    slot_cache = &indirect_storage_cache[key % indirect_storage_cache.size()];
+                }
+                if (reuse_bindings && slot_cache && resolved.address &&
+                    resolved.size && slot_cache->address == resolved.address &&
+                    slot_cache->binding_size == resolved.size && backing_matches(*slot_cache) &&
+                    slot_cache->ref.pool->backing == Pool::Backing::Imported &&
+                    !InlineUpdatePending(resolved.address, resolved.size)) {
+                    const auto& ref = slot_cache->ref;
+                    impl.NoteUse(*ref.pool, plan.flight->seq);
+                    const bool shadowable = (!layout.uses_raw_global_memory || impl.try_storage_vram) &&
+                                            (impl.pool_mirror_mode != 0 ||
+                                             (binding.is_written && Debug::Get().shadow_storage &&
+                                              ref.range <= Debug::Get().shadow_max_bytes));
+                    plan.shadow_candidates |= shadowable;
+                    plan.UseRange(ref.pool, ref.pool_offset, ref.range, binding.is_written,
+                                  static_cast<u32>(scratch_buffers.size()), shadowable);
+                    AppendBufferInfo(scratch_buffers, ref.buffer, ref.offset, ref.range);
+                    continue;
                 }
                 const SinkSite site{stage, slot};
-                scratch_buffers.push_back(
-                    buffer_info(resolved, binding.is_written, false, &site, slot_cache));
+                const bool indirect = binding.storage_source == VC::StorageSource::UniformBufferWord ||
+                                      binding.storage_source == VC::StorageSource::ComputeUniformEntry;
+                append_buffer(
+                    buffer_info(resolved, binding.is_written, false, &site, slot_cache, indirect));
             }
             break;
         }
@@ -1484,9 +1643,15 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             bool binding_scaled = false;
             for (u32 i = 0; i < count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
-                const VC::HandleRef sampler_ref = VC::SeparateSamplerElement(binding, i);
+                const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
+                const bool word_pair = IsUniformHandlePair(texture_ref, sampler_ref);
                 const u32 texture_word =
-                    texture_ref.source == VC::HandleSource::Combined && stage < BIND_STAGES &&
+                    word_pair
+                        ? ReadUniformHandlePair(stage, texture_ref, sampler_ref,
+                                                is_image ? VC::HandleWordKind::Image
+                                                         : VC::HandleWordKind::Texture)
+                              .value_or(0)
+                    : texture_ref.source == VC::HandleSource::Combined && stage < BIND_STAGES &&
                             texture_ref.slot < stages[stage].combined.size()
                         ? static_cast<u32>(stages[stage].combined[texture_ref.slot])
                         : ReadBindingHandleWord(layout, binding, texture_ref,
@@ -1495,7 +1660,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                                 i)
                               .value_or(0);
                 const u32 sampler_word =
-                    sampler_ref.source != VC::HandleSource::None
+                    sampler_ref.source != VC::HandleSource::None && !word_pair
                         ? ReadHandleWord(stage, sampler_ref, VC::HandleWordKind::SeparateSampler)
                               .value_or(0)
                         : 0;
@@ -1512,7 +1677,12 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
                 bool bound = false;
                 bool view_anisotropy = false;
-                if (texture && texture->storage && !texture->storage->image_failed) {
+                const bool pair_type_mismatch =
+                    word_pair && !is_image && texture &&
+                    binding.is_integer !=
+                        VideoCore::Surface::IsPixelFormatInteger(texture->host.pixel_format);
+                if (texture && texture->storage && !texture->storage->image_failed &&
+                    !pair_type_mismatch) {
                     Storage& s = *texture->storage;
                     const DescriptorView& desc = ViewOf(*texture, s, binding.type, is_image);
                     const ViewKey& key = desc.key;
@@ -1639,24 +1809,15 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                     plan.images_resolved = false;
                                 }
                             }
-                            plan.bindings.push_back({static_cast<u32>(scratch_images.size()),
-                                                     use_index, view_texture, key,
-                                                     DummyViewType(binding.type), is_image,
-                                                     scratch});
+                            plan.BindImage(static_cast<u32>(scratch_images.size()), use_index,
+                                           view_texture, key, DummyViewType(binding.type), is_image,
+                                           scratch);
                         }
                     } else {
                         const bool row = binding.type == Shader::TextureType::Color1D &&
                                          impl.device.IsKhrMaintenance5Supported();
-                        const bool typed_target =
-                            row || binding.type == Shader::TextureType::Color3D ||
-                            binding.type == Shader::TextureType::ColorCube ||
-                            binding.type == Shader::TextureType::ColorArrayCube;
-                        if (typed_target && !is_image && s.type == VK_IMAGE_TYPE_2D &&
-                            s.levels == 1 && s.layers == 1 &&
-                            (row || binding.type == Shader::TextureType::Color3D ||
-                             s.extent.width == s.extent.height) &&
-                            s.layers == 1 && s.samples == VK_SAMPLE_COUNT_1_BIT &&
-                            !s.host.depth && !s.host.stencil) {
+                        if (CanBindAsTypedPlaceholder(s, binding.type, is_image,
+                                                      impl.device.IsKhrMaintenance5Supported())) {
                             const bool cube = !row && binding.type != Shader::TextureType::Color3D;
                             const auto target = row    ? DrawResources::RetypeTarget::Row
                                                 : cube ? DrawResources::RetypeTarget::Cube
@@ -1689,8 +1850,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                              row ? "1D" : cube ? "a cube" : "a 3D texture",
                                              ProfStageHash(stage), stage,
                                              row    ? "a 1D texture holding its first row"
-                                             : cube ? "a one-texel cube holding its texel"
-                                                    : "a one-texel 3D texture holding its texel");
+                                             : cube ? "a cube with six copies of the source"
+                                                    : "a single-slice 3D texture");
                                 }
                                 const u32 faces = cube ? 6u : 1u;
                                 bool have_copy = false;
@@ -1780,6 +1941,17 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                           static_cast<int>(binding.type))
                             : std::string{};
                     if (!texture) {
+                        static Common::BootCounter missing[2];
+                        const u32 id = VC::TextureIdOf(texture_word);
+                        if (missing[id != 0].Count() < 12 && missing[id != 0].Next() < 12) {
+                            LOG_INFO(Render_Vulkan,
+                                     "[nvn] missing texture id {} word {:#x} pool base {} entries {} "
+                                     "program {:016x} stage {} source {} slot {} offset {}",
+                                     id, texture_word, texture_pool_base,
+                                     submission ? submission->texture_pool_snapshot.size() : 0,
+                                     ProfStageHash(stage), stage, static_cast<int>(texture_ref.source),
+                                     texture_ref.slot, texture_ref.byte_offset);
+                        }
                         NoteFallback(graphics, DescReason::TextureNoHandle, detail);
                     } else if (!texture->storage || texture->storage->image_failed) {
                         NoteFallback(graphics, DescReason::TextureNoStorage, detail);
@@ -1807,9 +1979,13 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 if (diag_bindings && !plan.bindings.empty() &&
                     plan.bindings.back().index == scratch_images.size()) {
                     plan.diagnostics.push_back({plan.bindings.size() - 1, game_texture, stage,
-                                                texture_ref.slot, noted_sampler});
+                                                texture_ref.slot, noted_sampler,
+                                                VC::TextureIdOf(texture_word)});
                 }
-                scratch_images.push_back(info);
+                VkDescriptorImageInfo& appended = scratch_images.emplace_back();
+                appended.sampler = info.sampler;
+                appended.imageView = info.imageView;
+                appended.imageLayout = info.imageLayout;
             }
             (void)dummy_2d;
             if (binding_scaled) {
@@ -1822,33 +1998,51 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             ++(is_image ? image_index : texture_index);
             break;
         }
-        case VC::DescriptorKind::UniformTexelBuffer:
-        case VC::DescriptorKind::StorageTexelBuffer: {
-            const bool storage = binding.kind == VC::DescriptorKind::StorageTexelBuffer;
+        case VC::DescriptorKind::UniformTexelBuffer: {
             bool usable = true;
+            uniform_texel_reads.clear();
             for (u32 i = 0; i < count; ++i) {
-                const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
+                VC::HandleRef texture_ref = binding.texture;
+                texture_ref.slot += i;
+                texture_ref.byte_offset += i * VC::HandleStride;
+                const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
                 const u32 texture_word =
-                    ReadBindingHandleWord(layout, binding, texture_ref,
-                                          storage ? VC::HandleWordKind::Image
-                                                  : VC::HandleWordKind::Texture,
-                                          i)
-                        .value_or(0);
+                    IsUniformHandlePair(binding.texture, binding.sampler)
+                        ? ReadUniformHandlePair(stage, VC::HandleElement(binding.texture, i),
+                                                sampler_ref, VC::HandleWordKind::Texture)
+                              .value_or(0)
+                        : ReadBindingHandleWord(layout, binding, texture_ref,
+                                                VC::HandleWordKind::Texture, i)
+                              .value_or(0);
                 const std::shared_ptr<Texture>& texture =
                     TextureOfId(VC::TextureIdOf(texture_word));
-                const bool is_buffer = texture && IsTextureBuffer(*texture);
+                const bool is_buffer =
+                    texture && IsTextureBuffer(*texture) &&
+                    !(IsUniformHandlePair(binding.texture, binding.sampler) &&
+                      VideoCore::Surface::IsPixelFormatInteger(texture->host.pixel_format));
                 if (!is_buffer) {
                     note(DescReason::TexelBuffer);
                 }
-                VkBufferView view =
-                    is_buffer ? PoolTexelView(plan, *texture, storage, storage && binding.is_written)
-                              : VK_NULL_HANDLE;
-                if (view == VK_NULL_HANDLE) {
-                    if (storage && is_buffer) {
-                        note(DescReason::TexelBuffer);
+                VkBufferView view = VK_NULL_HANDLE;
+                if (is_buffer && !gpu_write_ranges.empty() && TexelBufferGpuWritten(*texture)) {
+                    BufferRef ref;
+                    u64 bytes = 0;
+                    u64 guest = 0;
+                    view = PoolTexelBufferView(texture.get(), ref, bytes, guest,
+                                               VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT, &plan);
+                    if (view == VK_NULL_HANDLE) {
+                        ++counters.descriptors_unsupported;
+                        host->HostUnsupported(
+                            "Draw", "a texture buffer the GPU wrote could not be viewed in its pool");
+                        return false;
                     }
-                    view = storage ? EmptyTexelView(EmptyStorageTexelFormat(impl.device, binding))
-                                   : TexelBufferView(is_buffer ? texture.get() : nullptr);
+                    if (InlineUpdateOverlaps(ref, guest, bytes)) {
+                        plan.flush_inline = true;
+                    }
+                    uniform_texel_reads.push_back({ref, bytes});
+                }
+                if (view == VK_NULL_HANDLE) {
+                    view = TexelBufferView(is_buffer ? texture.get() : nullptr);
                 }
                 usable &= view != VK_NULL_HANDLE;
                 scratch_views.push_back(view);
@@ -1859,6 +2053,67 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 scratch_template_ok = false;
                 continue;
             }
+            for (const auto& [ref, bytes] : uniform_texel_reads) {
+                if (!shadows.empty()) {
+                    FlushShadowsOverlapping(*ref.pool, ref.pool_offset, bytes);
+                }
+                plan.UseRange(ref.pool, ref.pool_offset, bytes, false, DrawPlan::RangeUse::NO_INFO,
+                              false, false, ref.direct_imported);
+            }
+            break;
+        }
+        case VC::DescriptorKind::StorageTexelBuffer: {
+            bool usable = true;
+            storage_texel_writes.clear();
+            storage_texel_written.clear();
+            for (u32 i = 0; i < count; ++i) {
+                const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
+                const u32 texture_word =
+                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Image,
+                                          i)
+                        .value_or(0);
+                const std::shared_ptr<Texture>& texture =
+                    TextureOfId(VC::TextureIdOf(texture_word));
+                const bool is_buffer = texture && IsTextureBuffer(*texture);
+                BufferRef ref;
+                u64 bytes = 0;
+                u64 guest = 0;
+                const VkBufferView view =
+                    is_buffer
+                        ? PoolTexelBufferView(
+                              texture.get(), ref, bytes, guest,
+                              binding.is_atomic_target
+                                  ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT |
+                                        VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT
+                                  : VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT)
+                        : EmptyStorageTexelView(EmptyStorageTexelFormat(impl.device, binding));
+                if (!is_buffer || view == VK_NULL_HANDLE) {
+                    note(DescReason::TexelBuffer);
+                } else {
+                    if (InlineUpdateOverlaps(ref, guest, bytes)) {
+                        plan.flush_inline = true;
+                    }
+                    storage_texel_writes.push_back({ref, bytes});
+                    storage_texel_written.emplace_back(ref.pool->address + ref.pool_offset, bytes);
+                    storage_texel_written.emplace_back(guest, bytes);
+                }
+                usable &= view != VK_NULL_HANDLE;
+                scratch_views.push_back(view);
+            }
+            if (!usable) {
+                ++counters.descriptors_unsupported;
+                host->HostUnsupported("Draw", "a storage texel buffer could not be viewed in its pool");
+                return false;
+            }
+            for (const auto& [ref, bytes] : storage_texel_writes) {
+                if (!shadows.empty()) {
+                    FlushShadowsOverlapping(*ref.pool, ref.pool_offset, bytes);
+                }
+                plan.UseRange(ref.pool, ref.pool_offset, bytes, true, DrawPlan::RangeUse::NO_INFO,
+                              false, false, ref.direct_imported);
+            }
+            plan.gpu_written.insert(plan.gpu_written.end(), storage_texel_written.begin(),
+                                    storage_texel_written.end());
             break;
         }
         default:
@@ -1923,123 +2178,283 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     return true;
 }
 
-VkBufferView DrawContext::FindTexelView(const TexelView& key) {
-    const u64 seq = host->HostFlight().seq;
-    if (texel_views_seq != seq) {
-        texel_views.clear();
-        texel_views_seq = seq;
+VkBufferView DrawContext::PoolTexelBufferView(const Texture* texture, BufferRef& ref, u64& bytes,
+                                              u64& guest, VkFormatFeatureFlags feature,
+                                              DrawPlan* copy_plan) {
+    InFlight& flight = host->HostFlight();
+    if (storage_texel_views_seq != flight.seq) {
+        storage_texel_views.clear();
+        storage_texel_views_seq = flight.seq;
     }
-    const auto it = std::ranges::find_if(texel_views, [&](const TexelView& entry) {
-        return entry.pool_buffer == key.pool_buffer && entry.address == key.address &&
-               entry.size == key.size && entry.format == key.format;
-    });
-    return it != texel_views.end() ? it->view : VK_NULL_HANDLE;
-}
-
-VkBufferView DrawContext::CreateTexelView(VkBuffer buffer, u64 offset, u64 size,
-                                          VkFormat format) {
+    const VC::TextureDesc& desc = texture->desc;
+    bytes = u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture->host.pixel_format);
+    const auto it = impl.pools.find(desc.pool_serial);
+    if (it == impl.pools.end() || bytes == 0 || desc.pool_offset >= it->second->size ||
+        bytes > it->second->size - desc.pool_offset) {
+        return VK_NULL_HANDLE;
+    }
+    guest = it->second->address + desc.pool_offset;
+    if (!ResolveBuffer(guest, bytes, true, ref, ShadowPolicy::Defer) || !ref.buffer ||
+        ref.pool == nullptr) {
+        return VK_NULL_HANDLE;
+    }
+    const VkFormat format = texture->host.format;
+    if (!impl.device.IsFormatSupported(format, feature, FormatType::Buffer)) {
+        return VK_NULL_HANDLE;
+    }
+    const VkDeviceSize alignment =
+        (std::max<VkDeviceSize>)(impl.device.GetMinTexelBufferOffsetAlignment(), 1);
+    if (ref.offset % alignment != 0) {
+        if (copy_plan == nullptr || alignment > 256) {
+            return VK_NULL_HANDLE;
+        }
+        const BufferRef copy = AllocArena(bytes, 256, nullptr);
+        if (!copy.buffer) {
+            return VK_NULL_HANDLE;
+        }
+        copy_plan->uniform_copies.push_back(
+            {ref.buffer, ref.offset, copy.buffer, copy.offset, bytes});
+        auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
+            .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .buffer = copy.buffer,
+            .format = format,
+            .offset = copy.offset,
+            .range = bytes,
+        }));
+        const VkBufferView handle = **view;
+        flight.keepalive.push_back(std::move(view));
+        return handle;
+    }
+    for (const StorageTexelView& entry : storage_texel_views) {
+        if (entry.address == guest && entry.size == bytes && entry.format == format &&
+            entry.buffer == ref.buffer && entry.offset == ref.offset) {
+            return entry.view;
+        }
+    }
     auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
         .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
-        .buffer = buffer,
+        .buffer = ref.buffer,
         .format = format,
-        .offset = offset,
-        .range = size,
+        .offset = ref.offset,
+        .range = bytes,
     }));
     const VkBufferView handle = **view;
-    host->HostFlight().keepalive.push_back(std::move(view));
+    flight.keepalive.push_back(std::move(view));
+    storage_texel_views.push_back({guest, bytes, format, ref.buffer, ref.offset, handle});
     return handle;
 }
 
-VkBufferView DrawContext::CacheTexelView(TexelView key, VkBuffer buffer, u64 offset) {
-    key.view = CreateTexelView(buffer, offset, key.size, key.format);
-    texel_views.push_back(key);
-    return key.view;
+bool DrawContext::TexelBufferGpuWritten(const Texture& texture) const {
+    const VC::TextureDesc& desc = texture.desc;
+    const u64 bytes = u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture.host.pixel_format);
+    const auto it = impl.pools.find(desc.pool_serial);
+    if (it == impl.pools.end() || bytes == 0 || desc.pool_offset >= it->second->size ||
+        bytes > it->second->size - desc.pool_offset) {
+        return false;
+    }
+    const u64 guest = it->second->address + desc.pool_offset;
+    Pool* pool = nullptr;
+    u64 offset = 0;
+    if (impl.ResolveBuffer(guest, bytes, pool, offset) && pool != nullptr) {
+        return GpuWritten(pool->address + offset, bytes);
+    }
+    return GpuWritten(guest, bytes) || GpuWrittenRuns(texture, guest, bytes);
 }
 
-VkBufferView DrawContext::PoolTexelView(DrawPlan& plan, const Texture& texture, bool storage,
-                                        bool write) {
-    const VC::TextureDesc& desc = texture.desc;
-    const VkFormat format = texture.host.format;
-    const u64 bytes =
-        u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture.host.pixel_format);
-    const auto it = impl.pools.find(desc.pool_serial);
-    const VkFormatFeatureFlagBits feature = storage ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT
-                                                    : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;
-    if (it == impl.pools.end() || bytes == 0 ||
-        desc.width > impl.device.GetMaxTexelBufferElements() ||
-        !impl.device.IsFormatSupported(format, feature, FormatType::Buffer)) {
-        return VK_NULL_HANDLE;
+bool DrawContext::GpuWrittenRuns(const Texture& texture, u64 guest, u64 bytes) const {
+    const auto pool = impl.pools.find(texture.desc.pool_serial);
+    if (pool == impl.pools.end() || !pool->second->IsVirtual()) {
+        return false;
     }
-    const u64 address = it->second->address + desc.pool_offset;
-    BufferRef ref;
-    if (!ResolveBuffer(address, bytes, write, ref, ShadowPolicy::Defer) ||
-        ref.offset % impl.device.GetTexelBufferAlignment() != 0) {
-        return VK_NULL_HANDLE;
+    constexpr u64 PAGE = 4096;
+    for (u64 offset = 0; offset < bytes;) {
+        const u64 address = guest + offset;
+        const u64 length = (std::min)(PAGE - address % PAGE, bytes - offset);
+        Pool* run = nullptr;
+        u64 run_offset = 0;
+        if (impl.ResolveBuffer(address, length, run, run_offset) && run != nullptr &&
+            GpuWritten(run->address + run_offset, length)) {
+            return true;
+        }
+        offset += length;
     }
-    if (plan.graphics && !storage && !ref.direct_imported) {
-        const BufferRef copy =
-            TryCopyMirrorRangeToArena(*ref.pool, ref.pool_offset, address, bytes, 256);
-        if (copy.buffer) {
-            return CreateTexelView(copy.buffer, copy.offset, bytes, format);
+    return false;
+}
+
+bool DrawContext::InlineUpdateOverlaps(const BufferRef& ref, u64 guest, u64 bytes) const {
+    for (const InlineUpdate& update : inline_updates) {
+        if (update.address < guest + bytes && guest < update.address + update.size) {
+            return true;
+        }
+        Pool* pool = nullptr;
+        u64 offset = 0;
+        if (impl.ResolveBuffer(update.address, update.size, pool, offset) && pool == ref.pool &&
+            offset < ref.pool_offset + bytes && ref.pool_offset < offset + update.size) {
+            return true;
         }
     }
-    for (const InlineUpdate& update : inline_updates) {
-        plan.flush_inline |=
-            update.address < address + bytes && address < update.address + update.size;
+    return false;
+}
+
+bool DrawContext::GpuWritten(u64 begin, u64 bytes) const {
+    auto it = gpu_write_ranges.lower_bound(begin + bytes);
+    if (it == gpu_write_ranges.begin()) {
+        return false;
     }
-    plan.UseRange(ref.pool, ref.pool_offset, bytes, write, DrawPlan::RangeUse::NO_INFO, false,
-                  false, ref.direct_imported);
-    const TexelView key{ref.buffer, address, bytes, format, VK_NULL_HANDLE};
-    const VkBufferView found = FindTexelView(key);
-    return found != VK_NULL_HANDLE ? found : CacheTexelView(key, ref.buffer, ref.offset);
+    --it;
+    return it->second > begin;
+}
+
+void DrawContext::NoteGpuWrite(u64 guest, u64 bytes) {
+    u64 begin = guest;
+    u64 end = guest + bytes;
+    if (WordBlock::Fits(begin, end) && written_words.TestAndSet(begin, end)) {
+        return;
+    }
+    auto& recent = recent_gpu_writes[((guest >> 4) ^ (guest >> 14)) % RECENT_GPU_WRITES];
+    if (recent.first <= begin && end <= recent.second) {
+        return;
+    }
+    recent = {begin, end};
+    auto it = gpu_write_ranges.upper_bound(begin);
+    if (it != gpu_write_ranges.begin()) {
+        const auto previous = std::prev(it);
+        if (previous->second >= end) {
+            return;
+        }
+        if (previous->second >= begin) {
+            it = previous;
+        }
+    }
+    while (it != gpu_write_ranges.end() && it->first <= end) {
+        begin = (std::min)(begin, it->first);
+        end = (std::max)(end, it->second);
+        it = gpu_write_ranges.erase(it);
+    }
+    gpu_write_ranges.emplace(begin, end);
+}
+
+void DrawContext::ForgetGpuWrites(u64 guest, u64 bytes) {
+    if (gpu_write_ranges.empty() || bytes == 0) {
+        return;
+    }
+    recent_gpu_writes.fill({});
+    written_words.Clear();
+    const u64 end = guest + bytes;
+    auto it = gpu_write_ranges.upper_bound(guest);
+    if (it != gpu_write_ranges.begin()) {
+        const auto previous = std::prev(it);
+        if (previous->second > guest) {
+            it = previous;
+        }
+    }
+    while (it != gpu_write_ranges.end() && it->first < end) {
+        const u64 begin = it->first;
+        const u64 finish = it->second;
+        it = gpu_write_ranges.erase(it);
+        if (begin < guest) {
+            gpu_write_ranges.emplace(begin, guest);
+        }
+        if (finish > end) {
+            it = gpu_write_ranges.emplace(end, finish).first;
+            ++it;
+        }
+    }
 }
 
 VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
-    TexelView key{VK_NULL_HANDLE, 0, EMPTY_TEXEL_VIEW_BYTES, VK_FORMAT_R32G32B32A32_SFLOAT,
-                  VK_NULL_HANDLE};
+    InFlight& flight = host->HostFlight();
+    if (texel_views_seq != flight.seq) {
+        texel_views.clear();
+        texel_views_seq = flight.seq;
+    }
+    u64 address = 0;
+    u64 size = 256;
+    VkFormat format = VK_FORMAT_R32G32B32A32_SFLOAT;
     const u8* source = nullptr;
+    Common::ScratchBuffer<u8> split_bytes;
+    const auto find_view = [&](u64 at, u64 length) -> VkBufferView {
+        for (const TexelView& entry : texel_views) {
+            if (entry.address == at && entry.size == length && entry.format == format) {
+                return entry.view;
+            }
+        }
+        return VK_NULL_HANDLE;
+    };
     if (texture != nullptr) {
         const VC::TextureDesc& desc = texture->desc;
         const u64 bytes =
             u64{desc.width} * VideoCore::Surface::BytesPerBlock(texture->host.pixel_format);
-        key.format = texture->host.format;
+        format = texture->host.format;
         if (const auto it = impl.pools.find(desc.pool_serial); it != impl.pools.end() && bytes != 0) {
             const u64 guest = it->second->address + desc.pool_offset;
             source = impl.GuestPointer(guest, bytes);
+            if (source == nullptr) {
+                if (const VkBufferView view = find_view(guest, bytes); view != VK_NULL_HANDLE) {
+                    return view;
+                }
+                source = impl.GuestBytes(*it->second, desc.pool_offset, bytes, split_bytes);
+            }
             if (source != nullptr) {
-                key.address = guest;
-                key.size = bytes;
+                address = guest;
+                size = bytes;
             }
         }
         if (source == nullptr) {
             NoteFallback(true, DescReason::TexelBuffer);
         }
     }
-    return CopiedTexelView(key, source);
-}
-
-VkBufferView DrawContext::EmptyTexelView(VkFormat format) {
-    return CopiedTexelView({VK_NULL_HANDLE, 0, EMPTY_TEXEL_VIEW_BYTES, format, VK_NULL_HANDLE},
-                           nullptr);
-}
-
-VkBufferView DrawContext::CopiedTexelView(TexelView key, const u8* source) {
-    if (const VkBufferView found = FindTexelView(key); found != VK_NULL_HANDLE) {
-        return found;
+    if (const VkBufferView view = find_view(address, size); view != VK_NULL_HANDLE) {
+        return view;
     }
     u8* pointer = nullptr;
-    const BufferRef copy = AllocArena(key.size, 256, &pointer);
+    const BufferRef copy = AllocArena(size, 256, &pointer);
     if (!copy.buffer) {
         return VK_NULL_HANDLE;
     }
     if (source != nullptr) {
-        std::memcpy(pointer, source, key.size);
+        std::memcpy(pointer, source, size);
     } else {
-        std::memset(pointer, 0, key.size);
+        std::memset(pointer, 0, size);
     }
-    return CacheTexelView(key, copy.buffer, copy.offset);
+    auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
+        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .buffer = copy.buffer,
+        .format = format,
+        .offset = copy.offset,
+        .range = size,
+    }));
+    const VkBufferView handle = **view;
+    flight.keepalive.push_back(std::move(view));
+    texel_views.push_back({address, size, format, handle});
+    return handle;
+}
+
+VkBufferView DrawContext::EmptyStorageTexelView(VkFormat format) {
+    u8* pointer = nullptr;
+    const BufferRef empty = AllocArena(EMPTY_TEXEL_VIEW_BYTES, 256, &pointer);
+    if (!empty.buffer) {
+        return VK_NULL_HANDLE;
+    }
+    std::memset(pointer, 0, EMPTY_TEXEL_VIEW_BYTES);
+    auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
+        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .buffer = empty.buffer,
+        .format = format,
+        .offset = empty.offset,
+        .range = EMPTY_TEXEL_VIEW_BYTES,
+    }));
+    const VkBufferView handle = **view;
+    host->HostFlight().keepalive.push_back(std::move(view));
+    return handle;
 }
 
 bool DrawContext::IsBoundTarget(const Storage* storage) const {
@@ -2061,8 +2476,8 @@ bool DrawContext::TargetOverlapsView(const Storage& storage, const ViewKey& key)
         const u32 total = storage.type == VK_IMAGE_TYPE_3D
                               ? (std::max)(storage.extent.depth >> level, 1u)
                               : storage.layers;
-        const u32 count = ViewLayerCount(TexTarget::Dim2DArray, target.ref.view.set_layers != 0,
-                                         target.ref.view.nlayers, layer, total);
+        const u32 count = RenderTargetLayerCount(target.ref.view.set_layers != 0,
+                                                 target.ref.view.nlayers, layer, total);
         const bool levels_overlap = level >= key.base_level && level < key.base_level + key.levels;
         const bool layers_overlap = layer < key.base_layer + key.layers && key.base_layer < layer + count;
         return levels_overlap && layers_overlap;
@@ -2105,38 +2520,20 @@ void DrawContext::RecordFeedbackCopies(DrawPlan& plan) {
             host->HostTransitionMany(layouts);
         }
         host->HostFlushBarrier();
-        if (copy.retype_layers != 0) {
-            for (u32 face = 0; face < copy.retype_layers; ++face) {
-                const VkImageCopy region{
-                    .srcSubresource = {.aspectMask = source.aspect, .mipLevel = 0,
-                                       .baseArrayLayer = 0, .layerCount = 1},
-                    .srcOffset = {0, 0, 0},
-                    .dstSubresource = {.aspectMask = source.aspect, .mipLevel = 0,
-                                       .baseArrayLayer = scratch.type == VK_IMAGE_TYPE_3D ? 0u : face,
-                                       .layerCount = 1},
-                    .dstOffset = {0, 0, 0},
-                    .extent = {source.extent.width, source.extent.height, 1},
+        if (copy.retype_layers != 0 || copy.retype_row) {
+            const u32 layers = copy.retype_row ? 1u : copy.retype_layers;
+            std::array<VkImageCopy, 6> regions;
+            for (u32 face = 0; face < layers; ++face) {
+                regions[face] = {
+                    .srcSubresource = {.aspectMask = source.aspect, .layerCount = 1},
+                    .dstSubresource = {.aspectMask = scratch.aspect,
+                                       .baseArrayLayer = face, .layerCount = 1},
+                    .extent = {source.extent.width, copy.retype_row ? 1u : source.extent.height, 1},
                 };
-                host->HostCmd().CopyImage(*source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                          *scratch.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                          region);
             }
-            host->HostMarkTransferWritten();
-            ++counters.placeholder_copies;
-            continue;
-        }
-        if (copy.retype_row) {
-            const VkImageCopy region{
-                .srcSubresource = {.aspectMask = source.aspect, .mipLevel = 0,
-                                   .baseArrayLayer = 0, .layerCount = 1},
-                .srcOffset = {0, 0, 0},
-                .dstSubresource = {.aspectMask = source.aspect, .mipLevel = 0,
-                                   .baseArrayLayer = 0, .layerCount = 1},
-                .dstOffset = {0, 0, 0},
-                .extent = {source.extent.width, 1, 1},
-            };
             host->HostCmd().CopyImage(*source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                      *scratch.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+                                      *scratch.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                      {regions.data(), layers});
             host->HostMarkTransferWritten();
             if (DrawResources::Scratch* record = resources.FindScratch(scratch)) {
                 record->copied.Record(copy.source, this, render_target_epoch.value, {0, 1, 0, 1});
@@ -2181,9 +2578,6 @@ void DrawContext::RecordFeedbackCopies(DrawPlan& plan) {
 
 void DrawContext::PruneFreshFeedback(DrawPlan& plan) {
     std::erase_if(plan.feedback, [&](const DrawPlan::FeedbackCopy& copy) {
-        if (copy.retype_layers != 0) {
-            return false;
-        }
         const DrawResources::Scratch* record = resources.FindScratch(*copy.scratch);
         if (!record ||
             !record->copied.Serves(copy.source, this, render_target_epoch.value,
@@ -2206,7 +2600,7 @@ bool DrawContext::WritesOrderedPassReads(const DrawPlan& plan) const {
         return true;
     }
     if (plan.buffer_writes &&
-        std::ranges::any_of(plan.ranges, [&](const DrawPlan::RangeUse& use) {
+        std::ranges::any_of(plan.WriteSpan(), [&](const DrawPlan::RangeUse& use) {
             return use.write &&
                    pass_reads.WriteConflicts(use.pool, use.offset, use.offset + use.size);
         })) {
@@ -2220,20 +2614,38 @@ bool DrawContext::WritesOrderedPassReads(const DrawPlan& plan) const {
 }
 
 void DrawContext::NotePassReads(const DrawPlan& plan) {
+    if (plan.raw_global) {
+        pass_reads.NoteUnknownRead();
+        return;
+    }
+    if (pass_reads.CoversAllReads()) {
+        return;
+    }
     for (const DrawPlan::RangeUse& use : plan.ranges) {
         pass_reads.NoteRead(use.pool, use.offset, use.offset + use.size);
     }
-    for (const DrawPlan::ImageUse& use : plan.images) {
-        if (use.ReadNeedsTracking()) {
-            pass_reads.NoteRead(use.storage, 0, PassReadTracker::WHOLE);
+    if (plan.tracked_images) {
+        for (const DrawPlan::ImageUse& use : plan.images) {
+            if (use.ReadNeedsTracking()) {
+                pass_reads.NoteRead(use.storage, 0, PassReadTracker::WHOLE);
+            }
         }
-    }
-    if (plan.raw_global) {
-        pass_reads.NoteUnknownRead();
     }
 }
 
 bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
+    const Common::FrameStats::Scope timing{Common::FrameStats::Cause::PreparePass};
+    Common::FrameStats::Count(Common::FrameStats::Counter::DrawImages, plan.images.size());
+    Common::FrameStats::Count(Common::FrameStats::Counter::DrawRanges, plan.ranges.size());
+    const bool count_repeats = plan.graphics && Common::FrameStats::Enabled();
+    if (count_repeats) {
+        binding_repeats.NextDraw();
+        const BindingRepeats::Result repeats = binding_repeats.Compare(plan);
+        if (repeats.checked != 0) {
+            Common::FrameStats::Count(Common::FrameStats::Counter::RepeatChecked, repeats.checked);
+            Common::FrameStats::Count(Common::FrameStats::Counter::RepeatSame, repeats.repeated);
+        }
+    }
     bool need = false;
     BreakCause cause = BreakCause::FeedbackCopy;
     if (!pass_open && pending_clears.Any()) {
@@ -2274,7 +2686,8 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         const bool ordered = !pass_open || host->HostOrderedReportsPending();
         const bool ordered_only = pass_open;
         resolve_reports = plan.raw_global_writes || (ordered && plan.raw_global);
-        for (const DrawPlan::RangeUse& use : plan.ranges) {
+        const auto report_ranges = ordered ? std::span{plan.ranges} : plan.WriteSpan();
+        for (const DrawPlan::RangeUse& use : report_ranges) {
             if (resolve_reports) {
                 break;
             }
@@ -2355,7 +2768,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             need = true;
         }
     }
-    if (!need) {
+    if (!need && plan.mirror_ranges) {
         for (const DrawPlan::RangeUse& use : plan.ranges) {
             if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported &&
                 host->HostMirrorNeedsUpload(*use.pool, use.offset, use.size)) {
@@ -2364,13 +2777,13 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
                 break;
             }
         }
-        if (!need && plan.raw_global && !impl.raw_table.mirror_pools.empty()) {
-            for (Pool* const mp : impl.raw_table.mirror_pools) {
-                if (host->HostMirrorNeedsUpload(*mp, 0, mp->size)) {
-                    cause = BreakCause::MirrorUpload;
-                    need = true;
-                    break;
-                }
+    }
+    if (!need && plan.raw_global) {
+        for (Pool* const mp : impl.raw_table.mirror_pools) {
+            if (host->HostMirrorNeedsUpload(*mp, 0, mp->size)) {
+                cause = BreakCause::MirrorUpload;
+                need = true;
+                break;
             }
         }
     }
@@ -2462,13 +2875,17 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
         host->HostTransitionMany(transition_scratch, false);
         mirror_upload_scratch.clear();
-        for (const DrawPlan::RangeUse& use : plan.ranges) {
-            if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported) {
-                mirror_upload_scratch.push_back({use.pool, use.offset, use.size});
+        if (plan.mirror_ranges) {
+            for (const DrawPlan::RangeUse& use : plan.ranges) {
+                if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported) {
+                    FlushShadowsOverlapping(*use.pool, use.offset, use.size);
+                    mirror_upload_scratch.push_back({use.pool, use.offset, use.size});
+                }
             }
         }
         if (plan.raw_global) {
             for (Pool* const mp : impl.raw_table.mirror_pools) {
+                FlushShadowsOverlapping(*mp, 0, mp->size);
                 mirror_upload_scratch.push_back({mp, 0, mp->size});
             }
         }
@@ -2499,10 +2916,11 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
     }
     if (plan.buffer_writes) {
-        for (const DrawPlan::RangeUse& use : plan.ranges) {
+        for (const DrawPlan::RangeUse& use : plan.WriteSpan()) {
             if (!use.write) {
                 continue;
             }
+            InvalidateInlineUniformCopies(*use.pool, use.offset, use.size);
             pass_buffer_writes = true;
             pass_shader_writes = true;
             if (use.redirected) {
@@ -2539,11 +2957,18 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
     if (plan.raw_global_writes) {
         pass_buffer_writes = true;
         pass_shader_writes = true;
+        ClearInlineUniformCopies();
         host->HostNoteRawGlobalWrite(plan.raw_stores_written_through);
         impl.MirrorInvalidateReadOnly(plan.raw_stores_written_through);
     }
+    for (const auto& [guest, bytes] : plan.gpu_written) {
+        NoteGpuWrite(guest, bytes);
+    }
     if (plan.graphics) {
         NotePassReads(plan);
+    }
+    if (count_repeats) {
+        binding_repeats.Keep(plan);
     }
     return true;
 }
@@ -2673,6 +3098,11 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
             return true;
         }
     }
+    if (use_template && pipe.push_descriptors &&
+        CommandStream::QueueTemplate(impl.dld, *cmd, pipe.update_template, pipe.layout,
+                                     scratch_buffers, scratch_images, scratch_views)) {
+        return true;
+    }
     const void* template_data = use_template
                                     ? pipe.shared_layout->descriptor_scratch.Pack(
                                           scratch_buffers, scratch_images, scratch_views,
@@ -2795,9 +3225,15 @@ bool DrawContext::BindDescriptors(PipelineBase& pipe, VkPipelineBindPoint bind_p
     EndPass(BreakCause::Dispatch);
     DrawPlan& plan = draw_plan;
     plan.Clear();
-    plan.ranges.insert(plan.ranges.end(), extra_uses.begin(), extra_uses.end());
+    for (const auto& use : extra_uses) {
+        plan.UseRange(use.pool, use.offset, use.size, use.write);
+    }
     extra_uses.clear();
-    if (!BuildDescriptors(pipe, plan, bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS)) {
+    diag_bindings = bind_point == VK_PIPELINE_BIND_POINT_COMPUTE && impl.debug_capture &&
+                    CaptureWantsSampled();
+    const bool built = BuildDescriptors(pipe, plan, bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS);
+    diag_bindings = false;
+    if (!built) {
         return false;
     }
     if (!PrepareOutsidePass(plan)) {

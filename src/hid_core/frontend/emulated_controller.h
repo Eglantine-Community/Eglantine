@@ -213,6 +213,9 @@ public:
 
     bool IsConnected(bool get_temporary_value = false) const;
 
+    void FeedJoyCon2MouseSample(int side, s32 dx, s32 dy, u16 quality_mq, u16 surface_ms,
+                                bool on_surface, u32 buttons) const;
+
     void UnloadInput();
 
     void EnableConfiguration();
@@ -402,6 +405,7 @@ private:
     std::atomic<HID::NpadStyleIndex> npad_type{HID::NpadStyleIndex::None};
     std::atomic<HID::NpadStyleIndex> original_npad_type{HID::NpadStyleIndex::None};
     std::atomic<HID::NpadStyleIndex> npad_type_in_settings{HID::NpadStyleIndex::None};
+    std::atomic<bool> suspended_single{false};
     std::atomic<bool> connected_in_settings{false};
     std::atomic<HID::NpadStyleIndex> tmp_npad_type{HID::NpadStyleIndex::None};
     std::atomic<bool> tmp_is_connected{false};

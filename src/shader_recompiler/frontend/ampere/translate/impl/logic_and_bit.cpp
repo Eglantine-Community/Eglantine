@@ -9,6 +9,10 @@ namespace {
 
 [[nodiscard]] IR::U32 SafeShiftLeft32(IR::IREmitter& ir, const IR::U32& base, const IR::U32& shift,
                                       bool wrap) {
+    if (shift.IsImmediate()) {
+        const u32 amount = wrap ? shift.U32() & 31U : shift.U32();
+        return amount < 32U ? IR::U32{ir.ShiftLeftLogical(base, ir.Imm32(amount))} : ir.Imm32(0U);
+    }
     if (wrap) {
         return ir.ShiftLeftLogical(base, ir.BitwiseAnd(shift, ir.Imm32(31U)));
     }
@@ -18,6 +22,11 @@ namespace {
 
 [[nodiscard]] IR::U32 SafeShiftRight32(IR::IREmitter& ir, const IR::U32& base, const IR::U32& shift,
                                        bool is_signed, bool wrap) {
+    if (shift.IsImmediate() && (wrap || shift.U32() < 32U)) {
+        const IR::U32 amount = ir.Imm32(wrap ? shift.U32() & 31U : shift.U32());
+        return is_signed ? IR::U32{ir.ShiftRightArithmetic(base, amount)}
+                         : IR::U32{ir.ShiftRightLogical(base, amount)};
+    }
     const IR::U32 safe_shift = wrap ? ir.BitwiseAnd(shift, ir.Imm32(31U)) : shift;
     const IR::U32 shifted = is_signed ? IR::U32{ir.ShiftRightArithmetic(base, safe_shift)}
                                       : IR::U32{ir.ShiftRightLogical(base, safe_shift)};
@@ -174,16 +183,33 @@ void TranslatorVisitor::PRMT(const Instruction& insn) {
         return;
     }
 
+    const auto nibble = [sel](u32 i) { return (sel >> (i * 4U)) & 0xfU; };
     IR::U32 result = ir.Imm32(0U);
-    for (u32 i = 0; i < 4U; ++i) {
-        const u32 nib = (sel >> (i * 4U)) & 0xfU;
+    u32 count = 1U;
+    for (u32 i = 0; i < 4U; i += count) {
+        const u32 nib = nibble(i);
         const IR::U32 source = (nib & 4U) != 0 ? c : a;
         const u32 pos = (nib & 3U) * 8U;
-        const IR::U32 byte_val =
-            (nib & 8U) != 0
+        const bool replicates_sign = (nib & 8U) != 0;
+        count = 1U;
+        while (!replicates_sign && i + count < 4U && (nib & 3U) + count < 4U &&
+               nibble(i + count) == nib + count) {
+            ++count;
+        }
+        if (source.IsImmediate() && source.U32() == 0U) {
+            continue;
+        }
+        if (count == 4U) {
+            result = source;
+            break;
+        }
+        const IR::U32 value =
+            replicates_sign
                 ? ir.BitFieldExtract(source, ir.Imm32(pos + 7U), ir.Imm32(1U), true)
-                : ir.BitFieldExtract(source, ir.Imm32(pos), ir.Imm32(8U), false);
-        result = ir.BitFieldInsert(result, byte_val, ir.Imm32(i * 8U), ir.Imm32(8U));
+                : ir.BitFieldExtract(source, ir.Imm32(pos), ir.Imm32(count * 8U), false);
+        result = i == 0 && !replicates_sign
+                     ? value
+                     : ir.BitFieldInsert(result, value, ir.Imm32(i * 8U), ir.Imm32(count * 8U));
     }
     write_dst(result);
 }

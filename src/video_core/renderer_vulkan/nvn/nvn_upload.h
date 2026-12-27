@@ -4,6 +4,9 @@
 
 #pragma once
 
+#include <atomic>
+#include <functional>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -53,7 +56,7 @@ struct UploadStats {
 [[nodiscard]] UploadPlan PlanStorageUpload(const Storage& s, u64 guest_size);
 
 void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest, u64 guest_size,
-                       u8* staging, UploadStats* stats = nullptr);
+                       u8* staging, UploadStats* stats = nullptr, bool parallel = true);
 
 [[nodiscard]] std::vector<VkBufferImageCopy> MakeUploadRegions(const Storage& s,
                                                                 const UploadPlan& plan,
@@ -62,16 +65,39 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
 [[nodiscard]] u32 DecodedTexelBytes(const HostFormat& host);
 
 void DecodeBlocks(const HostFormat& host, const BlockInfo& block, std::span<const u8> blocks,
-                  u32 width, u32 height, u32 slices, std::span<u8> out);
+                  u32 width, u32 height, u32 slices, std::span<u8> out,
+                  bool parallel = true);
 
 void RunParallel(size_t count, const std::function<void(size_t)>& fn);
+
+class ParallelTask {
+public:
+    ParallelTask() = default;
+    ParallelTask(size_t count, std::function<void(size_t)> fn);
+    ParallelTask(ParallelTask&&) noexcept = default;
+    ParallelTask& operator=(ParallelTask&&) = delete;
+    ParallelTask(const ParallelTask&) = delete;
+    ParallelTask& operator=(const ParallelTask&) = delete;
+    ~ParallelTask();
+
+    void Wait();
+
+private:
+    std::shared_ptr<void> job;
+};
 
 void CopyUploadBytes(u8* destination, const u8* source, size_t size);
 
 [[nodiscard]] bool ReadUploadBytes(VC::GuestMemory& memory, u64 address, u8* destination,
                                    size_t size);
 
+[[nodiscard]] ParallelTask StartUploadRead(std::function<bool(u64, u8*, size_t)> read, u64 address,
+                                           u8* destination, size_t size,
+                                           std::shared_ptr<std::atomic<bool>> failed);
+
 [[nodiscard]] u64 HashGuestBytes(const u8* data, u64 size);
+[[nodiscard]] u64 HashGuestLevel(const Storage& s, const UploadPlan& plan, u32 level,
+                                 const u8* data, u64 size);
 
 [[nodiscard]] u64 SampleGuestBytes(const u8* data, u64 size, bool batch_lines = false);
 

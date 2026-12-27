@@ -7,12 +7,22 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <random>
+#include <span>
+#include <thread>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include "common/fs/path_util.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/arm/dynarmic/jit_block_journal.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scoped_resource_reservation.h"
 #include "core/hle/kernel/k_shared_memory.h"
@@ -112,10 +122,26 @@ public:
 };
 
 void GenerateRandom(std::span<u64> out_random) {
-    std::mt19937 rng(Settings::values.rng_seed_enabled ? Settings::values.rng_seed.GetValue()
-                                                       : static_cast<u32>(std::time(nullptr)));
+    std::mt19937 rng(Core::Det::RngSeed().value_or(static_cast<u32>(std::time(nullptr))));
     std::uniform_int_distribution<u64> distribution;
     std::generate(out_random.begin(), out_random.end(), [&] { return distribution(rng); });
+}
+
+bool CompileAheadEnabled() {
+    const char* const value = std::getenv("EDEN_NX2_JIT_AHEAD");
+    return value == nullptr || value[0] != '0';
+}
+
+std::filesystem::path JitJournalPath(u64 program_id, std::span<const u8> build_id) {
+    if (std::ranges::all_of(build_id, [](u8 byte) { return byte == 0; })) {
+        return {};
+    }
+    const char* const own_dir = std::getenv("EDEN_NX2_JIT_JOURNAL_DIR");
+    const auto dir = own_dir != nullptr && *own_dir != '\0'
+                         ? std::filesystem::path{own_dir}
+                         : Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "jit_blocks";
+    return dir / fmt::format("{:016x}.{:02x}.bin", program_id,
+                             fmt::join(build_id.first(16), ""));
 }
 
 }
@@ -161,10 +187,15 @@ void KProcess::Finalize(KernelCore& kernel) {
         m_resource_limit->Close(kernel);
     }
 
+    m_compile_ahead_closed.store(true);
+    while (m_compile_ahead_users.load() != 0) {
+        std::this_thread::yield();
+    }
     for (auto& interface : m_arm_interfaces) {
         interface.reset();
     }
     m_exclusive_monitor.reset();
+    m_memory.Release();
 
     KSynchronizationObject::Finalize(kernel);
 }
@@ -585,6 +616,62 @@ Result KProcess::CreateThreadLocalRegion(KernelCore& kernel, KProcessAddress* ou
     R_SUCCEED();
 }
 
+Result KProcess::CreateThreadLocalRegionAt(KernelCore& kernel, KProcessAddress addr) {
+    R_UNLESS(Common::IsAligned(GetInteger(addr), Svc::ThreadLocalRegionSize), ResultInvalidAddress);
+
+    const KProcessAddress page_addr = Common::AlignDown(GetInteger(addr), PageSize);
+    R_UNLESS(m_page_table.CanContain(page_addr, PageSize, KMemoryState::ThreadLocal),
+             ResultInvalidMemoryRegion);
+
+    {
+        KScopedSchedulerLock sl(kernel);
+
+        if (auto it = m_partially_used_tlp_tree.find_key(page_addr);
+            it != m_partially_used_tlp_tree.end()) {
+            R_UNLESS(it->ReserveAt(addr), ResultInvalidAddress);
+
+            if (it->IsAllUsed()) {
+                KThreadLocalPage* tlp = std::addressof(*it);
+                m_partially_used_tlp_tree.erase(it);
+                m_fully_used_tlp_tree.insert(*tlp);
+            }
+
+            R_SUCCEED();
+        }
+
+        R_UNLESS(m_fully_used_tlp_tree.find_key(page_addr) == m_fully_used_tlp_tree.end(),
+                 ResultInvalidAddress);
+    }
+
+    KThreadLocalPage* tlp = KThreadLocalPage::Allocate(kernel);
+    R_UNLESS(tlp != nullptr, ResultOutOfMemory);
+    ON_RESULT_FAILURE {
+        KThreadLocalPage::Free(kernel, tlp);
+    };
+
+    R_TRY(tlp->InitializeAt(kernel, this, page_addr));
+    ASSERT(tlp->ReserveAt(addr));
+
+    bool duplicate = false;
+    {
+        KScopedSchedulerLock sl(kernel);
+        if (m_partially_used_tlp_tree.find_key(page_addr) != m_partially_used_tlp_tree.end() ||
+            m_fully_used_tlp_tree.find_key(page_addr) != m_fully_used_tlp_tree.end()) {
+            duplicate = true;
+        } else if (tlp->IsAllUsed()) {
+            m_fully_used_tlp_tree.insert(*tlp);
+        } else {
+            m_partially_used_tlp_tree.insert(*tlp);
+        }
+    }
+    if (duplicate) {
+        tlp->Finalize();
+        R_THROW(ResultInvalidAddress);
+    }
+
+    R_SUCCEED();
+}
+
 Result KProcess::DeleteThreadLocalRegion(KernelCore& kernel, KProcessAddress addr) {
     KThreadLocalPage* page_to_free = nullptr;
 
@@ -835,8 +922,11 @@ Result KProcess::Run(KernelCore& kernel, s32 priority, size_t stack_size) {
 
     KThread* main_thread = KThread::Create(kernel);
     R_UNLESS(main_thread != nullptr, ResultOutOfResource);
+    bool main_thread_closed = false;
     SCOPE_EXIT {
-        main_thread->Close(kernel);
+        if (!main_thread_closed) {
+            main_thread->Close(kernel);
+        }
     };
 
     R_TRY(KThread::InitializeUserThread(kernel.System(), main_thread, this->GetEntryPoint(), 0,
@@ -874,7 +964,21 @@ Result KProcess::Run(KernelCore& kernel, s32 priority, size_t stack_size) {
         main_thread->RequestSuspend(kernel, SuspendType::Debug);
     }
 
-    R_TRY(main_thread->Run(kernel));
+    bool fresh_state_applied = false;
+    if (this == kernel.ApplicationProcess() && kernel.System().HasFreshProcessHook()) {
+        main_thread->Close(kernel);
+        main_thread_closed = true;
+        const auto hook_result = kernel.System().RunFreshProcessHook();
+        if (hook_result == Core::System::FreshProcessHookResult::Failed) {
+            LOG_CRITICAL(Kernel, "Fresh-boot save state apply failed; application will not run");
+            R_THROW(ResultInvalidState);
+        }
+        fresh_state_applied = hook_result == Core::System::FreshProcessHookResult::Applied;
+    }
+
+    if (!fresh_state_applied) {
+        R_TRY(main_thread->Run(kernel));
+    }
 
     this->Open(kernel);
 
@@ -1065,6 +1169,7 @@ Result KProcess::LoadFromMetadata(KernelCore& kernel, const FileSys::ProgramMeta
     R_TRY(this->Initialize(kernel, params, metadata.GetKernelCapabilities(), res_limit, pool, aslr_space_start));
 
     m_ideal_core_id = metadata.GetMainThreadCore();
+    m_code_aslr_offset = aslr_space_offset;
 
     if (metadata.IsSwitch2()) {
         m_is_switch2 = true;
@@ -1109,6 +1214,18 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
 #endif
 }
 
+bool KProcess::CompileAhead(size_t core_index) {
+    m_compile_ahead_users.fetch_add(1);
+    SCOPE_EXIT {
+        m_compile_ahead_users.fetch_sub(1);
+    };
+    if (m_compile_ahead_closed.load()) {
+        return false;
+    }
+    Core::ArmInterface* const interface = m_arm_interfaces[core_index].get();
+    return interface != nullptr && interface->CompileAhead();
+}
+
 Result KProcess::InitializeInterfaces(KernelCore& kernel) {
     auto exclusive_monitor =
         Core::MakeExclusiveMonitor(this->GetMemory(), Core::Hardware::NUM_CPU_CORES);
@@ -1130,10 +1247,18 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
     } else
 #endif
     if (this->Is64Bit()) {
+        std::shared_ptr<Core::JitBlockJournal> journal;
+        if (kernel.IsMulticore() && this->IsApplication() && CompileAheadEnabled()) {
+            journal = std::make_shared<Core::JitBlockJournal>(
+                GetInteger(m_code_address), m_code_size,
+                [&system = kernel.System(), program_id = m_program_id] {
+                    return JitJournalPath(program_id, system.GetApplicationProcessBuildID());
+                });
+        }
         for (size_t i = 0; i < Core::Hardware::NUM_CPU_CORES; i++) {
             auto interface = std::make_unique<Core::ArmDynarmic64>(
                 kernel.System(), kernel.IsMulticore(), this,
-                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i);
+                static_cast<Core::DynarmicExclusiveMonitor&>(*exclusive_monitor), i, journal);
             R_UNLESS(interface->IsInitialized(), ResultOutOfResource);
             interfaces[i] = std::move(interface);
         }

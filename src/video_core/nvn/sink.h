@@ -8,12 +8,15 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/nvn/gpu_contents.h"
 #include "video_core/nvn/guest_memory.h"
+#include "video_core/nvn/submit_hashes.h"
 
 namespace VideoCommon::Nvn {
 
@@ -138,13 +141,16 @@ struct Submission {
     ~Submission();
 
     u64 seq{};
+    u64 completed_seq{};
     u32 queue{};
+    bool may_wait_sync{true};
     std::vector<std::vector<u64>> lists;
     std::weak_ptr<RecordedWordPool> word_pool;
     std::vector<u64> retained_serials;
     IdSnapshot texture_pool_snapshot;
     IdSnapshot sampler_pool_snapshot;
     std::shared_ptr<UniformSnapshot> uniform_snapshot;
+    std::shared_ptr<const SubmitHashList> submit_hashes;
 };
 
 struct PresentCrop {
@@ -161,6 +167,7 @@ struct PresentRequest {
     u32 window_slot;
     u32 present_interval;
     PresentCrop crop{};
+    u32 window_origin{};
 };
 
 enum class EventCpuChange : u32 {
@@ -174,6 +181,11 @@ struct VirtualMapping {
     u64 physical_pool_serial;
     u64 physical_offset;
     u64 size;
+};
+
+struct VirtualPoolMapping {
+    u64 pool_serial;
+    VirtualMapping mapping;
 };
 
 struct SinkStat {
@@ -276,6 +288,41 @@ public:
         return {};
     }
 
+    [[nodiscard]] virtual bool WaitsForGuest(std::chrono::nanoseconds timeout) {
+        static_cast<void>(timeout);
+        return false;
+    }
+
+    virtual bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) {
+        static_cast<void>(timeout);
+        static_cast<void>(reason);
+        return true;
+    }
+
+    virtual bool CaptureVirtualMappings(std::vector<VirtualPoolMapping>& out) {
+        static_cast<void>(out);
+        return true;
+    }
+
+    virtual bool CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& stats) {
+        static_cast<void>(emit);
+        static_cast<void>(stats);
+        return true;
+    }
+
+    [[nodiscard]] virtual bool ReloadCpuNoAccessPools() {
+        return true;
+    }
+
+    [[nodiscard]] virtual GpuContentRestore RestoreGpuContents(const GpuContentHeader& header,
+                                                               std::span<const u8> bytes,
+                                                               std::string& reason) {
+        static_cast<void>(header);
+        static_cast<void>(bytes);
+        reason = "this renderer can't restore GPU contents";
+        return GpuContentRestore::Failed;
+    }
+
     [[nodiscard]] virtual std::string DescribeState() const {
         return {};
     }
@@ -286,6 +333,19 @@ public:
 
     virtual void NoteTextureHolders(TextureHolderReport&& report) {
         static_cast<void>(report);
+    }
+
+    [[nodiscard]] virtual bool SupportsTextureFormat(s32 format) const {
+        static_cast<void>(format);
+        return true;
+    }
+
+    virtual void RestoreCompletedSync(u64 serial) {
+        static_cast<void>(serial);
+    }
+
+    virtual void ClearSync(u64 serial) {
+        static_cast<void>(serial);
     }
 };
 

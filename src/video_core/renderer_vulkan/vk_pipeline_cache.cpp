@@ -34,12 +34,17 @@
 #include "common/env_gate.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include "common/game_ids.h"
 #include "common/host_memory.h"
+#include "common/literals.h"
 #include "common/memory_detect.h"
 #include "common/scope_exit.h"
 #include "common/thread_worker.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/exception.h"
@@ -55,7 +60,9 @@
 #include "video_core/nx2_knobs.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_spikes.h"
+#include "video_core/raiders_ink_bake.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
+#include "video_core/renderer_vulkan/legends_za_padding.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_cache_dir.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
@@ -86,6 +93,12 @@
 namespace Vulkan {
 
 namespace {
+void TrimHostHeapIfSupported() noexcept {
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+}
+
 using Shader::Backend::SPIRV::TryEmitSPIRV;
 using Shader::Maxwell::ConvertLegacyToGeneric;
 using Shader::Maxwell::GenerateGeometryPassthrough;
@@ -96,7 +109,7 @@ using VideoCommon::FileEnvironment;
 using VideoCommon::GenericEnvironment;
 using VideoCommon::GraphicsEnvironment;
 
-constexpr u32 CACHE_VERSION = 50;
+constexpr u32 CACHE_VERSION = 51;
 static_assert(CACHE_VERSION == VideoCommon::ShaderWarm::WarmCacheVersion,
               "Shader precache files use the pipeline cache version");
 constexpr u32 MIN_COMPATIBLE_CACHE_VERSION = 43;
@@ -245,6 +258,7 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
                                     const Vulkan::Device& device) {
     Shader::RuntimeInfo info;
     info.nan_safe_min_max = VideoCommon::Nx2Knob::NanSafeMinMaxOn();
+    info.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     info.mesh_has_task =
         std::ranges::any_of(programs, [](const Shader::IR::Program& stage_program) {
             return stage_program.stage == Shader::Stage::Task;
@@ -443,9 +457,13 @@ void PrioritizeTranslationThread() {
     }
 }
 
-size_t GetTotalPipelineWorkers() {
-    const size_t max_core_threads =
-        std::max<size_t>(static_cast<size_t>(std::thread::hardware_concurrency()), 2ULL) - 1ULL;
+size_t GetTotalPipelineWorkers(const Device& device) {
+    if (const char* const forced = std::getenv("EDEN_NX2_PIPELINE_WORKERS")) {
+        return std::clamp<size_t>(static_cast<size_t>(std::strtoull(forced, nullptr, 10)), 1, 32);
+    }
+    const size_t hw_threads =
+        std::max<size_t>(static_cast<size_t>(std::thread::hardware_concurrency()), 2ULL);
+    const size_t max_core_threads = hw_threads - 1ULL;
 #ifdef __ANDROID__
     const int configured = AndroidSettings::values.pipeline_worker_count.GetValue();
     const int clamped = std::clamp(configured, 2, 8);
@@ -455,6 +473,11 @@ size_t GetTotalPipelineWorkers() {
     }
     return std::min(max_core_threads, desired);
 #else
+    using namespace Common::Literals;
+    const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
+    if (device.IsIntegrated() || (host_ram != 0 && host_ram <= 18_GiB)) {
+        return std::clamp<size_t>(hw_threads / 3, 2, 4);
+    }
     return max_core_threads;
 #endif
 }
@@ -565,7 +588,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       use_asynchronous_shaders{Settings::values.use_asynchronous_shaders.GetValue()},
       use_vulkan_pipeline_cache{Settings::values.use_vulkan_driver_pipeline_cache.GetValue() &&
                                 !DriverCachesPipelines(device_)},
-      workers(device.HasBrokenParallelShaderCompiling() ? 1ULL : GetTotalPipelineWorkers(),
+      workers(device.HasBrokenParallelShaderCompiling() ? 1ULL : GetTotalPipelineWorkers(device_),
               "VkPipelineBuilder", {}, Common::ThreadPlacement::Background),
       disk_replay_workers(device.HasBrokenParallelShaderCompiling() ? 1ULL : 2ULL,
                           "VkDiskPipelineReplay", {}, Common::ThreadPlacement::Background),
@@ -590,7 +613,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
             num_translation_threads =
                 std::clamp<size_t>(static_cast<size_t>(std::strtoull(threads, nullptr, 10)), 1, 32);
         } else {
-            num_translation_threads = GetTotalPipelineWorkers();
+            num_translation_threads = GetTotalPipelineWorkers(device);
         }
         translation_wait = MillisecondsFromEnv("EDEN_NX2_ASYNC_TRANSLATION_WAIT_MS", 2.0);
         translation_frame_budget = MillisecondsFromEnv("EDEN_NX2_ASYNC_TRANSLATION_FRAME_MS", 4.0);
@@ -628,6 +651,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     profile = Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
         .unified_descriptor_binding = true,
+        .separate_texture_arrays = UsesSeparateTextureArrays(device),
         .runtime_rectangle_sampling = true,
         .support_descriptor_aliasing = device.IsDescriptorAliasingSupported(),
         .support_int8 = device.IsInt8Supported(),
@@ -816,6 +840,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     dynamic_features.has_dynamic_state3_depth_clamp_enable =
         dynamic_features.has_extended_dynamic_state_3_enables &&
         device.SupportsDynamicState3DepthClampEnable();
+    dynamic_features.has_depth_clip_enable = device.IsExtDepthClipEnableSupported();
     dynamic_features.has_dynamic_state3_logic_op_enable =
         dynamic_features.has_extended_dynamic_state_3_enables &&
         device.SupportsDynamicState3LogicOpEnable();
@@ -884,9 +909,17 @@ bool BackgroundPipelinesEnabled() {
     return enabled;
 }
 
-size_t BackgroundPipelineThreads() {
+size_t BackgroundPipelineThreads(const Device& device) {
     if (const char* value = std::getenv("EDEN_NX2_BACKGROUND_PIPELINE_THREADS")) {
         return std::clamp<size_t>(static_cast<size_t>(std::strtoull(value, nullptr, 10)), 1, 16);
+    }
+    using namespace Common::Literals;
+    if (device.IsIntegrated()) {
+        return 1;
+    }
+    const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
+    if (host_ram != 0 && host_ram <= 18_GiB) {
+        return std::clamp<size_t>(std::thread::hardware_concurrency() / 6, 1, 2);
     }
     return std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 1, 6);
 }
@@ -911,6 +944,8 @@ bool PreloadAllPipelines() {
 }
 
 PipelineCache::~PipelineCache() {
+    workers.ClearRequests();
+    disk_replay_workers.ClearRequests();
     StopShaderPrecache();
     if (const auto [created, shared] = layout_cache.Counts(); created != 0) {
         LOG_INFO(Render_Vulkan, "Pipeline layouts: {} created, {} pipelines shared one", created,
@@ -936,13 +971,12 @@ PipelineCache::~PipelineCache() {
     serialization_thread.WaitForRequests();
     SaveUsedPipelines();
     SavePipelineLayouts();
+    disk_replay_workers.ClearRequests();
+    disk_replay_workers.WaitForRequests();
+    workers.ClearRequests();
+    workers.WaitForRequests();
+    library_part_workers.reset();
     if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
-        if (!device.CanReadPipelineCacheDuringBuilds()) {
-            disk_replay_workers.ClearRequests();
-            disk_replay_workers.WaitForRequests();
-            workers.ClearRequests();
-            workers.WaitForRequests();
-        }
         SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
                                      DRIVER_CACHE_VERSION);
     }
@@ -1267,8 +1301,9 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
     }
     const auto [pair, is_new]{compute_cache.try_emplace(key)};
     auto& entry{pair->second};
+    const bool det_mode = Core::Det::ModeActive();
     const bool rebuild_async =
-        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ComputeRebuildAsync);
+        !det_mode && VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ComputeRebuildAsync);
     if (entry.pending) {
         if (entry.pending->IsBuilt()) {
             if (entry.pipeline) {
@@ -1301,7 +1336,8 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
                     .null_pointer_slots = alt.null_pointer_slots,
                     .null_table_slots = alt.null_table_slots,
                 };
-                if (alt.pipeline && alt.pipeline->IsBuilt() && !StaleNullPointerSlot(alt_check)) {
+                if (alt.pipeline && (det_mode || alt.pipeline->IsBuilt()) &&
+                    !StaleNullPointerSlot(alt_check)) {
                     std::swap(entry.pipeline, alt.pipeline);
                     std::swap(entry.null_pointer_slots, alt.null_pointer_slots);
                     std::swap(entry.null_table_slots, alt.null_table_slots);
@@ -1446,7 +1482,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
                     }
                     pools.ReleaseContents();
                     auto candidate =
-                        CreateComputePipeline(pools, key, env, state.statistics.get(), false);
+                        CreateWorkerComputePipeline(pools, key, env, state.statistics.get());
                     if (!candidate.pipeline) {
                         continue;
                     }
@@ -1579,8 +1615,8 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
             for (auto& env : envs_) {
                 env_ptrs.push_back(&env);
             }
-            auto pipeline{CreateGraphicsPipeline(pools, key, MakeSpan(env_ptrs),
-                                                 state.statistics.get(), false)};
+            auto pipeline{CreateWorkerGraphicsPipeline(pools, key, MakeSpan(env_ptrs),
+                                                       state.statistics.get())};
 
             std::scoped_lock lock{state.mutex};
             if (pipeline) {
@@ -1693,7 +1729,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 
     const size_t background_count = deferred_graphics.size() + deferred_replay_keys.size();
     if (background_count != 0 && !stop_loading.stop_requested()) {
-        const size_t threads = BackgroundPipelineThreads();
+        const size_t threads = BackgroundPipelineThreads(device);
         LOG_INFO(Render_Vulkan,
                  "Building {} cached graphics pipelines in the background ({} threads) once "
                  "run-time builds are idle",
@@ -1956,14 +1992,24 @@ void PipelineCache::RecordSkippedGeometry(bool is_indexed,
     last_skipped_geometry_frame = frame_count;
 }
 
-bool PipelineCache::OneTimeColorDraw() noexcept {
+bool PipelineCache::OneTimeColorDraw() const noexcept {
     if (!maxwell3d ||
         Settings::GetCurrentProgramID() != Common::GameIds::SplatoonRaidersProgramId) {
         return false;
     }
     const auto& regs = maxwell3d->regs;
+    static const bool old_one_time = [] {
+        const char* value = std::getenv("EDEN_NX2_OLD_ONE_TIME");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (!old_one_time && VideoCommon::IsRaidersInkHeightDraw(
+                             Settings::GetCurrentProgramID(), regs)) {
+        return true;
+    }
     return regs.zeta_enable != 0 && regs.depth_test_enable != 0 &&
-           ActiveColorTargetCount(regs) != 0 && !texture_cache.ColorTargetHasPriorFrameOutput();
+           ActiveColorTargetCount(regs) != 0 &&
+           !(old_one_time ? texture_cache.ColorTargetHasPriorFrameOutput()
+                          : texture_cache.AllActiveColorTargetsHavePriorFrameOutput());
 }
 
 bool PipelineCache::ShouldSkipDepthOnlyGeometry(bool is_indexed,
@@ -2023,7 +2069,7 @@ void PipelineCache::ClearSkippedGeometryIfDrawn(bool is_indexed) noexcept {
 }
 
 bool PipelineCache::DeferRuntimeBuild() {
-    if (!use_asynchronous_shaders ||
+    if (frame_count == 0 || !use_asynchronous_shaders ||
         !VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ShaderBuildBudget)) {
         return false;
     }
@@ -2133,7 +2179,8 @@ void PipelineCache::DrainReadyDiskPipelines() {
 }
 
 bool PipelineCache::CanSkipForDiskReplay() const noexcept {
-    if (!use_asynchronous_shaders || !maxwell3d || maxwell3d->regs.IsMeshEnabled()) {
+    if (frame_count == 0 || !use_asynchronous_shaders || !maxwell3d ||
+        maxwell3d->regs.IsMeshEnabled() || OneTimeColorDraw()) {
         return false;
     }
     if (maxwell3d->regs.zeta_enable) {
@@ -2159,7 +2206,7 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath(bool is_indexed
     }
     DrainReadyDiskPipelines();
     const u64 key_hash = graphics_key.Hash();
-    if (in_flight_disk_replays.contains(key_hash)) {
+    if (in_flight_disk_replays.contains(key_hash) && !OneTimeColorDraw()) {
         RecordSkippedGeometry(is_indexed, nullptr);
         graphics_miss = "disk-replay-async";
         return nullptr;
@@ -2190,8 +2237,8 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipelineSlowPath(bool is_indexed
                         for (auto& env : envs_) {
                             env_ptrs.push_back(&env);
                         }
-                        auto built = CreateGraphicsPipeline(pools, key, MakeSpan(env_ptrs), nullptr,
-                                                            false, native_turing);
+                        auto built = CreateWorkerGraphicsPipeline(pools, key, MakeSpan(env_ptrs),
+                                                                  nullptr, native_turing);
                         std::scoped_lock lock{ready_disk_pipelines_mutex};
                         ready_disk_pipelines.emplace_back(key, std::move(built));
                         ready_disk_pipelines_pending.store(true, std::memory_order_release);
@@ -2255,7 +2302,9 @@ void PipelineCache::TickFrame() {
         priority_build_key_count = 0;
     }
     ++frame_count;
-    while (!evicted_pipelines.empty() && scheduler.IsFree(evicted_pipelines.front().first)) {
+    while (!evicted_pipelines.empty() && scheduler.IsFree(evicted_pipelines.front().first) &&
+           (!evicted_pipelines.front().second ||
+            evicted_pipelines.front().second->IsBuildTaskDone())) {
         evicted_pipelines.pop_front();
     }
     while (!retired_compute_pipelines.empty() &&
@@ -2278,13 +2327,25 @@ void PipelineCache::TickFrame() {
             over_budget_mesh = 0;
         }
     }
+    static const bool low_host_ram = [] {
+        using namespace Common::Literals;
+        const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
+        return host_ram != 0 && host_ram <= 18_GiB;
+    }();
+    if (low_host_ram && frame_count % 1800 == 0) {
+        TrimHostHeapIfSupported();
+    }
 }
 
 void PipelineCache::EvictUnusedPipelines() {
     if (device.IsMoltenVK()) {
         return;
     }
-    constexpr u64 EvictAfterFrames = 9000;
+    const u64 EvictAfterFrames = [this] {
+        const u64 host_ram = Common::GetMemInfo().TotalPhysicalMemory;
+        return (device.IsIntegrated() || (host_ram != 0 && host_ram <= (u64{18} << 30))) ? 3600ULL
+                                                                                        : 9000ULL;
+    }();
     if (frame_count <= EvictAfterFrames) {
         return;
     }
@@ -2405,6 +2466,7 @@ void PipelineCache::EvictPipelinesUsing(std::span<const u64> unique_hashes) {
     graphics_fast_cache.fill(nullptr);
     graphics_key_current = false;
     LOG_INFO(Render_Vulkan, "Debug server rejections: {} graphics pipelines dropped", evicted);
+    TrimHostHeapIfSupported();
 }
 
 std::unique_ptr<GraphicsPipeline> PipelineCache::TakeBackgroundPipeline(
@@ -2446,7 +2508,7 @@ void PipelineCache::BuildBackgroundPipeline(
         for (auto& env : *envs) {
             env_ptrs.push_back(&env);
         }
-        pipeline = CreateGraphicsPipeline(pools, key, MakeSpan(env_ptrs), nullptr, false);
+        pipeline = CreateWorkerGraphicsPipeline(pools, key, MakeSpan(env_ptrs), nullptr);
     }
     std::unique_lock lock{background_mutex};
     background_building.erase(key);
@@ -2568,7 +2630,7 @@ void PipelineCache::StartShaderPrecache(u64 title_id) {
         write_marker();
         return;
     }
-    const size_t threads = BackgroundPipelineThreads();
+    const size_t threads = BackgroundPipelineThreads(device);
     LOG_INFO(Render_Vulkan,
              "Shader precache: building {} of {} compute programs in the background ({} threads)",
              programs.size(), entries, threads);
@@ -2690,7 +2752,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline,
         ClearSkippedGeometryIfDrawn(is_indexed);
         return pipeline;
     }
-    if (!use_asynchronous_shaders || pipeline->IsMeshPipeline()) {
+    if (frame_count == 0 || !use_asynchronous_shaders || pipeline->IsMeshPipeline()) {
         ClearSkippedGeometryIfDrawn(is_indexed);
         return pipeline;
     }
@@ -2735,7 +2797,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline,
 }
 
 bool PipelineCache::CanSkipDraw() noexcept {
-    if (OneTimeColorDraw()) {
+    if (frame_count == 0 || OneTimeColorDraw()) {
         return false;
     }
     const auto& regs = maxwell3d->regs;
@@ -3537,7 +3599,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
 }
 
 namespace {
-constexpr u32 PipelineLayoutsMagic = 0x31594c50;
+constexpr u32 PipelineLayoutsMagic = 0x32594c50;
 }
 
 void PipelineCache::LoadPipelineLayouts() {
@@ -3703,6 +3765,27 @@ void ReportRuntimePipeline(const char* kind, std::chrono::steady_clock::time_poi
         window = now;
     }
 }
+}
+
+std::unique_ptr<GraphicsPipeline> PipelineCache::CreateWorkerGraphicsPipeline(
+    ShaderPools& pools, const GraphicsPipelineCacheKey& key,
+    std::span<Shader::Environment* const> envs, PipelineStatistics* statistics,
+    bool native_turing) try {
+    return CreateGraphicsPipeline(pools, key, envs, statistics, false, native_turing);
+} catch (const vk::Exception& exception) {
+    LOG_ERROR(Render_Vulkan, "Worker build of graphics pipeline {:016x} failed: {}", key.Hash(),
+              exception.what());
+    return nullptr;
+}
+
+ComputePipelineCacheEntry PipelineCache::CreateWorkerComputePipeline(
+    ShaderPools& pools, const ComputePipelineCacheKey& key, Shader::Environment& env,
+    PipelineStatistics* statistics) try {
+    return CreateComputePipeline(pools, key, env, statistics, false);
+} catch (const vk::Exception& exception) {
+    LOG_ERROR(Render_Vulkan, "Worker build of compute pipeline {:016x} failed: {}", key.Hash(),
+              exception.what());
+    return {.failure = exception.what()};
 }
 
 std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline() {
@@ -4131,6 +4214,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(ShaderPools& pool
     }
 
     auto program{TranslateStage(pools, env, env.StartAddress(), false, host_info)};
+    MaskLegendsZAPadding(program, Settings::GetCurrentProgramID(), key.unique_hash);
     const VkDriverIdKHR driver_id = device.GetDriverID();
     const bool needs_shared_mem_clamp = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ||
                                         driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ||
@@ -4145,6 +4229,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(ShaderPools& pool
     }
     Shader::RuntimeInfo runtime_info;
     runtime_info.nan_safe_min_max = VideoCommon::Nx2Knob::NanSafeMinMaxOn();
+    runtime_info.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     if (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
         Settings::GetCurrentProgramID() == Common::GameIds::OcarinaOfTimeProgramId) {
         if (const auto native = env.NativeAmpereProgram()) {

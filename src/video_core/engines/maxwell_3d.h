@@ -51,12 +51,17 @@ namespace VideoCore {
 class RasterizerInterface;
 }
 
+namespace Tegra {
+struct SaveStateAccess;
+}
+
 namespace Tegra::Engines {
 
 
 #define MAXWELL3D_REG_INDEX(field_name) (offsetof(Maxwell3D::Regs, field_name) / sizeof(u32))
 
 class Maxwell3D final : public EngineInterface {
+    friend struct ::Tegra::SaveStateAccess;
 public:
     explicit Maxwell3D(MemoryManager& memory_manager);
     ~Maxwell3D();
@@ -3145,6 +3150,8 @@ public:
 
     u32 GetRegisterValue(u32 method) const;
 
+    bool SaveStateShadow(Regs& out) const;
+
     void TraceFirstMethodWrite(u32 method, u32 argument);
 
     MemoryManager& GetMemoryManager() {
@@ -3172,6 +3179,8 @@ public:
     } root_tables;
 
     void CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) override;
+    void CallMethodBackExecutable(Core::System& system, u32 method, u32 method_argument,
+                                  bool is_last_call);
 
     void CallStateMethod(Core::System& system, u32 method, u32 argument) override;
 
@@ -3179,6 +3188,8 @@ public:
 
     static constexpr u32 MaxConstBufferBatch = 64;
     void ReplayConstBufferWords(Core::System& system, std::span<const u64> entries);
+    void CallConstBufferWords(Core::System& system, const u32* methods, const u32* arguments,
+                              u32 count);
 
     size_t CallStateMethodRun(const u64* entry, size_t max_words, bool tagged = false);
     void CallStateMethodBlock(u32 method, const u32* arguments, u32 count);
@@ -3218,10 +3229,20 @@ public:
         using Table = std::array<u8, Regs::NUM_REGS>;
         using Tables = std::array<std::array<u8, Regs::NUM_REGS>, 2>;
 
+        void RebuildMethodInfo() {
+            for (size_t method = 0; method < method_info.size(); ++method) {
+                method_info[method] = static_cast<u16>(tables[0][method]) |
+                                      (static_cast<u16>(tables[1][method]) << 8);
+            }
+            method_info_valid = true;
+        }
+
         Flags flags;
         Tables tables{};
+        std::array<u16, Regs::NUM_REGS> method_info{};
         std::bitset<Regs::NUM_REGS> pipeline_state_registers{};
         bool pipeline_state_dirty{true};
+        bool method_info_valid{};
     } dirty;
 
     DrawManager draw_manager;
@@ -3257,6 +3278,8 @@ public:
     void ProcessCBBind(size_t stage_index);
 
     static bool IsFastDrawParameter(u32 method);
+    bool IsFastDrawCompatibleChange(u32 method, u32 previous, u32 argument);
+    static bool IsFastDrawQueryMethod(u32 method);
     static bool IsFastDrawDeltaMethod(u32 method);
     static bool IsFastDrawVertexBuffer(u32 method);
     void NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end);
@@ -3273,6 +3296,7 @@ private:
 
     u32 ProcessShadowRam(u32 method, u32 argument);
 
+    template <bool IsConstantBufferData = false>
     void ProcessDirtyRegisters(u32 method, u32 argument);
 
     void ConsumeSinkImpl(Core::System& system) override;

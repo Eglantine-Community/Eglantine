@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
@@ -32,6 +33,7 @@ struct RendererSettings {
     std::atomic<bool> screenshot_requested{false};
     void* screenshot_bits{};
     std::function<void(bool)> screenshot_complete_callback;
+    std::function<void(std::string)> screenshot_failed_callback;
     Layout::FramebufferLayout screenshot_framebuffer_layout;
     Service::Nvnflinger::LayerStackId screenshot_layer_stack{Service::Nvnflinger::LayerStackId::Default};
     std::atomic<bool> screenshot_claimed{false};
@@ -55,6 +57,27 @@ struct RendererSettings {
         screenshot_requested.store(false);
         screenshot_claimed.store(false);
     }
+
+    void FailScreenshot(std::string error) {
+        if (screenshot_failed_callback) {
+            screenshot_failed_callback(std::move(error));
+        } else {
+            screenshot_complete_callback(false);
+        }
+        FinishScreenshot();
+    }
+
+    [[nodiscard]] bool CancelScreenshot() {
+        if (!screenshot_requested.load()) {
+            return true;
+        }
+        if (screenshot_claimed.exchange(true)) {
+            return false;
+        }
+        screenshot_requested.store(false);
+        screenshot_claimed.store(false);
+        return true;
+    }
 };
 
 class RendererBase {
@@ -75,6 +98,10 @@ public:
     [[nodiscard]] virtual std::string GetDeviceVendor() const = 0;
 
     [[nodiscard]] virtual std::string GetDeviceName() const = 0;
+
+    [[nodiscard]] virtual std::string GetDeviceDriverVersion() const {
+        return {};
+    }
 
     [[nodiscard]] virtual VideoCommon::Nvn::Sink* NvnSink() {
         return nullptr;
@@ -129,7 +156,10 @@ public:
     void RequestScreenshot(void* data, std::function<void(bool)> callback,
                            const Layout::FramebufferLayout& layout,
                            Service::Nvnflinger::LayerStackId layer_stack =
-                               Service::Nvnflinger::LayerStackId::Default);
+                               Service::Nvnflinger::LayerStackId::Default,
+                           std::function<void(std::string)> failed = {});
+
+    [[nodiscard]] bool CancelScreenshot();
 
 protected:
     Core::Frontend::EmuWindow& render_window;

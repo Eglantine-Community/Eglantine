@@ -20,6 +20,7 @@
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/nvn/state_layouts.h"
+#include "video_core/nx2_knobs.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
@@ -590,6 +591,62 @@ TranslationState MakeTranslationState(const GraphicsFixedState& key_state,
     return out;
 }
 
+void FeedMissingInputs(std::array<u8, MAX_VERTEX_ATTRIBUTES>& types, u64 input_types) noexcept {
+    for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
+        if (types[location] != static_cast<u8>(Shader::AttributeType::Disabled)) {
+            continue;
+        }
+        if (const auto type = FeedableInputType(input_types, location)) {
+            types[location] = static_cast<u8>(*type);
+        }
+    }
+}
+
+TranslationState VisibleState(const TranslationState& state,
+                              const TranslationReads& reads) noexcept {
+    TranslationState out = state;
+    const bool points =
+        state.input_topology == static_cast<u32>(Shader::InputTopology::Points);
+    if (!reads.topology && !points) {
+        out.input_topology = static_cast<u32>(Shader::InputTopology::Triangles);
+    }
+    if (!reads.point_size && !points) {
+        out.point_size_bits = 0;
+    }
+    if (state.alpha_func == 0) {
+        out.alpha_ref_bits = 0;
+    }
+    for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
+        if ((reads.color_outputs & (1U << slot)) == 0) {
+            out.color_output_types[slot] = 0;
+        }
+    }
+    FeedMissingInputs(out.vertex_types, reads.input_types);
+    for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
+        if ((reads.vertex_types & (1U << location)) == 0) {
+            out.vertex_types[location] = 0;
+        }
+    }
+    return out;
+}
+
+bool ShadesEarlierDepth(const GraphicsFixedState& state) noexcept {
+    const DynamicFixedState fixed = MakeDynamicFixedState(state);
+    return state.channel_mask != 0 && VCN::ColorState::BlendEnableMask(state.color) == 0 &&
+           fixed.depth_test_enable && !fixed.depth_write_enable &&
+           (fixed.depth_compare_op == VK_COMPARE_OP_EQUAL ||
+            fixed.depth_compare_op == VK_COMPARE_OP_LESS_OR_EQUAL ||
+            fixed.depth_compare_op == VK_COMPARE_OP_GREATER_OR_EQUAL);
+}
+
+bool LaysDownDepth(const GraphicsFixedState& state, bool has_color_target) noexcept {
+    if (has_color_target && state.channel_mask != 0) {
+        return false;
+    }
+    const DynamicFixedState fixed = MakeDynamicFixedState(state);
+    return fixed.depth_test_enable && fixed.depth_write_enable;
+}
+
 DynamicFixedState MakeDynamicFixedState(const GraphicsFixedState& state) {
     DynamicFixedState out;
     u32 offset_bit = 4;
@@ -607,7 +664,8 @@ DynamicFixedState MakeDynamicFixedState(const GraphicsFixedState& state) {
         break;
     }
     const bool nvn_ccw = VCN::PolygonState::FrontFace(state.polygon) != 0;
-    out.front_face = VulkanFrontFaceCcw(nvn_ccw, Debug::Get().face == 1)
+    const bool positive_height = (state.window_origin == 0) != Debug::Get().flip_viewport;
+    out.front_face = VulkanFrontFaceCcw(nvn_ccw, positive_height, Debug::Get().face == 1)
                          ? VK_FRONT_FACE_COUNTER_CLOCKWISE
                          : VK_FRONT_FACE_CLOCKWISE;
     switch (VCN::PolygonState::CullFace(state.polygon)) {
@@ -807,10 +865,20 @@ void MakeKeyState(GraphicsFixedState& state, VertexInputMode mode,
                   bool must_emulate_scaled_formats) {
     state.vertex_types.fill(0);
     if (mode == VertexInputMode::Dynamic) {
+        static const auto types = [] {
+            std::array<std::array<u8, 256>, 2> table{};
+            for (size_t scaled = 0; scaled < table.size(); ++scaled) {
+                for (u32 format = 0; format < table[scaled].size(); ++format) {
+                    table[scaled][format] =
+                        static_cast<u8>(ResolveVertexFormat(scaled != 0, format).type);
+                }
+            }
+            return table;
+        }();
+        const auto& formats = types[must_emulate_scaled_formats];
         for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
-            const u32 format = VCN::VertexAttribState::Format(state.attributes[location]);
             state.vertex_types[location] =
-                static_cast<u8>(ResolveVertexFormat(must_emulate_scaled_formats, format).type);
+                formats[VCN::VertexAttribState::Format(state.attributes[location])];
         }
     }
     Disk::CanonicalizeState(state, mode);
@@ -829,10 +897,12 @@ Shader::AttributeType VertexAttributeType(const GraphicsFixedState& key_state, V
 }
 
 void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u32 attributes_read,
-                      VertexInput& out, std::vector<std::string>& issues) {
+                      u64 input_types, VertexInput& out, std::vector<std::string>& issues) {
     out.binding_count = 0;
     out.attribute_count = 0;
     out.used_streams = 0;
+    out.feeds_missing = false;
+    u32 supplied = 0;
     const u32 max_bindings = std::min<u32>(MAX_VERTEX_STREAMS, device.GetMaxVertexInputBindings());
     const u32 max_attributes =
         std::min<u32>(MAX_VERTEX_ATTRIBUTES, device.GetMaxVertexInputAttributes());
@@ -873,6 +943,34 @@ void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u3
             .offset = VCN::VertexAttribState::Offset(word),
         };
         out.used_streams |= 1u << stream;
+        supplied |= 1u << location;
+    }
+    for (u32 location = 0; location < max_attributes; ++location) {
+        const auto type = FeedableInputType(input_types, location);
+        if (!type || (attributes_read & ~supplied & (1u << location)) == 0) {
+            continue;
+        }
+        out.attributes[out.attribute_count++] = {
+            .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT,
+            .pNext = nullptr,
+            .location = location,
+            .binding = MISSING_INPUT_BINDING,
+            .format = *type == Shader::AttributeType::Float       ? VK_FORMAT_R32G32B32A32_SFLOAT
+                      : *type == Shader::AttributeType::SignedInt ? VK_FORMAT_R32G32B32A32_SINT
+                                                                  : VK_FORMAT_R32G32B32A32_UINT,
+            .offset = 0,
+        };
+        out.feeds_missing = true;
+    }
+    if (out.feeds_missing) {
+        out.bindings[out.binding_count++] = {
+            .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT,
+            .pNext = nullptr,
+            .binding = MISSING_INPUT_BINDING,
+            .stride = 0,
+            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
+            .divisor = 1,
+        };
     }
     for (u32 stream = 0; stream < MAX_VERTEX_STREAMS; ++stream) {
         if ((out.used_streams & (1u << stream)) == 0) {
@@ -1107,7 +1205,7 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         !params.mesh && params.vertex_input == VertexInputMode::Dynamic;
     if (!dynamic_vertex_input && !params.mesh) {
         VertexInput layout;
-        BuildVertexInput(device, state, params.attributes_read, layout, issues);
+        BuildVertexInput(device, state, params.attributes_read, 0, layout, issues);
         for (u32 i = 0; i < layout.attribute_count; ++i) {
             const VkVertexInputAttributeDescription2EXT& attribute = layout.attributes[i];
             out.vertex_attributes.push_back({
@@ -1506,6 +1604,7 @@ TranslationSwitches CurrentTranslationSwitches() {
     switches.ro_mirror_exact = Common::DiagRequest::TrySwitchEnabled("TRY_RO_MIRROR_EXACT");
     switches.storage_raw_write_through =
         Common::DiagRequest::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH");
+    switches.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     return switches;
 }
 u64 TrySwitchesHash() {
@@ -1516,7 +1615,9 @@ u64 TrySwitchesHash() {
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_ATOMIC_RESERVE")} << 3) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_RO_MIRROR_EXACT")} << 4) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_STORAGE_RAW_WRITE_THROUGH")}
-            << 5);
+            << 5) |
+           (u64{Debug::Get().equal_lequal} << 6) |
+           (u64{VideoCommon::Nx2Knob::StrictFpContractionOn()} << 7);
 }
 
 u64 HashTranslationSwitches(const TranslationSwitches& switches) {
@@ -1535,6 +1636,9 @@ u64 HashTranslationSwitches(const TranslationSwitches& switches) {
     }
     if (switches.strong_global_fence) {
         key += " strong_fence=1";
+    }
+    if (switches.strict_fp_contraction) {
+        key += " strict_fp=1";
     }
     if (switches.resolution_scaling_active) {
         key += fmt::format(" scale={}/{}/{:08x}/{:08x}", switches.resolution_up_scale,

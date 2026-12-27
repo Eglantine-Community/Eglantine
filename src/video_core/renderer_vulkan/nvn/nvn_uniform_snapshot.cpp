@@ -18,6 +18,7 @@ void UniformSnapshotView::Reset(VC::UniformSnapshot* snapshot_, u64 seq_) {
     snapshot = snapshot_ != nullptr && !snapshot_->ranges.empty() ? snapshot_ : nullptr;
     seq = snapshot != nullptr ? seq_ : 0;
     const size_t count = snapshot != nullptr ? snapshot->ranges.size() : 0;
+    live_ranges = count;
     dropped.assign(count, 0);
     uploads.assign(count, Upload{});
 }
@@ -31,22 +32,25 @@ size_t UniformSnapshotView::First(u64 address) const {
 }
 
 size_t UniformSnapshotView::Find(u64 address, u64 size) const {
-    if (snapshot == nullptr || size == 0) {
+    if (live_ranges == 0 || size == 0) {
         return npos;
     }
     const auto& ranges = snapshot->ranges;
-    size_t& index = recent[(address >> 8) % recent.size()];
-    if (index >= ranges.size() || address < ranges[index].begin || address >= ranges[index].end) {
-        index = First(address);
-        if (index >= ranges.size() || address < ranges[index].begin) {
-            return npos;
-        }
+    if (address < ranges.front().begin || address >= ranges.back().end) {
+        return npos;
     }
-    return dropped[index] == 0 && size <= ranges[index].end - address ? index : npos;
+    size_t& index = recent[((address >> 8) ^ (address >> 16)) % recent.size()];
+    if (index >= ranges.size() || address >= ranges[index].end ||
+        (address < ranges[index].begin && index != 0 && address < ranges[index - 1].end)) {
+        index = First(address);
+    }
+    const auto& range = ranges[index];
+    return address >= range.begin && !dropped[index] && size <= range.end - address ? index : npos;
 }
 
 u32 UniformSnapshotView::Drop(u64 begin, u64 end) {
-    if (snapshot == nullptr || end <= begin) {
+    if (live_ranges == 0 || end <= begin || begin >= snapshot->ranges.back().end ||
+        end <= snapshot->ranges.front().begin) {
         return 0;
     }
     u32 count = 0;
@@ -57,11 +61,13 @@ u32 UniformSnapshotView::Drop(u64 begin, u64 end) {
             ++count;
         }
     }
+    live_ranges -= count;
     return count;
 }
 
 u32 UniformSnapshotView::Layer(u64 address, const u8* data, u64 size) {
-    if (snapshot == nullptr || size == 0) {
+    if (live_ranges == 0 || size == 0 || address >= snapshot->ranges.back().end ||
+        address + size <= snapshot->ranges.front().begin) {
         return 0;
     }
     const u64 end = address + size;
@@ -83,16 +89,17 @@ u32 UniformSnapshotView::Layer(u64 address, const u8* data, u64 size) {
 }
 
 u32 UniformSnapshotView::DropAll() {
-    if (snapshot == nullptr) {
+    if (live_ranges == 0) {
         return 0;
     }
-    const u32 live = static_cast<u32>(std::count(dropped.begin(), dropped.end(), u8{0}));
+    const u32 live = static_cast<u32>(live_ranges);
+    live_ranges = 0;
     std::fill(dropped.begin(), dropped.end(), u8{1});
     return live;
 }
 
 u32 UniformSnapshotView::DropOverlapping(const std::vector<std::pair<u64, u64>>& sorted) {
-    if (snapshot == nullptr) {
+    if (live_ranges == 0 || sorted.empty()) {
         return 0;
     }
     u32 count = 0;
@@ -107,6 +114,7 @@ u32 UniformSnapshotView::DropOverlapping(const std::vector<std::pair<u64, u64>>&
             ++count;
         }
     }
+    live_ranges -= count;
     return count;
 }
 
@@ -128,6 +136,10 @@ void UniformSnapshotTracker::Leave(u64 seq, u64 completed_seq) {
         pending.erase(it);
     }
     arrival_clock.erase(seq);
+}
+
+void UniformSnapshotTracker::NoteCompleted(u64 completed_seq) noexcept {
+    latest_completed = (std::max)(latest_completed, completed_seq);
 }
 
 void UniformSnapshotTracker::NoteCpuEvent(u64 address) {
@@ -215,9 +227,25 @@ void UniformSnapshotTracker::NoteWrite(u64 begin, u64 end, u64 seq) {
     for (UniformSnapshotView* view : active) {
         Apply(*view, begin, end, seq, nullptr);
     }
-    if (last_history != std::pair{begin, end}) {
-        last_history = {begin, end};
-        VC::SharedUniformSnapshot().NoteGpuWrite(begin, end);
+    NoteHistory(begin, end);
+}
+
+void UniformSnapshotTracker::NoteHistory(u64 begin, u64 end) {
+    VC::UniformSnapshotShared& shared = VC::SharedUniformSnapshot();
+    const u64 epoch = shared.ForgetEpoch();
+    if (epoch != history_epoch) {
+        history_pages.fill(0);
+        history_epoch = epoch;
+    }
+    const u64 page = begin >> 12;
+    if (page != (end - 1) >> 12) {
+        shared.NoteGpuWrite(begin, end);
+        return;
+    }
+    u64& known = history_pages[page % history_pages.size()];
+    if (known != page + 1) {
+        shared.NoteGpuWrite(begin, end);
+        known = page + 1;
     }
 }
 

@@ -38,11 +38,10 @@
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
-#include "video_core/vulkan_common/vulkan_instance.h"
-#include "video_core/vulkan_common/vulkan_library.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 #ifdef _WIN32
 #include <psapi.h>
@@ -53,7 +52,8 @@ namespace {
 namespace VC = VideoCommon::Nvn;
 using namespace Common::Literals;
 using namespace std::chrono_literals;
-
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 
 class FakeMemory final : public VC::GuestMemory {
 public:
@@ -186,40 +186,6 @@ VC::Submission MakeSubmission(u64 seq, u32 queue, std::vector<u64> list,
     return submission;
 }
 
-
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-    std::mutex submit_mutex;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const Vulkan::vk::Exception&) {
-        return nullptr;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
 
 constexpr u64 POOL_CPU_NO_ACCESS = 1;
 constexpr u64 POOL_CPU_CACHED = 4;
@@ -473,6 +439,7 @@ void RunParkedTimeoutUnderLoad(HeadlessVulkan& vulkan) {
     Push(waiting, VC::Op::WaitSync, VC::WaitSyncPayload{.sync_serial = 777});
     PushEnd(waiting);
     context.Submit(MakeSubmission(1, 1, std::move(waiting), {777}));
+    CHECK_FALSE(context.WaitsForGuest(10s));
     u64 seq = 2;
     const auto start = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - start < 1500ms) {
@@ -706,6 +673,7 @@ void RunEventCpuSignal(HeadlessVulkan& vulkan) {
     context.Submit(MakeSubmission(3, 1, std::move(counted)));
 
     REQUIRE(!context.Wait(2, 200ms));
+    CHECK(context.WaitsForGuest(10s));
     context.NotifyEventCpu(EQUAL_EVENT, VC::EventCpuChange::Write, 4);
     REQUIRE(!context.Wait(2, 100ms));
     context.NotifyEventCpu(EQUAL_EVENT, VC::EventCpuChange::Write, 5);
@@ -719,6 +687,7 @@ void RunEventCpuSignal(HeadlessVulkan& vulkan) {
     context.NotifyEventCpu(COUNT_EVENT, VC::EventCpuChange::Add, 1);
     REQUIRE(context.Wait(3, 20s));
     REQUIRE(Filled(data + 0x100, 0xBBBBBBBBu));
+    CHECK_FALSE(context.WaitsForGuest(10s));
 
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     REQUIRE(stats.waits_unsatisfied == 0);
@@ -816,7 +785,7 @@ TEST_CASE("NVN Vulkan: MakeResident brings committed pages in and skips the othe
 #endif
 
 TEST_CASE("NVN Vulkan: clear a texture and copy it to a buffer", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -829,7 +798,7 @@ TEST_CASE("NVN Vulkan: clear a texture and copy it to a buffer", "[nvn]") {
 }
 
 TEST_CASE("NVN Vulkan: buffer copy, second queue waits for the first queue's fence", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -845,7 +814,7 @@ TEST_CASE("NVN Vulkan: buffer copy, second queue waits for the first queue's fen
 }
 
 TEST_CASE("NVN Vulkan: host pointer import probe on Common::HostMemory", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -907,8 +876,9 @@ TEST_CASE("NVN Vulkan: host pointer import probe on Common::HostMemory", "[nvn]"
     REQUIRE(stats.pools_imported + stats.pools_mirrored == 1);
 }
 
-TEST_CASE("NVN Vulkan: pools in one guest region share one chunk import", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+TEST_CASE("NVN Vulkan: pools in one 16 MiB window share a chunk; a pool across its end imports alone",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -951,12 +921,14 @@ TEST_CASE("NVN Vulkan: pools in one guest region share one chunk import", "[nvn]
     Describe(stats, "chunked pools");
     REQUIRE(stats.ops_failed == 0);
     REQUIRE(stats.pools_imported + stats.pools_mirrored == 3);
-    if (stats.pools_imported == 3) {
-        const std::string state = context.DescribeState();
-        WARN("[nvn] " << state);
-        REQUIRE(state.find("imports(n/ms/MB)=1/") != std::string::npos);
-        REQUIRE(state.find("pools_in_chunks=3") != std::string::npos);
+    if (stats.pools_imported != 3) {
+        SKIP("the device could not import the guest pools");
     }
+    const std::string state = context.DescribeState();
+    WARN("[nvn] " << state);
+    REQUIRE(state.find("imports(n/ms/MB)=2/") != std::string::npos);
+    REQUIRE(state.find("pools_in_chunks=2") != std::string::npos);
+    REQUIRE(state.find("import_fallbacks=1") != std::string::npos);
 }
 
 TEST_CASE("NVN Vulkan: a buffer read from a GPU-only pool sees the guest bytes", "[nvn]") {
@@ -1057,7 +1029,7 @@ TEST_CASE("NVN Vulkan: pools backed in the background see bytes the game wrote l
 }
 
 TEST_CASE("NVN Vulkan: submissions on one queue are ordered after each other", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1070,7 +1042,7 @@ TEST_CASE("NVN Vulkan: submissions on one queue are ordered after each other", "
 }
 
 TEST_CASE("NVN Vulkan: a texture in a GPU-only pool gets its guest contents", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1091,7 +1063,7 @@ TEST_CASE("NVN Vulkan: a fence nobody submits releases its waiter under load", "
 }
 
 TEST_CASE("NVN Vulkan: DK's two-queue event ping-pong runs in dependency order", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1191,6 +1163,118 @@ TEST_CASE("NVN Vulkan: the GPU's unfinished writes to a range are known once the
         CHECK(context.PollGpuWrites(marker, POOL_VA, 0x40, 2).writer_seq == 0);
         CHECK(context.PollGpuWrites(marker, POOL_VA + 0x100, 0x40, 2).writer_seq == 0);
         CHECK(context.Stats().ops_failed == 0);
+    }
+}
+
+namespace {
+
+struct DeferredSubmitRig {
+    static constexpr u64 POOL = 0x7800'0000;
+    static constexpr u32 CLEARS = 6000;
+
+    DeferredSubmitRig(HeadlessVulkan& vulkan, std::function<void()> hook)
+        : context{*vulkan.device, vulkan.submit_mutex, nullptr,
+                  {.report_device_loss = false, .on_queue_submit = std::move(hook)}} {
+        data = memory.Add(POOL, 64_KiB);
+        std::memset(data, 0, 64_KiB);
+        context.SetCompletionCallback([this](u64 seq) {
+            std::scoped_lock lock{log.mutex};
+            log.seqs.push_back(seq);
+        });
+        context.SetFailureCallback([this](std::string) { ++failures; });
+        context.SetGuestMemory(&memory);
+        context.CreatePool({.serial = 1, .guest_address = POOL, .size = 64_KiB,
+                            .flags = POOL_CPU_CACHED});
+    }
+
+    void Fill(u64 seq, u32 value) {
+        std::vector<u64> list;
+        for (u32 i = 0; i < CLEARS; ++i) {
+            Push(list, VC::Op::ClearBuffer,
+                 VC::ClearBufferPayload{.address = POOL, .size = 256,
+                                        .value = i + 1 == CLEARS ? value : i});
+        }
+        PushEnd(list);
+        context.Submit(MakeSubmission(seq, 0, std::move(list)));
+    }
+
+    std::vector<u64> Completed() {
+        std::scoped_lock lock{log.mutex};
+        return log.seqs;
+    }
+
+    FakeMemory memory;
+    u8* data{};
+    CompletionLog log;
+    std::atomic<u32> failures{};
+    Vulkan::Nvn::Context context;
+};
+
+}
+
+TEST_CASE("NVN Vulkan: deferred early submits complete in order and never before the submit",
+          "[nvn][nvn-encode]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    std::atomic<bool> release{false};
+    std::atomic<u32> submits{0};
+    DeferredSubmitRig rig{*vulkan, [&] {
+        ++submits;
+        const auto deadline = std::chrono::steady_clock::now() + 20s;
+        while (!release.load() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(1ms);
+        }
+    }};
+    rig.Fill(1, 0x11111111);
+    const bool early = rig.context.Wait(1, 300ms);
+    const bool logged = !rig.Completed().empty();
+    release = true;
+    CHECK_FALSE(early);
+    CHECK_FALSE(logged);
+    REQUIRE(rig.context.Wait(1, 60s));
+    CHECK(submits.load() >= 2);
+    for (u64 seq = 2; seq <= 6; ++seq) {
+        rig.Fill(seq, static_cast<u32>(seq) * 0x11111111u);
+    }
+    REQUIRE(rig.context.Wait(6, 60s));
+    CHECK(rig.Completed() == std::vector<u64>{1, 2, 3, 4, 5, 6});
+    u32 word{};
+    std::memcpy(&word, rig.data, sizeof(word));
+    CHECK(word == 0x66666666u);
+    const Vulkan::Nvn::ContextStats stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+}
+
+TEST_CASE("NVN Vulkan: a failed deferred submit fails its submission and the next one still runs",
+          "[nvn][nvn-encode]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const VkResult error = GENERATE(VK_ERROR_OUT_OF_HOST_MEMORY, VK_ERROR_DEVICE_LOST);
+    const bool lost = error == VK_ERROR_DEVICE_LOST;
+    std::atomic<u32> submits{0};
+    DeferredSubmitRig rig{*vulkan, [&] {
+        if (++submits == 2) {
+            throw Vulkan::vk::Exception{error};
+        }
+    }};
+    rig.Fill(1, 0x11111111);
+    rig.Fill(2, 0x22222222);
+    REQUIRE(rig.context.Wait(2, 60s));
+    rig.Fill(3, 0x33333333);
+    REQUIRE(rig.context.Wait(3, 60s));
+    CHECK(rig.Completed() == std::vector<u64>{1, 2, 3});
+    const Vulkan::Nvn::ContextStats stats = rig.context.Stats();
+    CHECK(stats.ops_failed >= 1);
+    CHECK(stats.device_lost == (lost ? 1u : 0u));
+    CHECK(rig.failures.load() == (lost ? 1u : 0u));
+    if (!lost) {
+        u32 word{};
+        std::memcpy(&word, rig.data, sizeof(word));
+        CHECK(word == 0x33333333u);
     }
 }
 
@@ -1548,7 +1632,7 @@ void RunLinearTextureWriteback(HeadlessVulkan& vulkan, bool allow_import) {
 
 TEST_CASE("NVN Vulkan: GPU writes to linear textures in CPU-readable pools write back to guest memory",
           "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }

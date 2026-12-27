@@ -93,6 +93,7 @@ public:
     void SetFilterFocus();
     void SetFilterVisible(bool visibility);
     bool IsEmpty() const;
+    bool IsPopulating() const;
 
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
     void SetScanEnabled(bool enabled);
@@ -111,6 +112,7 @@ public:
     void ShowGameDetails(const QModelIndex& index);
     void HideGameDetails();
     void ShowGameDetailsForPath(const QString& path);
+    QString FindGamePathByProgramId(u64 program_id) const;
 
 public slots:
     void SetNupConversionRunning(bool running);
@@ -152,6 +154,7 @@ signals:
     void OpenDirectory(const QString& directory);
     void AddDirectory();
     void ShowList(bool show);
+    void PopulatingStarted();
     void PopulatingCompleted();
     void SaveConfig();
     void GameListModeRequested(Settings::GameListMode mode);

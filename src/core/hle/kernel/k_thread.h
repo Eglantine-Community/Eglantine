@@ -21,6 +21,7 @@
 #include "common/intrusive_list.h"
 
 #include "common/intrusive_red_black_tree.h"
+#include "common/progress_counter.h"
 #include "common/scratch_buffer.h"
 #include "core/arm/arm_interface.h"
 #include "core/hle/kernel/k_affinity_mask.h"
@@ -53,6 +54,20 @@ class KernelCore;
 class KProcess;
 class KScheduler;
 class KThreadQueue;
+
+class ThreadContextGuard {
+public:
+    bool try_lock() noexcept {
+        return !m_locked.exchange(true, std::memory_order_acquire);
+    }
+
+    void unlock() noexcept {
+        m_locked.store(false, std::memory_order_release);
+    }
+
+private:
+    std::atomic<bool> m_locked{};
+};
 
 using KThreadFunction = KProcessAddress;
 
@@ -131,6 +146,12 @@ KProcess& GetCurrentProcess(KernelCore& kernel);
 s32 GetCurrentCoreId(KernelCore& kernel);
 Core::Memory::Memory& GetCurrentMemory(KernelCore& kernel);
 
+struct KThreadRestoreOptions {
+    u64 thread_id{};
+    KProcessAddress tls_address{};
+    bool use_restore{};
+};
+
 class KThread final : public KAutoObjectWithSlabHeapAndContainer<KThread, KWorkerTask>,
                       public Common::IntrusiveListBaseNode<KThread>,
                       public KTimerTask {
@@ -178,6 +199,8 @@ public:
     void Exit(KernelCore& kernel);
     Result Terminate(KernelCore& kernel);
     ThreadState RequestTerminate(KernelCore& kernel);
+    void TerminateForSaveState(KernelCore& kernel);
+    void MarkRestoredTerminated(KernelCore& kernel, s32 priority, s32 base_priority);
 
     u32 GetSuspendFlags() const {
         return m_suspend_allowed_flags & m_suspend_request_flags;
@@ -415,6 +438,12 @@ public:
     static Result InitializeUserThread(Core::System& system, KThread* thread, KThreadFunction func,
                                        uintptr_t arg, KProcessAddress user_stack_top, s32 prio,
                                        s32 virt_core, KProcess* owner);
+
+    static Result InitializeRestoredUserThread(Core::System& system, KThread* thread,
+                                               uintptr_t arg, KProcessAddress user_stack_top,
+                                               s32 prio, s32 virt_core, KProcess* owner,
+                                               u64 thread_id, KProcessAddress tls_address,
+                                               bool is_terminated);
 
     static Result InitializeServiceThread(Core::System& system, KThread* thread,
                                           std::function<void()>&& thread_func, s32 prio,
@@ -655,6 +684,50 @@ public:
         return m_native_execution_parameters;
     }
 
+    struct SvcEntrySnapshot {
+        u32 svc_number{};
+        std::array<u64, 8> args{};
+        bool valid{};
+    };
+
+    void SetSvcEntrySnapshot(u32 svc_number, std::span<const u64, 8> args) {
+        m_svc_entry_snapshot.svc_number = svc_number;
+        for (std::size_t i = 0; i < m_svc_entry_snapshot.args.size(); ++i) {
+            m_svc_entry_snapshot.args[i] = args[i];
+        }
+        m_svc_entry_snapshot.valid = true;
+    }
+
+    void ClearSvcEntrySnapshot() {
+        m_svc_entry_snapshot.valid = false;
+    }
+
+    const SvcEntrySnapshot& GetSvcEntrySnapshot() const {
+        return m_svc_entry_snapshot;
+    }
+
+    void SetSvcReturnOverride(const std::array<u64, 8>& regs) {
+        m_svc_return_override = regs;
+        m_has_svc_return_override = true;
+    }
+
+    void SetCvWaitRestorePending(bool pending) {
+        m_cv_wait_restore_pending = pending;
+    }
+
+    bool TakeCvWaitRestorePending() {
+        return std::exchange(m_cv_wait_restore_pending, false);
+    }
+
+    bool TakeSvcReturnOverride(std::array<u64, 8>& out) {
+        if (!m_has_svc_return_override) {
+            return false;
+        }
+        out = m_svc_return_override;
+        m_has_svc_return_override = false;
+        return true;
+    }
+
 private:
     KThread* RemoveWaiterByKey(KernelCore& kernel, bool* out_has_waiters, KProcessAddress key, bool is_kernel_address_key);
 
@@ -707,13 +780,17 @@ private:
 
     void IncreaseBasePriority(KernelCore& kernel, s32 priority);
 
+    using RestoreOptions = KThreadRestoreOptions;
+
     Result Initialize(KernelCore& kernel, KThreadFunction func, uintptr_t arg, KProcessAddress user_stack_top, s32 prio,
-                      s32 virt_core, KProcess* owner, ThreadType type);
+                      s32 virt_core, KProcess* owner, ThreadType type,
+                      RestoreOptions restore = {});
 
     static Result InitializeThread(KernelCore& kernel, KThread* thread, KThreadFunction func, uintptr_t arg,
                                    KProcessAddress user_stack_top, s32 prio, s32 core,
                                    KProcess* owner, ThreadType type,
-                                   std::function<void()>&& init_func);
+                                   std::function<void()>&& init_func,
+                                   RestoreOptions restore = {});
 
     Svc::ThreadContext m_thread_context{};
     Common::IntrusiveListNode m_process_list_node;
@@ -888,7 +965,7 @@ private:
     bool m_resource_limit_release_hint{};
     bool m_is_kernel_address_key{};
     StackParameters m_stack_parameters{};
-    std::mutex m_context_guard{};
+    ThreadContextGuard m_context_guard{};
 
     std::shared_ptr<Common::Fiber> m_host_context{};
     ThreadType m_thread_type{};
@@ -903,6 +980,10 @@ private:
     uintptr_t m_argument{};
     KProcessAddress m_stack_top{};
     NativeExecutionParameters m_native_execution_parameters{};
+    SvcEntrySnapshot m_svc_entry_snapshot{};
+    std::array<u64, 8> m_svc_return_override{};
+    bool m_has_svc_return_override{};
+    bool m_cv_wait_restore_pending{};
 
 public:
     using ConditionVariableThreadTreeType = ConditionVariableThreadTree;

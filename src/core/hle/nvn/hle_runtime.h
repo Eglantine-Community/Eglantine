@@ -55,6 +55,7 @@ public:
                   bool observer = false);
 
     [[nodiscard]] VideoCommon::Nvn::Recorder* ReadyScalarRecorder(Core::System& system);
+    void PublishSubmittedWork(Core::System& system);
 
     void Run(Kernel::Svc::ThreadContext& ctx, VideoCommon::Nvn::GuestMemory& memory,
              VideoCommon::Nvn::Recorder& recorder, Handler handler);
@@ -72,12 +73,22 @@ public:
     [[nodiscard]] bool HasFailed() const {
         return failed.load(std::memory_order_acquire);
     }
+    [[nodiscard]] bool PublishWaitAbandoned() const {
+        return publish_wait_abandoned.load(std::memory_order_acquire);
+    }
 
-    void WakeWaiters();
+    [[nodiscard]] u32 CallsInProgress() const {
+        return calls_in_progress.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] u32 WaiterCount() const {
+        return waiter_count.load(std::memory_order_acquire);
+    }
+
+    void WakeWaiters(u64 completed = ~u64{0});
     void WakeQueueFinish(u64 seq);
     bool WaitUntil(Core::System* system, const std::function<bool()>& ready,
                    std::chrono::nanoseconds timeout, const std::source_location& where,
-                   u64 queue_finish_seq = 0);
+                   u64 queue_finish_seq = 0, u64 fence_seq = 0);
     void SetWaitHook(WaitHook hook) {
         wait_hook = std::move(hook);
     }
@@ -126,6 +137,11 @@ public:
     [[nodiscard]] VideoCommon::Nvn::Recorder* GetRecorder() {
         return recorder.get();
     }
+    bool EnsureRecorderForSaveState(Core::System& system) {
+        return EnsureRecorder(system);
+    }
+    void RunWithCallForSaveState(Core::System& system, const std::function<void(Call&)>& fn);
+    [[nodiscard]] std::unique_lock<std::mutex> PauseHeartbeatForSaveState();
 
     void NotifyHostWrite(u64 address, u64 size) {
         if (!created.load(std::memory_order_acquire) || stopped.load(std::memory_order_acquire)) {
@@ -145,11 +161,13 @@ private:
     std::atomic<bool> created{};
     std::atomic<bool> stopped{false};
     std::atomic<bool> failed{false};
+    std::atomic<bool> publish_wait_abandoned{false};
     std::unique_ptr<VideoCommon::Nvn::GuestMemory> memory;
     std::unique_ptr<VideoCommon::Nvn::SinkGate> gate;
     std::unique_ptr<VideoCommon::Nvn::Recorder> recorder;
     Kernel::KernelCore* kernel{};
     WaitHook wait_hook;
+    std::mutex heartbeat_mutex;
     std::jthread heartbeat;
     void HeartbeatLoop(std::stop_token token);
     std::atomic<u64> synth_list_cap_mib{0};
@@ -157,12 +175,42 @@ private:
     struct Waiter {
         Kernel::KThread* thread;
         u64 queue_finish_seq;
+        u64 fence_seq;
     };
     std::vector<Waiter> waiters;
     std::atomic<u32> waiter_count{};
+    std::atomic<u32> calls_in_progress{};
 };
 
 void ClearPoolTable();
 void ClearTextureBindings();
+
+struct PoolTableEntry {
+    u64 serial;
+    u64 va;
+    u64 address;
+    u64 size;
+    u32 flags;
+    u32 pad;
+};
+struct TextureBindingEntry {
+    u64 serial;
+    u64 pool_va;
+    u64 address;
+};
+struct EventStorageEntry {
+    u64 serial;
+    u64 pool;
+    s64 offset;
+};
+[[nodiscard]] std::vector<PoolTableEntry> SnapshotPoolTable();
+[[nodiscard]] std::vector<TextureBindingEntry> SnapshotTextureBindings();
+[[nodiscard]] std::vector<EventStorageEntry> SnapshotEventStorage();
+void RestoreTextureBindings(const std::vector<TextureBindingEntry>& entries);
+void RestoreEventStorage(const std::vector<EventStorageEntry>& entries);
+void RestorePoolTable(const std::vector<PoolTableEntry>& entries);
+void RestoreWindowHdrRequest(Call& c, u64 window, u32 color_space);
+[[nodiscard]] u32 NextDlssNetworkHandle();
+void RaiseNextDlssNetworkHandle(u32 at_least);
 
 }

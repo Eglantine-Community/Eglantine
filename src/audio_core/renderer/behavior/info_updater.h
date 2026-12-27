@@ -49,6 +49,9 @@ public:
     explicit InfoUpdater(std::span<const u8> input, std::span<u8> output,
                          Kernel::KProcess* process_handle, BehaviorInfo& behaviour);
 
+    bool adopt_attached_pools{};
+    bool renew_effects{};
+
     Result UpdateVoiceChannelResources(VoiceContext& voice_context);
 
     Result UpdateVoices(VoiceContext& voice_context, std::span<MemoryPoolInfo> memory_pools,

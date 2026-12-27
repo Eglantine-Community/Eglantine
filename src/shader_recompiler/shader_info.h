@@ -235,6 +235,7 @@ struct ImageBufferDescriptor {
     u32 count;
     u32 size_shift;
     u32 handle_program{~0U};
+    bool is_atomic{};
 
     auto operator<=>(const ImageBufferDescriptor&) const = default;
 };
@@ -448,6 +449,23 @@ u32 NumDescriptors(const Descriptors& descriptors) {
     return num;
 }
 
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_SET = 2;
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_MIN = 64;
+inline constexpr u32 SEPARATE_TEXTURE_ARRAY_MAX = 4096;
+
+[[nodiscard]] inline bool IsSeparateTextureArray(const TextureDescriptor& desc) noexcept {
+    return !desc.bindless && desc.count >= SEPARATE_TEXTURE_ARRAY_MIN &&
+           desc.count <= SEPARATE_TEXTURE_ARRAY_MAX;
+}
+
+[[nodiscard]] inline u32 NumSeparateTextureElements(const Info& info) noexcept {
+    u32 num{};
+    for (const auto& desc : info.texture_descriptors) {
+        num += IsSeparateTextureArray(desc) ? desc.count : 0;
+    }
+    return num;
+}
+
 enum class HandleOp : u32 {
     Immediate,
     Cbuf,
@@ -492,7 +510,8 @@ void FoldHandleProgram(std::span<const u32> code, std::vector<u32>& folded, Read
             folded.push_back(static_cast<u32>(HandleOp::Immediate));
             folded.push_back(*constant);
         } else {
-            folded.insert(folded.end(), code.begin() + pc, code.begin() + pc + words);
+            const auto operation = code.subspan(pc, words);
+            folded.insert(folded.end(), operation.begin(), operation.end());
         }
         pc += words;
     }

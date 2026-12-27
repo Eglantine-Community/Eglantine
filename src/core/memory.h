@@ -69,6 +69,7 @@ public:
     static constexpr bool HAS_FLUSH_INVALIDATION = false;
 
     void Reset();
+    void Release();
 
     void SetCurrentPageTable(Kernel::KProcess& process);
 
@@ -138,6 +139,10 @@ public:
     u8* GetSpan(const VAddr src_addr, const std::size_t size);
 
     bool WriteBlock(Common::ProcessAddress dest_addr, const void* src_buffer, std::size_t size);
+
+    void DownloadGpuWrites(Common::ProcessAddress addr, std::size_t size);
+
+    void NotifyGpuOfWrite(Common::ProcessAddress addr, std::size_t size);
 
     bool WriteBlockUnsafe(Common::ProcessAddress dest_addr, const void* src_buffer,
                           std::size_t size);

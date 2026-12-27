@@ -14,6 +14,7 @@
 
 #include "common/cityhash.h"
 #include "common/diag_request.h"
+#include "common/host_memory.h"
 #include "common/settings.h"
 
 #include "common/frame_stats.h"
@@ -21,6 +22,7 @@
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/raw_coverage_layout.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
+#include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
@@ -66,7 +68,9 @@ bool IsLayered(TexTarget target) {
 
 [[nodiscard]] bool DeferDirectPoolBacking(u32 flags, u64 size,
                                           bool host_import_available) noexcept {
-    if ((flags & (PoolFlag::Compressible | PoolFlag::ShaderCode | PoolFlag::GpuNoAccess)) != 0) {
+    static const bool back_compressible = std::getenv("EDEN_NX2_TRY_BACK_COMPRESSIBLE") != nullptr;
+    if ((flags & (back_compressible ? PoolFlag::GpuNoAccess
+                                    : (PoolFlag::Compressible | PoolFlag::GpuNoAccess))) != 0) {
         return true;
     }
     if (size >= (u64{16} << 20)) {
@@ -131,6 +135,30 @@ void Context::Impl::CountHostRuns(u64 address, u64 size, u64& runs, u64& first_b
     }
 }
 
+void Context::Impl::PinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size,
+                                    const void* range_host, u64 range_size) {
+    if (memory != nullptr || host != nullptr || size != 0 || range_host == nullptr ||
+        range_size == 0) {
+        return;
+    }
+    VC::GuestMemory* const guest_memory = guest.load(std::memory_order_acquire);
+    Common::HostMemory* const backing = guest_memory ? guest_memory->HostMemoryBacking() : nullptr;
+    if (backing != nullptr && backing->PinHostRange(range_host, range_size)) {
+        memory = backing;
+        host = range_host;
+        size = range_size;
+    }
+}
+
+void Context::Impl::UnpinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size) {
+    if (memory != nullptr && host != nullptr && size != 0) {
+        memory->UnpinHostRange(host, size);
+    }
+    memory = nullptr;
+    host = nullptr;
+    size = 0;
+}
+
 bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
     constexpr u64 MAX_RUNS = 64;
     constexpr u64 PAGE = 4096;
@@ -161,24 +189,33 @@ bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
         }
         offset += length;
     }
+    const auto unpin_runs = [&]() {
+        for (Pool::SplitRun& run : runs) {
+            UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+        }
+    };
     try {
         for (size_t i = 0; i < runs.size(); ++i) {
             Pool::SplitRun& run = runs[i];
             if (!importer->IsAligned(hosts[i], run.size)) {
+                unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes) is not aligned to {:#x}",
                                     run.offset, run.size, importer->Alignment());
                 return false;
             }
             std::string run_error;
+            PinImportedHost(run.pin_memory, run.pin_host, run.pin_size, hosts[i], run.size);
             const VkResult result =
                 importer->Import(hosts[i], run.size, pool_usage, run.imported, run_error);
             if (result != VK_SUCCESS) {
+                unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes): {} ({})", run.offset, run.size,
                                     run_error, static_cast<int>(result));
                 return false;
             }
         }
     } catch (const vk::Exception& exception) {
+        unpin_runs();
         error = exception.what();
         return false;
     }
@@ -416,8 +453,12 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
     const auto per_pool_import = [&]() {
         pool_import_fallbacks.fetch_add(1, std::memory_order_relaxed);
         const auto t = std::chrono::steady_clock::now();
+        PinImportedHost(pool.pin_memory, pool.pin_host, pool.pin_size, host, size);
         const VkResult result =
             importer->Import(host, size, pool_usage, pool.imported, error);
+        if (result != VK_SUCCESS) {
+            UnpinImportedHost(pool.pin_memory, pool.pin_host, pool.pin_size);
+        }
         chunk_imports.fetch_add(1, std::memory_order_relaxed);
         chunk_import_ns.fetch_add(
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -451,6 +492,8 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
         const auto t = std::chrono::steady_clock::now();
         auto imported = std::make_shared<ImportedChunk>();
         HostImporter::ImportTiming timing{};
+        PinImportedHost(imported->pin_memory, imported->pin_host, imported->pin_size,
+                        window->host, window->size);
         const VkResult result = importer->ImportChunk(window->host, window->size, pool_usage,
                                                       *imported, error, &timing);
         const u64 ns = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -470,6 +513,7 @@ VkResult Context::Impl::ImportPoolBuffer(Pool& pool, u8* host, std::string& erro
                      timing.alloc_ns / 1e6, static_cast<int>(result));
         }
         if (result != VK_SUCCESS) {
+            UnpinImportedHost(imported->pin_memory, imported->pin_host, imported->pin_size);
             return per_pool_import();
         }
         chunk = std::move(imported);
@@ -557,6 +601,15 @@ void Context::Impl::EnsureBacking(Pool& pool) {
     }
 }
 
+bool Context::Impl::PrepareGuestVisibleBacking(Pool& pool) {
+    if ((pool.flags & PoolFlag::CpuNoAccess) != 0 || !HostImportEnabled() ||
+        !pool.pending.load(std::memory_order_acquire)) {
+        return false;
+    }
+    EnsureBacking(pool);
+    return true;
+}
+
 void Context::Impl::BackingMain() {
     for (;;) {
         std::shared_ptr<Pool> pool;
@@ -568,7 +621,17 @@ void Context::Impl::BackingMain() {
             }
             pool = std::move(backing_queue.front());
             backing_queue.pop_front();
+            ++backing_active;
         }
+        struct ActiveGuard {
+            Context::Impl& impl;
+            std::shared_ptr<Pool>& pool;
+            ~ActiveGuard() {
+                pool.reset();
+                std::scoped_lock lock{impl.backing_queue_mutex};
+                --impl.backing_active;
+            }
+        } active_guard{*this, pool};
         std::unique_lock lock{backing_mutex};
         const auto skip = [&] {
             if (!pool->pending.load(std::memory_order_relaxed) ||
@@ -909,7 +972,7 @@ bool Context::Impl::MkwBc3AtlasSupported() {
         return *mkw_bc3_atlas_supported;
     }
     const bool sparse_device = device.IsSparseResidencyImageSupported(VK_IMAGE_TYPE_2D) &&
-                               device.CanUseUnbackedSparseImages();
+                               (device.CanUseUnbackedSparseImages() || UseAmdMkwAtlasTiles(device));
     bool supported = astc_standin != AstcStandin::Rgba8;
     if (supported && sparse_device) {
         for (VkFormat format : {VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK}) {
@@ -1357,7 +1420,29 @@ void Context::Impl::DestroyNow(u64 serial) {
         pools.erase(it);
         sparse_users_dirty = true;
         after = (std::max)(after, pool->last_use_seq);
-        pool->released.store(true, std::memory_order_relaxed);
+        const bool overlaps_live_pool =
+            std::any_of(pools.begin(), pools.end(), [&](const auto& entry) {
+                const Pool& other = *entry.second;
+                return other.address < pool->address + pool->size &&
+                       pool->address < other.address + other.size;
+            });
+        if (!overlaps_live_pool) {
+            for (auto& [owner_queue, draw] : draw_contexts) {
+                static_cast<void>(owner_queue);
+                draw->ForgetGpuWrites(pool->address, pool->size);
+            }
+            if (sparse_pages) {
+                sparse_pages->DropParked(pool->address, pool->size, GpuContentLoss::PoolGone);
+            }
+        }
+        {
+            std::scoped_lock backing_lock{backing_mutex};
+            pool->released.store(true, std::memory_order_relaxed);
+            UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
+            for (Pool::SplitRun& run : pool->split_runs) {
+                UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+            }
+        }
         if (!pool->split_runs.empty()) {
             split_alias_generation.fetch_add(1, std::memory_order_release);
         }

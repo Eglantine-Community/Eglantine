@@ -372,6 +372,25 @@ struct Memory::Impl final : PageClaimSink {
         });
     }
 
+    void DownloadGpuWritesImpl(const Common::ProcessAddress addr, const std::size_t size) {
+        WalkBlock(
+            addr, size, [](std::size_t, std::size_t, Common::ProcessAddress) {},
+            [](std::size_t, std::size_t, const u8*) {},
+            [&](const Common::ProcessAddress current_vaddr, std::size_t, const std::size_t copy_amount,
+                const u8*) { HandleRasterizerDownload(GetInteger(current_vaddr), copy_amount); });
+    }
+
+    void NotifyGpuOfWriteImpl(const Common::ProcessAddress addr, const std::size_t size) {
+        WalkBlock(
+            addr, size, [](std::size_t, std::size_t, Common::ProcessAddress) {},
+            [](std::size_t, std::size_t, u8*) {},
+            [&](const Common::ProcessAddress current_vaddr, std::size_t, const std::size_t copy_amount,
+                u8*) {
+                RasterizerPreWrite(GetInteger(current_vaddr), copy_amount);
+                NotifyHostWrite(GetInteger(current_vaddr), copy_amount);
+            });
+    }
+
     void NotifyHostWrite(u64 vaddr, size_t size) {
         if (size == 0 || page_tracker_state.Empty()) [[likely]] {
             return;
@@ -847,7 +866,12 @@ struct Memory::Impl final : PageClaimSink {
         const u64 addr = GetInteger(vaddr);
         bool cached = false;
         if (auto const ptr = GetPointerImpl(addr, [addr, data]() {
-            LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x}", sizeof(T) * 8, addr, u64(data));
+            static std::atomic<u64> unmapped_writes{};
+            const u64 count = unmapped_writes.fetch_add(1, std::memory_order_relaxed);
+            if (count < 1000 || count % 100000 == 0) {
+                LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x} (#{})",
+                          sizeof(T) * 8, addr, u64(data), count);
+            }
         }, [&]() {
             cached = true;
             RasterizerPreWrite(addr, sizeof(T));
@@ -1123,6 +1147,10 @@ void Memory::Reset() {
     impl = std::make_unique<Impl>(system);
 }
 
+void Memory::Release() {
+    impl.reset();
+}
+
 void Memory::SetCurrentPageTable(Kernel::KProcess& process) {
     impl->SetCurrentPageTable(process);
 }
@@ -1287,6 +1315,14 @@ bool Memory::WriteBlock(const Common::ProcessAddress dest_addr, const void* src_
     return impl->WriteBlockImpl(dest_addr, src_buffer, size, Impl::WriteMode::Safe);
 }
 
+void Memory::DownloadGpuWrites(const Common::ProcessAddress addr, const std::size_t size) {
+    impl->DownloadGpuWritesImpl(addr, size);
+}
+
+void Memory::NotifyGpuOfWrite(const Common::ProcessAddress addr, const std::size_t size) {
+    impl->NotifyGpuOfWriteImpl(addr, size);
+}
+
 bool Memory::WriteBlockUnsafe(const Common::ProcessAddress dest_addr, const void* src_buffer,
                               const std::size_t size) {
     return impl->WriteBlockImpl(dest_addr, src_buffer, size, Impl::WriteMode::Unsafe);
@@ -1392,13 +1428,13 @@ u64 PageTracker::Register(u64 va, u64 size, bool armed) {
         !AddressSpaceContains(*impl.current_page_table, va, size)) {
         return 0;
     }
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     return impl.page_tracker_state.Register(va >> YUZU_PAGEBITS,
                                             ((va + size - 1) >> YUZU_PAGEBITS) + 1, armed);
 }
 
 void PageTracker::Unregister(u64 id) {
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     impl.page_tracker_state.Unregister(id);
 }
 
@@ -1407,22 +1443,22 @@ void PageTracker::Arm(u64 id, u64 va, u64 size) {
         return;
     }
     va &= 0xffffffffffffULL;
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     impl.page_tracker_state.Arm(id, va >> YUZU_PAGEBITS, ((va + size - 1) >> YUZU_PAGEBITS) + 1);
 }
 
 namespace {
 
-template <typename Fn>
-void CollectPageRuns(u64 va, u64 size, std::mutex& mutex,
-                     std::vector<std::pair<u64, u64>>& runs, Fn&& fn) {
+template <typename Lock, typename Fn>
+void CollectPageRuns(u64 va, u64 size, Lock&& lock, std::vector<std::pair<u64, u64>>& runs,
+                     Fn&& fn) {
     if (size == 0) {
         return;
     }
     va &= 0xffffffffffffULL;
     const size_t first = runs.size();
     {
-        std::scoped_lock lk{mutex};
+        const auto lk = lock();
         fn(va >> YUZU_PAGEBITS, ((va + size - 1) >> YUZU_PAGEBITS) + 1);
     }
     for (size_t i = first; i < runs.size(); ++i) {
@@ -1434,20 +1470,20 @@ void CollectPageRuns(u64 va, u64 size, std::mutex& mutex,
 }
 
 void PageTracker::CollectDirty(u64 id, u64 va, u64 size, std::vector<std::pair<u64, u64>>& runs) {
-    CollectPageRuns(va, size, impl.read_trap_mutex, runs, [&](u64 begin, u64 end) {
+    CollectPageRuns(va, size, [&] { return impl.LockPageTracker(); }, runs, [&](u64 begin, u64 end) {
         impl.page_tracker_state.CollectDirty(id, begin, end, runs);
     });
 }
 
 void PageTracker::PeekDirty(u64 id, u64 va, u64 size, std::vector<std::pair<u64, u64>>& runs) {
-    CollectPageRuns(va, size, impl.read_trap_mutex, runs, [&](u64 begin, u64 end) {
+    CollectPageRuns(va, size, [&] { return impl.LockPageTracker(); }, runs, [&](u64 begin, u64 end) {
         impl.page_tracker_state.PeekDirty(id, begin, end, runs);
     });
 }
 
 void PageTracker::CollectDirtyAndDisarm(u64 id, u64 va, u64 size,
                                         std::vector<std::pair<u64, u64>>& runs) {
-    CollectPageRuns(va, size, impl.read_trap_mutex, runs, [&](u64 begin, u64 end) {
+    CollectPageRuns(va, size, [&] { return impl.LockPageTracker(); }, runs, [&](u64 begin, u64 end) {
         impl.page_tracker_state.CollectDirtyAndDisarm(id, begin, end, runs);
     });
 }
@@ -1457,23 +1493,23 @@ bool PageTracker::AnyDirty(u64 id, u64 va, u64 size) {
         return false;
     }
     va &= 0xffffffffffffULL;
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     return impl.page_tracker_state.AnyDirty(id, va >> YUZU_PAGEBITS,
                                             ((va + size - 1) >> YUZU_PAGEBITS) + 1);
 }
 
 std::shared_ptr<const std::atomic<u64>> PageTracker::WriteEpoch(u64 id) {
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     return impl.page_tracker_state.WriteEpoch(id);
 }
 
 bool PageTracker::WatchWriteMask(u64 id, std::shared_ptr<std::atomic<u64>> mask, u64 bit) {
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     return impl.page_tracker_state.WatchWriteMask(id, std::move(mask), bit);
 }
 
 void PageTracker::SetAccessCallback(u64 id, AccessCallback callback) {
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     impl.page_tracker_state.SetAccessCallback(id, std::move(callback));
 }
 
@@ -1482,7 +1518,7 @@ void PageTracker::ArmAccessTrap(u64 id, u64 va, u64 size) {
         return;
     }
     va &= 0xffffffffffffULL;
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     impl.page_tracker_state.ArmAccess(id, va >> YUZU_PAGEBITS,
                                       ((va + size - 1) >> YUZU_PAGEBITS) + 1);
 }
@@ -1492,7 +1528,7 @@ void PageTracker::DisarmAccessTrap(u64 id, u64 va, u64 size) {
         return;
     }
     va &= 0xffffffffffffULL;
-    std::scoped_lock lk{impl.read_trap_mutex};
+    const auto lk = impl.LockPageTracker();
     impl.page_tracker_state.DisarmAccess(id, va >> YUZU_PAGEBITS,
                                          ((va + size - 1) >> YUZU_PAGEBITS) + 1);
 }

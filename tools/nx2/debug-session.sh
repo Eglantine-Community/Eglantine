@@ -13,7 +13,7 @@ exe=${EGLANTINE_BIN:-$repo/build/bin/eglantine}
 [ -x "$exe" ] || { echo "no binary at $exe" >&2; exit 1; }
 mkdir -p "$session"
 
-for f in eden_log.txt eden_log.txt.old.txt; do
+for f in eglantine_log.txt eglantine_log.txt.old.txt; do
     [ -f "$data/log/$f" ] && cp -p "$data/log/$f" "$session/prev-$f"
 done
 
@@ -27,7 +27,7 @@ echo "watcher  tail -f $session/watch.log"
 ulimit -c 0
 preload=$root/crashtrace.so
 if [ ! -f "$preload" ] || [ "$repo/tools/nx2/crashtrace.c" -nt "$preload" ]; then
-    gcc -shared -fPIC -O1 -o "$preload" "$repo/tools/nx2/crashtrace.c" || preload=
+    clang --shared -fPIC -O1 -o "$preload" "$repo/tools/nx2/crashtrace.c" || preload=
 fi
 LD_PRELOAD=${preload:+$preload${LD_PRELOAD:+:$LD_PRELOAD}} CRASHTRACE_FILE=$session/crashtrace.txt \
     EDEN_NX2_DEBUG_SERVER=${EDEN_NX2_DEBUG_SERVER:-127.0.0.1:6545} \

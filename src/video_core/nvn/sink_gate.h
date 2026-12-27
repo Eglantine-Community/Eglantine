@@ -43,9 +43,20 @@ public:
     void NotifyEventCpu(u64 address, EventCpuChange change, u32 value) override;
     void NotifyTextureWritten(u64 texture_serial) override;
     bool FlushTextureToGuest(u64 texture_serial) override;
+    [[nodiscard]] bool WaitsForGuest(std::chrono::nanoseconds timeout) override;
+    bool WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string& reason) override;
+    bool CaptureVirtualMappings(std::vector<VirtualPoolMapping>& out) override;
+    bool CaptureGpuContents(const GpuContentEmit& emit, GpuContentStats& stats) override;
+    [[nodiscard]] bool ReloadCpuNoAccessPools() override;
+    [[nodiscard]] GpuContentRestore RestoreGpuContents(const GpuContentHeader& header,
+                                                       std::span<const u8> bytes,
+                                                       std::string& reason) override;
     [[nodiscard]] std::string DescribeState() const override;
     [[nodiscard]] std::string DescribeMemory() const override;
     void NoteTextureHolders(TextureHolderReport&& report) override;
+    [[nodiscard]] bool SupportsTextureFormat(s32 format) const override;
+    void RestoreCompletedSync(u64 serial) override;
+    void ClearSync(u64 serial) override;
 
 private:
     mutable std::shared_mutex mutex;

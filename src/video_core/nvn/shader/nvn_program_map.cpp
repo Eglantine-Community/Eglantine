@@ -549,6 +549,7 @@ u32 NvnEnvironment::RecordHandle(NvnHandleRecord record) {
         return UnknownHandleKey;
     }
     records.push_back(record);
+    reads.push_back(0);
     const u32 key = static_cast<u32>(records.size());
     record_index.emplace(word_key, key);
     return key;
@@ -562,16 +563,37 @@ const NvnHandleRecord* NvnEnvironment::RecordOf(u32 raw_handle) const noexcept {
     return &records[key - 1];
 }
 
-NvnTextureInfo NvnEnvironment::InfoOf(u32 raw_handle) const {
+NvnTextureInfo VisibleTextureInfo(const NvnTextureInfo& info, u8 reads) noexcept {
+    NvnTextureInfo visible;
+    if ((reads & TextureRead::Type) != 0 ||
+        ((reads & TextureRead::IsRectangle) != 0 &&
+         info.type == Shader::TextureType::Color2DRect) ||
+        ((reads & TextureRead::IsBuffer) != 0 && info.type == Shader::TextureType::Buffer)) {
+        visible.type = info.type;
+    }
+    if ((reads & TextureRead::Format) != 0) {
+        visible.format = info.format;
+    }
+    visible.is_integer = (reads & TextureRead::Integer) != 0 && info.is_integer;
+    return visible;
+}
+
+NvnTextureInfo NvnEnvironment::InfoOf(u32 raw_handle, u8 read) {
     if (const u32 key = TextureIdOf(raw_handle);
         key >= HandlePairBase && key - HandlePairBase < handle_pairs.size()) {
-        const auto& [lhs, rhs] = handle_pairs[key - HandlePairBase];
-        const NvnTextureInfo first = InfoOf(lhs);
-        const NvnTextureInfo second = InfoOf(rhs);
-        return first == NvnTextureInfo{} ? second : first;
+        const auto [lhs, rhs] = handle_pairs[key - HandlePairBase];
+        const NvnTextureInfo first = InfoOf(lhs, read);
+        const NvnTextureInfo second = InfoOf(rhs, read);
+        constexpr NvnTextureInfo none{};
+        return {
+            .type = first.type == none.type ? second.type : first.type,
+            .format = first.format == none.format ? second.format : first.format,
+            .is_integer = first.is_integer || second.is_integer,
+        };
     }
     if (options.texture_info) {
         if (const NvnHandleRecord* record = RecordOf(raw_handle)) {
+            reads[static_cast<size_t>(record - records.data())] |= read;
             return options.texture_info(*record);
         }
     }
@@ -579,15 +601,22 @@ NvnTextureInfo NvnEnvironment::InfoOf(u32 raw_handle) const {
 }
 
 Shader::TextureType NvnEnvironment::ReadTextureType(u32 raw_handle) {
-    return InfoOf(raw_handle).type;
+    return InfoOf(raw_handle, TextureRead::Type).type;
+}
+
+bool NvnEnvironment::IsTextureType(u32 raw_handle, Shader::TextureType type) {
+    const u8 read = type == Shader::TextureType::Color2DRect ? TextureRead::IsRectangle
+                    : type == Shader::TextureType::Buffer    ? TextureRead::IsBuffer
+                                                             : TextureRead::Type;
+    return InfoOf(raw_handle, read).type == type;
 }
 
 Shader::TexturePixelFormat NvnEnvironment::ReadTexturePixelFormat(u32 raw_handle) {
-    return InfoOf(raw_handle).format;
+    return InfoOf(raw_handle, TextureRead::Format).format;
 }
 
 bool NvnEnvironment::IsTexturePixelFormatInteger(u32 raw_handle) {
-    return InfoOf(raw_handle).is_integer;
+    return InfoOf(raw_handle, TextureRead::Integer).is_integer;
 }
 
 bool NvnEnvironment::IsStorageImageFormatInteger(u32 raw_handle) {
@@ -595,7 +624,8 @@ bool NvnEnvironment::IsStorageImageFormatInteger(u32 raw_handle) {
     if (!record) {
         return false;
     }
-    return InfoOf(RecordHandle({record->bank, record->offset, true})).is_integer;
+    return InfoOf(RecordHandle({record->bank, record->offset, true}), TextureRead::Integer)
+        .is_integer;
 }
 
 u32 NvnEnvironment::ReadViewportTransformState() {

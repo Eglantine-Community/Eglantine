@@ -21,7 +21,9 @@
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_debug_control.h"
 #include "video_core/ocarina_upscale.h"
+#include "video_core/pending_cpu_writes.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -132,6 +134,7 @@ public:
     void SignalSyncPoint(u32 value) override;
     void SignalReference() override;
     void ReleaseFences(bool force = true) override;
+    void WaitAllFences(std::stop_token stop) override;
     void FlushAndInvalidateRegion(
         DAddr addr, u64 size, VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     void WaitForIdle() override;
@@ -139,6 +142,7 @@ public:
     void TiledCacheBarrier() override;
     void FlushCommands() override;
     void TickFrame() override;
+    void ServiceNx2DebugRequests();
     bool AccelerateConditionalRendering() override;
     bool HasDrawTransformFeedback() override;
     bool AccelerateSurfaceCopy(const Tegra::Engines::Fermi2D::Surface& src,
@@ -152,12 +156,15 @@ public:
     std::optional<VideoCore::GameDlssProbe> ProbeGameDlssOutput(
         const Tegra::Engines::Fermi2D::Surface& src,
         const Tegra::Engines::Fermi2D::Surface& dst) override;
+    void ResetTemporalUpscaleHistory() override;
     bool AccelerateTemporalUpscale(const Tegra::Engines::Fermi2D::Surface& src,
                                    const Tegra::Engines::Fermi2D::Surface& dst,
                                    const Tegra::Engines::Fermi2D::Surface& motion_vectors,
                                    const Tegra::Texture::TICEntry* depth,
                                    std::array<f32, 2> jitter,
-                                   std::array<f32, 2> motion_scale) override;
+                                   std::array<f32, 2> motion_scale, bool use_history = true,
+                                   std::optional<std::array<u32, 2>> render_region = std::nullopt,
+                                   std::optional<std::array<u32, 2>> output_region = std::nullopt) override;
     bool AccelerateCameraMotionUpscale(const Tegra::Engines::Fermi2D::Surface& src,
                                        const Tegra::Engines::Fermi2D::Surface& dst) override;
     Tegra::Engines::AccelerateDMAInterface& AccessAccelerateDMA() override;
@@ -256,6 +263,8 @@ private:
     void BuildVertexInput(const Tegra::Engines::Maxwell3D::Regs& regs, u32 max_attributes,
                           u32 max_bindings, VertexInputState& state);
     VideoCommon::VertexInputCache<VertexInputState> vertex_input_cache;
+    std::array<u32, Tegra::Engines::Maxwell3D::Regs::NumVertexArrays> input_strides{};
+    u32 input_stride_streams{};
 
     Tegra::GPU& gpu;
     Tegra::MaxwellDeviceMemoryManager& device_memory;
@@ -274,6 +283,7 @@ private:
     BlitImageHelper blit_image;
     RenderPassCache render_pass_cache;
 
+    VideoCommon::PendingCpuWrites pending_cpu_writes;
     TextureCacheRuntime texture_cache_runtime;
     TextureCache texture_cache;
     BufferCacheRuntime buffer_cache_runtime;
@@ -286,6 +296,7 @@ private:
     AccelerateDMA accelerate_dma;
     FenceManager fence_manager;
     FrameDump frame_dump;
+    VideoCore::Nx2Debug::ConsumerScope debug_consumer{VideoCore::Nx2Debug::Consumer::EmulatedGpu};
 
     vk::Event wfi_event;
 
@@ -417,6 +428,10 @@ private:
     enum class DrawPath : u8 { Full, Delta, Count };
     struct FastDrawStats {
         u64 delta{};
+        u64 delta_empty{};
+        u64 delta_writes{};
+        u64 delta_binds{};
+        u64 delta_both{};
         std::array<u64, static_cast<size_t>(FullDraw::Count)> full{};
         std::array<u64, static_cast<size_t>(Ineligible::Count)> ineligible{};
         std::array<u64, static_cast<size_t>(DrawPath::Count)> prepare_ns{};

@@ -25,42 +25,14 @@
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
+#include "tests/nvn/vulkan_fixture.h"
 
 namespace {
 
 namespace Nvn = Vulkan::Nvn;
 using Nvn::UntileGpu;
-
-struct HeadlessVulkan {
-    std::shared_ptr<Common::DynamicLibrary> library;
-    std::unique_ptr<Vulkan::vk::InstanceDispatch> dld;
-    Vulkan::vk::Instance instance;
-    std::unique_ptr<Vulkan::Device> device;
-};
-
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
-    try {
-        auto result = std::make_unique<HeadlessVulkan>();
-        result->library = Vulkan::OpenLibrary(nullptr);
-        if (!result->library) {
-            return nullptr;
-        }
-        result->dld = std::make_unique<Vulkan::vk::InstanceDispatch>();
-        result->instance = Vulkan::CreateInstance(*result->library, *result->dld,
-                                                  VK_API_VERSION_1_1,
-                                                  Core::Frontend::WindowSystemType::Headless, false);
-        const std::vector<VkPhysicalDevice> devices = result->instance.EnumeratePhysicalDevices();
-        if (devices.empty()) {
-            return nullptr;
-        }
-        result->device = std::make_unique<Vulkan::Device>(
-            *result->instance, Vulkan::vk::PhysicalDevice(devices[0], *result->dld),
-            VK_NULL_HANDLE, *result->dld);
-        return result;
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
+using NvnTest::HeadlessVulkan;
+using NvnTest::MakeHeadlessVulkan;
 
 struct Shape {
     const char* name;
@@ -167,6 +139,51 @@ TEST_CASE("NVN untile bounds large allocations per flight", "[nvn][untile-stagin
     CHECK(flight.Reserve(32 * MiB, 32 * MiB));
     Nvn::UntileFlightBudget next;
     CHECK(next.Reserve(96 * MiB, 96 * MiB));
+}
+
+TEST_CASE("NVN sparse bursts hold staging up to a fixed budget per flight", "[nvn][untile-staging]") {
+    constexpr u64 TilePage = u64{64} << 10;
+    constexpr u64 MiB = u64{1} << 20;
+    Nvn::SparseStagingBudget flight;
+    CHECK(flight.Hold(677 * TilePage));
+    CHECK(flight.Hold(677 * TilePage));
+    CHECK_FALSE(flight.Hold(64 * MiB));
+    CHECK(flight.held == 2 * 677 * TilePage);
+    CHECK(flight.Hold(Nvn::SparseStagingBudget::Limit - flight.held));
+    CHECK_FALSE(flight.Hold(1));
+    Nvn::SparseStagingBudget next;
+    CHECK_FALSE(next.Hold(Nvn::SparseStagingBudget::Limit + 1));
+    CHECK_FALSE(next.Hold(~u64{0}));
+    CHECK(next.held == 0);
+}
+
+TEST_CASE("NVN large staging cache reuses the closest buffer within its limit",
+          "[nvn][untile-staging]") {
+    constexpr u64 MiB = u64{1} << 20;
+    using Cache = Nvn::LargeStagingCache<std::unique_ptr<int>>;
+    Cache cache;
+    std::vector<std::unique_ptr<int>> evicted;
+    cache.Put(std::make_unique<int>(1), 128 * MiB, evicted);
+    cache.Put(std::make_unique<int>(2), 24 * MiB, evicted);
+    cache.Put(std::make_unique<int>(3), 16 * MiB, evicted);
+    CHECK(evicted.empty());
+    CHECK(cache.Held() == 168 * MiB);
+    CHECK(*cache.Take(16 * MiB) == 3);
+    CHECK(*cache.Take(16 * MiB) == 2);
+    CHECK_FALSE(cache.Take(16 * MiB));
+    CHECK(cache.Held() == 128 * MiB);
+    cache.Put(std::make_unique<int>(4), 128 * MiB, evicted);
+    CHECK(evicted.empty());
+    cache.Put(std::make_unique<int>(5), 16 * MiB, evicted);
+    REQUIRE(evicted.size() == 1);
+    CHECK(*evicted.front() == 1);
+    CHECK(cache.Held() == 144 * MiB);
+    cache.Put(std::make_unique<int>(6), Cache::MaxBuffer + 1, evicted);
+    CHECK(evicted.size() == 2);
+    CHECK(cache.Held() == 144 * MiB);
+    cache.Clear();
+    CHECK(cache.Held() == 0);
+    CHECK_FALSE(cache.Take(16 * MiB));
 }
 
 TEST_CASE("NVN untile checks every guest page including partial edges", "[nvn][untile-staging]") {

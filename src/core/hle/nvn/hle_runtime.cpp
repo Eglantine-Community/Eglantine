@@ -26,6 +26,7 @@
 #include "common/thread_worker.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/device_memory.h"
 #include "core/hle/kernel/k_hardware_timer.h"
 #include "core/hle/kernel/k_scheduler.h"
@@ -37,6 +38,7 @@
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
+#include "core/savestate/enabled.h"
 #include "core/memory.h"
 #include "core/memory/page_tracker.h"
 #include "video_core/gpu.h"
@@ -72,15 +74,19 @@ bool TimelineOn() {
 
 class Runtime::ProcessMemory final : public VideoCommon::Nvn::GuestMemory {
 public:
-    ProcessMemory(Core::Memory::Memory& memory_, Common::HostMemory& host_memory_,
-                  const std::atomic<bool>& stopped_)
-        : memory{memory_}, host_memory{host_memory_}, stopped{stopped_} {}
+    ProcessMemory(Kernel::KernelCore& kernel_, Kernel::KProcess& process_,
+                  Common::HostMemory& host_memory_, const std::atomic<bool>& stopped_)
+        : kernel{kernel_}, process{process_}, memory{process_.GetMemory()},
+          host_memory{host_memory_}, stopped{stopped_} {
+        process.Open(kernel);
+    }
 
     ~ProcessMemory() override {
         if (cold_worker) {
             cold_worker->ClearRequests();
             cold_worker.reset();
         }
+        process.Close(kernel);
     }
 
     bool Read(u64 va, void* dst, size_t size) override {
@@ -92,6 +98,9 @@ public:
     }
     u8* Pointer(u64 va) override {
         return stopped.load(std::memory_order_relaxed) ? nullptr : memory.GetPointerSilent(va);
+    }
+    Common::HostMemory* HostMemoryBacking() override {
+        return &host_memory;
     }
 
     bool TryReadNormalPage(u64 va, void* dst, size_t size) override {
@@ -236,6 +245,8 @@ private:
         return *cold_worker;
     }
 
+    Kernel::KernelCore& kernel;
+    Kernel::KProcess& process;
     Core::Memory::Memory& memory;
     Common::HostMemory& host_memory;
     const std::atomic<bool>& stopped;
@@ -317,7 +328,7 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     memory = std::move(guest_memory);
     gate = std::make_unique<VideoCommon::Nvn::SinkGate>(target);
     recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate);
-    recorder->SetCompletionObserver([this](u64) { WakeWaiters(); });
+    recorder->SetCompletionObserver([this](u64 seq) { WakeWaiters(seq); });
     recorder->SetQueueFinishObserver([this](u64 seq) { WakeQueueFinish(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
@@ -339,7 +350,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
     }
     sink->SetTitleId(system.GetApplicationProcessProgramID(), system.GetApplicationProcessBuildID());
     if (!Start(*sink,
-               std::make_unique<ProcessMemory>(system.ApplicationMemory(),
+               std::make_unique<ProcessMemory>(system.Kernel(), *system.ApplicationProcess(),
                                                system.DeviceMemory().buffer, stopped),
                &system.Kernel())) {
         created.store(true, std::memory_order_release);
@@ -432,14 +443,83 @@ void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Ha
         }
         return;
     }
+    if (Core::Det::ModeActive()) {
+        VideoCommon::Nvn::SetDeterministicReportBase(
+            static_cast<u64>(system.CoreTiming().GetGlobalTimeNs().count()));
+    }
     Call call{*this, &system, ctx, *memory, *recorder};
+    const bool count_call = Core::SaveState::Enabled();
+    if (count_call) {
+        calls_in_progress.fetch_add(1, std::memory_order_acq_rel);
+    }
     handler(call);
+    if (count_call) {
+        calls_in_progress.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    if (Core::Det::ModeActive()) {
+        PublishSubmittedWork(system);
+    }
+}
+
+void Runtime::PublishSubmittedWork(Core::System& system) {
+    const u64 last = recorder->LastSeq();
+    if (last == 0 || recorder->PublishedSeq() >= last ||
+        publish_wait_abandoned.load(std::memory_order_acquire)) {
+        return;
+    }
+    constexpr auto slice = std::chrono::milliseconds{100};
+    constexpr auto report_every = std::chrono::seconds{5};
+    const std::chrono::nanoseconds limit = Core::Det::StallTimeout();
+    const std::chrono::nanoseconds paused_limit =
+        std::min(limit, std::chrono::nanoseconds{std::chrono::seconds{5}});
+    const auto start = std::chrono::steady_clock::now();
+    auto next_report = start + report_every;
+    while (!recorder->WaitPublished(last, slice)) {
+        if (IsStopped() || HasFailed() || system.IsStopRequested() || system.IsShuttingDown()) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const auto waited = now - start;
+        const bool pausing = system.CoreTiming().IsPaused();
+        if (waited >= limit || (pausing && waited >= paused_limit)) {
+            publish_wait_abandoned.store(true, std::memory_order_release);
+            Core::Det::NoteBoundaryStall();
+            LOG_ERROR(Core,
+                      "[nvn] deterministic mode: the host GPU has not finished submission {} "
+                      "({} published) after {} ms{}; NVN calls no longer wait for the GPU, so "
+                      "the run is no longer reproducible from here",
+                      last, recorder->PublishedSeq(),
+                      std::chrono::duration_cast<std::chrono::milliseconds>(waited).count(),
+                      pausing ? " and emulation is pausing" : "");
+            return;
+        }
+        if (now >= next_report) {
+            next_report += report_every;
+            LOG_WARNING(Core,
+                        "[nvn] deterministic mode: still waiting for the host GPU to finish "
+                        "submission {} ({} published)",
+                        last, recorder->PublishedSeq());
+        }
+    }
 }
 
 void Runtime::Run(Kernel::Svc::ThreadContext& ctx, VideoCommon::Nvn::GuestMemory& memory_,
                   VideoCommon::Nvn::Recorder& recorder_, Handler handler) {
     Call call{*this, nullptr, ctx, memory_, recorder_};
     handler(call);
+}
+
+void Runtime::RunWithCallForSaveState(Core::System& system, const std::function<void(Call&)>& fn) {
+    if (recorder == nullptr || memory == nullptr) {
+        return;
+    }
+    Kernel::Svc::ThreadContext ctx{};
+    Call call{*this, &system, ctx, *memory, *recorder};
+    fn(call);
+}
+
+std::unique_lock<std::mutex> Runtime::PauseHeartbeatForSaveState() {
+    return std::unique_lock<std::mutex>{heartbeat_mutex};
 }
 
 void Runtime::Shutdown() {
@@ -496,6 +576,10 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
         }
         if (token.stop_requested() || recorder == nullptr) {
             break;
+        }
+        std::unique_lock heartbeat_lock{heartbeat_mutex, std::try_to_lock};
+        if (!heartbeat_lock.owns_lock()) {
+            continue;
         }
         const VideoCommon::Nvn::RecorderStats s = recorder->Stats();
         u64 replay_ops_unsupported = 0;
@@ -603,6 +687,7 @@ void Runtime::ResetForNewProcess() {
     ClearTextureBindings();
     created.store(false, std::memory_order_release);
     failed.store(false, std::memory_order_release);
+    publish_wait_abandoned.store(false, std::memory_order_release);
     Common::BootCounter::ResetAll();
     {
         std::scoped_lock window_lock{window_mutex};
@@ -630,18 +715,22 @@ void Runtime::ResetForNewProcess() {
     }
     waiter_count = 0;
     waiters.clear();
+    calls_in_progress = 0;
     stopped.store(false, std::memory_order_release);
 }
 
-void Runtime::WakeWaiters() {
+void Runtime::WakeWaiters(u64 completed) {
     if (kernel == nullptr || waiter_count.load(std::memory_order_seq_cst) == 0) {
         return;
     }
     Kernel::KScopedSchedulerLock lock{*kernel};
-    for (const Waiter& waiter : waiters) {
+    std::erase_if(waiters, [&](const Waiter& waiter) {
+        if (waiter.fence_seq > completed) {
+            return false;
+        }
         waiter.thread->EndWait(*kernel, ResultSuccess);
-    }
-    waiters.clear();
+        return true;
+    });
 }
 
 void Runtime::WakeQueueFinish(u64 seq) {
@@ -687,7 +776,7 @@ void Runtime::NoteSyncWait(u64 fence, u64 last, u64 completed, std::chrono::nano
 
 bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready,
                         std::chrono::nanoseconds timeout, const std::source_location& where,
-                        u64 queue_finish_seq) {
+                        u64 queue_finish_seq, u64 fence_seq) {
     if (wait_hook) {
         return wait_hook(ready, timeout);
     }
@@ -752,7 +841,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                 satisfied = ready_now;
                 break;
             }
-            waiters.push_back({thread, queue_finish_seq});
+            waiters.push_back({thread, queue_finish_seq, fence_seq});
             queue.SetHardwareTimer(timer);
             thread->BeginWait(kernel_ref, std::addressof(queue));
             thread->SetWaitReasonForDebugging(Kernel::ThreadWaitReasonForDebugging::Sleep);
@@ -765,15 +854,13 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
             waiter_count.fetch_sub(1, std::memory_order_seq_cst);
         }
     }
-    if (Common::FrameStats::Enabled()) {
-        Common::FrameStats::AddStall(
-            std::strstr(where.function_name(), "AcquireTexture") != nullptr
-                ? Common::FrameStats::Cause::GuestAcquireWait
-                : Common::FrameStats::Cause::GuestSyncWait,
-            static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 std::chrono::steady_clock::now() - begin)
-                                 .count()));
-    }
+    Common::FrameStats::AddStall(
+        std::strstr(where.function_name(), "AcquireTexture") != nullptr
+            ? Common::FrameStats::Cause::GuestAcquireWait
+            : Common::FrameStats::Cause::GuestSyncWait,
+        static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now() - begin)
+                             .count()));
     blocking_waits.fetch_add(1, std::memory_order_relaxed);
     blocking_wait_ns.fetch_add(
         static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(

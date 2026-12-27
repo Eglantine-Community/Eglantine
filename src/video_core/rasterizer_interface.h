@@ -80,6 +80,10 @@ public:
 
     virtual void ReleaseFences(bool force = true) = 0;
 
+    virtual void WaitAllFences([[maybe_unused]] std::stop_token stop) {
+        ReleaseFences(true);
+    }
+
     virtual void FlushAll() = 0;
 
     virtual void FlushRegion(DAddr addr, u64 size,
@@ -167,11 +171,15 @@ public:
         return false;
     }
 
+    virtual void ResetTemporalUpscaleHistory() {}
+
     [[nodiscard]] virtual bool AccelerateTemporalUpscale(
         const Tegra::Engines::Fermi2D::Surface& src, const Tegra::Engines::Fermi2D::Surface& dst,
         const Tegra::Engines::Fermi2D::Surface& motion_vectors,
         const Tegra::Texture::TICEntry* depth, std::array<f32, 2> jitter,
-        std::array<f32, 2> motion_scale) {
+        std::array<f32, 2> motion_scale, bool use_history = true,
+        std::optional<std::array<u32, 2>> render_region = std::nullopt,
+        std::optional<std::array<u32, 2>> output_region = std::nullopt) {
         return false;
     }
 

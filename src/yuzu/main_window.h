@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <set>
@@ -28,13 +30,14 @@
 #include "common/common_types.h"
 #include "common/settings_enums.h"
 #include "core/file_sys/nup_writer.h"
+#include "core/savestate/savestate.h"
 #include "frontend_common/content_manager.h"
 #include "input_common/drivers/tas_input.h"
 #include "qt_common/config/qt_config.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
+#include "yuzu/crash_report.h"
 #include "yuzu/hotkeys.h"
-#include "yuzu/user_data_migration.h"
 
 #ifdef __unix__
 #include <QDBusObjectPath>
@@ -71,12 +74,14 @@ class QHBoxLayout;
 class WaitTreeWidget;
 class PerformanceOverlay;
 class ShaderStatusOverlay;
+class TitleBar;
 #ifdef HAS_RESHADE
 class ConfigurePostProcessing;
 #endif
 enum class GameListOpenTarget;
 enum class DumpRomFSTarget;
 class GameListPlaceholder;
+struct QuickStartResult;
 
 class QtAmiiboSettingsDialog;
 class QtControllerSelectorDialog;
@@ -175,6 +180,7 @@ private:
 
 class QAction;
 class QMenu;
+class QShortcut;
 class QtMcpHost;
 namespace Mcp {
 class Server;
@@ -232,6 +238,8 @@ public slots:
     void OnLoadComplete();
     void OnExecuteProgram(std::size_t program_index);
     void OnExit();
+    void OnGuestExecuteProgram(std::size_t program_index, u64 guest_generation);
+    void OnGuestExit(u64 guest_generation);
     void OnSaveConfig();
     void AmiiboSettingsShowDialog(const Core::Frontend::CabinetParameters& parameters,
                                   std::shared_ptr<Service::NFC::NfcDevice> nfp_device);
@@ -276,14 +284,25 @@ private:
     void UpdateMenuState();
 
     void SetupPrepareForSleep();
+    void ShowQuickStart();
+    void ApplyQuickStartResult(const QuickStartResult& result);
+    void ApplyQuickStartController(const QString& device_id);
 
     void PreventOSSleep();
     void AllowOSSleep();
 
-    bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params);
+    Core::SystemResultStatus LoadSystem(const std::string& path,
+                                        Service::AM::FrontendAppletParameters& params);
+    bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params,
+                 const std::optional<std::filesystem::path>& pending_savestate = std::nullopt,
+                 bool strict_savestate = false);
+    void OnFreshSavestateLoaded(const std::shared_ptr<int>& token, Core::SaveState::Result result,
+                                bool strict);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal,
-                  bool allow_recommended_settings_prompt = true);
+                  bool allow_recommended_settings_prompt = true,
+                  std::optional<std::filesystem::path> pending_savestate = std::nullopt,
+                  bool strict_savestate = false);
     void BootGameFromList(const QString& filename, StartGameType with_config);
     void ShutdownGame();
     void AbandonEmulationThread();
@@ -307,6 +326,8 @@ private:
     void resizeEvent(QResizeEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
 
+    void SetupWindowDecoration();
+
     std::string CreateTASFramesString(
         std::array<size_t, InputCommon::TasInput::PLAYER_NUMBER> frames) const;
 
@@ -327,10 +348,23 @@ private slots:
     void OnPauseGame();
     void OnPauseContinueGame();
     void OnStopGame();
+    void OnSaveState();
+    void OnLoadState();
+    void OnSaveStateAs();
+    void OnLoadStateFromFile();
+    void OnPrevSaveSlot();
+    void OnNextSaveSlot();
+    void OnDeleteSaveSlot();
+    void OnSaveStateTaskFinished();
+    void ShowSaveStateSaveFailed(const QString& text);
+    void FinishSaveStateTask();
+    void RunQueuedGuestRequest();
+    void ReplayQueuedGuestRequestSoon();
     void OnPrepareForSleep(bool prepare_sleep);
     void OnMenuReportCompatibility();
     void OnOpenModsPage();
     void OnOpenUserHandbook();
+    void OnQuickStart();
 
     void OnGameListLoadFile(QString game_path, u64 program_id);
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
@@ -381,6 +415,10 @@ private slots:
     void OnOpenSDMCFolder();
     void OnOpenModFolder();
     void OnOpenLogFolder();
+    void OnReportBug();
+    void OnSentCrashReports();
+    void ProcessPendingCrashReports();
+    void OnFreezeTick();
     void OnVerifyInstalledContents();
     void OnInstallFirmware();
     void OnInstallFirmwareFromZIP();
@@ -426,9 +464,6 @@ private slots:
     void OnCreateHomeMenuApplicationMenuShortcut();
     void OnCaptureScreenshot();
     void OnCheckFirmwareDecryption(bool prompt = true);
-#ifdef __unix__
-    void OnCheckGraphicsBackend();
-#endif
     void OnLanguageChanged(const QString& locale);
     void OnMouseActivity();
     bool OnShutdownBegin();
@@ -445,6 +480,7 @@ private slots:
 
 private:
     void OpenConfigureDialog(bool select_profiles);
+    void ReloadAfterImport();
     void RestartEmulator();
     bool LaunchRestartedInstance();
     bool PrepareNxWrite();
@@ -476,7 +512,22 @@ private:
     bool CheckFirmwarePresence();
     void SetFirmwareVersion();
     void SetFPSSuffix();
+    void SetSaveStateSlot(int slot);
+    void UpdateSaveStateSlotLabel();
+    void UpdateDeleteSaveSlotAction();
+    QString SaveStatesDisabledText() const;
+    bool CanRunSaveStateTask() const;
+    bool IsSaveStateSessionCurrent(u64 expected_guest_generation, u64 expected_stop_count) const;
+    void ResumeAfterSaveState(bool was_running);
+    void ShutdownAfterFatalFreshLoad();
+    bool ConfirmBootWithSaveState(u64 program_id, const QString& game_path,
+                                  const QString& default_prompt,
+                                  std::optional<u64> expected_guest_generation = std::nullopt,
+                                  std::optional<u64> expected_stop_count = std::nullopt);
+    void StartSaveStateTask(bool is_save, const std::filesystem::path& path, bool was_running);
     bool ConfirmShutdownGame();
+    void StartFreezeSession();
+    void ResetFreezeWait();
 
     QString GetTasStateDescription() const;
     bool CreateShortcutMessagesGUI(QWidget* parent, int imsg, const QString& game_title);
@@ -533,6 +584,7 @@ private:
     QLabel* session_timer_label = nullptr;
     QLabel* emu_frametime_label = nullptr;
     QLabel* tas_label = nullptr;
+    QLabel* savestate_slot_label = nullptr;
     QLabel* firmware_label = nullptr;
     QPushButton* gpu_accuracy_button = nullptr;
     QPushButton* graphics_path_button = nullptr;
@@ -549,10 +601,12 @@ private:
     QElapsedTimer session_timer;
     QColor theme_window_color;
     bool updating_theme = false;
+    TitleBar* title_bar = nullptr;
+    QWidget* menu_bar_container = nullptr;
+    bool custom_window_decoration = false;
 
     QString m_fpsSuffix{};
 
-    UserDataMigrator user_data_migrator;
     std::unique_ptr<QtConfig> config;
     QFileSystemWatcher* controls_reload_watcher = nullptr;
     bool controls_reload_queued = false;
@@ -564,12 +618,14 @@ private:
     bool close_confirming = false;
     bool restart_pending = false;
 
-    void MaybeStartMcpServer(bool cli_enable, std::optional<u16> cli_port, bool cli_allow_writes);
+    void MaybeStartMcpServer(bool cli_enable, std::optional<std::string> cli_address,
+                             std::optional<u16> cli_port, bool cli_allow_writes);
 #ifdef YUZU_ENABLE_MCP
     void StartMcpServer();
     void StopMcpServer();
-    void ApplyMcpSettings(bool old_enabled, u16 old_port, const std::string& old_token,
-                          bool old_writes);
+    void ApplyMcpSettings(bool old_enabled, const std::string& old_address, u16 old_port,
+                          const std::string& old_token, bool old_writes);
+    [[nodiscard]] QString McpUrl(const char* path) const;
     void SetupMcpMenu();
     void UpdateMcpMenu();
     void UpdateMcpStatusLabel();
@@ -582,6 +638,7 @@ private:
     std::unique_ptr<QtMcpHost> mcp_host;
     std::unique_ptr<Mcp::Server> mcp_server;
     bool mcp_stopping = false;
+    std::optional<std::string> mcp_cli_address;
     std::optional<u16> mcp_cli_port;
     bool mcp_cli_allow_writes = false;
     std::string mcp_last_error;
@@ -592,6 +649,8 @@ private:
     QAction* mcp_debug_server_action = nullptr;
 #endif
     QString current_game_path;
+    std::shared_ptr<int> fresh_savestate_token;
+    bool fresh_savestate_fatal_pending = false;
     bool user_flag_cmd_line = false;
 
     bool auto_paused = false;
@@ -601,8 +660,43 @@ private:
 #endif
     QTimer mouse_hide_timer;
     QTimer update_input_timer;
+    QTimer freeze_timer;
+    CrashReports::SessionFacts crash_facts;
+    s64 freeze_session_start_ns{};
+    s64 freeze_build_start_ns{};
+    s64 freeze_last_present_ns{};
+    u64 freeze_last_count{};
+    bool freeze_ever_presented{};
+    bool freeze_recorded{};
+    bool freeze_build_active{};
+    bool crash_prompt_active{};
+    bool crash_prompt_scheduled{};
+    bool manual_report_active{};
+    std::string last_load_failure_reason;
 
     QActionGroup* game_size_actions;
+    QActionGroup* savestate_slot_group = nullptr;
+    std::array<QAction*, 9> savestate_slot_actions{};
+    QShortcut* savestate_disabled_shortcut = nullptr;
+    QShortcut* loadstate_disabled_shortcut = nullptr;
+
+    int current_savestate_slot = 1;
+    QFutureWatcher<Core::SaveState::Result> savestate_watcher;
+    QProgressDialog* savestate_progress = nullptr;
+    std::atomic<bool> savestate_in_progress = false;
+    bool savestate_delete_confirming = false;
+    u64 emulation_stop_count = 0;
+    bool savestate_was_running = false;
+    bool savestate_is_save = false;
+    bool savestate_gui_test = false;
+    std::filesystem::path savestate_active_path;
+    enum class QueuedGuestRequestKind : u8 { Exit, ExecuteProgram };
+    struct QueuedGuestRequest {
+        QueuedGuestRequestKind kind;
+        std::size_t program_index;
+        QString game_path;
+    };
+    std::deque<QueuedGuestRequest> queued_guest_requests;
 
     ControllerDialog* controller_dialog = nullptr;
 

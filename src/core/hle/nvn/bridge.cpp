@@ -17,11 +17,13 @@
 #include "common/logging.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/nvn/bridge.h"
+#include "core/hle/nvn/direct_calls.h"
 #include "core/hle/nvn/hle_running.h"
 #include "core/hle/nvn/dynsym.h"
 #include "core/hle/nvn/function_table.h"
@@ -30,6 +32,7 @@
 #include "core/hle/nvn/sdk_dlss_layout.h"
 #include "core/hle/nvn/sdk_impl_table.h"
 #include "core/memory.h"
+#include "core/savestate/enabled.h"
 #include "video_core/nvn/recorder.h"
 #include "video_core/renderer_base.h"
 
@@ -450,6 +453,7 @@ std::filesystem::path Bridge::ReportDirectory() const {
 
 Bridge::Bridge(Config config_, std::span<const std::string_view> function_names)
     : config{std::move(config_)}, count_calls{config.CountCalls()},
+      direct_calls{config.direct_calls},
       slots{std::make_unique<Slot[]>(Thunk::SlotCount)}, backend_probe{&RendererHostsNvn} {
     SetFunctionNames(function_names);
 }
@@ -522,12 +526,19 @@ void Bridge::RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar,
     const auto locks = LockScalarCores();
     hle_bodies[function_id] = fn;
     scalar_bodies[function_id] = scalar;
+    direct_bodies[function_id] = direct_calls && fn && IsDirectCall(FunctionName(function_id));
     if (!guest_code.empty() && guest_code.size_bytes() % Thunk::SlotBytes == 0 &&
         guest_code.size_bytes() <= Thunk::CodeBytes) {
         guest_bodies[function_id] = guest_code;
     } else {
         guest_bodies.erase(function_id);
     }
+}
+
+void Bridge::MarkFastSlot(u32 slot, u32 function_id) {
+    slots[slot].scalar_candidate.store(scalar_bodies[function_id] != nullptr,
+                                       std::memory_order_release);
+    slots[slot].direct_candidate.store(direct_bodies[function_id], std::memory_order_release);
 }
 
 void Bridge::RegisterNvHook(std::string_view mangled_name, HleFn fn) {
@@ -553,7 +564,7 @@ std::string_view Bridge::FunctionName(u32 function_id) const {
 s32 Bridge::AllocateSlot(u32 count) {
     std::scoped_lock lock{alloc_mutex};
     const u32 index = next_slot.load(std::memory_order_relaxed);
-    if (count > Thunk::ReturnSlot - index) {
+    if (index >= Thunk::ReturnSlot || count > Thunk::ReturnSlot - index) {
         return -1;
     }
     next_slot.store(index + count, std::memory_order_release);
@@ -579,6 +590,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     for (u32 i = 0; i < Thunk::SlotCount; ++i) {
         slots[i].calls.store(0, std::memory_order_relaxed);
         slots[i].scalar_candidate.store(false, std::memory_order_relaxed);
+        slots[i].direct_candidate.store(false, std::memory_order_relaxed);
         slots[i].kind.store(static_cast<u8>(SlotKind::Free), std::memory_order_relaxed);
         slots[i].code = Thunk::SlotWords(i);
         slots[i].span = 1;
@@ -675,6 +687,12 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
             }
         }
         Hle::Runtime::Instance().device.SetDlssLayout(dlss);
+        const auto pool_getter =
+            SdkImplOffset(code, procs.table, impl_tables, "nvnBufferGetMemoryPool");
+        const u32 pool_offset = pool_getter ? SdkBufferPoolOffset(code, *pool_getter) : 0;
+        Hle::Runtime::Instance().device.buffer_pool_offset.store(pool_offset,
+                                                                 std::memory_order_relaxed);
+        LOG_INFO(Core, "[nvn] SDK buffer pool field offset {:#x} (zero if unknown)", pool_offset);
         bool texture_zero_null = false;
         if (const std::optional<u64> texture_handle =
                 SdkImplOffset(code, procs.table, impl_tables, "nvnDeviceGetTextureHandle")) {
@@ -763,6 +781,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
                 const auto entry = BindingWords(index, binding);
                 slots[index].span = BindingSlots;
                 slots[index].scalar_candidate.store(false, std::memory_order_release);
+                slots[index].direct_candidate.store(false, std::memory_order_release);
                 for (u32 i = 0; i < BindingSlots; ++i) {
                     auto& words = slots[index + i].code;
                     std::copy_n(entry.begin() + i * words.size(), words.size(), words.begin());
@@ -770,8 +789,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
                 std::memcpy(region.data() + Thunk::SlotOffset(index), entry.data(), sizeof(entry));
                 Publish(fallback, SlotKind::Hle, std::string{names[id]}, id, 0, nullptr);
                 slots[fallback].code = Thunk::DirectSlotWords(fallback);
-                slots[fallback].scalar_candidate.store(scalar_bodies[id] != nullptr,
-                                                        std::memory_order_release);
+                MarkFastSlot(fallback, id);
                 std::memcpy(region.data() + Thunk::SlotOffset(fallback), slots[fallback].code.data(),
                             Thunk::SlotBytes);
                 binding_queues = true;
@@ -823,6 +841,120 @@ void Bridge::Activate(const void* owner_, u64 base, u64 title) {
     }
 }
 
+Bridge::SaveStateView Bridge::CaptureSaveState() {
+    SaveStateView view;
+    view.region_base = region_base;
+    view.title_id = title_id;
+    view.build_id = build_id;
+    view.hle_state = hle_state.load(std::memory_order_acquire);
+    view.binding_queues = binding_queues;
+    view.sdk_table_size = sdk_table_size;
+    {
+        std::scoped_lock lock{frame_mutex};
+        view.open_wrapped_calls = shadow_frames.size();
+    }
+    std::scoped_lock lock{thunk_mutex};
+    view.next_slot = next_slot.load(std::memory_order_acquire);
+    for (u32 index = 0; index < view.next_slot && index < Thunk::SlotCount; ++index) {
+        const Slot& slot = slots[index];
+        const u8 kind = slot.kind.load(std::memory_order_acquire);
+        if (kind == static_cast<u8>(SlotKind::Free)) {
+            continue;
+        }
+        view.slots.push_back({index, kind, slot.function_id, slot.span, slot.name});
+    }
+    return view;
+}
+
+std::string Bridge::CheckFreshSaveState(u32 saved_next_slot, std::span<const SaveSlot> saved,
+                                        bool saved_binding_queues) {
+    const SaveStateView now = CaptureSaveState();
+    if (now.hle_state != 0) {
+        return fmt::format("the HLE of this boot already ran (state {})", now.hle_state);
+    }
+    if (saved_next_slot > Thunk::ReturnSlot) {
+        return fmt::format("the saved boot took {} thunk slots, past the {} slot limit",
+                           saved_next_slot, Thunk::ReturnSlot);
+    }
+    if (now.next_slot > saved_next_slot) {
+        return fmt::format("this boot's sdk took {} thunk slots at load, the saved boot {} in all",
+                           now.next_slot, saved_next_slot);
+    }
+    if (now.binding_queues != saved_binding_queues) {
+        return fmt::format("binding queues are {} now and were {} in the saved boot",
+                           now.binding_queues ? "on" : "off", saved_binding_queues ? "on" : "off");
+    }
+    size_t i = 0;
+    for (const SaveSlot& live : now.slots) {
+        if (i < saved.size() && saved[i].index < live.index) {
+            return fmt::format("thunk slot {} ({}) of the save is not handed out at load now",
+                               saved[i].index, saved[i].name);
+        }
+        if (i == saved.size() || saved[i].index != live.index || saved[i].kind != live.kind ||
+            saved[i].function_id != live.function_id || saved[i].name != live.name ||
+            saved[i].span != live.span) {
+            return fmt::format("thunk slot {} is {} (kind {}) at load now, {} in the save",
+                               live.index, live.name, live.kind,
+                               i < saved.size() ? saved[i].name : std::string{"free"});
+        }
+        ++i;
+    }
+    for (; i < saved.size(); ++i) {
+        const SaveSlot& slot = saved[i];
+        const auto kind = static_cast<SlotKind>(slot.kind);
+        if (slot.index < now.next_slot) {
+            return fmt::format("thunk slot {} ({}) of the save is free at load now", slot.index,
+                               slot.name);
+        }
+        if (slot.index >= saved_next_slot || slot.index >= Thunk::ReturnSlot) {
+            return fmt::format("thunk slot {} lies past the saved slots", slot.index);
+        }
+        if (kind != SlotKind::Hle && kind != SlotKind::HleProcAddress &&
+            kind != SlotKind::HleBootstrap) {
+            return fmt::format("thunk slot {} ({}) is of kind {}, which a load can't hand out "
+                               "again",
+                               slot.index, slot.name, slot.kind);
+        }
+        if (slot.function_id >= hle_slots.size() || FunctionName(slot.function_id) != slot.name) {
+            return fmt::format("thunk slot {} names function {} ({}), which this build does not "
+                               "know by that id",
+                               slot.index, slot.function_id, slot.name);
+        }
+        if (hle_slots[slot.function_id] >= 0) {
+            return fmt::format("function {} has slot {} at load now, slot {} in the save",
+                               slot.name, hle_slots[slot.function_id], slot.index);
+        }
+    }
+    return {};
+}
+
+bool Bridge::RestoreSaveState(Core::System* system, u32 saved_next_slot,
+                              std::span<const SaveSlot> saved) {
+    if (!ResolveHle(system)) {
+        return false;
+    }
+    std::scoped_lock lock{thunk_mutex};
+    const u32 prepared = next_slot.load(std::memory_order_acquire);
+    for (const SaveSlot& slot : saved) {
+        if (slot.index < prepared) {
+            continue;
+        }
+        const auto kind = static_cast<SlotKind>(slot.kind);
+        Publish(slot.index, kind, slot.name, slot.function_id,
+                kind == SlotKind::HleProcAddress ? u8{1} : u8{0}, nullptr);
+        if (kind == SlotKind::Hle && slot.function_id < MaxFunctions) {
+            const std::shared_lock scalar_lock{scalar_cores.front().mutex};
+            MarkFastSlot(slot.index, slot.function_id);
+        }
+        hle_slots[slot.function_id] = static_cast<s32>(slot.index);
+    }
+    {
+        std::scoped_lock alloc{alloc_mutex};
+        next_slot.store(saved_next_slot, std::memory_order_release);
+    }
+    return true;
+}
+
 bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& cpu,
                     u32 svc) {
     if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount) {
@@ -836,7 +968,7 @@ bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInte
         if (!bridge->shut_down.load(std::memory_order_acquire)) {
             return false;
         }
-        Kernel::Svc::ThreadContext ctx;
+        Kernel::Svc::ThreadContext ctx{};
         cpu.GetContext(ctx);
         ctx.r[0] = 0;
         ctx.v[0] = {0, 0};
@@ -852,6 +984,9 @@ bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInte
 
 bool Bridge::CanRunScalar(Core::System& system, Core::ArmInterface& cpu, Kernel::KThread* thread,
                           Kernel::KProcess* process, u32 core) {
+    if (Core::Det::ModeActive()) {
+        return false;
+    }
     auto& kernel = system.Kernel();
     return thread && process && !system.DebuggerEnabled() && core < Hardware::NUM_CPU_CORES &&
            kernel.GetCurrentHostThreadID() == core && !kernel.PhysicalCore(core).IsInterrupted() &&
@@ -873,6 +1008,21 @@ Bridge* Bridge::ScalarCandidate(u32 svc) {
     return bridge;
 }
 
+Bridge* Bridge::FastCandidate(u32 svc) {
+    if (Bridge* const bridge = ScalarCandidate(svc)) {
+        return bridge;
+    }
+    if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount) {
+        return nullptr;
+    }
+    Bridge* const bridge = InstancePointer().load(std::memory_order_acquire);
+    if (!bridge || !bridge->IsActive() || bridge->count_calls ||
+        !bridge->slots[svc - Thunk::SvcBase].direct_candidate.load(std::memory_order_acquire)) {
+        return nullptr;
+    }
+    return bridge;
+}
+
 bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
                              u64& x0, const std::array<u64, 4>& values) {
     auto* const recorder = Hle::Runtime::Instance().ReadyScalarRecorder(system);
@@ -887,19 +1037,57 @@ bool Bridge::TryDispatchScalar(const void* process, u32 svc, u64 pc,
         svc >= Thunk::SvcBase + Thunk::SlotCount || hle_state.load(std::memory_order_acquire) != 1) {
         return false;
     }
-    const std::shared_lock lock{scalar_cores[core].mutex, std::try_to_lock};
-    if (!lock.owns_lock() || !scalar_active || !IsActive() || process != owner) {
+    if (!slots[svc - Thunk::SvcBase].scalar_candidate.load(std::memory_order_acquire)) {
         return false;
+    }
+    const std::shared_lock lock{scalar_cores[core].mutex, std::try_to_lock};
+    const Slot* const slot = lock.owns_lock() ? ReadyFastSlot(process, svc, pc) : nullptr;
+    if (!slot) {
+        return false;
+    }
+    const ScalarFn fn = scalar_bodies[slot->function_id];
+    return fn && fn(recorder, x0, values);
+}
+
+const Bridge::Slot* Bridge::ReadyFastSlot(const void* process, u32 svc, u64 pc) const {
+    if (!scalar_active || !IsActive() || process != owner) {
+        return nullptr;
     }
     const u32 index = svc - Thunk::SvcBase;
     const Slot& slot = slots[index];
     if (pc != SlotAddress(index) + sizeof(u32) ||
         slot.kind.load(std::memory_order_acquire) != static_cast<u8>(SlotKind::Hle) ||
         slot.function_id >= MaxFunctions || !hle_bodies[slot.function_id]) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+bool Bridge::TryHandleDirect(Core::System& system, const void* process, u32 svc,
+                             Kernel::Svc::ThreadContext& ctx) {
+    return !Core::SaveState::Enabled() &&
+           Hle::Runtime::Instance().ReadyScalarRecorder(system) != nullptr &&
+           TryDispatchDirect(system, process, svc, ctx, system.Kernel().GetCurrentHostThreadID());
+}
+
+bool Bridge::TryDispatchDirect(Core::System& system, const void* process, u32 svc,
+                               Kernel::Svc::ThreadContext& ctx, u32 core) {
+    if (count_calls || core >= scalar_cores.size() || svc < Thunk::SvcBase ||
+        svc >= Thunk::SvcBase + Thunk::SlotCount ||
+        hle_state.load(std::memory_order_acquire) != 1 ||
+        !slots[svc - Thunk::SvcBase].direct_candidate.load(std::memory_order_acquire)) {
         return false;
     }
-    const ScalarFn fn = scalar_bodies[slot.function_id];
-    return fn && fn(recorder, x0, values);
+    const std::shared_lock lock{scalar_cores[core].mutex, std::try_to_lock};
+    const Slot* const slot = lock.owns_lock() ? ReadyFastSlot(process, svc, ctx.pc) : nullptr;
+    if (!slot || !direct_bodies[slot->function_id]) {
+        return false;
+    }
+    const char* const outer_call = VideoCommon::Nvn::g_current_nvn_call;
+    VideoCommon::Nvn::g_current_nvn_call = slot->name.c_str();
+    hle_bodies[slot->function_id](system, ctx);
+    VideoCommon::Nvn::g_current_nvn_call = outer_call;
+    return true;
 }
 
 void Bridge::Shutdown() {
@@ -1048,9 +1236,7 @@ u64 Bridge::HleThunkFor(u32 function_id, u32 count) {
         Publish(static_cast<u32>(slot), kind, std::string{name}, function_id, name_arg, nullptr);
         if (kind == SlotKind::Hle && function_id < MaxFunctions) {
             const std::shared_lock scalar_lock{scalar_cores.front().mutex};
-            if (scalar_bodies[function_id] != nullptr) {
-                slots[slot].scalar_candidate.store(true, std::memory_order_release);
-            }
+            MarkFastSlot(static_cast<u32>(slot), function_id);
         }
         hle_slots[function_id] = slot;
     }
@@ -1065,7 +1251,7 @@ bool Bridge::Dispatch(Core::System* system, GuestPort& port, const void* owner_,
         return false;
     }
     const u32 index = svc - Thunk::SvcBase;
-    Kernel::Svc::ThreadContext ctx;
+    Kernel::Svc::ThreadContext ctx{};
     port.GetContext(ctx);
     if (ctx.pc - 4 != region_base + Thunk::SlotOffset(index)) {
         return false;
@@ -1139,7 +1325,7 @@ std::string_view Bridge::SlotName(u32 slot) const {
 
 std::vector<Bridge::Row> Bridge::CensusRows() const {
     std::map<std::string, u64> by_name;
-    const u32 count = next_slot.load(std::memory_order_acquire);
+    const u32 count = (std::min)(next_slot.load(std::memory_order_acquire), Thunk::SlotCount);
     for (u32 i = 0; i < count; ++i) {
         const SlotKind kind = GetSlotKind(i);
         if (kind == SlotKind::Free || kind == SlotKind::Return) {

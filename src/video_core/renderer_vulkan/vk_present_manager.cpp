@@ -284,6 +284,9 @@ void PresentManager::RecreateFrame(Frame* frame, u32 width, u32 height,
     frame->width = width;
     frame->height = height;
     frame->format = frame_image_format;
+    frame->framebuffer = {};
+    frame->storage_view = {};
+    frame->image_view = {};
 
     const bool with_storage = storage && frame->storage_capable;
     VkImageUsageFlags storage_usage = 0;
@@ -380,6 +383,12 @@ void PresentManager::RecreateFrame(Frame* frame, u32 width, u32 height,
     });
 }
 
+void PresentManager::DrainForResize() {
+    WaitPresent();
+    std::scoped_lock submit_lock{scheduler.submit_mutex};
+    vk::Check(device.GetLogical().WaitIdle());
+}
+
 void PresentManager::WaitPresent() {
     if (!use_present_thread) {
         return;
@@ -402,6 +411,9 @@ void PresentManager::PresentThread(std::stop_token token) {
     Common::SetCurrentThreadToPerformanceCores();
 
     using Clock = std::chrono::steady_clock;
+    Clock::time_point light_start{};
+    Clock::time_point light_deadline{};
+    u32 light_intervals = 0;
     Clock::time_point last_real_arrival{};
     Clock::time_point last_generated_present{};
     Clock::time_point last_present_done{};
@@ -416,6 +428,7 @@ void PresentManager::PresentThread(std::stop_token token) {
     present_intervals_ms.reserve(256);
     u32 cadence_real_count = 0;
     u32 cadence_gen_count = 0;
+    u32 light_holds = 0;
 
     while (!token.stop_requested()) {
         std::unique_lock lock{queue_mutex};
@@ -438,6 +451,45 @@ void PresentManager::PresentThread(std::stop_token token) {
                 }
                 last_real_arrival = now;
                 has_last_real_arrival = true;
+            }
+
+            const auto arrival = frame->light_frame_arrival;
+            if (frame->renderer_paced || frame->is_generated || has_pending_generated ||
+                arrival == Clock::time_point{} || wake_present_hold || frames.size() < 3) {
+                light_start = {};
+                light_deadline = {};
+                light_intervals = 0;
+            } else if (light_start == Clock::time_point{}) {
+                light_start = arrival;
+            } else {
+                using namespace std::chrono_literals;
+                if (++light_intervals == 30) {
+                    const auto elapsed = arrival - light_start;
+                    if (elapsed < 465ms || elapsed > 535ms) {
+                        light_deadline = {};
+                    } else if (light_deadline == Clock::time_point{}) {
+                        light_deadline = arrival - 16'666'667ns;
+                    }
+                    light_start = arrival;
+                    light_intervals = 0;
+                }
+                if (light_deadline != Clock::time_point{}) {
+                    constexpr auto period = 16'666'667ns;
+                    light_deadline += period;
+                    if (light_deadline < arrival + 22ms) {
+                        light_deadline += 400us;
+                    }
+                    light_deadline = std::clamp(light_deadline, arrival, arrival + 26ms);
+                    if (light_deadline > now) {
+                        ++light_holds;
+                        frame_cv.wait_until(lock, token, light_deadline, [this] {
+                            return wake_present_hold || present_queue.size() >= 2 ||
+                                   (!present_queue.empty() &&
+                                    present_queue.front()->light_frame_arrival ==
+                                        std::chrono::steady_clock::time_point{});
+                        });
+                    }
+                }
             }
 
             Clock::time_point hold_until = now;
@@ -513,10 +565,11 @@ void PresentManager::PresentThread(std::stop_token token) {
                 const double dt_max = present_intervals_ms.back();
                 LOG_INFO(Render_Vulkan,
                          "PresentCadence: n={} real={} gen={} dt_p50={:.2f} dt_p10={:.2f} "
-                         "dt_p90={:.2f} dt_max={:.2f} base_ms={:.2f}",
+                         "dt_p90={:.2f} dt_max={:.2f} base_ms={:.2f} light_holds={}",
                          cadence_real_count + cadence_gen_count, cadence_real_count,
                          cadence_gen_count, p50, p10, p90, dt_max,
-                         smoothed_base_period_us / 1000.0);
+                         smoothed_base_period_us / 1000.0, light_holds);
+                light_holds = 0;
                 present_intervals_ms.clear();
                 cadence_real_count = 0;
                 cadence_gen_count = 0;

@@ -90,6 +90,10 @@ struct UserCallbacks {
     virtual void InstructionCacheOperationRaised(InstructionCacheOperation , VAddr ) {}
     virtual void InstructionSynchronizationBarrierRaised() {}
 
+    virtual void CompileBegin() {}
+    virtual void CompileEnd() {}
+    virtual void BlockCompiled(std::uint64_t) {}
+
     virtual void AddTicks(std::uint64_t ticks) = 0;
     virtual std::uint64_t GetTicksRemaining() = 0;
     virtual std::uint64_t GetCNTPCT() = 0;
@@ -159,6 +163,7 @@ struct UserConfig {
 
     bool wall_clock_cntpct = false;
     std::uint64_t inline_cntpct_tsc_base = 0;
+    const std::uint64_t* inline_cntpct_tsc_base_ptr = nullptr;
     std::uint64_t inline_cntpct_tsc_factor = 0;
 
     bool check_halt_on_memory_access = false;

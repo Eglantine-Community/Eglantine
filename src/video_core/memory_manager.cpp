@@ -88,6 +88,21 @@ void MemoryManager::SetNativeSyncpointShim(GPUVAddr address) {
     native_syncpoint_shim.store(address, std::memory_order_release);
 }
 
+bool MemoryManager::OverlapsSyncpointShim(GPUVAddr address, u64 size) const {
+    const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+    return shim != 0 && size != 0 && address < shim + NumShimSyncpoints * sizeof(u32) &&
+           address + size > shim;
+}
+
+std::optional<u32> MemoryManager::SyncpointShimId(GPUVAddr address) const {
+    const GPUVAddr shim = native_syncpoint_shim.load(std::memory_order_acquire);
+    if (shim == 0 || address < shim || address >= shim + NumShimSyncpoints * sizeof(u32) ||
+        !Common::IsAligned(address - shim, sizeof(u32))) {
+        return std::nullopt;
+    }
+    return static_cast<u32>((address - shim) / sizeof(u32));
+}
+
 MemoryManager::~MemoryManager() = default;
 
 void MemoryManager::SetEntry(size_t position, MemoryManager::EntryType entry, bool is_big_page) {
@@ -295,6 +310,61 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
 void MemoryManager::ReportInvalidAddress(GPUVAddr gpu_addr, DAddr device_addr) {
     LOG_ERROR(HW_GPU, "GPU address {:#x} maps outside the device space, to {:#x}", gpu_addr,
               device_addr);
+}
+
+std::optional<DAddr> MemoryManager::TranslatePage(GPUVAddr gpu_addr) const {
+    struct alignas(32) TlbEntry {
+        u64 owner{};
+        u64 serial{};
+        u64 page{};
+        DAddr base{};
+    };
+    static constexpr size_t BigTlbSize = 512;
+    static constexpr size_t SmallTlbSize = 1024;
+    static thread_local std::array<TlbEntry, BigTlbSize> big_tlb{};
+    static thread_local std::array<TlbEntry, SmallTlbSize> small_tlb{};
+    const u64 owner = static_cast<u64>(unique_identifier) + 1;
+    const u64 serial = map_serial.load(std::memory_order_acquire);
+    const u64 big_page = gpu_addr >> big_page_bits;
+    TlbEntry& big_slot =
+        big_tlb[static_cast<size_t>((big_page ^ (big_page >> 9)) & (BigTlbSize - 1))];
+    if (big_slot.owner == owner && big_slot.serial == serial && big_slot.page == big_page) {
+        return big_slot.base + (gpu_addr & big_page_mask);
+    }
+    const u64 small_page = gpu_addr >> page_bits;
+    TlbEntry& small_slot =
+        small_tlb[static_cast<size_t>((small_page ^ (small_page >> 10)) & (SmallTlbSize - 1))];
+    if (small_slot.owner == owner && small_slot.serial == serial &&
+        small_slot.page == small_page) {
+        return small_slot.base + (gpu_addr & page_mask);
+    }
+    if (GetEntry(gpu_addr, true) == EntryType::Mapped) {
+        const size_t index = PageEntryIndex(gpu_addr, true);
+        const DAddr base = DAddr(big_page_table_dev[index]) << cpu_page_bits;
+        const DAddr device_addr = base + (gpu_addr & big_page_mask);
+        if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+            ReportInvalidAddress(gpu_addr, device_addr);
+            return std::nullopt;
+        }
+        if (map_serial.load(std::memory_order_acquire) == serial) {
+            big_slot = {owner, serial, big_page, base};
+        }
+        return device_addr;
+    }
+    if (GetEntry(gpu_addr, false) != EntryType::Mapped) {
+        return std::nullopt;
+    }
+    const size_t index = PageEntryIndex(gpu_addr, false);
+    const DAddr base = DAddr(page_table[index]) << cpu_page_bits;
+    const DAddr device_addr = base + (gpu_addr & page_mask);
+    if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+        ReportInvalidAddress(gpu_addr, device_addr);
+        return std::nullopt;
+    }
+    if (map_serial.load(std::memory_order_acquire) == serial) {
+        small_slot = {owner, serial, small_page, base};
+    }
+    return device_addr;
 }
 
 std::optional<DAddr> MemoryManager::CachedAddress(GPUVAddr gpu_addr, u64 serial) const {
@@ -715,9 +785,7 @@ void MemoryManager::WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, s
         return;
     }
     WriteBlockImpl<WriteMode::Cached>(gpu_dest_addr, words, size);
-    for (std::size_t i = 0; i < count; ++i) {
-        accumulator.Add(gpu_dest_addr + i * sizeof(u32), sizeof(u32));
-    }
+    accumulator.Add(gpu_dest_addr, size);
 }
 
 void MemoryManager::FlushQueryResults(GPUVAddr gpu_addr, size_t size) const {
@@ -1234,8 +1302,10 @@ boost::container::small_vector<std::pair<DAddr, std::size_t>, 32>
 MemoryManager::GetSubmappedDeviceRange(GPUVAddr gpu_addr, std::size_t size) const {
     boost::container::small_vector<std::pair<DAddr, std::size_t>, 32> result{};
     if (IsWithinGPUAddressRange(gpu_addr)) {
-        GetSubmappedRangeImpl<false>(gpu_addr, (std::min)(size, address_space_size - gpu_addr),
-                                     result);
+        GetSubmappedRangeImpl<false>(
+            gpu_addr,
+            static_cast<std::size_t>((std::min<u64>)(size, address_space_size - gpu_addr)),
+            result);
     }
     return result;
 }

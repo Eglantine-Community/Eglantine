@@ -2308,8 +2308,8 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 insn.Bits(81, 3) != 7 || insn.Bits(59, 1) ||
                 (bindless && (offset_mode || depth)) ||
                 (offset_mode && source_b == 255) ||
-                (source_a != 255 &&
-                 source_a + in_a > ((array || meta) ? shadow_boundary : 246U)) || (source_b != 255 && source_b + in_b > 246) ||
+                (source_a != 255 && source_a + in_a > shadow_boundary) ||
+                (source_b != 255 && source_b + in_b > shadow_boundary) ||
                 insn.Bits(89, 1) || mask == 0 ||
                 (bindless ? (handle >= 246 || insn.Bits(46, 13) || !insn.Bits(91, 1))
                           : (insn.Bits(40, 14) > 0x1fff || binding >= 18)))
@@ -2421,7 +2421,11 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
         case 0xb60: case 0xf60: case 0x361: {
             const bool bindless = opcode != 0xb60;
             const u32 handle = opcode == 0xf60 ? uniform_register(insn.Bits(40, 6)) : 255;
-            if (bindless && ((opcode == 0xf60 && (handle == ~0U || handle >= 246 || insn.Bits(46, 13))) ||
+            const bool separate_sampler = opcode == 0xf60 && !insn.Bits(91, 1);
+            const u32 sampler_handle =
+                separate_sampler && insn.Bits(40, 6) < 63 ? uniform_register(insn.Bits(40, 6) + 1) : 255;
+            if (bindless && ((opcode == 0xf60 && (handle == ~0U || handle >= 246 || insn.Bits(46, 13) ||
+                                                  (separate_sampler && (sampler_handle == ~0U || (sampler_handle >= 246 && sampler_handle != 255))))) ||
                              (opcode == 0x361 && (insn.Bits(40, 19) || insn.Bits(87, 3) > 3))))
                 return fail(index, "native bindless texture mode");
             const u32 mask = insn.Bits(72, 4);
@@ -2443,10 +2447,6 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                     emit(0x5c98000000000000ULL | predicate | (250 + i) |
                          (u64{15} << 39) | (u64{source} << 20));
                 }
-                emit(0xc000000000000000ULL | predicate | dest | (u64{250} << 8) |
-                     (u64{source_b + 1} << 20) | (u64{3} << 28) | (u64{1} << 31) |
-                     (u64{insn.Bits(40, 14)} << 36) | (u64{insn.Bits(90, 1)} << 49) |
-                     (u64{1} << 50) | (u64{7} << 51));
                 break;
             }
             const auto general_tex = [&]() -> bool {
@@ -2484,7 +2484,13 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 for (u32 i = 0; i < coordinates; ++i) copy(250 + i, value(i));
                 u32 meta = 246;
                 u32 next = coordinates + handle_slot;
-                if (bindless) copy(meta++, texture_handle);
+                if (bindless && separate_sampler) {
+                    emit(0x0400000000000000ULL | predicate | meta | (u64{texture_handle} << 8) | (u64{0xfffff} << 20));
+                    emit(0x3848000000000000ULL | predicate | 247 | (u64{sampler_handle} << 8) | (u64{20} << 20));
+                    emit(0x5c40000000000000ULL | predicate | meta | (u64{meta} << 8) | (u64{247} << 20) |
+                         (u64{1} << 41) | (u64{7} << 48));
+                    ++meta;
+                } else if (bindless) copy(meta++, texture_handle);
                 else if (second_buffer)
                     emit(0x4c98000000070000ULL | meta++ | (u64{15} << 39) | (u64{insn.Bits(40, 14)} << 20) |
                          (u64{binding} << 34));

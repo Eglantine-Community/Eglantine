@@ -58,6 +58,7 @@ public:
     };
 
     using ThreadList = Common::IntrusiveListMemberTraits<&KThread::m_process_list_node>::ListType;
+    using SharedMemoryInfoList = Common::IntrusiveListBaseTraits<KSharedMemoryInfo>::ListType;
 
     static constexpr size_t AslrAlignment = 2_MiB;
 
@@ -69,12 +70,14 @@ public:
     static constexpr u64 ProcessIdMax = (std::numeric_limits<u64>::max)();
 
 private:
-    using SharedMemoryInfoList = Common::IntrusiveListBaseTraits<KSharedMemoryInfo>::ListType;
     using TLPTree = Common::IntrusiveRedBlackTreeBaseTraits<KThreadLocalPage>::TreeType<KThreadLocalPage>;
     using TLPIterator = TLPTree::iterator;
 
 private:
     std::array<std::unique_ptr<Core::ArmInterface>, Core::Hardware::NUM_CPU_CORES> m_arm_interfaces{};
+    Core::StallGate m_stall_gate;
+    std::atomic<u32> m_compile_ahead_users{};
+    std::atomic<bool> m_compile_ahead_closed{};
     std::array<KThread*, Core::Hardware::NUM_CPU_CORES> m_running_threads{};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> m_running_thread_idle_counts{};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> m_running_thread_switch_counts{};
@@ -115,6 +118,7 @@ private:
     KThread* m_exception_thread{};
 
     size_t m_code_size{};
+    u64 m_code_aslr_offset{};
     size_t m_main_thread_stack_size{};
     size_t m_max_process_memory{};
     size_t m_memory_release_hint{};
@@ -188,6 +192,10 @@ public:
 
     u64 GetProgramId() const {
         return m_program_id;
+    }
+
+    u64 GetCodeAslrOffset() const {
+        return m_code_aslr_offset;
     }
 
     bool IsMkwDynamicFpsPatchApplied() const {
@@ -392,8 +400,12 @@ public:
 
     Result AddSharedMemory(KernelCore& kernel, KSharedMemory* shmem, KProcessAddress address, size_t size);
     void RemoveSharedMemory(KernelCore& kernel, KSharedMemory* shmem, KProcessAddress address, size_t size);
+    const SharedMemoryInfoList& GetSharedMemoryList() const {
+        return m_shared_memory_list;
+    }
 
     Result CreateThreadLocalRegion(KernelCore& kernel, KProcessAddress* out);
+    Result CreateThreadLocalRegionAt(KernelCore& kernel, KProcessAddress addr);
     Result DeleteThreadLocalRegion(KernelCore& kernel, KProcessAddress addr);
 
     KProcessAddress GetProcessLocalRegionAddress() const {
@@ -519,6 +531,10 @@ public:
         return m_cond_var.Signal(cv_key, count);
     }
 
+    KConditionVariable& GetConditionVariableForSaveState() {
+        return m_cond_var;
+    }
+
     Result WaitConditionVariable(KProcessAddress address, uintptr_t cv_key, u32 tag, s64 ns) {
         R_RETURN(m_cond_var.Wait(address, cv_key, tag, ns));
     }
@@ -540,6 +556,12 @@ public:
         return m_post_handlers;
     }
 #endif
+
+    Core::StallGate& GetStallGate() {
+        return m_stall_gate;
+    }
+
+    bool CompileAhead(size_t core_index);
 
     Core::ArmInterface* GetArmInterface(size_t core_index) const {
         return m_arm_interfaces[core_index].get();

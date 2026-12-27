@@ -77,6 +77,7 @@ VK_DEFINE_HANDLE(VmaPool)
     FEATURE(EXT, DepthBiasControl, DEPTH_BIAS_CONTROL, depth_bias_control)                         \
     FEATURE(EXT, DepthClampControl, DEPTH_CLAMP_CONTROL, depth_clamp_control)                      \
     FEATURE(EXT, DepthClipControl, DEPTH_CLIP_CONTROL, depth_clip_control)                         \
+    FEATURE(EXT, DepthClipEnable, DEPTH_CLIP_ENABLE, depth_clip_enable)                            \
     FEATURE(EXT, DescriptorBuffer, DESCRIPTOR_BUFFER, descriptor_buffer)                           \
     FEATURE(EXT, ExtendedDynamicState, EXTENDED_DYNAMIC_STATE, extended_dynamic_state)             \
     FEATURE(EXT, ExtendedDynamicState2, EXTENDED_DYNAMIC_STATE_2, extended_dynamic_state2)         \
@@ -416,6 +417,10 @@ public:
         return properties.properties.limits.minStorageBufferOffsetAlignment;
     }
 
+    VkDeviceSize GetMinTexelBufferOffsetAlignment() const {
+        return properties.properties.limits.minTexelBufferOffsetAlignment;
+    }
+
     VkDeviceSize GetMaxStorageBufferRange() const {
         return properties.properties.limits.maxStorageBufferRange;
     }
@@ -549,6 +554,10 @@ FN_MAX_LIMIT_LIST
 
     VkShaderStageFlags GetSubgroupSupportedStages() const {
         return properties.subgroup_properties.supportedStages;
+    }
+
+    u32 GetDefaultSubgroupSize() const {
+        return properties.subgroup_properties.subgroupSize;
     }
 
     u32 GetMaxSubgroupSize() const {
@@ -776,6 +785,10 @@ FN_MAX_LIMIT_LIST
 
     bool IsExtDepthClipControlSupported() const {
         return extensions.depth_clip_control;
+    }
+
+    bool IsExtDepthClipEnableSupported() const {
+        return extensions.depth_clip_enable;
     }
 
     bool IsExtDepthClampControlSupported() const {
@@ -1044,6 +1057,10 @@ FN_MAX_LIMIT_LIST
 
     const std::set<std::string, std::less<>>& GetAvailableExtensions() const {
         return supported_extensions;
+    }
+
+    const std::set<std::string, std::less<>>& GetEnabledExtensions() const {
+        return loaded_extensions;
     }
 
     u64 GetDeviceLocalMemory() const {

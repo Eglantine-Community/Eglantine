@@ -129,6 +129,9 @@ public:
     void FlushCommands();
     void InvalidateGPUCache();
     void ForEachPendingCpuWrite(const std::function<void(DAddr, size_t)>& callback);
+    void BeginPendingCpuWriteReadback(DAddr address);
+    void EndPendingCpuWriteReadback();
+    [[nodiscard]] u64 PendingCpuWriteGeneration();
     void OnCommandListEnd();
 
     std::shared_ptr<Control::ChannelState> AllocateChannel();
@@ -147,7 +150,7 @@ public:
 
     [[nodiscard]] u64 CurrentSyncRequestFence() const;
 
-    void WaitForSyncOperation(u64 fence);
+    [[nodiscard]] bool WaitForSyncOperation(u64 fence);
 
     void WaitForIdle();
 

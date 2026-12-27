@@ -233,6 +233,9 @@ struct DrawCounters {
     std::atomic<u64> draws{};
     std::atomic<u64> draws_skipped{};
     std::atomic<u64> draws_skipped_async{};
+    std::atomic<u64> shapes_absent{};
+    std::atomic<u64> shapes_left_open{};
+    std::atomic<u64> depth_passes_left_out{};
     std::atomic<u64> pass_begins{};
     std::atomic<u64> sampled_in_general{};
     std::atomic<u64> feedback_overlapping{};
@@ -314,6 +317,9 @@ struct DrawResources {
     DrawCounters counters;
     void NoteAsyncSkips(u64 present);
     u64 noted_draw_skips{};
+    u64 noted_shapes_absent{};
+    u64 noted_shapes_left_open{};
+    u64 noted_depth_passes{};
     u64 async_skip_lines{};
 
     struct FrameTrace {
@@ -331,6 +337,8 @@ struct DrawResources {
     std::unordered_set<u64> unsubmitted_programs;
     u32 mkw_ground_id{};
     u64 mkw_ground_serial{};
+    std::array<u8, 3> mkw_grass_source{};
+    u32 mkw_grass_source_lines{};
     struct ParsedComputeControl {
         bool clear_grass_counter{};
         std::optional<VC::NvnControl> control;
@@ -391,9 +399,13 @@ struct DrawResources {
 
 
     vk::Buffer dummy_buffer;
+    vk::Buffer missing_input_buffer;
     std::array<DummyImage, 7> dummy_images;
     VkImageView DummyView(VkImageViewType type);
     VkBuffer DummyBuffer();
+    [[nodiscard]] VkBuffer MissingInputBuffer() const {
+        return *missing_input_buffer;
+    }
 
     vk::Buffer sink_buffer;
     [[nodiscard]] u64 SinkSlice(u64 program_hash, u32 stage, u32 slot);
