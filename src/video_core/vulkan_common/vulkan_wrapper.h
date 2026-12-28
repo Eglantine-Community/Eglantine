@@ -314,6 +314,9 @@ struct DeviceDispatch : InstanceDispatch {
     PFN_vkDestroyShaderModule vkDestroyShaderModule{};
     PFN_vkDestroySwapchainKHR vkDestroySwapchainKHR{};
     PFN_vkDeviceWaitIdle vkDeviceWaitIdle{};
+#ifdef VK_EXT_device_fault
+    PFN_vkGetDeviceFaultInfoEXT vkGetDeviceFaultInfoEXT{};
+#endif
     PFN_vkEndCommandBuffer vkEndCommandBuffer{};
     PFN_vkFreeCommandBuffers vkFreeCommandBuffers{};
     PFN_vkFreeDescriptorSets vkFreeDescriptorSets{};

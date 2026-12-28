@@ -100,9 +100,10 @@ directory):
   total) tagged as `screenshot`, `color_attachment` or `present`. Automatic report kinds reject
   attachments.
 - Hardware includes rounded total, available and pagefile/swap memory in GiB. Crash failure data
-  includes fixed `access` and `error` categories instead of raw fault addresses. Freeze reports
-  can include up to 16 other thread stacks, each with a fixed thread category and up to 32
-  module-offset frames.
+  includes fixed `access` and `error` categories instead of raw fault addresses. Device-loss
+  reports include a fixed `gpu_fault` category when Vulkan device fault info is available.
+  Freeze reports can include up to 16 other thread stacks, each with a fixed thread category and
+  up to 32 module-offset frames.
 - Validation is allowlisted at every level: top-level fields, game, build, platform, hardware,
   failure, thread names, module names, setting keys, attachment kinds/MIME types/names, and
   stack frame counts. Automatic reports reject attachments; attachment data must be valid base64.

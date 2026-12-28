@@ -795,6 +795,9 @@ void Write(const Failure& failure) {
     if (failure.error != nullptr && failure.error[0] != '\0') {
         file << "error " << failure.error << "\n";
     }
+    if (failure.gpu_fault != nullptr && failure.gpu_fault[0] != '\0') {
+        file << "gpu_fault " << failure.gpu_fault << "\n";
+    }
     if (failure.elapsed_s > 0) {
         file << "elapsed_s ";
         file.Int(failure.elapsed_s);
@@ -850,7 +853,7 @@ bool SetOutOfMemory(bool out_of_memory) {
 }
 
 void WriteHere(Kind kind, std::source_location where, const char* code, int elapsed_s,
-               int still_s, bool ever_presented) {
+               int still_s, bool ever_presented, const char* gpu_fault) {
     std::array<void*, MaxFrames> frames{};
 #ifdef _WIN32
     const size_t count = RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(),
@@ -867,7 +870,8 @@ void WriteHere(Kind kind, std::source_location where, const char* code, int elap
            .frames = std::span<void* const>{frames.data(), count}.subspan(count != 0 ? 1 : 0),
            .elapsed_s = elapsed_s,
            .still_s = still_s,
-           .ever_presented = ever_presented});
+           .ever_presented = ever_presented,
+           .gpu_fault = gpu_fault});
 }
 
 void WriteFreeze(std::source_location where, const char* code, int elapsed_s, int still_s,

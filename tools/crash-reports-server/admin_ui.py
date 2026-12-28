@@ -111,7 +111,8 @@ class AdminUiMixin:
                 "pagefile_gib": row[32],
                 "fault_access": row[33] or "",
                 "fault_error": row[34] or "",
-                "thread_count": row[35] or 0,
+                "gpu_fault": row[35] or "",
+                "thread_count": row[36] or 0,
                 "state": row[17] or "",
                 "build_channel": row[18] or "",
                 "log_bytes": row[19] or 0,
@@ -146,7 +147,7 @@ class AdminUiMixin:
                     for key in (
                         "id", "kind", "build_tag", "program_id", "game_title", "outcome",
                         "status", "status_label", "assignee", "notes", "notes_updated_by",
-                        "description", "fault_access", "fault_error", "os", "os_version",
+                        "description", "fault_access", "fault_error", "gpu_fault", "os", "os_version",
                         "arch", "gpu", "gpu_driver", "gpu_api", "cpu", "state",
                         "build_channel",
                     )

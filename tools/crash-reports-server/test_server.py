@@ -46,6 +46,7 @@ def sample_report(kind="crash"):
     else:
         failure["access"] = ""
         failure["error"] = ""
+    failure["gpu_fault"] = "read_invalid" if kind == "device_lost" else ""
     failure["threads"] = []
     return {
         "schema": 1,
@@ -66,7 +67,7 @@ def sample_report(kind="crash"):
         },
         "failure": failure,
         "settings": {"resolution_setup": 2, "use_multi_core": True},
-        "consent": {"granted": True, "version": 5},
+        "consent": {"granted": True, "version": 6},
     }
 
 
@@ -138,7 +139,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("General Data Protection", text)
         self.assertIn("90", text)
         self.assertIn("https://github.com/example/issues", text)
-        self.assertIn("Policy version 5", text)
+        self.assertIn("Policy version 6", text)
         self.assertIn("color attachments", text)
 
     def test_upload_retrieve_delete(self):
@@ -199,7 +200,7 @@ class ServerTest(unittest.TestCase):
         import base64
         report = sample_report("freeze")
         report["kind"] = "manual"
-        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": [], "threads": []}
+        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "gpu_fault": "", "frames": [], "threads": []}
         report["description"] = "The minimap is black after entering a city."
         report["log"] = "line\n"
         report["attachments"] = [
@@ -388,7 +389,7 @@ class ServerTest(unittest.TestCase):
         linux_id, _ = self.app.store.add(linux, now=1000)
         manual = sample_report("freeze")
         manual["kind"] = "manual"
-        manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": [], "threads": []}
+        manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "gpu_fault": "", "frames": [], "threads": []}
         manual["description"] = "Colours are wrong in this scene."
         manual["platform"] = {"os": "linux", "os_version": "Fedora 41", "arch": "x86_64"}
         manual["hardware"]["gpu"] = "Intel Arc A770"
@@ -665,7 +666,7 @@ class ServerTest(unittest.TestCase):
         crash_id, _ = self.app.store.add(crash, now=base)
         manual = sample_report("freeze")
         manual["kind"] = "manual"
-        manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": [], "threads": []}
+        manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "gpu_fault": "", "frames": [], "threads": []}
         manual["build"] = {"tag": "v1.1.0", "commit": "c" * 40, "channel": "stable"}
         manual["platform"] = {"os": "linux", "os_version": "Ubuntu 24.04", "arch": "arm64"}
         manual["hardware"]["gpu"] = "NVIDIA GeForce RTX 3070"
@@ -1291,6 +1292,38 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data)["reports"], [])
 
+    def test_device_loss_gpu_fault(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        report = sample_report("device_lost")
+        report["failure"]["gpu_fault"] = "execute_invalid"
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+        report_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", "/api/reports?gpu_fault=execute_invalid&kind=device_lost",
+            headers=auth, admin=True,
+        )
+        self.assertEqual(status, 200, data)
+        listing = json.loads(data)
+        self.assertEqual([item["id"] for item in listing["reports"]], [report_id])
+        self.assertEqual(listing["reports"][0]["gpu_fault"], "execute_invalid")
+        status, page = self.request(
+            "GET", f"/report/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = page.decode("utf-8")
+        self.assertIn("GPU fault", detail)
+        self.assertIn("execute_invalid", detail)
+        bad = sample_report("device_lost")
+        bad["failure"]["gpu_fault"] = "C:/secret/address"
+        status, data = self.post_report(bad)
+        self.assertEqual(status, 400, data)
+        crash = sample_report()
+        crash["failure"]["gpu_fault"] = "read_invalid"
+        status, data = self.post_report(crash)
+        self.assertEqual(status, 400, data)
+
     def test_freeze_thread_stacks(self):
         self.app.config.admin_token = "test-token"
         auth = {"Authorization": "Bearer test-token"}
@@ -1387,7 +1420,8 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(row[32], 4)
                 self.assertEqual(row[33], "read")
                 self.assertEqual(row[34], "access_violation")
-                self.assertEqual(row[35], 1)
+                self.assertEqual(row[35], "")
+                self.assertEqual(row[36], 1)
                 messages, _, _, _ = store.list_messages("ER-ABCD-EFGH")
                 self.assertEqual(messages, [])
                 messages_table = store.db.execute(
@@ -1442,7 +1476,7 @@ class ServerTest(unittest.TestCase):
             self.assertNotIn("secret log text", json.dumps(payload))
             manual = sample_report("freeze")
             manual["kind"] = "manual"
-            manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": [], "threads": []}
+            manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "gpu_fault": "", "frames": [], "threads": []}
             manual["description"] = "private description text"
             manual["attachments"] = [
                 {
@@ -1632,7 +1666,7 @@ class GitHubAdminTest(unittest.TestCase):
     def add_manual_report(self):
         report = sample_report("freeze")
         report["kind"] = "manual"
-        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": [], "threads": []}
+        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "gpu_fault": "", "frames": [], "threads": []}
         report["description"] = "The minimap is black after entering a city."
         report["log"] = "line\n"
         report["attachments"] = [
@@ -1733,7 +1767,7 @@ class GitHubAdminTest(unittest.TestCase):
         self.assertIsNotNone(session)
         report = sample_report("freeze")
         report["kind"] = "manual"
-        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": [], "threads": []}
+        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "gpu_fault": "", "frames": [], "threads": []}
         report["description"] = "Triage form test."
         report_id, key = self.app.store.add(report)
         cookie = {"Cookie": session}

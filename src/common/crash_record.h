@@ -38,6 +38,7 @@ struct Failure {
     int still_s = 0;
     bool ever_presented{false};
     std::span<const ThreadStack> threads;
+    const char* gpu_fault = "";
 };
 
 void InstallHandlers();
@@ -50,7 +51,7 @@ void Write(const Failure& failure);
 bool SetOutOfMemory(bool out_of_memory);
 void WriteHere(Kind kind, std::source_location where = std::source_location::current(),
                const char* code = "", int elapsed_s = 0, int still_s = 0,
-               bool ever_presented = false);
+               bool ever_presented = false, const char* gpu_fault = "");
 void WriteFreeze(std::source_location where = std::source_location::current(),
                  const char* code = "", int elapsed_s = 0, int still_s = 0,
                  bool ever_presented = false);

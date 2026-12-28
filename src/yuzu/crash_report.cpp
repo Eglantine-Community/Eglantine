@@ -124,6 +124,10 @@ constexpr auto FaultAccessValues =
 constexpr auto FaultErrorValues = std::to_array<std::string_view>(
     {"", "access_violation", "bus_error", "illegal_instruction", "arithmetic", "stack_overflow",
      "breakpoint", "abort", "other"});
+constexpr auto GpuFaultValues = std::to_array<std::string_view>(
+    {"", "unavailable", "none", "read_invalid", "write_invalid", "execute_invalid",
+     "instruction_pointer_invalid", "instruction_pointer_unknown", "instruction_pointer_fault",
+     "vendor", "other"});
 
 using NamePair = std::pair<std::string_view, std::string_view>;
 constexpr auto LinuxSystems = std::to_array<NamePair>({
@@ -395,7 +399,7 @@ json ChangedSettings() {
 
 json EmptyFailure() {
     return {{"code", ""}, {"where", ""}, {"thread", ""}, {"access", ""}, {"error", ""},
-            {"frames", json::array()}, {"threads", json::array()}};
+            {"gpu_fault", ""}, {"frames", json::array()}, {"threads", json::array()}};
 }
 
 std::string DefaultFaultError(std::string_view code) {
@@ -1211,6 +1215,8 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             failure["access"] = std::string{value};
         } else if (key == "error") {
             failure["error"] = std::string{value};
+        } else if (key == "gpu_fault") {
+            failure["gpu_fault"] = std::string{value};
         } else if (key == "elapsed_s") {
             s64 number = 0;
             const auto [end, error] =
@@ -1288,6 +1294,20 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     }
     failure["access"] = std::move(access);
     failure["error"] = std::move(error);
+    std::string gpu_fault = failure["gpu_fault"].is_string()
+                                ? failure["gpu_fault"].get<std::string>()
+                                : std::string{};
+    if (!Holds(GpuFaultValues, gpu_fault)) {
+        gpu_fault.clear();
+    }
+    if (kind == "device_lost") {
+        if (gpu_fault.empty()) {
+            gpu_fault = "unavailable";
+        }
+    } else {
+        gpu_fault.clear();
+    }
+    failure["gpu_fault"] = std::move(gpu_fault);
     if (kind != "freeze") {
         failure["threads"] = json::array();
     }

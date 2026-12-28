@@ -7,7 +7,7 @@ import re
 
 
 SCHEMA_VERSION = 1
-POLICY_VERSION = 5
+POLICY_VERSION = 6
 MAX_FRAMES = 64
 MAX_THREAD_STACKS = 16
 MAX_THREAD_FRAMES = 32
@@ -87,6 +87,11 @@ FAULT_ERROR_VALUES = frozenset({
     "access_violation", "bus_error", "illegal_instruction", "arithmetic", "stack_overflow",
     "breakpoint", "abort", "other",
 })
+GPU_FAULT_VALUES = frozenset({
+    "unavailable", "none", "read_invalid", "write_invalid", "execute_invalid",
+    "instruction_pointer_invalid", "instruction_pointer_unknown", "instruction_pointer_fault",
+    "vendor", "other",
+})
 REPORT_KINDS = ("crash", "freeze", "manual", "device_lost", "out_of_memory", "launch_failed")
 REPORT_STATUSES = ("unreviewed", "not_fixed", "fixed_untested", "fixed", "finished")
 REPORT_STATUS_LABELS = {
@@ -111,7 +116,7 @@ REPORT_SUMMARY_FIELDS = (
     "notes", "notes_updated_at", "notes_updated_by",
     "description", "attachment_count", "size_bytes", "os", "os_version", "arch", "gpu",
     "gpu_driver", "gpu_api", "cpu", "memory_gib", "available_gib", "pagefile_gib",
-    "fault_access", "fault_error", "thread_count", "state", "build_channel", "log_bytes", "log_warnings",
+    "fault_access", "fault_error", "gpu_fault", "thread_count", "state", "build_channel", "log_bytes", "log_warnings",
     "log_errors", "log_criticals", "log_nvn_lines",
 )
 REPORT_STRING_FILTERS = {
@@ -132,6 +137,7 @@ REPORT_STRING_FILTERS = {
     "game_title": "game_title",
     "fault_access": "fault_access",
     "fault_error": "fault_error",
+    "gpu_fault": "gpu_fault",
     "outcome": "outcome",
     "id": "id",
 }
@@ -193,6 +199,7 @@ REPORT_SORT_FIELDS = {
     "memory": "memory_gib",
     "available": "available_gib",
     "pagefile": "pagefile_gib",
+    "gpu_fault": "gpu_fault",
     "threads": "thread_count",
     "game": "game_title",
     "game_id": "program_id",
@@ -390,7 +397,8 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("hardware.gpu_api is invalid")
 
     failure = report["failure"]
-    allowed_failure = {"code", "where", "thread", "access", "error", "frames", "threads"}
+    allowed_failure = {"code", "where", "thread", "access", "error", "gpu_fault",
+                       "frames", "threads"}
     if kind == "freeze":
         allowed_failure.update({"elapsed_s", "still_s"})
     require_keys(failure, allowed_failure, "failure")
@@ -417,6 +425,12 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
             raise ValidationError("failure fault category is invalid")
     elif failure["access"] or failure["error"]:
         raise ValidationError("failure fault category must be empty")
+    require_string(failure["gpu_fault"], "failure.gpu_fault", None, 32)
+    if kind == "device_lost":
+        if failure["gpu_fault"] not in GPU_FAULT_VALUES:
+            raise ValidationError("failure.gpu_fault is invalid")
+    elif failure["gpu_fault"]:
+        raise ValidationError("failure.gpu_fault must be empty")
     def validate_frames(frames, maximum, label):
         if not isinstance(frames, list) or len(frames) > maximum:
             raise ValidationError(f"{label}.frames is invalid")

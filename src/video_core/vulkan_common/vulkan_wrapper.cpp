@@ -161,6 +161,9 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
     X(vkDestroyShaderModule);
     X(vkDestroySwapchainKHR);
     X(vkDeviceWaitIdle);
+#ifdef VK_EXT_device_fault
+    X(vkGetDeviceFaultInfoEXT);
+#endif
     X(vkEndCommandBuffer);
     X(vkFreeCommandBuffers);
     X(vkFreeDescriptorSets);

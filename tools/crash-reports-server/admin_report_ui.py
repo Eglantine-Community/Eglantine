@@ -93,6 +93,7 @@ class AdminReportUiMixin:
                 fact("Code", failure.get("code")),
                 fact("Fault access", failure.get("access")),
                 fact("Fault error", failure.get("error")),
+                fact("GPU fault", failure.get("gpu_fault")),
                 fact("Thread", failure.get("thread")),
                 fact("Where", failure.get("where")),
                 fact("Stack frames", len(frames) if frames else None),

@@ -1158,10 +1158,90 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
     return wanted_format;
 }
 
+std::string Device::DescribeDeviceFault() const {
+#ifdef VK_EXT_device_fault
+    if (!extensions.device_fault || !features.device_fault.deviceFault ||
+        dld.vkGetDeviceFaultInfoEXT == nullptr) {
+        return "unavailable";
+    }
+    VkDeviceFaultCountsEXT counts{};
+    counts.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT;
+    VkResult result = dld.vkGetDeviceFaultInfoEXT(*logical, &counts, nullptr);
+    if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+        return "unavailable";
+    }
+    const u32 address_count = std::min<u32>(counts.addressInfoCount, 64);
+    const u32 vendor_count = std::min<u32>(counts.vendorInfoCount, 16);
+    const VkDeviceSize binary_size = std::min<VkDeviceSize>(counts.vendorBinarySize, 4096);
+    std::vector<VkDeviceFaultAddressInfoEXT> addresses(address_count);
+    std::vector<VkDeviceFaultVendorInfoEXT> vendors(vendor_count);
+    std::vector<u8> binary(static_cast<size_t>(binary_size));
+    VkDeviceFaultInfoEXT info{};
+    info.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
+    info.pAddressInfos = addresses.empty() ? nullptr : addresses.data();
+    info.pVendorInfos = vendors.empty() ? nullptr : vendors.data();
+    info.pVendorBinaryData = binary.empty() ? nullptr : binary.data();
+    counts.addressInfoCount = address_count;
+    counts.vendorInfoCount = vendor_count;
+    counts.vendorBinarySize = binary_size;
+    result = dld.vkGetDeviceFaultInfoEXT(*logical, &counts, &info);
+    if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
+        return "unavailable";
+    }
+    int priority = 0;
+    std::string category = "none";
+    const auto consider = [&](int rank, const char* name) {
+        if (rank > priority) {
+            priority = rank;
+            category = name;
+        }
+    };
+    const u32 returned_addresses = std::min<u32>(counts.addressInfoCount, address_count);
+    for (u32 i = 0; i < returned_addresses; ++i) {
+        switch (addresses[i].addressType) {
+        case VK_DEVICE_FAULT_ADDRESS_TYPE_EXECUTE_INVALID_EXT:
+            consider(7, "execute_invalid");
+            break;
+        case VK_DEVICE_FAULT_ADDRESS_TYPE_WRITE_INVALID_EXT:
+            consider(6, "write_invalid");
+            break;
+        case VK_DEVICE_FAULT_ADDRESS_TYPE_READ_INVALID_EXT:
+            consider(5, "read_invalid");
+            break;
+        case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_FAULT_EXT:
+            consider(4, "instruction_pointer_fault");
+            break;
+        case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_INVALID_EXT:
+            consider(3, "instruction_pointer_invalid");
+            break;
+        case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_UNKNOWN_EXT:
+            consider(2, "instruction_pointer_unknown");
+            break;
+        case VK_DEVICE_FAULT_ADDRESS_TYPE_NONE_EXT:
+            break;
+        default:
+            consider(1, "other");
+            break;
+        }
+    }
+    if (priority == 0 && (vendor_count != 0 || binary_size != 0)) {
+        return "vendor";
+    }
+    if (priority == 0 && info.description[0] != '\0') {
+        return "other";
+    }
+    return category;
+#else
+    return "unavailable";
+#endif
+}
+
 void Device::ReportLoss() const {
-    LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
+    const std::string fault = DescribeDeviceFault();
+    LOG_CRITICAL(Render_Vulkan, "Device loss occurred! (gpu fault: {})", fault);
     Common::CrashRecord::WriteHere(Common::CrashRecord::Kind::DeviceLost,
-                                   std::source_location::current(), "device_lost");
+                                   std::source_location::current(), "device_lost", 0, 0, false,
+                                   fault.c_str());
 
     std::this_thread::sleep_for(std::chrono::seconds{15});
 }
@@ -1422,6 +1502,13 @@ bool Device::GetSuitability(bool requires_swapchain) {
 
 #undef EXT_FEATURE
 #undef FEATURE
+
+#ifdef VK_EXT_device_fault
+    if (extensions.device_fault) {
+        features.device_fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+        SetNext(next, features.device_fault);
+    }
+#endif
 
     physical.GetFeatures2(features2);
 

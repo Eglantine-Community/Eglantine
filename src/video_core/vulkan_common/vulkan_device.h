@@ -135,6 +135,7 @@ VK_DEFINE_HANDLE(VmaPool)
     EXTENSION(NV, DEVICE_DIAGNOSTICS_CONFIG, device_diagnostics_config)                            \
     EXTENSION(NV, FRAGMENT_COVERAGE_TO_COLOR, fragment_coverage_to_color)                           \
     EXTENSION(NV, FRAMEBUFFER_MIXED_SAMPLES, framebuffer_mixed_samples)                            \
+    EXTENSION(EXT, DEVICE_FAULT, device_fault)                                                     \
     EXTENSION(EXT, SAMPLE_LOCATIONS, sample_locations)                                             \
     EXTENSION(NV, GEOMETRY_SHADER_PASSTHROUGH, geometry_shader_passthrough)                        \
     EXTENSION(NV, VIEWPORT_ARRAY2, viewport_array2)                                                \
@@ -255,6 +256,8 @@ public:
                            FormatType format_type) const;
 
     void ReportLoss() const;
+
+    [[nodiscard]] std::string DescribeDeviceFault() const;
 
     void SaveShader(std::span<const u32> spirv) const;
 
@@ -1293,6 +1296,9 @@ private:
         FOR_EACH_VK_FEATURE_1_3(FEATURE_CORE);
         FOR_EACH_VK_FEATURE_1_4(FEATURE_CORE);
         FOR_EACH_VK_FEATURE_EXT(FEATURE_EXT);
+#ifdef VK_EXT_device_fault
+        VkPhysicalDeviceFaultFeaturesEXT device_fault{};
+#endif
 
 #undef FEATURE_CORE
 #undef FEATURE_EXT

@@ -1353,6 +1353,8 @@ void Context::Impl::NoteDeviceLost(const char* where) {
 }
 
 void Context::Impl::DescribeDeviceFault() {
+    LOG_WARNING(Render_Vulkan, "[nvn] Vulkan device fault category: {}",
+                device.DescribeDeviceFault());
 }
 
 void Context::Impl::NoteIfDeviceLost(const char* where) {
