@@ -663,8 +663,8 @@ Item {
                             spacing: 6
                             LucideIcon {
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 14
-                                height: 14
+                                width: 18
+                                height: 18
                                 name: "sparkles"
                                 color: theme.highlightedText
                             }
