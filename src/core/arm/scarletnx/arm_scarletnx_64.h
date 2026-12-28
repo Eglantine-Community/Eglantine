@@ -73,7 +73,7 @@ private:
 
     std::shared_ptr<ScarletNxProcess> m_process;
     std::unique_ptr<ScarletNxDispatchCache> m_dispatch_cache;
-    const ScarletNxSharedDispatch* m_nvn_dispatch{};
+    const ScarletNxSharedDispatch* m_shared_dispatch{};
 
     Kernel::Svc::ThreadContext m_ctx{};
     u64 m_tpidrro{};

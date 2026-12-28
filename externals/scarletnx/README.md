@@ -101,17 +101,18 @@ linked modules up on disk. Set `EDEN_SCARLETNX_UNIT_CACHE=1` to restore
 ScarletNX's upstream object cache for comparison. `EDEN_SCARLETNX_PROFILE=1`
 reports its retained bytes and hits.
 
-Before the first NVN HLE call, each core can remember 256 positive module lookups.
+Each core can remember 256 positive module lookups in its local cache.
 This cache starts enabled on Linux and Windows. The existing
 `EDEN_SCARLETNX_DISPATCH_CACHE` override controls that initial state.
 
-On the first NVN HLE call, each core automatically expands its local cache and
-uses the process-wide table for calls between application code and SDK thunks.
-The table covers the range from the process entry point through the thunk code,
-up to 128 MiB of guest addresses. Code outside that range continues through
-the library's module tables. Invalidation clears the affected lookup windows
-before retiring modules. Per-core hits reload the module slot and check the
-generation to detect concurrent invalidation.
+Every 64-bit process gets a process-wide dispatch table over its code image
+when that image is at most 128 MiB. The slots are zeroed lazily. Code outside
+the covered range continues through the library's module tables. If the code
+image is too large or the table cannot be allocated, NVN HLE games can still
+use a table over the entry point through the NVN thunk code once NVN HLE starts.
+Invalidation clears the affected lookup windows before retiring modules.
+Per-core hits reload the module slot and check the generation to detect
+concurrent invalidation.
 
 For the RX backing A/B, enable in-process loading and
 leave the budget unset in both runs. Set `EDEN_SCARLETNX_FILE_RX=1` only for

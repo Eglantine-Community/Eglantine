@@ -634,6 +634,8 @@ struct Memory::Impl final : PageClaimSink {
                 case Common::PageType::Memory:
                     break;
                 case Common::PageType::RasterizerCachedMemory: {
+                    armed_read_traps.Disarm(vaddr >> YUZU_PAGEBITS,
+                                            (vaddr >> YUZU_PAGEBITS) + 1, [](u64, u64) {});
                     if (auto [ptr, _, block] = entry.PointerTypeBlock(true); ptr == 0) {
                         entry.Store(false, Common::PageType::Unmapped, block, 0);
                     } else {
@@ -704,7 +706,10 @@ struct Memory::Impl final : PageClaimSink {
         const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
         armed_read_traps.Disarm(first, end, [&](u64 lower, u64 upper) {
             for (u64 page = lower; page < upper; ++page) {
-                if (page_tracker_state.Empty() || !page_tracker_state.AccessArmed(page)) {
+                if (page < current_page_table->entries.size() &&
+                    std::as_const(current_page_table->entries)[page].Type() ==
+                        Common::PageType::RasterizerCachedMemory &&
+                    (page_tracker_state.Empty() || !page_tracker_state.AccessArmed(page))) {
                     host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE,
                                          Common::MemoryPermission::Read);
                 }
@@ -1005,6 +1010,7 @@ struct Memory::Impl final : PageClaimSink {
     void HandleRasterizerDownload(VAddr v_address, size_t size) {
         if (!page_tracker_state.Empty()) [[unlikely]] {
             if (!TrackerAccess(v_address, size)) {
+                DisarmReadTraps(v_address, size);
                 return;
             }
         }

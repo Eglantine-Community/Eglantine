@@ -26,9 +26,11 @@ Guest CPU cores always run on their own host threads; there is no single-core mo
 
 **ScarletNX multithreaded ahead-of-time compilation**, under CPU & Memory, is off by default. When enabled, the 64-bit ScarletNX backend compiles reachable code from module entry points and previously observed executable windows as modules load, using up to two ScarletNX compiler workers; code it does not discover is compiled on demand. This can increase startup time and memory use, especially on the first run. ScarletNX records JIT entry points in its cache even when ahead-of-time compilation is off. Later runs use matching executable pages to compile small batches of previously observed entry points on demand. When ahead-of-time compilation is enabled, matching entries also serve as hints while modules load. Disabling `EDEN_SCARLETNX_DISK_CACHE` also disables the saved profile and profile-guided JIT batches. Restart the game after changing the setting. The standalone ScarletNX AOT worker setting does not control this integration.
 
-When a game starts using NVN HLE, ScarletNX shares compiled entry points across emulated CPU cores.
-The lookup table covers up to 128 MiB of guest code and uses up to 256 MiB of host memory.
-If that range is too large or the allocation fails, ScarletNX continues using per-module lookup.
+ScarletNX shares compiled entry points across emulated CPU cores for every 64-bit process.
+The process-wide lookup table covers the process code image up to 128 MiB of guest addresses.
+Its slots are allocated lazily, and it can use up to 256 MiB of host virtual address space.
+If the code image is larger or the allocation fails, ScarletNX continues using per-module lookup,
+and NVN HLE games still share the entry-point lookup over the thunk region once NVN HLE starts.
 ScarletNX links direct calls within the same compilation batch and checks for invalidated code.
 Linked batches use a different cache key, so some code may compile again after the update.
 

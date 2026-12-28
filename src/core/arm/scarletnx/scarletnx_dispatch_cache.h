@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
 #include <memory>
 #include <new>
 
@@ -88,10 +89,12 @@ public:
         if (begin >= end || ((begin | end) & 3) != 0 || end - begin > MaxCodeBytes) {
             return false;
         }
-        m_slots.reset(new (std::nothrow) GuestFn[(end - begin) / 4]{});
-        if (!m_slots) {
+        const size_t count = static_cast<size_t>((end - begin) / 4);
+        auto* slots = static_cast<GuestFn*>(std::calloc(count, sizeof(GuestFn)));
+        if (!slots) {
             return false;
         }
+        m_slots.reset(slots);
         m_begin = begin;
         m_end = end;
         return true;
@@ -112,7 +115,7 @@ public:
     void Publish(u64 pc, GuestFn fn) {
         static_assert(std::atomic_ref<GuestFn>::is_always_lock_free);
         if (fn && Contains(pc)) {
-            std::atomic_ref{m_slots[(pc - m_begin) / 4]}.store(fn, std::memory_order_release);
+            std::atomic_ref{m_slots.get()[(pc - m_begin) / 4]}.store(fn, std::memory_order_release);
         }
     }
 
@@ -123,12 +126,12 @@ public:
         u64 index = begin > m_begin ? (begin - m_begin) / 4 : 0;
         const u64 limit = ((end < m_end ? end : m_end) - m_begin) / 4;
         for (; index < limit; ++index) {
-            std::atomic_ref{m_slots[index]}.store(nullptr, std::memory_order_release);
+            std::atomic_ref{m_slots.get()[index]}.store(nullptr, std::memory_order_release);
         }
     }
 
 private:
-    std::unique_ptr<GuestFn[]> m_slots;
+    std::unique_ptr<GuestFn, decltype(&std::free)> m_slots{nullptr, &std::free};
     u64 m_begin{};
     u64 m_end{};
 };

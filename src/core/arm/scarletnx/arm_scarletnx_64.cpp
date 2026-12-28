@@ -117,6 +117,7 @@ ArmScarletNx64::ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process)
     m_fault_scope.page_table = &m_process->m_process.GetPageTable().GetImpl();
     m_fault_scope.arena = m_process->m_arena;
     m_fault_scope.arena_size = m_process->m_system.DeviceMemory().buffer.VirtualSize();
+    m_shared_dispatch = m_process->SharedDispatch();
 }
 
 ArmScarletNx64::~ArmScarletNx64() = default;
@@ -228,8 +229,8 @@ void ArmScarletNx64::Miss(CPU* cpu, u64 pc) {
         self.m_process->CountDispatchMiss(function);
     }
     if (function.entry) {
-        if (self.m_nvn_dispatch && self.m_nvn_dispatch->Contains(pc)) {
-            self.m_nvn_dispatch->Bind(*cpu);
+        if (self.m_shared_dispatch && self.m_shared_dispatch->Contains(pc)) {
+            self.m_shared_dispatch->Bind(*cpu);
         } else {
             snx_recompiled_bind(function.module, cpu);
         }
@@ -283,8 +284,8 @@ void ArmScarletNx64::YieldToHost(HaltReason reason, bool resumable, bool in_svc)
 
 void ArmScarletNx64::ResetGuest() {
     m_guest = ctx::make_fcontext(m_stack.Top(), ScarletNxStack::Usable, &Entry);
-    if (m_nvn_dispatch) {
-        m_nvn_dispatch->Bind(m_cpu);
+    if (m_shared_dispatch) {
+        m_shared_dispatch->Bind(m_cpu);
     } else {
         m_cpu.disp = nullptr;
         m_cpu.code_lo = m_cpu.code_hi = 0;
@@ -307,6 +308,8 @@ HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
     m_resumable = false;
     m_fault_scope.fault.exception = 0;
     m_fault_scope.last_attempt.exception = 0;
+    m_fault_scope.protection_retries = 0;
+    m_fault_scope.last_protection_retry_ns = 0;
     m_suspended_generation = generation;
     m_scalar_thread = m_process->m_process.IsSwitch2() && ScarletNxDispatchCache::IsStable(generation)
                           ? thread
@@ -324,7 +327,7 @@ HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
             m_dispatch_cache = std::make_unique<ScarletNxDispatchCache>();
         }
         m_dispatch_cache->EnableNvnCache();
-        m_nvn_dispatch = m_process->EnableNvnDispatch();
+        m_shared_dispatch = m_process->EnableNvnDispatch();
     }
     if (m_resumable) {
         m_suspended_thread_id = thread->GetThreadId();
@@ -365,7 +368,9 @@ void ArmScarletNx64::ReportMemoryFault() {
                      "handler_returned={} (true requests replay, not proof of success)",
                      attempt.address, attempt.host_pc, FaultAccess(attempt),
                      static_cast<u8>(attempt.page_type), attempt.backing, physical_address(attempt),
-                     attempt.IsWrite() ? "InvalidateNCE" : "ReadBlock",
+                     attempt.page_type == Common::PageType::Memory
+                         ? "RetryProtection"
+                         : attempt.IsWrite() ? "InvalidateNCE" : "ReadBlock",
                      m_fault_scope.last_attempt_returned);
     }
 

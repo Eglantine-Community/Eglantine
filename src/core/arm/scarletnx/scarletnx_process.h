@@ -58,6 +58,7 @@ public:
     void PrepareCode(u64 address, std::size_t size);
     void (*FindBlock32(u32 pc, bool thumb))(SnxArmCPU*);
 
+    const ScarletNxSharedDispatch* SharedDispatch() const;
     void InvalidateCacheRange(u64 addr, u64 size);
     void ClearInstructionCache();
 
@@ -86,8 +87,9 @@ private:
     Function FindFunctionLocked(u64 pc) const;
     void CountDispatchMiss(const Function& function);
 
+    const ScarletNxSharedDispatch* EnableSharedDispatch(u64 begin, u64 end);
     const ScarletNxSharedDispatch* EnableNvnDispatch();
-    ScarletNxSharedDispatch m_nvn_dispatch;
+    ScarletNxSharedDispatch m_shared_dispatch;
     std::unordered_map<u64, std::vector<Module>> m_windows;
     std::vector<snx_recompiled*> m_retired_modules;
     std::unordered_set<u64> m_failed_entries;
@@ -161,6 +163,8 @@ struct ScarletNxFaultScope {
     ScarletNxFault last_attempt{};
     ScarletNxFaultAction action{};
     bool last_attempt_returned{};
+    u32 protection_retries{};
+    u64 last_protection_retry_ns{};
 };
 
 void InstallScarletNxFaultHandler();
