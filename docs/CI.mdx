@@ -45,30 +45,7 @@ Version pushes and scheduled builds request both PGO variants. Branch builds def
 
 ## PGO profile
 
-`eglantine.profdata` in the repository root is the profile every PGO build reads. It is LLVM IR-level data merged from a 2026-10-31 recording and one of 2026-12-28 on the NVN path (Donkey Kong Bananza, NVIDIA, Linux). Names of file-local functions hold only the file name, not a folder, so they match in any checkout. That needs `-mllvm -static-func-full-module-prefix=false` in every build that writes or reads the profile; without it those functions silently lose their profile.
-
-Build with it and LTO, from the repository root, with a Clang at least as new as `PGO_LLVM_VERSION` in `build-linux.yml`:
-
-```sh
-FLAGS="-fprofile-use=$PWD/eglantine.profdata -mllvm -static-func-full-module-prefix=false -Wno-backend-plugin -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
-cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-  -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" \
-  -DENABLE_LTO=ON -DYUZU_TESTS=OFF
-ninja -C build-fast yuzu
-```
-
-If Miniconda is on `PATH`, add `-DCMAKE_IGNORE_PREFIX_PATH=<its prefix>`, as for the [profiling build](./nx2/flame-graph).
-
-To refresh the profile, build the same way in another folder with `FLAGS="-fprofile-generate=$PWD/pgo-raw -mllvm -static-func-full-module-prefix=false -Wno-backend-plugin"` and without LTO, play each game for a few minutes and close the emulator normally, because the data is written on exit. Then merge it:
-
-```sh
-llvm-profdata merge -o new.profdata pgo-raw/*.profraw eglantine.profdata
-mv new.profdata eglantine.profdata
-strings eglantine.profdata | grep -c "$HOME"
-```
-
-The last command must print `0`; anything else means the option was missing and the file would publish your folder names. Measure the result against the old profile before committing it.
+Every PGO build reads `eglantine.profdata` from the repository root. [PGO and LTO builds](./developer/pgo-lto) explains how to build with it, add LTO and train it again.
 
 ## Platform jobs and artifacts
 
