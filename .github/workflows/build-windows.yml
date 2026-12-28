@@ -38,8 +38,12 @@ on:
         description: Force-save the compiler and CPM caches at the end of the job
         type: boolean
         default: false
+    secrets:
+      SIGNPATH_API_TOKEN:
+        required: false
 
 permissions:
+  actions: read
   contents: read
 
 # HD Rumble is not linked in: it is a prebuilt library shipped beside the executable. Pin the
@@ -230,6 +234,61 @@ jobs:
             }
           }
           windeployqt --release --no-translations --qmldir src/yuzu/qml build/release/bin/eglantine.exe
+
+      - name: Prepare executables for SignPath
+        if: vars.SIGNPATH_ENABLED == 'true' && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $staging = Join-Path $env:RUNNER_TEMP 'unsigned-windows'
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          $root = (Resolve-Path 'build/release/bin').Path
+          $executables = @(Get-ChildItem -LiteralPath $root -Filter '*.exe' -File -Recurse)
+          if ($executables.Count -eq 0) { throw 'No Windows executables were produced' }
+          foreach ($exe in $executables) {
+            $relative = [System.IO.Path]::GetRelativePath($root, $exe.FullName)
+            $destination = Join-Path $staging $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-Item -LiteralPath $exe.FullName -Destination $destination
+          }
+
+      - name: Upload unsigned executables for SignPath
+        if: vars.SIGNPATH_ENABLED == 'true' && github.event_name != 'pull_request'
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-windows-executables-${{ inputs.sha }}
+          path: ${{ runner.temp }}/unsigned-windows/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Sign Windows executables
+        if: vars.SIGNPATH_ENABLED == 'true' && github.event_name != 'pull_request'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ${{ runner.temp }}/signed-windows
+
+      - name: Verify and install signed executables
+        if: vars.SIGNPATH_ENABLED == 'true' && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $staging = Join-Path $env:RUNNER_TEMP 'unsigned-windows'
+          $signedRoot = Join-Path $env:RUNNER_TEMP 'signed-windows'
+          foreach ($exe in Get-ChildItem -LiteralPath $staging -Filter '*.exe' -File -Recurse) {
+            $relative = [System.IO.Path]::GetRelativePath($staging, $exe.FullName)
+            $signed = Join-Path $signedRoot $relative
+            if (-not (Test-Path -LiteralPath $signed)) { throw "Signed $relative was not returned" }
+            if ((Get-AuthenticodeSignature -LiteralPath $signed).Status -ne 'Valid') {
+              throw "Signed $relative does not have a valid Authenticode signature"
+            }
+            Copy-Item -LiteralPath $signed -Destination (Join-Path 'build/release/bin' $relative) -Force
+          }
 
       # The artifact is the bin folder itself: GitHub zips artifacts on download, and uploading a
       # zip gave a zip inside a zip. The release job zips it once for the release.
