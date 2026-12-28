@@ -114,6 +114,11 @@ template <class P>
 BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, Runtime& runtime_)
     : runtime{runtime_}, device_memory{device_memory_}, memory_tracker{device_memory} {
     uniform_buffer_alignment = runtime.GetUniformBufferAlignment();
+    uniform_buffer_alignment_mask =
+        uniform_buffer_alignment != 0 &&
+                (uniform_buffer_alignment & (uniform_buffer_alignment - 1)) == 0
+            ? uniform_buffer_alignment - 1
+            : 0;
     storage_buffer_alignment = runtime.GetStorageBufferAlignment();
     bind_memo_enabled = Nx2Perf::On(Nx2Perf::Opt::BindMemo);
     VideoCommon::ResetUniformStreamReuse<Runtime>();
@@ -273,7 +278,8 @@ void BufferCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size
 }
 
 template <class P>
-void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data) {
+void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data,
+                                 bool engine_write) {
     Nx2NoteListHostWrite(device_addr, size);
     const DAddr page_begin = Common::AlignDown(device_addr, DEVICE_PAGESIZE);
     const DAddr page_end = Common::AlignUp(device_addr + size, DEVICE_PAGESIZE);
@@ -303,7 +309,11 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu
             DownloadMemory(page_begin, page_end - page_begin);
         }
     }
-    memory_tracker.MarkRegionAsCpuModified(device_addr, size);
+    if (engine_write) {
+        memory_tracker.MarkRegionAsWrittenTracked(device_addr, size);
+    } else {
+        memory_tracker.MarkRegionAsCpuModified(device_addr, size);
+    }
     MarkVertexBuffersStale(device_addr, size);
     last_synced_count = 0;
 }
@@ -1658,7 +1668,10 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         if (!has_host_buffer) {
             return false;
         }
-        return uniform_buffer_alignment > 1 && (offset % uniform_buffer_alignment) != 0;
+        return uniform_buffer_alignment > 1 &&
+               (uniform_buffer_alignment_mask != 0
+                    ? (offset & uniform_buffer_alignment_mask) != 0
+                    : (offset % uniform_buffer_alignment) != 0);
     }();
     static const char bank_mode = [] {
         const char* v = Common::Switch::Get("EDEN_NX2_BANK_REUPLOAD");
@@ -1926,7 +1939,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 VideoCommon::Nx2Hazard::CheckRead(VideoCommon::Nx2Hazard::Site::UniformReuse,
                                                   device_addr, size);
                 streamed = VideoCommon::BindSmallUniformReusing(
-                    runtime, device_memory, stage, index, binding_index, device_addr, size);
+                    runtime, device_memory, stage, index, binding_index, device_addr, size,
+                    gpu_memory != nullptr ? gpu_memory->HostPointerSerial() : 0);
             }
         }
         if (!streamed) {
@@ -2182,7 +2196,10 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
             if (!has_host_buffer) {
                 return false;
             }
-            return uniform_buffer_alignment > 1 && (offset % uniform_buffer_alignment) != 0;
+            return uniform_buffer_alignment > 1 &&
+                   (uniform_buffer_alignment_mask != 0
+                        ? (offset & uniform_buffer_alignment_mask) != 0
+                        : (offset % uniform_buffer_alignment) != 0);
         }();
         const bool use_fast_buffer =
             needs_alignment_stream ||
@@ -2366,6 +2383,11 @@ void BufferCache<P>::UpdateIndexBuffer() {
     }
     auto& current = channel_state->index_buffer;
     const u64 map_serial = gpu_memory->GetMapSerial();
+    if (current.gpu_addr == gpu_addr_begin && current.map_serial == map_serial &&
+        current.device_addr != 0 && current.size >= size && current.buffer_id &&
+        current.buffer_id != NULL_BUFFER_ID && !channel_state->has_deleted_buffers) {
+        return;
+    }
     const std::optional<DAddr> device_addr =
         (current.gpu_addr == gpu_addr_begin && current.map_serial == map_serial &&
          current.device_addr != 0)
@@ -2375,12 +2397,25 @@ void BufferCache<P>::UpdateIndexBuffer() {
         current = NULL_BINDING;
         return;
     }
+    const BufferId buffer_id = FindBuffer(*device_addr, size, false);
+    u32 binding_size = size;
+    if (buffer_id && buffer_id != NULL_BUFFER_ID) {
+        const Buffer& host = slot_buffers[buffer_id];
+        const u32 host_offset = host.Offset(*device_addr);
+        if (host_offset <= host.SizeBytes()) {
+            const u64 stable_size = host.SizeBytes() - host_offset;
+            if (stable_size > size) {
+                binding_size = static_cast<u32>((std::min)(
+                    stable_size, u64{(std::numeric_limits<u32>::max)()}));
+            }
+        }
+    }
     current = Binding{
         .device_addr = *device_addr,
         .gpu_addr = gpu_addr_begin,
         .map_serial = map_serial,
-        .size = size,
-        .buffer_id = FindBuffer(*device_addr, size, false),
+        .size = binding_size,
+        .buffer_id = buffer_id,
     };
 }
 
@@ -3824,11 +3859,27 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
 template <class P>
 Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                              bool native_pointer, bool table_pointer) const {
-    const GPUVAddr gpu_addr = gpu_memory->Read<u64>(ssbo_addr);
-
+    struct DescriptorPage {
+        u64 serial{~u64{0}};
+        Tegra::MemoryManager::ReadPageCache cache{~GPUVAddr{0}, nullptr};
+    };
+    thread_local std::array<DescriptorPage, 4> descriptor_pages{};
+    const u64 host_serial = gpu_memory->HostPointerSerial();
+    if (descriptor_pages[0].serial != host_serial) {
+        for (auto& page : descriptor_pages) {
+            page.serial = host_serial;
+            page.cache = Tegra::MemoryManager::ReadPageCache{~GPUVAddr{0}, nullptr};
+        }
+    }
+    const auto read_descriptor = [this](GPUVAddr addr) {
+        auto& cache = descriptor_pages[(addr >> Core::DEVICE_PAGEBITS) & 3].cache;
+        return gpu_memory->ReadU64(addr, cache);
+    };
+    const GPUVAddr gpu_addr = read_descriptor(ssbo_addr);
     if (gpu_addr == 0) {
         return NULL_BINDING;
     }
+    const u64 size_word = read_descriptor(ssbo_addr + 8);
 
     const u8 cache_flags = static_cast<u8>((is_written ? 1u : 0u) |
                                            (native_pointer ? 2u : 0u) |
@@ -3838,19 +3889,19 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     const size_t cache_slot =
         (((gpu_addr >> 4) ^ (gpu_addr >> 20) ^ (u64{cache_flags} * 0x9e3779b9ULL)) &
          (ResolvedStorageAddrCacheSize - 1));
-    if (native_pointer || table_pointer) {
-        const auto& entry = resolved_storage_addr_cache[cache_slot];
-        if (entry.valid && entry.gpu_addr == gpu_addr && entry.map_serial == map_serial &&
-            entry.memory_id == memory_id && entry.flags == cache_flags) {
-            return Binding{
-                .device_addr = entry.device_addr,
-                .gpu_addr = entry.aligned_gpu_addr,
-                .size = entry.binding_size,
-                .buffer_id = BufferId{},
-                .single_range = entry.single_range,
-                .known_single_range = entry.single_range && !Nx2Perf::Verify(),
-            };
-        }
+    const bool size_word_matters = !native_pointer && !(table_pointer && !is_written);
+    const auto& entry = resolved_storage_addr_cache[cache_slot];
+    if (entry.valid && entry.gpu_addr == gpu_addr && entry.map_serial == map_serial &&
+        entry.memory_id == memory_id && entry.flags == cache_flags &&
+        (!size_word_matters || entry.size_word == size_word)) {
+        return Binding{
+            .device_addr = entry.device_addr,
+            .gpu_addr = entry.aligned_gpu_addr,
+            .size = entry.binding_size,
+            .buffer_id = BufferId{},
+            .single_range = entry.single_range,
+            .known_single_range = entry.single_range && !Nx2Perf::Verify(),
+        };
     }
 
     u32 size = [&]() {
@@ -3862,9 +3913,8 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
             return StorageBufferSize(memory_layout_size, 0, native_pointer, table_pointer,
                                      is_written, limit);
         }
-        const u64 size_word = native_pointer ? 0 : gpu_memory->Read<u64>(ssbo_addr + 8);
-        return StorageBufferSize(memory_layout_size, size_word, native_pointer, table_pointer,
-                                 is_written);
+        return StorageBufferSize(memory_layout_size, native_pointer ? 0 : size_word,
+                                 native_pointer, table_pointer, is_written);
     }();
     if ((native_pointer || table_pointer) && size != 0) {
         size = static_cast<u32>(gpu_memory->MaxContinuousRange(gpu_addr, size));
@@ -3898,19 +3948,18 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         .single_range = single_range,
         .known_single_range = single_range && !Nx2Perf::Verify(),
     };
-    if (native_pointer || table_pointer) {
-        resolved_storage_addr_cache[cache_slot] = ResolvedStorageAddrCacheEntry{
-            .gpu_addr = gpu_addr,
-            .aligned_gpu_addr = aligned_gpu_addr,
-            .device_addr = *aligned_device_addr,
-            .map_serial = map_serial,
-            .memory_id = memory_id,
-            .binding_size = binding_size,
-            .flags = cache_flags,
-            .single_range = single_range,
-            .valid = true,
-        };
-    }
+    resolved_storage_addr_cache[cache_slot] = ResolvedStorageAddrCacheEntry{
+        .gpu_addr = gpu_addr,
+        .aligned_gpu_addr = aligned_gpu_addr,
+        .device_addr = *aligned_device_addr,
+        .map_serial = map_serial,
+        .memory_id = memory_id,
+        .size_word = size_word,
+        .binding_size = binding_size,
+        .flags = cache_flags,
+        .single_range = single_range,
+        .valid = true,
+    };
     return binding;
 }
 

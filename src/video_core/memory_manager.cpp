@@ -589,6 +589,24 @@ u32 MemoryManager::ReadU32(GPUVAddr addr, ReadPageCache& cache) const {
     return value;
 }
 
+u64 MemoryManager::ReadU64(GPUVAddr addr, ReadPageCache& cache) const {
+    const GPUVAddr offset = addr & (page_size - 1);
+    if (offset > page_size - sizeof(u64)) {
+        return Read<u64>(addr);
+    }
+    const GPUVAddr page = addr - offset;
+    if (page != cache.page) {
+        cache.page = page;
+        cache.pointer = GetPointer(page);
+    }
+    if (cache.pointer == nullptr) {
+        return Read<u64>(addr);
+    }
+    u64 value;
+    std::memcpy(&value, cache.pointer + offset, sizeof(value));
+    return value;
+}
+
 template <typename T>
 void MemoryManager::Write(GPUVAddr addr, T data) {
     if (auto page_pointer{GetPointer(addr)}; page_pointer) {

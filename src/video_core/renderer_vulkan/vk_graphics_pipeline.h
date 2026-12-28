@@ -428,6 +428,8 @@ private:
     u32 color_output_mask{};
     bool writes_storage{};
     bool writes_images{};
+    bool may_write_memory{};
+    bool stores_viewport_index{};
 
     DeltaBlocker delta_blocker{};
     bool delta_views_valid{};

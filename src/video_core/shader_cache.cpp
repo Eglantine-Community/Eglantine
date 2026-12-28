@@ -209,7 +209,8 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
                 GraphicsEnvironment env{*maxwell3d, *gpu_memory, program, program_address,
                                         start_address, {}, legacy};
                 shader_info = MakeShaderInfo(env, *cpu_shader_addr);
-                CacheResolved(shader_addr, memory_id, map_serial, inv_serial, shader_info);
+                CacheResolved(shader_addr, memory_id, map_serial, inv_serial, *cpu_shader_addr,
+                              shader_info);
             } catch (const Shader::Exception&) {
                 const bool vertex{
                     program == Tegra::Engines::Maxwell3D::Regs::ShaderType::VertexB};
@@ -223,7 +224,8 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
                         GraphicsEnvironment env{*maxwell3d, *gpu_memory, program,
                                                 program_address, start_address, {}, true};
                         shader_info = MakeShaderInfo(env, *cpu_shader_addr);
-                        CacheResolved(shader_addr, memory_id, map_serial, inv_serial, shader_info);
+                        CacheResolved(shader_addr, memory_id, map_serial, inv_serial,
+                                      *cpu_shader_addr, shader_info);
                     } catch (const Shader::Exception&) {
                         RememberRejection(*cpu_shader_addr);
                         throw;
@@ -316,7 +318,7 @@ std::shared_ptr<const ShaderInfo> ShaderCache::ComputeShader() {
     try {
         ComputeEnvironment env{*kepler_compute, *gpu_memory, program_base, qmd.program_start};
         auto shader = MakeShaderInfo(env, *cpu_shader_addr);
-        CacheResolved(shader_addr, memory_id, map_serial, inv_serial, shader);
+        CacheResolved(shader_addr, memory_id, map_serial, inv_serial, *cpu_shader_addr, shader);
         return shader;
     } catch (const Shader::Exception&) {
         RememberRejection(*cpu_shader_addr);
@@ -424,6 +426,7 @@ std::shared_ptr<const ShaderInfo> ShaderCache::TryGetResolved(
     if (entry.shader_addr == shader_addr && entry.memory_id == memory_id &&
         entry.map_serial == map_serial && entry.invalidation_serial == inv_serial &&
         entry.info != nullptr) {
+        out_cpu_addr = entry.cpu_addr;
         return entry.info;
     }
     out_cpu_addr = gpu_memory->GpuToCpuAddress(shader_addr);
@@ -431,12 +434,13 @@ std::shared_ptr<const ShaderInfo> ShaderCache::TryGetResolved(
         return nullptr;
     }
     const auto info = TryGet(*out_cpu_addr);
-    CacheResolved(shader_addr, memory_id, map_serial, inv_serial, info);
+    CacheResolved(shader_addr, memory_id, map_serial, inv_serial, *out_cpu_addr, info);
     return info;
 }
 
 void ShaderCache::CacheResolved(GPUVAddr shader_addr, size_t memory_id, u64 map_serial,
-                                u64 inv_serial, const std::shared_ptr<const ShaderInfo>& info) noexcept {
+                                u64 inv_serial, VAddr cpu_addr,
+                                const std::shared_ptr<const ShaderInfo>& info) noexcept {
     if (!info) {
         return;
     }
@@ -447,6 +451,7 @@ void ShaderCache::CacheResolved(GPUVAddr shader_addr, size_t memory_id, u64 map_
     entry.memory_id = memory_id;
     entry.map_serial = map_serial;
     entry.invalidation_serial = inv_serial;
+    entry.cpu_addr = cpu_addr;
     entry.info = info;
 }
 

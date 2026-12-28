@@ -113,6 +113,26 @@ public:
         });
     }
 
+    void MarkRegionAsWrittenTracked(VAddr dirty_cpu_addr, u64 query_size) {
+        if (query_size == 0) {
+            return;
+        }
+        ++cpu_epoch;
+        if (FitsSingleWord(dirty_cpu_addr, query_size)) {
+            const size_t page = dirty_cpu_addr >> HIGHER_PAGE_BITS;
+            if (Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr) {
+                manager->MarkWrittenTracked(dirty_cpu_addr, query_size);
+                NoteTrackedWrite(dirty_cpu_addr, query_size);
+                return;
+            }
+        }
+        IteratePages<false>(dirty_cpu_addr, query_size,
+                            [](Manager* manager, u64 offset, size_t size) {
+                                manager->MarkWrittenTracked(manager->cpu_addr + offset, size);
+                            });
+        NoteTrackedWrite(dirty_cpu_addr, query_size);
+    }
+
     void MarkRegionAsGpuModified(VAddr dirty_cpu_addr, u64 query_size) noexcept {
         ++gpu_epoch;
         ++gpu_dirty_serial;

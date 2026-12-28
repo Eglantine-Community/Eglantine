@@ -669,6 +669,22 @@ GraphicsPipeline::GraphicsPipeline(
     writes_images = std::ranges::any_of(stage_infos, [&](const Shader::Info& info) {
         return any_written(info.image_descriptors) || any_written(info.image_buffer_descriptors);
     });
+    stores_viewport_index = std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
+        return info.stores[Shader::IR::Attribute::ViewportIndex];
+    });
+    may_write_memory = std::ranges::any_of(stage_infos, [&](const Shader::Info& info) {
+        return info.stores_global_memory || info.uses_global_increment ||
+               info.uses_global_decrement || info.uses_int64_bit_atomics ||
+               info.uses_atomic_f32_add || info.uses_atomic_f16x2_add ||
+               info.uses_atomic_f16x2_min || info.uses_atomic_f16x2_max ||
+               info.uses_atomic_f32x2_add || info.uses_atomic_f32x2_min ||
+               info.uses_atomic_f32x2_max || info.uses_atomic_s32_min ||
+               info.uses_atomic_s32_max || info.uses_atomic_image_u32 ||
+               info.uses_typeless_image_writes || info.is_task || info.is_mesh ||
+               any_written(info.storage_buffers_descriptors) ||
+               any_written(info.image_buffer_descriptors) ||
+               any_written(info.image_descriptors);
+    });
     const auto block = [&](DeltaBlocker blocker) {
         if (delta_blocker == DeltaBlocker::None) {
             delta_blocker = blocker;
@@ -943,34 +959,7 @@ GraphicsPipeline::GraphicsPipeline(
 }
 
 bool GraphicsPipeline::Nx2MayWriteMemory() const noexcept {
-    for (const Shader::Info& info : stage_infos) {
-        if (info.stores_global_memory || info.uses_global_increment ||
-            info.uses_global_decrement || info.uses_int64_bit_atomics ||
-            info.uses_atomic_f32_add || info.uses_atomic_f16x2_add ||
-            info.uses_atomic_f16x2_min || info.uses_atomic_f16x2_max ||
-            info.uses_atomic_f32x2_add || info.uses_atomic_f32x2_min ||
-            info.uses_atomic_f32x2_max || info.uses_atomic_s32_min || info.uses_atomic_s32_max ||
-            info.uses_atomic_image_u32 || info.uses_typeless_image_writes ||
-            info.is_task || info.is_mesh) {
-            return true;
-        }
-        for (const auto& desc : info.storage_buffers_descriptors) {
-            if (desc.is_written) {
-                return true;
-            }
-        }
-        for (const auto& desc : info.image_buffer_descriptors) {
-            if (desc.is_written) {
-                return true;
-            }
-        }
-        for (const auto& desc : info.image_descriptors) {
-            if (desc.is_written) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return may_write_memory;
 }
 
 void GraphicsPipeline::RunBuild() {
@@ -1074,10 +1063,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         regs.window_origin.mode == Maxwell::WindowOrigin::Mode::UpperLeft &&
         scissor.enable && scissor.max_x > scissor.min_x && scissor.max_y > scissor.min_y &&
         !Settings::values.resolution_info.active &&
-        !regs.transform_feedback_enabled && !Nx2MayWriteMemory() &&
-        std::ranges::none_of(stage_infos, [](const Shader::Info& info) {
-            return info.stores[Shader::IR::Attribute::ViewportIndex];
-        })) {
+        !regs.transform_feedback_enabled && !may_write_memory && !stores_viewport_index) {
         texture_cache.SetFeedbackDrawRegion(VideoCommon::Region2D{
             {static_cast<s32>(scissor.min_x.Value()), static_cast<s32>(scissor.min_y.Value())},
             {static_cast<s32>(scissor.max_x.Value()), static_cast<s32>(scissor.max_y.Value())}});

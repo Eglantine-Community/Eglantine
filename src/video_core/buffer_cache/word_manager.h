@@ -124,6 +124,16 @@ struct WordManager {
         }
     }
 
+    void MarkWrittenTracked(u64 dirty_addr, u64 size) noexcept {
+        std::span<u64> cpu_words = Span(Type::CPU);
+        std::span<u64> cached_words = Span(Type::CachedCPU);
+        IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
+            cpu_words[index] |= mask;
+            cached_words[index] &= ~mask;
+            NoteCleanWord(index);
+        });
+    }
+
     void ChangeRegionState(Type type, bool enable, u64 dirty_addr, u64 size) noexcept {
         std::span<u64> state_words = Span(type);
         [[maybe_unused]] std::span<u64> untracked_words = Span(Type::Untracked);

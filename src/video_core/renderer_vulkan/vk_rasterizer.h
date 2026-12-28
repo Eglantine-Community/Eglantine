@@ -11,6 +11,7 @@
 
 #include <array>
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <span>
 
@@ -263,6 +264,11 @@ private:
     void BuildVertexInput(const Tegra::Engines::Maxwell3D::Regs& regs, u32 max_attributes,
                           u32 max_bindings, VertexInputState& state);
     VideoCommon::VertexInputCache<VertexInputState> vertex_input_cache;
+    std::shared_ptr<const VertexInputState> last_vertex_input_state;
+    VideoCommon::VertexInputKey last_vertex_input_key{};
+    const VertexInputState* last_recorded_vertex_input{};
+    u64 last_vertex_input_epoch{~u64{0}};
+    bool last_vertex_input_valid{};
     std::array<u32, Tegra::Engines::Maxwell3D::Regs::NumVertexArrays> input_strides{};
     u32 input_stride_streams{};
 

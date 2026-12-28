@@ -3099,7 +3099,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
             std::scoped_lock lock{buffer_cache.mutex};
             for (const auto& [addr, size] : sequences) {
                 if (gpu_written.Any(addr, size)) {
-                    buffer_cache.WriteMemory(addr, size);
+                    buffer_cache.WriteMemory(addr, size, true, true);
                 }
             }
         }
@@ -3110,7 +3110,7 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
         std::scoped_lock lock{buffer_cache.mutex};
         lock_probe.Acquired();
         for (const auto& [addr, size] : sequences) {
-            buffer_cache.WriteMemory(addr, size);
+            buffer_cache.WriteMemory(addr, size, true, true);
         }
     }
     if (any(query_cache.page_filter)) {
@@ -5260,13 +5260,37 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
         static_cast<u32>(std::min<size_t>(Maxwell::NumVertexArrays,
                                           device.GetMaxVertexInputBindings()));
 
+    if (!vertex_input_dirty && last_vertex_input_valid) {
+        bool strides_changed = false;
+        for (u32 binding = 0; binding < max_bindings; ++binding) {
+            if (last_vertex_input_key.strides[binding] !=
+                regs.vertex_streams[binding].stride.Value()) {
+                strides_changed = true;
+                break;
+            }
+        }
+        if (!strides_changed) {
+            const u64 recording_epoch = scheduler.RecordingEpoch();
+            const VertexInputState* const state = last_vertex_input_state.get();
+            if (state != last_recorded_vertex_input || recording_epoch != last_vertex_input_epoch) {
+                last_recorded_vertex_input = state;
+                last_vertex_input_epoch = recording_epoch;
+                scheduler.Record([input = last_vertex_input_state](vk::CommandBuffer cmdbuf) {
+                    cmdbuf.SetVertexInputEXT(input->bindings, input->attributes);
+                });
+            }
+            return;
+        }
+    }
+
     VideoCommon::VertexInputKey key{
         .num_attributes = max_attributes,
         .num_bindings = max_bindings,
     };
+    static_assert(sizeof(regs.vertex_attrib_format) == sizeof(key.attributes));
+    std::memcpy(key.attributes.data(), regs.vertex_attrib_format.data(), sizeof(key.attributes));
     u32 stride_streams = 0;
     for (u32 index = 0; index < max_attributes; ++index) {
-        key.attributes[index] = regs.vertex_attrib_format[index].hex;
         const Maxwell::VertexAttribute attribute{regs.vertex_attrib_format[index]};
         if (!attribute.constant && attribute.buffer < max_bindings) {
             stride_streams |= 1U << attribute.buffer;
@@ -5282,18 +5306,30 @@ void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) 
     }
     input_strides = key.strides;
     input_stride_streams = stride_streams;
-    const u64 hash = key.Hash();
-    std::shared_ptr<const VertexInputState> state = vertex_input_cache.Find(key, hash);
-    if (!state) {
-        auto built = std::make_shared<VertexInputState>();
-        BuildVertexInput(regs, max_attributes, max_bindings, *built);
-        state = std::move(built);
-        vertex_input_cache.Insert(key, hash, state);
+    bool state_changed = false;
+    if (!last_vertex_input_valid || !(last_vertex_input_key == key)) {
+        const u64 hash = key.Hash();
+        last_vertex_input_state = vertex_input_cache.Find(key, hash);
+        if (!last_vertex_input_state) {
+            auto built = std::make_shared<VertexInputState>();
+            BuildVertexInput(regs, max_attributes, max_bindings, *built);
+            last_vertex_input_state = std::move(built);
+            vertex_input_cache.Insert(key, hash, last_vertex_input_state);
+        }
+        last_vertex_input_key = key;
+        last_vertex_input_valid = true;
+        state_changed = true;
     }
-
-    scheduler.Record([input = std::move(state)](vk::CommandBuffer cmdbuf) {
-        cmdbuf.SetVertexInputEXT(input->bindings, input->attributes);
-    });
+    const VertexInputState* const state = last_vertex_input_state.get();
+    const u64 recording_epoch = scheduler.RecordingEpoch();
+    if (state_changed || state != last_recorded_vertex_input ||
+        recording_epoch != last_vertex_input_epoch) {
+        last_recorded_vertex_input = state;
+        last_vertex_input_epoch = recording_epoch;
+        scheduler.Record([input = last_vertex_input_state](vk::CommandBuffer cmdbuf) {
+            cmdbuf.SetVertexInputEXT(input->bindings, input->attributes);
+        });
+    }
 }
 
 void RasterizerVulkan::BuildVertexInput(const Tegra::Engines::Maxwell3D::Regs& regs,
@@ -5356,6 +5392,10 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     query_cache.BindToChannel(channel_id);
     state_tracker.ChangeChannel(channel);
     state_tracker.InvalidateState();
+    last_vertex_input_valid = false;
+    last_vertex_input_state.reset();
+    last_recorded_vertex_input = nullptr;
+    last_vertex_input_epoch = ~u64{0};
     bound_channel_id = channel_id;
 }
 

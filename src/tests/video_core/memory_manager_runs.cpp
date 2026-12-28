@@ -298,6 +298,31 @@ TEST_CASE("ReadU32 with a page cache reads what Read<u32> reads", "[memory_manag
     }
 }
 
+TEST_CASE("ReadU64 with a page cache reads what Read<u64> reads", "[memory_manager]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, 16};
+    memory.BindRasterizer(&rasterizer);
+
+    constexpr GPUVAddr window = 0x4000'0000;
+    constexpr u64 small_page = 0x1000;
+    memory.Map(window, 0x1000'0000, small_page, Tegra::PTEKind::PITCH, false);
+    memory.Map(window + small_page, 0x3000'0000, small_page, Tegra::PTEKind::PITCH, false);
+    for (u64 offset = 0; offset < 2 * small_page; offset += sizeof(u64)) {
+        memory.Write<u64>(window + offset, 0xa5a5000000000000ULL + offset);
+    }
+
+    Tegra::MemoryManager::ReadPageCache cache{};
+    for (const u64 offset : {u64{0}, u64{4}, u64{8}, u64{0xff8}, u64{0xffc}, u64{0x1000},
+                             u64{0x10}, u64{0x1ff8}, u64{0x1ffc}, u64{0x2000}}) {
+        CAPTURE(offset);
+        CHECK(memory.ReadU64(window + offset, cache) == memory.Read<u64>(window + offset));
+    }
+}
+
 TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big and small pages",
           "[memory_manager]") {
     ScopedSystemTestContext context;

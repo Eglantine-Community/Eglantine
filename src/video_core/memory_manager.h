@@ -101,6 +101,7 @@ public:
     };
 
     [[nodiscard]] u32 ReadU32(GPUVAddr addr, ReadPageCache& cache) const;
+    [[nodiscard]] u64 ReadU64(GPUVAddr addr, ReadPageCache& cache) const;
 
     template <typename T>
     void Write(GPUVAddr addr, T data);

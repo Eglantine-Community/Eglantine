@@ -253,7 +253,8 @@ public:
 
     void UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size);
 
-    void WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data = true);
+    void WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data = true,
+                     bool engine_write = false);
 
     void CachedWriteMemory(DAddr device_addr, u64 size);
 
@@ -626,6 +627,7 @@ public:
     }
     Runtime& runtime;
     u32 uniform_buffer_alignment{};
+    u32 uniform_buffer_alignment_mask{};
     u32 storage_buffer_alignment{};
     bool bind_memo_enabled{};
     bool any_buffer_uploaded = false;
@@ -719,6 +721,7 @@ public:
         DAddr device_addr{};
         u64 map_serial{};
         size_t memory_id{};
+        u64 size_word{};
         u32 binding_size{};
         u8 flags{};
         bool single_range{};

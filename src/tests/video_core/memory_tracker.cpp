@@ -949,6 +949,27 @@ TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     SUCCEED("UpdatePagesCachedBatch executed without error");
 }
 
+TEST_CASE("MemoryTracker tracked engine writes avoid the external dirty serial",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, WORD * 2);
+    const u64 ext = tracker.ExternalCpuDirtySerial();
+    const u64 tracked = tracker.TrackedWriteSerial();
+    tracker.MarkRegionAsWrittenTracked(c + PAGE, PAGE);
+    CHECK(tracker.ExternalCpuDirtySerial() == ext);
+    CHECK(tracker.TrackedWriteSerial() != tracked);
+    CHECK(tracker.IsRegionCpuModified(c + PAGE, PAGE));
+    CHECK_FALSE(tracker.CleanSince(ext, tracked, c + PAGE, PAGE));
+    CHECK(tracker.CleanSince(ext, tracked, c + 2 * PAGE, PAGE));
+    tracker.MarkRegionAsWrittenTracked(c + 2 * PAGE, PAGE);
+    CHECK(tracker.IsRegionCpuModified(c + 2 * PAGE, PAGE));
+    CHECK(tracker.ExternalCpuDirtySerial() == ext);
+    CHECK(tracker.CleanSince(ext, tracker.TrackedWriteSerial(), c + 3 * PAGE, PAGE));
+    tracker.MarkRegionAsCpuModified(c + 4 * PAGE, 1);
+    CHECK(tracker.ExternalCpuDirtySerial() != ext);
+}
+
 TEST_CASE("MemoryTracker serialized clean checks separate external from tracked writes",
           "[video_core][memory_tracker]") {
     RasterizerInterface rasterizer;

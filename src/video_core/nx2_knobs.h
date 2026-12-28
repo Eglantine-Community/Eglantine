@@ -28,7 +28,8 @@ enum : u8 {
 };
 
 [[nodiscard]] inline bool Live(bool start_value, u8 knob) {
-    return start_value != Settings::GetDebugKnobAt(knob);
+    return start_value !=
+           ((Settings::values.debug_knobs.GetValue() & (1U << (knob & 0xF))) != 0);
 }
 
 inline bool g_nan_safe_min_max_start{};
