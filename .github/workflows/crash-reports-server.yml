@@ -50,7 +50,7 @@ jobs:
             -o BatchMode=yes
             -o ConnectTimeout=15
           )
-          tar -czf - -C tools/crash-reports-server server.py privacy.html |
+          tar -czf - -C tools/crash-reports-server server.py privacy.html game_titles.json |
             ssh "${ssh_opts[@]}" reports-deploy@vpn.bekaert.fr
 
       - name: Post deploy status to Discord

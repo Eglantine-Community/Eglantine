@@ -13,6 +13,7 @@ standard-library server, its SQLite store, the privacy notice, and tests.
   `127.0.0.1:8780`, SQLite retention cleanup and strict schema validation for automatic and
   manual reports.
 - `privacy.html` — public GDPR privacy notice served at `/privacy`.
+- `game_titles.json` — program ID to game title mapping loaded by the server and admin UI.
 - `test_server.py` — unit tests covering validation, upload, access, deletion, rate limiting,
   retention cleanup, GitHub organization auth, agent API, admin auth, and client/server setting
   allowlist parity.
@@ -69,6 +70,7 @@ directory):
 | `CRASH_REPORTS_TRUST_PROXY` | `0` | `1` trusts `X-Real-IP` from nginx for in-memory rate limits. |
 | `CRASH_REPORTS_PUBLIC_URL` | `https://reports.eglantine-emu.org` | Base URL used in privacy notice links. |
 | `CRASH_REPORTS_DISCORD_WEBHOOK` | empty | Discord webhook for a short new-report notification (ID, kind, build, system, GPU, game, failure code and image count; no logs, descriptions or images). |
+| `CRASH_REPORTS_GAME_TITLES` | `game_titles.json` next to `server.py` | Program ID to display title mapping. |
 | `CRASH_REPORTS_CONTACT` | Eglantine GitHub issues URL | Contact link shown in the privacy notice. |
 | `CRASH_REPORTS_LOCAL_LOGIN` | `0` | Development-only loopback access when no token is configured. |
 

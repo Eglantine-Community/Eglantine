@@ -92,10 +92,10 @@ an active member of an allowed organization:
 
 List query parameters:
 
-- `q` — free-text search across ID, kind, build, game, description, OS, CPU, GPU, state and
-  channel.
+- `q` — free-text search across ID, kind, build, game title, program ID, description, OS, CPU,
+  GPU, state and channel.
 - Exact case-insensitive filters: `kind`, `os`, `os_version`, `arch`, `gpu`, `gpu_driver`,
-  `gpu_api`, `cpu`, `state`, `build`, `channel`, `program_id`, `outcome`, `id`.
+  `gpu_api`, `cpu`, `state`, `build`, `channel`, `program_id`, `game_title`, `outcome`, `id`.
 - Numeric thresholds: `min_images`, `max_images`, `min_errors`, `max_errors`, `min_criticals`,
   `max_criticals`, `min_warnings`, `max_warnings`, `min_nvn`, `max_nvn`, `min_log_bytes`,
   `max_log_bytes`, `min_size`, `max_size`, `min_memory`, `max_memory`.
@@ -104,17 +104,19 @@ List query parameters:
 - Dates: `since` and `until`, ISO date or timestamp. `until` is exclusive; a date-only `until`
   covers that whole UTC day.
 - Sorting: `sort=` one of `received`, `kind`, `build`, `channel`, `os`, `os_version`, `arch`,
-  `gpu`, `gpu_driver`, `gpu_api`, `cpu`, `memory`, `game`, `state`, `description`, `images`,
-  `warnings`, `errors`, `criticals`, `nvn`, `log`, `size`, `outcome`, `id`; `dir=asc|desc`.
-  Default is newest first.
+  `gpu`, `gpu_driver`, `gpu_api`, `cpu`, `memory`, `game` (display title, falling back to
+  program ID), `game_id`, `state`, `description`, `images`, `warnings`, `errors`, `criticals`,
+  `nvn`, `log`, `size`, `outcome`, `id`; `dir=asc|desc`. Default is newest first.
 - Projection: `fields=` comma-separated subset of the summary keys below. Unknown field names
   return `400` with code `invalid_request`.
 - Pagination: `limit` (1-500, default 100), `offset`.
 
-Summary keys: `id`, `received_at`, `kind`, `build_tag`, `program_id`, `outcome`, `description`,
-`attachment_count`, `size_bytes`, `os`, `os_version`, `arch`, `gpu`, `gpu_driver`, `gpu_api`,
-`cpu`, `memory_gib`, `state`, `build_channel`, `log_bytes`, `log_warnings`, `log_errors`,
-`log_criticals`, `log_nvn_lines`.
+Summary keys: `id`, `received_at`, `kind`, `build_tag`, `program_id`, `game_title`, `outcome`,
+`description`, `attachment_count`, `size_bytes`, `os`, `os_version`, `arch`, `gpu`, `gpu_driver`,
+`gpu_api`, `cpu`, `memory_gib`, `state`, `build_channel`, `log_bytes`, `log_warnings`,
+`log_errors`, `log_criticals`, `log_nvn_lines`. `game_title` is resolved from
+`tools/crash-reports-server/game_titles.json` (overridable with `CRASH_REPORTS_GAME_TITLES`);
+unknown IDs keep an empty `game_title` and fall back to `program_id` in display contexts.
 
 Detail options: `include_log=0` removes the log text, `include_attachments=0` replaces attachment
 base64 data with metadata including decoded `bytes`, and `log_type=all|warning|error|critical|nvn`
@@ -190,7 +192,8 @@ admin credential gives `403`. API responses are JSON, and list responses include
 
 The browser frontend is server-rendered with no third-party assets or scripts and has a sidebar
 with buttons for every admin page and the common report views. `/admin/` shows all stored reports
-with ID, receipt time, kind, build, OS and architecture, GPU and driver, game ID, description,
+with ID, receipt time, kind, build, OS and architecture, GPU and driver, game title (falling
+back to program ID), description,
 attachment count, log warning/error/critical counts, NVN log line count and outcome. Columns are
 sortable with `dir=asc|desc`, defaulting to newest first, and the search box and Kind/OS selectors
 filter the list. Log metrics are stored with each report (and backfilled for older rows on
@@ -200,7 +203,9 @@ the top, followed by game/build details, failure details, description, attachmen
 with Warning/Error/Critical counts, an "Errors in log" list linking to matching lines,
 severity-highlighted log lines, All/Warnings/Errors/Critical/NVN filter buttons and
 "Oldest → latest", "Latest → oldest" and "Sort by type" controls (`log_type=`, `log_sort=`), and
-non-binary report fields. The Delete report button sits alone at the top right of the report page
+non-binary report fields. Game titles are shown instead of raw program IDs wherever the UI lists
+a game (the raw ID stays available as a tooltip and in the agent API `program_id` field). The
+Delete report button sits alone at the top right of the report page
 and opens a separate confirmation page before the same-origin POST deletes the report. Automatic
 crash and freeze reports never contain images; attachment previews appear only on manual bug
 reports. All HTML is escaped, the CSP allows only inline styles and data URI images, and no report
@@ -305,16 +310,16 @@ unprivileged `eglantine-reports` user, reads `/etc/eglantine-reports.env`, and c
 
 Pushes to `nx2` or `nx2-experimental` that touch `tools/crash-reports-server/**` or
 `.github/workflows/crash-reports-server.yml` run the server tests and deploy
-`server.py` and `privacy.html` to `vpn.bekaert.fr` through
+`server.py`, `privacy.html` and `game_titles.json` to `vpn.bekaert.fr` through
 `.github/workflows/crash-reports-server.yml`. The deploy key belongs to the dedicated
 `reports-deploy` account (locked password, no extra groups), whose `authorized_keys` restricts
 the key to `sudo -n /usr/local/sbin/deploy-eglantine-reports` with no port forwarding, agent or
 PTY. `tools/crash-reports-server/deploy-eglantine-reports.py` must be installed on the host as
 `/usr/local/sbin/deploy-eglantine-reports` (root-owned), with
 `/etc/sudoers.d/eglantine-reports-deploy` granting only `reports-deploy` passwordless execution
-of that exact command. The helper accepts a tar stream containing only `server.py` and
-`privacy.html`, installs them, restarts `eglantine-reports`, checks `/healthz`, and restores the
-previous files if the service does not come back. The workflow uses the repository secrets
+of that exact command. The helper accepts a tar stream containing only `server.py`, `privacy.html` and
+`game_titles.json`, installs them, restarts `eglantine-reports`, checks `/healthz`, and restores
+the previous files if the service does not come back. The workflow uses the repository secrets
 `CRASH_REPORTS_DEPLOY_SSH_KEY`, `CRASH_REPORTS_DEPLOY_KNOWN_HOSTS` and
 `CRASH_REPORTS_DISCORD_WEBHOOK`; success or failure is posted to the Discord status webhook.
 

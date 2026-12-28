@@ -101,10 +101,10 @@ LOG_LEVEL_RE = re.compile(
 MEMORY_SIZES = frozenset({2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512})
 REPORT_KINDS = ("crash", "freeze", "manual", "device_lost", "out_of_memory", "launch_failed")
 REPORT_SUMMARY_FIELDS = (
-    "id", "received_at", "kind", "build_tag", "program_id", "outcome", "description",
-    "attachment_count", "size_bytes", "os", "os_version", "arch", "gpu", "gpu_driver",
-    "gpu_api", "cpu", "memory_gib", "state", "build_channel", "log_bytes", "log_warnings",
-    "log_errors", "log_criticals", "log_nvn_lines",
+    "id", "received_at", "kind", "build_tag", "program_id", "game_title", "outcome",
+    "description", "attachment_count", "size_bytes", "os", "os_version", "arch", "gpu",
+    "gpu_driver", "gpu_api", "cpu", "memory_gib", "state", "build_channel", "log_bytes",
+    "log_warnings", "log_errors", "log_criticals", "log_nvn_lines",
 )
 REPORT_STRING_FILTERS = {
     "kind": "kind",
@@ -119,6 +119,7 @@ REPORT_STRING_FILTERS = {
     "build": "build_tag",
     "channel": "build_channel",
     "program_id": "program_id",
+    "game_title": "game_title",
     "outcome": "outcome",
     "id": "id",
 }
@@ -164,7 +165,8 @@ REPORT_SORT_FIELDS = {
     "gpu_api": "gpu_api",
     "cpu": "cpu",
     "memory": "memory_gib",
-    "game": "program_id",
+    "game": "game_title",
+    "game_id": "program_id",
     "state": "state",
     "description": "description",
     "images": "attachment_count",
@@ -313,6 +315,11 @@ class Config:
         self.privacy_file = Path(env_value(
             "CRASH_REPORTS_PRIVACY_FILE",
             str(Path(__file__).resolve().parent / "privacy.html"),
+            merged,
+        ))
+        self.game_titles_file = Path(env_value(
+            "CRASH_REPORTS_GAME_TITLES",
+            str(Path(__file__).resolve().parent / "game_titles.json"),
             merged,
         ))
 
@@ -615,7 +622,23 @@ def log_metrics(counts, total_lines):
     }
 
 
-def report_notification(report_id, report, report_url):
+def load_game_titles(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        key.upper(): value
+        for key, value in data.items()
+        if isinstance(key, str) and isinstance(value, str)
+        and re.fullmatch(r"[0-9A-Fa-f]{16}", key)
+        and value.strip()
+    }
+
+
+def report_notification(report_id, report, report_url, game_title=""):
     kind = report.get("kind", "")
     build = report.get("build") if isinstance(report.get("build"), dict) else {}
     platform = report.get("platform") if isinstance(report.get("platform"), dict) else {}
@@ -651,8 +674,8 @@ def report_notification(report_id, report, report_url):
         ) if part
     )
     game_text = ""
-    if game.get("program_id"):
-        game_text = str(game["program_id"])
+    if game.get("program_id") or game_title:
+        game_text = game_title or str(game.get("program_id"))
         if game.get("version"):
             game_text += f" · {game['version']}"
     fields = [
@@ -1077,8 +1100,14 @@ class App:
         self.store = Store(config.data_dir)
         self.limiter = RateLimiter(config.hourly_per_ip, config.daily_limit)
         self.github = GitHubAuth(config)
+        self.game_titles = load_game_titles(config.game_titles_file)
         self.started = time.time()
         self.stopped = threading.Event()
+
+    def game_title(self, program_id):
+        if not program_id:
+            return ""
+        return self.game_titles.get(str(program_id).upper(), "")
 
     def accepting(self):
         if self.config.paused:
@@ -1105,7 +1134,9 @@ class App:
             f"{self.config.public_url}{self.config.admin_path}/report/"
             f"{urllib.parse.quote(report_id)}"
         )
-        payload = report_notification(report_id, report, report_url)
+        game = report.get("game") if isinstance(report.get("game"), dict) else {}
+        game_title = self.game_title(game.get("program_id"))
+        payload = report_notification(report_id, report, report_url, game_title)
         threading.Thread(target=self.post_webhook, args=(payload,), daemon=True).start()
 
     def post_webhook(self, payload):
@@ -1698,6 +1729,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 "kind": row[2],
                 "build_tag": row[3],
                 "program_id": row[4],
+                "game_title": self.app.game_title(row[4]),
                 "outcome": row[5],
                 "description": row[6] or "",
                 "attachment_count": row[7] or 0,
@@ -1742,9 +1774,9 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 haystack = " ".join(
                     str(summary[key])
                     for key in (
-                        "id", "kind", "build_tag", "program_id", "outcome", "description",
-                        "os", "os_version", "arch", "gpu", "gpu_driver", "gpu_api", "cpu",
-                        "state", "build_channel",
+                        "id", "kind", "build_tag", "program_id", "game_title", "outcome",
+                        "description", "os", "os_version", "arch", "gpu", "gpu_driver",
+                        "gpu_api", "cpu", "state", "build_channel",
                     )
                 ).casefold()
                 if q not in haystack:
@@ -1753,7 +1785,10 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         field = REPORT_SORT_FIELDS[sort]
 
         def sort_key(item):
-            value = item[field]
+            if field == "game_title":
+                value = item["game_title"] or item["program_id"]
+            else:
+                value = item[field]
             if isinstance(value, str):
                 return value.casefold()
             return 0 if value is None else value
@@ -1994,11 +2029,15 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 if item["outcome"]
                 else '<span class="muted">—</span>'
             )
-            game = (
-                f'<span class="mono">{html.escape(item["program_id"])}</span>'
-                if item["program_id"]
-                else '<span class="muted">—</span>'
-            )
+            if item["game_title"]:
+                game = (
+                    f'<span title="{html.escape(item["program_id"])}">'
+                    f'{html.escape(item["game_title"])}</span>'
+                )
+            elif item["program_id"]:
+                game = f'<span class="mono">{html.escape(item["program_id"])}</span>'
+            else:
+                game = '<span class="muted">—</span>'
             rows.append(
                 f'<tr><td class="nowrap"><a class="mono" href="{html.escape(link)}">'
                 f'{html.escape(item["id"])}</a></td>'
@@ -2087,6 +2126,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             ("Accepting reports", "yes" if accepting else f"no ({reason})"),
             ("Report webhook", "configured" if self.config.discord_webhook else "disabled"),
             ("GitHub login", "configured" if self.config.github_enabled else "disabled"),
+            ("Game titles loaded", str(len(self.app.game_titles))),
             ("Public URL", self.config.public_url),
             ("Admin path", self.config.admin_path or "/"),
         ]
@@ -2229,10 +2269,11 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 fact("Graphics API", hardware.get("gpu_api")),
             ],
         )
+        game_title = self.app.game_title(game.get("program_id"))
         build_html = fact_section(
             "Game and build",
             [
-                fact("Game ID", game.get("program_id")),
+                fact("Game", game_title or game.get("program_id")),
                 fact("Game version", game.get("version")),
                 fact("State", body.get("state")),
                 fact("Build channel", build.get("channel")),
@@ -2559,6 +2600,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "kind": row["kind"],
             "build_tag": row["build_tag"],
             "program_id": row["program_id"],
+            "game_title": self.app.game_title(row["program_id"]),
             "outcome": row["outcome"],
             "log_metrics": log_metrics(counts, len(log_lines)),
             "report": report,
@@ -2597,6 +2639,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             200,
             {
                 "id": row["id"],
+                "game_title": self.app.game_title(row["program_id"]),
                 "log_type": log_type,
                 "log_sort": log_sort,
                 "total_lines": len(log_lines),

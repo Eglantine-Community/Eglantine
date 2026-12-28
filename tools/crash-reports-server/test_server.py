@@ -387,6 +387,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(summary["memory_gib"], 16)
         self.assertEqual(summary["state"], "running")
         self.assertEqual(summary["build_channel"], "stable")
+        self.assertEqual(summary["game_title"], "Super Mario Odyssey")
         status, data = self.request(
             "GET",
             "/api/reports?gpu=" + urllib.parse.quote("amd radeon rx 6800"),
@@ -403,6 +404,7 @@ class ServerTest(unittest.TestCase):
         html_page = page.decode("utf-8")
         self.assertIn("AMD Radeon RX 6800", html_page)
         self.assertIn("Windows 11", html_page)
+        self.assertIn("Super Mario Odyssey", html_page)
         self.assertIn("sort=gpu", html_page)
         self.assertIn("Images appear only on manual bug reports", html_page)
         status, page = self.request(
@@ -417,6 +419,7 @@ class ServerTest(unittest.TestCase):
             "AMD Radeon RX 6800",
             "24.12.1",
             "16 GiB",
+            "Super Mario Odyssey",
             "SIGSEGV",
             "Automatic reports never include screenshots",
         ):
@@ -882,7 +885,7 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(fields["Build"], "v1.1.0")
             self.assertIn("linux", fields["System"])
             self.assertIn("NVIDIA GeForce RTX 3070", fields["GPU"])
-            self.assertIn("0100000000010000", fields["Game"])
+            self.assertEqual(fields["Game"], "Super Mario Odyssey · 1.0.0")
             self.assertEqual(fields["Code"], "SIGSEGV")
             self.assertNotIn("secret log text", json.dumps(payload))
             manual = sample_report("freeze")
