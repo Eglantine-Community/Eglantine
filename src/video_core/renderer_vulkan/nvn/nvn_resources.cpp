@@ -1480,6 +1480,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         if (texture->storage->origin == StorageOrigin::Cpu) {
             texture->storage->force_check = true;
         }
+        ++texture->storage->recreations;
         stats.storages_reused.fetch_add(1, std::memory_order_relaxed);
         stats.textures_created.fetch_add(1, std::memory_order_relaxed);
         return texture;
@@ -1491,6 +1492,17 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
     storage->layout = layout;
     storage->pool_serial = d.pool_serial;
     storage->pool_offset = begin;
+    storage->created_present = stats.presents.load(std::memory_order_relaxed);
+    if (Debug::Get().upload_log && tex_hash_tracked && layout.size != 0) {
+        const auto log_pool = pools.find(d.pool_serial);
+        if (log_pool != pools.end() && !log_pool->second->IsVirtual() &&
+            (log_pool->second->flags & PoolFlag::CpuNoAccess) == 0 &&
+            end <= log_pool->second->size && TakePoolCpuWrites(*log_pool->second)) {
+            ArmPoolMirrorPages(*log_pool->second, begin / Pool::MIRROR_PAGE,
+                               (end - 1) / Pool::MIRROR_PAGE);
+            storage->upload_log_gen = log_pool->second->cpu_write_gen;
+        }
+    }
     const auto target = static_cast<TexTarget>(d.target);
     storage->type = (target == TexTarget::Dim1D || target == TexTarget::Dim1DArray)
                         ? VK_IMAGE_TYPE_1D

@@ -400,6 +400,10 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         return;
     }
     if (s.coherency_unhashed) {
+        s.upload_cause = forced        ? "forced"
+                         : !trusted    ? "untracked"
+                         : raw_pending ? "raw write"
+                                       : "pages";
         s.coherency_unhashed = false;
         s.cpu_trusted_gen = 0;
         s.page_hashes.clear();

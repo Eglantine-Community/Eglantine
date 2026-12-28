@@ -2953,6 +2953,9 @@ void Recorder::UploadStorage(Storage& s) {
     const bool cpu_visible = pool.IsVirtual() || (pool.flags & PoolFlag::CpuNoAccess) == 0;
     u64 upload_tracked_pool = 0;
     u32 upload_tracked_gen = 0;
+    s64 log_changed_pages = -1;
+    u64 log_first_changed = 0;
+    u64 log_last_changed = 0;
     if (cpu_visible && impl.tex_hash_tracked) {
         Pool* track_pool = &pool;
         u64 track_offset = s.pool_offset;
@@ -2965,6 +2968,20 @@ void Recorder::UploadStorage(Storage& s) {
             const u64 first_page = track_offset / Pool::MIRROR_PAGE;
             const u64 last_page = (track_offset + size - 1) / Pool::MIRROR_PAGE;
             impl.ArmPoolMirrorPages(*track_pool, first_page, last_page);
+            if (Debug::Get().upload_log && s.upload_log_gen != 0 && track_pool == &pool) {
+                log_changed_pages = 0;
+                const u64 page_count = track_pool->page_write_gen.size();
+                for (u64 page = first_page; page <= last_page && page < page_count; ++page) {
+                    if (track_pool->page_write_gen[static_cast<size_t>(page)] >
+                        s.upload_log_gen) {
+                        log_first_changed = log_changed_pages == 0 ? page - first_page
+                                                                   : log_first_changed;
+                        log_last_changed = page - first_page;
+                        ++log_changed_pages;
+                    }
+                }
+            }
+            s.upload_log_gen = track_pool->cpu_write_gen;
             upload_tracked_pool = track_pool->serial;
             upload_tracked_gen = track_pool->cpu_write_gen;
         }
@@ -3166,7 +3183,8 @@ void Recorder::UploadStorage(Storage& s) {
             "[nvn] upload: present {} seq {} {}x{}x{} lv {} ly {} fmt {:#x} {} {} {} {:.2f} MB "
             "guest -> {:.2f} MB staged, pieces {}, pool flags {:#x} {} | ms: total {:.2f} "
             "guest {:.2f} plan {:.2f} hash {:.2f} staging {:.2f} fill {:.2f} record {:.2f} "
-            "decode {:.2f}",
+            "decode {:.2f} | created at present {}, recreated {}, cause {}, pages changed {} "
+            "({} to {}), pool {:#x} +{:#x}",
             impl.stats.presents.load(std::memory_order_relaxed), flight.seq, s.extent.width,
             s.extent.height, s.extent.depth, s.levels, s.layers, s.desc.format,
             on_gpu && s.host.bc_standin               ? "astcgpu-bc"
@@ -3180,8 +3198,11 @@ void Recorder::UploadStorage(Storage& s) {
             pool.IsVirtual() ? "virtual" : (pool.host ? "host" : "nohost"), ms(log_begin, log_end),
             ms(log_begin, log_guest), ms(log_guest, log_planned), ms(log_planned, log_hashed),
             ms(log_hashed, log_staged), ms(log_staged, log_filled), ms(log_filled, log_end),
-            upload_stats.decode_ns / 1e6);
+            upload_stats.decode_ns / 1e6, s.created_present, s.recreations, s.upload_cause,
+            log_changed_pages, log_first_changed, log_last_changed, s.pool_serial, s.pool_offset);
     }
+    s.recreations = 0;
+    s.upload_cause = "none";
 
     if (!std::exchange(s.contents_valid, true)) {
         impl.NoteBindlessStorageChanged(s);

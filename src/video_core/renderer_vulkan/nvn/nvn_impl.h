@@ -433,6 +433,10 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 next_check_tick{0};
     u64 next_full_tick{0};
     bool force_check{false};
+    u64 created_present{0};
+    u32 recreations{0};
+    u32 upload_log_gen{0};
+    const char* upload_cause{"none"};
     bool watch_valid{false};
     bool dynamic{false};
     u64 cpu_trusted_pool{0};
