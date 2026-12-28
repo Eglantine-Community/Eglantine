@@ -1462,15 +1462,43 @@ void ConfigureInputPlayer::SetPollingResult(const Common::ParamPackage& params, 
     if (!abort && input_setter) {
         QString conflict = FindBindingConflict(params, static_cast<int>(pending_kind_),
                                                pending_primary_, pending_secondary_);
-        if (conflict.isEmpty() && pending_kind_ != PendingKind::Motion &&
+        QString hotkey_conflict;
+        if (pending_kind_ != PendingKind::Motion &&
             pending_kind_ != PendingKind::AnalogButton &&
             pending_kind_ != PendingKind::AnalogModifier && hotkey_conflict_checker_) {
-            conflict = hotkey_conflict_checker_(params);
+            hotkey_conflict = hotkey_conflict_checker_(params);
         }
-        if (!conflict.isEmpty()) {
-            const QString label = ButtonToText(params);
-            emit toast(tr("%1 is already bound to %2").arg(label, conflict), true);
+        if (!hotkey_conflict.isEmpty()) {
+            emit toast(tr("%1 is already bound to %2")
+                           .arg(ButtonToText(params), hotkey_conflict),
+                       true);
             abort = true;
+        } else if (!conflict.isEmpty()) {
+            bool swapped = false;
+            if (pending_kind_ == PendingKind::Button) {
+                const auto serialized = params.Serialize();
+                for (int index = 0; index < Settings::NativeButton::NumButtons; ++index) {
+                    if (index == pending_primary_) {
+                        continue;
+                    }
+                    const auto existing = emulated_controller->GetButtonParam(index);
+                    if (existing.Has("engine") && existing.Serialize() == serialized) {
+                        const auto previous =
+                            emulated_controller->GetButtonParam(pending_primary_);
+                        emulated_controller->SetButtonParam(index, previous);
+                        emit toast(previous.Has("engine") ? tr("Bindings swapped")
+                                                          : tr("Binding moved"),
+                                   false);
+                        swapped = true;
+                        break;
+                    }
+                }
+            }
+            if (!swapped) {
+                emit toast(tr("%1 is already bound to %2").arg(ButtonToText(params), conflict),
+                           true);
+                abort = true;
+            }
         }
     }
     if (!abort && input_setter) {
