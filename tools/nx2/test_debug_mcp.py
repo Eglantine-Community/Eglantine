@@ -33,7 +33,6 @@ SWITCH_NAMES = [
     "ubo_snapshot_all", "mkw_lazy_raw", "storage_snapshot", "submit_hashes", "sync_replay",
     "storage_mirror", "state_cache", "sync_gpu",
 ]
-SPARSE_SWITCHES = ["track_remaps", "log_remaps"]
 
 
 def setUpModule():
@@ -93,7 +92,6 @@ class FakeEmulator:
         self.switch_defaults = {name: name in ("vtx_mirror", "vtxcov", "vertex_stage",
                                                "index_stage") for name in SWITCH_NAMES}
         self.astc_enabled = True
-        self.sparse_switches = {name: False for name in SPARSE_SWITCHES}
         self.filter = "*:Info"
         self.write_enabled = False
         self.memory = {}
@@ -167,36 +165,6 @@ class FakeEmulator:
                                "requested": enable, "applied": enable is not None,
                                "queued": False, "marked_for_refresh": 0,
                                "graphics_path": "emulated"}}
-        if method == "sparse_image":
-            action = params.get("action", "list")
-            if action == "list":
-                return {"result": {"action": "list", "count": 0, "images": []}}
-            if action == "compare":
-                return {"result": {"action": "compare",
-                                   "gpu_address": params.get("gpu_address"),
-                                   "level": params.get("level"), "first_layer": 0, "layers": 1,
-                                   "results": []}}
-            if action == "reload":
-                return {"result": {"action": "reload",
-                                   "gpu_address": params.get("gpu_address"), "reloaded": True}}
-            if action == "switches":
-                op = params.get("switch_action", "get")
-                if op == "set":
-                    for name, value in params.get("switches", {}).items():
-                        if name not in self.sparse_switches:
-                            return {"error": f"unknown switch \"{name}\""}
-                        self.sparse_switches[name] = bool(value) if value is not None else False
-                elif op == "clear":
-                    for name in self.sparse_switches:
-                        self.sparse_switches[name] = False
-                elif op != "get":
-                    return {"error": f"switch_action \"{op}\": want get, set or clear"}
-                return {"result": {
-                    "switches": {
-                        name: {"override": True if self.sparse_switches[name] else None,
-                               "value": bool(self.sparse_switches[name])}
-                        for name in SPARSE_SWITCHES},
-                    "applied": True}}
         if method == "read_memory":
             size = params.get("size", 4)
             return {"result": {"address": params["address"],
@@ -584,7 +552,7 @@ class AdapterTest(unittest.TestCase):
         names = [tool["name"] for tool in self.adapter.handle({"id": 2, "method": "tools/list"})
                  ["result"]["tools"]]
         self.assertEqual(names, ["status", "screenshot", "log_tail", "log_filter", "capture_frame",
-                                 "capture_image", "reject_shaders", "astc_fusion", "sparse_image",
+                                 "capture_image", "reject_shaders", "astc_fusion",
                                  "sample", "read_memory", "search_memory", "write_memory",
                                  "read_gpu_memory", "input", "input_sequence", "nvn_draws",
                                  "nvn_draw_skip", "nvn_switches", "nvn_draw_dump", "nvn_stats",
@@ -607,18 +575,6 @@ class AdapterTest(unittest.TestCase):
             sent = [request for request in self.fake.requests
                     if request["method"] == "astc_fusion" and request["params"] == params]
             self.assertTrue(sent, params)
-
-    def test_sparse_image_actions_are_forwarded(self):
-        for params in ({}, {"action": "list"},
-                       {"action": "compare", "gpu_address": "0x820f9b0000", "level": 0,
-                        "layers": 1},
-                       {"action": "reload", "gpu_address": "0x820f9b0000"},
-                       {"action": "switches", "switch_action": "set",
-                        "switches": {"track_remaps": True}}):
-            result = self.call("sparse_image", params)
-            self.assertFalse(result["isError"])
-            self.assertIn(params, [request["params"] for request in self.fake.requests
-                                   if request["method"] == "sparse_image"])
 
     def test_memory_reads_are_forwarded(self):
         arguments = {"address": "0x8000001000", "size": 4, "as": "hex"}
@@ -741,18 +697,10 @@ class AdapterTest(unittest.TestCase):
         safe = [("status", {}), ("read_gpu_memory", {}), ("screenshot", {}),
                 ("nvn_draw_skip", {}), ("nvn_draw_skip", {"action": "get"}),
                 ("nvn_switches", {}), ("nvn_draw_dump", {}), ("reject_shaders", {}),
-                ("astc_fusion", {}), ("nvn_stats", {}), ("nvn_draws", {}),
-                ("sparse_image", {}), ("sparse_image", {"action": "list"}),
-                ("sparse_image", {"action": "compare", "gpu_address": "0x1", "level": 0}),
-                ("sparse_image", {"action": "switches"})]
+                ("astc_fusion", {}), ("nvn_stats", {}), ("nvn_draws", {})]
         unsafe = [("screenshot", {"save": True}), ("nvn_draw_skip", {"action": "set"}),
                   ("nvn_switches", {"action": "clear"}), ("nvn_draw_dump", {"hash": "a1"}),
                   ("reject_shaders", {"hashes": ["0" * 16]}), ("astc_fusion", {"enable": False}),
-                  ("sparse_image", {"action": "compare", "gpu_address": "0x1", "level": 0,
-                                    "save": True}),
-                  ("sparse_image", {"action": "reload", "gpu_address": "0x1"}),
-                  ("sparse_image", {"action": "switches", "switch_action": "set",
-                                    "switches": {"track_remaps": True}}),
                   ("capture_frame", {}), ("input", {"frames": 1}), ("write_memory", {}),
                   ("log_filter", {"filter": "*:Info"}), ("sample", {})]
         for method, params in safe:
@@ -779,14 +727,6 @@ class AdapterTest(unittest.TestCase):
             self.assertIn(field, tools["status"]["description"])
         for field in ("requested", "queued", "graphics_path"):
             self.assertIn(field, tools["astc_fusion"]["description"])
-        sparse = tools["sparse_image"]["inputSchema"]["properties"]
-        self.assertEqual(sparse["action"]["enum"], ["list", "compare", "reload", "switches"])
-        self.assertEqual(sparse["switch_action"]["enum"], ["get", "set", "clear"])
-        self.assertEqual(sparse["level"]["maximum"], 15)
-        self.assertEqual(sparse["layers"]["minimum"], 1)
-        for field in ("track_remaps", "log_remaps", "host_zero_guest_data",
-                      "guest_mapped_host_unbound", "host_bound_guest_unmapped", "256 MiB"):
-            self.assertIn(field, tools["sparse_image"]["description"])
         self.assertIn("presents", tools["nvn_stats"]["description"])
         flame_tool = tools["flame_graph"]
         flame_schema = flame_tool["inputSchema"]
@@ -1276,25 +1216,22 @@ class LedgerAdapterTest(unittest.TestCase):
         self.call("nvn_draw_skip", {"action": "set", "hashes": ["a1"]})
         self.call("nvn_switches", {"action": "set", "switches": {"state_cache": False}})
         self.call("astc_fusion", {"enable": False})
-        self.call("sparse_image", {"action": "switches", "switch_action": "set",
-                                   "switches": {"track_remaps": True}})
         self.call("log_filter", {"filter": "*:Debug"})
         self.call("write_memory", {"address": "0x8000001000", "f32": [2.0]})
         entries = self.call("changes")["entries"]
         self.assertEqual({entry["tool"] for entry in entries},
                          {"reject_shaders", "nvn_draw_skip", "nvn_switches", "astc_fusion",
-                          "sparse_image", "log_filter", "write_memory"})
+                          "log_filter", "write_memory"})
         write_entry = next(entry for entry in entries if entry["tool"] == "write_memory")
         self.assertEqual(write_entry["original"], "0000803f")
         self.assertNotEqual(self.fake.memory["0x8000001000"], "0000803f")
         restored = self.call("restore_all")
         self.assertEqual((restored["restored"], restored["failed"], restored["count"]),
-                         (7, 0, 0))
+                         (6, 0, 0))
         self.assertEqual(self.fake.rejected, set())
         self.assertEqual(self.fake.skip["hashes"], [])
         self.assertTrue(all(value is None for value in self.fake.switch_overrides.values()))
         self.assertTrue(self.fake.astc_enabled)
-        self.assertFalse(self.fake.sparse_switches["track_remaps"])
         self.assertEqual(self.fake.filter, "*:Info")
         self.assertEqual(self.fake.memory["0x8000001000"], "0000803f")
         self.assertEqual(self.call("changes")["entries"], [])

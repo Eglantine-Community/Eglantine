@@ -43,8 +43,7 @@ WATCH_TIMEOUT_S = 3.0
 WATCH_POLL_S = 0.25
 RECOVER_TIMEOUT_S = 3.0
 RECOVER_POLL_S = 0.25
-FREEZE_TOOLS = {"reject_shaders", "nvn_draw_skip", "nvn_switches", "astc_fusion",
-                "sparse_image"}
+FREEZE_TOOLS = {"reject_shaders", "nvn_draw_skip", "nvn_switches", "astc_fusion"}
 FLAME_STATUS_TIMEOUT_S = 2.0
 
 
@@ -218,50 +217,6 @@ TOOLS = [
                 "watch": {"type": "boolean",
                           "description": "Watch presents after a change and undo a freeze "
                                          "(default true)."},
-            },
-        },
-    },
-    {
-        "name": "sparse_image",
-        "description": "Inspect the emulated Vulkan texture cache's sparse-tiled images, compare "
-                       "one with guest memory, or reload it. 'action': list (default) reports every "
-                       "live sparse-tiled image with gpu_addr, format, size, levels, layers, "
-                       "tail_level, tile_size, bound_tiles, bound_bytes, mapped_guest_bytes, "
-                       "cpu_modified, gpu_modified, tracked, sparse_tiles_unmapped, dirty_ranges "
-                       "and per-image counters (reloads, remaps_seen, remaps_skipped, "
-                       "remaps_applied with counts and bytes); compare needs gpu_address and level "
-                       "(plus first_layer and layers, default 1), reads only bound host tiles, "
-                       "unswizzles the same guest tiles, and reports per layer blocks_total, "
-                       "compared, equal, different, host_zero_guest_data, "
-                       "guest_mapped_host_unbound, host_bound_guest_unmapped and first_differences "
-                       "block coordinates; it refuses transcoded, rescaled, trimmed or non "
-                       "TRANSFER_SRC images and readbacks over 256 MiB (ask for fewer layers); "
-                       "save also writes host and guest level bytes per layer into the dump "
-                       "directory; reload marks gpu_address fully stale and refreshes its guest "
-                       "map views and page tracking for reload from guest memory on next use, "
-                       "refusing GPU-modified images unless force is true. 'switches' gets, sets "
-                       "or clears live switches with switch_action get (default), set or clear and "
-                       "switches name: true|false|null for track_remaps (mark remapped ranges dirty "
-                       "and refresh guest views on next use, default off) and log_remaps (log a "
-                       "rate-limited remap summary per image, default off). Fails on non-Vulkan "
-                       "renderers, VTX-HLE and unknown gpu_address (listing known addresses).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {"type": "string", "enum": ["list", "compare", "reload", "switches"]},
-                "gpu_address": {"type": ["string", "integer"]},
-                "level": {"type": "integer", "minimum": 0, "maximum": 15},
-                "first_layer": {"type": "integer", "minimum": 0},
-                "layers": {"type": "integer", "minimum": 1},
-                "save": {"type": "boolean"},
-                "force": {"type": "boolean"},
-                "switch_action": {"type": "string", "enum": ["get", "set", "clear"]},
-                "switches": {"type": "object",
-                             "additionalProperties": {"type": ["boolean", "null"]}},
-                "timeout_s": {"type": "integer", "minimum": 1, "maximum": 60},
-                "watch": {"type": "boolean",
-                          "description": "Watch presents after a switch change and undo a "
-                                         "freeze (default true)."},
             },
         },
     },
@@ -622,14 +577,6 @@ def retry_safe(method, params):
         return not params.get("hashes")
     if method == "astc_fusion":
         return params.get("enable") is None
-    if method == "sparse_image":
-        action = params.get("action", "list")
-        if action == "list":
-            return True
-        if action == "compare":
-            return not params.get("save", False)
-        if action == "switches":
-            return params.get("switch_action", "get") == "get"
     return False
 
 
@@ -814,9 +761,6 @@ def is_change(name, params):
         return params.get("action", "get") != "get"
     if name == "astc_fusion":
         return params.get("enable") is not None
-    if name == "sparse_image":
-        return params.get("action") == "switches" \
-            and params.get("switch_action", "get") != "get"
     return name in ("log_filter", "write_memory")
 
 
@@ -825,9 +769,6 @@ def is_restore_hint(name, params):
         return params.get("reject", True) is False
     if name in ("nvn_draw_skip", "nvn_switches"):
         return params.get("action") == "clear"
-    if name == "sparse_image":
-        return params.get("action") == "switches" \
-            and params.get("switch_action") == "clear"
     return False
 
 
@@ -1179,10 +1120,6 @@ class Adapter:
         if name == "astc_fusion":
             result = self.emulator.call("astc_fusion", {}, self._timeout(name, {}))
             return result.get("enabled")
-        if name == "sparse_image":
-            query = {"action": "switches", "switch_action": "get"}
-            result = self.emulator.call("sparse_image", query, self._timeout(name, query))
-            return self._switches_state(result)
         if name == "write_memory":
             data = self._write_hex(params)
             size = len(data) // 2
@@ -1212,10 +1149,6 @@ class Adapter:
             if result.get("queued"):
                 return result.get("requested")
             return original
-        if name == "sparse_image":
-            if "switches" not in result:
-                return original
-            return self._switches_state(result)
         if name == "log_filter":
             return result.get("filter", params.get("filter"))
         if name == "write_memory":
@@ -1255,15 +1188,6 @@ class Adapter:
         if name == "astc_fusion":
             enable = original if isinstance(original, bool) else False
             return [{"method": name, "params": {"enable": enable}}]
-        if name == "sparse_image":
-            overrides = original or {}
-            if not any(bool(value) for value in overrides.values()):
-                restore = {"action": "switches", "switch_action": "clear"}
-            else:
-                restore = {"action": "switches", "switch_action": "set",
-                           "switches": {key: (True if value else None)
-                                        for key, value in overrides.items()}}
-            return [{"method": name, "params": restore}]
         if name == "log_filter":
             return [{"method": name, "params": {"filter": original}}]
         if name == "write_memory":
