@@ -91,12 +91,17 @@ class ServerTest(unittest.TestCase):
         self.app.store.close()
         self.tmp.cleanup()
 
-    def request(self, method, path, body=None, headers=None, admin=False):
+    def request(self, method, path, body=None, headers=None, admin=False, form=False):
         address = self.admin.server_address if admin else self.upload.server_address
         connection = http.client.HTTPConnection(*address, timeout=5)
-        payload = None if body is None else json.dumps(body).encode("utf-8")
         all_headers = dict(headers or {})
-        if payload is not None:
+        if body is None:
+            payload = None
+        elif form:
+            payload = urllib.parse.urlencode(body).encode("utf-8")
+            all_headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        else:
+            payload = json.dumps(body).encode("utf-8")
             all_headers.setdefault("Content-Type", "application/json")
         connection.request(method, path, body=payload, headers=all_headers)
         response = connection.getresponse()
@@ -307,10 +312,21 @@ class ServerTest(unittest.TestCase):
     def test_retention_cleanup(self):
         report_id, _ = self.app.store.add(sample_report(), now=1000)
         current, _ = self.app.store.add(sample_report(), now=1000 + 91 * 86400)
+        self.app.store.add_message(report_id, "maintainer", "alice", "old message", now=1000)
+        self.app.store.add_message(current, "maintainer", "alice", "new message", now=1000)
         deleted = self.app.store.cleanup(90, now=1000 + 91 * 86400)
         self.assertEqual(deleted, 1)
         self.assertIsNone(self.app.store.get(report_id))
         self.assertIsNotNone(self.app.store.get(current))
+        with self.app.store.lock:
+            old_messages = self.app.store.db.execute(
+                "SELECT count(*) FROM messages WHERE report_id = ?", (report_id,)
+            ).fetchone()[0]
+            new_messages = self.app.store.db.execute(
+                "SELECT count(*) FROM messages WHERE report_id = ?", (current,)
+            ).fetchone()[0]
+        self.assertEqual(old_messages, 0)
+        self.assertEqual(new_messages, 1)
 
     def test_admin_auth_and_delete(self):
         status, _ = self.request("GET", "/", admin=True)
@@ -804,6 +820,336 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('class="sidebar"', page.decode("utf-8"))
 
+    def test_triage_assignee_messages_and_agent_api(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        report = sample_report()
+        report["log"] = "[1.000000] Core <Error> a.cpp:1:fn: fail\n"
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+        result = json.loads(data)
+        report_id = result["id"]
+        key = result["delete_key"]
+
+        status, data = self.request(
+            "GET", f"/v1/reports/{report_id}", headers={"X-Delete-Key": key}
+        )
+        self.assertEqual(status, 200)
+        public = json.loads(data)
+        self.assertEqual(public["status"], "unreviewed")
+        self.assertEqual(public["status_label"], "Unreviewed")
+        self.assertEqual(public["message_count"], 0)
+        self.assertEqual(public["unread_messages"], 0)
+        self.assertNotIn("assignee", public)
+
+        status, data = self.request("GET", "/api/capabilities", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        caps = json.loads(data)
+        self.assertEqual(caps["statuses"], list(server.REPORT_STATUSES))
+        self.assertEqual(caps["status_labels"]["fixed_untested"], "Fixed, untested")
+        self.assertEqual(caps["default_status"], "unreviewed")
+        self.assertEqual(caps["message_max_length"], server.MAX_MESSAGE_CHARS)
+        self.assertIn("status", caps["string_filters"])
+        self.assertIn("assignee", caps["sort_fields"])
+        self.assertIn("message_count", caps["summary_fields"])
+        self.assertIn("has_unread_messages", caps["bool_filters"])
+
+        for bad_body in ({}, {"status": "bogus"}, {"assignee": "bad login!"}, {"extra": 1}):
+            status, data = self.request(
+                "PATCH", f"/api/reports/{report_id}", body=bad_body, headers=auth, admin=True
+            )
+            self.assertEqual(status, 400, (bad_body, data))
+        status, data = self.request(
+            "PATCH",
+            f"/api/reports/{report_id}",
+            body={"status": "Fixed, untested", "assignee": "alice"},
+            headers=auth,
+            admin=True,
+        )
+        self.assertEqual(status, 200, data)
+        updated = json.loads(data)
+        self.assertEqual(updated["status"], "fixed_untested")
+        self.assertEqual(updated["status_label"], "Fixed, untested")
+        self.assertEqual(updated["assignee"], "alice")
+        status, data = self.request(
+            "PATCH",
+            f"/api/reports/{report_id}",
+            body={"status": "not fixed"},
+            headers=auth,
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["status"], "not_fixed")
+        status, data = self.request(
+            "PATCH",
+            f"/api/reports/{report_id}",
+            body={"status": "finished"},
+            headers=auth,
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+
+        status, data = self.request(
+            "GET", "/api/reports?status=finished&assignee=ALICE", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        listing = json.loads(data)
+        self.assertEqual([item["id"] for item in listing["reports"]], [report_id])
+        summary = listing["reports"][0]
+        self.assertEqual(summary["status"], "finished")
+        self.assertEqual(summary["status_label"], "Finished")
+        self.assertEqual(summary["assignee"], "alice")
+        self.assertEqual(summary["message_count"], 0)
+        self.assertEqual(summary["unread_messages"], 0)
+        status, data = self.request(
+            "GET", "/api/reports?has_assignee=1", headers=auth, admin=True
+        )
+        self.assertEqual([item["id"] for item in json.loads(data)["reports"]], [report_id])
+        status, data = self.request(
+            "GET", "/api/reports?status=bogus", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["reports"], [])
+        status, data = self.request(
+            "GET", "/api/reports?sort=status&dir=desc", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["reports"][0]["id"], report_id)
+        status, data = self.request(
+            "GET", f"/api/reports/{report_id}", headers=auth, admin=True
+        )
+        detail = json.loads(data)
+        self.assertEqual(detail["status"], "finished")
+        self.assertEqual(detail["assignee"], "alice")
+        self.assertEqual(detail["message_count"], 0)
+        self.assertEqual(detail["unread_messages"], 0)
+
+        for method, body in (("GET", None), ("POST", {"body": "hi"})):
+            status, _ = self.request(method, f"/v1/reports/{report_id}/messages", body=body)
+            self.assertEqual(status, 404)
+            status, _ = self.request(
+                method,
+                f"/v1/reports/{report_id}/messages",
+                body=body,
+                headers={"X-Delete-Key": "wrong"},
+            )
+            self.assertEqual(status, 404)
+
+        status, data = self.request(
+            "POST",
+            f"/api/reports/{report_id}/messages",
+            body={"body": "Please test the new build."},
+            headers=auth,
+            admin=True,
+        )
+        self.assertEqual(status, 201, data)
+        sent = json.loads(data)["message"]
+        self.assertEqual(sent["author"], "maintainer")
+        self.assertEqual(sent["author_login"], "admin")
+        self.assertIs(sent["read_by_sender"], False)
+        self.assertEqual(sent["body"], "Please test the new build.")
+
+        status, data = self.request(
+            "GET", f"/v1/reports/{report_id}/messages", headers={"X-Delete-Key": key}
+        )
+        self.assertEqual(status, 200, data)
+        inbox = json.loads(data)
+        self.assertEqual(inbox["unread_messages"], 1)
+        self.assertEqual(len(inbox["messages"]), 1)
+        self.assertEqual(inbox["messages"][0]["author"], "maintainer")
+        self.assertEqual(inbox["messages"][0]["author_login"], "admin")
+        self.assertIs(inbox["messages"][0]["read"], False)
+        self.assertNotIn("read_by_maintainer", inbox["messages"][0])
+        status, data = self.request(
+            "GET",
+            f"/v1/reports/{report_id}/messages?mark_read=1",
+            headers={"X-Delete-Key": key},
+        )
+        self.assertEqual(status, 200)
+        inbox = json.loads(data)
+        self.assertEqual(inbox["marked_read"], 1)
+        self.assertEqual(inbox["unread_messages"], 0)
+        self.assertIs(inbox["messages"][0]["read"], True)
+
+        status, data = self.request(
+            "POST",
+            f"/v1/reports/{report_id}/messages",
+            body={"body": "Still repro on <script>alert(1)</script>"},
+            headers={"X-Delete-Key": key},
+        )
+        self.assertEqual(status, 201, data)
+        reply = json.loads(data)["message"]
+        self.assertEqual(reply["author"], "sender")
+        self.assertEqual(reply["author_login"], "")
+        status, data = self.request(
+            "GET", f"/api/reports/{report_id}/messages", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        thread = json.loads(data)
+        self.assertEqual(thread["unread_messages"], 1)
+        self.assertEqual(len(thread["messages"]), 2)
+        self.assertEqual(thread["messages"][1]["author"], "sender")
+        self.assertIs(thread["messages"][1]["read_by_maintainer"], False)
+        status, data = self.request(
+            "GET", "/api/reports?has_unread_messages=1", headers=auth, admin=True
+        )
+        self.assertEqual([i["id"] for i in json.loads(data)["reports"]], [report_id])
+        self.assertEqual(json.loads(data)["reports"][0]["unread_messages"], 1)
+        status, data = self.request(
+            "GET",
+            f"/api/reports/{report_id}/messages?mark_read=1",
+            headers=auth,
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        thread = json.loads(data)
+        self.assertEqual(thread["marked_read"], 1)
+        self.assertEqual(thread["unread_messages"], 0)
+        self.assertIs(thread["messages"][1]["read_by_maintainer"], True)
+
+        status, data = self.request(
+            "GET", f"/v1/reports/{report_id}", headers={"X-Delete-Key": key}
+        )
+        public = json.loads(data)
+        self.assertEqual(public["status"], "finished")
+        self.assertEqual(public["message_count"], 2)
+        self.assertEqual(public["unread_messages"], 0)
+        self.assertNotIn("assignee", public)
+
+        status, page = self.request("GET", "/?status=finished", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        html_page = page.decode("utf-8")
+        self.assertIn("Finished", html_page)
+        self.assertIn("alice", html_page)
+        self.assertIn('value="finished" selected', html_page)
+        self.assertIn('name="assignee"', html_page)
+        self.assertIn("Messages", html_page)
+        status, page = self.request(
+            "GET", f"/report/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail_page = page.decode("utf-8")
+        for expected in (
+            "Triage",
+            "Messages",
+            "Send message",
+            "Please test the new build.",
+            f"/report/{report_id}/status",
+            f"/report/{report_id}/assignee",
+            f"/report/{report_id}/messages",
+            "Fixed, untested",
+        ):
+            self.assertIn(expected, detail_page)
+        self.assertNotIn("<script>alert(1)</script>", detail_page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", detail_page)
+
+        status, _ = self.request(
+            "POST",
+            f"/report/{report_id}/status",
+            body={"status": "fixed"},
+            headers=auth,
+            admin=True,
+            form=True,
+        )
+        self.assertEqual(status, 303)
+        status, _ = self.request(
+            "POST",
+            f"/report/{report_id}/assignee",
+            body={"assignee": "bob"},
+            headers=auth,
+            admin=True,
+            form=True,
+        )
+        self.assertEqual(status, 303)
+        status, _ = self.request(
+            "POST",
+            f"/report/{report_id}/messages",
+            body={"body": "Form message"},
+            headers=auth,
+            admin=True,
+            form=True,
+        )
+        self.assertEqual(status, 303)
+        self.assertEqual(self.app.store.get(report_id)["status"], "fixed")
+        self.assertEqual(self.app.store.get(report_id)["assignee"], "bob")
+        status, _ = self.request(
+            "POST",
+            f"/report/{report_id}/status",
+            body={"status": "bad"},
+            headers=auth,
+            admin=True,
+            form=True,
+        )
+        self.assertEqual(status, 400)
+
+        for bad_body in (
+            {"body": ""},
+            {"body": "   "},
+            {"body": "bad\x00text"},
+            {"body": "x" * 4001},
+            {"body": "x", "extra": 1},
+            {"body": 5},
+        ):
+            status, data = self.request(
+                "POST",
+                f"/v1/reports/{report_id}/messages",
+                body=bad_body,
+                headers={"X-Delete-Key": key},
+            )
+            self.assertEqual(status, 400, (bad_body, data))
+            self.assertEqual(json.loads(data)["error"]["code"], "invalid_message")
+
+        other_id, other_key = self.app.store.add(sample_report())
+        status, _ = self.request(
+            "GET", f"/v1/reports/{other_id}/messages", headers={"X-Delete-Key": key}
+        )
+        self.assertEqual(status, 404)
+        status, _ = self.request(
+            "GET", f"/v1/reports/{report_id}/messages", headers={"X-Delete-Key": other_key}
+        )
+        self.assertEqual(status, 404)
+        status, _ = self.request(
+            "POST",
+            f"/v1/reports/{report_id}/messages",
+            body={"body": "spoof"},
+            headers={"X-Delete-Key": other_key},
+        )
+        self.assertEqual(status, 404)
+
+        status, _ = self.request(
+            "DELETE", f"/v1/reports/{report_id}", headers={"X-Delete-Key": key}
+        )
+        self.assertEqual(status, 204)
+        with self.app.store.lock:
+            count = self.app.store.db.execute(
+                "SELECT count(*) FROM messages WHERE report_id = ?", (report_id,)
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_message_rate_limit(self):
+        self.app.message_limiter.hourly_per_ip = 1
+        status, data = self.post_report(sample_report())
+        self.assertEqual(status, 201)
+        result = json.loads(data)
+        report_id, key = result["id"], result["delete_key"]
+        headers = {"X-Delete-Key": key, "X-Real-IP": "203.0.113.50"}
+        status, data = self.request(
+            "POST", f"/v1/reports/{report_id}/messages",
+            body={"body": "first"}, headers=headers,
+        )
+        self.assertEqual(status, 201, data)
+        status, data = self.request(
+            "POST", f"/v1/reports/{report_id}/messages",
+            body={"body": "second"}, headers=headers,
+        )
+        self.assertEqual(status, 429, data)
+        status, _ = self.request(
+            "POST", f"/v1/reports/{report_id}/messages",
+            body={"body": "third"},
+            headers={"X-Delete-Key": key, "X-Real-IP": "203.0.113.51"},
+        )
+        self.assertEqual(status, 201)
+
     def test_legacy_store_backfills_log_metrics(self):
         with tempfile.TemporaryDirectory() as directory:
             report = sample_report()
@@ -842,6 +1188,16 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(row[21], 1)
                 self.assertEqual(row[22], 1)
                 self.assertEqual(row[23], 1)
+                self.assertEqual(row[24], "unreviewed")
+                self.assertEqual(row[25], "")
+                self.assertEqual(row[26], 0)
+                self.assertEqual(row[27], 0)
+                messages, _, _, _ = store.list_messages("ER-ABCD-EFGH")
+                self.assertEqual(messages, [])
+                messages_table = store.db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'messages'"
+                ).fetchone()
+                self.assertIsNotNone(messages_table)
             finally:
                 store.close()
 
@@ -1025,11 +1381,16 @@ class GitHubAdminTest(unittest.TestCase):
         self.app.store.close()
         self.tmp.cleanup()
 
-    def admin_request(self, method, path, headers=None, body=None):
+    def admin_request(self, method, path, headers=None, body=None, form=False):
         connection = http.client.HTTPConnection(*self.admin.server_address, timeout=5)
-        payload = json.dumps(body).encode("utf-8") if body is not None else None
         all_headers = dict(headers or {})
-        if payload is not None:
+        if body is None:
+            payload = None
+        elif form:
+            payload = urllib.parse.urlencode(body).encode("utf-8")
+            all_headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        else:
+            payload = json.dumps(body).encode("utf-8")
             all_headers.setdefault("Content-Type", "application/json")
         connection.request(method, path, body=payload, headers=all_headers)
         response = connection.getresponse()
@@ -1037,6 +1398,19 @@ class GitHubAdminTest(unittest.TestCase):
         response_headers = response.getheaders()
         connection.close()
         return response.status, response_headers, data
+
+    def public_request(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPConnection(*self.upload.server_address, timeout=5)
+        all_headers = dict(headers or {})
+        payload = None
+        if body is not None:
+            payload = json.dumps(body).encode("utf-8")
+            all_headers.setdefault("Content-Type", "application/json")
+        connection.request(method, path, body=payload, headers=all_headers)
+        response = connection.getresponse()
+        data = response.read()
+        connection.close()
+        return response.status, data
 
     def cookie_from(self, headers, name):
         for key, value in headers:
@@ -1156,6 +1530,107 @@ class GitHubAdminTest(unittest.TestCase):
         )
         self.assertEqual(status, 303)
         self.assertIsNone(self.app.store.get(second_id))
+
+    def test_triage_forms_csrf_and_assign_to_me(self):
+        status, headers, _ = self.login("member")
+        session = self.cookie_from(headers, server.AdminHandler.session_cookie)
+        self.assertIsNotNone(session)
+        report = sample_report("freeze")
+        report["kind"] = "manual"
+        report["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+        report["description"] = "Triage form test."
+        report_id, key = self.app.store.add(report)
+        cookie = {"Cookie": session}
+        origin = {"Cookie": session, "Origin": "https://reports.example.test"}
+
+        status, _, body = self.admin_request(
+            "PATCH", f"/api/reports/{report_id}", headers=cookie,
+            body={"status": "not_fixed"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body)["error"]["code"], "cross_origin")
+        status, _, body = self.admin_request(
+            "PATCH", f"/api/reports/{report_id}",
+            headers={"Cookie": session, "Origin": "https://evil.example"},
+            body={"status": "not_fixed"},
+        )
+        self.assertEqual(status, 403)
+        status, _, body = self.admin_request(
+            "PATCH", f"/api/reports/{report_id}", headers=origin,
+            body={"status": "not_fixed", "assignee": "me"},
+        )
+        self.assertEqual(status, 200, body)
+        updated = json.loads(body)
+        self.assertEqual(updated["status"], "not_fixed")
+        self.assertEqual(updated["assignee"], "alice")
+
+        status, _, _ = self.admin_request(
+            "POST", f"/api/reports/{report_id}/messages", headers=cookie,
+            body={"body": "secret"},
+        )
+        self.assertEqual(status, 403)
+        status, _, body = self.admin_request(
+            "POST", f"/api/reports/{report_id}/messages", headers=origin,
+            body={"body": "Please test the fix."},
+        )
+        self.assertEqual(status, 201, body)
+        self.assertEqual(json.loads(body)["message"]["author_login"], "alice")
+
+        status, _, _ = self.admin_request(
+            "POST", f"/report/{report_id}/status", headers=cookie,
+            body={"status": "fixed_untested"}, form=True,
+        )
+        self.assertEqual(status, 403)
+        status, _, _ = self.admin_request(
+            "POST", f"/report/{report_id}/status",
+            headers={"Cookie": session, "Origin": "https://evil.example"},
+            body={"status": "fixed_untested"}, form=True,
+        )
+        self.assertEqual(status, 403)
+        status, _, _ = self.admin_request(
+            "POST", f"/report/{report_id}/status", headers=origin,
+            body={"status": "fixed_untested"}, form=True,
+        )
+        self.assertEqual(status, 303)
+        status, _, _ = self.admin_request(
+            "POST", f"/report/{report_id}/assignee", headers=origin,
+            body={"assignee": "me"}, form=True,
+        )
+        self.assertEqual(status, 303)
+        status, _, _ = self.admin_request(
+            "POST", f"/report/{report_id}/messages", headers=origin,
+            body={"body": "Please confirm on your machine."}, form=True,
+        )
+        self.assertEqual(status, 303)
+        row = self.app.store.get(report_id)
+        self.assertEqual(row["status"], "fixed_untested")
+        self.assertEqual(row["assignee"], "alice")
+
+        status, data = self.public_request(
+            "GET", f"/v1/reports/{report_id}/messages",
+            headers={"X-Delete-Key": key},
+        )
+        self.assertEqual(status, 200, data)
+        inbox = json.loads(data)
+        self.assertEqual(inbox["unread_messages"], 2)
+        self.assertEqual(
+            [message["body"] for message in inbox["messages"]],
+            ["Please test the fix.", "Please confirm on your machine."],
+        )
+        self.assertTrue(
+            all(message["author_login"] == "alice" for message in inbox["messages"])
+        )
+
+        status, _, body = self.admin_request(
+            "DELETE", f"/api/reports/{report_id}", headers=cookie
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body)["error"]["code"], "cross_origin")
+        status, _, _ = self.admin_request(
+            "DELETE", f"/api/reports/{report_id}", headers=origin
+        )
+        self.assertEqual(status, 204)
+        self.assertIsNone(self.app.store.get(report_id))
 
     def test_outsider_and_bad_state_are_rejected(self):
         status, headers, body = self.login("outsider")

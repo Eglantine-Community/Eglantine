@@ -100,14 +100,31 @@ LOG_LEVEL_RE = re.compile(
 )
 MEMORY_SIZES = frozenset({2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512})
 REPORT_KINDS = ("crash", "freeze", "manual", "device_lost", "out_of_memory", "launch_failed")
+REPORT_STATUSES = ("unreviewed", "not_fixed", "fixed_untested", "fixed", "finished")
+REPORT_STATUS_LABELS = {
+    "unreviewed": "Unreviewed",
+    "not_fixed": "Not fixed",
+    "fixed_untested": "Fixed, untested",
+    "fixed": "Fixed",
+    "finished": "Finished",
+}
+REPORT_STATUS_ORDER = {status: index for index, status in enumerate(REPORT_STATUSES)}
+DEFAULT_REPORT_STATUS = "unreviewed"
+MAX_MESSAGE_CHARS = 4000
+MAX_MESSAGE_BYTES = 16384
+MAX_MESSAGE_REQUEST_BYTES = 32768
+GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 REPORT_SUMMARY_FIELDS = (
     "id", "received_at", "kind", "build_tag", "program_id", "game_title", "outcome",
+    "status", "status_label", "assignee", "message_count", "unread_messages",
     "description", "attachment_count", "size_bytes", "os", "os_version", "arch", "gpu",
     "gpu_driver", "gpu_api", "cpu", "memory_gib", "state", "build_channel", "log_bytes",
     "log_warnings", "log_errors", "log_criticals", "log_nvn_lines",
 )
 REPORT_STRING_FILTERS = {
     "kind": "kind",
+    "status": "status",
+    "assignee": "assignee",
     "os": "os",
     "os_version": "os_version",
     "arch": "arch",
@@ -150,11 +167,16 @@ REPORT_BOOL_FILTERS = {
     "has_errors": "log_errors",
     "has_criticals": "log_criticals",
     "has_nvn": "log_nvn_lines",
+    "has_assignee": "assignee",
+    "has_messages": "message_count",
+    "has_unread_messages": "unread_messages",
 }
 REPORT_SORT_FIELDS = {
     "id": "id",
     "received": "received_at",
     "kind": "kind",
+    "status": "status",
+    "assignee": "assignee",
     "build": "build_tag",
     "channel": "build_channel",
     "os": "os",
@@ -175,6 +197,8 @@ REPORT_SORT_FIELDS = {
     "criticals": "log_criticals",
     "nvn": "log_nvn_lines",
     "log": "log_bytes",
+    "messages": "message_count",
+    "unread": "unread_messages",
     "size": "size_bytes",
     "outcome": "outcome",
 }
@@ -264,6 +288,9 @@ class Config:
         self.retention_days = env_int(merged, "CRASH_REPORTS_RETENTION_DAYS", 90, 1, 3650)
         self.daily_limit = env_int(merged, "CRASH_REPORTS_AUTOMATIC_PER_DAY", 2000, 0, 10_000_000)
         self.hourly_per_ip = env_int(merged, "CRASH_REPORTS_HOURLY_PER_IP", 30, 0, 10_000)
+        self.message_hourly_per_ip = env_int(
+            merged, "CRASH_REPORTS_MESSAGE_HOURLY_PER_IP", 60, 0, 100_000
+        )
         self.min_free_bytes = env_int(merged, "CRASH_REPORTS_MIN_FREE_MIB", 1024, 0, 1_000_000) * 1024 * 1024
         self.paused = env_value("CRASH_REPORTS_PAUSED", "0", merged) in {"1", "true", "yes"}
         self.message = env_value("CRASH_REPORTS_MESSAGE", "", merged)
@@ -340,6 +367,55 @@ def require_string(value, name, pattern=None, maximum=100):
         raise ValidationError(f"{name} must be a string")
     if pattern is not None and not pattern.fullmatch(value):
         raise ValidationError(f"{name} has an invalid value")
+    return value
+
+
+def normalize_status(value, strict=True):
+    if not isinstance(value, str):
+        raise ValidationError("status must be a string")
+    raw = value.strip()
+    if raw in REPORT_STATUSES:
+        return raw
+    folded = raw.casefold()
+    for key, label in REPORT_STATUS_LABELS.items():
+        if folded in (key.casefold(), label.casefold()):
+            return key
+    normalized = re.sub(r"[^a-z0-9]+", "_", folded).strip("_")
+    if normalized in REPORT_STATUSES:
+        return normalized
+    if strict:
+        raise ValidationError("status is invalid")
+    return ""
+
+
+def normalize_assignee(value):
+    if not isinstance(value, str):
+        raise ValidationError("assignee must be a string")
+    value = value.strip()
+    if not value:
+        return ""
+    if not GITHUB_LOGIN_RE.fullmatch(value):
+        raise ValidationError("assignee is invalid")
+    return value
+
+
+def resolve_assignee(value, identity):
+    if isinstance(value, str) and value.strip() == "me":
+        login = identity.get("login", "") if isinstance(identity, dict) else ""
+        if login:
+            return login
+    return normalize_assignee(value)
+
+
+def validate_message_body(value):
+    if not isinstance(value, str):
+        raise ValidationError("message body must be a string")
+    if "\x00" in value:
+        raise ValidationError("message body must be text")
+    if len(value) > MAX_MESSAGE_CHARS or len(value.encode("utf-8")) > MAX_MESSAGE_BYTES:
+        raise ValidationError("message is too long")
+    if not value.strip():
+        raise ValidationError("message must not be empty")
     return value
 
 
@@ -622,6 +698,24 @@ def log_metrics(counts, total_lines):
     }
 
 
+def format_message(message, public=False):
+    view = {
+        "id": message["id"],
+        "author": message["author"],
+        "author_login": message["author_login"] if message["author"] == "maintainer" else "",
+        "body": message["body"],
+        "created_at": dt.datetime.fromtimestamp(message["created_at"], tz=dt.UTC).isoformat(),
+    }
+    if public:
+        view["read"] = (
+            bool(message["read_by_sender"]) if message["author"] == "maintainer" else True
+        )
+    else:
+        view["read_by_sender"] = bool(message["read_by_sender"])
+        view["read_by_maintainer"] = bool(message["read_by_maintainer"])
+    return view
+
+
 def load_game_titles(path):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -734,10 +828,11 @@ class RateLimiter:
         now = time.time() if now is None else now
         with self.lock:
             self.prune(now)
-            if self.daily_limit == 0:
-                return False, "report_limit"
-            if len(self.daily) >= self.daily_limit:
-                return False, "report_limit"
+            if self.daily_limit is not None:
+                if self.daily_limit == 0:
+                    return False, "report_limit"
+                if len(self.daily) >= self.daily_limit:
+                    return False, "report_limit"
             if self.hourly_per_ip == 0:
                 return False, "rate_limited"
             key = hashlib.blake2b(address.encode("utf-8", "replace"), key=self.seed, digest_size=16).hexdigest()
@@ -745,7 +840,8 @@ class RateLimiter:
             if len(bucket) >= self.hourly_per_ip:
                 return False, "rate_limited"
             bucket.append(now)
-            self.daily.append(now)
+            if self.daily_limit is not None:
+                self.daily.append(now)
             return True, ""
 
 
@@ -762,6 +858,7 @@ class Store:
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("""
             CREATE TABLE IF NOT EXISTS reports (
                 id TEXT PRIMARY KEY,
@@ -778,7 +875,21 @@ class Store:
                 log_warnings INTEGER NOT NULL DEFAULT 0,
                 log_errors INTEGER NOT NULL DEFAULT 0,
                 log_criticals INTEGER NOT NULL DEFAULT 0,
-                log_nvn_lines INTEGER NOT NULL DEFAULT 0
+                log_nvn_lines INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'unreviewed',
+                assignee TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        self.db.execute("""
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+                author TEXT NOT NULL CHECK(author IN ('maintainer', 'sender')),
+                author_login TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                read_by_sender INTEGER NOT NULL DEFAULT 0,
+                read_by_maintainer INTEGER NOT NULL DEFAULT 0
             )
         """)
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(reports)")}
@@ -796,9 +907,17 @@ class Store:
                     f"ALTER TABLE reports ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0"
                 )
                 added_log_columns = True
+        if "status" not in columns:
+            self.db.execute(
+                "ALTER TABLE reports ADD COLUMN status TEXT NOT NULL DEFAULT 'unreviewed'"
+            )
+        if "assignee" not in columns:
+            self.db.execute("ALTER TABLE reports ADD COLUMN assignee TEXT NOT NULL DEFAULT ''")
         if added_log_columns:
             self.backfill_log_metrics()
         self.db.execute("CREATE INDEX IF NOT EXISTS reports_received ON reports(received_at)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS reports_status ON reports(status)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS messages_report ON messages(report_id, id)")
         self.db.commit()
 
     def backfill_log_metrics(self):
@@ -885,8 +1004,8 @@ class Store:
     def get(self, report_id):
         with self.lock:
             row = self.db.execute(
-                "SELECT id, key_hash, received_at, kind, build_tag, program_id, body, outcome "
-                "FROM reports WHERE id = ?",
+                "SELECT id, key_hash, received_at, kind, build_tag, program_id, body, outcome, "
+                "status, assignee FROM reports WHERE id = ?",
                 (report_id,),
             ).fetchone()
         if row is None:
@@ -900,6 +1019,128 @@ class Store:
             "program_id": row[5],
             "body": json.loads(row[6]),
             "outcome": row[7],
+            "status": row[8] or DEFAULT_REPORT_STATUS,
+            "assignee": row[9] or "",
+        }
+
+    def update_triage(self, report_id, status=None, assignee=None):
+        assignments = []
+        parameters = []
+        if status is not None:
+            assignments.append("status = ?")
+            parameters.append(status)
+        if assignee is not None:
+            assignments.append("assignee = ?")
+            parameters.append(assignee)
+        if not assignments:
+            return False
+        parameters.append(report_id)
+        with self.lock:
+            changed = self.db.execute(
+                "UPDATE reports SET " + ", ".join(assignments) + " WHERE id = ?",
+                parameters,
+            ).rowcount
+            self.db.commit()
+        return changed != 0
+
+    def add_message(self, report_id, author, author_login, body, now=None):
+        now = int(time.time() if now is None else now)
+        read_by_sender = 1 if author == "sender" else 0
+        read_by_maintainer = 1 if author == "maintainer" else 0
+        with self.lock:
+            exists = self.db.execute(
+                "SELECT 1 FROM reports WHERE id = ?", (report_id,)
+            ).fetchone()
+            if exists is None:
+                return None
+            cursor = self.db.execute(
+                "INSERT INTO messages (report_id, author, author_login, body, created_at, "
+                "read_by_sender, read_by_maintainer) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    report_id,
+                    author,
+                    author_login,
+                    body,
+                    now,
+                    read_by_sender,
+                    read_by_maintainer,
+                ),
+            )
+            message_id = cursor.lastrowid
+            self.db.commit()
+        return {
+            "id": message_id,
+            "report_id": report_id,
+            "author": author,
+            "author_login": author_login,
+            "body": body,
+            "created_at": now,
+            "read_by_sender": bool(read_by_sender),
+            "read_by_maintainer": bool(read_by_maintainer),
+        }
+
+    def list_messages(self, report_id, mark_read=None):
+        with self.lock:
+            marked = 0
+            if mark_read == "sender":
+                marked = self.db.execute(
+                    "UPDATE messages SET read_by_sender = 1 "
+                    "WHERE report_id = ? AND author = 'maintainer' AND read_by_sender = 0",
+                    (report_id,),
+                ).rowcount
+            elif mark_read == "maintainer":
+                marked = self.db.execute(
+                    "UPDATE messages SET read_by_maintainer = 1 "
+                    "WHERE report_id = ? AND author = 'sender' AND read_by_maintainer = 0",
+                    (report_id,),
+                ).rowcount
+            if marked:
+                self.db.commit()
+            rows = self.db.execute(
+                "SELECT id, author, author_login, body, created_at, read_by_sender, "
+                "read_by_maintainer FROM messages WHERE report_id = ? "
+                "ORDER BY created_at ASC, id ASC",
+                (report_id,),
+            ).fetchall()
+        messages = [
+            {
+                "id": row[0],
+                "author": row[1],
+                "author_login": row[2],
+                "body": row[3],
+                "created_at": row[4],
+                "read_by_sender": bool(row[5]),
+                "read_by_maintainer": bool(row[6]),
+            }
+            for row in rows
+        ]
+        unread_from_sender = sum(
+            1
+            for message in messages
+            if message["author"] == "sender" and not message["read_by_maintainer"]
+        )
+        unread_from_maintainer = sum(
+            1
+            for message in messages
+            if message["author"] == "maintainer" and not message["read_by_sender"]
+        )
+        return messages, marked, unread_from_sender, unread_from_maintainer
+
+    def message_counts(self, report_id):
+        with self.lock:
+            row = self.db.execute(
+                "SELECT count(*), "
+                "coalesce(sum(CASE WHEN author = 'sender' AND read_by_maintainer = 0 "
+                "THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN author = 'maintainer' AND read_by_sender = 0 "
+                "THEN 1 ELSE 0 END), 0) "
+                "FROM messages WHERE report_id = ?",
+                (report_id,),
+            ).fetchone()
+        return {
+            "total": row[0],
+            "unread_from_sender": row[1],
+            "unread_from_maintainer": row[2],
         }
 
     def authorized(self, report_id, key):
@@ -915,6 +1156,7 @@ class Store:
         if not self.authorized(report_id, key):
             return False
         with self.lock:
+            self.db.execute("DELETE FROM messages WHERE report_id = ?", (report_id,))
             self.db.execute("DELETE FROM reports WHERE id = ?", (report_id,))
             self.db.commit()
         return True
@@ -934,7 +1176,11 @@ class Store:
                 "json_extract(body, '$.hardware.memory_gib'), "
                 "coalesce(json_extract(body, '$.state'), ''), "
                 "coalesce(json_extract(body, '$.build.channel'), ''), "
-                "log_bytes, log_warnings, log_errors, log_criticals, log_nvn_lines "
+                "log_bytes, log_warnings, log_errors, log_criticals, log_nvn_lines, "
+                "status, assignee, "
+                "(SELECT count(*) FROM messages m WHERE m.report_id = reports.id), "
+                "(SELECT count(*) FROM messages m WHERE m.report_id = reports.id "
+                "AND m.author = 'sender' AND m.read_by_maintainer = 0) "
                 "FROM reports ORDER BY received_at DESC"
             ).fetchall()
         return rows
@@ -946,16 +1192,27 @@ class Store:
     def delete_by_id(self, report_id):
         with self.lock:
             deleted = self.db.execute(
-                "DELETE FROM reports WHERE id = ?", (report_id,)
-            ).rowcount
+                "SELECT 1 FROM reports WHERE id = ?", (report_id,)
+            ).fetchone()
+            if deleted is None:
+                return False
+            self.db.execute("DELETE FROM messages WHERE report_id = ?", (report_id,))
+            self.db.execute("DELETE FROM reports WHERE id = ?", (report_id,))
             self.db.commit()
-        return deleted != 0
+        return True
 
     def cleanup(self, retention_days, now=None):
         now = int(time.time() if now is None else now)
         cutoff = now - int(retention_days) * 86400
         with self.lock:
-            deleted = self.db.execute("DELETE FROM reports WHERE received_at < ?", (cutoff,)).rowcount
+            self.db.execute(
+                "DELETE FROM messages WHERE report_id IN "
+                "(SELECT id FROM reports WHERE received_at < ?)",
+                (cutoff,),
+            )
+            deleted = self.db.execute(
+                "DELETE FROM reports WHERE received_at < ?", (cutoff,)
+            ).rowcount
             self.db.commit()
         return deleted
 
@@ -1099,6 +1356,7 @@ class App:
         self.config = config
         self.store = Store(config.data_dir)
         self.limiter = RateLimiter(config.hourly_per_ip, config.daily_limit)
+        self.message_limiter = RateLimiter(config.message_hourly_per_ip, None)
         self.github = GitHubAuth(config)
         self.game_titles = load_game_titles(config.game_titles_file)
         self.started = time.time()
@@ -1218,7 +1476,7 @@ class UploadHandler(http.server.BaseHTTPRequestHandler):
                 return forwarded.split(",", 1)[0].strip()
         return self.client_address[0]
 
-    def read_body(self):
+    def read_body(self, maximum=None):
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
             raise ValidationError("Content-Length is required")
@@ -1226,8 +1484,11 @@ class UploadHandler(http.server.BaseHTTPRequestHandler):
             length = int(raw_length)
         except ValueError as error:
             raise ValidationError("Content-Length is invalid") from error
-        if length < 0 or length > self.app.config.max_bytes:
-            raise ValidationError("report too large")
+        limit = self.app.config.max_bytes if maximum is None else min(
+            maximum, self.app.config.max_bytes
+        )
+        if length < 0 or length > limit:
+            raise ValidationError("request too large")
         return self.rfile.read(length)
 
     def delete_key(self):
@@ -1238,6 +1499,14 @@ class UploadHandler(http.server.BaseHTTPRequestHandler):
         if not REPORT_ID_RE.fullmatch(suffix):
             return None
         return suffix
+
+    def report_path(self, path):
+        if not path.startswith("/v1/reports/"):
+            return None, None
+        parts = path[len("/v1/reports/"):].split("/")
+        if not parts[0] or not REPORT_ID_RE.fullmatch(parts[0]):
+            return None, None
+        return parts[0], parts[1:]
 
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
@@ -1258,20 +1527,46 @@ class UploadHandler(http.server.BaseHTTPRequestHandler):
             })
             return
         if path.startswith("/v1/reports/"):
-            report_id = self.report_id(path)
+            report_id, extra = self.report_path(path)
             if report_id is None:
                 self.send_error_json(404, "not_found", "Report not found.")
                 return
-            key = self.delete_key() or urllib.parse.parse_qs(parsed.query).get("key", [""])[0]
+            query = urllib.parse.parse_qs(parsed.query)
+            key = self.delete_key() or query.get("key", [""])[0]
             if not self.app.store.authorized(report_id, key):
                 self.send_error_json(404, "not_found", "Report not found.")
                 return
             row = self.app.store.get(report_id)
+            if row is None:
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            if extra == ["messages"]:
+                mark_read = query_optional_bool(query, "mark_read") is True
+                messages, marked, _, unread = self.app.store.list_messages(
+                    report_id, mark_read="sender" if mark_read else None
+                )
+                self.send_json(200, {
+                    "report_id": report_id,
+                    "status": row["status"],
+                    "status_label": REPORT_STATUS_LABELS.get(row["status"], row["status"]),
+                    "unread_messages": unread,
+                    "marked_read": marked,
+                    "messages": [format_message(message, public=True) for message in messages],
+                })
+                return
+            if extra:
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
             received = dt.datetime.fromtimestamp(row["received_at"], tz=dt.UTC).date().isoformat()
+            counts = self.app.store.message_counts(report_id)
             self.send_json(200, {
                 "id": row["id"],
                 "received_day": received,
+                "status": row["status"],
+                "status_label": REPORT_STATUS_LABELS.get(row["status"], row["status"]),
                 "outcome": row["outcome"],
+                "message_count": counts["total"],
+                "unread_messages": counts["unread_from_maintainer"],
                 "report": row["body"],
             })
             return
@@ -1295,6 +1590,41 @@ class UploadHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path.startswith("/v1/reports/"):
+            report_id, extra = self.report_path(parsed.path)
+            if report_id is None:
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            key = self.delete_key() or query.get("key", [""])[0]
+            if not self.app.store.authorized(report_id, key):
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            if extra != ["messages"]:
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            allowed, reason = self.app.message_limiter.allow(self.client_address_key())
+            if not allowed:
+                self.send_error_json(
+                    429 if reason == "rate_limited" else 503,
+                    reason,
+                    "Please try again later.",
+                )
+                return
+            try:
+                body = self.read_body(MAX_MESSAGE_REQUEST_BYTES)
+                payload = json.loads(body.decode("utf-8"))
+                require_keys(payload, ("body",), "message")
+                text = validate_message_body(payload["body"])
+            except (ValidationError, UnicodeDecodeError, json.JSONDecodeError) as error:
+                self.send_error_json(400, "invalid_message", str(error))
+                return
+            message = self.app.store.add_message(report_id, "sender", "", text)
+            if message is None:
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            self.send_json(201, {"message": format_message(message, public=True)})
+            return
         if parsed.path != "/v1/reports":
             self.send_error_json(404, "not_found", "Not found.")
             return
@@ -1425,8 +1755,8 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
     def send_error_json(self, status, code, message):
         self.send_json(status, {"error": {"code": code, "message": message}})
 
-    def send_redirect(self, location, extra_cookies=None):
-        self.send_response(302)
+    def send_redirect(self, location, extra_cookies=None, status=302):
+        self.send_response(status)
         security_headers(self, "text/plain; charset=utf-8")
         self.send_header("Location", location)
         for cookie in extra_cookies or ():
@@ -1512,14 +1842,17 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
     def auth_identity(self):
         session = self.session_identity()
         if session:
+            self._auth_source = "session"
             return session, None
         if self.admin_header_token():
+            self._auth_source = "admin_token"
             return {"via": "admin", "login": "admin", "orgs": []}, None
         if (
             not self.is_proxied()
             and self.config.local_login
             and self.client_address[0] in ("127.0.0.1", "::1")
         ):
+            self._auth_source = "local"
             return {"via": "local", "login": "local", "orgs": []}, None
         header = self.headers.get("Authorization", "")
         if header.startswith("Bearer ") and self.config.github_enabled:
@@ -1531,13 +1864,64 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                     "Admin token access is limited to localhost.",
                 )
             try:
+                self._auth_source = "github_token"
                 return self.app.github.verify_token(token), None
             except GitHubAuthError as error:
                 code = "invalid_github_token" if error.status == 401 else "github_forbidden"
                 return None, (error.status, code, error.message)
         return None, None
 
+    def require_mutation_origin(self, json_api=False, browser_form=False):
+        require_origin = self._auth_source == "session" or (
+            browser_form and self.identity.get("via") == "github"
+        )
+        if not require_origin:
+            return True
+        origin = self.headers.get("Origin", "")
+        if origin and hmac.compare_digest(origin, self.config.public_url):
+            return True
+        if json_api:
+            self.send_error_json(
+                403, "cross_origin", "Cross-origin request is not allowed."
+            )
+        else:
+            self.send_text(403, "Cross-origin form submission is not allowed.\n")
+        return False
+
+    def read_raw_body(self, maximum):
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            raise ValidationError("Content-Length is required")
+        try:
+            length = int(raw_length)
+        except ValueError as error:
+            raise ValidationError("Content-Length is invalid") from error
+        if length < 0 or length > maximum:
+            raise ValidationError("request too large")
+        return self.rfile.read(length)
+
+    def read_json_body(self, maximum=MAX_MESSAGE_REQUEST_BYTES):
+        raw = self.read_raw_body(maximum)
+        try:
+            value = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValidationError("invalid JSON") from error
+        if not isinstance(value, dict):
+            raise ValidationError("body must be an object")
+        return value
+
+    def read_form_body(self, maximum=MAX_MESSAGE_REQUEST_BYTES):
+        raw = self.read_raw_body(maximum)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValidationError("invalid form") from error
+        parsed = urllib.parse.parse_qs(text, keep_blank_values=True)
+        return {key: values[0] if values else "" for key, values in parsed.items()}
+
     def require_auth(self, json_api=False):
+        self._identity = None
+        self._auth_source = ""
         if not (self.config.admin_token or self.config.local_login or self.config.github_enabled):
             if json_api:
                 self.send_error_json(503, "admin_disabled", "The admin interface is disabled.")
@@ -1689,9 +2073,14 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             direction = "desc" if sort == "received" else "asc"
         string_filters = {}
         for query_name, field in REPORT_STRING_FILTERS.items():
-            value = query.get(query_name, [""])[0].strip().casefold()
-            if value:
-                string_filters[field] = value
+            raw = query.get(query_name, [""])[0].strip()
+            if not raw:
+                continue
+            if query_name == "status":
+                value = normalize_status(raw, strict=False) or raw.casefold()
+            else:
+                value = raw.casefold()
+            string_filters[field] = value
         min_filters = {}
         for query_name, field in REPORT_MIN_FILTERS.items():
             raw = query.get(query_name, [""])[0].strip()
@@ -1723,6 +2112,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 continue
             if until is not None and received_ts >= until:
                 continue
+            status = row[24] or DEFAULT_REPORT_STATUS
             summary = {
                 "id": row[0],
                 "received_at": dt.datetime.fromtimestamp(row[1], tz=dt.UTC).isoformat(),
@@ -1731,6 +2121,11 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 "program_id": row[4],
                 "game_title": self.app.game_title(row[4]),
                 "outcome": row[5],
+                "status": status,
+                "status_label": REPORT_STATUS_LABELS.get(status, status),
+                "assignee": row[25] or "",
+                "message_count": row[26] or 0,
+                "unread_messages": row[27] or 0,
                 "description": row[6] or "",
                 "attachment_count": row[7] or 0,
                 "size_bytes": row[8] or 0,
@@ -1775,8 +2170,9 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                     str(summary[key])
                     for key in (
                         "id", "kind", "build_tag", "program_id", "game_title", "outcome",
-                        "description", "os", "os_version", "arch", "gpu", "gpu_driver",
-                        "gpu_api", "cpu", "state", "build_channel",
+                        "status", "status_label", "assignee", "description", "os",
+                        "os_version", "arch", "gpu", "gpu_driver", "gpu_api", "cpu",
+                        "state", "build_channel",
                     )
                 ).casefold()
                 if q not in haystack:
@@ -1787,6 +2183,8 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         def sort_key(item):
             if field == "game_title":
                 value = item["game_title"] or item["program_id"]
+            elif field == "status":
+                return REPORT_STATUS_ORDER.get(item["status"], len(REPORT_STATUSES))
             else:
                 value = item[field]
             if isinstance(value, str):
@@ -1828,6 +2226,14 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             ("view-critical", "With critical", self.admin_url("/?min_criticals=1")),
             ("view-nvn", "With NVN log", self.admin_url("/?min_nvn=1")),
         ]
+        status_items = [
+            (
+                "view-status-" + status,
+                REPORT_STATUS_LABELS[status],
+                self.admin_url("/?status=" + status),
+            )
+            for status in REPORT_STATUSES
+        ]
 
         def side_button(key, label, url):
             css = "side-button active" if active == key else "side-button"
@@ -1840,6 +2246,8 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             + "".join(side_button(key, label, url) for key, label, url in nav_items)
             + '<div class="sidebar-title">Report views</div>'
             + "".join(side_button(key, label, url) for key, label, url in view_items)
+            + '<div class="sidebar-title">Status</div>'
+            + "".join(side_button(key, label, url) for key, label, url in status_items)
             + '<div class="sidebar-title">Links</div>'
             + side_button("privacy", "Privacy notice", self.config.public_url + "/privacy")
             + "</nav>"
@@ -1885,9 +2293,20 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             ".nowrap{white-space:nowrap;}.account{font-size:.9rem;color:#555;}"
             ".bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:1rem 0;}"
             ".bar form{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;flex:1;}"
-            "input[type=search],select{padding:.42rem .55rem;border:1px solid #bbb;border-radius:6px;"
-            "background:#fff;font:inherit;font-size:.9rem;}"
+            "input[type=search],input[type=text],select,textarea{padding:.42rem .55rem;"
+            "border:1px solid #bbb;border-radius:6px;background:#fff;font:inherit;font-size:.9rem;}"
             "input[type=search]{min-width:16rem;flex:1 1 16rem;max-width:26rem;}"
+            "input[type=text]{min-width:12rem;}"
+            "textarea{width:100%;min-height:5rem;resize:vertical;}"
+            ".triage-form{display:flex;flex-wrap:wrap;gap:.7rem 1.2rem;align-items:center;"
+            "margin:.6rem 0;}"
+            ".message{border:1px solid #e0e1e8;border-radius:8px;padding:.65rem .8rem;margin:.6rem 0;"
+            "background:#fafafc;}"
+            ".message-maintainer{border-left:4px solid #9f2d5a;}"
+            ".message-sender{border-left:4px solid #174a7c;}"
+            ".message-head{display:flex;flex-wrap:wrap;gap:.5rem;align-items:baseline;"
+            "font-size:.82rem;color:#555;margin-bottom:.3rem;}"
+            ".message-body{white-space:pre-wrap;overflow-wrap:anywhere;}"
             "button{padding:.42rem .8rem;border:1px solid #aaa;border-radius:6px;background:#fff;"
             "cursor:pointer;font:inherit;font-size:.9rem;}"
             "button:hover{background:#f7f7f9;}button.danger{border-color:#c33;color:#a11;}"
@@ -1909,6 +2328,12 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             ".badge.error{background:#fde4e4;color:#8b1d1d;}"
             ".badge.critical{background:#f3d6ee;color:#7a1464;}"
             ".badge.nvn{background:#e0ecfb;color:#174a7c;}"
+            ".badge.status-unreviewed{background:#e8e8ef;color:#333;}"
+            ".badge.status-not_fixed{background:#fde4e4;color:#8b1d1d;}"
+            ".badge.status-fixed_untested{background:#fdf0d5;color:#7a5200;}"
+            ".badge.status-fixed{background:#e3f5e8;color:#1c6633;}"
+            ".badge.status-finished{background:#e0ecfb;color:#174a7c;}"
+            ".badge.unread{background:#9f2d5a;color:#fff;}"
             ".arrow{font-size:.7rem;opacity:.75;}"
             ".log-line{display:block;min-height:1.2em;padding:0 .2rem;border-radius:3px;}"
             ".log-warning{background:#fff8e6;color:#6d4c00;}"
@@ -1955,6 +2380,8 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         q = query.get("q", [""])[0]
         kind = query.get("kind", [""])[0]
         os_filter = query.get("os", [""])[0]
+        status_filter = query.get("status", [""])[0]
+        assignee_filter = query.get("assignee", [""])[0]
         sort = query.get("sort", ["received"])[0]
         if sort not in REPORT_SORT_FIELDS:
             sort = "received"
@@ -1970,6 +2397,10 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             active = "view-critical"
         elif query.get("min_nvn", [""])[0].strip() in ("1", "true", "yes"):
             active = "view-nvn"
+        elif status_filter.strip():
+            status_key = normalize_status(status_filter, strict=False)
+            if status_key:
+                active = "view-status-" + status_key
         base = {}
         for key, values in query.items():
             if key in ("sort", "dir"):
@@ -2038,6 +2469,21 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 game = f'<span class="mono">{html.escape(item["program_id"])}</span>'
             else:
                 game = '<span class="muted">—</span>'
+            status_html = (
+                f'<span class="badge status-{html.escape(item["status"])}">'
+                f'{html.escape(item["status_label"])}</span>'
+            )
+            assignee = (
+                html.escape(item["assignee"])
+                if item["assignee"]
+                else '<span class="muted">—</span>'
+            )
+            messages = str(item["message_count"])
+            if item["unread_messages"]:
+                messages += (
+                    f' <span class="badge unread" title="Unread messages from sender">'
+                    f'{item["unread_messages"]} new</span>'
+                )
             rows.append(
                 f'<tr><td class="nowrap"><a class="mono" href="{html.escape(link)}">'
                 f'{html.escape(item["id"])}</a></td>'
@@ -2045,6 +2491,8 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 f'{html.escape(self.format_received(item["received_at"]))}</time></td>'
                 f'<td><span class="badge {html.escape(item["kind"])}">'
                 f'{html.escape(item["kind"])}</span></td>'
+                f'<td>{status_html}</td>'
+                f'<td>{assignee}</td>'
                 f'<td>{html.escape(item["build_tag"])}</td>'
                 f'<td>{html.escape(item["os"] or "—")}'
                 + (f'<span class="sub">{html.escape(os_detail)}</span>' if os_detail else "")
@@ -2059,9 +2507,13 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 f'<td>{log_count(item["log_errors"], "error")}</td>'
                 f'<td>{log_count(item["log_criticals"], "critical")}</td>'
                 f'<td>{log_count(item["log_nvn_lines"], "nvn")}</td>'
-                f'<td>{outcome}</td></tr>'
+                f'<td>{outcome}</td>'
+                f'<td>{messages}</td></tr>'
             )
         kind_options = [("", "Any kind")] + [(value, value) for value in REPORT_KINDS]
+        status_options = [("", "Any status")] + [
+            (value, REPORT_STATUS_LABELS[value]) for value in REPORT_STATUSES
+        ]
         os_options = [("", "Any OS"), ("linux", "linux"), ("windows", "windows"),
                       ("macos", "macos"), ("android", "android")]
         hidden_sort = (
@@ -2072,15 +2524,18 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             f'<input type="hidden" name="{html.escape(key)}" '
             f'value="{html.escape(value)}">'
             for key, value in base.items()
-            if key not in ("q", "kind", "os")
+            if key not in ("q", "kind", "os", "status", "assignee")
         )
         reset = (
             f'<a href="{html.escape(self.admin_url("/"))}">Clear filters</a>' if base else ""
         )
+        status_current = normalize_status(status_filter, strict=False) or status_filter
         headers = (
             sort_header("ID", "id")
             + sort_header("Received", "received")
             + sort_header("Kind", "kind")
+            + sort_header("Status", "status")
+            + sort_header("Assignee", "assignee")
             + sort_header("Build", "build")
             + sort_header("OS", "os")
             + sort_header("GPU", "gpu")
@@ -2092,6 +2547,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             + sort_header("Critical", "criticals")
             + sort_header("NVN log", "nvn")
             + sort_header("Outcome", "outcome")
+            + sort_header("Messages", "messages")
         )
         total = self.app.store.count()
         content = (
@@ -2099,8 +2555,12 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             f'{self.config.retention_days} days. These reports are private to maintainers.</p>'
             f'<div class="bar"><form method="get" action="{html.escape(self.admin_url("/"))}">'
             f'<input type="search" name="q" value="{html.escape(q)}" '
-            'placeholder="Search ID, OS, GPU, game, description...">'
+            'placeholder="Search ID, OS, GPU, game, status, assignee, description...">'
             + select("kind", "Kind", kind, kind_options)
+            + select("status", "Status", status_current, status_options)
+            + f'<label class="muted">Assignee <input type="text" name="assignee" '
+            f'value="{html.escape(assignee_filter)}" placeholder="GitHub login" maxlength="39">'
+            "</label>"
             + select("os", "OS", os_filter, os_options)
             + extra_hidden
             + hidden_sort
@@ -2155,30 +2615,40 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         log_sorts = ", ".join(
             f"<code>{html.escape(name)}</code>" for name in ("time", "newest", "type")
         )
+        statuses = ", ".join(
+            f"<code>{html.escape(key)}</code> ({html.escape(REPORT_STATUS_LABELS[key])})"
+            for key in REPORT_STATUSES
+        )
         content = (
             "<h2>Agent API</h2>"
             f"<p>Base URL: <code>{html.escape(base)}</code>. Authenticate with "
             "<code>Authorization: Bearer &lt;github-token&gt;</code>. Agents use the same JSON "
-            "API as maintainers; every endpoint is read-only except delete.</p>"
+            "API as maintainers; state-changing calls require PATCH, POST or DELETE.</p>"
             "<h3>Endpoints</h3>"
             '<div class="table-wrap"><table><thead><tr>'
             "<th>Method</th><th>Path</th><th>Purpose</th></tr></thead><tbody>"
             "<tr><td><code>GET</code></td><td><code>/api/me</code></td>"
             "<td>Authenticated login and organizations.</td></tr>"
             "<tr><td><code>GET</code></td><td><code>/api/capabilities</code></td>"
-            "<td>Available filters, sort keys, summary fields, log modes and kinds.</td></tr>"
+            "<td>Available filters, sort keys, summary fields, statuses, log modes and kinds.</td></tr>"
             "<tr><td><code>GET</code></td><td><code>/api/reports</code></td>"
             "<td>List summaries with filters, sorting, field selection and pagination.</td></tr>"
             "<tr><td><code>GET</code></td><td><code>/api/reports/&lt;id&gt;</code></td>"
             "<td>Full report; supports <code>include_log</code>, "
             "<code>include_attachments</code>, <code>log_type</code> and <code>log_sort</code>.</td></tr>"
+            "<tr><td><code>PATCH</code></td><td><code>/api/reports/&lt;id&gt;</code></td>"
+            "<td>Update <code>status</code> and/or <code>assignee</code> with a JSON body.</td></tr>"
+            "<tr><td><code>GET</code></td><td><code>/api/reports/&lt;id&gt;/messages</code></td>"
+            "<td>Conversation with the sender; <code>mark_read=1</code> marks sender messages read.</td></tr>"
+            "<tr><td><code>POST</code></td><td><code>/api/reports/&lt;id&gt;/messages</code></td>"
+            "<td>Send a maintainer message to the report sender (JSON <code>body</code>).</td></tr>"
             "<tr><td><code>GET</code></td><td><code>/api/reports/&lt;id&gt;/log</code></td>"
             "<td>Log lines with severity, line numbers, counts, filtering, sorting and "
             "<code>limit</code>/<code>offset</code>.</td></tr>"
             "<tr><td><code>GET</code></td><td><code>/api/reports/&lt;id&gt;/attachments/&lt;n&gt;</code></td>"
             "<td>Raw PNG/JPEG attachment bytes.</td></tr>"
             "<tr><td><code>DELETE</code></td><td><code>/api/reports/&lt;id&gt;</code></td>"
-            "<td>Delete a report and its attachments.</td></tr>"
+            "<td>Delete a report, its messages and attachments.</td></tr>"
             "</tbody></table></div>"
             "<h3>List filters</h3>"
             f"<p><code>q</code> (free-text search); kinds: {kinds}.</p>"
@@ -2190,16 +2660,27 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             f"<p>Sort keys: {sort_fields}; <code>dir=asc|desc</code>; "
             "<code>limit</code> (1-500, default 100); <code>offset</code>.</p>"
             f"<p><code>fields</code>: comma-separated subset of {summary_fields}.</p>"
+            "<h3>Status and assignee</h3>"
+            f"<p>Statuses: {statuses}. The default is <code>unreviewed</code>. "
+            "<code>assignee</code> is a GitHub login, empty to unassign, or <code>me</code> to "
+            "assign to the authenticated account.</p>"
             "<h3>Detail and log options</h3>"
             "<p><code>include_log=0</code> omits the log text; "
             "<code>include_attachments=0</code> replaces base64 image data with metadata "
             "including decoded <code>bytes</code>.</p>"
             f"<p>Log types: {log_types}. Log sorts: {log_sorts} "
             "(aliases <code>oldest</code> and <code>latest</code> are accepted).</p>"
+            "<h3>Sender messages</h3>"
+            "<p>The report sender can read and answer maintainer messages with the report ID "
+            "and deletion key via <code>GET|POST " + html.escape(self.config.public_url) +
+            "/v1/reports/&lt;id&gt;/messages</code>. Messages are private and never sent to Discord.</p>"
             "<h3>Example</h3>"
             "<pre>curl -H \"Authorization: Bearer $GITHUB_TOKEN\" \\\n"
             f"  '{html.escape(base)}/reports?kind=crash&amp;os=windows&amp;min_errors=1"
-            "&amp;fields=id,received_at,os,gpu,log_errors,log_criticals&amp;sort=errors&amp;dir=desc'</pre>"
+            "&amp;fields=id,received_at,status,assignee,os,gpu,log_errors,log_criticals&amp;sort=errors&amp;dir=desc'\n"
+            f"curl -X PATCH -H \"Authorization: Bearer $GITHUB_TOKEN\" \\\n"
+            f"  -H 'Content-Type: application/json' -d '{{\"status\":\"fixed_untested\",\"assignee\":\"me\"}}' \\\n"
+            f"  '{html.escape(base)}/reports/ER-ABCD-EFGH'</pre>"
         )
         self.send_html(200, self.page_shell("Agent API", content, "agent"))
 
@@ -2479,7 +2960,72 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         kind_badge = (
             f'<span class="badge {html.escape(row["kind"])}">{html.escape(row["kind"])}</span>'
         )
+        status_label = REPORT_STATUS_LABELS.get(row["status"], row["status"])
+        status_badge = (
+            f'<span class="badge status-{html.escape(row["status"])}">'
+            f'{html.escape(status_label)}</span>'
+        )
         received = self.format_received(row["received_at"])
+        report_link = self.admin_url("/report/" + urllib.parse.quote(report_id))
+        messages, _, _, _ = self.app.store.list_messages(report_id, mark_read="maintainer")
+        rendered_messages = []
+        for message in messages:
+            if message["author"] == "maintainer":
+                author = "Maintainer"
+                if message["author_login"]:
+                    author += f" · {message['author_login']}"
+                css = "message message-maintainer"
+            else:
+                author = "Reporter"
+                css = "message message-sender"
+            timestamp = dt.datetime.fromtimestamp(message["created_at"], tz=dt.UTC)
+            rendered_messages.append(
+                f'<div class="{css}">'
+                f'<div class="message-head"><strong>{html.escape(author)}</strong>'
+                f'<time datetime="{html.escape(timestamp.isoformat())}">'
+                f'{html.escape(self.format_received(message["created_at"]))}</time></div>'
+                f'<div class="message-body">{html.escape(message["body"])}</div>'
+                "</div>"
+            )
+        thread_html = (
+            "".join(rendered_messages)
+            if rendered_messages
+            else '<p class="muted">No messages yet.</p>'
+        )
+        status_options_html = "".join(
+            f'<option value="{html.escape(status)}"'
+            f'{" selected" if status == row["status"] else ""}>'
+            f'{html.escape(REPORT_STATUS_LABELS[status])}</option>'
+            for status in REPORT_STATUSES
+        )
+        triage_html = (
+            "<h2>Triage</h2>"
+            '<div class="card">'
+            f'<form class="triage-form" method="post" '
+            f'action="{html.escape(report_link + "/status")}">'
+            f'<label>Status <select name="status">{status_options_html}</select></label>'
+            '<button type="submit">Save status</button></form>'
+            f'<form class="triage-form" method="post" '
+            f'action="{html.escape(report_link + "/assignee")}">'
+            f'<label>Assignee <input type="text" name="assignee" '
+            f'value="{html.escape(row["assignee"])}" '
+            'placeholder="GitHub login (empty to unassign)" maxlength="39"></label>'
+            '<button type="submit">Save assignee</button></form>'
+            "</div>"
+        )
+        messages_html = (
+            f'<h2>Messages <span class="muted">({len(messages)})</span></h2>'
+            '<div class="card">'
+            '<p class="muted">Private conversation with the report sender. Only maintainers and '
+            "the sender with their deletion key can read these messages; they are never sent to "
+            "Discord.</p>"
+            f"{thread_html}"
+            f'<form method="post" action="{html.escape(report_link + "/messages")}">'
+            '<label class="muted" for="message-body">Message to sender</label>'
+            '<textarea id="message-body" name="body" maxlength="4000" required></textarea>'
+            '<p><button type="submit">Send message</button></p></form>'
+            "</div>"
+        )
         delete_link = self.admin_url("/delete/" + urllib.parse.quote(report_id))
         content = (
             '<div class="detail-top">'
@@ -2491,10 +3037,14 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             f"{system_html}"
             f'<div class="card meta">'
             f'<span>Kind: {kind_badge}</span>'
+            f'<span>Status: {status_badge}</span>'
+            f'<span>Assignee: <strong>{html.escape(row["assignee"] or "—")}</strong></span>'
             f'<span>Build: <strong>{html.escape(row["build_tag"])}</strong></span>'
             f'<span>Received: <strong>{html.escape(received)}</strong></span>'
             f'<span>Outcome: <strong>{html.escape(row["outcome"] or "—")}</strong></span>'
+            f'<span>Messages: <strong>{len(messages)}</strong></span>'
             "</div>"
+            f"{triage_html}{messages_html}"
             f"{notice}{build_html}{failure_html}{description_html}{attachment_html}{log_html}"
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
@@ -2526,6 +3076,10 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 "log_types": list(LOG_TYPES),
                 "log_sorts": ["time", "newest", "type"],
                 "kinds": list(REPORT_KINDS),
+                "statuses": list(REPORT_STATUSES),
+                "status_labels": dict(REPORT_STATUS_LABELS),
+                "default_status": DEFAULT_REPORT_STATUS,
+                "message_max_length": MAX_MESSAGE_CHARS,
             },
         )
 
@@ -2594,6 +3148,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 attachment_metadata(item) if isinstance(item, dict) else item
                 for item in report["attachments"]
             ]
+        message_counts = self.app.store.message_counts(report_id)
         response = {
             "id": row["id"],
             "received_at": dt.datetime.fromtimestamp(row["received_at"], tz=dt.UTC).isoformat(),
@@ -2602,6 +3157,11 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "program_id": row["program_id"],
             "game_title": self.app.game_title(row["program_id"]),
             "outcome": row["outcome"],
+            "status": row["status"],
+            "status_label": REPORT_STATUS_LABELS.get(row["status"], row["status"]),
+            "assignee": row["assignee"],
+            "message_count": message_counts["total"],
+            "unread_messages": message_counts["unread_from_sender"],
             "log_metrics": log_metrics(counts, len(log_lines)),
             "report": report,
         }
@@ -2612,6 +3172,130 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 "matched_lines": len(entries),
             }
         self.send_json(200, response)
+
+    def handle_api_update(self, report_id):
+        try:
+            value = self.read_json_body()
+        except ValidationError as error:
+            self.send_error_json(400, "invalid_request", str(error))
+            return
+        unknown = set(value) - {"status", "assignee"}
+        if unknown:
+            self.send_error_json(
+                400, "invalid_request", "Unknown fields: " + ", ".join(sorted(unknown))
+            )
+            return
+        if not value:
+            self.send_error_json(
+                400, "invalid_request", "Provide status and/or assignee."
+            )
+            return
+        try:
+            status = normalize_status(value["status"]) if "status" in value else None
+            assignee = (
+                resolve_assignee(value["assignee"], self.identity)
+                if "assignee" in value
+                else None
+            )
+        except ValidationError as error:
+            self.send_error_json(400, "invalid_request", str(error))
+            return
+        if not self.app.store.update_triage(report_id, status=status, assignee=assignee):
+            self.send_error_json(404, "not_found", "Report not found.")
+            return
+        row = self.app.store.get(report_id)
+        self.send_json(
+            200,
+            {
+                "id": row["id"],
+                "status": row["status"],
+                "status_label": REPORT_STATUS_LABELS.get(row["status"], row["status"]),
+                "assignee": row["assignee"],
+            },
+        )
+
+    def handle_api_messages_list(self, report_id, query):
+        row = self.app.store.get(report_id)
+        if row is None:
+            self.send_error_json(404, "not_found", "Report not found.")
+            return
+        mark_read = query_optional_bool(query, "mark_read") is True
+        messages, marked, unread_sender, _ = self.app.store.list_messages(
+            report_id, mark_read="maintainer" if mark_read else None
+        )
+        self.send_json(
+            200,
+            {
+                "report_id": report_id,
+                "status": row["status"],
+                "status_label": REPORT_STATUS_LABELS.get(row["status"], row["status"]),
+                "assignee": row["assignee"],
+                "unread_messages": unread_sender,
+                "marked_read": marked,
+                "messages": [format_message(message) for message in messages],
+            },
+        )
+
+    def handle_api_messages_post(self, report_id):
+        try:
+            value = self.read_json_body()
+            require_keys(value, ("body",), "message")
+            text = validate_message_body(value["body"])
+        except ValidationError as error:
+            self.send_error_json(400, "invalid_request", str(error))
+            return
+        message = self.app.store.add_message(
+            report_id,
+            "maintainer",
+            self.identity.get("login", ""),
+            text,
+        )
+        if message is None:
+            self.send_error_json(404, "not_found", "Report not found.")
+            return
+        self.send_json(201, {"message": format_message(message)})
+
+    def handle_report_status(self, report_id, form):
+        try:
+            status = normalize_status(form.get("status", ""))
+        except ValidationError as error:
+            self.send_text(400, str(error) + "\n")
+            return
+        if not self.app.store.update_triage(report_id, status=status):
+            self.send_text(404, "Report not found.\n")
+            return
+        report_link = self.admin_url("/report/" + urllib.parse.quote(report_id))
+        self.send_redirect(report_link, status=303)
+
+    def handle_report_assignee(self, report_id, form):
+        try:
+            assignee = resolve_assignee(form.get("assignee", ""), self.identity)
+        except ValidationError as error:
+            self.send_text(400, str(error) + "\n")
+            return
+        if not self.app.store.update_triage(report_id, assignee=assignee):
+            self.send_text(404, "Report not found.\n")
+            return
+        report_link = self.admin_url("/report/" + urllib.parse.quote(report_id))
+        self.send_redirect(report_link, status=303)
+
+    def handle_report_message(self, report_id, form):
+        try:
+            text = validate_message_body(form.get("body", ""))
+        except ValidationError as error:
+            self.send_text(400, str(error) + "\n")
+            return
+        message = self.app.store.add_message(
+            report_id,
+            "maintainer",
+            self.identity.get("login", ""),
+            text,
+        )
+        if message is None:
+            self.send_text(404, "Report not found.\n")
+            return
+        report_link = self.admin_url("/report/" + urllib.parse.quote(report_id))
+        self.send_redirect(report_link, status=303)
 
     def handle_api_log(self, report_id, query):
         row = self.app.store.get(report_id)
@@ -2747,6 +3431,9 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             if len(parts) == 2 and parts[1] == "log":
                 self.handle_api_log(parts[0], query)
                 return
+            if len(parts) == 2 and parts[1] == "messages":
+                self.handle_api_messages_list(parts[0], query)
+                return
             if len(parts) == 3 and parts[1] == "attachments" and parts[2].isdigit():
                 self.handle_api_attachment(parts[0], int(parts[2]))
                 return
@@ -2757,14 +3444,12 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
-        if not self.require_auth(path.startswith("/api/")):
+        json_api = path.startswith("/api/")
+        if not self.require_auth(json_api):
             return
         if path.startswith("/delete/"):
-            if self.identity.get("via") == "github":
-                origin = self.headers.get("Origin", "")
-                if origin != self.config.public_url:
-                    self.send_text(403, "Cross-origin form submission is not allowed.\n")
-                    return
+            if not self.require_mutation_origin(json_api=False, browser_form=True):
+                return
             report_id = path[len("/delete/"):]
             if not REPORT_ID_RE.fullmatch(report_id):
                 self.send_text(404, "Report not found.\n")
@@ -2778,16 +3463,51 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if path.startswith("/api/"):
+        if path.startswith("/report/"):
+            parts = path[len("/report/"):].split("/")
+            if len(parts) != 2 or not REPORT_ID_RE.fullmatch(parts[0]):
+                self.send_text(404, "Report not found.\n")
+                return
+            report_id, action = parts
+            if action not in ("status", "assignee", "messages"):
+                self.send_text(404, "Not found.\n")
+                return
+            if not self.require_mutation_origin(json_api=False, browser_form=True):
+                return
+            try:
+                form = self.read_form_body()
+            except ValidationError as error:
+                self.send_text(400, str(error) + "\n")
+                return
+            if action == "status":
+                self.handle_report_status(report_id, form)
+            elif action == "assignee":
+                self.handle_report_assignee(report_id, form)
+            else:
+                self.handle_report_message(report_id, form)
+            return
+        if path.startswith("/api/reports/"):
+            parts = path[len("/api/reports/"):].split("/")
+            if len(parts) != 2 or not REPORT_ID_RE.fullmatch(parts[0]) or parts[1] != "messages":
+                self.send_error_json(404, "not_found", "Not found.")
+                return
+            if not self.require_mutation_origin(json_api=True):
+                return
+            self.handle_api_messages_post(parts[0])
+            return
+        if json_api:
             self.send_error_json(404, "not_found", "Not found.")
         else:
             self.send_text(404, "Not found.\n")
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
-        if not self.require_auth(path.startswith("/api/")):
+        json_api = path.startswith("/api/")
+        if not self.require_auth(json_api):
             return
         if path.startswith("/api/reports/"):
+            if not self.require_mutation_origin(json_api=True):
+                return
             report_id = path[len("/api/reports/"):]
             if not REPORT_ID_RE.fullmatch(report_id):
                 self.send_error_json(404, "not_found", "Report not found.")
@@ -2800,7 +3520,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if path.startswith("/api/"):
+        if json_api:
             self.send_error_json(404, "not_found", "Not found.")
         else:
             self.send_text(404, "Not found.\n")
@@ -2814,8 +3534,20 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path.startswith("/api/"):
-            self.send_error_json(405, "method_not_allowed", "Method not allowed.")
+        json_api = path.startswith("/api/")
+        if not self.require_auth(json_api):
+            return
+        if path.startswith("/api/reports/"):
+            parts = path[len("/api/reports/"):].split("/")
+            if len(parts) != 1 or not REPORT_ID_RE.fullmatch(parts[0]):
+                self.send_error_json(404, "not_found", "Report not found.")
+                return
+            if not self.require_mutation_origin(json_api=True):
+                return
+            self.handle_api_update(parts[0])
+            return
+        if json_api:
+            self.send_error_json(404, "not_found", "Not found.")
         else:
             self.send_text(405, "Method not allowed.\n")
 

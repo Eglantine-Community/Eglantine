@@ -77,6 +77,11 @@ their own report with its report ID and deletion key.</p>
 <p>Automatic reports never include a description, screenshots or attachments; the server rejects
 those fields for automatic report kinds. A manual report does not contain stack frames.</p>
 
+<p>If you use the report messaging API, the text you send is stored as a message on your report.
+Maintainers can read it and reply, and you can read the conversation with your report ID and
+deletion key. Messages are not sent to Discord and are deleted with the report or after the
+retention period.</p>
+
 <p>Each report receives a fresh random report ID and a fresh random deletion key. The server stores
 only a hash of the deletion key. The key stays on your computer unless you use it to delete the
 report. Apart from the optional log, the common fields do not include your name, user name, PC
@@ -99,7 +104,8 @@ Cloudflare, which necessarily sees your IP address while forwarding the request 
 its own logs under Cloudflare's privacy policy; the report server itself does not log or store
 IP addresses. Maintainers of the Eglantine project can read stored reports and receive a short
 arrival notification in their internal Discord channel (report ID, kind, build, platform and
-hardware summary, game ID, failure code and image count; not the description, log or images).
+hardware summary, game title, failure code and image count; not the description, log, images or
+messages).
 Reports are not sold, published, or shared with advertisers or other third parties. The server runs on infrastructure
 chosen by the Eglantine project; if data is transferred outside your region, it is protected by
 the same retention and access limits.</p>
@@ -118,20 +124,24 @@ report ID and deletion key (the application shows the ID and stores the key loca
 <ul>
   <li><strong>Delete from the application:</strong> open <strong>Help → Sent Crash Reports...</strong>,
       select the report and choose <strong>Delete from server</strong>. The application sends the
-      report ID and its deletion key over HTTPS and removes the report and its attachments from
-      the server and from your computer.</li>
+      report ID and its deletion key over HTTPS and removes the report, its messages and its
+      attachments from the server and from your computer.</li>
   <li><strong>Delete from a script:</strong> send <code>DELETE {{PUBLIC_URL}}/v1/reports/&lt;ID&gt;</code>
       with the header <code>X-Delete-Key: &lt;key&gt;</code>.</li>
   <li><strong>Access a copy:</strong> send <code>GET {{PUBLIC_URL}}/v1/reports/&lt;ID&gt;</code>
       with the same header.</li>
+  <li><strong>Read or answer messages:</strong> send <code>GET</code> or <code>POST</code> to
+      <code>{{PUBLIC_URL}}/v1/reports/&lt;ID&gt;/messages</code> with the same header.
+      <code>?mark_read=1</code> marks maintainer messages read. Only maintainers and you
+      with the deletion key can read the conversation.</li>
   <li><strong>Other requests or complaints:</strong> contact us at
       <a href="{{CONTACT_URL}}">{{CONTACT_URL}}</a> and include the report ID if you have it. You
       can also complain to your local data protection authority.</li>
 </ul>
 
 <h2>Retention and security</h2>
-<p>Reports, including any description, log and attachments, are stored in a private SQLite
-database with owner-only permissions on the server. Reports are not public and cannot be browsed
+<p>Reports, including any description, log, attachments and messages, are stored in a private
+SQLite database with owner-only permissions on the server. Reports are not public and cannot be browsed
 by the general public. Eglantine maintainers can open the private report browser and maintenance
 API by signing in with a GitHub account that is an active member of the project's configured
 GitHub organization, or with a server-side administrator credential available only on the server.

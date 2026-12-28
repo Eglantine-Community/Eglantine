@@ -10,13 +10,13 @@ standard-library server, its SQLite store, the privacy notice, and tests.
 ## Files
 
 - `server.py` — upload API on `127.0.0.1:8770`, authenticated admin frontend and agent API on
-  `127.0.0.1:8780`, SQLite retention cleanup and strict schema validation for automatic and
-  manual reports.
+  `127.0.0.1:8780`, SQLite retention cleanup, triage status/assignee, private sender messages
+  and strict schema validation for automatic and manual reports.
 - `privacy.html` — public GDPR privacy notice served at `/privacy`.
 - `game_titles.json` — program ID to game title mapping loaded by the server and admin UI.
 - `test_server.py` — unit tests covering validation, upload, access, deletion, rate limiting,
-  retention cleanup, GitHub organization auth, agent API, admin auth, and client/server setting
-  allowlist parity.
+  retention cleanup, GitHub organization auth, agent API, admin auth, triage, sender messages,
+  CSRF/origin checks and client/server setting allowlist parity.
 - `eglantine-reports.service` — systemd unit for `/opt/eglantine-reports`.
 - `deploy-eglantine-reports.py` — root-side deploy helper installed on the reports host.
 - `nginx-reports.conf` — nginx server block for `reports.eglantine-emu.org`.
@@ -63,7 +63,8 @@ directory):
 | `CRASH_REPORTS_MAX_LOG_BYTES` | `524288` | Largest accepted redacted log field. |
 | `CRASH_REPORTS_MAX_ATTACHMENT_BYTES` | `2097152` | Largest accepted attachment image. |
 | `CRASH_REPORTS_AUTOMATIC_PER_DAY` | `2000` | Global daily report limit; `0` disables uploads. |
-| `CRASH_REPORTS_HOURLY_PER_IP` | `30` | Hourly per-address limit; only a salted hash in memory. |
+| `CRASH_REPORTS_HOURLY_PER_IP` | `30` | Hourly per-address report upload limit; only a salted hash in memory. |
+| `CRASH_REPORTS_MESSAGE_HOURLY_PER_IP` | `60` | Hourly per-address sender message limit; only a salted hash in memory. |
 | `CRASH_REPORTS_MIN_FREE_MIB` | `1024` | Refuse uploads below this free disk space. |
 | `CRASH_REPORTS_PAUSED` | `0` | `1` refuses new reports while keeping status and admin up. |
 | `CRASH_REPORTS_MESSAGE` | empty | Short message shown in `/v1/status`. |
@@ -91,12 +92,19 @@ directory):
 - Sender addresses are never logged or stored. Rate limits keep salted hashes in memory with a
   fresh random seed per process.
 - Reports are deleted after the configured retention period; players can delete immediately with
-  their key from the desktop app or `DELETE /v1/reports/<id>`.
+  their key from the desktop app or `DELETE /v1/reports/<id>`. Report messages are deleted with
+  the report and by retention cleanup.
+- Maintainers can set a report status (`unreviewed`, `not_fixed`, `fixed_untested`, `fixed`,
+  `finished`), assign it to a GitHub login, and send private messages to the sender. Only
+  maintainers and the sender holding the report ID and deletion key can read the conversation;
+  messages are never sent to Discord or included in public pages.
 - nginx must have `access_log off` for the reports hostname (see `nginx-reports.conf`).
 - The frontend and agent API are restricted to members of the configured GitHub organizations.
   GitHub sees OAuth sign-ins and token verification requests; report contents are not sent to
   GitHub. The server verifies tokens in memory and does not log them or store them.
-- Admin responses disable caching, disallow framing and scripts with CSP, and validate the
-  `Origin` of cookie-authenticated browser deletions. Use short-lived or fine-grained GitHub
-  tokens for agents because Cloudflare is in front of the public host and can see request
-  headers; configure a Cloudflare rate limit for `/admin/` as an extra layer.
+- Admin responses disable caching, disallow framing and scripts with CSP, HTML-escape all user
+  text and validate the `Origin` of every cookie-authenticated mutation (triage, messages and
+  deletion). Public sender message endpoints require the report deletion key and use constant-
+  time hash comparison. Use short-lived or fine-grained GitHub tokens for agents because
+  Cloudflare is in front of the public host and can see request headers; configure a Cloudflare
+  rate limit for `/admin/` as an extra layer.
