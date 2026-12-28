@@ -63,7 +63,8 @@ The opt-in crash reporter sends reports to the Eglantine report service at
 - Crash and freeze frames can be symbolized server-side from private symbol files kept outside
   the public release assets. Windows CI uploads the PDB files as a separate private artifact
   `eglantine-symbols-windows-x86_64-<sha>` (and excludes them from the binary artifact), and
-  Linux CI uploads separate `eglantine.debug`/`eden-cli.debug` files. Put a build's symbols
+  Linux CI uploads `eglantine.debug`/`eden-cli.debug` in a separate
+  `eglantine-symbols-linux-<platform>-<sha>` artifact. Put a build's symbols
   under `CRASH_REPORTS_SYMBOL_DIR/<commit>/` (`eglantine.exe` plus `eglantine.pdb` on Windows,
   `eglantine.debug` on Linux; the build tag is accepted as a fallback directory). Admin detail and
   `GET /admin/api/reports/<id>` add a `symbol` object (`function`, `file` basename, `line`) to
@@ -385,8 +386,9 @@ is publicly readable.
 
 The privacy notice is templated from `tools/crash-reports-server/privacy.html`. Update the policy
 version in both `schema.py` and `src/yuzu/crash_report.h` if the collected fields or purpose
-change. The current version is 4 (optional description for any report, rounded memory state, fixed fault
-categories, and manual bug reports with optional log and frame images).
+change. The current version is 6 (optional description for any report, rounded available and
+pagefile memory, fixed crash and GPU fault categories, freeze thread stacks, and manual bug
+reports with optional log and frame images).
 
 ## Server layout
 
@@ -397,6 +399,7 @@ The server is split into small modules in `tools/crash-reports-server/`:
 - `config.py` — environment and `.env.server` configuration parsing.
 - `schema.py` — constants, report validation, log analysis, triage/notes/message validation.
 - `store.py` — SQLite schema, migrations, report/message/quota store and rate limiters.
+- `symbols.py` — private symbol lookup and optional frame symbolization for admin/agent views.
 - `github_auth.py` — GitHub OAuth token exchange and organization membership verification.
 - `notifications.py` — Discord new-report webhook embed builder.
 - `app.py` — shared application state, game title loading, privacy HTML and security headers.
@@ -434,17 +437,19 @@ unprivileged `eglantine-reports` user, reads `/etc/eglantine-reports.env`, and c
 Pushes to `nx2` or `nx2-experimental` that touch `tools/crash-reports-server/**` or
 `.github/workflows/crash-reports-server.yml` run the server tests and deploy
 all allowlisted server Python modules (`server.py`, `admin_*.py`, `app.py`, `config.py`,
-`github_auth.py`, `notifications.py`, `schema.py`, `store.py`, `upload_handler.py`),
-`privacy.html` and `game_titles.json` to `vpn.bekaert.fr` through
+`github_auth.py`, `notifications.py`, `schema.py`, `store.py`, `symbols.py`,
+`upload_handler.py`), `privacy.html` and `game_titles.json` to `vpn.bekaert.fr` through
 `.github/workflows/crash-reports-server.yml`. The deploy key belongs to the dedicated
 `reports-deploy` account (locked password, no extra groups), whose `authorized_keys` restricts
 the key to `sudo -n /usr/local/sbin/deploy-eglantine-reports` with no port forwarding, agent or
 PTY. `tools/crash-reports-server/deploy-eglantine-reports.py` must be installed on the host as
 `/usr/local/sbin/deploy-eglantine-reports` (root-owned), with
 `/etc/sudoers.d/eglantine-reports-deploy` granting only `reports-deploy` passwordless execution
-of that exact command. The helper accepts a tar stream containing only those allowlisted files, installs them,
-restarts `eglantine-reports`, checks `/healthz`, and restores the previous files if the service
-does not come back. The workflow uses the repository secrets
+of that exact command. The helper accepts a tar stream containing only those allowlisted files,
+installs them, restarts `eglantine-reports`, checks `/healthz`, and restores the previous files
+if the service does not come back. Reinstall the helper on the host whenever its `FILES`
+allowlist changes; the root-owned host copy rejects new entries until it is updated. The workflow
+uses the repository secrets
 `CRASH_REPORTS_DEPLOY_SSH_KEY`, `CRASH_REPORTS_DEPLOY_KNOWN_HOSTS` and
 `CRASH_REPORTS_DISCORD_WEBHOOK`; success or failure is posted to the Discord status webhook.
 

@@ -3,7 +3,7 @@
 
 # Eglantine crash report server
 
-The opt-in crash reporter in Eglantine sends anonymous reports to
+The opt-in crash reporter in Eglantine sends reports to
 `https://reports.eglantine-emu.org`. This directory contains the small Python
 standard-library server, its SQLite store, the privacy notice, and tests.
 
@@ -29,9 +29,10 @@ standard-library server, its SQLite store, the privacy notice, and tests.
 - `game_titles.json` — program ID to game title mapping loaded by the server and admin UI.
 - `test_server.py` — unit tests covering validation, upload, access, deletion, rate limiting,
   retention cleanup, GitHub organization auth, agent API, admin auth, triage, internal notes,
-  sender messages, CSRF/origin checks and client/server setting allowlist parity.
+  sender messages, symbolization, CSRF/origin checks and client/server setting allowlist parity.
 - `eglantine-reports.service` — systemd unit for `/opt/eglantine-reports`.
-- `deploy-eglantine-reports.py` — root-side deploy helper installed on the reports host.
+- `deploy-eglantine-reports.py` — root-side deploy helper installed on the reports host; reinstall
+  it after changing its `FILES` allowlist.
 - `nginx-reports.conf` — nginx server block for `reports.eglantine-emu.org`.
 
 ## Local run
