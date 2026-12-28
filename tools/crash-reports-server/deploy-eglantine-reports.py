@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 TARGET = Path("/opt/eglantine-reports")
-FILES = {"server.py": 0o644, "privacy.html": 0o644, "game_titles.json": 0o644}
+FILES = {"server.py": 0o644, "privacy.html": 0o644}
 SERVICE = "eglantine-reports"
 HEALTH_URL = "http://127.0.0.1:8770/healthz"
 
@@ -75,11 +75,16 @@ def restart_with_health_check():
 
 def restore(backup):
     for name, mode in FILES.items():
+        target = TARGET / name
+        saved = backup / name
+        if not saved.exists():
+            target.unlink(missing_ok=True)
+            continue
         temporary = TARGET / f".{name}.restore"
-        shutil.copy2(backup / name, temporary)
+        shutil.copy2(saved, temporary)
         os.chown(temporary, 0, 0)
         os.chmod(temporary, mode)
-        os.replace(temporary, TARGET / name)
+        os.replace(temporary, target)
     subprocess.run(["systemctl", "restart", SERVICE], check=False)
 
 
@@ -89,7 +94,9 @@ def main():
     try:
         read_archive(stage)
         for name in FILES:
-            shutil.copy2(TARGET / name, backup / name)
+            source = TARGET / name
+            if source.exists():
+                shutil.copy2(source, backup / name)
         for name, mode in FILES.items():
             temporary = TARGET / f".{name}.new"
             shutil.copyfile(stage / name, temporary)
