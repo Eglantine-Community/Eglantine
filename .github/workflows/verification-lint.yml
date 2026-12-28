@@ -45,6 +45,7 @@ jobs:
           python3 -I tools/nx2/test_debug_mcp.py
           python3 -I tools/nx2/test_prove_fix.py
           python3 -I tools/nx2/test_frame_compare.py
+          python3 -I tools/nx2/test_flame.py
           python3 -I tools/nx2/test_benchmark.py
           python3 -I tools/nx2/test_benchmark_step.py
           python3 -I tools/nx2/test_benchmark_screens.py
