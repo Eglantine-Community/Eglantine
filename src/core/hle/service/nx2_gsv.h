@@ -1910,25 +1910,60 @@ private:
 
 class INx2CameraSession final : public ServiceFramework<INx2CameraSession> {
 public:
-    explicit INx2CameraSession(Core::System& system_) : ServiceFramework{system_, "nx2:camera"} {
-        RegisterHandlersTipc({
-            {3, &INx2CameraSession::Stub, "Unknown3 (camera name \"Default\")"},
-            {21, &INx2CameraSession::Stub, "Unknown21 (camera name \"Default\")"},
-            {29, &INx2CameraSession::Stub, "Unknown29 (u32 0x180, polled every frame)"},
-        });
+    explicit INx2CameraSession(Core::System& system_)
+        : ServiceFramework{system_, "nx2:camera"}, m_context{system_, "nx2:camera"} {
+        static const FunctionInfo functions[] = {
+            {3, &INx2CameraSession::OpenCamera, "Unknown3 (camera name \"Default\")"},
+            {12, &INx2CameraSession::GetEvent, "Unknown12 (returns an event)"},
+            {18, &INx2CameraSession::GetEvent, "Unknown18 (returns an event)"},
+            {19, &INx2CameraSession::GetEvent, "Unknown19 (returns an event)"},
+            {21, &INx2CameraSession::GetEvent, "Unknown21 (returns an event)"},
+            {25, &INx2CameraSession::Accept, "Unknown25"},
+            {29, &INx2CameraSession::Accept, "Unknown29 (sent every frame)"},
+        };
+        RegisterHandlers(functions);
+    }
+
+    ~INx2CameraSession() override {
+        for (const auto& [command, event] : m_events) {
+            m_context.CloseEvent(event);
+        }
     }
 
 private:
-    void Stub(HLERequestContext& ctx) {
-        const u32 command = ctx.GetCommand();
+    void LogOnce(u32 command, std::string_view reply) {
         if (m_logged.insert(command).second) {
-            LOG_WARNING(Service, "(STUBBED) nx2:camera TIPC {} [2]={:#x} [3]={:#x}, returning success",
-                        command, ctx.CommandBuffer()[2], ctx.CommandBuffer()[3]);
+            LOG_WARNING(Service, "(STUBBED) nx2:camera {}, returning {}", command, reply);
         }
+    }
+
+    void OpenCamera(HLERequestContext& ctx) {
+        LogOnce(ctx.GetCommand(), "id 0");
+        IPC::ResponseBuilder rb{ctx, 4};
+        rb.Push(ResultSuccess);
+        rb.Push<u64>(0);
+    }
+
+    void Accept(HLERequestContext& ctx) {
+        LogOnce(ctx.GetCommand(), "success");
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
     }
 
+    void GetEvent(HLERequestContext& ctx) {
+        const u32 command = ctx.GetCommand();
+        LogOnce(command, "an event");
+        auto*& event = m_events[command];
+        if (event == nullptr) {
+            event = m_context.CreateEvent(fmt::format("nx2:camera:Event{}", command));
+        }
+        IPC::ResponseBuilder rb{ctx, 2, 1};
+        rb.Push(ResultSuccess);
+        rb.PushCopyObjects(ctx, event->GetReadableEvent());
+    }
+
+    KernelHelpers::ServiceContext m_context;
+    std::map<u32, Kernel::KEvent*> m_events;
     std::set<u32> m_logged;
 };
 
