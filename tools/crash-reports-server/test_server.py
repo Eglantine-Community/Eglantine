@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import base64
+import datetime as dt
 import http.client
 import http.server
 import json
@@ -594,6 +595,211 @@ class ServerTest(unittest.TestCase):
         html_page = page.decode("utf-8")
         for expected in ("sort=criticals", "sort=nvn", "NVN log", ">2</span>"):
             self.assertIn(expected, html_page)
+
+    def test_agent_api_granularity_and_sidebar(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        base = 1_767_225_600
+        crash = sample_report()
+        crash["build"] = {"tag": "v1.2.0", "commit": "b" * 40, "channel": "daily"}
+        crash["platform"] = {"os": "windows", "os_version": "Windows 11", "arch": "x86_64"}
+        crash["hardware"]["gpu"] = "AMD Radeon RX 6800"
+        crash["hardware"]["memory_gib"] = 32
+        crash["state"] = "running"
+        crash["game"] = {"program_id": "0100000000010000", "version": "1.0.0"}
+        crash["log"] = "\n".join(
+            [
+                "[1.000000] Core <Info> a.cpp:1:fn: start [nvn]",
+                "[2.000000] Core <Error> a.cpp:2:fn: first error",
+                "[3.000000] Core <Error> a.cpp:3:fn: second error",
+                "[4.000000] Core <Critical> a.cpp:4:fn: fatal",
+                "[5.000000] Core <Warning> a.cpp:5:fn: warning",
+            ]
+        )
+        crash_id, _ = self.app.store.add(crash, now=base)
+        manual = sample_report("freeze")
+        manual["kind"] = "manual"
+        manual["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+        manual["build"] = {"tag": "v1.1.0", "commit": "c" * 40, "channel": "stable"}
+        manual["platform"] = {"os": "linux", "os_version": "Ubuntu 24.04", "arch": "arm64"}
+        manual["hardware"]["gpu"] = "NVIDIA GeForce RTX 3070"
+        manual["hardware"]["memory_gib"] = 16
+        manual["state"] = "menu"
+        manual["game"] = {"program_id": "0100000000020000", "version": "2.0.0"}
+        manual["description"] = "visual bug"
+        manual["attachments"] = [
+            {
+                "name": "screenshot.png",
+                "kind": "screenshot",
+                "mime": "image/png",
+                "data_base64": base64.b64encode(b"fake png bytes").decode(),
+            }
+        ]
+        manual["log"] = "[1.000000] Core <Warning> b.cpp:1:fn: warn [nvn]\n"
+        manual_id, _ = self.app.store.add(manual, now=base + 3600)
+        freeze = sample_report("freeze")
+        freeze["build"] = {"tag": "v1.1.0", "commit": "d" * 40, "channel": "stable"}
+        freeze["platform"] = {"os": "linux", "os_version": "Fedora 41", "arch": "x86_64"}
+        freeze["hardware"]["gpu"] = "Intel Arc A770"
+        freeze["hardware"]["memory_gib"] = 16
+        freeze["state"] = "loading"
+        freeze["game"] = None
+        freeze_id, _ = self.app.store.add(freeze, now=base + 7200)
+
+        status, body = self.request("GET", "/api/capabilities", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        capabilities = json.loads(body)
+        self.assertIn("min_errors", capabilities["min_filters"])
+        self.assertIn("log_errors", capabilities["summary_fields"])
+        self.assertIn("newest", capabilities["log_sorts"])
+
+        def listing(query):
+            status, body = self.request(
+                "GET", "/api/reports?" + query, headers=auth, admin=True
+            )
+            self.assertEqual(status, 200, body)
+            return json.loads(body)
+
+        self.assertEqual(
+            [item["id"] for item in listing("arch=arm64")["reports"]], [manual_id]
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("build=v1.2.0")["reports"]], [crash_id]
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("channel=daily")["reports"]], [crash_id]
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("state=loading")["reports"]], [freeze_id]
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("program_id=0100000000020000")["reports"]],
+            [manual_id],
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("min_errors=1")["reports"]], [crash_id]
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("max_errors=0")["reports"]],
+            [freeze_id, manual_id],
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("has_log=1")["reports"]],
+            [manual_id, crash_id],
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("has_images=1")["reports"]], [manual_id]
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("min_memory=24")["reports"]], [crash_id]
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("max_memory=16")["reports"]],
+            [freeze_id, manual_id],
+        )
+        since = dt.datetime.fromtimestamp(base + 1800, tz=dt.UTC).isoformat()
+        until = dt.datetime.fromtimestamp(base + 3600, tz=dt.UTC).isoformat()
+        self.assertEqual(
+            [item["id"] for item in listing("since=" + urllib.parse.quote(since))["reports"]],
+            [freeze_id, manual_id],
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("until=" + urllib.parse.quote(until))["reports"]],
+            [crash_id],
+        )
+        self.assertEqual(
+            [item["id"] for item in listing("sort=memory&dir=desc")["reports"]],
+            [crash_id, freeze_id, manual_id],
+        )
+        fields = listing("fields=id,os,log_errors")
+        self.assertEqual(fields["fields"], ["id", "os", "log_errors"])
+        self.assertEqual(set(fields["reports"][0].keys()), {"id", "os", "log_errors"})
+        status, body = self.request(
+            "GET", "/api/reports?fields=bogus", headers=auth, admin=True
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"]["code"], "invalid_request")
+
+        status, body = self.request(
+            "GET", f"/api/reports/{crash_id}?include_log=0", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = json.loads(body)
+        self.assertNotIn("log", detail["report"])
+        self.assertEqual(detail["log_metrics"]["errors"], 2)
+        self.assertEqual(detail["log_metrics"]["criticals"], 1)
+        status, body = self.request(
+            "GET", f"/api/reports/{manual_id}?include_attachments=0",
+            headers=auth, admin=True,
+        )
+        self.assertEqual(status, 200)
+        attachment = json.loads(body)["report"]["attachments"][0]
+        self.assertNotIn("data_base64", attachment)
+        self.assertEqual(attachment["bytes"], len(b"fake png bytes"))
+        status, body = self.request(
+            "GET",
+            f"/api/reports/{crash_id}?log_type=error&log_sort=newest",
+            headers=auth,
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        detail = json.loads(body)
+        filtered_log = detail["report"]["log"]
+        self.assertIn("second error", filtered_log)
+        self.assertIn("first error", filtered_log)
+        self.assertLess(filtered_log.index("second error"), filtered_log.index("first error"))
+        self.assertNotIn("fatal", filtered_log)
+        self.assertEqual(detail["log_view"]["matched_lines"], 2)
+        status, body = self.request(
+            "GET",
+            f"/api/reports/{crash_id}/log?log_type=nvn&log_sort=type&limit=1&offset=0",
+            headers=auth,
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        log_page = json.loads(body)
+        self.assertEqual(log_page["total_lines"], 5)
+        self.assertEqual(log_page["matched_lines"], 1)
+        self.assertEqual(log_page["returned_lines"], 1)
+        self.assertEqual(log_page["lines"][0]["number"], 1)
+        self.assertTrue(log_page["lines"][0]["nvn"])
+
+        status, page = self.request("GET", "/", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        html_page = page.decode("utf-8")
+        self.assertIn('class="sidebar"', html_page)
+        self.assertIn('class="side-button active" href="/"', html_page)
+        self.assertIn('href="/agent"', html_page)
+        self.assertIn('href="/status"', html_page)
+        self.assertIn('href="/?kind=crash"', html_page)
+        self.assertIn('href="/?min_errors=1"', html_page)
+        status, page = self.request("GET", "/?kind=crash", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        self.assertIn('class="side-button active" href="/?kind=crash"', page.decode())
+        status, page = self.request("GET", "/agent", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        agent_page = page.decode("utf-8")
+        self.assertIn("Agent API", agent_page)
+        self.assertIn("capabilities", agent_page)
+        self.assertIn("include_log", agent_page)
+        self.assertIn("min_errors", agent_page)
+        self.assertIn('class="side-button active" href="/agent"', agent_page)
+        status, page = self.request("GET", "/status", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        status_page = page.decode("utf-8")
+        self.assertIn("Stored reports", status_page)
+        self.assertIn("Report webhook", status_page)
+        self.assertIn('class="side-button active" href="/status"', status_page)
+        status, page = self.request(
+            "GET", f"/report/{crash_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        self.assertIn('class="sidebar"', page.decode("utf-8"))
+        status, page = self.request(
+            "GET", f"/delete/{crash_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        self.assertIn('class="sidebar"', page.decode("utf-8"))
 
     def test_legacy_store_backfills_log_metrics(self):
         with tempfile.TemporaryDirectory() as directory:

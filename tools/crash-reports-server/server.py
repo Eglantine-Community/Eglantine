@@ -100,15 +100,72 @@ LOG_LEVEL_RE = re.compile(
 )
 MEMORY_SIZES = frozenset({2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512})
 REPORT_KINDS = ("crash", "freeze", "manual", "device_lost", "out_of_memory", "launch_failed")
+REPORT_SUMMARY_FIELDS = (
+    "id", "received_at", "kind", "build_tag", "program_id", "outcome", "description",
+    "attachment_count", "size_bytes", "os", "os_version", "arch", "gpu", "gpu_driver",
+    "gpu_api", "cpu", "memory_gib", "state", "build_channel", "log_bytes", "log_warnings",
+    "log_errors", "log_criticals", "log_nvn_lines",
+)
+REPORT_STRING_FILTERS = {
+    "kind": "kind",
+    "os": "os",
+    "os_version": "os_version",
+    "arch": "arch",
+    "gpu": "gpu",
+    "gpu_driver": "gpu_driver",
+    "gpu_api": "gpu_api",
+    "cpu": "cpu",
+    "state": "state",
+    "build": "build_tag",
+    "channel": "build_channel",
+    "program_id": "program_id",
+    "outcome": "outcome",
+    "id": "id",
+}
+REPORT_MIN_FILTERS = {
+    "min_images": "attachment_count",
+    "min_errors": "log_errors",
+    "min_criticals": "log_criticals",
+    "min_warnings": "log_warnings",
+    "min_nvn": "log_nvn_lines",
+    "min_log_bytes": "log_bytes",
+    "min_size": "size_bytes",
+    "min_memory": "memory_gib",
+}
+REPORT_MAX_FILTERS = {
+    "max_images": "attachment_count",
+    "max_errors": "log_errors",
+    "max_criticals": "log_criticals",
+    "max_warnings": "log_warnings",
+    "max_nvn": "log_nvn_lines",
+    "max_log_bytes": "log_bytes",
+    "max_size": "size_bytes",
+    "max_memory": "memory_gib",
+}
+REPORT_BOOL_FILTERS = {
+    "has_log": "log_bytes",
+    "has_images": "attachment_count",
+    "has_warnings": "log_warnings",
+    "has_errors": "log_errors",
+    "has_criticals": "log_criticals",
+    "has_nvn": "log_nvn_lines",
+}
 REPORT_SORT_FIELDS = {
     "id": "id",
     "received": "received_at",
     "kind": "kind",
     "build": "build_tag",
+    "channel": "build_channel",
     "os": "os",
+    "os_version": "os_version",
+    "arch": "arch",
     "gpu": "gpu",
+    "gpu_driver": "gpu_driver",
+    "gpu_api": "gpu_api",
     "cpu": "cpu",
+    "memory": "memory_gib",
     "game": "program_id",
+    "state": "state",
     "description": "description",
     "images": "attachment_count",
     "warnings": "log_warnings",
@@ -116,7 +173,16 @@ REPORT_SORT_FIELDS = {
     "criticals": "log_criticals",
     "nvn": "log_nvn_lines",
     "log": "log_bytes",
+    "size": "size_bytes",
     "outcome": "outcome",
+}
+LOG_TYPES = ("all", "warning", "error", "critical", "nvn")
+LOG_SORTS = {
+    "time": "time",
+    "oldest": "time",
+    "newest": "newest",
+    "latest": "newest",
+    "type": "type",
 }
 
 FAILURE_CODES = {
@@ -465,6 +531,88 @@ def analyze_log(log):
             counts["criticals"] += 1
             findings.append((number, level, line))
     return counts, findings, lines
+
+
+def normalize_log_options(query):
+    log_type = query.get("log_type", ["all"])[0].strip().lower()
+    if log_type not in LOG_TYPES:
+        log_type = "all"
+    raw_sort = query.get("log_sort", ["time"])[0].strip().lower()
+    return log_type, LOG_SORTS.get(raw_sort, "time")
+
+
+def select_log_lines(log_lines, log_type, log_sort):
+    entries = []
+    for number, line in enumerate(log_lines, 1):
+        level = log_line_level(line)
+        is_nvn = "nvn" in line.casefold()
+        if log_type == "warning" and level != "Warning":
+            continue
+        if log_type == "error" and level != "Error":
+            continue
+        if log_type == "critical" and level != "Critical":
+            continue
+        if log_type == "nvn" and not is_nvn:
+            continue
+        entries.append((number, line, level))
+    if log_sort == "newest":
+        entries.reverse()
+    elif log_sort == "type":
+        order = {"Critical": 0, "Error": 1, "Warning": 2, "Info": 3, "Debug": 4,
+                 "Trace": 5}
+        entries.sort(key=lambda entry: order.get(entry[2], 6))
+    return entries
+
+
+def query_optional_bool(query, name):
+    raw = query.get(name, [""])[0].strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def parse_time_bound(raw, end_of_day=False):
+    raw = raw.strip()
+    if not raw:
+        return None
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            day = dt.date.fromisoformat(raw)
+            moment = dt.datetime(day.year, day.month, day.day, tzinfo=dt.UTC)
+            if end_of_day:
+                moment += dt.timedelta(days=1)
+            return moment.timestamp()
+        text = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+        moment = dt.datetime.fromisoformat(text)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=dt.UTC)
+        return moment.timestamp()
+    except ValueError:
+        return None
+
+
+def attachment_metadata(attachment):
+    metadata = {key: value for key, value in attachment.items() if key != "data_base64"}
+    data = attachment.get("data_base64")
+    if isinstance(data, str):
+        try:
+            metadata["bytes"] = len(base64.b64decode(data, validate=True))
+        except Exception:
+            metadata["bytes"] = 0
+    return metadata
+
+
+def log_metrics(counts, total_lines):
+    return {
+        "bytes": counts["bytes"],
+        "total_lines": total_lines,
+        "warnings": counts["warnings"],
+        "errors": counts["errors"],
+        "criticals": counts["criticals"],
+        "nvn_lines": counts["nvn_lines"],
+    }
 
 
 def report_notification(report_id, report, report_url):
@@ -1502,18 +1650,48 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
 
     def report_summaries(self, query):
         q = query.get("q", [""])[0].strip().casefold()
-        kind = query.get("kind", [""])[0].strip()
-        os_filter = query.get("os", [""])[0].strip().casefold()
-        gpu_filter = query.get("gpu", [""])[0].strip().casefold()
         sort = query.get("sort", ["received"])[0].strip()
         if sort not in REPORT_SORT_FIELDS:
             sort = "received"
         direction = query.get("dir", [""])[0].strip().lower()
         if direction not in ("asc", "desc"):
             direction = "desc" if sort == "received" else "asc"
+        string_filters = {}
+        for query_name, field in REPORT_STRING_FILTERS.items():
+            value = query.get(query_name, [""])[0].strip().casefold()
+            if value:
+                string_filters[field] = value
+        min_filters = {}
+        for query_name, field in REPORT_MIN_FILTERS.items():
+            raw = query.get(query_name, [""])[0].strip()
+            if raw:
+                try:
+                    min_filters[field] = int(raw)
+                except ValueError:
+                    pass
+        max_filters = {}
+        for query_name, field in REPORT_MAX_FILTERS.items():
+            raw = query.get(query_name, [""])[0].strip()
+            if raw:
+                try:
+                    max_filters[field] = int(raw)
+                except ValueError:
+                    pass
+        bool_filters = {}
+        for query_name, field in REPORT_BOOL_FILTERS.items():
+            flag = query_optional_bool(query, query_name)
+            if flag is not None:
+                bool_filters[field] = flag
+        since = parse_time_bound(query.get("since", [""])[0])
+        until = parse_time_bound(query.get("until", [""])[0], end_of_day=True)
         rows = self.app.store.list_reports()
         items = []
         for row in rows:
+            received_ts = row[1]
+            if since is not None and received_ts < since:
+                continue
+            if until is not None and received_ts >= until:
+                continue
             summary = {
                 "id": row[0],
                 "received_at": dt.datetime.fromtimestamp(row[1], tz=dt.UTC).isoformat(),
@@ -1540,11 +1718,25 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 "log_criticals": row[22] or 0,
                 "log_nvn_lines": row[23] or 0,
             }
-            if kind and summary["kind"] != kind:
+            if any(
+                summary[field].casefold() != expected
+                for field, expected in string_filters.items()
+            ):
                 continue
-            if os_filter and summary["os"].casefold() != os_filter:
+            if any(
+                (summary[field] is None or summary[field] < minimum)
+                for field, minimum in min_filters.items()
+            ):
                 continue
-            if gpu_filter and summary["gpu"].casefold() != gpu_filter:
+            if any(
+                summary[field] is not None and summary[field] > maximum
+                for field, maximum in max_filters.items()
+            ):
+                continue
+            if any(
+                bool(summary[field]) != wanted
+                for field, wanted in bool_filters.items()
+            ):
                 continue
             if q:
                 haystack = " ".join(
@@ -1579,7 +1771,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 return str(value)
         return moment.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
-    def page_shell(self, title, content):
+    def page_shell(self, title, content, active=""):
         login = self.identity.get("login", "")
         via = self.identity.get("via", "")
         account = ""
@@ -1588,6 +1780,35 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 f'<span class="account">Signed in as {html.escape(login)} · '
                 f'<a href="{html.escape(self.admin_url("/auth/logout"))}">Sign out</a></span>'
             )
+        nav_items = [
+            ("reports", "Reports", self.admin_url("/")),
+            ("status", "Status", self.admin_url("/status")),
+            ("agent", "Agent API", self.admin_url("/agent")),
+        ]
+        view_items = [
+            ("view-crash", "Crashes", self.admin_url("/?kind=crash")),
+            ("view-freeze", "Freezes", self.admin_url("/?kind=freeze")),
+            ("view-manual", "Bug reports", self.admin_url("/?kind=manual")),
+            ("view-errors", "With errors", self.admin_url("/?min_errors=1")),
+            ("view-critical", "With critical", self.admin_url("/?min_criticals=1")),
+            ("view-nvn", "With NVN log", self.admin_url("/?min_nvn=1")),
+        ]
+
+        def side_button(key, label, url):
+            css = "side-button active" if active == key else "side-button"
+            return (
+                f'<a class="{css}" href="{html.escape(url)}">{html.escape(label)}</a>'
+            )
+
+        sidebar = (
+            '<nav class="sidebar" aria-label="Admin pages">'
+            + "".join(side_button(key, label, url) for key, label, url in nav_items)
+            + '<div class="sidebar-title">Report views</div>'
+            + "".join(side_button(key, label, url) for key, label, url in view_items)
+            + '<div class="sidebar-title">Links</div>'
+            + side_button("privacy", "Privacy notice", self.config.public_url + "/privacy")
+            + "</nav>"
+        )
         return (
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -1598,6 +1819,21 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "main{max-width:96rem;margin:0 auto;padding:1.25rem 1.5rem 3rem;}"
             "header{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;"
             "flex-wrap:wrap;margin-bottom:1rem;}"
+            ".layout{display:grid;grid-template-columns:12.5rem minmax(0,1fr);gap:1.5rem;"
+            "align-items:start;}"
+            ".sidebar{position:sticky;top:1rem;display:flex;flex-direction:column;gap:.3rem;"
+            "background:#fff;border:1px solid #e0e1e8;border-radius:10px;padding:.55rem;"
+            "box-shadow:0 1px 2px rgba(0,0,0,.04);}"
+            ".sidebar-title{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;"
+            "color:#777;padding:.55rem .5rem .15rem;}"
+            ".side-button{display:block;padding:.42rem .55rem;border-radius:6px;color:#1b1b1f;"
+            "font-size:.88rem;font-weight:600;}"
+            ".side-button:hover{text-decoration:none;background:#f3f4f7;}"
+            ".side-button.active{background:#9f2d5a;color:#fff;}"
+            ".page{min-width:0;}"
+            "@media(max-width:52rem){.layout{grid-template-columns:1fr;}.sidebar{position:static;"
+            "flex-direction:row;flex-wrap:wrap;align-items:center;}"
+            ".sidebar-title{width:100%;padding:.25rem .4rem 0;}}"
             "h1{font-size:1.4rem;margin:0;letter-spacing:-.01em;}"
             "h2{font-size:1.05rem;margin:1.5rem 0 .55rem;}"
             "a{color:#9f2d5a;text-decoration:none;}a:hover{text-decoration:underline;}"
@@ -1674,7 +1910,9 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "background:#222;}"
             "figcaption{font-size:.85rem;margin-top:.4rem;color:#555;}"
             "</style></head><body><main><header><h1>"
-            f"{html.escape(title)}</h1>{account}</header>{content}</main></body></html>"
+            f"{html.escape(title)}</h1>{account}</header>"
+            f'<div class="layout">{sidebar}<div class="page">{content}</div></div>'
+            "</main></body></html>"
         )
 
     def handle_index(self, query):
@@ -1682,15 +1920,26 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         q = query.get("q", [""])[0]
         kind = query.get("kind", [""])[0]
         os_filter = query.get("os", [""])[0]
-        gpu_filter = query.get("gpu", [""])[0]
         sort = query.get("sort", ["received"])[0]
         if sort not in REPORT_SORT_FIELDS:
             sort = "received"
         direction = query.get("dir", [""])[0].strip().lower()
         if direction not in ("asc", "desc"):
             direction = "desc" if sort == "received" else "asc"
+        active = "reports"
+        if kind in REPORT_KINDS:
+            active = "view-" + kind
+        elif query.get("min_errors", [""])[0].strip() in ("1", "true", "yes"):
+            active = "view-errors"
+        elif query.get("min_criticals", [""])[0].strip() in ("1", "true", "yes"):
+            active = "view-critical"
+        elif query.get("min_nvn", [""])[0].strip() in ("1", "true", "yes"):
+            active = "view-nvn"
         base = {}
-        for key, value in (("q", q), ("kind", kind), ("os", os_filter), ("gpu", gpu_filter)):
+        for key, values in query.items():
+            if key in ("sort", "dir"):
+                continue
+            value = values[0].strip() if values else ""
             if value:
                 base[key] = value
 
@@ -1780,6 +2029,12 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             f'<input type="hidden" name="sort" value="{html.escape(sort)}">'
             f'<input type="hidden" name="dir" value="{html.escape(direction)}">'
         )
+        extra_hidden = "".join(
+            f'<input type="hidden" name="{html.escape(key)}" '
+            f'value="{html.escape(value)}">'
+            for key, value in base.items()
+            if key not in ("q", "kind", "os")
+        )
         reset = (
             f'<a href="{html.escape(self.admin_url("/"))}">Clear filters</a>' if base else ""
         )
@@ -1808,6 +2063,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             'placeholder="Search ID, OS, GPU, game, description...">'
             + select("kind", "Kind", kind, kind_options)
             + select("os", "OS", os_filter, os_options)
+            + extra_hidden
             + hidden_sort
             + '<button type="submit">Apply</button></form>'
             + reset
@@ -1820,7 +2076,92 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             + "".join(rows)
             + "</tbody></table></div>"
         )
-        self.send_html(200, self.page_shell("Eglantine crash reports", content))
+        self.send_html(200, self.page_shell("Eglantine crash reports", content, active))
+
+    def handle_status_page(self):
+        accepting, reason = self.app.accepting()
+        total = self.app.store.count()
+        facts = [
+            ("Stored reports", str(total)),
+            ("Retention", f"{self.config.retention_days} days"),
+            ("Accepting reports", "yes" if accepting else f"no ({reason})"),
+            ("Report webhook", "configured" if self.config.discord_webhook else "disabled"),
+            ("GitHub login", "configured" if self.config.github_enabled else "disabled"),
+            ("Public URL", self.config.public_url),
+            ("Admin path", self.config.admin_path or "/"),
+        ]
+        fact_html = "".join(
+            f'<div class="fact"><span class="label">{html.escape(label)}</span>'
+            f'<span class="value">{html.escape(value)}</span></div>'
+            for label, value in facts
+        )
+        content = (
+            "<h2>Status</h2>"
+            f'<div class="card facts">{fact_html}</div>'
+            f'<p><a href="{html.escape(self.config.public_url)}/v1/status">Public /v1/status JSON</a></p>'
+        )
+        self.send_html(200, self.page_shell("Status", content, "status"))
+
+    def handle_agent_page(self):
+        base = f"{self.config.public_url}{self.config.admin_path}/api"
+        string_filters = ", ".join(f"<code>{html.escape(name)}</code>" for name in REPORT_STRING_FILTERS)
+        min_filters = ", ".join(f"<code>{html.escape(name)}</code>" for name in REPORT_MIN_FILTERS)
+        max_filters = ", ".join(f"<code>{html.escape(name)}</code>" for name in REPORT_MAX_FILTERS)
+        bool_filters = ", ".join(f"<code>{html.escape(name)}</code>" for name in REPORT_BOOL_FILTERS)
+        sort_fields = ", ".join(f"<code>{html.escape(name)}</code>" for name in REPORT_SORT_FIELDS)
+        summary_fields = ", ".join(f"<code>{html.escape(name)}</code>" for name in REPORT_SUMMARY_FIELDS)
+        kinds = ", ".join(f"<code>{html.escape(name)}</code>" for name in REPORT_KINDS)
+        log_types = ", ".join(f"<code>{html.escape(name)}</code>" for name in LOG_TYPES)
+        log_sorts = ", ".join(
+            f"<code>{html.escape(name)}</code>" for name in ("time", "newest", "type")
+        )
+        content = (
+            "<h2>Agent API</h2>"
+            f"<p>Base URL: <code>{html.escape(base)}</code>. Authenticate with "
+            "<code>Authorization: Bearer &lt;github-token&gt;</code>. Agents use the same JSON "
+            "API as maintainers; every endpoint is read-only except delete.</p>"
+            "<h3>Endpoints</h3>"
+            '<div class="table-wrap"><table><thead><tr>'
+            "<th>Method</th><th>Path</th><th>Purpose</th></tr></thead><tbody>"
+            "<tr><td><code>GET</code></td><td><code>/api/me</code></td>"
+            "<td>Authenticated login and organizations.</td></tr>"
+            "<tr><td><code>GET</code></td><td><code>/api/capabilities</code></td>"
+            "<td>Available filters, sort keys, summary fields, log modes and kinds.</td></tr>"
+            "<tr><td><code>GET</code></td><td><code>/api/reports</code></td>"
+            "<td>List summaries with filters, sorting, field selection and pagination.</td></tr>"
+            "<tr><td><code>GET</code></td><td><code>/api/reports/&lt;id&gt;</code></td>"
+            "<td>Full report; supports <code>include_log</code>, "
+            "<code>include_attachments</code>, <code>log_type</code> and <code>log_sort</code>.</td></tr>"
+            "<tr><td><code>GET</code></td><td><code>/api/reports/&lt;id&gt;/log</code></td>"
+            "<td>Log lines with severity, line numbers, counts, filtering, sorting and "
+            "<code>limit</code>/<code>offset</code>.</td></tr>"
+            "<tr><td><code>GET</code></td><td><code>/api/reports/&lt;id&gt;/attachments/&lt;n&gt;</code></td>"
+            "<td>Raw PNG/JPEG attachment bytes.</td></tr>"
+            "<tr><td><code>DELETE</code></td><td><code>/api/reports/&lt;id&gt;</code></td>"
+            "<td>Delete a report and its attachments.</td></tr>"
+            "</tbody></table></div>"
+            "<h3>List filters</h3>"
+            f"<p><code>q</code> (free-text search); kinds: {kinds}.</p>"
+            f"<p>String filters: {string_filters}. Date filters: <code>since</code>, "
+            "<code>until</code> (ISO date or timestamp; <code>until</code> is exclusive, a "
+            "date-only value covers that whole UTC day).</p>"
+            f"<p>Minimum counts: {min_filters}. Maximum counts: {max_filters}.</p>"
+            f"<p>Boolean filters (<code>1</code>/<code>0</code>): {bool_filters}.</p>"
+            f"<p>Sort keys: {sort_fields}; <code>dir=asc|desc</code>; "
+            "<code>limit</code> (1-500, default 100); <code>offset</code>.</p>"
+            f"<p><code>fields</code>: comma-separated subset of {summary_fields}.</p>"
+            "<h3>Detail and log options</h3>"
+            "<p><code>include_log=0</code> omits the log text; "
+            "<code>include_attachments=0</code> replaces base64 image data with metadata "
+            "including decoded <code>bytes</code>.</p>"
+            f"<p>Log types: {log_types}. Log sorts: {log_sorts} "
+            "(aliases <code>oldest</code> and <code>latest</code> are accepted).</p>"
+            "<h3>Example</h3>"
+            "<pre>curl -H \"Authorization: Bearer $GITHUB_TOKEN\" \\\n"
+            f"  '{html.escape(base)}/reports?kind=crash&amp;os=windows&amp;min_errors=1"
+            "&amp;fields=id,received_at,os,gpu,log_errors,log_criticals&amp;sort=errors&amp;dir=desc'</pre>"
+        )
+        self.send_html(200, self.page_shell("Agent API", content, "agent"))
 
     def handle_delete_confirm(self, report_id):
         row = self.app.store.get(report_id)
@@ -1845,7 +2186,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             f'<a class="button" href="{html.escape(report_link)}">Cancel</a>'
             "</form></div>"
         )
-        self.send_html(200, self.page_shell("Delete report " + report_id, content))
+        self.send_html(200, self.page_shell("Delete report " + report_id, content, "reports"))
 
     def handle_detail(self, report_id, query=None):
         query = query or {}
@@ -1946,12 +2287,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         log_html = ""
         if isinstance(log, str) and log:
             counts, findings, log_lines = analyze_log(log)
-            log_type = query.get("log_type", ["all"])[0].strip().lower()
-            if log_type not in ("all", "warning", "error", "critical", "nvn"):
-                log_type = "all"
-            log_sort = query.get("log_sort", ["time"])[0].strip().lower()
-            if log_sort not in ("time", "newest", "type"):
-                log_sort = "time"
+            log_type, log_sort = normalize_log_options(query)
             report_link = self.admin_url("/report/" + urllib.parse.quote(report_id))
 
             def log_url(type_key, sort_key):
@@ -1973,25 +2309,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                     f"{html.escape(label)}{count_html}</a>"
                 )
 
-            entries = []
-            for number, line in enumerate(log_lines, 1):
-                level = log_line_level(line)
-                is_nvn = "nvn" in line.casefold()
-                if log_type == "warning" and level != "Warning":
-                    continue
-                if log_type == "error" and level != "Error":
-                    continue
-                if log_type == "critical" and level != "Critical":
-                    continue
-                if log_type == "nvn" and not is_nvn:
-                    continue
-                entries.append((number, line, level))
-            if log_sort == "newest":
-                entries.reverse()
-            elif log_sort == "type":
-                order = {"Critical": 0, "Error": 1, "Warning": 2, "Info": 3, "Debug": 4,
-                         "Trace": 5}
-                entries.sort(key=lambda entry: order.get(entry[2], 6))
+            entries = select_log_lines(log_lines, log_type, log_sort)
             displayed_numbers = {number for number, line, level in entries}
             rendered_lines = []
             for number, line, level in entries:
@@ -2140,7 +2458,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
         )
-        self.send_html(200, self.page_shell("Report " + report_id, content))
+        self.send_html(200, self.page_shell("Report " + report_id, content, "reports"))
 
     def handle_api_me(self):
         self.send_json(
@@ -2152,8 +2470,42 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             },
         )
 
+    def handle_api_capabilities(self):
+        self.send_json(
+            200,
+            {
+                "summary_fields": list(REPORT_SUMMARY_FIELDS),
+                "string_filters": list(REPORT_STRING_FILTERS),
+                "min_filters": list(REPORT_MIN_FILTERS),
+                "max_filters": list(REPORT_MAX_FILTERS),
+                "bool_filters": list(REPORT_BOOL_FILTERS),
+                "date_filters": ["since", "until"],
+                "sort_fields": list(REPORT_SORT_FIELDS),
+                "default_sort": {"sort": "received", "dir": "desc"},
+                "log_types": list(LOG_TYPES),
+                "log_sorts": ["time", "newest", "type"],
+                "kinds": list(REPORT_KINDS),
+            },
+        )
+
     def handle_api_list(self, query):
         summaries = self.report_summaries(query)
+        fields = None
+        raw_fields = query.get("fields", [""])[0].strip()
+        if raw_fields and raw_fields.lower() != "all":
+            requested = [name.strip() for name in raw_fields.split(",") if name.strip()]
+            if not requested:
+                self.send_error_json(400, "invalid_request", "fields must not be empty")
+                return
+            unknown = [name for name in requested if name not in REPORT_SUMMARY_FIELDS]
+            if unknown:
+                self.send_error_json(
+                    400,
+                    "invalid_request",
+                    "Unknown fields: " + ", ".join(unknown),
+                )
+                return
+            fields = requested
         try:
             limit = int(query.get("limit", ["100"])[0])
         except ValueError:
@@ -2165,26 +2517,103 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         limit = max(1, min(limit, 500))
         offset = max(0, offset)
         page = summaries[offset : offset + limit]
-        self.send_json(
-            200,
-            {"reports": page, "total": len(summaries), "limit": limit, "offset": offset},
-        )
+        if fields is not None:
+            page = [{name: item[name] for name in fields} for item in page]
+        response = {
+            "reports": page,
+            "total": len(summaries),
+            "limit": limit,
+            "offset": offset,
+        }
+        if fields is not None:
+            response["fields"] = fields
+        self.send_json(200, response)
 
-    def handle_api_detail(self, report_id):
+    def handle_api_detail(self, report_id, query):
         row = self.app.store.get(report_id)
         if row is None:
             self.send_error_json(404, "not_found", "Report not found.")
             return
+        report = dict(row["body"])
+        log = report.get("log")
+        counts, _, log_lines = analyze_log(log)
+        log_type, log_sort = normalize_log_options(query)
+        entries = select_log_lines(log_lines, log_type, log_sort)
+        include_log = query_optional_bool(query, "include_log")
+        if include_log is False:
+            report.pop("log", None)
+        elif isinstance(log, str) and log and (log_type != "all" or log_sort != "time"):
+            text = "\n".join(line for _, line, _ in entries)
+            if text and log.endswith("\n"):
+                text += "\n"
+            report["log"] = text
+        include_attachments = query_optional_bool(query, "include_attachments")
+        if include_attachments is False and isinstance(report.get("attachments"), list):
+            report["attachments"] = [
+                attachment_metadata(item) if isinstance(item, dict) else item
+                for item in report["attachments"]
+            ]
+        response = {
+            "id": row["id"],
+            "received_at": dt.datetime.fromtimestamp(row["received_at"], tz=dt.UTC).isoformat(),
+            "kind": row["kind"],
+            "build_tag": row["build_tag"],
+            "program_id": row["program_id"],
+            "outcome": row["outcome"],
+            "log_metrics": log_metrics(counts, len(log_lines)),
+            "report": report,
+        }
+        if log_type != "all" or log_sort != "time":
+            response["log_view"] = {
+                "type": log_type,
+                "sort": log_sort,
+                "matched_lines": len(entries),
+            }
+        self.send_json(200, response)
+
+    def handle_api_log(self, report_id, query):
+        row = self.app.store.get(report_id)
+        if row is None:
+            self.send_error_json(404, "not_found", "Report not found.")
+            return
+        log = row["body"].get("log")
+        log = log if isinstance(log, str) else ""
+        counts, _, log_lines = analyze_log(log)
+        log_type, log_sort = normalize_log_options(query)
+        entries = select_log_lines(log_lines, log_type, log_sort)
+        try:
+            offset = max(0, int(query.get("offset", ["0"])[0]))
+        except ValueError:
+            offset = 0
+        limit = None
+        raw_limit = query.get("limit", [""])[0].strip()
+        if raw_limit:
+            try:
+                limit = max(1, min(int(raw_limit), 5000))
+            except ValueError:
+                limit = None
+        page = entries[offset:] if limit is None else entries[offset : offset + limit]
         self.send_json(
             200,
             {
                 "id": row["id"],
-                "received_at": dt.datetime.fromtimestamp(row["received_at"], tz=dt.UTC).isoformat(),
-                "kind": row["kind"],
-                "build_tag": row["build_tag"],
-                "program_id": row["program_id"],
-                "outcome": row["outcome"],
-                "report": row["body"],
+                "log_type": log_type,
+                "log_sort": log_sort,
+                "total_lines": len(log_lines),
+                "matched_lines": len(entries),
+                "returned_lines": len(page),
+                "offset": offset,
+                "limit": limit,
+                "counts": log_metrics(counts, len(log_lines)),
+                "lines": [
+                    {
+                        "number": number,
+                        "severity": level or None,
+                        "nvn": "nvn" in line.casefold(),
+                        "text": line,
+                    }
+                    for number, line, level in page
+                ],
             },
         )
 
@@ -2238,6 +2667,12 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         if path in ("/", ""):
             self.handle_index(query)
             return
+        if path in ("/status", "/status/"):
+            self.handle_status_page()
+            return
+        if path in ("/agent", "/agent/"):
+            self.handle_agent_page()
+            return
         if path.startswith("/report/"):
             self.handle_detail(path[len("/report/"):], query)
             return
@@ -2251,6 +2686,9 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/me":
             self.handle_api_me()
             return
+        if path == "/api/capabilities":
+            self.handle_api_capabilities()
+            return
         if path == "/api/reports":
             self.handle_api_list(query)
             return
@@ -2261,7 +2699,10 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 self.send_error_json(404, "not_found", "Report not found.")
                 return
             if len(parts) == 1:
-                self.handle_api_detail(parts[0])
+                self.handle_api_detail(parts[0], query)
+                return
+            if len(parts) == 2 and parts[1] == "log":
+                self.handle_api_log(parts[0], query)
                 return
             if len(parts) == 3 and parts[1] == "attachments" and parts[2].isdigit():
                 self.handle_api_attachment(parts[0], int(parts[2]))
