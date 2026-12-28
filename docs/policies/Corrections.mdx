@@ -17,6 +17,7 @@ strengthen it.
 | No code comments | `tools/comment-lint.py` in the hook and CI |
 | A clean log is not proof that a bug is fixed | `tools/nx2/prove_fix.py` verdicts, `AGENTS.md`, `prove-fix` skill |
 | A model must describe the current code | `tools/formal-coverage.py` in the hook and CI |
+| Release notes must cover major user-facing features, including controller support | Review the release diff and user documentation for major features before finalizing the changelog; this requires editorial judgment |
 | Test with the default debug knobs (0), never with others | `tools/nx2/benchmark.py` refuses other values, `tools/nx2/prove_fix.py` ignores leftovers; `tools/nx2/test_prove_fix.py` |
 | Lab runs must not stall the PC with disk writes | Captured frames go to memory and runs share one unpacked game: `tools/nx2/prove_fix.py`, `tools/nx2/benchmark.py` |
 | One utilization reading does not mean the GPU is busy | `nx2-lab-automation` skill |
