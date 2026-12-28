@@ -21,10 +21,11 @@ C.RadioButton {
         x: root.leftPadding
         y: root.topPadding + (root.availableHeight - height) / 2
         radius: 8
-        color: theme.base
+        color: theme.dark
         border.width: root.visualFocus ? 2 : 1
-        border.color: !root.enabled ? theme.midlight
-                                    : (root.checked || root.hovered ? theme.highlight : theme.mid)
+        border.color: !root.enabled ? theme.border
+                                    : (root.visualFocus || root.checked ? theme.highlight
+                                       : (root.hovered ? theme.borderLight : theme.border))
 
         Rectangle {
             anchors.centerIn: parent
@@ -32,7 +33,7 @@ C.RadioButton {
             height: 8
             radius: 4
             visible: root.checked
-            color: root.enabled ? theme.highlight : theme.disabledText
+            color: root.enabled ? theme.highlight : theme.muted
         }
     }
 
@@ -45,7 +46,7 @@ C.RadioButton {
             x: root.indicator.width + root.spacing
             width: Math.max(0, root.width - x)
             text: root.text
-            color: root.enabled ? theme.text : theme.disabledText
+            color: root.enabled ? theme.text : theme.muted
             font.pixelSize: theme.fontSize
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight

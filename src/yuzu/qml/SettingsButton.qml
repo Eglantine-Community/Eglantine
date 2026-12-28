@@ -17,17 +17,18 @@ C.Button {
     font.pixelSize: theme.fontSize
 
     background: Rectangle {
-        radius: 8
+        radius: 6
         color: root.down ? theme.mid
-                         : (root.hovered ? theme.midlight : theme.button)
+                         : (root.hovered ? theme.midlight : theme.dark)
         border.width: 1
-        border.color: root.hovered || root.visualFocus ? theme.highlight : theme.mid
-        opacity: root.enabled ? 1 : 0.5
+        border.color: root.visualFocus ? theme.highlight
+                                        : (root.hovered ? theme.borderLight : theme.border)
+        opacity: root.enabled ? 1 : 0.45
     }
 
     contentItem: Text {
         text: root.text
-        color: root.enabled ? theme.buttonText : theme.disabledText
+        color: root.enabled ? theme.text : theme.muted
         font.pixelSize: theme.fontSize
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter

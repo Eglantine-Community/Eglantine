@@ -98,8 +98,18 @@ add_executable(yuzu
     qml/ConfigureGraphicsExtensions.qml
     qml/ConfigureGpu.qml
     qml/ConfigureHotkeys.qml
+    qml/ConfigureInput.qml
     qml/ConfigureInputAdvanced.qml
     qml/ConfigureInputPlayer.qml
+    qml/ControlIconButton.qml
+    qml/ControllerAdvancedView.qml
+    qml/ControllerKeybinds.qml
+    qml/ControllerPreview.qml
+    qml/ControllerCatalog.qml
+    qml/ControllerSetupWizard.qml
+    qml/ControllerVariants.qml
+    qml/LucideIcon.qml
+    qml/LucidePaths.qml
     qml/ConfigureNetwork.qml
     qml/ConfigureProfileManager.qml
     qml/ConfigureRam.qml

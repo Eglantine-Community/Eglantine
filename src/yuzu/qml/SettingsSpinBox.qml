@@ -36,10 +36,11 @@ Item {
             onValueModified: root.valueModified(value)
             background: Rectangle {
                 radius: 8
-                color: spin.enabled ? theme.base : theme.window
+                color: spin.enabled ? theme.dark : theme.window
                 border.width: spin.visualFocus ? 2 : 1
-                border.color: !spin.enabled ? theme.midlight
-                                             : (spin.visualFocus ? theme.highlight : theme.mid)
+                border.color: !spin.enabled ? theme.border
+                                             : (spin.visualFocus ? theme.highlight
+                                                : (spin.hovered ? theme.borderLight : theme.border))
             }
             contentItem: TextInput {
                 z: 2
@@ -49,7 +50,7 @@ Item {
                 validator: spin.validator
                 inputMethodHints: spin.inputMethodHints
                 font.pixelSize: theme.fontSize
-                color: spin.enabled ? theme.text : theme.disabledText
+                color: spin.enabled ? theme.text : theme.muted
                 selectionColor: theme.highlight
                 selectedTextColor: theme.highlightedText
                 horizontalAlignment: Qt.AlignHCenter
@@ -62,9 +63,9 @@ Item {
                 height: spin.height
                 radius: 8
                 color: spin.up.pressed ? theme.mid
-                                       : (spin.up.hovered ? theme.midlight : theme.button)
+                                       : (spin.up.hovered ? theme.midlight : theme.dark)
                 border.width: 1
-                border.color: theme.mid
+                border.color: theme.border
                 opacity: spin.up.enabled ? 1 : 0.45
                 Text {
                     anchors.centerIn: parent
@@ -81,9 +82,9 @@ Item {
                 height: spin.height
                 radius: 8
                 color: spin.down.pressed ? theme.mid
-                                          : (spin.down.hovered ? theme.midlight : theme.button)
+                                          : (spin.down.hovered ? theme.midlight : theme.dark)
                 border.width: 1
-                border.color: theme.mid
+                border.color: theme.border
                 opacity: spin.down.enabled ? 1 : 0.45
                 Text {
                     anchors.centerIn: parent
@@ -99,7 +100,7 @@ Item {
             visible: root.suffix.length > 0
             Layout.alignment: Qt.AlignVCenter
             text: root.suffix
-            color: root.enabled ? theme.text : theme.disabledText
+            color: root.enabled ? theme.text : theme.muted
             font.pixelSize: theme.fontSize
         }
     }

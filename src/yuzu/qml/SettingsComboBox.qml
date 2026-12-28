@@ -80,11 +80,12 @@ Item {
     Rectangle {
         id: field
         anchors.fill: parent
-        radius: 8
-        color: root.enabled ? theme.base : theme.window
+        radius: 6
+        color: root.enabled ? theme.dark : theme.window
         border.width: root.activeFocus ? 2 : 1
-        border.color: !root.enabled ? theme.midlight
-                                    : (root.hovered || popup.visible ? theme.highlight : theme.mid)
+        border.color: !root.enabled ? theme.border
+                                    : (popup.visible ? theme.highlight
+                                       : (root.hovered ? theme.borderLight : theme.border))
 
         Text {
             anchors.left: parent.left
@@ -93,7 +94,7 @@ Item {
             anchors.rightMargin: 4
             anchors.verticalCenter: parent.verticalCenter
             text: root.displayText
-            color: root.enabled ? theme.text : theme.disabledText
+            color: root.enabled ? theme.text : theme.muted
             font.pixelSize: theme.fontSize
             elide: Text.ElideRight
         }
@@ -104,7 +105,7 @@ Item {
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             text: "\u25BE"
-            color: root.enabled ? theme.text : theme.disabledText
+            color: root.enabled ? theme.text : theme.muted
             font.pixelSize: 11
         }
     }
@@ -144,10 +145,10 @@ Item {
         modal: true
         closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
         background: Rectangle {
-            color: theme.window
+            color: theme.base
             border.width: 1
-            border.color: theme.mid
-            radius: 8
+            border.color: theme.border
+            radius: 6
         }
         contentItem: ListView {
             id: optionList

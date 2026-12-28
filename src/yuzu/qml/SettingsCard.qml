@@ -20,9 +20,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: 8
-        color: theme.window
+        color: theme.alternateBase
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
     }
 
     Text {
@@ -33,7 +33,7 @@ Item {
         visible: root.title.length > 0
         text: root.title
         color: theme.text
-        font.pixelSize: theme.fontSize + 1
+        font.pixelSize: Math.max(10, theme.fontSize)
         font.bold: true
         elide: Text.ElideRight
     }

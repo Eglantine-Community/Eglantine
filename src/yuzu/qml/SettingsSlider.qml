@@ -16,18 +16,20 @@ C.Slider {
         width: root.availableWidth
         height: 4
         radius: 2
-        color: theme.mid
+        color: theme.dark
+        border.width: 1
+        border.color: theme.border
     }
 
     handle: Rectangle {
         x: root.leftPadding + root.visualPosition * (root.availableWidth - width)
         y: root.topPadding + (root.availableHeight - height) / 2
-        width: 14
-        height: 14
-        radius: 7
-        color: root.pressed ? theme.highlight : theme.button
-        border.width: 1
-        border.color: root.hovered || root.visualFocus ? theme.highlight : theme.mid
-        opacity: root.enabled ? 1 : 0.5
+        width: 12
+        height: 12
+        radius: 6
+        color: theme.highlight
+        border.width: 2
+        border.color: theme.base
+        opacity: root.enabled ? 1 : 0.45
     }
 }

@@ -21,9 +21,9 @@ C.Popup {
 
     background: Rectangle {
         radius: 6
-        color: theme.window
+        color: theme.base
         border.width: 1
-        border.color: theme.mid
+        border.color: theme.border
     }
 
     contentItem: Text {

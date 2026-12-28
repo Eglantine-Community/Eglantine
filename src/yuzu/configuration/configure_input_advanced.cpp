@@ -81,20 +81,70 @@ QVariantList ConfigureInputAdvanced::playerColors() const {
     return players;
 }
 
+QString ConfigureInputAdvanced::playerColorAt(int player_index, int color_index) const {
+    if (player_index < 0 || static_cast<std::size_t>(player_index) >= controllers_colors.size() ||
+        color_index < 0 ||
+        static_cast<std::size_t>(color_index) >= controllers_colors[0].size()) {
+        return QStringLiteral("#f2f2f2");
+    }
+    return controllers_colors[static_cast<std::size_t>(player_index)]
+                            [static_cast<std::size_t>(color_index)]
+                                .name();
+}
+
 void ConfigureInputAdvanced::chooseColor(int player_index, int button_index) {
     if (player_index < 0 || static_cast<std::size_t>(player_index) >= controllers_colors.size() ||
         button_index < 0 ||
         static_cast<std::size_t>(button_index) >= controllers_colors[0].size()) {
         return;
     }
-    auto& color = controllers_colors[static_cast<std::size_t>(player_index)]
-                                    [static_cast<std::size_t>(button_index)];
-    const QColor new_color = QColorDialog::getColor(color, this);
-    if (!new_color.isValid()) {
-        return;
+    if (color_dialog_ != nullptr) {
+        color_dialog_->close();
+        color_dialog_->deleteLater();
+        color_dialog_ = nullptr;
     }
-    color = new_color;
-    emit playerColorsChanged();
+    color_player_ = player_index;
+    color_button_ = button_index;
+    color_previous_ = controllers_colors[static_cast<std::size_t>(player_index)]
+                                       [static_cast<std::size_t>(button_index)];
+    auto* dialog = new QColorDialog(color_previous_, window());
+    dialog->setOption(QColorDialog::DontUseNativeDialog, false);
+    dialog->setModal(false);
+    dialog->setWindowTitle(tr("Controller Color"));
+    color_dialog_ = dialog;
+    connect(dialog, &QColorDialog::currentColorChanged, this, [this](const QColor& color) {
+        if (color_player_ < 0 || color_button_ < 0 || !color.isValid()) {
+            return;
+        }
+        auto& target = controllers_colors[static_cast<std::size_t>(color_player_)]
+                                         [static_cast<std::size_t>(color_button_)];
+        if (target == color) {
+            return;
+        }
+        target = color;
+        ++player_colors_revision_;
+        emit playerColorsChanged();
+    });
+    connect(dialog, &QColorDialog::rejected, this, [this] {
+        if (color_player_ >= 0 && color_button_ >= 0) {
+            auto& target = controllers_colors[static_cast<std::size_t>(color_player_)]
+                                             [static_cast<std::size_t>(color_button_)];
+            if (target != color_previous_) {
+                target = color_previous_;
+                ++player_colors_revision_;
+                emit playerColorsChanged();
+            }
+        }
+    });
+    connect(dialog, &QColorDialog::finished, this, [this, dialog](int) {
+        if (color_dialog_ == dialog) {
+            color_dialog_ = nullptr;
+            color_player_ = -1;
+            color_button_ = -1;
+        }
+        dialog->deleteLater();
+    });
+    dialog->show();
 }
 
 void ConfigureInputAdvanced::setOption(const QString& key, bool value) {
@@ -160,6 +210,15 @@ void ConfigureInputAdvanced::setSw2Int(const QString& key, int value) {
     } else if (key == QStringLiteral("cAction")) {
         clamped = std::clamp(value, 0, 23);
         Settings::values.sw2_btn_c_action.SetValue(clamped);
+    } else if (key == QStringLiteral("glChord")) {
+        clamped = std::clamp(value, 0, 5);
+        Settings::values.sw2_btn_gl_chord.SetValue(static_cast<u32>(clamped));
+    } else if (key == QStringLiteral("grChord")) {
+        clamped = std::clamp(value, 0, 5);
+        Settings::values.sw2_btn_gr_chord.SetValue(static_cast<u32>(clamped));
+    } else if (key == QStringLiteral("cChord")) {
+        clamped = std::clamp(value, 0, 5);
+        Settings::values.sw2_btn_c_chord.SetValue(static_cast<u32>(clamped));
     } else {
         return;
     }
@@ -246,6 +305,15 @@ void ConfigureInputAdvanced::ReloadSwitch2Controls() {
          std::clamp(Settings::values.sw2_btn_gr_action.GetValue(), 0, 23)},
         {QStringLiteral("cAction"),
          std::clamp(Settings::values.sw2_btn_c_action.GetValue(), 0, 23)},
+        {QStringLiteral("glChord"), std::clamp(
+                                        static_cast<int>(Settings::values.sw2_btn_gl_chord.GetValue()),
+                                        0, 5)},
+        {QStringLiteral("grChord"), std::clamp(
+                                        static_cast<int>(Settings::values.sw2_btn_gr_chord.GetValue()),
+                                        0, 5)},
+        {QStringLiteral("cChord"), std::clamp(
+                                       static_cast<int>(Settings::values.sw2_btn_c_chord.GetValue()),
+                                       0, 5)},
     };
     emit sw2SettingsChanged();
 #endif
@@ -254,6 +322,20 @@ void ConfigureInputAdvanced::ReloadSwitch2Controls() {
 void ConfigureInputAdvanced::RefreshSwitch2Status() {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     const auto infos = InputCommon::GetSwitch2DeviceInfos();
+    QStringList device_signature_parts;
+    for (const auto& info : infos) {
+        device_signature_parts << QStringLiteral("%1:%2:%3:%4:%5")
+                                      .arg(info.slot)
+                                      .arg(info.port)
+                                      .arg(info.kind)
+                                      .arg(info.transport)
+                                      .arg(QString::fromStdString(info.name));
+    }
+    const QString device_signature = device_signature_parts.join(QChar{0x1f});
+    if (device_signature != sw2_device_signature_) {
+        sw2_device_signature_ = device_signature;
+        emit sw2DevicesChanged();
+    }
     QString status;
     if (infos.empty()) {
         status = tr("No Switch 2 controllers connected");
@@ -281,10 +363,13 @@ void ConfigureInputAdvanced::RefreshSwitch2Status() {
     } else {
         badge = scanning ? tr("Searching…") : tr("Not searching");
     }
-    if (status != sw2_status_text_ || badge != sw2_scanner_badge_ || scanning != sw2_scanning_) {
+    const int remaining_seconds = static_cast<int>(remaining_s);
+    if (status != sw2_status_text_ || badge != sw2_scanner_badge_ || scanning != sw2_scanning_ ||
+        remaining_seconds != sw2_scan_remaining_seconds_) {
         sw2_status_text_ = status;
         sw2_scanner_badge_ = badge;
         sw2_scanning_ = scanning;
+        sw2_scan_remaining_seconds_ = remaining_seconds;
         emit sw2StateChanged();
     }
 #endif
@@ -299,6 +384,15 @@ void ConfigureInputAdvanced::toggleSw2Scan() {
         const std::uint32_t duration_ms = (scan_mode == 2) ? 0u : 45000u;
         InputCommon::TriggerSwitch2ActiveScan(duration_ms);
     }
+    RefreshSwitch2Status();
+#endif
+}
+
+void ConfigureInputAdvanced::restartSw2Scan() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const int scan_mode = std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2);
+    const std::uint32_t duration_ms = (scan_mode == 2) ? 0u : 45000u;
+    InputCommon::TriggerSwitch2ActiveScan(duration_ms);
     RefreshSwitch2Status();
 #endif
 }
@@ -364,6 +458,8 @@ void ConfigureInputAdvanced::ApplyConfiguration() {
     Settings::values.enable_joycon_driver = option(QStringLiteral("enableJoyconDriver"));
     Settings::values.enable_procon_driver = option(QStringLiteral("enableProconDriver"));
     Settings::values.random_amiibo_id = option(QStringLiteral("randomAmiiboId"));
+    Settings::values.enable_all_controllers.SetValue(
+        option(QStringLiteral("enableAllControllers")));
 }
 
 void ConfigureInputAdvanced::LoadConfiguration() {
@@ -378,6 +474,23 @@ void ConfigureInputAdvanced::LoadConfiguration() {
         };
         std::transform(colors.begin(), colors.end(), controllers_colors[player_idx].begin(),
                        [](u32 rgb) { return QColor::fromRgb(rgb); });
+        const auto* controller = hid_core.GetEmulatedControllerByIndex(player_idx);
+        if (controller != nullptr) {
+            const auto detected = controller->GetColorsValues();
+            std::array<u32, 4> detected_colors{
+                detected[0].body, detected[0].buttons,
+                detected[1].body, detected[1].buttons,
+            };
+            if (detected_colors[0] != 0 && detected_colors[2] == 0) {
+                detected_colors[2] = detected_colors[0];
+            }
+            for (size_t color_idx = 0; color_idx < detected_colors.size(); ++color_idx) {
+                if (detected_colors[color_idx] != 0) {
+                    controllers_colors[player_idx][color_idx] =
+                        QColor::fromRgb(detected_colors[color_idx]);
+                }
+            }
+        }
     }
 
     options_ = {
@@ -398,9 +511,12 @@ void ConfigureInputAdvanced::LoadConfiguration() {
         {QStringLiteral("enableProconDriver"), Settings::values.enable_procon_driver.GetValue()},
         {QStringLiteral("randomAmiiboId"), Settings::values.random_amiibo_id.GetValue()},
         {QStringLiteral("disableWgiXinput"), Settings::values.disable_wgi_xinput.GetValue()},
+        {QStringLiteral("enableAllControllers"),
+         Settings::values.enable_all_controllers.GetValue()},
     };
 
     ReloadSwitch2Controls();
+    ++player_colors_revision_;
     emit playerColorsChanged();
     emit optionsChanged();
 }

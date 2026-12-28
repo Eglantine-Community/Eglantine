@@ -2454,8 +2454,8 @@ void MainWindow::InitializeHotkeys() {
 void MainWindow::SetDefaultUIGeometry() {
     const QRect screenRect = QGuiApplication::primaryScreen()->geometry();
 
-    const int w = screenRect.width() * 2 / 3;
-    const int h = screenRect.height() * 2 / 3;
+    const int w = screenRect.width() * 3 / 4;
+    const int h = screenRect.height() * 3 / 4;
     const int x = (screenRect.x() + screenRect.width()) / 2 - w / 2;
     const int y = (screenRect.y() + screenRect.height()) / 2 - h * 53 / 100;
 

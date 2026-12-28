@@ -34,6 +34,20 @@ void SettingsTheme::Update(const QPalette& palette) {
     font_family_ = font.family();
     font_size_ = font.pixelSize() > 0 ? font.pixelSize() : QFontInfo(font).pixelSize();
     dark_mode_ = qGray(window_.rgb()) < qGray(window_text_.rgb());
+    const auto mix = [](const QColor& a, const QColor& b, qreal t) {
+        return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
+                                a.greenF() + (b.greenF() - a.greenF()) * t,
+                                a.blueF() + (b.blueF() - a.blueF()) * t, a.alphaF());
+    };
+    if (dark_mode_) {
+        border_ = mix(mid_, window_, 0.55);
+        border_light_ = mix(mid_, window_, 0.35);
+        muted_ = mix(text_, window_, 0.38);
+    } else {
+        border_ = mid_;
+        border_light_ = mix(mid_, text_, 0.15);
+        muted_ = disabled_text_;
+    }
     ++revision_;
 
     emit changed();

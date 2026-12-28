@@ -1,0 +1,685 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls.Basic as C
+
+Rectangle {
+    id: root
+
+    ControllerCatalog {
+        id: catalog
+    }
+
+    property var player: null
+    property var page: null
+    property bool remapMode: false
+    property string listeningId: ""
+    property string selectedId: ""
+    property string hoveredId: ""
+    property var buttonRows: []
+    property var analogRows: []
+    property var motionRows: []
+    property var hotkeyRows: []
+    property int hotkeyRevision: 0
+
+    signal remapRequested(int kind, int id, int secondary, string actionId, string label)
+    signal remapToggleRequested()
+    signal resetAllRequested()
+    signal clearAllRequested()
+    signal hotkeyRemapRequested(int groupIndex, int actionIndex, string actionId, string label)
+    signal hotkeyResetRequested(int groupIndex, int actionIndex)
+    signal hotkeyClearRequested(int groupIndex, int actionIndex)
+    signal hoverControl(string id)
+    signal selectControl(string id)
+    signal toast(string message, bool error)
+
+    radius: 8
+    color: theme.alternateBase
+    border.width: 1
+    border.color: theme.border
+
+    function nativeButtonFor(action) {
+        if (!player) return -1;
+        const modelId = player.modelId;
+        const map = ({
+            "a": 0, "b": 1, "x": 2, "y": 3,
+            "l3": 4, "r3": 5,
+            "lb": 6, "rb": 7, "lt": 8, "rt": 9,
+            "plus": 10, "minus": 11,
+            "dpad-left": 12, "dpad-up": 13, "dpad-right": 14, "dpad-down": 15,
+            "guide": 18, "capture": 19
+        });
+        if (action === "sl") {
+            return (modelId === "jc_right" || modelId === "jc2r") ? 20 : 16;
+        }
+        if (action === "sr") {
+            return (modelId === "jc_right" || modelId === "jc2r") ? 21 : 17;
+        }
+        return map[action] ?? -1;
+    }
+
+    function refreshRows() {
+        if (!player) {
+            buttonRows = [];
+            analogRows = [];
+            motionRows = [];
+            return;
+        }
+        const model = catalog.models[player.modelId] ?? catalog.models.pro;
+        const rows = [];
+        for (const action of model.actions ?? []) {
+            const nativeIdx = nativeButtonFor(action);
+            const label = catalog.actionLabel(player.modelId, action);
+            if (nativeIdx < 0) {
+                rows.push({
+                    kind: 0, id: -1, secondary: -1, actionId: action, label: label,
+                    text: qsTr("Not remappable"), isDefault: true, enabled: false
+                });
+                continue;
+            }
+            const text = (player.buttonTexts ?? [])[nativeIdx] ?? "";
+            const enabled = (player.buttonEnabled ?? [])[nativeIdx] ?? true;
+            rows.push({
+                kind: 1, id: nativeIdx, secondary: -1, actionId: action, label: label,
+                text: text, isDefault: player.isDefaultButton(nativeIdx), enabled: enabled
+            });
+        }
+        buttonRows = rows;
+
+        const analog = [];
+        const analogInfo = player.analogData ?? [];
+        const primaryLabel = player.gameCubeLayout ? qsTr("Control Stick") : qsTr("Left Stick");
+        const secondaryLabel = player.gameCubeLayout ? qsTr("C-Stick") : qsTr("Right Stick");
+        if (player.showLeftStick) {
+            const dirs = [["Up", 0], ["Down", 1], ["Left", 2], ["Right", 3]];
+            for (const pair of dirs) {
+                const dt = (analogInfo[0]?.directionTexts ?? [])[pair[1]] ?? "";
+                analog.push({
+                    kind: 2, id: 0, secondary: pair[1],
+                    actionId: "lstick-" + pair[0].toLowerCase(),
+                    label: primaryLabel + " " + qsTr(pair[0]),
+                    text: dt,
+                    isDefault: player.isDefaultAnalogDirection(0, pair[1]),
+                    enabled: true
+                });
+            }
+            if (!(analogInfo[0]?.controllerMode ?? true)) {
+                analog.push({
+                    kind: 3, id: 0, secondary: -1,
+                    actionId: "lstick-modifier",
+                    label: primaryLabel + " " + qsTr("Modifier"),
+                    text: analogInfo[0]?.modifierText ?? "",
+                    isDefault: player.isDefaultAnalogModifier(0),
+                    enabled: true
+                });
+            }
+        }
+        if (player.showRightStick) {
+            const dirs = [["Up", 0], ["Down", 1], ["Left", 2], ["Right", 3]];
+            for (const pair of dirs) {
+                const dt = (analogInfo[1]?.directionTexts ?? [])[pair[1]] ?? "";
+                analog.push({
+                    kind: 2, id: 1, secondary: pair[1],
+                    actionId: "rstick-" + pair[0].toLowerCase(),
+                    label: secondaryLabel + " " + qsTr(pair[0]),
+                    text: dt,
+                    isDefault: player.isDefaultAnalogDirection(1, pair[1]),
+                    enabled: true
+                });
+            }
+            if (!(analogInfo[1]?.controllerMode ?? true)) {
+                analog.push({
+                    kind: 3, id: 1, secondary: -1,
+                    actionId: "rstick-modifier",
+                    label: secondaryLabel + " " + qsTr("Modifier"),
+                    text: analogInfo[1]?.modifierText ?? "",
+                    isDefault: player.isDefaultAnalogModifier(1),
+                    enabled: true
+                });
+            }
+        }
+        analogRows = analog;
+
+        const motions = [];
+        if (player.showMotionLeft) {
+            motions.push({
+                kind: 4, id: 0, secondary: -1, actionId: "motion-0",
+                label: qsTr("Motion 1"), text: (player.motionTexts ?? [])[0] ?? "",
+                isDefault: player.isDefaultMotion(0), enabled: true
+            });
+        }
+        if (player.showMotionRight) {
+            motions.push({
+                kind: 4, id: 1, secondary: -1, actionId: "motion-1",
+                label: qsTr("Motion 2"), text: (player.motionTexts ?? [])[1] ?? "",
+                isDefault: player.isDefaultMotion(1), enabled: true
+            });
+        }
+        motionRows = motions;
+    }
+
+    function refreshHotkeys() {
+        const result = [];
+        const ph = page ? page.hotkeys : null;
+        if (!ph) {
+            hotkeyRows = result;
+            return;
+        }
+        const keys = [
+            ["Fullscreen", "Fullscreen"],
+            ["Capture Screenshot", "Screenshot"],
+            ["Save State", "Save State"],
+            ["Load State", "Load State"],
+            ["Toggle Framerate Limit", "Speed Limit"]
+        ];
+        const groups = ph.hotkeyGroups ?? [];
+        for (let g = 0; g < groups.length; ++g) {
+            const group = groups[g];
+            if (group.key !== "Main Window") continue;
+            const actions = group.actions ?? [];
+            for (const entry of keys) {
+                for (let a = 0; a < actions.length; ++a) {
+                    const action = actions[a];
+                    if (action.key !== entry[0]) continue;
+                    result.push({
+                        groupIndex: g, actionIndex: a,
+                        actionId: "hotkey-" + entry[1],
+                        label: qsTr(entry[1]),
+                        actionObject: action
+                    });
+                    break;
+                }
+            }
+            break;
+        }
+        hotkeyRows = result;
+    }
+
+    Component.onCompleted: {
+        refreshRows();
+        refreshHotkeys();
+    }
+    onPlayerChanged: refreshRows()
+    onPageChanged: {
+        refreshRows();
+        refreshHotkeys();
+    }
+    onHotkeyRevisionChanged: refreshHotkeys()
+
+    Connections {
+        target: root.player
+        function onBindingsChanged() { root.refreshRows(); }
+        function onSelectionChanged() { root.refreshRows(); }
+        function onLayoutChanged() { root.refreshRows(); }
+        function onModelsChanged() { root.refreshRows(); }
+    }
+    Connections {
+        target: root.page && root.page.hotkeys ? root.page.hotkeys : null
+        function onHotkeyGroupsChanged() {
+            root.hotkeyRevision++;
+            root.refreshHotkeys();
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 8
+        spacing: 6
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
+            Text {
+                text: qsTr("Keybinds")
+                color: theme.text
+                font.pixelSize: theme.fontSize + 1
+                font.bold: true
+            }
+
+            Rectangle {
+                visible: root.player !== null
+                radius: 8
+                color: theme.button
+                implicitHeight: 18
+                implicitWidth: playerChip.implicitWidth + 12
+
+                Text {
+                    id: playerChip
+                    anchors.centerIn: parent
+                    text: root.player ? root.player.playerName : ""
+                    color: theme.muted
+                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                }
+            }
+
+            Item { Layout.fillWidth: true; Layout.preferredWidth: 1 }
+
+            Rectangle {
+                id: remapButton
+                implicitWidth: 64
+                implicitHeight: 26
+                radius: 6
+                color: remapMouse.pressed ? theme.highlight
+                                          : (root.remapMode ? theme.highlight
+                                                            : (remapMouse.containsMouse ? theme.midlight : theme.button))
+                border.width: 1
+                border.color: root.remapMode || remapMouse.containsMouse ? theme.highlight : theme.border
+
+                Text {
+                    anchors.centerIn: parent
+                    text: root.remapMode ? qsTr("Finish") : qsTr("Remap")
+                    color: root.remapMode ? theme.highlightedText : theme.buttonText
+                    font.pixelSize: Math.max(9, theme.fontSize - 1)
+                    font.bold: root.remapMode
+                }
+
+                MouseArea {
+                    id: remapMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: root.remapToggleRequested()
+                }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: root.remapMode ? qsTr("Pick a button, then press a new key or button.")
+                                 : qsTr("Test inputs here · Hover a row to locate its button.")
+            color: theme.muted
+            font.pixelSize: Math.max(9, theme.fontSize - 2)
+            wrapMode: Text.WordWrap
+        }
+
+        Flickable {
+            id: flick
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 80
+            clip: true
+            contentWidth: width
+            contentHeight: listColumn.height + 8
+            boundsBehavior: Flickable.StopAtBounds
+            C.ScrollBar.vertical: C.ScrollBar {}
+
+            Column {
+                id: listColumn
+                width: flick.width - 4
+                spacing: 8
+
+                GridLayout {
+                    width: parent.width
+                    columns: 2
+                    columnSpacing: 4
+                    rowSpacing: 3
+
+                    Repeater {
+                        model: root.buttonRows
+                        delegate: Rectangle {
+                            id: kbRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 28
+                            radius: 5
+                            color: (root.hoveredId === modelData.actionId || mouseRow.containsMouse)
+                                   ? theme.midlight
+                                   : (root.listeningId === modelData.actionId ? theme.button : "transparent")
+                            border.width: root.selectedId === modelData.actionId ? 1 : 0
+                            border.color: theme.highlight
+                            opacity: modelData.enabled ? 1 : 0.5
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 5
+                                anchors.rightMargin: 3
+                                spacing: 4
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    text: kbRow.modelData.label
+                                    color: theme.text
+                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    text: kbRow.modelData.text
+                                    color: theme.muted
+                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 82
+                                }
+
+                                ControlIconButton {
+                                    visible: kbRow.modelData.enabled && !kbRow.modelData.isDefault
+                                             && root.listeningId !== kbRow.modelData.actionId
+                                    icon: "reset"
+                                    iconSize: 10
+                                    buttonSize: 18
+                                    toolTip: qsTr("Restore default for this button")
+                                    onClicked: root.resetRow(kbRow.modelData)
+                                }
+                            }
+
+                            MouseArea {
+                                id: mouseRow
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: kbRow.modelData.enabled
+                                onEntered: root.hoverControl(kbRow.modelData.actionId)
+                                onExited: {
+                                    if (root.selectedId !== kbRow.modelData.actionId)
+                                        root.hoverControl("");
+                                }
+                                onClicked: {
+                                    root.selectControl(kbRow.modelData.actionId);
+                                    root.hoverControl(kbRow.modelData.actionId);
+                                    if (root.remapMode) {
+                                        root.remapRequested(1, kbRow.modelData.id, -1,
+                                                            kbRow.modelData.actionId,
+                                                            kbRow.modelData.label);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: qsTr("Hotkeys")
+                    color: theme.muted
+                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                    font.bold: true
+                }
+
+                GridLayout {
+                    width: parent.width
+                    columns: 2
+                    columnSpacing: 4
+                    rowSpacing: 3
+
+                    Repeater {
+                        model: root.hotkeyRows
+                        delegate: Rectangle {
+                            id: hotkeyRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 28
+                            radius: 5
+                            color: (root.hoveredId === modelData.actionId || mouseHotkey.containsMouse)
+                                   ? theme.midlight
+                                   : (root.listeningId === modelData.actionId ? theme.button : "transparent")
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 5
+                                anchors.rightMargin: 3
+                                spacing: 4
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    text: hotkeyRow.modelData.label
+                                    color: theme.text
+                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: hotkeyRow.modelData.actionObject.hotkey
+                                    color: theme.muted
+                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 82
+                                }
+                            }
+                            MouseArea {
+                                id: mouseHotkey
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: root.hoverControl(hotkeyRow.modelData.actionId)
+                                onExited: {
+                                    if (root.selectedId !== hotkeyRow.modelData.actionId)
+                                        root.hoverControl("");
+                                }
+                                onClicked: {
+                                    root.selectControl(hotkeyRow.modelData.actionId);
+                                    if (root.remapMode) {
+                                        root.hotkeyRemapRequested(
+                                            hotkeyRow.modelData.groupIndex,
+                                            hotkeyRow.modelData.actionIndex,
+                                            hotkeyRow.modelData.actionId,
+                                            hotkeyRow.modelData.label);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    visible: root.analogRows.length > 0
+                    text: qsTr("Sticks")
+                    color: theme.muted
+                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                    font.bold: true
+                }
+
+                GridLayout {
+                    width: parent.width
+                    visible: root.analogRows.length > 0
+                    columns: 2
+                    columnSpacing: 4
+                    rowSpacing: 3
+
+                    Repeater {
+                        model: root.analogRows
+                        delegate: Rectangle {
+                            id: analogRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 28
+                            radius: 5
+                            color: (root.hoveredId === modelData.actionId || mouseAnalog.containsMouse)
+                                   ? theme.midlight
+                                   : (root.listeningId === modelData.actionId ? theme.button : "transparent")
+                            border.width: root.selectedId === modelData.actionId ? 1 : 0
+                            border.color: theme.highlight
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 5
+                                anchors.rightMargin: 3
+                                spacing: 4
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    text: analogRow.modelData.label
+                                    color: theme.text
+                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: analogRow.modelData.text
+                                    color: theme.muted
+                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 82
+                                }
+                                ControlIconButton {
+                                    visible: !analogRow.modelData.isDefault
+                                             && root.listeningId !== analogRow.modelData.actionId
+                                    icon: "reset"
+                                    iconSize: 10
+                                    buttonSize: 18
+                                    toolTip: qsTr("Restore default for this direction")
+                                    onClicked: root.resetRow(analogRow.modelData)
+                                }
+                            }
+
+                            MouseArea {
+                                id: mouseAnalog
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: root.hoverControl(analogRow.modelData.actionId)
+                                onExited: {
+                                    if (root.selectedId !== analogRow.modelData.actionId)
+                                        root.hoverControl("");
+                                }
+                                onClicked: {
+                                    root.selectControl(analogRow.modelData.actionId);
+                                    root.hoverControl(analogRow.modelData.actionId);
+                                    if (root.remapMode) {
+                                        root.remapRequested(analogRow.modelData.kind,
+                                                            analogRow.modelData.id,
+                                                            analogRow.modelData.secondary,
+                                                            analogRow.modelData.actionId,
+                                                            analogRow.modelData.label);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    visible: root.motionRows.length > 0
+                    text: qsTr("Motion")
+                    color: theme.muted
+                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                    font.bold: true
+                }
+
+                GridLayout {
+                    width: parent.width
+                    visible: root.motionRows.length > 0
+                    columns: 2
+                    columnSpacing: 4
+                    rowSpacing: 3
+
+                    Repeater {
+                        model: root.motionRows
+                        delegate: Rectangle {
+                            id: motionRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            implicitHeight: 28
+                            radius: 5
+                            color: (root.hoveredId === modelData.actionId || mouseMotion.containsMouse)
+                                   ? theme.midlight
+                                   : (root.listeningId === modelData.actionId ? theme.button : "transparent")
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 5
+                                anchors.rightMargin: 3
+                                spacing: 4
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    text: motionRow.modelData.label
+                                    color: theme.text
+                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: motionRow.modelData.text
+                                    color: theme.muted
+                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 82
+                                }
+                            }
+                            MouseArea {
+                                id: mouseMotion
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: root.hoverControl(motionRow.modelData.actionId)
+                                onExited: {
+                                    if (root.selectedId !== motionRow.modelData.actionId)
+                                        root.hoverControl("");
+                                }
+                                onClicked: {
+                                    root.selectControl(motionRow.modelData.actionId);
+                                    if (root.remapMode) {
+                                        root.remapRequested(4, motionRow.modelData.id, -1,
+                                                            motionRow.modelData.actionId,
+                                                            motionRow.modelData.label);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+            }
+        }
+
+        RowLayout {
+            visible: root.remapMode
+            Layout.fillWidth: true
+            spacing: 4
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                implicitHeight: 24
+                radius: 5
+                color: resetMouse.containsMouse ? theme.midlight : "transparent"
+                Text {
+                    anchors.centerIn: parent
+                    text: qsTr("Reset buttons")
+                    color: theme.muted
+                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                }
+                MouseArea {
+                    id: resetMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: root.resetAllRequested()
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                implicitHeight: 24
+                radius: 5
+                color: clearMouse.containsMouse ? theme.midlight : "transparent"
+                Text {
+                    anchors.centerIn: parent
+                    text: qsTr("Clear buttons")
+                    color: clearMouse.containsMouse ? "#f87171" : theme.muted
+                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                }
+                MouseArea {
+                    id: clearMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: root.clearAllRequested()
+                }
+            }
+        }
+    }
+
+    function resetRow(row) {
+        if (!player) return;
+        if (row.kind === 1) {
+            player.resetButtonDefault(row.id);
+        } else if (row.kind === 2) {
+            player.resetAnalogDefault(row.id);
+        } else if (row.kind === 3) {
+            player.resetAnalogModifierDefault(row.id);
+        } else if (row.kind === 4) {
+            player.resetMotionDefault(row.id);
+        }
+        refreshRows();
+        root.toast(qsTr("Restored default binding"), false);
+    }
+}

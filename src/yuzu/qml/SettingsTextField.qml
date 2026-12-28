@@ -11,7 +11,7 @@ C.TextField {
     property Item tooltipHost: null
 
     implicitHeight: 30
-    color: enabled ? theme.text : theme.disabledText
+    color: enabled ? theme.text : theme.muted
     placeholderTextColor: theme.placeholderText
     selectionColor: theme.highlight
     selectedTextColor: theme.highlightedText
@@ -20,10 +20,11 @@ C.TextField {
 
     background: Rectangle {
         radius: 8
-        color: root.enabled ? theme.base : theme.window
+        color: root.enabled ? theme.dark : theme.window
         border.width: root.activeFocus ? 2 : 1
-        border.color: !root.enabled ? theme.midlight
-                                    : (root.activeFocus ? theme.highlight : theme.mid)
+        border.color: !root.enabled ? theme.border
+                                    : (root.activeFocus ? theme.highlight
+                                       : (root.hovered ? theme.borderLight : theme.border))
     }
 
     HoverHandler {

@@ -12,6 +12,7 @@
 #include <array>
 
 #include <QColor>
+#include <QColorDialog>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -27,6 +28,7 @@ class ConfigureInputAdvanced : public ConfigurationShared::QmlTab {
     Q_OBJECT
 
     Q_PROPERTY(QVariantList playerColors READ playerColors NOTIFY playerColorsChanged)
+    Q_PROPERTY(int playerColorsRevision READ playerColorsRevision NOTIFY playerColorsChanged)
     Q_PROPERTY(QVariantMap options READ options NOTIFY optionsChanged)
     Q_PROPERTY(bool cameraAvailable READ cameraAvailable CONSTANT)
     Q_PROPERTY(bool isWindows READ isWindows CONSTANT)
@@ -35,6 +37,7 @@ class ConfigureInputAdvanced : public ConfigurationShared::QmlTab {
     Q_PROPERTY(QString sw2StatusText READ sw2StatusText NOTIFY sw2StateChanged)
     Q_PROPERTY(QString sw2ScannerBadge READ sw2ScannerBadge NOTIFY sw2StateChanged)
     Q_PROPERTY(bool sw2Scanning READ sw2Scanning NOTIFY sw2StateChanged)
+    Q_PROPERTY(int sw2ScanRemainingSeconds READ sw2ScanRemainingSeconds NOTIFY sw2StateChanged)
 
 public:
     explicit ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QWidget* parent = nullptr);
@@ -45,6 +48,10 @@ public:
     void ReloadSwitch2Controls();
 
     [[nodiscard]] QVariantList playerColors() const;
+    [[nodiscard]] int playerColorsRevision() const {
+        return player_colors_revision_;
+    }
+    Q_INVOKABLE QString playerColorAt(int player_index, int color_index) const;
     [[nodiscard]] QVariantMap options() const {
         return options_;
     }
@@ -63,6 +70,9 @@ public:
     [[nodiscard]] bool sw2Scanning() const {
         return sw2_scanning_;
     }
+    [[nodiscard]] int sw2ScanRemainingSeconds() const {
+        return sw2_scan_remaining_seconds_;
+    }
 
     Q_INVOKABLE void chooseColor(int player_index, int button_index);
     Q_INVOKABLE void setOption(const QString& key, bool value);
@@ -75,6 +85,7 @@ public:
     Q_INVOKABLE void openCameraDialog();
     Q_INVOKABLE void openSwitch2ConfigDialog();
     Q_INVOKABLE void toggleSw2Scan();
+    Q_INVOKABLE void restartSw2Scan();
     Q_INVOKABLE void toggleSw2JoinSplit();
 
 signals:
@@ -88,6 +99,7 @@ signals:
     void optionsChanged();
     void sw2SettingsChanged();
     void sw2StateChanged();
+    void sw2DevicesChanged();
 
 private:
     void LoadConfiguration();
@@ -98,8 +110,16 @@ private:
     QVariantMap sw2_settings_;
     QString sw2_status_text_;
     QString sw2_scanner_badge_;
+    QString sw2_device_signature_;
     bool sw2_scanning_ = false;
     QTimer* sw2_status_timer_ = nullptr;
+
+    QColorDialog* color_dialog_ = nullptr;
+    int color_player_{-1};
+    int color_button_{-1};
+    QColor color_previous_;
+    int sw2_scan_remaining_seconds_{0};
+    int player_colors_revision_{0};
 
     Core::HID::HIDCore& hid_core;
 };

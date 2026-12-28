@@ -14,10 +14,16 @@
 #include <utility>
 
 #include <QDialog>
+#include <QEvent>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QList>
+#include <QMouseEvent>
 #include <QStringList>
+#include <QQuickWidget>
 #include <QTimer>
 #include <QVariantList>
+#include <QWheelEvent>
 
 #include "common/joycon2_mouse.h"
 #include "common/settings.h"
@@ -26,12 +32,16 @@
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/keyboard.h"
+#include "input_common/drivers/mouse.h"
 #include "input_common/drivers/switch2_native.h"
 #include "sw2_input_bridge.h"
 #endif
 #include "qt_common/qt_compat.h"
 #include "yuzu/configuration/configure_camera.h"
 #include "yuzu/configuration/configure_debug_controller.h"
+#include "yuzu/configuration/configure_hotkeys.h"
+#include "yuzu/bootmanager.h"
 #include "yuzu/configuration/configure_input_advanced.h"
 #include "yuzu/configuration/configure_input_player.h"
 #include "yuzu/configuration/configure_motion_touch.h"
@@ -66,7 +76,7 @@ void OnDockedModeChanged(bool last_state, bool new_state, Core::System& system) 
 }
 
 ConfigureInput::ConfigureInput(Core::System& system_, QWidget* parent)
-    : QWidget(parent), profiles{std::make_unique<InputProfiles>()}, system{system_} {}
+    : QmlTab(nullptr, parent), profiles{std::make_unique<InputProfiles>()}, system{system_} {}
 
 ConfigureInput::~ConfigureInput() = default;
 
@@ -96,7 +106,11 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
                                  is_powered_on),
     };
 
+    for (auto* player : player_controllers) {
+        player->hide();
+    }
     for (std::size_t i = 0; i < player_controllers.size(); ++i) {
+        player_controllers[i]->SetInputHost(View());
         connect(player_controllers[i], &ConfigureInputPlayer::Connected, this,
                 [this, i](bool checked) {
                     if (connected_flags_[i] != checked) {
@@ -112,6 +126,9 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
             [this](bool is_handheld) { UpdateDockedState(is_handheld); });
 
     advanced = new ConfigureInputAdvanced(hid_core, this);
+    advanced->hide();
+    connect(advanced, &ConfigureInputAdvanced::sw2DevicesChanged, this,
+            &ConfigureInput::UpdateAllInputDevices);
     connect(advanced, &ConfigureInputAdvanced::CallDebugControllerDialog,
             [this, is_powered_on] {
                 CallConfigureDialog<ConfigureDebugController>(*this, input_subsystem,
@@ -131,8 +148,163 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
     });
     connect(advanced, &ConfigureInputAdvanced::CallSwitch2ConfigDialog,
             [this] { openSwitch2ConfigDialog(); });
+    connect(advanced, &ConfigureInputAdvanced::optionsChanged, this, [this] {
+        const bool enable_all =
+            advanced->options().value(QStringLiteral("enableAllControllers")).toBool();
+        for (auto* player : player_controllers) {
+            player->SetEnableAllControllers(enable_all);
+        }
+    });
+    if (hotkeys_ != nullptr) {
+        InstallHotkeyCheckers();
+    }
+    if (View() != nullptr) {
+        View()->installEventFilter(this);
+    }
+    setAccessibleName(tr("Controls"));
+    Expose(QStringLiteral("page"), this);
+    LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureInput.qml")));
 
     LoadConfiguration();
+    emit playersChanged();
+}
+
+QVariantList ConfigureInput::players() const {
+    QVariantList list;
+    for (auto* player : player_controllers) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(player)));
+    }
+    return list;
+}
+
+QObject* ConfigureInput::advancedObject() const {
+    return static_cast<QObject*>(advanced);
+}
+
+QObject* ConfigureInput::hotkeysObject() const {
+    return static_cast<QObject*>(hotkeys_);
+}
+
+void ConfigureInput::setHotkeys(ConfigureHotkeys* hotkeys) {
+    hotkeys_ = hotkeys;
+    InstallHotkeyCheckers();
+}
+
+void ConfigureInput::InstallHotkeyCheckers() {
+    for (auto* player : player_controllers) {
+        if (player == nullptr) {
+            continue;
+        }
+        player->SetHotkeyConflictChecker(
+            [this](const Common::ParamPackage& params) { return FindHotkeyConflict(params); });
+    }
+}
+
+QString ConfigureInput::FindHotkeyName(const QKeySequence& pressed) const {
+    if (hotkeys_ == nullptr || pressed.isEmpty()) {
+        return {};
+    }
+    const auto groups = hotkeys_->property("hotkeyGroups").toList();
+    for (const QVariant& group_value : groups) {
+        auto* group = group_value.value<QObject*>();
+        if (group == nullptr) {
+            continue;
+        }
+        const auto actions = group->property("actions").toList();
+        for (const QVariant& action_value : actions) {
+            auto* action = action_value.value<QObject*>();
+            if (action == nullptr) {
+                continue;
+            }
+            const QString hotkey = action->property("hotkey").toString();
+            if (hotkey.isEmpty()) {
+                continue;
+            }
+            if (QKeySequence::fromString(hotkey, QKeySequence::NativeText) == pressed) {
+                return action->property("actionName").toString();
+            }
+        }
+    }
+    return {};
+}
+
+QString ConfigureInput::FindHotkeyConflict(const Common::ParamPackage& params) const {
+    if (params.Get("engine", "") != "keyboard") {
+        return {};
+    }
+    const int code = params.Get("code", 0);
+    if (code == 0) {
+        return {};
+    }
+    return FindHotkeyName(QKeySequence(code));
+}
+
+bool ConfigureInput::eventFilter(QObject* object, QEvent* event) {
+    if (object == View() && input_subsystem != nullptr) {
+        bool polling = false;
+        for (auto* player : player_controllers) {
+            if (player != nullptr && player->IsPollingInput()) {
+                polling = true;
+                break;
+            }
+        }
+        if (!polling) {
+            switch (event->type()) {
+            case QEvent::KeyPress: {
+                auto* key_event = static_cast<QKeyEvent*>(event);
+                if (key_event->isAutoRepeat()) {
+                    return QmlTab::eventFilter(object, event);
+                }
+                input_subsystem->GetKeyboard()->SetKeyboardModifiers(
+                    static_cast<int>(key_event->modifiers()));
+                input_subsystem->GetKeyboard()->PressKey(key_event->key());
+                const QString hotkey =
+                    FindHotkeyName(QKeySequence(key_event->keyCombination()));
+                if (!hotkey.isEmpty()) {
+                    emit hotkeyTriggered(hotkey);
+                }
+                break;
+            }
+            case QEvent::KeyRelease: {
+                auto* key_event = static_cast<QKeyEvent*>(event);
+                if (key_event->isAutoRepeat()) {
+                    return QmlTab::eventFilter(object, event);
+                }
+                input_subsystem->GetKeyboard()->SetKeyboardModifiers(
+                    static_cast<int>(key_event->modifiers()));
+                input_subsystem->GetKeyboard()->ReleaseKey(key_event->key());
+                break;
+            }
+            case QEvent::MouseButtonPress: {
+                auto* mouse_event = static_cast<QMouseEvent*>(event);
+                const auto button = GRenderWindow::QtButtonToMouseButton(mouse_event->button());
+                input_subsystem->GetMouse()->PressButton(0, 0, button);
+                input_subsystem->GetMouse()->NotifyChanged();
+                break;
+            }
+            case QEvent::MouseButtonRelease: {
+                auto* mouse_event = static_cast<QMouseEvent*>(event);
+                const auto button = GRenderWindow::QtButtonToMouseButton(mouse_event->button());
+                input_subsystem->GetMouse()->ReleaseButton(button);
+                input_subsystem->GetMouse()->NotifyChanged();
+                break;
+            }
+            case QEvent::Wheel: {
+                auto* wheel_event = static_cast<QWheelEvent*>(event);
+                input_subsystem->GetMouse()->MouseWheelChange(wheel_event->angleDelta().x(),
+                                                              wheel_event->angleDelta().y());
+                input_subsystem->GetMouse()->NotifyChanged();
+                break;
+            }
+            case QEvent::FocusOut:
+                input_subsystem->GetKeyboard()->ReleaseAllKeys();
+                break;
+            default:
+                break;
+            }
+        }
+    }
+    return QmlTab::eventFilter(object, event);
 }
 
 bool ConfigureInput::sw2Available() const {
@@ -299,10 +471,42 @@ void ConfigureInput::restoreConsoleDefaults() {
 
 void ConfigureInput::openVibrationDialog() {
     CallConfigureDialog<ConfigureVibration>(*this, system.HIDCore());
+    for (auto* player : player_controllers) {
+        if (player != nullptr) {
+            player->ReloadPlayerSettings();
+        }
+    }
 }
 
 void ConfigureInput::openMotionDialog() {
     CallConfigureDialog<ConfigureMotionTouch>(*this, input_subsystem);
+}
+
+void ConfigureInput::openTouchscreenConfigDialog() {
+    CallConfigureDialog<ConfigureTouchscreenAdvanced>(*this);
+}
+
+void ConfigureInput::openDebugControllerDialog() {
+    CallConfigureDialog<ConfigureDebugController>(*this, input_subsystem, profiles.get(),
+                                                  system.HIDCore(), system.IsPoweredOn());
+}
+
+void ConfigureInput::openRingControllerDialog() {
+    CallConfigureDialog<ConfigureRingController>(*this, input_subsystem, system.HIDCore());
+}
+
+void ConfigureInput::openCameraDialog() {
+    CallConfigureDialog<ConfigureCamera>(*this, input_subsystem);
+}
+
+void ConfigureInput::openMousePanningDialog() {
+    if (player_controllers[0] != nullptr) {
+        player_controllers[0]->openMousePanningDialog();
+    }
+}
+
+void ConfigureInput::refreshDevices() {
+    UpdateAllInputDevices();
 }
 
 void ConfigureInput::toggleSw2Scan() {
@@ -343,16 +547,17 @@ void ConfigureInput::openSwitch2ConfigDialog() {
 
 QList<QWidget*> ConfigureInput::GetSubTabs() const {
     QList<QWidget*> tabs;
-    for (auto* player : player_controllers) {
-        tabs.push_back(player);
-    }
-    tabs.push_back(static_cast<QWidget*>(advanced));
+    tabs.push_back(const_cast<ConfigureInput*>(this));
     return tabs;
 }
 
 void ConfigureInput::ApplyConfiguration() {
     const bool was_global = Settings::values.players.UsingGlobal();
     Settings::values.players.SetGlobal(true);
+    if (advanced != nullptr) {
+        Settings::values.enable_all_controllers.SetValue(
+            advanced->options().value(QStringLiteral("enableAllControllers")).toBool());
+    }
     for (auto* controller : player_controllers) {
         controller->ApplyConfiguration();
     }

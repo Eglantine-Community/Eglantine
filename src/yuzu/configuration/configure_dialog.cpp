@@ -103,6 +103,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     web_tab->SetWebServiceConfigEnabled(enable_web_config);
     hotkeys_tab->Populate(registry);
+    input_tab->setHotkeys(hotkeys_tab.get());
 
     input_tab->Initialize(input_subsystem);
 
@@ -166,7 +167,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     ui->selectorList->setCurrentRow(0);
     const QSize available = screen()->availableGeometry().size() - QSize{48, 64};
-    resize(sizeHint().expandedTo(QSize{1150, 780}).boundedTo(available));
+    resize(sizeHint().expandedTo(QSize{1280, 860}).boundedTo(available));
 
     ui->buttonBox->setFocus();
 }
@@ -438,7 +439,8 @@ void ConfigureDialog::PopulateSelectionList() {
             ui->categoryStack->addWidget(tabs);
             for (auto* page : pages) {
                 QWidget* container = page;
-                if (!qobject_cast<QScrollArea*>(page)) {
+                if (!qobject_cast<QScrollArea*>(page) &&
+                    page != static_cast<QWidget*>(input_tab.get())) {
                     auto* scroll = new QScrollArea(tabs);
                     scroll->setFrameShape(QFrame::NoFrame);
                     scroll->setWidgetResizable(true);

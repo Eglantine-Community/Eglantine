@@ -9,6 +9,7 @@
 #include <array>
 #include <QImage>
 #include <QQuickImageProvider>
+#include <QVariantMap>
 #include <QWidget>
 
 #include "common/input.h"
@@ -44,6 +45,8 @@ public:
     void UpdateInput();
 
     [[nodiscard]] QImage RenderImage(const QSize& size);
+
+    [[nodiscard]] QVariantMap GetLiveState() const;
 
 signals:
     void frameUpdated();
