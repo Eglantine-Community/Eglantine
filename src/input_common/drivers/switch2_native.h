@@ -168,7 +168,6 @@ private:
     int FindBridgeSlotForIdentifier(const PadIdentifier& identifier) const;
     void EnsureRuntimeStarted();
     void ApplyCalibrationsToSlot(SlotDspState& dsp, PadType ptype) const;
-    void PlayConnectionRumble(std::uint32_t slot, std::uint32_t side);
 
     std::unique_ptr<Sw2Bridge::Runtime> runtime;
     std::string storage_dir_utf8;
