@@ -1648,6 +1648,13 @@ found DK's depth passes paying ~6 of 7.4 ms for vertex fetch from imported pools
 - **Off**: `Context::Impl::costsplit` is null; the draw path tests the cached pointer once per draw
   and dispatch, and `cs_mode` (always Count) at the hook sites.
 
+## Storage binding alignment (`AlignStorageBinding`, tests `compute_vulkan.cpp`)
+
+Games bind storage buffers at any multiple of 4 bytes, Vulkan only at multiples of
+`minStorageBufferOffsetAlignment`. Translated shaders add the low address bits from the driver bank
+to every offset, so the descriptor starts at the address rounded down and grows by the same bytes.
+The driver bank keeps the game's exact address and size.
+
 ## Storage shadows (`nvn_draw_shadow.cpp`, tests `compute_vulkan.cpp` "NVN storage shadow")
 
 Why: an imported pool is the guest's own memory mapped into the GPU, so shader stores and atomics into

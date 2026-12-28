@@ -353,11 +353,11 @@ std::array<Inst, 8> FillProgram(u32 storage_entry_offset) {
              MulImm(5, 0, 4), Add(2, 2, 5), AddImm(6, 0, 100), Stg(2, 6), Exit}};
 }
 
-void RunFill(HeadlessVulkan& vulkan, bool allow_import, bool indirect) {
+void RunFill(HeadlessVulkan& vulkan, bool allow_import, bool indirect, u64 skew = 0) {
     FakeMemory memory;
     u8* data = memory.Add(POOL_VA, 64_KiB);
     std::memset(data, 0xCD, 64_KiB);
-    constexpr u64 STORAGE_VA = POOL_VA + 0x1000;
+    const u64 storage_va = POOL_VA + 0x1000 + skew;
     constexpr u64 ARGS_VA = POOL_VA + 0x2000;
     constexpr u32 GROUPS = 6;
     const u32 args[3] = {GROUPS, 1, 1};
@@ -372,7 +372,7 @@ void RunFill(HeadlessVulkan& vulkan, bool allow_import, bool indirect) {
     context.CreateProgram(MakeProgram(PROGRAM, program, {.uniform = 1, .storage = 1}));
 
     std::vector<u64> list;
-    BindCompute(list, PROGRAM, STORAGE_VA, 4096);
+    BindCompute(list, PROGRAM, storage_va, 4096 - skew);
     if (indirect) {
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.indirect = ARGS_VA});
     } else {
@@ -383,7 +383,10 @@ void RunFill(HeadlessVulkan& vulkan, bool allow_import, bool indirect) {
     REQUIRE(context.Wait(1, 60s));
 
     u32 words[GROUPS + 2];
-    std::memcpy(words, data + 0x1000, sizeof(words));
+    for (u64 at = 0; at < skew; ++at) {
+        REQUIRE(data[0x1000 + at] == 0xCD);
+    }
+    std::memcpy(words, data + 0x1000 + skew, sizeof(words));
     for (u32 i = 0; i < GROUPS; ++i) {
         INFO("group " << i);
         REQUIRE(words[i] == 100 + i);
@@ -407,6 +410,18 @@ void RunFill(HeadlessVulkan& vulkan, bool allow_import, bool indirect) {
     REQUIRE(skipped == 0);
 }
 
+}
+
+TEST_CASE("NVN compute: a storage buffer bound between 16-byte boundaries is written in place",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const bool allow_import = GENERATE(true, false);
+    const u64 skew = GENERATE(u64{4}, u64{8}, u64{12});
+    INFO("host import " << allow_import << " skew " << skew);
+    RunFill(*vulkan, allow_import, false, skew);
 }
 
 TEST_CASE("NVN compute: a dispatch runs its groups against a bound storage buffer",

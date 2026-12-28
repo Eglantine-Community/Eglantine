@@ -783,6 +783,15 @@ TextureInfo DrawContext::QueryTexture(u32 stage, const VC::NvnHandleRecord& reco
 
 namespace {
 
+BufferBinding AlignStorageBinding(BufferBinding binding, u64 alignment) {
+    const u64 skew = binding.address & ((std::max<u64>)(alignment, 1) - 1);
+    binding.address -= skew;
+    if (binding.size != 0) {
+        binding.size += skew;
+    }
+    return binding;
+}
+
 void WriteStorageTable(u32 stage, const StageBindings& bindings, u8* out) {
     if (stage < VC::ShaderStageCount) {
         const u32 base = VC::StorageBufferBase(static_cast<VC::ShaderStage>(stage));
@@ -1721,7 +1730,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         case VC::DescriptorKind::StorageBuffer: {
             for (u32 i = 0; i < count; ++i) {
                 const u32 slot = binding.slot + i;
-                const BufferBinding resolved = ResolveStorageBinding(binding, i);
+                const BufferBinding resolved =
+                    AlignStorageBinding(ResolveStorageBinding(binding, i),
+                                        impl.device.GetStorageBufferAlignment());
                 if (resolved.address == 0 || resolved.size == 0) {
                     LogUnboundStorage(graphics, pipe, binding, slot, resolved);
                 }
