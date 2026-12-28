@@ -980,6 +980,8 @@ Rectangle {
                             Layout.fillHeight: true
                             spacing: 8
 
+                            Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
+
                             Text {
                                 text: qsTr("%1 · Pair").arg(root.selectedModel.label)
                                 color: theme.highlight
@@ -1001,7 +1003,8 @@ Rectangle {
                                     required property var modelData
                                     required property int index
                                     Layout.fillWidth: true
-                                    spacing: 8
+                                    Layout.topMargin: index === 0 ? 4 : 12
+                                    spacing: 10
                                     Rectangle {
                                         width: 20
                                         height: 20
@@ -1181,6 +1184,8 @@ Rectangle {
                             Layout.fillHeight: true
                             spacing: 8
 
+                            Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
+
                             Text {
                                 text: qsTr("%1 · Pair").arg(root.selectedModel.label)
                                 color: theme.highlight
@@ -1202,7 +1207,8 @@ Rectangle {
                                     required property var modelData
                                     required property int index
                                     Layout.fillWidth: true
-                                    spacing: 8
+                                    Layout.topMargin: index === 0 ? 4 : 12
+                                    spacing: 10
                                     Rectangle {
                                         width: 20
                                         height: 20
