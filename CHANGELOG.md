@@ -17,8 +17,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   also been reworked to reduce stalls and improve performance.
 - Experimental save states now capture NVN virtual mappings and GPU-only contents, with further
   work on restoring textures, audio, video and service calls.
-- Added opt-in crash reports and manual bug reports, and improved Switch 2 controller
-  connectivity on Linux.
+- Added opt-in crash reports and manual bug reports, and native Switch 2 controller support
+  with Joy-Con 2 mouse input and HD Rumble 2.
 
 ### Graphics and performance
 
@@ -59,7 +59,11 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 - Redesigned settings, controls and hotkeys pages, added settings search and theme-aware window
   decoration, and improved Windows fullscreen and Wayland window behavior.
 - Added opt-in crash reporting and manual bug reports. Controller navigation is restricted to
-  active windows, and Switch 2 Bluetooth discovery and connection on Linux have been improved.
+  active windows.
+- Added native Joy-Con 2 and Switch 2 Pro Controller input over Bluetooth LE and USB, including
+  motion, Joy-Con 2 mouse mode, GL/GR/C bindings and HD Rumble 2 tuning. The Controls page offers
+  controller discovery, pairing and configuration; Linux Bluetooth discovery and connection have
+  also been improved. USB support can depend on the platform and input backend.
 - Added a low-latency option for SDL3 audio. The updater's Nightly channel now includes newer
   stable releases, and `--help` and `--version` respond without starting the GUI.
 
