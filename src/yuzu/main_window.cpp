@@ -15,7 +15,9 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <exception>
 #include <future>
+#include <new>
 
 #include <boost/algorithm/string/split.hpp>
 #include "common/crash_record.h"
@@ -3211,7 +3213,17 @@ void MainWindow::AllowOSSleep() {
 Core::SystemResultStatus MainWindow::LoadSystem(const std::string& path,
                                                 Service::AM::FrontendAppletParameters& params) {
     const auto load = [this, &path, &params] {
-        return QtCommon::system->Load(*render_window, path, params);
+        try {
+            return QtCommon::system->Load(*render_window, path, params);
+        } catch (const std::bad_alloc&) {
+            LOG_CRITICAL(Frontend, "Out of memory while loading the program");
+            QtCommon::system->ShutdownMainProcess();
+            return Core::SystemResultStatus::ErrorNotInitialized;
+        } catch (const std::exception& e) {
+            LOG_CRITICAL(Frontend, "Exception while loading the program: {}", e.what());
+            QtCommon::system->ShutdownMainProcess();
+            return Core::SystemResultStatus::ErrorUnknown;
+        }
     };
     const bool may_leave_gui_thread =
         QtCommon::GetWindowSystemType() == Core::Frontend::WindowSystemType::Windows &&
@@ -3323,6 +3335,8 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
             last_load_failure_reason = "video_core";
             break;
         case Core::SystemResultStatus::ErrorNotInitialized:
+            last_load_failure_reason = "memory";
+            break;
         case Core::SystemResultStatus::ErrorUnknown:
             last_load_failure_reason = "unknown";
             break;
@@ -3343,6 +3357,12 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
                                      "href='https://docs.eglantine-emu.org/user/"
                                      "HowToAccessLogs'>"
                                      "How to access log files</a>."));
+            break;
+        case Core::SystemResultStatus::ErrorNotInitialized:
+            QMessageBox::critical(
+                this, tr("Not enough memory"),
+                tr("The memory of the emulated console could not be allocated. Close other "
+                   "programs, or enlarge the paging file of the system, and try again."));
             break;
         default:
             if (result > Core::SystemResultStatus::ErrorLoader) {
