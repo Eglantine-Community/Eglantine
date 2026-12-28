@@ -47,7 +47,7 @@ Rectangle {
         if (currentStep === 0) return qsTr("Continue");
         if (currentStep === 1) {
             if (isSwitch2) {
-                return foundDevice ? qsTr("Found — test it")
+                return foundDevice ? qsTr("Continue")
                                    : (scanning ? qsTr("Skip search") : qsTr("Continue to test"));
             }
             if (selectedModel.family === "handheld" || selectedModel.family === "legacy") {
