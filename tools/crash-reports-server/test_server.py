@@ -74,6 +74,23 @@ def sample_report(kind="crash"):
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.symbols_dir = Path(self.tmp.name) / "symbols"
+        self.symbols_dir.mkdir()
+        symbolizer = Path(self.tmp.name) / "fake-symbolizer"
+        symbolizer.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "address = args[-1].lower()\n"
+            "if address == '0x1234':\n"
+            "    print('DemoFunction')\n"
+            "    print('/build/src/demo.cpp:123:4')\n"
+            "else:\n"
+            "    print('??')\n"
+            "    print('??:0')\n",
+            encoding="utf-8",
+        )
+        symbolizer.chmod(0o755)
         environ = {
             "CRASH_REPORTS_DATA_DIR": self.tmp.name,
             "CRASH_REPORTS_TRUST_PROXY": "1",
@@ -81,6 +98,8 @@ class ServerTest(unittest.TestCase):
             "CRASH_REPORTS_AUTOMATIC_PER_DAY": "2000",
             "CRASH_REPORTS_PUBLIC_URL": "https://reports.example.test",
             "CRASH_REPORTS_CONTACT": "https://github.com/example/issues",
+            "CRASH_REPORTS_SYMBOL_DIR": str(self.symbols_dir),
+            "CRASH_REPORTS_SYMBOLIZER": str(symbolizer),
         }
         self.config = server.Config(environ)
         self.app = server.App(self.config)
@@ -1370,6 +1389,50 @@ class ServerTest(unittest.TestCase):
         ]
         status, data = self.post_report(bad)
         self.assertEqual(status, 400, data)
+
+    def test_symbolized_crash_frames(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        report = sample_report()
+        report["platform"] = {"os": "windows", "os_version": "Windows 11", "arch": "x86_64"}
+        symbol_dir = self.symbols_dir / report["build"]["commit"]
+        symbol_dir.mkdir()
+        (symbol_dir / "eglantine.exe").write_bytes(b"fake exe")
+        (symbol_dir / "eglantine.pdb").write_bytes(b"fake pdb")
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+        report_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", f"/api/reports/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        frame = json.loads(data)["report"]["failure"]["frames"][0]
+        self.assertEqual(
+            frame["symbol"],
+            {"function": "DemoFunction", "file": "demo.cpp", "line": 123},
+        )
+        status, page = self.request(
+            "GET", f"/report/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = page.decode("utf-8")
+        self.assertIn("DemoFunction (demo.cpp:123)", detail)
+        self.assertIn("Symbol directory", self.request(
+            "GET", "/status", headers=auth, admin=True
+        )[1].decode("utf-8"))
+
+        missing = sample_report()
+        missing["build"]["commit"] = "b" * 40
+        missing["platform"] = {"os": "windows", "os_version": "Windows 11", "arch": "x86_64"}
+        status, data = self.post_report(missing)
+        self.assertEqual(status, 201, data)
+        missing_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", f"/api/reports/{missing_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        frame = json.loads(data)["report"]["failure"]["frames"][0]
+        self.assertNotIn("symbol", frame)
 
     def test_legacy_store_backfills_log_metrics(self):
         with tempfile.TemporaryDirectory() as directory:

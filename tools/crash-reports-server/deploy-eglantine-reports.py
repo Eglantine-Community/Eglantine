@@ -29,6 +29,7 @@ FILES = {
     "schema.py": 0o644,
     "server.py": 0o644,
     "store.py": 0o644,
+    "symbols.py": 0o644,
     "upload_handler.py": 0o644,
 }
 SERVICE = "eglantine-reports"

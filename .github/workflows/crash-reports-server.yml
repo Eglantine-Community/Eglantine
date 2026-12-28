@@ -53,7 +53,7 @@ jobs:
           tar -czf - -C tools/crash-reports-server \
             admin_api.py admin_core.py admin_handler.py admin_report_ui.py admin_ui.py \
             app.py config.py game_titles.json github_auth.py notifications.py privacy.html \
-            schema.py server.py store.py upload_handler.py |
+            schema.py server.py store.py symbols.py upload_handler.py |
             ssh "${ssh_opts[@]}" reports-deploy@vpn.bekaert.fr
 
       - name: Post deploy status to Discord

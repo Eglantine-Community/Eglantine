@@ -579,6 +579,8 @@ class AdminUiMixin:
             ("Report webhook", "configured" if self.config.discord_webhook else "disabled"),
             ("GitHub login", "configured" if self.config.github_enabled else "disabled"),
             ("Game titles loaded", str(len(self.app.game_titles))),
+            ("Symbol directory", str(self.config.symbol_dir)),
+            ("Symbolizer", self.config.symbolizer or "auto"),
             ("Public URL", self.config.public_url),
             ("Admin path", self.config.admin_path or "/"),
         ]

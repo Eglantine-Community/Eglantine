@@ -31,6 +31,7 @@ class AdminReportUiMixin:
             self.send_text(404, "Report not found.\n")
             return
         body = row["body"]
+        self.app.symbols.symbolize_report(body)
         platform = body.get("platform") if isinstance(body.get("platform"), dict) else {}
         hardware = body.get("hardware") if isinstance(body.get("hardware"), dict) else {}
         build = body.get("build") if isinstance(body.get("build"), dict) else {}

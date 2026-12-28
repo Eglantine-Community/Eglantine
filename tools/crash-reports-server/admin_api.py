@@ -119,6 +119,7 @@ class AdminApiMixin:
             self.send_error_json(404, "not_found", "Report not found.")
             return
         report = dict(row["body"])
+        self.app.symbols.symbolize_report(report)
         log = report.get("log")
         counts, _, log_lines = analyze_log(log)
         log_type, log_sort = normalize_log_options(query)

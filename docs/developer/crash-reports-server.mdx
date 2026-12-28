@@ -60,6 +60,16 @@ The opt-in crash reporter sends reports to the Eglantine report service at
   must send an empty value. Freeze reports additionally capture up to 16 other emulator thread
   stacks in `failure.threads` (each `thread` plus up to 32 module-offset `frames`); other report
   kinds must send an empty list.
+- Crash and freeze frames can be symbolized server-side from private symbol files kept outside
+  the public release assets. Windows CI uploads the PDB files as a separate private artifact
+  `eglantine-symbols-windows-x86_64-<sha>` (and excludes them from the binary artifact), and
+  Linux CI uploads separate `eglantine.debug`/`eden-cli.debug` files. Put a build's symbols
+  under `CRASH_REPORTS_SYMBOL_DIR/<commit>/` (`eglantine.exe` plus `eglantine.pdb` on Windows,
+  `eglantine.debug` on Linux; the build tag is accepted as a fallback directory). Admin detail and
+  `GET /admin/api/reports/<id>` add a `symbol` object (`function`, `file` basename, `line`) to
+  each resolved `eglantine` frame; unresolved frames are unchanged. `CRASH_REPORTS_SYMBOLIZER`
+  selects the symbolizer executable (default `llvm-symbolizer`; GNU/LLVM `addr2line` is also
+  supported for ELF files). Symbolization is optional and never needed to accept reports.
 - Reports have a status (`unreviewed`, `not_fixed`, `fixed_untested`, `fixed`, `finished`;
   default `unreviewed`), an optional GitHub-login assignee, and internal notes (up to 8,000
   characters) that maintainers and agents use as persistent memory for the report. Internal
@@ -93,12 +103,13 @@ common report views (**Crashes**, **Freezes**, **Bug reports**, **With errors**,
   `?assignee=`, `?os=`, `?gpu=`, `?min_errors=1`, `?min_criticals=1`, `?min_nvn=1`, `?sort=`,
   `?dir=`).
 - `GET /admin/status` — stored report count, retention, accepting state, webhook/GitHub-login
-  configuration.
+  configuration and the symbol directory/symbolizer.
 - `GET /admin/agent` — human-readable agent API reference generated from the server's supported
   parameters.
 - `GET /admin/report/<id>` — report detail with system information, description, log,
-  attachments, metadata, status/assignee controls, internal agent notes and the private sender
-  conversation. Opening a report marks sender messages read by maintainers.
+  thread stacks with resolved symbols, attachments, metadata, status/assignee controls,
+  internal agent notes and the private sender conversation. Opening a report marks sender
+  messages read by maintainers.
 - `POST /admin/report/<id>/status` — update the report status (form field `status`).
 - `POST /admin/report/<id>/assignee` — update the assignee (form field `assignee`; empty
   unassigns, `me` assigns the signed-in maintainer).
@@ -168,7 +179,9 @@ is internal memory (at most 8,000 characters); `notes_updated_at` is empty until
 `CRASH_REPORTS_GAME_TITLES`); unknown IDs keep an empty `game_title` and fall back to
 `program_id` in display contexts.
 
-Detail options: `include_log=0` removes the log text, `include_attachments=0` replaces attachment
+Detail responses symbolize `eglantine` stack frames when the matching private symbol file is
+present, adding `symbol: {"function", "file", "line"}` to each resolved frame (file is a
+basename, never a build path). Detail options: `include_log=0` removes the log text, `include_attachments=0` replaces attachment
 base64 data with metadata including decoded `bytes`, and `log_type=all|warning|error|critical|nvn`
 plus `log_sort=time|newest|type` filters or reorders the returned log. The response includes
 `status`, `status_label`, `assignee`, `notes`, `notes_updated_at`, `notes_updated_by`,

@@ -132,3 +132,11 @@ class Config:
             str(Path(__file__).resolve().parent / "game_titles.json"),
             merged,
         ))
+        self.symbol_dir = Path(env_value(
+            "CRASH_REPORTS_SYMBOL_DIR",
+            str(self.data_dir / "symbols"),
+            merged,
+        ))
+        self.symbolizer = env_value(
+            "CRASH_REPORTS_SYMBOLIZER", "llvm-symbolizer", merged
+        ).strip()

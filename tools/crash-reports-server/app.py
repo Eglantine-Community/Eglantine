@@ -17,6 +17,7 @@ from github_auth import GitHubAuth
 from notifications import report_notification
 from schema import POLICY_VERSION
 from store import RateLimiter, Store
+from symbols import SymbolStore
 
 
 def load_game_titles(path):
@@ -43,6 +44,7 @@ class App:
         self.message_limiter = RateLimiter(config.message_hourly_per_ip, None)
         self.github = GitHubAuth(config)
         self.game_titles = load_game_titles(config.game_titles_file)
+        self.symbols = SymbolStore(config.symbol_dir, config.symbolizer)
         self.started = time.time()
         self.stopped = threading.Event()
 

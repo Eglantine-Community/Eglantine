@@ -17,6 +17,7 @@ standard-library server, its SQLite store, the privacy notice, and tests.
 - `store.py` — SQLite store, migrations, retention cleanup and rate limiters.
 - `github_auth.py` — GitHub OAuth/token membership verification.
 - `notifications.py` — Discord new-report notification embed.
+- `symbols.py` — private symbol lookup and optional frame symbolization for admin/agent views.
 - `app.py` — shared state, game title loading, privacy HTML and security headers.
 - `upload_handler.py` — public upload/retrieve/delete and sender message endpoints.
 - `admin_core.py` — admin sessions, authentication, body parsing and Origin checks.
@@ -84,6 +85,8 @@ directory):
 | `CRASH_REPORTS_PUBLIC_URL` | `https://reports.eglantine-emu.org` | Base URL used in privacy notice links. |
 | `CRASH_REPORTS_DISCORD_WEBHOOK` | empty | Discord webhook for a short new-report notification (ID, kind, build, system, GPU, game, failure code and image count; no logs, descriptions or images). |
 | `CRASH_REPORTS_GAME_TITLES` | `game_titles.json` next to `server.py` | Program ID to display title mapping. |
+| `CRASH_REPORTS_SYMBOL_DIR` | `<CRASH_REPORTS_DATA_DIR>/symbols` | Private symbol directory, laid out as `<build commit or tag>/` with `eglantine.exe` and `eglantine.pdb` on Windows, or `eglantine.debug` on Linux. |
+| `CRASH_REPORTS_SYMBOLIZER` | `llvm-symbolizer` | Symbolizer executable used for PDB/ELF frames; `addr2line` is also supported for ELF files. |
 | `CRASH_REPORTS_CONTACT` | Eglantine GitHub issues URL | Contact link shown in the privacy notice. |
 | `CRASH_REPORTS_LOCAL_LOGIN` | `0` | Development-only loopback access when no token is configured. |
 
@@ -104,6 +107,14 @@ directory):
   reports include a fixed `gpu_fault` category when Vulkan device fault info is available.
   Freeze reports can include up to 16 other thread stacks, each with a fixed thread category and
   up to 32 module-offset frames.
+- Symbol files are kept out of the public release assets. Windows CI uploads `*.pdb` files as
+  a separate private workflow artifact for each build; Linux CI uploads separate `.debug`
+  files made with `objcopy --only-keep-debug`. Copy a build's symbols into
+  `<CRASH_REPORTS_SYMBOL_DIR>/<commit>/` (for example `eglantine.exe` plus `eglantine.pdb`
+  on Windows, or `eglantine.debug` on Linux) so admin/agent responses can resolve
+  `eglantine` frames to function and file:line through `CRASH_REPORTS_SYMBOLIZER` (which
+  receives `--obj=<exe> --pdb=<pdb>` for Windows PDBs). Reports never carry raw paths,
+  and only basenames/line numbers are returned.
 - Validation is allowlisted at every level: top-level fields, game, build, platform, hardware,
   failure, thread names, module names, setting keys, attachment kinds/MIME types/names, and
   stack frame counts. Automatic reports reject attachments; attachment data must be valid base64.
