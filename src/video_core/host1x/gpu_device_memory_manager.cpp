@@ -20,6 +20,10 @@ struct MaxwellDeviceMethods {
                                           size_t size) {
         interface->RasterizerArmReadTraps(address, size);
     }
+
+    static inline bool CanBridgeCachedProtection(Core::Memory::Memory* interface) {
+        return interface != nullptr && interface->CanBridgeCachedProtection();
+    }
 };
 
 }
