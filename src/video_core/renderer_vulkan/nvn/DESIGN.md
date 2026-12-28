@@ -90,7 +90,9 @@ be inside an NVN call, and the Recorder's destructor and every call it makes go 
   callback is a no-op), and from then on completes every submission and present without running it
   (`dropped_after_device_loss` in the unsupported rows), skips the write-backs of a lost GPU and
   answers readbacks with failure, so no guest wait hangs while the frontend stops. `Device::ReportLoss`
-  (a 15 s wait for the log and Nsight Aftermath) runs once on its own thread.
+  (a 15 s wait for the log and Nsight Aftermath) runs once on its own thread. With
+  `VK_EXT_device_fault` the log also gets the driver's fault report, and `DescribeDeviceFault` names
+  the live pool, split run, mirror or shared chunk that holds each reported address.
 - Not NVN, found while measuring boots in one GUI process (private bytes after Stop grew ~185 MiB
   per boot, with and without the HLE): the `Common::Fiber`s of ~72 guest threads (a 2 MiB stack
   each) are still alive when the kernel shuts down, boot after boot. `KernelCore::Impl::Shutdown`

@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <optional>
@@ -108,6 +109,7 @@ VK_DEFINE_HANDLE(VmaPool)
     EXTENSION(EXT, ASTC_DECODE_MODE, astc_decode_mode)                                             \
     EXTENSION(EXT, CONSERVATIVE_RASTERIZATION, conservative_rasterization)                         \
     EXTENSION(EXT, DEPTH_RANGE_UNRESTRICTED, depth_range_unrestricted)                             \
+    EXTENSION(EXT, DEVICE_FAULT, device_fault)                                                     \
     EXTENSION(EXT, EXTERNAL_MEMORY_HOST, external_memory_host)                                     \
     EXTENSION(EXT, MEMORY_BUDGET, memory_budget)                                                   \
     EXTENSION(EXT, ROBUSTNESS_2, robustness_2)                                                     \
@@ -135,7 +137,6 @@ VK_DEFINE_HANDLE(VmaPool)
     EXTENSION(NV, DEVICE_DIAGNOSTICS_CONFIG, device_diagnostics_config)                            \
     EXTENSION(NV, FRAGMENT_COVERAGE_TO_COLOR, fragment_coverage_to_color)                           \
     EXTENSION(NV, FRAMEBUFFER_MIXED_SAMPLES, framebuffer_mixed_samples)                            \
-    EXTENSION(EXT, DEVICE_FAULT, device_fault)                                                     \
     EXTENSION(EXT, SAMPLE_LOCATIONS, sample_locations)                                             \
     EXTENSION(NV, GEOMETRY_SHADER_PASSTHROUGH, geometry_shader_passthrough)                        \
     EXTENSION(NV, VIEWPORT_ARRAY2, viewport_array2)                                                \
@@ -254,6 +255,14 @@ public:
 
     bool IsFormatSupported(VkFormat wanted_format, VkFormatFeatureFlags wanted_usage,
                            FormatType format_type) const;
+
+    struct FaultReport {
+        std::string description;
+        std::vector<VkDeviceFaultAddressInfoEXT> addresses;
+        std::vector<VkDeviceFaultVendorInfoEXT> vendor;
+    };
+
+    [[nodiscard]] const FaultReport* Fault() const;
 
     void ReportLoss() const;
 
@@ -1261,10 +1270,16 @@ private:
     void LoadStaticPipelineCache();
     void SaveStaticPipelineCache() const;
 
+    void WriteLossRecord() const;
+
 private:
     VkInstance instance;
     VmaAllocator allocator{};
     mutable std::mutex separate_pools_mutex;
+    mutable std::mutex loss_mutex;
+    mutable std::optional<std::chrono::steady_clock::time_point> loss_deadline;
+    mutable std::once_flag fault_once;
+    mutable std::optional<FaultReport> fault_report;
     mutable std::array<std::array<VmaPool, VK_MAX_MEMORY_TYPES>, 3> separate_pools{};
     vk::DeviceDispatch dld;
     vk::PhysicalDevice physical;
@@ -1304,13 +1319,11 @@ private:
         FOR_EACH_VK_FEATURE_1_3(FEATURE_CORE);
         FOR_EACH_VK_FEATURE_1_4(FEATURE_CORE);
         FOR_EACH_VK_FEATURE_EXT(FEATURE_EXT);
-#ifdef VK_EXT_device_fault
-        VkPhysicalDeviceFaultFeaturesEXT device_fault{};
-#endif
 
 #undef FEATURE_CORE
 #undef FEATURE_EXT
 
+        VkPhysicalDeviceFaultFeaturesEXT device_fault{};
         VkPhysicalDeviceFeatures features{};
     };
 

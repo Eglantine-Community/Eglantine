@@ -1633,10 +1633,16 @@ void Context::Impl::DestroyNow(u64 serial) {
             pools_by_address.erase(by_address);
         }
         EvictPoolStorages(serial);
-        if (pool->device_address != 0) {
-            retired_addresses[retired_address_count++ % retired_addresses.size()] = {
-                serial, pool->address, pool->device_address, pool->size, after,
-                replay_seq.load(std::memory_order_relaxed)};
+        const auto note_retired = [&](u64 guest_address, u64 device_address, u64 size) {
+            if (device_address != 0) {
+                retired_addresses[retired_address_count++ % retired_addresses.size()] = {
+                    serial, guest_address, device_address, size, after,
+                    replay_seq.load(std::memory_order_relaxed)};
+            }
+        };
+        note_retired(pool->address, pool->device_address, pool->size);
+        for (const Pool::SplitRun& run : pool->split_runs) {
+            note_retired(pool->address + run.offset, run.device_address, run.size);
         }
         retired.push_back({after, [pool = std::move(pool)]() mutable { pool.reset(); }});
         return;
