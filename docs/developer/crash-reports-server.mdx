@@ -61,6 +61,7 @@ The maintenance frontend is served only through the authenticated `/admin/` path
   `?sort=`, `?dir=`).
 - `GET /admin/report/<id>` — report detail with system information, description, log,
   attachments and metadata.
+- `GET /admin/delete/<id>` — confirm deletion of a report from the browser.
 - `POST /admin/delete/<id>` — delete a report from the browser.
 - `GET /admin/auth/github/login`, `GET /admin/auth/github/callback`, `GET /admin/auth/logout` —
   GitHub OAuth sign-in for members of the configured organizations.
@@ -148,10 +149,12 @@ backfilled for older rows on startup); `nvn` counts log lines mentioning NVN or 
 `/admin/report/<id>` displays the system information (OS, architecture,
 CPU, memory, GPU, driver and graphics API) at the top,
 followed by game/build details, failure details, description, attachments, a log view with
-Warning/Error/Critical counts, an "Errors in log" list linking to matching lines and
-severity-highlighted log lines, and non-binary report fields. Automatic crash and freeze reports
-never contain images; attachment previews appear only on manual bug reports. Deletion is a
-same-origin POST from the report detail page.
+Warning/Error/Critical counts, an "Errors in log" list linking to matching lines,
+severity-highlighted log lines, All/Warnings/Errors/Critical/NVN filter buttons and a "Sort by
+type" control (`log_type=`, `log_sort=`), and non-binary report fields. The Delete report button
+sits alone at the top right of the report page and opens a separate confirmation page before the
+same-origin POST deletes the report. Automatic crash and freeze reports never contain images;
+attachment previews appear only on manual bug reports.
 All HTML is escaped, the CSP allows only inline styles and data URI images, and no report is
 publicly readable.
 

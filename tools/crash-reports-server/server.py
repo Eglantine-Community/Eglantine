@@ -435,6 +435,11 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
     return report
 
 
+def log_line_level(line):
+    match = LOG_LEVEL_RE.match(line)
+    return match.group("level") if match is not None else ""
+
+
 def analyze_log(log):
     lines = log.splitlines() if isinstance(log, str) and log else []
     counts = {
@@ -448,10 +453,7 @@ def analyze_log(log):
     for number, line in enumerate(lines, 1):
         if "nvn" in line.casefold():
             counts["nvn_lines"] += 1
-        match = LOG_LEVEL_RE.match(line)
-        if match is None:
-            continue
-        level = match.group("level")
+        level = log_line_level(line)
         if level == "Warning":
             counts["warnings"] += 1
             findings.append((number, level, line))
@@ -1518,6 +1520,14 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "button{padding:.42rem .8rem;border:1px solid #aaa;border-radius:6px;background:#fff;"
             "cursor:pointer;font:inherit;font-size:.9rem;}"
             "button:hover{background:#f7f7f9;}button.danger{border-color:#c33;color:#a11;}"
+            ".button{display:inline-block;padding:.45rem .9rem;border:1px solid #aaa;border-radius:6px;"
+            "background:#fff;color:#1b1b1f;font-size:.9rem;font-weight:600;}"
+            ".button:hover{text-decoration:none;background:#f7f7f9;}"
+            ".button.danger{border-color:#c33;color:#a11;background:#fff5f5;}"
+            ".button.danger:hover{background:#fdecec;}"
+            ".detail-top{display:flex;justify-content:space-between;align-items:center;gap:2rem;"
+            "margin:0 0 .75rem;}"
+            ".delete-zone{margin-left:auto;padding-left:2rem;border-left:1px solid #e0e1e8;}"
             ".badge{display:inline-block;padding:.12rem .45rem;border-radius:999px;font-size:.75rem;"
             "font-weight:600;background:#e8e8ef;color:#333;white-space:nowrap;}"
             ".badge.crash{background:#fde4e4;color:#8b1d1d;}"
@@ -1539,6 +1549,14 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "font-size:.8rem;white-space:pre-wrap;}"
             ".log-counts{display:inline-flex;gap:.35rem;flex-wrap:wrap;margin-left:.4rem;"
             "vertical-align:middle;}"
+            ".log-controls{display:flex;flex-wrap:wrap;gap:.6rem 1.2rem;align-items:center;"
+            "margin:.45rem 0 .8rem;}"
+            ".log-tabs,.log-sort{display:inline-flex;flex-wrap:wrap;gap:.35rem;align-items:center;}"
+            ".pill{display:inline-block;padding:.25rem .6rem;border:1px solid #ccc;border-radius:999px;"
+            "background:#fff;color:#333;font-size:.8rem;}"
+            ".pill:hover{text-decoration:none;background:#f7f7f9;}"
+            ".pill.active{background:#1b1b1f;color:#fff;border-color:#1b1b1f;}"
+            ".pill-count{opacity:.75;margin-left:.15rem;}"
             ".card{background:#fff;border:1px solid #e0e1e8;border-radius:10px;padding:1rem 1.1rem;"
             "margin:.8rem 0;box-shadow:0 1px 2px rgba(0,0,0,.04);}"
             ".meta{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;font-size:.9rem;align-items:center;}"
@@ -1704,7 +1722,33 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         )
         self.send_html(200, self.page_shell("Eglantine crash reports", content))
 
-    def handle_detail(self, report_id):
+    def handle_delete_confirm(self, report_id):
+        row = self.app.store.get(report_id)
+        if row is None:
+            self.send_text(404, "Report not found.\n")
+            return
+        report_link = self.admin_url("/report/" + urllib.parse.quote(report_id))
+        attachments = row["body"].get("attachments")
+        attachment_count = len(attachments) if isinstance(attachments, list) else 0
+        received = self.format_received(row["received_at"])
+        content = (
+            f'<p><a href="{html.escape(report_link)}">← Cancel and return to report</a></p>'
+            f"<h2>Delete report {html.escape(report_id)}?</h2>"
+            '<div class="card">'
+            "<p><strong>This permanently deletes the report, its log, description and attachments. "
+            "It cannot be undone.</strong></p>"
+            f'<p class="muted">Kind: {html.escape(row["kind"])} · '
+            f'Build: {html.escape(row["build_tag"])} · Received: {html.escape(received)} · '
+            f'Images: {attachment_count}</p>'
+            f'<form method="post" action="{html.escape(self.admin_url("/delete/" + report_id))}">'
+            '<button class="danger" type="submit">Yes, delete report permanently</button> '
+            f'<a class="button" href="{html.escape(report_link)}">Cancel</a>'
+            "</form></div>"
+        )
+        self.send_html(200, self.page_shell("Delete report " + report_id, content))
+
+    def handle_detail(self, report_id, query=None):
+        query = query or {}
         row = self.app.store.get(report_id)
         if row is None:
             self.send_text(404, "Report not found.\n")
@@ -1802,11 +1846,58 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         log_html = ""
         if isinstance(log, str) and log:
             counts, findings, log_lines = analyze_log(log)
-            highlight = {number: level for number, level, line in findings}
-            rendered_lines = []
+            log_type = query.get("log_type", ["all"])[0].strip().lower()
+            if log_type not in ("all", "warning", "error", "critical", "nvn"):
+                log_type = "all"
+            log_sort = query.get("log_sort", ["time"])[0].strip().lower()
+            if log_sort not in ("time", "type"):
+                log_sort = "time"
+            report_link = self.admin_url("/report/" + urllib.parse.quote(report_id))
+
+            def log_url(type_key, sort_key):
+                params = {}
+                if type_key != "all":
+                    params["log_type"] = type_key
+                if sort_key != "time":
+                    params["log_sort"] = sort_key
+                suffix = "?" + urllib.parse.urlencode(params) if params else ""
+                return report_link + suffix
+
+            def pill(label, url, active, count=None):
+                count_html = (
+                    f'<span class="pill-count">{count}</span>' if count is not None else ""
+                )
+                cls = "pill active" if active else "pill"
+                return (
+                    f'<a class="{cls}" href="{html.escape(url)}">'
+                    f"{html.escape(label)}{count_html}</a>"
+                )
+
+            entries = []
             for number, line in enumerate(log_lines, 1):
-                level = highlight.get(number)
-                css = " log-" + level.lower() if level else ""
+                level = log_line_level(line)
+                is_nvn = "nvn" in line.casefold()
+                if log_type == "warning" and level != "Warning":
+                    continue
+                if log_type == "error" and level != "Error":
+                    continue
+                if log_type == "critical" and level != "Critical":
+                    continue
+                if log_type == "nvn" and not is_nvn:
+                    continue
+                entries.append((number, line, level))
+            if log_sort == "type":
+                order = {"Critical": 0, "Error": 1, "Warning": 2, "Info": 3, "Debug": 4,
+                         "Trace": 5}
+                entries.sort(key=lambda entry: order.get(entry[2], 6))
+            displayed_numbers = {number for number, line, level in entries}
+            rendered_lines = []
+            for number, line, level in entries:
+                css = (
+                    " log-" + level.lower()
+                    if level in ("Warning", "Error", "Critical")
+                    else ""
+                )
                 rendered_lines.append(
                     f'<span class="log-line{css}" id="log-{number}">{html.escape(line)}</span>'
                 )
@@ -1838,8 +1929,12 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             if errors:
                 items = []
                 for number, level, line in errors[:50]:
+                    if number in displayed_numbers:
+                        target = f"#log-{number}"
+                    else:
+                        target = log_url("all", log_sort) + f"#log-{number}"
                     items.append(
-                        f'<li class="log-{level.lower()}"><a href="#log-{number}">'
+                        f'<li class="log-{level.lower()}"><a href="{html.escape(target)}">'
                         f'Line {number}</a>: {html.escape(line)}</li>'
                     )
                 if len(errors) > 50:
@@ -1859,11 +1954,46 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 issues_html = (
                     '<p class="muted">No Warning, Error or Critical log entries were found.</p>'
                 )
+            tabs = (
+                pill("All", log_url("all", log_sort), log_type == "all", len(log_lines))
+                + pill("Warnings", log_url("warning", log_sort), log_type == "warning",
+                       counts["warnings"])
+                + pill("Errors", log_url("error", log_sort), log_type == "error",
+                       counts["errors"])
+                + pill("Critical", log_url("critical", log_sort), log_type == "critical",
+                       counts["criticals"])
+                + pill("NVN", log_url("nvn", log_sort), log_type == "nvn",
+                       counts["nvn_lines"])
+            )
+            sorts = (
+                '<span class="muted">Sort:</span>'
+                + pill("Time", log_url(log_type, "time"), log_sort == "time")
+                + pill("Sort by type", log_url(log_type, "type"), log_sort == "type")
+            )
+            controls_html = (
+                '<div class="log-controls"><span class="log-tabs">'
+                + tabs
+                + '</span><span class="log-sort">'
+                + sorts
+                + "</span></div>"
+            )
+            shown_note = ""
+            if log_type != "all":
+                shown_note = (
+                    f'<p class="muted">Showing {len(entries)} of {len(log_lines)} lines '
+                    f'({html.escape(log_type)}).</p>'
+                )
+            if rendered_lines:
+                log_pre = f'<pre>{"".join(rendered_lines)}</pre>'
+            else:
+                log_pre = '<p class="notice">No log lines match this type.</p>'
             log_html = (
                 issues_html
                 + f'<h2>Log <span class="muted">({counts["bytes"]} bytes, '
                 f'{len(log_lines)} lines)</span>{counts_html}</h2>'
-                f'<pre>{"".join(rendered_lines)}</pre>'
+                + controls_html
+                + shown_note
+                + log_pre
             )
         display = dict(body)
         display.pop("log", None)
@@ -1888,8 +2018,13 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             f'<span class="badge {html.escape(row["kind"])}">{html.escape(row["kind"])}</span>'
         )
         received = self.format_received(row["received_at"])
+        delete_link = self.admin_url("/delete/" + urllib.parse.quote(report_id))
         content = (
-            f'<p><a href="{html.escape(self.admin_url("/"))}">← All reports</a></p>'
+            '<div class="detail-top">'
+            f'<a href="{html.escape(self.admin_url("/"))}">← All reports</a>'
+            f'<span class="delete-zone"><a class="button danger" '
+            f'href="{html.escape(delete_link)}">Delete report</a></span>'
+            "</div>"
             f"<h2>{html.escape(report_id)}</h2>"
             f"{system_html}"
             f'<div class="card meta">'
@@ -1901,8 +2036,6 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             f"{notice}{build_html}{failure_html}{description_html}{attachment_html}{log_html}"
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
-            f'<form method="post" action="{html.escape(self.admin_url("/delete/" + report_id))}">'
-            '<button class="danger" type="submit">Delete report</button></form>'
         )
         self.send_html(200, self.page_shell("Report " + report_id, content))
 
@@ -2003,7 +2136,14 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             self.handle_index(query)
             return
         if path.startswith("/report/"):
-            self.handle_detail(path[len("/report/"):])
+            self.handle_detail(path[len("/report/"):], query)
+            return
+        if path.startswith("/delete/"):
+            report_id = path[len("/delete/"):]
+            if not REPORT_ID_RE.fullmatch(report_id):
+                self.send_text(404, "Report not found.\n")
+                return
+            self.handle_delete_confirm(report_id)
             return
         if path == "/api/me":
             self.handle_api_me()

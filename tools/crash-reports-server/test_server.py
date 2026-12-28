@@ -437,6 +437,7 @@ class ServerTest(unittest.TestCase):
                 "[   2.000000] Render <Warning> pipeline.cpp:20:Build: slow shader",
                 "[   3.000000] Service <Error> crypto.cpp:30:Decrypt: failed",
                 "[   4.000000] Core <Critical> kernel.cpp:40:Run: fatal condition",
+                "[   5.000000] Service.Nvnflinger <Info> display.cpp:50:Poll: [nvn] tick",
             ]
         )
         report_id, _ = self.app.store.add(report)
@@ -457,6 +458,54 @@ class ServerTest(unittest.TestCase):
         self.assertIn('class="log-line log-error"', html_page)
         self.assertIn('class="log-line log-critical"', html_page)
         self.assertIn('class="log-line log-warning"', html_page)
+        self.assertIn("Sort by type", html_page)
+        self.assertIn("log_type=error", html_page)
+        self.assertIn("Delete report", html_page)
+        self.assertLess(html_page.index("Delete report"), html_page.index("System"))
+        status, page = self.request(
+            "GET",
+            f"/report/{report_id}?log_type=critical",
+            headers={"Authorization": "Bearer test-token"},
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        filtered = page.decode("utf-8")
+        self.assertIn("Showing 1 of 5 lines", filtered)
+        self.assertIn('id="log-4"', filtered)
+        self.assertNotIn('id="log-1"', filtered)
+        self.assertNotIn('id="log-3"', filtered)
+        status, page = self.request(
+            "GET",
+            f"/report/{report_id}?log_type=nvn",
+            headers={"Authorization": "Bearer test-token"},
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        nvn_page = page.decode("utf-8")
+        self.assertIn('id="log-5"', nvn_page)
+        self.assertNotIn('id="log-1"', nvn_page)
+        status, page = self.request(
+            "GET",
+            f"/report/{report_id}?log_sort=type",
+            headers={"Authorization": "Bearer test-token"},
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        sorted_page = page.decode("utf-8")
+        self.assertLess(sorted_page.index('id="log-4"'), sorted_page.index('id="log-3"'))
+        self.assertLess(sorted_page.index('id="log-3"'), sorted_page.index('id="log-2"'))
+        self.assertLess(sorted_page.index('id="log-2"'), sorted_page.index('id="log-1"'))
+        status, page = self.request(
+            "GET",
+            f"/delete/{report_id}",
+            headers={"Authorization": "Bearer test-token"},
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        confirm = page.decode("utf-8")
+        self.assertIn("permanently deletes", confirm)
+        self.assertIn("Yes, delete report permanently", confirm)
+        self.assertIsNotNone(self.app.store.get(report_id))
         no_error = sample_report()
         no_error["log"] = "[   1.000000] Core <Info> loader.cpp:10:Load: clean\n"
         clean_id, _ = self.app.store.add(no_error)
