@@ -294,11 +294,11 @@ public:
                                VkImageLayout source_layout, const PixelRect& source_rect,
                                VkFilter filter, const PixelRect& target, bool flip_y = false);
     void Finish(std::span<const VkSemaphore> binary_signals);
-    void SetLookahead(const VC::Submission& submission, size_t list,
-                      const PassSegments* segments = nullptr) {
+    void SetLookahead(const VC::Submission& submission, size_t list_index,
+                      const PassSegments* upcoming_segments = nullptr) {
         lookahead_submission = &submission;
-        lookahead_list = list;
-        pass_segments = segments;
+        lookahead_list = list_index;
+        pass_segments = upcoming_segments;
     }
 
     Context::Impl& HostImpl() override {
