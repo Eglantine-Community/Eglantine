@@ -721,6 +721,7 @@ void ScarletNxSharedDispatch::Bind(CPU& cpu) const {
     cpu.disp = m_slots.get();
     cpu.code_lo = m_begin;
     cpu.code_hi = m_end;
+    cpu.code_span = m_end - m_begin;
 }
 
 void ScarletNxSharedDispatch::PublishModule(const snx_recompiled* module) {

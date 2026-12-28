@@ -428,6 +428,9 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
         cpu.rt = &runtime;
         cpu.thread = &call;
         cpu.cntfrq = Common::WallClock::Switch2CNTFRQ;
+        cpu.fastmem_mask = SNX_FASTMEM_MASK;
+        cpu.fastmem_limit = SNX_FASTMEM_LIMIT;
+        cpu.fastmem_zero = 0;
         cpu.x[0] = address;
         cpu.x[3] = 3;
         cpu.x[5] = 8;

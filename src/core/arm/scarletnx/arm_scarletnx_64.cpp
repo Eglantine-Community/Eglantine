@@ -111,6 +111,9 @@ ArmScarletNx64::ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process)
     m_cpu.rt = Runtime();
     m_cpu.thread = this;
     m_cpu.cntfrq = static_cast<u32>(Common::g_wall_clock.GetGuestCNTFRQ());
+    m_cpu.fastmem_mask = SNX_FASTMEM_MASK;
+    m_cpu.fastmem_limit = SNX_FASTMEM_LIMIT;
+    m_cpu.fastmem_zero = 0;
 
     m_fault_scope.memory = &m_process->m_process.GetMemory();
     m_fault_scope.timing = &m_process->m_system.CoreTiming();
@@ -288,7 +291,7 @@ void ArmScarletNx64::ResetGuest() {
         m_shared_dispatch->Bind(m_cpu);
     } else {
         m_cpu.disp = nullptr;
-        m_cpu.code_lo = m_cpu.code_hi = 0;
+        m_cpu.code_lo = m_cpu.code_hi = m_cpu.code_span = 0;
     }
 }
 

@@ -40,6 +40,9 @@ flushing is ignored. Leave `EDEN_NX2_NO_REACTIVE` and `EDEN_NX2_READ_TRAPS` unse
 address space and lets Eglantine provide the guest timer frequency. It also
 uses identity semantics for PAuth hints, register PAC/AUT/XPAC,
 and authenticated returns, as well as its deterministic masked XOR for `PACGA`.
+`sail-fastmem-regs.patch` keeps the fastmem mask, limit and zero in `CPU` state so generated
+switches read them as x86-64 memory operands, and stores the dispatch table span to shorten
+indirect branch lookups. Both change `SNX_ABI`.
 The register and return forms still require PAuth support in the guest profile.
 Instructions Sail cannot lower raise an undefined-instruction exception.
 
