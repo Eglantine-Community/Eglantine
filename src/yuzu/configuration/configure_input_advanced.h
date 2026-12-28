@@ -52,6 +52,7 @@ public:
         return player_colors_revision_;
     }
     Q_INVOKABLE QString playerColorAt(int player_index, int color_index) const;
+    Q_INVOKABLE void setPlayerColors(int player_index, const QVariantList& colors);
     [[nodiscard]] QVariantMap options() const {
         return options_;
     }

@@ -67,7 +67,7 @@ Item {
         return { directionTexts: [], modifierText: "", controllerMode: true, deadzone: 0, modifierRange: 50, range: 95 };
     }
 
-    function colorAt(playerIndex, index) {
+    function rawColorAt(playerIndex, index) {
         const fallback = ["#f2f2f2", "#3e3e3e", "#f2f2f2", "#3e3e3e"];
         const adv = page ? page.advanced : null;
         if (!adv) return fallback[index];
@@ -80,10 +80,40 @@ Item {
         return c && c[index] ? c[index] : fallback[index];
     }
 
+    function rawColorsFor(playerIndex) {
+        return [rawColorAt(playerIndex, 0), rawColorAt(playerIndex, 1),
+                rawColorAt(playerIndex, 2), rawColorAt(playerIndex, 3)];
+    }
+
+    function colorsForPlayer(playerIndex, modelId) {
+        const raw = rawColorsFor(playerIndex);
+        return catalog.isDefaultColors(raw) ? catalog.defaultColorsFor(modelId) : raw;
+    }
+
     function currentColors() {
-        const c = [colorAt(activePlayer, 0), colorAt(activePlayer, 1),
-                   colorAt(activePlayer, 2), colorAt(activePlayer, 3)];
+        const c = colorsForPlayer(activePlayer, currentModelId);
         return { lBody: c[0], lBtn: c[1], rBody: c[2], rBtn: c[3], raw: c };
+    }
+
+    function syncPlayerColors(playerIndex) {
+        const adv = page ? page.advanced : null;
+        if (!adv || typeof adv.setPlayerColors !== "function") return;
+        const player = playersList[playerIndex];
+        if (!player) return;
+        const raw = rawColorsFor(playerIndex);
+        if (!catalog.isDefaultColors(raw)) return;
+        const defaults = catalog.defaultColorsFor(player.modelId);
+        if (raw[0].toLowerCase() === defaults[0] && raw[1].toLowerCase() === defaults[1] &&
+            raw[2].toLowerCase() === defaults[2] && raw[3].toLowerCase() === defaults[3]) {
+            return;
+        }
+        adv.setPlayerColors(playerIndex, defaults);
+    }
+
+    function syncAllPlayerColors() {
+        for (let i = 0; i < playersList.length; ++i) {
+            syncPlayerColors(i);
+        }
     }
 
     function swatchEntries() {
@@ -387,6 +417,7 @@ Item {
         if (currentPlayer) {
             lastProfileName = currentPlayer.profileOptions?.[currentPlayer.profileIndex]?.text ?? "";
         }
+        syncAllPlayerColors();
     }
     onActivePlayerChanged: onActivePlayerChangedInternal()
     onWizardOpenChanged: {
@@ -424,6 +455,9 @@ Item {
             if (root.currentPlayer && !root.currentPlayer.connected) {
                 root.tuningStick = "";
             }
+        }
+        function onSelectionChanged() {
+            root.syncPlayerColors(root.activePlayer);
         }
         function onPlayerSettingsChanged() {}
     }

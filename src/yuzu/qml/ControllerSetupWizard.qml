@@ -258,20 +258,24 @@ Rectangle {
         return g;
     }
 
-    function wizardColors() {
-        const fallback = ["#f2f2f2", "#3e3e3e", "#f2f2f2", "#3e3e3e"];
+    function wizardColors(modelId) {
+        const id = modelId || root.selectedModelId;
+        const defaults = catalog.defaultColorsFor(id);
         const idx = root.player && root.player.playerIndex >= 0 ? root.player.playerIndex : 0;
         const adv = root.page ? root.page.advanced : null;
-        if (!adv) return { lBody: fallback[0], lBtn: fallback[1], rBody: fallback[2], rBtn: fallback[3] };
-        if (typeof adv.playerColorAt === "function") {
-            const rev = adv.playerColorsRevision;
-            const c = [adv.playerColorAt(idx, 0), adv.playerColorAt(idx, 1),
-                       adv.playerColorAt(idx, 2), adv.playerColorAt(idx, 3)];
-            return { lBody: c[0], lBtn: c[1], rBody: c[2], rBtn: c[3] };
+        let c = defaults;
+        if (adv) {
+            if (typeof adv.playerColorAt === "function") {
+                const rev = adv.playerColorsRevision;
+                c = [adv.playerColorAt(idx, 0), adv.playerColorAt(idx, 1),
+                     adv.playerColorAt(idx, 2), adv.playerColorAt(idx, 3)];
+            } else {
+                const list = adv.playerColors ?? [];
+                const arr = list.length ? list[idx < list.length ? idx : 0] : null;
+                if (arr && arr.length === 4) c = arr;
+            }
+            if (catalog.isDefaultColors(c)) c = defaults;
         }
-        const list = adv.playerColors ?? [];
-        const arr = list.length ? list[idx < list.length ? idx : 0] : null;
-        const c = arr && arr.length === 4 ? arr : fallback;
         return { lBody: c[0], lBtn: c[1], rBody: c[2], rBtn: c[3] };
     }
 
@@ -666,7 +670,7 @@ Rectangle {
                                                 ControllerPreview {
                                                     anchors.fill: parent
                                                     variant: catalog.models[modelCard.modelData.id]?.variant ?? "Pro Controller"
-                                                    colors: root.wizardColors()
+                                                    colors: root.wizardColors(modelCard.modelData.id)
                                                     connected: true
                                                     interactive: false
                                                     showBadges: false
@@ -962,7 +966,7 @@ Rectangle {
                                     ControllerPreview {
                                         anchors.fill: parent
                                         variant: catalog.models[root.selectedModelId]?.variant ?? "Pro Controller"
-                                        colors: root.wizardColors()
+                                        colors: root.wizardColors(root.selectedModelId)
                                         connected: true
                                         interactive: false
                                         showBadges: false
@@ -1109,7 +1113,7 @@ Rectangle {
                                         width: 500 * guidePreviewBox.previewScale
                                         height: 336 * guidePreviewBox.previewScale
                                         variant: catalog.models[root.selectedModelId]?.variant ?? "Pro Controller"
-                                        colors: root.wizardColors()
+                                        colors: root.wizardColors(root.selectedModelId)
                                         connected: true
                                         interactive: false
                                         showBadges: false
@@ -1285,7 +1289,7 @@ Rectangle {
                                     Layout.fillHeight: true
                                     Layout.minimumHeight: 160
                                     variant: catalog.models[root.selectedModelId]?.variant ?? "Pro Controller"
-                                    colors: root.wizardColors()
+                                    colors: root.wizardColors(root.selectedModelId)
                                     pressedButtons: root.mergedPressed()
                                     liveStick: {
                                         const st = root.player ? root.player.liveState : null;

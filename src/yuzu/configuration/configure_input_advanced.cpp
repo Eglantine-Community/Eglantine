@@ -92,6 +92,30 @@ QString ConfigureInputAdvanced::playerColorAt(int player_index, int color_index)
                                 .name();
 }
 
+void ConfigureInputAdvanced::setPlayerColors(int player_index, const QVariantList& colors) {
+    if (player_index < 0 || static_cast<std::size_t>(player_index) >= controllers_colors.size() ||
+        colors.size() < 4) {
+        return;
+    }
+    bool changed = false;
+    for (int color_index = 0; color_index < 4; ++color_index) {
+        const QColor color(colors[color_index].toString());
+        if (!color.isValid()) {
+            continue;
+        }
+        auto& target = controllers_colors[static_cast<std::size_t>(player_index)]
+                                         [static_cast<std::size_t>(color_index)];
+        if (target != color) {
+            target = color;
+            changed = true;
+        }
+    }
+    if (changed) {
+        ++player_colors_revision_;
+        emit playerColorsChanged();
+    }
+}
+
 void ConfigureInputAdvanced::chooseColor(int player_index, int button_index) {
     if (player_index < 0 || static_cast<std::size_t>(player_index) >= controllers_colors.size() ||
         button_index < 0 ||
