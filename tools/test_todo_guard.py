@@ -192,7 +192,8 @@ class TodoGuardTest(unittest.TestCase):
         self.assertIn("edit", reason)
         self.assertIn("Do not invent", reason)
         self.assertIn("forbids editing files", reason)
-        self.assertIn("COMPLETE final answer", reason)
+        self.assertIn("Do not repeat your answer", reason)
+        self.assertNotRegex(reason, r"(?i)answer again|complete final answer")
         for line in reason.splitlines():
             self.assertLessEqual(len(line), 240, line)
 

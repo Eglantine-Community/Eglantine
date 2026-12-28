@@ -129,8 +129,9 @@ FINISHED_INTRO = (
     "Open todo items touch files you changed: close with python3 -I tools/todo.py done <id>, "
     "edit <id> \"...\" to say what is left, or leave it if the change was unrelated."
 )
-COMPLETE_NOTE = (
-    "Then give your COMPLETE final answer again; only your last message is read by the user."
+NO_REPEAT_NOTE = (
+    "Do not repeat your answer: the user already has it. After the to-do change, reply with one or "
+    "two short sentences that say only what you recorded or corrected."
 )
 
 
@@ -546,7 +547,7 @@ def build_reason(gap_lines, finished_items, omitted=0):
             lines.append(format_item(item))
     if omitted > 0:
         lines.append(f"... and {omitted} more not shown.")
-    lines.append(COMPLETE_NOTE)
+    lines.append(NO_REPEAT_NOTE)
     return "\n".join(clamp_line(line) for line in lines)
 
 

@@ -33,7 +33,7 @@ sentences or items, cuts each line to 240 characters, and tells the agent:
 - to name an existing item's id when it already covers the gap;
 - not to invent items just to satisfy the check;
 - to name the gap in its report instead of writing it when the task forbids editing files;
-- to give its COMPLETE final answer again, because only the last message is read.
+- not to repeat its answer, which the user already has, and to reply only with what it recorded.
 
 A sentence is reminded at most once per session, and an item is listed at most once per session.
 An item added or edited that turn is not listed at all. When `stop_hook_active` is true the hook updates its
