@@ -26,6 +26,7 @@
 #include "common/cityhash.h"
 #include "common/diag_image.h"
 #include "common/game_presets.h"
+#include "common/host_memory.h"
 #include "common/literals.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -489,6 +490,65 @@ private:
     std::vector<Region> regions;
     std::vector<std::pair<u64, u64>> cold_hints;
     std::mutex regions_mutex;
+};
+
+class PagedMemory final : public VC::GuestMemory {
+public:
+    static constexpr u64 PAGE = 4096;
+
+    PagedMemory(u64 base_, size_t pages, size_t backing_bytes)
+        : base{base_}, table(pages), backing{backing_bytes, 64_MiB} {
+        backing.MarkUsed(0, backing_bytes);
+    }
+
+    void Map(u64 va, u64 host_offset, u64 size) {
+        for (u64 done = 0; done < size; done += PAGE) {
+            table[(va - base + done) / PAGE].store(static_cast<u32>((host_offset + done) / PAGE) + 1);
+        }
+    }
+
+    u8* Pointer(u64 va) override {
+        const u64 page = (va - base) / PAGE;
+        const u32 mapped = va >= base && page < table.size() ? table[page].load() : 0;
+        return mapped == 0 ? nullptr
+                           : backing.BackingBasePointer() + (mapped - 1) * PAGE + va % PAGE;
+    }
+
+    Common::HostMemory* HostMemoryBacking() override {
+        return &backing;
+    }
+
+    bool Read(u64 va, void* dst, size_t size) override {
+        return Copy(va, size, [&](u8* host, size_t done, size_t length) {
+            std::memcpy(static_cast<u8*>(dst) + done, host, length);
+        });
+    }
+
+    bool Write(u64 va, const void* src, size_t size) override {
+        return Copy(va, size, [&](u8* host, size_t done, size_t length) {
+            std::memcpy(host, static_cast<const u8*>(src) + done, length);
+        });
+    }
+
+private:
+    template <typename F>
+    bool Copy(u64 va, size_t size, F&& copy) {
+        for (size_t done = 0; done < size;) {
+            u8* const host = Pointer(va + done);
+            if (host == nullptr) {
+                return false;
+            }
+            const size_t length = (std::min)(static_cast<size_t>(PAGE - (va + done) % PAGE),
+                                             size - done);
+            copy(host, done, length);
+            done += length;
+        }
+        return true;
+    }
+
+    u64 base;
+    std::vector<std::atomic<u32>> table;
+    Common::HostMemory backing;
 };
 
 template <typename T>
@@ -7115,6 +7175,219 @@ TEST_CASE("nvn memory: the kept raw table equals a full build after every pool e
         }
     }
     CHECK(serial > 100);
+}
+
+TEST_CASE("nvn memory: split pools share the imported blocks of the guest memory",
+          "[nvn][memory][host-windows]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 VA = 0x3000'0000;
+    constexpr u64 OUT_VA = VA + 1_MiB;
+    constexpr u32 CPU_CACHED = 0x22;
+    constexpr u64 RUN = 32_KiB;
+    PagedMemory memory{VA, 512, 32_MiB};
+    memory.Map(OUT_VA, 24_MiB, 1_MiB);
+    const auto map_split = [&](u64 va, u64 host) {
+        memory.Map(va, host + 64_KiB, RUN);
+        memory.Map(va + RUN, host, RUN);
+    };
+    map_split(VA, 0);
+    map_split(VA + 2 * RUN, 1_MiB);
+    map_split(VA + 4 * RUN, 4_MiB - RUN);
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    impl.guest.store(&memory);
+    if (!impl.HostImportEnabled()) {
+        SKIP("requires host memory import");
+    }
+    for (u64 i = 0; i < 6 * RUN / sizeof(u32); ++i) {
+        const u32 value = static_cast<u32>(i * 2654435761u);
+        REQUIRE(memory.Write(VA + i * sizeof(u32), &value, sizeof(value)));
+    }
+    impl.CreatePoolNow({.serial = 9, .guest_address = OUT_VA, .size = 1_MiB, .flags = CPU_CACHED});
+    impl.EnsureBacking(*impl.pools.at(9));
+    REQUIRE(impl.pools.at(9)->backing == Nvn::Pool::Backing::Imported);
+    const auto check = [&](u64 serial, u64 va) {
+        impl.CreatePoolNow({.serial = serial, .guest_address = va, .size = 2 * RUN,
+                            .flags = CPU_CACHED});
+        Nvn::Pool& pool = *impl.pools.at(serial);
+        impl.EnsureBacking(pool);
+        REQUIRE(pool.split_runs.size() == 2);
+        std::memset(memory.Pointer(OUT_VA), 0, 2 * RUN);
+        impl.ImmediateSubmit([&](Vulkan::vk::CommandBuffer cmd) {
+            for (const auto& run : pool.split_runs) {
+                cmd.CopyBuffer(*run.imported.buffer, impl.pools.at(9)->Handle(),
+                               VkBufferCopy{0, run.offset, run.size});
+            }
+        });
+        std::vector<u8> expected(2 * RUN);
+        REQUIRE(memory.Read(va, expected.data(), expected.size()));
+        CHECK(std::memcmp(memory.Pointer(OUT_VA), expected.data(), expected.size()) == 0);
+    };
+    check(1, VA);
+    CHECK(impl.host_window_imports.load() == 1);
+    check(2, VA + 2 * RUN);
+    CHECK(impl.host_window_imports.load() == 1);
+    impl.PrepareHostWindows(VA + 4 * RUN, 2 * RUN);
+    const u64 imported = impl.host_window_imports.load();
+    CHECK(imported > 1);
+    check(3, VA + 4 * RUN);
+    CHECK(impl.host_window_imports.load() == imported);
+    impl.DestroyNow(1);
+    check(4, VA);
+    CHECK(impl.host_window_imports.load() == imported);
+    for (const auto& window : impl.host_windows) {
+        CHECK(window->size <= 8_MiB);
+    }
+
+    Nvn::Pool& used = *impl.pools.at(4);
+    const std::weak_ptr<Nvn::ImportedChunk> block = used.split_runs.front().window;
+    impl.DestroyNow(2);
+    impl.DestroyNow(3);
+    used.last_use_seq = 1000;
+    impl.DestroyNow(4);
+    impl.host_windows.clear();
+    impl.RetireCompleted();
+    REQUIRE_FALSE(block.expired());
+    map_split(VA, 8_MiB);
+    check(5, VA);
+    CHECK_FALSE(block.expired());
+    CHECK(impl.pools.at(5)->split_runs.front().window != block.lock());
+    const auto waiting = std::ranges::find(impl.retired, u64{1000}, &Nvn::Retired::after_seq);
+    REQUIRE(waiting != impl.retired.end());
+    impl.retired.erase(waiting);
+    CHECK(block.expired());
+}
+
+TEST_CASE("nvn memory: importing a split pool leaves the backing lock free",
+          "[nvn][memory][host-windows]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 VA = 0x3000'0000;
+    PagedMemory memory{VA, 16, 1_MiB};
+    memory.Map(VA, 64_KiB, 32_KiB);
+    memory.Map(VA + 32_KiB, 0, 32_KiB);
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    impl.guest.store(&memory);
+    if (!impl.HostImportEnabled()) {
+        SKIP("requires host memory import");
+    }
+    const auto wait_for = [](const auto& done) {
+        for (u32 i = 0; i < 5000 && !done(); ++i) {
+            std::this_thread::sleep_for(1ms);
+        }
+        return done();
+    };
+    bool importing = false;
+    bool free = false;
+    {
+        std::unique_lock windows{impl.host_windows_mutex};
+        impl.CreatePoolNow({.serial = 1, .guest_address = VA, .size = 64_KiB, .flags = 0x22});
+        importing = wait_for([&] { return impl.background_guest_reads.load() != 0; });
+        std::this_thread::sleep_for(20ms);
+        free = impl.backing_mutex.try_lock();
+        if (free) {
+            impl.backing_mutex.unlock();
+        }
+    }
+    CHECK(importing);
+    CHECK(free);
+    CHECK(wait_for([&] { return !impl.pools.at(1)->pending.load(); }));
+    CHECK(impl.pools.at(1)->split_runs.size() == 2);
+    CHECK(impl.host_window_imports.load() == 1);
+}
+
+TEST_CASE("nvn memory: the raw table stays whole while pools are backed, used and destroyed",
+          "[nvn][memory][raw-table-events][host-windows]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 VA = 0x3000'0000;
+    constexpr u64 SLOT = 512_KiB;
+    constexpr u64 SLOTS = 48;
+    constexpr u64 PART = 64_KiB;
+    constexpr u64 BACKING = 64_MiB;
+    PagedMemory memory{VA, SLOTS * SLOT / PagedMemory::PAGE, BACKING};
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    impl.guest.store(&memory);
+    if (!impl.HostImportEnabled()) {
+        SKIP("requires host memory import");
+    }
+    std::atomic<bool> stop{false};
+    std::thread guest_thread{[&] {
+        std::mt19937 random{7};
+        while (!stop.load()) {
+            impl.RequestHostWindows({.serial = 0,
+                                     .guest_address = VA + random() % SLOTS * SLOT,
+                                     .size = SLOT,
+                                     .flags = 0x22});
+            std::this_thread::sleep_for(200us);
+        }
+    }};
+    std::mt19937 random{1228};
+    std::array<u64, SLOTS> live{};
+    u64 serial = 0;
+    u32 wrong = 0;
+    const auto contents = [&] {
+        const auto& table = impl.RawGlobalMemoryTable();
+        std::vector<std::array<u64, 3>> entries;
+        for (const Nvn::RawGlobalRange& entry : table.entries) {
+            entries.push_back({entry.guest, entry.device, entry.size});
+        }
+        return std::pair{std::move(entries), table.pool_serials};
+    };
+    const auto covered = [](const auto& entries, u64 begin, u64 end) {
+        for (const auto& [address, device, size] : entries) {
+            if (device != 0 && address <= begin && begin < address + size) {
+                begin = address + size;
+            }
+        }
+        return begin >= end;
+    };
+    for (u32 step = 0; step < 1500; ++step) {
+        const u64 slot = random() % SLOTS;
+        const u64 address = VA + slot * SLOT;
+        if (live[slot] != 0) {
+            if (random() % 2 == 0) {
+                impl.EnsureBacking(*impl.pools.at(live[slot]));
+            }
+            impl.DestroyNow(live[slot]);
+            live[slot] = 0;
+        } else {
+            for (u64 part = 0; part < SLOT; part += PART) {
+                memory.Map(address + part, random() % (BACKING / PART) * PART, PART);
+            }
+            const Nvn::VC::PoolDesc desc{.serial = ++serial,
+                                         .guest_address = address,
+                                         .size = SLOT,
+                                         .flags = 0x22};
+            impl.RequestHostWindows(desc);
+            impl.CreatePoolNow(desc);
+            live[slot] = serial;
+        }
+        if (random() % 4 != 0) {
+            continue;
+        }
+        const auto kept = contents();
+        impl.raw_table.generation = ~u64{0};
+        const auto full = contents();
+        wrong += kept != full;
+        for (u64 i = 0; i < SLOTS; ++i) {
+            wrong += live[i] != 0 && !covered(full.first, VA + i * SLOT, VA + (i + 1) * SLOT);
+        }
+    }
+    stop.store(true);
+    guest_thread.join();
+    CHECK(wrong == 0);
+    CHECK(serial > 500);
+    CHECK(impl.stats.pools_split_imported.load() > 100);
+    CHECK(impl.host_window_imports.load() < impl.stats.split_runs.load() / 8);
+    CHECK(impl.stats.pools_mirrored_no_import.load() == 0);
 }
 
 TEST_CASE("nvn memory: Compressible CpuNoAccess pool defers VkBuffer backing until buffer use",

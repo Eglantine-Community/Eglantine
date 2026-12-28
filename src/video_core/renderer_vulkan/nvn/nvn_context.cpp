@@ -764,6 +764,7 @@ Context::Impl::~Impl() {
         backing_stop = true;
         backing_queue.clear();
         warm_queue.clear();
+        window_queue.clear();
     }
     backing_cv.notify_all();
     if (backing_thread.joinable()) {
@@ -867,6 +868,7 @@ Context::Impl::~Impl() {
     }
     import_chunks.clear();
     import_chunk_index.Clear();
+    host_windows.clear();
     {
         std::scoped_lock lock{imported_ranges_mutex};
         imported_guest_ranges.clear();
@@ -2359,6 +2361,7 @@ Context::Context(const Device& device, std::mutex& submit_mutex,
 Context::~Context() = default;
 
 void Context::CreatePool(const VC::PoolDesc& desc) {
+    impl->RequestHostWindows(desc);
     impl->Enqueue(CmdCreatePool{desc}, nullptr);
 }
 
@@ -2560,7 +2563,7 @@ bool Context::WaitIdleForSaveState(std::chrono::nanoseconds timeout, std::string
         size_t backing_active = 0;
         {
             std::scoped_lock lock{impl->backing_queue_mutex};
-            backing = impl->backing_queue.size();
+            backing = impl->backing_queue.size() + impl->window_queue.size();
             backing_active = impl->backing_active;
         }
         if (stopping) {

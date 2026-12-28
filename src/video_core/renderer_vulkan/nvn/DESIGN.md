@@ -410,6 +410,18 @@ dropped to 30 fps for ~15 s):
   or GPU-no-access pools and not on integrated GPUs; it stops when less than a quarter of the
   system memory would stay free or the slices reach an eighth of it. `MakeResident` touches 64 MiB or more with four threads (400 MiB: 75 to 27 ms), which
   helps when the first use comes before the slices are ready.
+- **Pools of several host runs.** Each run used to be its own import, about 0.6 ms for 0.5 MiB, all
+  of it under `backing_mutex` while the replay thread waited to rebuild the raw table (Ocarina of
+  Time: 560 pools with 1532 runs in a walk, 930 ms; `backing_wait` in the frame statistics is that
+  wait). A run now takes its buffer from an import of the 4 MiB blocks of the backing around it
+  (`Impl::AcquireHostWindow`, `Pool::SplitRun::window`), or from the imported chunk that already
+  holds it. A block stops at memory the game was never given (`HostMemory::UsedSpanAround`), so no
+  page is added for its neighbours. Pools that come and go over the same memory share the blocks;
+  up to 512 MiB of blocks without a user stay. The import happens under `host_windows_mutex`, not
+  `backing_mutex`, and starts when the guest creates the pool (`Context::CreatePool`,
+  `Impl::RequestHostWindows`), before replay reaches the command. A block belongs to host memory
+  and not to a pool, so a pool that is gone or mapped anew by then costs one unused block at most.
+  Lock order: `backing_mutex`, then `host_windows_mutex`. Runs over 16 MiB keep their own import.
 The earlier pre-touch experiment (DkSweep) touched the pages but kept the single view, whose
 query cost hid the gain. Measurements and the benchmark: `F:/eg/results/hle-map-hitch`.
 DK's first raw-global draw used to stall for ~1.6 s backing ~300 pools; the table now builds in

@@ -56,6 +56,13 @@ struct ImportedChunk {
     u64 pin_size{};
 };
 
+struct HostWindow : ImportedChunk {
+    HostWindow() = default;
+    HostWindow(const HostWindow&) = delete;
+    HostWindow& operator=(const HostWindow&) = delete;
+    ~HostWindow();
+};
+
 class ImportedChunkIndex {
 public:
     void Add(std::shared_ptr<ImportedChunk> chunk) {

@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <optional>
+#include <span>
 #include <unordered_set>
 
 #include <fmt/format.h>
@@ -16,6 +18,7 @@
 #include "common/cityhash.h"
 #include "common/diag_request.h"
 #include "common/host_memory.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 
 #include "common/frame_stats.h"
@@ -188,57 +191,178 @@ void Context::Impl::UnpinImportedHost(Common::HostMemory*& memory, const void*& 
     size = 0;
 }
 
-bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
+HostWindow::~HostWindow() {
+    address_buffer = {};
+    memory = {};
+    if (pin_memory != nullptr) {
+        pin_memory->UnpinHostRange(pin_host, pin_size);
+    }
+}
+
+std::shared_ptr<ImportedChunk> Context::Impl::AcquireHostWindow(u8* host, u64 size) {
+    constexpr u64 BLOCK = u64{4} << 20;
+    constexpr u64 LARGEST_RUN = u64{16} << 20;
+    constexpr u64 KEPT_UNUSED = u64{512} << 20;
+    if (auto chunk = import_chunk_index.Find(host, size)) {
+        return chunk;
+    }
+    VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+    Common::HostMemory* const backing = memory ? memory->HostMemoryBacking() : nullptr;
+    if (backing == nullptr || size > LARGEST_RUN) {
+        return nullptr;
+    }
+    std::vector<std::shared_ptr<ImportedChunk>> dropped;
+    std::scoped_lock lock{host_windows_mutex};
+    const auto found = std::ranges::find_if(host_windows, [&](const auto& window) {
+        return host >= window->host && host + size <= window->host + window->size;
+    });
+    if (found != host_windows.end()) {
+        std::rotate(found, found + 1, host_windows.end());
+        return host_windows.back();
+    }
+    const std::span<u8> range = backing->UsedSpanAround(host, size, BLOCK);
+    if (range.empty() || !importer->IsAligned(range.data(), range.size())) {
+        return nullptr;
+    }
+    auto window = std::make_shared<HostWindow>();
+    PinImportedHost(window->pin_memory, window->pin_host, window->pin_size, range.data(),
+                    range.size());
+    std::string error;
+    VkResult result = VK_ERROR_UNKNOWN;
+    try {
+        result = importer->ImportChunk(range.data(), range.size(), pool_usage, *window, error);
+    } catch (const vk::Exception& exception) {
+        error = exception.what();
+    }
+    if (result != VK_SUCCESS) {
+        LOG_DEBUG(Render_Vulkan, "[nvn] host window of {:#x} bytes not imported: {} ({})",
+                  range.size(), error, static_cast<int>(result));
+        return nullptr;
+    }
+    host_window_imports.fetch_add(1, std::memory_order_relaxed);
+    u64 unused = 0;
+    for (size_t i = host_windows.size(); i-- > 0;) {
+        std::shared_ptr<ImportedChunk>& old = host_windows[i];
+        const bool replaced =
+            old->host >= range.data() && old->host + old->size <= range.data() + range.size();
+        const bool idle = !replaced && old.use_count() == 1;
+        unused += idle ? old->size : 0;
+        if (replaced || (idle && unused > KEPT_UNUSED)) {
+            dropped.push_back(std::move(old));
+            host_windows.erase(host_windows.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+    host_windows.push_back(window);
+    return window;
+}
+
+std::vector<Context::Impl::HostRun> Context::Impl::FindHostRuns(u64 address, u64 size,
+                                                                std::string& error) const {
     constexpr u64 MAX_RUNS = 64;
     constexpr u64 PAGE = 4096;
     VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
-    if (memory == nullptr || !importer || !importer->Available()) {
-        error = "host import not available";
-        return false;
+    if (memory == nullptr) {
+        error = "no guest memory";
+        return {};
     }
-    std::vector<Pool::SplitRun> runs;
-    std::vector<u8*> hosts;
-    for (u64 offset = 0; offset < pool.size;) {
-        const u64 guest_address = pool.address + offset;
-        const u64 length = (std::min)(PAGE - guest_address % PAGE, pool.size - offset);
+    std::vector<HostRun> runs;
+    for (u64 offset = 0; offset < size;) {
+        const u64 guest_address = address + offset;
+        const u64 length = (std::min)(PAGE - guest_address % PAGE, size - offset);
         u8* const host = const_cast<u8*>(memory->Pointer(guest_address));
         if (host == nullptr) {
             error = fmt::format("guest page at +{:#x} has no host mapping", offset);
-            return false;
+            return {};
         }
-        if (!runs.empty() && host == hosts.back() + runs.back().size) {
+        if (!runs.empty() && host == runs.back().host + runs.back().size) {
             runs.back().size += length;
         } else {
             if (runs.size() == MAX_RUNS) {
                 error = fmt::format("more than {} host runs", MAX_RUNS);
-                return false;
+                return {};
             }
-            runs.push_back({.offset = offset, .size = length});
-            hosts.push_back(host);
+            runs.push_back({.offset = offset, .size = length, .host = host});
         }
         offset += length;
     }
+    return runs;
+}
+
+void Context::Impl::PrepareHostWindows(u64 address, u64 size) {
+    background_guest_reads.fetch_add(1, std::memory_order_seq_cst);
+    SCOPE_EXIT {
+        background_guest_reads.fetch_sub(1, std::memory_order_seq_cst);
+    };
+    if (guest.load(std::memory_order_seq_cst) == nullptr || !importer || !HostImportEnabled() ||
+        !raw_split_import.load(std::memory_order_relaxed) || GuestPointer(address, size)) {
+        return;
+    }
+    std::string error;
+    for (const HostRun& run : FindHostRuns(address, size, error)) {
+        static_cast<void>(AcquireHostWindow(run.host, run.size));
+    }
+}
+
+void Context::Impl::RequestHostWindows(const VC::PoolDesc& desc) {
+    if (!options.background_backing || desc.size == 0 || desc.guest_address == 0 ||
+        (desc.flags & (PoolFlag::Virtual | PoolFlag::CpuNoAccess)) != 0 || !HostImportEnabled() ||
+        DeferDirectPoolBacking(desc.flags, desc.size, true)) {
+        return;
+    }
+    {
+        std::scoped_lock lock{backing_queue_mutex};
+        if (backing_stop) {
+            return;
+        }
+        window_queue.push_back({desc.guest_address, desc.size});
+    }
+    backing_cv.notify_one();
+}
+
+bool Context::Impl::ImportSplitRuns(Pool& pool, std::string& error) {
+    if (!importer || !importer->Available()) {
+        error = "host import not available";
+        return false;
+    }
+    const std::vector<HostRun> found = FindHostRuns(pool.address, pool.size, error);
+    if (found.empty()) {
+        return false;
+    }
+    std::vector<Pool::SplitRun> runs;
+    runs.reserve(found.size());
     const auto unpin_runs = [&]() {
         for (Pool::SplitRun& run : runs) {
             UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
         }
     };
     try {
-        for (size_t i = 0; i < runs.size(); ++i) {
-            Pool::SplitRun& run = runs[i];
-            if (!importer->IsAligned(hosts[i], run.size)) {
+        for (const HostRun& at : found) {
+            Pool::SplitRun& run = runs.emplace_back();
+            run.offset = at.offset;
+            run.size = at.size;
+            std::string run_error;
+            run.window = AcquireHostWindow(at.host, at.size);
+            if (run.window) {
+                if (importer->CreateBufferInChunk(
+                        *run.window, static_cast<u64>(at.host - run.window->host), at.size,
+                        pool_usage, run.imported.buffer, run_error) == VK_SUCCESS) {
+                    run.imported.size = at.size;
+                    continue;
+                }
+                run.window.reset();
+            }
+            if (!importer->IsAligned(at.host, at.size)) {
                 unpin_runs();
                 error = fmt::format("run at +{:#x} ({:#x} bytes) is not aligned to {:#x}",
-                                    run.offset, run.size, importer->Alignment());
+                                    at.offset, at.size, importer->Alignment());
                 return false;
             }
-            std::string run_error;
-            PinImportedHost(run.pin_memory, run.pin_host, run.pin_size, hosts[i], run.size);
+            PinImportedHost(run.pin_memory, run.pin_host, run.pin_size, at.host, at.size);
             const VkResult result =
-                importer->Import(hosts[i], run.size, pool_usage, run.imported, run_error);
+                importer->Import(at.host, at.size, pool_usage, run.imported, run_error);
             if (result != VK_SUCCESS) {
                 unpin_runs();
-                error = fmt::format("run at +{:#x} ({:#x} bytes): {} ({})", run.offset, run.size,
+                error = fmt::format("run at +{:#x} ({:#x} bytes): {} ({})", at.offset, at.size,
                                     run_error, static_cast<int>(result));
                 return false;
             }
@@ -624,7 +748,11 @@ void Context::Impl::EnsureBacking(Pool& pool) {
     const bool log = Debug::Get().upload_log;
     const auto begin = log ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (was_pending) {
-        std::scoped_lock lock{backing_mutex};
+        std::unique_lock lock{backing_mutex, std::defer_lock};
+        {
+            const Common::FrameStats::Scope wait{Common::FrameStats::Cause::BackingWait};
+            lock.lock();
+        }
         BackPoolLocked(pool);
     }
     const bool deferred_mirror = pool.backing == Pool::Backing::Mirror && !pool.buffer && pool.size > 0;
@@ -775,17 +903,21 @@ void Context::Impl::BackingMain() {
     for (;;) {
         std::shared_ptr<Pool> pool;
         std::vector<Pool::SplitRun> retired_runs;
+        std::optional<WindowRequest> windows;
         bool warm = false;
         {
             std::unique_lock lock{backing_queue_mutex};
             backing_cv.wait(lock, [this] {
-                return backing_stop || !backing_queue.empty() || !warm_queue.empty() ||
-                       !warm_retired.empty();
+                return backing_stop || !window_queue.empty() || !backing_queue.empty() ||
+                       !warm_queue.empty() || !warm_retired.empty();
             });
             if (backing_stop) {
                 return;
             }
-            if (!backing_queue.empty()) {
+            if (!window_queue.empty()) {
+                windows = window_queue.front();
+                window_queue.pop_front();
+            } else if (!backing_queue.empty()) {
                 pool = std::move(backing_queue.front());
                 backing_queue.pop_front();
             } else if (!warm_retired.empty()) {
@@ -807,6 +939,10 @@ void Context::Impl::BackingMain() {
                 --impl.backing_active;
             }
         } active_guard{*this, pool};
+        if (windows) {
+            PrepareHostWindows(windows->address, windows->size);
+            continue;
+        }
         if (!pool) {
             FreeWarmRuns(retired_runs);
             continue;
@@ -842,6 +978,13 @@ void Context::Impl::BackingMain() {
                                         : std::nullopt) {
                 lock.unlock();
                 HostImporter::MakeResident(window->host, window->size);
+                lock.lock();
+                if (skip()) {
+                    continue;
+                }
+            } else if (host == nullptr) {
+                lock.unlock();
+                PrepareHostWindows(pool->address, pool->size);
                 lock.lock();
                 if (skip()) {
                     continue;
@@ -948,12 +1091,14 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
                             path = "split";
                             LOG_INFO(Render_Vulkan,
                                      "[nvn] pool {:#x} ({:#x} bytes, flags {:#x}) split-imported "
-                                     "as {} runs (first break at +{:#x}, {:.1f} ms): raw global "
+                                     "as {} runs (first break at +{:#x}, {:.1f} ms, {} host "
+                                     "windows imported so far): raw global "
                                      "memory reads the guest bytes, device-local buffer deferred "
                                      "until first buffer use",
                                      desc.guest_address, desc.size, desc.flags,
                                      pool->split_runs.size(), first_break,
-                                     since(split_begin) / 1e6);
+                                     since(split_begin) / 1e6,
+                                     host_window_imports.load(std::memory_order_relaxed));
                             return;
                         }
                     } else {
@@ -1744,7 +1889,11 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
     using Clock = std::chrono::steady_clock;
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::RawTableRebuild};
     const auto begin = Clock::now();
-    std::scoped_lock backing_lock{backing_mutex};
+    std::unique_lock backing_lock{backing_mutex, std::defer_lock};
+    {
+        const Common::FrameStats::Scope wait{Common::FrameStats::Cause::BackingWait};
+        backing_lock.lock();
+    }
     const bool host_import_available = HostImportEnabled();
     const auto defer = [host_import_available](const Pool& pool) {
         return DeferDirectPoolBacking(pool.flags, pool.size, host_import_available);

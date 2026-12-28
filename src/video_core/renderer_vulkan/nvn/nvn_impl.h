@@ -257,6 +257,7 @@ struct Pool {
     struct SplitRun {
         u64 offset{};
         u64 size{};
+        std::shared_ptr<ImportedChunk> window;
         ImportedBuffer imported;
         u64 device_address{};
         Common::HostMemory* pin_memory{};
@@ -1059,6 +1060,17 @@ struct Context::Impl {
     std::deque<std::shared_ptr<Pool>> backing_queue;
     std::deque<std::shared_ptr<Pool>> warm_queue;
     std::vector<Pool::SplitRun> warm_retired;
+    struct WindowRequest {
+        u64 address{};
+        u64 size{};
+    };
+    std::deque<WindowRequest> window_queue;
+    std::mutex host_windows_mutex;
+    std::vector<std::shared_ptr<ImportedChunk>> host_windows;
+    std::atomic<u64> host_window_imports{0};
+    [[nodiscard]] std::shared_ptr<ImportedChunk> AcquireHostWindow(u8* host, u64 size);
+    void PrepareHostWindows(u64 address, u64 size);
+    void RequestHostWindows(const VC::PoolDesc& desc);
     std::atomic<u64> warm_bytes{0};
     std::atomic<u64> pools_warmed{0};
     size_t backing_active{0};
@@ -1788,6 +1800,13 @@ struct Context::Impl {
     void ImmediateSubmit(const std::function<void(vk::CommandBuffer)>& record);
     [[nodiscard]] const u8* GuestPointer(u64 address, u64 size) const;
     void CountHostRuns(u64 address, u64 size, u64& runs, u64& first_break) const;
+    struct HostRun {
+        u64 offset{};
+        u64 size{};
+        u8* host{};
+    };
+    [[nodiscard]] std::vector<HostRun> FindHostRuns(u64 address, u64 size,
+                                                    std::string& error) const;
     bool ImportSplitRuns(Pool& pool, std::string& error);
 
     void ProcessSubmit(CmdSubmit&& submit);
