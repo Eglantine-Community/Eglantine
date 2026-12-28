@@ -406,10 +406,9 @@ std::vector<CapturedThread> CaptureOtherThreads() {
                     if (function != nullptr) {
                         PVOID handler_data = nullptr;
                         ULONG64 establisher_frame = 0;
-                        PVOID context_pointers = nullptr;
                         RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function,
                                          &context, &handler_data, &establisher_frame,
-                                         &context_pointers);
+                                         nullptr);
                     } else {
                         uintptr_t return_address = 0;
                         if (!ReadProcessMemory(
