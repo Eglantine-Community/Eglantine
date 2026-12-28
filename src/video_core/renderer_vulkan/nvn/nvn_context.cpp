@@ -828,6 +828,9 @@ Context::Impl::~Impl() {
         present_target->Detach();
     }
     retired.clear();
+    standin_upgrades.active.reset();
+    standin_upgrades.ready.clear();
+    standin_upgrades.waiting.clear();
     commands.clear();
     inflight.clear();
     draw_contexts.clear();

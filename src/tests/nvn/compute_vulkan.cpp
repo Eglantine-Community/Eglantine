@@ -6520,6 +6520,9 @@ struct DrawContextTest {
     [[nodiscard]] PipelineCacheStats PipelineStats() const {
         return draw.resources.Cache().Stats();
     }
+    [[nodiscard]] bool UpgradesStandin() const {
+        return impl.standin_upgrades.active != nullptr;
+    }
 
     Context::Impl& impl;
     DrawContext& draw;
@@ -6638,6 +6641,79 @@ TEST_CASE("NVN draw: a pipeline whose texture handle is in uniform memory is bui
     CHECK(stats.variants_retranslated == 0);
 }
 
+TEST_CASE("NVN smart BC: a context ends while a texture is moving to BC7",
+          "[nvn][compute][standin-upgrade]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || vulkan->device->IsOptimalAstcSupported() ||
+        !Vulkan::Nvn::BcGpuEncoder::Supported(*vulkan->device) ||
+        !Vulkan::Nvn::BcGpuEncoder::SupportsBc7(*vulkan->device)) {
+        SKIP("requires ASTC recompression with BC7");
+    }
+    constexpr u32 SIZE = 2048;
+    constexpr u64 TEXTURE_SIZE = 4_MiB;
+    constexpr u64 SAMPLE_PROGRAM = 304;
+    constexpr u32 MOST_PRESENTS = 400;
+    FakeMemory memory;
+    memory.Add(POOL_VA, 64_KiB);
+    u8* const texels = memory.Add(TEXTURE_POOL_VA, TEXTURE_SIZE);
+    constexpr std::array<u8, 16> block{0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                                       0x14, 0x14, 0x32, 0x32, 0x5a, 0x5a, 0xff, 0xff};
+    for (u64 offset = 0; offset < TEXTURE_SIZE; offset += block.size()) {
+        std::memcpy(texels + offset, block.data(), block.size());
+    }
+    bool upgrading = false;
+    std::string state;
+    {
+        Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+        context.SetGuestMemory(&memory);
+        context.CreatePool(
+            {.serial = 1, .guest_address = POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+        context.CreatePool({.serial = 2,
+                            .guest_address = TEXTURE_POOL_VA,
+                            .size = TEXTURE_SIZE,
+                            .flags = POOL_CPU_CACHED});
+        VC::TextureDesc texture{};
+        texture.target = 1;
+        texture.format = 0x80;
+        texture.width = texture.height = SIZE;
+        texture.depth = texture.levels = 1;
+        texture.serial = 10;
+        texture.pool_serial = 2;
+        context.CreateTexture(texture);
+        VC::SamplerDesc sampler{};
+        sampler.serial = 20;
+        context.CreateSampler(sampler);
+        context.CreateProgram(
+            MakeProgram(SAMPLE_PROGRAM, SampleTextureRedProgram(), {.storage = 1, .textures = 1}));
+        u64 seq = 0;
+        for (u32 i = 0; i < MOST_PRESENTS && !upgrading; ++i) {
+            std::vector<u64> list;
+            BindCompute(list, SAMPLE_PROGRAM, POOL_VA + 0x1000, 16);
+            const u64 handle = 1 | u64{1} << 20;
+            Push(list, VC::Op::BindTextures,
+                 VC::BindHandlesPayload{.stage = 5, .first = 0, .count = 1},
+                 {reinterpret_cast<const u8*>(&handle), sizeof(handle)});
+            Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 4, .y = 1, .z = 1});
+            PushEnd(list);
+            VC::Submission submission =
+                MakeSubmission(seq + 2, std::move(list), {SAMPLE_PROGRAM, 10, 20, 1, 2});
+            submission.texture_pool_snapshot =
+                VC::IdSnapshot{std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 10})};
+            submission.sampler_pool_snapshot =
+                VC::IdSnapshot{std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 20})};
+            context.Present({.seq = ++seq, .queue = 0});
+            context.Submit(std::move(submission));
+            REQUIRE(context.Wait(++seq, 60s));
+            upgrading = Vulkan::Nvn::DrawContextTest{context}.UpgradesStandin();
+        }
+        CHECK(context.Stats().ops_failed == 0);
+        state = context.DescribeState();
+    }
+    if (!upgrading) {
+        SKIP("no BC7 upgrade was running: " + state);
+    }
+    CHECK(vulkan->device->GetLogical().WaitIdle() == VK_SUCCESS);
+}
 
 TEST_CASE("NVN handle block reads: the same words as reading them one by one", "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
