@@ -16,6 +16,7 @@ Rectangle {
         id: keyRoot
         property string text: ""
         property bool conflict: false
+        property bool truncated: keyText.truncated
 
         Layout.preferredHeight: 20
         Layout.maximumWidth: 96
@@ -38,6 +39,39 @@ Rectangle {
             font.pixelSize: Math.max(9, theme.fontSize - 1)
             font.bold: true
             elide: Text.ElideRight
+        }
+    }
+
+    component BindingListLabel: Text {
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        color: theme.text
+        font.pixelSize: theme.fontSize
+        font.bold: true
+        elide: Text.ElideRight
+    }
+
+    component BindingToolTip: SettingsToolTip {
+        id: tipRoot
+        property Item rowItem: null
+        property Item labelItem: null
+        property Item keyItem: null
+        property bool hovered: false
+        property real hoverX: 0
+
+        host: root
+        anchorItem: rowItem
+        active: hovered && ((labelItem && labelItem.truncated)
+                            || (keyItem && keyItem.visible && keyItem.truncated))
+        text: {
+            if (!active) return "";
+            if (keyItem && keyItem.visible && keyItem.truncated
+                && hoverX >= keyItem.mapToItem(rowItem, 0, 0).x) {
+                return keyItem.text;
+            }
+            if (labelItem && labelItem.truncated) return labelItem.text;
+            if (keyItem && keyItem.truncated) return keyItem.text;
+            return "";
         }
     }
 
@@ -418,17 +452,13 @@ Rectangle {
                                 anchors.rightMargin: 3
                                 spacing: 4
 
-                                Text {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
+                                BindingListLabel {
+                                    id: kbRowLabel
                                     text: kbRow.modelData.label
-                                    color: theme.text
-                                    font.pixelSize: theme.fontSize
-                                    font.bold: true
-                                    elide: Text.ElideRight
                                 }
 
                                 BindingKey {
+                                    id: kbRowKey
                                     visible: kbRow.modelData.text.length > 0
                                     text: kbRow.modelData.text
                                     conflict: kbRow.conflict
@@ -464,6 +494,15 @@ Rectangle {
                                                             kbRow.modelData.label);
                                     }
                                 }
+                            }
+
+                            HoverHandler { id: kbRowHover }
+                            BindingToolTip {
+                                rowItem: kbRow
+                                labelItem: kbRowLabel
+                                keyItem: kbRowKey
+                                hovered: kbRowHover.hovered
+                                hoverX: kbRowHover.point.position.x
                             }
                         }
                     }
@@ -504,16 +543,12 @@ Rectangle {
                                 anchors.leftMargin: 5
                                 anchors.rightMargin: 3
                                 spacing: 4
-                                Text {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
+                                BindingListLabel {
+                                    id: hotkeyRowLabel
                                     text: hotkeyRow.modelData.label
-                                    color: theme.text
-                                    font.pixelSize: theme.fontSize
-                                    font.bold: true
-                                    elide: Text.ElideRight
                                 }
                                 BindingKey {
+                                    id: hotkeyRowKey
                                     visible: hotkeyRow.modelData.actionObject.hotkey.length > 0
                                     text: hotkeyRow.modelData.actionObject.hotkey
                                     conflict: hotkeyRow.conflict
@@ -538,6 +573,15 @@ Rectangle {
                                             hotkeyRow.modelData.label);
                                     }
                                 }
+                            }
+
+                            HoverHandler { id: hotkeyRowHover }
+                            BindingToolTip {
+                                rowItem: hotkeyRow
+                                labelItem: hotkeyRowLabel
+                                keyItem: hotkeyRowKey
+                                hovered: hotkeyRowHover.hovered
+                                hoverX: hotkeyRowHover.point.position.x
                             }
                         }
                     }
@@ -581,16 +625,12 @@ Rectangle {
                                 anchors.rightMargin: 3
                                 spacing: 4
 
-                                Text {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
+                                BindingListLabel {
+                                    id: analogRowLabel
                                     text: analogRow.modelData.label
-                                    color: theme.text
-                                    font.pixelSize: theme.fontSize
-                                    font.bold: true
-                                    elide: Text.ElideRight
                                 }
                                 BindingKey {
+                                    id: analogRowKey
                                     visible: analogRow.modelData.text.length > 0
                                     text: analogRow.modelData.text
                                     conflict: analogRow.conflict
@@ -626,6 +666,15 @@ Rectangle {
                                                             analogRow.modelData.label);
                                     }
                                 }
+                            }
+
+                            HoverHandler { id: analogRowHover }
+                            BindingToolTip {
+                                rowItem: analogRow
+                                labelItem: analogRowLabel
+                                keyItem: analogRowKey
+                                hovered: analogRowHover.hovered
+                                hoverX: analogRowHover.point.position.x
                             }
                         }
                     }
@@ -668,16 +717,12 @@ Rectangle {
                                 anchors.leftMargin: 5
                                 anchors.rightMargin: 3
                                 spacing: 4
-                                Text {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 1
+                                BindingListLabel {
+                                    id: motionRowLabel
                                     text: motionRow.modelData.label
-                                    color: theme.text
-                                    font.pixelSize: theme.fontSize
-                                    font.bold: true
-                                    elide: Text.ElideRight
                                 }
                                 BindingKey {
+                                    id: motionRowKey
                                     visible: motionRow.modelData.text.length > 0
                                     text: motionRow.modelData.text
                                     conflict: motionRow.conflict
@@ -700,6 +745,15 @@ Rectangle {
                                                             motionRow.modelData.label);
                                     }
                                 }
+                            }
+
+                            HoverHandler { id: motionRowHover }
+                            BindingToolTip {
+                                rowItem: motionRow
+                                labelItem: motionRowLabel
+                                keyItem: motionRowKey
+                                hovered: motionRowHover.hovered
+                                hoverX: motionRowHover.point.position.x
                             }
                         }
                     }
