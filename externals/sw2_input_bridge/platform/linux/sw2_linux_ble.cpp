@@ -18,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -66,6 +67,7 @@ struct AttCharacteristic {
     uint16_t value_handle{0};
     std::string uuid;
     uint16_t cccd_handle{0};
+    uint16_t rate_handle{0};
 };
 
 struct AttService {
@@ -140,35 +142,83 @@ bool SendAttWriteCmd(int fd, uint16_t handle, const uint8_t* data, size_t len) n
     return ::send(fd, pdu.data(), 3 + len, MSG_NOSIGNAL) == static_cast<ssize_t>(3 + len);
 }
 
-bool SendCommandWait(int fd, uint16_t cmd_handle, uint16_t resp_handle, const uint8_t* data,
-                     size_t len) {
-    if (!SendAttWriteCmd(fd, cmd_handle, data, len)) {
+bool SendCommand(int fd, uint16_t handle, uint8_t cmd, uint8_t sub, const uint8_t* data,
+                 size_t len) noexcept {
+    if (fd < 0 || handle == 0 || len > 240) {
         return false;
     }
+    std::array<uint8_t, 248> payload{};
+    payload[0] = cmd;
+    payload[1] = 0x91u;
+    payload[2] = 0x01u;
+    payload[3] = sub;
+    payload[4] = 0x00u;
+    payload[5] = static_cast<uint8_t>(len & 0xFFu);
+    payload[6] = static_cast<uint8_t>((len >> 8) & 0xFFu);
+    payload[7] = 0x00u;
+    if (data != nullptr && len > 0) {
+        std::memcpy(payload.data() + 8, data, len);
+    }
+    return SendAttWriteCmd(fd, handle, payload.data(), 8 + len);
+}
+
+bool WaitForCommandResponse(int fd, uint16_t resp_handle, uint8_t expected_cmd, int timeout_ms) {
     const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < deadline) {
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
                                    deadline - std::chrono::steady_clock::now())
                                    .count();
         pollfd pfd{fd, POLLIN, 0};
-        if (::poll(&pfd, 1, static_cast<int>(std::max<int64_t>(remaining, 1))) <= 0) {
+        const int prc = ::poll(&pfd, 1, static_cast<int>(std::max<int64_t>(remaining, 1)));
+        if (prc <= 0) {
+            if (prc < 0 && errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        if ((pfd.revents & POLLIN) == 0) {
             return false;
         }
         std::array<uint8_t, 512> buffer{};
         const ssize_t received = ::recv(fd, buffer.data(), buffer.size(), 0);
         if (received <= 0) {
+            if (received < 0 && errno == EINTR) {
+                continue;
+            }
             return false;
         }
         if (received >= 4 && buffer[0] == 0x1Bu) {
             const uint16_t handle =
                 static_cast<uint16_t>(buffer[1] | (static_cast<uint16_t>(buffer[2]) << 8));
-            if (handle == resp_handle) {
+            if (handle == resp_handle && buffer[3] == expected_cmd) {
                 return true;
             }
         }
     }
     return false;
+}
+
+bool SendCommandWait(int fd, uint16_t handle, uint16_t resp_handle, uint8_t cmd, uint8_t sub,
+                     const uint8_t* data, size_t len, int timeout_ms = 2000) noexcept {
+    if (!SendCommand(fd, handle, cmd, sub, data, len)) {
+        return false;
+    }
+    if (resp_handle == 0) {
+        return true;
+    }
+    return WaitForCommandResponse(fd, resp_handle, cmd, timeout_ms);
+}
+
+uint8_t LedPatternForHint(uint8_t hint) noexcept {
+    static constexpr std::array<uint8_t, 8> kLedPatterns = {0x01, 0x03, 0x07, 0x0F,
+                                                            0x09, 0x05, 0x0D, 0x06};
+    return kLedPatterns[(hint < 8 ? hint : 0u) & 7u];
+}
+
+bool BleDebugEnabled() noexcept {
+    const char* value = std::getenv("EGLANTINE_SW2_BLE_DEBUG");
+    return value != nullptr && value[0] != '\0' && value[0] != '0';
 }
 
 std::vector<uint8_t> AttRequest(int fd, const std::vector<uint8_t>& request, int timeout_ms) {
@@ -342,6 +392,8 @@ void DiscoverAttCharacteristics(int fd, AttService& service) {
                     AttUuidToString(response.data() + off + 2, entry_len - 2);
                 if (uuid == "2902") {
                     characteristic.cccd_handle = found_handle;
+                } else if (uuid == "679d5510-5a24-4dee-9557-95df80486ecb") {
+                    characteristic.rate_handle = found_handle;
                 }
                 last_handle = found_handle;
             }
@@ -768,8 +820,12 @@ struct LinuxBleTransport::Impl {
         uint16_t input_handle{0x0012};
         bool logged_first_report{false};
         std::atomic<bool> alive{true};
+        std::atomic<uint64_t> last_host_tx_us{0};
+        std::atomic<uint64_t> last_report_us{0};
+        std::atomic<uint64_t> report_count{0};
         std::jthread rx_thread;
         std::jthread rumble_thread;
+        std::jthread keepalive_thread;
     };
 
     std::atomic<bool> running{false};
@@ -788,6 +844,10 @@ struct LinuxBleTransport::Impl {
         s->alive.store(false, std::memory_order_release);
         if (s->fd >= 0) {
             ::shutdown(s->fd, SHUT_RDWR);
+        }
+        if (s->keepalive_thread.joinable()) {
+            s->keepalive_thread.request_stop();
+            s->keepalive_thread.join();
         }
         if (s->rumble_thread.joinable()) {
             s->rumble_thread.request_stop();
@@ -906,6 +966,7 @@ struct LinuxBleTransport::Impl {
         const AttCharacteristic* cmd_write_char = nullptr;
         const AttCharacteristic* cmd_resp_char = nullptr;
         const AttCharacteristic* rumble_char = nullptr;
+        const AttCharacteristic* write5_char = nullptr;
         const std::string rumble_uuid =
             dev.kind == SW2_KIND_JOYCON2_LEFT
                 ? "289326cb-a471-485d-a8f4-240c14f18241"
@@ -924,6 +985,8 @@ struct LinuxBleTransport::Impl {
                     cmd_write_char = &characteristic;
                 } else if (characteristic.uuid == "c765a961-d9d8-4d36-a20a-5315b111836a") {
                     cmd_resp_char = &characteristic;
+                } else if (characteristic.uuid == "00c5af5d-1964-4e30-8f51-1956f96bd282") {
+                    write5_char = &characteristic;
                 } else if (characteristic.uuid == rumble_uuid) {
                     rumble_char = &characteristic;
                 }
@@ -962,55 +1025,91 @@ struct LinuxBleTransport::Impl {
         }
 
         const uint8_t cccd_on[2] = {0x01u, 0x00u};
-        uint16_t cmd_resp_handle = 0;
         if (cmd_resp_char != nullptr && cmd_resp_char->cccd_handle != 0) {
-            cmd_resp_handle = cmd_resp_char->value_handle;
             AttRequest(fd,
                        {0x12u, static_cast<uint8_t>(cmd_resp_char->cccd_handle & 0xFF),
                         static_cast<uint8_t>((cmd_resp_char->cccd_handle >> 8) & 0xFF), cccd_on[0],
                         cccd_on[1]},
                        1000);
         }
+        if (write5_char != nullptr) {
+            const uint8_t enable[2] = {0x01u, 0x00u};
+            AttRequest(fd,
+                       {0x12u, static_cast<uint8_t>(write5_char->value_handle & 0xFF),
+                        static_cast<uint8_t>((write5_char->value_handle >> 8) & 0xFF), enable[0],
+                        enable[1]},
+                       1000);
+        }
 
-        const uint8_t feat = 0x07u;
-        const uint8_t led_cmd[12] = {0x09, 0x91, 0x01, 0x07, 0x00, 0x04,
-                                     0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
-        const uint8_t preset_cmd[12] = {0x0A, 0x91, 0x01, 0x02, 0x00, 0x04,
-                                        0x00, 0x00, 0x03, 0x00, 0x00, 0x00};
-        const uint8_t feat_set[12] = {0x0C, 0x91, 0x01, 0x02, 0x00, 0x04,
-                                      0x00, 0x00, feat, 0x00, 0x00, 0x00};
-        const uint8_t feat_en[12] = {0x0C, 0x91, 0x01, 0x04, 0x00, 0x04,
-                                     0x00, 0x00, feat, 0x00, 0x00, 0x00};
-        const bool led_ok =
-            cmd_resp_handle != 0 &&
-            SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, led_cmd, sizeof(led_cmd));
-        const bool preset_ok =
-            cmd_resp_handle != 0 &&
-            SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, preset_cmd, sizeof(preset_cmd));
-        const bool feat_set_ok =
-            cmd_resp_handle != 0 &&
-            SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, feat_set, sizeof(feat_set));
-        const bool feat_en_ok =
-            cmd_resp_handle != 0 &&
-            SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, feat_en, sizeof(feat_en));
+        if (input_char->rate_handle != 0) {
+            AttRequest(fd,
+                       {0x12u, static_cast<uint8_t>(input_char->rate_handle & 0xFF),
+                        static_cast<uint8_t>((input_char->rate_handle >> 8) & 0xFF), 0x85u, 0x00u},
+                       1000);
+        }
+
+        const uint8_t feat = (dev.kind == SW2_KIND_JOYCON2_LEFT ||
+                              dev.kind == SW2_KIND_JOYCON2_RIGHT)
+                                 ? 0xB7u
+                                 : (dev.kind == SW2_KIND_NSO_GAMECUBE ? 0x27u : 0xA7u);
+        const uint8_t feat_payload[4] = {feat, 0x00u, 0x00u, 0x00u};
+        const uint8_t led_payload[8] = {LedPatternForHint(sw2_bridge_get_player_hint(key)),
+                                        0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u};
+        const uint8_t vib_payload[20] = {0x01u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu,
+                                         0xFFu, 0xFFu, 0x35u, 0x00u, 0x46u, 0x00u, 0x00u,
+                                         0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u};
+        const uint16_t resp_handle = cmd_resp_char ? cmd_resp_char->value_handle : 0;
+        bool init_ok = true;
+        const auto init_step = [&](uint8_t cmd, uint8_t sub, const uint8_t* data, size_t len) {
+            const bool ok = SendCommandWait(fd, s->cmd_handle, resp_handle, cmd, sub, data, len);
+            if (BleDebugEnabled()) {
+                sw2_bridge_log(SW2_LOG_LEVEL_INFO, "[SW2 BLE] %s init %02x/%02x ok=%d",
+                               s->mac.c_str(), static_cast<unsigned>(cmd),
+                               static_cast<unsigned>(sub), ok ? 1 : 0);
+            }
+            init_ok = init_ok && ok;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        };
+        init_step(0x07u, 0x01u, nullptr, 0);
+        init_step(0x16u, 0x01u, nullptr, 0);
+        init_step(0x0Cu, 0x02u, feat_payload, sizeof(feat_payload));
+        init_step(0x11u, 0x03u, nullptr, 0);
+        init_step(0x0Au, 0x08u, vib_payload, sizeof(vib_payload));
+        init_step(0x0Cu, 0x04u, feat_payload, sizeof(feat_payload));
+        init_step(0x09u, 0x07u, led_payload, sizeof(led_payload));
         if (s->kind == SW2_KIND_JOYCON2_LEFT || s->kind == SW2_KIND_JOYCON2_RIGHT) {
             std::array<uint8_t, 12> grip_cmd{};
             const size_t glen = sw2_bridge_build_charging_grip_enable_command(
                 true, grip_cmd.data(), grip_cmd.size());
-            if (glen > 0 && cmd_resp_handle != 0) {
-                SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, grip_cmd.data(), glen);
+            if (glen > 0) {
+                SendCommandWait(fd, s->cmd_handle, resp_handle, grip_cmd[0], grip_cmd[3],
+                                grip_cmd.data() + 8, glen - 8);
             }
         }
-        sw2_bridge_log(SW2_LOG_LEVEL_INFO,
-                     "[SW2 BLE] %s init led=%d preset=%d feat_set=%d feat_en=%d resp=0x%04x",
-                     dev.mac.c_str(), led_ok ? 1 : 0, preset_ok ? 1 : 0, feat_set_ok ? 1 : 0,
-                     feat_en_ok ? 1 : 0, cmd_resp_handle);
 
-        AttRequest(fd,
-                   {0x12u, static_cast<uint8_t>(input_char->cccd_handle & 0xFF),
-                    static_cast<uint8_t>((input_char->cccd_handle >> 8) & 0xFF), cccd_on[0],
-                    cccd_on[1]},
-                   1000);
+        const auto input_cccd_response =
+            AttRequest(fd,
+                       {0x12u, static_cast<uint8_t>(input_char->cccd_handle & 0xFF),
+                        static_cast<uint8_t>((input_char->cccd_handle >> 8) & 0xFF), cccd_on[0],
+                        cccd_on[1]},
+                       1000);
+        if (input_cccd_response.empty() || input_cccd_response[0] != 0x13u) {
+            sw2_bridge_log(SW2_LOG_LEVEL_WARNING,
+                           "[SW2 BLE] %s input notification setup failed (response=%s init_ok=%d)",
+                           dev.mac.c_str(),
+                           input_cccd_response.empty()
+                               ? "none"
+                               : (input_cccd_response[0] == 0x01u ? "error" : "unexpected"),
+                           init_ok ? 1 : 0);
+            ::close(fd);
+            return;
+        }
+        sw2_bridge_log(SW2_LOG_LEVEL_INFO,
+                       "[SW2 BLE] %s init feat=0x%02x rate=0x%04x write5=0x%04x init_ok=%d",
+                       dev.mac.c_str(), static_cast<unsigned>(feat),
+                       static_cast<unsigned>(input_char->rate_handle),
+                       static_cast<unsigned>(write5_char ? write5_char->value_handle : 0),
+                       init_ok ? 1 : 0);
 
         Sw2ControllerRegistration reg{};
         reg.device_key = key;
@@ -1038,16 +1137,65 @@ struct LinuxBleTransport::Impl {
             sessions[key] = s;
         }
 
+        s->last_host_tx_us.store(SteadyNowUs(), std::memory_order_release);
+
         s->rx_thread = std::jthread([s](std::stop_token st) {
             std::array<uint8_t, 512> pdu{};
             while (!st.stop_requested() && s->alive.load(std::memory_order_acquire)) {
                 pollfd pfd{s->fd, POLLIN, 0};
                 const int prc = ::poll(&pfd, 1, 100);
-                if (prc <= 0) {
+                if (prc < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    sw2_bridge_log(SW2_LOG_LEVEL_WARNING,
+                                   "[SW2 BLE] %s poll failed (errno=%d)", s->mac.c_str(), errno);
+                    s->alive.store(false, std::memory_order_release);
+                    break;
+                }
+                if (prc == 0) {
                     continue;
                 }
+                if ((pfd.revents & POLLIN) == 0) {
+                    int socket_error = 0;
+                    socklen_t error_length = sizeof(socket_error);
+                    ::getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &socket_error, &error_length);
+                    const uint64_t now = SteadyNowUs();
+                    const uint64_t last = s->last_report_us.load(std::memory_order_acquire);
+                    sw2_bridge_log(SW2_LOG_LEVEL_WARNING,
+                                   "[SW2 BLE] %s link closed (events=0x%x so_error=%d reports=%llu "
+                                   "last_report_ms=%llu)",
+                                   s->mac.c_str(), static_cast<unsigned>(pfd.revents), socket_error,
+                                   static_cast<unsigned long long>(
+                                       s->report_count.load(std::memory_order_acquire)),
+                                   static_cast<unsigned long long>((last > 0 && now > last)
+                                                                       ? (now - last) / 1000ULL
+                                                                       : 0ULL));
+                    s->alive.store(false, std::memory_order_release);
+                    break;
+                }
                 const ssize_t n = ::recv(s->fd, pdu.data(), pdu.size(), 0);
-                if (n <= 0) {
+                if (n < 0) {
+                    if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                        continue;
+                    }
+                    sw2_bridge_log(SW2_LOG_LEVEL_WARNING,
+                                   "[SW2 BLE] %s receive failed (errno=%d)", s->mac.c_str(),
+                                   errno);
+                    s->alive.store(false, std::memory_order_release);
+                    break;
+                }
+                if (n == 0) {
+                    const uint64_t now = SteadyNowUs();
+                    const uint64_t last = s->last_report_us.load(std::memory_order_acquire);
+                    sw2_bridge_log(SW2_LOG_LEVEL_WARNING,
+                                   "[SW2 BLE] %s peer closed link (reports=%llu last_report_ms=%llu)",
+                                   s->mac.c_str(),
+                                   static_cast<unsigned long long>(
+                                       s->report_count.load(std::memory_order_acquire)),
+                                   static_cast<unsigned long long>((last > 0 && now > last)
+                                                                       ? (now - last) / 1000ULL
+                                                                       : 0ULL));
                     s->alive.store(false, std::memory_order_release);
                     break;
                 }
@@ -1060,9 +1208,18 @@ struct LinuxBleTransport::Impl {
                             sw2_bridge_log(SW2_LOG_LEVEL_INFO, "[SW2 BLE] first input report len=%zd",
                                          n - 3);
                         }
+                        const uint64_t report_now = SteadyNowUs();
+                        s->last_report_us.store(report_now, std::memory_order_release);
+                        const uint64_t count =
+                            s->report_count.fetch_add(1, std::memory_order_acq_rel) + 1;
+                        if (BleDebugEnabled() && count <= 5) {
+                            sw2_bridge_log(SW2_LOG_LEVEL_INFO,
+                                           "[SW2 BLE] %s report #%llu len=%zd", s->mac.c_str(),
+                                           static_cast<unsigned long long>(count), n - 3);
+                        }
                         sw2_bridge_ingest_report(static_cast<uint32_t>(s->slot), 0x05u,
                                                  pdu.data() + 3, static_cast<size_t>(n - 3),
-                                                 SteadyNowUs());
+                                                 report_now);
                     }
                 }
             }
@@ -1083,6 +1240,9 @@ struct LinuxBleTransport::Impl {
                             const uint64_t t0 = SteadyNowUs();
                             const bool ok =
                                 SendAttWriteCmd(s->fd, s->rumble_handle, pkt.data(), len);
+                            if (ok) {
+                                s->last_host_tx_us.store(t0, std::memory_order_release);
+                            }
                             sw2_bridge_record_rumble_tx(static_cast<uint32_t>(s->slot), ok,
                                                         SteadyNowUs() - t0, pkt.data(), len,
                                                         neutral);
@@ -1092,6 +1252,33 @@ struct LinuxBleTransport::Impl {
                 }
             });
         }
+
+        s->keepalive_thread = std::jthread([s](std::stop_token st) {
+            while (!st.stop_requested() && s->alive.load(std::memory_order_acquire)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (st.stop_requested() || !s->alive.load(std::memory_order_acquire)) {
+                    break;
+                }
+                const uint64_t now = SteadyNowUs();
+                const uint64_t last_tx = s->last_host_tx_us.load(std::memory_order_acquire);
+                if (last_tx > 0 && now < last_tx + 1'000'000ULL) {
+                    continue;
+                }
+                const uint8_t led_payload[8] = {
+                    LedPatternForHint(sw2_bridge_get_player_hint(s->key)),
+                    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u};
+                const bool ok =
+                    SendCommand(s->fd, s->cmd_handle, 0x09u, 0x07u, led_payload, sizeof(led_payload));
+                s->last_host_tx_us.store(now, std::memory_order_release);
+                if (!ok) {
+                    sw2_bridge_log(SW2_LOG_LEVEL_WARNING, "[SW2 BLE] %s keepalive failed",
+                                   s->mac.c_str());
+                } else if (BleDebugEnabled()) {
+                    sw2_bridge_log(SW2_LOG_LEVEL_INFO, "[SW2 BLE] %s keepalive sent",
+                                   s->mac.c_str());
+                }
+            }
+        });
     }
 
     void ScanLoop(std::stop_token st) {
