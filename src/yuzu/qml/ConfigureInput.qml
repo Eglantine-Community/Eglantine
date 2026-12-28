@@ -483,7 +483,8 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 10
+        anchors.topMargin: 10
+        anchors.bottomMargin: 10
         spacing: 8
 
         Item {
@@ -761,8 +762,7 @@ Item {
 
                         Rectangle {
                             id: topBar
-                            width: Math.min(parent.width, 1060)
-                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: parent.width
                             height: topBarFlow.height + 12
                             radius: 8
                             color: theme.alternateBase
