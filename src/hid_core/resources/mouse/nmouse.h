@@ -12,6 +12,7 @@
 #include "common/common_types.h"
 #include "common/typed_address.h"
 #include "hid_core/resources/controller_base.h"
+#include "hid_core/resources/mouse/synced_pointer.h"
 #include "hid_core/resources/ring_lifo.h"
 
 namespace Kernel {
@@ -152,6 +153,7 @@ private:
     std::array<f32, 2> jc_pos_x{960.0f, 960.0f};
     std::array<f32, 2> jc_pos_y{540.0f, 540.0f};
     std::array<bool, 2> jc_pos_init{false, false};
+    std::array<SyncedPointer, 2> synced_pointers{};
     std::array<bool, Slots.size()> pointer_enabled{true, true, true};
     std::array<NmouseLifo, Slots.size()> lifos{};
 

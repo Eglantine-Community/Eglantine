@@ -102,6 +102,7 @@ add_executable(tests
     common/unique_function.cpp
     common/zstd_compression.cpp
     input_common/switch2_native.cpp
+    input_common/synced_pointer.cpp
     core/core_timing.cpp
     core/host_wait_margin.cpp
     core/font_merge.cpp

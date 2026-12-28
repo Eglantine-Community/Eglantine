@@ -44,6 +44,7 @@ void Nmouse::Initialize(Common::ProcessAddress t_mem, u64 size, Kernel::KProcess
     jc_pos_x = {static_cast<f32>(range_width) * 0.5f, static_cast<f32>(range_width) * 0.5f};
     jc_pos_y = {static_cast<f32>(range_height) * 0.5f, static_cast<f32>(range_height) * 0.5f};
     jc_pos_init = {true, true};
+    synced_pointers = {};
     pointer_enabled = {true, true, true};
     lifos = {};
     WriteLayout();
@@ -79,14 +80,18 @@ void Nmouse::SetPointerPosition(u64 handle, s32 x, s32 y) {
         jc_pos_x[0] = cx;
         jc_pos_y[0] = cy;
         jc_pos_init[0] = true;
+        synced_pointers[0].OnGameMove();
     } else if (handle == 0x4e4d0001ULL) {
         jc_pos_x[1] = cx;
         jc_pos_y[1] = cy;
         jc_pos_init[1] = true;
+        synced_pointers[1].OnGameMove();
     } else {
         jc_pos_x[0] = jc_pos_x[1] = cx;
         jc_pos_y[0] = jc_pos_y[1] = cy;
         jc_pos_init = {true, true};
+        synced_pointers[0].OnGameMove();
+        synced_pointers[1].OnGameMove();
     }
 }
 
@@ -290,19 +295,22 @@ void Nmouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
                 jc_pos_y[s] = max_y * 0.5f;
                 jc_pos_init[s] = true;
             }
-            if (p0_snaps[s].connected && p0_snaps[s].on_surface) {
+            const bool on_surface = p0_snaps[s].connected && p0_snaps[s].on_surface;
+            const bool synced = on_surface && using_pc_for_p0 &&
+                                pc_cursor_mode == Common::Input::PcMouseCursorMode::WindowedSync &&
+                                p0_snaps[s].has_abs_pos;
+            if (!synced) {
+                synced_pointers[s].OnHostLost();
+            }
+            if (on_surface) {
                 any_active_cursor = true;
-                if (using_pc_for_p0 &&
-                    pc_cursor_mode == Common::Input::PcMouseCursorMode::WindowedSync &&
-                    p0_snaps[s].has_abs_pos) {
+                if (synced) {
                     const f32 target_x = std::clamp(p0_snaps[s].abs_norm_x * max_x, 0.0f, max_x);
                     const f32 target_y = std::clamp(p0_snaps[s].abs_norm_y * max_y, 0.0f, max_y);
-                    const f32 fdx = target_x - jc_pos_x[s];
-                    const f32 fdy = target_y - jc_pos_y[s];
-                    jc_pos_x[s] = target_x;
-                    jc_pos_y[s] = target_y;
-                    scaled_dx[s] = static_cast<s32>(std::lround(fdx));
-                    scaled_dy[s] = static_cast<s32>(std::lround(fdy));
+                    const auto motion = synced_pointers[s].Follow(
+                        target_x, target_y, max_x, max_y, now_ns, jc_pos_x[s], jc_pos_y[s]);
+                    scaled_dx[s] = static_cast<s32>(std::lround(motion.x));
+                    scaled_dy[s] = static_cast<s32>(std::lround(motion.y));
                 } else {
                     const f32 base_scale =
                         using_pc_for_p0 ? PcRawPointerScale : JoyCon2PointerScale;
@@ -342,6 +350,9 @@ void Nmouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
                               sizeof(lifos[i]));
         }
     } else {
+        for (auto& pointer : synced_pointers) {
+            pointer.OnHostLost();
+        }
         for (std::size_t i = 0; i < Slots.size(); ++i) {
             const std::size_t s = (i < 2) ? i : 1;
             NmouseDevState state{};
