@@ -83,8 +83,12 @@ class AdminReportUiMixin:
             ],
         )
         failure_html = ""
+        stack_html = ""
         if row["kind"] != "manual" and failure:
             frames = failure.get("frames") if isinstance(failure.get("frames"), list) else []
+            extra_threads = (
+                failure.get("threads") if isinstance(failure.get("threads"), list) else []
+            )
             failure_facts = [
                 fact("Code", failure.get("code")),
                 fact("Fault access", failure.get("access")),
@@ -93,11 +97,58 @@ class AdminReportUiMixin:
                 fact("Where", failure.get("where")),
                 fact("Stack frames", len(frames) if frames else None),
             ]
+            if extra_threads:
+                failure_facts.append(fact("Captured threads", 1 + len(extra_threads)))
             if "elapsed_s" in failure:
                 failure_facts.append(fact("Elapsed seconds", failure.get("elapsed_s")))
             if "still_s" in failure:
                 failure_facts.append(fact("Still seconds", failure.get("still_s")))
             failure_html = fact_section("Failure", failure_facts)
+
+            def stack_block(thread_name, thread_frames):
+                lines = []
+                for frame in thread_frames:
+                    if not isinstance(frame, dict):
+                        continue
+                    module = frame.get("module", "")
+                    offset = frame.get("offset", "")
+                    symbol = frame.get("symbol")
+                    text = f"{module} {offset}"
+                    if isinstance(symbol, dict):
+                        function = symbol.get("function", "")
+                        file_name = symbol.get("file", "")
+                        line = symbol.get("line")
+                        location = file_name
+                        if line:
+                            location = f"{location}:{line}" if location else f"line {line}"
+                        detail = function
+                        if location:
+                            detail = f"{detail} ({location})" if detail else location
+                        if detail:
+                            text += f"  {detail}"
+                    lines.append(html.escape(text))
+                body = "\n".join(lines) if lines else "(no frames)"
+                return (
+                    f'<div class="stack"><div class="muted">{html.escape(str(thread_name or "thread"))}</div>'
+                    f"<pre>{body}</pre></div>"
+                )
+
+            stacks = []
+            if frames:
+                stacks.append(stack_block(failure.get("thread") or "thread", frames))
+            for group in extra_threads:
+                if not isinstance(group, dict):
+                    continue
+                group_frames = (
+                    group.get("frames") if isinstance(group.get("frames"), list) else []
+                )
+                stacks.append(stack_block(group.get("thread") or "thread", group_frames))
+            if stacks:
+                stack_html = (
+                    '<h2>Thread stacks</h2><div class="card">'
+                    + "".join(stacks)
+                    + "</div>"
+                )
         attachments = body.get("attachments")
         attachment_html = ""
         if isinstance(attachments, list) and attachments:
@@ -393,7 +444,7 @@ class AdminReportUiMixin:
             f'<span>Messages: <strong>{len(messages)}</strong></span>'
             "</div>"
             f"{triage_html}{notes_html}{messages_html}"
-            f"{notice}{build_html}{failure_html}{description_html}{attachment_html}{log_html}"
+            f"{notice}{build_html}{failure_html}{stack_html}{description_html}{attachment_html}{log_html}"
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
         )

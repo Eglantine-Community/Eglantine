@@ -111,6 +111,7 @@ class AdminUiMixin:
                 "pagefile_gib": row[32],
                 "fault_access": row[33] or "",
                 "fault_error": row[34] or "",
+                "thread_count": row[35] or 0,
                 "state": row[17] or "",
                 "build_channel": row[18] or "",
                 "log_bytes": row[19] or 0,

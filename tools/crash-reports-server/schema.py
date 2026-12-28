@@ -7,8 +7,10 @@ import re
 
 
 SCHEMA_VERSION = 1
-POLICY_VERSION = 4
+POLICY_VERSION = 5
 MAX_FRAMES = 64
+MAX_THREAD_STACKS = 16
+MAX_THREAD_FRAMES = 32
 MAX_SETTINGS = 128
 REPORT_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -109,7 +111,7 @@ REPORT_SUMMARY_FIELDS = (
     "notes", "notes_updated_at", "notes_updated_by",
     "description", "attachment_count", "size_bytes", "os", "os_version", "arch", "gpu",
     "gpu_driver", "gpu_api", "cpu", "memory_gib", "available_gib", "pagefile_gib",
-    "fault_access", "fault_error", "state", "build_channel", "log_bytes", "log_warnings",
+    "fault_access", "fault_error", "thread_count", "state", "build_channel", "log_bytes", "log_warnings",
     "log_errors", "log_criticals", "log_nvn_lines",
 )
 REPORT_STRING_FILTERS = {
@@ -144,6 +146,7 @@ REPORT_MIN_FILTERS = {
     "min_memory": "memory_gib",
     "min_available": "available_gib",
     "min_pagefile": "pagefile_gib",
+    "min_threads": "thread_count",
 }
 REPORT_MAX_FILTERS = {
     "max_images": "attachment_count",
@@ -156,6 +159,7 @@ REPORT_MAX_FILTERS = {
     "max_memory": "memory_gib",
     "max_available": "available_gib",
     "max_pagefile": "pagefile_gib",
+    "max_threads": "thread_count",
 }
 REPORT_BOOL_FILTERS = {
     "has_log": "log_bytes",
@@ -189,6 +193,7 @@ REPORT_SORT_FIELDS = {
     "memory": "memory_gib",
     "available": "available_gib",
     "pagefile": "pagefile_gib",
+    "threads": "thread_count",
     "game": "game_title",
     "game_id": "program_id",
     "state": "state",
@@ -385,7 +390,7 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("hardware.gpu_api is invalid")
 
     failure = report["failure"]
-    allowed_failure = {"code", "where", "thread", "access", "error", "frames"}
+    allowed_failure = {"code", "where", "thread", "access", "error", "frames", "threads"}
     if kind == "freeze":
         allowed_failure.update({"elapsed_s", "still_s"})
     require_keys(failure, allowed_failure, "failure")
@@ -412,18 +417,37 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
             raise ValidationError("failure fault category is invalid")
     elif failure["access"] or failure["error"]:
         raise ValidationError("failure fault category must be empty")
+    def validate_frames(frames, maximum, label):
+        if not isinstance(frames, list) or len(frames) > maximum:
+            raise ValidationError(f"{label}.frames is invalid")
+        cleaned = []
+        for frame in frames:
+            require_keys(frame, ("module", "offset"), "frame")
+            require_string(frame["module"], "frame.module", None, 32)
+            if frame["module"] not in MODULE_NAMES:
+                raise ValidationError("frame.module is invalid")
+            offset = require_string(frame["offset"], "frame.offset", OFFSET_RE, 18)
+            cleaned.append({"module": frame["module"], "offset": offset})
+        return cleaned
+
     frames = failure["frames"]
-    if not isinstance(frames, list) or len(frames) > MAX_FRAMES:
-        raise ValidationError("failure.frames is invalid")
-    cleaned_frames = []
-    for frame in frames:
-        require_keys(frame, ("module", "offset"), "frame")
-        require_string(frame["module"], "frame.module", None, 32)
-        if frame["module"] not in MODULE_NAMES:
-            raise ValidationError("frame.module is invalid")
-        offset = require_string(frame["offset"], "frame.offset", OFFSET_RE, 18)
-        cleaned_frames.append({"module": frame["module"], "offset": offset})
-    failure["frames"] = cleaned_frames
+    failure["frames"] = validate_frames(frames, MAX_FRAMES, "failure")
+    threads = failure["threads"]
+    if not isinstance(threads, list) or len(threads) > MAX_THREAD_STACKS:
+        raise ValidationError("failure.threads is invalid")
+    cleaned_threads = []
+    for group in threads:
+        require_keys(group, ("thread", "frames"), "thread")
+        require_string(group["thread"], "thread.thread", None, 32)
+        if group["thread"] not in THREAD_NAMES:
+            raise ValidationError("thread.thread is invalid")
+        cleaned_threads.append({
+            "thread": group["thread"],
+            "frames": validate_frames(group["frames"], MAX_THREAD_FRAMES, "thread"),
+        })
+    failure["threads"] = cleaned_threads
+    if kind != "freeze" and cleaned_threads:
+        raise ValidationError("only freeze reports may have extra thread stacks")
     if kind == "freeze":
         for field in ("elapsed_s", "still_s"):
             value = failure.get(field)

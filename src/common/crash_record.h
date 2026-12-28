@@ -21,6 +21,11 @@ enum class Kind {
     LaunchFailed,
 };
 
+struct ThreadStack {
+    const char* thread = "";
+    std::span<void* const> frames;
+};
+
 struct Failure {
     Kind kind{};
     const char* code = "";
@@ -32,6 +37,7 @@ struct Failure {
     int elapsed_s = 0;
     int still_s = 0;
     bool ever_presented{false};
+    std::span<const ThreadStack> threads;
 };
 
 void InstallHandlers();
@@ -45,5 +51,8 @@ bool SetOutOfMemory(bool out_of_memory);
 void WriteHere(Kind kind, std::source_location where = std::source_location::current(),
                const char* code = "", int elapsed_s = 0, int still_s = 0,
                bool ever_presented = false);
+void WriteFreeze(std::source_location where = std::source_location::current(),
+                 const char* code = "", int elapsed_s = 0, int still_s = 0,
+                 bool ever_presented = false);
 
 }

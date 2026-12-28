@@ -426,7 +426,10 @@ class Store:
                 "coalesce(json_extract(body, '$.hardware.available_gib'), 0), "
                 "coalesce(json_extract(body, '$.hardware.pagefile_gib'), 0), "
                 "coalesce(json_extract(body, '$.failure.access'), ''), "
-                "coalesce(json_extract(body, '$.failure.error'), '') "
+                "coalesce(json_extract(body, '$.failure.error'), ''), "
+                "coalesce(json_array_length(json_extract(body, '$.failure.threads')), 0) "
+                "+ CASE WHEN coalesce(json_extract(body, '$.failure.thread'), '') != '' "
+                "THEN 1 ELSE 0 END "
                 "FROM reports ORDER BY received_at DESC"
             ).fetchall()
         return rows

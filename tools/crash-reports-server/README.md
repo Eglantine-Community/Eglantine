@@ -91,18 +91,21 @@ directory):
 
 - Consent is required in the schema (`consent.granted = true`, current `consent.version`); the
   client only sends after the player presses **Send report**. The optional `log` field is the
-  last 256 KiB of the session log, redacted by the client for home paths, user name and IP
-  addresses and previewable/toggleable in the dialog.
+  last 256 KiB of the affected session's log (the saved failing-run snapshot for automatic
+  reports), redacted by the client for home paths, user name and IP addresses and
+  previewable/toggleable in the dialog.
 - Any report can include an optional `description` (up to 4,000 characters); free text is not
   redacted and the dialog warns that it can identify the sender. Manual bug reports
   (`kind: manual`) can also include up to 64 PNG/JPEG `attachments` (each at most 2 MiB, 8 MiB
   total) tagged as `screenshot`, `color_attachment` or `present`. Automatic report kinds reject
   attachments.
 - Hardware includes rounded total, available and pagefile/swap memory in GiB. Crash failure data
-  includes fixed `access` and `error` categories instead of raw fault addresses.
+  includes fixed `access` and `error` categories instead of raw fault addresses. Freeze reports
+  can include up to 16 other thread stacks, each with a fixed thread category and up to 32
+  module-offset frames.
 - Validation is allowlisted at every level: top-level fields, game, build, platform, hardware,
   failure, thread names, module names, setting keys, attachment kinds/MIME types/names, and
-  stack frame counts. Automatic reports reject free text; attachment data must be valid base64.
+  stack frame counts. Automatic reports reject attachments; attachment data must be valid base64.
 - Reports have no stable player or installation identifier. The server generates a random
   `ER-XXXX-XXXX` ID and deletion key per report and stores only a SHA-256 hash of the key.
 - Sender addresses are never logged or stored. Rate limits keep salted hashes in memory with a

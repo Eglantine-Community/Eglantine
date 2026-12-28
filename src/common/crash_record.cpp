@@ -7,14 +7,17 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -23,14 +26,17 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
 #else
 #include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
 #ifdef __linux__
+#include <dirent.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <ucontext.h>
 #endif
 #if defined(__linux__) && defined(__GLIBC__)
@@ -48,6 +54,14 @@ namespace {
 
 constexpr size_t MaxFrames = 64;
 constexpr size_t MaxPath = 1024;
+constexpr size_t MaxThreadFrames = 32;
+constexpr size_t MaxExtraThreads = 15;
+
+struct CapturedThread {
+    std::array<char, 17> name{};
+    std::array<void*, MaxThreadFrames> frames{};
+    size_t count = 0;
+};
 
 #ifdef _WIN32
 using PathChar = wchar_t;
@@ -225,6 +239,206 @@ void CurrentThreadName(std::array<char, 17>& out) {
     prctl(PR_GET_NAME, out.data());
 #endif
 }
+
+#if defined(__linux__) && defined(__GLIBC__)
+int CaptureSignal() {
+    static const int signal = SIGRTMIN + 2;
+    return signal;
+}
+
+struct ThreadCaptureSlot {
+    std::atomic<pid_t> target{0};
+    std::atomic<int> state{0};
+    std::atomic<size_t> count{0};
+    std::array<char, 17> name{};
+    std::array<void*, MaxThreadFrames> frames{};
+};
+
+std::array<ThreadCaptureSlot, MaxExtraThreads> thread_capture_slots{};
+
+void OnCaptureSignal(int, siginfo_t*, void*) {
+    const pid_t self = gettid();
+    for (ThreadCaptureSlot& slot : thread_capture_slots) {
+        if (slot.state.load(std::memory_order_acquire) != 1 ||
+            slot.target.load(std::memory_order_relaxed) != self) {
+            continue;
+        }
+        slot.name.fill(0);
+        prctl(PR_GET_NAME, slot.name.data());
+        for (char& c : slot.name) {
+            const auto byte = static_cast<unsigned char>(c);
+            if (byte < 0x20 || byte > 0x7e) {
+                c = c == 0 ? 0 : '_';
+            }
+        }
+        slot.name.back() = 0;
+        const int count =
+            backtrace(slot.frames.data(), static_cast<int>(slot.frames.size()));
+        slot.count.store(count > 0 ? static_cast<size_t>(count) : 0,
+                         std::memory_order_relaxed);
+        slot.state.store(2, std::memory_order_release);
+        break;
+    }
+}
+
+std::vector<CapturedThread> CaptureOtherThreads() {
+    std::vector<CapturedThread> captured;
+    for (ThreadCaptureSlot& slot : thread_capture_slots) {
+        slot.state.store(0, std::memory_order_release);
+        slot.target.store(0, std::memory_order_relaxed);
+    }
+    DIR* dir = opendir("/proc/self/task");
+    if (dir == nullptr) {
+        return captured;
+    }
+    const pid_t self = gettid();
+    size_t used = 0;
+    while (dirent* entry = readdir(dir)) {
+        if (used >= MaxExtraThreads) {
+            break;
+        }
+        char* end = nullptr;
+        const long tid = std::strtol(entry->d_name, &end, 10);
+        if (end == entry->d_name || (end != nullptr && *end != '\0') || tid <= 0 ||
+            tid == self) {
+            continue;
+        }
+        ThreadCaptureSlot& slot = thread_capture_slots[used];
+        slot.target.store(static_cast<pid_t>(tid), std::memory_order_relaxed);
+        slot.count.store(0, std::memory_order_relaxed);
+        slot.state.store(1, std::memory_order_release);
+        if (syscall(SYS_tgkill, getpid(), static_cast<pid_t>(tid), CaptureSignal()) != 0) {
+            slot.state.store(0, std::memory_order_release);
+            continue;
+        }
+        ++used;
+    }
+    closedir(dir);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    for (;;) {
+        bool pending = false;
+        for (size_t i = 0; i < used; ++i) {
+            if (thread_capture_slots[i].state.load(std::memory_order_acquire) == 1) {
+                pending = true;
+                break;
+            }
+        }
+        if (!pending || std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    for (size_t i = 0; i < used; ++i) {
+        ThreadCaptureSlot& slot = thread_capture_slots[i];
+        if (slot.state.load(std::memory_order_acquire) != 2) {
+            continue;
+        }
+        CapturedThread item;
+        item.name = slot.name;
+        item.count = std::min(slot.count.load(std::memory_order_relaxed),
+                              MaxThreadFrames);
+        std::copy_n(slot.frames.begin(), item.count, item.frames.begin());
+        slot.state.store(0, std::memory_order_release);
+        captured.push_back(item);
+    }
+    return captured;
+}
+
+#elif defined(_WIN32)
+std::vector<CapturedThread> CaptureOtherThreads() {
+    std::vector<CapturedThread> captured;
+    using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+    static const auto get_description = reinterpret_cast<GetThreadDescriptionFn>(
+        GetProcAddress(GetModuleHandleW(L"KernelBase.dll"), "GetThreadDescription"));
+    const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return captured;
+    }
+    const DWORD process = GetCurrentProcessId();
+    const DWORD self = GetCurrentThreadId();
+    THREADENTRY32 entry{};
+    entry.dwSize = sizeof(entry);
+    if (Thread32First(snapshot, &entry)) {
+        do {
+            if (entry.th32OwnerProcessID != process || entry.th32ThreadID == self) {
+                continue;
+            }
+            if (captured.size() >= MaxExtraThreads) {
+                break;
+            }
+            const HANDLE thread = OpenThread(
+                THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION,
+                FALSE, entry.th32ThreadID);
+            if (thread == nullptr) {
+                continue;
+            }
+            CapturedThread item;
+            if (get_description != nullptr) {
+                PWSTR description = nullptr;
+                if (SUCCEEDED(get_description(thread, &description)) && description != nullptr) {
+                    size_t at = 0;
+                    for (; description[at] != 0 && at + 1 < item.name.size(); ++at) {
+                        const wchar_t c = description[at];
+                        item.name[at] =
+                            c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '_';
+                    }
+                    item.name[at] = 0;
+                    LocalFree(description);
+                }
+            }
+            if (item.name[0] == 0) {
+                std::memcpy(item.name.data(), "other", 6);
+            }
+            if (SuspendThread(thread) == static_cast<DWORD>(-1)) {
+                CloseHandle(thread);
+                continue;
+            }
+#if defined(_M_X64) || defined(__x86_64__)
+            CONTEXT context{};
+            context.ContextFlags = CONTEXT_FULL;
+            if (GetThreadContext(thread, &context)) {
+                while (item.count < MaxThreadFrames && context.Rip != 0) {
+                    item.frames[item.count++] =
+                        reinterpret_cast<void*>(static_cast<uintptr_t>(context.Rip));
+                    DWORD64 image_base = 0;
+                    const PRUNTIME_FUNCTION function =
+                        RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+                    if (function != nullptr) {
+                        PVOID handler_data = nullptr;
+                        ULONG64 establisher_frame = 0;
+                        PVOID context_pointers = nullptr;
+                        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function,
+                                         &context, &handler_data, &establisher_frame,
+                                         &context_pointers);
+                    } else {
+                        uintptr_t return_address = 0;
+                        if (!ReadProcessMemory(
+                                GetCurrentProcess(),
+                                reinterpret_cast<LPCVOID>(static_cast<uintptr_t>(context.Rsp)),
+                                &return_address, sizeof(return_address), nullptr)) {
+                            break;
+                        }
+                        context.Rip = return_address;
+                        context.Rsp += sizeof(return_address);
+                    }
+                }
+            }
+#endif
+            ResumeThread(thread);
+            CloseHandle(thread);
+            if (item.count != 0) {
+                captured.push_back(item);
+            }
+        } while (Thread32Next(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return captured;
+}
+#else
+std::vector<CapturedThread> CaptureOtherThreads() {
+    return {};
+}
+#endif
 
 #if defined(__linux__) && defined(__GLIBC__)
 
@@ -449,6 +663,11 @@ void InstallHandlers() {
             sigemptyset(&action.sa_mask);
             sigaction(number, &action, nullptr);
         }
+        struct sigaction capture {};
+        capture.sa_sigaction = OnCaptureSignal;
+        capture.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigemptyset(&capture.sa_mask);
+        sigaction(CaptureSignal(), &capture, nullptr);
     });
 #elif defined(_WIN32)
     static std::once_flag once;
@@ -592,19 +811,36 @@ void Write(const Failure& failure) {
     file.Flush();
     const std::uintptr_t main =
         ModuleAt(reinterpret_cast<const void*>(&Enable)).base;
-    for (void* const frame : failure.frames.first(std::min(failure.frames.size(), MaxFrames))) {
-        const Module module = ModuleAt(frame);
-        if (module.base == 0) {
-            file << (reinterpret_cast<std::uintptr_t>(frame) < 0x10000 ? "frame other 0x0\n"
-                                                                       : "frame guest 0x0\n");
-            continue;
+    const auto write_frames = [&](std::span<void* const> frames, size_t maximum) {
+        for (void* const frame : frames.first(std::min(frames.size(), maximum))) {
+            const Module module = ModuleAt(frame);
+            if (module.base == 0) {
+                file << (reinterpret_cast<std::uintptr_t>(frame) < 0x10000
+                             ? "frame other 0x0\n"
+                             : "frame guest 0x0\n");
+                continue;
+            }
+            file << "frame "
+                 << (module.base == main ? std::string_view{"eglantine"}
+                                         : FileName(module.path.data()))
+                 << " ";
+            file.Hex(reinterpret_cast<std::uintptr_t>(frame) - module.base);
+            file << "\n";
         }
-        file << "frame "
-             << (module.base == main ? std::string_view{"eglantine"}
-                                     : FileName(module.path.data()))
-             << " ";
-        file.Hex(reinterpret_cast<std::uintptr_t>(frame) - module.base);
+    };
+    write_frames(failure.frames, MaxFrames);
+    for (const ThreadStack& stack :
+         failure.threads.first(std::min<size_t>(failure.threads.size(), MaxExtraThreads))) {
+        const char* const name =
+            stack.thread != nullptr && stack.thread[0] != '\0' ? stack.thread : "other";
+        file << "thread ";
+        for (const char* p = name; *p != '\0'; ++p) {
+            const char c = *p;
+            const std::string_view text{&c, 1};
+            file << (static_cast<unsigned char>(c) >= 0x20 && c != 0x7f ? text : "_");
+        }
         file << "\n";
+        write_frames(stack.frames, MaxThreadFrames);
     }
     file << "end\n";
 }
@@ -632,6 +868,37 @@ void WriteHere(Kind kind, std::source_location where, const char* code, int elap
            .elapsed_s = elapsed_s,
            .still_s = still_s,
            .ever_presented = ever_presented});
+}
+
+void WriteFreeze(std::source_location where, const char* code, int elapsed_s, int still_s,
+                 bool ever_presented) {
+    std::array<void*, MaxFrames> frames{};
+#ifdef _WIN32
+    const size_t count = RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(),
+                                                  nullptr);
+#elif defined(EGLANTINE_CRASH_HAS_BACKTRACE)
+    const auto count = static_cast<size_t>(backtrace(frames.data(), static_cast<int>(MaxFrames)));
+#else
+    const size_t count = 0;
+#endif
+    std::vector<CapturedThread> captured = CaptureOtherThreads();
+    std::vector<ThreadStack> stacks;
+    stacks.reserve(captured.size());
+    for (CapturedThread& item : captured) {
+        stacks.push_back(ThreadStack{
+            .thread = item.name.data(),
+            .frames = std::span<void* const>{item.frames.data(), item.count},
+        });
+    }
+    const std::string_view where_name = FileName(where.file_name());
+    Write({.kind = Kind::Freeze,
+           .code = code,
+           .where = where_name.data(),
+           .frames = std::span<void* const>{frames.data(), count}.subspan(count != 0 ? 1 : 0),
+           .elapsed_s = elapsed_s,
+           .still_s = still_s,
+           .ever_presented = ever_presented,
+           .threads = stacks});
 }
 
 }

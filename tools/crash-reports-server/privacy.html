@@ -45,7 +45,9 @@ their own report with its report ID and deletion key.</p>
       category (for crashes: read/write/execute/unknown access and an error category such as
       access violation, bus error, illegal instruction, arithmetic or stack overflow), an
       optional source file name from Eglantine, a fixed thread category, and up to 64 stack
-      frames with a fixed module category and an address offset. No raw fault address is sent.
+      frames with a fixed module category and an address offset. Freeze reports may additionally
+      include up to 16 other thread stacks, each with a fixed thread category and up to 32
+      frames of the same module category and offset form. No raw fault address is sent.
       A manual report has an empty failure field and no stack frames.</li>
   <li><strong>Build:</strong> Eglantine's build tag or channel, and its commit hash when known.</li>
   <li><strong>Game:</strong> the game's 16-digit program ID and version, when it is a Switch

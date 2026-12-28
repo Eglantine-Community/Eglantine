@@ -395,7 +395,7 @@ json ChangedSettings() {
 
 json EmptyFailure() {
     return {{"code", ""}, {"where", ""}, {"thread", ""}, {"access", ""}, {"error", ""},
-            {"frames", json::array()}};
+            {"frames", json::array()}, {"threads", json::array()}};
 }
 
 std::string DefaultFaultError(std::string_view code) {
@@ -1147,10 +1147,9 @@ void RecordLaunchFailure(const SessionFacts& facts, std::string_view reason) {
 
 void RecordFreeze(const SessionFacts& facts, int elapsed_s, int still_s, bool ever_presented) {
     static_cast<void>(facts);
-    Common::CrashRecord::WriteHere(Common::CrashRecord::Kind::Freeze,
-                                   std::source_location::current(),
-                                   ever_presented ? "no_frames" : "no_first_frame", elapsed_s,
-                                   still_s, ever_presented);
+    Common::CrashRecord::WriteFreeze(std::source_location::current(),
+                                     ever_presented ? "no_frames" : "no_first_frame", elapsed_s,
+                                     still_s, ever_presented);
     CaptureLogSnapshot();
 }
 
@@ -1172,6 +1171,9 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     }
     PendingReport report;
     json failure = EmptyFailure();
+    json primary_frames = json::array();
+    json extra_threads = json::array();
+    bool primary_thread_seen = false;
     std::string kind;
     bool presented = false;
     while (!record.empty()) {
@@ -1198,7 +1200,13 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
         } else if (key == "where") {
             failure["where"] = Source(value);
         } else if (key == "thread") {
-            failure["thread"] = Thread(value);
+            const std::string name = Thread(value);
+            if (!primary_thread_seen) {
+                failure["thread"] = name;
+                primary_thread_seen = true;
+            } else if (extra_threads.size() < 16) {
+                extra_threads.push_back({{"thread", name}, {"frames", json::array()}});
+            }
         } else if (key == "access") {
             failure["access"] = std::string{value};
         } else if (key == "error") {
@@ -1221,10 +1229,19 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             }
         } else if (key == "presented") {
             presented = true;
-        } else if (key == "frame" && failure["frames"].size() < MaxFrames) {
-            failure["frames"].push_back(Frame(value));
+        } else if (key == "frame") {
+            if (!extra_threads.empty()) {
+                auto& frames = extra_threads.back()["frames"];
+                if (frames.size() < 32) {
+                    frames.push_back(Frame(value));
+                }
+            } else if (primary_frames.size() < MaxFrames) {
+                primary_frames.push_back(Frame(value));
+            }
         }
     }
+    failure["frames"] = std::move(primary_frames);
+    failure["threads"] = std::move(extra_threads);
     if (!report.body.is_object() || report.body.value("schema", 0) != SchemaVersion) {
         return std::nullopt;
     }
@@ -1271,6 +1288,9 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     }
     failure["access"] = std::move(access);
     failure["error"] = std::move(error);
+    if (kind != "freeze") {
+        failure["threads"] = json::array();
+    }
     if (kind == "crash" && failure["frames"].empty()) {
         failure["frames"].push_back(Frame({}));
     }

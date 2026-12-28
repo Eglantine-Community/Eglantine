@@ -53,6 +53,9 @@ The opt-in crash reporter sends reports to the Eglantine report service at
   fixed fault categories `failure.access` (`read`, `write`, `execute` or `unknown`) and
   `failure.error` (`access_violation`, `bus_error`, `illegal_instruction`, `arithmetic`,
   `stack_overflow`, `breakpoint`, `abort` or `other`); raw fault addresses are never sent.
+  Freeze reports additionally capture up to 16 other emulator thread stacks in
+  `failure.threads` (each `thread` plus up to 32 module-offset `frames`); other report kinds
+  must send an empty list.
 - Reports have a status (`unreviewed`, `not_fixed`, `fixed_untested`, `fixed`, `finished`;
   default `unreviewed`), an optional GitHub-login assignee, and internal notes (up to 8,000
   characters) that maintainers and agents use as persistent memory for the report. Internal
@@ -131,14 +134,14 @@ List query parameters:
 - Numeric thresholds: `min_images`, `max_images`, `min_errors`, `max_errors`, `min_criticals`,
   `max_criticals`, `min_warnings`, `max_warnings`, `min_nvn`, `max_nvn`, `min_log_bytes`,
   `max_log_bytes`, `min_size`, `max_size`, `min_memory`, `max_memory`, `min_available`,
-  `max_available`, `min_pagefile`, `max_pagefile`.
+  `max_available`, `min_pagefile`, `max_pagefile`, `min_threads`, `max_threads`.
 - Boolean filters (`1`/`0`/`true`/`false`): `has_log`, `has_images`, `has_warnings`, `has_errors`,
   `has_criticals`, `has_nvn`, `has_assignee`, `has_messages`, `has_unread_messages`, `has_notes`.
 - Dates: `since` and `until`, ISO date or timestamp. `until` is exclusive; a date-only `until`
   covers that whole UTC day.
 - Sorting: `sort=` one of `received`, `kind`, `status` (workflow order), `assignee`, `notes`,
   `notes_updated`, `build`, `channel`, `os`, `os_version`, `arch`, `gpu`, `gpu_driver`,
-  `gpu_api`, `cpu`, `memory`, `available`, `pagefile`, `game` (display title, falling back to
+  `gpu_api`, `cpu`, `memory`, `available`, `pagefile`, `threads`, `game` (display title, falling back to
   program ID), `game_id`,
   `state`, `description`, `images`, `warnings`, `errors`, `criticals`, `nvn`, `log`,
   `messages`, `unread`, `size`, `outcome`, `id`; `dir=asc|desc`. Default is newest first.
@@ -150,7 +153,7 @@ Summary keys: `id`, `received_at`, `kind`, `build_tag`, `program_id`, `game_titl
 `status`, `status_label`, `assignee`, `message_count`, `unread_messages`, `notes`,
 `notes_updated_at`, `notes_updated_by`, `description`, `attachment_count`, `size_bytes`, `os`,
 `os_version`, `arch`, `gpu`, `gpu_driver`, `gpu_api`, `cpu`, `memory_gib`, `available_gib`,
-`pagefile_gib`, `fault_access`, `fault_error`, `state`, `build_channel`, `log_bytes`,
+`pagefile_gib`, `fault_access`, `fault_error`, `thread_count`, `state`, `build_channel`, `log_bytes`,
 `log_warnings`, `log_errors`, `log_criticals`, `log_nvn_lines`. In maintenance responses `unread_messages` counts sender
 messages not yet read by maintainers; in sender responses it counts maintainer messages not yet
 read by the sender. Status keys are `unreviewed`, `not_fixed`, `fixed_untested`, `fixed` and
@@ -261,7 +264,7 @@ warning/error/critical counts, NVN log line count and outcome. Columns are sorta
 filter the list. Log metrics are stored with each report (and backfilled for older rows on
 startup); `nvn` counts log lines mentioning NVN or `Service.Nvnflinger`. `/admin/report/<id>`
 displays the system information (OS, architecture, CPU, memory, GPU, driver and graphics API) at
-the top, followed by game/build details, failure details, description, attachments, a log view
+the top, followed by game/build details, failure details, thread stacks, description, attachments, a log view
 with Warning/Error/Critical counts, an "Errors in log" list linking to matching lines,
 severity-highlighted log lines, All/Warnings/Errors/Critical/NVN filter buttons and
 "Oldest → latest", "Latest → oldest" and "Sort by type" controls (`log_type=`, `log_sort=`), and
