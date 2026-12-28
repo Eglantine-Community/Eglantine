@@ -18,6 +18,7 @@ Rectangle {
     property string selectedModelId: "pro"
     property string chosenDeviceKey: ""
     property bool startedScan: false
+    property bool searchingAgain: false
     property bool previewActive: false
     property bool pairJoined: true
     property int currentStep: 0
@@ -42,7 +43,8 @@ Rectangle {
     readonly property string scanStatus: page && page.advanced ? page.advanced.sw2StatusText : ""
     readonly property int scanMode: page && page.advanced && page.advanced.sw2Settings ? (page.advanced.sw2Settings.bleScanMode ?? 0) : 0
     readonly property var foundDevice: findDevice()
-    readonly property string scanState: foundDevice ? "found" : (scanning ? "searching" : "idle")
+    readonly property string scanState: (searchingAgain && scanning) ? "searching"
+                                         : (foundDevice ? "found" : (scanning ? "searching" : "idle"))
     readonly property string nextLabel: {
         if (currentStep === 0) return qsTr("Continue");
         if (currentStep === 1) {
@@ -97,6 +99,7 @@ Rectangle {
             stepDirection = 1;
             chosenDeviceKey = "";
             startedScan = false;
+            searchingAgain = false;
             previewActive = false;
             testedActions = ({});
             localPressed = ({});
@@ -119,6 +122,11 @@ Rectangle {
     Component.onDestruction: {
         stopScanIfNeeded();
         cancelPreview();
+    }
+    onScanningChanged: {
+        if (!scanning) {
+            searchingAgain = false;
+        }
     }
     onCurrentStepChanged: {
         stepContent.opacity = 0.25;
@@ -294,6 +302,7 @@ Rectangle {
             page.advanced.toggleSw2Scan();
         }
         startedScan = false;
+        searchingAgain = false;
     }
 
     function kindsCompatible(a, b) {
@@ -944,6 +953,7 @@ Rectangle {
                                         visible: root.scanState !== "searching"
                                         text: qsTr("Search again")
                                         onClicked: {
+                                            root.searchingAgain = true;
                                             root.startedScan = true;
                                             root.page.advanced.restartSw2Scan();
                                         }
@@ -956,6 +966,7 @@ Rectangle {
                                             root.pairJoined = !root.pairJoined;
                                             if (root.page && root.page.advanced) root.page.advanced.toggleSw2JoinSplit();
                                             root.chosenDeviceKey = "";
+                                            root.searchingAgain = true;
                                             root.page.advanced.restartSw2Scan();
                                             root.startedScan = true;
                                         }

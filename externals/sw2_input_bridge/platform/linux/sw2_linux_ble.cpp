@@ -837,6 +837,18 @@ struct LinuxBleTransport::Impl {
     std::string diag_text{"BlueZ L2CAP ready"};
     std::jthread scan_thread;
 
+    bool HasLiveSession(const std::string& mac) {
+        Sw2BdAddr bd{};
+        uint64_t key = 0;
+        if (!ParseMacString(mac, bd, key)) {
+            return false;
+        }
+        std::scoped_lock lk{sessions_mutex};
+        const auto it = sessions.find(key);
+        return it != sessions.end() && it->second &&
+               it->second->alive.load(std::memory_order_acquire);
+    }
+
     void CloseSession(const std::shared_ptr<L2capSession>& s) {
         if (!s) {
             return;
@@ -1329,13 +1341,19 @@ struct LinuxBleTransport::Impl {
                     std::scoped_lock dlk{diag_mutex};
                     diag_text = diag;
                 }
-                if (!found.empty()) {
+                std::vector<DiscoveredBluezDevice> pending;
+                for (const auto& dev : found) {
+                    if (!HasLiveSession(dev.mac)) {
+                        pending.push_back(dev);
+                    }
+                }
+                if (!pending.empty()) {
                     if (discovery_active) {
                         SetBluezDiscovery(false);
                         discovery_active = false;
                     }
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                    for (const auto& dev : found) {
+                    for (const auto& dev : pending) {
                         ConnectDevice(dev);
                     }
                 }
