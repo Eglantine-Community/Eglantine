@@ -498,7 +498,21 @@ bool DrawContext::Handle(const VC::RecordHeader* header) {
         }
         return true;
     case Op::SetViewportSwizzles:
-        host->HostUnsupported("SetViewportSwizzles", "viewport swizzles are not applied");
+        if (fits(sizeof(VC::SetViewportSwizzlesPayload))) {
+            using Swizzle = std::array<u8, 4>;
+            constexpr Swizzle identity{0, 2, 4, 6};
+            const auto* p = VC::RecordPayload<VC::SetViewportSwizzlesPayload>(header);
+            for (const Swizzle& swizzle :
+                 Array<VC::SetViewportSwizzlesPayload, Swizzle>(header, p, p->count)) {
+                if (swizzle != identity) {
+                    host->HostUnsupported(
+                        "SetViewportSwizzles",
+                        fmt::format("viewport swizzle {} {} {} {} is not applied", swizzle[0],
+                                    swizzle[1], swizzle[2], swizzle[3]));
+                    break;
+                }
+            }
+        }
         return true;
     case Op::BindTransformFeedbackBuffer:
     case Op::TransformFeedbackState:

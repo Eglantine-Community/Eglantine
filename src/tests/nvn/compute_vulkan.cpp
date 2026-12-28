@@ -4717,6 +4717,25 @@ TEST_CASE("NVN draw: a draw keeps the descriptors of the one before it only whil
     CHECK(rig.context.Stats().ops_unsupported == 0);
 }
 
+TEST_CASE("NVN draw: only a viewport swizzle that changes something is reported",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false);
+    const auto submit = [&](std::array<u8, 8> swizzles) {
+        std::vector<u64> list;
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, 0x4000, 256);
+        Push(list, VC::Op::SetViewportSwizzles,
+             VC::SetViewportSwizzlesPayload{.first = 0, .count = 2}, swizzles);
+        rig.SubmitAndCount(list, {PROGRAM_UNIFORM, 1, 2});
+        return rig.context.Stats().ops_unsupported;
+    };
+    CHECK(submit({0, 2, 4, 6, 0, 2, 4, 6}) == 0);
+    CHECK(submit({0, 2, 4, 6, 0, 3, 4, 6}) == 1);
+}
+
 TEST_CASE("NVN draw: an input the game does not supply reads zero and one", "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true, .nvn_pipeline_library = true});
     if (!vulkan) {
