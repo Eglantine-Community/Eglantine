@@ -714,8 +714,8 @@ private:
                                                         uncompressed_size, name, sha256,
                                                         WorkerCache(), cache_index);
         spill.worker = std::jthread{
-            [owner = std::move(owner), reader = std::move(extent_reader), &spill](
-                std::stop_token stop) { owner->RunWorker(*reader, spill, stop); }};
+            [owner = std::move(owner), extent = std::move(extent_reader), &spill](
+                std::stop_token stop) { owner->RunWorker(*extent, spill, stop); }};
     }
 
     void Start(NupSpillFile& spill) const {
