@@ -159,6 +159,27 @@ public:
     mutable std::atomic<int> failures{0};
 };
 
+class GatedFile final : public FileSys::VectorVfsFile {
+public:
+    using VectorVfsFile::VectorVfsFile;
+
+    std::size_t Read(u8* data, std::size_t length, std::size_t offset) const override {
+        for (u64 end = limit; offset + length > end; end = limit) {
+            limit.wait(end);
+        }
+        total += length;
+        return VectorVfsFile::Read(data, length, offset);
+    }
+
+    void Open(u64 end) {
+        limit = end;
+        limit.notify_all();
+    }
+
+    std::atomic<u64> limit{~u64{}};
+    mutable std::atomic<u64> total{};
+};
+
 [[maybe_unused]] bool ReadMatches(const FileSys::VirtualFile& file, const std::vector<u8>& content,
                  std::size_t offset, std::size_t length) {
     std::vector<u8> buffer(length);
@@ -541,6 +562,51 @@ TEST_CASE("NUP unpacks a zstd member when reading it in place fails", "[nup][nup
     REQUIRE(backing->failures == 0);
     REQUIRE(ReadMatches(file, content, 11000000, 700000));
     REQUIRE_FALSE(has_index());
+}
+
+TEST_CASE("NUP serves the start of a cached member while the rest is still being read",
+          "[nup][nup-read]") {
+    const std::vector<u8> content = Mixed(24000000, 23);
+    const Member member{Stream(content, 3, 21, content.size()), content.size(), 1, "Model.bin"};
+    const auto backing = std::make_shared<GatedFile>(BuildNup({member}));
+    TempDir t;
+    NupContainer nup{backing, std::size_t{64} << 20, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    const auto file = nup.GetRomFSDir(0)->GetFile("Model.bin");
+    backing->total = 0;
+    backing->Open(member.extent.size() / 2);
+    CHECK(ReadMatches(file, content, 3000000, 20000));
+    std::atomic<u32> matched{};
+    {
+        std::vector<std::jthread> readers;
+        for (std::size_t i = 0; i < 4; ++i) {
+            readers.emplace_back([&, i] {
+                matched += ReadMatches(file, content, content.size() - 100000 * (i + 1), 5000);
+            });
+        }
+        CHECK(ReadMatches(file, content, 2500000, 700000));
+        CHECK(matched == 0);
+        backing->Open(~u64{});
+    }
+    CHECK(matched == 4);
+    CHECK(ReadMatches(file, content, 0, content.size()));
+    CHECK(backing->total == member.extent.size());
+    CHECK(fs::is_empty(t.path));
+}
+
+TEST_CASE("NUP reads a cached member again after a failed read", "[nup][nup-read]") {
+    const std::vector<u8> content = Mixed(8000000, 24);
+    const Member member{Stream(content, 3, 21, content.size()), content.size(), 1, "Model.bin"};
+    const auto backing = std::make_shared<FailingFile>(BuildNup({member}));
+    TempDir t;
+    NupContainer nup{backing, std::size_t{64} << 20, t.path};
+    REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
+    const auto file = nup.GetRomFSDir(0)->GetFile("Model.bin");
+    backing->failures = 1;
+    std::vector<u8> out(1000);
+    CHECK(file->Read(out.data(), out.size(), 7000000) == 0);
+    CHECK(ReadMatches(file, content, 7000000, 1000));
+    CHECK(ReadMatches(file, content, 0, content.size()));
 }
 
 TEST_CASE("NUP reads a large zstd member in place and keeps only its index", "[nup][nup-read]") {
