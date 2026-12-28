@@ -88,6 +88,7 @@ add_executable(tests
     common/profile_migration.cpp
     frontend_common/profile_import.cpp
     common/log_ring.cpp
+    common/log_shm.cpp
     common/range_map.cpp
     common/range_set_subtract.cpp
     common/ring_buffer.cpp
