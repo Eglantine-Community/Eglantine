@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -268,6 +269,14 @@ constexpr std::array<u64, 4> POINTER_THROUGH_TABLE{
     Exit,
 };
 
+constexpr std::array<u64, 5> TWO_ACCESSES_THROUGH_TABLE{
+    Ldc(4, 0x110, B64),
+    LdgE(6, 4, 0, B64),
+    StgE(8, 6, 0, B32),
+    StgE(8, 6, 4, B32),
+    Exit,
+};
+
 constexpr std::array<u64, 4> POINTER_BEFORE_BASE{
     Ldc(4, 0x110, B64),
     LdgE(6, 4, 0xfffff8, B64),
@@ -325,6 +334,20 @@ TEST_CASE("NVN raw global memory: an address read from memory is not a storage b
         CHECK_FALSE(translated->program.info.uses_raw_global_memory);
         CHECK(translated->program.info.raw_pointers.empty());
     }
+}
+
+TEST_CASE("NVN raw global memory: only shaders with several accesses remember a range",
+          "[nvn][shaders]") {
+    const auto one = Translate(POINTER_THROUGH_TABLE, true);
+    CHECK(one->program.info.uses_raw_global_memory);
+    CHECK_FALSE(one->program.info.raw_global_last_hit);
+    const auto two = Translate(TWO_ACCESSES_THROUGH_TABLE, true);
+    CHECK(two->program.info.uses_raw_global_memory);
+    CHECK(two->program.info.raw_global_last_hit);
+    const std::vector<u32> words = Emit(*two, true);
+    CHECK_FALSE(Scan(words).malformed);
+    CHECK(ValidSpirv(words));
+    CHECK_FALSE(Translate(TWO_ACCESSES_THROUGH_TABLE, false)->program.info.raw_global_last_hit);
 }
 
 TEST_CASE("NVN raw global memory: one holder read at several offsets lists each pointer",
@@ -632,4 +655,40 @@ TEST_CASE("NVN raw coverage: a missed address is classified against the pools",
     CHECK(text(0x4000010) == "mapped-gap(virtual->mirror pool 0x4000000+0x40000)");
     CHECK(classify(0x4001010).kind == RawMissClass::Unmapped);
     CHECK(text(0x4020010) == "mapped-gap(virtual->destroyed pool 0x4000000+0x40000)");
+}
+
+TEST_CASE("Raw global lookup: a remembered range gives the address of a full search",
+          "[nvn][raw_global]") {
+    using VideoCommon::RawGlobalRange;
+    std::mt19937_64 random{0x52415747};
+    for (u32 round = 0; round < 64; ++round) {
+        std::vector<RawGlobalRange> table;
+        u64 guest = 0x1000 * (1 + random() % 16);
+        const u32 count = round == 0 ? 0 : 1 + static_cast<u32>(random() % 300);
+        for (u32 i = 0; i < count; ++i) {
+            const u64 size = 0x1000 * (1 + random() % 32);
+            table.push_back({guest, 0x7000'0000'0000 + (random() % 0x100000) * 0x1000, size});
+            guest += size + (random() % 3 == 0 ? 0x1000 * (random() % 64) : 0);
+        }
+        VideoCommon::RawGlobalLastHit last{};
+        const auto check = [&](u64 address) {
+            const u64 expected = VideoCommon::TranslateRawGlobalAddress(table, address);
+            REQUIRE(VideoCommon::TranslateRawGlobalAddressLastHit(table, address, last) ==
+                    expected);
+        };
+        check(0);
+        check(~u64{0});
+        for (u32 i = 0; i < 2000; ++i) {
+            if (table.empty() || random() % 8 == 0) {
+                check(random() % (guest + 0x10000));
+                continue;
+            }
+            const RawGlobalRange& range = table[random() % table.size()];
+            check(range.guest);
+            check(range.guest + range.size - 1);
+            check(range.guest + range.size);
+            check(range.guest - 1);
+            check(range.guest + random() % range.size);
+        }
+    }
 }

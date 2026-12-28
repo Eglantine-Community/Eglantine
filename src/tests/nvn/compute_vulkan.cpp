@@ -955,6 +955,261 @@ TEST_CASE("Raw GPU addresses still resolve after a table rebuild", "[nvn][raw-ta
     CHECK(stats.raw_global_ranges_dropped == 0);
 }
 
+namespace {
+
+constexpr u32 RAW_READS = 16;
+constexpr u64 PROGRAM_RAW_SEQUENCE = 120;
+constexpr u64 PROGRAM_RAW_STORE_SEQUENCE = 123;
+constexpr u64 PROGRAM_RAW_SINGLE = 124;
+
+constexpr Inst LdgWords(u32 rd, u32 ra, u32 words) {
+    const u32 size = words == 1 ? 0x0c1e1900 : words == 2 ? 0x0c1e1b00 : 0x0c1e1d00;
+    return {{0x00007981 | (rd << 16) | (ra << 24), 0, size, 0x000ea800}};
+}
+constexpr Inst StgWords(u32 ra, u32 rs, u32 words, u32 offset) {
+    const u32 size = words == 1 ? 0x0010a900 : words == 2 ? 0x0010ab00 : 0x0010ad00;
+    return {{0x00007386 | (ra << 24), rs | (offset << 8), size, Sched}};
+}
+
+std::vector<Inst> RawSequenceProgram(u32 words, bool stores) {
+    constexpr u32 table = 0x10 + RAW_READS * sizeof(u64);
+    std::vector<Inst> program{MovC0(8, table), MovC0(9, table + 4)};
+    const auto address = [&](u32 index) {
+        program.push_back(MovC0(2, 0x10 + index * 8));
+        program.push_back(MovC0(3, 0x14 + index * 8));
+    };
+    for (u32 i = 0; stores && i < RAW_READS; ++i) {
+        address(i);
+        program.push_back(AddImm(4, 255, 0x7000 + i));
+        program.push_back(StgWords(2, 4, 1, 0));
+    }
+    for (u32 i = 0; i < RAW_READS; ++i) {
+        address(i);
+        program.push_back(LdgWords(4, 2, words));
+        program.push_back(StgWords(8, 4, words, i * 16));
+    }
+    program.push_back(Exit);
+    return program;
+}
+
+std::vector<Inst> RawSingleProgram(u32 words) {
+    return {MovC0(2, 0x10), MovC0(3, 0x14), LdgWords(4, 2, words), MovC0(10, 0x18), MovC0(8, 0x20),
+            MovC0(9, 0x24), Add(8, 8, 10), StgWords(8, 4, words, 0), Exit};
+}
+
+constexpr u32 RawPattern(u64 address) {
+    return static_cast<u32>(address) * 0x9E3779B1u + 0x01234567u;
+}
+
+}
+
+TEST_CASE("Raw GPU loads return the same words with a remembered address range",
+          "[nvn][compute][raw-last-range]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    if (!vulkan->device->IsBufferDeviceAddressSupported() ||
+        !vulkan->device->IsShaderInt64Supported() ||
+        !vulkan->device->IsDescriptorAliasingSupported()) {
+        SKIP("raw-global memory is unsupported on this Vulkan device");
+    }
+    constexpr u64 SIZE = 64_KiB;
+    constexpr u64 RAW_A = POOL_VA + 128_KiB;
+    constexpr u64 RAW_B = RAW_A + SIZE;
+    constexpr u64 RAW_C = POOL_VA + 512_KiB;
+    constexpr u64 PHYSICAL = POOL_VA + 1_MiB;
+    constexpr u64 VIRTUAL = POOL_VA + 16_MiB;
+    constexpr u64 SMALL = POOL_VA + 32_MiB;
+    constexpr u64 SMALL_STRIDE = 128_KiB;
+    constexpr u32 SMALL_COUNT = 20;
+    using Addresses = std::array<u64, RAW_READS>;
+    struct Expected {
+        u64 address;
+        u32 words;
+    };
+    const auto resolve = [&](u64 address) -> Expected {
+        const auto within = [&](u64 base) { return address - base < SIZE; };
+        const auto words = [&](u64 base) {
+            return static_cast<u32>((SIZE - (address - base)) / sizeof(u32));
+        };
+        for (const u64 base : {RAW_A, RAW_B, RAW_C}) {
+            if (within(base)) {
+                return {address, words(base)};
+            }
+        }
+        if (within(VIRTUAL)) {
+            return {address - VIRTUAL + PHYSICAL + SIZE, words(VIRTUAL)};
+        }
+        if (within(VIRTUAL + SIZE)) {
+            return {address - VIRTUAL - SIZE + PHYSICAL, words(VIRTUAL + SIZE)};
+        }
+        for (u32 i = 0; i < SMALL_COUNT; ++i) {
+            if (within(SMALL + i * SMALL_STRIDE)) {
+                return {address, words(SMALL + i * SMALL_STRIDE)};
+            }
+        }
+        return {0, 4};
+    };
+    const auto sequences = [&](u32 words) {
+        const u64 last = SIZE - words * sizeof(u32);
+        std::vector<Addresses> out{
+            {RAW_A, RAW_A + last, RAW_B, RAW_B + last, RAW_A + last, RAW_C - 16, RAW_C,
+             RAW_C + last, RAW_C + SIZE, RAW_C, RAW_A - 16, RAW_A + 0x100, 0, RAW_B + 0x40,
+             ~u64{0xF}, RAW_B + 0x80},
+            {VIRTUAL, VIRTUAL + last, VIRTUAL + SIZE, VIRTUAL + SIZE + last, VIRTUAL + 2 * SIZE,
+             VIRTUAL + SIZE, VIRTUAL + SIZE - 4, VIRTUAL + SIZE - 8, VIRTUAL + SIZE - 12, VIRTUAL,
+             VIRTUAL + 2 * SIZE - 4, RAW_A, VIRTUAL + 0x20, RAW_A + 0x20, VIRTUAL + 0x30,
+             RAW_A + 0x30},
+        };
+        Addresses one{};
+        Addresses many{};
+        for (u32 i = 0; i < RAW_READS; ++i) {
+            one[i] = RAW_C + (i * 0x1234u & 0xFFF0u);
+            many[i] = SMALL + (i * 7 % SMALL_COUNT) * SMALL_STRIDE + i * 0x10;
+        }
+        out.push_back(one);
+        out.push_back(many);
+        out.push_back(Addresses{});
+        return out;
+    };
+    const Addresses stored{RAW_A,           RAW_A + SIZE - 4, RAW_B,           RAW_B + SIZE - 4,
+                           RAW_C + SIZE,    RAW_C + SIZE - 4, 0,               VIRTUAL,
+                           VIRTUAL + SIZE - 4, VIRTUAL + SIZE, RAW_A + 0x40,   VIRTUAL + 0x40,
+                           SMALL,           SMALL + SMALL_STRIDE, SMALL + SIZE, RAW_C};
+
+    constexpr u64 OUTPUT_STRIDE = 0x1000;
+    constexpr size_t READ_LISTS = 5;
+    constexpr size_t OUTPUT_SIZE = (3 * READ_LISTS + 1) * OUTPUT_STRIDE;
+    static_assert(OUTPUT_SIZE == 64_KiB);
+    const auto run = [&](bool remembered) {
+        FakeMemory memory;
+        const u8* const output = memory.Add(POOL_VA, 64_KiB);
+        Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+        context.SetTitleId(Settings::OcarinaOfTimeProgramId);
+        context.SetGuestMemory(&memory);
+        context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
+                            .flags = POOL_CPU_CACHED});
+        std::vector<u64> serials{1};
+        const auto pool = [&](u64 address, u64 size) {
+            u8* const data = memory.Add(address, size);
+            for (u64 offset = 0; offset < size; offset += sizeof(u32)) {
+                const u32 value = RawPattern(address + offset);
+                std::memcpy(data + offset, &value, sizeof(value));
+            }
+            serials.push_back(serials.size() + 1);
+            context.CreatePool({.serial = serials.back(), .guest_address = address, .size = size,
+                                .flags = 1});
+            return serials.back();
+        };
+        pool(RAW_A, SIZE);
+        pool(RAW_B, SIZE);
+        pool(RAW_C, SIZE);
+        const u64 physical = pool(PHYSICAL, 4 * SIZE);
+        for (u32 i = 0; i < SMALL_COUNT; ++i) {
+            pool(SMALL + i * SMALL_STRIDE, SIZE);
+        }
+        serials.push_back(serials.size() + 1);
+        context.CreatePool({.serial = serials.back(), .guest_address = VIRTUAL, .size = 1_MiB,
+                            .flags = 0x200});
+        context.MapVirtual(serials.back(),
+                           {{0, physical, SIZE, SIZE}, {SIZE, physical, 0, SIZE}});
+        u64 program = PROGRAM_RAW_SEQUENCE;
+        for (const u32 words : {1u, 2u, 4u}) {
+            context.CreateProgram(MakeProgram(program, RawSequenceProgram(words, false),
+                                              {.push_words = RAW_READS * 2, .storage = 1}));
+            serials.push_back(program++);
+        }
+        program = PROGRAM_RAW_SINGLE;
+        for (const u32 words : {1u, 2u, 4u}) {
+            context.CreateProgram(MakeProgram(program, RawSingleProgram(words),
+                                              {.push_words = 4, .storage = 1}));
+            serials.push_back(program++);
+        }
+        context.CreateProgram(MakeProgram(PROGRAM_RAW_STORE_SEQUENCE, RawSequenceProgram(1, true),
+                                          {.push_words = RAW_READS * 2, .storage = 1}));
+        serials.push_back(PROGRAM_RAW_STORE_SEQUENCE);
+
+        std::vector<u64> list;
+        u64 destination = POOL_VA;
+        const auto dispatch = [&](u64 serial, const Addresses& addresses) {
+            BindCompute(list, serial, destination, OUTPUT_STRIDE);
+            Push(list, VC::Op::PushConstants,
+                 VC::PushConstantsPayload{.compute = 1, .offset = 0, .size = sizeof(addresses)},
+                 {reinterpret_cast<const u8*>(addresses.data()), sizeof(addresses)});
+            Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
+            destination += OUTPUT_STRIDE;
+        };
+        const auto dispatch_singles = [&](u64 serial, const Addresses& addresses) {
+            BindCompute(list, serial, destination, OUTPUT_STRIDE);
+            for (u32 i = 0; i < RAW_READS; ++i) {
+                const std::array<u64, 2> push{addresses[i], i * 16};
+                Push(list, VC::Op::PushConstants,
+                     VC::PushConstantsPayload{.compute = 1, .offset = 0, .size = sizeof(push)},
+                     {reinterpret_cast<const u8*>(push.data()), sizeof(push)});
+                Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 1, .y = 1, .z = 1});
+            }
+            destination += OUTPUT_STRIDE;
+        };
+        program = remembered ? PROGRAM_RAW_SEQUENCE : PROGRAM_RAW_SINGLE;
+        for (const u32 words : {1u, 2u, 4u}) {
+            const auto lists = sequences(words);
+            REQUIRE(lists.size() == READ_LISTS);
+            for (const Addresses& addresses : lists) {
+                if (remembered) {
+                    dispatch(program, addresses);
+                } else {
+                    dispatch_singles(program, addresses);
+                }
+            }
+            ++program;
+        }
+        PushEnd(list);
+        context.Submit(MakeSubmission(1, std::move(list), serials));
+        REQUIRE(context.Wait(1, 60s));
+        list.clear();
+        dispatch(PROGRAM_RAW_STORE_SEQUENCE, stored);
+        PushEnd(list);
+        context.Submit(MakeSubmission(2, std::move(list), serials));
+        REQUIRE(context.Wait(2, 60s));
+
+        const auto stats = context.Stats();
+        CHECK(stats.ops_failed == 0);
+        CHECK(stats.ops_unsupported == 0);
+        CHECK(stats.raw_global_rebuilds != 0);
+        CHECK(stats.raw_global_ranges_dropped == 0);
+        std::vector<u32> result(OUTPUT_SIZE / sizeof(u32));
+        std::memcpy(result.data(), output, OUTPUT_SIZE);
+        return result;
+    };
+    const std::vector<u32> searched = run(false);
+    const std::vector<u32> remembered = run(true);
+    CHECK(searched == remembered);
+    for (const auto* result : {&searched, &remembered}) {
+        INFO("remembered range " << (result == &remembered));
+        size_t base = 0;
+        for (const u32 words : {1u, 2u, 4u}) {
+            for (const Addresses& addresses : sequences(words)) {
+                for (u32 i = 0; i < RAW_READS; ++i) {
+                    const Expected expected = resolve(addresses[i]);
+                    INFO(words << " words, read " << i << " at " << std::hex << addresses[i]);
+                    for (u32 word = 0; word < (std::min)(words, expected.words); ++word) {
+                        const u32 value = expected.address == 0
+                                              ? 0
+                                              : RawPattern(expected.address + word * sizeof(u32));
+                        CHECK((*result)[base + i * 4 + word] == value);
+                    }
+                }
+                base += OUTPUT_STRIDE / sizeof(u32);
+            }
+        }
+        for (u32 i = 0; i < RAW_READS; ++i) {
+            INFO("store " << i << " at " << std::hex << stored[i]);
+            CHECK((*result)[base + i * 4] == (resolve(stored[i]).address == 0 ? 0 : 0x7000 + i));
+        }
+    }
+}
+
 TEST_CASE("MKW first color attachment load preserves channels outside a masked clear",
           "[nvn][attachment-load]") {
     auto vulkan = MakeHeadlessVulkan();

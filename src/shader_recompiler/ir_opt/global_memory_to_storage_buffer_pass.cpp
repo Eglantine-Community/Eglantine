@@ -1967,8 +1967,6 @@ void NvnGlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
     program.info.nvn_raw_global_memory = host_info.nvn_raw_global_memory;
     program.info.raw_global_table_ssbo = host_info.nvn_raw_global_table_ssbo;
     program.info.raw_coverage = host_info.raw_coverage && host_info.nvn_raw_global_memory;
-    program.info.raw_global_last_hit =
-        host_info.raw_global_last_hit && host_info.nvn_raw_global_memory;
     program.info.raw_global_store_alias = host_info.raw_global_store_alias &&
                                           host_info.nvn_raw_global_memory &&
                                           !host_info.nvn_raw_global_table_ssbo;

@@ -47,7 +47,6 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
-#include "video_core/buffer_cache/raw_global_table.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 #include "video_core/renderer_vulkan/legends_za_padding.h"
 #include "video_core/shader_environment.h"
@@ -1056,7 +1055,6 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         }
     } guard{ThreadPools()};
     Shader::HostTranslateInfo current_host_info = host_info;
-    current_host_info.raw_global_last_hit = VideoCommon::RawGlobalFastEnabled();
     current_host_info.raw_global_store_alias =
         Common::DiagRequest::TrySwitchEnabled("TRY_RO_MIRROR_EXACT") ||
         Common::DiagRequest::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH");

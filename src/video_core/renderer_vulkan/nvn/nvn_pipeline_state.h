@@ -45,7 +45,6 @@ struct TranslationSwitches {
     u8 tensor_lowering{};
     bool raw_coverage{};
     bool lean_global_memory{false};
-    bool raw_global_fast{};
     bool direct_unused_atomics{};
     bool native_f32_atomics{};
     bool atomic_reserve{};

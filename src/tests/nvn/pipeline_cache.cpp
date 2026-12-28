@@ -2149,7 +2149,6 @@ TEST_CASE("Translation switches: the hash covers what the recompiler reads and n
     REQUIRE(changes([](TranslationSwitches& s) { s.tensor_lowering = 1; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.tensor_lowering = 2; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.raw_coverage = true; }));
-    REQUIRE(changes([](TranslationSwitches& s) { s.raw_global_fast = true; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.lean_global_memory = !s.lean_global_memory; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.ro_mirror_exact = true; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.strong_global_fence = true; }));
@@ -2265,15 +2264,15 @@ TEST_CASE("Runtime TRY switch changes the translation cache key", "[nvn]") {
     namespace D = Common::DiagRequest;
     using Vulkan::Nvn::CurrentTranslationSwitches;
     using Vulkan::Nvn::HashTranslationSwitches;
-    const bool initial = D::TrySwitchEnabled("TRY_RAWGLOBAL_FAST");
+    const bool initial = D::TrySwitchEnabled("TRY_DIRECT_UNUSED_ATOMICS");
     SCOPE_EXIT {
-        (void)D::SetTrySwitch("TRY_RAWGLOBAL_FAST", initial);
+        (void)D::SetTrySwitch("TRY_DIRECT_UNUSED_ATOMICS", initial);
     };
     const u64 base = HashTranslationSwitches(CurrentTranslationSwitches());
-    REQUIRE(D::SetTrySwitch("TRY_RAWGLOBAL_FAST", !initial));
+    REQUIRE(D::SetTrySwitch("TRY_DIRECT_UNUSED_ATOMICS", !initial));
     const u64 changed = HashTranslationSwitches(CurrentTranslationSwitches());
     REQUIRE(changed != base);
-    REQUIRE(D::SetTrySwitch("TRY_RAWGLOBAL_FAST", initial));
+    REQUIRE(D::SetTrySwitch("TRY_DIRECT_UNUSED_ATOMICS", initial));
     REQUIRE(HashTranslationSwitches(CurrentTranslationSwitches()) == base);
 }
 

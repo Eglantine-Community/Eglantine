@@ -2829,6 +2829,9 @@ texture/buffer a draw bound, by reason.
   fallback for an address with another origin. Before, Lies of P lost the first uploads to Unreal's GPU scene,
   the buffer with every object's transform. Unreal uploads an object only when it changes, so a different part
   of the level was invisible in each session and never came back.
+  A shader with more than one raw access remembers the entry its thread found last and searches the table
+  only when an address is outside it (`Info::raw_global_last_hit`). In Ocarina of Time about nine of ten
+  raw accesses follow another one through the same pointer.
   Unit tests: `tests/nvn/raw_global.cpp`; `EDEN_NVN_RAW_GLOBAL=1` runs the coverage tool with the path.
 - Diagnostics added: `EDEN_NX2_NVN_ONLY_VS=h,..`, `_DEPTH_PROBE=3` (ALWAYS+write), `_OPLOG=1` (buffer/pass ops
   and dispatch bindings of the selected frame), `_WATCH=gs|ind|<hex addr>[:<hex bytes>]` (a buffer range
