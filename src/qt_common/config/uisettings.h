@@ -141,7 +141,6 @@ struct Values {
                                       Settings::Specialization::Default,
                                       true,
                                       true};
-    Setting<int> binding_conflict_action{linkage, 0, "bindingConflictAction", Category::UiGeneral};
     Setting<bool> start_in_home_menu{linkage, false, "start_in_home_menu", Category::UiGeneral};
 
     Setting<bool> check_for_updates{linkage, true, "check_for_updates", Category::UiGeneral};

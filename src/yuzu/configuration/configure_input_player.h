@@ -56,6 +56,7 @@ class ConfigureInputPlayer : public ConfigurationShared::QmlTab {
     Q_PROPERTY(QVariantList profileOptions READ profileOptions NOTIFY selectionChanged)
     Q_PROPERTY(int profileIndex READ profileIndex NOTIFY selectionChanged)
     Q_PROPERTY(QVariantList buttonTexts READ buttonTexts NOTIFY bindingsChanged)
+    Q_PROPERTY(QVariantList buttonConflicts READ buttonConflicts NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList buttonEnabled READ buttonEnabled NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList buttonVisible READ buttonVisible NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList analogData READ analogData NOTIFY bindingsChanged)
@@ -120,6 +121,9 @@ public:
     }
     [[nodiscard]] QVariantList buttonTexts() const {
         return button_texts_;
+    }
+    [[nodiscard]] QVariantList buttonConflicts() const {
+        return button_conflicts_;
     }
     [[nodiscard]] QVariantList buttonEnabled() const {
         return button_enabled_;
@@ -199,7 +203,6 @@ public:
     Q_INVOKABLE void finishSetupPreview(bool accept);
     Q_INVOKABLE void ReloadPlayerSettings();
     void SetEnableAllControllers(bool enabled);
-    void SetHotkeyConflictChecker(std::function<QString(const Common::ParamPackage&)> checker);
     void SetInputHost(QWidget* host);
     [[nodiscard]] bool IsPollingInput() const;
     bool HandleHostEvent(QEvent* event);
@@ -259,6 +262,7 @@ private:
 
     void UpdateUI();
     void UpdateBindingTexts();
+    void UpdateBindingConflicts();
     void UpdateAnalogData();
     void UpdateLayoutFlags();
     void SetConnectableControllers();
@@ -284,26 +288,6 @@ private:
     [[nodiscard]] Common::ParamPackage DefaultButtonParam(int button_id) const;
     [[nodiscard]] Common::ParamPackage DefaultAnalogParam(int analog_id) const;
     [[nodiscard]] Common::ParamPackage DefaultMotionParam(int motion_id) const;
-    struct BindingConflict {
-        enum class Kind {
-            None,
-            Button,
-            AnalogDirection,
-        };
-        Kind kind{Kind::None};
-        int primary{-1};
-        int secondary{-1};
-        QString label;
-
-        [[nodiscard]] bool IsSet() const {
-            return kind != Kind::None;
-        }
-    };
-    [[nodiscard]] BindingConflict FindBindingConflict(const Common::ParamPackage& params,
-                                                      int kind, int primary, int secondary) const;
-    void SetBindingConflictParam(const BindingConflict& conflict,
-                                 const Common::ParamPackage& param);
-    [[nodiscard]] QString PendingBindingLabel() const;
 
     struct SetupControllerSnapshot {
         Core::HID::EmulatedController* controller{};
@@ -321,14 +305,6 @@ private:
         int device_index{};
         QString model_id;
         bool console_docked{};
-    };
-
-    enum class PendingKind {
-        None,
-        Button,
-        AnalogButton,
-        AnalogModifier,
-        Motion,
     };
 
     void mousePressEvent(QMouseEvent* event) override;
@@ -371,6 +347,7 @@ private:
     bool connected_{};
 
     QVariantList button_texts_;
+    QVariantList button_conflicts_;
     QVariantList button_enabled_;
     QVariantList button_visible_;
     QVariantList analog_data_;
@@ -383,10 +360,6 @@ private:
     bool vibration_enabled_{true};
     bool enable_all_controllers_{false};
     std::optional<SetupSnapshot> setup_snapshot_;
-    PendingKind pending_kind_{PendingKind::None};
-    int pending_primary_{-1};
-    int pending_secondary_{-1};
-    std::function<QString(const Common::ParamPackage&)> hotkey_conflict_checker_;
 
     bool game_cube_layout_{};
     bool show_left_stick_{true};

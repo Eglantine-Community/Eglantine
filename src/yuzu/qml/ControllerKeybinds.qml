@@ -89,6 +89,55 @@ Rectangle {
         return map[action] ?? -1;
     }
 
+    function placeholderText(text) {
+        return !text || text === qsTr("[not set]") || text === qsTr("[waiting]")
+            || text === qsTr("[invalid]") || text === qsTr("[unknown]");
+    }
+
+    function hotkeyNameCounts() {
+        const counts = {};
+        for (const row of hotkeyRows) {
+            const key = (row.actionObject.hotkey ?? "").trim();
+            if (key.length) counts[key] = (counts[key] ?? 0) + 1;
+        }
+        return counts;
+    }
+
+    function controllerTextCounts() {
+        const counts = {};
+        const rows = [].concat(buttonRows, analogRows, motionRows);
+        for (const row of rows) {
+            const text = (row.text ?? "").trim();
+            if (!placeholderText(text)) counts[text] = (counts[text] ?? 0) + 1;
+        }
+        return counts;
+    }
+
+    function controllerRowConflict(row) {
+        if (!row) return false;
+        if (row.kind === 1) {
+            if ((player?.buttonConflicts ?? [])[row.id]) return true;
+        } else if (row.kind === 2) {
+            const dirs = (player?.analogData ?? [])[row.id]?.directionConflicts ?? [];
+            if (dirs[row.secondary]) return true;
+        } else if (row.kind === 3) {
+            if ((player?.analogData ?? [])[row.id]?.modifierConflict) return true;
+        }
+        const text = (row.text ?? "").trim();
+        if (!placeholderText(text) && (hotkeyNameCounts()[text] ?? 0) > 0) {
+            return true;
+        }
+        return false;
+    }
+
+    function hotkeyRowConflict(row) {
+        if (!row) return false;
+        const key = (row.actionObject.hotkey ?? "").trim();
+        if (!key.length) return false;
+        if ((hotkeyNameCounts()[key] ?? 0) > 1) return true;
+        return (controllerTextCounts()[key] ?? 0) > 0;
+    }
+
     function refreshRows() {
         if (!player) {
             buttonRows = [];
@@ -352,13 +401,15 @@ Rectangle {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
+                            readonly property bool conflict: root.controllerRowConflict(modelData)
                             implicitHeight: 28
                             radius: 5
                             color: (root.hoveredId === modelData.actionId || mouseRow.containsMouse)
-                                   ? theme.midlight
-                                   : (root.listeningId === modelData.actionId ? theme.button : "transparent")
-                            border.width: root.selectedId === modelData.actionId ? 1 : 0
-                            border.color: theme.highlight
+                                   ? (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.22) : theme.midlight)
+                                   : (root.listeningId === modelData.actionId ? theme.button
+                                      : (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.12) : "transparent"))
+                            border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
+                            border.color: conflict ? "#f87171" : theme.highlight
                             opacity: modelData.enabled ? 1 : 0.5
 
                             RowLayout {
@@ -380,6 +431,7 @@ Rectangle {
                                 BindingKey {
                                     visible: kbRow.modelData.text.length > 0
                                     text: kbRow.modelData.text
+                                    conflict: kbRow.conflict
                                 }
 
                                 ControlIconButton {
@@ -437,11 +489,15 @@ Rectangle {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
+                            readonly property bool conflict: root.hotkeyRowConflict(modelData)
                             implicitHeight: 28
                             radius: 5
                             color: (root.hoveredId === modelData.actionId || mouseHotkey.containsMouse)
-                                   ? theme.midlight
-                                   : (root.listeningId === modelData.actionId ? theme.button : "transparent")
+                                   ? (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.22) : theme.midlight)
+                                   : (root.listeningId === modelData.actionId ? theme.button
+                                      : (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.12) : "transparent"))
+                            border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
+                            border.color: conflict ? "#f87171" : theme.highlight
 
                             RowLayout {
                                 anchors.fill: parent
@@ -460,6 +516,7 @@ Rectangle {
                                 BindingKey {
                                     visible: hotkeyRow.modelData.actionObject.hotkey.length > 0
                                     text: hotkeyRow.modelData.actionObject.hotkey
+                                    conflict: hotkeyRow.conflict
                                 }
                             }
                             MouseArea {
@@ -508,13 +565,15 @@ Rectangle {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
+                            readonly property bool conflict: root.controllerRowConflict(modelData)
                             implicitHeight: 28
                             radius: 5
                             color: (root.hoveredId === modelData.actionId || mouseAnalog.containsMouse)
-                                   ? theme.midlight
-                                   : (root.listeningId === modelData.actionId ? theme.button : "transparent")
-                            border.width: root.selectedId === modelData.actionId ? 1 : 0
-                            border.color: theme.highlight
+                                   ? (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.22) : theme.midlight)
+                                   : (root.listeningId === modelData.actionId ? theme.button
+                                      : (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.12) : "transparent"))
+                            border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
+                            border.color: conflict ? "#f87171" : theme.highlight
 
                             RowLayout {
                                 anchors.fill: parent
@@ -534,6 +593,7 @@ Rectangle {
                                 BindingKey {
                                     visible: analogRow.modelData.text.length > 0
                                     text: analogRow.modelData.text
+                                    conflict: analogRow.conflict
                                 }
                                 ControlIconButton {
                                     visible: !analogRow.modelData.isDefault
@@ -593,11 +653,15 @@ Rectangle {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
+                            readonly property bool conflict: root.controllerRowConflict(modelData)
                             implicitHeight: 28
                             radius: 5
                             color: (root.hoveredId === modelData.actionId || mouseMotion.containsMouse)
-                                   ? theme.midlight
-                                   : (root.listeningId === modelData.actionId ? theme.button : "transparent")
+                                   ? (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.22) : theme.midlight)
+                                   : (root.listeningId === modelData.actionId ? theme.button
+                                      : (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.12) : "transparent"))
+                            border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
+                            border.color: conflict ? "#f87171" : theme.highlight
 
                             RowLayout {
                                 anchors.fill: parent
@@ -616,6 +680,7 @@ Rectangle {
                                 BindingKey {
                                     visible: motionRow.modelData.text.length > 0
                                     text: motionRow.modelData.text
+                                    conflict: motionRow.conflict
                                 }
                             }
                             MouseArea {

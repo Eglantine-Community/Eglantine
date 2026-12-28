@@ -155,9 +155,6 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
             player->SetEnableAllControllers(enable_all);
         }
     });
-    if (hotkeys_ != nullptr) {
-        InstallHotkeyCheckers();
-    }
     if (View() != nullptr) {
         View()->installEventFilter(this);
     }
@@ -187,17 +184,6 @@ QObject* ConfigureInput::hotkeysObject() const {
 
 void ConfigureInput::setHotkeys(ConfigureHotkeys* hotkeys) {
     hotkeys_ = hotkeys;
-    InstallHotkeyCheckers();
-}
-
-void ConfigureInput::InstallHotkeyCheckers() {
-    for (auto* player : player_controllers) {
-        if (player == nullptr) {
-            continue;
-        }
-        player->SetHotkeyConflictChecker(
-            [this](const Common::ParamPackage& params) { return FindHotkeyConflict(params); });
-    }
 }
 
 QString ConfigureInput::FindHotkeyName(const QKeySequence& pressed) const {
@@ -228,16 +214,6 @@ QString ConfigureInput::FindHotkeyName(const QKeySequence& pressed) const {
     return {};
 }
 
-QString ConfigureInput::FindHotkeyConflict(const Common::ParamPackage& params) const {
-    if (params.Get("engine", "") != "keyboard") {
-        return {};
-    }
-    const int code = params.Get("code", 0);
-    if (code == 0) {
-        return {};
-    }
-    return FindHotkeyName(QKeySequence(code));
-}
 
 bool ConfigureInput::eventFilter(QObject* object, QEvent* event) {
     if (object == View() && input_subsystem != nullptr) {

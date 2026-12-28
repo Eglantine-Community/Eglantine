@@ -175,8 +175,6 @@ private:
     void LoadSwitch2QuickControls();
     void ApplySwitch2QuickControls();
     void RefreshSwitch2QuickStatus();
-    void InstallHotkeyCheckers();
-    [[nodiscard]] QString FindHotkeyConflict(const Common::ParamPackage& params) const;
     [[nodiscard]] QString FindHotkeyName(const QKeySequence& pressed) const;
     void CloseDialogs();
 

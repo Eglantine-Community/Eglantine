@@ -438,11 +438,6 @@ QString ConfigureHotkeys::assignHotkey(int group_index, int action_index,
     if (key_sequence.isEmpty()) {
         return QStringLiteral("Invalid key sequence");
     }
-    const auto [used, used_action] = IsUsedKey(key_sequence);
-    if (used && key_sequence !=
-                    QKeySequence::fromString(target->hotkey(), QKeySequence::NativeText)) {
-        return used_action;
-    }
     target->setHotkey(key_sequence.toString(QKeySequence::NativeText));
     return {};
 }
@@ -459,11 +454,6 @@ void ConfigureHotkeys::resetHotkey(int group_index, int action_index) {
     }
     const auto default_sequence = QKeySequence::fromString(
         QString::fromStdString(default_hotkey->shortcut.keyseq), QKeySequence::NativeText);
-    const auto [used, used_action] = IsUsedKey(default_sequence);
-    if (used &&
-        default_sequence != QKeySequence::fromString(target->hotkey(), QKeySequence::NativeText)) {
-        return;
-    }
     target->setHotkey(default_sequence.toString(QKeySequence::NativeText));
 }
 
