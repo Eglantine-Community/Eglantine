@@ -374,6 +374,8 @@ is no longer random (the guest cannot observe physical pages). The application p
 partition (`SetupPoolPartitionMemoryRegions`): Horizon's split at the middle of DRAM made a
 second kind of break in every allocation across the middle (DK's 448 MiB city pool kept a 1 MiB
 tail in a separate run after the contiguous allocation alone).
+`Impl::GuestPointer` compares every page of a range: a range whose first and last pages line up can
+still have pages elsewhere in the middle, and one host pointer would then read other memory.
 
 Backing (the host import of the chunk around the pool, or the device-local buffer) happens on the
 `NvnBacking` thread right after `CreatePool` (a pool inside an already imported chunk needs

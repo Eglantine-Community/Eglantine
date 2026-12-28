@@ -141,8 +141,11 @@ const u8* Context::Impl::GuestPointer(u64 address, u64 size) const {
     if (!pointer) {
         return nullptr;
     }
-    if (size > 1 && memory->Pointer(address + size - 1) != pointer + (size - 1)) {
-        return nullptr;
+    constexpr u64 PAGE = 4096;
+    for (u64 offset = PAGE - address % PAGE; offset < size; offset += PAGE) {
+        if (memory->Pointer(address + offset) != pointer + offset) {
+            return nullptr;
+        }
     }
     return pointer;
 }

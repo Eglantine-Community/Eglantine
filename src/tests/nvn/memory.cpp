@@ -7261,6 +7261,46 @@ TEST_CASE("nvn memory: split pools share the imported blocks of the guest memory
     CHECK(block.expired());
 }
 
+TEST_CASE("nvn memory: a pool with displaced middle pages is not one host range",
+          "[nvn][memory][host-windows]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 VA = 0x3000'0000;
+    constexpr u64 RUN = 32_KiB;
+    PagedMemory memory{VA, 32, 1_MiB};
+    memory.Map(VA, 0, 3 * RUN);
+    memory.Map(VA + RUN, 512_KiB, RUN);
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    impl.guest.store(&memory);
+    std::vector<u8> expected(3 * RUN);
+    for (size_t i = 0; i < expected.size(); ++i) {
+        expected[i] = static_cast<u8>(i * 31 + i / 4096);
+    }
+    REQUIRE(memory.Write(VA, expected.data(), expected.size()));
+
+    REQUIRE(memory.Pointer(VA + 3 * RUN - 1) == memory.Pointer(VA) + 3 * RUN - 1);
+    CHECK(impl.GuestPointer(VA, 3 * RUN) == nullptr);
+    CHECK(impl.GuestPointer(VA + 1, RUN) == nullptr);
+    CHECK(impl.GuestPointer(VA + RUN - 1, 2) == nullptr);
+    CHECK(impl.GuestPointer(VA + 1, RUN - 1) == memory.Pointer(VA + 1));
+    CHECK(impl.GuestPointer(VA + RUN, RUN) == memory.Pointer(VA + RUN));
+
+    impl.CreatePoolNow({.serial = 1, .guest_address = VA, .size = 3 * RUN, .flags = 0x22});
+    Nvn::Pool& pool = *impl.pools.at(1);
+    impl.EnsureBacking(pool);
+    CHECK(pool.host == nullptr);
+    if (impl.HostImportEnabled()) {
+        CHECK(pool.split_runs.size() == 3);
+    }
+    Common::ScratchBuffer<u8> scratch;
+    const u8* const bytes = impl.GuestBytes(pool, 0, 3 * RUN, scratch);
+    REQUIRE(bytes != nullptr);
+    CHECK(std::memcmp(bytes, expected.data(), expected.size()) == 0);
+}
+
 TEST_CASE("nvn memory: importing a split pool leaves the backing lock free",
           "[nvn][memory][host-windows]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
