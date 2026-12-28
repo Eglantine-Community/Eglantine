@@ -837,6 +837,7 @@ Rectangle {
                                     Repeater {
                                         model: 3
                                         delegate: Rectangle {
+                                            id: radarRing
                                             required property int index
                                             anchors.centerIn: parent
                                             width: 56 + index * 34
@@ -845,13 +846,30 @@ Rectangle {
                                             color: "transparent"
                                             border.width: 1
                                             border.color: root.scanState === "found" ? "#4ade80" : theme.highlight
-                                            opacity: root.scanState === "searching" ? 0.5 : 0.18
-                                            SequentialAnimation on scale {
-                                                running: root.scanState === "searching"
-                                                loops: Animation.Infinite
-                                                PauseAnimation { duration: index * 500 }
-                                                NumberAnimation { from: 0.75; to: 1.25; duration: 1400; easing.type: Easing.InOutSine }
-                                                NumberAnimation { from: 1.25; to: 0.75; duration: 1 }
+                                            opacity: root.scanState === "found" ? 0.55
+                                                     : (root.scanState === "searching" ? 0.28 : 0.16)
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                radius: parent.radius
+                                                color: "transparent"
+                                                border.width: 1
+                                                border.color: radarRing.border.color
+                                                visible: root.scanState === "searching"
+                                                SequentialAnimation on opacity {
+                                                    running: root.scanState === "searching"
+                                                    loops: Animation.Infinite
+                                                    PauseAnimation { duration: radarRing.index * 350 }
+                                                    NumberAnimation {
+                                                        from: 0.0; to: 0.85; duration: 350
+                                                        easing.type: Easing.OutQuad
+                                                    }
+                                                    NumberAnimation {
+                                                        from: 0.85; to: 0.0; duration: 1100
+                                                        easing.type: Easing.InQuad
+                                                    }
+                                                    PauseAnimation { duration: 950 - radarRing.index * 350 }
+                                                }
                                             }
                                         }
                                     }
