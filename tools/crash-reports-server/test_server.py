@@ -9,6 +9,7 @@ import json
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -634,6 +635,76 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(row[23], 1)
             finally:
                 store.close()
+
+    def test_new_report_notification(self):
+        received = []
+
+        class Webhook(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                received.append(json.loads(self.rfile.read(length).decode("utf-8")))
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        webhook = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Webhook)
+        webhook_thread = threading.Thread(target=webhook.serve_forever, daemon=True)
+        webhook_thread.start()
+        try:
+            self.app.config.discord_webhook = (
+                f"http://127.0.0.1:{webhook.server_address[1]}/hook"
+            )
+            report = sample_report()
+            report["log"] = "[1.000000] Core <Error> a.cpp:1:fn: secret log text\n"
+            status, data = self.post_report(report)
+            self.assertEqual(status, 201, data)
+            report_id = json.loads(data)["id"]
+            deadline = time.time() + 5
+            while not received and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(len(received), 1)
+            payload = received[0]
+            self.assertEqual(payload["allowed_mentions"], {"parse": []})
+            embed = payload["embeds"][0]
+            self.assertIn(report_id, embed["title"])
+            self.assertTrue(embed["url"].endswith(f"/report/{report_id}"))
+            fields = {field["name"]: field["value"] for field in embed["fields"]}
+            self.assertEqual(fields["Kind"], "crash")
+            self.assertEqual(fields["Build"], "v1.1.0")
+            self.assertIn("linux", fields["System"])
+            self.assertIn("NVIDIA GeForce RTX 3070", fields["GPU"])
+            self.assertIn("0100000000010000", fields["Game"])
+            self.assertEqual(fields["Code"], "SIGSEGV")
+            self.assertNotIn("secret log text", json.dumps(payload))
+            manual = sample_report("freeze")
+            manual["kind"] = "manual"
+            manual["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+            manual["description"] = "private description text"
+            manual["attachments"] = [
+                {
+                    "name": "screenshot.png",
+                    "kind": "screenshot",
+                    "mime": "image/png",
+                    "data_base64": base64.b64encode(b"fake png bytes").decode(),
+                }
+            ]
+            status, data = self.post_report(manual)
+            self.assertEqual(status, 201, data)
+            deadline = time.time() + 5
+            while len(received) < 2 and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(len(received), 2)
+            manual_payload = json.dumps(received[1])
+            self.assertNotIn("private description text", manual_payload)
+            manual_fields = {field["name"]: field["value"] for field in received[1]["embeds"][0]["fields"]}
+            self.assertEqual(manual_fields["Kind"], "manual")
+            self.assertEqual(manual_fields["Images"], "1")
+        finally:
+            webhook.shutdown()
+            webhook.server_close()
 
     def test_settings_allowlist_matches_client(self):
         source = Path(__file__).resolve().parents[2] / "src/yuzu/crash_report.cpp"

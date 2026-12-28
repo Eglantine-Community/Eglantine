@@ -201,6 +201,7 @@ class Config:
         self.message = env_value("CRASH_REPORTS_MESSAGE", "", merged)
         self.trust_proxy = env_value("CRASH_REPORTS_TRUST_PROXY", "0", merged) in {"1", "true", "yes"}
         self.public_url = env_value("CRASH_REPORTS_PUBLIC_URL", "https://reports.eglantine-emu.org", merged).rstrip("/")
+        self.discord_webhook = env_value("CRASH_REPORTS_DISCORD_WEBHOOK", "", merged).strip()
         self.contact_url = env_value(
             "CRASH_REPORTS_CONTACT",
             "https://github.com/Eglantine-Community/Eglantine/issues",
@@ -464,6 +465,77 @@ def analyze_log(log):
             counts["criticals"] += 1
             findings.append((number, level, line))
     return counts, findings, lines
+
+
+def report_notification(report_id, report, report_url):
+    kind = report.get("kind", "")
+    build = report.get("build") if isinstance(report.get("build"), dict) else {}
+    platform = report.get("platform") if isinstance(report.get("platform"), dict) else {}
+    hardware = report.get("hardware") if isinstance(report.get("hardware"), dict) else {}
+    game = report.get("game") if isinstance(report.get("game"), dict) else {}
+    failure = report.get("failure") if isinstance(report.get("failure"), dict) else {}
+    attachments = report.get("attachments")
+    image_count = len(attachments) if isinstance(attachments, list) else 0
+    labels = {
+        "crash": "crash",
+        "freeze": "freeze",
+        "manual": "bug",
+        "device_lost": "device loss",
+        "out_of_memory": "out of memory",
+        "launch_failed": "launch failure",
+    }
+    colors = {
+        "crash": 15548997,
+        "freeze": 3447003,
+        "manual": 5763719,
+        "device_lost": 15158332,
+        "out_of_memory": 15158332,
+        "launch_failed": 15105570,
+    }
+    system = " ".join(
+        str(part) for part in (
+            platform.get("os"), platform.get("os_version"), platform.get("arch")
+        ) if part
+    )
+    gpu = " ".join(
+        str(part) for part in (
+            hardware.get("gpu"), hardware.get("gpu_driver"), hardware.get("gpu_api")
+        ) if part
+    )
+    game_text = ""
+    if game.get("program_id"):
+        game_text = str(game["program_id"])
+        if game.get("version"):
+            game_text += f" · {game['version']}"
+    fields = [
+        {"name": "Kind", "value": kind or "unknown", "inline": True},
+        {"name": "Build", "value": str(build.get("tag") or "unknown"), "inline": True},
+    ]
+    if system:
+        fields.append({"name": "System", "value": system[:1024], "inline": False})
+    if gpu:
+        fields.append({"name": "GPU", "value": gpu[:1024], "inline": False})
+    if game_text:
+        fields.append({"name": "Game", "value": game_text[:1024], "inline": True})
+    if failure.get("code"):
+        fields.append({"name": "Code", "value": str(failure["code"])[:1024], "inline": True})
+    if image_count:
+        fields.append({"name": "Images", "value": str(image_count), "inline": True})
+    label = labels.get(kind, kind or "report")
+    return {
+        "allowed_mentions": {"parse": []},
+        "embeds": [
+            {
+                "title": f"New {label} report {report_id}",
+                "url": report_url,
+                "color": colors.get(kind, 8421504),
+                "fields": fields,
+                "timestamp": dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
+                .replace("+00:00", "Z"),
+                "footer": {"text": "Eglantine crash reports"},
+            }
+        ],
+    }
 
 
 class RateLimiter:
@@ -878,6 +950,33 @@ class App:
             except Exception as error:
                 logging.error("retention cleanup failed: %s", error)
 
+    def notify_report(self, report_id, report):
+        if not self.config.discord_webhook:
+            return
+        report_url = (
+            f"{self.config.public_url}{self.config.admin_path}/report/"
+            f"{urllib.parse.quote(report_id)}"
+        )
+        payload = report_notification(report_id, report, report_url)
+        threading.Thread(target=self.post_webhook, args=(payload,), daemon=True).start()
+
+    def post_webhook(self, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(
+            self.config.discord_webhook,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "EglantineCrashReports",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                response.read(4096)
+        except Exception as error:
+            logging.warning("report notification failed: %s", error)
+
     def privacy_html(self):
         template = self.config.privacy_file.read_text(encoding="utf-8")
         return (
@@ -1036,6 +1135,7 @@ class UploadHandler(http.server.BaseHTTPRequestHandler):
             self.send_error_json(429 if reason == "rate_limited" else 503, reason, "Please try again later.")
             return
         report_id, delete_key = self.app.store.add(report)
+        self.app.notify_report(report_id, report)
         self.send_response(201)
         security_headers(self, "application/json; charset=utf-8")
         payload = json.dumps({

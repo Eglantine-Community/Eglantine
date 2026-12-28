@@ -34,6 +34,10 @@ The opt-in crash reporter sends reports to the Eglantine report service at
 - No other upload endpoints exist. The upload handler only reads bounded JSON bodies (default
   16 MiB) and validates every field against the fixed schema in `server.py`. The optional `log`
   text field is capped by `CRASH_REPORTS_MAX_LOG_BYTES` (default 512 KiB).
+- When `CRASH_REPORTS_DISCORD_WEBHOOK` is set, each accepted report posts a short embed to
+  that Discord webhook in the background: report ID and link, kind, build, system,
+  GPU, game, failure code and image count. Logs, descriptions and images are never sent to
+  Discord. A webhook failure is logged as a warning and does not reject or delay the upload.
 - Manual reports (`kind: manual`) may additionally contain `description` (at most 4,000
   characters) and up to 64 `attachments` (`name`, `kind`, `mime`, `data_base64`). Attachment
   kinds are `screenshot`, `color_attachment` and `present`; MIME types are `image/png` and

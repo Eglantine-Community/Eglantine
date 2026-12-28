@@ -68,6 +68,7 @@ directory):
 | `CRASH_REPORTS_MESSAGE` | empty | Short message shown in `/v1/status`. |
 | `CRASH_REPORTS_TRUST_PROXY` | `0` | `1` trusts `X-Real-IP` from nginx for in-memory rate limits. |
 | `CRASH_REPORTS_PUBLIC_URL` | `https://reports.eglantine-emu.org` | Base URL used in privacy notice links. |
+| `CRASH_REPORTS_DISCORD_WEBHOOK` | empty | Discord webhook for a short new-report notification (ID, kind, build, system, GPU, game, failure code and image count; no logs, descriptions or images). |
 | `CRASH_REPORTS_CONTACT` | Eglantine GitHub issues URL | Contact link shown in the privacy notice. |
 | `CRASH_REPORTS_LOCAL_LOGIN` | `0` | Development-only loopback access when no token is configured. |
 
