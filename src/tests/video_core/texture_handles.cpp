@@ -334,6 +334,30 @@ TEST_CASE("A handle selected again on every loop iteration keeps the word the lo
     CHECK_FALSE(descriptor.has_secondary);
 }
 
+TEST_CASE("A handle built from its own previous value ends the search",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.env.cbuf_values = {{{2, 0x248}, 0x123}, {{2, 0x5c0}, 0x24000000}};
+    shader.env.expected_handle = 0x123;
+    const auto word = [&](u32 offset) {
+        return shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{offset}});
+    };
+    const Value initial{word(0x248)};
+    const Value other{word(0x5c0)};
+    const Value handle{shader.Phi(initial, other)};
+    Value next{handle};
+    for (u32 i = 0; i < 24; ++i) {
+        const Value low{shader.Emit(Opcode::BitwiseAnd32, {next, Value{0xfffffU}})};
+        const Value high{shader.Emit(Opcode::BitwiseAnd32, {next, Value{0xfff00000U}})};
+        next = shader.Emit(Opcode::BitwiseOr32, {low, high});
+    }
+    handle.Inst()->SetArg(1, shader.Emit(Opcode::BitwiseOr32, {next, other}));
+    auto& sample{shader.Sample(handle)};
+    shader.Run();
+    const auto& descriptor = shader.Descriptor(sample);
+    CHECK(descriptor.cbuf_index == 2);
+}
+
 TEST_CASE("Failed Phi handle subtrees discard their cached values",
           "[video_core][texture_handles]") {
     for (const bool nested : {false, true}) {

@@ -11,6 +11,7 @@
 
 #include <array>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "common/container/unordered_map.h"
@@ -217,6 +218,8 @@ public:
     ::Common::unordered_map<CbufWordKey, u32, CbufWordKeyHash> cbuf_word_cache;
     ::Common::unordered_map<HandleKey,  u32, HandleKeyHash> handle_cache;
     ::Common::unordered_map<const IR::Inst*, ConstBufferAddr> track_cache;
+    std::unordered_set<const IR::Inst*> track_searching;
+    std::unordered_set<const IR::Inst*> track_failed;
 };
 
 }

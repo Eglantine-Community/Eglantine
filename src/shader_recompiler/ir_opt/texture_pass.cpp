@@ -540,8 +540,19 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
 static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
     if (const IR::Inst* key = v.TryInstRecursive()) {
         if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
+        if (env.track_failed.contains(key) || !env.track_searching.insert(key).second) {
+            return std::nullopt;
+        }
         auto found = Track(v, env, host_info, block);
-        if (found) env.track_cache.emplace(key, *found);
+        env.track_searching.erase(key);
+        if (found) {
+            env.track_cache.emplace(key, *found);
+        } else {
+            env.track_failed.insert(key);
+        }
+        if (env.track_searching.empty()) {
+            env.track_failed.clear();
+        }
         return found;
     }
     return Track(v, env, host_info, block);
@@ -1805,6 +1816,8 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     env.cbuf_word_cache.clear();
     env.handle_cache.clear();
     env.track_cache.clear();
+    env.track_searching.clear();
+    env.track_failed.clear();
     TextureInstVector to_replace;
     g_handle_programs = &program.info.handle_programs;
     g_program = &program;
