@@ -9822,6 +9822,7 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
             recorder->BindSubmission(submission);
         }
         impl.replay_seq.store(submission.seq, std::memory_order_relaxed);
+        AddressLog::Get().NoteSubmission(submission.seq);
         const u64 replayed_before = recorder->RecordsReplayed();
         while (list_index < submission.lists.size()) {
             const std::vector<u64>& list = submission.lists[list_index];

@@ -76,6 +76,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
+#include "video_core/vulkan_common/vulkan_address_log.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/buffer_cache/raw_coverage.h"

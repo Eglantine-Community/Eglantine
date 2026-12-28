@@ -27,6 +27,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
+#include "video_core/vulkan_common/vulkan_address_log.h"
 
 namespace {
 
@@ -64,6 +65,32 @@ TEST_CASE("NVN device fault: the address names every range it touches", "[nvn]")
     CHECK(gap.above->serial == 4);
     CHECK_FALSE(Vulkan::Nvn::FindFaultRanges(ranges, 0x1000, 1).below);
     CHECK_FALSE(Vulkan::Nvn::FindFaultRanges(ranges, 0x70000, 1).above);
+}
+
+TEST_CASE("address log finds what covers an address and what covered it", "[nvn]") {
+    Vulkan::AddressLog log;
+    log.NoteSubmission(7);
+    log.Bind({.address = 0x10000, .size = 0x40000, .type = VK_OBJECT_TYPE_DEVICE_MEMORY,
+              .handle = 1});
+    log.Bind({.address = 0x20000, .size = 0x1000, .type = VK_OBJECT_TYPE_IMAGE, .handle = 2});
+    CHECK(log.Find(0x20800, 0x1000).size() == 2);
+    log.NoteSubmission(9);
+    log.NoteCompletion(8);
+    log.Release(0x20000, 0x1000, 2);
+    const auto found = log.Find(0x20800, 0x1000);
+    REQUIRE(found.size() == 2);
+    CHECK(found[0].handle == 1);
+    CHECK_FALSE(found[0].released);
+    CHECK(found[1].handle == 2);
+    CHECK(found[1].released);
+    CHECK(found[1].type == VK_OBJECT_TYPE_IMAGE);
+    CHECK(found[1].bind.submission == 7);
+    CHECK(found[1].unbind.submission == 9);
+    CHECK(found[1].unbind.completed == 8);
+    log.Release(0x10000, 0x40000, 1);
+    CHECK(log.Find(0x60000, 1).empty());
+    CHECK(log.Find(0x4ffff, 1).size() == 1);
+    CHECK(log.Describe(0x20800, 0x1000).size() == 7);
 }
 
 TEST_CASE("NVN staged input rejects distant writes and keeps physical aliases", "[nvn][vertex]") {

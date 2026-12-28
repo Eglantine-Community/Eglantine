@@ -45,6 +45,7 @@
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vma.h"
+#include "video_core/vulkan_common/vulkan_address_log.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_budget.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -1205,6 +1206,12 @@ const Device::FaultReport* Device::Fault() const {
             LOG_CRITICAL(Render_Vulkan, "Device fault address {:#x} (precision {:#x}): {}",
                          address.reportedAddress, address.addressPrecision,
                          string_VkDeviceFaultAddressTypeEXT(address.addressType));
+            if (AddressLog::Enabled()) {
+                for (const std::string& line : AddressLog::Get().Describe(
+                         address.reportedAddress, address.addressPrecision)) {
+                    LOG_CRITICAL(Render_Vulkan, "[addresses] {}", line);
+                }
+            }
         }
         for (const VkDeviceFaultVendorInfoEXT& vendor : report.vendor) {
             LOG_CRITICAL(Render_Vulkan, "Device fault vendor entry \"{}\": code {:#x}, data {:#x}",
@@ -1535,6 +1542,13 @@ bool Device::GetSuitability(bool requires_swapchain) {
     if (extensions.device_fault) {
         features.device_fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
         SetNext(next, features.device_fault);
+    }
+    if (AddressLog::Enabled() && supported_extensions.contains(
+                                     VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
+        loaded_extensions.insert(VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);
+        features.address_binding_report.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT;
+        SetNext(next, features.address_binding_report);
     }
     if (instance_version >= VK_API_VERSION_1_2) {
         FOR_EACH_VK_FEATURE_1_2(FEATURE);

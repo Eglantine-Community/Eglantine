@@ -1324,6 +1324,7 @@ private:
 #undef FEATURE_EXT
 
         VkPhysicalDeviceFaultFeaturesEXT device_fault{};
+        VkPhysicalDeviceAddressBindingReportFeaturesEXT address_binding_report{};
         VkPhysicalDeviceFeatures features{};
     };
 

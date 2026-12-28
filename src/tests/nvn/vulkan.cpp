@@ -37,6 +37,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_host_import.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/textures/decoders.h"
+#include "video_core/vulkan_common/vulkan_address_log.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -1919,4 +1920,43 @@ TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked even
         REQUIRE(recorder.WaitForSeq(producer, 5s));
         CHECK(recorder.EventGetValue(PUBLISHED) == 5u);
     }
+}
+
+TEST_CASE("the driver reports the addresses of buffers and images to the address log",
+          "[nvn][vulkan]") {
+    if (!Vulkan::AddressLog::Enabled()) {
+        SKIP("EDEN_NX2_ADDRESS_LOG is not 1");
+    }
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto messenger = Vulkan::AddressLog::CreateMessenger(vulkan->instance);
+    const VmaAllocator vma = vulkan->device->CreateThreadSafeAllocator();
+    SCOPE_EXIT {
+        vmaDestroyAllocator(vma);
+    };
+    Vulkan::MemoryAllocator allocator{*vulkan->device, vma};
+    const VkBufferCreateInfo info{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .size = 0x123000,
+        .usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = 0,
+        .pQueueFamilyIndices = nullptr,
+    };
+    auto buffer = allocator.CreateBuffer(info, Vulkan::MemoryUsage::DeviceLocal);
+    const u64 address = vulkan->device->GetLogical().GetBufferDeviceAddress(*buffer);
+    REQUIRE(address != 0);
+    const auto live = Vulkan::AddressLog::Get().Find(address + 0x122000, 0x1000);
+    REQUIRE_FALSE(live.empty());
+    CHECK_FALSE(live.front().released);
+    for (const std::string& line : Vulkan::AddressLog::Get().Describe(address, 0x1000)) {
+        UNSCOPED_INFO(line);
+    }
+    buffer = {};
+    CHECK(std::ranges::any_of(Vulkan::AddressLog::Get().Find(address, 0x1000),
+                              &Vulkan::AddressLog::Object::released));
 }

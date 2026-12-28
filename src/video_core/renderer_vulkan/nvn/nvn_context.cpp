@@ -2273,6 +2273,7 @@ void Context::Impl::CompleteMain() {
                 const u64 current = gpu_completed_seq.load(std::memory_order_relaxed);
                 if (flight->seq > current) {
                     gpu_completed_seq.store(flight->seq, std::memory_order_release);
+                    AddressLog::Get().NoteCompletion(flight->seq);
                 }
             }
 
