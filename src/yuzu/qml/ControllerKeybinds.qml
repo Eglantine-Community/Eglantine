@@ -12,6 +12,35 @@ Rectangle {
         id: catalog
     }
 
+    component BindingKey: Rectangle {
+        id: keyRoot
+        property string text: ""
+        property bool conflict: false
+
+        Layout.preferredHeight: 20
+        Layout.maximumWidth: 96
+        Layout.preferredWidth: Math.min(96, keyText.implicitWidth + 14)
+        implicitHeight: 20
+        implicitWidth: Math.min(96, keyText.implicitWidth + 14)
+        radius: 4
+        color: conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.16) : theme.button
+        border.width: 1
+        border.color: conflict ? "#f87171" : theme.borderLight
+
+        Text {
+            id: keyText
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.leftMargin: 6
+            width: Math.min(implicitWidth, Math.max(0, parent.width - 12))
+            text: keyRoot.text
+            color: keyRoot.conflict ? "#fca5a5" : theme.buttonText
+            font.pixelSize: Math.max(9, theme.fontSize - 1)
+            font.bold: true
+            elide: Text.ElideRight
+        }
+    }
+
     property var player: null
     property var page: null
     property bool remapMode: false
@@ -343,16 +372,14 @@ Rectangle {
                                     Layout.preferredWidth: 1
                                     text: kbRow.modelData.label
                                     color: theme.text
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    font.pixelSize: theme.fontSize
+                                    font.bold: true
                                     elide: Text.ElideRight
                                 }
 
-                                Text {
+                                BindingKey {
+                                    visible: kbRow.modelData.text.length > 0
                                     text: kbRow.modelData.text
-                                    color: theme.muted
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                    elide: Text.ElideRight
-                                    Layout.maximumWidth: 82
                                 }
 
                                 ControlIconButton {
@@ -426,15 +453,13 @@ Rectangle {
                                     Layout.preferredWidth: 1
                                     text: hotkeyRow.modelData.label
                                     color: theme.text
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    font.pixelSize: theme.fontSize
+                                    font.bold: true
                                     elide: Text.ElideRight
                                 }
-                                Text {
+                                BindingKey {
+                                    visible: hotkeyRow.modelData.actionObject.hotkey.length > 0
                                     text: hotkeyRow.modelData.actionObject.hotkey
-                                    color: theme.muted
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                    elide: Text.ElideRight
-                                    Layout.maximumWidth: 82
                                 }
                             }
                             MouseArea {
@@ -502,15 +527,13 @@ Rectangle {
                                     Layout.preferredWidth: 1
                                     text: analogRow.modelData.label
                                     color: theme.text
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    font.pixelSize: theme.fontSize
+                                    font.bold: true
                                     elide: Text.ElideRight
                                 }
-                                Text {
+                                BindingKey {
+                                    visible: analogRow.modelData.text.length > 0
                                     text: analogRow.modelData.text
-                                    color: theme.muted
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                    elide: Text.ElideRight
-                                    Layout.maximumWidth: 82
                                 }
                                 ControlIconButton {
                                     visible: !analogRow.modelData.isDefault
@@ -586,15 +609,13 @@ Rectangle {
                                     Layout.preferredWidth: 1
                                     text: motionRow.modelData.label
                                     color: theme.text
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                    font.pixelSize: theme.fontSize
+                                    font.bold: true
                                     elide: Text.ElideRight
                                 }
-                                Text {
+                                BindingKey {
+                                    visible: motionRow.modelData.text.length > 0
                                     text: motionRow.modelData.text
-                                    color: theme.muted
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                    elide: Text.ElideRight
-                                    Layout.maximumWidth: 82
                                 }
                             }
                             MouseArea {
