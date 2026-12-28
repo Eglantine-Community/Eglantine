@@ -836,7 +836,9 @@ private:
     void ChangeRegister(BufferId buffer_id);
 
     void TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept {
-        if (buffer_id != NULL_BUFFER_ID) {
+        // Ported from https://github.com/zortos293/Lichii/commit/91f2160c8536fd1c1620ddac4887feaca5a7b2fc
+        if (buffer_id != NULL_BUFFER_ID && buffer.getLruTick() != frame_tick) {
+            buffer.setLruTick(frame_tick);
             lru_cache.Touch(buffer.getLRUID(), frame_tick);
         }
     }
