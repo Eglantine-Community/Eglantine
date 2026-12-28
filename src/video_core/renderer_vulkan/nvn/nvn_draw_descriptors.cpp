@@ -2041,7 +2041,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         }
                         if (!bound &&
                             incompatible_logged
-                                .insert(u64{texture->desc.format} << 16 ^
+                                .insert(u64{static_cast<u32>(texture->desc.format)} << 16 ^
                                         static_cast<u64>(s.type) << 8 ^
                                         static_cast<u64>(binding.type))
                                 .second) {
