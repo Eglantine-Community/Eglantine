@@ -19,10 +19,11 @@ The opt-in crash reporter sends reports to the Eglantine report service at
   proxied admin path is disabled. The raw admin port still accepts HTTP Basic
   (`admin:<token>`) or a Bearer admin token only on direct loopback access, such as an SSH
   tunnel; an admin token sent through nginx is rejected.
-- The authenticated browser under `/admin/` lists and searches reports, shows descriptions,
-  logs, attachment previews and report metadata, and can delete reports. The token-authenticated
-  maintenance API under `/admin/api/` accepts either the browser session cookie or a GitHub
-  `Authorization: Bearer <token>` for an active member of an allowed organization. No report is
+- The authenticated browser under `/admin/` lists, sorts, filters and searches reports, shows
+  descriptions, logs, attachment previews, system information and report metadata, and can
+  delete reports. The token-authenticated maintenance API under `/admin/api/` accepts either
+  the browser session cookie or a GitHub `Authorization: Bearer <token>` for an active member
+  of an allowed organization. No report is
   publicly readable: the public API only returns a report to its report ID plus deletion key.
 - Reports are stored in `reports.sqlite3` under `CRASH_REPORTS_DATA_DIR`. The server stores a
   SHA-256 hash of each report's deletion key, never the key itself.
@@ -56,8 +57,10 @@ The opt-in crash reporter sends reports to the Eglantine report service at
 
 The maintenance frontend is served only through the authenticated `/admin/` path:
 
-- `GET /admin/` — report list and search (`?q=`).
-- `GET /admin/report/<id>` — report detail with description, log, attachments and metadata.
+- `GET /admin/` — report list, search and sorting/filtering (`?q=`, `?kind=`, `?os=`, `?gpu=`,
+  `?sort=`, `?dir=`).
+- `GET /admin/report/<id>` — report detail with system information, description, log,
+  attachments and metadata.
 - `POST /admin/delete/<id>` — delete a report from the browser.
 - `GET /admin/auth/github/login`, `GET /admin/auth/github/callback`, `GET /admin/auth/logout` —
   GitHub OAuth sign-in for members of the configured organizations.
@@ -68,7 +71,7 @@ an active member of an allowed organization:
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/admin/api/me` | Authenticated login and organizations. |
-| `GET` | `/admin/api/reports` | List report summaries. Supports `q`, `kind`, `limit`, `offset`. |
+| `GET` | `/admin/api/reports` | List report summaries. Supports `q`, `kind`, `os`, `gpu`, `sort`, `dir`, `limit`, `offset`. |
 | `GET` | `/admin/api/reports/<id>` | Full validated report, including log and attachment data. |
 | `GET` | `/admin/api/reports/<id>/attachments/<n>` | Raw PNG/JPEG attachment bytes. |
 | `DELETE` | `/admin/api/reports/<id>` | Delete a report and its attachments. |
@@ -135,9 +138,20 @@ admin credential gives `403`. API responses are JSON, and list responses include
 ### Frontend
 
 The browser frontend is server-rendered with no third-party assets or scripts. `/admin/` shows
-all stored reports with ID, receipt time, kind, build, game ID, description, attachment count and
-outcome, plus a search box (`q`). `/admin/report/<id>` displays the description, log, attachment
-images and non-binary report fields. Deletion is a same-origin POST from the report detail page.
+all stored reports with ID, receipt time, kind, build, OS and architecture, GPU and driver, game
+ID, description, attachment count, log warning/error/critical counts, NVN log line count and
+outcome. Columns are sortable
+(`sort=received|kind|build|os|gpu|game|description|images|warnings|errors|criticals|nvn|outcome|id`
+with `dir=asc|desc`, defaulting to newest first; the API also accepts `cpu` and `log`), and the
+search box and Kind/OS selectors filter the list. Log metrics are stored with each report (and
+backfilled for older rows on startup); `nvn` counts log lines mentioning NVN or `Service.Nvnflinger`.
+`/admin/report/<id>` displays the system information (OS, architecture,
+CPU, memory, GPU, driver and graphics API) at the top,
+followed by game/build details, failure details, description, attachments, a log view with
+Warning/Error/Critical counts, an "Errors in log" list linking to matching lines and
+severity-highlighted log lines, and non-binary report fields. Automatic crash and freeze reports
+never contain images; attachment previews appear only on manual bug reports. Deletion is a
+same-origin POST from the report detail page.
 All HTML is escaped, the CSP allows only inline styles and data URI images, and no report is
 publicly readable.
 
@@ -163,7 +177,22 @@ publicly readable.
       "outcome": "",
       "description": "The minimap is black after entering a city.",
       "attachment_count": 2,
-      "size_bytes": 18234
+      "size_bytes": 18234,
+      "os": "linux",
+      "os_version": "Ubuntu 24.04",
+      "arch": "x86_64",
+      "gpu": "NVIDIA GeForce RTX 3070",
+      "gpu_driver": "570.86",
+      "gpu_api": "Vulkan",
+      "cpu": "AMD Ryzen 7 5800X",
+      "memory_gib": 16,
+      "state": "running",
+      "build_channel": "stable",
+      "log_bytes": 12345,
+      "log_warnings": 4,
+      "log_errors": 2,
+      "log_criticals": 1,
+      "log_nvn_lines": 18
     }
   ],
   "total": 1,

@@ -95,7 +95,29 @@ SOURCE_RE = re.compile(r"^[a-z0-9_]{1,60}\.(cpp|h|hpp|inc)$")
 OFFSET_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
 HEX_CODE_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
 REPORT_ID_RE = re.compile(r"^ER-[A-Z0-9]{4}-[A-Z0-9]{4}$")
+LOG_LEVEL_RE = re.compile(
+    r"^\[[^\]\r\n]*\]\s+\S+\s+<(?P<level>Trace|Debug|Info|Warning|Error|Critical)>"
+)
 MEMORY_SIZES = frozenset({2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512})
+REPORT_KINDS = ("crash", "freeze", "manual", "device_lost", "out_of_memory", "launch_failed")
+REPORT_SORT_FIELDS = {
+    "id": "id",
+    "received": "received_at",
+    "kind": "kind",
+    "build": "build_tag",
+    "os": "os",
+    "gpu": "gpu",
+    "cpu": "cpu",
+    "game": "program_id",
+    "description": "description",
+    "images": "attachment_count",
+    "warnings": "log_warnings",
+    "errors": "log_errors",
+    "criticals": "log_criticals",
+    "nvn": "log_nvn_lines",
+    "log": "log_bytes",
+    "outcome": "outcome",
+}
 
 FAILURE_CODES = {
     "device_lost": frozenset({"device_lost"}),
@@ -413,6 +435,35 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
     return report
 
 
+def analyze_log(log):
+    lines = log.splitlines() if isinstance(log, str) and log else []
+    counts = {
+        "bytes": len(log.encode("utf-8")) if isinstance(log, str) else 0,
+        "warnings": 0,
+        "errors": 0,
+        "criticals": 0,
+        "nvn_lines": 0,
+    }
+    findings = []
+    for number, line in enumerate(lines, 1):
+        if "nvn" in line.casefold():
+            counts["nvn_lines"] += 1
+        match = LOG_LEVEL_RE.match(line)
+        if match is None:
+            continue
+        level = match.group("level")
+        if level == "Warning":
+            counts["warnings"] += 1
+            findings.append((number, level, line))
+        elif level == "Error":
+            counts["errors"] += 1
+            findings.append((number, level, line))
+        elif level == "Critical":
+            counts["criticals"] += 1
+            findings.append((number, level, line))
+    return counts, findings, lines
+
+
 class RateLimiter:
     def __init__(self, hourly_per_ip, daily_limit):
         self.hourly_per_ip = hourly_per_ip
@@ -477,7 +528,12 @@ class Store:
                 body TEXT NOT NULL,
                 outcome TEXT NOT NULL DEFAULT '',
                 description TEXT NOT NULL DEFAULT '',
-                attachment_count INTEGER NOT NULL DEFAULT 0
+                attachment_count INTEGER NOT NULL DEFAULT 0,
+                log_bytes INTEGER NOT NULL DEFAULT 0,
+                log_warnings INTEGER NOT NULL DEFAULT 0,
+                log_errors INTEGER NOT NULL DEFAULT 0,
+                log_criticals INTEGER NOT NULL DEFAULT 0,
+                log_nvn_lines INTEGER NOT NULL DEFAULT 0
             )
         """)
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(reports)")}
@@ -487,8 +543,45 @@ class Store:
             self.db.execute(
                 "ALTER TABLE reports ADD COLUMN attachment_count INTEGER NOT NULL DEFAULT 0"
             )
+        added_log_columns = False
+        for name in ("log_bytes", "log_warnings", "log_errors", "log_criticals",
+                     "log_nvn_lines"):
+            if name not in columns:
+                self.db.execute(
+                    f"ALTER TABLE reports ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0"
+                )
+                added_log_columns = True
+        if added_log_columns:
+            self.backfill_log_metrics()
         self.db.execute("CREATE INDEX IF NOT EXISTS reports_received ON reports(received_at)")
         self.db.commit()
+
+    def backfill_log_metrics(self):
+        rows = self.db.execute("SELECT id, body FROM reports").fetchall()
+        updates = []
+        for report_id, raw_body in rows:
+            try:
+                report = json.loads(raw_body)
+            except (TypeError, ValueError):
+                continue
+            log = report.get("log") if isinstance(report, dict) else None
+            counts, _, _ = analyze_log(log)
+            updates.append(
+                (
+                    counts["bytes"],
+                    counts["warnings"],
+                    counts["errors"],
+                    counts["criticals"],
+                    counts["nvn_lines"],
+                    report_id,
+                )
+            )
+        if updates:
+            self.db.executemany(
+                "UPDATE reports SET log_bytes = ?, log_warnings = ?, log_errors = ?, "
+                "log_criticals = ?, log_nvn_lines = ? WHERE id = ?",
+                updates,
+            )
 
     def close(self):
         with self.lock:
@@ -518,10 +611,12 @@ class Store:
             description = ""
         attachments = report.get("attachments")
         attachment_count = len(attachments) if isinstance(attachments, list) else 0
+        log_counts, _, _ = analyze_log(report.get("log"))
         with self.lock:
             self.db.execute(
                 "INSERT INTO reports (id, key_hash, received_at, kind, build_tag, program_id, body, "
-                "description, attachment_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "description, attachment_count, log_bytes, log_warnings, log_errors, "
+                "log_criticals, log_nvn_lines) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     report_id,
                     key_hash,
@@ -532,6 +627,11 @@ class Store:
                     body,
                     description,
                     attachment_count,
+                    log_counts["bytes"],
+                    log_counts["warnings"],
+                    log_counts["errors"],
+                    log_counts["criticals"],
+                    log_counts["nvn_lines"],
                 ),
             )
             self.db.commit()
@@ -578,9 +678,25 @@ class Store:
         with self.lock:
             rows = self.db.execute(
                 "SELECT id, received_at, kind, build_tag, program_id, outcome, description, "
-                "attachment_count, length(body) FROM reports ORDER BY received_at DESC"
+                "attachment_count, length(body), "
+                "coalesce(json_extract(body, '$.platform.os'), ''), "
+                "coalesce(json_extract(body, '$.platform.os_version'), ''), "
+                "coalesce(json_extract(body, '$.platform.arch'), ''), "
+                "coalesce(json_extract(body, '$.hardware.gpu'), ''), "
+                "coalesce(json_extract(body, '$.hardware.gpu_driver'), ''), "
+                "coalesce(json_extract(body, '$.hardware.gpu_api'), ''), "
+                "coalesce(json_extract(body, '$.hardware.cpu'), ''), "
+                "json_extract(body, '$.hardware.memory_gib'), "
+                "coalesce(json_extract(body, '$.state'), ''), "
+                "coalesce(json_extract(body, '$.build.channel'), ''), "
+                "log_bytes, log_warnings, log_errors, log_criticals, log_nvn_lines "
+                "FROM reports ORDER BY received_at DESC"
             ).fetchall()
         return rows
+
+    def count(self):
+        with self.lock:
+            return self.db.execute("SELECT count(*) FROM reports").fetchone()[0]
 
     def delete_by_id(self, report_id):
         with self.lock:
@@ -1285,6 +1401,14 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
     def report_summaries(self, query):
         q = query.get("q", [""])[0].strip().casefold()
         kind = query.get("kind", [""])[0].strip()
+        os_filter = query.get("os", [""])[0].strip().casefold()
+        gpu_filter = query.get("gpu", [""])[0].strip().casefold()
+        sort = query.get("sort", ["received"])[0].strip()
+        if sort not in REPORT_SORT_FIELDS:
+            sort = "received"
+        direction = query.get("dir", [""])[0].strip().lower()
+        if direction not in ("asc", "desc"):
+            direction = "desc" if sort == "received" else "asc"
         rows = self.app.store.list_reports()
         items = []
         for row in rows:
@@ -1298,18 +1422,60 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 "description": row[6] or "",
                 "attachment_count": row[7] or 0,
                 "size_bytes": row[8] or 0,
+                "os": row[9] or "",
+                "os_version": row[10] or "",
+                "arch": row[11] or "",
+                "gpu": row[12] or "",
+                "gpu_driver": row[13] or "",
+                "gpu_api": row[14] or "",
+                "cpu": row[15] or "",
+                "memory_gib": row[16],
+                "state": row[17] or "",
+                "build_channel": row[18] or "",
+                "log_bytes": row[19] or 0,
+                "log_warnings": row[20] or 0,
+                "log_errors": row[21] or 0,
+                "log_criticals": row[22] or 0,
+                "log_nvn_lines": row[23] or 0,
             }
             if kind and summary["kind"] != kind:
+                continue
+            if os_filter and summary["os"].casefold() != os_filter:
+                continue
+            if gpu_filter and summary["gpu"].casefold() != gpu_filter:
                 continue
             if q:
                 haystack = " ".join(
                     str(summary[key])
-                    for key in ("id", "kind", "build_tag", "program_id", "outcome", "description")
+                    for key in (
+                        "id", "kind", "build_tag", "program_id", "outcome", "description",
+                        "os", "os_version", "arch", "gpu", "gpu_driver", "gpu_api", "cpu",
+                        "state", "build_channel",
+                    )
                 ).casefold()
                 if q not in haystack:
                     continue
             items.append(summary)
+        field = REPORT_SORT_FIELDS[sort]
+
+        def sort_key(item):
+            value = item[field]
+            if isinstance(value, str):
+                return value.casefold()
+            return 0 if value is None else value
+
+        items.sort(key=sort_key, reverse=direction == "desc")
         return items
+
+    def format_received(self, value):
+        if isinstance(value, (int, float)):
+            moment = dt.datetime.fromtimestamp(value, tz=dt.UTC)
+        else:
+            try:
+                moment = dt.datetime.fromisoformat(str(value))
+            except ValueError:
+                return str(value)
+        return moment.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     def page_shell(self, title, content):
         login = self.identity.get("login", "")
@@ -1324,23 +1490,70 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>{html.escape(title)}</title><style>"
-            "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;margin:0;background:#f5f5f8;color:#1b1b1f;}"
-            "main{max-width:78rem;margin:0 auto;padding:1.5rem;}"
-            "header{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;flex-wrap:wrap;margin-bottom:1rem;}"
-            "h1{font-size:1.45rem;margin:0;}h2{font-size:1.05rem;margin:1.5rem 0 .5rem;}"
-            "a{color:#9f2d5a;}table{border-collapse:collapse;width:100%;background:#fff;border-radius:8px;overflow:hidden;}"
-            "th,td{border-bottom:1px solid #e7e7ec;padding:.45rem .55rem;text-align:left;vertical-align:top;font-size:.92rem;}"
-            "th{background:#eeeef3;}tr:last-child td{border-bottom:0;}"
-            ".desc{max-width:20rem;overflow-wrap:anywhere;}.muted{color:#666;}"
-            ".account{font-size:.9rem;color:#555;}form.search{display:flex;gap:.5rem;margin:1rem 0;}"
-            "input[type=search]{min-width:18rem;padding:.4rem .5rem;border:1px solid #bbb;border-radius:6px;}"
-            "button{padding:.4rem .7rem;border:1px solid #aaa;border-radius:6px;background:#fff;cursor:pointer;}"
-            "button.danger{border-color:#c33;color:#a11;}"
-            ".card{background:#fff;border-radius:8px;padding:1rem;margin:.8rem 0;}"
-            "pre{background:#f0f0f4;padding:.8rem;border-radius:6px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;}"
+            "*{box-sizing:border-box;}"
+            "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;margin:0;"
+            "background:#f3f4f7;color:#1b1b1f;line-height:1.45;}"
+            "main{max-width:96rem;margin:0 auto;padding:1.25rem 1.5rem 3rem;}"
+            "header{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;"
+            "flex-wrap:wrap;margin-bottom:1rem;}"
+            "h1{font-size:1.4rem;margin:0;letter-spacing:-.01em;}"
+            "h2{font-size:1.05rem;margin:1.5rem 0 .55rem;}"
+            "a{color:#9f2d5a;text-decoration:none;}a:hover{text-decoration:underline;}"
+            "table{border-collapse:separate;border-spacing:0;width:100%;background:#fff;font-size:.88rem;}"
+            "th,td{padding:.5rem .6rem;text-align:left;vertical-align:top;border-bottom:1px solid #e7e7ec;}"
+            "th{background:#eceef3;font-size:.78rem;text-transform:uppercase;letter-spacing:.03em;"
+            "color:#444;white-space:nowrap;position:sticky;top:0;z-index:1;}"
+            "th a{color:inherit;}tr:hover td{background:#faf7fa;}tr:last-child td{border-bottom:0;}"
+            ".table-wrap{overflow:auto;max-height:calc(100vh - 15rem);border:1px solid #e0e1e8;"
+            "border-radius:10px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04);}"
+            ".desc{max-width:22rem;overflow-wrap:anywhere;}.muted{color:#666;}"
+            ".sub{display:block;color:#777;font-size:.78rem;line-height:1.25;margin-top:.15rem;}"
+            ".mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85em;}"
+            ".nowrap{white-space:nowrap;}.account{font-size:.9rem;color:#555;}"
+            ".bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:1rem 0;}"
+            ".bar form{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;flex:1;}"
+            "input[type=search],select{padding:.42rem .55rem;border:1px solid #bbb;border-radius:6px;"
+            "background:#fff;font:inherit;font-size:.9rem;}"
+            "input[type=search]{min-width:16rem;flex:1 1 16rem;max-width:26rem;}"
+            "button{padding:.42rem .8rem;border:1px solid #aaa;border-radius:6px;background:#fff;"
+            "cursor:pointer;font:inherit;font-size:.9rem;}"
+            "button:hover{background:#f7f7f9;}button.danger{border-color:#c33;color:#a11;}"
+            ".badge{display:inline-block;padding:.12rem .45rem;border-radius:999px;font-size:.75rem;"
+            "font-weight:600;background:#e8e8ef;color:#333;white-space:nowrap;}"
+            ".badge.crash{background:#fde4e4;color:#8b1d1d;}"
+            ".badge.freeze{background:#e0ecfb;color:#174a7c;}"
+            ".badge.manual{background:#e3f5e8;color:#1c6633;}"
+            ".badge.device_lost,.badge.out_of_memory,.badge.launch_failed{background:#fdf0d5;color:#7a5200;}"
+            ".badge.warning{background:#fdf0d5;color:#7a5200;}"
+            ".badge.error{background:#fde4e4;color:#8b1d1d;}"
+            ".badge.critical{background:#f3d6ee;color:#7a1464;}"
+            ".badge.nvn{background:#e0ecfb;color:#174a7c;}"
+            ".arrow{font-size:.7rem;opacity:.75;}"
+            ".log-line{display:block;min-height:1.2em;padding:0 .2rem;border-radius:3px;}"
+            ".log-warning{background:#fff8e6;color:#6d4c00;}"
+            ".log-error{background:#fdecec;color:#8b1d1d;font-weight:600;}"
+            ".log-critical{background:#f8d7f0;color:#7a1464;font-weight:600;}"
+            ".log-issues ul{margin:.4rem 0 0;padding-left:1.2rem;}"
+            ".log-issues li{margin:.25rem 0;overflow-wrap:anywhere;"
+            "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;"
+            "font-size:.8rem;white-space:pre-wrap;}"
+            ".log-counts{display:inline-flex;gap:.35rem;flex-wrap:wrap;margin-left:.4rem;"
+            "vertical-align:middle;}"
+            ".card{background:#fff;border:1px solid #e0e1e8;border-radius:10px;padding:1rem 1.1rem;"
+            "margin:.8rem 0;box-shadow:0 1px 2px rgba(0,0,0,.04);}"
+            ".meta{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;font-size:.9rem;align-items:center;}"
+            ".facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.75rem 1.5rem;}"
+            ".fact .label{display:block;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;"
+            "color:#777;margin-bottom:.1rem;}"
+            ".fact .value{font-weight:600;overflow-wrap:anywhere;}"
+            ".notice{background:#fff8e6;border:1px solid #f0dca6;border-radius:8px;padding:.65rem .8rem;"
+            "margin:.8rem 0;color:#5f4a13;font-size:.9rem;}"
+            "pre{background:#f0f1f5;padding:.8rem;border-radius:6px;overflow:auto;"
+            "white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem;}"
             ".attachments{display:grid;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr));gap:1rem;}"
             "figure{margin:0;background:#fff;border:1px solid #e0e0e6;border-radius:8px;padding:.6rem;}"
-            "figure img{display:block;max-width:100%;max-height:28rem;margin:0 auto;border-radius:4px;background:#222;}"
+            "figure img{display:block;max-width:100%;max-height:28rem;margin:0 auto;border-radius:4px;"
+            "background:#222;}"
             "figcaption{font-size:.85rem;margin-top:.4rem;color:#555;}"
             "</style></head><body><main><header><h1>"
             f"{html.escape(title)}</h1>{account}</header>{content}</main></body></html>"
@@ -1349,29 +1562,145 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
     def handle_index(self, query):
         summaries = self.report_summaries(query)
         q = query.get("q", [""])[0]
+        kind = query.get("kind", [""])[0]
+        os_filter = query.get("os", [""])[0]
+        gpu_filter = query.get("gpu", [""])[0]
+        sort = query.get("sort", ["received"])[0]
+        if sort not in REPORT_SORT_FIELDS:
+            sort = "received"
+        direction = query.get("dir", [""])[0].strip().lower()
+        if direction not in ("asc", "desc"):
+            direction = "desc" if sort == "received" else "asc"
+        base = {}
+        for key, value in (("q", q), ("kind", kind), ("os", os_filter), ("gpu", gpu_filter)):
+            if value:
+                base[key] = value
+
+        def sort_header(label, key):
+            params = dict(base)
+            params["sort"] = key
+            if sort == key:
+                params["dir"] = "asc" if direction == "desc" else "desc"
+            else:
+                params["dir"] = "desc" if key == "received" else "asc"
+            url = self.admin_url("/") + "?" + urllib.parse.urlencode(params)
+            indicator = ""
+            if sort == key:
+                arrow = "▼" if direction == "desc" else "▲"
+                indicator = f' <span class="arrow">{arrow}</span>'
+            return (
+                f'<th><a href="{html.escape(url)}">{html.escape(label)}{indicator}</a></th>'
+            )
+
+        def select(name, label, current, options):
+            rendered = "".join(
+                f'<option value="{html.escape(value)}"'
+                f'{" selected" if value == current else ""}>{html.escape(text)}</option>'
+                for value, text in options
+            )
+            return (
+                f'<label class="muted">{html.escape(label)} '
+                f'<select name="{html.escape(name)}">{rendered}</select></label>'
+            )
+
+        def log_count(value, css):
+            if value:
+                return f'<span class="badge {css}">{value}</span>'
+            return '<span class="muted">0</span>'
+
         rows = []
         for item in summaries:
             link = self.admin_url("/report/" + urllib.parse.quote(item["id"]))
-            rows.append(
-                f'<tr><td><a href="{html.escape(link)}">{html.escape(item["id"])}</a></td>'
-                f'<td>{html.escape(item["received_at"])}</td>'
-                f'<td>{html.escape(item["kind"])}</td>'
-                f'<td>{html.escape(item["build_tag"])}</td>'
-                f'<td>{html.escape(item["program_id"])}</td>'
-                f'<td class="desc">{html.escape(item["description"])}</td>'
-                f'<td>{item["attachment_count"]}</td>'
-                f'<td>{html.escape(item["outcome"])}</td></tr>'
+            os_detail = " · ".join(
+                part for part in (item["os_version"], item["arch"]) if part
             )
+            gpu_detail = " · ".join(
+                part for part in (item["gpu_driver"], item["gpu_api"]) if part
+            )
+            description = (
+                html.escape(item["description"])
+                if item["description"]
+                else '<span class="muted">—</span>'
+            )
+            outcome = (
+                html.escape(item["outcome"])
+                if item["outcome"]
+                else '<span class="muted">—</span>'
+            )
+            game = (
+                f'<span class="mono">{html.escape(item["program_id"])}</span>'
+                if item["program_id"]
+                else '<span class="muted">—</span>'
+            )
+            rows.append(
+                f'<tr><td class="nowrap"><a class="mono" href="{html.escape(link)}">'
+                f'{html.escape(item["id"])}</a></td>'
+                f'<td class="nowrap"><time datetime="{html.escape(item["received_at"])}">'
+                f'{html.escape(self.format_received(item["received_at"]))}</time></td>'
+                f'<td><span class="badge {html.escape(item["kind"])}">'
+                f'{html.escape(item["kind"])}</span></td>'
+                f'<td>{html.escape(item["build_tag"])}</td>'
+                f'<td>{html.escape(item["os"] or "—")}'
+                + (f'<span class="sub">{html.escape(os_detail)}</span>' if os_detail else "")
+                + "</td>"
+                f'<td>{html.escape(item["gpu"] or "—")}'
+                + (f'<span class="sub">{html.escape(gpu_detail)}</span>' if gpu_detail else "")
+                + "</td>"
+                f'<td>{game}</td>'
+                f'<td class="desc">{description}</td>'
+                f'<td>{item["attachment_count"]}</td>'
+                f'<td>{log_count(item["log_warnings"], "warning")}</td>'
+                f'<td>{log_count(item["log_errors"], "error")}</td>'
+                f'<td>{log_count(item["log_criticals"], "critical")}</td>'
+                f'<td>{log_count(item["log_nvn_lines"], "nvn")}</td>'
+                f'<td>{outcome}</td></tr>'
+            )
+        kind_options = [("", "Any kind")] + [(value, value) for value in REPORT_KINDS]
+        os_options = [("", "Any OS"), ("linux", "linux"), ("windows", "windows"),
+                      ("macos", "macos"), ("android", "android")]
+        hidden_sort = (
+            f'<input type="hidden" name="sort" value="{html.escape(sort)}">'
+            f'<input type="hidden" name="dir" value="{html.escape(direction)}">'
+        )
+        reset = (
+            f'<a href="{html.escape(self.admin_url("/"))}">Clear filters</a>' if base else ""
+        )
+        headers = (
+            sort_header("ID", "id")
+            + sort_header("Received", "received")
+            + sort_header("Kind", "kind")
+            + sort_header("Build", "build")
+            + sort_header("OS", "os")
+            + sort_header("GPU", "gpu")
+            + sort_header("Game", "game")
+            + sort_header("Description", "description")
+            + sort_header("Images", "images")
+            + sort_header("Warn", "warnings")
+            + sort_header("Errors", "errors")
+            + sort_header("Critical", "criticals")
+            + sort_header("NVN log", "nvn")
+            + sort_header("Outcome", "outcome")
+        )
+        total = self.app.store.count()
         content = (
-            f'<p class="muted">Stored reports: {len(summaries)} · Retention: '
+            f'<p class="muted">Stored reports: {total} · Showing: {len(summaries)} · Retention: '
             f'{self.config.retention_days} days. These reports are private to maintainers.</p>'
-            f'<form class="search" method="get" action="{html.escape(self.admin_url("/"))}">'
-            f'<input type="search" name="q" value="{html.escape(q)}" placeholder="Search reports">'
-            '<button type="submit">Search</button></form>'
-            "<table><tr><th>ID</th><th>Received</th><th>Kind</th><th>Build</th><th>Game</th>"
-            "<th>Description</th><th>Images</th><th>Outcome</th></tr>"
+            f'<div class="bar"><form method="get" action="{html.escape(self.admin_url("/"))}">'
+            f'<input type="search" name="q" value="{html.escape(q)}" '
+            'placeholder="Search ID, OS, GPU, game, description...">'
+            + select("kind", "Kind", kind, kind_options)
+            + select("os", "OS", os_filter, os_options)
+            + hidden_sort
+            + '<button type="submit">Apply</button></form>'
+            + reset
+            + "</div>"
+            '<p class="muted">Images appear only on manual bug reports (Help → Report a Bug...); '
+            "automatic crash and freeze reports never include screenshots.</p>"
+            '<div class="table-wrap"><table><thead><tr>'
+            + headers
+            + "</tr></thead><tbody>"
             + "".join(rows)
-            + "</table>"
+            + "</tbody></table></div>"
         )
         self.send_html(200, self.page_shell("Eglantine crash reports", content))
 
@@ -1381,6 +1710,64 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             self.send_text(404, "Report not found.\n")
             return
         body = row["body"]
+        platform = body.get("platform") if isinstance(body.get("platform"), dict) else {}
+        hardware = body.get("hardware") if isinstance(body.get("hardware"), dict) else {}
+        build = body.get("build") if isinstance(body.get("build"), dict) else {}
+        game = body.get("game") if isinstance(body.get("game"), dict) else {}
+        failure = body.get("failure") if isinstance(body.get("failure"), dict) else {}
+
+        def fact(label, value):
+            text = "" if value is None else str(value)
+            return (
+                f'<div class="fact"><span class="label">{html.escape(label)}</span>'
+                f'<span class="value">{html.escape(text or "—")}</span></div>'
+            )
+
+        def fact_section(title, facts):
+            return (
+                f"<h2>{html.escape(title)}</h2>"
+                f'<div class="card facts">{"".join(facts)}</div>'
+            )
+
+        memory = hardware.get("memory_gib")
+        memory_text = f"{memory} GiB" if memory is not None else ""
+        system_html = fact_section(
+            "System",
+            [
+                fact("Operating system", platform.get("os")),
+                fact("OS version", platform.get("os_version")),
+                fact("Architecture", platform.get("arch")),
+                fact("CPU", hardware.get("cpu")),
+                fact("Memory", memory_text),
+                fact("GPU", hardware.get("gpu")),
+                fact("GPU driver", hardware.get("gpu_driver")),
+                fact("Graphics API", hardware.get("gpu_api")),
+            ],
+        )
+        build_html = fact_section(
+            "Game and build",
+            [
+                fact("Game ID", game.get("program_id")),
+                fact("Game version", game.get("version")),
+                fact("State", body.get("state")),
+                fact("Build channel", build.get("channel")),
+                fact("Commit", build.get("commit")),
+            ],
+        )
+        failure_html = ""
+        if row["kind"] != "manual" and failure:
+            frames = failure.get("frames") if isinstance(failure.get("frames"), list) else []
+            failure_facts = [
+                fact("Code", failure.get("code")),
+                fact("Thread", failure.get("thread")),
+                fact("Where", failure.get("where")),
+                fact("Stack frames", len(frames) if frames else None),
+            ]
+            if "elapsed_s" in failure:
+                failure_facts.append(fact("Elapsed seconds", failure.get("elapsed_s")))
+            if "still_s" in failure:
+                failure_facts.append(fact("Still seconds", failure.get("still_s")))
+            failure_html = fact_section("Failure", failure_facts)
         attachments = body.get("attachments")
         attachment_html = ""
         if isinstance(attachments, list) and attachments:
@@ -1414,9 +1801,69 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         log = body.get("log")
         log_html = ""
         if isinstance(log, str) and log:
+            counts, findings, log_lines = analyze_log(log)
+            highlight = {number: level for number, level, line in findings}
+            rendered_lines = []
+            for number, line in enumerate(log_lines, 1):
+                level = highlight.get(number)
+                css = " log-" + level.lower() if level else ""
+                rendered_lines.append(
+                    f'<span class="log-line{css}" id="log-{number}">{html.escape(line)}</span>'
+                )
+            errors = [item for item in findings if item[1] in ("Error", "Critical")]
+            counts_parts = []
+            if counts["criticals"]:
+                counts_parts.append(
+                    f'<span class="badge critical">{counts["criticals"]} critical</span>'
+                )
+            if counts["errors"]:
+                counts_parts.append(
+                    f'<span class="badge error">{counts["errors"]} error'
+                    f'{"s" if counts["errors"] != 1 else ""}</span>'
+                )
+            if counts["warnings"]:
+                counts_parts.append(
+                    f'<span class="badge warning">{counts["warnings"]} warning'
+                    f'{"s" if counts["warnings"] != 1 else ""}</span>'
+                )
+            if counts["nvn_lines"]:
+                counts_parts.append(
+                    f'<span class="badge nvn">{counts["nvn_lines"]} NVN</span>'
+                )
+            counts_html = (
+                f'<span class="log-counts">{"".join(counts_parts)}</span>'
+                if counts_parts
+                else ""
+            )
+            if errors:
+                items = []
+                for number, level, line in errors[:50]:
+                    items.append(
+                        f'<li class="log-{level.lower()}"><a href="#log-{number}">'
+                        f'Line {number}</a>: {html.escape(line)}</li>'
+                    )
+                if len(errors) > 50:
+                    items.append(
+                        f'<li class="muted">... and {len(errors) - 50} more error/critical lines</li>'
+                    )
+                issues_html = (
+                    f'<h2>Errors in log <span class="muted">({len(errors)})</span></h2>'
+                    f'<div class="card log-issues"><ul>{"".join(items)}</ul></div>'
+                )
+            elif counts["warnings"]:
+                issues_html = (
+                    '<p class="muted">No Error or Critical log entries; '
+                    f'{counts["warnings"]} warning line(s) are highlighted in the log.</p>'
+                )
+            else:
+                issues_html = (
+                    '<p class="muted">No Warning, Error or Critical log entries were found.</p>'
+                )
             log_html = (
-                f'<h2>Log <span class="muted">({len(log.encode("utf-8"))} bytes)</span></h2>'
-                f"<pre>{html.escape(log)}</pre>"
+                issues_html
+                + f'<h2>Log <span class="muted">({counts["bytes"]} bytes, '
+                f'{len(log_lines)} lines)</span>{counts_html}</h2>'
+                f'<pre>{"".join(rendered_lines)}</pre>'
             )
         display = dict(body)
         display.pop("log", None)
@@ -1431,14 +1878,27 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 for item in display["attachments"]
             ]
         raw = json.dumps(display, ensure_ascii=False, indent=2, sort_keys=True)
+        notice = ""
+        if row["kind"] != "manual":
+            notice = (
+                '<p class="notice">Automatic reports never include screenshots or frame images. '
+                "Only manual bug reports can attach them.</p>"
+            )
+        kind_badge = (
+            f'<span class="badge {html.escape(row["kind"])}">{html.escape(row["kind"])}</span>'
+        )
+        received = self.format_received(row["received_at"])
         content = (
             f'<p><a href="{html.escape(self.admin_url("/"))}">← All reports</a></p>'
             f"<h2>{html.escape(report_id)}</h2>"
-            f'<div class="card">Kind: <strong>{html.escape(row["kind"])}</strong> · '
-            f'Build: {html.escape(row["build_tag"])} · '
-            f'Received: {dt.datetime.fromtimestamp(row["received_at"], tz=dt.UTC).isoformat()} · '
-            f'Outcome: {html.escape(row["outcome"])}</div>'
-            f"{description_html}{attachment_html}{log_html}"
+            f"{system_html}"
+            f'<div class="card meta">'
+            f'<span>Kind: {kind_badge}</span>'
+            f'<span>Build: <strong>{html.escape(row["build_tag"])}</strong></span>'
+            f'<span>Received: <strong>{html.escape(received)}</strong></span>'
+            f'<span>Outcome: <strong>{html.escape(row["outcome"] or "—")}</strong></span>'
+            "</div>"
+            f"{notice}{build_html}{failure_html}{description_html}{attachment_html}{log_html}"
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
             f'<form method="post" action="{html.escape(self.admin_url("/delete/" + report_id))}">'

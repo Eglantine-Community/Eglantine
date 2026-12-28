@@ -6,6 +6,7 @@ import base64
 import http.client
 import http.server
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -326,6 +327,250 @@ class ServerTest(unittest.TestCase):
         status, _ = self.request("POST", f"/delete/{report_id}", headers={"Authorization": "Bearer test-token"}, admin=True)
         self.assertEqual(status, 303)
         self.assertIsNone(self.app.store.get(report_id))
+
+    def test_admin_sort_filter_and_system_summary(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        windows = sample_report()
+        windows["platform"] = {"os": "windows", "os_version": "Windows 11", "arch": "x86_64"}
+        windows["hardware"]["gpu"] = "AMD Radeon RX 6800"
+        windows["hardware"]["gpu_driver"] = "24.12.1"
+        windows["hardware"]["gpu_api"] = "Vulkan"
+        windows_id, _ = self.app.store.add(windows, now=2000)
+        linux = sample_report("freeze")
+        linux["platform"] = {"os": "linux", "os_version": "Ubuntu 24.04", "arch": "x86_64"}
+        linux["hardware"]["gpu"] = "NVIDIA GeForce RTX 3070"
+        linux_id, _ = self.app.store.add(linux, now=1000)
+        manual = sample_report("freeze")
+        manual["kind"] = "manual"
+        manual["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+        manual["description"] = "Colours are wrong in this scene."
+        manual["platform"] = {"os": "linux", "os_version": "Fedora 41", "arch": "x86_64"}
+        manual["hardware"]["gpu"] = "Intel Arc A770"
+        manual["attachments"] = [
+            {
+                "name": "screenshot.png",
+                "kind": "screenshot",
+                "mime": "image/png",
+                "data_base64": base64.b64encode(b"fake png bytes").decode(),
+            }
+        ]
+        manual_id, _ = self.app.store.add(manual, now=3000)
+
+        status, data = self.request("GET", "/api/reports?sort=os&dir=asc", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        listing = json.loads(data)
+        self.assertEqual(
+            [item["id"] for item in listing["reports"]],
+            [manual_id, linux_id, windows_id],
+        )
+        status, data = self.request("GET", "/api/reports?sort=gpu&dir=desc", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [item["id"] for item in json.loads(data)["reports"]],
+            [linux_id, manual_id, windows_id],
+        )
+        status, data = self.request("GET", "/api/reports?os=windows", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        listing = json.loads(data)
+        self.assertEqual([item["id"] for item in listing["reports"]], [windows_id])
+        summary = listing["reports"][0]
+        self.assertEqual(summary["os"], "windows")
+        self.assertEqual(summary["os_version"], "Windows 11")
+        self.assertEqual(summary["arch"], "x86_64")
+        self.assertEqual(summary["gpu"], "AMD Radeon RX 6800")
+        self.assertEqual(summary["gpu_driver"], "24.12.1")
+        self.assertEqual(summary["gpu_api"], "Vulkan")
+        self.assertEqual(summary["cpu"], "AMD Ryzen 7 5800X")
+        self.assertEqual(summary["memory_gib"], 16)
+        self.assertEqual(summary["state"], "running")
+        self.assertEqual(summary["build_channel"], "stable")
+        status, data = self.request(
+            "GET",
+            "/api/reports?gpu=" + urllib.parse.quote("amd radeon rx 6800"),
+            headers=auth,
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [item["id"] for item in json.loads(data)["reports"]],
+            [windows_id],
+        )
+        status, page = self.request("GET", "/?sort=os&dir=asc", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        html_page = page.decode("utf-8")
+        self.assertIn("AMD Radeon RX 6800", html_page)
+        self.assertIn("Windows 11", html_page)
+        self.assertIn("sort=gpu", html_page)
+        self.assertIn("Images appear only on manual bug reports", html_page)
+        status, page = self.request(
+            "GET", f"/report/{windows_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = page.decode("utf-8")
+        for expected in (
+            "System",
+            "Windows 11",
+            "AMD Ryzen 7 5800X",
+            "AMD Radeon RX 6800",
+            "24.12.1",
+            "16 GiB",
+            "SIGSEGV",
+            "Automatic reports never include screenshots",
+        ):
+            self.assertIn(expected, detail)
+        self.assertLess(detail.index("System"), detail.index("Failure"))
+        status, page = self.request(
+            "GET", f"/report/{manual_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        manual_page = page.decode("utf-8")
+        self.assertIn("data:image/png;base64,", manual_page)
+        self.assertLess(manual_page.index("System"), manual_page.index("Description"))
+
+    def test_detail_identifies_log_errors(self):
+        self.app.config.admin_token = "test-token"
+        report = sample_report()
+        report["log"] = "\n".join(
+            [
+                "[   1.000000] Core <Info> loader.cpp:10:Load: started",
+                "[   2.000000] Render <Warning> pipeline.cpp:20:Build: slow shader",
+                "[   3.000000] Service <Error> crypto.cpp:30:Decrypt: failed",
+                "[   4.000000] Core <Critical> kernel.cpp:40:Run: fatal condition",
+            ]
+        )
+        report_id, _ = self.app.store.add(report)
+        status, page = self.request(
+            "GET",
+            f"/report/{report_id}",
+            headers={"Authorization": "Bearer test-token"},
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        html_page = page.decode("utf-8")
+        self.assertIn("Errors in log", html_page)
+        self.assertIn("Line 3", html_page)
+        self.assertIn("Line 4", html_page)
+        self.assertIn("1 error", html_page)
+        self.assertIn("1 critical", html_page)
+        self.assertIn("1 warning", html_page)
+        self.assertIn('class="log-line log-error"', html_page)
+        self.assertIn('class="log-line log-critical"', html_page)
+        self.assertIn('class="log-line log-warning"', html_page)
+        no_error = sample_report()
+        no_error["log"] = "[   1.000000] Core <Info> loader.cpp:10:Load: clean\n"
+        clean_id, _ = self.app.store.add(no_error)
+        status, page = self.request(
+            "GET",
+            f"/report/{clean_id}",
+            headers={"Authorization": "Bearer test-token"},
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("No Warning, Error or Critical log entries were found.", page.decode("utf-8"))
+
+    def test_admin_sorts_log_metrics(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        busy = sample_report()
+        busy["log"] = "\n".join(
+            [
+                "[1.000000] Core <Info> a.cpp:1:fn: ok",
+                "[2.000000] Core <Error> a.cpp:2:fn: fail one",
+                "[3.000000] Core <Error> a.cpp:3:fn: fail two",
+                "[4.000000] Core <Critical> a.cpp:4:fn: fatal",
+                "[5.000000] Core <Info> a.cpp:5:fn: [nvn] line one",
+                "[6.000000] Core <Info> a.cpp:6:fn: [nvn] line two",
+                "[7.000000] Service.Nvnflinger <Info> a.cpp:7:fn: third nvn",
+                "[8.000000] Render <Warning> a.cpp:8:fn: warn",
+            ]
+        )
+        busy_id, _ = self.app.store.add(busy, now=1000)
+        some = sample_report()
+        some["log"] = (
+            "[1.000000] Core <Error> a.cpp:1:fn: one\n"
+            "[2.000000] Core <Info> a.cpp:2:fn: [nvn] one\n"
+        )
+        some_id, _ = self.app.store.add(some, now=2000)
+        clean_id, _ = self.app.store.add(sample_report(), now=3000)
+
+        status, data = self.request(
+            "GET", "/api/reports?sort=errors&dir=desc", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        listing = json.loads(data)
+        self.assertEqual(
+            [item["id"] for item in listing["reports"]],
+            [busy_id, some_id, clean_id],
+        )
+        summary = listing["reports"][0]
+        self.assertEqual(summary["log_warnings"], 1)
+        self.assertEqual(summary["log_errors"], 2)
+        self.assertEqual(summary["log_criticals"], 1)
+        self.assertEqual(summary["log_nvn_lines"], 3)
+        self.assertGreater(summary["log_bytes"], 0)
+        status, data = self.request(
+            "GET", "/api/reports?sort=criticals&dir=desc", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [item["id"] for item in json.loads(data)["reports"]],
+            [busy_id, clean_id, some_id],
+        )
+        status, data = self.request(
+            "GET", "/api/reports?sort=nvn&dir=desc", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [item["id"] for item in json.loads(data)["reports"]],
+            [busy_id, some_id, clean_id],
+        )
+        status, page = self.request("GET", "/?sort=errors&dir=desc", headers=auth, admin=True)
+        self.assertEqual(status, 200)
+        html_page = page.decode("utf-8")
+        for expected in ("sort=criticals", "sort=nvn", "NVN log", ">2</span>"):
+            self.assertIn(expected, html_page)
+
+    def test_legacy_store_backfills_log_metrics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = sample_report()
+            report["log"] = (
+                "[1.000000] Core <Error> a.cpp:1:fn: one\n"
+                "[2.000000] Core <Critical> a.cpp:2:fn: two\n"
+                "[3.000000] Service.Nvnflinger <Warning> a.cpp:3:fn: three\n"
+            )
+            db = sqlite3.connect(Path(directory) / "reports.sqlite3")
+            db.execute(
+                "CREATE TABLE reports (id TEXT PRIMARY KEY, key_hash TEXT NOT NULL, "
+                "received_at INTEGER NOT NULL, kind TEXT NOT NULL, build_tag TEXT NOT NULL, "
+                "program_id TEXT NOT NULL, body TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', "
+                "description TEXT NOT NULL DEFAULT '', attachment_count INTEGER NOT NULL DEFAULT 0)"
+            )
+            db.execute(
+                "INSERT INTO reports (id, key_hash, received_at, kind, build_tag, program_id, "
+                "body) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "ER-ABCD-EFGH",
+                    "hash",
+                    1000,
+                    report["kind"],
+                    report["build"]["tag"],
+                    report["game"]["program_id"],
+                    json.dumps(report),
+                ),
+            )
+            db.commit()
+            db.close()
+            store = server.Store(directory)
+            try:
+                row = store.list_reports()[0]
+                self.assertGreater(row[19], 0)
+                self.assertEqual(row[20], 1)
+                self.assertEqual(row[21], 1)
+                self.assertEqual(row[22], 1)
+                self.assertEqual(row[23], 1)
+            finally:
+                store.close()
 
     def test_settings_allowlist_matches_client(self):
         source = Path(__file__).resolve().parents[2] / "src/yuzu/crash_report.cpp"
