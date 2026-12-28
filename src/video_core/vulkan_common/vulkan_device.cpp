@@ -1271,6 +1271,7 @@ std::string Device::DescribeDeviceFault() const {
         return "other";
     }
     return category;
+}
 
 void Device::ReportLoss() const {
     constexpr std::chrono::seconds grace{15};
