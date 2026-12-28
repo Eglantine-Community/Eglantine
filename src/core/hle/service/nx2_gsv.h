@@ -4056,7 +4056,20 @@ private:
                 if (Core::Det::ModeActive() || Core::SaveState::Enabled()) {
                     m_idle_cv.notify_all();
                 }
-                m_cv.wait(lk);
+                if (!decoder || !decoder->HoldsFirstPicture()) {
+                    m_cv.wait(lk);
+                } else if (!m_cv.wait_for(lk, FeedAheadWait, has_work) && !m_save_hold) {
+                    m_idle = false;
+                    lk.unlock();
+                    pictures.clear();
+                    decoder->ContinueOnOneThread(pictures);
+                    LOG_INFO(Service, "{} the game waits for the first picture: 1 CPU frame thread",
+                             GetServiceName());
+                    lk.lock();
+                    if (!m_flush) {
+                        KeepPictures(pictures);
+                    }
+                }
             }
             m_idle = false;
             if (m_quit) {
@@ -4170,20 +4183,6 @@ private:
             u32 frame_threads = 1;
             if (open_decoder && !Core::Det::ModeActive()) {
                 frame_threads = Tegra::Host1x::Nx2VideoDecoder::CpuFrameThreads(codec);
-                if (frame_threads > 1) {
-                    const auto fed_ahead = [&] {
-                        return m_inputs.Size() >= frame_threads + MaxDecodedAhead;
-                    };
-                    m_cv.wait_for(lk, FeedAheadWait, [&] {
-                        return m_quit || m_flush || !m_inputs.HasRoom() || fed_ahead();
-                    });
-                    if (m_quit || m_flush) {
-                        continue;
-                    }
-                    if (!fed_ahead()) {
-                        frame_threads = 1;
-                    }
-                }
             }
             lk.unlock();
             if (open_decoder) {
@@ -4203,15 +4202,7 @@ private:
             if (m_flush) {
                 continue;
             }
-            for (auto& picture : pictures) {
-                const u64 pts = picture.pts;
-                if (pts > m_last_decoded_pts && pts - m_last_decoded_pts <= 100'000) {
-                    m_frame_interval = pts - m_last_decoded_pts;
-                    m_clock.SetInterval(m_last_decoded_pts, m_frame_interval);
-                }
-                m_last_decoded_pts = pts;
-                m_decoded.push_back({std::move(picture), pts, false});
-            }
+            KeepPictures(pictures);
             if (input.end) {
                 if (m_decoded.empty() || m_decoded.back().end) {
                     m_decoded.push_back({std::nullopt, input.pts, true});
@@ -4219,6 +4210,18 @@ private:
                     m_decoded.back().end = true;
                 }
             }
+        }
+    }
+
+    void KeepPictures(std::vector<Tegra::Host1x::Nx2Picture>& pictures) {
+        for (auto& picture : pictures) {
+            const u64 pts = picture.pts;
+            if (pts > m_last_decoded_pts && pts - m_last_decoded_pts <= 100'000) {
+                m_frame_interval = pts - m_last_decoded_pts;
+                m_clock.SetInterval(m_last_decoded_pts, m_frame_interval);
+            }
+            m_last_decoded_pts = pts;
+            m_decoded.push_back({std::move(picture), pts, false});
         }
     }
 
