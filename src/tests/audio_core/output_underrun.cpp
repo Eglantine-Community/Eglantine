@@ -187,6 +187,46 @@ TEST_CASE("Sound onset reports only the first sound after a real silence", "[aud
     CHECK_FALSE(onset.Add(sound, TargetSampleCount));
 }
 
+TEST_CASE("Sound gaps are added up and reported at most once a second", "[audio_core]") {
+    using namespace std::chrono_literals;
+    AudioCore::Sink::SoundGaps gaps;
+    const AudioCore::Sink::SoundGaps::Clock::time_point start{};
+    CHECK_FALSE(gaps.Take(start));
+    gaps.AddDevice(240);
+    gaps.AddVoice();
+    const auto first = gaps.Take(start);
+    REQUIRE(first);
+    CHECK(first->device_gaps == 1);
+    CHECK(first->device_frames == 240);
+    CHECK(first->voice_gaps == 1);
+    gaps.AddDevice(100);
+    gaps.AddDevice(60);
+    CHECK_FALSE(gaps.Take(start + 999ms));
+    const auto second = gaps.Take(start + 1s);
+    REQUIRE(second);
+    CHECK(second->device_gaps == 2);
+    CHECK(second->device_frames == 160);
+    CHECK(second->voice_gaps == 0);
+    CHECK_FALSE(gaps.Take(start + 5s));
+}
+
+TEST_CASE("A late sound update is reported once, with its length", "[audio_core]") {
+    using namespace std::chrono_literals;
+    AudioCore::Sink::UpdateGap gap;
+    const AudioCore::Sink::UpdateGap::Clock::time_point start{};
+    CHECK_FALSE(gap.Rendered(start));
+    CHECK_FALSE(gap.Updated(start));
+    CHECK_FALSE(gap.Rendered(start + 99ms));
+    CHECK(gap.Rendered(start + 100ms));
+    CHECK_FALSE(gap.Rendered(start + 105ms));
+    CHECK(gap.Updated(start + 700ms) == 700ms);
+    CHECK_FALSE(gap.Updated(start + 705ms));
+    CHECK(gap.Rendered(start + 900ms));
+    gap.Reset();
+    CHECK_FALSE(gap.Rendered(start + 2s));
+    CHECK_FALSE(gap.Updated(start + 2s));
+}
+
 TEST_CASE("Voice starts are listed by their age, with joint starts as one", "[audio_core]") {
     using namespace std::chrono_literals;
     using AudioCore::Sink::VoiceStarts;

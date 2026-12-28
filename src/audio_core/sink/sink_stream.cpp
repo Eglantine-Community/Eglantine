@@ -37,6 +37,12 @@ void SinkStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
                  *silence, GetQueueSize(),
                  VoiceStarts::Instance().Describe(VoiceStarts::Clock::now()));
     }
+    if (const auto gaps = SoundGaps::Instance().Take(SoundGaps::Clock::now())) {
+        LOG_INFO(Audio_Sink,
+                 "sound gaps: the device ran out {} times ({} frames missing), {} voice channels "
+                 "ran out of data",
+                 gaps->device_gaps, gaps->device_frames, gaps->voice_gaps);
+    }
 
     constexpr s32 min = (std::numeric_limits<s16>::min)();
     constexpr s32 max = (std::numeric_limits<s16>::max)();
@@ -287,6 +293,7 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
         std::ranges::fill(output_buffer, s16{0});
     } else if (guest_frames_elapsed < num_frames) {
         output_underrun.Fill(output_buffer.subspan(guest_frames_elapsed * channels), channels);
+        SoundGaps::Instance().AddDevice(num_frames - guest_frames_elapsed);
     }
 
     if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_LEVEL") != nullptr; meter) {
