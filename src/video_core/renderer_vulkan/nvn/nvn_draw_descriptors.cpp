@@ -49,6 +49,35 @@ namespace {
 
 constexpr u64 MAX_UNIFORM_RANGE = 65536;
 constexpr u64 ZERO_SIZE_RANGE_MAX = u64{8} << 20;
+constexpr u64 EMPTY_TEXEL_VIEW_BYTES = 256;
+
+VkFormat EmptyStorageTexelFormat(const Device& device, const VC::DescriptorBinding& binding) {
+    const VkFormat format = [&] {
+        switch (binding.image_format) {
+        case Shader::ImageFormat::Typeless:
+            return binding.is_integer ? VK_FORMAT_R32_UINT : VK_FORMAT_R32_SFLOAT;
+        case Shader::ImageFormat::R8_UINT:
+            return VK_FORMAT_R8_UINT;
+        case Shader::ImageFormat::R8_SINT:
+            return VK_FORMAT_R8_SINT;
+        case Shader::ImageFormat::R16_UINT:
+            return VK_FORMAT_R16_UINT;
+        case Shader::ImageFormat::R16_SINT:
+            return VK_FORMAT_R16_SINT;
+        case Shader::ImageFormat::R32_UINT:
+            return VK_FORMAT_R32_UINT;
+        case Shader::ImageFormat::R32G32_UINT:
+            return VK_FORMAT_R32G32_UINT;
+        case Shader::ImageFormat::R32G32B32A32_UINT:
+            return VK_FORMAT_R32G32B32A32_UINT;
+        }
+        return VK_FORMAT_R32_UINT;
+    }();
+    return device.IsFormatSupported(format, VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT,
+                                    FormatType::Buffer)
+               ? format
+               : VK_FORMAT_R32_UINT;
+}
 
 enum class TargetKind { Dim1D, Dim2D, Dim3D, Dim1DArray, Dim2DArray, Cube, CubeArray, Buffer, Rect };
 
@@ -423,6 +452,9 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
                                                       VC::HandleWordKind kind,
                                                       u32 element) const {
     const u32 stage = static_cast<u32>(binding.stage);
+    if (VC::IsUniformHandlePair(binding)) {
+        return ReadUniformHandlePair(stage, ref, VC::HandleElement(binding.sampler, element), kind);
+    }
     if (ref.source != VC::HandleSource::Program) {
         return ReadHandleWord(stage, ref, kind);
     }
@@ -1138,6 +1170,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         if (coverage_ring != 0) {
             host->HostNeedHostReadBarrier();
         }
+        for (const VC::RawPointerSource& source : layout.raw_pointers) {
+            impl.PrepareRawPointer(ReadRawPointer(pipe, source));
+        }
         raw_table = &impl.RawGlobalMemoryTable();
         impl.stats.raw_global_draws.fetch_add(1, std::memory_order_relaxed);
         if (raw_noted_seq != raw_flight.seq || raw_noted_generation != raw_table->generation) {
@@ -1651,9 +1686,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 default: {
                     const u32 slot = binding.slot + i;
                     const size_t block = binding.stage == VC::ShaderStage::Compute ? 1 : 0;
-                    if (slot + VC::FirstUniformBank == VC::PushConstantBank &&
-                        (slot >= stages[stage].uniform.size() ||
-                         stages[stage].uniform[slot].size == 0)) {
+                    if (UsesPushConstantBank(stage, slot)) {
                         BankCache& cache = push_banks[block];
                         const u64 seq = plan.flight->seq;
                         if (cache.seq != seq || cache.a != push_gen[block]) {
@@ -2196,8 +2229,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                   ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT |
                                         VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT
                                   : VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT)
-                        : VK_NULL_HANDLE;
-                if (view == VK_NULL_HANDLE) {
+                        : EmptyStorageTexelView(EmptyStorageTexelFormat(impl.device, binding));
+                if (!is_buffer || view == VK_NULL_HANDLE) {
                     note(DescReason::TexelBuffer);
                 } else {
                     if (InlineUpdateOverlaps(ref, guest, bytes)) {
@@ -2229,7 +2262,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         default:
             ++counters.descriptors_unsupported;
             note(DescReason::TexelBuffer);
-            host->HostUnsupported("Draw", "storage texel buffer descriptors are not supported");
+            host->HostUnsupported("Draw", "unknown descriptor kind");
             scratch_template_ok = false;
             continue;
         }
@@ -2550,6 +2583,27 @@ VkBufferView DrawContext::TexelBufferView(const Texture* texture) {
     return handle;
 }
 
+VkBufferView DrawContext::EmptyStorageTexelView(VkFormat format) {
+    u8* pointer = nullptr;
+    const BufferRef empty = AllocArena(EMPTY_TEXEL_VIEW_BYTES, 256, &pointer);
+    if (!empty.buffer) {
+        return VK_NULL_HANDLE;
+    }
+    std::memset(pointer, 0, EMPTY_TEXEL_VIEW_BYTES);
+    auto view = std::make_shared<vk::BufferView>(impl.device.GetLogical().CreateBufferView({
+        .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .buffer = empty.buffer,
+        .format = format,
+        .offset = empty.offset,
+        .range = EMPTY_TEXEL_VIEW_BYTES,
+    }));
+    const VkBufferView handle = **view;
+    host->HostFlight().keepalive.push_back(std::move(view));
+    return handle;
+}
+
 bool DrawContext::IsBoundTarget(const Storage* storage) const {
     for (u32 i = 0; i < color_target_count; ++i) {
         if (color_targets[i].texture && color_targets[i].texture->storage.get() == storage) {
@@ -2569,8 +2623,8 @@ bool DrawContext::TargetOverlapsView(const Storage& storage, const ViewKey& key)
         const u32 total = storage.type == VK_IMAGE_TYPE_3D
                               ? (std::max)(storage.extent.depth >> level, 1u)
                               : storage.layers;
-        u32 count = target.ref.view.set_layers ? target.ref.view.nlayers : total;
-        count = (std::min)((std::max)(count, 1u), total > layer ? total - layer : 1u);
+        const u32 count = RenderTargetLayerCount(target.ref.view.set_layers != 0,
+                                                 target.ref.view.nlayers, layer, total);
         const bool levels_overlap = level >= key.base_level && level < key.base_level + key.levels;
         const bool layers_overlap = layer < key.base_layer + key.layers && key.base_layer < layer + count;
         return levels_overlap && layers_overlap;

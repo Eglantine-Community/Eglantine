@@ -418,6 +418,10 @@ public:
     [[nodiscard]] const u8* UniformBlockBytes(u32 stage, u32 slot) const;
     [[nodiscard]] std::optional<u32> ReadBlockWord(UniformBlock& block, u32 stage,
                                                    const VC::HandleRef& ref) const;
+    [[nodiscard]] bool UsesPushConstantBank(u32 stage, u32 slot) const;
+    [[nodiscard]] std::optional<u32> ReadGuestWord(u64 address) const;
+    [[nodiscard]] u64 ReadRawPointer(const PipelineBase& pipe,
+                                     const VC::RawPointerSource& source) const;
 
     [[nodiscard]] Context::Impl& GetImpl() {
         return impl;
@@ -443,6 +447,10 @@ private:
         const u8* data{};
         VkBuffer buffer{};
         u64 buffer_offset{};
+
+        [[nodiscard]] const u8* Find(u64 at, u64 bytes) const noexcept {
+            return RangeContains(address, size, at, bytes) ? data + (at - address) : nullptr;
+        }
     };
     struct InlineUniformCopy {
         u64 address{};
@@ -1287,6 +1295,7 @@ private:
     [[nodiscard]] bool GpuWrittenRuns(const Texture& texture, u64 guest,
                                                u64 bytes) const;
     void NoteGpuWrite(u64 guest, u64 bytes);
+    [[nodiscard]] VkBufferView EmptyStorageTexelView(VkFormat format);
     DrawPlan draw_plan;
     std::array<u32, 2> fallback_logged{};
 
