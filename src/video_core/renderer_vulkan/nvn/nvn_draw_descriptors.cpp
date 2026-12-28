@@ -2029,47 +2029,33 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                             }
                         }
                         if (!bound &&
-                            incompatible_logged.insert(texture->serial << 8 ^ static_cast<u64>(binding.type)).second) {
-                            const std::vector<u64>& table = submission->texture_pool_snapshot.Values();
-                            size_t registered = 0;
-                            u32 first_id = 0;
-                            u32 last_id = 0;
-                            for (u32 id = 0; id < table.size(); ++id) {
-                                if (table[id] == texture->serial) {
-                                    first_id = registered == 0 ? id : first_id;
-                                    last_id = id;
-                                    ++registered;
-                                }
-                            }
+                            incompatible_logged
+                                .insert(u64{texture->desc.format} << 16 ^
+                                        static_cast<u64>(s.type) << 8 ^
+                                        static_cast<u64>(binding.type))
+                                .second) {
                             LOG_WARNING(Render_Vulkan,
-                                        "[nvn] texture {:#x} is {}x{}x{} format {} levels {} layers {} (view "
-                                        "layers {}+{}, create flags {:#x}); registered at "
-                                        "{} ids of the pool ({}..{}); the shader samples it as type {}",
+                                        "[nvn] texture {:#x} is {}x{}x{} format {} levels {} layers {} (target "
+                                        "{}, format {:#x}, view layers {}+{}, create flags {:#x}); the shader "
+                                        "{:016x} samples it as type {}: stage {} handle word {:#x} <- source {} "
+                                        "slot {} bank {} offset {:#x}, texture id {} (pool base {})",
                                         texture->serial, s.extent.width, s.extent.height, s.extent.depth,
                                         static_cast<int>(s.host.format), s.levels, s.layers,
+                                        texture->desc.target, texture->desc.format,
                                         texture->desc.view.min_layer, texture->desc.view.nlayers,
-                                        s.create_flags, registered, first_id, last_id,
-                                        static_cast<int>(binding.type));
+                                        s.create_flags, ProfStageHash(stage),
+                                        static_cast<int>(binding.type), stage, texture_word,
+                                        static_cast<int>(texture_ref.source), texture_ref.slot,
+                                        texture_ref.bank, texture_ref.byte_offset,
+                                        VC::TextureIdOf(texture_word), texture_pool_base);
                         }
                         if (!bound) {
-                        host->HostUnsupported(
-                            "Draw",
-                            fmt::format("texture {:#x} (target {}{}, format {:#x}{}, image type {}) cannot be bound as "
-                                        "{} of shader type {}: stage {} handle word {:#x} <- source {} slot {} bank {} "
-                                        "offset {:#x}, texture id {} (pool base {})",
-                                        texture->serial, texture->desc.target,
-                                        texture->desc.view.set_target
-                                            ? fmt::format(", view target {}", texture->desc.view.target)
-                                            : std::string{},
-                                        texture->desc.format,
-                                        texture->desc.view.set_format
-                                            ? fmt::format(", view format {:#x}", texture->desc.view.format)
-                                            : std::string{},
-                                        static_cast<int>(s.type), is_image ? "a storage image" : "a texture",
-                                        static_cast<int>(binding.type), stage,
-                                        texture_word, static_cast<int>(texture_ref.source),
-                                        texture_ref.slot, texture_ref.bank, texture_ref.byte_offset,
-                                        VC::TextureIdOf(texture_word), texture_pool_base));
+                            host->HostUnsupported(
+                                "Draw", fmt::format("a texture of image type {} cannot be bound as {} of "
+                                                    "shader type {}",
+                                                    static_cast<int>(s.type),
+                                                    is_image ? "a storage image" : "a texture",
+                                                    static_cast<int>(binding.type)));
                         }
                     }
                 }
