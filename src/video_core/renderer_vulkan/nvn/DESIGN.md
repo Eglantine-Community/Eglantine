@@ -379,7 +379,9 @@ Backing (the host import of the chunk around the pool, or the device-local buffe
 `NvnBacking` thread right after `CreatePool` (a pool inside an already imported chunk needs
 none), or at the first command that needs the pool, whichever comes first; `Pool::pending`
 (acquire/release) tells the replay thread the backing is complete, `Impl::backing_mutex`
-serializes the two threads (and the raw global table build).
+serializes the two threads (and the raw global table build). The index of the imported chunks
+(`ImportedChunkIndex`, sorted by host address, binary search) has its own lock, so `CreatePool` can
+ask whether a chunk covers the pool while the other thread imports.
 Host import cost: a chunk import is ~1 ms of `vkGetMemoryHostPointerPropertiesEXT` and 3-5 ms of
 `vkAllocateMemory` per 256 MiB once its pages are resident. Two things made it 30-470 ms in DK
 (every one a 50-300 ms frame hitch: `vkAllocateMemory` holds a driver lock, the replay thread's
@@ -1935,7 +1937,7 @@ reads is a `PoolMirror` with `storage == false`:
   bytes, so a draw with raw global stores (`plan.raw_global_writes`) makes every page of every read-only mirror
   stale (`MirrorInvalidateReadOnly`, a bitmap fill; the pages come back when used) and is never served from one.
 - A written storage range on the pool promotes it to a storage mirror (`VramMirror(..., storage)`): its valid
-  pages stay valid, it joins the raw table (`pool_generation`) and gets the write-back monitor and merge guard.
+  pages stay valid, it joins the raw table (`RawMemoryChanged`) and gets the write-back monitor and merge guard.
 - Currency check without the tracker: `GuestMemory::WriteEpoch(id)` is a lock-free counter that grows with each
   page of the registration that turns dirty. `MirrorCollectCpuWrites` collects the whole pool's dirty pages when it
   moved and remembers the value read before (`epoch_clean`); while it is unchanged `MirrorCurrent` and
@@ -2803,7 +2805,11 @@ texture/buffer a draw bound, by reason.
   `ImportedChunk::address_buffer`, priority 0), one per pool with its own buffer (CPU_NO_ACCESS,
   priority 1, they cut the chunk ranges around them) and per virtual run, then uploads it to a
   device-local buffer (`RawTableBuffer`, a new one per rebuild; a draw keeps the one it used alive
-  through `InFlight::keepalive`, once per submission). Mario Kart World uses a mapped device-local
+  through `InFlight::keepalive`, once per submission). The table has its own generation
+  (`raw_generation`, raised by `RawMemoryChanged`): a pool inside an imported chunk, or one that waits for
+  its first use, changes no entry when it is created, backed or destroyed and keeps the table. A new
+  chunk, a pool with a buffer of its own, a virtual pool, `MapVirtual`, a mirror that joins and the end
+  of a pool in the table (`Pool::in_raw_table`) rebuild it. Mario Kart World uses a mapped device-local
   allocation when available, writes and flushes it before submission, and falls back to a staged
   copy. This also applies to the raw store alias table. DK has ~300 small GPU-only pools inside
   chunk windows: 615 entries, no drops (`raw_global_ranges_dropped` is 0; it counts the entries of
@@ -2944,7 +2950,9 @@ each cache exact:
   queries. A shader generation change clears graphics and compute entries together.
 - **Buffer range lookups** (`Impl::ResolveBuffer`): 16 recent results, valid while
   `pool_generation` is unchanged, each limited to the part of its pool in which no other pool
-  starts (the address map's answer is the same for every address in it). `EnsureBacking` returns
+  starts (the address map's answer is the same for every address in it). A new pool raises the
+  generation only if the pool before it reaches into its range, a destroyed one only if a lookup
+  returned it (`Pool::resolved`) or it is virtual or in the raw table. `EnsureBacking` returns
   before reading the clock once a pool is backed.
 - **Texture of descriptor id** (`DrawContext::TextureOfId`): direct-mapped slots keyed by (id,
   serial) holding the `textures` node; `Impl::texture_epoch` is bumped when a texture is erased.

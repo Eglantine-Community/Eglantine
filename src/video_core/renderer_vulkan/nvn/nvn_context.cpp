@@ -1436,7 +1436,7 @@ void Context::Impl::DescribeDeviceFault() {
                  "[nvn] device fault: {} known device ranges, {} destroyed so far, raw table "
                  "generation {} of {}",
                  ranges.size(), retired_address_count, raw_table.generation,
-                 pool_generation.load(std::memory_order_relaxed));
+                 raw_generation.load(std::memory_order_relaxed));
     const auto describe = [](const FaultRange& range) {
         std::string text =
             fmt::format("{}{} (pool #{}, guest {:#x}, device {:#x}, size {:#x})",

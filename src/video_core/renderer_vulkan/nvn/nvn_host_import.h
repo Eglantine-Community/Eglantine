@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <memory>
+#include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <vector>
 
@@ -57,11 +59,13 @@ struct ImportedChunk {
 class ImportedChunkIndex {
 public:
     void Add(std::shared_ptr<ImportedChunk> chunk) {
+        std::unique_lock lock{mutex};
         const auto at = std::ranges::upper_bound(chunks, chunk->host, {}, &HostOf);
         chunks.insert(at, std::move(chunk));
     }
 
     [[nodiscard]] std::shared_ptr<ImportedChunk> Find(const u8* host, u64 size) const {
+        std::shared_lock lock{mutex};
         const auto next = std::ranges::upper_bound(chunks, host, {}, &HostOf);
         if (next == chunks.begin()) {
             return nullptr;
@@ -72,6 +76,7 @@ public:
     }
 
     void Clear() noexcept {
+        std::unique_lock lock{mutex};
         chunks.clear();
     }
 
@@ -80,6 +85,7 @@ private:
         return chunk->host;
     }
 
+    mutable std::shared_mutex mutex;
     std::vector<std::shared_ptr<ImportedChunk>> chunks;
 };
 

@@ -376,7 +376,9 @@ bool Context::Impl::ResolveBuffer(u64 address, u64 size, Pool*& pool, u64& offse
     } else {
         pool = &candidate;
         offset = address - base;
+        candidate.end_resolved |= offset == candidate.size;
     }
+    pool->resolved = true;
     if (next != pools_by_address.end()) {
         span = (std::min)(span, next->first - base);
     }
@@ -400,14 +402,42 @@ void Context::Impl::CreatePoolNow(const VC::PoolDesc& desc) {
     pool->address = desc.guest_address;
     pool->size = desc.size;
     pool->flags = desc.flags;
-    pools[desc.serial] = pool;
-    ++pool_generation;
+    const bool replaced = !pools.insert_or_assign(desc.serial, pool).second;
     if (desc.size == 0) {
+        if (replaced) {
+            RawMemoryChanged();
+        }
         return;
     }
+    const bool is_virtual = (desc.flags & PoolFlag::Virtual) != 0;
+    const bool host_import_available = HostImportEnabled();
+    const auto in_chunk = [&] {
+        const u8* const host = (desc.flags & PoolFlag::CpuNoAccess) != 0
+                                   ? nullptr
+                                   : GuestPointer(desc.guest_address, desc.size);
+        return host != nullptr && InImportedChunk(host, desc.size);
+    };
+    bool raw_changed =
+        replaced || is_virtual ||
+        (!DeferDirectPoolBacking(desc.flags, desc.size, host_import_available) && !in_chunk());
+    bool ranges_changed = false;
+    if (const auto next = pools_by_address.upper_bound(desc.guest_address);
+        next != pools_by_address.begin()) {
+        Pool& previous = *std::prev(next)->second;
+        const u64 distance = desc.guest_address - previous.address;
+        raw_changed |= distance == 0 && previous.in_raw_table;
+        ranges_changed =
+            previous.size > distance || (previous.size == distance && previous.end_resolved);
+        previous.next_pool_address = desc.guest_address;
+    }
     pools_by_address[desc.guest_address] = pool;
+    if (raw_changed) {
+        RawMemoryChanged();
+    } else if (ranges_changed) {
+        pool_generation.fetch_add(1, std::memory_order_release);
+    }
 
-    if (desc.flags & PoolFlag::Virtual) {
+    if (is_virtual) {
         pool->backing = Pool::Backing::Virtual;
         return;
     }
@@ -416,7 +446,6 @@ void Context::Impl::CreatePoolNow(const VC::PoolDesc& desc) {
     if (desc.flags & PoolFlag::CpuNoAccess) {
         stats.pools_device_local.fetch_add(1, std::memory_order_relaxed);
     }
-    const bool host_import_available = HostImportEnabled();
     if (!options.background_backing) {
         return;
     }
@@ -606,7 +635,7 @@ void Context::Impl::EnsureBacking(Pool& pool) {
                 pool.buffer = CreatePoolMirrorBuffer(pool.address, pool.size);
                 pool.InitMirrorPages(
                     static_cast<size_t>((pool.size + Pool::MIRROR_PAGE - 1) / Pool::MIRROR_PAGE));
-                ++pool_generation;
+                RawMemoryChanged();
                 if (!pool.split_runs.empty()) {
                     split_alias_generation.fetch_add(1, std::memory_order_release);
                 }
@@ -618,7 +647,7 @@ void Context::Impl::EnsureBacking(Pool& pool) {
                 pool.buffer = {};
                 pool.mirror_pages.clear();
                 pool.backing = Pool::Backing::None;
-                ++pool_generation;
+                RawMemoryChanged();
                 if (!pool.split_runs.empty()) {
                     split_alias_generation.fetch_add(1, std::memory_order_release);
                 }
@@ -840,8 +869,11 @@ void Context::Impl::BackPoolLocked(Pool& pool_ref) {
     u64 ns_import = 0;
     u64 ns_buffer = 0;
     const char* path = "none";
+    const size_t chunks_before = import_chunks.size();
     const auto report = [&] {
-        ++pool_generation;
+        if (!pool_ref.chunk || pool_ref.raw_wanted || import_chunks.size() != chunks_before) {
+            RawMemoryChanged();
+        }
         pool_ref.pending.store(false, std::memory_order_release);
         RetireWarmRuns(pool_ref);
         const u64 total = since(pool_begin);
@@ -1621,10 +1653,17 @@ void Context::Impl::DestroyNow(u64 serial) {
             }
             pool->mirror_track = 0;
         }
-        ++pool_generation;
+        if (pool->in_raw_table) {
+            RawMemoryChanged();
+        } else if (pool->resolved || pool->IsVirtual()) {
+            pool_generation.fetch_add(1, std::memory_order_release);
+        }
         const auto by_address = pools_by_address.find(pool->address);
         if (by_address != pools_by_address.end() && by_address->second == pool) {
-            pools_by_address.erase(by_address);
+            const auto next = pools_by_address.erase(by_address);
+            if (next != pools_by_address.begin()) {
+                std::prev(next)->second->next_pool_generation = ~u64{0};
+            }
         }
         EvictPoolStorages(serial);
         const auto note_retired = [&](const char* kind, u64 guest_address, u64 device_address,
@@ -1699,7 +1738,7 @@ void Context::Impl::DestroyNow(u64 serial) {
 }
 
 const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
-    if (raw_table.generation == pool_generation.load(std::memory_order_acquire)) {
+    if (raw_table.generation == raw_generation.load(std::memory_order_acquire)) {
         return raw_table;
     }
     using Clock = std::chrono::steady_clock;
@@ -1744,6 +1783,31 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
         }
     }
     UploadWholePools(uploads);
+    for (Pool* const virtual_pool : virtual_pools) {
+        for (const auto& [offset, run] : virtual_pool->virtual_runs) {
+            static_cast<void>(offset);
+            const auto physical_it = pools.find(run.physical_serial);
+            if (physical_it == pools.end()) {
+                continue;
+            }
+            Pool* const physical = physical_it->second.get();
+            if (physical->pending) {
+                const bool defer_physical =
+                    (!host_import_available && (!(physical->flags & PoolFlag::CpuNoAccess) ||
+                                                physical->size >= (u64{16} << 20))) ||
+                    (physical->flags & (PoolFlag::Compressible | PoolFlag::ShaderCode)) != 0;
+                if (defer_physical) {
+                    physical->raw_wanted = true;
+                    continue;
+                }
+                BackPoolLocked(*physical);
+            }
+            if (physical->upload_pending) {
+                Pool* const one[] = {physical};
+                UploadWholePools(one);
+            }
+        }
+    }
 
     RawGlobalTable table;
     std::vector<RawGlobalSource> sources;
@@ -1758,6 +1822,11 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
     u64 own_bytes = 0;
     u64 own_small = 0;
     u64 own_in_chunk = 0;
+    const auto add_pool = [&table](Pool& pool) {
+        table.pool_serials.push_back(pool.serial);
+        table.pools.push_back(&pool);
+        pool.in_raw_table = true;
+    };
     for (auto& [address, pool] : pools_by_address) {
         static_cast<void>(address);
         if (pool->backing == Pool::Backing::Virtual || pool->pending || pool->size == 0) {
@@ -1767,9 +1836,7 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
             const u64 mirror_address =
                 device.GetLogical().GetBufferDeviceAddress(*pool->vram_mirror->buffer);
             sources.push_back({pool->address, mirror_address, pool->size, 2});
-            table.pool_serials.push_back(pool->serial);
-            table.pools.push_back(pool.get());
-            table.imported_pool = pool.get();
+            add_pool(*pool);
             ++own_pools;
             own_bytes += pool->size;
             continue;
@@ -1782,8 +1849,7 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
                 }
                 sources.push_back({pool->address + run.offset, run.device_address, run.size, 1});
             }
-            table.pool_serials.push_back(pool->serial);
-            table.pools.push_back(pool.get());
+            add_pool(*pool);
             ++split_pools;
             continue;
         }
@@ -1793,8 +1859,7 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
                 pool->device_address = device.GetLogical().GetBufferDeviceAddress(pool->Handle());
             }
             sources.push_back({pool->address, pool->device_address, pool->size, 1});
-            table.pool_serials.push_back(pool->serial);
-            table.pools.push_back(pool.get());
+            add_pool(*pool);
             table.mirror_pools.push_back(pool.get());
             ++own_pools;
             own_bytes += pool->size;
@@ -1811,11 +1876,7 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
             pool->device_address = device.GetLogical().GetBufferDeviceAddress(pool->Handle());
         }
         sources.push_back({pool->address, pool->device_address, pool->size, 1});
-        table.pool_serials.push_back(pool->serial);
-        table.pools.push_back(pool.get());
-        if (pool->backing == Pool::Backing::Imported) {
-            table.imported_pool = pool.get();
-        }
+        add_pool(*pool);
         if (log_rebuild) {
             ++own_pools;
             own_bytes += pool->size;
@@ -1832,24 +1893,9 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
         for (const auto& [offset, run] : virtual_pool->virtual_runs) {
             const auto physical_it = pools.find(run.physical_serial);
             Pool* const physical = physical_it != pools.end() ? physical_it->second.get() : nullptr;
-            if (physical == nullptr) {
+            if (physical == nullptr || physical->pending) {
                 ++skipped;
                 continue;
-            }
-            if (physical->pending) {
-                const bool defer_physical =
-                    (!host_import_available && (!(physical->flags & PoolFlag::CpuNoAccess) ||
-                                                physical->size >= (u64{16} << 20))) ||
-                    (physical->flags & (PoolFlag::Compressible | PoolFlag::ShaderCode)) != 0;
-                if (defer_physical) {
-                    ++skipped;
-                    continue;
-                }
-                BackPoolLocked(*physical);
-            }
-            if (physical->upload_pending) {
-                Pool* const one[] = {physical};
-                UploadWholePools(one);
             }
             if (physical->backing == Pool::Backing::Mirror && !physical->split_runs.empty()) {
                 const u64 run_end = run.physical_offset + run.size;
@@ -1868,8 +1914,7 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
                                        split.device_address + (part_begin - split.offset),
                                        part_end - part_begin, 1});
                 }
-                table.pool_serials.push_back(physical->serial);
-                table.pools.push_back(physical);
+                add_pool(*physical);
                 continue;
             }
             const bool usable_raw_mirror =
@@ -1886,14 +1931,12 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
             }
             sources.push_back({virtual_pool->address + offset,
                                physical->device_address + run.physical_offset, run.size, 1});
-            table.pool_serials.push_back(physical->serial);
-            table.pools.push_back(physical);
+            add_pool(*physical);
             if (usable_raw_mirror) {
                 table.mirror_pools.push_back(physical);
             }
         }
-        table.pool_serials.push_back(virtual_pool->serial);
-        table.pools.push_back(virtual_pool);
+        add_pool(*virtual_pool);
     }
     u64 chunk_ranges = 0;
     for (const auto& chunk : import_chunks) {
@@ -1912,15 +1955,6 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
         sources.push_back({chunk->guest_base, chunk->device_address, chunk->size, 0});
         ++chunk_ranges;
     }
-    if (table.imported_pool == nullptr) {
-        for (auto& [address, pool] : pools_by_address) {
-            static_cast<void>(address);
-            if (!pool->pending && pool->backing == Pool::Backing::Imported) {
-                table.imported_pool = pool.get();
-                break;
-            }
-        }
-    }
 
     std::ranges::sort(table.mirror_pools);
     const auto dup = std::ranges::unique(table.mirror_pools);
@@ -1932,7 +1966,7 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
         stats.raw_global_ranges_dropped.fetch_add(table.entries.size(), std::memory_order_relaxed);
     }
     stats.raw_global_pools_skipped.store(skipped, std::memory_order_relaxed);
-    table.generation = pool_generation;
+    table.generation = raw_generation;
     stats.raw_global_rebuilds.fetch_add(1, std::memory_order_relaxed);
     if (log_rebuild) {
         u64 bytes = 0;
@@ -2369,6 +2403,7 @@ void Context::Impl::PrepareRawPointer(u64 address) {
     const RawPoolSpan span = FindRawPool(address);
     if (span.pool != nullptr && !ReachRawPool(*span.pool, address)) {
         cached = span;
+        span.pool->resolved = true;
     }
 }
 
@@ -2457,7 +2492,7 @@ bool Context::Impl::PromoteRawMirrorPool(Pool& pool, u64 miss_address) {
         }
     }
     pool.raw_mirror_enabled = true;
-    ++pool_generation;
+    RawMemoryChanged();
     ++raw_mirror_promoted_pools;
     raw_mirror_promoted_bytes += pool.size;
     LOG_INFO(Render_Vulkan,

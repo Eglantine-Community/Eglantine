@@ -6907,6 +6907,216 @@ TEST_CASE("nvn memory: a texture read from a pool that is not uploaded leaves th
     CHECK(std::memcmp(result + 256, source + CLEARED + 256, 256) == 0);
 }
 
+TEST_CASE("nvn memory: a pool inside an imported chunk keeps the raw table and the lookups",
+          "[nvn][memory][raw-table-events]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 REGION_VA = 0x3000'0000;
+    constexpr u32 CPU_CACHED = 0x22;
+    FakeMemory memory;
+    memory.Add(REGION_VA, 4_MiB, 64_KiB);
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    impl.guest.store(&memory);
+    if (!impl.HostImportEnabled()) {
+        SKIP("requires host memory import");
+    }
+    const auto create = [&](u64 serial, u64 offset, u64 size, u32 flags = CPU_CACHED) {
+        impl.CreatePoolNow({.serial = serial,
+                            .guest_address = REGION_VA + offset,
+                            .size = size,
+                            .flags = flags});
+    };
+    const auto resolve = [&](u64 offset, u64 size) {
+        Nvn::Pool* pool = nullptr;
+        u64 at = 0;
+        REQUIRE(impl.ResolveBuffer(REGION_VA + offset, size, pool, at));
+        return pool->serial;
+    };
+    create(1, 0, 1_MiB);
+    REQUIRE(impl.RawGlobalMemoryTable().entries.size() == 1);
+    REQUIRE(impl.import_chunks.size() == 1);
+    CHECK(resolve(0, 256) == 1);
+    const u64 rebuilds = impl.stats.raw_global_rebuilds.load();
+    const u64 pool_generation = impl.pool_generation.load();
+
+    create(2, 1_MiB, 1_MiB);
+    impl.EnsureBacking(*impl.pools.at(2));
+    REQUIRE(impl.pools.at(2)->chunk != nullptr);
+    static_cast<void>(impl.RawGlobalMemoryTable());
+    impl.DestroyNow(2);
+    static_cast<void>(impl.RawGlobalMemoryTable());
+    CHECK(impl.stats.raw_global_rebuilds.load() == rebuilds);
+    CHECK(impl.pool_generation.load() == pool_generation);
+
+    create(3, 1_MiB, 1_MiB);
+    CHECK(resolve(1_MiB, 256) == 3);
+    impl.DestroyNow(3);
+    static_cast<void>(impl.RawGlobalMemoryTable());
+    CHECK(impl.stats.raw_global_rebuilds.load() == rebuilds);
+    CHECK(impl.pool_generation.load() == pool_generation + 1);
+
+    CHECK(resolve(1_MiB, 0) == 1);
+    create(4, 1_MiB, 1_MiB);
+    CHECK(impl.pool_generation.load() == pool_generation + 2);
+    CHECK(resolve(1_MiB, 0) == 4);
+    create(5, 512_KiB, 64_KiB);
+    CHECK(impl.pool_generation.load() == pool_generation + 3);
+    CHECK(resolve(512_KiB, 256) == 5);
+    static_cast<void>(impl.RawGlobalMemoryTable());
+    CHECK(impl.stats.raw_global_rebuilds.load() == rebuilds);
+
+    create(6, 2_MiB, 64_KiB, POOL_CPU_NO_ACCESS);
+    CHECK(impl.RawGlobalMemoryTable().entries.size() == 3);
+    impl.DestroyNow(6);
+    CHECK(impl.RawGlobalMemoryTable().entries.size() == 1);
+    CHECK(impl.stats.raw_global_rebuilds.load() == rebuilds + 2);
+}
+
+TEST_CASE("nvn memory: the kept raw table equals a full build after every pool event",
+          "[nvn][memory][raw-table-events]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 GRANULE = 64_KiB;
+    constexpr u64 SPLIT_VA = 0x3000'0000;
+    constexpr u64 SPLIT_GRANULES = 64;
+    constexpr u64 OTHER_VA = 0x4000'0000;
+    constexpr u64 OTHER_GRANULES = 32;
+    constexpr u64 VIRTUAL_VA = 0x6000'0000;
+    constexpr u64 VIRTUAL_GRANULES = 32;
+    constexpr u32 COMPRESSIBLE = 0x80;
+    constexpr u32 SHADER_CODE = 0x40;
+    constexpr u32 CPU_CACHED = 0x22;
+    const bool host_import = GENERATE(true, false);
+    CAPTURE(host_import);
+    FakeMemory memory;
+    memory.Add(SPLIT_VA, SPLIT_GRANULES / 2 * GRANULE, GRANULE);
+    memory.Add(SPLIT_VA + SPLIT_GRANULES / 2 * GRANULE, SPLIT_GRANULES / 2 * GRANULE, GRANULE);
+    memory.Add(OTHER_VA, OTHER_GRANULES * GRANULE, GRANULE);
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.allow_host_import = host_import, .background_backing = false});
+    impl.guest.store(&memory);
+    if (host_import && !impl.HostImportEnabled()) {
+        SKIP("requires host memory import");
+    }
+    std::mt19937 random{1228};
+    const auto below = [&random](u64 limit) { return u64{random()} % limit; };
+    const auto address_at_random = [&] {
+        switch (below(3)) {
+        case 0:
+            return SPLIT_VA + below(SPLIT_GRANULES) * GRANULE;
+        case 1:
+            return OTHER_VA + below(OTHER_GRANULES) * GRANULE;
+        default:
+            return VIRTUAL_VA + below(4 * VIRTUAL_GRANULES) * GRANULE;
+        }
+    };
+    const auto pool_at_random = [&](bool is_virtual) -> std::shared_ptr<Nvn::Pool> {
+        std::vector<std::shared_ptr<Nvn::Pool>> found;
+        for (const auto& [serial, pool] : impl.pools) {
+            if (pool->IsVirtual() == is_virtual) {
+                found.push_back(pool);
+            }
+        }
+        std::ranges::sort(found, {}, &Nvn::Pool::serial);
+        return found.empty() ? nullptr : found[below(found.size())];
+    };
+    constexpr std::array<u32, 6> FLAGS{CPU_CACHED,
+                                       CPU_CACHED,
+                                       CPU_CACHED | COMPRESSIBLE,
+                                       POOL_CPU_NO_ACCESS,
+                                       POOL_CPU_NO_ACCESS | COMPRESSIBLE,
+                                       POOL_CPU_NO_ACCESS | SHADER_CODE};
+    u64 serial = 0;
+    for (u32 step = 0; step < 500; ++step) {
+        const u64 event = below(12);
+        CAPTURE(step, event);
+        if (event < 4 || impl.pools.empty()) {
+            const bool other = below(2) != 0;
+            const u64 granules = other ? OTHER_GRANULES : SPLIT_GRANULES;
+            const u64 first = below(granules);
+            impl.CreatePoolNow({.serial = ++serial,
+                                .guest_address = (other ? OTHER_VA : SPLIT_VA) + first * GRANULE,
+                                .size = (1 + below((std::min)(granules - first, u64{12}))) * GRANULE,
+                                .flags = FLAGS[below(FLAGS.size())]});
+        } else if (event == 4) {
+            impl.CreatePoolNow({.serial = ++serial,
+                                .guest_address = VIRTUAL_VA + below(4) * VIRTUAL_GRANULES * GRANULE,
+                                .size = VIRTUAL_GRANULES * GRANULE,
+                                .flags = POOL_VIRTUAL});
+        } else if (event < 8) {
+            if (const auto pool = pool_at_random(below(5) == 0)) {
+                impl.DestroyNow(pool->serial);
+            }
+        } else if (event == 8) {
+            if (const auto pool = pool_at_random(false)) {
+                impl.EnsureBacking(*pool);
+            }
+        } else if (event == 9) {
+            impl.PrepareRawPointer(address_at_random());
+        } else {
+            const auto pool = pool_at_random(true);
+            const auto physical = pool_at_random(false);
+            if (pool && physical) {
+                const u64 physical_granules = physical->size / GRANULE;
+                const u64 from = below(physical_granules);
+                const u64 size = 1 + below((std::min)(physical_granules - from, u64{8}));
+                impl.MapVirtualNow(pool->serial,
+                                   {{below(VIRTUAL_GRANULES - size + 1) * GRANULE,
+                                     below(5) == 0 ? 0 : physical->serial, from * GRANULE,
+                                     size * GRANULE}});
+            }
+        }
+
+        const auto contents = [&impl] {
+            const auto& table = impl.RawGlobalMemoryTable();
+            std::vector<std::array<u64, 3>> entries;
+            for (const Nvn::RawGlobalRange& entry : table.entries) {
+                entries.push_back({entry.guest, entry.device, entry.size});
+            }
+            for (Nvn::Pool* const pool : table.pools) {
+                REQUIRE(std::ranges::any_of(
+                    impl.pools, [&](const auto& live) { return live.second.get() == pool; }));
+            }
+            return std::pair{std::move(entries), table.pool_serials};
+        };
+        const auto kept = contents();
+        impl.raw_table.generation = ~u64{0};
+        const auto full = contents();
+        REQUIRE(kept.first == full.first);
+        REQUIRE(kept.second == full.second);
+
+        for (u32 i = 0; i < 16; ++i) {
+            const u64 address = address_at_random();
+            const u64 size = below(3) * 256;
+            Nvn::Pool* pool = nullptr;
+            Nvn::Pool* expected = nullptr;
+            u64 offset = 0;
+            u64 expected_offset = 0;
+            const bool found = impl.ResolveBuffer(address, size, pool, offset);
+            const auto cache = impl.resolve_cache;
+            impl.resolve_cache = {};
+            REQUIRE(found == impl.ResolveBuffer(address, size, expected, expected_offset));
+            impl.resolve_cache = cache;
+            if (found) {
+                REQUIRE(pool == expected);
+                REQUIRE(offset == expected_offset);
+            }
+        }
+        const u64 generation = impl.pool_generation.load();
+        for (auto it = impl.pools_by_address.begin(); it != impl.pools_by_address.end(); ++it) {
+            const auto next = std::next(it);
+            REQUIRE(impl.NextPoolAddress(*it->second, generation) ==
+                    (next == impl.pools_by_address.end() ? ~u64{0} : next->first));
+        }
+    }
+    CHECK(serial > 100);
+}
+
 TEST_CASE("nvn memory: Compressible CpuNoAccess pool defers VkBuffer backing until buffer use",
           "[nvn][memory][pool]") {
     auto vulkan = MakeHeadlessVulkan();

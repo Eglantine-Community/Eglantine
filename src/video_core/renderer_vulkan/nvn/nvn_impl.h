@@ -307,6 +307,10 @@ struct Pool {
     u64 split_raw_epoch_seen{};
     u64 next_pool_address{};
     u64 next_pool_generation{~u64{0}};
+    bool resolved{false};
+    bool end_resolved{false};
+    bool in_raw_table{false};
+    bool raw_wanted{false};
 
     [[nodiscard]] VkBuffer Handle() const noexcept {
         return backing == Backing::Imported ? *imported.buffer : *buffer;
@@ -1184,6 +1188,7 @@ struct Context::Impl {
     std::unordered_map<u64, std::shared_ptr<Pool>> pools;
     std::map<u64, std::shared_ptr<Pool>> pools_by_address;
     std::atomic<u64> pool_generation{0};
+    std::atomic<u64> raw_generation{0};
     std::atomic<u64> split_alias_generation{0};
 
     struct RawGlobalTable {
@@ -1193,7 +1198,6 @@ struct Context::Impl {
         std::vector<u64> pool_serials;
         std::vector<Pool*> pools;
         std::vector<Pool*> mirror_pools;
-        Pool* imported_pool{nullptr};
     } raw_table;
     struct RawWriteThroughTable {
         u64 generation{0};
@@ -1213,6 +1217,10 @@ struct Context::Impl {
     [[nodiscard]] std::shared_ptr<RawTableBuffer> UploadRawTable(
         std::span<const RawGlobalRange> entries);
     [[nodiscard]] const RawGlobalTable& RawGlobalMemoryTable();
+    void RawMemoryChanged() noexcept {
+        raw_generation.fetch_add(1, std::memory_order_release);
+        pool_generation.fetch_add(1, std::memory_order_release);
+    }
     std::optional<::Vulkan::RawCoverageRings> raw_coverage;
     VideoCommon::RawCoverageReport raw_coverage_report{"hle"};
     VideoCommon::RawCoverageRing raw_coverage_window;

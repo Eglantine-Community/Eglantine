@@ -1309,6 +1309,7 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
     Pool& pool = *found->second;
     if (!mappings.empty()) {
         ++mkw_mapping_generation;
+        raw_generation.fetch_add(1, std::memory_order_release);
     }
     PoolIndex* const index = [&]() -> PoolIndex* {
         const auto it = storage_index.find(pool_serial);
