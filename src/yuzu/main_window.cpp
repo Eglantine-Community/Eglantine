@@ -15,7 +15,9 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <exception>
 #include <future>
+#include <new>
 
 #include <boost/algorithm/string/split.hpp>
 #include "common/crash_record.h"
@@ -53,6 +55,8 @@
 
 #include "bootmanager.h"
 #include "loading_screen.h"
+#include "hardware_warning.h"
+#include "hardware_warning_dialog.h"
 #include "qt_common/util/vk.h"
 #include "recommended_settings_dialog.h"
 #include "set_play_time_dialog.h"
@@ -65,14 +69,14 @@
 #include "yuzu/user_data_migration.h"
 #include <QScopedValueRollback>
 #include <QStyleHints>
-#ifdef YUZU_ENABLE_MCP
-#include <atomic>
-#include <thread>
-#include <utility>
 #ifdef Q_OS_LINUX
 #include <QDBusReply>
 #include <QDBusVariant>
 #endif
+#ifdef YUZU_ENABLE_MCP
+#include <atomic>
+#include <thread>
+#include <utility>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -3211,7 +3215,17 @@ void MainWindow::AllowOSSleep() {
 Core::SystemResultStatus MainWindow::LoadSystem(const std::string& path,
                                                 Service::AM::FrontendAppletParameters& params) {
     const auto load = [this, &path, &params] {
-        return QtCommon::system->Load(*render_window, path, params);
+        try {
+            return QtCommon::system->Load(*render_window, path, params);
+        } catch (const std::bad_alloc&) {
+            LOG_CRITICAL(Frontend, "Out of memory while loading the program");
+            QtCommon::system->ShutdownMainProcess();
+            return Core::SystemResultStatus::ErrorNotInitialized;
+        } catch (const std::exception& e) {
+            LOG_CRITICAL(Frontend, "Exception while loading the program: {}", e.what());
+            QtCommon::system->ShutdownMainProcess();
+            return Core::SystemResultStatus::ErrorUnknown;
+        }
     };
     const bool may_leave_gui_thread =
         QtCommon::GetWindowSystemType() == Core::Frontend::WindowSystemType::Windows &&
@@ -3323,6 +3337,8 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
             last_load_failure_reason = "video_core";
             break;
         case Core::SystemResultStatus::ErrorNotInitialized:
+            last_load_failure_reason = "memory";
+            break;
         case Core::SystemResultStatus::ErrorUnknown:
             last_load_failure_reason = "unknown";
             break;
@@ -3343,6 +3359,12 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
                                      "href='https://docs.eglantine-emu.org/user/"
                                      "HowToAccessLogs'>"
                                      "How to access log files</a>."));
+            break;
+        case Core::SystemResultStatus::ErrorNotInitialized:
+            QMessageBox::critical(
+                this, tr("Not enough memory"),
+                tr("The memory of the emulated console could not be allocated. Close other "
+                   "programs, or enlarge the paging file of the system, and try again."));
             break;
         default:
             if (result > Core::SystemResultStatus::ErrorLoader) {
@@ -3494,6 +3516,45 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
             }
         }
         Settings::values.players.SetGlobal(players_global);
+    }
+
+    if (!UISettings::values.skip_hardware_warning) {
+        HardwareWarning::HardwareInfo hardware;
+        hardware.system_memory = Common::GetMemInfo().TotalPhysicalMemory;
+        const u32 device_index = Settings::values.vulkan_device.GetValue();
+        const VkDeviceInfo::Record* device = nullptr;
+        if (device_index < vk_device_records.size()) {
+            device = &vk_device_records[device_index];
+        } else if (!vk_device_records.empty()) {
+            device = &vk_device_records.front();
+        }
+        if (device != nullptr) {
+            hardware.gpu_name = device->name;
+            hardware.video_memory = device->device_local_memory;
+            hardware.video_memory_known = device->device_local_memory != 0;
+            hardware.integrated_graphics = device->integrated;
+            hardware.software_rendering = device->software;
+        }
+        const auto hardware_result = HardwareWarning::Evaluate(hardware);
+        if (hardware_result.Triggered()) {
+            LOG_INFO(Frontend,
+                     "Hardware warning shown: system_memory_mib={} video_memory_mib={} "
+                     "video_memory_known={} integrated={} software={}",
+                     hardware.system_memory >> 20, hardware.video_memory >> 20,
+                     hardware.video_memory_known, hardware.integrated_graphics,
+                     hardware.software_rendering);
+            HardwareWarningDialog dialog(hardware, hardware_result, this);
+            if (dialog.exec() == QDialog::Rejected) {
+                LOG_INFO(Frontend, "Hardware warning closed; boot cancelled");
+                Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
+                QtCommon::system->HIDCore().ReloadInputDevices();
+                return;
+            }
+            if (dialog.SkipWarning()) {
+                UISettings::values.skip_hardware_warning = true;
+                config->SaveAllValues();
+            }
+        }
     }
 
     const auto* preset = Settings::FindGamePreset(title_id);
