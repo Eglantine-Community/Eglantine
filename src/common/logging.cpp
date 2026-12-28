@@ -675,6 +675,8 @@ struct LogcatBackend : public Backend {
 };
 #endif
 
+std::atomic<SharedLogWriter*> crash_log_writer{nullptr};
+
 struct Impl {
     explicit Impl() noexcept : filter(Level::Trace) {}
 
@@ -709,6 +711,7 @@ struct Impl {
             file_backend->Finish();
         }
         if (shared_log) {
+            crash_log_writer.store(nullptr, std::memory_order_release);
             if (shared_metadata_path) {
                 RemoveSharedLogMetadata(*shared_metadata_path, *shared_log);
             }
@@ -783,6 +786,7 @@ void Initialize() {
         logging_instance->shared_log.emplace();
         (void)logging_instance->shared_log->Create(SharedLogObjectName(log_dir, pid));
         logging_instance->shared_log_backend.writer = &*logging_instance->shared_log;
+        crash_log_writer.store(&*logging_instance->shared_log, std::memory_order_release);
         logging_instance->shared_metadata_path = SharedLogMetadataPath(log_dir, pid);
         if (logging_instance->shared_log->IsShared()) {
             WriteSharedLogMetadata(*logging_instance->shared_metadata_path,
@@ -812,6 +816,22 @@ void Stop() {
     if (logging_instance)
         logging_instance->ForEachBackend([](Backend& backend) { backend.Flush(); });
 }
+
+#ifndef __OPENORBIS__
+#ifndef _WIN32
+void SaveCrashLog(const char* path) {
+    if (SharedLogWriter* const writer = crash_log_writer.load(std::memory_order_acquire)) {
+        (void)writer->SaveSnapshot(path);
+    }
+}
+#else
+void SaveCrashLog(const wchar_t* path) {
+    if (SharedLogWriter* const writer = crash_log_writer.load(std::memory_order_acquire)) {
+        (void)writer->SaveSnapshot(path);
+    }
+}
+#endif
+#endif
 
 void SetGlobalFilter(const Filter& filter) {
     if (logging_instance)

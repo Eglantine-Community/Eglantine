@@ -147,6 +147,94 @@ std::size_t PaddedLength(std::size_t length) {
     return (length + sizeof(u64) - 1) & ~(sizeof(u64) - 1);
 }
 
+constexpr std::size_t SnapshotMaxBytes = 256 * 1024;
+
+#ifdef _WIN32
+bool WriteSnapshotBytes(void* handle, const char* data, std::size_t length) {
+    std::size_t written = 0;
+    while (written < length) {
+        DWORD count = 0;
+        const DWORD chunk = static_cast<DWORD>(
+            std::min<std::size_t>(length - written, 0x7fffffffu));
+        if (!WriteFile(static_cast<HANDLE>(handle), data + written, chunk, &count, nullptr) ||
+            count == 0) {
+            return false;
+        }
+        written += count;
+    }
+    return true;
+}
+#else
+bool WriteSnapshotBytes(int fd, const char* data, std::size_t length) {
+    std::size_t written = 0;
+    while (written < length) {
+        const ssize_t count = ::write(fd, data + written, length - written);
+        if (count <= 0) {
+            return false;
+        }
+        written += static_cast<std::size_t>(count);
+    }
+    return true;
+}
+#endif
+
+template <typename Handle>
+bool SaveRingSnapshot(const SharedLogState* state, const SharedLogSlot* slots, Handle handle) {
+    if (state == nullptr || slots == nullptr) {
+        return false;
+    }
+    const u64 newest = LoadAtomic(state->write_sequence, std::memory_order_acquire);
+    if (newest == 0) {
+        return false;
+    }
+    const u64 oldest = newest >= SharedLogSlotCount ? newest - SharedLogSlotCount + 1 : 1;
+    u64 start = newest + 1;
+    std::size_t total = 0;
+    const u64 count = newest - oldest + 1;
+    for (u64 i = 0; i < count; ++i) {
+        const u64 sequence = newest - i;
+        const SharedLogSlot& slot = slots[(sequence - 1) & (SharedLogSlotCount - 1)];
+        if (LoadSlotSequence(slot, std::memory_order_acquire) != sequence) {
+            continue;
+        }
+        const u32 length = LoadSlotLength(slot);
+        if (length > SharedLogPacketBytes) {
+            continue;
+        }
+        if (total + length > SnapshotMaxBytes) {
+            break;
+        }
+        total += length;
+        start = sequence;
+    }
+    if (start > newest) {
+        return false;
+    }
+    alignas(8) std::array<char, SharedLogPacketBytes> copy;
+    for (u64 sequence = start; sequence <= newest; ++sequence) {
+        const SharedLogSlot& slot = slots[(sequence - 1) & (SharedLogSlotCount - 1)];
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            if (LoadSlotSequence(slot, std::memory_order_acquire) != sequence) {
+                break;
+            }
+            const u32 length = LoadSlotLength(slot);
+            if (length > SharedLogPacketBytes) {
+                break;
+            }
+            LoadSlotData(slot, copy.data(), PaddedLength(length));
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (LoadSlotSequence(slot, std::memory_order_acquire) != sequence) {
+                continue;
+            }
+            if (length != 0 && !WriteSnapshotBytes(handle, copy.data(), length)) {
+                return false;
+            }
+            break;
+        }
+    }
+    return true;
+}
+
 SharedLogSlot* SlotsFrom(void* base) {
     return reinterpret_cast<SharedLogSlot*>(static_cast<std::byte*>(base) +
                                             SharedLogSlotsOffset);
@@ -379,6 +467,46 @@ bool SharedLogWriter::WriteLine(fmt::string_view format, fmt::format_args args) 
     StoreAtomic(state->write_sequence, sequence, std::memory_order_release);
     return true;
 }
+
+bool SharedLogWriter::SaveSnapshot(const char* path) const {
+#ifndef _WIN32
+    if (state == nullptr || path == nullptr) {
+        return false;
+    }
+    const int fd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return false;
+    }
+    const bool ok = SaveRingSnapshot(state, SlotsFrom(static_cast<const void*>(mapping)), fd);
+    ::close(fd);
+    if (!ok) {
+        ::unlink(path);
+    }
+    return ok;
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+#ifdef _WIN32
+bool SharedLogWriter::SaveSnapshot(const wchar_t* path) const {
+    if (state == nullptr || path == nullptr) {
+        return false;
+    }
+    const HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const bool ok = SaveRingSnapshot(state, SlotsFrom(static_cast<const void*>(mapping)), file);
+    CloseHandle(file);
+    if (!ok) {
+        DeleteFileW(path);
+    }
+    return ok;
+}
+#endif
 
 void SharedLogWriter::SetConsumerActive(bool active) {
     std::scoped_lock lock{producer_mutex};

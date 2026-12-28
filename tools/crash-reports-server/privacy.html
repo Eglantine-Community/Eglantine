@@ -61,11 +61,12 @@ their own report with its report ID and deletion key.</p>
       kind, up to 4,000 characters. It is sent as written and is not redacted; free text can
       identify you, and the dialog warns before you send it.</li>
   <li><strong>Recent log (optional):</strong> if you leave <strong>Include recent log</strong>
-      checked in the dialog, the last 256 KiB of <code>eglantine_log.txt</code> from the affected
-      session. Eglantine redacts your home folder, user name and IP addresses before showing it in
-      <strong>Show report details</strong>. Logs can still mention game names, mod names,
-      settings, or other text a program wrote; review the preview or uncheck the box before
-      sending.</li>
+      checked in the dialog, the last 256 KiB of log output from the affected session. For an
+      automatic report this is the tail saved from the in-memory log at the failure; for a manual
+      report it is the tail of <code>eglantine_log.txt</code>. Eglantine redacts your home folder,
+      user name and IP addresses before showing it in <strong>Show report details</strong>. Logs
+      can still mention game names, mod names, settings, or other text a program wrote; review
+      the preview or uncheck the box before sending.</li>
   <li><strong>Consent:</strong> a record that you granted consent and the version of this notice.</li>
 </ul>
 

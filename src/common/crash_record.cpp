@@ -41,6 +41,7 @@
 
 #include "common/common_types.h"
 #include "common/crash_record.h"
+#include "common/logging.h"
 
 namespace Common::CrashRecord {
 namespace {
@@ -531,6 +532,30 @@ void Write(const Failure& failure) {
         return;
     }
     const auto& record_path = record_paths[active_path.load(std::memory_order_acquire)];
+#ifndef __OPENORBIS__
+    std::array<PathChar, MaxPath> log_path{};
+    size_t record_length = 0;
+    while (record_length + 1 < MaxPath && record_path[record_length] != 0) {
+        ++record_length;
+    }
+    size_t stem_length = record_length;
+    for (size_t i = record_length; i > 0; --i) {
+        if (record_path[i - 1] == static_cast<PathChar>('.')) {
+            stem_length = i - 1;
+            break;
+        }
+    }
+    constexpr PathChar suffix[] = {static_cast<PathChar>('.'), static_cast<PathChar>('l'),
+                                   static_cast<PathChar>('o'), static_cast<PathChar>('g'),
+                                   static_cast<PathChar>('.'), static_cast<PathChar>('t'),
+                                   static_cast<PathChar>('x'), static_cast<PathChar>('t'),
+                                   static_cast<PathChar>('\0')};
+    if (stem_length + sizeof(suffix) / sizeof(PathChar) <= MaxPath) {
+        std::copy_n(record_path.begin(), stem_length, log_path.begin());
+        std::copy_n(suffix, sizeof(suffix) / sizeof(PathChar), log_path.begin() + stem_length);
+        Common::Log::SaveCrashLog(log_path.data());
+    }
+#endif
     File file(record_path.data());
     file << "eglantine-crash-record 1\n";
     if (const std::string* const line = context.load(std::memory_order_acquire)) {

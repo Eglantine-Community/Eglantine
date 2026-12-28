@@ -40,6 +40,9 @@ The opt-in crash reporter sends reports to the Eglantine report service at
   that Discord webhook in the background: report ID and link, kind, build, system,
   GPU, game, failure code and image count. Logs, descriptions and images are never sent to
   Discord. A webhook failure is logged as a warning and does not reject or delay the upload.
+- Automatic reports attach only the redacted log snapshot saved with the failing run (the tail of
+  the in-memory log ring at a crash, freeze, device loss or launch failure), never a log from a
+  later session.
 - Any report kind may optionally contain `description` (at most 4,000 characters); free text is
   shown with a privacy warning in the dialog. Manual reports (`kind: manual`) may additionally
   contain up to 64 `attachments` (`name`, `kind`, `mime`, `data_base64`). Attachment kinds are

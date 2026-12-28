@@ -729,7 +729,7 @@ std::string ReadPendingLog(const std::filesystem::path& record) {
     if (text.empty() || text.size() > MaxLogBytes) {
         return {};
     }
-    return text;
+    return RedactLog(text);
 }
 
 std::filesystem::path SentPath() {

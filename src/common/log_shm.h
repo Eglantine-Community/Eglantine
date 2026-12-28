@@ -73,6 +73,10 @@ public:
     [[nodiscard]] bool WaitReleased(u64 target, std::chrono::milliseconds timeout);
     [[nodiscard]] bool BeginBatch(u64 after_sequence, SharedLogBatch& batch);
     void Release(u64 sequence);
+    [[nodiscard]] bool SaveSnapshot(const char* path) const;
+#ifdef _WIN32
+    [[nodiscard]] bool SaveSnapshot(const wchar_t* path) const;
+#endif
 
 private:
     void WaitForSpace(std::unique_lock<std::mutex>& lock);
