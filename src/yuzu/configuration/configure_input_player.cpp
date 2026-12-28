@@ -15,6 +15,7 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QGuiApplication>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QMenu>
@@ -57,6 +58,11 @@ const std::array<std::string, ConfigureInputPlayer::ANALOG_SUB_BUTTONS_NUM>
     }};
 
 namespace {
+
+bool ShouldGrabMouse() {
+    return !QGuiApplication::platformName().startsWith(QStringLiteral("wayland"),
+                                                       Qt::CaseInsensitive);
+}
 
 QString NativeButtonLabel(int index) {
     using Settings::NativeButton;
@@ -1486,7 +1492,9 @@ void ConfigureInputPlayer::StartPolling(
 
     QWidget* target = host_widget_ != nullptr ? host_widget_ : View();
     if (target != nullptr) {
-        target->grabMouse();
+        if (ShouldGrabMouse()) {
+            target->grabMouse();
+        }
         target->grabKeyboard();
         target->setFocus();
     }
@@ -1510,7 +1518,9 @@ void ConfigureInputPlayer::SetPollingResult(const Common::ParamPackage& params, 
 
     QWidget* target = host_widget_ != nullptr ? host_widget_ : View();
     if (target != nullptr) {
-        target->releaseMouse();
+        if (ShouldGrabMouse()) {
+            target->releaseMouse();
+        }
         target->releaseKeyboard();
     }
 
