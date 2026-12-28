@@ -26,6 +26,10 @@ jobs:
           DAILY_BRANCH: ${{ vars.DAILY_BRANCH || 'nx2-experimental' }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == schedule && "$(date -u +%F)" == 2026-12-29 ]]; then
+            echo "Skipping scheduled daily on 2026-12-29 by request"
+            exit 0
+          fi
           tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DAILY_BRANCH" --jq .sha)
           latest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
             --jq 'first(.[] | .tagName | select(startswith("daily-"))) // ""')
