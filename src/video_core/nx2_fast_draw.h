@@ -162,6 +162,12 @@ struct Delta {
     std::array<DAddr, MaxWrites> device_end{};
     u32 num_device_writes{};
 
+    void Clear() noexcept {
+        binds = {};
+        num_writes = 0;
+        num_device_writes = 0;
+    }
+
     [[nodiscard]] bool Empty() const {
         return num_writes == 0 && (binds[0] | binds[1] | binds[2] | binds[3] | binds[4]) == 0;
     }

@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/cityhash.h"
+#include "common/fast_copy.h"
 #include "video_core/nx2_resource_trace.h"
 #include <algorithm>
 #include <map>
@@ -666,7 +667,10 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
                                                      bool generated) {
     namespace FastDraw = VideoCommon::Nx2FastDraw;
     const ReusableDraw draw = std::exchange(reusable_draw, ReusableDraw{});
-    const FastDraw::Delta delta = std::exchange(FastDraw::g_delta, FastDraw::Delta{});
+    const FastDraw::Delta& delta = FastDraw::g_delta;
+    SCOPE_EXIT {
+        FastDraw::g_delta.Clear();
+    };
     const auto full = [&](FullDraw reason) -> GraphicsPipeline* {
         ++fast_draw_stats.full[static_cast<size_t>(reason)];
         return nullptr;
@@ -2015,7 +2019,7 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
         if (!generated_indices.empty()) {
             const size_t size = generated_indices.size() * sizeof(u32);
             const auto staging = staging_pool.Request(size, MemoryUsage::Upload);
-            std::memcpy(staging.mapped_span.data(), generated_indices.data(), size);
+            Common::CopyBytes(staging.mapped_span.data(), generated_indices.data(), size);
             buffer_cache_runtime.BindGeneratedIndexBuffer(staging);
         }
         scheduler.Record([this, draw_params](vk::CommandBuffer cmdbuf) {
@@ -2132,7 +2136,7 @@ void RasterizerVulkan::DrawIndirectWithGeneratedIndices() {
         const auto upload = [this]<typename T>(const std::vector<T>& data) {
             const size_t size = data.size() * sizeof(T);
             const auto staging = staging_pool.Request(size, MemoryUsage::Upload);
-            std::memcpy(staging.mapped_span.data(), data.data(), size);
+            Common::CopyBytes(staging.mapped_span.data(), data.data(), size);
             return staging;
         };
         buffer_cache_runtime.BindGeneratedIndexBuffer(upload(indices));

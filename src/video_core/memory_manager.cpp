@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/alignment.h"
+#include "common/fast_copy.h"
 #include "common/assert.h"
 #include "common/logging.h"
 #include "common/switches.h"
@@ -614,12 +615,12 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
                                   [[maybe_unused]] VideoCommon::CacheType which,
                                   bool unsafe) const {
     if (!IsWithinGPUAddressRange(gpu_src_addr) || size > address_space_size - gpu_src_addr) {
-        std::memset(dest_buffer, 0, size);
+        Common::ClearBytes(dest_buffer, size);
         return;
     }
     auto set_to_zero = [&]([[maybe_unused]] std::size_t page_index,
                            [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
-        std::memset(dest_buffer, 0, copy_amount);
+        Common::ClearBytes(dest_buffer, copy_amount);
         dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;
     };
     auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
@@ -628,9 +629,9 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
             rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
         }
         if (const u8* physical = memory.GetPointer<u8>(dev_addr_base)) [[likely]] {
-            std::memcpy(dest_buffer, physical, copy_amount);
+            Common::CopyBytes(dest_buffer, physical, copy_amount);
         } else {
-            std::memset(dest_buffer, 0, copy_amount);
+            Common::ClearBytes(dest_buffer, copy_amount);
         }
         dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;
     };
@@ -643,7 +644,7 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
         u8* const physical =
             IsBigPageContinuous(page_index) ? memory.GetPointer<u8>(dev_addr_base) : nullptr;
         if (physical != nullptr) [[likely]] {
-            std::memcpy(dest_buffer, physical, copy_amount);
+            Common::CopyBytes(dest_buffer, physical, copy_amount);
         } else {
             memory.ReadBlockUnsafe(dev_addr_base, dest_buffer, copy_amount);
         }
@@ -667,7 +668,7 @@ void MemoryManager::ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer,
     constexpr std::size_t SmallPage = 0x1000;
     if (size <= SmallPage && (gpu_src_addr & (SmallPage - 1)) + size <= SmallPage) {
         if (const u8* const pointer = GetPointer(gpu_src_addr)) {
-            std::memcpy(dest_buffer, pointer, size);
+            Common::CopyBytes(dest_buffer, pointer, size);
             return;
         }
     }
@@ -709,7 +710,7 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
             rasterizer->PrepareRegionWrite(dev_addr_base, copy_amount, which);
         }
         if (u8* physical = memory.GetPointer<u8>(dev_addr_base)) [[likely]] {
-            std::memcpy(physical, src_buffer, copy_amount);
+            Common::CopyBytes(physical, src_buffer, copy_amount);
         }
         finish_copy(dev_addr_base, copy_amount);
     };
@@ -722,7 +723,7 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
         u8* const physical =
             IsBigPageContinuous(page_index) ? memory.GetPointer<u8>(dev_addr_base) : nullptr;
         if (physical != nullptr) [[likely]] {
-            std::memcpy(physical, src_buffer, copy_amount);
+            Common::CopyBytes(physical, src_buffer, copy_amount);
         } else {
             memory.WriteBlockUnsafe(dev_addr_base, src_buffer, copy_amount);
         }
@@ -748,7 +749,7 @@ void MemoryManager::WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buf
         (gpu_dest_addr + size <= Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) ||
          gpu_dest_addr >= Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed))) {
         if (u8* const pointer = GetPointer(gpu_dest_addr)) {
-            std::memcpy(pointer, src_buffer, size);
+            Common::CopyBytes(pointer, src_buffer, size);
             return;
         }
     }

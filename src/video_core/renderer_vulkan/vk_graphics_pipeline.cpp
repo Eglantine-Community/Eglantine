@@ -26,6 +26,7 @@
 #include "common/bit_field.h"
 #include "common/cityhash.h"
 #include "common/logging.h"
+#include "common/fast_copy.h"
 #include "common/scope_exit.h"
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -2350,8 +2351,8 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                     last_descriptor_payload.resize(num_descriptor_entries);
                 }
                 if (num_descriptor_entries != 0) {
-                    std::memcpy(last_descriptor_payload.data(), entries,
-                                num_descriptor_entries * sizeof(DescriptorUpdateEntry));
+                    Common::CopyBytes(last_descriptor_payload.data(), entries,
+                                   num_descriptor_entries * sizeof(DescriptorUpdateEntry));
                 }
             } else {
                 last_descriptor_payload.assign(entries, entries + num_descriptor_entries);

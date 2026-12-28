@@ -21,6 +21,7 @@
 #include <vector>
 #include <fmt/ranges.h>
 
+#include "common/fast_copy.h"
 #include "common/range_sets.inc"
 #include "common/switches.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
@@ -1311,8 +1312,8 @@ void BufferCache<P>::BindHostIndexBuffer() {
         auto upload_staging = runtime.UploadStagingBuffer(size);
         std::array<BufferCopy, 1> copies{
             {BufferCopy{.src_offset = upload_staging.offset, .dst_offset = 0, .size = size}}};
-        std::memcpy(upload_staging.mapped_span.data(),
-                    draw_state.inline_index_draw_indexes.data(), size);
+        Common::CopyBytes(upload_staging.mapped_span.data(),
+                          draw_state.inline_index_draw_indexes.data(), size);
         runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true);
     }
     buffer.MarkUsage(offset, size);
@@ -1549,8 +1550,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         const u32 size = (*channel_state->uniform_buffer_sizes)[stage][index];
         const u32 copied = (std::min)(size, static_cast<u32>(sizeof(words)));
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-        std::memset(span.data(), 0, span.size());
-        std::memcpy(span.data(), words.data(), copied);
+        Common::ClearBytes(span.data(), span.size());
+        Common::CopyBytes(span.data(), words.data(), copied);
         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
         return;
@@ -3396,7 +3397,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
         .size = copy_size,
     }};
     u8* const src_pointer = upload_staging.mapped_span.data();
-    std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
+    Common::CopyBytes(src_pointer, inlined_buffer.data(), copy_size);
     const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
     runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
 }

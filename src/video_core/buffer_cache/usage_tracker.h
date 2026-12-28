@@ -19,6 +19,7 @@
 
 #include "common/alignment.h"
 #include "common/common_types.h"
+#include "common/fast_copy.h"
 #include "common/logging.h"
 #include "video_core/nx2_perf.h"
 
@@ -45,7 +46,8 @@ public:
         static constexpr bool reset_range = true;
         if (reset_range) {
             if (touched_begin < touched_end) {
-                std::fill(pages.begin() + touched_begin, pages.begin() + touched_end, 0ULL);
+                Common::ClearBytes(pages.data() + touched_begin,
+                               (touched_end - touched_begin) * sizeof(u64));
             }
         } else {
             std::ranges::fill(pages, 0ULL);
@@ -166,7 +168,8 @@ private:
             return;
         }
         if (!Nx2Perf::On(Nx2Perf::Opt::UsageTracker) || end < full_begin || begin > full_end) {
-            std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
+            Common::FillBytes(pages.data() + begin, 0xFF,
+                              (end - begin) * sizeof(u64));
             if (Nx2Perf::On(Nx2Perf::Opt::UsageTracker) && end - begin > full_end - full_begin) {
                 full_begin = begin;
                 full_end = end;
@@ -183,13 +186,16 @@ private:
                 LOG_ERROR(HW_GPU, "Nx2Perf draw-binds: usage pages {}..{} not all tracked",
                           check_begin, check_end);
             }
-            std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
+            Common::FillBytes(pages.data() + begin, 0xFF,
+                              (end - begin) * sizeof(u64));
         } else {
             if (begin < full_begin) {
-                std::fill(pages.begin() + begin, pages.begin() + full_begin, ~u64{0});
+                Common::FillBytes(pages.data() + begin, 0xFF,
+                              (full_begin - begin) * sizeof(u64));
             }
             if (end > full_end) {
-                std::fill(pages.begin() + full_end, pages.begin() + end, ~u64{0});
+                Common::FillBytes(pages.data() + full_end, 0xFF,
+                              (end - full_end) * sizeof(u64));
             }
         }
         full_begin = (std::min)(begin, full_begin);

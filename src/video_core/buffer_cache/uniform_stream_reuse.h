@@ -15,6 +15,7 @@
 #include <type_traits>
 
 #include "common/common_types.h"
+#include "common/fast_copy.h"
 #include "common/switches.h"
 #include "video_core/buffer_cache/buffer_bytes_equal.h"
 #include "video_core/nx2_draw_stats.h"
@@ -118,7 +119,7 @@ template <class Runtime, class DeviceMemory>
         --slot.cooldown;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
         if (const u8* data = direct_source()) {
-            std::memcpy(span.data(), data, size);
+            Common::CopyBytes(span.data(), data, size);
         } else {
             device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
         }
@@ -153,7 +154,7 @@ template <class Runtime, class DeviceMemory>
         slot.cooldown = 32;
         slot.size = 0;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-        std::memcpy(span.data(), source, size);
+        Common::CopyBytes(span.data(), source, size);
         return true;
     }
     if (same_bytes) {
@@ -161,15 +162,15 @@ template <class Runtime, class DeviceMemory>
     }
     if (direct && !same_bytes) {
         slot.size = size;
-        std::memcpy(slot.bytes.data(), source, size);
+        Common::CopyBytes(slot.bytes.data(), source, size);
     }
     const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-    std::memcpy(span.data(), direct ? slot.bytes.data() : scratch, size);
+    Common::CopyBytes(span.data(), direct ? slot.bytes.data() : scratch, size);
     slot.ref = runtime.LastStreamUniformRef();
     slot.tick = runtime.CurrentTick();
     if (!direct && !same_bytes) {
         slot.size = size;
-        std::memcpy(slot.bytes.data(), scratch, size);
+        Common::CopyBytes(slot.bytes.data(), scratch, size);
     }
     return true;
 }
@@ -188,18 +189,18 @@ template <class Runtime, class DeviceMemory>
     device_memory.ReadBlockUnsafe(device_addr, scratch, size);
 
     const bool same_bytes =
-        slot.size == size && std::memcmp(slot.bytes.data(), scratch, size) == 0;
+        slot.size == size && BufferBytesEqual(slot.bytes.data(), scratch, size);
     if (same_bytes && slot.tick == runtime.CurrentTick()) {
         runtime.RebindStreamUniform(slot.ref, size);
         return true;
     }
     const std::span<u8> span = runtime.BindMappedUniformBuffer(0, binding_index, size);
-    std::memcpy(span.data(), scratch, size);
+    Common::CopyBytes(span.data(), scratch, size);
     slot.ref = runtime.LastStreamUniformRef();
     slot.tick = runtime.CurrentTick();
     if (!same_bytes) {
         slot.size = size;
-        std::memcpy(slot.bytes.data(), scratch, size);
+        Common::CopyBytes(slot.bytes.data(), scratch, size);
     }
     return true;
 }
