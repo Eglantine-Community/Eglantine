@@ -116,6 +116,7 @@ add_executable(tests
     core/savestate_svci_command.cpp
     core/firmware_manager.cpp
     core/capture_album.cpp
+    core/late_frame_watch.cpp
     core/launch_params.cpp
     core/music_extract.cpp
     core/nup_zstd_read.cpp

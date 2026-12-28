@@ -30,6 +30,8 @@ add_library(core STATIC
     cpu_manager.h
     det_mode.cpp
     det_mode.h
+    late_frame_watch.cpp
+    late_frame_watch.h
     launch_params.cpp
     launch_params.h
     savestate/core_timing_state.cpp

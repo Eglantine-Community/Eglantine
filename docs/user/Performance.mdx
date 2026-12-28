@@ -167,6 +167,11 @@ emulated CPU core had no thread to run, and `guest_present_cpu` gives the CPU ti
 that presents. A slow frame with little idle time on a core was held up by game code or by
 emulation on that core. A slow frame with mostly idle cores was waiting for something else.
 
+When no frame arrives for 100 ms, the log also gets a `[frame] no present for` line. It samples the
+emulated cores every 50 ms until the next frame, at most 20 times, and gives for each core the CPU
+time of its host thread and the game threads it ran, with the system call each one was in. A core
+that ran a game thread with little CPU time was blocked in the emulator or paused by the system.
+
 `jit_compile` is the time spent translating game code when a core first needs it, and `jit_wait` is
 the time the other cores stood still for it, added up over the cores. `file_read` is the time game
 file reads took. `vram_alloc` and `vram_free` are the driver calls that allocate and free video
