@@ -709,13 +709,13 @@ private:
         StartWorker(spill, std::make_shared<ExtentReader>(backing, extent_offset));
     }
 
-    void StartWorker(NupSpillFile& spill, std::shared_ptr<ExtentReader> source) const {
+    void StartWorker(NupSpillFile& spill, std::shared_ptr<ExtentReader> reader) const {
         auto owner = std::make_shared<const NupVfsFile>(backing, extent_offset, extent_size,
                                                         uncompressed_size, name, sha256,
                                                         WorkerCache(), cache_index);
         spill.worker = std::jthread{
-            [owner = std::move(owner), source = std::move(source), &spill](std::stop_token stop) {
-                owner->RunWorker(*source, spill, stop);
+            [owner = std::move(owner), reader = std::move(reader), &spill](std::stop_token stop) {
+                owner->RunWorker(*reader, spill, stop);
             }};
     }
 
@@ -1083,8 +1083,8 @@ void NupContainer::CancelReads() {
         for (const auto& [index, spill] : cache->spills) {
             spills.push_back(spill);
         }
-        for (const auto& [index, file] : cache->loading) {
-            file->worker.request_stop();
+        for (const auto& [index, spill_file] : cache->loading) {
+            spill_file->worker.request_stop();
         }
     }
     for (const auto& spill : spills) {

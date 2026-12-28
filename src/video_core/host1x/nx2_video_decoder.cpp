@@ -589,11 +589,11 @@ struct Nx2VideoDecoder::Impl {
         return backend.open(*context, *decoder, on_gpu);
     }
 
-    std::unique_ptr<FFmpeg::DecoderContext> OpenCpu(u32 frame_threads) const {
+    std::unique_ptr<FFmpeg::DecoderContext> OpenCpu(u32 threads) const {
         auto cpu = std::make_unique<FFmpeg::DecoderContext>(*decoder);
-        if (frame_threads > 1 && decoder->GetCodec()->id == AV_CODEC_ID_H264) {
+        if (threads > 1 && decoder->GetCodec()->id == AV_CODEC_ID_H264) {
             cpu->GetCodecContext()->thread_type = FF_THREAD_FRAME;
-            cpu->GetCodecContext()->thread_count = static_cast<int>(frame_threads);
+            cpu->GetCodecContext()->thread_count = static_cast<int>(threads);
         }
         if (!backend.open(*cpu, *decoder, false)) {
             return {};
