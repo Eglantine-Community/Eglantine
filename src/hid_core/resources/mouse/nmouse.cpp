@@ -161,9 +161,11 @@ bool Nmouse::SetJcmsStarted(u32 handle, bool started) {
         return false;
     }
     const std::size_t idx = static_cast<std::size_t>(npad) * 2u + static_cast<std::size_t>(hand);
+    if (jcms_started[idx] != started) {
+        LOG_INFO(Service_HID, "Jcms sensor {}: handle={:#x} npad={} hand={}",
+                 started ? "started" : "stopped", handle, npad, hand);
+    }
     jcms_started[idx] = started;
-    LOG_INFO(Service_HID, "Jcms sensor {}: handle={:#x} npad={} hand={}",
-             started ? "started" : "stopped", handle, npad, hand);
     return true;
 }
 
