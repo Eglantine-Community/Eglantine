@@ -37,6 +37,7 @@ void Nmouse::Initialize(Common::ProcessAddress t_mem, u64 size, Kernel::KProcess
     }
     transfer_memory = t_mem;
     owner = process;
+    owner_id = process->GetProcessId();
     range_width = width > 0 ? width : 1920;
     range_height = height > 0 ? height : 1080;
     show_cursor = true;
@@ -54,6 +55,20 @@ void Nmouse::Initialize(Common::ProcessAddress t_mem, u64 size, Kernel::KProcess
 
 void Nmouse::Finalize() {
     std::scoped_lock lock{mutex};
+    ClearOwner();
+}
+
+void Nmouse::ReleaseProcess(u64 process_id) {
+    std::scoped_lock lock{mutex};
+    if (owner != nullptr && owner_id == process_id) {
+        ClearOwner();
+    }
+    if (jcms_owner != nullptr && jcms_owner_id == process_id) {
+        ClearJcmsOwner();
+    }
+}
+
+void Nmouse::ClearOwner() {
     transfer_memory = {};
     owner = nullptr;
     hid_core.SetNmouseInUse(false);
@@ -128,6 +143,7 @@ void Nmouse::InitializeJcms(Common::ProcessAddress t_mem, u64 size, Kernel::KPro
     jcms_transfer_memory = t_mem;
     jcms_transfer_memory_size = size;
     jcms_owner = process;
+    jcms_owner_id = process->GetProcessId();
     jcms_started = {};
     jcms_lifos = {};
     auto& memory = jcms_owner->GetMemory();
@@ -144,6 +160,10 @@ void Nmouse::InitializeJcms(Common::ProcessAddress t_mem, u64 size, Kernel::KPro
 
 void Nmouse::FinalizeJcms() {
     std::scoped_lock lock{mutex};
+    ClearJcmsOwner();
+}
+
+void Nmouse::ClearJcmsOwner() {
     jcms_transfer_memory = {};
     jcms_transfer_memory_size = 0;
     jcms_owner = nullptr;
@@ -192,6 +212,12 @@ void Nmouse::WriteLayout() {
 
 void Nmouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     std::scoped_lock lock{mutex};
+    if (owner != nullptr && owner->IsTerminated()) {
+        ClearOwner();
+    }
+    if (jcms_owner != nullptr && jcms_owner->IsTerminated()) {
+        ClearJcmsOwner();
+    }
     if (owner == nullptr && jcms_owner == nullptr) {
         return;
     }

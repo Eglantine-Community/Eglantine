@@ -46,6 +46,8 @@ public:
     void FinalizeJcms();
     bool SetJcmsStarted(u32 handle, bool started);
 
+    void ReleaseProcess(u64 process_id);
+
     static constexpr u32 TypeMerged = 1u << 0;
     static constexpr u32 TypeJoyLeftJcms = 1u << 1;
     static constexpr u32 TypeJoyRightJcms = 1u << 2;
@@ -142,10 +144,13 @@ private:
     }};
 
     void WriteLayout();
+    void ClearOwner();
+    void ClearJcmsOwner();
 
     std::mutex mutex;
     Common::ProcessAddress transfer_memory{};
     Kernel::KProcess* owner{};
+    u64 owner_id{};
     s32 range_width{1920};
     s32 range_height{1080};
     bool show_cursor{true};
@@ -160,6 +165,7 @@ private:
     Common::ProcessAddress jcms_transfer_memory{};
     u64 jcms_transfer_memory_size{0};
     Kernel::KProcess* jcms_owner{};
+    u64 jcms_owner_id{};
     std::array<bool, JcmsMaxDevices> jcms_started{};
     std::array<JcmsLifo, JcmsMaxDevices> jcms_lifos{};
 
