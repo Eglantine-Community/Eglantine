@@ -137,7 +137,7 @@ Rectangle {
     function guideFor(id) {
         const model = catalog.models[id] ?? catalog.models.pro;
         const sw2 = model.family === "switch2";
-        const g = { family: model.family, title: "", caption: "", steps: [], tip: "", hold: "", sync: [], leds: [], float: false };
+        const g = { family: model.family, title: "", caption: "", steps: [], tip: "", sync: [], leds: [], float: false };
         if (model.family === "legacy") {
             g.title = qsTr("Connect your %1").arg(model.label);
             g.caption = qsTr("Legacy layout handled by the classic controller driver");
@@ -164,7 +164,6 @@ Rectangle {
         if (sw2 && id === "nso_gc") {
             g.title = qsTr("Pair the NSO GameCube Controller");
             g.caption = qsTr("SYNC button pulses · player LED lights up");
-            g.hold = qsTr("Hold the SYNC button for at least 1 second — or plug it in over USB");
             g.steps = [
                 { title: qsTr("Wireless NSO controller"), detail: qsTr("Press and hold SYNC for at least one second. The player LED stays lit once it is paired.") },
                 { title: qsTr("USB-C pairing"), detail: qsTr("Or connect the controller to this PC with its USB-C cable and press any button to power it on.") },
@@ -191,7 +190,6 @@ Rectangle {
         if (sw2 && id === "jc2pair") {
             g.title = qsTr("Pair both Joy-Con 2 controllers");
             g.caption = qsTr("SYNC buttons pulse · LEDs blink on each Joy-Con 2");
-            g.hold = qsTr("Hold SYNC on each Joy-Con 2 for at least 1 second");
             g.steps = [
                 { title: qsTr("Put both Joy-Con 2 in pairing mode"), detail: qsTr("Press and hold SYNC on the side rail of each Joy-Con 2 for at least one second — the LEDs start blinking. The − button marks the left and + marks the right.") },
                 { title: qsTr("Keep them together as a pair"), detail: qsTr("Press L + R (or ZL + ZR) together on the two Joy-Cons for a two-handed grip, or hold SL + SR on each for sideways play.") },
@@ -221,7 +219,6 @@ Rectangle {
             const railX = left ? 155 : -155;
             g.title = sw2 ? qsTr("Pair your Joy-Con 2 (%1)").arg(left ? "L" : "R") : qsTr("Pair your %1 Joycon").arg(side);
             g.caption = qsTr("Sync button on the rail pulses · LEDs blink in turn");
-            g.hold = sw2 ? qsTr("Hold the SYNC button on the rail for at least 1 second") : "";
             g.steps = [
                 { title: qsTr("Press the Sync button on the rail"), detail: qsTr("It's the small round button between SL and SR. The player LEDs blink while it waits to pair.") },
                 { title: qsTr("Hold it sideways and press SL + SR"), detail: qsTr("Turn the Joy-Con so the stick sits under your %1 thumb, then squeeze the rail buttons with your other hand.").arg(side) },
@@ -236,7 +233,6 @@ Rectangle {
         if (sw2) {
             g.title = qsTr("Put Pro Controller 2 in pairing mode");
             g.caption = qsTr("SYNC button pulses · player LEDs blink in turn");
-            g.hold = qsTr("Hold the SYNC button for at least 1 second");
             g.steps = [
                 { title: qsTr("Press and hold the SYNC button"), detail: qsTr("It sits on the top edge next to the USB-C port. Hold it for at least one second — the player LEDs light up in turn, then release.") },
                 { title: qsTr("Or pair over USB-C"), detail: qsTr("Plug the controller into this PC with a USB-C data cable and press any button (such as A) to power it on and pair it.") },
@@ -1039,24 +1035,6 @@ Rectangle {
                                             wrapMode: Text.WordWrap
                                         }
                                     }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                implicitHeight: holdText.implicitHeight + 12
-                                radius: 6
-                                color: Qt.rgba(1, 0.56, 0.67, 0.06)
-                                border.width: 1
-                                border.color: Qt.rgba(1, 0.56, 0.67, 0.4)
-                                Text {
-                                    id: holdText
-                                    anchors.fill: parent
-                                    anchors.margins: 6
-                                    text: qsTr("%1. The scanner is already running — watch the radar on the left.").arg(root.guide.hold)
-                                    color: theme.text
-                                    font.pixelSize: Math.max(9, theme.fontSize - 2)
-                                    wrapMode: Text.WordWrap
                                 }
                             }
 
