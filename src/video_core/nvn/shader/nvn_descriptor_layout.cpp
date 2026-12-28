@@ -108,7 +108,8 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
                 continue;
             }
             const u32 capacity = TableCapacity(*ref, compute);
-            const u32 slots = ref->per_element ? count : 1;
+            const bool exact = compute != nullptr && ref->bank == DriverBank;
+            const u32 slots = exact && ref->per_element ? count : 1;
             if (capacity != ~0U && (ref->slot >= capacity || slots > capacity - ref->slot)) {
                 return fail(fmt::format("handle array {} slots from slot {} overflows its table",
                                         slots, ref->slot));

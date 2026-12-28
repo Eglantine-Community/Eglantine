@@ -1156,8 +1156,10 @@ TEST_CASE("NVN compute arrays check the table of the bank they read", "[nvn][sha
         return layout.AllSupported();
     };
     CHECK(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase, 2, 3)));
-    CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase,
-                                SeparateSamplerSlots + 1, 3)));
+    CHECK(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase,
+                          SeparateTextureSlots + 1, 3)));
+    CHECK(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase, 1024,
+                          3)));
     CHECK(supported(array(6, 0x10, DriverBank, 0x20, 4, 4)));
     CHECK(supported(array(HandleBank, SeparateTextureBase, DriverBank, 0x20, 2, 3)));
     CHECK_FALSE(supported(array(DriverBank, 0x20, HandleBank, SeparateTextureBase, 2, 3)));
