@@ -935,7 +935,7 @@ struct LinuxBleTransport::Impl {
             connect_error = connect_result == 0 ? 0 : errno;
             if (connect_result != 0 && errno == EINPROGRESS) {
                 pollfd pfd{candidate, POLLOUT, 0};
-                const int poll_result = ::poll(&pfd, 1, 3000);
+                const int poll_result = ::poll(&pfd, 1, 10000);
                 if (poll_result > 0) {
                     int socket_error = 0;
                     socklen_t error_length = sizeof(socket_error);
