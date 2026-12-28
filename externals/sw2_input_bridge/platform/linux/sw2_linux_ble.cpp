@@ -200,7 +200,7 @@ bool WaitForCommandResponse(int fd, uint16_t resp_handle, uint8_t expected_cmd, 
 }
 
 bool SendCommandWait(int fd, uint16_t handle, uint16_t resp_handle, uint8_t cmd, uint8_t sub,
-                     const uint8_t* data, size_t len, int timeout_ms = 2000) noexcept {
+                     const uint8_t* data, size_t len, int timeout_ms = 1200) noexcept {
     if (!SendCommand(fd, handle, cmd, sub, data, len)) {
         return false;
     }
@@ -887,6 +887,7 @@ struct LinuxBleTransport::Impl {
             return;
         }
         int fd = -1;
+        int connect_error = 0;
         const std::array<uint8_t, 2> dst_types{
             dev.is_random ? kBdAddrLeRandom : kBdAddrLePublic,
             dev.is_random ? kBdAddrLePublic : kBdAddrLeRandom,
@@ -919,9 +920,10 @@ struct LinuxBleTransport::Impl {
             }
             int connect_result =
                 ::connect(candidate, reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+            connect_error = connect_result == 0 ? 0 : errno;
             if (connect_result != 0 && errno == EINPROGRESS) {
                 pollfd pfd{candidate, POLLOUT, 0};
-                const int poll_result = ::poll(&pfd, 1, 800);
+                const int poll_result = ::poll(&pfd, 1, 3000);
                 if (poll_result > 0) {
                     int socket_error = 0;
                     socklen_t error_length = sizeof(socket_error);
@@ -929,7 +931,12 @@ struct LinuxBleTransport::Impl {
                                      &error_length) == 0 &&
                         socket_error == 0) {
                         connect_result = 0;
+                        connect_error = 0;
+                    } else {
+                        connect_error = socket_error != 0 ? socket_error : errno;
                     }
+                } else {
+                    connect_error = poll_result == 0 ? ETIMEDOUT : errno;
                 }
             }
             if (connect_result != 0) {
@@ -943,7 +950,9 @@ struct LinuxBleTransport::Impl {
             break;
         }
         if (fd < 0) {
-            sw2_bridge_log(SW2_LOG_LEVEL_WARNING, "[SW2 BLE] L2CAP connect failed for %s", dev.mac.c_str());
+            sw2_bridge_log(SW2_LOG_LEVEL_WARNING,
+                           "[SW2 BLE] L2CAP connect failed for %s (errno=%d)", dev.mac.c_str(),
+                           connect_error);
             return;
         }
 
@@ -1092,7 +1101,7 @@ struct LinuxBleTransport::Impl {
                        {0x12u, static_cast<uint8_t>(input_char->cccd_handle & 0xFF),
                         static_cast<uint8_t>((input_char->cccd_handle >> 8) & 0xFF), cccd_on[0],
                         cccd_on[1]},
-                       1000);
+                       3000);
         if (input_cccd_response.empty() || input_cccd_response[0] != 0x13u) {
             sw2_bridge_log(SW2_LOG_LEVEL_WARNING,
                            "[SW2 BLE] %s input notification setup failed (response=%s init_ok=%d)",
