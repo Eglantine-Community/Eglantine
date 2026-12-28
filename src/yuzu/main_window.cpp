@@ -67,14 +67,14 @@
 #include "yuzu/user_data_migration.h"
 #include <QScopedValueRollback>
 #include <QStyleHints>
-#ifdef YUZU_ENABLE_MCP
-#include <atomic>
-#include <thread>
-#include <utility>
 #ifdef Q_OS_LINUX
 #include <QDBusReply>
 #include <QDBusVariant>
 #endif
+#ifdef YUZU_ENABLE_MCP
+#include <atomic>
+#include <thread>
+#include <utility>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QGuiApplication>
