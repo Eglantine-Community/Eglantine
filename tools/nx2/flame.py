@@ -12,6 +12,7 @@ report table, summary.json and a self-contained flame.html.
 import argparse
 from collections import Counter, defaultdict, namedtuple
 import datetime
+import functools
 import importlib.util
 import json
 import math
@@ -69,10 +70,12 @@ WAIT_FUNCTIONS = (
     ("src/core/hle/kernel/k_spin_lock.cpp", "KSpinLock::Lock"),
     ("src/common/helper_team.cpp", "SpinPause"),
     ("src/common/progress_counter.h", "CpuRelax"),
+    ("src/common/progress_counter.h", "WaitFor"),
     ("src/common/thread.cpp", "WaitForFlag"),
     ("src/common/thread.cpp", "Event::SpinFor"),
     ("src/video_core/gpu_split.cpp", "Pause"),
     ("src/video_core/gpu_split.cpp", "GpuSplit::Backoff"),
+    ("src/video_core/renderer_vulkan/nvn/nvn_context.cpp", "Context::SetGuestMemory"),
     ("src/common/spin_recursive_mutex.h", "LockContended"),
     ("src/dynarmic/src/dynarmic/common/spin_lock_x64.cpp", "SpinLock::Lock"),
     ("src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp", "SpinLock::Lock"),
@@ -82,6 +85,29 @@ WAIT_FUNCTIONS = (
 PERF_MAP_RE = re.compile(r"(^|/)perf-\d+\.map$")
 THREAD_NUMBER_RE = re.compile(r"^(.*?)[\s_.:-]+\d+$")
 BLOCK_COUNT = 10
+FUNCTION_CAP = 2000
+FUNCTION_RELATIONS = 5
+FUNCTION_THREAD_LIMIT = 5
+FUNCTION_COMPARE_MIN_PCT = 0.05
+UNCERTAIN_REL_ERROR = 0.20
+UNCERTAIN_MIN_SAMPLES = 25
+USELESS_NAMES = {
+    "operator()", "operator", "__invoke", "__invoke_impl", "_M_invoke", "_M_run",
+    "Unlock", "Lock", "lock", "unlock", "finish", "Call64", "~Scope", "Scope",
+    "trampoline", "wait", "invoke",
+}
+PLUMBING_FRAGMENTS = (
+    "std::__invoke", "std::thread", "std::_Function_handler", "std::_Bind",
+    "std::_Mem_fn", "std::_Mu", "__invoke_impl", "std::__invoke_impl",
+    "std::__detail::__variant", "__do_visit", "std::__variant", "_M_invoke", "_M_run",
+    "std::function", "std::_Any_data", "",
+)
+PLUMBING_FRAGMENTS = tuple(item for item in PLUMBING_FRAGMENTS if item)
+PLUMBING_FILES = {
+    "std_thread.h", "invoke.h", "variant", "std_function.h", "functional",
+    "__functional_base", "std_mutex.h", "unique_lock.h", "mutex", "condition_variable",
+    "shared_mutex", "atomic_base.h",
+}
 
 _MODULES_HELPER = None
 _LAB_CTL_HELPER = None
@@ -89,7 +115,9 @@ _LAB_CTL_HELPER = None
 PerfFrame = namedtuple("PerfFrame", "ip sym symoff dso dsoff")
 RawSample = namedtuple("RawSample", "comm tid time period frames")
 ParsedScript = namedtuple("ParsedScript", "samples lost guest_ranges")
-Frame = namedtuple("Frame", "function module file", defaults=(None,))
+Frame = namedtuple(
+    "Frame", "function module file line dso start_line start_file key_line",
+    defaults=(None, None, None, None, None, None))
 Sample = namedtuple("Sample", "comm tid weight frames time", defaults=(None,))
 Analysis = namedtuple("Analysis", "summary samples meta warnings")
 
@@ -916,13 +944,34 @@ def find_symbolizer():
     raise FlameError("llvm-symbolizer not found; install LLVM or add llvm-symbolizer to PATH")
 
 
-def symbolize_addresses(binary, addresses, symbolizer=None):
-    if not addresses:
-        return {}
-    tool = symbolizer or find_symbolizer()
-    command = [
-        tool, f"--obj={binary}", "--inlines", "--demangle", "--output-style=JSON",
-    ]
+def same_source_file(first, second):
+    def normalize(value):
+        return posixpath.normpath(str(value or "").replace("\\", "/").strip())
+    left = normalize(first)
+    right = normalize(second)
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    if not left.startswith("/") and right.endswith("/" + left):
+        return True
+    if not right.startswith("/") and left.endswith("/" + right):
+        return True
+    return False
+
+
+def positive_line(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def run_symbolizer_query(tool, binary, addresses, inlines):
+    command = [tool, f"--obj={binary}", "--demangle", "--output-style=JSON"]
+    if inlines:
+        command.append("--inlines")
     text = "\n".join(hex(address) for address in addresses) + "\n"
     try:
         completed = subprocess.run(
@@ -932,15 +981,23 @@ def symbolize_addresses(binary, addresses, symbolizer=None):
     if completed.returncode != 0 and not completed.stdout.strip():
         raise FlameError(
             f"llvm-symbolizer failed on {binary}: {completed.stderr.strip()}")
-    result = {}
-    lines = [line for line in completed.stdout.splitlines() if line.strip()]
     parsed = []
-    for line in lines:
+    for line in completed.stdout.splitlines():
+        if not line.strip():
+            continue
         try:
-            payload = json.loads(line)
+            parsed.append(json.loads(line))
         except ValueError:
             continue
-        parsed.append(payload)
+    return parsed
+
+
+def symbolize_addresses(binary, addresses, symbolizer=None):
+    if not addresses:
+        return {}
+    tool = symbolizer or find_symbolizer()
+    parsed = run_symbolizer_query(tool, binary, addresses, True)
+    raw_by_address = {}
     for index, address in enumerate(addresses):
         payload = parsed[index] if index < len(parsed) else None
         if payload is None:
@@ -951,20 +1008,83 @@ def symbolize_addresses(binary, addresses, symbolizer=None):
                         break
                 except (TypeError, ValueError):
                     continue
-        if payload is None:
-            result[address] = []
-            continue
-        frames = []
-        for item in payload.get("Symbol") or []:
-            function = str(item.get("FunctionName") or "").strip()
-            filename = str(item.get("FileName") or "").strip()
-            if function in ("?", "??"):
-                function = ""
-            if filename in ("?", "??"):
-                filename = ""
-            if not function and not filename:
+        items = []
+        if payload is not None:
+            for item in payload.get("Symbol") or []:
+                function = str(item.get("FunctionName") or "").strip()
+                filename = str(item.get("FileName") or "").strip()
+                line = positive_line(item.get("Line"))
+                start_line = positive_line(item.get("StartLine"))
+                start_file = str(item.get("StartFileName") or "").strip()
+                if function in ("?", "??"):
+                    function = ""
+                if filename in ("?", "??"):
+                    filename = ""
+                if start_file in ("?", "??"):
+                    start_file = ""
+                start_address_text = str(item.get("StartAddress") or "").strip()
+                start_address = None
+                if start_address_text:
+                    try:
+                        start_address = int(start_address_text, 16)
+                    except ValueError:
+                        start_address = None
+                if not function and not filename:
+                    continue
+                items.append({
+                    "function": function,
+                    "file": filename,
+                    "line": line,
+                    "start_line": start_line,
+                    "start_file": start_file,
+                    "start_address": start_address,
+                })
+        raw_by_address[address] = items
+    start_addresses = set()
+    for items in raw_by_address.values():
+        for item in items:
+            if item["start_line"] is None and item["start_address"] is not None:
+                start_addresses.add(item["start_address"])
+    start_lines = {}
+    if start_addresses:
+        for payload in run_symbolizer_query(tool, binary, sorted(start_addresses), False):
+            try:
+                address = int(payload.get("Address", "0"), 16)
+            except (TypeError, ValueError):
                 continue
-            frames.append((function, filename))
+            for item in payload.get("Symbol") or []:
+                line = positive_line(item.get("Line"))
+                if line:
+                    start_lines[address] = line
+                    break
+    result = {}
+    lambda_pattern = re.compile(r"lambda at (.*):(\d+):(\d+)")
+    for address, items in raw_by_address.items():
+        tokens = []
+        for item in items:
+            for match in lambda_pattern.finditer(item["function"]):
+                tokens.append((match.group(1), int(match.group(2))))
+        frames = []
+        for item in items:
+            start_line = item["start_line"]
+            start_file = item["start_file"]
+            if start_line is None and item["start_address"] is not None:
+                resolved = start_lines.get(item["start_address"])
+                if resolved is not None:
+                    start_line = resolved
+                    start_file = start_file or item["file"]
+            if start_line is None and is_ambiguous_function_name(item["function"]):
+                candidates = [
+                    (path, line) for path, line in tokens
+                    if same_source_file(path, item["file"])
+                    and (item["line"] is None or line <= item["line"])
+                ]
+                if candidates:
+                    path, line = max(candidates, key=lambda pair: (pair[1], pair[0]))
+                    start_line = line
+                    start_file = start_file or path
+            frames.append((item["function"], item["file"], item["line"], start_line,
+                           start_file or None))
         result[address] = frames
     return result
 
@@ -1029,6 +1149,7 @@ def dso_bucket(dso, ip=None, guest_ranges=()):
     return SPECIAL_UNKNOWN
 
 
+@functools.lru_cache(maxsize=8192)
 def classified_source_path(root, file_name):
     if not file_name:
         return None
@@ -1084,7 +1205,7 @@ def default_function_for_bucket(bucket):
 
 
 def frame_function_base(function):
-    text = str(function or "").strip()
+    text = str(function or "").strip().replace("(anonymous namespace)::", "")
     if not text:
         return ""
     for index, char in enumerate(text):
@@ -1099,8 +1220,9 @@ def frame_function_base(function):
     return text
 
 
+@functools.lru_cache(maxsize=8192)
 def frame_is_wait_function(frame, root):
-    relative = classified_source_path(root, frame.file)
+    relative = classified_source_path(root, frame.start_file or frame.file)
     if relative is None:
         return False
     base = frame_function_base(frame.function)
@@ -1138,24 +1260,250 @@ def charged_module_basic(frames, real_modules):
     return innermost
 
 
-def classify_charged(frames, real_modules, root=None):
+def classify_charged_detail(frames, real_modules, root=None):
     would_be = charged_module_basic(frames, real_modules)
     if not frames:
-        return SPECIAL_UNKNOWN, would_be
+        return SPECIAL_UNKNOWN, would_be, None
     root = Path(root or ROOT)
     for frame in frames:
         if frame_is_wait_function(frame, root):
-            return SPECIAL_WAITING, would_be
+            return SPECIAL_WAITING, would_be, frame
         bucket = frame.module
         if bucket in real_modules:
-            return bucket, None
+            return bucket, None, None
         if bucket == SPECIAL_GUEST:
-            return bucket, None
-    return would_be, None
+            return bucket, None, None
+    return would_be, None, None
+
+
+def classify_charged(frames, real_modules, root=None):
+    charged, would_be, _wait_frame = classify_charged_detail(frames, real_modules, root)
+    return charged, would_be
 
 
 def charged_module(frames, real_modules, root=None):
     return classify_charged(frames, real_modules, root)[0]
+
+
+def library_name(dso):
+    text = normalize_dso(dso).replace("\\", "/")
+    return text.rsplit("/", 1)[-1]
+
+
+@functools.lru_cache(maxsize=8192)
+def normalized_source_path(root, file_name):
+    if not file_name:
+        return ""
+    path = str(file_name).replace("\\", "/").strip()
+    if not path or path in ("?", "??"):
+        return ""
+    relative = classified_source_path(root, path)
+    if relative is not None:
+        return relative
+    return posixpath.normpath(path)
+
+
+def source_display_text(file_name):
+    if not file_name:
+        return ""
+    if file_name.startswith("/"):
+        return posixpath.basename(file_name)
+    return file_name
+
+
+def source_label(file_name, line, line_known=True):
+    text = source_display_text(file_name)
+    if not text:
+        return ""
+    if line:
+        prefix = "" if line_known else "~"
+        return f"{text}:{prefix}{line}"
+    return text
+
+
+def shorten_templates(name):
+    text = str(name or "")
+    out = []
+    index = 0
+    while index < len(text):
+        if text[index] != "<":
+            out.append(text[index])
+            index += 1
+            continue
+        prefix = "".join(out)
+        if prefix.endswith("operator") or prefix.endswith("operator<"):
+            out.append(text[index])
+            index += 1
+            continue
+        depth = 1
+        cursor = index + 1
+        while cursor < len(text) and depth > 0:
+            if text[cursor] == "<":
+                depth += 1
+            elif text[cursor] == ">":
+                depth -= 1
+            cursor += 1
+        out.append("<...>")
+        index = cursor
+    return "".join(out)
+
+
+def function_base_name(raw):
+    name = shorten_templates(str(raw or "").strip().replace("(anonymous namespace)::", ""))
+    index = 0
+    while index < len(name):
+        if name[index] != "(":
+            index += 1
+            continue
+        prefix = name[:index]
+        if prefix.endswith("operator"):
+            depth = 1
+            cursor = index + 1
+            while cursor < len(name) and depth > 0:
+                if name[cursor] == "(":
+                    depth += 1
+                elif name[cursor] == ")":
+                    depth -= 1
+                cursor += 1
+            index = cursor
+            continue
+        return prefix.rstrip()
+    return name
+
+
+def is_lambda_raw(raw):
+    text = str(raw or "").strip()
+    if "::$_" in text or "'lambda" in text:
+        return True
+    if text.startswith("std::"):
+        return False
+    base = function_base_name(text)
+    leaf = base.split("::")[-1]
+    simple = leaf.split("<")[0]
+    return simple == "operator()"
+
+
+def is_plumbing_function(raw):
+    text = str(raw or "")
+    if text.startswith("libstdc++.so") and text.endswith(" (no symbols)"):
+        return True
+    if any(fragment in text for fragment in PLUMBING_FRAGMENTS):
+        return True
+    return False
+
+
+def is_plumbing_key(key):
+    module, raw, file_name, _line = key if len(key) > 3 else (key[0], key[1], key[2], 0)
+    if module == SPECIAL_GUEST:
+        return False
+    if is_plumbing_function(raw):
+        return True
+    normalized_file = str(file_name or "").replace("\\", "/")
+    if "/include/c++/" in normalized_file:
+        return True
+    base_name = posixpath.basename(normalized_file)
+    if base_name in PLUMBING_FILES:
+        return True
+    if base_name == "fiber.cpp" and (
+            "Common::Fiber::Fiber" in raw or raw == "operator()"):
+        return True
+    if raw == "trampoline" and base_name == "make_x86_64_sysv_elf_gas.S":
+        return True
+    return False
+
+
+def is_plumbing_frame(frame):
+    if frame is None:
+        return False
+    if frame.module == SPECIAL_GUEST:
+        return False
+    raw = frame.function or ""
+    if is_plumbing_function(raw):
+        return True
+    normalized_file = str(frame.start_file or frame.file or "").replace("\\", "/")
+    if "/include/c++/" in normalized_file:
+        return True
+    base_name = posixpath.basename(normalized_file)
+    if base_name in PLUMBING_FILES:
+        return True
+    if base_name == "fiber.cpp" and (
+            "Common::Fiber::Fiber" in raw or raw == "operator()"):
+        return True
+    if raw == "trampoline" and base_name == "make_x86_64_sysv_elf_gas.S":
+        return True
+    return False
+
+
+def is_ambiguous_function_name(raw):
+    if not raw:
+        return False
+    if is_lambda_raw(raw) or is_useless_raw(raw):
+        return True
+    base = function_base_name(raw)
+    return "::" not in base
+
+
+def is_useless_raw(raw):
+    if is_lambda_raw(raw):
+        return True
+    base = function_base_name(raw)
+    if base in USELESS_NAMES:
+        return True
+    leaf = base.split("::")[-1]
+    if leaf in USELESS_NAMES:
+        return True
+    simple = leaf.split("<")[0]
+    return simple in USELESS_NAMES
+
+
+def frame_key_line(frame):
+    if frame.key_line is not None:
+        return frame.key_line
+    if frame.start_line is not None:
+        return frame.start_line
+    return 0
+
+
+@functools.lru_cache(maxsize=16384)
+def function_identity(frame, root):
+    if not frame:
+        return (SPECIAL_UNKNOWN, "unknown", "", 0)
+    if frame.module == SPECIAL_GUEST:
+        return (SPECIAL_GUEST, "guest code", "", 0)
+    if frame_is_wait_function(frame, root):
+        file_norm = normalized_source_path(root, frame.start_file or frame.file)
+        return (SPECIAL_WAITING, frame.function or "wait", file_norm, frame_key_line(frame))
+    if frame.module in (SPECIAL_VIDEO, SPECIAL_GPU):
+        lib = library_name(frame.dso) or frame.module
+        return (frame.module, f"{lib} (no symbols)", "", 0)
+    raw = frame.function or ""
+    if raw in ("", "[unknown]", "[guest code]"):
+        lib = library_name(frame.dso)
+        if lib and not lib.startswith("[") and frame.module in (
+                SPECIAL_SYSTEM, SPECIAL_THIRD, SPECIAL_UNKNOWN):
+            return (frame.module, f"{lib} (no symbols)", "", 0)
+        if frame.module == SPECIAL_UNKNOWN:
+            return (SPECIAL_UNKNOWN, "unknown", "", 0)
+        if frame.module in (SPECIAL_SYSTEM, SPECIAL_THIRD):
+            name = f"{lib} (no symbols)" if lib and not lib.startswith("[") else "unknown"
+            return (frame.module, name, "", 0)
+        return (frame.module, "unknown", "", 0)
+    file_norm = normalized_source_path(root, frame.start_file or frame.file)
+    return (frame.module, raw, file_norm, frame_key_line(frame))
+
+
+def function_id(key):
+    return "\x1f".join(str(part) for part in key)
+
+
+def default_function_display(key):
+    module = key[0]
+    raw = key[1]
+    if module == SPECIAL_GUEST:
+        return "guest code"
+    if raw == "unknown" or raw.endswith(" (no symbols)"):
+        return raw
+    return function_base_name(raw) or raw
 
 
 def attribute_script(meta, parsed, root=None, modules=None, symbolizer=None, runner=None):
@@ -1200,6 +1548,7 @@ def attribute_script(meta, parsed, root=None, modules=None, symbolizer=None, run
             class_cache[key] = classify_main_symbol(function, filename, root, modules)
         return class_cache[key]
     lookup_cache = {}
+    lambda_pattern = re.compile(r"lambda at (.*):(\d+):(\d+)")
     attributed = []
     for sample in parsed.samples:
         frames = []
@@ -1216,16 +1565,65 @@ def attribute_script(meta, parsed, root=None, modules=None, symbolizer=None, run
                     lookup_cache[key] = symbols.get(query)
                 entries = lookup_cache[key]
                 if entries:
-                    for function, filename in entries:
+                    normalized = []
+                    for entry in entries:
+                        function = entry[0] if len(entry) > 0 else ""
+                        filename = entry[1] if len(entry) > 1 else ""
+                        line = positive_line(entry[2]) if len(entry) > 2 else None
+                        start_line = positive_line(entry[3]) if len(entry) > 3 else None
+                        start_file = str(entry[4]).strip() if len(entry) > 4 and entry[4] else None
+                        if not function and not filename:
+                            continue
+                        normalized.append((function, filename, line, start_line, start_file))
+                    tokens = []
+                    for function, _filename, _line, _start_line, _start_file in normalized:
+                        for match in lambda_pattern.finditer(function or ""):
+                            tokens.append((match.group(1), int(match.group(2))))
+                    for function, filename, line, start_line, start_file in normalized:
+                        if start_line is None and is_ambiguous_function_name(function):
+                            candidates = [
+                                (path, token_line) for path, token_line in tokens
+                                if same_source_file(path, filename)
+                                and (line is None or token_line <= line)
+                            ]
+                            if candidates:
+                                path, token_line = max(
+                                    candidates, key=lambda pair: (pair[1], pair[0]))
+                                start_line = token_line
+                                start_file = start_file or path
                         name = function or perd.sym or "[unknown]"
-                        frames.append(Frame(name, source_bucket(function, filename), filename))
+                        frames.append(Frame(name, source_bucket(function, filename),
+                                            filename, line, normalize_dso(perd.dso),
+                                            start_line, start_file))
                     continue
-                frames.append(Frame(perd.sym or "[unknown]", SPECIAL_UNKNOWN))
+                frames.append(Frame(perd.sym or "[unknown]", SPECIAL_UNKNOWN, None, None,
+                                    normalize_dso(perd.dso)))
                 continue
             bucket = dso_bucket(perd.dso, perd.ip, parsed.guest_ranges)
             name = perd.sym if perd.sym and perd.sym != "[unknown]" else \
                 default_function_for_bucket(bucket)
-            frames.append(Frame(name, bucket))
+            frames.append(Frame(name, bucket, None, None, normalize_dso(perd.dso)))
+        for frame_index, frame in enumerate(frames):
+            if frame.module in SPECIAL_BUCKETS:
+                continue
+            if frame.start_line is not None or frame.key_line is not None:
+                continue
+            if not is_ambiguous_function_name(frame.function):
+                continue
+            caller_line = None
+            for candidate in frames[frame_index + 1:]:
+                if candidate.module in SPECIAL_BUCKETS or not candidate.file:
+                    continue
+                raw = candidate.function or ""
+                if not raw or raw in ("[unknown]", "unknown"):
+                    continue
+                if is_plumbing_frame(candidate) or is_useless_raw(raw):
+                    continue
+                caller_line = candidate.line or candidate.start_line
+                if caller_line:
+                    break
+            frames[frame_index] = frame._replace(
+                key_line=(-int(caller_line)) if caller_line else -1)
         weight = sample.period if sample.period and sample.period > 0 else 1
         attributed.append(Sample(sample.comm, sample.tid, weight, tuple(frames), sample.time))
     return attributed, modules
@@ -1412,6 +1810,204 @@ def allocate_thread_records(meta, samples):
     return records, total_weight, total_samples, known_sum, process_total
 
 
+def function_base_display(key):
+    module = key[0]
+    raw = key[1]
+    if module == SPECIAL_GUEST:
+        return "guest code"
+    if raw == "unknown" or raw.endswith(" (no symbols)"):
+        return raw
+    return function_base_name(raw) or raw
+
+
+def function_short_name(key):
+    base = function_base_display(key)
+    return base.split("::")[-1] or base
+
+
+def build_functions_section(function_stats, caller_stats, callee_stats, enclosing_stats,
+                            total_cpu, base_metric, root):
+    enclosing_best = {}
+    for (subject, caller), seconds in enclosing_stats.items():
+        current = enclosing_best.get(subject)
+        if current is None or seconds > current[1] or (
+                seconds == current[1] and caller < current[0]):
+            enclosing_best[subject] = (caller, seconds)
+    line_info = {}
+    key_source = {}
+    for key, stat in function_stats.items():
+        start_line = stat.get("start_line")
+        if start_line is not None:
+            line = start_line
+            line_known = True
+        else:
+            line = stat.get("sample_line") or 0
+            line_known = False
+        line_info[key] = (line, line_known)
+        key_source[key] = source_label(key[2], line, line_known)
+    display_by_key = {}
+    for key, stat in function_stats.items():
+        module = key[0]
+        raw = key[1]
+        file_name = key[2]
+        line, line_known = line_info.get(key, (0, False))
+        base = function_base_display(key)
+        if module == SPECIAL_GUEST or raw == "unknown" or raw.endswith(" (no symbols)"):
+            display = base
+        else:
+            lambda_name = is_lambda_raw(raw)
+            useless = is_useless_raw(raw)
+            caller = enclosing_best.get(key)
+            if lambda_name or useless:
+                core = "lambda" if lambda_name else base
+                if caller is not None:
+                    core += " in " + function_short_name(caller[0])
+                loc_base = posixpath.basename(file_name) if file_name else ""
+                if loc_base:
+                    prefix = "" if line_known else "~"
+                    loc = f"{loc_base}:{prefix}{line}" if line else loc_base
+                    display = f"{core} ({loc})"
+                else:
+                    display = core
+            else:
+                display = base
+        display_by_key[key] = display
+
+    def relation_rows(edges, key, denominator):
+        rows = []
+        for (subject, other), seconds in edges.items():
+            if subject != key or seconds <= 0:
+                continue
+            line, line_known = line_info.get(other, (0, False))
+            share = seconds / denominator if denominator > 0 else 0.0
+            rows.append({
+                "id": function_id(other),
+                "module": other[0],
+                "function": other[1],
+                "display": display_by_key.get(other, default_function_display(other)),
+                "file": other[2],
+                "line": line,
+                "line_known": line_known,
+                "source": key_source.get(other, source_label(other[2], line, line_known)),
+                "seconds": seconds,
+                "ms": base_metric * seconds / total_cpu if total_cpu > 0 else 0.0,
+                "pct": 100.0 * share,
+            })
+        rows.sort(key=lambda item: (-item["seconds"], item["display"], item["module"]))
+        return rows[:FUNCTION_RELATIONS]
+
+    def make_entry(key, stat, waiting=False):
+        own_seconds = stat["own_seconds"]
+        total_seconds = stat["total_seconds"]
+        own_samples = stat["own_samples"]
+        total_samples = stat["total_samples"]
+        denom = total_seconds if total_seconds > 0 else own_seconds
+        if own_seconds > 0:
+            thread_source = stat["own_threads"]
+            thread_denom = own_seconds
+        else:
+            thread_source = stat["total_threads"]
+            thread_denom = total_seconds
+        threads = []
+        for name, seconds in sorted(thread_source.items(),
+                                    key=lambda item: (-item[1], item[0])):
+            if seconds <= 0:
+                continue
+            threads.append({
+                "name": name,
+                "seconds": seconds,
+                "ms": base_metric * seconds / total_cpu if total_cpu > 0 else 0.0,
+                "pct": 100.0 * seconds / thread_denom if thread_denom > 0 else 0.0,
+            })
+            if len(threads) >= FUNCTION_THREAD_LIMIT:
+                break
+        own_share = own_seconds / total_cpu if total_cpu > 0 else 0.0
+        total_share = total_seconds / total_cpu if total_cpu > 0 else 0.0
+        relative_error = 1.0 / math.sqrt(own_samples) if own_samples > 0 else None
+        own_uncertain = bool(own_samples == 0 or (
+            relative_error is not None and relative_error > UNCERTAIN_REL_ERROR))
+        total_relative_error = 1.0 / math.sqrt(total_samples) if total_samples > 0 else None
+        total_uncertain = bool(total_samples == 0 or (
+            total_relative_error is not None
+            and total_relative_error > UNCERTAIN_REL_ERROR))
+        file_name = key[2]
+        line, line_known = line_info.get(key, (0, False))
+        return {
+            "id": function_id(key),
+            "module": key[0],
+            "function": key[1],
+            "display": display_by_key.get(key, default_function_display(key)),
+            "file": file_name,
+            "line": line,
+            "line_known": line_known,
+            "start_line": stat.get("start_line"),
+            "sampled_line": stat.get("sample_line"),
+            "source": key_source.get(key, source_label(file_name, line, line_known)),
+            "waiting": waiting,
+            "plumbing": is_plumbing_key(key),
+            "own_seconds": own_seconds,
+            "own_ms": base_metric * own_share,
+            "own_pct": 100.0 * own_share,
+            "total_seconds": total_seconds,
+            "total_ms": base_metric * total_share,
+            "total_pct": 100.0 * total_share,
+            "samples": own_samples,
+            "total_samples": total_samples,
+            "relative_error": relative_error,
+            "uncertain": own_uncertain,
+            "own_uncertain": own_uncertain,
+            "total_relative_error": total_relative_error,
+            "total_uncertain": total_uncertain,
+            "threads": threads,
+            "callers": relation_rows(caller_stats, key, denom),
+            "callees": relation_rows(callee_stats, key, denom),
+        }
+
+    module_own_seconds = defaultdict(float)
+    for key, stat in function_stats.items():
+        if stat["own_seconds"] > 0:
+            module_own_seconds[key[0]] += stat["own_seconds"]
+    waiting_keys = [key for key, stat in function_stats.items()
+                    if key[0] == SPECIAL_WAITING and stat["own_seconds"] > 0]
+    waiting_keys.sort(key=lambda key: (-function_stats[key]["own_seconds"],
+                                       -function_stats[key]["total_seconds"],
+                                       key[1], key[2], key[3] if len(key) > 3 else 0))
+    waiting_entries = [make_entry(key, function_stats[key], waiting=True)
+                       for key in waiting_keys]
+    main_keys = [key for key, stat in function_stats.items()
+                 if key[0] != SPECIAL_WAITING
+                 and (stat["own_seconds"] > 0 or stat["total_seconds"] > 0)]
+    main_keys.sort(key=lambda key: (-function_stats[key]["own_seconds"],
+                                    -function_stats[key]["total_seconds"],
+                                    key[0], key[1], key[2], key[3] if len(key) > 3 else 0))
+    listed_keys = main_keys[:FUNCTION_CAP]
+    omitted_keys = main_keys[FUNCTION_CAP:]
+    omitted_by_module = defaultdict(float)
+    for key in omitted_keys:
+        omitted_by_module[key[0]] += function_stats[key]["own_seconds"]
+    entries = [make_entry(key, function_stats[key]) for key in listed_keys]
+    omitted_own = sum(function_stats[key]["own_seconds"] for key in omitted_keys)
+    omitted_total = sum(function_stats[key]["total_seconds"] for key in omitted_keys)
+    section = {
+        "cap": FUNCTION_CAP,
+        "observed_functions": len(main_keys),
+        "listed_functions": len(entries),
+        "omitted_functions": len(omitted_keys),
+        "omitted_own_seconds": omitted_own,
+        "omitted_own_pct": 100.0 * omitted_own / total_cpu if total_cpu > 0 else 0.0,
+        "omitted_total_seconds": omitted_total,
+        "omitted_total_pct": 100.0 * omitted_total / total_cpu if total_cpu > 0 else 0.0,
+        "omitted_by_module": {name: seconds
+                              for name, seconds in sorted(omitted_by_module.items())
+                              if seconds > 0},
+        "module_own_seconds": {name: seconds
+                               for name, seconds in sorted(module_own_seconds.items())},
+        "list": entries,
+        "waiting": waiting_entries,
+    }
+    return section
+
+
 def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None):
     root = Path(root or meta.get("repo_root") or ROOT)
     if modules is None:
@@ -1493,6 +2089,49 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
         "weight": 0.0,
     })
     record_infos = []
+    function_stats = {}
+    caller_stats = defaultdict(float)
+    callee_stats = defaultdict(float)
+    enclosing_stats = defaultdict(float)
+    block_functions = defaultdict(lambda: [0.0] * BLOCK_COUNT)
+
+    def ensure_function_key(key, frame=None):
+        stat = function_stats.get(key)
+        if stat is None:
+            stat = {
+                "own_seconds": 0.0,
+                "total_seconds": 0.0,
+                "own_samples": 0,
+                "total_samples": 0,
+                "own_threads": defaultdict(float),
+                "total_threads": defaultdict(float),
+                "start_line": None,
+                "start_file": None,
+                "sample_line": None,
+                "dso": None,
+            }
+            function_stats[key] = stat
+        if frame is not None:
+            if frame.start_line is not None:
+                if stat["start_line"] is None or frame.start_line < stat["start_line"]:
+                    stat["start_line"] = frame.start_line
+                    stat["start_file"] = frame.start_file or frame.file
+            line = frame.line if isinstance(frame.line, int) and frame.line > 0 else None
+            if line and (stat["sample_line"] is None or line < stat["sample_line"]):
+                stat["sample_line"] = line
+            if stat["dso"] is None and frame.dso:
+                stat["dso"] = frame.dso
+        return stat
+
+    def enclosing_candidate(key):
+        module = key[0]
+        raw = key[1]
+        if module == SPECIAL_GUEST or raw == "unknown" or raw.endswith(" (no symbols)"):
+            return False
+        if is_plumbing_key(key) or is_useless_raw(raw):
+            return False
+        return True
+
     for record in records.values():
         group = record["group"]
         sample_list = record["samples"]
@@ -1506,7 +2145,81 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
                 user_seconds = utime * weight / weight_sum
                 kernel_seconds = stime * weight / weight_sum
                 self_bucket = sample.frames[0].module if sample.frames else SPECIAL_UNKNOWN
-                charged_bucket, would_be = classify_charged(sample.frames, real_modules, root)
+                charged_bucket, would_be, wait_frame = classify_charged_detail(
+                    sample.frames, real_modules, root)
+                frame_keys = []
+                for frame in sample.frames:
+                    key = function_identity(frame, root)
+                    frame_keys.append(key)
+                    ensure_function_key(key, frame)
+                if not sample.frames:
+                    own_key = (SPECIAL_UNKNOWN, "unknown", "", 0)
+                    own_frame = None
+                elif charged_bucket == SPECIAL_WAITING:
+                    own_frame = wait_frame or sample.frames[0]
+                    own_key = function_identity(own_frame, root)
+                elif charged_bucket in real_modules:
+                    own_frame = next((frame for frame in sample.frames
+                                      if frame.module == charged_bucket), sample.frames[0])
+                    own_key = function_identity(own_frame, root)
+                elif charged_bucket in (SPECIAL_GUEST, SPECIAL_VIDEO):
+                    own_frame = next((frame for frame in sample.frames
+                                      if frame.module == charged_bucket), sample.frames[0])
+                    own_key = function_identity(own_frame, root)
+                else:
+                    own_frame = next((frame for frame in sample.frames
+                                      if frame.module == charged_bucket), sample.frames[0])
+                    own_key = function_identity(own_frame, root)
+                own_stat = ensure_function_key(own_key, own_frame)
+                own_stat["own_seconds"] += user_seconds
+                own_stat["own_samples"] += 1
+                own_stat["own_threads"][group] += user_seconds
+                unique_keys = []
+                seen_keys = set()
+                for key in frame_keys:
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        unique_keys.append(key)
+                for key in unique_keys:
+                    stat = function_stats[key]
+                    stat["total_seconds"] += user_seconds
+                    stat["total_samples"] += 1
+                    stat["total_threads"][group] += user_seconds
+                caller_edges = set()
+                callee_edges = set()
+                for index, key_i in enumerate(frame_keys):
+                    j = index + 1
+                    while j < len(frame_keys) and (
+                            frame_keys[j] == key_i
+                            or is_plumbing_key(frame_keys[j])):
+                        j += 1
+                    if j < len(frame_keys):
+                        caller_edges.add((key_i, frame_keys[j]))
+                    k = index - 1
+                    while k >= 0 and (
+                            frame_keys[k] == key_i
+                            or is_plumbing_key(frame_keys[k])):
+                        k -= 1
+                    if k >= 0:
+                        callee_edges.add((key_i, frame_keys[k]))
+                for edge in caller_edges:
+                    caller_stats[edge] += user_seconds
+                for edge in callee_edges:
+                    callee_stats[edge] += user_seconds
+                seen_enclosing = set()
+                for index, key_i in enumerate(frame_keys):
+                    if not (is_lambda_raw(key_i[1]) or is_useless_raw(key_i[1])
+                            or "::" not in function_base_display(key_i)):
+                        continue
+                    for j in range(index + 1, len(frame_keys)):
+                        candidate = frame_keys[j]
+                        if candidate == key_i or not enclosing_candidate(candidate):
+                            continue
+                        pair = (key_i, candidate)
+                        if pair not in seen_enclosing:
+                            seen_enclosing.add(pair)
+                            enclosing_stats[pair] += user_seconds
+                        break
                 add_module_time(charged_bucket, "charged", user_seconds, 1)
                 add_module_time(self_bucket, "self", user_seconds, 1)
                 add_module_time(SPECIAL_KERNEL, "charged", kernel_seconds, 0)
@@ -1533,12 +2246,22 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
                     block_modules[SPECIAL_KERNEL]["charged"][block] += kernel_seconds
                     block_modules[SPECIAL_KERNEL]["self"][block] += kernel_seconds
                     block_threads[group][block] += user_seconds + kernel_seconds
+                    block_functions[own_key][block] += user_seconds
         else:
             if utime > 0:
                 add_module_time(SPECIAL_UNKNOWN, "charged", utime, 0)
                 add_module_time(SPECIAL_UNKNOWN, "self", utime, 0)
                 group_stats["charged"][SPECIAL_UNKNOWN] += utime
                 group_stats["self"][SPECIAL_UNKNOWN] += utime
+                no_sample_key = (SPECIAL_UNKNOWN, "(no samples)", "", 0)
+                no_sample_stat = ensure_function_key(no_sample_key)
+                no_sample_stat["own_seconds"] += utime
+                no_sample_stat["total_seconds"] += utime
+                no_sample_stat["own_threads"][group] += utime
+                no_sample_stat["total_threads"][group] += utime
+                if use_blocks:
+                    for block in range(BLOCK_COUNT):
+                        block_functions[no_sample_key][block] += utime / BLOCK_COUNT
             if stime > 0:
                 add_module_time(SPECIAL_KERNEL, "charged", stime, 0)
                 add_module_time(SPECIAL_KERNEL, "self", stime, 0)
@@ -1582,6 +2305,13 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
                 (values[block] / block_totals[block]) if block_totals[block] > 0 else 0.0
                 for block in range(BLOCK_COUNT)
             ]
+        blocks["functions"] = {
+            function_id(key): [
+                (values[block] / block_totals[block]) if block_totals[block] > 0 else 0.0
+                for block in range(BLOCK_COUNT)
+            ]
+            for key, values in block_functions.items()
+        }
     cpu_rate = total_cpu / snapshot_seconds if snapshot_seconds > 0 else 0.0
     cpu_ms_per_s = cpu_rate * 1000.0
     frame_rate = None
@@ -1682,6 +2412,9 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
             "top": top,
         })
     thread_groups.sort(key=lambda item: (-item["busy_pct"], -item["weight"], item["name"]))
+    functions_section = build_functions_section(
+        function_stats, caller_stats, callee_stats, enclosing_stats,
+        total_cpu, base_metric, root)
     summary = {
         "version": 1,
         "directory": str(meta.get("directory")) if meta.get("directory") else None,
@@ -1723,6 +2456,7 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
             "ms": base_metric * waiting_share,
             "by_module": waiting_by_module,
         },
+        "functions": functions_section,
         "blocks": blocks,
         "debug_server": debug,
     }
@@ -1792,8 +2526,82 @@ def table_text(rows, headers, right_align=None):
     return "\n".join(lines)
 
 
+def function_table_rows(entries, unit, basis="own"):
+    rows = []
+    for entry in entries:
+        own_uncertain = bool(entry.get("uncertain", entry.get("own_uncertain")))
+        total_uncertain = bool(entry.get("total_uncertain", own_uncertain))
+        active_uncertain = total_uncertain if basis == "total" else own_uncertain
+        name = entry["display"] + (" ?" if active_uncertain else "")
+        threads = ", ".join(
+            f"{item['name']} {item['pct']:.0f}%"
+            for item in entry.get("threads", [])[:2])
+        rows.append([
+            name,
+            entry["module"],
+            entry.get("source") or "-",
+            format_ms(entry["own_ms"]) + (" ?" if own_uncertain else ""),
+            format_ms(entry["total_ms"]) + (" ?" if total_uncertain else ""),
+            f"{entry['own_pct']:.2f}%",
+            f"{entry['samples']}/{entry.get('total_samples', entry['samples'])}",
+            threads,
+        ])
+    return rows
+
+
+def function_table_headers(unit):
+    return ["function", "module", "source", f"own {unit}", f"total {unit}", "own %",
+            "samples own/total", "threads"]
+
+
+def select_functions(summary, module=None, thread=None, sort="own", limit=20,
+                     show_plumbing=False):
+    functions = summary.get("functions") or {}
+    regular = functions.get("list") or []
+    waiting = functions.get("waiting") or []
+    selected = regular
+    if module:
+        wanted = module.strip().lower()
+        if wanted in ("waiting", "waiting (spin)", "waiting(spin)"):
+            selected = waiting
+        else:
+            selected = [entry for entry in regular
+                        if str(entry.get("module", "")).lower() == wanted]
+    if thread:
+        wanted_thread = thread.strip().lower()
+        selected = [
+            entry for entry in selected
+            if any(str(item.get("name", "")).lower() == wanted_thread
+                   for item in entry.get("threads", []))
+        ]
+    if sort == "total" and not show_plumbing:
+        selected = [entry for entry in selected if not entry.get("plumbing")]
+    sort_key = "total_seconds" if sort == "total" else "own_seconds"
+    selected = sorted(
+        selected,
+        key=lambda entry: (-entry.get(sort_key, 0.0), -entry.get("total_seconds", 0.0),
+                           entry.get("display", ""), entry.get("module", "")))
+    if limit is not None and limit > 0:
+        selected = selected[:limit]
+    return selected
+
+
+def format_function_section(entries, unit, limit_note=None, basis="own"):
+    headers = function_table_headers(unit)
+    rows = function_table_rows(entries, unit, basis=basis)
+    lines = [table_text(rows, headers, right_align=[3, 4, 5, 6])]
+    if any(entry.get("uncertain") or entry.get("total_uncertain") for entry in entries):
+        lines.append(
+            "? marks a value with fewer than 25 samples: relative error 1/sqrt(n) above "
+            "20%. Own and total samples are judged separately.")
+    if limit_note:
+        lines.append(limit_note)
+    return "\n".join(lines)
+
+
 def report_text(summary, show_all=False):
     meta = summary.get("meta") or {}
+    unit = summary["metric"]
     debug = meta.get("debug_server") or {}
     lines = []
     lines.append(f"flame report: {summary.get('directory') or meta.get('directory') or ''}".rstrip())
@@ -1873,6 +2681,18 @@ def report_text(summary, show_all=False):
         lines.append(
             f"waiting (spin): {waiting.get('pct', 0.0):.1f}% of CPU "
             f"({format_ms(waiting.get('ms', 0.0))}) — would have been charged to: {charged_to}")
+    function_section = summary.get("functions") or {}
+    function_entries = sorted(
+        function_section.get("list") or [],
+        key=lambda entry: (-entry.get("own_seconds", 0.0),
+                           -entry.get("total_seconds", 0.0), entry.get("display", "")))
+    if function_entries:
+        lines.append("")
+        lines.append("functions (top 10 by own):")
+        lines.append(format_function_section(
+            function_entries[:10], unit,
+            f"top 10 of {len(function_entries)} listed functions; "
+            f"cap {function_section.get('cap', FUNCTION_CAP)}"))
     threads = summary.get("threads") or []
     if threads:
         lines.append("")
@@ -1949,16 +2769,19 @@ def json_for_script(value):
 
 
 class TreeNode:
-    __slots__ = ("name", "module", "weight", "children")
+    __slots__ = ("name", "module", "weight", "children", "key")
 
-    def __init__(self, name, module):
+    def __init__(self, name, module, key=None):
         self.name = name
         self.module = module
         self.weight = 0.0
         self.children = {}
+        self.key = key
 
 
-def build_tree(meta, samples):
+def build_tree(meta, samples, display_map=None):
+    display_map = display_map or {}
+    root_path = Path(meta.get("repo_root") or ROOT)
     records, _cycle_weight, _sample_count, _known, _process = \
         allocate_thread_records(meta, samples)
     roots = {}
@@ -1978,30 +2801,34 @@ def build_tree(meta, samples):
                 user_seconds = record["utime"] * weight / weight_sum
                 if user_seconds <= 0:
                     continue
-                chain = list(reversed(sample.frames)) if sample.frames else [
+                frames = list(reversed(sample.frames)) if sample.frames else [
                     Frame("(no call stack)", SPECIAL_UNKNOWN)]
                 current = node
-                for frame in chain:
-                    key = (frame.function, frame.module)
-                    child = current.children.get(key)
+                for frame in frames:
+                    identity = function_identity(frame, root_path)
+                    key_id = function_id(identity)
+                    child = current.children.get(key_id)
                     if child is None:
-                        child = TreeNode(frame.function, frame.module)
-                        current.children[key] = child
+                        name = display_map.get(key_id) or default_function_display(identity)
+                        child = TreeNode(name, identity[0], key_id)
+                        current.children[key_id] = child
                     child.weight += user_seconds
                     current = child
         elif record["utime"] > 0:
-            key = ("(no samples)", SPECIAL_UNKNOWN)
-            child = node.children.get(key)
+            identity = (SPECIAL_UNKNOWN, "(no samples)", "", 0)
+            key_id = function_id(identity)
+            child = node.children.get(key_id)
             if child is None:
-                child = TreeNode("(no samples)", SPECIAL_UNKNOWN)
-                node.children[key] = child
+                child = TreeNode(display_map.get(key_id, "(no samples)"),
+                                 SPECIAL_UNKNOWN, key_id)
+                node.children[key_id] = child
             child.weight += record["utime"]
         if record["stime"] > 0:
-            key = ("(kernel)", SPECIAL_KERNEL)
-            child = node.children.get(key)
+            key_id = "__kernel__"
+            child = node.children.get(key_id)
             if child is None:
-                child = TreeNode("(kernel)", SPECIAL_KERNEL)
-                node.children[key] = child
+                child = TreeNode("(kernel)", SPECIAL_KERNEL, key_id)
+                node.children[key_id] = child
             child.weight += record["stime"]
     total_time = sum(node.weight for node in roots.values())
     return roots, total_time
@@ -2021,22 +2848,22 @@ def prune_into(node, total_weight, threshold):
     count = 1
     for child in sorted(kept, key=lambda item: (-item.weight, item.name)):
         count += prune_into(child, total_weight, threshold)
-        new_children[(child.name, child.module)] = child
+        new_children[(child.name, child.module, child.key)] = child
     if other_weight > 0:
         other = TreeNode("(other)", "other")
         other.weight = other_weight
-        new_children[(other.name, other.module)] = other
+        new_children[(other.name, other.module, other.key)] = other
         count += 1
     node.children = new_children
     return count
 
 
 def clone_tree(node):
-    copy = TreeNode(node.name, node.module)
+    copy = TreeNode(node.name, node.module, node.key)
     copy.weight = node.weight
     for child in node.children.values():
         clone = clone_tree(child)
-        copy.children[(clone.name, clone.module)] = clone
+        copy.children[(clone.name, clone.module, clone.key)] = clone
     return copy
 
 
@@ -2062,6 +2889,7 @@ def node_to_list(node):
         node.weight,
         [node_to_list(child) for child in sorted(
             node.children.values(), key=lambda item: (-item.weight, item.name))],
+        node.key,
     ]
 
 
@@ -2075,8 +2903,59 @@ def collect_tree_modules(roots):
     return modules
 
 
+def compact_html_function(entry):
+    def compact_relation(item):
+        return {
+            "id": item.get("id"),
+            "display": item.get("display"),
+            "function": item.get("function"),
+            "ms": item.get("ms", 0.0),
+            "pct": item.get("pct", 0.0),
+            "source": item.get("source", ""),
+        }
+    return {
+        "id": entry.get("id"),
+        "display": entry.get("display"),
+        "function": entry.get("function"),
+        "module": entry.get("module"),
+        "source": entry.get("source", ""),
+        "file": entry.get("file", ""),
+        "line": entry.get("line", 0),
+        "own_ms": entry.get("own_ms", 0.0),
+        "total_ms": entry.get("total_ms", 0.0),
+        "own_pct": entry.get("own_pct", 0.0),
+        "total_pct": entry.get("total_pct", 0.0),
+        "own_seconds": entry.get("own_seconds", 0.0),
+        "total_seconds": entry.get("total_seconds", 0.0),
+        "samples": entry.get("samples", 0),
+        "total_samples": entry.get("total_samples", entry.get("samples", 0)),
+        "relative_error": entry.get("relative_error"),
+        "total_relative_error": entry.get("total_relative_error"),
+        "uncertain": bool(entry.get("uncertain")),
+        "total_uncertain": bool(entry.get("total_uncertain", entry.get("uncertain"))),
+        "plumbing": bool(entry.get("plumbing")),
+        "line_known": bool(entry.get("line_known", True)),
+        "start_line": entry.get("start_line"),
+        "sampled_line": entry.get("sampled_line"),
+        "threads": [
+            {"name": item.get("name"), "pct": item.get("pct", 0.0),
+             "ms": item.get("ms", 0.0)}
+            for item in entry.get("threads", [])
+        ],
+        "callers": [compact_relation(item) for item in entry.get("callers", [])],
+        "callees": [compact_relation(item) for item in entry.get("callees", [])],
+    }
+
+
 def render_html(summary, samples):
-    roots, total_weight = build_tree(summary.get("meta") or {}, samples)
+    function_section = summary.get("functions") or {}
+    function_entries = [compact_html_function(entry)
+                        for entry in function_section.get("list") or []]
+    waiting_entries = [compact_html_function(entry)
+                       for entry in function_section.get("waiting") or []]
+    display_map = {entry["id"]: entry["display"]
+                   for entry in function_entries + waiting_entries}
+    roots, total_weight = build_tree(summary.get("meta") or {}, samples, display_map)
     roots, node_count = prune_roots(roots, total_weight, MERGE_THRESHOLD, MAX_TREE_NODES)
     sorted_roots = sorted(roots.values(), key=lambda item: (-item.weight, item.name))
     top_nodes = [node_to_list(node) for node in sorted_roots]
@@ -2092,6 +2971,11 @@ def render_html(summary, samples):
         "top": top_nodes,
         "colors": colors,
         "threads": summary.get("threads") or [],
+        "functions": function_entries,
+        "waiting_functions": waiting_entries,
+        "function_cap": function_section.get("cap", FUNCTION_CAP),
+        "omitted_functions": function_section.get("omitted_functions", 0),
+        "omitted_own_seconds": function_section.get("omitted_own_seconds", 0.0),
     }
     bars = []
 
@@ -2101,16 +2985,22 @@ def render_html(summary, samples):
             color = module_color(item["name"])
             charged_width = max(0.0, min(100.0, item["charged_pct"]))
             self_width = max(0.0, min(100.0, item["self_pct"]))
+            module_attr = escape_html(item["name"])
             rows.append(
                 "<div class=\"modrow\">"
-                f"<div class=\"modname\"><span class=\"swatch\" style=\"background:{color}\"></span>"
-                f"{escape_html(item['name'])}</div>"
-                "<div class=\"barbox\">"
+                "<div class=\"modname\">"
+                f"<button type=\"button\" class=\"modlink\" data-module=\"{module_attr}\" "
+                "aria-pressed=\"false\">"
+                f"<span class=\"swatch\" style=\"background:{color}\"></span>"
+                f"{escape_html(item['name'])}</button></div>"
+                f"<div class=\"barbox\" role=\"button\" tabindex=\"0\" data-module=\"{module_attr}\" "
+                f"aria-label=\"Filter functions by {module_attr}\">"
                 f"<div class=\"bar charged\" style=\"width:{charged_width:.3f}%;background:{color}\" "
                 f"title=\"charged {item['charged_pct']:.2f}% {format_ms(item['charged_ms'])}\"></div>"
                 "</div>"
                 f"<div class=\"num\">{item['charged_pct']:.1f}% {escape_html(format_ms(item['charged_ms']))}</div>"
-                "<div class=\"barbox\">"
+                f"<div class=\"barbox\" role=\"button\" tabindex=\"0\" data-module=\"{module_attr}\" "
+                f"aria-label=\"Filter functions by {module_attr}\">"
                 f"<div class=\"bar self\" style=\"width:{self_width:.3f}%;background:{color}\" "
                 f"title=\"self {item['self_pct']:.2f}% {format_ms(item['self_ms'])}\"></div>"
                 "</div>"
@@ -2150,6 +3040,7 @@ def render_html(summary, samples):
             label = f"{label} ({item['busy_pct']:.0f}% busy)"
         thread_options.append(
             f"<option value=\"{escape_html(item['name'])}\">{escape_html(label)}</option>")
+    thread_options_text = "\n".join(thread_options)
     meta = summary.get("meta") or {}
     debug = meta.get("debug_server") or {}
     info_parts = []
@@ -2179,7 +3070,8 @@ def render_html(summary, samples):
     html = html.replace("__INFO__", escape_html(" · ".join(info_parts)))
     html = html.replace("__WARNINGS__", warnings_html)
     html = html.replace("__BARS__", "\n".join(bars))
-    html = html.replace("__THREAD_OPTIONS__", "\n".join(thread_options))
+    html = html.replace("__THREAD_OPTIONS__", thread_options_text)
+    html = html.replace("__FUNCTION_THREAD_OPTIONS__", thread_options_text)
     html = html.replace("__PAYLOAD__", json_for_script(payload))
     html = html.replace("__METRIC__", escape_html(summary["metric"]))
     return html
@@ -2192,18 +3084,23 @@ HTML_TEMPLATE = """<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__TITLE__</title>
 <style>
-:root{--bg:#fff;--fg:#151515;--muted:#555;--panel:#f3f4f6;--border:#d1d5db;--track:#e5e7eb;--tip:#fff;--blue:#2563eb}
-@media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e8eaed;--muted:#aab0b8;--panel:#1b2027;--border:#343b45;--track:#2a3038;--tip:#1f242c;--blue:#7aa2ff}}
+:root{--bg:#fff;--fg:#151515;--muted:#555;--panel:#f3f4f6;--panel2:#e9edf2;--border:#d1d5db;--track:#e5e7eb;--tip:#fff;--blue:#2563eb;--selected:#dbeafe}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e8eaed;--muted:#aab0b8;--panel:#1b2027;--panel2:#242b34;--border:#343b45;--track:#2a3038;--tip:#1f242c;--blue:#7aa2ff;--selected:#1e3a5f}}
 *{box-sizing:border-box}
 body{margin:0;padding:18px;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
 h1{font-size:20px;margin:0 0 6px}
 h2{font-size:16px;margin:22px 0 8px}
+h3{font-size:14px;margin:10px 0 4px}
 .meta{color:var(--muted);font-size:12px;word-break:break-all}
 .warnings{color:#b45309;margin:8px 0;padding-left:20px}
 @media (prefers-color-scheme:dark){.warnings{color:#fbbf24}}
 .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
 select,input,button{font:inherit;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--panel);color:var(--fg)}
 input{min-width:180px}
+input[type=checkbox]{min-width:auto;width:auto;padding:0}
+button{cursor:pointer}
+button:hover{background:var(--panel2)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 #flamewrap{position:relative;border:1px solid var(--border);border-radius:6px;background:var(--panel);padding:4px;overflow:auto}
 #flame{display:block;width:100%}
 .modbars{display:grid;grid-template-columns:minmax(120px,220px) 1fr 150px 1fr 150px;gap:4px 10px;align-items:center}
@@ -2211,11 +3108,42 @@ input{min-width:180px}
 .modblock{grid-column:1/-1;font-weight:600;margin-top:8px}
 .modrow{display:contents}
 .modname{display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modlink{display:flex;align-items:center;gap:6px;background:none;border:1px solid transparent;padding:1px 3px;border-radius:4px;color:var(--fg);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%;font:inherit}
+.modlink:hover{background:var(--panel2)}
+.modlink.active,.barbox.active{outline:2px solid var(--blue);outline-offset:1px}
 .swatch{width:10px;height:10px;border-radius:2px;flex:0 0 auto}
-.barbox{height:16px;background:var(--track);border-radius:3px;overflow:hidden}
-.bar{height:100%;border-radius:3px;opacity:.9}
+.barbox{height:16px;background:var(--track);border-radius:3px;overflow:hidden;cursor:pointer}
+.bar{height:100%;border-radius:3px;opacity:.9;pointer-events:none}
 .bar.self{opacity:.55}
 .num{font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted);white-space:nowrap}
+.tablewrap{border:1px solid var(--border);border-radius:6px;overflow:auto;max-height:520px;background:var(--panel)}
+#fntable{border-collapse:collapse;width:100%;font-size:13px;table-layout:fixed}
+#fntable th{position:sticky;top:0;background:var(--panel2);border-bottom:1px solid var(--border);text-align:left;font-weight:600;z-index:1}
+#fntable th button{border:0;background:transparent;padding:6px 8px;width:100%;text-align:left;font:inherit;font-weight:600;color:var(--fg);white-space:normal}
+#fntable th[aria-sort=ascending] button::after{content:" ↑"}
+#fntable th[aria-sort=descending] button::after{content:" ↓"}
+#fntable td{padding:4px 8px;border-bottom:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
+#fntable td.numcell{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#fntable tr.fnrow{cursor:pointer}
+#fntable tr.fnrow:hover{background:var(--panel2)}
+#fntable tr.fnrow.selected{background:var(--selected)}
+#fntable tr.fnrow.uncertain .fnname{font-style:italic}
+.fnname{overflow-wrap:anywhere}
+.fnsource{overflow-wrap:anywhere;color:var(--muted)}
+.fnthreads{overflow-wrap:anywhere;color:var(--muted)}
+.uncertain{display:inline-block;margin-left:5px;padding:0 4px;border:1px solid #b45309;border-radius:3px;color:#b45309;font-size:11px;white-space:nowrap}
+@media (prefers-color-scheme:dark){.uncertain{border-color:#fbbf24;color:#fbbf24}}
+.detail{border:1px solid var(--border);border-radius:6px;background:var(--panel);padding:10px 12px;margin:8px 0}
+.detail h3{margin:0 0 6px}
+.detail code{font-size:12px;word-break:break-all}
+.detail .fullname{color:var(--muted);font-size:12px;word-break:break-all;margin:2px 0 6px}
+.detail .closebtn{float:right;margin-left:10px}
+.detail .relgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px 18px}
+.detail .rellist{margin:0;padding-left:18px}
+.detail .rellist li{margin:3px 0}
+.rellink{border:0;background:none;padding:0;color:var(--blue);text-decoration:underline;font:inherit;cursor:pointer}
+.relmeta{color:var(--muted);font-size:12px}
+.hl{color:var(--muted);font-size:12px}
 #tooltip{position:fixed;pointer-events:none;display:none;z-index:10;background:var(--tip);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:6px 8px;font-size:12px;max-width:520px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 #tooltip b{display:block;margin-bottom:2px;word-break:break-all}
 #status{color:var(--muted);font-size:12px}
@@ -2232,42 +3160,99 @@ __WARNINGS__
 <div class="modbars">
 __BARS__
 </div>
+<h2 id="functions">Functions</h2>
+<div class="controls">
+<label>Filter <input id="fnfilter" type="search" placeholder="function, module or source"></label>
+<label>Thread <select id="funthread">__FUNCTION_THREAD_OPTIONS__</select></label>
+<label><input id="showplumbing" type="checkbox"> Show thread/std plumbing</label>
+<button id="fnreset" type="button">Clear filters</button>
+<span id="fnstatus"></span>
+</div>
+<div id="fndetail" class="detail" hidden></div>
+<div class="tablewrap">
+<table id="fntable">
+<colgroup><col style="width:32%"><col style="width:10%"><col style="width:20%"><col style="width:8%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:10%"></colgroup>
+<thead>
+<tr>
+<th><button type="button" class="sort" data-sort="display">Function</button></th>
+<th><button type="button" class="sort" data-sort="module">Module</button></th>
+<th><button type="button" class="sort" data-sort="source">Source</button></th>
+<th><button type="button" class="sort" data-sort="own_seconds">Own __METRIC__</button></th>
+<th><button type="button" class="sort" data-sort="total_seconds">Total __METRIC__</button></th>
+<th><button type="button" class="sort" data-sort="own_pct">%</button></th>
+<th><button type="button" class="sort" data-sort="samples">Samples own/total</button></th>
+<th><button type="button" class="sort" data-sort="threads">Threads</button></th>
+</tr>
+</thead>
+<tbody id="fnbody"></tbody>
+</table>
+</div>
+<div id="fnfoot" class="relmeta"></div>
 <h2>Flame graph</h2>
 <div class="controls">
 <label>Thread <select id="threadsel">__THREAD_OPTIONS__</select></label>
 <button id="resetbtn" type="button">Reset zoom</button>
 <label>Search <input id="search" type="search" placeholder="function or module"></label>
 <span id="status"></span>
+<span id="flamehlinfo" class="hl"></span>
 </div>
 <div id="flamewrap"><svg id="flame" xmlns="http://www.w3.org/2000/svg"></svg></div>
 <div id="tooltip"></div>
 <script>
 var DATA=__PAYLOAD__;
-var state={group:"__all__",view:null,zoomName:"",zoomStack:[],matches:[]};
+var state={group:"__all__",view:null,zoomStack:[],matches:[],moduleFilter:null,threadFilter:"__all__",fnSort:{key:"own_seconds",dir:-1},selectedFunction:null,viewLabel:"",showPlumbing:false};
 var svg=document.getElementById("flame");
 var tip=document.getElementById("tooltip");
 var statusEl=document.getElementById("status");
-function colorFor(node){var m=node[1];return DATA.colors[m]||DATA.colors["other"]||"#888"}
+var hlInfoEl=document.getElementById("flamehlinfo");
+var fnbody=document.getElementById("fnbody");
+var fndetail=document.getElementById("fndetail");
+var fnstatus=document.getElementById("fnstatus");
+var fnfoot=document.getElementById("fnfoot");
+var fnfilter=document.getElementById("fnfilter");
+var funthread=document.getElementById("funthread");
+var threadsel=document.getElementById("threadsel");
+var search=document.getElementById("search");
+var showplumbing=document.getElementById("showplumbing");
+var FBYID={};
+(DATA.functions||[]).forEach(function(e){FBYID[e.id]=e});
+(DATA.waiting_functions||[]).forEach(function(e){FBYID[e.id]=e});
+function fmtMs(value){
+  if(value===null||value===undefined)return "-";
+  var n=Number(value);
+  if(!isFinite(n))return "-";
+  if(Math.abs(n)>=1000)return n.toFixed(0);
+  if(Math.abs(n)>=10)return n.toFixed(2);
+  return n.toFixed(3);
+}
+function pctText(part,whole){return whole>0?(100*part/whole).toFixed(1):"0.0"}
+function colorForNode(node){var m=node[1];return DATA.colors[m]||DATA.colors["other"]||"#888"}
+function colorForModule(name){return DATA.colors[name]||"#888"}
 function nameOf(node){return String(node[0])}
+function fullNameOf(node){var e=FBYID[keyOf(node)];return e?e.function:nameOf(node)}
 function weightOf(node){return Number(node[2])||0}
 function childrenOf(node){return node[3]||[]}
+function keyOf(node){return (node.length>4&&node[4])?String(node[4]):""}
 function baseNodes(){
   if(state.group==="__all__"){return DATA.top}
   for(var i=0;i<DATA.top.length;i++){if(DATA.top[i][0]===state.group){return DATA.top[i][3]||[]}}
   return [];
 }
-function pctText(part,whole){return whole>0?(100*part/whole).toFixed(1):"0.0"}
 function msText(w){return DATA.total_weight>0?(DATA.base_metric*w/DATA.total_weight):0}
 function makeRect(x,y,w,h,node,viewTotal){
   var r=document.createElementNS("http://www.w3.org/2000/svg","rect");
   r.setAttribute("x",x.toFixed(2));r.setAttribute("y",y);r.setAttribute("width",Math.max(0.1,w).toFixed(2));r.setAttribute("height",h);
-  r.setAttribute("fill",colorFor(node));
+  r.setAttribute("fill",colorForNode(node));
   r.style.cursor="pointer";
-  r._node=node;r._w=w;
   r.addEventListener("mouseenter",function(ev){showTip(ev,node,viewTotal)});
   r.addEventListener("mousemove",function(ev){moveTip(ev)});
   r.addEventListener("mouseleave",hideTip);
-  r.addEventListener("click",function(){if(childrenOf(node).length){state.view=[node];state.zoomStack.push(nameOf(node));state.zoomName=nameOf(node);render();}});
+  r.addEventListener("click",function(){
+    if(node[1]==="thread"){setThreadFilter(nameOf(node));return;}
+    var ch=childrenOf(node);
+    if(ch.length){state.view=[node];state.zoomStack.push(nameOf(node));render();}
+    else{var k=keyOf(node);if(k&&FBYID[k])selectFunction(k);}
+  });
   svg.appendChild(r);
   state.matches.push({node:node,rect:r});
   if(w>34){
@@ -2280,13 +3265,27 @@ function makeRect(x,y,w,h,node,viewTotal){
     svg.appendChild(t);
   }
 }
+function describeView(nodes){
+  var base;
+  if(state.zoomStack.length){base="Zoomed into "+state.zoomStack.join(" > ");}
+  else if(state.group==="__all__"){base="All threads";}
+  else{base="Thread "+state.group;}
+  var kind=(state.group==="__all__"&&!state.zoomStack.length)?"thread bars":"bars";
+  return base+" · "+nodes.length+" "+kind;
+}
 function render(){
   var nodes=state.view||baseNodes();
   while(svg.firstChild){svg.removeChild(svg.firstChild)}
   state.matches=[];
   var total=0;
   for(var i=0;i<nodes.length;i++){total+=weightOf(nodes[i])}
-  if(!nodes.length||total<=0){statusEl.textContent="No samples for this selection";svg.setAttribute("height","20");return}
+  if(!nodes.length||total<=0){
+    state.viewLabel="No samples for this selection";
+    statusEl.textContent=state.viewLabel;
+    svg.setAttribute("height","20");
+    applyFlameStyles();
+    return;
+  }
   var wrap=document.getElementById("flamewrap");
   var W=Math.max(320,Math.floor((wrap.clientWidth||1004)-8));
   var rowH=20,maxDepth=0;
@@ -2315,45 +3314,372 @@ function render(){
     place(nodes[i],x,w,0);
     x+=w;
   }
-  var zoom=state.zoomStack.length?" · zoom: "+escapeText(state.zoomStack.join(" > ")):"";
-  statusEl.textContent=nodes.length+" top frames"+zoom;
-  applySearch();
+  state.viewLabel=describeView(nodes);
+  applyFlameStyles();
 }
-function escapeText(text){return text}
 function showTip(ev,node,viewTotal){
   var w=weightOf(node);
   tip.textContent="";
-  var title=document.createElement("b");title.textContent=nameOf(node);tip.appendChild(title);
+  var title=document.createElement("b");title.textContent=fullNameOf(node);tip.appendChild(title);
   var l2=document.createElement("div");l2.textContent="module: "+node[1];tip.appendChild(l2);
   var l3=document.createElement("div");
-  l3.textContent=pctText(w,viewTotal)+"% of view · "+pctText(w,DATA.total_weight)+"% of all · "+msText(w).toFixed(2)+" "+DATA.metric;
+  l3.textContent=pctText(w,viewTotal)+"% of view · "+pctText(w,DATA.total_weight)+"% of all · "+msText(w).toFixed(3)+" "+DATA.metric;
   tip.appendChild(l3);
   tip.style.display="block";moveTip(ev);
 }
 function moveTip(ev){tip.style.left=Math.min(window.innerWidth-260,ev.clientX+14)+"px";tip.style.top=Math.min(window.innerHeight-90,ev.clientY+14)+"px"}
 function hideTip(){tip.style.display="none"}
-function applySearch(){
-  var q=document.getElementById("search").value.trim().toLowerCase();
+function applyFlameStyles(){
+  var q=search.value.trim().toLowerCase();
+  var sel=state.selectedFunction;
   var hits=0;
+  var hlCount=0;
+  var hlWeight=0;
   for(var i=0;i<state.matches.length;i++){
     var item=state.matches[i];
-    var match=!q||nameOf(item.node).toLowerCase().indexOf(q)>=0||String(item.node[1]).toLowerCase().indexOf(q)>=0;
-    if(match&&q)hits++;
-    item.rect.style.opacity=match?"1":"0.22";
-    item.rect.style.stroke=match&&q?"#000":"";
-    item.rect.style.strokeWidth=match&&q?"2.5":"";
+    var node=item.node;
+    var rect=item.rect;
+    var full=fullNameOf(node).toLowerCase();
+    var searchMatch=!q||nameOf(node).toLowerCase().indexOf(q)>=0||String(node[1]).toLowerCase().indexOf(q)>=0||full.indexOf(q)>=0;
+    if(searchMatch&&q)hits++;
+    var selMatch=!sel||keyOf(node)===sel;
+    if(sel&&selMatch){hlCount++;hlWeight+=weightOf(node);}
+    if(!q&&!sel){
+      rect.style.opacity="1";rect.style.stroke="";rect.style.strokeWidth="";
+    }else{
+      var visible=searchMatch&&selMatch;
+      rect.style.opacity=visible?"1":"0.14";
+      if(sel&&selMatch){rect.style.stroke="#2563eb";rect.style.strokeWidth="3";}
+      else if(q&&searchMatch){rect.style.stroke="#000";rect.style.strokeWidth="2";}
+      else{rect.style.stroke="";rect.style.strokeWidth="";}
+    }
   }
-  if(q){statusEl.textContent=hits+" matches"}
+  var parts=[state.viewLabel];
+  if(q){parts.push(hits+" matches");}
+  statusEl.textContent=parts.join(" · ");
+  if(sel&&FBYID[sel]){
+    var entry=FBYID[sel];
+    hlInfoEl.textContent="Highlighted "+hlCount+" flame bars, bar sum "+fmtMs(msText(hlWeight))+" "+DATA.metric+"; function total "+fmtMs(entry.total_ms)+" "+DATA.metric+" ("+entry.total_pct.toFixed(2)+"%)";
+  }else{
+    hlInfoEl.textContent="";
+  }
 }
-document.getElementById("threadsel").addEventListener("change",function(ev){
-  state.group=ev.target.value;state.view=null;state.zoomStack=[];state.zoomName="";render();
+function functionSortValue(entry,key){
+  if(key==="display")return (entry.display||"").toLowerCase();
+  if(key==="module")return (entry.module||"").toLowerCase();
+  if(key==="source")return (entry.source||"").toLowerCase();
+  if(key==="own_seconds")return Number(entry.own_seconds)||0;
+  if(key==="total_seconds")return Number(entry.total_seconds)||0;
+  if(key==="own_pct")return Number(entry.own_pct)||0;
+  if(key==="samples")return Number(entry.samples)||0;
+  if(key==="threads")return entry.threads&&entry.threads.length?(entry.threads[0].name||"").toLowerCase():"";
+  return 0;
+}
+function updateModuleActive(){
+  var nodes=document.querySelectorAll("[data-module]");
+  for(var i=0;i<nodes.length;i++){
+    var el=nodes[i];
+    var active=state.moduleFilter!==null&&el.getAttribute("data-module")===state.moduleFilter;
+    el.classList.toggle("active",active);
+    if(el.tagName==="BUTTON"){el.setAttribute("aria-pressed",active?"true":"false");}
+  }
+}
+function updateSortHeaders(){
+  var buttons=document.querySelectorAll("#fntable th");
+  for(var i=0;i<buttons.length;i++){
+    var th=buttons[i];
+    var btn=th.querySelector("button.sort");
+    if(!btn)continue;
+    if(btn.getAttribute("data-sort")===state.fnSort.key){
+      th.setAttribute("aria-sort",state.fnSort.dir>0?"ascending":"descending");
+    }else{
+      th.setAttribute("aria-sort","none");
+    }
+  }
+}
+function toggleModuleFilter(name){
+  state.moduleFilter=(state.moduleFilter===name)?null:name;
+  updateModuleActive();
+  renderFunctions();
+}
+function setThreadFilter(value){
+  state.threadFilter=value;
+  state.group=value;
+  funthread.value=value;
+  threadsel.value=value;
+  state.view=null;
+  state.zoomStack=[];
+  renderFunctions();
+  render();
+}
+function clearFunctionSelection(){
+  state.selectedFunction=null;
+  renderDetail();
+  applyFlameStyles();
+  renderFunctions();
+}
+function selectFunction(id){
+  if(!FBYID[id])return;
+  state.selectedFunction=id;
+  renderFunctions();
+  renderDetail();
+  applyFlameStyles();
+}
+function clearAllFilters(){
+  state.moduleFilter=null;
+  state.threadFilter="__all__";
+  state.group="__all__";
+  state.view=null;
+  state.zoomStack=[];
+  state.selectedFunction=null;
+  state.showPlumbing=false;
+  fnfilter.value="";
+  search.value="";
+  funthread.value="__all__";
+  threadsel.value="__all__";
+  showplumbing.checked=false;
+  updateModuleActive();
+  renderFunctions();
+  renderDetail();
+  render();
+}
+function renderFunctions(){
+  var q=fnfilter.value.trim().toLowerCase();
+  var module=state.moduleFilter;
+  var waitingMode=module!==null&&module.toLowerCase()==="waiting (spin)";
+  var sourceList=waitingMode?(DATA.waiting_functions||[]):(DATA.functions||[]);
+  var totalSort=state.fnSort.key==="total_seconds";
+  var hiddenPlumbing=0;
+  var rows=sourceList.filter(function(entry){
+    if(module!==null&&!waitingMode&&String(entry.module)!==module)return false;
+    if(state.threadFilter!=="__all__"){
+      var ok=false;
+      var threads=entry.threads||[];
+      for(var i=0;i<threads.length;i++){if(threads[i].name===state.threadFilter){ok=true;break;}}
+      if(!ok)return false;
+    }
+    if(q){
+      var hay=(entry.display+" "+entry.function+" "+entry.module+" "+(entry.source||"")+" "+(entry.file||"")).toLowerCase();
+      if(hay.indexOf(q)<0)return false;
+    }
+    if(totalSort&&!state.showPlumbing&&entry.plumbing){hiddenPlumbing++;return false;}
+    return true;
+  });
+  var basisTotal=totalSort;
+  var key=state.fnSort.key;
+  var dir=state.fnSort.dir;
+  rows.sort(function(a,b){
+    var va=functionSortValue(a,key);
+    var vb=functionSortValue(b,key);
+    var cmp=0;
+    if(typeof va==="number"&&typeof vb==="number"){cmp=va-vb;}
+    else{cmp=String(va).localeCompare(String(vb));}
+    if(cmp===0){cmp=String(a.display||"").localeCompare(String(b.display||""));}
+    return cmp*dir;
+  });
+  var keepFocus=null;
+  var active=document.activeElement;
+  if(active&&active.classList&&active.classList.contains("fnrow")){
+    keepFocus=active.getAttribute("data-id");
+  }
+  var frag=document.createDocumentFragment();
+  for(var i=0;i<rows.length;i++){
+    var entry=rows[i];
+    var activeUncertain=basisTotal?Boolean(entry.total_uncertain):Boolean(entry.uncertain);
+    var tr=document.createElement("tr");
+    tr.className="fnrow"+(activeUncertain?" uncertain":"")+(state.selectedFunction===entry.id?" selected":"");
+    tr.tabIndex=0;
+    tr.setAttribute("role","button");
+    tr.setAttribute("data-id",entry.id);
+    (function(item){
+      tr.addEventListener("click",function(){selectFunction(item.id)});
+      tr.addEventListener("keydown",function(ev){
+        if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();selectFunction(item.id);}
+      });
+    })(entry);
+    var tdName=document.createElement("td");
+    tdName.className="fnname";
+    tdName.title=entry.function;
+    var nameSpan=document.createElement("span");
+    nameSpan.textContent=entry.display;
+    tdName.appendChild(nameSpan);
+    if(activeUncertain){
+      var badge=document.createElement("span");
+      badge.className="uncertain";
+      var rel=entry.relative_error!==null&&entry.relative_error!==undefined?Math.round(entry.relative_error*100):null;
+      var trel=entry.total_relative_error!==null&&entry.total_relative_error!==undefined?Math.round(entry.total_relative_error*100):null;
+      badge.textContent="uncertain";
+      badge.title="own: "+entry.samples+" samples"+(rel!==null?" ("+rel+"%)":"")+"; total: "+(entry.total_samples!==undefined?entry.total_samples:entry.samples)+" samples"+(trel!==null?" ("+trel+"%)":"");
+      tdName.appendChild(badge);
+    }
+    tr.appendChild(tdName);
+    var tdModule=document.createElement("td");
+    var dot=document.createElement("span");
+    dot.className="swatch";
+    dot.style.background=colorForModule(entry.module);
+    dot.style.display="inline-block";
+    dot.style.marginRight="5px";
+    tdModule.appendChild(dot);
+    tdModule.appendChild(document.createTextNode(entry.module));
+    tr.appendChild(tdModule);
+    var tdSource=document.createElement("td");
+    tdSource.className="fnsource";
+    tdSource.textContent=entry.source||"-";
+    var linePrefix=entry.line_known===false?"~":"";
+    tdSource.title=entry.file?(entry.file+(entry.line?":"+linePrefix+entry.line:"")):"";
+    tr.appendChild(tdSource);
+    var tdOwn=document.createElement("td");
+    tdOwn.className="numcell";
+    tdOwn.textContent=fmtMs(entry.own_ms)+(entry.uncertain?" ?":"");
+    tr.appendChild(tdOwn);
+    var tdTotal=document.createElement("td");
+    tdTotal.className="numcell";
+    tdTotal.textContent=fmtMs(entry.total_ms)+(entry.total_uncertain?" ?":"");
+    tr.appendChild(tdTotal);
+    var tdPct=document.createElement("td");
+    tdPct.className="numcell";
+    tdPct.textContent=Number(entry.own_pct).toFixed(2)+"%";
+    tr.appendChild(tdPct);
+    var tdSamples=document.createElement("td");
+    tdSamples.className="numcell";
+    tdSamples.textContent=String(entry.samples)+"/"+String(entry.total_samples!==undefined?entry.total_samples:entry.samples);
+    tr.appendChild(tdSamples);
+    var tdThreads=document.createElement("td");
+    tdThreads.className="fnthreads";
+    var threadItems=entry.threads||[];
+    tdThreads.textContent=threadItems.slice(0,2).map(function(t){return t.name+" "+t.pct.toFixed(0)+"%"}).join(", ");
+    tdThreads.title=threadItems.map(function(t){return t.name+" "+t.pct.toFixed(1)+"%"}).join("; ");
+    tr.appendChild(tdThreads);
+    frag.appendChild(tr);
+  }
+  while(fnbody.firstChild){fnbody.removeChild(fnbody.firstChild)}
+  fnbody.appendChild(frag);
+  if(keepFocus!==null){
+    var children=fnbody.children;
+    for(var i=0;i<children.length;i++){
+      if(children[i].getAttribute("data-id")===keepFocus){children[i].focus();break;}
+    }
+  }
+  var label=rows.length+" of "+sourceList.length+" functions";
+  var filters=[];
+  if(module!==null)filters.push("module "+module);
+  if(state.threadFilter!=="__all__")filters.push("thread "+state.threadFilter);
+  if(q)filters.push("text \\""+fnfilter.value.trim()+"\\"");
+  if(totalSort&&!state.showPlumbing&&hiddenPlumbing>0)filters.push(hiddenPlumbing+" plumbing hidden");
+  fnstatus.textContent=label+(filters.length?" · "+filters.join(" · "):"");
+  fnfoot.textContent="Showing "+rows.length+" function rows; cap "+(DATA.function_cap||0)+", omitted "+(DATA.omitted_functions||0)+" functions ("+fmtMs(DATA.omitted_own_seconds*1000)+" ms own)."+(waitingMode?" Showing waiting (spin) functions.":"");
+  updateSortHeaders();
+}
+function addRelationRow(list,item,denom){
+  var li=document.createElement("li");
+  var name;
+  if(FBYID[item.id]){
+    name=document.createElement("button");
+    name.type="button";
+    name.className="rellink";
+    name.textContent=item.display||item.function;
+    name.title=item.function;
+    name.addEventListener("click",function(){selectFunction(item.id)});
+  }else{
+    name=document.createElement("span");
+    name.textContent=item.display||item.function;
+    name.title=item.function;
+  }
+  li.appendChild(name);
+  var meta=document.createElement("span");
+  meta.className="relmeta";
+  meta.textContent=" — "+fmtMs(item.ms)+" "+DATA.metric+" ("+Number(item.pct||0).toFixed(1)+"%)"+(item.source?" · "+item.source:"");
+  li.appendChild(meta);
+  list.appendChild(li);
+}
+function renderDetail(){
+  var entry=state.selectedFunction?FBYID[state.selectedFunction]:null;
+  while(fndetail.firstChild){fndetail.removeChild(fndetail.firstChild)}
+  if(!entry){fndetail.hidden=true;return;}
+  fndetail.hidden=false;
+  var close=document.createElement("button");
+  close.type="button";
+  close.className="closebtn";
+  close.textContent="Clear selection";
+  close.addEventListener("click",clearFunctionSelection);
+  fndetail.appendChild(close);
+  var h=document.createElement("h3");
+  h.textContent=entry.display;
+  fndetail.appendChild(h);
+  var full=document.createElement("div");
+  full.className="fullname";
+  full.textContent="Full name: "+entry.function;
+  fndetail.appendChild(full);
+  var meta=document.createElement("div");
+  meta.className="relmeta";
+  var sourceLine=entry.source||"-";
+  var ownRel=entry.relative_error!==null&&entry.relative_error!==undefined?Math.round(entry.relative_error*100)+"%":"unknown";
+  var totalRel=entry.total_relative_error!==null&&entry.total_relative_error!==undefined?Math.round(entry.total_relative_error*100)+"%":"unknown";
+  meta.textContent="module "+entry.module+" · source "+sourceLine+" · own "+fmtMs(entry.own_ms)+" "+DATA.metric+" ("+entry.own_pct.toFixed(2)+"%) · total "+fmtMs(entry.total_ms)+" "+DATA.metric+" ("+entry.total_pct.toFixed(2)+"%) · samples own "+entry.samples+(entry.uncertain?" (uncertain: "+ownRel+")":"")+", total "+entry.total_samples+(entry.total_uncertain?" (uncertain: "+totalRel+")":"");
+  fndetail.appendChild(meta);
+  var threads=entry.threads||[];
+  if(threads.length){
+    var tdiv=document.createElement("div");
+    tdiv.className="relmeta";
+    tdiv.textContent="Threads: "+threads.map(function(t){return t.name+" "+t.pct.toFixed(1)+"% ("+fmtMs(t.ms)+" "+DATA.metric+")"}).join("; ");
+    fndetail.appendChild(tdiv);
+  }
+  var grid=document.createElement("div");
+  grid.className="relgrid";
+  [["Callers",entry.callers||[]],["Callees",entry.callees||[]]].forEach(function(pair){
+    var box=document.createElement("div");
+    var title=document.createElement("h3");
+    title.textContent=pair[0];
+    box.appendChild(title);
+    var ul=document.createElement("ul");
+    ul.className="rellist";
+    if(!pair[1].length){
+      var li=document.createElement("li");
+      li.className="relmeta";
+      li.textContent="none";
+      ul.appendChild(li);
+    }else{
+      pair[1].forEach(function(item){addRelationRow(ul,item,entry.total_seconds||entry.own_seconds||0)});
+    }
+    box.appendChild(ul);
+    grid.appendChild(box);
+  });
+  fndetail.appendChild(grid);
+}
+document.querySelectorAll("[data-module]").forEach(function(el){
+  el.addEventListener("click",function(){toggleModuleFilter(el.getAttribute("data-module"));});
+  if(el.tagName!=="BUTTON"){
+    el.addEventListener("keydown",function(ev){
+      if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();toggleModuleFilter(el.getAttribute("data-module"));}
+    });
+  }
+});
+fnfilter.addEventListener("input",renderFunctions);
+showplumbing.addEventListener("change",function(ev){state.showPlumbing=ev.target.checked;renderFunctions();});
+funthread.addEventListener("change",function(ev){setThreadFilter(ev.target.value);});
+threadsel.addEventListener("change",function(ev){setThreadFilter(ev.target.value);});
+document.getElementById("fnreset").addEventListener("click",clearAllFilters);
+document.querySelectorAll("#fntable th button.sort").forEach(function(btn){
+  btn.addEventListener("click",function(){
+    var key=btn.getAttribute("data-sort");
+    if(state.fnSort.key===key){state.fnSort.dir=-state.fnSort.dir;}
+    else{state.fnSort.key=key;state.fnSort.dir=(key==="display"||key==="module"||key==="source"||key==="threads")?1:-1;}
+    renderFunctions();
+  });
 });
 document.getElementById("resetbtn").addEventListener("click",function(){
-  state.view=null;state.zoomStack=[];state.zoomName="";render();
+  state.view=null;state.zoomStack=[];render();
 });
-document.getElementById("search").addEventListener("input",applySearch);
+search.addEventListener("input",applyFlameStyles);
+document.addEventListener("keydown",function(ev){
+  if(ev.key!=="Escape")return;
+  if(state.selectedFunction){clearFunctionSelection();}
+  else if(state.moduleFilter!==null||state.threadFilter!=="__all__"||fnfilter.value.trim()!==""||search.value.trim()!==""){clearAllFilters();}
+});
 window.addEventListener("resize",function(){render()});
+renderFunctions();
 render();
+renderDetail();
 </script>
 </body>
 </html>
@@ -2380,6 +3706,57 @@ def run_report(args):
         print(json.dumps(summary, indent=2))
     else:
         sys.stdout.write(report_text(summary, show_all=args.all))
+    return 0
+
+
+def run_functions(args):
+    try:
+        analysis = analyze_directory(Path(args.directory))
+    except FlameError as error:
+        print(f"flame: {error}", file=sys.stderr)
+        return 1
+    summary = analysis.summary
+    selected = select_functions(
+        summary, module=args.module, thread=args.thread, sort=args.sort, limit=args.limit,
+        show_plumbing=args.show_plumbing)
+    functions = summary.get("functions") or {}
+    if args.json:
+        payload = {
+            "directory": str(args.directory),
+            "module": args.module,
+            "thread": args.thread,
+            "sort": args.sort,
+            "limit": args.limit,
+            "show_plumbing": bool(args.show_plumbing),
+            "cap": functions.get("cap", FUNCTION_CAP),
+            "observed_functions": functions.get("observed_functions", 0),
+            "listed_functions": functions.get("listed_functions", 0),
+            "omitted_functions": functions.get("omitted_functions", 0),
+            "omitted_own_seconds": functions.get("omitted_own_seconds", 0.0),
+            "functions": selected,
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+    lines = [f"functions: {args.directory}",
+             f"metric: {summary['metric']} ({summary['base_metric']:.2f})"]
+    filters = []
+    if args.module:
+        filters.append(f"module={args.module}")
+    if args.thread:
+        filters.append(f"thread={args.thread}")
+    if filters:
+        lines.append("filters: " + ", ".join(filters))
+    if not selected:
+        lines.append("no matching functions")
+    else:
+        note = (f"showing {len(selected)} function(s); cap {functions.get('cap', FUNCTION_CAP)}, "
+                f"{functions.get('omitted_functions', 0)} omitted "
+                f"({functions.get('omitted_own_seconds', 0.0):.3f} s own)")
+        if args.sort == "total" and not args.show_plumbing:
+            note += "; thread/std plumbing hidden (--show-plumbing to show)"
+        lines.append(format_function_section(
+            selected, summary["metric"], note, basis=args.sort))
+    sys.stdout.write("\n".join(lines) + "\n")
     return 0
 
 
@@ -2449,6 +3826,21 @@ def block_share_values(summary, name, kind, thread=False):
         values = [0.0] * len(totals)
     if len(values) != len(totals):
         values = list(values)
+    selected = []
+    for index, value in enumerate(values):
+        if index < len(totals) and totals[index] > 0:
+            selected.append(value)
+    return selected
+
+
+def function_block_values(summary, function_id_value):
+    blocks = summary.get("blocks")
+    if not blocks:
+        return None
+    totals = blocks.get("totals") or []
+    values = (blocks.get("functions") or {}).get(function_id_value)
+    if values is None:
+        values = [0.0] * len(totals)
     selected = []
     for index, value in enumerate(values):
         if index < len(totals) and totals[index] > 0:
@@ -2565,6 +3957,62 @@ def compare_summaries(summary_a, summary_b):
             "b_self_samples": b_self_samples,
         })
     module_rows.sort(key=lambda item: (-abs(item["charged_diff"]), item["name"]))
+    functions_a = {}
+    for item in ((summary_a.get("functions") or {}).get("list") or []) + \
+            ((summary_a.get("functions") or {}).get("waiting") or []):
+        functions_a[item["id"]] = item
+    functions_b = {}
+    for item in ((summary_b.get("functions") or {}).get("list") or []) + \
+            ((summary_b.get("functions") or {}).get("waiting") or []):
+        functions_b[item["id"]] = item
+    total_cpu_a = summary_a.get("cpu", {}).get("total_seconds") or 0.0
+    total_cpu_b = summary_b.get("cpu", {}).get("total_seconds") or 0.0
+    function_rows = []
+    for fid in sorted(set(functions_a) | set(functions_b)):
+        item_a = functions_a.get(fid)
+        item_b = functions_b.get(fid)
+        if item_a is not None and total_cpu_a > 0:
+            share_a = item_a.get("own_seconds", 0.0) / total_cpu_a
+        else:
+            share_a = (item_a.get("own_pct", 0.0) / 100.0) if item_a else 0.0
+        if item_b is not None and total_cpu_b > 0:
+            share_b = item_b.get("own_seconds", 0.0) / total_cpu_b
+        else:
+            share_b = (item_b.get("own_pct", 0.0) / 100.0) if item_b else 0.0
+        if max(share_a, share_b) * 100.0 < FUNCTION_COMPARE_MIN_PCT:
+            continue
+        a_own = total_a * share_a
+        b_own = total_b * share_b
+        own_diff = b_own - a_own
+        a_samples = int(item_a.get("samples", 0)) if item_a else 0
+        b_samples = int(item_b.get("samples", 0)) if item_b else 0
+        sigma_a = sigma_share_from(
+            summary_a, function_block_values(summary_a, fid), a_samples)
+        sigma_b = sigma_share_from(
+            summary_b, function_block_values(summary_b, fid), b_samples)
+        noise = combined_noise(total_a, total_b, sigma_a, sigma_b)
+        within = None if noise is None else abs(own_diff) <= noise + 1e-12
+        info = item_a or item_b
+        function_rows.append({
+            "id": fid,
+            "module": info.get("module"),
+            "function": info.get("function"),
+            "display": info.get("display"),
+            "source": info.get("source"),
+            "file": info.get("file"),
+            "line": info.get("line"),
+            "a_own": a_own,
+            "b_own": b_own,
+            "own_diff": own_diff,
+            "own_noise": noise,
+            "within_noise": within,
+            "a_samples": a_samples,
+            "b_samples": b_samples,
+            "a_uncertain": bool(item_a.get("uncertain")) if item_a else True,
+            "b_uncertain": bool(item_b.get("uncertain")) if item_b else True,
+        })
+    function_rows.sort(key=lambda item: (
+        -abs(item["own_diff"]), item.get("display") or "", item.get("module") or ""))
     threads_a = {item["name"]: item for item in summary_a.get("threads") or []}
     threads_b = {item["name"]: item for item in summary_b.get("threads") or []}
     thread_rows = []
@@ -2612,8 +4060,13 @@ def compare_summaries(summary_a, summary_b):
         "unit": unit,
         "both_have_frames": both_frames,
         "caveat": "One pair of runs is weak evidence; scenes must match.",
+        "multiple_testing_note": (
+            "Many functions are tested at once; at 3 sigma about 0.27% of unchanged "
+            "function rows can still appear as change by chance."),
         "warnings": warnings,
         "modules": module_rows,
+        "functions": function_rows,
+        "function_threshold_pct": FUNCTION_COMPARE_MIN_PCT,
         "threads": thread_rows,
     }
 
@@ -2645,6 +4098,40 @@ def compare_text(result):
         lines.append(table_text(rows, headers, right_align=headers[1:5] + headers[6:9]))
     else:
         lines.append("no module samples")
+    lines.append("")
+    function_rows = result.get("functions") or []
+    threshold = result.get("function_threshold_pct", FUNCTION_COMPARE_MIN_PCT)
+    lines.append(
+        f"functions (own, {result['unit']}; rows above {threshold:g}% of CPU in either run)")
+    if function_rows:
+        function_table = []
+        for item in function_rows:
+            name = item.get("display") or item.get("function") or ""
+            if item.get("a_uncertain") or item.get("b_uncertain"):
+                name += " ?"
+            noise_text = "-" if item.get("own_noise") is None else \
+                f"±{item['own_noise']:.2f}"
+            flag = "within noise" if item.get("within_noise") else (
+                "change" if item.get("within_noise") is False else "-")
+            function_table.append([
+                name,
+                item.get("module") or "",
+                item.get("source") or "-",
+                f"{item['a_own']:.2f}",
+                f"{item['b_own']:.2f}",
+                f"{item['own_diff']:+.2f}",
+                noise_text,
+                flag,
+                f"{item['a_samples']}/{item['b_samples']}",
+            ])
+        fn_headers = ["function", "module", "source", "A own", "B own", "diff",
+                      "3σ noise", "note", "samples"]
+        lines.append(table_text(function_table, fn_headers,
+                                right_align=fn_headers[3:7] + fn_headers[8:]))
+    else:
+        lines.append("no functions above threshold")
+    if result.get("multiple_testing_note"):
+        lines.append(result["multiple_testing_note"])
     lines.append("")
     thread_rows = []
     for item in result["threads"]:
@@ -2701,6 +4188,14 @@ def build_parser():
     report.add_argument("directory")
     report.add_argument("--json", action="store_true")
     report.add_argument("--all", action="store_true")
+    functions = sub.add_parser("functions", help="list functions by own or total CPU time")
+    functions.add_argument("directory")
+    functions.add_argument("--module", default=None)
+    functions.add_argument("--thread", default=None)
+    functions.add_argument("--sort", choices=("own", "total"), default="own")
+    functions.add_argument("--limit", type=int, default=20)
+    functions.add_argument("--show-plumbing", action="store_true")
+    functions.add_argument("--json", action="store_true")
     compare = sub.add_parser("compare", help="compare two recordings by module and thread")
     compare.add_argument("a")
     compare.add_argument("b")
@@ -2716,6 +4211,8 @@ def main(argv=None):
             return run_record(args)
         if args.command == "report":
             return run_report(args)
+        if args.command == "functions":
+            return run_functions(args)
         if args.command == "compare":
             return run_compare(args)
         if args.command == "build-help":

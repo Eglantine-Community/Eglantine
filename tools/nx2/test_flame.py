@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flame
@@ -30,10 +31,10 @@ def make_sample(comm, tid, frames, weight=1, time=None):
     for item in frames:
         if isinstance(item, flame.Frame):
             frame_list.append(item)
-        elif len(item) >= 3:
-            frame_list.append(flame.Frame(item[0], item[1], item[2]))
         else:
-            frame_list.append(flame.Frame(item[0], item[1]))
+            values = list(item) + [None] * 5
+            frame_list.append(flame.Frame(values[0], values[1], values[2],
+                                          values[3], values[4]))
     return flame.Sample(comm, tid, weight, tuple(frame_list), time)
 
 
@@ -525,7 +526,7 @@ class EscapeAndHtmlTest(unittest.TestCase):
         self.assertLess(count, 12)
         html = flame.render_html(summary, samples)
         self.assertIn("(other)", html)
-        self.assertLess(len(html), 500000)
+        self.assertLess(len(html), 1500000)
 
     def test_write_report_files_and_build_help(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -614,9 +615,9 @@ class ReturnAddressTest(unittest.TestCase):
 
     def test_wait_list_files_exist_and_contain_function_names(self):
         required = {"PhysicalCore::Idle", "CpuManager::MultiCoreRunIdleThread",
-                    "KSpinLock::Lock", "SpinPause", "CpuRelax",
+                    "KSpinLock::Lock", "SpinPause", "CpuRelax", "WaitFor",
                     "WaitForFlag", "Event::SpinFor", "Pause", "GpuSplit::Backoff",
-                    "SpinLock::Lock", "LockContended"}
+                    "Context::SetGuestMemory", "SpinLock::Lock", "LockContended"}
         names = {name for _path, name in flame.WAIT_FUNCTIONS}
         self.assertTrue(required <= names, required - names)
         for relative, name in flame.WAIT_FUNCTIONS:
@@ -636,6 +637,15 @@ class ReturnAddressTest(unittest.TestCase):
         self.assertFalse(flame.frame_is_wait_function(
             flame.Frame("VideoCommon::GpuSplit::WaitFor(unsigned long, VideoCommon::DrainSite)",
                         "emulated-gpu", split_file), ROOT))
+        progress_file = str(ROOT / "src/common/progress_counter.h")
+        context_file = str(ROOT / "src/video_core/renderer_vulkan/nvn/nvn_context.cpp")
+        self.assertTrue(flame.frame_is_wait_function(
+            flame.Frame("Common::ProgressCounter::WaitFor(unsigned long, "
+                        "std::chrono::duration<long, std::ratio<1, 1000000000> >)",
+                        "root", progress_file), ROOT))
+        self.assertTrue(flame.frame_is_wait_function(
+            flame.Frame("Vulkan::Nvn::Context::SetGuestMemory(VideoCommon::Nvn::GuestMemory*)",
+                        "nvn", context_file), ROOT))
 
 
 class WaitingAndTimeModelTest(unittest.TestCase):
@@ -684,6 +694,24 @@ class WaitingAndTimeModelTest(unittest.TestCase):
         text = flame.report_text(summary)
         self.assertIn("waiting (spin):", text)
         self.assertIn("would have been charged to:", text)
+
+    def test_waitfor_progress_counter_is_waiting(self):
+        progress_file = str(ROOT / "src/common/progress_counter.h")
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None,
+                         threads=[thread_entry(1, "NvnEncode", 1.0, 0.0)])
+        samples = [make_sample("NvnEncode", 1, [
+            flame.Frame("Common::ProgressCounter::WaitFor(unsigned long, "
+                        "std::chrono::duration<long, std::ratio<1, 1000000000> >)",
+                        "root", progress_file, 130, None, 105, progress_file)
+        ])]
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        waiting = {entry["display"]: entry for entry in summary["functions"]["waiting"]}
+        self.assertIn("Common::ProgressCounter::WaitFor", waiting)
+        self.assertEqual(waiting["Common::ProgressCounter::WaitFor"]["module"],
+                         "waiting (spin)")
+        self.assertAlmostEqual(waiting["Common::ProgressCounter::WaitFor"]["own_seconds"], 1.0)
+        modules = {item["name"]: item for item in summary["modules"]}
+        self.assertAlmostEqual(modules["waiting (spin)"]["charged_seconds"], 1.0)
 
     def test_per_thread_utime_split_stime_kernel_ghost_remainder_and_unknown(self):
         threads = [
@@ -849,11 +877,13 @@ class ReportingLayoutTest(unittest.TestCase):
         self.assertIn("special buckets:", text)
         self.assertIn("more, --all shows them", text)
         self.assertIn("big-thread", text)
-        self.assertNotIn("lil-thread", text)
-        self.assertNotIn("shaders", text)
+        self.assertTrue(any(line.startswith("big-thread") for line in text.splitlines()))
+        self.assertFalse(any(line.startswith("lil-thread") for line in text.splitlines()))
+        module_text = text.split("functions (top 10", 1)[0]
+        self.assertNotIn("shaders", module_text)
         all_text = flame.report_text(summary, show_all=True)
-        self.assertIn("lil-thread", all_text)
-        self.assertIn("shaders", all_text)
+        self.assertTrue(any(line.startswith("lil-thread") for line in all_text.splitlines()))
+        self.assertIn("shaders", all_text.split("functions (top 10", 1)[0])
         self.assertNotIn("more, --all shows them", all_text)
         html = flame.render_html(summary, samples)
         self.assertLess(html.index("Project modules"), html.index("Special buckets"))
@@ -864,6 +894,497 @@ class ReportingLayoutTest(unittest.TestCase):
         self.assertNotEqual(flame.module_color("waiting (spin)"), flame.module_color("kernel"))
         self.assertNotEqual(flame.module_color("video decode"), flame.module_color("guest code"))
         self.assertEqual(flame.module_color("emulated-gpu"), flame.module_color("emulated-gpu"))
+        self.assertIn("Functions", html)
+        self.assertLess(html.index("<h2 id=\"functions\">"), html.index("Flame graph"))
+        self.assertIn("data-module", html)
+        self.assertIn("Clear filters", html)
+        self.assertIn("Clear selection", html)
+        self.assertIn("uncertain", html)
+        self.assertIn("keydown", html)
+        self.assertNotIn("top frames", html)
+
+
+class FunctionViewTest(unittest.TestCase):
+    def test_symbolizer_start_line_and_start_file_separate_lambdas(self):
+        import sys as test_sys
+        binary = test_sys.executable
+        elf = flame.parse_elf(binary)
+        segment = next(item for item in elf.segments if item[2] > 0x400)
+        offset_one = segment[0] + 0x200
+        offset_two = segment[0] + 0x204
+        vaddr_one = elf.offset_to_vaddr(offset_one)
+        vaddr_two = elf.offset_to_vaddr(offset_two)
+        relative = "src/video_core/a.cpp"
+        def fake_symbolizer(binary_path, addresses):
+            result = {}
+            for address in addresses:
+                if address == vaddr_one:
+                    result[address] = [("operator()", relative, 434, 431, relative)]
+                elif address == vaddr_two:
+                    result[address] = [("operator()", relative, 434, 3318, relative)]
+                else:
+                    result[address] = [("operator()", relative, 80, None, None),
+                                       ("std::__invoke_impl<void, (lambda at "
+                                        "src/video_core/a.cpp:77:4)>", "system", 63, None,
+                                        None)]
+            return result
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None)
+        meta["binary"] = binary
+        meta["repo_root"] = str(ROOT)
+        frame_one = flame.PerfFrame(0, "raw", 0, binary, offset_one)
+        frame_two = flame.PerfFrame(0, "raw", 0, binary, offset_two)
+        frame_three = flame.PerfFrame(0, "raw", 0, binary, offset_one + 1)
+        parsed = flame.ParsedScript([
+            flame.RawSample("t", 1, 1.0, 1, (frame_one,)),
+            flame.RawSample("t", 1, 2.0, 1, (frame_two,)),
+            flame.RawSample("t", 1, 3.0, 1, (frame_three,)),
+        ], 0, [])
+        attributed, _ = flame.attribute_script(
+            meta, parsed, root=ROOT, symbolizer=fake_symbolizer)
+        self.assertEqual(attributed[0].frames[0].start_line, 431)
+        self.assertEqual(attributed[1].frames[0].start_line, 3318)
+        self.assertEqual(attributed[0].frames[0].start_file, relative)
+        self.assertEqual(attributed[2].frames[0].start_line, 77)
+        self.assertEqual(attributed[2].frames[0].start_file, "src/video_core/a.cpp")
+        key_one = flame.function_identity(attributed[0].frames[0], ROOT)
+        key_two = flame.function_identity(attributed[1].frames[0], ROOT)
+        self.assertNotEqual(key_one, key_two)
+        summary = flame.build_summary(meta, attributed, root=ROOT, modules=MODULES)
+        entries = [entry for entry in summary["functions"]["list"]
+                   if entry["function"] == "operator()"]
+        self.assertEqual(len(entries), 3)
+        self.assertEqual(sorted(entry["line"] for entry in entries), [77, 431, 3318])
+        self.assertEqual({entry["display"] for entry in entries},
+                         {"lambda (a.cpp:77)", "lambda (a.cpp:431)",
+                          "lambda (a.cpp:3318)"})
+    def build_case(self):
+        threads = [
+            thread_entry(1, "gpu-main", 1.4, 0.2),
+            thread_entry(2, "cpu-main", 0.5, 0.3),
+        ]
+        meta = make_meta(process_cpu=2.4, wall=2.0, frames=None, threads=threads,
+                         timing={"snapshot_seconds": 2.0, "status_seconds": 2.0})
+        outer_file = str(ROOT / "src/video_core/a.cpp")
+        caller_file = str(ROOT / "src/dynarmic/b.cpp")
+        split_file = str(ROOT / "src/video_core/gpu_split.cpp")
+        plumbing_file = "/usr/include/c++/16/bits/invoke.h"
+        samples = [
+            make_sample("gpu-main", 1, [
+                flame.Frame("outer", "emulated-gpu", outer_file, 10, None, 10, outer_file),
+                flame.Frame("caller", "cpu", caller_file, 20, None, 20, caller_file),
+            ], 1, time=0.1),
+            make_sample("gpu-main", 1, [
+                flame.Frame("outer", "emulated-gpu", outer_file, 10, None, 10, outer_file),
+                flame.Frame("outer", "emulated-gpu", outer_file, 10, None, 10, outer_file),
+                flame.Frame("caller", "cpu", caller_file, 20, None, 20, caller_file),
+            ], 1, time=0.2),
+            make_sample("gpu-main", 1, [
+                flame.Frame("Backoff", "emulated-gpu", split_file, 363, None, 363, split_file),
+            ], 1, time=0.3),
+            make_sample("gpu-main", 1, [
+                flame.Frame("operator()", "emulated-gpu", split_file, 123, None, 123,
+                            split_file),
+                flame.Frame("std::__invoke_impl<void, lambda>", "system", plumbing_file, None),
+                flame.Frame("VideoCommon::GpuSplit::BackLoop(std::stop_token)",
+                            "emulated-gpu", split_file, 942, None, 942, split_file),
+            ], 1, time=0.4),
+            make_sample("cpu-main", 2, [
+                flame.Frame("[unknown]", "video decode", None, None,
+                            "/usr/lib/libdav1d.so.7.0.0"),
+                flame.Frame("[unknown]", "system", None, None, "/usr/lib/libc.so.6"),
+            ], 1, time=0.5),
+            make_sample("cpu-main", 2, [
+                flame.Frame("[guest code]", "guest code", None, None, "//anon"),
+            ], 1, time=0.6),
+            make_sample("cpu-main", 2, [
+                flame.Frame("[unknown]", "system", None, None, "/usr/lib/libc.so.6"),
+            ], 1, time=0.7),
+        ]
+        return meta, samples
+
+    def test_own_total_waiting_callers_callees_threads_and_sums(self):
+        meta, samples = self.build_case()
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        functions = summary["functions"]
+        self.assertLessEqual(functions["listed_functions"], functions["cap"])
+        self.assertEqual(functions["omitted_functions"], 0)
+        regular = {entry["display"]: entry for entry in functions["list"]}
+        outer = regular["outer"]
+        self.assertAlmostEqual(outer["own_seconds"], 0.7)
+        self.assertAlmostEqual(outer["total_seconds"], 0.7)
+        self.assertEqual(outer["samples"], 2)
+        self.assertTrue(outer["uncertain"])
+        self.assertGreater(outer["relative_error"], 0.2)
+        self.assertEqual(outer["file"], "src/video_core/a.cpp")
+        self.assertEqual(outer["line"], 10)
+        self.assertEqual(outer["source"], "src/video_core/a.cpp:10")
+        self.assertEqual(outer["threads"][0]["name"], "gpu-main")
+        self.assertAlmostEqual(outer["threads"][0]["pct"], 100.0)
+        self.assertEqual(outer["callers"][0]["display"], "caller")
+        self.assertAlmostEqual(outer["callers"][0]["seconds"], 0.7)
+        self.assertEqual(outer["callees"], [])
+        caller = regular["caller"]
+        self.assertAlmostEqual(caller["own_seconds"], 0.0)
+        self.assertAlmostEqual(caller["total_seconds"], 0.7)
+        self.assertEqual(caller["samples"], 0)
+        self.assertTrue(caller["uncertain"])
+        self.assertEqual(caller["callees"][0]["display"], "outer")
+        waiting = {entry["display"]: entry for entry in functions["waiting"]}
+        self.assertIn("Backoff", waiting)
+        self.assertEqual(waiting["Backoff"]["module"], "waiting (spin)")
+        self.assertAlmostEqual(waiting["Backoff"]["own_seconds"], 0.35)
+        self.assertNotIn("Backoff", regular)
+        self.assertEqual(waiting["Backoff"]["source"], "src/video_core/gpu_split.cpp:363")
+        self.assertEqual(waiting["Backoff"]["callers"], [])
+        lambda_entry = regular["lambda in BackLoop (gpu_split.cpp:123)"]
+        self.assertAlmostEqual(lambda_entry["own_seconds"], 0.35)
+        self.assertEqual(lambda_entry["source"], "src/video_core/gpu_split.cpp:123")
+        self.assertTrue(all("__invoke" not in item["function"]
+                            for item in lambda_entry["callers"]))
+        self.assertEqual(len(lambda_entry["callers"]), 1)
+        self.assertEqual(lambda_entry["callers"][0]["display"],
+                         "VideoCommon::GpuSplit::BackLoop")
+        video = regular["libdav1d.so.7.0.0 (no symbols)"]
+        self.assertEqual(video["module"], "video decode")
+        self.assertAlmostEqual(video["own_seconds"], 0.5 / 3.0)
+        self.assertEqual(regular["guest code"]["module"], "guest code")
+        self.assertAlmostEqual(regular["guest code"]["own_seconds"], 0.5 / 3.0)
+        system_row = regular["libc.so.6 (no symbols)"]
+        self.assertEqual(system_row["module"], "system")
+        self.assertAlmostEqual(system_row["own_seconds"], 0.5 / 3.0)
+        self.assertAlmostEqual(system_row["total_seconds"], 2 * 0.5 / 3.0)
+        driver_key = flame.function_identity(
+            flame.Frame("[unknown]", "gpu driver", None, None,
+                        "/usr/lib/libnvidia-glcore.so.7"), ROOT)
+        self.assertEqual(driver_key[1], "libnvidia-glcore.so.7 (no symbols)")
+        own_by_module = functions["module_own_seconds"]
+        for module in summary["modules"]:
+            if module["name"] == "kernel":
+                self.assertNotIn("kernel", own_by_module)
+                self.assertAlmostEqual(module["charged_seconds"], 0.5)
+                continue
+            self.assertAlmostEqual(own_by_module.get(module["name"], 0.0),
+                                   module["charged_seconds"])
+        self.assertAlmostEqual(sum(own_by_module.values()), 1.9)
+        self.assertAlmostEqual(summary["cpu"]["total_seconds"], 2.4)
+        listed_total = sum(entry["own_seconds"] for entry in functions["list"])
+        waiting_total = sum(entry["own_seconds"] for entry in functions["waiting"])
+        self.assertAlmostEqual(listed_total + waiting_total, 1.9)
+
+    def test_cap_leaves_out_own_time_and_module_own_still_matches(self):
+        meta, samples = self.build_case()
+        full = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        with mock.patch.object(flame, "FUNCTION_CAP", 2):
+            capped = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        section = capped["functions"]
+        self.assertEqual(section["cap"], 2)
+        self.assertEqual(section["listed_functions"], 2)
+        self.assertGreater(section["omitted_functions"], 0)
+        self.assertGreater(section["omitted_own_seconds"], 0.0)
+        self.assertAlmostEqual(section["module_own_seconds"].get("emulated-gpu"),
+                               full["functions"]["module_own_seconds"]["emulated-gpu"])
+        listed_by_module = {}
+        for entry in section["list"]:
+            listed_by_module[entry["module"]] = (
+                listed_by_module.get(entry["module"], 0.0) + entry["own_seconds"])
+        for entry in section["waiting"]:
+            listed_by_module[entry["module"]] = (
+                listed_by_module.get(entry["module"], 0.0) + entry["own_seconds"])
+        for module, seconds in section["module_own_seconds"].items():
+            covered = listed_by_module.get(module, 0.0) + \
+                section["omitted_by_module"].get(module, 0.0)
+            self.assertAlmostEqual(covered, seconds)
+
+    def test_uncertain_threshold_uses_sample_count(self):
+        threads = [thread_entry(1, "gpu", 1.0, 0.0)]
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
+        for count, uncertain in ((24, True), (25, False)):
+            samples = [make_sample("gpu", 1, [
+                flame.Frame("work", "cpu", str(ROOT / "src/dynarmic/b.cpp"), 5)
+            ]) for _ in range(count)]
+            summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+            entry = summary["functions"]["list"][0]
+            self.assertEqual(entry["samples"], count)
+            self.assertEqual(entry["uncertain"], uncertain)
+            self.assertAlmostEqual(entry["relative_error"], 1.0 / (count ** 0.5))
+
+    def test_bare_name_gets_enclosing_named_caller(self):
+        threads = [thread_entry(1, "gpu", 1.0, 0.0)]
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
+        lock_file = str(ROOT / "src/dynarmic/lock.h")
+        sched_file = str(ROOT / "src/dynarmic/sched.cpp")
+        samples = [make_sample("gpu", 1, [
+            flame.Frame("Unlock", "cpu", lock_file, 45, None, 45, lock_file),
+            flame.Frame("std::__invoke_impl<void, x>", "system",
+                        "/usr/include/c++/16/bits/invoke.h", None),
+            flame.Frame("Kernel::KScheduler::EnableScheduling(Kernel::KernelCore&, unsigned long)",
+                        "cpu", sched_file, 100, None, 100, sched_file),
+        ])]
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        entry = next(item for item in summary["functions"]["list"] if item["own_seconds"] > 0)
+        self.assertEqual(entry["display"], "Unlock in EnableScheduling (lock.h:45)")
+        self.assertEqual(entry["callers"][0]["display"],
+                         "Kernel::KScheduler::EnableScheduling")
+        self.assertTrue(all("__invoke" not in item["function"] for item in entry["callers"]))
+
+    def test_anonymous_namespace_names_keep_full_qualified_name(self):
+        raw = ("Vulkan::Nvn::(anonymous namespace)::SubmissionItem::Advance(bool)")
+        self.assertEqual(flame.function_base_name(raw),
+                         "Vulkan::Nvn::SubmissionItem::Advance")
+        threads = [thread_entry(1, "gpu", 1.0, 0.0)]
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
+        file_name = str(ROOT / "src/video_core/a.cpp")
+        samples = [make_sample("gpu", 1, [
+            flame.Frame(raw, "nvn", file_name, 9449, None, 9389, file_name)
+        ])]
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        entry = summary["functions"]["list"][0]
+        self.assertEqual(entry["display"], "Vulkan::Nvn::SubmissionItem::Advance")
+        self.assertEqual(entry["source"], "src/video_core/a.cpp:9389")
+
+    def test_two_lambdas_in_one_file_use_start_line_and_do_not_merge_enclosing(self):
+        threads = [
+            thread_entry(1, "NvnReplay", 0.6, 0.0),
+            thread_entry(2, "gpu", 0.4, 0.0),
+        ]
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
+        file_name = str(ROOT / "src/video_core/renderer_vulkan/nvn/nvn_context.cpp")
+        thread_entry_file = "/usr/include/c++/16/bits/std_thread.h"
+        samples = [
+            make_sample("NvnReplay", 1, [
+                flame.Frame("operator()", "nvn", file_name, 434, None, 431, file_name),
+                flame.Frame("std::__invoke_impl<void, (lambda at "
+                            "/home/x/nvn_context.cpp:431:33)>", "system",
+                            thread_entry_file, None),
+            ], 1, time=0.1),
+            make_sample("gpu", 2, [
+                flame.Frame("operator()", "nvn", file_name, 3321, None, 3318, file_name),
+                flame.Frame("Vulkan::Nvn::Context::Impl::RemovePendingPoolWritesWithin("
+                            "unsigned long, unsigned long)", "nvn", file_name, 3318, None,
+                            3315, file_name),
+            ], 1, time=0.2),
+        ]
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        entries = [entry for entry in summary["functions"]["list"]
+                   if entry["function"] == "operator()"]
+        self.assertEqual(len(entries), 2)
+        by_line = {entry["line"]: entry for entry in entries}
+        self.assertIn(431, by_line)
+        self.assertIn(3318, by_line)
+        self.assertEqual(by_line[431]["display"], "lambda (nvn_context.cpp:431)")
+        self.assertNotIn(" in ", by_line[431]["display"])
+        self.assertEqual(by_line[3318]["display"],
+                         "lambda in RemovePendingPoolWritesWithin (nvn_context.cpp:3318)")
+        self.assertTrue(by_line[431]["line_known"])
+        self.assertEqual(by_line[431]["source"],
+                         "src/video_core/renderer_vulkan/nvn/nvn_context.cpp:431")
+        self.assertAlmostEqual(by_line[431]["own_seconds"], 0.6)
+        self.assertAlmostEqual(by_line[3318]["own_seconds"], 0.4)
+
+    def test_sampled_line_fallback_is_marked_tilde(self):
+        threads = [thread_entry(1, "gpu", 1.0, 0.0)]
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
+        file_name = str(ROOT / "src/video_core/a.cpp")
+        samples = [make_sample("gpu", 1, [
+            flame.Frame("operator()", "cpu", file_name, 1002)
+        ])]
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        entry = summary["functions"]["list"][0]
+        self.assertFalse(entry["line_known"])
+        self.assertEqual(entry["source"], "src/video_core/a.cpp:~1002")
+        self.assertEqual(entry["display"], "lambda (a.cpp:~1002)")
+
+    def test_uncertainty_is_separate_for_own_and_total(self):
+        threads = [thread_entry(1, "gpu", 1.0, 0.0)]
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
+        file_name = str(ROOT / "src/video_core/a.cpp")
+        leaf = str(ROOT / "src/dynarmic/b.cpp")
+        samples = []
+        for index in range(30):
+            samples.append(make_sample("gpu", 1, [
+                flame.Frame("leaf", "cpu", leaf, 20, None, 10, leaf),
+                flame.Frame("ReplayMain", "emulated-gpu", file_name, 994, None, 994,
+                            file_name),
+            ]))
+        samples.append(make_sample("gpu", 1, [
+            flame.Frame("ReplayMain", "emulated-gpu", file_name, 994, None, 994, file_name),
+        ]))
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        entries = {entry["display"]: entry for entry in summary["functions"]["list"]}
+        replay = entries["ReplayMain"]
+        self.assertEqual(replay["samples"], 1)
+        self.assertEqual(replay["total_samples"], 31)
+        self.assertTrue(replay["uncertain"])
+        self.assertFalse(replay["total_uncertain"])
+        rows_total = flame.function_table_rows([replay], "ms", basis="total")
+        self.assertFalse(rows_total[0][0].endswith(" ?"))
+        self.assertNotIn("?", rows_total[0][4])
+        self.assertIn("?", rows_total[0][3])
+        self.assertEqual(rows_total[0][6], "1/31")
+        rows_own = flame.function_table_rows([replay], "ms", basis="own")
+        self.assertTrue(rows_own[0][0].endswith(" ?"))
+        text = flame.report_text(summary)
+        self.assertIn("Own and total samples are judged separately.", text)
+
+    def test_thread_and_std_plumbing_filter_and_show_option(self):
+        threads = [thread_entry(1, "gpu", 1.0, 0.0)]
+        meta = make_meta(process_cpu=1.0, wall=1.0, frames=None, threads=threads)
+        file_name = str(ROOT / "src/video_core/a.cpp")
+        plumbing_cases = [
+            ("operator()", "system", "/usr/include/c++/16/bits/std_thread.h", 310),
+            ("__invoke_impl<void, x>", "system", "/usr/include/c++/16/bits/invoke.h", 63),
+            ("__do_visit<...>", "system", "/usr/include/c++/16/variant", 70),
+            ("_M_invoke<0UL>", "system", "/usr/include/c++/16/bits/std_thread.h", 303),
+            ("libstdc++.so.6 (no symbols)", "system", "", 0),
+        ]
+        samples = [make_sample("gpu", 1, [
+            flame.Frame("project_work", "cpu", file_name, 50, None, 40, file_name)
+        ])]
+        for name, module, source_file, start in plumbing_cases:
+            frames = [flame.Frame(name, module, source_file or None, start, None,
+                                  start or None, source_file or None)]
+            if not source_file:
+                frames = [flame.Frame("[unknown]", "system", None, None,
+                                      "/usr/lib/libstdc++.so.6")]
+            samples.append(make_sample("gpu", 1, frames))
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        total_default = flame.select_functions(summary, sort="total", limit=50)
+        displays = {entry["display"] for entry in total_default}
+        self.assertIn("project_work", displays)
+        self.assertNotIn("operator()", {entry["function"] for entry in total_default})
+        for entry in total_default:
+            self.assertFalse(entry["plumbing"])
+        all_total = flame.select_functions(summary, sort="total", limit=50,
+                                           show_plumbing=True)
+        self.assertTrue(any(entry["plumbing"] for entry in all_total))
+        self.assertGreater(len(all_total), len(total_default))
+        own_default = flame.select_functions(summary, sort="own", limit=50)
+        self.assertTrue(any(entry["plumbing"] for entry in own_default))
+        analysis = flame.Analysis(summary, samples, meta, [])
+        stdout = io.StringIO()
+        with mock.patch.object(flame, "analyze_directory", return_value=analysis):
+            with contextlib.redirect_stdout(stdout):
+                code = flame.main(["functions", "rec", "--sort", "total", "--limit", "50"])
+        self.assertEqual(code, 0)
+        self.assertIn("plumbing hidden", stdout.getvalue())
+        html = flame.render_html(summary, samples)
+        self.assertIn("id=\"showplumbing\"", html)
+        self.assertIn("Show thread/std plumbing", html)
+        self.assertIn("entry.plumbing", html)
+
+    def test_functions_cli_filters_threads_sort_limit_and_json(self):
+        meta, samples = self.build_case()
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        analysis = flame.Analysis(summary, samples, meta, [])
+        selected = flame.select_functions(summary, module="video decode")
+        self.assertEqual([entry["display"] for entry in selected],
+                         ["libdav1d.so.7.0.0 (no symbols)"])
+        selected = flame.select_functions(summary, module="waiting (spin)")
+        self.assertEqual([entry["display"] for entry in selected], ["Backoff"])
+        selected = flame.select_functions(summary, thread="cpu-main", sort="total")
+        self.assertTrue(all(any(t["name"] == "cpu-main" for t in entry["threads"])
+                            for entry in selected))
+        limited = flame.select_functions(summary, module="emulated-gpu", sort="own", limit=1)
+        self.assertEqual(limited[0]["display"], "outer")
+        self.assertEqual(len(limited), 1)
+        stdout = io.StringIO()
+        with mock.patch.object(flame, "analyze_directory", return_value=analysis):
+            with contextlib.redirect_stdout(stdout):
+                code = flame.main(["functions", "rec", "--module", "emulated-gpu",
+                                   "--sort", "total", "--limit", "1", "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["cap"], 2000)
+        self.assertEqual(len(payload["functions"]), 1)
+        self.assertIn("functions", payload)
+
+
+class FunctionCompareHtmlTest(unittest.TestCase):
+    def test_compare_functions_threshold_noise_and_multiple_testing_note(self):
+        def block_summary(function_counts):
+            threads = [thread_entry(1, "gpu", 10.0, 0.0)]
+            meta = make_meta(
+                process_cpu=10.0, wall=10.0, frames=1000, threads=threads,
+                timing={"snapshot_seconds": 10.0, "status_seconds": 10.0})
+            samples = []
+            for block in range(10):
+                counts = function_counts[block]
+                for offset in range(100):
+                    time = block + (offset + 0.5) / 100.0
+                    for name, count in counts.items():
+                        if offset < count:
+                            samples.append(make_sample(
+                                "gpu", 1, [(name, "cpu")], weight=1, time=time))
+            return flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        a = block_summary([{"hot": 40, "cold": 60}] * 10)
+        b = block_summary([{"hot": 20, "cold": 80}] * 10)
+        result = flame.compare_summaries(a, b)
+        rows = {item["display"]: item for item in result["functions"]}
+        self.assertIn("hot", rows)
+        self.assertIn("cold", rows)
+        self.assertFalse(rows["hot"]["within_noise"])
+        self.assertGreater(abs(rows["hot"]["own_diff"]), rows["hot"]["own_noise"])
+        self.assertIn("many functions", result["multiple_testing_note"].lower())
+        text = flame.compare_text(result)
+        self.assertIn("functions (own", text)
+        self.assertIn("many functions", text.lower())
+        tiny_a = block_summary([{"hot": 100}] * 10)
+        tiny_b = block_summary([{"hot": 100}] * 10)
+        threshold = flame.compare_summaries(tiny_a, tiny_b)
+        self.assertTrue(threshold["functions"])
+        self.assertEqual(threshold["function_threshold_pct"], 0.05)
+        varying_a = block_summary([
+            {"hot": 40, "cold": 60} if block % 2 == 0 else {"hot": 60, "cold": 40}
+            for block in range(10)
+        ])
+        steady_b = block_summary([{"hot": 50, "cold": 50}] * 10)
+        varying = flame.compare_summaries(varying_a, steady_b)
+        varying_row = {item["display"]: item for item in varying["functions"]}["hot"]
+        constant_row = rows["hot"]
+        self.assertGreater(varying_row["own_noise"], 1.0)
+        self.assertGreater(varying_row["own_noise"], constant_row["own_noise"])
+
+    def test_compare_functions_below_threshold_are_omitted(self):
+        samples = [
+            make_sample("gpu", 1, [("hot", "cpu")], weight=9999),
+            make_sample("gpu", 1, [("tiny", "cpu")], weight=1),
+        ]
+        meta = make_meta(process_cpu=10000.0, wall=100.0, frames=None,
+                         threads=[thread_entry(1, "gpu", 10000.0, 0.0)])
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        result = flame.compare_summaries(summary, summary)
+        displays = {item["display"] for item in result["functions"]}
+        self.assertIn("hot", displays)
+        self.assertNotIn("tiny", displays)
+
+    def test_html_functions_section_payload_controls_and_highlight_keys(self):
+        meta, samples = FunctionViewTest().build_case()
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        html = flame.render_html(summary, samples)
+        self.assertIn("<h2 id=\"functions\">Functions</h2>", html)
+        self.assertIn("Clear filters", html)
+        self.assertIn("Clear selection", html)
+        self.assertIn("data-module=", html)
+        self.assertIn("fnfilter", html)
+        self.assertIn("funthread", html)
+        self.assertIn("fntable", html)
+        self.assertIn("Highlighted", html)
+        self.assertIn("uncertain", html)
+        self.assertNotIn("top frames", html)
+        data_match = html.split("var DATA=", 1)[1].split(";\nvar state", 1)[0]
+        payload = json.loads(data_match)
+        self.assertGreaterEqual(len(payload["functions"]), 3)
+        self.assertGreaterEqual(len(payload["waiting_functions"]), 1)
+        lambda_entry = next(item for item in payload["functions"]
+                            if item["display"].startswith("lambda in BackLoop"))
+        self.assertEqual(lambda_entry["function"], "operator()")
+        self.assertEqual(lambda_entry["callers"][0]["display"],
+                         "VideoCommon::GpuSplit::BackLoop")
+        top_keys = [node[4] for node in payload["top"][0][3] if len(node) > 4]
+        self.assertTrue(top_keys)
+        self.assertIn("keyOf(node)===sel", html)
+        self.assertIn("selectFunction", html)
+        self.assertIn("renderFunctions", html)
 
 
 if __name__ == "__main__":
