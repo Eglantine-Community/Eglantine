@@ -1062,7 +1062,9 @@ Rectangle {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            spacing: 8
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 18
+                            spacing: 14
 
                             Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
 
@@ -1074,6 +1076,7 @@ Rectangle {
                             }
                             Text {
                                 Layout.fillWidth: true
+                                Layout.bottomMargin: 8
                                 text: root.guide.title
                                 color: theme.text
                                 font.pixelSize: theme.fontSize + 5
@@ -1087,8 +1090,8 @@ Rectangle {
                                     required property var modelData
                                     required property int index
                                     Layout.fillWidth: true
-                                    Layout.topMargin: index === 0 ? 4 : 12
-                                    spacing: 10
+                                    Layout.topMargin: index === 0 ? 0 : 12
+                                    spacing: 12
                                     Rectangle {
                                         width: 20
                                         height: 20
@@ -1128,6 +1131,7 @@ Rectangle {
 
                             Rectangle {
                                 Layout.fillWidth: true
+                                Layout.topMargin: 10
                                 implicitHeight: tipText.implicitHeight + 12
                                 radius: 6
                                 color: theme.alternateBase
@@ -1248,7 +1252,9 @@ Rectangle {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            spacing: 8
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 18
+                            spacing: 14
 
                             Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
 
@@ -1260,6 +1266,7 @@ Rectangle {
                             }
                             Text {
                                 Layout.fillWidth: true
+                                Layout.bottomMargin: 8
                                 text: root.guide.title
                                 color: theme.text
                                 font.pixelSize: theme.fontSize + 5
@@ -1273,8 +1280,8 @@ Rectangle {
                                     required property var modelData
                                     required property int index
                                     Layout.fillWidth: true
-                                    Layout.topMargin: index === 0 ? 4 : 12
-                                    spacing: 10
+                                    Layout.topMargin: index === 0 ? 0 : 12
+                                    spacing: 12
                                     Rectangle {
                                         width: 20
                                         height: 20
@@ -1314,6 +1321,7 @@ Rectangle {
 
                             Rectangle {
                                 Layout.fillWidth: true
+                                Layout.topMargin: 10
                                 implicitHeight: classicTipText.implicitHeight + 12
                                 radius: 6
                                 color: theme.alternateBase
