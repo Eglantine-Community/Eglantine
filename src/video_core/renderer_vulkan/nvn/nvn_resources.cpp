@@ -1614,6 +1614,10 @@ void Context::Impl::DestroyNow(u64 serial) {
         if (!pool->split_runs.empty()) {
             split_alias_generation.fetch_add(1, std::memory_order_release);
         }
+        const u64 mirror_address =
+            pool->vram_mirror && (pool_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0
+                ? device.GetLogical().GetBufferDeviceAddress(*pool->vram_mirror->buffer)
+                : 0;
         ReleaseVramMirror(*pool);
         if (pool->takeover_track != 0) {
             if (VC::GuestMemory* const memory = guest.load(std::memory_order_acquire)) {
@@ -1633,16 +1637,25 @@ void Context::Impl::DestroyNow(u64 serial) {
             pools_by_address.erase(by_address);
         }
         EvictPoolStorages(serial);
-        const auto note_retired = [&](u64 guest_address, u64 device_address, u64 size) {
+        const auto note_retired = [&](const char* kind, u64 guest_address, u64 device_address,
+                                      u64 size) {
             if (device_address != 0) {
                 retired_addresses[retired_address_count++ % retired_addresses.size()] = {
-                    serial, guest_address, device_address, size, after,
-                    replay_seq.load(std::memory_order_relaxed)};
+                    .kind = kind,
+                    .serial = serial,
+                    .guest = guest_address,
+                    .device = device_address,
+                    .size = size,
+                    .destroyed = true,
+                    .last_use_seq = after,
+                    .destroyed_in_seq = replay_seq.load(std::memory_order_relaxed),
+                };
             }
         };
-        note_retired(pool->address, pool->device_address, pool->size);
+        note_retired("pool", pool->address, pool->device_address, pool->size);
+        note_retired("mirror", pool->address, mirror_address, pool->size);
         for (const Pool::SplitRun& run : pool->split_runs) {
-            note_retired(pool->address + run.offset, run.device_address, run.size);
+            note_retired("split run", pool->address + run.offset, run.device_address, run.size);
         }
         retired.push_back({after, [pool = std::move(pool)]() mutable { pool.reset(); }});
         return;

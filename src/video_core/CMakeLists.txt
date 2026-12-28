@@ -370,6 +370,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_texture_layout.cpp
     renderer_vulkan/nvn/nvn_target_history.h
     renderer_vulkan/nvn/nvn_texture_layout.h
+    renderer_vulkan/nvn/nvn_fault_ranges.h
     renderer_vulkan/nvn/nvn_uniform_snapshot.cpp
     renderer_vulkan/nvn/nvn_uniform_snapshot.h
     renderer_vulkan/nvn/nvn_untile_gpu.cpp

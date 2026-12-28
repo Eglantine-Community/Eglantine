@@ -931,6 +931,85 @@ TEST_CASE("NVN Vulkan: pools in one 16 MiB window share a chunk; a pool across i
     REQUIRE(state.find("import_fallbacks=1") != std::string::npos);
 }
 
+TEST_CASE("NVN Vulkan: freeing a second import of guest memory leaves GPU writes to the first alone",
+          "[.import-free-stress]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr size_t LENGTH = 448_MiB;
+    constexpr size_t VIRTUAL = size_t{1} << 34;
+    constexpr size_t OFFSET = 0x1000'0000;
+    constexpr u64 SLICE = 32_MiB;
+    Common::HostMemory memory(512_MiB, VIRTUAL);
+    REQUIRE(memory.BackingBasePointer() != nullptr);
+    memory.Map(OFFSET, 0, LENGTH, Common::MemoryPermission::ReadWrite, false);
+    u8* const pointer = memory.VirtualBasePointer() + OFFSET;
+    std::memset(pointer, 0, LENGTH);
+
+    HostMemoryGuest guest(memory, OFFSET, LENGTH);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr);
+    context.SetGuestMemory(&guest);
+    context.CreatePool({.serial = 1, .guest_address = OFFSET, .size = LENGTH,
+                        .flags = POOL_CPU_CACHED});
+    const auto fill = [&](u64 seq) {
+        std::vector<u64> list;
+        for (u64 at = 0; at < LENGTH; at += SLICE) {
+            Push(list, VC::Op::ClearBuffer,
+                 VC::ClearBufferPayload{.address = OFFSET + at, .size = SLICE,
+                                        .value = static_cast<u32>(seq)});
+        }
+        PushEnd(list);
+        context.Submit(MakeSubmission(seq, 0, std::move(list)));
+    };
+    fill(1);
+    REQUIRE(context.Wait(1, 20s));
+    if (context.Stats().pools_imported != 1) {
+        SKIP("the device could not import the guest pool");
+    }
+
+    VmaAllocator allocator = vulkan->device->CreateThreadSafeAllocator();
+    std::atomic<bool> stop{false};
+    std::atomic<u64> freed{0};
+    std::thread churn([&] {
+        const Vulkan::Nvn::HostImporter importer(*vulkan->device, allocator);
+        while (!stop.load()) {
+            std::vector<Vulkan::Nvn::ImportedBuffer> runs;
+            for (u64 at = 0; at < LENGTH && !stop.load(); at += SLICE) {
+                std::string error;
+                Vulkan::Nvn::ImportedBuffer run;
+                if (importer.Import(pointer + at, SLICE, Vulkan::Nvn::POOL_BUFFER_USAGE_ADDRESSABLE,
+                                    run, error) == VK_SUCCESS) {
+                    runs.push_back(std::move(run));
+                }
+            }
+            while (!runs.empty()) {
+                runs.pop_back();
+                freed.fetch_add(1);
+            }
+        }
+    });
+    u64 seq = 1;
+    const auto end = std::chrono::steady_clock::now() + 20s;
+    while (std::chrono::steady_clock::now() < end && context.Stats().device_lost == 0) {
+        fill(++seq);
+        if (seq > 4 && !context.Wait(seq - 3, 20s)) {
+            break;
+        }
+    }
+    const bool finished = context.Wait(seq, 20s);
+    stop.store(true);
+    churn.join();
+    vmaDestroyAllocator(allocator);
+    WARN("[nvn] " << seq << " submissions, " << freed.load() << " overlapping imports freed");
+    CHECK(finished);
+    CHECK(freed.load() != 0);
+    CHECK(context.Stats().device_lost == 0);
+    u32 last{};
+    std::memcpy(&last, pointer + LENGTH - sizeof(last), sizeof(last));
+    CHECK(last == static_cast<u32>(seq));
+}
+
 TEST_CASE("NVN Vulkan: a buffer read from a GPU-only pool sees the guest bytes", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -1383,8 +1462,14 @@ TEST_CASE("NVN Vulkan: a lost device completes the work without running it and t
         std::scoped_lock lock{log.mutex};
         REQUIRE(log.seqs == std::vector<u64>{1, 2, 3, 4, 5});
     }
+    const auto lookup_deadline = std::chrono::steady_clock::now() + 10s;
+    while (context.Stats().device_fault_lookups == 0 &&
+           std::chrono::steady_clock::now() < lookup_deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     CHECK(stats.device_lost == 1);
+    CHECK(stats.device_fault_lookups == 1);
     CHECK(stats.dropped_after_device_loss == 2);
     CHECK(data[0] != 0x44);
     CHECK(data[0] != 0x55);

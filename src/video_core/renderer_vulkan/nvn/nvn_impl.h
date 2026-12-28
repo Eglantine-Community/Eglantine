@@ -56,6 +56,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
 #include "video_core/renderer_vulkan/nvn/nvn_counters.h"
 #include "video_core/renderer_vulkan/nvn/nvn_costsplit.h"
+#include "video_core/renderer_vulkan/nvn/nvn_fault_ranges.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #include "video_core/renderer_vulkan/nvn/nvn_gpu_writes.h"
 #include "video_core/renderer_vulkan/nvn/nvn_gpu_profile.h"
@@ -991,6 +992,7 @@ struct Context::Impl {
         std::atomic<u64> ops_unsupported{};
         std::atomic<u64> ops_failed{};
         std::atomic<u64> dropped_after_device_loss{};
+        std::atomic<u64> device_fault_lookups{};
         std::atomic<u64> submissions{};
         std::atomic<u64> presents{};
         std::atomic<u64> early_submits{};
@@ -1731,15 +1733,10 @@ struct Context::Impl {
     void NoteDeviceLost(const char* where);
     void NoteIfDeviceLost(const char* where);
     void DescribeDeviceFault();
-    struct RetiredAddress {
-        u64 serial;
-        u64 guest;
-        u64 device;
-        u64 size;
-        u64 last_use_seq;
-        u64 destroyed_in_seq;
-    };
-    std::array<RetiredAddress, 64> retired_addresses{};
+    void DescribePendingFault();
+    [[nodiscard]] std::vector<FaultRange> DeviceRanges() const;
+    std::atomic<bool> fault_pending{false};
+    std::array<FaultRange, 64> retired_addresses{};
     u64 retired_address_count{0};
 
     QueueState& GetQueue(u32 index);

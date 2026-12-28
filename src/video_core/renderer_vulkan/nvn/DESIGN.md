@@ -91,8 +91,13 @@ be inside an NVN call, and the Recorder's destructor and every call it makes go 
   (`dropped_after_device_loss` in the unsupported rows), skips the write-backs of a lost GPU and
   answers readbacks with failure, so no guest wait hangs while the frontend stops. `Device::ReportLoss`
   (a 15 s wait for the log and Nsight Aftermath) runs once on its own thread. With
-  `VK_EXT_device_fault` the log also gets the driver's fault report, and `DescribeDeviceFault` names
-  the live pool, split run, mirror or shared chunk that holds each reported address.
+  `VK_EXT_device_fault` the log also gets the driver's fault report. Any thread can notice the loss
+  (the submit thread and the completion thread do too), but the replay thread owns the objects, so
+  `NoteDeviceLost` only marks the fault as pending and the replay thread describes it before its next
+  command. `DescribeDeviceFault` names the pool, split run, mirror, import chunk or raw memory table
+  that holds each reported address, the last 64 destroyed ranges included. An address in none of them
+  belongs to an image, an internal buffer or freed memory; the log then gives the nearest ranges on
+  both sides.
 - Not NVN, found while measuring boots in one GUI process (private bytes after Stop grew ~185 MiB
   per boot, with and without the HLE): the `Common::Fiber`s of ~72 guest threads (a 2 MiB stack
   each) are still alive when the kernel shuts down, boot after boot. `KernelCore::Impl::Shutdown`

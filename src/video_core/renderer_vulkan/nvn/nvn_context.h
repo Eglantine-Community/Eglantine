@@ -239,6 +239,7 @@ struct ContextStats {
     u64 counter_occlusion_folds{};
     u64 device_lost{};
     u64 dropped_after_device_loss{};
+    u64 device_fault_lookups{};
 };
 
 class Context final : public VideoCommon::Nvn::Sink {

@@ -22,6 +22,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_descriptor_template.h"
+#include "video_core/renderer_vulkan/nvn/nvn_fault_ranges.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pass_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
@@ -30,6 +31,40 @@
 namespace {
 
 using Vulkan::Nvn::PassBoundState;
+
+TEST_CASE("NVN device fault: the address names every range it touches", "[nvn]") {
+    using Vulkan::Nvn::FaultRange;
+    const std::vector<FaultRange> ranges{
+        {.kind = "pool", .serial = 1, .device = 0x10000, .size = 0x4000},
+        {.kind = "chunk", .serial = 2, .device = 0x8000, .size = 0x20000},
+        {.kind = "mirror", .serial = 3, .device = 0x40800, .size = 0x1000},
+        {.kind = "pool", .serial = 4, .device = 0x60000, .size = 0x1000, .destroyed = true},
+        {.kind = "unknown", .serial = 5, .device = 0, .size = 0x100000},
+        {.kind = "empty", .serial = 6, .device = 0x50000, .size = 0},
+    };
+    const auto serials = [&](u64 address, u64 precision) {
+        std::vector<u64> found;
+        for (const FaultRange* const range :
+             Vulkan::Nvn::FindFaultRanges(ranges, address, precision).hits) {
+            found.push_back(range->serial);
+        }
+        return found;
+    };
+    CHECK(serials(0x12000, 0x1000) == std::vector<u64>{1, 2});
+    CHECK(serials(0x14000, 0x1000) == std::vector<u64>{2});
+    CHECK(serials(0x40000, 0x1000) == std::vector<u64>{3});
+    CHECK(serials(0x40000, 0).empty());
+    CHECK(serials(0x60fff, 1) == std::vector<u64>{4});
+
+    const auto gap = Vulkan::Nvn::FindFaultRanges(ranges, 0x50000, 0x1000);
+    CHECK(gap.hits.empty());
+    REQUIRE(gap.below);
+    CHECK(gap.below->serial == 3);
+    REQUIRE(gap.above);
+    CHECK(gap.above->serial == 4);
+    CHECK_FALSE(Vulkan::Nvn::FindFaultRanges(ranges, 0x1000, 1).below);
+    CHECK_FALSE(Vulkan::Nvn::FindFaultRanges(ranges, 0x70000, 1).above);
+}
 
 TEST_CASE("NVN staged input rejects distant writes and keeps physical aliases", "[nvn][vertex]") {
     Vulkan::Nvn::StagedVertexPages pages;

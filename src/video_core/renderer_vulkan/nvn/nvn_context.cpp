@@ -1067,8 +1067,10 @@ void Context::Impl::ReplayMain() {
             FlushSubmitBatch();
         } catch (const std::exception&) {
         }
+        DescribePendingFault();
     };
     for (;;) {
+        DescribePendingFault();
         if (!submit_batch.entries.empty() || !submit_batch.marks.empty() ||
             async_submits_pending) {
             bool idle_wait = false;
@@ -1096,14 +1098,19 @@ void Context::Impl::ReplayMain() {
                 work_cv.wait_for(lock, std::chrono::milliseconds(250),
                                  [this] { return stopping || !commands.empty(); });
             } else {
-                work_cv.wait(lock, [this] { return stopping || !commands.empty(); });
+                work_cv.wait(lock, [this] {
+                    return stopping || !commands.empty() ||
+                           fault_pending.load(std::memory_order_acquire);
+                });
             }
             if (stopping) {
                 break;
             }
             if (commands.empty()) {
                 lock.unlock();
-                PumpStreams(true);
+                if (streams_waiting) {
+                    PumpStreams(true);
+                }
                 continue;
             }
             command = std::move(commands.front());
@@ -1338,9 +1345,13 @@ void Context::Impl::NoteDeviceLost(const char* where) {
                  "[nvn] the Vulkan device was lost ({}): the replay completes every later "
                  "submission and present without running it, and the emulation is being stopped",
                  where);
-    if (std::this_thread::get_id() == replay_thread.get_id()) {
-        DescribeDeviceFault();
-    }
+    LOG_CRITICAL(Render_Vulkan,
+                 "[nvn] device lost while submission {} was replayed: {} submitted, {} completed",
+                 replay_seq.load(std::memory_order_relaxed),
+                 gpu_submitted_seq.load(std::memory_order_relaxed),
+                 completed_seq.load(std::memory_order_relaxed));
+    fault_pending.store(true, std::memory_order_release);
+    work_cv.notify_all();
     {
         std::scoped_lock lock{failure_mutex};
         if (failure_callback) {
@@ -1355,6 +1366,60 @@ void Context::Impl::NoteDeviceLost(const char* where) {
     }
 }
 
+void Context::Impl::DescribePendingFault() {
+    if (fault_pending.load(std::memory_order_acquire)) [[unlikely]] {
+        fault_pending.store(false, std::memory_order_relaxed);
+        stats.device_fault_lookups.fetch_add(1, std::memory_order_relaxed);
+        DescribeDeviceFault();
+    }
+}
+
+std::vector<FaultRange> Context::Impl::DeviceRanges() const {
+    std::vector<FaultRange> ranges;
+    const bool addressable = (pool_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0;
+    const auto add = [&](const char* kind, u64 serial, u64 guest_address, VkBuffer buffer,
+                         u64 known, u64 size) {
+        if (known == 0 && addressable && buffer != VK_NULL_HANDLE) {
+            known = device.GetLogical().GetBufferDeviceAddress(buffer);
+        }
+        if (known != 0) {
+            ranges.push_back({.kind = kind,
+                              .serial = serial,
+                              .guest = guest_address,
+                              .device = known,
+                              .size = size});
+        }
+    };
+    for (const auto& [serial, pool] : pools) {
+        if (pool->IsVirtual() || pool->pending.load(std::memory_order_acquire)) {
+            continue;
+        }
+        add("pool", serial, pool->address, pool->Handle(), pool->device_address, pool->size);
+        for (const Pool::SplitRun& run : pool->split_runs) {
+            add("split run", serial, pool->address + run.offset, *run.imported.buffer,
+                run.device_address, run.size);
+        }
+        if (pool->vram_mirror) {
+            add(pool->vram_mirror->storage ? "storage mirror" : "read-only mirror", serial,
+                pool->address, *pool->vram_mirror->buffer, 0, pool->size);
+        }
+    }
+    for (const auto& chunk : import_chunks) {
+        add("import chunk", 0, chunk->guest_base, *chunk->address_buffer, chunk->device_address,
+            chunk->size);
+    }
+    const auto add_table = [&](const char* kind, const std::shared_ptr<RawTableBuffer>& table) {
+        if (table) {
+            add(kind, 0, 0, VK_NULL_HANDLE, table->address, table->count * sizeof(RawGlobalRange));
+        }
+    };
+    add_table("raw memory table", raw_table.device);
+    add_table("raw alias table", raw_write_through_table.device);
+    const u64 kept = (std::min<u64>)(retired_address_count, retired_addresses.size());
+    ranges.insert(ranges.end(), retired_addresses.begin(), retired_addresses.begin() + kept);
+    return ranges;
+}
+
 void Context::Impl::DescribeDeviceFault() {
     if (options.simulate_device_loss_from_seq != 0) {
         return;
@@ -1365,82 +1430,45 @@ void Context::Impl::DescribeDeviceFault() {
     if (fault == nullptr) {
         return;
     }
-    struct Range {
-        const char* kind;
-        u64 serial;
-        u64 guest;
-        u64 device;
-        u64 size;
-    };
-    std::vector<Range> live;
-    for (const auto& [address, pool] : pools_by_address) {
-        if (pool->device_address != 0) {
-            live.push_back({"pool", pool->serial, address, pool->device_address, pool->size});
-        }
-        for (const Pool::SplitRun& run : pool->split_runs) {
-            if (run.device_address != 0) {
-                live.push_back({"split run", pool->serial, address + run.offset,
-                                run.device_address, run.size});
-            }
-        }
-        if (pool->vram_mirror && pool->vram_mirror->storage && *pool->vram_mirror->buffer) {
-            live.push_back({"mirror", pool->serial, address,
-                            device.GetLogical().GetBufferDeviceAddress(*pool->vram_mirror->buffer),
-                            pool->size});
-        }
-        if (pool->chunk && pool->chunk->device_address != 0) {
-            live.push_back({"chunk", pool->serial, pool->chunk->guest_base,
-                            pool->chunk->device_address, pool->chunk->size});
-        }
-    }
+    const std::vector<FaultRange> ranges = DeviceRanges();
     LOG_CRITICAL(Render_Vulkan,
-                 "[nvn] device lost: submission {}, completed {}, {} live device ranges, {} pools "
-                 "destroyed so far, raw table generation {} of {}",
-                 replay_seq.load(std::memory_order_relaxed),
-                 completed_seq.load(std::memory_order_relaxed), live.size(), retired_address_count,
-                 raw_table.generation, pool_generation.load(std::memory_order_relaxed));
+                 "[nvn] device fault: {} known device ranges, {} destroyed so far, raw table "
+                 "generation {} of {}",
+                 ranges.size(), retired_address_count, raw_table.generation,
+                 pool_generation.load(std::memory_order_relaxed));
+    const auto describe = [](const FaultRange& range) {
+        std::string text =
+            fmt::format("{}{} (pool #{}, guest {:#x}, device {:#x}, size {:#x})",
+                        range.destroyed ? "destroyed " : "", range.kind, range.serial, range.guest,
+                        range.device, range.size);
+        if (range.destroyed) {
+            text += fmt::format(", last used by submission {}, destroyed at {}", range.last_use_seq,
+                                range.destroyed_in_seq);
+        }
+        return text;
+    };
     for (const VkDeviceFaultAddressInfoEXT& info : fault->addresses) {
-        const u64 precision = (std::max)(u64{info.addressPrecision}, u64{1});
-        const u64 first = info.reportedAddress & ~(precision - 1);
-        const u64 last = first + (precision - 1);
-        const auto touches = [first, last](u64 begin, u64 size) {
-            return size != 0 && first < begin + size && last >= begin;
-        };
-        bool found = false;
-        const Range* below = nullptr;
-        for (const Range& range : live) {
-            if (touches(range.device, range.size)) {
-                found = true;
-                LOG_CRITICAL(Render_Vulkan,
-                             "[nvn] fault address {:#x} is in live {} of pool #{}: guest {:#x}, "
-                             "device {:#x}, size {:#x}",
-                             info.reportedAddress, range.kind, range.serial, range.guest,
-                             range.device, range.size);
-            } else if (range.device <= first && (!below || range.device > below->device)) {
-                below = &range;
-            }
+        const u64 address = info.reportedAddress;
+        const FaultMatch match = FindFaultRanges(ranges, address, info.addressPrecision);
+        for (const FaultRange* const range : match.hits) {
+            LOG_CRITICAL(Render_Vulkan, "[nvn] fault address {:#x} is in {}", address,
+                         describe(*range));
         }
-        const u64 kept = (std::min<u64>)(retired_address_count, retired_addresses.size());
-        for (u64 i = 0; i < kept; ++i) {
-            const RetiredAddress& gone = retired_addresses[i];
-            if (touches(gone.device, gone.size)) {
-                found = true;
-                LOG_CRITICAL(Render_Vulkan,
-                             "[nvn] fault address {:#x} is in destroyed pool #{}: guest {:#x}, "
-                             "device {:#x}, size {:#x}, last used by submission {}, destroyed at {}",
-                             info.reportedAddress, gone.serial, gone.guest, gone.device, gone.size,
-                             gone.last_use_seq, gone.destroyed_in_seq);
-            }
+        if (!match.hits.empty()) {
+            continue;
         }
-        if (!found && below) {
-            LOG_CRITICAL(Render_Vulkan,
-                         "[nvn] fault address {:#x} is in no known range; the nearest below is {} "
-                         "of pool #{} (guest {:#x}), which ends {:#x} bytes earlier",
-                         info.reportedAddress, below->kind, below->serial, below->guest,
-                         first - (below->device + below->size));
-        } else if (!found) {
-            LOG_CRITICAL(Render_Vulkan, "[nvn] fault address {:#x} is in no known range",
-                         info.reportedAddress);
+        LOG_CRITICAL(Render_Vulkan,
+                     "[nvn] fault address {:#x} is in no known range: an image, an internal buffer "
+                     "or freed memory",
+                     address);
+        if (match.below) {
+            LOG_CRITICAL(Render_Vulkan, "[nvn] {:#x} bytes after the end of {}",
+                         address - (match.below->device + match.below->size),
+                         describe(*match.below));
+        }
+        if (match.above) {
+            LOG_CRITICAL(Render_Vulkan, "[nvn] {:#x} bytes before {}",
+                         match.above->device - address, describe(*match.above));
         }
     }
 }
@@ -2727,6 +2755,7 @@ ContextStats Context::Stats() const {
     };
     stats.device_lost = impl->device_lost.load(relaxed) ? 1 : 0;
     stats.dropped_after_device_loss = s.dropped_after_device_loss.load(relaxed);
+    stats.device_fault_lookups = s.device_fault_lookups.load(relaxed);
     stats.indirect_draws = s.indirect_draws.load(relaxed);
     stats.indirect_counted_draws = s.indirect_counted_draws.load(relaxed);
     stats.indirect_unsupported = s.indirect_unsupported.load(relaxed);
