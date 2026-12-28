@@ -255,6 +255,18 @@ The reference unit is `tools/crash-reports-server/eglantine-reports.service`. It
 unprivileged `eglantine-reports` user, reads `/etc/eglantine-reports.env`, and can only write
 `/var/lib/eglantine-reports`. Generate a random admin token for that file; do not commit it.
 
+Pushes to `nx2` or `nx2-experimental` that touch `tools/crash-reports-server/**` or
+`.github/workflows/crash-reports-server.yml` run the server tests and deploy
+`server.py` and `privacy.html` to `alex@vpn.bekaert.fr` through
+`.github/workflows/crash-reports-server.yml`. The deploy helper
+`tools/crash-reports-server/deploy-eglantine-reports.sh` must be installed on the host as
+`/usr/local/sbin/deploy-eglantine-reports` (root-owned), with
+`/etc/sudoers.d/eglantine-reports-deploy` granting `alex` passwordless execution. The helper
+installs the uploaded files, restarts `eglantine-reports`, checks `/healthz`, and restores the
+previous files if the service does not come back. The workflow uses the repository secrets
+`CRASH_REPORTS_DEPLOY_SSH_KEY`, `CRASH_REPORTS_DEPLOY_KNOWN_HOSTS` and
+`CRASH_REPORTS_DISCORD_WEBHOOK`; success or failure is posted to the Discord status webhook.
+
 The nginx virtual host for `reports.eglantine-emu.org` proxies `/` to `127.0.0.1:8770` and
 `/admin/` to `127.0.0.1:8780/` with `proxy_set_header X-Real-IP $http_cf_connecting_ip;` and must
 turn access logging off for this host. `tools/crash-reports-server/nginx-reports.conf` is the
