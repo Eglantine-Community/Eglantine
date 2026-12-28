@@ -205,8 +205,12 @@ jobs:
           if [ '${{ matrix.pgo }}' = 'true' ]; then
             # Same flags Eden's CI passes for its clang PGO build.
             profile="-fprofile-use=$PWD/eglantine.profdata -Wno-backend-plugin \
-              -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
-            debug_flags="$debug_flags $profile"
+              -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date \
+              -mllvm -static-func-full-module-prefix=false"
+            flags+=(
+              "-DCMAKE_C_FLAGS=$profile"
+              "-DCMAKE_CXX_FLAGS=$profile"
+            )
           fi
           flags+=(
             "-DCMAKE_C_FLAGS=$debug_flags"
