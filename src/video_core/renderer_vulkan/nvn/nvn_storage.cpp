@@ -1598,6 +1598,7 @@ void Context::Impl::NotifySparseWrite(u64 address, u64 size) {
 }
 
 void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
+    Common::FrameStats::Count(Common::FrameStats::Counter::CpuWrites, 1);
     if (!sparse_virtual_pools.empty()) {
         NotifySparseWrite(address, size);
     }
