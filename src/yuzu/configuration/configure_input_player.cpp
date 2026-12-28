@@ -11,6 +11,7 @@
 #include <memory>
 #include <utility>
 
+#include <QCheckBox>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDialog>
@@ -19,6 +20,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWidget>
@@ -40,6 +42,7 @@
 #include "sw2_input_bridge.h"
 #endif
 #include "qt_common/config/qt_config.h"
+#include "qt_common/config/uisettings.h"
 #include "yuzu/bootmanager.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
 #include "yuzu/configuration/configure_mouse_panning.h"
@@ -54,6 +57,58 @@ const std::array<std::string, ConfigureInputPlayer::ANALOG_SUB_BUTTONS_NUM>
     }};
 
 namespace {
+
+QString NativeButtonLabel(int index) {
+    using Settings::NativeButton;
+    switch (index) {
+    case NativeButton::A:
+        return QObject::tr("A");
+    case NativeButton::B:
+        return QObject::tr("B");
+    case NativeButton::X:
+        return QObject::tr("X");
+    case NativeButton::Y:
+        return QObject::tr("Y");
+    case NativeButton::LStick:
+        return QObject::tr("L Stick Press");
+    case NativeButton::RStick:
+        return QObject::tr("R Stick Press");
+    case NativeButton::L:
+        return QObject::tr("L");
+    case NativeButton::R:
+        return QObject::tr("R");
+    case NativeButton::ZL:
+        return QObject::tr("ZL");
+    case NativeButton::ZR:
+        return QObject::tr("ZR");
+    case NativeButton::Plus:
+        return QObject::tr("Plus");
+    case NativeButton::Minus:
+        return QObject::tr("Minus");
+    case NativeButton::DLeft:
+        return QObject::tr("D-Pad Left");
+    case NativeButton::DUp:
+        return QObject::tr("D-Pad Up");
+    case NativeButton::DRight:
+        return QObject::tr("D-Pad Right");
+    case NativeButton::DDown:
+        return QObject::tr("D-Pad Down");
+    case NativeButton::SLLeft:
+        return QObject::tr("SL Left");
+    case NativeButton::SRLeft:
+        return QObject::tr("SR Left");
+    case NativeButton::Home:
+        return QObject::tr("Home");
+    case NativeButton::Screenshot:
+        return QObject::tr("Capture");
+    case NativeButton::SLRight:
+        return QObject::tr("SL Right");
+    case NativeButton::SRRight:
+        return QObject::tr("SR Right");
+    default:
+        return QObject::tr("Button %1").arg(index + 1);
+    }
+}
 
 QString GetKeyName(int key_code) {
     switch (key_code) {
@@ -1460,8 +1515,8 @@ void ConfigureInputPlayer::SetPollingResult(const Common::ParamPackage& params, 
     }
 
     if (!abort && input_setter) {
-        QString conflict = FindBindingConflict(params, static_cast<int>(pending_kind_),
-                                               pending_primary_, pending_secondary_);
+        const BindingConflict conflict = FindBindingConflict(
+            params, static_cast<int>(pending_kind_), pending_primary_, pending_secondary_);
         QString hotkey_conflict;
         if (pending_kind_ != PendingKind::Motion &&
             pending_kind_ != PendingKind::AnalogButton &&
@@ -1469,34 +1524,58 @@ void ConfigureInputPlayer::SetPollingResult(const Common::ParamPackage& params, 
             hotkey_conflict = hotkey_conflict_checker_(params);
         }
         if (!hotkey_conflict.isEmpty()) {
-            emit toast(tr("%1 is already bound to %2")
-                           .arg(ButtonToText(params), hotkey_conflict),
+            emit toast(tr("%1 is already bound to %2").arg(ButtonToText(params), hotkey_conflict),
                        true);
             abort = true;
-        } else if (!conflict.isEmpty()) {
-            bool swapped = false;
-            if (pending_kind_ == PendingKind::Button) {
-                const auto serialized = params.Serialize();
-                for (int index = 0; index < Settings::NativeButton::NumButtons; ++index) {
-                    if (index == pending_primary_) {
-                        continue;
-                    }
-                    const auto existing = emulated_controller->GetButtonParam(index);
-                    if (existing.Has("engine") && existing.Serialize() == serialized) {
-                        const auto previous =
-                            emulated_controller->GetButtonParam(pending_primary_);
-                        emulated_controller->SetButtonParam(index, previous);
-                        emit toast(previous.Has("engine") ? tr("Bindings swapped")
-                                                          : tr("Binding moved"),
-                                   false);
-                        swapped = true;
-                        break;
-                    }
+        } else if (conflict.IsSet()) {
+            int action = std::clamp(UISettings::values.binding_conflict_action.GetValue(), 0, 2);
+            if (action == 0) {
+                QMessageBox dialog(window());
+                dialog.setWindowTitle(tr("Binding Conflict"));
+                dialog.setIcon(QMessageBox::Question);
+                dialog.setText(tr("%1 is already used by %2.")
+                                   .arg(ButtonToText(params), conflict.label));
+                dialog.setInformativeText(
+                    tr("Unbind %1, or swap its binding with the %2 binding.")
+                        .arg(conflict.label, PendingBindingLabel()));
+                auto* unbind_button =
+                    dialog.addButton(tr("Unbind other"), QMessageBox::AcceptRole);
+                auto* swap_button = dialog.addButton(tr("Swap"), QMessageBox::AcceptRole);
+                dialog.addButton(QMessageBox::Cancel);
+                dialog.setDefaultButton(swap_button);
+                auto* always_box = new QCheckBox(tr("Always do this"), &dialog);
+                dialog.setCheckBox(always_box);
+                dialog.exec();
+                if (dialog.clickedButton() == unbind_button) {
+                    action = 1;
+                } else if (dialog.clickedButton() == swap_button) {
+                    action = 2;
+                } else {
+                    action = 0;
+                }
+                if (action != 0 && always_box->isChecked()) {
+                    UISettings::values.binding_conflict_action.SetValue(action);
                 }
             }
-            if (!swapped) {
-                emit toast(tr("%1 is already bound to %2").arg(ButtonToText(params), conflict),
-                           true);
+            if (action == 1) {
+                SetBindingConflictParam(conflict, {});
+                emit toast(tr("Unbound %1").arg(conflict.label), false);
+            } else if (action == 2) {
+                Common::ParamPackage previous;
+                if (pending_kind_ == PendingKind::Button) {
+                    previous = emulated_controller->GetButtonParam(pending_primary_);
+                } else if (pending_kind_ == PendingKind::AnalogButton) {
+                    const auto stick = emulated_controller->GetStickParam(pending_primary_);
+                    previous = Common::ParamPackage{
+                        stick.Get(analog_sub_buttons[pending_secondary], "")};
+                } else if (pending_kind_ == PendingKind::AnalogModifier) {
+                    const auto stick = emulated_controller->GetStickParam(pending_primary_);
+                    previous = Common::ParamPackage{stick.Get("modifier", "")};
+                }
+                SetBindingConflictParam(conflict, previous);
+                emit toast(previous.Has("engine") ? tr("Bindings swapped") : tr("Binding moved"),
+                           false);
+            } else {
                 abort = true;
             }
         }
@@ -2165,19 +2244,19 @@ bool ConfigureInputPlayer::isDefaultMotion(int motion_id) const {
            DefaultMotionParam(motion_id).Serialize();
 }
 
-QString ConfigureInputPlayer::FindBindingConflict(const Common::ParamPackage& params, int kind,
-                                                  int primary, int secondary) const {
+ConfigureInputPlayer::BindingConflict ConfigureInputPlayer::FindBindingConflict(
+    const Common::ParamPackage& params, int kind, int primary, int secondary) const {
     if (kind == static_cast<int>(PendingKind::Motion)) {
         return {};
     }
     const auto serialized = params.Serialize();
     for (int index = 0; index < Settings::NativeButton::NumButtons; ++index) {
-        if (index == primary) {
+        if (kind == static_cast<int>(PendingKind::Button) && index == primary) {
             continue;
         }
         const auto existing = emulated_controller->GetButtonParam(index);
         if (existing.Has("engine") && existing.Serialize() == serialized) {
-            return ButtonToText(existing);
+            return {BindingConflict::Kind::Button, index, -1, NativeButtonLabel(index)};
         }
     }
     for (int analog = 0; analog < Settings::NativeAnalog::NumAnalogs; ++analog) {
@@ -2192,12 +2271,46 @@ QString ConfigureInputPlayer::FindBindingConflict(const Common::ParamPackage& pa
             }
             const auto dir_param = Common::ParamPackage{stick.Get(analog_sub_buttons[dir], "")};
             if (dir_param.Has("engine") && dir_param.Serialize() == serialized) {
-                return tr("Stick %1 %2").arg(QString::number(analog + 1),
-                                             QLatin1String(analog_sub_buttons[dir].c_str()));
+                return {BindingConflict::Kind::AnalogDirection, analog, dir,
+                        tr("Stick %1 %2").arg(QString::number(analog + 1),
+                                              QLatin1String(analog_sub_buttons[dir].c_str()))};
             }
         }
     }
     return {};
+}
+
+QString ConfigureInputPlayer::PendingBindingLabel() const {
+    switch (pending_kind_) {
+    case PendingKind::Button:
+        return NativeButtonLabel(pending_primary_);
+    case PendingKind::AnalogButton:
+        return tr("Stick %1 %2")
+            .arg(QString::number(pending_primary_ + 1),
+                 QLatin1String(analog_sub_buttons[pending_secondary].c_str()));
+    case PendingKind::AnalogModifier:
+        return tr("Stick %1 Modifier").arg(QString::number(pending_primary_ + 1));
+    case PendingKind::Motion:
+        return tr("Motion %1").arg(QString::number(pending_primary_ + 1));
+    default:
+        return {};
+    }
+}
+
+void ConfigureInputPlayer::SetBindingConflictParam(const BindingConflict& conflict,
+                                                   const Common::ParamPackage& param) {
+    if (conflict.kind == BindingConflict::Kind::Button) {
+        emulated_controller->SetButtonParam(conflict.primary, param);
+        return;
+    }
+    if (conflict.kind == BindingConflict::Kind::AnalogDirection) {
+        auto stick = emulated_controller->GetStickParam(conflict.primary);
+        if (stick.Get("engine", "") != "analog_from_button") {
+            stick = Common::ParamPackage{{"engine", "analog_from_button"}};
+        }
+        stick.Set(analog_sub_buttons[conflict.secondary], param.Serialize());
+        emulated_controller->SetStickParam(conflict.primary, stick);
+    }
 }
 
 bool ConfigureInputPlayer::beginSetupPreview(int model_index, int device_index) {

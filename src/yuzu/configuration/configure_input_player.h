@@ -284,8 +284,26 @@ private:
     [[nodiscard]] Common::ParamPackage DefaultButtonParam(int button_id) const;
     [[nodiscard]] Common::ParamPackage DefaultAnalogParam(int analog_id) const;
     [[nodiscard]] Common::ParamPackage DefaultMotionParam(int motion_id) const;
-    [[nodiscard]] QString FindBindingConflict(const Common::ParamPackage& params,
-                                              int kind, int primary, int secondary) const;
+    struct BindingConflict {
+        enum class Kind {
+            None,
+            Button,
+            AnalogDirection,
+        };
+        Kind kind{Kind::None};
+        int primary{-1};
+        int secondary{-1};
+        QString label;
+
+        [[nodiscard]] bool IsSet() const {
+            return kind != Kind::None;
+        }
+    };
+    [[nodiscard]] BindingConflict FindBindingConflict(const Common::ParamPackage& params,
+                                                      int kind, int primary, int secondary) const;
+    void SetBindingConflictParam(const BindingConflict& conflict,
+                                 const Common::ParamPackage& param);
+    [[nodiscard]] QString PendingBindingLabel() const;
 
     struct SetupControllerSnapshot {
         Core::HID::EmulatedController* controller{};
