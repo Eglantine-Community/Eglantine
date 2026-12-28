@@ -710,11 +710,11 @@ private:
     }
 
     void StartWorker(NupSpillFile& spill, std::shared_ptr<ExtentReader> extent_reader) const {
-        auto owner = std::make_shared<const NupVfsFile>(backing, extent_offset, extent_size,
-                                                        uncompressed_size, name, sha256,
-                                                        WorkerCache(), cache_index);
+        auto vfs = std::make_shared<const NupVfsFile>(backing, extent_offset, extent_size,
+                                                      uncompressed_size, name, sha256,
+                                                      WorkerCache(), cache_index);
         spill.worker = std::jthread{
-            [owner = std::move(owner), extent = std::move(extent_reader), &spill](
+            [owner = std::move(vfs), extent = std::move(extent_reader), &spill](
                 std::stop_token stop) { owner->RunWorker(*extent, spill, stop); }};
     }
 
