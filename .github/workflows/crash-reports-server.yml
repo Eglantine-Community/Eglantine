@@ -48,19 +48,10 @@ jobs:
             -o StrictHostKeyChecking=yes
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts"
             -o BatchMode=yes
+            -o ConnectTimeout=15
           )
-          remote_dir=$(ssh "${ssh_opts[@]}" alex@vpn.bekaert.fr \
-            'mktemp -d /tmp/eglantine-reports-XXXXXX')
-          cleanup() {
-            ssh "${ssh_opts[@]}" alex@vpn.bekaert.fr "rm -rf '$remote_dir'" || true
-          }
-          trap cleanup EXIT
-          ssh "${ssh_opts[@]}" alex@vpn.bekaert.fr "cat > '$remote_dir/server.py'" \
-            < tools/crash-reports-server/server.py
-          ssh "${ssh_opts[@]}" alex@vpn.bekaert.fr "cat > '$remote_dir/privacy.html'" \
-            < tools/crash-reports-server/privacy.html
-          ssh "${ssh_opts[@]}" alex@vpn.bekaert.fr \
-            "sudo /usr/local/sbin/deploy-eglantine-reports '$remote_dir'"
+          tar -czf - -C tools/crash-reports-server server.py privacy.html |
+            ssh "${ssh_opts[@]}" reports-deploy@vpn.bekaert.fr
 
       - name: Post deploy status to Discord
         if: always() && github.repository == 'Eglantine-Community/Eglantine'

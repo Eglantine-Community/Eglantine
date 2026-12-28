@@ -17,7 +17,7 @@ standard-library server, its SQLite store, the privacy notice, and tests.
   retention cleanup, GitHub organization auth, agent API, admin auth, and client/server setting
   allowlist parity.
 - `eglantine-reports.service` — systemd unit for `/opt/eglantine-reports`.
-- `deploy-eglantine-reports.sh` — root-side deploy helper installed on the reports host.
+- `deploy-eglantine-reports.py` — root-side deploy helper installed on the reports host.
 - `nginx-reports.conf` — nginx server block for `reports.eglantine-emu.org`.
 
 ## Local run

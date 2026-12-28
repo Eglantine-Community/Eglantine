@@ -151,7 +151,8 @@ CPU, memory, GPU, driver and graphics API) at the top,
 followed by game/build details, failure details, description, attachments, a log view with
 Warning/Error/Critical counts, an "Errors in log" list linking to matching lines,
 severity-highlighted log lines, All/Warnings/Errors/Critical/NVN filter buttons and a "Sort by
-type" control (`log_type=`, `log_sort=`), and non-binary report fields. The Delete report button
+"Oldest → latest", "Latest → oldest" and "Sort by type" controls (`log_type=`, `log_sort=`), and
+non-binary report fields. The Delete report button
 sits alone at the top right of the report page and opens a separate confirmation page before the
 same-origin POST deletes the report. Automatic crash and freeze reports never contain images;
 attachment previews appear only on manual bug reports.
@@ -257,12 +258,15 @@ unprivileged `eglantine-reports` user, reads `/etc/eglantine-reports.env`, and c
 
 Pushes to `nx2` or `nx2-experimental` that touch `tools/crash-reports-server/**` or
 `.github/workflows/crash-reports-server.yml` run the server tests and deploy
-`server.py` and `privacy.html` to `alex@vpn.bekaert.fr` through
-`.github/workflows/crash-reports-server.yml`. The deploy helper
-`tools/crash-reports-server/deploy-eglantine-reports.sh` must be installed on the host as
+`server.py` and `privacy.html` to `vpn.bekaert.fr` through
+`.github/workflows/crash-reports-server.yml`. The deploy key belongs to the dedicated
+`reports-deploy` account (locked password, no extra groups), whose `authorized_keys` restricts
+the key to `sudo -n /usr/local/sbin/deploy-eglantine-reports` with no port forwarding, agent or
+PTY. `tools/crash-reports-server/deploy-eglantine-reports.py` must be installed on the host as
 `/usr/local/sbin/deploy-eglantine-reports` (root-owned), with
-`/etc/sudoers.d/eglantine-reports-deploy` granting `alex` passwordless execution. The helper
-installs the uploaded files, restarts `eglantine-reports`, checks `/healthz`, and restores the
+`/etc/sudoers.d/eglantine-reports-deploy` granting only `reports-deploy` passwordless execution
+of that exact command. The helper accepts a tar stream containing only `server.py` and
+`privacy.html`, installs them, restarts `eglantine-reports`, checks `/healthz`, and restores the
 previous files if the service does not come back. The workflow uses the repository secrets
 `CRASH_REPORTS_DEPLOY_SSH_KEY`, `CRASH_REPORTS_DEPLOY_KNOWN_HOSTS` and
 `CRASH_REPORTS_DISCORD_WEBHOOK`; success or failure is posted to the Discord status webhook.

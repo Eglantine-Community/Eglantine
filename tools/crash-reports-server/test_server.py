@@ -459,6 +459,8 @@ class ServerTest(unittest.TestCase):
         self.assertIn('class="log-line log-critical"', html_page)
         self.assertIn('class="log-line log-warning"', html_page)
         self.assertIn("Sort by type", html_page)
+        self.assertIn("Latest → oldest", html_page)
+        self.assertIn("log_sort=newest", html_page)
         self.assertIn("log_type=error", html_page)
         self.assertIn("Delete report", html_page)
         self.assertLess(html_page.index("Delete report"), html_page.index("System"))
@@ -495,6 +497,18 @@ class ServerTest(unittest.TestCase):
         self.assertLess(sorted_page.index('id="log-4"'), sorted_page.index('id="log-3"'))
         self.assertLess(sorted_page.index('id="log-3"'), sorted_page.index('id="log-2"'))
         self.assertLess(sorted_page.index('id="log-2"'), sorted_page.index('id="log-1"'))
+        status, page = self.request(
+            "GET",
+            f"/report/{report_id}?log_sort=newest",
+            headers={"Authorization": "Bearer test-token"},
+            admin=True,
+        )
+        self.assertEqual(status, 200)
+        newest_page = page.decode("utf-8")
+        self.assertLess(newest_page.index('id="log-5"'), newest_page.index('id="log-4"'))
+        self.assertLess(newest_page.index('id="log-4"'), newest_page.index('id="log-3"'))
+        self.assertLess(newest_page.index('id="log-3"'), newest_page.index('id="log-2"'))
+        self.assertLess(newest_page.index('id="log-2"'), newest_page.index('id="log-1"'))
         status, page = self.request(
             "GET",
             f"/delete/{report_id}",

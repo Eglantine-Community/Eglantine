@@ -1850,7 +1850,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             if log_type not in ("all", "warning", "error", "critical", "nvn"):
                 log_type = "all"
             log_sort = query.get("log_sort", ["time"])[0].strip().lower()
-            if log_sort not in ("time", "type"):
+            if log_sort not in ("time", "newest", "type"):
                 log_sort = "time"
             report_link = self.admin_url("/report/" + urllib.parse.quote(report_id))
 
@@ -1886,7 +1886,9 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 if log_type == "nvn" and not is_nvn:
                     continue
                 entries.append((number, line, level))
-            if log_sort == "type":
+            if log_sort == "newest":
+                entries.reverse()
+            elif log_sort == "type":
                 order = {"Critical": 0, "Error": 1, "Warning": 2, "Info": 3, "Debug": 4,
                          "Trace": 5}
                 entries.sort(key=lambda entry: order.get(entry[2], 6))
@@ -1967,7 +1969,8 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             )
             sorts = (
                 '<span class="muted">Sort:</span>'
-                + pill("Time", log_url(log_type, "time"), log_sort == "time")
+                + pill("Oldest → latest", log_url(log_type, "time"), log_sort == "time")
+                + pill("Latest → oldest", log_url(log_type, "newest"), log_sort == "newest")
                 + pill("Sort by type", log_url(log_type, "type"), log_sort == "type")
             )
             controls_html = (
