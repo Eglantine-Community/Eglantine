@@ -108,6 +108,7 @@ public:
     void ERRBAR();
     void LDGDEPBAR();
     void BAR_SYNC();
+    void AL2P(const Instruction& insn);
     void ALD_AST(const Instruction& insn);
     void OUT(const Instruction& insn);
     void ISBE(const Instruction& insn);

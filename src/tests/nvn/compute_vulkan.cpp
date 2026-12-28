@@ -4629,6 +4629,43 @@ TEST_CASE("NVN draw: an input the game does not supply reads zero and one", "[nv
     }
 }
 
+TEST_CASE("NVN draw: a vertex attribute read through a computed address", "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 PROGRAM_INDEXED = 128;
+    constexpr Inst address{{0x01027920, 0x00008000, 0x00000000, 0x000e2200}};
+    constexpr Inst load{{0x02007321, 0x000000ff, 0x00002000, 0x000e2800}};
+    for (const u32 index : {0u, 1u}) {
+        VertexMirrorRig rig(*vulkan, false, false);
+        const std::array<Inst, 8> program{{AddImm(1, 255, index * 0x10), address, load,
+                                           AddImm(1, 255, 0), AddImm(2, 255, 0),
+                                           AddImm(3, 255, F32_ONE), AstPositionWord, Exit}};
+        VC::ProgramDesc desc = MakeVertexProgram(PROGRAM_INDEXED, program);
+        desc.code[0][24] = 0x11;
+        rig.context.CreateProgram(std::move(desc));
+        for (u32 vertex = 0; vertex < 3; ++vertex) {
+            rig.SetVertex(vertex * 2, vertex == 0 ? F32_ONE_64TH : F32_FIVE);
+            rig.SetVertex(vertex * 2 + 1, vertex == 2 ? F32_FIVE : F32_ONE_64TH);
+        }
+        const u32 visible = rig.Draw(PROGRAM_INDEXED, 3, 1, [&](std::vector<u64>& list) {
+            const std::array<u32, 2> attributes{NVN_FORMAT_R32F, NVN_FORMAT_R32F | (4u << 8)};
+            Push(list, VC::Op::BindVertexAttribs,
+                 VC::BindVertexAttribsPayload{.first = 0, .count = 2},
+                 {reinterpret_cast<const u8*>(attributes.data()), sizeof(attributes)});
+            const VC::VertexStreamState stream{.stride = 8, .divisor = 0};
+            Push(list, VC::Op::BindVertexStreams,
+                 VC::BindVertexStreamsPayload{.first = 0, .count = 1},
+                 {reinterpret_cast<const u8*>(&stream), sizeof(stream)});
+            VertexMirrorRig::BindVertexBuffer(list, 0);
+        });
+        INFO("index " << index);
+        CHECK(visible == index + 1);
+        CHECK(rig.context.Stats().ops_failed == 0);
+    }
+}
+
 TEST_CASE("NVN draw: back-face culling keeps the same triangles for both window origins",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <utility>
 
 #include <fmt/format.h>
@@ -49,6 +50,20 @@ Shader::Ampere::LoweringOptions MakeLoweringOptions(ShaderStage stage,
                               : stage == ShaderStage::TessEval ? TessellationStage::Evaluation
                                                                : TessellationStage::None,
     };
+}
+
+u32 DeclaredGenericInputs(const LoweredNvnProgram& program) noexcept {
+    Shader::ProgramHeader sph;
+    static_assert(sizeof(sph) == SphBytes);
+    std::memcpy(&sph, program.sph.data(), sizeof(sph));
+    u32 mask = 0;
+    for (u32 location = 0; location < 32; ++location) {
+        const auto components = sph.vtg.InputGeneric(location);
+        if (std::ranges::any_of(components, std::identity{})) {
+            mask |= 1U << location;
+        }
+    }
+    return mask;
 }
 
 std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& binary,
@@ -408,6 +423,9 @@ std::shared_ptr<const LoweredNvnProgram> PrepareNvnProgram(const NvnProgramBinar
     result->source_size = header_bytes + analysis.source_size;
     result->instruction_count = analysis.instruction_count;
     result->attributes_read_mask = analysis.generic_attributes_read;
+    if (analysis.indexed_attributes_read) {
+        result->attributes_read_mask |= DeclaredGenericInputs(*result);
+    }
     result->uses_async_copy = analysis.uses_async_copy;
     result->branch_targets = std::move(analysis.branch_targets);
     return result;
