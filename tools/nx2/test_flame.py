@@ -6,10 +6,13 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -100,6 +103,14 @@ def build_recording(module_counts, process_cpu=10.0, frames=100, wall=5.0, **ext
         for index in range(count):
             samples.append(make_sample("gpu", 1, [("work", name)]))
     return flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+
+
+def setUpModule():
+    state = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(state.cleanup)
+    patch = mock.patch.dict(os.environ, {"XDG_STATE_HOME": state.name})
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
 
 
 class PerfScriptParseTest(unittest.TestCase):
@@ -1385,6 +1396,596 @@ class FunctionCompareHtmlTest(unittest.TestCase):
         self.assertIn("keyOf(node)===sel", html)
         self.assertIn("selectFunction", html)
         self.assertIn("renderFunctions", html)
+
+
+class FakeRollingClock:
+    def __init__(self, start=100.0):
+        self.now = float(start)
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class FakeRollingProc:
+    def __init__(self, out_dir, max_files, proc_state):
+        self.pid = 2468
+        self.out = Path(out_dir)
+        self.max_files = int(max_files)
+        self.proc_state = proc_state
+        self.returncode = None
+        self.signals = []
+
+    def poll(self):
+        return self.returncode
+
+    def send_signal(self, sig):
+        self.signals.append(sig)
+        if sig == signal.SIGUSR2:
+            self.proc_state["rotations"] += 1
+            path = self.out / f"perf.data.2026010100{self.proc_state['rotations']:04d}"
+            path.write_bytes(b"x" * self.proc_state["file_bytes"])
+            files = sorted(self.out.glob("perf.data.*"))
+            while len(files) > self.max_files:
+                files.pop(0).unlink()
+        elif sig in (signal.SIGINT, signal.SIGTERM):
+            self.returncode = 0
+
+    def kill(self):
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+class FakeFlameProc:
+    def __init__(self):
+        self.pid = 2468
+
+
+def make_processor_snapshot(monotonic, cpu_seconds, tid=1, comm="worker"):
+    ticks = int(round(cpu_seconds * flame.clock_ticks()))
+    return {
+        "monotonic": monotonic,
+        "process": {"cpu_seconds": cpu_seconds, "utime": ticks, "stime": 0},
+        "threads": {tid: {"comm": comm, "utime": ticks, "stime": 0,
+                          "cpu_seconds": cpu_seconds}},
+    }
+
+
+class FlameToolRefactorTest(unittest.TestCase):
+    def test_record_flame_core_writes_meta_with_fake_perf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "rec"
+            clock = FakeRollingClock(500.0)
+            commands = []
+            proc_state = {"cpu": 10.0, "presents": 1000}
+
+            def fake_snapshot(pid):
+                return make_processor_snapshot(clock.time(), proc_state["cpu"])
+
+            def fake_status():
+                return {"available": True, "presents": proc_state["presents"],
+                        "graphics_path": "emulated", "note": "debug server answered",
+                        "monotonic": clock.time()}
+
+            def fake_popen(command, **kwargs):
+                commands.append(command)
+                return FakeFlameProc()
+
+            def fake_wait(proc, seconds, on_stop=None):
+                clock.now += 2.0
+                proc_state["cpu"] = 12.0
+                proc_state["presents"] = 1100
+                (out / "perf.data").write_bytes(b"fake perf data")
+                return {
+                    "wall_seconds": 2.0,
+                    "perf_cpu_seconds": 0.01,
+                    "stderr": "",
+                    "returncode": 0,
+                    "timed_out": False,
+                    "interrupted": False,
+                    "after_capture": on_stop() if on_stop else None,
+                }
+
+            class FakeElf:
+                build_id = "build1"
+                has_debug_line = True
+
+            stdout = io.StringIO()
+            with mock.patch.object(flame, "ensure_linux"), \
+                    mock.patch.object(flame, "require_perf", return_value="perf"), \
+                    mock.patch.object(flame, "resolve_target",
+                                      return_value=(4321, "/build/fake-eglantine")), \
+                    mock.patch.object(flame, "parse_elf", return_value=FakeElf()), \
+                    mock.patch.object(flame, "snapshot_target", side_effect=fake_snapshot), \
+                    mock.patch.object(flame, "wait_perf_record", side_effect=fake_wait), \
+                    mock.patch.object(flame, "count_lost_samples", return_value=0), \
+                    mock.patch.object(flame, "git_commit", return_value="commit1"), \
+                    contextlib.redirect_stdout(stdout):
+                result = flame.record_flame(
+                    2.0, out=out, popen=fake_popen, status_provider=fake_status)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(result["directory"], out)
+            self.assertIn("--max-size=256M", commands[0])
+            self.assertEqual(commands[0][commands[0].index("-p") + 1], "4321")
+            meta = json.loads((out / "meta.json").read_text())
+            self.assertEqual(meta["pid"], 4321)
+            self.assertEqual(meta["binary"], "/build/fake-eglantine")
+            self.assertTrue(meta["has_line_tables"])
+            self.assertEqual(meta["debug_server"]["presents"], 100)
+            self.assertAlmostEqual(meta["timing"]["snapshot_seconds"], 2.0)
+            self.assertAlmostEqual(meta["timing"]["status_seconds"], 2.0)
+            self.assertAlmostEqual(meta["process"]["cpu_seconds"], 2.0)
+            self.assertEqual((result["binary"], result["lost"]),
+                             ("/build/fake-eglantine", 0))
+
+    def test_run_record_cli_prints_the_same_result_lines(self):
+        recorded = {
+            "directory": Path("/tmp/example-rec"),
+            "binary": "/build/eglantine",
+            "wall_seconds": 2.0,
+            "rate": 199,
+            "lost": 0,
+            "process": {"cpu_seconds": 1.5},
+            "perf_cpu_seconds": 0.02,
+            "debug_server": {"available": True, "presents": 42, "note": "answered"},
+            "size_limit_hit": False,
+            "max_size": "256M",
+            "warnings": [],
+        }
+        args = type("Args", (), {
+            "pid": None, "seconds": 2.0, "rate": 199, "out": None,
+            "any_build": False, "max_size": "256M"})()
+        stdout = io.StringIO()
+        with mock.patch.object(flame, "record_flame", return_value=recorded), \
+                contextlib.redirect_stdout(stdout):
+            code = flame.run_record(args)
+        self.assertEqual(code, 0)
+        text = stdout.getvalue()
+        self.assertIn("wrote /tmp/example-rec", text)
+        self.assertIn("wall: 2.00 s, rate: 199 Hz, lost samples: 0", text)
+        self.assertIn("process CPU: 1.50 s, perf CPU: 0.02 s", text)
+        self.assertIn("presents: 42", text)
+        self.assertIn("next: python3 -I tools/nx2/flame.py report /tmp/example-rec", text)
+
+    def test_record_and_rolling_clear_errors(self):
+        with mock.patch.object(flame.sys, "platform", "win32"):
+            with self.assertRaises(flame.FlameError) as caught:
+                flame.record_flame(1.0)
+            self.assertIn("Linux", str(caught.exception))
+            with self.assertRaises(flame.FlameError) as caught:
+                flame.start_rolling_recording()
+            self.assertIn("Linux", str(caught.exception))
+        with mock.patch.object(flame, "require_perf",
+                               side_effect=flame.FlameError(
+                                   "perf not found on PATH; install perf")):
+            with self.assertRaises(flame.FlameError) as caught:
+                flame.record_flame(1.0)
+            self.assertIn("perf not found", str(caught.exception))
+        with mock.patch.object(flame, "ensure_linux"), \
+                mock.patch.object(flame, "require_perf", return_value="perf"), \
+                mock.patch.object(flame, "resolve_target",
+                                  return_value=(99, "/build/eglantine")), \
+                mock.patch.object(flame, "parse_elf",
+                                  return_value=type("Elf", (), {
+                                      "build_id": "b", "has_debug_line": False})()):
+            with self.assertRaises(flame.FlameError) as caught:
+                flame.record_flame(1.0)
+            message = str(caught.exception)
+            self.assertIn("has no line tables", message)
+            self.assertIn("cmake -S . -B build-profile", message)
+            self.assertIn("-gline-tables-only", message)
+            self.assertIn("ninja -C build-profile", message)
+            with self.assertRaises(flame.FlameError) as caught:
+                flame.start_rolling_recording()
+            self.assertIn("cmake -S . -B build-profile", str(caught.exception))
+        helper = mock.Mock()
+        helper.running_emulators.return_value = []
+        with mock.patch.object(flame, "lab_ctl_helper", return_value=helper), \
+                mock.patch.object(flame, "find_pid_for_debug_address",
+                                  return_value=None):
+            with self.assertRaises(flame.FlameError) as caught:
+                flame.resolve_target(None)
+            self.assertIn("no running eglantine or eden-cli", str(caught.exception))
+
+    def test_debug_port_owner_resolution_and_single_process_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "net").mkdir()
+            port = 6699
+            line = ("   0: 0100007F:1A2B 00000000:0000 0A 00000000:00000000 "
+                    "00:00000000 00000000 1000 0 999 1 0 0\n")
+            (root / "net" / "tcp").write_text(
+                "  sl  local_address rem_address st tx_queue rx_queue tr tm->when "
+                "retrnsmt uid timeout inode\n" + line)
+            (root / "net" / "tcp6").write_text(
+                "  sl  local_address rem_address st tx_queue rx_queue tr tm->when "
+                "retrnsmt uid timeout inode\n")
+            pid_dir = root / "4321"
+            (pid_dir / "fd").mkdir(parents=True)
+            os.symlink("socket:[999]", pid_dir / "fd" / "7")
+            self.assertEqual(
+                flame.find_pid_for_debug_address(
+                    f"127.0.0.1:{port}", proc_root=str(root)), 4321)
+            self.assertIsNone(
+                flame.find_pid_for_debug_address("127.0.0.1:7000", proc_root=str(root)))
+            self.assertEqual(flame.parse_debug_address("[::1]:6545"), ("::1", 6545))
+            self.assertEqual(flame.parse_debug_address("6545"),
+                             ("127.0.0.1", 6545))
+            self.assertIsNone(flame.parse_debug_address("bad"))
+        current_pid = os.getpid()
+        binary = os.readlink(f"/proc/{current_pid}/exe")
+        with mock.patch.object(flame, "find_pid_for_debug_address",
+                               return_value=current_pid) as finder, \
+                mock.patch.object(flame, "lab_ctl_helper") as helper:
+            pid, resolved = flame.resolve_target(None, "127.0.0.1:6545")
+            self.assertEqual(pid, current_pid)
+            self.assertEqual(resolved, binary)
+            finder.assert_called_once_with("127.0.0.1:6545")
+            helper.assert_not_called()
+        helper_instance = mock.Mock()
+        helper_instance.running_emulators.return_value = [(current_pid, "eglantine")]
+        with mock.patch.object(flame, "find_pid_for_debug_address",
+                               return_value=None), \
+                mock.patch.object(flame, "lab_ctl_helper", return_value=helper_instance):
+            pid, _ = flame.resolve_target(None, "127.0.0.1:6545")
+            self.assertEqual(pid, current_pid)
+            helper_instance.running_emulators.assert_called_once_with()
+
+    def test_compact_report_limits_filters_warnings_and_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "rec"
+            directory.mkdir()
+            modules = [
+                {"name": f"m{index}", "special": False,
+                 "charged_seconds": float(index), "self_seconds": float(index),
+                 "charged_pct": float(index), "self_pct": float(index),
+                 "charged_ms": float(index), "self_ms": float(index),
+                 "charged_samples": index}
+                for index in range(12)
+            ]
+            threads = [
+                {"name": f"t{index}", "count": 1, "busy_pct": float(index),
+                 "waiting_pct": 0.0, "cpu_seconds": 1.0, "waiting_seconds": 0.0,
+                 "samples": index}
+                for index in range(10)
+            ]
+            functions = []
+            for index in range(25):
+                functions.append({
+                    "id": f"f{index}", "display": f"fn{index}",
+                    "function": f"fn{index}", "module": f"m{index % 3}",
+                    "source": f"src/{index}.cpp:1", "file": f"src/{index}.cpp",
+                    "line": 1, "line_known": True, "start_line": 1, "sampled_line": 1,
+                    "waiting": False, "plumbing": False,
+                    "own_seconds": float(25 - index), "total_seconds": float(index + 1),
+                    "own_ms": float(25 - index), "total_ms": float(index + 1),
+                    "own_pct": 1.0, "total_pct": 1.0,
+                    "samples": 100, "total_samples": 100,
+                    "uncertain": False, "own_uncertain": False,
+                    "total_uncertain": False, "total_relative_error": 0.1,
+                    "threads": [{"name": "t1" if index % 2 else "t2",
+                                 "pct": 100.0, "ms": 1.0}],
+                    "callers": [], "callees": [],
+                })
+            functions.append(dict(functions[0], id="plumb", display="plumbing",
+                                  function="std::__invoke", plumbing=True,
+                                  own_seconds=999.0, total_seconds=999.0))
+            summary = {
+                "directory": str(directory),
+                "meta": {"has_line_tables": True, "git_commit": "c1",
+                         "debug_server": {"available": True}},
+                "cpu": {"frame_rate": 50.0, "ms_per_frame": 20.0},
+                "samples": {"total": 1000},
+                "waiting": {"pct": 12.5},
+                "warnings": ["3 samples lost in perf.data; results are approximate"],
+                "modules": modules,
+                "threads": threads,
+                "functions": {"list": functions, "waiting": []},
+            }
+            with mock.patch.object(flame, "git_commit", return_value="c1"):
+                result = flame.compact_report(summary)
+                filtered = flame.compact_report(
+                    summary, thread="t1", module="m0")
+                broken = flame.compact_report(dict(
+                    summary,
+                    meta={"has_line_tables": False, "git_commit": "older",
+                          "debug_server": {"available": False}},
+                    samples={"total": 5},
+                    cpu={"frame_rate": None, "ms_per_frame": None}))
+            self.assertEqual(Path(result["directory"]), directory.resolve())
+            self.assertEqual(result["flame_html"],
+                             str(directory.resolve() / "flame.html"))
+            self.assertEqual(result["summary_json"],
+                             str(directory.resolve() / "summary.json"))
+            self.assertEqual((result["fps"], result["frame_ms"], result["cpu_ms_per_frame"]),
+                             (50.0, 20.0, 20.0))
+            self.assertEqual(result["waiting_pct"], 12.5)
+            self.assertEqual([item["name"] for item in result["modules"]],
+                             [f"m{index}" for index in range(11, 3, -1)])
+            self.assertEqual([item["name"] for item in result["threads"]],
+                             [f"t{index}" for index in range(9, 1, -1)])
+            self.assertEqual(len(result["functions"]["own"]), 15)
+            self.assertEqual(len(result["functions"]["total"]), 15)
+            self.assertNotIn("plumbing",
+                             {item["display"] for item in result["functions"]["total"]})
+            self.assertNotIn("plumbing",
+                             {item["display"] for item in result["functions"]["own"]})
+            self.assertEqual(result["functions"]["own"][0]["display"], "fn0")
+            self.assertTrue(filtered["functions"]["own"])
+            self.assertTrue(all(item["threads"] and
+                                item["threads"][0]["name"] == "t1"
+                                for item in filtered["functions"]["own"]))
+            self.assertTrue(all(item["module"] == "m0"
+                                for item in filtered["functions"]["own"]))
+            warning_text = " ".join(broken["warnings"])
+            self.assertIn("few samples", warning_text)
+            self.assertIn("samples lost", warning_text)
+            self.assertIn("wrong build", warning_text)
+            self.assertIn("debug server did not answer", warning_text)
+            self.assertIn("samples lost", warning_text)
+
+    def test_timing_window_mismatch_warns_and_omits_wrong_frame_rate(self):
+        threads = [thread_entry(1, "gpu", 10.0, 0.0)]
+        meta = make_meta(
+            process_cpu=10.0, wall=10.0, frames=500, threads=threads,
+            timing={
+                "snapshot_before_monotonic": 100.0,
+                "snapshot_after_monotonic": 130.0,
+                "snapshot_seconds": 30.0,
+                "status_before_monotonic": 100.0,
+                "status_after_monotonic": 140.0,
+                "status_seconds": 40.0,
+            })
+        samples = [make_sample("gpu", 1, [("work", "cpu")], weight=1, time=float(100 + i))
+                   for i in range(11)]
+        summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+        self.assertIsNone(summary["cpu"]["frame_rate"])
+        self.assertIsNone(summary["cpu"]["ms_per_frame"])
+        self.assertIsNone(summary["cpu"]["frames"])
+        warnings = " ".join(summary["warnings"])
+        self.assertIn("sample timestamps do not match", warnings)
+        self.assertIn("frame timing window does not match", warnings)
+        matching_meta = make_meta(
+            process_cpu=10.0, wall=10.0, frames=500, threads=threads,
+            timing={
+                "snapshot_before_monotonic": 100.0,
+                "snapshot_after_monotonic": 110.0,
+                "snapshot_seconds": 10.0,
+                "status_before_monotonic": 100.0,
+                "status_after_monotonic": 110.0,
+                "status_seconds": 10.0,
+            })
+        matching_samples = [
+            make_sample("gpu", 1, [("work", "cpu")], weight=1, time=float(100 + i))
+            for i in range(11)]
+        matching = flame.build_summary(
+            matching_meta, matching_samples, root=ROOT, modules=MODULES)
+        self.assertEqual(matching["cpu"]["frames"], 500)
+        self.assertAlmostEqual(matching["cpu"]["frame_rate"], 50.0)
+        self.assertNotIn("match", " ".join(matching["warnings"]).lower())
+
+    def _start_fake_rolling(self, tmp, clock, emu_state, proc_state, **overrides):
+        elf = type("Elf", (), {"build_id": "build1", "has_debug_line": True})()
+        proc_state.setdefault("commands", [])
+        proc_state.setdefault("procs", [])
+
+        def fake_popen(command, **kwargs):
+            proc_state["commands"].append(command)
+            max_files = 8
+            for arg in command:
+                if arg.startswith("--switch-max-files="):
+                    max_files = int(arg.split("=", 1)[1])
+            out_dir = Path(command[command.index("-o") + 1]).parent
+            proc = FakeRollingProc(out_dir, max_files, proc_state)
+            proc_state["procs"].append(proc)
+            return proc
+
+        def snapshot(pid):
+            elapsed = max(0.0, clock.time() - emu_state["start_time"])
+            cpu = emu_state["cpu_rate"] * elapsed
+            return make_processor_snapshot(clock.time(), cpu, comm="NvnReplay")
+
+        def status():
+            elapsed = max(0.0, clock.time() - emu_state["start_time"])
+            return {"available": True,
+                    "presents": emu_state["presents_base"] + int(elapsed * 20),
+                    "graphics_path": "emulated", "note": "debug server answered",
+                    "monotonic": clock.time()}
+
+        params = {
+            "keep_seconds": 30, "max_minutes": 30,
+            "debug_address": "127.0.0.1:6545", "status_provider": status,
+            "popen": fake_popen, "clock": clock.time, "snapshot_fn": snapshot,
+            "background": False, "now_wall": lambda: "2026-01-01T00:00:00",
+            "flush_timeout": 0.1, "out": Path(tmp) / "rolling",
+        }
+        params.update(overrides)
+        with mock.patch.object(flame, "ensure_linux"), \
+                mock.patch.object(flame, "require_perf", return_value="perf"), \
+                mock.patch.object(flame, "resolve_target",
+                                  return_value=(2468, "/build/eglantine")), \
+                mock.patch.object(flame, "parse_elf", return_value=elf), \
+                mock.patch.object(flame, "git_commit", return_value="commit1"):
+            return flame.start_rolling_recording(**params)
+
+    def test_rolling_start_grab_window_matches_and_stays_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = FakeRollingClock(100.0)
+            emu_state = {"start_time": 100.0, "cpu_rate": 0.05, "presents_base": 1000}
+            proc_state = {"rotations": 0, "file_bytes": 2048}
+            recorder = self._start_fake_rolling(tmp, clock, emu_state, proc_state)
+            command = proc_state["commands"][0]
+            self.assertIn("--switch-output=signal", command)
+            self.assertIn("--switch-max-files=8", command)
+            self.assertEqual(flame.rolling_rotation(30), (5, 8))
+            self.assertEqual(flame.rolling_rotation(120), (20, 8))
+            state = recorder.state()
+            self.assertTrue(state["running"])
+            self.assertEqual(state["since"], "2026-01-01T00:00:00")
+            self.assertEqual(state["keep_seconds"], 30)
+            self.assertEqual(state["game_pid"], 2468)
+            self.assertGreaterEqual(state["disk_bytes"], 0)
+            with mock.patch.object(flame, "pid_exists", return_value=True):
+                for moment in range(105, 145, 5):
+                    clock.now = float(moment)
+                    self.assertTrue(recorder.poll())
+                self.assertLessEqual(len(list((Path(tmp) / "rolling").glob("perf.data.*"))), 8)
+                captured = {}
+
+                def fake_report(directory, runner=None, symbolizer=None, perf_files=None,
+                                sample_window=None, write=True):
+                    meta = json.loads((Path(directory) / "meta.json").read_text())
+                    captured.update({
+                        "directory": Path(directory), "perf_files": list(perf_files),
+                        "sample_window": sample_window, "meta": meta})
+                    summary = {
+                        "directory": str(directory), "meta": meta,
+                        "cpu": {"frame_rate": None, "ms_per_frame": None},
+                        "samples": {"total": 1000}, "waiting": {"pct": 8.0},
+                        "warnings": [], "modules": [], "threads": [],
+                        "functions": {"list": [], "waiting": []},
+                    }
+                    return flame.Analysis(summary, [], meta, [])
+
+                clock.now = 145.0
+                with mock.patch.object(flame, "report_recording",
+                                       side_effect=fake_report):
+                    result = recorder.grab()
+            self.assertEqual(captured["sample_window"], (115.0, 145.0))
+            meta = captured["meta"]
+            self.assertAlmostEqual(meta["timing"]["snapshot_seconds"], 30.0)
+            self.assertAlmostEqual(meta["timing"]["status_seconds"], 30.0)
+            self.assertAlmostEqual(meta["process"]["cpu_seconds"], 1.5)
+            self.assertEqual(meta["debug_server"]["presents"], 600)
+            self.assertEqual(result["directory"], str(captured["directory"].resolve()))
+            self.assertEqual(result["flame_html"],
+                             str(captured["directory"].resolve() / "flame.html"))
+            self.assertTrue(Path(result["flame_html"]).is_absolute())
+            self.assertTrue(recorder.state()["running"])
+            self.assertLessEqual(len(recorder._perf_files()), 8)
+            stopped = recorder.stop()
+            self.assertFalse(stopped["running"])
+            self.assertTrue(stopped["stopped"])
+            self.assertEqual(stopped["disk_bytes"], 0)
+            self.assertFalse((Path(tmp) / "rolling").exists())
+            self.assertIn(signal.SIGINT, proc_state["procs"][0].signals)
+
+    def test_rolling_auto_ends_on_game_exit_max_time_disk_and_adapter_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = FakeRollingClock(100.0)
+            emu_state = {"start_time": 100.0, "cpu_rate": 0.05, "presents_base": 10}
+            proc_state = {"rotations": 0, "file_bytes": 2048}
+            recorder = self._start_fake_rolling(tmp, clock, emu_state, proc_state)
+            with mock.patch.object(flame, "pid_exists", return_value=False):
+                self.assertFalse(recorder.poll())
+            self.assertEqual(recorder.state()["last_reason"], "game exited")
+            self.assertFalse((Path(tmp) / "rolling").exists())
+            self.assertIn(signal.SIGINT, proc_state["procs"][0].signals)
+
+            clock2 = FakeRollingClock(100.0)
+            proc_state2 = {"rotations": 0, "file_bytes": 2048}
+            recorder = self._start_fake_rolling(
+                tmp, clock2, emu_state, proc_state2,
+                out=Path(tmp) / "rolling2", max_minutes=0.01)
+            clock2.now = 102.0
+            with mock.patch.object(flame, "pid_exists", return_value=True):
+                self.assertFalse(recorder.poll())
+            self.assertEqual(recorder.state()["last_reason"], "maximum time reached")
+            self.assertFalse((Path(tmp) / "rolling2").exists())
+
+            clock3 = FakeRollingClock(100.0)
+            proc_state3 = {"rotations": 0, "file_bytes": 2048}
+            recorder = self._start_fake_rolling(
+                tmp, clock3, emu_state, proc_state3,
+                out=Path(tmp) / "rolling3", keep_seconds=1, max_bytes=100)
+            clock3.now = 102.0
+            with mock.patch.object(flame, "pid_exists", return_value=True):
+                self.assertFalse(recorder.poll())
+            self.assertEqual(recorder.state()["last_reason"], "disk limit reached")
+            self.assertFalse((Path(tmp) / "rolling3").exists())
+
+            clock4 = FakeRollingClock(100.0)
+            proc_state4 = {"rotations": 0, "file_bytes": 2048}
+            recorder = self._start_fake_rolling(
+                tmp, clock4, emu_state, proc_state4, out=Path(tmp) / "rolling4")
+            recorder.close()
+            self.assertEqual(recorder.state()["last_reason"], "adapter exited")
+            self.assertFalse((Path(tmp) / "rolling4").exists())
+            self.assertIn(signal.SIGINT, proc_state4["procs"][0].signals)
+
+    def test_rolling_disk_stays_bounded_by_rotation_max_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = FakeRollingClock(100.0)
+            emu_state = {"start_time": 100.0, "cpu_rate": 0.05, "presents_base": 10}
+            proc_state = {"rotations": 0, "file_bytes": 4096}
+            recorder = self._start_fake_rolling(
+                tmp, clock, emu_state, proc_state, keep_seconds=30, max_bytes=1024 * 1024)
+            with mock.patch.object(flame, "pid_exists", return_value=True):
+                for index in range(30):
+                    clock.now = 100.0 + (index + 1) * 2.0
+                    if not recorder.poll():
+                        break
+            rolling_dir = Path(tmp) / "rolling"
+            self.assertTrue(recorder.state()["running"])
+            self.assertLessEqual(len(list(rolling_dir.glob("perf.data.*"))), 8)
+            self.assertLessEqual(recorder.state()["disk_bytes"], 8 * 4096 + 4096)
+            recorder.close()
+            self.assertEqual(recorder.state()["disk_bytes"], 0)
+            self.assertFalse(rolling_dir.exists())
+
+    def test_analyze_recording_filters_window_and_warns_when_no_sample_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            meta = make_meta()
+            (directory / "meta.json").write_text(json.dumps(meta))
+            first = directory / "perf.data.1"
+            second = directory / "perf.data.2"
+            first.write_bytes(b"one")
+            second.write_bytes(b"two")
+            scripts = {
+                str(first): "worker 1 10.0: 1 cycles:u:\n  7f00 a (/bin/a)\n\n",
+                str(second): "worker 1 20.0: 1 cycles:u:\n  7f00 b (/bin/b)\n\n",
+            }
+            captured = []
+
+            def fake_read(path, runner=None):
+                return scripts[str(path)]
+
+            def fake_attribute(meta_value, parsed, root=None, symbolizer=None, runner=None):
+                captured.append(parsed)
+                return [], MODULES
+
+            with mock.patch.object(flame, "read_perf_script", side_effect=fake_read), \
+                    mock.patch.object(flame, "attribute_script",
+                                      side_effect=fake_attribute):
+                analysis = flame.analyze_recording(
+                    directory, perf_files=[first, second], sample_window=(15.0, 25.0))
+                self.assertEqual([sample.time for sample in captured[-1].samples], [20.0])
+                self.assertEqual(analysis.meta["directory"], str(directory))
+                empty = flame.analyze_recording(
+                    directory, perf_files=[first, second], sample_window=(30.0, 40.0))
+            warnings = " ".join(empty.summary["warnings"])
+            self.assertIn("no samples fall inside the recording window", warnings)
+
+    def test_report_recording_refactor_and_independent_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            meta = make_meta(git_commit="c1")
+            samples = [make_sample("gpu", 1, [("work", "cpu")], weight=1)]
+            summary = flame.build_summary(meta, samples, root=ROOT, modules=MODULES)
+            flame.write_report_files(directory, summary, samples)
+            with mock.patch.object(flame, "analyze_recording") as analyze:
+                analysis = flame.Analysis(summary, samples, meta, [])
+                analyze.return_value = analysis
+                result = flame.report_recording(directory)
+            analyze.assert_called_once()
+            self.assertIs(result, analysis)
+            with self.assertRaises(flame.FlameError):
+                flame.report_recording(Path(tmp) / "missing")
 
 
 if __name__ == "__main__":

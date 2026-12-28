@@ -15,9 +15,11 @@ be restarted between calls: the adapter reconnects on demand.
 """
 
 import argparse
+import atexit
 import base64
 import contextlib
 import datetime
+import importlib.util
 import json
 import os
 import socket
@@ -41,7 +43,22 @@ WATCH_TIMEOUT_S = 3.0
 WATCH_POLL_S = 0.25
 RECOVER_TIMEOUT_S = 3.0
 RECOVER_POLL_S = 0.25
-FREEZE_TOOLS = {"reject_shaders", "nvn_draw_skip", "nvn_switches", "astc_fusion"}
+FREEZE_TOOLS = {"reject_shaders", "nvn_draw_skip", "nvn_switches", "astc_fusion",
+                "sparse_image"}
+FLAME_STATUS_TIMEOUT_S = 2.0
+
+
+def load_local_module(name, filename):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, filename))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+flame = load_local_module("flame", "flame.py")
 
 BUTTONS = ["A", "B", "X", "Y", "L", "R", "ZL", "ZR", "Plus", "Minus", "Up", "Down", "Left", "Right",
            "StickL", "StickR"]
@@ -201,6 +218,50 @@ TOOLS = [
                 "watch": {"type": "boolean",
                           "description": "Watch presents after a change and undo a freeze "
                                          "(default true)."},
+            },
+        },
+    },
+    {
+        "name": "sparse_image",
+        "description": "Inspect the emulated Vulkan texture cache's sparse-tiled images, compare "
+                       "one with guest memory, or reload it. 'action': list (default) reports every "
+                       "live sparse-tiled image with gpu_addr, format, size, levels, layers, "
+                       "tail_level, tile_size, bound_tiles, bound_bytes, mapped_guest_bytes, "
+                       "cpu_modified, gpu_modified, tracked, sparse_tiles_unmapped, dirty_ranges "
+                       "and per-image counters (reloads, remaps_seen, remaps_skipped, "
+                       "remaps_applied with counts and bytes); compare needs gpu_address and level "
+                       "(plus first_layer and layers, default 1), reads only bound host tiles, "
+                       "unswizzles the same guest tiles, and reports per layer blocks_total, "
+                       "compared, equal, different, host_zero_guest_data, "
+                       "guest_mapped_host_unbound, host_bound_guest_unmapped and first_differences "
+                       "block coordinates; it refuses transcoded, rescaled, trimmed or non "
+                       "TRANSFER_SRC images and readbacks over 256 MiB (ask for fewer layers); "
+                       "save also writes host and guest level bytes per layer into the dump "
+                       "directory; reload marks gpu_address fully stale and refreshes its guest "
+                       "map views and page tracking for reload from guest memory on next use, "
+                       "refusing GPU-modified images unless force is true. 'switches' gets, sets "
+                       "or clears live switches with switch_action get (default), set or clear and "
+                       "switches name: true|false|null for track_remaps (mark remapped ranges dirty "
+                       "and refresh guest views on next use, default off) and log_remaps (log a "
+                       "rate-limited remap summary per image, default off). Fails on non-Vulkan "
+                       "renderers, VTX-HLE and unknown gpu_address (listing known addresses).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "compare", "reload", "switches"]},
+                "gpu_address": {"type": ["string", "integer"]},
+                "level": {"type": "integer", "minimum": 0, "maximum": 15},
+                "first_layer": {"type": "integer", "minimum": 0},
+                "layers": {"type": "integer", "minimum": 1},
+                "save": {"type": "boolean"},
+                "force": {"type": "boolean"},
+                "switch_action": {"type": "string", "enum": ["get", "set", "clear"]},
+                "switches": {"type": "object",
+                             "additionalProperties": {"type": ["boolean", "null"]}},
+                "timeout_s": {"type": "integer", "minimum": 1, "maximum": 60},
+                "watch": {"type": "boolean",
+                          "description": "Watch presents after a switch change and undo a "
+                                         "freeze (default true)."},
             },
         },
     },
@@ -486,6 +547,44 @@ TOOLS = [
         },
     },
     {
+        "name": "flame_graph",
+        "description": "CPU flame graph of the running game on Linux, attached read-only to "
+                       "the emulator that owns this debug server port (perf record -p; never "
+                       "pauses, freezes or changes the game and adds no ledger entry). 'action' "
+                       "is required: record attaches for 'seconds' (default 10, 1 to 60), "
+                       "builds the report and returns the compact result; start begins a "
+                       "background rolling recording that keeps roughly the last "
+                       "'keep_seconds' (default 30, 1 to 120) with bounded disk use, ends by "
+                       "itself when the game exits, when the adapter exits or after "
+                       "'max_minutes' (default 30), and keeps the adapter answering other "
+                       "tools; grab returns the compact result for the last kept seconds and "
+                       "leaves the rolling recording running; stop ends it and removes its "
+                       "temporary files; state reports whether one is running, since when and "
+                       "its disk use. The result has directory, absolute paths flame_html and "
+                       "summary_json, fps, frame_ms and cpu_ms_per_frame (all threads "
+                       "together) when the debug server answered, "
+                       "waiting_pct, the top 8 modules, busiest threads, top 15 functions by "
+                       "own and by total time (plumbing hidden, optional thread and module "
+                       "filters) and warnings (few samples, lost samples, wrong build). "
+                       "Needs the profiling binary with line tables; errors say whether perf "
+                       "or line tables are missing, no game runs, or a recording is already "
+                       "active.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string",
+                           "enum": ["record", "start", "grab", "stop", "state"]},
+                "seconds": {"type": "integer", "minimum": 1, "maximum": 60, "default": 10},
+                "keep_seconds": {"type": "integer", "minimum": 1, "maximum": 120,
+                                 "default": 30},
+                "max_minutes": {"type": "integer", "minimum": 1, "default": 30},
+                "thread": {"type": "string"},
+                "module": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
         "name": "changes",
         "description": "Lists the adapter's ledger of live changes still held for the running "
                        "game: each entry has tool, changed arguments, original value, exact "
@@ -523,6 +622,14 @@ def retry_safe(method, params):
         return not params.get("hashes")
     if method == "astc_fusion":
         return params.get("enable") is None
+    if method == "sparse_image":
+        action = params.get("action", "list")
+        if action == "list":
+            return True
+        if action == "compare":
+            return not params.get("save", False)
+        if action == "switches":
+            return params.get("switch_action", "get") == "get"
     return False
 
 
@@ -707,6 +814,9 @@ def is_change(name, params):
         return params.get("action", "get") != "get"
     if name == "astc_fusion":
         return params.get("enable") is not None
+    if name == "sparse_image":
+        return params.get("action") == "switches" \
+            and params.get("switch_action", "get") != "get"
     return name in ("log_filter", "write_memory")
 
 
@@ -715,6 +825,9 @@ def is_restore_hint(name, params):
         return params.get("reject", True) is False
     if name in ("nvn_draw_skip", "nvn_switches"):
         return params.get("action") == "clear"
+    if name == "sparse_image":
+        return params.get("action") == "switches" \
+            and params.get("switch_action") == "clear"
     return False
 
 
@@ -819,13 +932,200 @@ def text(value):
 
 class Adapter:
     def __init__(self, emulator, ledger=None, clock=None, sleep=None, wall_clock=None,
-                 ledger_dir=None):
+                 ledger_dir=None, flame_api=None):
         self.emulator = emulator
         self.captures = set()
         self.ledger = ledger or Ledger(ledger_dir)
         self.clock = clock or time.monotonic
         self.sleep = sleep or time.sleep
         self.wall_clock = wall_clock or time.time
+        self.flame_api = flame_api or flame
+        self.flame_rolling = None
+        self._flame_record_active = False
+        self._flame_lock = threading.RLock()
+        self._flame_atexit = False
+
+    def _flame_address(self):
+        return f"{self.emulator.host}:{self.emulator.port}"
+
+    def _flame_status(self):
+        status_emulator = Emulator(self._flame_address())
+        try:
+            result = status_emulator.call(
+                "status", {"fps_window_ms": 0}, FLAME_STATUS_TIMEOUT_S)
+            answered_at = time.monotonic()
+            presents = result.get("presents")
+            graphics_path = result.get("graphics_path")
+            return {
+                "available": True,
+                "presents": presents if isinstance(presents, int)
+                and not isinstance(presents, bool) else None,
+                "graphics_path": graphics_path if isinstance(graphics_path, str) else None,
+                "note": "debug server answered",
+                "monotonic": answered_at,
+            }
+        except (EmulatorError, OSError, ValueError) as error:
+            return {
+                "available": False,
+                "presents": None,
+                "graphics_path": None,
+                "note": f"debug server did not answer: {error}",
+                "monotonic": time.monotonic(),
+            }
+        finally:
+            status_emulator.close()
+
+    @staticmethod
+    def _flame_number(arguments, key, default, minimum=None, maximum=None):
+        value = arguments.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise EmulatorError(f"{key} must be a number")
+        number = float(value)
+        if minimum is not None and number < minimum:
+            raise EmulatorError(f"{key} must be at least {minimum}")
+        if maximum is not None and number > maximum:
+            raise EmulatorError(f"{key} must be at most {maximum}")
+        return number
+
+    def _flame_arguments(self, arguments):
+        if not isinstance(arguments, dict):
+            raise EmulatorError("flame_graph arguments must be an object")
+        action = arguments.get("action")
+        if action not in ("record", "start", "grab", "stop", "state"):
+            raise EmulatorError(
+                "flame_graph action must be record, start, grab, stop or state")
+        seconds = self._flame_number(arguments, "seconds", 10.0, 1.0, 60.0)
+        keep = self._flame_number(
+            arguments, "keep_seconds", flame.DEFAULT_KEEP_SECONDS, 1.0,
+            flame.MAX_KEEP_SECONDS)
+        if int(keep) != keep:
+            raise EmulatorError("keep_seconds must be an integer")
+        max_minutes = self._flame_number(
+            arguments, "max_minutes", flame.DEFAULT_MAX_MINUTES, 1.0)
+        thread = arguments.get("thread")
+        module = arguments.get("module")
+        if thread is not None and not isinstance(thread, str):
+            raise EmulatorError("thread must be a string")
+        if module is not None and not isinstance(module, str):
+            raise EmulatorError("module must be a string")
+        return action, seconds, int(keep), max_minutes, thread, module
+
+    def _flame_raise(self, error):
+        if isinstance(error, EmulatorError):
+            raise error
+        raise EmulatorError(str(error)) from error
+
+    def _flame_record(self, arguments):
+        action, seconds, keep, max_minutes, thread, module = self._flame_arguments(arguments)
+        if action == "state":
+            return self._flame_state()
+        if action == "stop":
+            return self._flame_stop()
+        if action == "grab":
+            return self._flame_grab(thread, module)
+        with self._flame_lock:
+            rolling = self.flame_rolling
+            if rolling is not None and rolling.state().get("running"):
+                raise EmulatorError(
+                    "two recordings at once are not supported: a rolling recording is "
+                    "already running; call flame_graph action stop first")
+            if rolling is not None:
+                self.flame_rolling = None
+                self._flame_unregister_atexit()
+            if self._flame_record_active:
+                raise EmulatorError(
+                    "two recordings at once are not supported: another flame recording is "
+                    "running")
+            if action == "record":
+                self._flame_record_active = True
+            else:
+                try:
+                    recorder = self.flame_api.start_rolling_recording(
+                        keep_seconds=keep, max_minutes=max_minutes,
+                        debug_address=self._flame_address(),
+                        status_provider=self._flame_status)
+                except (flame.FlameError, OSError, ValueError) as error:
+                    self._flame_raise(error)
+                self.flame_rolling = recorder
+                self._flame_register_atexit()
+                return recorder.state()
+        try:
+            recorded = self.flame_api.record_flame(
+                seconds, debug_address=self._flame_address(),
+                status_provider=self._flame_status)
+            analysis = self.flame_api.report_recording(recorded["directory"])
+            return self.flame_api.compact_report(
+                analysis.summary, thread=thread, module=module)
+        except (flame.FlameError, OSError, ValueError) as error:
+            self._flame_raise(error)
+        finally:
+            with self._flame_lock:
+                self._flame_record_active = False
+
+    def _flame_state(self):
+        with self._flame_lock:
+            recorder = self.flame_rolling
+            if recorder is None:
+                return {"running": False, "since": None, "disk_bytes": 0, "disk_mb": 0.0}
+            state = recorder.state()
+            if not state.get("running"):
+                self.flame_rolling = None
+                self._flame_unregister_atexit()
+            return state
+
+    def _flame_stop(self):
+        with self._flame_lock:
+            recorder = self.flame_rolling
+            if recorder is None:
+                return {"running": False, "since": None, "disk_bytes": 0, "disk_mb": 0.0,
+                        "stopped": False}
+            self.flame_rolling = None
+            self._flame_unregister_atexit()
+        try:
+            return recorder.stop()
+        except (flame.FlameError, OSError) as error:
+            self._flame_raise(error)
+
+    def _flame_grab(self, thread, module):
+        with self._flame_lock:
+            recorder = self.flame_rolling
+        if recorder is None:
+            raise EmulatorError(
+                "no rolling recording is running; call flame_graph action start first")
+        try:
+            result = recorder.grab(thread=thread, module=module)
+        except (flame.FlameError, OSError, ValueError) as error:
+            self._flame_raise(error)
+        if not recorder.state().get("running"):
+            with self._flame_lock:
+                if self.flame_rolling is recorder:
+                    self.flame_rolling = None
+                    self._flame_unregister_atexit()
+        return result
+
+    def _flame_register_atexit(self):
+        if not self._flame_atexit:
+            atexit.register(self.close)
+            self._flame_atexit = True
+
+    def _flame_unregister_atexit(self):
+        if self._flame_atexit:
+            atexit.unregister(self.close)
+            self._flame_atexit = False
+
+    def flame_graph(self, arguments):
+        return self._flame_record(arguments)
+
+    def close(self):
+        with self._flame_lock:
+            recorder = self.flame_rolling
+            self.flame_rolling = None
+            self._flame_unregister_atexit()
+        if recorder is not None:
+            try:
+                recorder.close()
+            except (OSError, subprocess.SubprocessError):
+                pass
 
     def _timeout(self, name, params):
         return max(int(params.get("timeout_s", default_timeout(name, params))), 1) + 30
@@ -879,6 +1179,10 @@ class Adapter:
         if name == "astc_fusion":
             result = self.emulator.call("astc_fusion", {}, self._timeout(name, {}))
             return result.get("enabled")
+        if name == "sparse_image":
+            query = {"action": "switches", "switch_action": "get"}
+            result = self.emulator.call("sparse_image", query, self._timeout(name, query))
+            return self._switches_state(result)
         if name == "write_memory":
             data = self._write_hex(params)
             size = len(data) // 2
@@ -908,6 +1212,10 @@ class Adapter:
             if result.get("queued"):
                 return result.get("requested")
             return original
+        if name == "sparse_image":
+            if "switches" not in result:
+                return original
+            return self._switches_state(result)
         if name == "log_filter":
             return result.get("filter", params.get("filter"))
         if name == "write_memory":
@@ -947,6 +1255,15 @@ class Adapter:
         if name == "astc_fusion":
             enable = original if isinstance(original, bool) else False
             return [{"method": name, "params": {"enable": enable}}]
+        if name == "sparse_image":
+            overrides = original or {}
+            if not any(bool(value) for value in overrides.values()):
+                restore = {"action": "switches", "switch_action": "clear"}
+            else:
+                restore = {"action": "switches", "switch_action": "set",
+                           "switches": {key: (True if value else None)
+                                        for key, value in overrides.items()}}
+            return [{"method": name, "params": restore}]
         if name == "log_filter":
             return [{"method": name, "params": {"filter": original}}]
         if name == "write_memory":
@@ -1137,6 +1454,8 @@ class Adapter:
             raise EmulatorError(f"unknown tool {name}")
         if name == "capture_image":
             return self.capture_image(arguments)
+        if name == "flame_graph":
+            return self.flame_graph(arguments), None
         if name == "changes":
             return self.changes(), None
         if name == "restore_all":
@@ -1248,19 +1567,24 @@ class Adapter:
 
 
 def serve(adapter, stdin, stdout):
-    for line in stdin:
-        if not line.strip():
-            continue
-        try:
-            message = json.loads(line)
-        except ValueError:
-            response = {"jsonrpc": "2.0", "id": None,
-                        "error": {"code": -32700, "message": "parse error"}}
-        else:
-            response = adapter.handle(message)
-        if response is not None:
-            stdout.write(json.dumps(response) + "\n")
-            stdout.flush()
+    try:
+        for line in stdin:
+            if not line.strip():
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                response = {"jsonrpc": "2.0", "id": None,
+                            "error": {"code": -32700, "message": "parse error"}}
+            else:
+                response = adapter.handle(message)
+            if response is not None:
+                stdout.write(json.dumps(response) + "\n")
+                stdout.flush()
+    finally:
+        close = getattr(adapter, "close", None)
+        if close is not None:
+            close()
 
 
 def call_once(adapter, request_text, out, stdout):
@@ -1293,9 +1617,12 @@ def main():
     parser.add_argument("--out", metavar="PNG", help="with --call: where to save the PNG")
     args = parser.parse_args()
     adapter = Adapter(Emulator(args.server))
-    if args.call is not None:
-        sys.exit(call_once(adapter, args.call, args.out, sys.stdout))
-    serve(adapter, sys.stdin, sys.stdout)
+    try:
+        if args.call is not None:
+            sys.exit(call_once(adapter, args.call, args.out, sys.stdout))
+        serve(adapter, sys.stdin, sys.stdout)
+    finally:
+        adapter.close()
 
 
 if __name__ == "__main__":

@@ -53,6 +53,7 @@ Hashes and keys must be all 16 hex digits.
 | `capture_image` | one PNG of a capture made this session |
 | `reject_shaders` | reject/restore programs by native key or shader hash |
 | `astc_fusion` | query or toggle ASTC-to-BC fusion live |
+| `flame_graph` | Linux CPU flame graph of the running game: `record` (1-60 s, default 10), rolling `start` / `grab` / `stop` / `state`; read-only, no ledger entry |
 | `read_memory`, `search_memory`, `read_gpu_memory` | guest/GPU memory (<= 64 KiB per read) |
 | `write_memory` | debug-write guest memory (`EDEN_NX2_DEBUG_WRITE=1`); restore previous bytes |
 | `input`, `input_sequence` | buttons/sticks for exact numbers of presented frames |

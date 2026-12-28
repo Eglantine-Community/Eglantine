@@ -33,6 +33,15 @@ SWITCH_NAMES = [
     "ubo_snapshot_all", "mkw_lazy_raw", "storage_snapshot", "submit_hashes", "sync_replay",
     "storage_mirror", "state_cache", "sync_gpu",
 ]
+SPARSE_SWITCHES = ["track_remaps", "log_remaps"]
+
+
+def setUpModule():
+    state = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(state.cleanup)
+    patch = mock.patch.dict(os.environ, {"XDG_STATE_HOME": state.name})
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
 
 
 class FakeClock:
@@ -84,6 +93,7 @@ class FakeEmulator:
         self.switch_defaults = {name: name in ("vtx_mirror", "vtxcov", "vertex_stage",
                                                "index_stage") for name in SWITCH_NAMES}
         self.astc_enabled = True
+        self.sparse_switches = {name: False for name in SPARSE_SWITCHES}
         self.filter = "*:Info"
         self.write_enabled = False
         self.memory = {}
@@ -157,6 +167,36 @@ class FakeEmulator:
                                "requested": enable, "applied": enable is not None,
                                "queued": False, "marked_for_refresh": 0,
                                "graphics_path": "emulated"}}
+        if method == "sparse_image":
+            action = params.get("action", "list")
+            if action == "list":
+                return {"result": {"action": "list", "count": 0, "images": []}}
+            if action == "compare":
+                return {"result": {"action": "compare",
+                                   "gpu_address": params.get("gpu_address"),
+                                   "level": params.get("level"), "first_layer": 0, "layers": 1,
+                                   "results": []}}
+            if action == "reload":
+                return {"result": {"action": "reload",
+                                   "gpu_address": params.get("gpu_address"), "reloaded": True}}
+            if action == "switches":
+                op = params.get("switch_action", "get")
+                if op == "set":
+                    for name, value in params.get("switches", {}).items():
+                        if name not in self.sparse_switches:
+                            return {"error": f"unknown switch \"{name}\""}
+                        self.sparse_switches[name] = bool(value) if value is not None else False
+                elif op == "clear":
+                    for name in self.sparse_switches:
+                        self.sparse_switches[name] = False
+                elif op != "get":
+                    return {"error": f"switch_action \"{op}\": want get, set or clear"}
+                return {"result": {
+                    "switches": {
+                        name: {"override": True if self.sparse_switches[name] else None,
+                               "value": bool(self.sparse_switches[name])}
+                        for name in SPARSE_SWITCHES},
+                    "applied": True}}
         if method == "read_memory":
             size = params.get("size", 4)
             return {"result": {"address": params["address"],
@@ -421,6 +461,85 @@ class FrameDumpIndexTest(unittest.TestCase):
         self.assertIn("no summary line", page)
 
 
+class FakeFlameRecorder:
+    def __init__(self):
+        self.running = True
+        self.closed = False
+        self.stopped = False
+        self.grabs = []
+        self.state_calls = 0
+
+    def state(self):
+        self.state_calls += 1
+        if self.running:
+            return {"running": True, "since": "2026-01-01T00:00:00",
+                    "since_seconds": 12.5, "disk_bytes": 2048, "disk_mb": 0.002,
+                    "game_pid": 1234, "keep_seconds": 30, "max_minutes": 30,
+                    "directory": "/tmp/rolling"}
+        return {"running": False, "since": None, "disk_bytes": 0, "disk_mb": 0.0}
+
+    def stop(self):
+        self.stopped = True
+        was_running = self.running
+        self.running = False
+        result = self.state()
+        result["stopped"] = was_running
+        return result
+
+    def grab(self, thread=None, module=None):
+        self.grabs.append((thread, module))
+        return {"directory": "/tmp/grab", "thread": thread, "module": module,
+                "flame_html": "/tmp/grab/flame.html",
+                "summary_json": "/tmp/grab/summary.json"}
+
+    def close(self):
+        self.closed = True
+        self.running = False
+
+
+class FakeFlameApi:
+    DEFAULT_KEEP_SECONDS = 30
+    MAX_KEEP_SECONDS = 120
+    DEFAULT_MAX_MINUTES = 30
+
+    def __init__(self):
+        self.recorders = []
+        self.start_calls = []
+        self.record_calls = []
+        self.report_calls = []
+        self.compact_calls = []
+        self.start_error = None
+        self.record_error = None
+
+    @property
+    def recorder(self):
+        return self.recorders[-1] if self.recorders else None
+
+    def start_rolling_recording(self, **kwargs):
+        if self.start_error is not None:
+            raise self.start_error
+        self.start_calls.append(kwargs)
+        recorder = FakeFlameRecorder()
+        self.recorders.append(recorder)
+        return recorder
+
+    def record_flame(self, seconds, **kwargs):
+        if self.record_error is not None:
+            raise self.record_error
+        self.record_calls.append((seconds, kwargs))
+        return {"directory": "/tmp/fake-recording"}
+
+    def report_recording(self, directory):
+        self.report_calls.append(directory)
+        summary = {"directory": directory, "marker": "summary"}
+        return type("FakeAnalysis", (), {"summary": summary})()
+
+    def compact_report(self, summary, thread=None, module=None):
+        self.compact_calls.append((summary, thread, module))
+        return {"ok": True, "directory": summary["directory"],
+                "thread": thread, "module": module}
+
+
 class AdapterTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -465,11 +584,11 @@ class AdapterTest(unittest.TestCase):
         names = [tool["name"] for tool in self.adapter.handle({"id": 2, "method": "tools/list"})
                  ["result"]["tools"]]
         self.assertEqual(names, ["status", "screenshot", "log_tail", "log_filter", "capture_frame",
-                                 "capture_image", "reject_shaders", "astc_fusion",
+                                 "capture_image", "reject_shaders", "astc_fusion", "sparse_image",
                                  "sample", "read_memory", "search_memory", "write_memory",
                                  "read_gpu_memory", "input", "input_sequence", "nvn_draws",
                                  "nvn_draw_skip", "nvn_switches", "nvn_draw_dump", "nvn_stats",
-                                 "changes", "restore_all"])
+                                 "flame_graph", "changes", "restore_all"])
         draws = next(tool for tool in debug_mcp.TOOLS if tool["name"] == "nvn_draws")
         self.assertEqual(draws["inputSchema"]["properties"]["limit"]["maximum"], 2000)
         self.assertEqual(self.adapter.handle({"id": 3, "method": "bogus"})["error"]["code"], -32601)
@@ -488,6 +607,18 @@ class AdapterTest(unittest.TestCase):
             sent = [request for request in self.fake.requests
                     if request["method"] == "astc_fusion" and request["params"] == params]
             self.assertTrue(sent, params)
+
+    def test_sparse_image_actions_are_forwarded(self):
+        for params in ({}, {"action": "list"},
+                       {"action": "compare", "gpu_address": "0x820f9b0000", "level": 0,
+                        "layers": 1},
+                       {"action": "reload", "gpu_address": "0x820f9b0000"},
+                       {"action": "switches", "switch_action": "set",
+                        "switches": {"track_remaps": True}}):
+            result = self.call("sparse_image", params)
+            self.assertFalse(result["isError"])
+            self.assertIn(params, [request["params"] for request in self.fake.requests
+                                   if request["method"] == "sparse_image"])
 
     def test_memory_reads_are_forwarded(self):
         arguments = {"address": "0x8000001000", "size": 4, "as": "hex"}
@@ -610,10 +741,18 @@ class AdapterTest(unittest.TestCase):
         safe = [("status", {}), ("read_gpu_memory", {}), ("screenshot", {}),
                 ("nvn_draw_skip", {}), ("nvn_draw_skip", {"action": "get"}),
                 ("nvn_switches", {}), ("nvn_draw_dump", {}), ("reject_shaders", {}),
-                ("astc_fusion", {}), ("nvn_stats", {}), ("nvn_draws", {})]
+                ("astc_fusion", {}), ("nvn_stats", {}), ("nvn_draws", {}),
+                ("sparse_image", {}), ("sparse_image", {"action": "list"}),
+                ("sparse_image", {"action": "compare", "gpu_address": "0x1", "level": 0}),
+                ("sparse_image", {"action": "switches"})]
         unsafe = [("screenshot", {"save": True}), ("nvn_draw_skip", {"action": "set"}),
                   ("nvn_switches", {"action": "clear"}), ("nvn_draw_dump", {"hash": "a1"}),
                   ("reject_shaders", {"hashes": ["0" * 16]}), ("astc_fusion", {"enable": False}),
+                  ("sparse_image", {"action": "compare", "gpu_address": "0x1", "level": 0,
+                                    "save": True}),
+                  ("sparse_image", {"action": "reload", "gpu_address": "0x1"}),
+                  ("sparse_image", {"action": "switches", "switch_action": "set",
+                                    "switches": {"track_remaps": True}}),
                   ("capture_frame", {}), ("input", {"frames": 1}), ("write_memory", {}),
                   ("log_filter", {"filter": "*:Info"}), ("sample", {})]
         for method, params in safe:
@@ -640,7 +779,31 @@ class AdapterTest(unittest.TestCase):
             self.assertIn(field, tools["status"]["description"])
         for field in ("requested", "queued", "graphics_path"):
             self.assertIn(field, tools["astc_fusion"]["description"])
+        sparse = tools["sparse_image"]["inputSchema"]["properties"]
+        self.assertEqual(sparse["action"]["enum"], ["list", "compare", "reload", "switches"])
+        self.assertEqual(sparse["switch_action"]["enum"], ["get", "set", "clear"])
+        self.assertEqual(sparse["level"]["maximum"], 15)
+        self.assertEqual(sparse["layers"]["minimum"], 1)
+        for field in ("track_remaps", "log_remaps", "host_zero_guest_data",
+                      "guest_mapped_host_unbound", "host_bound_guest_unmapped", "256 MiB"):
+            self.assertIn(field, tools["sparse_image"]["description"])
         self.assertIn("presents", tools["nvn_stats"]["description"])
+        flame_tool = tools["flame_graph"]
+        flame_schema = flame_tool["inputSchema"]
+        self.assertEqual(flame_schema["required"], ["action"])
+        props = flame_schema["properties"]
+        self.assertEqual(props["action"]["enum"],
+                         ["record", "start", "grab", "stop", "state"])
+        self.assertEqual((props["seconds"]["minimum"], props["seconds"]["maximum"],
+                          props["seconds"]["default"]), (1, 60, 10))
+        self.assertEqual((props["keep_seconds"]["minimum"], props["keep_seconds"]["maximum"],
+                          props["keep_seconds"]["default"]), (1, 120, 30))
+        self.assertEqual(props["max_minutes"]["default"], 30)
+        self.assertEqual(props["thread"]["type"], "string")
+        self.assertEqual(props["module"]["type"], "string")
+        for field in ("flame_html", "summary_json", "waiting_pct", "plumbing hidden",
+                      "bounded disk", "adapter exits", "own and by total"):
+            self.assertIn(field, flame_tool["description"])
 
     def test_missing_emulator_explains_how_to_start_it(self):
         self.fake.close()
@@ -717,6 +880,141 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(failed.returncode, 1)
         self.assertIn("unknown method", json.loads(failed.stdout)["error"])
 
+
+
+    def test_flame_graph_record_start_grab_stop_state_and_filters(self):
+        api = FakeFlameApi()
+        self.adapter.flame_api = api
+        state = self.result(self.call("flame_graph", {"action": "state"}))
+        self.assertFalse(state["running"])
+        started = self.result(self.call("flame_graph", {
+            "action": "start", "keep_seconds": 45, "max_minutes": 2}))
+        self.assertTrue(started["running"])
+        recorder = api.recorder
+        kwargs = api.start_calls[0]
+        self.assertEqual(kwargs["keep_seconds"], 45)
+        self.assertEqual(kwargs["max_minutes"], 2.0)
+        self.assertEqual(kwargs["debug_address"], f"127.0.0.1:{self.fake.port}")
+        self.assertTrue(callable(kwargs["status_provider"]))
+        debug_status = kwargs["status_provider"]()
+        self.assertTrue(debug_status["available"])
+        self.assertEqual(debug_status["presents"], 3)
+        self.assertIsInstance(debug_status["monotonic"], float)
+        self.assertTrue(self.result(self.call("flame_graph", {"action": "state"}))["running"])
+        self.assertFalse(self.call("status")["isError"])
+        grabbed = self.result(self.call("flame_graph", {
+            "action": "grab", "thread": "NvnReplay", "module": "nvn"}))
+        self.assertEqual(grabbed["thread"], "NvnReplay")
+        self.assertEqual(grabbed["module"], "nvn")
+        self.assertEqual(recorder.grabs, [("NvnReplay", "nvn")])
+        self.assertTrue(self.result(self.call("flame_graph", {"action": "state"}))["running"])
+        conflict = self.call("flame_graph", {"action": "start"})
+        self.assertTrue(conflict["isError"])
+        self.assertIn("two recordings at once", conflict["content"][0]["text"])
+        conflict = self.call("flame_graph", {"action": "record"})
+        self.assertTrue(conflict["isError"])
+        self.assertIn("two recordings at once", conflict["content"][0]["text"])
+        stopped = self.result(self.call("flame_graph", {"action": "stop"}))
+        self.assertTrue(recorder.stopped)
+        self.assertFalse(stopped["running"])
+        self.assertTrue(stopped["stopped"])
+        self.assertFalse(self.result(self.call("flame_graph", {"action": "state"}))["running"])
+        stopped_again = self.result(self.call("flame_graph", {"action": "stop"}))
+        self.assertFalse(stopped_again["stopped"])
+        recorded = self.result(self.call("flame_graph", {
+            "action": "record", "seconds": 5, "thread": "NvnEncode", "module": "cpu"}))
+        self.assertTrue(recorded["ok"])
+        self.assertEqual(recorded["thread"], "NvnEncode")
+        self.assertEqual(recorded["module"], "cpu")
+        seconds, record_kwargs = api.record_calls[0]
+        self.assertEqual(seconds, 5.0)
+        self.assertEqual(record_kwargs["debug_address"],
+                         f"127.0.0.1:{self.fake.port}")
+        self.assertTrue(callable(record_kwargs["status_provider"]))
+        self.assertEqual(api.report_calls, ["/tmp/fake-recording"])
+        self.assertEqual(api.compact_calls[0][1:], ("NvnEncode", "cpu"))
+        default_record = self.result(self.call("flame_graph", {"action": "record"}))
+        self.assertTrue(default_record["ok"])
+        self.assertEqual(api.record_calls[1][0], 10.0)
+
+    def test_flame_graph_errors_validation_and_no_ledger_or_freeze(self):
+        api = FakeFlameApi()
+        self.adapter.flame_api = api
+        self.assertNotIn("flame_graph", debug_mcp.FREEZE_TOOLS)
+        api.start_error = debug_mcp.flame.FlameError("perf not found on PATH")
+        started = self.call("flame_graph", {"action": "start"})
+        self.assertTrue(started["isError"])
+        self.assertIn("perf not found", started["content"][0]["text"])
+        api.start_error = None
+        api.record_error = debug_mcp.flame.FlameError(
+            "/build/eglantine has no line tables (.debug_line)")
+        recorded = self.call("flame_graph", {"action": "record"})
+        self.assertTrue(recorded["isError"])
+        self.assertIn("no line tables", recorded["content"][0]["text"])
+        api.record_error = None
+        for arguments in (
+            {}, {"action": "bogus"}, {"action": "record", "seconds": 0},
+            {"action": "record", "seconds": 61}, {"action": "start", "keep_seconds": 0},
+            {"action": "start", "keep_seconds": 121},
+            {"action": "start", "keep_seconds": 10.5},
+            {"action": "start", "max_minutes": 0}, {"action": "grab", "thread": 3},
+            {"action": "state", "module": []},
+        ):
+            reply = self.call("flame_graph", arguments)
+            self.assertTrue(reply["isError"], arguments)
+        self.assertFalse(api.start_calls)
+        self.assertFalse(api.record_calls)
+        self.assertTrue(self.result(self.call("changes"))["entries"] == [])
+        no_rolling = self.call("flame_graph", {"action": "grab"})
+        self.assertTrue(no_rolling["isError"])
+        self.assertIn("no rolling recording", no_rolling["content"][0]["text"])
+        sent = [request["method"] for request in self.fake.requests]
+        self.assertNotIn("flame_graph", sent)
+
+    def test_flame_graph_auto_stop_and_adapter_exit_cleanup_and_stdio_framing(self):
+        api = FakeFlameApi()
+        self.adapter.flame_api = api
+        self.result(self.call("flame_graph", {"action": "start"}))
+        recorder = api.recorder
+        recorder.running = False
+        state = self.result(self.call("flame_graph", {"action": "state"}))
+        self.assertFalse(state["running"])
+        self.assertIsNone(self.adapter.flame_rolling)
+        self.result(self.call("flame_graph", {"action": "start"}))
+        recorder = api.recorder
+        self.adapter.close()
+        self.assertTrue(recorder.closed)
+        self.assertIsNone(self.adapter.flame_rolling)
+        request = {"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                   "params": {"name": "flame_graph",
+                              "arguments": {"action": "record", "seconds": 2}}}
+        stdin = io.StringIO(json.dumps(request) + "\n")
+        stdout = io.StringIO()
+        debug_mcp.serve(self.adapter, stdin, stdout)
+        lines = stdout.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        reply = json.loads(lines[0])
+        self.assertEqual(reply["id"], 9)
+        self.assertFalse(reply["result"]["isError"])
+        result = json.loads(reply["result"]["content"][0]["text"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(api.record_calls[0][0], 2.0)
+        self.result(self.call("flame_graph", {"action": "start"}))
+        eof_recorder = api.recorder
+        debug_mcp.serve(self.adapter, io.StringIO(""), io.StringIO())
+        self.assertTrue(eof_recorder.closed)
+
+    def test_flame_graph_record_active_conflict(self):
+        api = FakeFlameApi()
+        self.adapter.flame_api = api
+        self.adapter._flame_record_active = True
+        start = self.call("flame_graph", {"action": "start"})
+        self.assertTrue(start["isError"])
+        self.assertIn("two recordings at once", start["content"][0]["text"])
+        record = self.call("flame_graph", {"action": "record"})
+        self.assertTrue(record["isError"])
+        self.assertIn("two recordings at once", record["content"][0]["text"])
+        self.adapter._flame_record_active = False
 
 
 class LedgerAdapterTest(unittest.TestCase):
@@ -978,22 +1276,25 @@ class LedgerAdapterTest(unittest.TestCase):
         self.call("nvn_draw_skip", {"action": "set", "hashes": ["a1"]})
         self.call("nvn_switches", {"action": "set", "switches": {"state_cache": False}})
         self.call("astc_fusion", {"enable": False})
+        self.call("sparse_image", {"action": "switches", "switch_action": "set",
+                                   "switches": {"track_remaps": True}})
         self.call("log_filter", {"filter": "*:Debug"})
         self.call("write_memory", {"address": "0x8000001000", "f32": [2.0]})
         entries = self.call("changes")["entries"]
         self.assertEqual({entry["tool"] for entry in entries},
                          {"reject_shaders", "nvn_draw_skip", "nvn_switches", "astc_fusion",
-                          "log_filter", "write_memory"})
+                          "sparse_image", "log_filter", "write_memory"})
         write_entry = next(entry for entry in entries if entry["tool"] == "write_memory")
         self.assertEqual(write_entry["original"], "0000803f")
         self.assertNotEqual(self.fake.memory["0x8000001000"], "0000803f")
         restored = self.call("restore_all")
         self.assertEqual((restored["restored"], restored["failed"], restored["count"]),
-                         (6, 0, 0))
+                         (7, 0, 0))
         self.assertEqual(self.fake.rejected, set())
         self.assertEqual(self.fake.skip["hashes"], [])
         self.assertTrue(all(value is None for value in self.fake.switch_overrides.values()))
         self.assertTrue(self.fake.astc_enabled)
+        self.assertFalse(self.fake.sparse_switches["track_remaps"])
         self.assertEqual(self.fake.filter, "*:Info")
         self.assertEqual(self.fake.memory["0x8000001000"], "0000803f")
         self.assertEqual(self.call("changes")["entries"], [])

@@ -23,8 +23,11 @@ import re
 import resource
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 import zlib
 
@@ -53,6 +56,18 @@ LIMITING_BUSY = 85.0
 DEFAULT_RATE = 199
 DEFAULT_SECONDS = 30.0
 DEFAULT_MAX_SIZE = "256M"
+DEFAULT_MCP_SECONDS = 10.0
+DEFAULT_KEEP_SECONDS = 30
+MAX_KEEP_SECONDS = 120
+DEFAULT_MAX_MINUTES = 30.0
+ROLLING_POLL_SECONDS = 1.0
+ROLLING_MAX_BYTES = 512 * 1024 * 1024
+FEW_SAMPLES_WARNING = 100
+WINDOW_MATCH_TOLERANCE_S = 0.5
+WINDOW_MATCH_FRACTION = 0.05
+RESULT_MODULE_LIMIT = 8
+RESULT_THREAD_LIMIT = 8
+RESULT_FUNCTION_LIMIT = 15
 MERGE_THRESHOLD = 0.001
 MAX_TREE_NODES = 60000
 THREAD_COMM_LIMIT = 15
@@ -409,7 +424,121 @@ def thread_base_name(comm):
     return name
 
 
-def query_debug_status(timeout=1.5, script=None, runner=None):
+def ensure_linux():
+    if not sys.platform.startswith("linux") or not Path("/proc").is_dir():
+        raise FlameError("flame recording requires Linux with /proc and perf")
+
+
+def require_perf():
+    path = shutil.which("perf")
+    if not path:
+        raise FlameError(
+            "perf not found on PATH; install perf (for example the linux-tools or perf "
+            "package) to record")
+    return path
+
+
+def parse_debug_address(address):
+    text = str(address or "").strip()
+    if not text:
+        return None
+    if text.startswith("["):
+        end = text.find("]")
+        if end < 0 or end + 1 >= len(text) or text[end + 1] != ":":
+            return None
+        host = text[1:end]
+        port_text = text[end + 2:]
+    elif ":" in text:
+        host, _separator, port_text = text.rpartition(":")
+    else:
+        host = "127.0.0.1"
+        port_text = text
+    try:
+        port = int(port_text)
+    except ValueError:
+        return None
+    if port <= 0 or port > 65535:
+        return None
+    return host or "127.0.0.1", port
+
+
+def _decode_proc_ip(hex_address, family):
+    raw = bytes.fromhex(hex_address)
+    if family == 4:
+        return socket.inet_ntop(socket.AF_INET, raw[::-1])
+    chunks = b"".join(raw[index:index + 4][::-1] for index in range(0, 16, 4))
+    return socket.inet_ntop(socket.AF_INET6, chunks)
+
+
+def find_pid_for_debug_address(address, proc_root="/proc"):
+    parsed = parse_debug_address(address)
+    if parsed is None:
+        return None
+    host, port = parsed
+    hosts = {host}
+    if host in ("localhost", ""):
+        hosts.update(("127.0.0.1", "::1"))
+    try:
+        for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM):
+            address_text = str(info[4][0]).split("%", 1)[0]
+            hosts.add(address_text)
+    except OSError:
+        pass
+    inodes = set()
+    root = Path(proc_root)
+    for name, family in (("tcp", 4), ("tcp6", 6)):
+        path = root / "net" / name
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines[1:]:
+            parts = line.split()
+            if len(parts) < 10 or parts[3] != "0A":
+                continue
+            local, separator, port_hex = parts[1].partition(":")
+            if not separator:
+                continue
+            try:
+                if int(port_hex, 16) != port:
+                    continue
+                local_ip = _decode_proc_ip(local, family)
+            except (ValueError, OSError):
+                continue
+            if local_ip not in hosts and local_ip not in ("0.0.0.0", "::"):
+                continue
+            inode = parts[9]
+            if inode.isdigit() and int(inode) > 0:
+                inodes.add(inode)
+    if not inodes:
+        return None
+    try:
+        entries = sorted(root.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return None
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            fds = list((entry / "fd").iterdir())
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target.endswith("]") and \
+                    target[8:-1] in inodes:
+                return int(entry.name)
+    return None
+
+
+def pid_exists(pid):
+    return Path(f"/proc/{pid}").is_dir()
+
+
+def query_debug_status(timeout=1.5, script=None, runner=None, address=None):
     script = Path(script) if script else ROOT / "tools" / "nx2" / "debug_mcp.py"
     result = {
         "available": False,
@@ -421,10 +550,12 @@ def query_debug_status(timeout=1.5, script=None, runner=None):
     if not script.is_file():
         result["note"] = "debug_mcp.py not found"
         return result
-    command = [
-        sys.executable, "-I", str(script), "--call",
-        '{"method":"status","params":{"fps_window_ms":0}}',
-    ]
+    command = [sys.executable, "-I", str(script)]
+    if address:
+        command.extend(["--server", str(address)])
+    command.extend([
+        "--call", '{"method":"status","params":{"fps_window_ms":0}}',
+    ])
     run = runner or (lambda cmd: subprocess.run(
         cmd, capture_output=True, text=True, timeout=timeout, cwd=str(ROOT), check=False))
     try:
@@ -503,32 +634,40 @@ def command_build_help(args=None):
     return 0
 
 
-def default_output_dir():
+def default_output_dir(prefix=""):
     base = os.environ.get("XDG_STATE_HOME")
     if not base:
         base = str(Path.home() / ".local" / "state")
     directory = Path(base) / "eglantine" / "flame"
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    candidate = directory / stamp
+    name = f"{prefix}-{stamp}" if prefix else stamp
+    candidate = directory / name
     counter = 1
     while candidate.exists():
-        candidate = directory / f"{stamp}-{counter}"
+        candidate = directory / f"{name}-{counter}"
         counter += 1
     return candidate
 
 
-def resolve_target(pid):
+def resolve_target(pid, debug_address=None):
     if pid is not None:
         if not Path(f"/proc/{pid}").is_dir():
             raise FlameError(f"no process with pid {pid}")
     else:
-        running = lab_ctl_helper().running_emulators()
-        if not running:
-            raise FlameError("no running eglantine or eden-cli process found; start one or pass --pid")
-        if len(running) > 1:
-            listing = ", ".join(f"{item[0]} ({item[1]})" for item in running)
-            raise FlameError(f"several emulator processes are running: {listing}; pass --pid")
-        pid = running[0][0]
+        if debug_address:
+            found = find_pid_for_debug_address(debug_address)
+            if found is not None and Path(f"/proc/{found}").is_dir():
+                pid = found
+        if pid is None:
+            running = lab_ctl_helper().running_emulators()
+            if not running:
+                raise FlameError(
+                    "no running eglantine or eden-cli process found; start one or pass --pid")
+            if len(running) > 1:
+                listing = ", ".join(f"{item[0]} ({item[1]})" for item in running)
+                raise FlameError(
+                    f"several emulator processes are running: {listing}; pass --pid")
+            pid = running[0][0]
     try:
         binary = os.readlink(f"/proc/{pid}/exe")
     except OSError as error:
@@ -643,54 +782,89 @@ def count_lost_samples(perf_data, runner=None):
     return total
 
 
-def run_record(args):
-    pid, binary = resolve_target(args.pid)
+def status_snapshot(debug_address=None, status_provider=None):
+    if status_provider is not None:
+        return status_provider()
+    return query_debug_status(address=debug_address)
+
+
+def debug_server_summary(status_before, status_after):
+    presents_before = status_before.get("presents")
+    presents_after = status_after.get("presents")
+    presents = None
+    if isinstance(presents_before, int) and isinstance(presents_after, int) \
+            and presents_after >= presents_before:
+        presents = presents_after - presents_before
+    available = bool(status_before.get("available") or status_after.get("available"))
+    note = status_after.get("note") if not status_after.get("available") \
+        else status_before.get("note")
+    if not available:
+        note = status_after.get("note") or status_before.get("note")
+    return {
+        "available": available,
+        "presents_before": presents_before,
+        "presents_after": presents_after,
+        "presents": presents,
+        "graphics_path_before": status_before.get("graphics_path"),
+        "graphics_path_after": status_after.get("graphics_path"),
+        "note": note,
+    }
+
+
+def record_flame(seconds, pid=None, rate=DEFAULT_RATE, out=None, any_build=False,
+                 max_size=DEFAULT_MAX_SIZE, debug_address=None, status_provider=None,
+                 popen=None, warn=None, runner=None):
+    ensure_linux()
+    require_perf()
+    if debug_address:
+        pid, binary = resolve_target(pid, debug_address=debug_address)
+    else:
+        pid, binary = resolve_target(pid)
+    elf = parse_elf(binary)
+    if not elf.has_debug_line and not any_build:
+        raise FlameError(
+            f"{binary} has no line tables (.debug_line), so it is not the "
+            "frame-pointer profiling build.\n\n" + build_instructions()
+            + "\n\n(flame.py build-help prints these commands.)")
     try:
-        elf = parse_elf(binary)
-    except FlameError as error:
-        print(f"flame: {error}", file=sys.stderr)
-        return 1
-    if not elf.has_debug_line and not args.any_build:
-        print(
-            f"flame: {binary} has no line tables (.debug_line), so it is not the "
-            "frame-pointer profiling build.\n",
-            file=sys.stderr)
-        print(build_instructions(), file=sys.stderr)
-        return 1
-    seconds = float(args.seconds)
+        seconds = float(seconds)
+    except (TypeError, ValueError) as error:
+        raise FlameError("--seconds must be positive") from error
     if seconds <= 0:
-        print("flame: --seconds must be positive", file=sys.stderr)
-        return 1
-    rate = int(args.rate)
+        raise FlameError("--seconds must be positive")
+    try:
+        rate = int(rate)
+    except (TypeError, ValueError) as error:
+        raise FlameError("--rate must be positive") from error
     if rate <= 0:
-        print("flame: --rate must be positive", file=sys.stderr)
-        return 1
-    out = Path(args.out).expanduser() if args.out else default_output_dir()
+        raise FlameError("--rate must be positive")
+    out = Path(out).expanduser() if out else default_output_dir()
     out.mkdir(parents=True, exist_ok=True)
     perf_data = out / "perf.data"
     warnings = []
-    if args.any_build and not elf.has_debug_line:
+    if any_build and not elf.has_debug_line:
         warnings.append(
             "recorded with --any-build on a binary without .debug_line: module attribution is poor")
-        print(
-            "flame: warning: binary has no line tables; recording anyway because of --any-build",
-            file=sys.stderr)
+        if warn is not None:
+            warn("flame: warning: binary has no line tables; recording anyway because of --any-build")
     if elf.build_id is None:
         warnings.append("binary has no build id")
-    status_before = query_debug_status()
+    status_before = status_snapshot(debug_address=debug_address,
+                                    status_provider=status_provider)
     before = snapshot_target(pid)
     command = [
         "perf", "record", "-p", str(pid), "-e", "cycles:u", "-F", str(rate),
-        "--user-callchains", "-g", "-o", str(perf_data), f"--max-size={args.max_size}",
+        "--user-callchains", "-g", "-o", str(perf_data), f"--max-size={max_size}",
     ]
     children_before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    launcher = popen or subprocess.Popen
     try:
-        proc = subprocess.Popen(
+        proc = launcher(
             command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     except OSError as error:
-        print(f"flame: cannot start perf: {error}", file=sys.stderr)
-        return 1
-    result = wait_perf_record(proc, seconds, on_stop=lambda: snapshot_target(pid))
+        raise FlameError(f"cannot start perf: {error}") from error
+    result = wait_perf_record(
+        proc, seconds, on_stop=lambda: snapshot_target(pid))
     children_after = resource.getrusage(resource.RUSAGE_CHILDREN)
     perf_cpu = max(
         float(result.get("perf_cpu_seconds") or 0.0),
@@ -700,18 +874,18 @@ def run_record(args):
     interrupted = bool(result.get("interrupted"))
     after = result.get("after_capture") or snapshot_target(pid)
     if after.get("process") is None:
-        warnings.append("target exited before the end snapshot; thread busy percentages are incomplete")
-    status_after = query_debug_status()
+        warnings.append(
+            "target exited before the end snapshot; thread busy percentages are incomplete")
+    status_after = status_snapshot(
+        debug_address=debug_address, status_provider=status_provider)
     stderr = result["stderr"]
     size_limit_hit = "size limit reached" in stderr.lower()
     if result["returncode"] not in (0, None) and not perf_data.exists():
-        print(f"flame: perf record failed: {stderr.strip()}", file=sys.stderr)
-        return 1
+        raise FlameError(f"perf record failed: {stderr.strip()}")
     if not perf_data.exists() or perf_data.stat().st_size == 0:
-        print(f"flame: perf did not write {perf_data}: {stderr.strip()}", file=sys.stderr)
-        return 1
+        raise FlameError(f"perf did not write {perf_data}: {stderr.strip()}")
     if size_limit_hit:
-        warnings.append(f"perf.data reached the size limit {args.max_size}; recording ended early")
+        warnings.append(f"perf.data reached the size limit {max_size}; recording ended early")
     if interrupted:
         warnings.append("recording ended early by Ctrl+C")
     wall_seconds = result["wall_seconds"]
@@ -729,27 +903,10 @@ def run_record(args):
         status_seconds = max(0.0, status_after_mono - status_before_mono)
     threads = merge_thread_stats(before, after, snapshot_seconds)
     process = process_cpu_delta(before, after, snapshot_seconds)
-    lost = count_lost_samples(perf_data)
+    lost = count_lost_samples(perf_data, runner=runner)
     if lost is None:
         warnings.append("could not read lost sample count from perf.data")
-    presents_before = status_before.get("presents")
-    presents_after = status_after.get("presents")
-    presents = None
-    if isinstance(presents_before, int) and isinstance(presents_after, int) \
-            and presents_after >= presents_before:
-        presents = presents_after - presents_before
-    debug_server = {
-        "available": bool(status_before.get("available") or status_after.get("available")),
-        "presents_before": presents_before,
-        "presents_after": presents_after,
-        "presents": presents,
-        "graphics_path_before": status_before.get("graphics_path"),
-        "graphics_path_after": status_after.get("graphics_path"),
-        "note": status_after.get("note") if not status_after.get("available")
-        else status_before.get("note"),
-    }
-    if not debug_server["available"]:
-        debug_server["note"] = status_after.get("note") or status_before.get("note")
+    debug_server = debug_server_summary(status_before, status_after)
     meta = {
         "version": 1,
         "recorded_at": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -759,12 +916,12 @@ def run_record(args):
         "binary": binary,
         "build_id": elf.build_id,
         "has_line_tables": elf.has_debug_line,
-        "any_build": bool(args.any_build),
+        "any_build": bool(any_build),
         "repo_root": str(ROOT),
         "git_commit": git_commit(),
         "perf_cpu_seconds": result["perf_cpu_seconds"],
         "lost_samples": lost,
-        "max_size": args.max_size,
+        "max_size": max_size,
         "size_limit_hit": size_limit_hit,
         "interrupted": bool(interrupted),
         "timing": {
@@ -781,19 +938,51 @@ def run_record(args):
         "warnings": warnings,
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return {
+        "directory": out,
+        "binary": binary,
+        "wall_seconds": wall_seconds,
+        "rate": rate,
+        "lost": lost,
+        "process": process,
+        "perf_cpu_seconds": result["perf_cpu_seconds"],
+        "debug_server": debug_server,
+        "size_limit_hit": size_limit_hit,
+        "max_size": max_size,
+        "warnings": warnings,
+        "meta": meta,
+    }
+
+
+def run_record(args):
+    try:
+        recorded = record_flame(
+            args.seconds, pid=args.pid, rate=args.rate, out=args.out,
+            any_build=args.any_build, max_size=args.max_size,
+            debug_address=os.environ.get("EDEN_NX2_DEBUG_SERVER") or None,
+            warn=lambda message: print(message, file=sys.stderr))
+    except FlameError as error:
+        print(f"flame: {error}", file=sys.stderr)
+        return 1
+    out = recorded["directory"]
+    process = recorded["process"]
+    debug_server = recorded["debug_server"]
     print(f"wrote {out}")
-    print(f"binary: {binary}")
-    print(f"wall: {wall_seconds:.2f} s, rate: {rate} Hz, lost samples: {lost}")
+    print(f"binary: {recorded['binary']}")
+    print(f"wall: {recorded['wall_seconds']:.2f} s, rate: {recorded['rate']} Hz, "
+          f"lost samples: {recorded['lost']}")
     cpu_text = (
         f"{process['cpu_seconds']:.2f} s" if process["cpu_seconds"] is not None else "unavailable")
-    print(f"process CPU: {cpu_text}, perf CPU: {result['perf_cpu_seconds']:.2f} s")
+    print(f"process CPU: {cpu_text}, perf CPU: {recorded['perf_cpu_seconds']:.2f} s")
     if debug_server["available"]:
-        presents_text = presents if presents is not None else "unavailable"
+        presents_text = debug_server["presents"]
+        if presents_text is None:
+            presents_text = "unavailable"
         print(f"presents: {presents_text}")
     else:
         print(f"presents: unavailable ({debug_server['note']})")
-    if size_limit_hit:
-        print(f"warning: perf.data hit the size limit {args.max_size}")
+    if recorded["size_limit_hit"]:
+        print(f"warning: perf.data hit the size limit {recorded['max_size']}")
     print(f"next: python3 -I tools/nx2/flame.py report {out}")
     return 0
 
@@ -2008,6 +2197,27 @@ def build_functions_section(function_stats, caller_stats, callee_stats, enclosin
     return section
 
 
+def sample_time_bounds(samples):
+    timestamps = [float(sample.time) for sample in samples
+                  if isinstance(sample.time, (int, float))
+                  and not isinstance(sample.time, bool)]
+    if not timestamps:
+        return None, None
+    return min(timestamps), max(timestamps)
+
+
+def window_mismatch(first_start, first_end, second_start, second_end):
+    if any(value is None for value in (first_start, first_end, second_start, second_end)):
+        return False
+    first_span = max(0.0, float(first_end) - float(first_start))
+    second_span = max(0.0, float(second_end) - float(second_start))
+    tolerance = max(WINDOW_MATCH_TOLERANCE_S,
+                    WINDOW_MATCH_FRACTION * max(first_span, second_span))
+    return (abs(first_span - second_span) > tolerance
+            or float(first_start) < float(second_start) - tolerance
+            or float(first_end) > float(second_end) + tolerance)
+
+
 def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None):
     root = Path(root or meta.get("repo_root") or ROOT)
     if modules is None:
@@ -2027,6 +2237,40 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
         warning_list.append("recording ended early by Ctrl+C")
     if meta.get("lost_samples") is None and lost is None:
         warning_list.append("lost sample count is unavailable")
+    timing = meta_timing(meta)
+    wall = timing["wall_seconds"]
+    snapshot_seconds = timing["snapshot_seconds"]
+    status_seconds = timing["status_seconds"]
+    raw_timing = meta.get("timing") or {}
+    snapshot_before = raw_timing.get("snapshot_before_monotonic")
+    snapshot_after = raw_timing.get("snapshot_after_monotonic")
+    status_before = raw_timing.get("status_before_monotonic")
+    status_after = raw_timing.get("status_after_monotonic")
+    debug = meta.get("debug_server") or {}
+    frames = debug.get("presents")
+    if not isinstance(frames, int) or isinstance(frames, bool):
+        frames = None
+    sample_start = None
+    sample_end = None
+    timestamps = [sample.time for sample in samples
+                  if isinstance(sample.time, (int, float))
+                  and not isinstance(sample.time, bool)]
+    if timestamps:
+        sample_start = min(timestamps)
+        sample_end = max(timestamps)
+    if timestamps and window_mismatch(
+            sample_start, sample_end, snapshot_before, snapshot_after):
+        warning_list.append(
+            "sample timestamps do not match the thread CPU window; thread CPU times cover a "
+            "different interval")
+    frame_reference_start = sample_start if timestamps else snapshot_before
+    frame_reference_end = sample_end if timestamps else snapshot_after
+    frame_window_mismatch = bool(
+        frames is not None and window_mismatch(
+            frame_reference_start, frame_reference_end, status_before, status_after))
+    if frame_window_mismatch:
+        warning_list.append(
+            "frame timing window does not match the sample window; FPS and ms per frame omitted")
     seen = set()
     deduped = []
     for item in warning_list:
@@ -2034,22 +2278,12 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
             seen.add(item)
             deduped.append(item)
     warning_list = deduped
-    timing = meta_timing(meta)
-    wall = timing["wall_seconds"]
-    snapshot_seconds = timing["snapshot_seconds"]
-    status_seconds = timing["status_seconds"]
-    debug = meta.get("debug_server") or {}
-    frames = debug.get("presents")
-    if not isinstance(frames, int) or isinstance(frames, bool):
-        frames = None
     process = meta.get("process") or {}
     records, total_weight, total_samples, known_sum, process_total = \
         allocate_thread_records(meta, samples)
     total_cpu = sum(record["total"] for record in records.values())
     if total_cpu <= 0 and process_total > 0:
         total_cpu = process_total
-    timestamps = [sample.time for sample in samples
-                  if isinstance(sample.time, (int, float))]
     use_blocks = bool(timestamps) and max(timestamps) > min(timestamps)
     time_min = min(timestamps) if timestamps else 0.0
     time_span = (max(timestamps) - time_min) if timestamps else 0.0
@@ -2314,9 +2548,10 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
         }
     cpu_rate = total_cpu / snapshot_seconds if snapshot_seconds > 0 else 0.0
     cpu_ms_per_s = cpu_rate * 1000.0
+    reported_frames = None if frame_window_mismatch else frames
     frame_rate = None
-    if isinstance(frames, int) and frames > 0 and status_seconds > 0:
-        frame_rate = frames / status_seconds
+    if isinstance(reported_frames, int) and reported_frames > 0 and status_seconds > 0:
+        frame_rate = reported_frames / status_seconds
     ms_per_frame = None
     if frame_rate is not None and frame_rate > 0:
         ms_per_frame = cpu_rate / frame_rate * 1000.0
@@ -2424,6 +2659,11 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
             "wall_seconds": wall,
             "snapshot_seconds": snapshot_seconds,
             "status_seconds": status_seconds,
+            "sample_start": sample_start,
+            "sample_end": sample_end,
+            "sample_seconds": (
+                max(0.0, sample_end - sample_start)
+                if sample_start is not None and sample_end is not None else None),
         },
         "samples": {
             "total": total_samples,
@@ -2438,7 +2678,7 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
             "status_seconds": status_seconds,
             "cpu_rate": cpu_rate,
             "cpu_ms_per_s": cpu_ms_per_s,
-            "frames": frames,
+            "frames": reported_frames,
             "frame_rate": frame_rate,
             "ms_per_frame": ms_per_frame,
             "perf_cpu_seconds": meta.get("perf_cpu_seconds"),
@@ -2463,7 +2703,21 @@ def build_summary(meta, samples, lost=0, warnings=None, root=None, modules=None)
     return summary
 
 
-def analyze_directory(directory, runner=None, symbolizer=None):
+def parse_perf_files(perf_files, runner=None):
+    samples = []
+    lost = 0
+    guest_ranges = []
+    for perf_file in perf_files:
+        text = read_perf_script(perf_file, runner=runner)
+        parsed = parse_perf_script(text)
+        samples.extend(parsed.samples)
+        lost += parsed.lost
+        guest_ranges.extend(parsed.guest_ranges)
+    return ParsedScript(samples, lost, guest_ranges)
+
+
+def analyze_recording(directory, runner=None, symbolizer=None, perf_files=None,
+                      sample_window=None):
     directory = Path(directory)
     meta_path = directory / "meta.json"
     if not meta_path.is_file():
@@ -2474,15 +2728,34 @@ def analyze_directory(directory, runner=None, symbolizer=None):
         raise FlameError(f"cannot read {meta_path}: {error}") from error
     meta = dict(meta)
     meta["directory"] = str(directory)
-    text = read_perf_script(directory / "perf.data", runner=runner)
-    parsed = parse_perf_script(text)
+    if perf_files is None:
+        perf_files = [directory / "perf.data"]
+    perf_files = [Path(path) for path in perf_files]
+    parsed = parse_perf_files(perf_files, runner=runner)
+    extra_warnings = []
+    if sample_window is not None:
+        window_start, window_end = sample_window
+        filtered_samples = [
+            sample for sample in parsed.samples
+            if sample.time is not None and window_start <= sample.time <= window_end]
+        if parsed.samples and not filtered_samples:
+            extra_warnings.append(
+                "no samples fall inside the recording window; sample timestamps may use a "
+                "different clock and cannot be matched to the CPU and frame windows")
+        parsed = ParsedScript(
+            filtered_samples, parsed.lost, parsed.guest_ranges)
     attributed, modules = attribute_script(
         meta, parsed, root=meta.get("repo_root") or ROOT, symbolizer=symbolizer)
+    warnings = list(meta.get("warnings") or []) + extra_warnings
     summary = build_summary(
-        meta, attributed, lost=parsed.lost, warnings=meta.get("warnings") or [],
+        meta, attributed, lost=parsed.lost, warnings=warnings,
         root=meta.get("repo_root") or ROOT, modules=modules)
     summary["directory"] = str(directory)
     return Analysis(summary, attributed, meta, summary["warnings"])
+
+
+def analyze_directory(directory, runner=None, symbolizer=None):
+    return analyze_recording(directory, runner=runner, symbolizer=symbolizer)
 
 
 def format_seconds(value):
@@ -2555,7 +2828,7 @@ def function_table_headers(unit):
 
 
 def select_functions(summary, module=None, thread=None, sort="own", limit=20,
-                     show_plumbing=False):
+                     show_plumbing=False, hide_plumbing=None):
     functions = summary.get("functions") or {}
     regular = functions.get("list") or []
     waiting = functions.get("waiting") or []
@@ -2574,7 +2847,9 @@ def select_functions(summary, module=None, thread=None, sort="own", limit=20,
             if any(str(item.get("name", "")).lower() == wanted_thread
                    for item in entry.get("threads", []))
         ]
-    if sort == "total" and not show_plumbing:
+    if hide_plumbing is None:
+        hide_plumbing = sort == "total" and not show_plumbing
+    if hide_plumbing:
         selected = [entry for entry in selected if not entry.get("plumbing")]
     sort_key = "total_seconds" if sort == "total" else "own_seconds"
     selected = sorted(
@@ -3693,20 +3968,606 @@ def write_report_files(directory, summary, samples):
     (directory / "flame.html").write_text(render_html(summary, samples), encoding="utf-8")
 
 
+def report_recording(directory, runner=None, symbolizer=None, perf_files=None,
+                     sample_window=None, write=True):
+    analysis = analyze_recording(
+        directory, runner=runner, symbolizer=symbolizer, perf_files=perf_files,
+        sample_window=sample_window)
+    if write:
+        write_report_files(directory, analysis.summary, analysis.samples)
+    return analysis
+
+
 def run_report(args):
     directory = Path(args.directory)
     try:
-        analysis = analyze_directory(directory)
+        analysis = report_recording(directory)
     except FlameError as error:
         print(f"flame: {error}", file=sys.stderr)
         return 1
     summary = analysis.summary
-    write_report_files(directory, summary, analysis.samples)
     if args.json:
         print(json.dumps(summary, indent=2))
     else:
         sys.stdout.write(report_text(summary, show_all=args.all))
     return 0
+
+
+def compact_result_function(entry):
+    return {
+        "display": entry.get("display"),
+        "module": entry.get("module"),
+        "source": entry.get("source", ""),
+        "own_ms": entry.get("own_ms", 0.0),
+        "total_ms": entry.get("total_ms", 0.0),
+        "own_pct": entry.get("own_pct", 0.0),
+        "total_pct": entry.get("total_pct", 0.0),
+        "samples": entry.get("samples", 0),
+        "total_samples": entry.get("total_samples", entry.get("samples", 0)),
+        "uncertain": bool(entry.get("uncertain")),
+        "total_uncertain": bool(entry.get("total_uncertain", entry.get("uncertain"))),
+        "threads": [
+            {"name": item.get("name"), "pct": item.get("pct", 0.0)}
+            for item in entry.get("threads", [])[:3]
+        ],
+    }
+
+
+def compact_report(summary, thread=None, module=None):
+    directory = summary.get("directory") or (summary.get("meta") or {}).get("directory")
+    directory_path = Path(directory).resolve() if directory else Path.cwd().resolve()
+    meta = summary.get("meta") or {}
+    cpu = summary.get("cpu") or {}
+    samples = summary.get("samples") or {}
+    warnings = list(summary.get("warnings") or [])
+    sample_count = samples.get("total", 0)
+    if isinstance(sample_count, int) and sample_count < FEW_SAMPLES_WARNING:
+        warnings.append(
+            f"few samples ({sample_count}, fewer than {FEW_SAMPLES_WARNING}); results are noisy")
+    if meta.get("has_line_tables") is False:
+        warnings.append(
+            "wrong build: recorded binary has no line tables; run flame.py build-help and use "
+            "the profiling binary")
+    debug = meta.get("debug_server")
+    if isinstance(debug, dict) and not debug.get("available"):
+        warnings.append(
+            "debug server did not answer; FPS and ms per frame unavailable")
+    deduped_warnings = []
+    for item in warnings:
+        if item not in deduped_warnings:
+            deduped_warnings.append(item)
+    modules = sorted(
+        summary.get("modules") or [],
+        key=lambda item: (-item.get("charged_seconds", 0.0),
+                          -item.get("self_seconds", 0.0), item.get("name", "")))
+    compact_modules = [
+        {
+            "name": item.get("name"),
+            "special": bool(item.get("special")),
+            "charged_pct": item.get("charged_pct", 0.0),
+            "self_pct": item.get("self_pct", 0.0),
+            "charged_ms": item.get("charged_ms", 0.0),
+            "self_ms": item.get("self_ms", 0.0),
+            "charged_samples": item.get("charged_samples", 0),
+        }
+        for item in modules[:RESULT_MODULE_LIMIT]
+    ]
+    threads = [item for item in (summary.get("threads") or [])
+               if isinstance(item.get("busy_pct"), (int, float))]
+    threads.sort(key=lambda item: (-item.get("busy_pct", 0.0),
+                                   -item.get("waiting_pct", 0.0), item.get("name", "")))
+    compact_threads = [
+        {
+            "name": item.get("name"),
+            "count": item.get("count", 1),
+            "busy_pct": item.get("busy_pct", 0.0),
+            "waiting_pct": item.get("waiting_pct", 0.0),
+            "cpu_seconds": item.get("cpu_seconds", 0.0),
+            "waiting_seconds": item.get("waiting_seconds", 0.0),
+            "samples": item.get("samples", 0),
+        }
+        for item in threads[:RESULT_THREAD_LIMIT]
+    ]
+    own_functions = select_functions(
+        summary, module=module, thread=thread, sort="own", limit=RESULT_FUNCTION_LIMIT,
+        show_plumbing=False, hide_plumbing=True)
+    total_functions = select_functions(
+        summary, module=module, thread=thread, sort="total",
+        limit=RESULT_FUNCTION_LIMIT + 1, show_plumbing=False, hide_plumbing=True)
+    total_functions = [entry for entry in total_functions
+                       if entry.get("module") != "unknown"][:RESULT_FUNCTION_LIMIT]
+    waiting = summary.get("waiting") or {}
+    frame_rate = cpu.get("frame_rate")
+    result = {
+        "directory": str(directory_path),
+        "flame_html": str(directory_path / "flame.html"),
+        "summary_json": str(directory_path / "summary.json"),
+        "fps": cpu.get("frame_rate"),
+        "frame_ms": 1000.0 / frame_rate if frame_rate else None,
+        "cpu_ms_per_frame": cpu.get("ms_per_frame"),
+        "waiting_pct": waiting.get("pct", 0.0),
+        "modules": compact_modules,
+        "threads": compact_threads,
+        "functions": {
+            "own": [compact_result_function(entry) for entry in own_functions],
+            "total": [compact_result_function(entry) for entry in total_functions],
+        },
+        "warnings": deduped_warnings,
+    }
+    return result
+
+
+def rolling_rotation(keep_seconds):
+    keep = int(keep_seconds)
+    interval = max(1, keep // 6)
+    max_files = max(3, math.ceil(keep / interval) + 2)
+    return interval, max_files
+
+
+def perf_data_files(directory):
+    directory = Path(directory)
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return []
+    rotated = []
+    for entry in entries:
+        if not entry.is_file() or not entry.name.startswith("perf.data."):
+            continue
+        suffix = entry.name[len("perf.data."):]
+        if suffix.isdigit():
+            rotated.append(entry)
+    if rotated:
+        return sorted(rotated, key=lambda item: item.name)
+    base = directory / "perf.data"
+    if base.is_file():
+        return [base]
+    return []
+
+
+def directory_bytes(directory):
+    total = 0
+    try:
+        for root, _dirs, files in os.walk(directory):
+            for name in files:
+                try:
+                    total += os.stat(os.path.join(root, name)).st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+class RollingRecorder:
+    def __init__(self, pid, binary, elf, out, proc, keep_seconds, max_minutes,
+                 rate, debug_address=None, status_provider=None, clock=None,
+                 snapshot_fn=None, now_wall=None, started_mono=None,
+                 started_iso=None, rotation_interval=None, max_files=None,
+                 max_bytes=ROLLING_MAX_BYTES, poll_interval=ROLLING_POLL_SECONDS,
+                 background=True, log_file=None, log_path=None,
+                 flush_timeout=1.0, perf_cpu_seconds=None, git_commit_value=None):
+        self.pid = int(pid)
+        self.binary = binary
+        self.build_id = elf.build_id if elf is not None else None
+        self.has_line_tables = bool(elf.has_debug_line) if elf is not None else True
+        self.out = Path(out)
+        self.proc = proc
+        self.keep_seconds = int(keep_seconds)
+        self.max_minutes = float(max_minutes)
+        self.max_seconds = self.max_minutes * 60.0
+        self.rate = int(rate)
+        self.debug_address = debug_address
+        self.status_provider = status_provider
+        self.clock = clock or time.monotonic
+        self.snapshot_fn = snapshot_fn or snapshot_target
+        self.now_wall = now_wall or (
+            lambda: datetime.datetime.now().isoformat(timespec="seconds"))
+        self.started_mono = float(started_mono if started_mono is not None else self.clock())
+        self.started_iso = started_iso or self.now_wall()
+        self.rotation_interval = int(
+            rotation_interval if rotation_interval is not None else
+            rolling_rotation(self.keep_seconds)[0])
+        self.max_files = int(
+            max_files if max_files is not None else
+            rolling_rotation(self.keep_seconds)[1])
+        self.max_bytes = int(max_bytes)
+        self.poll_interval = float(poll_interval)
+        self.log_file = log_file
+        self.log_path = Path(log_path) if log_path else None
+        self.flush_timeout = float(flush_timeout)
+        self.perf_cpu_seconds = perf_cpu_seconds
+        self.git_commit_value = git_commit_value
+        self.running = True
+        self.last_reason = None
+        self.last_error = None
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._thread = None
+        self._last_rotation = self.started_mono
+        initial_snapshot = self.snapshot_fn(self.pid)
+        initial_status = status_snapshot(
+            debug_address=self.debug_address, status_provider=self.status_provider)
+        self.history = [self._entry_from(initial_snapshot, initial_status)]
+        if background:
+            self._thread = threading.Thread(target=self._monitor, daemon=True)
+            self._thread.start()
+
+    def _entry_from(self, snapshot, status):
+        timestamp = snapshot.get("monotonic") if isinstance(snapshot, dict) else None
+        if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
+            timestamp = self.clock()
+        return {"time": float(timestamp), "snapshot": snapshot or {}, "status": status}
+
+    def _capture_entry(self):
+        snapshot = self.snapshot_fn(self.pid)
+        status = status_snapshot(
+            debug_address=self.debug_address, status_provider=self.status_provider)
+        return self._entry_from(snapshot, status)
+
+    def _prune_history(self, now):
+        cutoff = now - self.keep_seconds - self.rotation_interval - 5.0
+        if len(self.history) <= 1:
+            return
+        kept = [entry for entry in self.history if entry["time"] >= cutoff]
+        if not kept:
+            kept = [self.history[-1]]
+        self.history = kept[-256:]
+
+    def _perf_files(self):
+        return perf_data_files(self.out)
+
+    def _enforce_file_limit(self):
+        files = [path for path in self._perf_files()
+                 if path.name.startswith("perf.data.")]
+        if len(files) <= self.max_files:
+            return
+        for path in files[:len(files) - self.max_files]:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    def disk_bytes(self):
+        return directory_bytes(self.out)
+
+    def _perf_cpu(self):
+        if self.perf_cpu_seconds is not None:
+            return self.perf_cpu_seconds
+        if self.proc is None:
+            return None
+        pid = getattr(self.proc, "pid", None)
+        if isinstance(pid, int):
+            return read_perf_cpu(pid)
+        return None
+
+    def _signal_rotate(self):
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.send_signal(signal.SIGUSR2)
+            except OSError:
+                pass
+
+    def _flush_rotation(self):
+        if self.proc is None or self.proc.poll() is not None:
+            return False
+        before = {path.name for path in self._perf_files()}
+        self._signal_rotate()
+        deadline = time.monotonic() + self.flush_timeout
+        last_size = None
+        while time.monotonic() < deadline:
+            fresh = [path for path in self._perf_files() if path.name not in before]
+            if self.proc.poll() is not None:
+                return bool(fresh)
+            if fresh:
+                try:
+                    size = sum(path.stat().st_size for path in fresh)
+                except OSError:
+                    size = None
+                if size is not None and size > 0 and size == last_size:
+                    return True
+                last_size = size
+            time.sleep(0.02)
+        return False
+
+    def _stop_process(self):
+        if self.proc is None:
+            return
+        if self.proc.poll() is None:
+            try:
+                self.proc.send_signal(signal.SIGINT)
+            except OSError:
+                pass
+            deadline = time.monotonic() + 3.0
+            while self.proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            if self.proc.poll() is None:
+                try:
+                    self.proc.kill()
+                except OSError:
+                    pass
+        try:
+            self.proc.wait(timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def _close_log(self):
+        if self.log_file is not None:
+            try:
+                self.log_file.close()
+            except OSError:
+                pass
+            self.log_file = None
+
+    def _finish(self, reason, cleanup=True):
+        with self._lock:
+            if not self.running:
+                if reason and self.last_reason is None:
+                    self.last_reason = reason
+                return
+            self.running = False
+            self.last_reason = reason
+            self._stop_event.set()
+            self._stop_process()
+            self._close_log()
+            if cleanup:
+                shutil.rmtree(self.out, ignore_errors=True)
+
+    def poll(self):
+        with self._lock:
+            if not self.running:
+                return False
+            if not pid_exists(self.pid):
+                self._finish("game exited", cleanup=True)
+                return False
+            if self.proc is not None and self.proc.poll() is not None:
+                self._finish("perf exited", cleanup=True)
+                return False
+            now = self.clock()
+            if now - self.started_mono >= self.max_seconds:
+                self._finish("maximum time reached", cleanup=True)
+                return False
+            if now - self._last_rotation >= self.rotation_interval:
+                self._signal_rotate()
+                self._last_rotation = now
+            entry = self._capture_entry()
+            self.history.append(entry)
+            self._prune_history(entry["time"])
+            self._enforce_file_limit()
+            if self.disk_bytes() > self.max_bytes:
+                self._finish("disk limit reached", cleanup=True)
+                return False
+            return True
+
+    def _monitor(self):
+        while not self._stop_event.is_set():
+            try:
+                if not self.poll():
+                    return
+            except Exception as error:
+                with self._lock:
+                    self.last_error = str(error)
+                    self._finish("monitor error", cleanup=True)
+                return
+            if self._stop_event.wait(self.poll_interval):
+                return
+
+    def _join(self):
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=max(1.0, self.poll_interval * 4))
+
+    def close(self):
+        self._finish("adapter exited", cleanup=True)
+        self._join()
+
+    def state(self):
+        with self._lock:
+            if not self.running:
+                result = {
+                    "running": False,
+                    "since": None,
+                    "disk_bytes": 0,
+                    "disk_mb": 0.0,
+                }
+                if self.last_reason:
+                    result["last_reason"] = self.last_reason
+                if self.last_error:
+                    result["last_error"] = self.last_error
+                return result
+            now = self.clock()
+            disk = self.disk_bytes()
+            return {
+                "running": True,
+                "since": self.started_iso,
+                "since_seconds": round(max(0.0, now - self.started_mono), 3),
+                "disk_bytes": disk,
+                "disk_mb": round(disk / 1048576.0, 3),
+                "game_pid": self.pid,
+                "keep_seconds": self.keep_seconds,
+                "max_minutes": self.max_minutes,
+                "directory": str(self.out.resolve()),
+                "perf_files": len(self._perf_files()),
+            }
+
+    def stop(self):
+        with self._lock:
+            was_running = self.running
+            if was_running:
+                self._finish("stopped", cleanup=True)
+        if was_running:
+            self._join()
+        result = self.state()
+        result["stopped"] = was_running
+        return result
+
+    def grab(self, thread=None, module=None):
+        with self._lock:
+            if not self.running:
+                raise FlameError(
+                    "no rolling recording is running; call flame_graph action start first")
+            flushed = self._flush_rotation()
+            end_entry = self._capture_entry()
+            end_time = end_entry["time"]
+            target_start = end_time - self.keep_seconds
+            start_entry = None
+            for entry in reversed(self.history):
+                if entry["time"] <= target_start + 1e-9:
+                    start_entry = entry
+                    break
+            if start_entry is None:
+                start_entry = self.history[0]
+            self.history.append(end_entry)
+            self._prune_history(end_time)
+            self._enforce_file_limit()
+            files = self._perf_files()
+            if not files:
+                raise FlameError(
+                    "rolling recording has no perf data yet; wait and call grab again")
+            start_snapshot = start_entry["snapshot"] or {}
+            end_snapshot = end_entry["snapshot"] or {}
+            start_mono = start_snapshot.get("monotonic")
+            end_mono = end_snapshot.get("monotonic")
+            if not isinstance(start_mono, (int, float)):
+                start_mono = start_entry["time"]
+            if not isinstance(end_mono, (int, float)):
+                end_mono = end_entry["time"]
+            window_seconds = max(0.0, float(end_mono) - float(start_mono))
+            start_status = start_entry["status"] or {}
+            end_status = end_entry["status"] or {}
+            status_before = start_status.get("monotonic")
+            status_after = end_status.get("monotonic")
+            status_seconds = None
+            if isinstance(status_before, (int, float)) \
+                    and isinstance(status_after, (int, float)):
+                status_seconds = max(0.0, float(status_after) - float(status_before))
+            process = process_cpu_delta(
+                start_snapshot, end_snapshot, window_seconds)
+            threads = merge_thread_stats(
+                start_snapshot, end_snapshot, window_seconds)
+            debug_server = debug_server_summary(start_status, end_status)
+            output_dir = default_output_dir(prefix="grab")
+            output_dir.mkdir(parents=True, exist_ok=True)
+            meta = {
+                "version": 1,
+                "recorded_at": self.now_wall(),
+                "wall_seconds": window_seconds,
+                "rate": self.rate,
+                "pid": self.pid,
+                "binary": self.binary,
+                "build_id": self.build_id,
+                "has_line_tables": self.has_line_tables,
+                "any_build": False,
+                "repo_root": str(ROOT),
+                "git_commit": (self.git_commit_value
+                               if self.git_commit_value is not None else git_commit()),
+                "perf_cpu_seconds": self._perf_cpu(),
+                "lost_samples": None,
+                "max_size": self.max_bytes,
+                "size_limit_hit": False,
+                "interrupted": False,
+                "timing": {
+                    "snapshot_before_monotonic": start_mono,
+                    "snapshot_after_monotonic": end_mono,
+                    "snapshot_seconds": window_seconds,
+                    "status_before_monotonic": status_before,
+                    "status_after_monotonic": status_after,
+                    "status_seconds": status_seconds,
+                    "rolling_flushed": bool(flushed),
+                },
+                "process": process,
+                "threads": threads,
+                "debug_server": debug_server,
+                "warnings": [],
+            }
+            (output_dir / "meta.json").write_text(
+                json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            analysis = report_recording(
+                output_dir, perf_files=files,
+                sample_window=(float(start_mono), float(end_mono)))
+            return compact_report(analysis.summary, thread=thread, module=module)
+
+
+def start_rolling_recording(keep_seconds=DEFAULT_KEEP_SECONDS,
+                            max_minutes=DEFAULT_MAX_MINUTES, pid=None,
+                            rate=DEFAULT_RATE, debug_address=None,
+                            status_provider=None, out=None, popen=None,
+                            clock=None, snapshot_fn=None, background=True,
+                            poll_interval=ROLLING_POLL_SECONDS, max_bytes=ROLLING_MAX_BYTES,
+                            now_wall=None, flush_timeout=1.0):
+    ensure_linux()
+    require_perf()
+    try:
+        keep = int(keep_seconds)
+    except (TypeError, ValueError) as error:
+        raise FlameError("keep_seconds must be between 1 and 120") from error
+    if keep < 1 or keep > MAX_KEEP_SECONDS:
+        raise FlameError("keep_seconds must be between 1 and 120")
+    try:
+        max_minutes_value = float(max_minutes)
+    except (TypeError, ValueError) as error:
+        raise FlameError("max_minutes must be positive") from error
+    if max_minutes_value <= 0:
+        raise FlameError("max_minutes must be positive")
+    try:
+        rate_value = int(rate)
+    except (TypeError, ValueError) as error:
+        raise FlameError("rate must be positive") from error
+    if rate_value <= 0:
+        raise FlameError("rate must be positive")
+    if debug_address:
+        pid, binary = resolve_target(pid, debug_address=debug_address)
+    else:
+        pid, binary = resolve_target(pid)
+    elf = parse_elf(binary)
+    if not elf.has_debug_line:
+        raise FlameError(
+            f"{binary} has no line tables (.debug_line), so it is not the "
+            "frame-pointer profiling build.\n\n" + build_instructions()
+            + "\n\n(flame.py build-help prints these commands.)")
+    out_path = Path(out).expanduser() if out else default_output_dir(prefix="rolling")
+    created = not out_path.exists()
+    out_path.mkdir(parents=True, exist_ok=True)
+    interval, max_files = rolling_rotation(keep)
+    log_path = out_path / "perf.log"
+    try:
+        log_file = open(log_path, "w", encoding="utf-8", errors="replace")
+    except OSError as error:
+        if created:
+            shutil.rmtree(out_path, ignore_errors=True)
+        raise FlameError(f"cannot create {log_path}: {error}") from error
+    command = [
+        "perf", "record", "-p", str(pid), "-e", "cycles:u", "-F", str(rate_value),
+        "--user-callchains", "-g", "-o", str(out_path / "perf.data"),
+        "--switch-output=signal", f"--switch-max-files={max_files}",
+    ]
+    launcher = popen or subprocess.Popen
+    try:
+        proc = launcher(
+            command, stdout=subprocess.DEVNULL, stderr=log_file, text=True)
+    except OSError as error:
+        log_file.close()
+        if created:
+            shutil.rmtree(out_path, ignore_errors=True)
+        raise FlameError(f"cannot start perf: {error}") from error
+    if proc.poll() is not None:
+        log_file.flush()
+        try:
+            detail = log_path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            detail = ""
+        log_file.close()
+        if created:
+            shutil.rmtree(out_path, ignore_errors=True)
+        raise FlameError(f"perf record failed: {detail or 'perf exited immediately'}")
+    return RollingRecorder(
+        pid=pid, binary=binary, elf=elf, out=out_path, proc=proc,
+        keep_seconds=keep, max_minutes=max_minutes_value, rate=rate_value,
+        debug_address=debug_address, status_provider=status_provider, clock=clock,
+        snapshot_fn=snapshot_fn, now_wall=now_wall, rotation_interval=interval,
+        max_files=max_files, max_bytes=max_bytes, poll_interval=poll_interval,
+        background=background, log_file=log_file, log_path=log_path,
+        flush_timeout=flush_timeout)
 
 
 def run_functions(args):
