@@ -296,14 +296,39 @@ Rectangle {
         startedScan = false;
     }
 
+    function kindsCompatible(a, b) {
+        const pairs = [
+            ["pro", "pro2"], ["jc_dual", "jc2pair"], ["jc_left", "jc2l"],
+            ["jc_right", "jc2r"], ["gc", "nso_gc"]
+        ];
+        return pairs.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
+    }
+
+    function modelAvailable(id) {
+        const list = root.models ?? [];
+        for (let i = 0; i < list.length; ++i) {
+            if (list[i].id === id) return true;
+        }
+        return false;
+    }
+
     function findDevice() {
         if (!player) return null;
         const rev = root.deviceRevision;
         const devices = player.devices ?? [];
+        let compatible = null;
+        let fallback = null;
         for (let i = 0; i < devices.length; ++i) {
             const d = devices[i];
-            if (d.group === "Switch 2" && d.kind === selectedModelId) {
+            if (d.group !== "Switch 2") continue;
+            if (d.kind === root.selectedModelId) {
                 return { device: d, index: i };
+            }
+            if (!compatible && root.kindsCompatible(d.kind, root.selectedModelId)) {
+                compatible = { device: d, index: i };
+            }
+            if (!fallback) {
+                fallback = { device: d, index: i };
             }
         }
         if (chosenDeviceKey.length) {
@@ -313,7 +338,19 @@ Rectangle {
                 }
             }
         }
-        return null;
+        return compatible ?? fallback;
+    }
+
+    function adoptFoundDevice() {
+        const found = root.foundDevice;
+        if (!found || !found.device) return;
+        const kind = found.device.kind ?? "";
+        if (kind.length > 0 && kind !== root.selectedModelId && root.modelAvailable(kind)) {
+            root.selectedModelId = kind;
+        }
+        if (root.chosenDeviceKey.length === 0) {
+            root.chosenDeviceKey = found.device.key;
+        }
     }
 
     function chooseDiscovered(index) {
@@ -459,8 +496,11 @@ Rectangle {
         }
         stepDirection = direction >= 0 ? 1 : -1;
         currentStep = nextStep;
-        if (currentStep === 1 && isSwitch2) {
-            startScanIfNeeded();
+        if (currentStep === 1) {
+            adoptFoundDevice();
+            if (isSwitch2) {
+                startScanIfNeeded();
+            }
         }
         if (currentStep === 2) {
             beginPreviewForTest();
@@ -508,11 +548,8 @@ Rectangle {
                 }
                 root.updateTestSummary();
             } else if (mode === 1 && root.isSwitch2) {
-                if (root.foundDevice && root.foundDevice.device) {
-                    if (root.chosenDeviceKey.length === 0) {
-                        root.chosenDeviceKey = root.foundDevice.device.key;
-                    }
-                }
+                root.deviceRevision++;
+                root.adoptFoundDevice();
             }
         }
     }
@@ -521,10 +558,8 @@ Rectangle {
         target: root.player
         function onSelectionChanged() {
             root.deviceRevision++;
-            if (root.open && root.currentStep === 1 && root.isSwitch2) {
-                if (root.foundDevice && root.foundDevice.device && root.chosenDeviceKey.length === 0) {
-                    root.chosenDeviceKey = root.foundDevice.device.key;
-                }
+            if (root.open && root.currentStep === 1) {
+                root.adoptFoundDevice();
             }
         }
     }
@@ -840,7 +875,7 @@ Rectangle {
                                 Text {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignHCenter
-                                    text: root.scanState === "found" ? qsTr("Found %1").arg(root.foundDevice ? root.foundDevice.device.display : "")
+                                    text: root.scanState === "found" ? qsTr("Paired — %1").arg(root.foundDevice ? root.foundDevice.device.display : "")
                                           : (root.scanState === "searching" ? qsTr("Searching for controllers…") : qsTr("No controller found yet"))
                                     color: theme.text
                                     font.pixelSize: theme.fontSize + 1
