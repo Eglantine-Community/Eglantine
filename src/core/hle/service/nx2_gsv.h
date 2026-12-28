@@ -83,6 +83,7 @@
 #include "video_core/nx2_knobs.h"
 #include "video_core/textures/decoders.h"
 #include "core/hle/service/hle_ipc.h"
+#include "core/hle/service/nx2_display_rate.h"
 #include "core/hle/service/nx2_present.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
@@ -2060,6 +2061,7 @@ public:
     explicit INx2Vi2Session(Core::System& system_, std::shared_ptr<Nx2NativeObjects> objects_)
         : ServiceFramework{system_, "nx2:vi2"}, m_context{system_, "nx2:vi2"},
           m_objects{std::move(objects_)} {
+        Nx2DisplayRate::g_state.Reset();
         RegisterHandlersTipc({
             {0, &INx2Vi2Session::Handshake, "Handshake"},
             {1, &INx2Vi2Session::ReturnOne, "Unknown1"},
@@ -2091,7 +2093,7 @@ public:
             {51, &INx2Vi2Session::StubReplyZeroed, "Unknown51"},
             {101, &INx2Vi2Session::StubReplyZeroed, "Unknown101"},
             {102, &INx2Vi2Session::StubReplyZeroed, "Unknown102"},
-            {107, &INx2Vi2Session::StubReplyZeroed, "Unknown107"},
+            {107, &INx2Vi2Session::QueryDisplayModeCapability, "QueryDisplayModeCapability"},
             {108, &INx2Vi2Session::StubReplyZeroed, "Unknown108"},
             {111, &INx2Vi2Session::StubReplyZeroed, "Unknown111"},
             {112, &INx2Vi2Session::StubReplyZeroed, "Unknown112"},
@@ -2115,7 +2117,7 @@ public:
             {270, &INx2Vi2Session::StubReplyZeroed, "Unknown270"},
             {271, &INx2Vi2Session::StubReplyZeroed, "Unknown271"},
             {272, &INx2Vi2Session::StubReplyZeroed, "Unknown272"},
-            {301, &INx2Vi2Session::StubReplyZeroed, "Unknown301"},
+            {301, &INx2Vi2Session::SetDisplayRefreshRateCapability, "SetDisplayRefreshRateCapability"},
             {302, &INx2Vi2Session::StubReplyZeroed, "Unknown302"},
             {351, &INx2Vi2Session::StubReplyZeroed, "Unknown351"},
             {352, &INx2Vi2Session::StubReplyZeroed, "Unknown352"},
@@ -2166,6 +2168,9 @@ public:
         state.previous_fence_id = m_previous_fence_id;
         state.previous_fence_value = m_previous_fence_value;
         state.next_core_vblank_ns = m_next_core_vblank.count();
+        state.display_rates = Nx2DisplayRate::g_state.rates.load(std::memory_order_relaxed);
+        state.layer_swap_word =
+            Nx2DisplayRate::g_state.layer_swap_word.load(std::memory_order_relaxed);
         auto ar = Common::SaveState::Archive::ForWrite();
         if (!state.Serialize(ar)) {
             return false;
@@ -2206,6 +2211,7 @@ public:
         m_release_time = std::chrono::nanoseconds{state.release_time_ns};
         m_next_core_vblank = std::chrono::nanoseconds{state.next_core_vblank_ns};
         m_rebase_vblank.store(true);
+        RestoreDisplayRate(state);
         LOG_INFO(Service,
                  "nx2:vi2 same-boot load: present #{} -> #{}, release value {}; release time "
                  "{} -> {} ms, next vblank {} -> {} ms (clock {} ms)",
@@ -2242,6 +2248,7 @@ public:
         m_previous_fence_id = state.previous_fence_id;
         m_previous_fence_value = state.previous_fence_value;
         m_next_core_vblank = std::chrono::nanoseconds{state.next_core_vblank_ns};
+        RestoreDisplayRate(state);
         LOG_INFO(Service,
                  "nx2:vi2 save state: release syncpoint {} value {}, present #{}, swap word {:#x}",
                  m_release_syncpoint, m_release_value, m_presents, m_swap_word);
@@ -2251,6 +2258,13 @@ public:
 private:
     void Handshake(HLERequestContext& ctx) {
         TipcHandshake(ctx, "nx2:vi2");
+    }
+
+    void RestoreDisplayRate(const Core::SaveState::ServiceBlobs::Nx2Vi2State& state) {
+        auto& display = Nx2DisplayRate::g_state;
+        display.rates.store(state.display_rates, std::memory_order_relaxed);
+        display.layer_swap_word.store(state.layer_swap_word, std::memory_order_relaxed);
+        UpdateVblankPeriod();
     }
 
     void PresentClientBuffer(HLERequestContext& ctx) {
@@ -2445,8 +2459,8 @@ private:
             LOG_INFO(Service, "nx2:vi2 display release syncpoint {}", m_release_syncpoint);
         }
         const u32 swap_interval = SwapInterval(timing);
-        const u32 hz = timing & 0xffff;
-        const u32 refresh_rate = hz >= 30 && hz <= 240 ? hz : 60;
+        const u32 refresh_rate =
+            Nx2DisplayRate::SwapOfWord(timing, Nx2DisplayRate::g_state.Hz()).hz;
         if (timing != std::exchange(m_swap_word, timing)) {
             LOG_INFO(Service, "nx2:vi2 present #{} queued swap interval {} at {} Hz",
                      m_presents, swap_interval, refresh_rate);
@@ -2532,7 +2546,8 @@ private:
             return;
         }
         const u32 swap_interval = SwapInterval(timing);
-        const u32 refresh_rate = (timing & 0xffff) >= 30 && (timing & 0xffff) <= 240 ? timing & 0xffff : 60;
+        const u32 display_hz = Nx2DisplayRate::g_state.Hz();
+        const u32 refresh_rate = Nx2DisplayRate::SwapOfWord(timing, display_hz).hz;
         if (timing != std::exchange(m_swap_word, timing)) {
             LOG_INFO(Service, "nx2:vi2 present #{} swap interval {} at {} Hz (word 12 = {:#x})",
                      m_presents, swap_interval, refresh_rate, timing);
@@ -2557,9 +2572,10 @@ private:
                 }
             }
             const bool shared_vsync = period.count() > 0 && speed == 100 &&
-                                      period.count() == 1'000'000'000LL / refresh_rate;
+                                      display_hz % refresh_rate == 0 &&
+                                      period.count() == 1'000'000'000LL / display_hz;
             if (shared_vsync) {
-                core_interval = period * swap_interval;
+                core_interval = period * swap_interval * (display_hz / refresh_rate);
                 if (m_next_core_vblank == std::chrono::nanoseconds{} ||
                     (m_next_core_vblank - phase).count() % period.count() != 0 ||
                     now > m_next_core_vblank + core_interval) {
@@ -3016,7 +3032,47 @@ private:
     }
 
     void QueryDisplayRefreshRate(HLERequestContext& ctx) {
-        TipcReplyWords(ctx, {60, 0});
+        const u64 rate = Nx2DisplayRate::RateBit(Nx2DisplayRate::g_state.Hz());
+        TipcReplyWords(ctx, {static_cast<u32>(rate), static_cast<u32>(rate >> 32)});
+    }
+
+    void QueryDisplayModeCapability(HLERequestContext& ctx) {
+        constexpr u64 rates = Nx2DisplayRate::SupportedRates;
+        TipcReplyWords(ctx, {static_cast<u32>(rates), static_cast<u32>(rates >> 32), 0, 0, 0, 0});
+    }
+
+    void SetDisplayRefreshRateCapability(HLERequestContext& ctx) {
+        const auto* w = ctx.CommandBuffer();
+        const u64 value = u64{w[4]} | (u64{w[5]} << 32);
+        const u64 mask = u64{w[6]} | (u64{w[7]} << 32);
+        auto& state = Nx2DisplayRate::g_state;
+        const u32 old_hz = state.Hz();
+        const u64 old_rates = state.rates.load(std::memory_order_relaxed);
+        const u64 rates = Nx2DisplayRate::ApplyCapability(old_rates, value, mask);
+        state.rates.store(rates, std::memory_order_relaxed);
+        if (rates != old_rates) {
+            LOG_INFO(Service, "nx2:vi2 the game allows display rates {:#x}: {} Hz -> {} Hz", rates,
+                     old_hz, state.Hz());
+        }
+        if (state.Hz() != old_hz) {
+            UpdateVblankPeriod();
+            if (m_refresh_rate_event < m_native_events.size() &&
+                m_native_events[m_refresh_rate_event]) {
+                m_native_events[m_refresh_rate_event]->Signal(system.Kernel());
+            }
+        }
+        TipcReplyWords(ctx, {});
+    }
+
+    static std::chrono::nanoseconds VblankPeriod() {
+        return std::chrono::nanoseconds{1'000'000'000LL / Nx2DisplayRate::g_state.Hz()};
+    }
+
+    void UpdateVblankPeriod() {
+        std::scoped_lock lk{m_vsync->mutex};
+        if (m_vsync->period.count() > 0) {
+            m_vsync->period = VblankPeriod();
+        }
     }
 
     void QueryDisplayHdrPaperWhite(HLERequestContext& ctx) {
@@ -3115,6 +3171,9 @@ private:
         LOG_INFO(Service, "nx2:vi2 {} native event {} -> change notification", ctx.GetCommand(), index);
         if (index < m_native_events.size() && m_native_events[index]) {
             SetVsyncSlot(index, false);
+            if (ctx.GetCommand() == 263) {
+                m_refresh_rate_event = index;
+            }
             m_native_events[index]->Signal(system.Kernel());
         }
         TipcReplyWords(ctx, {});
@@ -3125,6 +3184,9 @@ private:
         LOG_INFO(Service, "nx2:vi2 {} native event {} unbound", ctx.GetCommand(), index);
         if (index < m_native_events.size() && m_native_events[index]) {
             SetVsyncSlot(index, false);
+        }
+        if (index == m_refresh_rate_event) {
+            m_refresh_rate_event = NoNativeEvent;
         }
         TipcReplyWords(ctx, {});
     }
@@ -3156,14 +3218,14 @@ private:
 
     void StartVsyncTimer() {
         if (!m_vsync_timer) {
-            static constexpr std::chrono::nanoseconds VblankInterval{1'000'000'000LL / 60};
+            const std::chrono::nanoseconds vblank_interval = VblankPeriod();
             const bool core_clock = PresentCoreClock();
             std::chrono::nanoseconds first_vblank{};
             if (core_clock) {
-                first_vblank = system.CoreTiming().GetGlobalTimeNs() + VblankInterval;
+                first_vblank = system.CoreTiming().GetGlobalTimeNs() + vblank_interval;
                 std::scoped_lock lk{m_vsync->mutex};
                 m_vsync->phase = first_vblank;
-                m_vsync->period = VblankInterval;
+                m_vsync->period = vblank_interval;
             }
             m_vsync_timer = Core::Timing::CreateEvent(
                 "nx2:vi2 vsync",
@@ -3176,13 +3238,13 @@ private:
                     for (auto* vsync : vsync_state->events) {
                         vsync->Signal(kernel);
                     }
-                    return std::nullopt;
+                    return VblankPeriod();
                 });
             if (core_clock) {
-                system.CoreTiming().ScheduleLoopingEvent(first_vblank, VblankInterval, m_vsync_timer,
+                system.CoreTiming().ScheduleLoopingEvent(first_vblank, vblank_interval, m_vsync_timer,
                                                         true);
             } else {
-                system.CoreTiming().ScheduleLoopingEvent(VblankInterval, VblankInterval, m_vsync_timer);
+                system.CoreTiming().ScheduleLoopingEvent(vblank_interval, vblank_interval, m_vsync_timer);
             }
         }
     }
@@ -3190,7 +3252,9 @@ private:
     KernelHelpers::ServiceContext m_context;
     std::shared_ptr<Nx2NativeObjects> m_objects;
     std::vector<Kernel::KEvent*> m_events;
+    static constexpr u32 NoNativeEvent = ~0U;
     std::array<Kernel::KEvent*, 8> m_native_events{};
+    u32 m_refresh_rate_event{NoNativeEvent};
     struct VsyncState {
         std::mutex mutex;
         std::vector<Kernel::KEvent*> events;

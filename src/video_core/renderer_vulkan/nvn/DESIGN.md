@@ -1233,7 +1233,9 @@ waits, it does not limit the frame rate, so no code change was made and the defa
   same as `Nx2Gsv::PaceToVblank`: the swap interval's period at the speed limit, never shorter than
   the cap's; Auto leaves it to `SpeedLimiter`). A cap above 60 raises the emulated display rate
   (`EmulatedDisplayHz`), both for that period and for the slot period in `QueuePresentTexture`, when the
-  game presents at interval 1. Mario Kart World stays at 60: its main loop counts 1 or 2 whole steps of
+  game presents at interval 1. The rate itself is the game's: `nn::vi::SetLayerExtendedSwapInterval`
+  (observed in `functions_nv.cpp`) overrides the window's interval, and 120 Hz holds once the game has
+  allowed it with vi2 command 301 (`core/hle/service/nx2_display_rate.h`). Mario Kart World stays at 60: its main loop counts 1 or 2 whole steps of
   1/60 s per frame (`+0x214` of the framework object), so a faster display would only speed it up. Replay frames skip the swapchain's renderer tick
   (`renderer_paced = false`), which is where the emulated GPU applies the cap. *Speed Limit %*
   (also its Turbo and Slow modes, `Settings::SpeedLimit()`): the single-core `SpeedLimiter` as

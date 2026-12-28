@@ -21,6 +21,7 @@ add_executable(tests
     visual/frame_check.cpp
     visual/frame_check.h
     visual/frame_check_tests.cpp
+    core/nx2_display_rate.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
     core/failed_gpu_start.cpp
