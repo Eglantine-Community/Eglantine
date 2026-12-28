@@ -1264,11 +1264,12 @@ struct LinuxBleTransport::Impl {
                 if (last_tx > 0 && now < last_tx + 1'000'000ULL) {
                     continue;
                 }
-                const uint8_t led_payload[8] = {
+                const uint8_t keepalive_led[8] = {
                     LedPatternForHint(sw2_bridge_get_player_hint(s->key)),
                     0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u};
                 const bool ok =
-                    SendCommand(s->fd, s->cmd_handle, 0x09u, 0x07u, led_payload, sizeof(led_payload));
+                    SendCommand(s->fd, s->cmd_handle, 0x09u, 0x07u, keepalive_led,
+                                sizeof(keepalive_led));
                 s->last_host_tx_us.store(now, std::memory_order_release);
                 if (!ok) {
                     sw2_bridge_log(SW2_LOG_LEVEL_WARNING, "[SW2 BLE] %s keepalive failed",
