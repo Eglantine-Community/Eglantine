@@ -704,6 +704,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     }
 
     QTimer::singleShot(900, this, &MainWindow::ProcessPendingCrashReports);
+    QTimer::singleShot(1600, this, [this] { CheckCrashMessages(true); });
 }
 
 void MainWindow::OnQuickStart() {
@@ -2240,6 +2241,23 @@ void MainWindow::InitializeWidgets() {
     connect(refresh_button, &QPushButton::clicked, this, &MainWindow::OnGameListRefresh);
 
     statusBar()->insertPermanentWidget(0, refresh_button);
+
+    crash_message_badge = new QPushButton(this);
+    crash_message_badge->setObjectName(QStringLiteral("CrashMessageBadge"));
+    crash_message_badge->setFocusPolicy(Qt::NoFocus);
+    crash_message_badge->hide();
+    connect(crash_message_badge, &QPushButton::clicked, this, &MainWindow::OnSentCrashReports);
+    statusBar()->insertPermanentWidget(0, crash_message_badge);
+
+    crash_message_notice = new QPushButton(centralWidget());
+    crash_message_notice->setObjectName(QStringLiteral("CrashMessageNotice"));
+    crash_message_notice->setFocusPolicy(Qt::NoFocus);
+    crash_message_notice->setCursor(Qt::PointingHandCursor);
+    crash_message_notice->hide();
+    connect(crash_message_notice, &QPushButton::clicked, this, [this] {
+        crash_message_notice->hide();
+        OnSentCrashReports();
+    });
 
     for (auto* layout : statusBar()->findChildren<QHBoxLayout*>()) {
         if (layout->indexOf(refresh_button) != -1) {
@@ -6781,8 +6799,77 @@ void MainWindow::OnReportBug() {
 }
 
 void MainWindow::OnSentCrashReports() {
+    if (crash_message_notice != nullptr) {
+        crash_message_notice->hide();
+    }
     SentReportsDialog dialog(this);
     dialog.exec();
+    CheckCrashMessages(false);
+}
+
+void MainWindow::CheckCrashMessages(bool notify) {
+    const u64 request = ++crash_message_check_request_;
+    if (CrashReports::SentReports().empty()) {
+        UpdateCrashMessageBadge(0, 0);
+        return;
+    }
+    auto* watcher = new QFutureWatcher<CrashReports::UnreadSummary>(this);
+    connect(watcher, &QFutureWatcher<CrashReports::UnreadSummary>::finished, this,
+            [this, watcher, notify, request] {
+                const CrashReports::UnreadSummary summary = watcher->result();
+                watcher->deleteLater();
+                if (request != crash_message_check_request_) {
+                    return;
+                }
+                UpdateCrashMessageBadge(summary.unread_reports, summary.unread_messages);
+                if (notify && summary.unread_messages > 0) {
+                    ShowCrashMessageNotice(summary.unread_messages);
+                }
+            });
+    watcher->setFuture(QtConcurrent::run([] { return CrashReports::CheckUnreadMessages(); }));
+}
+
+void MainWindow::UpdateCrashMessageBadge(int unread_reports, int unread_messages) {
+    const bool has_unread = unread_messages > 0;
+    const QString tooltip =
+        tr("%1 unread message(s) across %2 sent report(s)")
+            .arg(unread_messages)
+            .arg(unread_reports);
+    if (crash_message_badge != nullptr) {
+        crash_message_badge->setText(tr("%1 unread").arg(unread_messages));
+        crash_message_badge->setToolTip(tooltip);
+        crash_message_badge->setVisible(has_unread);
+    }
+    if (ui != nullptr && ui->action_Sent_Crash_Reports != nullptr) {
+        ui->action_Sent_Crash_Reports->setText(
+            has_unread ? tr("Sent Crash &Reports (%1)...").arg(unread_messages)
+                       : tr("Sent Crash &Reports..."));
+        ui->action_Sent_Crash_Reports->setToolTip(has_unread ? tooltip : QString{});
+    }
+}
+
+void MainWindow::ShowCrashMessageNotice(int unread_messages) {
+    if (crash_message_notice == nullptr) {
+        return;
+    }
+    crash_message_notice->setText(
+        unread_messages == 1
+            ? tr("1 new message about your crash report — click to read")
+            : tr("%1 new messages about your crash reports — click to read").arg(unread_messages));
+    crash_message_notice->adjustSize();
+    PositionCrashMessageNotice();
+    crash_message_notice->show();
+    crash_message_notice->raise();
+    QTimer::singleShot(15000, crash_message_notice, &QWidget::hide);
+}
+
+void MainWindow::PositionCrashMessageNotice() {
+    if (crash_message_notice == nullptr || centralWidget() == nullptr) {
+        return;
+    }
+    const int x = std::max(16, centralWidget()->width() - crash_message_notice->width() - 16);
+    const int y = std::max(16, centralWidget()->height() - crash_message_notice->height() - 16);
+    crash_message_notice->move(x, y);
 }
 
 void MainWindow::ProcessPendingCrashReports() {
@@ -8324,6 +8411,7 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
     if (custom_window_decoration) {
         WindowChrome::ApplyRoundedCorners(this);
     }
+    PositionCrashMessageNotice();
     emit sizeChanged(event->size());
 }
 
