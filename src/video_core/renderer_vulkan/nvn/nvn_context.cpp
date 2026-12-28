@@ -1906,8 +1906,31 @@ void Context::Impl::CompleteMain() {
                 .pSemaphores = &semaphore,
                 .pValues = &value,
             };
+            u32 timeouts = 0;
+            std::chrono::steady_clock::time_point first_timeout{};
+            std::chrono::steady_clock::time_point previous_timeout{};
+            std::chrono::steady_clock::duration longest_slice{};
             for (;;) {
                 const VkResult result = dld.vkWaitSemaphores(logical, &wait_info, 20'000'000);
+                if (result == VK_TIMEOUT) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (timeouts++ == 0) {
+                        first_timeout = now;
+                    } else {
+                        longest_slice = std::max(longest_slice, now - previous_timeout);
+                    }
+                    previous_timeout = now;
+                } else if (timeouts >= 5) {
+                    const auto now = std::chrono::steady_clock::now();
+                    const auto ms = [](std::chrono::steady_clock::duration time) {
+                        return std::chrono::duration_cast<std::chrono::milliseconds>(time).count();
+                    };
+                    LOG_INFO(Render_Vulkan,
+                             "[nvn] slow completion: seq {} (value {}) waited {} ms after its first "
+                             "20 ms, {} timeouts, longest {} ms, last {} ms",
+                             flight->seq, value, ms(now - first_timeout), timeouts,
+                             ms(longest_slice), ms(now - previous_timeout));
+                }
                 if (queue_finish_only && result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
                     if (result != VK_TIMEOUT) {
                         if (!flight->queue_finish_wait_error) {
@@ -2179,7 +2202,13 @@ void Context::Impl::CompleteMain() {
                             landing_plans, part(1), flight->readbacks.size(), landing_bytes,
                             part(2), landing_reports, part(3)));
         }
+        const auto release_start = std::chrono::steady_clock::now();
         ReleaseFlight(*flight, gpu_complete);
+        if (const auto time = std::chrono::steady_clock::now() - release_start;
+            time >= std::chrono::milliseconds{20}) {
+            LOG_INFO(Render_Vulkan, "[nvn] slow release: seq {} took {} ms", flight->seq,
+                     std::chrono::duration_cast<std::chrono::milliseconds>(time).count());
+        }
         publish();
         {
             std::scoped_lock lock{state_mutex};
