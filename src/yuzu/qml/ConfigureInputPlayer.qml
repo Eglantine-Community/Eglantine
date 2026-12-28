@@ -18,11 +18,18 @@ SettingsPage {
     property bool setupDeviceChosen: false
     property bool setupSwitch2: false
     property bool setupStartedScan: false
+    property string setupScanState: "idle"
+    property string setupTestedText: ""
+    property bool setupInputSeen: false
+    property int setupHighlightButton: -1
     property bool showBindings: false
     property bool remapMode: false
     property int tuningStick: -1
     property string previewHint: ""
     property int highlightedButton: -1
+
+    readonly property string setupStateName: pageRoot.setupStep < 0 ? "closed" : "step" + pageRoot.setupStep
+    readonly property string remapStateName: pageRoot.remapMode ? "active" : "inactive"
 
     Component.onDestruction: stopSetupScan()
 
@@ -85,6 +92,8 @@ SettingsPage {
                 setupDeviceKey = devices[match].key;
         }
         setupDevice = match;
+        if (setupSwitch2)
+            setupScanState = match >= 0 ? "found" : page.consoleInput && page.consoleInput.sw2Scanning ? "searching" : "idle";
     }
 
     function stopSetupScan() {
@@ -93,11 +102,62 @@ SettingsPage {
         setupStartedScan = false;
     }
 
+    function setupScanProgress() {
+        if (!page.consoleInput || !page.consoleInput.sw2Scanning)
+            return 0;
+        const badge = page.consoleInput.sw2ScannerBadge || "";
+        const start = badge.indexOf("(");
+        const end = badge.indexOf("s)", start);
+        if (start < 0 || end < 0)
+            return 4;
+        const seconds = Number(badge.slice(start + 1, end));
+        if (!isFinite(seconds))
+            return 4;
+        return Math.max(4, Math.min(100, Math.round((1 - seconds / 45) * 100)));
+    }
+
+    function setupGuideSteps() {
+        const layout = pageRoot.setupModel >= 0 ? page.previewLayoutFor(page.setupModels[pageRoot.setupModel].typeIndex) : "pro";
+        const sw2 = pageRoot.setupSwitch2;
+        if (layout === "handheld")
+            return [qsTr("The built-in console controls provide input in Handheld mode."), qsTr("Connect a keyboard or external controller if you want to test or override them.")];
+        if (layout === "gamecube")
+            return sw2 ? [qsTr("Hold SYNC on the wireless GameCube controller for at least one second."), qsTr("Or connect it with a USB adapter, then refresh the device list.")] : [qsTr("Connect the GameCube controller through its USB adapter."), qsTr("Refresh the device list and choose it above.")];
+        if (layout === "dual")
+            return sw2 ? [qsTr("Hold SYNC on each Joy-Con 2 for at least one second."), qsTr("Use Join / Split Joy-Con 2 to change pairing, then refresh the device list.")] : [qsTr("Pair both Joy-Cons with your computer."), qsTr("Select a combined device if your input backend provides one.")];
+        if (layout === "left" || layout === "right")
+            return [qsTr("Hold SYNC on the controller and pair it with your computer."), qsTr("Refresh the device list, then select the controller above."), qsTr("For sideways play, check SL and SR in the keybinds panel.")];
+        return sw2 ? [qsTr("Hold SYNC on the controller for at least one second, or connect it with a USB data cable."), qsTr("Watch the scanner status, then refresh the device list and choose the controller.")] : [qsTr("Pair the controller using your computer's Bluetooth settings, or connect it with a USB data cable."), qsTr("Refresh the device list and choose the controller above.")];
+    }
+
+    function selectSetupDevice(index) {
+        if (index < 0 || index >= page.devices.length)
+            return;
+        setupDevice = index;
+        setupDeviceKey = page.devices[index].key;
+        setupDeviceChosen = true;
+    }
+
+    function noteSetupTest(label) {
+        if (label.length > 0 && setupTestedText.indexOf(label) < 0)
+            setupTestedText = setupTestedText.length ? setupTestedText + ", " + label : label;
+    }
+
+    function resetSetupTest() {
+        setupTestedText = "";
+        setupInputSeen = false;
+        setupHighlightButton = -1;
+    }
+
     Connections {
         target: page
         function onSelectionChanged() {
             if (pageRoot.setupStep === 1)
                 pageRoot.updateSetupDevice();
+        }
+        function onPreviewChanged() {
+            if (pageRoot.setupStep === 2)
+                pageRoot.setupInputSeen = true;
         }
     }
 
@@ -106,6 +166,14 @@ SettingsPage {
         function onSw2StateChanged() {
             if (!page.consoleInput.sw2Scanning)
                 pageRoot.setupStartedScan = false;
+            if (pageRoot.setupStep === 1 && pageRoot.setupSwitch2) {
+                if (pageRoot.setupDevice >= 0)
+                    pageRoot.setupScanState = "found";
+                else if (page.consoleInput.sw2Scanning)
+                    pageRoot.setupScanState = "searching";
+                else
+                    pageRoot.setupScanState = "idle";
+            }
         }
     }
 
@@ -222,6 +290,28 @@ SettingsPage {
             font.bold: true
         }
 
+        Row {
+            visible: pageRoot.setupStep >= 0
+            spacing: 4
+
+            Repeater {
+                model: 3
+                delegate: Rectangle {
+                    required property int index
+                    width: index === pageRoot.setupStep ? 18 : 6
+                    height: 6
+                    radius: 3
+                    color: index <= pageRoot.setupStep ? theme.highlight : theme.mid
+                    Behavior on width {
+                        NumberAnimation { duration: 180 }
+                    }
+                    Behavior on color {
+                        ColorAnimation { duration: 180 }
+                    }
+                }
+            }
+        }
+
         SettingsButton {
             visible: pageRoot.setupStep < 0
             text: qsTr("Setup Wizard")
@@ -235,6 +325,8 @@ SettingsPage {
                     }
                 }
                 pageRoot.chooseSetupModel(selected >= 0 ? selected : 0);
+                pageRoot.resetSetupTest();
+                pageRoot.setupScanState = "idle";
                 pageRoot.setupStep = 0;
                 page.refreshDevices();
             }
@@ -380,6 +472,18 @@ SettingsPage {
         visible: pageRoot.setupStep >= 0
         title: pageRoot.setupStep === 0 ? qsTr("Choose a controller") : pageRoot.setupStep === 1 ? qsTr("Connect a device") : qsTr("Test your controller")
         spacing: 12
+        state: pageRoot.setupStateName
+
+        states: [
+            State { name: "closed" },
+            State { name: "step0" },
+            State { name: "step1" },
+            State { name: "step2" }
+        ]
+
+        transitions: Transition {
+            PropertyAnimation { properties: "opacity"; duration: 180 }
+        }
 
         Text {
             width: parent.width
@@ -443,34 +547,203 @@ SettingsPage {
             }
         }
 
-        Image {
-            width: parent.width
-            height: 120
-            visible: pageRoot.setupStep === 1 && pageRoot.setupModel >= 0
-            sourceSize.width: Math.max(1, Math.round(width))
-            sourceSize.height: Math.max(1, Math.round(height))
-            source: pageRoot.setupModel >= 0 ? "image://controllerPreview/layout/" + page.setupModels[pageRoot.setupModel].layout : ""
-            cache: false
-            smooth: true
-        }
-
-        Text {
+        RowLayout {
             width: parent.width
             visible: pageRoot.setupStep === 1
-            color: theme.text
-            font.pixelSize: theme.fontSize
-            wrapMode: Text.WordWrap
-            text: {
-                const layout = page.previewLayoutFor(pageRoot.setupType);
-                if (layout === "handheld")
-                    return qsTr("Choose the device that will provide the handheld controls. A keyboard or external controller can be used.");
-                if (layout === "gamecube")
-                    return pageRoot.setupSwitch2 ? qsTr("Hold SYNC on the wireless GameCube controller, or connect it by USB. For a wired controller, connect its USB adapter.") : qsTr("Connect the GameCube controller through its USB adapter, then refresh the device list.");
-                if (layout === "dual")
-                    return pageRoot.setupSwitch2 ? qsTr("Hold SYNC on each Joy-Con 2 for at least one second. Use Join / Split Joy-Con 2 if needed, then search and refresh the device list.") : qsTr("Pair both Joy-Cons with your computer. Select a combined device if your input backend provides one.");
-                if (layout === "left" || layout === "right")
-                    return qsTr("Hold the controller's SYNC button, pair it with your computer, then refresh the device list. For sideways play use SL and SR.");
-                return pageRoot.setupSwitch2 ? qsTr("Hold SYNC on the controller for at least one second, or connect it using a USB data cable. Search, then refresh the device list.") : qsTr("Pair the controller using your computer's Bluetooth settings, or connect it with a USB data cable. Then refresh the device list.");
+            spacing: 16
+
+            Rectangle {
+                Layout.preferredWidth: 320
+                Layout.preferredHeight: 136
+                radius: 8
+                color: theme.window
+                border.width: 1
+                border.color: theme.mid
+
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize.width: Math.max(1, Math.round(width))
+                    sourceSize.height: Math.max(1, Math.round(height))
+                    source: pageRoot.setupModel >= 0 ? "image://controllerPreview/layout/" + page.setupModels[pageRoot.setupModel].layout : ""
+                    cache: false
+                    smooth: true
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: pageRoot.setupModel >= 0 ? qsTr("%1 · Pair").arg(page.setupModels[pageRoot.setupModel].text) : ""
+                    color: theme.text
+                    font.pixelSize: theme.fontSize + 1
+                    font.bold: true
+                }
+
+                Repeater {
+                    model: pageRoot.setupGuideSteps()
+                    delegate: RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Rectangle {
+                            Layout.preferredWidth: 20
+                            Layout.preferredHeight: 20
+                            radius: 10
+                            color: theme.button
+                            border.width: 1
+                            border.color: theme.highlight
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: index + 1
+                                color: theme.highlight
+                                font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                font.bold: true
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: modelData
+                            color: theme.text
+                            font.pixelSize: theme.fontSize
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            id: scanStatusCard
+            width: parent.width
+            visible: pageRoot.setupStep === 1 && pageRoot.setupSwitch2 && page.consoleInput !== null && page.consoleInput.sw2Available
+            radius: 8
+            color: theme.window
+            border.width: 1
+            border.color: theme.mid
+            height: scanLayout.implicitHeight + 20
+            state: pageRoot.setupScanState
+
+            states: [
+                State {
+                    name: "idle"
+                    PropertyChanges { target: scanIndicator; color: theme.mid; opacity: 0.6; scale: 1 }
+                },
+                State {
+                    name: "searching"
+                    PropertyChanges { target: scanIndicator; color: theme.highlight; opacity: 1; scale: 1.15 }
+                },
+                State {
+                    name: "found"
+                    PropertyChanges { target: scanIndicator; color: theme.highlight; opacity: 1; scale: 1.3 }
+                }
+            ]
+
+            transitions: Transition {
+                PropertyAnimation { properties: "color,opacity,scale"; duration: 180 }
+            }
+
+            ColumnLayout {
+                id: scanLayout
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Rectangle {
+                        id: scanIndicator
+                        Layout.preferredWidth: 12
+                        Layout.preferredHeight: 12
+                        radius: 6
+                        color: theme.mid
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: pageRoot.setupScanState === "found" ? qsTr("Controller found") : pageRoot.setupScanState === "searching" ? qsTr("Searching for controllers…") : qsTr("No controller found yet")
+                        color: theme.text
+                        font.pixelSize: theme.fontSize
+                        font.bold: true
+                    }
+
+                    Text {
+                        text: page.consoleInput ? page.consoleInput.sw2ScannerBadge : ""
+                        color: theme.disabledText
+                        font.pixelSize: Math.max(9, theme.fontSize - 2)
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 4
+                    radius: 2
+                    color: theme.button
+
+                    Rectangle {
+                        width: parent.width * (pageRoot.setupScanState === "found" ? 1 : pageRoot.setupScanProgress() / 100)
+                        height: parent.height
+                        radius: 2
+                        color: theme.highlight
+                        Behavior on width {
+                            NumberAnimation { duration: 200 }
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: page.consoleInput !== null && page.consoleInput.sw2StatusText.length > 0
+                    text: page.consoleInput ? page.consoleInput.sw2StatusText : ""
+                    color: theme.disabledText
+                    font.pixelSize: Math.max(9, theme.fontSize - 2)
+                    wrapMode: Text.WordWrap
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    SettingsButton {
+                        visible: pageRoot.setupScanState !== "searching"
+                        text: qsTr("Find Switch 2 Controllers")
+                        onClicked: {
+                            if (page.consoleInput.sw2Scanning)
+                                pageRoot.setupStartedScan = false;
+                            page.consoleInput.toggleSw2Scan();
+                            pageRoot.setupStartedScan = true;
+                            pageRoot.setupScanState = "searching";
+                        }
+                    }
+
+                    SettingsButton {
+                        visible: pageRoot.setupScanState === "searching"
+                        text: qsTr("Stop Searching")
+                        onClicked: {
+                            pageRoot.stopSetupScan();
+                            pageRoot.updateSetupDevice();
+                        }
+                    }
+
+                    SettingsButton {
+                        text: qsTr("Join / Split Joy-Con 2")
+                        onClicked: {
+                            page.consoleInput.toggleSw2JoinSplit();
+                            pageRoot.setupStartedScan = false;
+                            page.consoleInput.toggleSw2Scan();
+                            pageRoot.setupStartedScan = true;
+                            pageRoot.setupScanState = "searching";
+                        }
+                    }
+                }
             }
         }
 
@@ -485,9 +758,7 @@ SettingsPage {
                 currentIndex: pageRoot.setupDevice
                 placeholder: qsTr("Keep current mappings")
                 onActivated: function (index) {
-                    pageRoot.setupDevice = index;
-                    pageRoot.setupDeviceKey = page.devices[index].key;
-                    pageRoot.setupDeviceChosen = true;
+                    pageRoot.selectSetupDevice(index);
                 }
             }
 
@@ -500,12 +771,56 @@ SettingsPage {
             }
         }
 
+        Column {
+            width: parent.width
+            visible: pageRoot.setupStep === 1 && pageRoot.setupSwitch2
+            spacing: 4
+
+            Repeater {
+                model: page.devices
+                delegate: Rectangle {
+                    width: parent.width
+                    height: 28
+                    visible: (modelData.kind ?? "").length > 0
+                    radius: 6
+                    color: pageRoot.setupDeviceKey === modelData.key ? theme.highlight : theme.window
+                    border.width: 1
+                    border.color: theme.mid
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: (pageRoot.setupDeviceKey === modelData.key ? qsTr("✓ ") : "• ") + modelData.text
+                            color: pageRoot.setupDeviceKey === modelData.key ? theme.highlightedText : theme.text
+                            font.pixelSize: theme.fontSize
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            text: pageRoot.setupModel >= 0 && modelData.kind === page.setupModels[pageRoot.setupModel].kind ? qsTr("Match") : ""
+                            color: pageRoot.setupDeviceKey === modelData.key ? theme.highlightedText : theme.disabledText
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: pageRoot.selectSetupDevice(index)
+                    }
+                }
+            }
+        }
+
         RowLayout {
             width: parent.width
             visible: pageRoot.setupStep === 1
             Text {
                 Layout.fillWidth: true
-                text: pageRoot.setupSwitch2 && pageRoot.setupDevice >= 0 && page.devices[pageRoot.setupDevice].kind === page.setupModels[pageRoot.setupModel].kind ? qsTr("Found: %1").arg(page.devices[pageRoot.setupDevice].text) : qsTr("Choose an input device above, or keep the current mappings.")
+                text: pageRoot.setupSwitch2 && pageRoot.setupModel >= 0 && pageRoot.setupDevice >= 0 && pageRoot.setupDevice < page.devices.length && page.devices[pageRoot.setupDevice].kind === page.setupModels[pageRoot.setupModel].kind ? qsTr("Found: %1").arg(page.devices[pageRoot.setupDevice].text) : qsTr("Choose an input device above, or keep the current mappings.")
                 color: theme.disabledText
                 font.pixelSize: theme.fontSize
                 wrapMode: Text.WordWrap
@@ -520,43 +835,66 @@ SettingsPage {
             }
         }
 
-        RowLayout {
-            width: parent.width
-            visible: pageRoot.setupStep === 1 && pageRoot.setupSwitch2 && page.consoleInput && page.consoleInput.sw2Available
-            spacing: 8
-
-            Text {
-                Layout.fillWidth: true
-                text: page.consoleInput ? page.consoleInput.sw2ScannerBadge : ""
-                color: theme.text
-                font.pixelSize: theme.fontSize
-            }
-
-            SettingsButton {
-                text: page.consoleInput && page.consoleInput.sw2Scanning ? qsTr("Stop Searching") : qsTr("Find Switch 2 Controllers")
-                onClicked: {
-                    const starting = !page.consoleInput.sw2Scanning;
-                    page.consoleInput.toggleSw2Scan();
-                    pageRoot.setupStartedScan = starting;
-                }
-            }
-
-            SettingsButton {
-                text: qsTr("Join / Split Joy-Con 2")
-                onClicked: page.consoleInput.toggleSw2JoinSplit()
-            }
-        }
-
-        Image {
+        Item {
             width: parent.width
             height: 240
             visible: pageRoot.setupStep === 2
-            fillMode: Image.PreserveAspectFit
-            sourceSize.width: Math.max(1, Math.round(width))
-            sourceSize.height: Math.max(1, Math.round(height))
-            source: "image://controllerPreview/" + page.previewRevision
-            cache: false
-            smooth: true
+            readonly property real drawingScale: Math.min(width / 500, height / 330)
+
+            Image {
+                anchors.fill: parent
+                fillMode: Image.PreserveAspectFit
+                sourceSize.width: Math.max(1, Math.round(width))
+                sourceSize.height: Math.max(1, Math.round(height))
+                source: "image://controllerPreview/" + page.previewRevision
+                cache: false
+                smooth: true
+            }
+
+            Timer {
+                id: setupHighlightTimer
+                interval: 220
+                onTriggered: pageRoot.setupHighlightButton = -1
+            }
+
+            Repeater {
+                model: pageRoot.setupStep === 2 ? pageRoot.previewTargets() : []
+                delegate: C.Button {
+                    id: testTarget
+                    required property var modelData
+                    objectName: "setupTestTarget" + modelData.button
+                    x: parent.width / 2 + modelData.x * parent.drawingScale - width / 2
+                    y: parent.height / 2 + modelData.y * parent.drawingScale - height / 2
+                    width: modelData.size * parent.drawingScale
+                    height: width
+                    padding: 0
+                    Accessible.name: modelData.label
+                    onClicked: {
+                        pageRoot.setupHighlightButton = testTarget.modelData.button;
+                        pageRoot.noteSetupTest(testTarget.modelData.label);
+                        setupHighlightTimer.restart();
+                    }
+                    background: Rectangle {
+                        radius: width / 2
+                        color: theme.highlight
+                        opacity: pageRoot.setupHighlightButton === testTarget.modelData.button ? 0.5 : (testTarget.hovered ? 0.25 : 0)
+                        Behavior on opacity {
+                            NumberAnimation { duration: 120 }
+                        }
+                    }
+                    contentItem: Item {}
+                }
+            }
+        }
+
+        Text {
+            width: parent.width
+            visible: pageRoot.setupStep === 2
+            text: pageRoot.setupTestedText.length ? qsTr("Responding: %1 — looks good.").arg(pageRoot.setupTestedText) : pageRoot.setupInputSeen ? qsTr("Controller input detected — looks good.") : qsTr("Waiting for the first input…")
+            color: pageRoot.setupTestedText.length || pageRoot.setupInputSeen ? theme.text : theme.disabledText
+            font.pixelSize: theme.fontSize
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
         }
 
         RowLayout {
@@ -576,6 +914,7 @@ SettingsPage {
                 onClicked: {
                     pageRoot.stopSetupScan();
                     page.finishSetupPreview(false);
+                    pageRoot.resetSetupTest();
                     pageRoot.setupStep = -1;
                 }
             }
@@ -585,9 +924,11 @@ SettingsPage {
                 text: qsTr("Back")
                 onClicked: {
                     pageRoot.stopSetupScan();
+                    pageRoot.resetSetupTest();
                     if (pageRoot.setupStep === 2) {
                         page.finishSetupPreview(false);
                         pageRoot.setupStep = 1;
+                        pageRoot.updateSetupDevice();
                     } else {
                         pageRoot.setupStep = 0;
                     }
@@ -604,17 +945,21 @@ SettingsPage {
                         if (pageRoot.setupSwitch2 && page.consoleInput && !page.consoleInput.sw2Scanning) {
                             page.consoleInput.toggleSw2Scan();
                             pageRoot.setupStartedScan = true;
+                            pageRoot.setupScanState = "searching";
                         }
                     } else if (pageRoot.setupStep === 1) {
                         const selectedDevice = pageRoot.setupDevice;
                         pageRoot.stopSetupScan();
+                        pageRoot.resetSetupTest();
                         pageRoot.setupStep = 2;
                         if (!page.beginSetupPreview(pageRoot.setupType, selectedDevice)) {
                             pageRoot.setupStep = 1;
                             pageRoot.setupDevice = -1;
+                            pageRoot.updateSetupDevice();
                         }
                     } else {
                         page.finishSetupPreview(true);
+                        pageRoot.resetSetupTest();
                         pageRoot.setupStep = -1;
                     }
                 }
@@ -651,6 +996,64 @@ SettingsPage {
                     smooth: true
                 }
 
+                Rectangle {
+                    id: remapBanner
+                    objectName: "remapBanner"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top
+                    anchors.topMargin: 6
+                    z: 2
+                    width: Math.min(parent.width - 16, bannerRow.implicitWidth + 24)
+                    height: 30
+                    radius: 15
+                    color: theme.window
+                    border.width: 1
+                    border.color: theme.highlight
+                    enabled: pageRoot.remapMode
+                    state: pageRoot.remapStateName
+
+                    states: [
+                        State {
+                            name: "active"
+                            PropertyChanges { target: remapBanner; opacity: 1 }
+                        },
+                        State {
+                            name: "inactive"
+                            PropertyChanges { target: remapBanner; opacity: 0 }
+                        }
+                    ]
+
+                    transitions: Transition {
+                        PropertyAnimation { properties: "opacity"; duration: 160 }
+                    }
+
+                    RowLayout {
+                        id: bannerRow
+                        anchors.centerIn: parent
+                        spacing: 8
+
+                        Rectangle {
+                            Layout.preferredWidth: 6
+                            Layout.preferredHeight: 6
+                            radius: 3
+                            color: theme.highlight
+                        }
+
+                        Text {
+                            text: qsTr("Remap mode — pick a button on the controller or in the list")
+                            color: theme.text
+                            font.pixelSize: theme.fontSize
+                            elide: Text.ElideRight
+                        }
+
+                        SettingsButton {
+                            objectName: "finishRemapButton"
+                            text: qsTr("Finish")
+                            onClicked: pageRoot.remapMode = false
+                        }
+                    }
+                }
+
                 Repeater {
                     model: pageRoot.previewTargets()
                     delegate: C.Button {
@@ -675,6 +1078,9 @@ SettingsPage {
                             radius: width / 2
                             color: target.hovered || target.visualFocus || pageRoot.highlightedButton === target.modelData.button ? theme.highlight : "transparent"
                             opacity: target.hovered || target.visualFocus || pageRoot.highlightedButton === target.modelData.button ? 0.45 : 0
+                            Behavior on opacity {
+                                NumberAnimation { duration: 120 }
+                            }
                         }
                         contentItem: Item {}
                     }
@@ -706,7 +1112,7 @@ SettingsPage {
 
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter
-                visible: page.playerIndex >= 0 && page.consoleInput && page.consoleInput.inputAdvanced
+                visible: page.playerIndex >= 0 && page.consoleInput !== null && page.consoleInput.inputAdvanced
                 spacing: 6
 
                 Text {
