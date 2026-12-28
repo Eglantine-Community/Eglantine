@@ -64,6 +64,16 @@ bool ShouldGrabMouse() {
                                                        Qt::CaseInsensitive);
 }
 
+bool HasBoundInput(const Common::ParamPackage& param) {
+    if (!param.Has("engine")) {
+        return false;
+    }
+    if (param.Get("engine", "") == "keyboard" && param.Get("code", 0) == 0) {
+        return false;
+    }
+    return true;
+}
+
 QString GetKeyName(int key_code) {
     switch (key_code) {
     case Qt::Key_Shift:
@@ -212,7 +222,11 @@ QString ConfigureInputPlayer::ButtonToText(const Common::ParamPackage& param) co
     const auto common_button_name = input_subsystem->GetButtonName(param);
 
     if (param.Get("engine", "") == "keyboard") {
-        const QString button_str = GetKeyName(param.Get("code", 0));
+        const int code = param.Get("code", 0);
+        const QString button_str = code == 0 ? QString{} : GetKeyName(code);
+        if (button_str.isEmpty()) {
+            return QObject::tr("[not set]");
+        }
         return QObject::tr("%1%2%3%4").arg(turbo, toggle, inverted, button_str);
     }
 
@@ -1201,7 +1215,7 @@ void ConfigureInputPlayer::UpdateBindingConflicts() {
     std::map<std::string, std::vector<BindingRef>> groups;
     for (int button = 0; button < Settings::NativeButton::NumButtons; ++button) {
         const Common::ParamPackage param = emulated_controller->GetButtonParam(button);
-        if (param.Has("engine")) {
+        if (HasBoundInput(param)) {
             groups[param.Serialize()].push_back({0, button, -1});
         }
     }
@@ -1211,13 +1225,13 @@ void ConfigureInputPlayer::UpdateBindingConflicts() {
             for (int dir = 0; dir < ANALOG_SUB_BUTTONS_NUM; ++dir) {
                 const Common::ParamPackage param{
                     stick.Get(analog_sub_buttons[dir], "")};
-                if (param.Has("engine")) {
+                if (HasBoundInput(param)) {
                     groups[param.Serialize()].push_back({1, analog, dir});
                 }
             }
         }
         const Common::ParamPackage modifier{stick.Get("modifier", "")};
-        if (modifier.Has("engine")) {
+        if (HasBoundInput(modifier)) {
             groups[modifier.Serialize()].push_back({2, analog, -1});
         }
     }
