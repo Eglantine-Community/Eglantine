@@ -65,7 +65,7 @@ bool ShouldGrabMouse() {
 }
 
 QString NativeButtonLabel(int index) {
-    using Settings::NativeButton;
+    namespace NativeButton = Settings::NativeButton;
     switch (index) {
     case NativeButton::A:
         return QObject::tr("A");
@@ -1577,7 +1577,7 @@ void ConfigureInputPlayer::SetPollingResult(const Common::ParamPackage& params, 
                 } else if (pending_kind_ == PendingKind::AnalogButton) {
                     const auto stick = emulated_controller->GetStickParam(pending_primary_);
                     previous = Common::ParamPackage{
-                        stick.Get(analog_sub_buttons[pending_secondary], "")};
+                        stick.Get(analog_sub_buttons[pending_secondary_], "")};
                 } else if (pending_kind_ == PendingKind::AnalogModifier) {
                     const auto stick = emulated_controller->GetStickParam(pending_primary_);
                     previous = Common::ParamPackage{stick.Get("modifier", "")};
@@ -2297,7 +2297,7 @@ QString ConfigureInputPlayer::PendingBindingLabel() const {
     case PendingKind::AnalogButton:
         return tr("Stick %1 %2")
             .arg(QString::number(pending_primary_ + 1),
-                 QLatin1String(analog_sub_buttons[pending_secondary].c_str()));
+                 QLatin1String(analog_sub_buttons[pending_secondary_].c_str()));
     case PendingKind::AnalogModifier:
         return tr("Stick %1 Modifier").arg(QString::number(pending_primary_ + 1));
     case PendingKind::Motion:
