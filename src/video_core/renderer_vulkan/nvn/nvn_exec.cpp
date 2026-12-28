@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
 #include "common/assert.h"
@@ -5258,7 +5259,7 @@ struct OverlapCopyPlan {
     bool covers_whole_destination{false};
     VkImageAspectFlags src_aspect{};
     VkImageAspectFlags dst_aspect{};
-    std::vector<VkImageCopy> image_copies;
+    boost::container::small_vector<VkImageCopy, 16> image_copies;
     struct BufferLevel {
         VkBufferImageCopy src_region;
         VkBufferImageCopy dst_region;
