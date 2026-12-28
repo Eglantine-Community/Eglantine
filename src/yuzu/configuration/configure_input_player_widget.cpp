@@ -224,6 +224,10 @@ void PlayerControlPreview::UpdateInput() {
 }
 
 QImage PlayerControlPreview::RenderImage(const QSize& size) {
+    return RenderImage(size, controller_type);
+}
+
+QImage PlayerControlPreview::RenderImage(const QSize& size, Core::HID::NpadStyleIndex type) {
     QImage image(size.expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter p(&image);
@@ -235,7 +239,7 @@ QImage PlayerControlPreview::RenderImage(const QSize& size) {
     p.scale(scale, scale);
     const QPointF center{};
 
-    switch (controller_type) {
+    switch (type) {
     case Core::HID::NpadStyleIndex::Handheld:
         DrawHandheldController(p, center);
         break;
@@ -274,11 +278,26 @@ QImage PlayerPreviewImageProvider::requestImage(const QString& id, QSize* size,
     if (size != nullptr) {
         *size = render_size;
     }
-    Q_UNUSED(id);
     if (preview == nullptr) {
         QImage image(render_size, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
         return image;
+    }
+    if (id.startsWith(QLatin1String("layout/"))) {
+        const QString layout = id.mid(7);
+        auto type = Core::HID::NpadStyleIndex::Fullkey;
+        if (layout == QLatin1String("handheld")) {
+            type = Core::HID::NpadStyleIndex::Handheld;
+        } else if (layout == QLatin1String("dual")) {
+            type = Core::HID::NpadStyleIndex::JoyconDual;
+        } else if (layout == QLatin1String("left")) {
+            type = Core::HID::NpadStyleIndex::JoyconLeft;
+        } else if (layout == QLatin1String("right")) {
+            type = Core::HID::NpadStyleIndex::JoyconRight;
+        } else if (layout == QLatin1String("gamecube")) {
+            type = Core::HID::NpadStyleIndex::GameCube;
+        }
+        return preview->RenderImage(render_size, type);
     }
     return preview->RenderImage(render_size);
 }

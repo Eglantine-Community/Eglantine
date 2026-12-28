@@ -13,6 +13,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QWidget>
+#include <QPointer>
 
 #include "common/param_package.h"
 #include "common/settings.h"
@@ -46,10 +47,12 @@ class ConfigureInputPlayer : public ConfigurationShared::QmlTab {
     Q_OBJECT
 
     Q_PROPERTY(QObject* consoleInput READ consoleInput CONSTANT)
+    Q_PROPERTY(int playerIndex READ playerIndex CONSTANT)
     Q_PROPERTY(QString playerName READ playerName NOTIFY playerNameChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
     Q_PROPERTY(bool connectedCheckable READ connectedCheckable CONSTANT)
     Q_PROPERTY(QVariantList controllerTypes READ controllerTypes NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantList setupModels READ setupModels NOTIFY selectionChanged)
     Q_PROPERTY(int controllerTypeIndex READ controllerTypeIndex NOTIFY selectionChanged)
     Q_PROPERTY(QVariantList devices READ devices NOTIFY selectionChanged)
     Q_PROPERTY(int deviceIndex READ deviceIndex NOTIFY selectionChanged)
@@ -72,6 +75,7 @@ class ConfigureInputPlayer : public ConfigurationShared::QmlTab {
     Q_PROPERTY(bool showMotionLeft READ showMotionLeft NOTIFY layoutChanged)
     Q_PROPERTY(bool showMotionRight READ showMotionRight NOTIFY layoutChanged)
     Q_PROPERTY(bool showMousePanning READ showMousePanning NOTIFY layoutChanged)
+    Q_PROPERTY(QString previewLayout READ previewLayout NOTIFY layoutChanged)
     Q_PROPERTY(int previewRevision READ previewRevision NOTIFY previewChanged)
 
 public:
@@ -91,9 +95,12 @@ public:
     void UpdateInputProfiles();
 
     [[nodiscard]] QObject* consoleInput() const {
-        return console_input_;
+        return console_input_.data();
     }
     [[nodiscard]] QString playerName() const;
+    [[nodiscard]] int playerIndex() const {
+        return player_index < 8 ? static_cast<int>(player_index) : -1;
+    }
     [[nodiscard]] bool connected() const {
         return connected_;
     }
@@ -101,6 +108,7 @@ public:
         return !debug && player_index != 9;
     }
     [[nodiscard]] QVariantList controllerTypes() const;
+    [[nodiscard]] QVariantList setupModels() const;
     [[nodiscard]] int controllerTypeIndex() const {
         return controller_type_index_;
     }
@@ -163,10 +171,14 @@ public:
     [[nodiscard]] bool showMousePanning() const {
         return show_mouse_panning_;
     }
+    [[nodiscard]] QString previewLayout() const;
     [[nodiscard]] int previewRevision() const {
         return preview_revision_;
     }
 
+    Q_INVOKABLE QString previewLayoutFor(int index) const;
+    Q_INVOKABLE bool beginSetupPreview(int type_index, int device_index);
+    Q_INVOKABLE void finishSetupPreview(bool accept);
     Q_INVOKABLE void setConnected(bool connected);
     Q_INVOKABLE void ConnectPlayer(bool connected);
     Q_INVOKABLE void setControllerType(int index);
@@ -242,7 +254,25 @@ private:
     void keyPressEvent(QKeyEvent* event) override;
     bool eventFilter(QObject* object, QEvent* event) override;
 
-    QObject* console_input_{};
+    struct SetupControllerSnapshot {
+        Core::HID::EmulatedController* controller{};
+        Core::HID::NpadStyleIndex type{};
+        bool connected{};
+        std::array<Common::ParamPackage, Settings::NativeButton::NumButtons> buttons;
+        std::array<Common::ParamPackage, Settings::NativeAnalog::NumAnalogs> sticks;
+        std::array<Common::ParamPackage, Settings::NativeMotion::NumMotions> motions;
+    };
+
+    struct SetupSnapshot {
+        std::vector<SetupControllerSnapshot> controllers;
+        Core::HID::EmulatedController* active_controller{};
+        int type_index{};
+        int device_index{};
+        bool console_docked{};
+    };
+
+    std::optional<SetupSnapshot> setup_snapshot_;
+    QPointer<QObject> console_input_;
     std::size_t player_index;
     bool debug;
     bool is_powered_on;

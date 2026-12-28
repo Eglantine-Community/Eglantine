@@ -105,7 +105,6 @@ public:
     std::string GetCalibrationStatus() const;
     void ReloadLiveSettings();
 
-private:
     enum class PadType : std::size_t {
         None = 0,
         Left = 1,
@@ -116,6 +115,7 @@ private:
         Dual = 6,
     };
 
+private:
     struct SlotBinding {
         bool occupied{false};
         std::uint32_t bridge_slot{0};

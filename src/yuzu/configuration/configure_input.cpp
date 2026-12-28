@@ -77,6 +77,8 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
     const bool is_powered_on = system.IsPoweredOn();
     auto& hid_core = system.HIDCore();
 
+    advanced = new ConfigureInputAdvanced(hid_core, this);
+
     player_controllers = {
         new ConfigureInputPlayer(this, 0, this, input_subsystem, profiles.get(), hid_core,
                                  is_powered_on),
@@ -111,28 +113,36 @@ void ConfigureInput::Initialize(InputCommon::InputSubsystem* input_subsystem_,
     connect(player_controllers[0], &ConfigureInputPlayer::HandheldStateChanged, this,
             [this](bool is_handheld) { UpdateDockedState(is_handheld); });
 
-    advanced = new ConfigureInputAdvanced(hid_core, this);
-    connect(advanced, &ConfigureInputAdvanced::CallDebugControllerDialog,
+    connect(advanced.data(), &ConfigureInputAdvanced::CallDebugControllerDialog,
             [this, is_powered_on] {
                 CallConfigureDialog<ConfigureDebugController>(*this, input_subsystem,
                                                               profiles.get(), system.HIDCore(),
                                                               is_powered_on);
             });
-    connect(advanced, &ConfigureInputAdvanced::CallTouchscreenConfigDialog,
+    connect(advanced.data(), &ConfigureInputAdvanced::CallTouchscreenConfigDialog,
             [this] { CallConfigureDialog<ConfigureTouchscreenAdvanced>(*this); });
-    connect(advanced, &ConfigureInputAdvanced::CallMotionTouchConfigDialog, [this] {
+    connect(advanced.data(), &ConfigureInputAdvanced::CallMotionTouchConfigDialog, [this] {
         CallConfigureDialog<ConfigureMotionTouch>(*this, input_subsystem);
     });
-    connect(advanced, &ConfigureInputAdvanced::CallRingControllerDialog, [this] {
+    connect(advanced.data(), &ConfigureInputAdvanced::CallRingControllerDialog, [this] {
         CallConfigureDialog<ConfigureRingController>(*this, input_subsystem, system.HIDCore());
     });
-    connect(advanced, &ConfigureInputAdvanced::CallCameraDialog, [this] {
+    connect(advanced.data(), &ConfigureInputAdvanced::CallCameraDialog, [this] {
         CallConfigureDialog<ConfigureCamera>(*this, input_subsystem);
     });
-    connect(advanced, &ConfigureInputAdvanced::CallSwitch2ConfigDialog,
+    connect(advanced.data(), &ConfigureInputAdvanced::CallSwitch2ConfigDialog,
             [this] { openSwitch2ConfigDialog(); });
 
     LoadConfiguration();
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    sw2_status_timer_ = new QTimer(this);
+    connect(sw2_status_timer_, &QTimer::timeout, this, &ConfigureInput::RefreshSwitch2QuickStatus);
+    sw2_status_timer_->start(500);
+#endif
+}
+
+QObject* ConfigureInput::inputAdvanced() const {
+    return advanced.data();
 }
 
 bool ConfigureInput::sw2Available() const {
@@ -346,7 +356,7 @@ QList<QWidget*> ConfigureInput::GetSubTabs() const {
     for (auto* player : player_controllers) {
         tabs.push_back(player);
     }
-    tabs.push_back(static_cast<QWidget*>(advanced));
+    tabs.push_back(static_cast<QWidget*>(advanced.data()));
     return tabs;
 }
 
@@ -419,6 +429,20 @@ void ConfigureInput::ApplySwitch2QuickControls() {
 void ConfigureInput::RefreshSwitch2QuickStatus() {
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     const auto infos = InputCommon::GetSwitch2DeviceInfos();
+    QStringList device_ids;
+    for (const auto& device : infos) {
+        device_ids.push_back(QStringLiteral("%1:%2:%3:%4:%5")
+                                 .arg(device.slot)
+                                 .arg(static_cast<qulonglong>(device.port))
+                                 .arg(device.kind)
+                                 .arg(device.transport)
+                                 .arg(QString::fromStdString(device.name)));
+    }
+    device_ids.sort();
+    if (device_ids != sw2_device_ids_) {
+        sw2_device_ids_ = std::move(device_ids);
+        UpdateAllInputDevices();
+    }
     QString status;
     if (infos.empty()) {
         status = tr("No Switch 2 controllers connected");

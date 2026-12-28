@@ -104,6 +104,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     web_tab->SetWebServiceConfigEnabled(enable_web_config);
     hotkeys_tab->Populate(registry);
 
+    input_tab->setHotkeys(hotkeys_tab.get());
     input_tab->Initialize(input_subsystem);
 
     general_tab->SetResetCallback([&] { this->close(); });

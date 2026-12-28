@@ -21,6 +21,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QStringList>
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
@@ -34,6 +35,9 @@
 #include "input_common/drivers/keyboard.h"
 #include "input_common/drivers/mouse.h"
 #include "input_common/main.h"
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+#include "input_common/drivers/switch2_native.h"
+#endif
 #include "qt_common/config/qt_config.h"
 #include "yuzu/bootmanager.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
@@ -413,6 +417,7 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
 }
 
 ConfigureInputPlayer::~ConfigureInputPlayer() {
+    finishSetupPreview(false);
     if (player_index == 0) {
         auto* emulated_controller_p1 =
             hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
@@ -432,6 +437,28 @@ QString ConfigureInputPlayer::playerName() const {
     return tr("Player %1").arg(player_index + 1);
 }
 
+QString ConfigureInputPlayer::previewLayout() const {
+    return previewLayoutFor(controller_type_index_);
+}
+
+QString ConfigureInputPlayer::previewLayoutFor(int index) const {
+    const auto type = debug ? Core::HID::NpadStyleIndex::Fullkey : GetControllerTypeFromIndex(index);
+    switch (type) {
+    case Core::HID::NpadStyleIndex::Handheld:
+        return QStringLiteral("handheld");
+    case Core::HID::NpadStyleIndex::JoyconDual:
+        return QStringLiteral("dual");
+    case Core::HID::NpadStyleIndex::JoyconLeft:
+        return QStringLiteral("left");
+    case Core::HID::NpadStyleIndex::JoyconRight:
+        return QStringLiteral("right");
+    case Core::HID::NpadStyleIndex::GameCube:
+        return QStringLiteral("gamecube");
+    default:
+        return QStringLiteral("pro");
+    }
+}
+
 QVariantList ConfigureInputPlayer::controllerTypes() const {
     std::vector<QString> names;
     names.reserve(index_controller_type_pairs.size());
@@ -441,13 +468,86 @@ QVariantList ConfigureInputPlayer::controllerTypes() const {
     return BuildOptionList(names);
 }
 
-QVariantList ConfigureInputPlayer::devices() const {
-    std::vector<QString> names;
-    names.reserve(input_devices.size());
-    for (const auto& device : input_devices) {
-        names.push_back(QString::fromStdString(device.Get("display", "Unknown")));
+QVariantList ConfigureInputPlayer::setupModels() const {
+    QVariantList models;
+    const auto append_model = [this, &models](Core::HID::NpadStyleIndex type,
+                                              const QString& name, const QString& family,
+                                              const QString& kind) {
+        const int index = GetIndexFromControllerType(type);
+        if (index < 0) {
+            return;
+        }
+        QVariantMap item;
+        item.insert(QStringLiteral("text"), name);
+        item.insert(QStringLiteral("typeIndex"), index);
+        item.insert(QStringLiteral("family"), family);
+        item.insert(QStringLiteral("kind"), kind);
+        item.insert(QStringLiteral("layout"), previewLayoutFor(index));
+        models.push_back(item);
+    };
+
+    if (console_input_ && console_input_->property("sw2Available").toBool()) {
+        using Core::HID::NpadStyleIndex;
+        append_model(NpadStyleIndex::Fullkey, tr("Pro Controller 2"), QStringLiteral("switch2"),
+                     QStringLiteral("pro2"));
+        append_model(NpadStyleIndex::JoyconDual, tr("Joy-Con 2 (Pair)"), QStringLiteral("switch2"),
+                     QStringLiteral("dual"));
+        append_model(NpadStyleIndex::JoyconLeft, tr("Joy-Con 2 (L)"), QStringLiteral("switch2"),
+                     QStringLiteral("left"));
+        append_model(NpadStyleIndex::JoyconRight, tr("Joy-Con 2 (R)"), QStringLiteral("switch2"),
+                     QStringLiteral("right"));
+        append_model(NpadStyleIndex::GameCube, tr("GameCube Controller (Switch 2)"),
+                     QStringLiteral("switch2"), QStringLiteral("gamecube"));
     }
-    return BuildOptionList(names);
+    for (const auto& entry : index_controller_type_pairs) {
+        append_model(entry.second, ControllerTypeName(entry.second), QStringLiteral("classic"),
+                     QString{});
+    }
+    return models;
+}
+
+QVariantList ConfigureInputPlayer::devices() const {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(input_devices.size()));
+    for (const auto& device : input_devices) {
+        QVariantMap item;
+        const QString display = QString::fromStdString(device.Get("display", "Unknown"));
+        item.insert(QStringLiteral("text"), display);
+        QStringList identity;
+        for (const auto* key : {"engine", "guid", "guid2", "port", "pad", "display"}) {
+            identity.push_back(QString::fromStdString(device.Get(key, "")));
+        }
+        item.insert(QStringLiteral("key"), identity.join(QChar{0x1f}));
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+        if (device.Get("engine", "") == "switch2_native") {
+            using PadType = InputCommon::Switch2Native::PadType;
+            const auto type = static_cast<PadType>(device.Get("pad", 0));
+            QString kind;
+            switch (type) {
+            case PadType::Pro2:
+                kind = QStringLiteral("pro2");
+                break;
+            case PadType::Left:
+                kind = QStringLiteral("left");
+                break;
+            case PadType::Right:
+                kind = QStringLiteral("right");
+                break;
+            case PadType::Dual:
+                kind = QStringLiteral("dual");
+                break;
+            case PadType::GameCube:
+                kind = QStringLiteral("gamecube");
+                break;
+            default:
+                break;
+            }
+            item.insert(QStringLiteral("kind"), kind);
+        }
+#endif
+        list.push_back(item);
+    }
+    return list;
 }
 
 QVariantList ConfigureInputPlayer::profileOptions() const {
@@ -461,6 +561,7 @@ QVariantList ConfigureInputPlayer::profileOptions() const {
 }
 
 void ConfigureInputPlayer::ApplyConfiguration() {
+    finishSetupPreview(false);
     if (player_index == 0) {
         auto* emulated_controller_p1 =
             hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
@@ -551,13 +652,14 @@ void ConfigureInputPlayer::setControllerType(int index) {
             if (type == Core::HID::NpadStyleIndex::Handheld) {
                 emulated_controller_p1->Disconnect();
                 emulated_controller_handheld->Connect(true);
-                emulated_controller = emulated_controller_handheld;
             } else {
                 emulated_controller_handheld->Disconnect();
                 emulated_controller_p1->Connect(true);
-                emulated_controller = emulated_controller_p1;
             }
         }
+        emulated_controller = type == Core::HID::NpadStyleIndex::Handheld
+                                  ? emulated_controller_handheld
+                                  : emulated_controller_p1;
         if (preview_ != nullptr) {
             preview_->SetController(emulated_controller);
         }
@@ -567,6 +669,96 @@ void ConfigureInputPlayer::setControllerType(int index) {
     emulated_controller->SetNpadStyleIndex(type);
     emit selectionChanged();
     emit bindingsChanged();
+}
+
+bool ConfigureInputPlayer::beginSetupPreview(int type_index, int device_index) {
+    if (setup_snapshot_ || type_index < 0 ||
+        static_cast<std::size_t>(type_index) >= index_controller_type_pairs.size() ||
+        device_index < -1 ||
+        (device_index >= 0 && static_cast<std::size_t>(device_index) >= input_devices.size())) {
+        return false;
+    }
+
+    SetupSnapshot snapshot;
+    snapshot.active_controller = emulated_controller;
+    snapshot.type_index = controller_type_index_;
+    snapshot.device_index = device_index_;
+    snapshot.console_docked = console_input_ ? console_input_->property("consoleDocked").toBool() : false;
+
+    const auto save_controller = [&snapshot](Core::HID::EmulatedController* controller) {
+        SetupControllerSnapshot state;
+        state.controller = controller;
+        state.type = controller->GetNpadStyleIndex(true);
+        state.connected = controller->IsConnected(true);
+        for (std::size_t i = 0; i < state.buttons.size(); ++i) {
+            state.buttons[i] = controller->GetButtonParam(i);
+        }
+        for (std::size_t i = 0; i < state.sticks.size(); ++i) {
+            state.sticks[i] = controller->GetStickParam(i);
+        }
+        for (std::size_t i = 0; i < state.motions.size(); ++i) {
+            state.motions[i] = controller->GetMotionParam(i);
+        }
+        snapshot.controllers.push_back(std::move(state));
+    };
+
+    if (player_index == 0) {
+        save_controller(hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1));
+        save_controller(hid_core.GetEmulatedController(Core::HID::NpadIdType::Handheld));
+    } else {
+        save_controller(emulated_controller);
+    }
+    setup_snapshot_ = std::move(snapshot);
+    setControllerType(type_index);
+    if (device_index >= 0) {
+        activateDevice(device_index);
+    }
+    return true;
+}
+
+void ConfigureInputPlayer::finishSetupPreview(bool accept) {
+    if (!setup_snapshot_) {
+        return;
+    }
+    SetupSnapshot snapshot = std::move(*setup_snapshot_);
+    setup_snapshot_.reset();
+    if (accept) {
+        if (connectedCheckable()) {
+            setConnected(true);
+        }
+        return;
+    }
+
+    setControllerType(snapshot.type_index);
+    for (const auto& state : snapshot.controllers) {
+        state.controller->SetNpadStyleIndex(state.type);
+        for (std::size_t i = 0; i < state.buttons.size(); ++i) {
+            state.controller->SetButtonParam(i, state.buttons[i]);
+        }
+        for (std::size_t i = 0; i < state.sticks.size(); ++i) {
+            state.controller->SetStickParam(i, state.sticks[i]);
+        }
+        for (std::size_t i = 0; i < state.motions.size(); ++i) {
+            state.controller->SetMotionParam(i, state.motions[i]);
+        }
+        if (state.connected) {
+            state.controller->Connect(true);
+        } else {
+            state.controller->Disconnect();
+        }
+    }
+    emulated_controller = snapshot.active_controller;
+    if (preview_ != nullptr) {
+        preview_->SetController(emulated_controller);
+    }
+    device_index_ = snapshot.device_index;
+    UpdateInputDeviceCombobox();
+    UpdateLayoutFlags();
+    UpdateUI();
+    if (console_input_) {
+        console_input_->setProperty("consoleDocked", snapshot.console_docked);
+    }
+    emit selectionChanged();
 }
 
 void ConfigureInputPlayer::activateDevice(int index) {
@@ -815,7 +1007,10 @@ void ConfigureInputPlayer::UpdateLayoutFlags() {
     visible[Minus] = layout != Core::HID::NpadStyleIndex::JoyconRight &&
                      layout != Core::HID::NpadStyleIndex::GameCube;
     visible[Home] = layout != Core::HID::NpadStyleIndex::JoyconLeft;
-    visible[Screenshot] = false;
+    visible[Screenshot] = layout == Core::HID::NpadStyleIndex::Fullkey ||
+                          layout == Core::HID::NpadStyleIndex::JoyconDual ||
+                          layout == Core::HID::NpadStyleIndex::JoyconLeft ||
+                          layout == Core::HID::NpadStyleIndex::Handheld;
     button_visible_ = visible;
 
     QVariantList enabled;

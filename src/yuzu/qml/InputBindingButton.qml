@@ -6,6 +6,8 @@ import QtQuick
 Column {
     id: root
 
+    property bool readOnly: false
+    readonly property bool hovered: bindingHover.hovered
     property string label: ""
     property string text: ""
     property bool sliderVisible: false
@@ -16,6 +18,10 @@ Column {
     signal sliderMoved(int value)
 
     spacing: 2
+
+    HoverHandler {
+        id: bindingHover
+    }
 
     Text {
         id: labelText
@@ -32,6 +38,7 @@ Column {
         id: button
 
         width: parent.width
+        enabled: !root.readOnly
         text: root.text
         onClicked: root.clicked()
 
@@ -47,6 +54,7 @@ Column {
 
     SettingsSlider {
         visible: root.sliderVisible
+        enabled: !root.readOnly
         width: parent.width
         from: 0
         to: 100

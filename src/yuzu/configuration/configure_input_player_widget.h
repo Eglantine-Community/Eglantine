@@ -44,6 +44,7 @@ public:
     void UpdateInput();
 
     [[nodiscard]] QImage RenderImage(const QSize& size);
+    [[nodiscard]] QImage RenderImage(const QSize& size, Core::HID::NpadStyleIndex type);
 
 signals:
     void frameUpdated();

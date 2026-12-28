@@ -27,3 +27,4 @@ strengthen it.
 | Fix detected errors and warnings yourself instead of leaving them to the user | `tools/agent-guard.py` keeps a Claude Code session working until they are gone ([Agent guard](../developer/agent-guard.mdx)); `hooks/pre-push` blocks errors for everyone |
 | Do not ask for a relaunch when a live switch can test it | `AGENTS.md` |
 | Work on a branch in the existing checkout; never create another folder (worktree or clone) | `tools/checkout-guard.py`: `hooks/post-checkout` fails `git worktree add` for everyone with the tracked hooks; the Claude Code hook in [Development](../Development.mdx#extra-checkouts) blocks it beforehand |
+| Port the whole requested prototype workflow, not only one feature | Compare each prototype view and interaction with the implementation before declaring the port complete; this requires editorial judgment |

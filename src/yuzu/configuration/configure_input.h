@@ -13,7 +13,9 @@
 #include <memory>
 
 #include <QList>
+#include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QWidget>
 
@@ -36,6 +38,8 @@ void OnDockedModeChanged(bool last_state, bool new_state, Core::System& system);
 class ConfigureInput : public QWidget {
     Q_OBJECT
 
+    Q_PROPERTY(QObject* hotkeys READ hotkeys CONSTANT)
+    Q_PROPERTY(QObject* inputAdvanced READ inputAdvanced CONSTANT)
     Q_PROPERTY(bool consoleDocked READ consoleDocked WRITE setConsoleDocked NOTIFY consoleSettingsChanged)
     Q_PROPERTY(bool consoleModeLocked READ consoleModeLocked NOTIFY consoleSettingsChanged)
     Q_PROPERTY(bool vibrationEnabled READ vibrationEnabled WRITE setVibrationEnabled NOTIFY consoleSettingsChanged)
@@ -62,6 +66,14 @@ public:
     void ApplyConfiguration();
 
     QList<QWidget*> GetSubTabs() const;
+
+    void setHotkeys(QObject* hotkeys) {
+        hotkeys_ = hotkeys;
+    }
+    [[nodiscard]] QObject* hotkeys() const {
+        return hotkeys_;
+    }
+    [[nodiscard]] QObject* inputAdvanced() const;
 
     [[nodiscard]] bool consoleDocked() const {
         return console_docked_;
@@ -150,7 +162,8 @@ private:
     std::unique_ptr<InputProfiles> profiles;
 
     std::array<ConfigureInputPlayer*, 8> player_controllers{};
-    ConfigureInputAdvanced* advanced = nullptr;
+    QPointer<ConfigureInputAdvanced> advanced;
+    QObject* hotkeys_ = nullptr;
     InputCommon::InputSubsystem* input_subsystem = nullptr;
 
     std::size_t max_players = 8;
@@ -172,6 +185,7 @@ private:
     int sw2_c_action_ = 0;
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
     QTimer* sw2_status_timer_ = nullptr;
+    QStringList sw2_device_ids_;
 #endif
 
     Core::System& system;
