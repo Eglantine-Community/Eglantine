@@ -227,6 +227,7 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
     const std::size_t channels = GetDeviceChannels();
     output_buffer = output_buffer.first(num_frames * channels);
     std::size_t guest_frames_elapsed{};
+    device_buffers = static_cast<u32>((num_frames + TargetSampleCount - 1) / TargetSampleCount);
 
     const bool shutting_down = system.IsShuttingDown();
     if (IsPaused() || system.IsPaused() || shutting_down) {
@@ -345,15 +346,13 @@ u64 SinkStream::GetExpectedPlayedSampleCount() {
 void SinkStream::WaitFreeSpace(std::stop_token stop_token) {
     std::unique_lock lk{release_mutex};
 
-    auto can_continue = [this]() {
-        return paused || queued_buffers < max_queue_size;
-    };
-
-    release_cv.wait_for(lk, std::chrono::milliseconds(7), can_continue);
-
-    if (queued_buffers > max_queue_size + 3) {
-        release_cv.wait(lk, stop_token, can_continue);
-    }
+    release_cv.wait(lk, stop_token, [this] {
+        return paused || queued_buffers < (std::max)(max_queue_size, device_buffers + SpareBuffers);
+    });
+    release_cv.wait_until(lk, stop_token, last_list_time + LeastListInterval, [this] {
+        return paused || queued_buffers < (std::max)(FewQueuedBuffers, device_buffers.load());
+    });
+    last_list_time = std::chrono::steady_clock::now();
 }
 
 void SinkStream::SignalPause() {

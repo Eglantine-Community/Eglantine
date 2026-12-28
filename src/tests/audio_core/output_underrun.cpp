@@ -15,6 +15,10 @@
 #include "audio_core/sink/sink_stream.h"
 #include "core/core.h"
 
+#ifdef _WIN32
+#include "common/windows/timer_resolution.h"
+#endif
+
 namespace {
 
 using AudioCore::TargetSampleCount;
@@ -139,7 +143,7 @@ TEST_CASE("An oversized output buffer preserves the next buffer's channels and t
 TEST_CASE("Audio output delay stays short after the device stalls", "[audio_core]") {
     using namespace std::chrono_literals;
     constexpr u32 RingSize = 4;
-    constexpr u32 MostQueued = RingSize + 4;
+    constexpr u32 MostQueued = RingSize + 1;
     Core::System system;
     auto stream = std::make_unique<TestOutputStream>(system);
     stream->SetRingSize(RingSize);
@@ -168,6 +172,50 @@ TEST_CASE("Audio output delay stays short after the device stalls", "[audio_core
     }
     CHECK(most <= MostQueued);
     CHECK(least <= RingSize);
+}
+
+TEST_CASE("Audio lists keep their distance when the device takes many samples at once",
+          "[audio_core]") {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+#ifdef _WIN32
+    Common::Windows::SetCurrentTimerResolutionToMaximum();
+#endif
+    constexpr u32 DeviceFrames = 1024;
+    constexpr u32 Callbacks = 40;
+    Core::System system;
+    auto stream = std::make_unique<TestOutputStream>(system);
+    stream->SetRingSize(4);
+    std::vector<Clock::time_point> lists;
+    std::array<s16, DeviceFrames * 2> output{};
+    u32 least = 1000;
+    {
+        std::jthread renderer([&](std::stop_token stop) {
+            std::array<s16, TargetSampleCount * 2> samples{};
+            while (!stop.stop_requested()) {
+                stream->WaitFreeSpace(stop);
+                lists.push_back(Clock::now());
+                SinkBuffer buffer{.frames = TargetSampleCount};
+                stream->AppendBuffer(buffer, samples);
+            }
+        });
+        const auto start = Clock::now();
+        for (u32 callback = 0; callback < Callbacks; ++callback) {
+            std::this_thread::sleep_until(start + callback * 21333us);
+            if (callback > 4) {
+                least = (std::min)(least, stream->GetQueueSize());
+            }
+            stream->ProcessAudioOutAndRender(output, DeviceFrames);
+        }
+    }
+    CHECK(least >= 5);
+
+    u32 close = 0;
+    for (std::size_t i = 30; i < lists.size(); ++i) {
+        close += lists[i] - lists[i - 1] < 4ms;
+    }
+    REQUIRE(lists.size() > 100);
+    CHECK(close * 8 < lists.size());
 }
 
 TEST_CASE("Sound onset reports only the first sound after a real silence", "[audio_core]") {
