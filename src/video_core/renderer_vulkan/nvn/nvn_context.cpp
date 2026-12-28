@@ -1850,8 +1850,93 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
     }
 }
 
+namespace {
+
+class ReadbackLanding {
+public:
+    template <typename Write>
+    void Land(const InFlight& flight, const InFlight::Readback& readback, u64 rel, u64 size,
+              Write&& write) {
+        if (newer.empty()) {
+            write(rel, size);
+            return;
+        }
+        const u64 begin = readback.pool_offset + rel;
+        parts.assign(1, {begin, begin + size});
+        for (const Range& range : newer) {
+            if (range.pool != readback.pool || range.order <= flight.readback_order) {
+                continue;
+            }
+            for (size_t i = parts.size(); i-- > 0;) {
+                const auto [first, last] = parts[i];
+                if (range.begin >= last || first >= range.end) {
+                    continue;
+                }
+                parts.erase(parts.begin() + static_cast<std::ptrdiff_t>(i));
+                if (first < range.begin) {
+                    parts.emplace_back(first, range.begin);
+                }
+                if (range.end < last) {
+                    parts.emplace_back(range.end, last);
+                }
+            }
+        }
+        for (const auto& [first, last] : parts) {
+            write(first - readback.pool_offset, last - first);
+        }
+    }
+
+    void Finish(const InFlight& flight) {
+        const u64 order = flight.readback_order;
+        if (order == 0) {
+            return;
+        }
+        if (order == landed_through + 1) {
+            ++landed_through;
+            while (std::erase(ahead, landed_through + 1) != 0) {
+                ++landed_through;
+            }
+            std::erase_if(newer,
+                          [this](const Range& range) { return range.order <= landed_through; });
+            return;
+        }
+        ahead.push_back(order);
+        for (const InFlight::Readback& readback : flight.readbacks) {
+            const u32 rows = readback.row_bytes > 0 ? readback.row_count : 0;
+            if (rows == 0) {
+                Keep(readback, order, 0, readback.size);
+            }
+            for (u32 row = 0; row < rows; ++row) {
+                const u64 rel = static_cast<u64>(row) * readback.row_stride;
+                Keep(readback, order, rel, (std::min)(readback.row_bytes, readback.size - rel));
+            }
+        }
+    }
+
+private:
+    struct Range {
+        std::shared_ptr<Pool> pool;
+        u64 begin;
+        u64 end;
+        u64 order;
+    };
+
+    void Keep(const InFlight::Readback& readback, u64 order, u64 rel, u64 size) {
+        const u64 begin = readback.pool_offset + rel;
+        newer.push_back({readback.pool, begin, begin + size, order});
+    }
+
+    u64 landed_through{0};
+    std::vector<u64> ahead;
+    std::vector<Range> newer;
+    std::vector<std::pair<u64, u64>> parts;
+};
+
+}
+
 void Context::Impl::CompleteMain() {
     VC::FrameReportClock report_clock;
+    ReadbackLanding readback_landing;
     for (;;) {
         std::shared_ptr<InFlight> flight;
         bool queue_finish_only = false;
@@ -1998,23 +2083,23 @@ void Context::Impl::CompleteMain() {
             VC::GuestMemory* memory = guest.load(std::memory_order_acquire);
             for (const InFlight::Readback& readback : flight->readbacks) {
                 const u8* source = mapped.data() + readback.download_offset;
+                const auto write = [&](u64 rel, u64 size) {
+                    if (readback.pool->host) {
+                        std::memcpy(readback.pool->host + readback.pool_offset + rel, source + rel,
+                                    static_cast<size_t>(size));
+                    } else if (memory) {
+                        memory->Write(readback.pool->address + readback.pool_offset + rel,
+                                      source + rel, static_cast<size_t>(size));
+                    }
+                };
                 if (readback.row_count > 0 && readback.row_bytes > 0) {
                     for (u32 row = 0; row < readback.row_count; ++row) {
                         const u64 rel = static_cast<u64>(row) * readback.row_stride;
                         const u64 len = (std::min)(readback.row_bytes, readback.size - rel);
-                        if (readback.pool->host) {
-                            std::memcpy(readback.pool->host + readback.pool_offset + rel,
-                                        source + rel, static_cast<size_t>(len));
-                        } else if (memory) {
-                            memory->Write(readback.pool->address + readback.pool_offset + rel,
-                                          source + rel, static_cast<size_t>(len));
-                        }
+                        readback_landing.Land(*flight, readback, rel, len, write);
                     }
-                } else if (readback.pool->host) {
-                    std::memcpy(readback.pool->host + readback.pool_offset, source, readback.size);
-                } else if (memory) {
-                    memory->Write(readback.pool->address + readback.pool_offset, source,
-                                  readback.size);
+                } else {
+                    readback_landing.Land(*flight, readback, 0, readback.size, write);
                 }
                 if (mirror_hash_tracked) {
                     std::scoped_lock lock{readback.pool->dirty_mutex};
@@ -2029,6 +2114,7 @@ void Context::Impl::CompleteMain() {
                 }
             }
         }
+        readback_landing.Finish(*flight);
         mark_landing(2);
         if ((flight->counters || flight->gpu_spans) && counters_engine) {
             counters_engine->Complete(flight->counters.get(), flight->gpu_spans.get(),

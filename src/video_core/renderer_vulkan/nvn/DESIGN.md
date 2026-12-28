@@ -440,6 +440,11 @@ The guest memory stays the CPU truth.
   guest flush with `flush_tracked` keeps the trust (the CPU's stores are in the tracker), as for
   the pool mirrors' audit below ("Guest flushes of mirrored pools"). OoT's Castle Town hashed
   ~30,500 unchanged pages (~125 MB, ~10 ms of the replay thread) per present without it.
+- **Completion readbacks land in recording order** (pools without host import). Submissions complete
+  in submission order, but a stream that waited for an event records its last readback after a newer
+  submission recorded its own. `InFlight::readback_order` numbers the recordings; when one lands
+  ahead of an older recording, `ReadbackLanding` (`CompleteMain`) keeps its ranges, and the older
+  recording skips those bytes, so the older value does not replace the newer one in guest memory.
 - **Split-imported pools** (`ImportSplitRuns`: CPU pools whose guest storage is several host
   runs, each imported with `VK_EXT_external_memory_host`) keep a device-local mirror for the
   whole pool, but a buffer range that lies entirely inside one run is bound to that run's

@@ -2140,6 +2140,7 @@ void Recorder::WriteReadbacks() {
     }
     host_barrier_needed = true;
     flight.readbacks = readbacks;
+    flight.readback_order = ++impl.readback_order;
     for (Pool* pool : dirty_pool_set) {
         flight.dirty_pools.push_back(impl.pools.at(pool->serial));
     }

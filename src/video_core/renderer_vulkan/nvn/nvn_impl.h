@@ -551,6 +551,7 @@ struct InFlight {
     std::vector<vk::Buffer> staging;
     vk::Buffer download;
     std::vector<Readback> readbacks;
+    u64 readback_order{};
     std::vector<std::shared_ptr<Pool>> dirty_pools;
     std::vector<VkCommandBuffer> command_buffers;
     std::vector<std::shared_ptr<void>> keepalive;
@@ -1212,6 +1213,7 @@ struct Context::Impl {
     VideoCommon::RawCoverageReport raw_coverage_report{"hle"};
     VideoCommon::RawCoverageRing raw_coverage_window;
     u64 mirror_raw_write_epoch{0};
+    u64 readback_order{0};
     std::chrono::steady_clock::time_point raw_miss_next_swap{
         std::chrono::steady_clock::time_point::min()};
     u64 raw_mirror_promoted_pools{0};

@@ -1479,6 +1479,74 @@ TEST_CASE("NVN storage VRAM: a written range of a refused pool goes through a co
     }
 }
 
+namespace {
+
+void SubmitOn(ShadowRig& rig, u32 queue, u64 seq, std::vector<u64> list) {
+    PushEnd(list);
+    VC::Submission submission =
+        MakeSubmission(seq, std::move(list), {PROGRAM, PROGRAM_2, PROGRAM_COPY, 1});
+    submission.queue = queue;
+    rig.context.Submit(std::move(submission));
+}
+
+void SignalEventAt(std::vector<u64>& list, u64 address, u32 value) {
+    Push(list, VC::Op::SignalEvent,
+         VC::SignalEventPayload{.event_serial = 0, .event_address = address,
+                                .mode = VC::EVENT_SIGNAL_WRITE, .value = value});
+}
+
+void WaitEventAt(std::vector<u64>& list, u64 address, u32 value) {
+    Push(list, VC::Op::WaitEvent,
+         VC::WaitEventPayload{.event_address = address, .mode = VC::EVENT_WAIT_EQUAL,
+                              .value = value});
+}
+
+}
+
+TEST_CASE("NVN storage shadow: two queues that write one range in turn see each other's results",
+          "[nvn][compute]") {
+    const bool imported = GENERATE(false, true);
+    INFO("imported " << imported);
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = imported});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 EVENT = POOL_VA + 0x8000;
+    constexpr u64 EVENT_BACK = POOL_VA + 0x8010;
+    constexpr u64 COPY = POOL_VA + 0x4000;
+    for (const u32 pool_mirror : {0u, 1u}) {
+        INFO("pool mirror mode " << pool_mirror);
+        ShadowRig rig(*vulkan, pool_mirror);
+        std::vector<u64> first;
+        Dispatch(first, PROGRAM, STORAGE_VA, 4096, 6);
+        SignalEventAt(first, EVENT, 7);
+        WaitEventAt(first, EVENT_BACK, 9);
+        BindCompute2(first, PROGRAM_COPY, STORAGE_VA, COPY, 4096);
+        Push(first, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
+        WaitEventAt(first, EVENT_BACK, 9);
+        Dispatch(first, PROGRAM, STORAGE_VA, 4096, 1);
+        SubmitOn(rig, 0, 1, std::move(first));
+
+        std::vector<u64> second;
+        WaitEventAt(second, EVENT, 7);
+        Dispatch(second, PROGRAM_2, STORAGE_VA, 4096, 3);
+        SignalEventAt(second, EVENT_BACK, 9);
+        SubmitOn(rig, 1, 2, std::move(second));
+        REQUIRE(rig.context.Wait(2, 60s));
+
+        const u32 copied[] = {201, 202, 203, 104, 105, 106};
+        const u32 expected[] = {100, 201, 202, 103, 104, 105};
+        for (u32 i = 0; i < 6; ++i) {
+            INFO("word " << i);
+            CHECK(WordAt(rig.data, 0x4000 + i * 4) == copied[i]);
+            CHECK(WordAt(rig.data, 0x1000 + i * 4) == expected[i]);
+        }
+        const Vulkan::Nvn::ContextStats stats = rig.context.Stats();
+        CHECK(stats.ops_failed == 0);
+        CHECK(stats.waits_unsatisfied == 0);
+    }
+}
+
 TEST_CASE("NVN storage shadow: a pool split over host runs shadows ranges inside one run",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
