@@ -2892,7 +2892,8 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     if (!lookahead && shader_generation != generation) {
         ResetPipelineCache(generation);
     }
-    const DrawOracle oracle{*this, {}, lookahead ? TextureSource::BindingsOnly : TextureSource::Live};
+    const bool bindings_only = lookahead && (lookahead->batch != nullptr || lookahead->finds_shapes);
+    const DrawOracle oracle{*this, {}, bindings_only ? TextureSource::BindingsOnly : TextureSource::Live};
     const u64 sub_seq = submission != nullptr ? submission->seq : ~u64{0};
     const u64 tex_epoch = impl.texture_change_epoch;
     const auto queries_ok = [&](const GraphicsPipeline& candidate,
@@ -3202,7 +3203,13 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
     const u64 saved_clock = bank_clock;
     const bool saved_pipeline_dirty = pipeline_dirty;
     const bool saved_layout_dirty = vertex_layout_dirty;
+    const size_t saved_updates = inline_updates.size();
+    const u64 saved_inline_begin = inline_begin;
+    const u64 saved_inline_end = inline_end;
     SCOPE_EXIT {
+        inline_updates.resize(saved_updates);
+        inline_begin = saved_inline_begin;
+        inline_end = saved_inline_end;
         fixed = saved_fixed;
         stages = saved_stages;
         handle_gen = saved_handles;
@@ -3316,10 +3323,38 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             Handle(header);
             changed = true;
             continue;
+        case Op::BindUniformBuffers: {
+            if (bytes < sizeof(VC::BindBuffersPayload)) {
+                return;
+            }
+            const auto* p = VC::RecordPayload<VC::BindBuffersPayload>(header);
+            if (reads_all || p->stage >= BIND_STAGES) {
+                continue;
+            }
+            const auto ranges = Array<VC::BindBuffersPayload, VC::BufferRange>(header, p, p->count);
+            auto& table = stages[p->stage].uniform;
+            for (u32 slot = 0; slot < ranges.size() && p->first + slot < table.size(); ++slot) {
+                table[p->first + slot] = {ranges[slot].address, ranges[slot].size};
+            }
+            continue;
+        }
+        case Op::UpdateUniformBuffer: {
+            if (bytes < sizeof(VC::UpdateUniformBufferPayload)) {
+                return;
+            }
+            const auto* p = VC::RecordPayload<VC::UpdateUniformBufferPayload>(header);
+            const u64 size = (std::min<u64>)(p->size, bytes - sizeof(*p));
+            if (reads_all || size == 0) {
+                continue;
+            }
+            const bool first = inline_updates.empty();
+            inline_begin = first ? p->address : (std::min)(inline_begin, p->address);
+            inline_end = first ? p->address + size : (std::max)(inline_end, p->address + size);
+            inline_updates.push_back({p->address, size, reinterpret_cast<const u8*>(p + 1)});
+            continue;
+        }
         case Op::SetTexturePool:
         case Op::SetSamplerPool:
-        case Op::BindUniformBuffers:
-        case Op::UpdateUniformBuffer:
         case Op::WaitSync:
         case Op::WaitEvent:
         case Op::SignalEvent:
@@ -3461,7 +3496,8 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         }
         fresh_stages &= COMPUTE_BIT;
         ++draws;
-        if (changed || mode != previous_mode) {
+        const bool resolves = changed || mode != previous_mode;
+        if (resolves) {
             bool unused = false;
             (void)ResolvePipeline(mode, 0, unused, &lookahead);
             if (!cache.CanPrefetch()) {
@@ -3471,7 +3507,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             changed = false;
             previous_mode = mode;
         }
-        if (draws % DRAWS_PER_TIME_CHECK == 0 &&
+        if ((resolves || draws % DRAWS_PER_TIME_CHECK == 0) &&
             std::chrono::steady_clock::now() - scan_start > WHOLE_TIME) {
             complete = false;
             return;

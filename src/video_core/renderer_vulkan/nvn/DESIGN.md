@@ -2379,6 +2379,11 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     are the pipeline's variant key, so the draw that asked and every later draw revalidate against the
     live oracle as before (`QueriesMatch`): a pipeline built for other answers is simply another
     variant. An oracle that cannot be frozen (default `Freeze` = nullptr) compiles synchronously.
+    `DrawContext::PrefetchUpcomingGraphics` asks the same way for draws further on in the submission.
+    It applies their `BindUniformBuffers` and `UpdateUniformBuffer` records for the time of the scan, so
+    shaders that keep texture handles in uniform memory are built ahead too. The depth shape and batch
+    scans use `TextureSource::BindingsOnly`, which gives no answer for such a shader (test "a pipeline
+    whose texture handle is in uniform memory is built ahead").
   - **Results:** a compile that produced no pipeline (rejected stage, assembly failure, exception in
     the worker; none escapes the worker) puts the key in `failed_*`: later lookups answer null
     *without* `not_ready` (counted as `pipeline: draw skipped, the pipeline was rejected earlier`;
