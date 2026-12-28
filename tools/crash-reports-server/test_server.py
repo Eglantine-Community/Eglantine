@@ -40,6 +40,12 @@ def sample_report(kind="crash"):
         failure["code"] = "device_lost"
     if kind == "out_of_memory":
         failure["code"] = "out_of_memory"
+    if kind == "crash":
+        failure["access"] = "read"
+        failure["error"] = "access_violation"
+    else:
+        failure["access"] = ""
+        failure["error"] = ""
     return {
         "schema": 1,
         "kind": kind,
@@ -51,13 +57,15 @@ def sample_report(kind="crash"):
         "hardware": {
             "cpu": "AMD Ryzen 7 5800X",
             "memory_gib": 16,
+            "available_gib": 8,
+            "pagefile_gib": 4,
             "gpu": "NVIDIA GeForce RTX 3070",
             "gpu_driver": "570.86",
             "gpu_api": "Vulkan",
         },
         "failure": failure,
         "settings": {"resolution_setup": 2, "use_multi_core": True},
-        "consent": {"granted": True, "version": 3},
+        "consent": {"granted": True, "version": 4},
     }
 
 
@@ -129,7 +137,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("General Data Protection", text)
         self.assertIn("90", text)
         self.assertIn("https://github.com/example/issues", text)
-        self.assertIn("Policy version 3", text)
+        self.assertIn("Policy version 4", text)
         self.assertIn("color attachments", text)
 
     def test_upload_retrieve_delete(self):
@@ -190,7 +198,7 @@ class ServerTest(unittest.TestCase):
         import base64
         report = sample_report("freeze")
         report["kind"] = "manual"
-        report["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": []}
         report["description"] = "The minimap is black after entering a city."
         report["log"] = "line\n"
         report["attachments"] = [
@@ -233,10 +241,10 @@ class ServerTest(unittest.TestCase):
             status, _ = self.post_report(bad_report)
             self.assertEqual(status, 400)
         for kind in ("crash", "freeze", "device_lost", "out_of_memory", "launch_failed"):
-            bad_report = sample_report(kind)
-            bad_report["description"] = "free text"
-            status, _ = self.post_report(bad_report)
-            self.assertEqual(status, 400)
+            described = sample_report(kind)
+            described["description"] = "free text"
+            status, data = self.post_report(described)
+            self.assertEqual(status, 201, data)
             bad_report = sample_report(kind)
             bad_report["attachments"] = report["attachments"]
             status, _ = self.post_report(bad_report)
@@ -284,6 +292,24 @@ class ServerTest(unittest.TestCase):
         bad_cases.append(report)
         report = sample_report()
         report["platform"]["os_version"] = "<script>"
+        bad_cases.append(report)
+        report = sample_report()
+        report["hardware"]["available_gib"] = 513
+        bad_cases.append(report)
+        report = sample_report()
+        report["hardware"]["pagefile_gib"] = -1
+        bad_cases.append(report)
+        report = sample_report()
+        report["failure"]["access"] = "arbitrary"
+        bad_cases.append(report)
+        report = sample_report()
+        report["failure"]["error"] = "arbitrary"
+        bad_cases.append(report)
+        report = sample_report()
+        report["failure"]["access"] = ""
+        bad_cases.append(report)
+        report = sample_report("freeze")
+        report["failure"]["error"] = "access_violation"
         bad_cases.append(report)
         for index, report in enumerate(bad_cases):
             status, data = self.post_report(report)
@@ -361,7 +387,7 @@ class ServerTest(unittest.TestCase):
         linux_id, _ = self.app.store.add(linux, now=1000)
         manual = sample_report("freeze")
         manual["kind"] = "manual"
-        manual["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+        manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": []}
         manual["description"] = "Colours are wrong in this scene."
         manual["platform"] = {"os": "linux", "os_version": "Fedora 41", "arch": "x86_64"}
         manual["hardware"]["gpu"] = "Intel Arc A770"
@@ -638,7 +664,7 @@ class ServerTest(unittest.TestCase):
         crash_id, _ = self.app.store.add(crash, now=base)
         manual = sample_report("freeze")
         manual["kind"] = "manual"
-        manual["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+        manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": []}
         manual["build"] = {"tag": "v1.1.0", "commit": "c" * 40, "channel": "stable"}
         manual["platform"] = {"os": "linux", "os_version": "Ubuntu 24.04", "arch": "arm64"}
         manual["hardware"]["gpu"] = "NVIDIA GeForce RTX 3070"
@@ -1220,6 +1246,50 @@ class ServerTest(unittest.TestCase):
         )
         self.assertEqual(status, 201)
 
+    def test_memory_fault_and_optional_description(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        report = sample_report()
+        report["description"] = "Loading screen after the first race."
+        report["hardware"]["available_gib"] = 3
+        report["hardware"]["pagefile_gib"] = 12
+        report["failure"]["access"] = "write"
+        report["failure"]["error"] = "access_violation"
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+        report_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", "/api/reports?min_available=2&max_pagefile=12&fault_access=write"
+            "&fault_error=access_violation&q=loading%20screen",
+            headers=auth, admin=True,
+        )
+        self.assertEqual(status, 200, data)
+        listing = json.loads(data)
+        self.assertEqual([item["id"] for item in listing["reports"]], [report_id])
+        summary = listing["reports"][0]
+        self.assertEqual(summary["available_gib"], 3)
+        self.assertEqual(summary["pagefile_gib"], 12)
+        self.assertEqual(summary["fault_access"], "write")
+        self.assertEqual(summary["fault_error"], "access_violation")
+        self.assertEqual(summary["description"], "Loading screen after the first race.")
+        status, page = self.request(
+            "GET", f"/report/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = page.decode("utf-8")
+        for expected in ("Available memory", "3 GiB", "Page file / swap", "12 GiB",
+                         "Fault access", "write", "Fault error", "access_violation"):
+            self.assertIn(expected, detail)
+        freeze = sample_report("freeze")
+        freeze["description"] = "Was idle in the menu."
+        status, data = self.post_report(freeze)
+        self.assertEqual(status, 201, data)
+        status, data = self.request(
+            "GET", "/api/reports?fault_access=none", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["reports"], [])
+
     def test_legacy_store_backfills_log_metrics(self):
         with tempfile.TemporaryDirectory() as directory:
             report = sample_report()
@@ -1265,6 +1335,10 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(row[28], "")
                 self.assertEqual(row[29], 0)
                 self.assertEqual(row[30], "")
+                self.assertEqual(row[31], 8)
+                self.assertEqual(row[32], 4)
+                self.assertEqual(row[33], "read")
+                self.assertEqual(row[34], "access_violation")
                 messages, _, _, _ = store.list_messages("ER-ABCD-EFGH")
                 self.assertEqual(messages, [])
                 messages_table = store.db.execute(
@@ -1319,7 +1393,7 @@ class ServerTest(unittest.TestCase):
             self.assertNotIn("secret log text", json.dumps(payload))
             manual = sample_report("freeze")
             manual["kind"] = "manual"
-            manual["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+            manual["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": []}
             manual["description"] = "private description text"
             manual["attachments"] = [
                 {
@@ -1509,7 +1583,7 @@ class GitHubAdminTest(unittest.TestCase):
     def add_manual_report(self):
         report = sample_report("freeze")
         report["kind"] = "manual"
-        report["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": []}
         report["description"] = "The minimap is black after entering a city."
         report["log"] = "line\n"
         report["attachments"] = [
@@ -1610,7 +1684,7 @@ class GitHubAdminTest(unittest.TestCase):
         self.assertIsNotNone(session)
         report = sample_report("freeze")
         report["kind"] = "manual"
-        report["failure"] = {"code": "", "where": "", "thread": "", "frames": []}
+        report["failure"] = {"code": "", "where": "", "thread": "", "access": "", "error": "", "frames": []}
         report["description"] = "Triage form test."
         report_id, key = self.app.store.add(report)
         cookie = {"Cookie": session}

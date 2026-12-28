@@ -152,10 +152,10 @@ QString CrashReportModel::summary() const {
                   "names or other private details, so review them before sending.");
     }
     return tr("Nothing is sent unless you choose Send report. You can help fix this by sending a "
-              "small anonymous report. It contains the failure, the game ID and version, changed "
-              "settings, a hardware and system summary, and optionally a redacted recent log. It "
-              "never contains your name, user name, file paths, screenshots, saves, keys, or "
-              "accounts.");
+              "small report. It contains the failure, the game ID and version, changed settings, "
+              "a hardware and system summary, and optionally a redacted recent log. It does not "
+              "add your name, user name, file paths, screenshots, saves, keys, or accounts, but "
+              "optional free text you type is not redacted and can identify you.");
 }
 
 void CrashReportModel::setDescription(const QString& description) {
@@ -216,8 +216,10 @@ void CrashReportModel::setAttachmentIncluded(int index, bool include) {
 
 QString CrashReportModel::details() const {
     nlohmann::json preview = report.body;
-    if (manual_) {
+    if (manual_ || !description_.isEmpty()) {
         preview["description"] = description_.toStdString();
+    }
+    if (manual_) {
         nlohmann::json list = nlohmann::json::array();
         for (const StoredAttachment& item : attachment_items_) {
             if (!item.included) {
@@ -279,8 +281,10 @@ void CrashReportModel::send() {
     emit statusChanged();
     emit sendLabelChanged();
     nlohmann::json payload = report.body;
-    if (manual_) {
+    if (manual_ || !description_.isEmpty()) {
         payload["description"] = description_.toStdString();
+    }
+    if (manual_) {
         nlohmann::json list = nlohmann::json::array();
         for (const StoredAttachment& item : attachment_items_) {
             if (!item.included) {

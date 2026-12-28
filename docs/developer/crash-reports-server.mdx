@@ -40,12 +40,16 @@ The opt-in crash reporter sends reports to the Eglantine report service at
   that Discord webhook in the background: report ID and link, kind, build, system,
   GPU, game, failure code and image count. Logs, descriptions and images are never sent to
   Discord. A webhook failure is logged as a warning and does not reject or delay the upload.
-- Manual reports (`kind: manual`) may additionally contain `description` (at most 4,000
-  characters) and up to 64 `attachments` (`name`, `kind`, `mime`, `data_base64`). Attachment
-  kinds are `screenshot`, `color_attachment` and `present`; MIME types are `image/png` and
-  `image/jpeg`. Each attachment is capped by `CRASH_REPORTS_MAX_ATTACHMENT_BYTES` (default 2 MiB)
-  and the total decoded attachment size is capped at 8 MiB. Automatic report kinds reject
-  descriptions and attachments.
+- Any report kind may optionally contain `description` (at most 4,000 characters); free text is
+  shown with a privacy warning in the dialog. Manual reports (`kind: manual`) may additionally
+  contain up to 64 `attachments` (`name`, `kind`, `mime`, `data_base64`). Attachment kinds are
+  `screenshot`, `color_attachment` and `present`; MIME types are `image/png` and `image/jpeg`.
+  Each attachment is capped by `CRASH_REPORTS_MAX_ATTACHMENT_BYTES` (default 2 MiB) and the total
+  decoded attachment size is capped at 8 MiB. Automatic report kinds reject attachments.
+- Hardware reports rounded `memory_gib`, `available_gib` and `pagefile_gib`. Crash reports carry
+  fixed fault categories `failure.access` (`read`, `write`, `execute` or `unknown`) and
+  `failure.error` (`access_violation`, `bus_error`, `illegal_instruction`, `arithmetic`,
+  `stack_overflow`, `breakpoint`, `abort` or `other`); raw fault addresses are never sent.
 - Reports have a status (`unreviewed`, `not_fixed`, `fixed_untested`, `fixed`, `finished`;
   default `unreviewed`), an optional GitHub-login assignee, and internal notes (up to 8,000
   characters) that maintainers and agents use as persistent memory for the report. Internal
@@ -116,21 +120,23 @@ an active member of an allowed organization:
 List query parameters:
 
 - `q` — free-text search across ID, kind, build, game title, program ID, description, internal
-  notes, note editor, OS, CPU, GPU, state and channel.
+  notes, note editor, fault categories, OS, CPU, GPU, state and channel.
 - Exact case-insensitive filters: `kind`, `status`, `assignee`, `os`, `os_version`, `arch`,
   `gpu`, `gpu_driver`, `gpu_api`, `cpu`, `state`, `build`, `channel`, `program_id`,
-  `game_title`, `outcome`, `id`. `status` accepts a status key or label such as
+  `game_title`, `fault_access`, `fault_error`, `outcome`, `id`. `status` accepts a status key or label such as
   `fixed_untested` or `Fixed, untested`.
 - Numeric thresholds: `min_images`, `max_images`, `min_errors`, `max_errors`, `min_criticals`,
   `max_criticals`, `min_warnings`, `max_warnings`, `min_nvn`, `max_nvn`, `min_log_bytes`,
-  `max_log_bytes`, `min_size`, `max_size`, `min_memory`, `max_memory`.
+  `max_log_bytes`, `min_size`, `max_size`, `min_memory`, `max_memory`, `min_available`,
+  `max_available`, `min_pagefile`, `max_pagefile`.
 - Boolean filters (`1`/`0`/`true`/`false`): `has_log`, `has_images`, `has_warnings`, `has_errors`,
   `has_criticals`, `has_nvn`, `has_assignee`, `has_messages`, `has_unread_messages`, `has_notes`.
 - Dates: `since` and `until`, ISO date or timestamp. `until` is exclusive; a date-only `until`
   covers that whole UTC day.
 - Sorting: `sort=` one of `received`, `kind`, `status` (workflow order), `assignee`, `notes`,
   `notes_updated`, `build`, `channel`, `os`, `os_version`, `arch`, `gpu`, `gpu_driver`,
-  `gpu_api`, `cpu`, `memory`, `game` (display title, falling back to program ID), `game_id`,
+  `gpu_api`, `cpu`, `memory`, `available`, `pagefile`, `game` (display title, falling back to
+  program ID), `game_id`,
   `state`, `description`, `images`, `warnings`, `errors`, `criticals`, `nvn`, `log`,
   `messages`, `unread`, `size`, `outcome`, `id`; `dir=asc|desc`. Default is newest first.
 - Projection: `fields=` comma-separated subset of the summary keys below. Unknown field names
@@ -140,8 +146,9 @@ List query parameters:
 Summary keys: `id`, `received_at`, `kind`, `build_tag`, `program_id`, `game_title`, `outcome`,
 `status`, `status_label`, `assignee`, `message_count`, `unread_messages`, `notes`,
 `notes_updated_at`, `notes_updated_by`, `description`, `attachment_count`, `size_bytes`, `os`,
-`os_version`, `arch`, `gpu`, `gpu_driver`, `gpu_api`, `cpu`, `memory_gib`, `state`,
-`build_channel`, `log_bytes`, `log_warnings`, `log_errors`, `log_criticals`, `log_nvn_lines`. In maintenance responses `unread_messages` counts sender
+`os_version`, `arch`, `gpu`, `gpu_driver`, `gpu_api`, `cpu`, `memory_gib`, `available_gib`,
+`pagefile_gib`, `fault_access`, `fault_error`, `state`, `build_channel`, `log_bytes`,
+`log_warnings`, `log_errors`, `log_criticals`, `log_nvn_lines`. In maintenance responses `unread_messages` counts sender
 messages not yet read by maintainers; in sender responses it counts maintainer messages not yet
 read by the sender. Status keys are `unreviewed`, `not_fixed`, `fixed_untested`, `fixed` and
 `finished`; labels are `Unreviewed`, `Not fixed`, `Fixed, untested`, `Fixed` and `Finished`.
@@ -355,8 +362,8 @@ is publicly readable.
 
 The privacy notice is templated from `tools/crash-reports-server/privacy.html`. Update the policy
 version in both `schema.py` and `src/yuzu/crash_report.h` if the collected fields or purpose
-change. The current version is 3 (manual bug reports with optional description, log and frame
-images).
+change. The current version is 4 (optional description for any report, rounded memory state, fixed fault
+categories, and manual bug reports with optional log and frame images).
 
 ## Server layout
 

@@ -119,6 +119,12 @@ constexpr auto FailureCodes = std::to_array<std::string_view>({
     "memory", "system_files", "shared_font", "unknown",
 });
 
+constexpr auto FaultAccessValues =
+    std::to_array<std::string_view>({"", "read", "write", "execute", "unknown"});
+constexpr auto FaultErrorValues = std::to_array<std::string_view>(
+    {"", "access_violation", "bus_error", "illegal_instruction", "arithmetic", "stack_overflow",
+     "breakpoint", "abort", "other"});
+
 using NamePair = std::pair<std::string_view, std::string_view>;
 constexpr auto LinuxSystems = std::to_array<NamePair>({
     {"arch", "Arch Linux"}, {"bazzite", "Bazzite"}, {"cachyos", "CachyOS"}, {"debian", "Debian"},
@@ -235,6 +241,12 @@ u32 MemorySize() {
         }
     }
     return 512;
+}
+
+u32 RoundedGiB(u64 bytes) {
+    using namespace Common::Literals;
+    const u64 rounded = (bytes + 512_MiB) / 1_GiB;
+    return static_cast<u32>(std::min<u64>(rounded, 512));
 }
 
 std::string HostOs() {
@@ -382,7 +394,30 @@ json ChangedSettings() {
 }
 
 json EmptyFailure() {
-    return {{"code", ""}, {"where", ""}, {"thread", ""}, {"frames", json::array()}};
+    return {{"code", ""}, {"where", ""}, {"thread", ""}, {"access", ""}, {"error", ""},
+            {"frames", json::array()}};
+}
+
+std::string DefaultFaultError(std::string_view code) {
+    if (code == "SIGSEGV") {
+        return "access_violation";
+    }
+    if (code == "SIGBUS") {
+        return "bus_error";
+    }
+    if (code == "SIGILL") {
+        return "illegal_instruction";
+    }
+    if (code == "SIGFPE") {
+        return "arithmetic";
+    }
+    if (code == "SIGTRAP") {
+        return "breakpoint";
+    }
+    if (code == "SIGABRT") {
+        return "abort";
+    }
+    return "other";
 }
 
 std::string CodeForKind(std::string_view text, std::string_view kind) {
@@ -682,24 +717,19 @@ void CaptureLogSnapshot() {
 std::string ReadPendingLog(const std::filesystem::path& record) {
     std::error_code error;
     const auto snapshot = LogSnapshotPath(record);
-    if (std::filesystem::is_regular_file(snapshot, error)) {
-        std::ifstream file{snapshot, std::ios::binary};
-        if (file) {
-            const std::string text{std::istreambuf_iterator<char>{file},
-                                   std::istreambuf_iterator<char>{}};
-            if (!text.empty() && text.size() <= MaxLogBytes) {
-                return text;
-            }
-        }
+    if (!std::filesystem::is_regular_file(snapshot, error)) {
+        return {};
     }
-    std::string log = ReadLogTail(OldLogPath());
-    if (log.empty()) {
-        log = ReadLogTail(LogPath());
+    std::ifstream file{snapshot, std::ios::binary};
+    if (!file) {
+        return {};
     }
-    if (!log.empty()) {
-        SaveLogSnapshot(snapshot, log);
+    const std::string text{std::istreambuf_iterator<char>{file},
+                           std::istreambuf_iterator<char>{}};
+    if (text.empty() || text.size() > MaxLogBytes) {
+        return {};
     }
-    return log;
+    return text;
 }
 
 std::filesystem::path SentPath() {
@@ -1062,6 +1092,7 @@ json WithConsent(const json& report) {
 json BuildReport(const SessionFacts& facts) {
     std::string_view channel;
     const std::string tag = BuildTag(channel);
+    const Common::MemoryInfo& memory = Common::GetMemInfo();
     json out = {
         {"schema", SchemaVersion},
         {"kind", ""},
@@ -1073,6 +1104,8 @@ json BuildReport(const SessionFacts& facts) {
         {"hardware",
          {{"cpu", Processor()},
           {"memory_gib", MemorySize()},
+          {"available_gib", RoundedGiB(memory.AvailablePhysicalMemory)},
+          {"pagefile_gib", RoundedGiB(memory.TotalSwapMemory)},
           {"gpu", facts.gpu.empty() ? std::string{} : Model(facts.gpu, GraphicsCards)},
           {"gpu_driver", DriverVersion(facts.gpu_driver)},
           {"gpu_api", GpuApi(facts.gpu_api)}}},
@@ -1166,6 +1199,10 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             failure["where"] = Source(value);
         } else if (key == "thread") {
             failure["thread"] = Thread(value);
+        } else if (key == "access") {
+            failure["access"] = std::string{value};
+        } else if (key == "error") {
+            failure["error"] = std::string{value};
         } else if (key == "elapsed_s") {
             s64 number = 0;
             const auto [end, error] =
@@ -1209,6 +1246,31 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     if (failure["thread"].is_string()) {
         failure["thread"] = Thread(failure["thread"].get<std::string>());
     }
+    std::string access = failure["access"].is_string()
+                             ? failure["access"].get<std::string>()
+                             : std::string{};
+    std::string error = failure["error"].is_string()
+                            ? failure["error"].get<std::string>()
+                            : std::string{};
+    if (!Holds(FaultAccessValues, access)) {
+        access.clear();
+    }
+    if (!Holds(FaultErrorValues, error)) {
+        error.clear();
+    }
+    if (kind == "crash") {
+        if (error.empty()) {
+            error = DefaultFaultError(code);
+        }
+        if (access.empty()) {
+            access = "unknown";
+        }
+    } else {
+        access.clear();
+        error.clear();
+    }
+    failure["access"] = std::move(access);
+    failure["error"] = std::move(error);
     if (kind == "crash" && failure["frames"].empty()) {
         failure["frames"].push_back(Frame({}));
     }

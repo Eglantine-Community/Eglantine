@@ -422,7 +422,11 @@ class Store:
                 "(SELECT count(*) FROM messages m WHERE m.report_id = reports.id), "
                 "(SELECT count(*) FROM messages m WHERE m.report_id = reports.id "
                 "AND m.author = 'sender' AND m.read_by_maintainer = 0), "
-                "notes, notes_updated_at, notes_updated_by "
+                "notes, notes_updated_at, notes_updated_by, "
+                "coalesce(json_extract(body, '$.hardware.available_gib'), 0), "
+                "coalesce(json_extract(body, '$.hardware.pagefile_gib'), 0), "
+                "coalesce(json_extract(body, '$.failure.access'), ''), "
+                "coalesce(json_extract(body, '$.failure.error'), '') "
                 "FROM reports ORDER BY received_at DESC"
             ).fetchall()
         return rows

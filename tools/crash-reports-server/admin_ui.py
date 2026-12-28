@@ -107,6 +107,10 @@ class AdminUiMixin:
                 "gpu_api": row[14] or "",
                 "cpu": row[15] or "",
                 "memory_gib": row[16],
+                "available_gib": row[31],
+                "pagefile_gib": row[32],
+                "fault_access": row[33] or "",
+                "fault_error": row[34] or "",
                 "state": row[17] or "",
                 "build_channel": row[18] or "",
                 "log_bytes": row[19] or 0,
@@ -141,8 +145,9 @@ class AdminUiMixin:
                     for key in (
                         "id", "kind", "build_tag", "program_id", "game_title", "outcome",
                         "status", "status_label", "assignee", "notes", "notes_updated_by",
-                        "description", "os", "os_version", "arch", "gpu", "gpu_driver",
-                        "gpu_api", "cpu", "state", "build_channel",
+                        "description", "fault_access", "fault_error", "os", "os_version",
+                        "arch", "gpu", "gpu_driver", "gpu_api", "cpu", "state",
+                        "build_channel",
                     )
                 ).casefold()
                 if q not in haystack:

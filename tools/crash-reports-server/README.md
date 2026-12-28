@@ -93,9 +93,13 @@ directory):
   client only sends after the player presses **Send report**. The optional `log` field is the
   last 256 KiB of the session log, redacted by the client for home paths, user name and IP
   addresses and previewable/toggleable in the dialog.
-- Manual bug reports (`kind: manual`) can also include an optional `description` (up to 4,000
-  characters) and up to 64 PNG/JPEG `attachments` (each at most 2 MiB, 8 MiB total) tagged as
-  `screenshot`, `color_attachment` or `present`. Automatic report kinds reject those fields.
+- Any report can include an optional `description` (up to 4,000 characters); free text is not
+  redacted and the dialog warns that it can identify the sender. Manual bug reports
+  (`kind: manual`) can also include up to 64 PNG/JPEG `attachments` (each at most 2 MiB, 8 MiB
+  total) tagged as `screenshot`, `color_attachment` or `present`. Automatic report kinds reject
+  attachments.
+- Hardware includes rounded total, available and pagefile/swap memory in GiB. Crash failure data
+  includes fixed `access` and `error` categories instead of raw fault addresses.
 - Validation is allowlisted at every level: top-level fields, game, build, platform, hardware,
   failure, thread names, module names, setting keys, attachment kinds/MIME types/names, and
   stack frame counts. Automatic reports reject free text; attachment data must be valid base64.

@@ -52,6 +52,10 @@ class AdminReportUiMixin:
 
         memory = hardware.get("memory_gib")
         memory_text = f"{memory} GiB" if memory is not None else ""
+        available = hardware.get("available_gib")
+        available_text = f"{available} GiB" if available is not None else ""
+        pagefile = hardware.get("pagefile_gib")
+        pagefile_text = f"{pagefile} GiB" if pagefile is not None else ""
         system_html = fact_section(
             "System",
             [
@@ -60,6 +64,8 @@ class AdminReportUiMixin:
                 fact("Architecture", platform.get("arch")),
                 fact("CPU", hardware.get("cpu")),
                 fact("Memory", memory_text),
+                fact("Available memory", available_text),
+                fact("Page file / swap", pagefile_text),
                 fact("GPU", hardware.get("gpu")),
                 fact("GPU driver", hardware.get("gpu_driver")),
                 fact("Graphics API", hardware.get("gpu_api")),
@@ -81,6 +87,8 @@ class AdminReportUiMixin:
             frames = failure.get("frames") if isinstance(failure.get("frames"), list) else []
             failure_facts = [
                 fact("Code", failure.get("code")),
+                fact("Fault access", failure.get("access")),
+                fact("Fault error", failure.get("error")),
                 fact("Thread", failure.get("thread")),
                 fact("Where", failure.get("where")),
                 fact("Stack frames", len(frames) if frames else None),

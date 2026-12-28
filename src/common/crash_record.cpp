@@ -286,6 +286,45 @@ size_t CrashedStack(const void* raw_context, std::span<void*, MaxFrames> frames)
     return static_cast<size_t>(std::copy(first, end, frames.begin()) - frames.begin());
 }
 
+const char* SignalError(int number) {
+    switch (number) {
+    case SIGSEGV:
+        return "access_violation";
+    case SIGBUS:
+        return "bus_error";
+    case SIGILL:
+        return "illegal_instruction";
+    case SIGFPE:
+        return "arithmetic";
+    case SIGTRAP:
+        return "breakpoint";
+    case SIGABRT:
+        return "abort";
+    default:
+        return "other";
+    }
+}
+
+const char* SignalAccess(int number, const void* raw_context) {
+#if defined(__x86_64__)
+    if (number == SIGSEGV || number == SIGBUS) {
+        const auto& machine = static_cast<const ucontext_t*>(raw_context)->uc_mcontext;
+        const auto error = machine.gregs[REG_ERR];
+        if ((error & 0x10) != 0) {
+            return "execute";
+        }
+        if ((error & 0x2) != 0) {
+            return "write";
+        }
+        return "read";
+    }
+#else
+    static_cast<void>(number);
+    static_cast<void>(raw_context);
+#endif
+    return "unknown";
+}
+
 std::atomic<pid_t> crashed_thread{};
 
 void OnSignal(int number, siginfo_t* info, void* raw_context) {
@@ -317,6 +356,8 @@ void OnSignal(int number, siginfo_t* info, void* raw_context) {
         Write({.kind = Kind::Crash,
                .code = name != Signals.end() ? name->second : "SIGNAL",
                .thread = thread.data(),
+               .access = SignalAccess(number, raw_context),
+               .error = SignalError(number),
                .frames = std::span<void* const>{frames.data(), count}});
         alarm(0);
     }
@@ -332,16 +373,61 @@ LONG WINAPI OnException(EXCEPTION_POINTERS* exception) {
     std::array<void*, MaxFrames> frames{};
     const USHORT count =
         RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(), nullptr);
+    const EXCEPTION_RECORD* const record =
+        exception != nullptr ? exception->ExceptionRecord : nullptr;
+    const DWORD exception_code = record != nullptr ? record->ExceptionCode : 0;
     std::array<char, 32> code{};
-    std::snprintf(code.data(), code.size(), "0x%08lx",
-                  exception != nullptr && exception->ExceptionRecord != nullptr
-                      ? exception->ExceptionRecord->ExceptionCode
-                      : 0ul);
+    std::snprintf(code.data(), code.size(), "0x%08lx", static_cast<unsigned long>(exception_code));
+    const char* access = "unknown";
+    if (record != nullptr &&
+        (exception_code == EXCEPTION_ACCESS_VIOLATION ||
+         exception_code == EXCEPTION_IN_PAGE_ERROR) &&
+        record->NumberParameters >= 2) {
+        switch (record->ExceptionInformation[0]) {
+        case 0:
+            access = "read";
+            break;
+        case 1:
+            access = "write";
+            break;
+        case 8:
+            access = "execute";
+            break;
+        default:
+            break;
+        }
+    }
+    const char* error = "other";
+    switch (exception_code) {
+    case EXCEPTION_ACCESS_VIOLATION:
+    case EXCEPTION_IN_PAGE_ERROR:
+        error = "access_violation";
+        break;
+    case EXCEPTION_STACK_OVERFLOW:
+        error = "stack_overflow";
+        break;
+    case EXCEPTION_INT_DIVIDE_BY_ZERO:
+    case EXCEPTION_INT_OVERFLOW:
+        error = "arithmetic";
+        break;
+    case EXCEPTION_ILLEGAL_INSTRUCTION:
+    case EXCEPTION_PRIV_INSTRUCTION:
+        error = "illegal_instruction";
+        break;
+    case EXCEPTION_BREAKPOINT:
+    case EXCEPTION_SINGLE_STEP:
+        error = "breakpoint";
+        break;
+    default:
+        break;
+    }
     std::array<char, 17> thread{};
     CurrentThreadName(thread);
     Write({.kind = Kind::Crash,
            .code = code.data(),
            .thread = thread.data(),
+           .access = access,
+           .error = error,
            .frames = std::span<void* const>{frames.data(), count}});
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -459,6 +545,12 @@ void Write(const Failure& failure) {
     file << "kind " << KindName(kind) << "\ncode " << (failure.code != nullptr ? failure.code : "")
          << "\nwhere " << (failure.where != nullptr ? failure.where : "") << "\nthread " << thread
          << "\n";
+    if (failure.access != nullptr && failure.access[0] != '\0') {
+        file << "access " << failure.access << "\n";
+    }
+    if (failure.error != nullptr && failure.error[0] != '\0') {
+        file << "error " << failure.error << "\n";
+    }
     if (failure.elapsed_s > 0) {
         file << "elapsed_s ";
         file.Int(failure.elapsed_s);

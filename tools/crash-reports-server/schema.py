@@ -7,7 +7,7 @@ import re
 
 
 SCHEMA_VERSION = 1
-POLICY_VERSION = 3
+POLICY_VERSION = 4
 MAX_FRAMES = 64
 MAX_SETTINGS = 128
 REPORT_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -79,6 +79,12 @@ LOG_LEVEL_RE = re.compile(
     r"^\[[^\]\r\n]*\]\s+\S+\s+<(?P<level>Trace|Debug|Info|Warning|Error|Critical)>"
 )
 MEMORY_SIZES = frozenset({2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512})
+MAX_ROUNDED_GIB = 512
+FAULT_ACCESS_VALUES = frozenset({"read", "write", "execute", "unknown"})
+FAULT_ERROR_VALUES = frozenset({
+    "access_violation", "bus_error", "illegal_instruction", "arithmetic", "stack_overflow",
+    "breakpoint", "abort", "other",
+})
 REPORT_KINDS = ("crash", "freeze", "manual", "device_lost", "out_of_memory", "launch_failed")
 REPORT_STATUSES = ("unreviewed", "not_fixed", "fixed_untested", "fixed", "finished")
 REPORT_STATUS_LABELS = {
@@ -102,8 +108,9 @@ REPORT_SUMMARY_FIELDS = (
     "status", "status_label", "assignee", "message_count", "unread_messages",
     "notes", "notes_updated_at", "notes_updated_by",
     "description", "attachment_count", "size_bytes", "os", "os_version", "arch", "gpu",
-    "gpu_driver", "gpu_api", "cpu", "memory_gib", "state", "build_channel", "log_bytes",
-    "log_warnings", "log_errors", "log_criticals", "log_nvn_lines",
+    "gpu_driver", "gpu_api", "cpu", "memory_gib", "available_gib", "pagefile_gib",
+    "fault_access", "fault_error", "state", "build_channel", "log_bytes", "log_warnings",
+    "log_errors", "log_criticals", "log_nvn_lines",
 )
 REPORT_STRING_FILTERS = {
     "kind": "kind",
@@ -121,6 +128,8 @@ REPORT_STRING_FILTERS = {
     "channel": "build_channel",
     "program_id": "program_id",
     "game_title": "game_title",
+    "fault_access": "fault_access",
+    "fault_error": "fault_error",
     "outcome": "outcome",
     "id": "id",
 }
@@ -133,6 +142,8 @@ REPORT_MIN_FILTERS = {
     "min_log_bytes": "log_bytes",
     "min_size": "size_bytes",
     "min_memory": "memory_gib",
+    "min_available": "available_gib",
+    "min_pagefile": "pagefile_gib",
 }
 REPORT_MAX_FILTERS = {
     "max_images": "attachment_count",
@@ -143,6 +154,8 @@ REPORT_MAX_FILTERS = {
     "max_log_bytes": "log_bytes",
     "max_size": "size_bytes",
     "max_memory": "memory_gib",
+    "max_available": "available_gib",
+    "max_pagefile": "pagefile_gib",
 }
 REPORT_BOOL_FILTERS = {
     "has_log": "log_bytes",
@@ -174,6 +187,8 @@ REPORT_SORT_FIELDS = {
     "gpu_api": "gpu_api",
     "cpu": "cpu",
     "memory": "memory_gib",
+    "available": "available_gib",
+    "pagefile": "pagefile_gib",
     "game": "game_title",
     "game_id": "program_id",
     "state": "state",
@@ -348,12 +363,20 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("state is invalid")
 
     hardware = report["hardware"]
-    require_keys(hardware, ("cpu", "memory_gib", "gpu", "gpu_driver", "gpu_api"), "hardware")
+    require_keys(
+        hardware,
+        ("cpu", "memory_gib", "available_gib", "pagefile_gib", "gpu", "gpu_driver", "gpu_api"),
+        "hardware",
+    )
     require_string(hardware["cpu"], "hardware.cpu", SAFE_TEXT_RE, 100)
     if hardware["cpu"] != "other" and not SAFE_TEXT_RE.fullmatch(hardware["cpu"]):
         raise ValidationError("hardware.cpu is invalid")
     if type(hardware["memory_gib"]) is not int or hardware["memory_gib"] not in MEMORY_SIZES:
         raise ValidationError("hardware.memory_gib is invalid")
+    for field in ("available_gib", "pagefile_gib"):
+        value = hardware[field]
+        if type(value) is not int or value < 0 or value > MAX_ROUNDED_GIB:
+            raise ValidationError(f"hardware.{field} is invalid")
     if hardware["gpu"]:
         require_string(hardware["gpu"], "hardware.gpu", SAFE_TEXT_RE, 100)
     if hardware["gpu_driver"]:
@@ -362,7 +385,7 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("hardware.gpu_api is invalid")
 
     failure = report["failure"]
-    allowed_failure = {"code", "where", "thread", "frames"}
+    allowed_failure = {"code", "where", "thread", "access", "error", "frames"}
     if kind == "freeze":
         allowed_failure.update({"elapsed_s", "still_s"})
     require_keys(failure, allowed_failure, "failure")
@@ -381,6 +404,14 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
     require_string(failure["thread"], "failure.thread", None, 32)
     if failure["thread"] not in THREAD_NAMES:
         raise ValidationError("failure.thread is invalid")
+    require_string(failure["access"], "failure.access", None, 32)
+    require_string(failure["error"], "failure.error", None, 32)
+    if kind == "crash":
+        if (failure["access"] not in FAULT_ACCESS_VALUES
+                or failure["error"] not in FAULT_ERROR_VALUES):
+            raise ValidationError("failure fault category is invalid")
+    elif failure["access"] or failure["error"]:
+        raise ValidationError("failure fault category must be empty")
     frames = failure["frames"]
     if not isinstance(frames, list) or len(frames) > MAX_FRAMES:
         raise ValidationError("failure.frames is invalid")
@@ -407,39 +438,37 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
 
     description = report.get("description")
     attachments = report.get("attachments")
-    if kind != "manual":
-        if description is not None or attachments is not None:
-            raise ValidationError("only manual reports may have a description or attachments")
-    else:
-        if description is not None:
-            require_string(description, "description", None, 4000)
-            if "\x00" in description:
-                raise ValidationError("description must be text")
-        if attachments is not None:
-            if not isinstance(attachments, list) or len(attachments) > 64:
-                raise ValidationError("attachments is invalid")
-            total_bytes = 0
-            for attachment in attachments:
-                require_keys(attachment, ("name", "kind", "mime", "data_base64"), "attachment")
-                require_string(attachment["name"], "attachment.name",
-                               re.compile(r"^[A-Za-z0-9._-]{1,100}$"), 100)
-                if attachment["kind"] not in ("screenshot", "color_attachment", "present"):
-                    raise ValidationError("attachment.kind is invalid")
-                if attachment["mime"] not in ("image/png", "image/jpeg"):
-                    raise ValidationError("attachment.mime is invalid")
-                data = require_string(attachment["data_base64"], "attachment.data_base64", None,
-                                      ((max_attachment_bytes + 2) // 3) * 4 + 4)
-                if len(data) > ((max_attachment_bytes + 2) // 3) * 4 + 4:
-                    raise ValidationError("attachment is too large")
-                try:
-                    raw = base64.b64decode(data, validate=True)
-                except Exception as error:
-                    raise ValidationError("attachment data is not base64") from error
-                if not raw or len(raw) > max_attachment_bytes:
-                    raise ValidationError("attachment is too large")
-                total_bytes += len(raw)
-            if total_bytes > 8 * 1024 * 1024:
-                raise ValidationError("attachments are too large")
+    if description is not None:
+        require_string(description, "description", None, 4000)
+        if "\x00" in description:
+            raise ValidationError("description must be text")
+    if attachments is not None:
+        if kind != "manual":
+            raise ValidationError("only manual reports may have attachments")
+        if not isinstance(attachments, list) or len(attachments) > 64:
+            raise ValidationError("attachments is invalid")
+        total_bytes = 0
+        for attachment in attachments:
+            require_keys(attachment, ("name", "kind", "mime", "data_base64"), "attachment")
+            require_string(attachment["name"], "attachment.name",
+                           re.compile(r"^[A-Za-z0-9._-]{1,100}$"), 100)
+            if attachment["kind"] not in ("screenshot", "color_attachment", "present"):
+                raise ValidationError("attachment.kind is invalid")
+            if attachment["mime"] not in ("image/png", "image/jpeg"):
+                raise ValidationError("attachment.mime is invalid")
+            data = require_string(attachment["data_base64"], "attachment.data_base64", None,
+                                  ((max_attachment_bytes + 2) // 3) * 4 + 4)
+            if len(data) > ((max_attachment_bytes + 2) // 3) * 4 + 4:
+                raise ValidationError("attachment is too large")
+            try:
+                raw = base64.b64decode(data, validate=True)
+            except Exception as error:
+                raise ValidationError("attachment data is not base64") from error
+            if not raw or len(raw) > max_attachment_bytes:
+                raise ValidationError("attachment is too large")
+            total_bytes += len(raw)
+        if total_bytes > 8 * 1024 * 1024:
+            raise ValidationError("attachments are too large")
 
     settings = report["settings"]
     if not isinstance(settings, dict) or len(settings) > MAX_SETTINGS:

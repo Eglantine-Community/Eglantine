@@ -26,6 +26,8 @@ struct Failure {
     const char* code = "";
     const char* where = "";
     const char* thread = "";
+    const char* access = "";
+    const char* error = "";
     std::span<void* const> frames;
     int elapsed_s = 0;
     int still_s = 0;
