@@ -111,6 +111,9 @@ void AddNVNStorageBuffers(IR::Program& program, const HostTranslateInfo& host_in
         })};
         if (it != descs.end()) {
             it->is_written |= program.info.stores_global_memory;
+            if (program.info.stores_global_memory) {
+                it->write_extent = {};
+            }
             continue;
         }
         if (descs.size() >= Optimization::StorageBufferLimit(host_info)) {
