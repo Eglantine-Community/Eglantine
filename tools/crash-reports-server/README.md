@@ -9,14 +9,26 @@ standard-library server, its SQLite store, the privacy notice, and tests.
 
 ## Files
 
-- `server.py` — upload API on `127.0.0.1:8770`, authenticated admin frontend and agent API on
-  `127.0.0.1:8780`, SQLite retention cleanup, triage status/assignee, private sender messages
-  and strict schema validation for automatic and manual reports.
+- `server.py` — entrypoint, HTTP server runner and public re-exports; uploads on
+  `127.0.0.1:8770`, authenticated admin frontend and agent API on `127.0.0.1:8780`.
+- `config.py` — environment/configuration parser.
+- `schema.py` — constants, report schema validation, log analysis and triage/notes/message
+  validation.
+- `store.py` — SQLite store, migrations, retention cleanup and rate limiters.
+- `github_auth.py` — GitHub OAuth/token membership verification.
+- `notifications.py` — Discord new-report notification embed.
+- `app.py` — shared state, game title loading, privacy HTML and security headers.
+- `upload_handler.py` — public upload/retrieve/delete and sender message endpoints.
+- `admin_core.py` — admin sessions, authentication, body parsing and Origin checks.
+- `admin_ui.py` — admin layout, report list, status and agent reference pages.
+- `admin_report_ui.py` — report detail, triage/notes forms and sender message thread.
+- `admin_api.py` — agent API endpoints.
+- `admin_handler.py` — admin HTTP routing.
 - `privacy.html` — public GDPR privacy notice served at `/privacy`.
 - `game_titles.json` — program ID to game title mapping loaded by the server and admin UI.
 - `test_server.py` — unit tests covering validation, upload, access, deletion, rate limiting,
-  retention cleanup, GitHub organization auth, agent API, admin auth, triage, sender messages,
-  CSRF/origin checks and client/server setting allowlist parity.
+  retention cleanup, GitHub organization auth, agent API, admin auth, triage, internal notes,
+  sender messages, CSRF/origin checks and client/server setting allowlist parity.
 - `eglantine-reports.service` — systemd unit for `/opt/eglantine-reports`.
 - `deploy-eglantine-reports.py` — root-side deploy helper installed on the reports host.
 - `nginx-reports.conf` — nginx server block for `reports.eglantine-emu.org`.
@@ -95,16 +107,18 @@ directory):
   their key from the desktop app or `DELETE /v1/reports/<id>`. Report messages are deleted with
   the report and by retention cleanup.
 - Maintainers can set a report status (`unreviewed`, `not_fixed`, `fixed_untested`, `fixed`,
-  `finished`), assign it to a GitHub login, and send private messages to the sender. Only
-  maintainers and the sender holding the report ID and deletion key can read the conversation;
-  messages are never sent to Discord or included in public pages.
+  `finished`), assign it to a GitHub login, keep internal notes (up to 8,000 characters) as
+  agent/maintainer memory, and send private messages to the sender. Internal notes are visible
+  only to authenticated maintainers and agents, never to the sender and never sent to Discord.
+  Only maintainers and the sender holding the report ID and deletion key can read the
+  conversation; messages are never sent to Discord or included in public pages.
 - nginx must have `access_log off` for the reports hostname (see `nginx-reports.conf`).
 - The frontend and agent API are restricted to members of the configured GitHub organizations.
   GitHub sees OAuth sign-ins and token verification requests; report contents are not sent to
   GitHub. The server verifies tokens in memory and does not log them or store them.
 - Admin responses disable caching, disallow framing and scripts with CSP, HTML-escape all user
-  text and validate the `Origin` of every cookie-authenticated mutation (triage, messages and
-  deletion). Public sender message endpoints require the report deletion key and use constant-
+  text and validate the `Origin` of every cookie-authenticated mutation (triage, notes,
+  messages and deletion). Public sender message endpoints require the report deletion key and use constant-
   time hash comparison. Use short-lived or fine-grained GitHub tokens for agents because
   Cloudflare is in front of the public host and can see request headers; configure a Cloudflare
   rate limit for `/admin/` as an extra layer.

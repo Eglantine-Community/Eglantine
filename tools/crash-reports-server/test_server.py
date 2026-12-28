@@ -849,12 +849,23 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(caps["status_labels"]["fixed_untested"], "Fixed, untested")
         self.assertEqual(caps["default_status"], "unreviewed")
         self.assertEqual(caps["message_max_length"], server.MAX_MESSAGE_CHARS)
+        self.assertEqual(caps["notes_max_length"], server.MAX_NOTES_CHARS)
         self.assertIn("status", caps["string_filters"])
         self.assertIn("assignee", caps["sort_fields"])
         self.assertIn("message_count", caps["summary_fields"])
+        self.assertIn("notes", caps["summary_fields"])
         self.assertIn("has_unread_messages", caps["bool_filters"])
+        self.assertIn("has_notes", caps["bool_filters"])
 
-        for bad_body in ({}, {"status": "bogus"}, {"assignee": "bad login!"}, {"extra": 1}):
+        for bad_body in (
+            {},
+            {"status": "bogus"},
+            {"assignee": "bad login!"},
+            {"notes": 5},
+            {"notes": "bad\x00text"},
+            {"notes": "x" * (server.MAX_NOTES_CHARS + 1)},
+            {"extra": 1},
+        ):
             status, data = self.request(
                 "PATCH", f"/api/reports/{report_id}", body=bad_body, headers=auth, admin=True
             )
@@ -862,7 +873,11 @@ class ServerTest(unittest.TestCase):
         status, data = self.request(
             "PATCH",
             f"/api/reports/{report_id}",
-            body={"status": "Fixed, untested", "assignee": "alice"},
+            body={
+                "status": "Fixed, untested",
+                "assignee": "alice",
+                "notes": "Agent memory: suspect shader cache <script>alert(2)</script>",
+            },
             headers=auth,
             admin=True,
         )
@@ -871,6 +886,11 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(updated["status"], "fixed_untested")
         self.assertEqual(updated["status_label"], "Fixed, untested")
         self.assertEqual(updated["assignee"], "alice")
+        self.assertEqual(
+            updated["notes"], "Agent memory: suspect shader cache <script>alert(2)</script>"
+        )
+        self.assertEqual(updated["notes_updated_by"], "admin")
+        self.assertTrue(updated["notes_updated_at"])
         status, data = self.request(
             "PATCH",
             f"/api/reports/{report_id}",
@@ -901,8 +921,20 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(summary["assignee"], "alice")
         self.assertEqual(summary["message_count"], 0)
         self.assertEqual(summary["unread_messages"], 0)
+        self.assertIn("suspect shader cache", summary["notes"])
+        self.assertEqual(summary["notes_updated_by"], "admin")
+        self.assertTrue(summary["notes_updated_at"])
         status, data = self.request(
             "GET", "/api/reports?has_assignee=1", headers=auth, admin=True
+        )
+        self.assertEqual([item["id"] for item in json.loads(data)["reports"]], [report_id])
+        status, data = self.request(
+            "GET", "/api/reports?has_notes=1", headers=auth, admin=True
+        )
+        self.assertEqual([item["id"] for item in json.loads(data)["reports"]], [report_id])
+        status, data = self.request(
+            "GET", "/api/reports?q=" + urllib.parse.quote("suspect shader cache"),
+            headers=auth, admin=True,
         )
         self.assertEqual([item["id"] for item in json.loads(data)["reports"]], [report_id])
         status, data = self.request(
@@ -923,6 +955,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(detail["assignee"], "alice")
         self.assertEqual(detail["message_count"], 0)
         self.assertEqual(detail["unread_messages"], 0)
+        self.assertIn("suspect shader cache", detail["notes"])
+        self.assertEqual(detail["notes_updated_by"], "admin")
+        self.assertTrue(detail["notes_updated_at"])
 
         for method, body in (("GET", None), ("POST", {"body": "hi"})):
             status, _ = self.request(method, f"/v1/reports/{report_id}/messages", body=body)
@@ -1015,6 +1050,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(public["message_count"], 2)
         self.assertEqual(public["unread_messages"], 0)
         self.assertNotIn("assignee", public)
+        self.assertNotIn("notes", public)
 
         status, page = self.request("GET", "/?status=finished", headers=auth, admin=True)
         self.assertEqual(status, 200)
@@ -1024,6 +1060,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn('value="finished" selected', html_page)
         self.assertIn('name="assignee"', html_page)
         self.assertIn("Messages", html_page)
+        self.assertIn("suspect shader cache", html_page)
         status, page = self.request(
             "GET", f"/report/{report_id}", headers=auth, admin=True
         )
@@ -1031,17 +1068,22 @@ class ServerTest(unittest.TestCase):
         detail_page = page.decode("utf-8")
         for expected in (
             "Triage",
+            "Internal notes",
+            "Save notes",
             "Messages",
             "Send message",
             "Please test the new build.",
             f"/report/{report_id}/status",
             f"/report/{report_id}/assignee",
+            f"/report/{report_id}/notes",
             f"/report/{report_id}/messages",
             "Fixed, untested",
         ):
             self.assertIn(expected, detail_page)
         self.assertNotIn("<script>alert(1)</script>", detail_page)
+        self.assertNotIn("<script>alert(2)</script>", detail_page)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", detail_page)
+        self.assertIn("&lt;script&gt;alert(2)&lt;/script&gt;", detail_page)
 
         status, _ = self.request(
             "POST",
@@ -1072,6 +1114,34 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 303)
         self.assertEqual(self.app.store.get(report_id)["status"], "fixed")
         self.assertEqual(self.app.store.get(report_id)["assignee"], "bob")
+        status, _ = self.request(
+            "POST",
+            f"/report/{report_id}/notes",
+            body={"notes": "Form notes update"},
+            headers=auth,
+            admin=True,
+            form=True,
+        )
+        self.assertEqual(status, 303)
+        row = self.app.store.get(report_id)
+        self.assertEqual(row["notes"], "Form notes update")
+        self.assertEqual(row["notes_updated_by"], "admin")
+        self.assertTrue(row["notes_updated_at"])
+        status, _ = self.request(
+            "POST",
+            f"/report/{report_id}/notes",
+            body={"notes": "x" * (server.MAX_NOTES_CHARS + 1)},
+            headers=auth,
+            admin=True,
+            form=True,
+        )
+        self.assertEqual(status, 400)
+        status, _ = self.request(
+            "PATCH", f"/api/reports/{report_id}", body={"notes": ""},
+            headers=auth, admin=True,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.app.store.get(report_id)["notes"], "")
         status, _ = self.request(
             "POST",
             f"/report/{report_id}/status",
@@ -1192,6 +1262,9 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(row[25], "")
                 self.assertEqual(row[26], 0)
                 self.assertEqual(row[27], 0)
+                self.assertEqual(row[28], "")
+                self.assertEqual(row[29], 0)
+                self.assertEqual(row[30], "")
                 messages, _, _, _ = store.list_messages("ER-ABCD-EFGH")
                 self.assertEqual(messages, [])
                 messages_table = store.db.execute(
@@ -1557,12 +1630,14 @@ class GitHubAdminTest(unittest.TestCase):
         self.assertEqual(status, 403)
         status, _, body = self.admin_request(
             "PATCH", f"/api/reports/{report_id}", headers=origin,
-            body={"status": "not_fixed", "assignee": "me"},
+            body={"status": "not_fixed", "assignee": "me", "notes": "Checked by agent."},
         )
         self.assertEqual(status, 200, body)
         updated = json.loads(body)
         self.assertEqual(updated["status"], "not_fixed")
         self.assertEqual(updated["assignee"], "alice")
+        self.assertEqual(updated["notes"], "Checked by agent.")
+        self.assertEqual(updated["notes_updated_by"], "alice")
 
         status, _, _ = self.admin_request(
             "POST", f"/api/reports/{report_id}/messages", headers=cookie,
@@ -1598,6 +1673,11 @@ class GitHubAdminTest(unittest.TestCase):
         )
         self.assertEqual(status, 303)
         status, _, _ = self.admin_request(
+            "POST", f"/report/{report_id}/notes", headers=origin,
+            body={"notes": "Form agent memory"}, form=True,
+        )
+        self.assertEqual(status, 303)
+        status, _, _ = self.admin_request(
             "POST", f"/report/{report_id}/messages", headers=origin,
             body={"body": "Please confirm on your machine."}, form=True,
         )
@@ -1605,6 +1685,14 @@ class GitHubAdminTest(unittest.TestCase):
         row = self.app.store.get(report_id)
         self.assertEqual(row["status"], "fixed_untested")
         self.assertEqual(row["assignee"], "alice")
+        self.assertEqual(row["notes"], "Form agent memory")
+        self.assertEqual(row["notes_updated_by"], "alice")
+        status, data = self.public_request(
+            "GET", f"/v1/reports/{report_id}",
+            headers={"X-Delete-Key": key},
+        )
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("notes", json.loads(data))
 
         status, data = self.public_request(
             "GET", f"/v1/reports/{report_id}/messages",

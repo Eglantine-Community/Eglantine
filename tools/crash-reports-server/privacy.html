@@ -80,7 +80,9 @@ those fields for automatic report kinds. A manual report does not contain stack 
 <p>If you use the report messaging API, the text you send is stored as a message on your report.
 Maintainers can read it and reply, and you can read the conversation with your report ID and
 deletion key. Messages are not sent to Discord and are deleted with the report or after the
-retention period.</p>
+retention period. Maintainers and agents may keep internal notes on a report; internal notes
+are for project use only, are not shown to the sender or sent to Discord, and are deleted with
+the report.</p>
 
 <p>Each report receives a fresh random report ID and a fresh random deletion key. The server stores
 only a hash of the deletion key. The key stays on your computer unless you use it to delete the
@@ -140,8 +142,8 @@ report ID and deletion key (the application shows the ID and stores the key loca
 </ul>
 
 <h2>Retention and security</h2>
-<p>Reports, including any description, log, attachments and messages, are stored in a private
-SQLite database with owner-only permissions on the server. Reports are not public and cannot be browsed
+<p>Reports, including any description, log, attachments, messages and internal notes, are stored
+in a private SQLite database with owner-only permissions on the server. Reports are not public and cannot be browsed
 by the general public. Eglantine maintainers can open the private report browser and maintenance
 API by signing in with a GitHub account that is an active member of the project's configured
 GitHub organization, or with a server-side administrator credential available only on the server.

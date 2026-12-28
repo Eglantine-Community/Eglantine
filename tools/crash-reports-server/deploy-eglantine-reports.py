@@ -14,7 +14,23 @@ import urllib.request
 from pathlib import Path
 
 TARGET = Path("/opt/eglantine-reports")
-FILES = {"server.py": 0o644, "privacy.html": 0o644, "game_titles.json": 0o644}
+FILES = {
+    "admin_api.py": 0o644,
+    "admin_core.py": 0o644,
+    "admin_handler.py": 0o644,
+    "admin_report_ui.py": 0o644,
+    "admin_ui.py": 0o644,
+    "app.py": 0o644,
+    "config.py": 0o644,
+    "game_titles.json": 0o644,
+    "github_auth.py": 0o644,
+    "notifications.py": 0o644,
+    "privacy.html": 0o644,
+    "schema.py": 0o644,
+    "server.py": 0o644,
+    "store.py": 0o644,
+    "upload_handler.py": 0o644,
+}
 SERVICE = "eglantine-reports"
 HEALTH_URL = "http://127.0.0.1:8770/healthz"
 
