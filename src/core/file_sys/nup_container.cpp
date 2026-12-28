@@ -572,10 +572,18 @@ private:
                 return *read;
             }
             if (seek->GetState() == ZstdSeekReader::State::Ready) {
-                LOG_ERROR(Loader, "NUP random access read of {} failed at {:#x}", name, offset);
-                return 0;
+                if (const auto read = seek->Read(offset, std::span{data, length})) {
+                    return *read;
+                }
+                LOG_ERROR(Loader, "NUP random access read of {} bytes of {} failed at {:#x}",
+                          length, name, offset);
+                lock.lock();
+                if (spill->seek == seek) {
+                    StartUnpacking(*spill);
+                }
+            } else {
+                lock.lock();
             }
-            lock.lock();
         }
         ++spill->waiting;
         spill->changed.wait(lock, [&] {
@@ -588,6 +596,26 @@ private:
             return 0;
         }
         return spill->file.ReadSpan(std::span{data, length});
+    }
+
+    void StartUnpacking(NupSpillFile& spill) const {
+        if (spill.worker.joinable()) {
+            spill.worker.join();
+        }
+        spill.seek.reset();
+        std::error_code ec;
+        std::filesystem::remove(IndexPath(), ec);
+        StartWorker(spill, std::make_shared<ExtentReader>(backing, extent_offset));
+    }
+
+    void StartWorker(NupSpillFile& spill, std::shared_ptr<ExtentReader> source) const {
+        auto owner = std::make_shared<const NupVfsFile>(backing, extent_offset, extent_size,
+                                                        uncompressed_size, name, sha256,
+                                                        WorkerCache(), cache_index);
+        spill.worker = std::jthread{
+            [owner = std::move(owner), source = std::move(source), &spill](std::stop_token stop) {
+                owner->RunWorker(*source, spill, stop);
+            }};
     }
 
     void Start(NupSpillFile& spill) const {
@@ -610,13 +638,7 @@ private:
                 return;
             }
         }
-        auto owner = std::make_shared<const NupVfsFile>(backing, extent_offset, extent_size,
-                                                        uncompressed_size, name, sha256,
-                                                        WorkerCache(), cache_index);
-        spill.worker = std::jthread{
-            [owner = std::move(owner), source, &spill](std::stop_token stop) {
-                owner->RunWorker(*source, spill, stop);
-            }};
+        StartWorker(spill, std::move(source));
     }
 
     std::shared_ptr<NupDecompressCache> WorkerCache() const {
