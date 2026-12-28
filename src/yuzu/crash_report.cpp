@@ -1478,6 +1478,155 @@ bool DeleteRemoteReport(std::string_view id, std::string_view delete_key) {
     }
 }
 
+namespace {
+
+std::string ResponseError(const json& response, int status, std::string_view fallback) {
+    if (response.is_object() && response.contains("error") && response["error"].is_object()) {
+        return response["error"].value("message", std::string{fallback});
+    }
+    if (status == 404) {
+        return "Report not found or its private key is no longer valid.";
+    }
+    return fmt::format("The report server answered with HTTP {}.", status);
+}
+
+}
+
+ReportMessages FetchReportMessages(std::string_view id, std::string_view delete_key,
+                                   bool mark_read) {
+    ReportMessages out;
+    const std::string server = ServerUrl();
+    if (server.empty() || id.empty() || delete_key.empty()) {
+        out.error = "No report server or private key is available.";
+        return out;
+    }
+    try {
+        httplib::Client client(server);
+        if (!client.is_valid()) {
+            out.error = "The report server address is invalid.";
+            return out;
+        }
+        client.set_connection_timeout(15);
+        client.set_read_timeout(15);
+        client.set_write_timeout(15);
+        client.set_follow_location(false);
+        client.set_default_headers({
+            {"User-Agent", fmt::format("Eglantine/{}", Common::g_build_version)},
+            {"Accept", "application/json"},
+            {"X-Delete-Key", std::string{delete_key}},
+        });
+        Common::Net::ConfigureCaStore(client);
+        std::string path = fmt::format("/v1/reports/{}/messages", id);
+        if (mark_read) {
+            path += "?mark_read=1";
+        }
+        const httplib::Result result = client.Get(path);
+        if (!result) {
+            out.error = "The report server could not be reached.";
+            return out;
+        }
+        out.status = result->status;
+        const json response = json::parse(result->body, nullptr, false);
+        if (result->status >= 200 && result->status < 300 && response.is_object() &&
+            response.contains("messages") && response["messages"].is_array()) {
+            out.ok = true;
+            out.status_label = response.value("status_label", "");
+            out.unread_messages = response.value("unread_messages", 0);
+            out.marked_read = response.value("marked_read", 0);
+            for (const auto& item : response["messages"]) {
+                if (!item.is_object()) {
+                    continue;
+                }
+                ReportMessage message{
+                    .id = item.value("id", 0),
+                    .author = item.value("author", ""),
+                    .author_login = item.value("author_login", ""),
+                    .body = item.value("body", ""),
+                    .created_at = item.value("created_at", ""),
+                    .read = item.value("read", false),
+                };
+                out.messages.push_back(std::move(message));
+            }
+            return out;
+        }
+        out.error = ResponseError(response, result->status, "The messages could not be read.");
+    } catch (const std::exception& exception) {
+        out.error = fmt::format("Messages could not be read: {}", exception.what());
+    }
+    return out;
+}
+
+SendMessageResult SendReportMessage(std::string_view id, std::string_view delete_key,
+                                    std::string_view body) {
+    SendMessageResult out;
+    const std::string server = ServerUrl();
+    if (server.empty() || id.empty() || delete_key.empty()) {
+        out.error = "No report server or private key is available.";
+        return out;
+    }
+    if (body.empty() || body.find_first_not_of(" \t\r\n") == std::string_view::npos) {
+        out.error = "The message is empty.";
+        return out;
+    }
+    if (body.size() > static_cast<size_t>(MaxMessageLength) * 4) {
+        out.error = "The message is too long.";
+        return out;
+    }
+    try {
+        httplib::Client client(server);
+        if (!client.is_valid()) {
+            out.error = "The report server address is invalid.";
+            return out;
+        }
+        client.set_connection_timeout(15);
+        client.set_read_timeout(15);
+        client.set_write_timeout(15);
+        client.set_follow_location(false);
+        client.set_default_headers({
+            {"User-Agent", fmt::format("Eglantine/{}", Common::g_build_version)},
+            {"Accept", "application/json"},
+            {"X-Delete-Key", std::string{delete_key}},
+        });
+        Common::Net::ConfigureCaStore(client);
+        const std::string payload = json{{"body", std::string{body}}}.dump();
+        const std::string path = fmt::format("/v1/reports/{}/messages", id);
+        const httplib::Result result = client.Post(path, payload, "application/json");
+        if (!result) {
+            out.error = "The report server could not be reached.";
+            return out;
+        }
+        out.status = result->status;
+        const json response = json::parse(result->body, nullptr, false);
+        if (result->status >= 200 && result->status < 300 && response.is_object()) {
+            out.ok = true;
+            return out;
+        }
+        out.error = ResponseError(response, result->status, "The message could not be sent.");
+    } catch (const std::exception& exception) {
+        out.error = fmt::format("The message could not be sent: {}", exception.what());
+    }
+    return out;
+}
+
+UnreadSummary CheckUnreadMessages() {
+    UnreadSummary summary;
+    for (const auto& report : SentReports()) {
+        const ReportMessages messages =
+            FetchReportMessages(report.id, report.delete_key, false);
+        if (!messages.ok) {
+            if (messages.status == 0) {
+                break;
+            }
+            continue;
+        }
+        if (messages.unread_messages > 0) {
+            ++summary.unread_reports;
+            summary.unread_messages += messages.unread_messages;
+        }
+    }
+    return summary;
+}
+
 std::vector<SentReport> SentReports() {
     const json data = ReadJsonFile(SentPath(), json::array());
     std::vector<SentReport> reports;

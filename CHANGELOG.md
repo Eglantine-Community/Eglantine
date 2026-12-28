@@ -27,7 +27,8 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   borders. H.264 movie decoding now handles CPU frame threading correctly.
 - Crash reports gained fault categories, memory and context details, other thread stacks on
   freezes, a captured log snapshot and symbolized frames. Automatic reports can now include an
-  optional description; manual bug reports remain unchanged.
+  optional description; manual bug reports remain unchanged. Senders can also read and reply to
+  maintainer messages in the app, with unread alerts on startup and in the status bar.
 - Fixed crashes in core, HID, mouse and camera handling and when a game fails to load. PC mouse
   movement now follows games that re-center the pointer, and the title bar corners no longer
   show a corner artifact.
