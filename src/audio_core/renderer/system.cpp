@@ -369,7 +369,8 @@ Result System::InitializeWorkbuffer() {
     }
 
     render_time_limit_percent = 100;
-    drop_voice = params.voice_drop_enabled && params.execution_mode == ExecutionMode::Auto;
+    drop_voice = params.voice_drop_enabled && params.execution_mode == ExecutionMode::Auto &&
+                 behavior.IsProcessingTimeEstimateKnown();
     drop_voice_param = 1.0f;
     num_voices_dropped = 0;
 
@@ -1100,7 +1101,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
             cmd = reinterpret_cast<ICommand*>(command_list);
             i++;
         }
-        i++;
     }
     return voices_dropped;
 }
