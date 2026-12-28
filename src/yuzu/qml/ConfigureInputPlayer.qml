@@ -19,6 +19,8 @@ SettingsPage {
     property bool setupSwitch2: false
     property bool setupStartedScan: false
     property string setupScanState: "idle"
+    property int setupStepDirection: 1
+    property var setupGuide: setupGuideFor(pageRoot.setupModel)
     property string setupTestedText: ""
     property bool setupInputSeen: false
     property int setupHighlightButton: -1
@@ -32,6 +34,24 @@ SettingsPage {
     readonly property string remapStateName: pageRoot.remapMode ? "active" : "inactive"
 
     Component.onDestruction: stopSetupScan()
+
+    onSetupStepChanged: {
+        if (setupStep >= 0) {
+            setupCard.opacity = 0.25;
+            setupCard.x = -16 * setupStepDirection;
+            setupFadeTimer.start();
+            pageRoot.scrollToTop();
+        }
+    }
+
+    Timer {
+        id: setupFadeTimer
+        interval: 0
+        onTriggered: {
+            setupCard.opacity = 1;
+            setupCard.x = 0;
+        }
+    }
 
     readonly property real mainHeight: Math.max(pageRoot.tuningStick >= 0 ? 520 : 360, pageRoot.height - 24 - headerRow.height - pageRoot.spacing - topRow.height - (consoleBar.visible ? consoleBar.height : 0) - (consoleBar.visible ? pageRoot.spacing * 2 : pageRoot.spacing))
 
@@ -116,18 +136,158 @@ SettingsPage {
         return Math.max(4, Math.min(100, Math.round((1 - seconds / 45) * 100)));
     }
 
+    function familyLabel(family) {
+        if (family === "switch2")
+            return qsTr("Switch 2");
+        if (family === "handheld")
+            return qsTr("Handheld");
+        if (family === "legacy")
+            return qsTr("Legacy");
+        return qsTr("Switch 1");
+    }
+
+    function setupGuideFor(modelIndex) {
+        const models = page.setupModels;
+        if (modelIndex < 0 || modelIndex >= models.length)
+            return {family: "", title: "", caption: "", steps: [], tip: "", hold: "", sync: [], leds: [], float: false};
+        const model = models[modelIndex];
+        const layout = page.previewLayoutFor(model.typeIndex);
+        const sw2 = model.family === "switch2";
+        const legacy = model.family === "legacy";
+        const guide = {
+            family: model.family,
+            title: "",
+            caption: "",
+            steps: [],
+            tip: "",
+            hold: "",
+            sync: [],
+            leds: [],
+            float: false
+        };
+        if (legacy) {
+            guide.title = qsTr("Connect your %1").arg(model.text);
+            guide.caption = qsTr("Legacy layout handled by the classic controller driver");
+            guide.steps = [
+                {title: qsTr("Connect the controller"), detail: qsTr("Plug in the adapter or connect the controller over Bluetooth using your computer's settings.")},
+                {title: qsTr("Refresh the device list"), detail: qsTr("Select the device above, or keep your current mappings.")},
+                {title: qsTr("Test the inputs"), detail: qsTr("Press buttons on the next step to confirm the mapping.")}
+            ];
+            guide.tip = qsTr("Enable All Controllers in Advanced keeps legacy models in the Type list.");
+            return guide;
+        }
+        if (layout === "handheld") {
+            guide.title = qsTr("Handheld needs no pairing");
+            guide.caption = qsTr("Built-in controls are always ready");
+            guide.steps = [
+                {title: qsTr("Nothing to pair"), detail: qsTr("Handheld mode uses the console's built-in controls and screen. It is always ready to go.")},
+                {title: qsTr("Detach wireless Joy-Cons first"), detail: qsTr("If you want to use Joy-Cons wirelessly, set up Dual Joycons instead.")},
+                {title: qsTr("Test the buttons and sticks next"), detail: qsTr("These controls stay tied to the console for this player.")}
+            ];
+            guide.tip = qsTr("Handheld mode is meant for one player. Docked players keep their own controllers.");
+            guide.float = true;
+            return guide;
+        }
+        if (sw2 && layout === "gamecube") {
+            guide.title = qsTr("Pair the NSO GameCube Controller");
+            guide.caption = qsTr("SYNC button pulses · player LED lights up");
+            guide.hold = qsTr("Hold the SYNC button for at least 1 second — or plug it in over USB");
+            guide.steps = [
+                {title: qsTr("Wireless NSO controller"), detail: qsTr("Press and hold SYNC for at least one second. The player LED stays lit once it is paired.")},
+                {title: qsTr("USB-C pairing"), detail: qsTr("Or connect the controller to this PC with its USB-C cable and press any button to power it on.")},
+                {title: qsTr("Wired GameCube controllers"), detail: qsTr("Plug both USB plugs of the GameCube Controller Adapter into this PC, connect the controller, then press any button.")}
+            ];
+            guide.tip = qsTr("The wireless Switch 2 GameCube Controller works only with Switch 2. Original wired controllers need the adapter.");
+            guide.sync = [[0, -116]];
+            guide.leds = [[-10.5, -54], [-3.5, -54], [3.5, -54], [10.5, -54]];
+            return guide;
+        }
+        if (layout === "gamecube") {
+            guide.title = qsTr("Connect your GameCube Controller");
+            guide.caption = qsTr("Adapter port 1 pulses · player LEDs blink in turn");
+            guide.steps = [
+                {title: qsTr("Plug in the adapter"), detail: qsTr("Connect the GameCube adapter to a USB port. Its port light turns on when it has power.")},
+                {title: qsTr("Press Start on port 1"), detail: qsTr("Wait for one short buzz from the rumble motor — that means the adapter has recognized the controller.")},
+                {title: qsTr("Hold X + Y if nothing happens"), detail: qsTr("Some adapters switch to Switch mode when X + Y are held while plugging in. Try that if the controller stays silent.")}
+            ];
+            guide.tip = qsTr("Original controllers and WaveBirds both work through the adapter.");
+            guide.sync = [[0, -116]];
+            guide.leds = [[-10.5, -54], [-3.5, -54], [3.5, -54], [10.5, -54]];
+            return guide;
+        }
+        if (sw2 && layout === "dual") {
+            guide.title = qsTr("Pair both Joy-Con 2 controllers");
+            guide.caption = qsTr("SYNC buttons pulse · LEDs blink on each Joy-Con 2");
+            guide.hold = qsTr("Hold SYNC on each Joy-Con 2 for at least 1 second");
+            guide.steps = [
+                {title: qsTr("Put both Joy-Con 2 in pairing mode"), detail: qsTr("Press and hold SYNC on the side rail of each Joy-Con 2 for at least one second — the LEDs start blinking. The − button marks the left and + marks the right.")},
+                {title: qsTr("Keep them together as a pair"), detail: qsTr("Press L + R (or ZL + ZR) together on the two Joy-Cons for a two-handed grip, or hold SL + SR on each for sideways play.")},
+                {title: qsTr("Wait for the scan"), detail: qsTr("Eglantine lists the pair as Joy-Con 2 (Pair) once the native scan finds it.")}
+            ];
+            guide.tip = qsTr("Use Join / Split Joy-Con 2 if the halves were paired separately or to use them individually.");
+            guide.sync = [[-23, 60], [23, 60]];
+            guide.leds = [[-52, 106], [-44, 106], [-36, 106], [-28, 106], [28, 106], [36, 106], [44, 106], [52, 106]];
+            return guide;
+        }
+        if (layout === "dual") {
+            guide.title = qsTr("Pair both Joy-Cons");
+            guide.caption = qsTr("Rail buttons pulse · LEDs on each Joy-Con blink");
+            guide.steps = [
+                {title: qsTr("Slide them on — or hold them"), detail: qsTr("Slide both Joy-Cons onto a Joy-Con grip, or hold one in each hand.")},
+                {title: qsTr("Press Sync on each Joy-Con"), detail: qsTr("It's the small round button between SL and SR on the rail. Each LED blinks while it waits.")},
+                {title: qsTr("Press L + R together"), detail: qsTr("Holding the shoulder buttons on both sides confirms them as one controller for this player.")}
+            ];
+            guide.tip = qsTr("Playing with one Joy-Con each? Set up Left Joycon and Right Joycon separately instead.");
+            guide.sync = [[-23, 60], [23, 60]];
+            guide.leds = [[-52, 106], [-44, 106], [-36, 106], [-28, 106], [28, 106], [36, 106], [44, 106], [52, 106]];
+            return guide;
+        }
+        if (layout === "left" || layout === "right") {
+            const left = layout === "left";
+            const side = left ? qsTr("left") : qsTr("right");
+            const railX = left ? 155 : -155;
+            guide.title = sw2 ? qsTr("Pair your Joy-Con 2 (%1)").arg(left ? "L" : "R") : qsTr("Pair your %1 Joycon").arg(side);
+            guide.caption = qsTr("Sync button on the rail pulses · LEDs blink in turn");
+            guide.hold = sw2 ? qsTr("Hold the SYNC button on the rail for at least 1 second") : "";
+            guide.steps = [
+                {title: qsTr("Press the Sync button on the rail"), detail: qsTr("It's the small round button between SL and SR. The player LEDs blink while it waits to pair.")},
+                {title: qsTr("Hold it sideways and press SL + SR"), detail: qsTr("Turn the Joy-Con so the stick sits under your %1 thumb, then squeeze the rail buttons with your other hand.").arg(side)},
+                {title: qsTr("Wait for the LED to stay lit"), detail: qsTr("One solid light means it's paired to this player.")}
+            ];
+            guide.tip = sw2 ? qsTr("Use Join / Split Joy-Con 2 if the two halves were paired together.") : qsTr("Pair the other Joycon too for two-handed play.");
+            guide.sync = [[railX, 19]];
+            guide.leds = [[railX, -36], [railX, -24], [railX, -12], [railX, 0]];
+            return guide;
+        }
+        if (sw2) {
+            guide.title = qsTr("Put Pro Controller 2 in pairing mode");
+            guide.caption = qsTr("SYNC button pulses · player LEDs blink in turn");
+            guide.hold = qsTr("Hold the SYNC button for at least 1 second");
+            guide.steps = [
+                {title: qsTr("Press and hold the SYNC button"), detail: qsTr("It sits on the top edge next to the USB-C port. Hold it for at least one second — the player LEDs light up in turn, then release.")},
+                {title: qsTr("Or pair over USB-C"), detail: qsTr("Plug the controller into this PC with a USB-C data cable and press any button (such as A) to power it on and pair it.")},
+                {title: qsTr("Wait for Eglantine to find it"), detail: qsTr("The scan searches over Bluetooth and USB for up to 45 s. In auto-stop mode it ends as soon as the controller connects.")}
+            ];
+            guide.tip = qsTr("One player LED stays lit once the controller is paired. Keep the controller close to your PC while scanning.");
+        } else {
+            guide.title = qsTr("Put your Pro Controller in pairing mode");
+            guide.caption = qsTr("Sync button pulses · player LEDs blink in turn");
+            guide.steps = [
+                {title: qsTr("Press the Sync button"), detail: qsTr("It's on the top edge, next to the USB-C port. The player LEDs start blinking.")},
+                {title: qsTr("Let Eglantine find it"), detail: qsTr("Keep the controller close. It appears under Device above as soon as it connects.")},
+                {title: qsTr("Press any button to confirm"), detail: qsTr("The first player LED stays lit once the controller is paired to this player.")}
+            ];
+            guide.tip = qsTr("A USB-C cable works too — plug in and skip pairing entirely.");
+        }
+        guide.sync = [[0, -130]];
+        guide.leds = [[-15, 56], [-5, 56], [5, 56], [15, 56]];
+        return guide;
+    }
+
     function setupGuideSteps() {
-        const layout = pageRoot.setupModel >= 0 ? page.previewLayoutFor(page.setupModels[pageRoot.setupModel].typeIndex) : "pro";
-        const sw2 = pageRoot.setupSwitch2;
-        if (layout === "handheld")
-            return [qsTr("The built-in console controls provide input in Handheld mode."), qsTr("Connect a keyboard or external controller if you want to test or override them.")];
-        if (layout === "gamecube")
-            return sw2 ? [qsTr("Hold SYNC on the wireless GameCube controller for at least one second."), qsTr("Or connect it with a USB adapter, then refresh the device list.")] : [qsTr("Connect the GameCube controller through its USB adapter."), qsTr("Refresh the device list and choose it above.")];
-        if (layout === "dual")
-            return sw2 ? [qsTr("Hold SYNC on each Joy-Con 2 for at least one second."), qsTr("Use Join / Split Joy-Con 2 to change pairing, then refresh the device list.")] : [qsTr("Pair both Joy-Cons with your computer."), qsTr("Select a combined device if your input backend provides one.")];
-        if (layout === "left" || layout === "right")
-            return [qsTr("Hold SYNC on the controller and pair it with your computer."), qsTr("Refresh the device list, then select the controller above."), qsTr("For sideways play, check SL and SR in the keybinds panel.")];
-        return sw2 ? [qsTr("Hold SYNC on the controller for at least one second, or connect it with a USB data cable."), qsTr("Watch the scanner status, then refresh the device list and choose the controller.")] : [qsTr("Pair the controller using your computer's Bluetooth settings, or connect it with a USB data cable."), qsTr("Refresh the device list and choose the controller above.")];
+        return pageRoot.setupGuide.steps.map(function (step) {
+            return step.title;
+        });
     }
 
     function selectSetupDevice(index) {
@@ -319,7 +479,7 @@ SettingsPage {
                 const models = page.setupModels;
                 let selected = -1;
                 for (let i = 0; i < models.length; ++i) {
-                    if (models[i].family === "classic" && models[i].typeIndex === page.controllerTypeIndex) {
+                    if (models[i].family !== "switch2" && models[i].typeIndex === page.controllerTypeIndex) {
                         selected = i;
                         break;
                     }
@@ -327,6 +487,7 @@ SettingsPage {
                 pageRoot.chooseSetupModel(selected >= 0 ? selected : 0);
                 pageRoot.resetSetupTest();
                 pageRoot.setupScanState = "idle";
+                pageRoot.setupStepDirection = 1;
                 pageRoot.setupStep = 0;
                 page.refreshDevices();
             }
@@ -468,11 +629,19 @@ SettingsPage {
     }
 
     SettingsCard {
+        id: setupCard
         width: parent.width
         visible: pageRoot.setupStep >= 0
         title: pageRoot.setupStep === 0 ? qsTr("Choose a controller") : pageRoot.setupStep === 1 ? qsTr("Connect a device") : qsTr("Test your controller")
         spacing: 12
         state: pageRoot.setupStateName
+
+        Behavior on opacity {
+            NumberAnimation { duration: 180 }
+        }
+        Behavior on x {
+            NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+        }
 
         states: [
             State { name: "closed" },
@@ -505,7 +674,7 @@ SettingsPage {
                     required property var modelData
                     required property int index
                     width: Math.max(150, (parent.width - 16) / 3)
-                    height: 110
+                    height: 140
                     padding: 6
                     hoverEnabled: true
                     Accessible.name: modelData.text
@@ -537,10 +706,19 @@ SettingsPage {
                         }
                         Text {
                             width: parent.width
-                            text: modelButton.modelData.family === "switch2" ? qsTr("Switch 2") : qsTr("Classic")
+                            text: pageRoot.familyLabel(modelButton.modelData.family)
                             color: theme.disabledText
                             font.pixelSize: Math.max(9, theme.fontSize - 2)
                             horizontalAlignment: Text.AlignHCenter
+                        }
+                        Text {
+                            width: parent.width
+                            text: modelButton.modelData.note || ""
+                            color: theme.disabledText
+                            font.pixelSize: Math.max(8, theme.fontSize - 3)
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            visible: text.length > 0
                         }
                     }
                 }
@@ -560,15 +738,120 @@ SettingsPage {
                 border.width: 1
                 border.color: theme.mid
 
-                Image {
+                Item {
+                    id: guideStage
                     anchors.fill: parent
-                    anchors.margins: 6
-                    fillMode: Image.PreserveAspectFit
-                    sourceSize.width: Math.max(1, Math.round(width))
-                    sourceSize.height: Math.max(1, Math.round(height))
-                    source: pageRoot.setupModel >= 0 ? "image://controllerPreview/layout/" + page.setupModels[pageRoot.setupModel].layout : ""
-                    cache: false
-                    smooth: true
+                    readonly property real drawingScale: Math.min(1, (width - 12) / 500, (height - 12) / 330)
+
+                    Item {
+                        id: guideFloat
+                        width: 500
+                        height: 330
+                        scale: guideStage.drawingScale
+                        anchors.centerIn: parent
+
+                        SequentialAnimation on y {
+                            running: pageRoot.setupStep === 1 && pageRoot.setupGuide.float
+                            loops: Animation.Infinite
+                            NumberAnimation { to: -4; duration: 1700; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: 4; duration: 1700; easing.type: Easing.InOutSine }
+                            NumberAnimation { to: 0; duration: 1700; easing.type: Easing.InOutSine }
+                        }
+
+                        Image {
+                            anchors.fill: parent
+                            sourceSize.width: 500
+                            sourceSize.height: 330
+                            source: pageRoot.setupModel >= 0 ? "image://controllerPreview/layout/" + page.setupModels[pageRoot.setupModel].layout : ""
+                            cache: false
+                            smooth: true
+                        }
+
+                        Repeater {
+                            model: pageRoot.setupGuide.sync
+                            delegate: Item {
+                                required property var modelData
+                                x: 250 + modelData[0]
+                                y: 165 + modelData[1]
+
+                                Rectangle {
+                                    id: guidePing
+                                    width: 12
+                                    height: 12
+                                    radius: 6
+                                    color: "transparent"
+                                    border.width: 2
+                                    border.color: theme.highlight
+                                    opacity: 0
+                                    SequentialAnimation on opacity {
+                                        running: pageRoot.setupStep === 1
+                                        loops: Animation.Infinite
+                                        PauseAnimation { duration: 700 }
+                                        ParallelAnimation {
+                                            NumberAnimation { target: guidePing; property: "scale"; from: 0.6; to: 2.4; duration: 1400; easing.type: Easing.OutCubic }
+                                            NumberAnimation { target: guidePing; property: "opacity"; from: 0.8; to: 0; duration: 1400; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    id: guidePing2
+                                    width: 12
+                                    height: 12
+                                    radius: 6
+                                    color: "transparent"
+                                    border.width: 2
+                                    border.color: theme.highlight
+                                    opacity: 0
+                                    SequentialAnimation on opacity {
+                                        running: pageRoot.setupStep === 1
+                                        loops: Animation.Infinite
+                                        PauseAnimation { duration: 1750 }
+                                        ParallelAnimation {
+                                            NumberAnimation { target: guidePing2; property: "scale"; from: 0.6; to: 2.4; duration: 1400; easing.type: Easing.OutCubic }
+                                            NumberAnimation { target: guidePing2; property: "opacity"; from: 0.8; to: 0; duration: 1400; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    id: guideSync
+                                    width: 12
+                                    height: 12
+                                    radius: 6
+                                    color: theme.highlight
+                                    SequentialAnimation on opacity {
+                                        running: pageRoot.setupStep === 1
+                                        loops: Animation.Infinite
+                                        NumberAnimation { to: 0.35; duration: 1050; easing.type: Easing.InOutSine }
+                                        NumberAnimation { to: 1; duration: 1050; easing.type: Easing.InOutSine }
+                                    }
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            model: pageRoot.setupGuide.leds
+                            delegate: Rectangle {
+                                required property var modelData
+                                required property int index
+                                x: 250 + modelData[0] - 3
+                                y: 165 + modelData[1] - 3
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: theme.highlight
+                                SequentialAnimation on opacity {
+                                    running: pageRoot.setupStep === 1
+                                    loops: Animation.Infinite
+                                    PauseAnimation { duration: index * 200 }
+                                    NumberAnimation { to: 1; duration: 300 }
+                                    NumberAnimation { to: 0.1; duration: 1200 }
+                                    PauseAnimation { duration: Math.max(0, 2400 - index * 200) }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -578,14 +861,33 @@ SettingsPage {
 
                 Text {
                     Layout.fillWidth: true
-                    text: pageRoot.setupModel >= 0 ? qsTr("%1 · Pair").arg(page.setupModels[pageRoot.setupModel].text) : ""
-                    color: theme.text
-                    font.pixelSize: theme.fontSize + 1
+                    text: pageRoot.setupModel >= 0 ? qsTr("%1 · %2").arg(pageRoot.familyLabel(pageRoot.setupGuide.family)).arg(page.setupModels[pageRoot.setupModel].text) : ""
+                    color: theme.highlight
+                    font.pixelSize: Math.max(9, theme.fontSize - 1)
                     font.bold: true
+                    font.capitalization: Font.AllUppercase
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: pageRoot.setupGuide.title
+                    color: theme.text
+                    font.pixelSize: theme.fontSize + 2
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: pageRoot.setupGuide.caption.length > 0
+                    text: pageRoot.setupGuide.caption
+                    color: theme.disabledText
+                    font.pixelSize: Math.max(9, theme.fontSize - 1)
+                    wrapMode: Text.WordWrap
                 }
 
                 Repeater {
-                    model: pageRoot.setupGuideSteps()
+                    model: pageRoot.setupGuide.steps
                     delegate: RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -607,13 +909,69 @@ SettingsPage {
                             }
                         }
 
-                        Text {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: modelData
-                            color: theme.text
-                            font.pixelSize: theme.fontSize
-                            wrapMode: Text.WordWrap
+                            spacing: 1
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.title
+                                color: theme.text
+                                font.pixelSize: theme.fontSize
+                                font.bold: true
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.detail
+                                color: theme.disabledText
+                                font.pixelSize: Math.max(9, theme.fontSize - 1)
+                                wrapMode: Text.WordWrap
+                            }
                         }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: pageRoot.setupGuide.hold.length > 0
+                    height: holdText.y + holdText.height + 8
+                    radius: 6
+                    color: theme.button
+                    border.width: 1
+                    border.color: theme.highlight
+
+                    Text {
+                        id: holdText
+                        x: 8
+                        y: 8
+                        width: parent.width - 16
+                        text: pageRoot.setupGuide.hold + " · " + qsTr("The scanner is already running.")
+                        color: theme.text
+                        font.pixelSize: Math.max(9, theme.fontSize - 1)
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: pageRoot.setupGuide.tip.length > 0
+                    height: tipText.y + tipText.height + 8
+                    radius: 6
+                    color: theme.window
+                    border.width: 1
+                    border.color: theme.mid
+
+                    Text {
+                        id: tipText
+                        x: 8
+                        y: 8
+                        width: parent.width - 16
+                        text: pageRoot.setupGuide.tip
+                        color: theme.disabledText
+                        font.pixelSize: Math.max(9, theme.fontSize - 1)
+                        wrapMode: Text.WordWrap
                     }
                 }
             }
@@ -659,12 +1017,39 @@ SettingsPage {
                     Layout.fillWidth: true
                     spacing: 8
 
-                    Rectangle {
-                        id: scanIndicator
-                        Layout.preferredWidth: 12
-                        Layout.preferredHeight: 12
-                        radius: 6
-                        color: theme.mid
+                    Item {
+                        Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
+
+                        Rectangle {
+                            id: scanRing
+                            anchors.centerIn: parent
+                            width: 12
+                            height: 12
+                            radius: 6
+                            color: "transparent"
+                            border.width: 2
+                            border.color: theme.highlight
+                            opacity: 0
+                            SequentialAnimation on opacity {
+                                running: pageRoot.setupStep === 1 && pageRoot.setupScanState === "searching"
+                                loops: Animation.Infinite
+                                ParallelAnimation {
+                                    NumberAnimation { target: scanRing; property: "scale"; from: 0.6; to: 2.2; duration: 1400; easing.type: Easing.OutCubic }
+                                    NumberAnimation { target: scanRing; property: "opacity"; from: 0.8; to: 0; duration: 1400; easing.type: Easing.OutCubic }
+                                }
+                                PauseAnimation { duration: 700 }
+                            }
+                        }
+
+                        Rectangle {
+                            id: scanIndicator
+                            anchors.centerIn: parent
+                            width: 12
+                            height: 12
+                            radius: 6
+                            color: theme.mid
+                        }
                     }
 
                     Text {
@@ -915,6 +1300,7 @@ SettingsPage {
                     pageRoot.stopSetupScan();
                     page.finishSetupPreview(false);
                     pageRoot.resetSetupTest();
+                    pageRoot.setupStepDirection = -1;
                     pageRoot.setupStep = -1;
                 }
             }
@@ -925,6 +1311,7 @@ SettingsPage {
                 onClicked: {
                     pageRoot.stopSetupScan();
                     pageRoot.resetSetupTest();
+                    pageRoot.setupStepDirection = -1;
                     if (pageRoot.setupStep === 2) {
                         page.finishSetupPreview(false);
                         pageRoot.setupStep = 1;
@@ -940,6 +1327,7 @@ SettingsPage {
                 text: pageRoot.setupStep === 0 ? qsTr("Continue") : pageRoot.setupStep === 1 ? qsTr("Test Controller") : qsTr("Use This Controller")
                 onClicked: {
                     if (pageRoot.setupStep === 0) {
+                        pageRoot.setupStepDirection = 1;
                         pageRoot.setupStep = 1;
                         pageRoot.updateSetupDevice();
                         if (pageRoot.setupSwitch2 && page.consoleInput && !page.consoleInput.sw2Scanning) {
@@ -951,6 +1339,7 @@ SettingsPage {
                         const selectedDevice = pageRoot.setupDevice;
                         pageRoot.stopSetupScan();
                         pageRoot.resetSetupTest();
+                        pageRoot.setupStepDirection = 1;
                         pageRoot.setupStep = 2;
                         if (!page.beginSetupPreview(pageRoot.setupType, selectedDevice)) {
                             pageRoot.setupStep = 1;

@@ -31,6 +31,10 @@ Item {
         }
     }
 
+    function scrollToTop() {
+        flick.contentY = 0;
+    }
+
     function revealSetting(rowObject) {
         for (let i = 0; i < registeredRows.length; ++i) {
             const entry = registeredRows[i];

@@ -472,7 +472,7 @@ QVariantList ConfigureInputPlayer::setupModels() const {
     QVariantList models;
     const auto append_model = [this, &models](Core::HID::NpadStyleIndex type,
                                               const QString& name, const QString& family,
-                                              const QString& kind) {
+                                              const QString& kind, const QString& note) {
         const int index = GetIndexFromControllerType(type);
         if (index < 0) {
             return;
@@ -482,6 +482,7 @@ QVariantList ConfigureInputPlayer::setupModels() const {
         item.insert(QStringLiteral("typeIndex"), index);
         item.insert(QStringLiteral("family"), family);
         item.insert(QStringLiteral("kind"), kind);
+        item.insert(QStringLiteral("note"), note);
         item.insert(QStringLiteral("layout"), previewLayoutFor(index));
         models.push_back(item);
     };
@@ -489,19 +490,41 @@ QVariantList ConfigureInputPlayer::setupModels() const {
     if (console_input_ && console_input_->property("sw2Available").toBool()) {
         using Core::HID::NpadStyleIndex;
         append_model(NpadStyleIndex::Fullkey, tr("Pro Controller 2"), QStringLiteral("switch2"),
-                     QStringLiteral("pro2"));
+                     QStringLiteral("pro2"), tr("Switch 2 · Bluetooth / USB-C"));
         append_model(NpadStyleIndex::JoyconDual, tr("Joy-Con 2 (Pair)"), QStringLiteral("switch2"),
-                     QStringLiteral("dual"));
+                     QStringLiteral("dual"), tr("Switch 2 · grip or attached"));
         append_model(NpadStyleIndex::JoyconLeft, tr("Joy-Con 2 (L)"), QStringLiteral("switch2"),
-                     QStringLiteral("left"));
+                     QStringLiteral("left"), tr("Switch 2 · sideways left"));
         append_model(NpadStyleIndex::JoyconRight, tr("Joy-Con 2 (R)"), QStringLiteral("switch2"),
-                     QStringLiteral("right"));
+                     QStringLiteral("right"), tr("Switch 2 · sideways right"));
         append_model(NpadStyleIndex::GameCube, tr("GameCube Controller (Switch 2)"),
-                     QStringLiteral("switch2"), QStringLiteral("gamecube"));
+                     QStringLiteral("switch2"), QStringLiteral("gamecube"),
+                     tr("Switch 2 · USB adapter"));
     }
     for (const auto& entry : index_controller_type_pairs) {
-        append_model(entry.second, ControllerTypeName(entry.second), QStringLiteral("classic"),
-                     QString{});
+        using Core::HID::NpadStyleIndex;
+        QString family = QStringLiteral("switch1");
+        QString note;
+        switch (entry.second) {
+        case NpadStyleIndex::Handheld:
+            family = QStringLiteral("handheld");
+            note = tr("Player 1 · console built-in controls");
+            break;
+        case NpadStyleIndex::Pokeball:
+        case NpadStyleIndex::NES:
+        case NpadStyleIndex::SNES:
+        case NpadStyleIndex::N64:
+        case NpadStyleIndex::SegaGenesis:
+            family = QStringLiteral("legacy");
+            note = tr("Legacy · requires all controllers");
+            break;
+        default:
+            note = entry.second == NpadStyleIndex::GameCube
+                       ? tr("Switch 1 · adapter or WaveBird")
+                       : tr("Switch 1 · Bluetooth / USB-C");
+            break;
+        }
+        append_model(entry.second, ControllerTypeName(entry.second), family, QString{}, note);
     }
     return models;
 }
