@@ -823,7 +823,7 @@ struct LinuxBleTransport::Impl {
         std::scoped_lock connect_lk{connect_serialize_mutex};
         Sw2BdAddr local_bd{};
         if (!ReadLocalAdapterAddress(local_bd)) {
-            std::fprintf(stderr, "[SW2 BLE] no local Bluetooth adapter address\n");
+            sw2_bridge_log(SW2_LOG_LEVEL_ERROR, "[SW2 BLE] no local Bluetooth adapter address");
             return;
         }
         int fd = -1;
@@ -883,17 +883,17 @@ struct LinuxBleTransport::Impl {
             break;
         }
         if (fd < 0) {
-            std::fprintf(stderr, "[SW2 BLE] L2CAP connect failed for %s\n", dev.mac.c_str());
+            sw2_bridge_log(SW2_LOG_LEVEL_WARNING, "[SW2 BLE] L2CAP connect failed for %s", dev.mac.c_str());
             return;
         }
 
         const auto mtu_response = AttRequest(fd, {0x02u, 0xF7u, 0x00u}, 1000);
         if (mtu_response.size() >= 3 && mtu_response[0] == 0x03u) {
-            std::fprintf(stderr, "[SW2 BLE] %s MTU=%u\n", dev.mac.c_str(),
+            sw2_bridge_log(SW2_LOG_LEVEL_INFO, "[SW2 BLE] %s MTU=%u", dev.mac.c_str(),
                          static_cast<unsigned>(mtu_response[1] |
                                                (static_cast<unsigned>(mtu_response[2]) << 8)));
         } else {
-            std::fprintf(stderr, "[SW2 BLE] %s MTU exchange failed\n", dev.mac.c_str());
+            sw2_bridge_log(SW2_LOG_LEVEL_WARNING, "[SW2 BLE] %s MTU exchange failed", dev.mac.c_str());
         }
         auto services = DiscoverAttServices(fd);
         for (auto& service : services) {
@@ -936,16 +936,16 @@ struct LinuxBleTransport::Impl {
             input_char = fallback_f9 ? fallback_f9 : (fallback_f8 ? fallback_f8 : fallback_any);
         }
         if (input_char == nullptr || input_char->cccd_handle == 0 || cmd_write_char == nullptr) {
-            std::fprintf(stderr,
-                         "[SW2 BLE] GATT discovery failed for %s (input=%s cccd=%u cmd=%s)\n",
+            sw2_bridge_log(SW2_LOG_LEVEL_ERROR,
+                         "[SW2 BLE] GATT discovery failed for %s (input=%s cccd=%u cmd=%s)",
                          dev.mac.c_str(), input_char ? "yes" : "no",
                          input_char ? input_char->cccd_handle : 0u,
                          cmd_write_char ? "yes" : "no");
             ::close(fd);
             return;
         }
-        std::fprintf(stderr,
-                     "[SW2 BLE] connected %s input=0x%04x cccd=0x%04x cmd=0x%04x rumble=0x%04x\n",
+        sw2_bridge_log(SW2_LOG_LEVEL_INFO,
+                     "[SW2 BLE] connected %s input=0x%04x cccd=0x%04x cmd=0x%04x rumble=0x%04x",
                      dev.mac.c_str(), input_char->value_handle, input_char->cccd_handle,
                      cmd_write_char->value_handle, rumble_char ? rumble_char->value_handle : 0u);
 
@@ -1001,8 +1001,8 @@ struct LinuxBleTransport::Impl {
                 SendCommandWait(fd, s->cmd_handle, cmd_resp_handle, grip_cmd.data(), glen);
             }
         }
-        std::fprintf(stderr,
-                     "[SW2 BLE] %s init led=%d preset=%d feat_set=%d feat_en=%d resp=0x%04x\n",
+        sw2_bridge_log(SW2_LOG_LEVEL_INFO,
+                     "[SW2 BLE] %s init led=%d preset=%d feat_set=%d feat_en=%d resp=0x%04x",
                      dev.mac.c_str(), led_ok ? 1 : 0, preset_ok ? 1 : 0, feat_set_ok ? 1 : 0,
                      feat_en_ok ? 1 : 0, cmd_resp_handle);
 
@@ -1057,7 +1057,7 @@ struct LinuxBleTransport::Impl {
                     if (handle == s->input_handle) {
                         if (!s->logged_first_report) {
                             s->logged_first_report = true;
-                            std::fprintf(stderr, "[SW2 BLE] first input report len=%zd\n",
+                            sw2_bridge_log(SW2_LOG_LEVEL_INFO, "[SW2 BLE] first input report len=%zd",
                                          n - 3);
                         }
                         sw2_bridge_ingest_report(static_cast<uint32_t>(s->slot), 0x05u,
@@ -1119,11 +1119,11 @@ struct LinuxBleTransport::Impl {
             if (want_scan && !discovery_active) {
                 SetBluezDiscovery(true);
                 discovery_active = true;
-                std::fprintf(stderr, "[SW2 BLE] BlueZ scanner started\n");
+                sw2_bridge_log(SW2_LOG_LEVEL_INFO, "[SW2 BLE] BlueZ scanner started");
             } else if (!want_scan && discovery_active) {
                 SetBluezDiscovery(false);
                 discovery_active = false;
-                std::fprintf(stderr, "[SW2 BLE] BlueZ scanner stopped (radio free)\n");
+                sw2_bridge_log(SW2_LOG_LEVEL_INFO, "[SW2 BLE] BlueZ scanner stopped (radio free)");
             }
             if (want_scan) {
                 std::string diag;

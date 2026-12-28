@@ -30,6 +30,23 @@ namespace {
 std::mutex g_sw2_instance_mutex;
 Switch2Native* g_sw2_instance{nullptr};
 
+void Sw2BridgeLogSink(int level, const char* message) {
+    if (message == nullptr) {
+        return;
+    }
+    switch (level) {
+    case SW2_LOG_LEVEL_ERROR:
+        LOG_ERROR(Input, "{}", message);
+        break;
+    case SW2_LOG_LEVEL_WARNING:
+        LOG_WARNING(Input, "{}", message);
+        break;
+    default:
+        LOG_INFO(Input, "{}", message);
+        break;
+    }
+}
+
 enum Sw2BtnId : int {
     BtnY = 0,
     BtnX = 1,
@@ -306,6 +323,7 @@ void ApplySwitch2LiveSettings() {
 
 Switch2Native::Switch2Native(std::string input_engine_)
     : InputEngine(std::move(input_engine_)), runtime(std::make_unique<Sw2Bridge::Runtime>()) {
+    sw2_bridge_set_log_callback(&Sw2BridgeLogSink);
     for (std::size_t port = 0; port < MaxPorts; ++port) {
         for (const auto type :
              {PadType::Left, PadType::Right, PadType::Pro2, PadType::GameCube, PadType::ThirdParty}) {

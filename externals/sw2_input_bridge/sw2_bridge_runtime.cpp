@@ -4,6 +4,8 @@
 #include "sw2_bridge_runtime.h"
 
 #include <atomic>
+#include <cstdarg>
+#include <cstdio>
 #include <mutex>
 #include <thread>
 
@@ -26,6 +28,27 @@
 #include "platform/linux/sw2_linux_ble.h"
 #include "platform/posix/sw2_posix_usb.h"
 #endif
+
+namespace {
+std::atomic<Sw2BridgeLogCallback> g_log_callback{nullptr};
+}
+
+extern "C" void sw2_bridge_set_log_callback(Sw2BridgeLogCallback callback) {
+    g_log_callback.store(callback, std::memory_order_release);
+}
+
+extern "C" void sw2_bridge_log(int level, const char* format, ...) {
+    char buffer[1024]{};
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    if (const auto callback = g_log_callback.load(std::memory_order_acquire)) {
+        callback(level, buffer);
+        return;
+    }
+    std::fprintf(stderr, "%s\n", buffer);
+}
 
 namespace Sw2Bridge {
 
