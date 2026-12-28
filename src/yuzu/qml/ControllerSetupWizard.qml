@@ -321,10 +321,29 @@ Rectangle {
         return false;
     }
 
+    function availableDevices() {
+        const result = [];
+        const seen = {};
+        const add = (d) => {
+            if (!d || d.group !== "Switch 2") return;
+            const dedupe = `${d.kind ?? ""}:${d.port ?? -1}`;
+            if (seen[dedupe]) return;
+            seen[dedupe] = true;
+            result.push(d);
+        };
+        const playerDevices = player ? (player.devices ?? []) : [];
+        for (const d of playerDevices) add(d);
+        const advanced = page ? page.advanced : null;
+        if (advanced && advanced.sw2Devices) {
+            for (const d of advanced.sw2Devices) add(d);
+        }
+        return result;
+    }
+
     function findDevice() {
-        if (!player) return null;
+        if (!player && !page) return null;
         const rev = root.deviceRevision;
-        const devices = player.devices ?? [];
+        const devices = root.availableDevices();
         let compatible = null;
         let fallback = null;
         for (let i = 0; i < devices.length; ++i) {
@@ -363,21 +382,18 @@ Rectangle {
     }
 
     function chooseDiscovered(index) {
-        const devices = player ? (player.devices ?? []) : [];
+        const devices = root.availableDevices();
         if (index < 0 || index >= devices.length) return;
         chosenDeviceKey = devices[index].key;
     }
 
     function scanDevices() {
-        if (!player) return [];
+        if (!player && !page) return [];
         const rev = root.deviceRevision;
         const result = [];
-        const devices = player.devices ?? [];
+        const devices = root.availableDevices();
         for (let i = 0; i < devices.length; ++i) {
-            const d = devices[i];
-            if (d.group === "Switch 2") {
-                result.push({ device: d, index: i });
-            }
+            result.push({ device: devices[i], index: i });
         }
         return result;
     }
@@ -477,7 +493,15 @@ Rectangle {
             }
             if (deviceIdx < 0) {
                 const f = findDevice();
-                if (f) deviceIdx = f.index;
+                if (f && f.device && player) {
+                    const playerDevices = player.devices ?? [];
+                    for (let i = 0; i < playerDevices.length; ++i) {
+                        if (playerDevices[i].key === f.device.key) {
+                            deviceIdx = i;
+                            break;
+                        }
+                    }
+                }
             }
         }
         if (player.beginSetupPreview(modelIdx, deviceIdx)) {

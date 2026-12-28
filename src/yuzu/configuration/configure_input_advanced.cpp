@@ -358,6 +358,54 @@ void ConfigureInputAdvanced::RefreshSwitch2Status() {
     const QString device_signature = device_signature_parts.join(QChar{0x1f});
     if (device_signature != sw2_device_signature_) {
         sw2_device_signature_ = device_signature;
+        QVariantList devices;
+        const auto entry_for = [](const InputCommon::Sw2DeviceInfo& info, const QString& model_id,
+                                  const QString& display, const QString& transport) {
+            QVariantMap item;
+            item.insert(QStringLiteral("group"), QStringLiteral("Switch 2"));
+            item.insert(QStringLiteral("kind"), model_id);
+            item.insert(QStringLiteral("port"), static_cast<int>(info.port));
+            item.insert(QStringLiteral("display"), display);
+            item.insert(QStringLiteral("text"), QStringLiteral("%1 (%2)").arg(display, transport));
+            item.insert(QStringLiteral("key"),
+                        QStringLiteral("sw2:%1:%2:%3")
+                            .arg(info.port)
+                            .arg(static_cast<qulonglong>(info.kind))
+                            .arg(display));
+            return item;
+        };
+        for (const auto& info : infos) {
+            const QString transport = (info.transport == SW2_TRANSPORT_USB)
+                                          ? tr("USB")
+                                          : (info.transport == SW2_TRANSPORT_BLE_WINUSB_HCI)
+                                                ? tr("USB adapter")
+                                                : tr("Bluetooth");
+            const QString displayName = QString::fromStdString(info.name);
+            const QString display = QStringLiteral("%1 %2").arg(displayName).arg(info.port + 1);
+            QString modelId = QStringLiteral("pro2");
+            if (info.kind == SW2_KIND_JOYCON2_LEFT) {
+                modelId = QStringLiteral("jc2l");
+            } else if (info.kind == SW2_KIND_JOYCON2_RIGHT) {
+                modelId = QStringLiteral("jc2r");
+            } else if (info.kind == SW2_KIND_NSO_GAMECUBE) {
+                modelId = QStringLiteral("nso_gc");
+            }
+            devices.push_back(entry_for(info, modelId, display, transport));
+            if (info.kind == SW2_KIND_JOYCON2_LEFT) {
+                const bool hasRight = std::any_of(
+                    infos.begin(), infos.end(), [&info](const InputCommon::Sw2DeviceInfo& other) {
+                        return other.port == info.port && other.kind == SW2_KIND_JOYCON2_RIGHT;
+                    });
+                if (hasRight) {
+                    const InputCommon::Sw2DeviceInfo dualInfo = info;
+                    const QString dualDisplay =
+                        QStringLiteral("Joy-Con 2 (Dual) %1").arg(info.port + 1);
+                    devices.push_back(entry_for(dualInfo, QStringLiteral("jc2pair"), dualDisplay,
+                                                transport));
+                }
+            }
+        }
+        sw2_devices_ = std::move(devices);
         emit sw2DevicesChanged();
     }
     QString status;

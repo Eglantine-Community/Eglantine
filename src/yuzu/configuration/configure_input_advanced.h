@@ -38,6 +38,7 @@ class ConfigureInputAdvanced : public ConfigurationShared::QmlTab {
     Q_PROPERTY(QString sw2ScannerBadge READ sw2ScannerBadge NOTIFY sw2StateChanged)
     Q_PROPERTY(bool sw2Scanning READ sw2Scanning NOTIFY sw2StateChanged)
     Q_PROPERTY(int sw2ScanRemainingSeconds READ sw2ScanRemainingSeconds NOTIFY sw2StateChanged)
+    Q_PROPERTY(QVariantList sw2Devices READ sw2Devices NOTIFY sw2DevicesChanged)
 
 public:
     explicit ConfigureInputAdvanced(Core::HID::HIDCore& hid_core_, QWidget* parent = nullptr);
@@ -73,6 +74,9 @@ public:
     }
     [[nodiscard]] int sw2ScanRemainingSeconds() const {
         return sw2_scan_remaining_seconds_;
+    }
+    [[nodiscard]] QVariantList sw2Devices() const {
+        return sw2_devices_;
     }
 
     Q_INVOKABLE void chooseColor(int player_index, int button_index);
@@ -112,6 +116,7 @@ private:
     QString sw2_status_text_;
     QString sw2_scanner_badge_;
     QString sw2_device_signature_;
+    QVariantList sw2_devices_;
     bool sw2_scanning_ = false;
     QTimer* sw2_status_timer_ = nullptr;
 
