@@ -578,7 +578,7 @@ TranslationState MakeTranslationState(const GraphicsFixedState& key_state,
     out.point_size_bits = key_state.point_size_bits;
     const auto alpha = ToAlphaTestFunction(VCN::ColorState::AlphaFunc(key_state.color));
     out.alpha_func = alpha ? static_cast<u32>(*alpha) + 1 : 0;
-    out.alpha_ref_bits = key_state.alpha_ref_bits;
+    out.alpha_ref_bits = 0;
     out.convert_depth_mode = key_state.depth_mode == 0 ? 1 : 0;
     out.dual_source_blend = UsesDualSourceBlend(key_state) ? 1 : 0;
     for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
@@ -1166,8 +1166,6 @@ Shader::HostTranslateInfo MakeHostInfo(const Device& device, const Shader::Profi
         .nvn_bindless_table = device.IsBindlessTableSupported(),
         .nvn_raw_global_memory = profile.support_raw_global_memory,
         .raw_coverage = profile.support_raw_global_memory && VideoCommon::RawCoverageEnabled(),
-        .raw_global_last_hit =
-            profile.support_raw_global_memory && VideoCommon::RawGlobalFastEnabled(),
         .raw_global_store_alias =
             profile.support_raw_global_memory &&
             (Common::DiagRequest::TrySwitchEnabled("TRY_RO_MIRROR_EXACT") ||
@@ -1595,7 +1593,6 @@ TranslationSwitches CurrentTranslationSwitches() {
         switches.strong_global_fence = value[0] == '1';
     }
     switches.raw_coverage = VideoCommon::RawCoverageEnabled();
-    switches.raw_global_fast = VideoCommon::RawGlobalFastEnabled();
     switches.direct_unused_atomics =
         Common::DiagRequest::TrySwitchEnabled("TRY_DIRECT_UNUSED_ATOMICS");
     switches.native_f32_atomics = Common::DiagRequest::TrySwitchEnabled("TRY_NATIVE_F32_ATOMICS");
@@ -1607,8 +1604,7 @@ TranslationSwitches CurrentTranslationSwitches() {
     return switches;
 }
 u64 TrySwitchesHash() {
-    return u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_RAWGLOBAL_FAST")} |
-           (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_DIRECT_UNUSED_ATOMICS")}
+    return (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_DIRECT_UNUSED_ATOMICS")}
             << 1) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_NATIVE_F32_ATOMICS")} << 2) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_ATOMIC_RESERVE")} << 3) |
@@ -1621,12 +1617,11 @@ u64 TrySwitchesHash() {
 
 u64 HashTranslationSwitches(const TranslationSwitches& switches) {
     const std::string text = fmt::format(
-        "loop_off={} denorm_preserve={} nan={} undef_zero={} tensor={}/{}{}{}{}",
+        "loop_off={} denorm_preserve={} nan={} undef_zero={} tensor={}/{}{}{}",
         switches.loop_safety_checks_disabled, switches.fp32_denorm_preserve,
         static_cast<int>(switches.nan_outputs), switches.undef_is_zero, switches.tensor_mode_set,
         switches.tensor_mode_set ? switches.tensor_mode : std::string{},
         switches.raw_coverage ? " raw_coverage=1" : "",
-        switches.raw_global_fast ? " raw_global_fast=1" : "",
         switches.ro_mirror_exact ? " ro_mirror_exact=1" : "",
         switches.storage_raw_write_through ? " storage_raw_write_through=1" : "");
     std::string key = text;

@@ -352,11 +352,18 @@
   :no-insn true
   (ir-barrier))
 
+(defir-sm86 AL2P (al2p)
+  (let* (((dest u32) (sm86-rd))
+         ((base ir-u32) (read-r (sm86-ra)))
+         ((offset u32) (bits 40 10)))
+    (write-r dest (as-u32 (ir-i-add base (ir-imm32 offset))))))
+
 (defir-sm86 ALD_AST (ald ast)
   (let* (((store bool) (= (opcode) Sm86::Opcode::AST))
          ((patch bool) (nz? (bits 76 1)))
          ((address u32) (bits 40 10))
-         ((comps u32) (+ (bits 74 2) 1U)))
+         ((comps u32) (+ (bits 74 2) 1U))
+         ((physical bool) (nz? (bits 77 1))))
     (when (and store (not patch) (= address #x5cU) (= comps 1U))
       (return))
     (let (((val-reg u32) (if store (sm86-rb) (sm86-rd))))
@@ -364,6 +371,12 @@
         (return))
       (let (((vertex ir-u32) (read-r (if store (sm86-rc) (sm86-rb))))
             ((base-attr u32) (/ address 4U)))
+        (when physical
+          (let (((phys ir-u32) (read-r (bits 24 8))))
+            (for-range (i 0U comps)
+              (let (((element ir-u32) (as-u32 (ir-i-add phys (ir-imm32 (* i 4U))))))
+                (write-f (+ val-reg i) (ir-get-attribute-indexed element vertex)))))
+          (return))
         (for-range (i 0U comps)
           (when patch
             (let (((comp ir-patch) (as-patch (+ base-attr i))))

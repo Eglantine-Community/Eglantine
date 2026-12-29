@@ -953,6 +953,16 @@ ResultStatus AppLoader_NX::ReadProgramRomFS(u64 program_id, FileSys::VirtualFile
     return out_file != nullptr ? ResultStatus::Success : ResultStatus::ErrorNoRomFS;
 }
 
+ResultStatus AppLoader_NX::ReadExeFS(Core::System& system, FileSys::VirtualDir& out_exefs) {
+    if (impl->status != ResultStatus::Success) {
+        return impl->status;
+    }
+    if (!impl->tree) {
+        return impl->native->ReadExeFS(system, out_exefs);
+    }
+    return impl->tree_executable->ReadExeFS(system, out_exefs);
+}
+
 ResultStatus AppLoader_NX::ReadUpdateRaw(FileSys::VirtualFile& out_file) {
     if (impl->status != ResultStatus::Success || impl->tree) {
         return ResultStatus::ErrorNoPackedUpdate;

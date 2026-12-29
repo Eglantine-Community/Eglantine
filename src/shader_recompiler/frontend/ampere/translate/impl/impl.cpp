@@ -402,4 +402,20 @@ IR::Value TranslatorVisitor::TextureDescriptorHandle(u32 binding, u32 word_offse
     return ir.GetCbuf(ir.Imm32(binding), ir.Imm32(byte_offset));
 }
 
+IR::Value TranslatorVisitor::SurfaceHandle(const Instruction& insn) {
+    switch (insn.Bits(0, 12)) {
+    case 0x394U:
+    case 0x3a0U:
+    case 0x998U:
+    case 0x99cU:
+        return R(insn.Bits(64, 8));
+    case 0xf97U:
+    case 0xf9bU:
+    case 0xf9fU:
+        return UR(insn.Bits(40, 6));
+    default:
+        return TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+    }
+}
+
 }

@@ -49,6 +49,9 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | Variable | Described in |
 | --- | --- |
 | `EDEN_FS_TRACE_READ_SIZE` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
+| `EDEN_JIT_CODE_CACHE_MB` | [Environment Variables](./user/EnvironmentVariables.mdx), [Performance](./user/Performance.mdx) |
+| `EDEN_JIT_COMPILE_ORIGIN` | [Environment Variables](./user/EnvironmentVariables.mdx), [Debug Guidelines](./Debug.mdx) |
+| `EDEN_NX2_ADDRESS_LOG` | [NX2 Debug Server and Frame Captures](./nx2/debug-mcp.mdx) |
 | `EDEN_NX2_ALIAS_TICK_SKIP` | [Performance plan](./nx2/perf-optimization-plan.md) |
 | `EDEN_NX2_ASTC_FUSED` | [Known Game Issues](./user/KnownGameIssues.mdx) |
 | `EDEN_NX2_AUTO_STUB` | [Environment Variables](./user/EnvironmentVariables.mdx) |
@@ -160,6 +163,7 @@ A variable applies to one launch and is read at start. [Basics](./user/Basics.md
 | `EDEN_TEST_REQUIRE_GPU` | [nvn-verification.mdx](./developer/nvn-verification.mdx) |
 | `EDEN_TEST_VK_DEVICE` | [nvn-verification.mdx](./developer/nvn-verification.mdx) |
 | `EDEN_TEST_VK_REPORT` | [nvn-verification.mdx](./developer/nvn-verification.mdx) |
+| `EGLANTINE_CRASH_REPORT_URL` | [Crash Reports](./user/CrashReports.mdx) |
 | `EGLANTINE_AMD_ATLAS_TILES` | [Performance](./user/Performance.mdx) |
 | `EGLANTINE_AMD_NATIVE_MESH` | [Performance](./user/Performance.mdx) |
 | `EGLANTINE_AMD_TERRAIN_TILES` | [Performance](./user/Performance.mdx) |
@@ -204,7 +208,7 @@ These have no other page. Names, accepted values and defaults come from the sour
 | `EDEN_NX2_PIPELINE_DIFF` | Presence | Logs why a new pipeline key differs from known ones. |
 | `EDEN_NX2_TRY_COMPUTE_STORAGE64` | Off; `1` enables | Tries 64-bit storage access in compute shaders. |
 | `EDEN_NX2_TRY_NATIVE_F32_ATOMICS`, `EDEN_NX2_TRY_ATOMIC_RESERVE`, `EDEN_NX2_TRY_RO_MIRROR_EXACT`, `EDEN_NX2_TRY_STORAGE_RAW_WRITE_THROUGH` | On; a value starting with `1` enables | Individual shader and storage experiments that are on by default. |
-| `EDEN_NX2_TRY_RAWGLOBAL_FAST`, `EDEN_NX2_TRY_DIRECT_UNUSED_ATOMICS` | Off; a value starting with `1` enables | Individual shader experiments that are off by default. |
+| `EDEN_NX2_TRY_DIRECT_UNUSED_ATOMICS` | Off; a value starting with `1` enables | A shader experiment that is off by default. |
 
 ### Driver workarounds
 
@@ -218,7 +222,7 @@ These have no other page. Names, accepted values and defaults come from the sour
 | `EDEN_VK_COMPUTE_BIND_CACHE` | On; `0` disables | Skips repeated compute pipeline binds. |
 | `EDEN_NX2_NO_DESCRIPTOR_BUFFER` | Presence | Disables `VK_EXT_descriptor_buffer`. |
 | `EDEN_NX2_NV_GEOMETRY_PASSTHROUGH` | On; `0` disables | Uses `VK_NV_geometry_shader_passthrough` and `VK_NV_viewport_array2`. `0` lowers those shaders to plain geometry stages, as on other vendors. |
-| `EDEN_NX2_VRAM_LIMIT_MIB` | MiB | Limits the device-local memory the renderer sees. |
+| `EDEN_NX2_VRAM_LIMIT_MIB` | MiB | Limits the device-local memory the renderer sees. For example, `6144` makes a larger card behave like a 6 GB one. |
 
 ### CPU, threads and timing
 
@@ -429,7 +433,7 @@ VTX-HLE runs the graphics API of a game directly. Some of these defaults depend 
 | `EDEN_NX2_NVN_SPARSE_SHARE` | `1` on, `0` off | Shares sparse memory. On by default for Mario Kart World. |
 | `EDEN_NX2_NVN_UBO_SNAPSHOT` | `0` off, `2` CPU writes only, anything else strict | Copies uniform data at record time. Strict by default for Ocarina of Time and Mario Kart World, off elsewhere. |
 | `EDEN_NX2_NVN_BC7_QUALITY` | One digit | Quality of GPU BC7 encoding; an invalid value uses the default. |
-| `EDEN_NX2_NVN_SMART_BC1`, `EDEN_NX2_NVN_SMART_BC45`, `EDEN_NX2_NVN_SMART_BC7` | On; `0` disables | Parts of `EDEN_NX2_NVN_SMART_BC`: BC1 for opaque textures, BC4 and BC5 for one and two channels, BC7 for fine single-level textures. |
+| `EDEN_NX2_NVN_SMART_BC1`, `EDEN_NX2_NVN_SMART_BC45`, `EDEN_NX2_NVN_SMART_BC7` | On; `0` disables | Parts of `EDEN_NX2_NVN_SMART_BC`: BC1 for opaque textures, BC4 and BC5 for one and two channels, BC7 for fine single-level textures and for background upgrades. |
 | `EDEN_NX2_NVN_BC_REFINE` | Off; any value except `0` enables | Refines smart BC encoding. |
 | `EDEN_NX2_NVN_BINDLESS_PRIME_MB` | MB, default `128` | Textures prepared ahead for bindless use. |
 | `EDEN_NX2_NVN_NO_ASTC_GPU`, `EDEN_NX2_NVN_NO_UNTILE_GPU`, `EDEN_NX2_NVN_NO_HOST_IMPORT` | Off; any value except `0` enables | Turns off GPU ASTC decoding, GPU untiling, or host memory import. |
@@ -476,7 +480,7 @@ These can slow the game down or change what it draws.
 | `EDEN_NX2_NVN_POKE` | `index:value` | Overwrites one word; the value is hex. |
 | `EDEN_NX2_NVN_WATCH` | Hex address, `peek`, `disp`, `gs` or `ind`, then `:size` in hex | Watches a range for changes. |
 | `EDEN_NX2_NVN_LOG_BACKING` | `program[:max]` | Logs the memory behind a program's buffers. |
-| `EDEN_NX2_NVN_ASTC_VERIFY`, `EDEN_NX2_NVN_CACHE_LOG`, `EDEN_NX2_NVN_UPLOADLOG`, `EDEN_NX2_NVN_FEEDBACK_LOG`, `EDEN_NX2_NVN_STORAGE_CENSUS`, `EDEN_NX2_NVN_VTXCOV_DIAG`, `EDEN_NX2_NVN_WB_MONITOR`, `EDEN_NX2_NVN_DIAG_RO_RAW_KEEP`, `EDEN_NX2_NVN_CENSUS`, `EDEN_NX2_NVN_THREADS`, `EDEN_NX2_NVN_TIMELINE` | Off; any value except `0` enables | Checks or logs ASTC decoding, the cache, uploads, feedback copies, storage use, vertex coverage, write-backs, kept read-only ranges, API use, threads and a timeline. |
+| `EDEN_NX2_NVN_ASTC_VERIFY`, `EDEN_NX2_NVN_CACHE_LOG`, `EDEN_NX2_NVN_UPLOADLOG`, `EDEN_NX2_NVN_FEEDBACK_LOG`, `EDEN_NX2_NVN_STORAGE_CENSUS`, `EDEN_NX2_NVN_VTXCOV_DIAG`, `EDEN_NX2_NVN_WB_MONITOR`, `EDEN_NX2_NVN_DIAG_RO_RAW_KEEP`, `EDEN_NX2_NVN_CENSUS`, `EDEN_NX2_NVN_THREADS`, `EDEN_NX2_NVN_TIMELINE` | Off; any value except `0` enables | Checks or logs ASTC decoding, the cache, uploads, feedback copies, storage use, vertex coverage, write-backs, kept read-only ranges, API use, threads and a timeline. The upload log also gives the present at which the texture was created, how often it was created again, why it is uploaded again, and the 4 KiB pages the CPU changed since its creation or its last upload (`-1`: unknown). |
 | `EDEN_NX2_NVN_GPU_PROFILE` | `frame`, `ops` or a number | GPU timing per frame or per operation. |
 | `EDEN_NX2_NVN_COSTSPLIT` | `<class>:<start>[:<modes>][:<period>]` | Measures the cost of a class of work: `depth`, `color`, `compute`, `all` or `prog:<hash>`. |
 | `EDEN_NX2_NVN_MEMORY_LOG` | On; `0` disables | Logs memory use. |
@@ -505,6 +509,7 @@ Only the test programs and test scripts read these.
 | `EDEN_MUSIC_TEST_NUP`, `EDEN_MUSIC_TEST_OUT`, `EDEN_MUSIC_TEST_WAV`, `EDEN_MUSIC_TEST_COVER` | Path | Files for the music test. |
 | `EDEN_NVN_CENSUS_SKIP`, `EDEN_NVN_CENSUS_SUFFIX` | Text | API census filter and report suffix. |
 | `EDEN_NVN_COVERAGE_COOP`, `EDEN_NVN_COVERAGE_DEFAULT_HOST`, `EDEN_NVN_COVERAGE_JOBS`, `EDEN_NVN_COVERAGE_LIMIT`, `EDEN_NVN_COVERAGE_PREBUILT`, `EDEN_NVN_COVERAGE_WORKDIR` | Text or number; `6` jobs by default | Shader coverage run. |
+| `EDEN_NVN_GEOMETRY_PROGRAM_DIR` | Directory | Shader programs for the hidden geometry stage test. |
 | `EDEN_NVN_KEEP_SPV`, `EDEN_NVN_NAMES`, `EDEN_NVN_RAW_GLOBAL`, `EDEN_NVN_REPORT_SUFFIX`, `EDEN_NVN_RESULTS_DIR`, `EDEN_NVN_SHADER_DATA` | Text or path | NVN shader test options. |
 | `EDEN_NVN_SPIRV_VAL` | Path, or `none` to skip | SPIR-V validator. |
 | `EDEN_NVN_SPIRV_VAL_RESOLVED`, `EDEN_NVN_WORKER`, `EDEN_NVN_WORKERS` | Internal | Set by the test itself. |
@@ -512,5 +517,6 @@ Only the test programs and test scripts read these.
 | `EGLANTINE_DUMP_IR_DIR` | Directory | Writes generated IR dumps from the NVSASS IR equivalence test. |
 | `EDEN_SCARLETNX_TEST_DISK_PARENT` | Directory | Where the ScarletNX test keeps files. |
 | `EDEN_TEST_BC_ENCODER_BASE_SPV` | Path | Baseline shader for the BC encoder test. |
+| `EDEN_TEST_ASTC_DIR`, `EDEN_TEST_ASTC_DUMP` | Directory; switch | ASTC textures for the hidden BC encoder benchmark, and whether it writes the decoded pictures. |
 | `EGLANTINE_SHADER_BENCH`, `EGLANTINE_SHADER_BENCH_OUT` | Path | Shader benchmark input and output. |
 | `EGLANTINE_WARM_IDENTITY`, `EGLANTINE_WARM_IDENTITY_OUT` | Path | Warm cache identity test input and output. |

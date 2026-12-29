@@ -823,6 +823,7 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("fsp-ldr", std::make_shared<FSP_LDR>(system), 61);
     server_manager->RegisterNamedService("fsp-pr", std::make_shared<FSP_PR>(system), 61);
     server_manager->RegisterNamedService("fsp-srv", std::move(FileSystemProxyFactory), 61);
+    server_manager->StartAdditionalHostThreads("FS", 3);
     ServerManager::RunServer(std::move(server_manager));
 }
 
@@ -1232,6 +1233,13 @@ void ISaveDataInfoReader::FindTemporaryStorageSaves(FileSys::SaveDataSpaceId spa
 
 namespace Service::FileSystem {
 
+namespace {
+
+constexpr auto SlowReadThreshold = std::chrono::milliseconds{50};
+constexpr u32 SlowReadReports = 200;
+
+}
+
 Result IStorage::Read(
     OutBuffer<BufferAttr_HipcMapAlias | BufferAttr_HipcMapTransferAllowsNonSecure> out_bytes,
     s64 offset, s64 length) {
@@ -1249,6 +1257,7 @@ Result IStorage::Read(
     const auto timing = StorageReadTiming::For(process && process->IsSwitch2(),
                                                process ? process->GetProgramId() : 0, override_mbps);
     if (timing.megabytes_per_second > 0) {
+        std::scoped_lock pacing_lock{pacing_mutex};
         const s64 requested = (std::min)(length, static_cast<s64>(out_bytes.size()));
         const auto delay = timing.Delay(requested);
         const auto now = std::chrono::steady_clock::now();
@@ -1258,7 +1267,26 @@ Result IStorage::Read(
         next_read_tick = std::chrono::steady_clock::now() + delay;
     }
 
+    const auto read_start = std::chrono::steady_clock::now();
     const auto returned = backend->Read(out_bytes.data(), length, offset);
+    const auto read_time = std::chrono::steady_clock::now() - read_start;
+    if (read_time >= SlowReadThreshold) {
+        static std::atomic<u32> slow_reads{};
+        if (slow_reads.fetch_add(1, std::memory_order_relaxed) < SlowReadReports) {
+            LOG_INFO(Service_FS, "slow game file read: {} KiB in {} ms at offset {:#x}",
+                     returned >> 10,
+                     std::chrono::duration_cast<std::chrono::milliseconds>(read_time).count(),
+                     offset);
+        }
+    }
+    const u64 available = backend->GetSize();
+    const u64 expected = static_cast<u64>(offset) < available
+                             ? (std::min)(static_cast<u64>(length), available - offset)
+                             : 0;
+    if (returned < expected) {
+        LOG_ERROR(Service_FS, "reading {} bytes at offset {:#x} gave only {} bytes", expected,
+                  offset, returned);
+    }
     static const s64 trace_size = [] {
         const char* value = Common::Switch::Get("EDEN_FS_TRACE_READ_SIZE");
         return value != nullptr ? std::strtoll(value, nullptr, 10) : s64{0};
@@ -1285,6 +1313,7 @@ Result IStorage::Read(
         }
     }
 
+    R_UNLESS(returned >= expected, FileSys::ResultDataCorrupted);
     R_SUCCEED();
 }
 

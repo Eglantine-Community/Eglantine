@@ -48,6 +48,7 @@
     (action "extract-nup" :text "Dump NUP..." :when "nup-archive" :enabled-if "nup-idle")
     (action "dump-romfs" :text "Dump RomFS")
     (action "dump-romfs-sdmc" :text "Dump RomFS to SDMC")
+    (action "dump-exefs" :text "Dump ExeFS" :when "exefs-dump")
     (action "extract-nx" :text "Dump NX..." :when "nx-archive" :enabled-if "nx-idle"))
   (action "verify" :text "Verify Integrity" :glyph "Verify")
   (action "copy-tid" :text "Copy Title ID to Clipboard" :glyph "Copy")

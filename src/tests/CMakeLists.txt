@@ -10,6 +10,7 @@
 add_executable(tests
     main.cpp
     audio_core/effect_restore.cpp
+    audio_core/multi_tap_biquad.cpp
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
     audio_core/xspe_dsp.cpp
@@ -21,11 +22,17 @@ add_executable(tests
     visual/frame_check.cpp
     visual/frame_check.h
     visual/frame_check_tests.cpp
+    core/nx2_display_rate.cpp
     core/nx2_frame_interval.cpp
     core/nx2_video_ready.cpp
+    core/failed_gpu_start.cpp
+    core/kernel_event_owner.cpp
     core/kernel_finish_termination.cpp
     core/kernel_light_lock.cpp
     core/kernel_object_list.cpp
+    core/kernel_page_table.cpp
+    core/kernel_shared_memory.cpp
+    core/vfs_real_read.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
@@ -95,11 +102,13 @@ add_executable(tests
     common/profile_migration.cpp
     frontend_common/profile_import.cpp
     common/log_ring.cpp
+    common/log_shm.cpp
     common/range_map.cpp
     common/range_set_subtract.cpp
     common/ring_buffer.cpp
     common/scratch_buffer.cpp
     common/slot_vector.cpp
+    common/symlink.cpp
     common/undefined_fix.cpp
     common/thread_worker.cpp
     common/unique_function.cpp
@@ -107,6 +116,7 @@ add_executable(tests
     common/zbic_compression.cpp
     common/zstd_compression.cpp
     input_common/switch2_native.cpp
+    input_common/synced_pointer.cpp
     core/core_timing.cpp
     core/crypto_primitives.cpp
     core/host_wait_margin.cpp
@@ -116,10 +126,12 @@ add_executable(tests
     core/nup_writer.cpp
     core/partition_filesystem.cpp
     core/ncz_decompressor.cpp
+    core/savedata_path.cpp
     core/savestate_result.cpp
     core/savestate_svci_command.cpp
     core/firmware_manager.cpp
     core/capture_album.cpp
+    core/late_frame_watch.cpp
     core/launch_params.cpp
     core/music_extract.cpp
     core/nup_zstd_read.cpp
@@ -190,6 +202,7 @@ add_executable(tests
     video_core/descriptor_table.cpp
     video_core/texture_cache_churn.cpp
     video_core/vp9_range_encoder.cpp
+    video_core/vulkan_probe.cpp
     video_core/vulkan_surface.cpp
     video_core/vk_timeline_waits.cpp
     video_core/submission_policy.cpp
@@ -249,9 +262,12 @@ add_executable(tests
     nvn/lifecycle.cpp
     nvn/line_guard.cpp
     nvn/memory.cpp
+    nvn/memory_policy.cpp
     nvn/nvn_shader_containers.cpp
     nvn/pass_state.cpp
     nvn/pending_write_index.cpp
+    nvn/image_check_repeats.cpp
+    nvn/image_set_memo.cpp
     nvn/input_use.cpp
     nvn/pipeline_cache.cpp
     nvn/pool_mirror.cpp
@@ -261,7 +277,9 @@ add_executable(tests
     nvn/binding_repeats.cpp
     nvn/raw_global.cpp
     nvn/recorder.cpp
+    nvn/standin_upgrade.cpp
     nvn/rescale.cpp
+    nvn/depth_resample.cpp
     nvn/screenshot.cpp
     nvn/sampler_aniso.cpp
     nvn/sdk_device_info.cpp
@@ -284,6 +302,7 @@ add_executable(tests
     nvn/write_back.cpp
     temp_path.cpp
     temp_path.h
+    yuzu/perf_metrics.cpp
 )
 
 create_target_directory_groups(tests)
@@ -311,7 +330,7 @@ if (ENABLE_SCARLETNX)
 endif()
 
 if (ARCHITECTURE_x86_64)
-    target_sources(tests PRIVATE core/dynarmic.cpp)
+    target_sources(tests PRIVATE core/dynarmic.cpp core/stall_gate.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
 

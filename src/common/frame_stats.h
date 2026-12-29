@@ -3,11 +3,15 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <iterator>
+#include <map>
 #include <optional>
+#include <string_view>
 
 #include "common/common_types.h"
 #include "common/thread_cpu_clock.h"
@@ -31,6 +35,7 @@ enum class Cause : u32 {
     PipelineCompile,
     PoolBacking,
     RawTableRebuild,
+    BackingWait,
     TextureUpload,
     CoherencyCheck,
     HeldBack,
@@ -83,7 +88,7 @@ enum class Cause : u32 {
 
 constexpr std::array<const char*, static_cast<size_t>(Cause::Count)> CauseNames{
     "guest_acquire", "guest_syncwait", "guest_pace",     "legacy_fence", "legacy_composite",
-    "pipeline",      "pool_backing",   "raw_table",      "tex_upload",   "coherency",
+    "pipeline",      "pool_backing",   "raw_table",      "backing_wait", "tex_upload",   "coherency",
     "held_back",     "replay_exec",    "queue_submit",   "present_blit", "present_idle",
     "present_acquire", "draw_pipeline", "descriptors", "prepare_pass", "mirror_writeback",
     "present_handover", "encode_wait", "encode_inline",
@@ -106,12 +111,49 @@ enum class Counter : u32 {
     PageArm,
     RepeatChecked,
     RepeatSame,
+    ImagesChecked,
+    ImagesSamePass,
+    ImagesOtherPass,
+    ImagesChanged,
+    ImagesNewSet,
+    ImagesWritten,
+    Passes,
+    PassSplits,
+    Barriers,
+    Dispatches,
+    Uploads,
+    PoolWrites,
+    CpuWrites,
     Count,
+};
+
+enum class GpuGauge : u32 {
+    Graphics,
+    Compute,
+    Copy,
+    Video,
+    OtherGraphics,
+    OtherCompute,
+    OtherCopy,
+    OtherVideo,
+    ClockMhz,
+    Busy,
+    Overlay,
+    Count,
+};
+
+constexpr std::array<const char*, static_cast<size_t>(GpuGauge::Count)> GpuGaugeNames{
+    "gpu_held_3d_pct",         "gpu_held_compute_pct",     "gpu_held_copy_pct",
+    "gpu_held_video_pct",      "gpu_other_held_3d_pct",    "gpu_other_held_compute_pct",
+    "gpu_other_held_copy_pct", "gpu_other_held_video_pct", "gpu_clock_mhz",
+    "gpu_busy_pct",            "gpu_overlay_pct",
 };
 
 constexpr std::array<const char*, static_cast<size_t>(Counter::Count)> CounterNames{
     "draws", "draw_images", "draw_ranges", "gpu_busy_us", "gpu_span_us", "page_arm_us",
-    "repeat_checked", "repeat_same",
+    "repeat_checked", "repeat_same", "images_checked", "images_same_pass", "images_other_pass",
+    "images_changed", "images_new_set", "images_written", "passes", "pass_splits", "barriers",
+    "dispatches", "uploads", "pool_writes", "cpu_writes",
 };
 
 namespace Detail {
@@ -145,6 +187,7 @@ extern const double g_ns_per_tick;
     case Cause::PipelineCompile:
     case Cause::PoolBacking:
     case Cause::RawTableRebuild:
+    case Cause::BackingWait:
     case Cause::TextureUpload:
     case Cause::ReplayExecute:
     case Cause::QueueSubmit:
@@ -230,17 +273,37 @@ private:
 
 class BusyClock {
 public:
+    static constexpr size_t MaxIntervals = 1024;
+
     [[nodiscard]] u64 Add(u64 begin_ns, u64 end_ns) {
-        const u64 from = begin_ns > covered_to ? begin_ns : covered_to;
-        if (end_ns <= from) {
+        begin_ns = (std::max)(begin_ns, settled_to);
+        if (end_ns <= begin_ns) {
             return 0;
         }
-        covered_to = end_ns;
-        return end_ns - from;
+        auto it = intervals.upper_bound(begin_ns);
+        if (it != intervals.begin() && std::prev(it)->second >= begin_ns) {
+            --it;
+        }
+        u64 from = begin_ns;
+        u64 to = end_ns;
+        u64 known = 0;
+        while (it != intervals.end() && it->first <= end_ns) {
+            known += (std::min)(it->second, end_ns) - (std::max)(it->first, begin_ns);
+            from = (std::min)(from, it->first);
+            to = (std::max)(to, it->second);
+            it = intervals.erase(it);
+        }
+        intervals.emplace_hint(it, from, to);
+        if (intervals.size() > MaxIntervals) {
+            settled_to = intervals.begin()->second;
+            intervals.erase(intervals.begin());
+        }
+        return end_ns - begin_ns - known;
     }
 
 private:
-    u64 covered_to{};
+    std::map<u64, u64> intervals;
+    u64 settled_to{};
 };
 
 class Scope {
@@ -377,7 +440,11 @@ private:
 
 void NotePresentCrop(u32 width, u32 height);
 void OnPresent(std::chrono::steady_clock::time_point now);
+u64 NoteGuestPresent(std::chrono::steady_clock::time_point now);
 [[nodiscard]] u64 PresentCount();
+
+[[nodiscard]] u32 GpuGaugeValue(GpuGauge gauge) noexcept;
+void NoteOverlayGpu(double percent, std::string_view source);
 [[nodiscard]] u64 LastPresentNs() noexcept;
 
 void DumpNow(const std::filesystem::path& directory);

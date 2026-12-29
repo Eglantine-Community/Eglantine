@@ -459,6 +459,74 @@ ConfigureInputPlayer QPushButton {
     padding-right: 4px;
 }
 
+QFrame#settingsFooter {
+    background: palette(alternate-base);
+    border-radius: 11px;
+}
+
+QLabel#settingsFooterNote {
+    color: palette(placeholder-text);
+}
+
+QStatusBar {
+    background: palette(alternate-base);
+    border-top: 1px solid palette(midlight);
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
+    padding: 3px 5px;
+}
+
+QStatusBar::item {
+    border: 0;
+}
+
+QStatusBar QPushButton {
+    background: transparent;
+    border-radius: 6px;
+    min-height: 18px;
+    padding: 3px 7px;
+}
+
+QStatusBar QPushButton:enabled:hover, QStatusBar QPushButton:checked {
+    background: palette(midlight);
+}
+
+QStatusBar QPushButton#GPUStatusBarButton:enabled:checked {
+    background: @gpu-accurate-background@;
+    border: @gpu-accurate-border@;
+    color: @gpu-accurate-text@;
+}
+
+QStatusBar QPushButton#GPUStatusBarButton:enabled:!checked {
+    background: @gpu-fast-background@;
+    border: @gpu-fast-border@;
+    color: @gpu-fast-text@;
+}
+
+QStatusBar QPushButton#TogglableStatusBarButton:checked:enabled {
+    border-color: palette(mid);
+    background: palette(midlight);
+}
+
+QStatusBar QPushButton:enabled:hover {
+    border-color: palette(highlight);
+}
+
+QPushButton#CrashMessageNotice {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+    border: 1px solid palette(mid);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-weight: 600;
+}
+
+QPushButton#CrashMessageNotice:enabled:hover,
+QPushButton#CrashMessageNotice:enabled:pressed {
+    border-color: palette(highlight);
+    background: palette(highlight);
+}
+
 HomeCustomizePanel QToolButton,
 QFrame#gameDetailsActions QToolButton, QToolButton#gameTechnicalDetails {
     background: palette(button);

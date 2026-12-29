@@ -27,6 +27,7 @@ class Fiber;
 
 namespace Core {
 
+class LateFrameWatch;
 class System;
 
 class CpuManager {
@@ -46,6 +47,10 @@ public:
 
     void Initialize();
     void Shutdown();
+
+    [[nodiscard]] bool HasHostThreads() const {
+        return core_data.front().host_thread.joinable();
+    }
 
     std::function<void()> GetGuestActivateFunc(Kernel::KernelCore& kernel) {
         return [this, &kernel] { GuestActivate(kernel); };
@@ -78,6 +83,7 @@ private:
         std::jthread host_thread;
     };
     std::array<CoreData, Core::Hardware::NUM_CPU_CORES> core_data{};
+    std::unique_ptr<LateFrameWatch> late_frame_watch;
     Core::System& system;
 };
 

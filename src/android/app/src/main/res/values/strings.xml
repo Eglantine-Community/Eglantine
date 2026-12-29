@@ -286,6 +286,7 @@
     <string name="cpu_info">CPU Information</string>
     <string name="gpu_information">GPU Information</string>
     <string name="vulkan_driver_version">Vulkan Driver Version</string>
+    <string name="vulkan_unavailable">Vulkan is not available on this device. Games cannot run without it.</string>
     <string name="error_getting_emulator_info">Error getting emulator info</string>
     <string name="memory_info">Memory Information</string>
     <string name="total_memory">Total Memory</string>

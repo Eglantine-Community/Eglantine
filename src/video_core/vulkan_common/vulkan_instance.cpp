@@ -19,6 +19,7 @@
 #include <ranges>
 #include <vulkan/vulkan_core.h>
 #include "core/frontend/emu_window.h"
+#include "video_core/vulkan_common/vulkan_address_log.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #ifdef EGLANTINE_STREAMLINE
@@ -86,7 +87,7 @@ namespace {
     if (AreExtensionsSupported(dld, properties, std::array{VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME}))
         extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
 #endif
-    if (enable_validation && AreExtensionsSupported(dld, properties, std::array{VK_EXT_DEBUG_UTILS_EXTENSION_NAME}))
+    if ((enable_validation || AddressLog::Enabled()) && AreExtensionsSupported(dld, properties, std::array{VK_EXT_DEBUG_UTILS_EXTENSION_NAME}))
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 #ifdef EGLANTINE_STREAMLINE
     static std::vector<std::string> streamline;
@@ -180,6 +181,24 @@ VkResult TryCreateInstance(const Common::DynamicLibrary& library, vk::InstanceDi
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     output = std::move(instance);
+    return VK_SUCCESS;
+}
+
+VkResult TryGetFirstPhysicalDevice(const Common::DynamicLibrary& library, vk::InstanceDispatch& dld,
+                                   vk::Instance& instance, vk::PhysicalDevice& physical_device) {
+    if (const VkResult result = TryCreateInstance(library, dld, VK_API_VERSION_1_1, instance);
+        result != VK_SUCCESS) {
+        return result;
+    }
+    std::vector<VkPhysicalDevice> devices;
+    if (const VkResult result = instance.EnumeratePhysicalDevices(devices);
+        result != VK_SUCCESS) {
+        return result;
+    }
+    if (devices.empty()) {
+        return VK_ERROR_INCOMPATIBLE_DRIVER;
+    }
+    physical_device = vk::PhysicalDevice{devices.front(), dld};
     return VK_SUCCESS;
 }
 

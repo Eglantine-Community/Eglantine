@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -335,6 +336,77 @@ void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vec
 
 namespace {
 
+std::vector<std::vector<u8>> ReadAvcConfiguration(std::span<const u8> data) {
+    if (data.size() < 7 || data[0] != 1 || (data[5] & 0xE0) != 0xE0) {
+        return {};
+    }
+    std::vector<std::vector<u8>> sets;
+    size_t pos = 5;
+    for (const u8 type : {u8{7}, u8{8}}) {
+        if (pos >= data.size()) {
+            return {};
+        }
+        const u32 count = type == 7 ? data[pos] & 0x1FU : u32{data[pos]};
+        ++pos;
+        for (u32 i = 0; i < count; ++i) {
+            if (data.size() - pos < 2) {
+                return {};
+            }
+            const size_t size = (size_t{data[pos]} << 8) | data[pos + 1];
+            pos += 2;
+            if (size == 0 || size > data.size() - pos || (data[pos] & 0x1F) != type) {
+                return {};
+            }
+            sets.emplace_back(data.begin() + pos, data.begin() + pos + size);
+            pos += size;
+        }
+    }
+    return sets;
+}
+
+}
+
+bool VideoSetupData::Configure(std::span<const u8> data) {
+    constexpr std::string_view Name{"video/avc"};
+    if (data.size() > Name.size() && std::ranges::equal(data.first(Name.size()), Name)) {
+        data = data.subspan(Name.size());
+        const auto start = std::ranges::find_if(data, [](u8 byte) { return byte != 0; });
+        const auto zeros = static_cast<size_t>(start - data.begin());
+        if (Configure(data.subspan(zeros))) {
+            return true;
+        }
+        data = data.subspan(zeros - std::min<size_t>(zeros, 3));
+    }
+    sets = ReadAvcConfiguration(data);
+    if (sets.empty()) {
+        CollectVideoParameterSets({}, data, sets);
+    }
+    if (std::ranges::none_of(sets, [](const auto& set) { return (set[0] & 0x1F) == 7; })) {
+        sets.clear();
+    }
+    pending = !sets.empty();
+    return pending;
+}
+
+void VideoSetupData::Restore(std::vector<std::vector<u8>> sets_) {
+    sets = std::move(sets_);
+    pending = !sets.empty();
+}
+
+void VideoSetupData::Restart() {
+    pending = !sets.empty();
+}
+
+void VideoSetupData::Apply(std::string_view mime, std::vector<u8>& packet) {
+    if (!pending || packet.empty()) {
+        return;
+    }
+    pending = false;
+    PrependVideoParameterSets(mime, sets, packet);
+}
+
+namespace {
+
 bool StartsWithAv1KeyFrame(std::span<const u8> data) {
     constexpr u32 ObuSequenceHeader = 1;
     constexpr u32 ObuFrameHeader = 3;
@@ -497,11 +569,12 @@ struct Nx2VideoDecoder::Impl {
     SwsContext* scaler{};
     bool open{};
     bool on_gpu{};
+    bool frame_threads{};
     bool received{};
     H264PacketConverter h264_packets;
     std::multiset<u64> pending_pts;
-    std::vector<std::pair<std::vector<u8>, u64>> gpu_packets;
-    bool gpu_packets_lost{};
+    std::vector<std::pair<std::vector<u8>, u64>> kept_packets;
+    bool kept_packets_lost{};
     std::vector<u8> packet;
 
     ~Impl() {
@@ -517,8 +590,12 @@ struct Nx2VideoDecoder::Impl {
         return backend.open(*context, *decoder, on_gpu);
     }
 
-    std::unique_ptr<FFmpeg::DecoderContext> OpenCpu() const {
+    std::unique_ptr<FFmpeg::DecoderContext> OpenCpu(u32 threads) const {
         auto cpu = std::make_unique<FFmpeg::DecoderContext>(*decoder);
+        if (threads > 1 && decoder->GetCodec()->id == AV_CODEC_ID_H264) {
+            cpu->GetCodecContext()->thread_type = FF_THREAD_FRAME;
+            cpu->GetCodecContext()->thread_count = static_cast<int>(threads);
+        }
         if (!backend.open(*cpu, *decoder, false)) {
             return {};
         }
@@ -529,6 +606,11 @@ struct Nx2VideoDecoder::Impl {
         context = std::move(cpu);
         hardware.reset();
         on_gpu = false;
+        frame_threads = context && context->GetCodecContext()->active_thread_type == FF_THREAD_FRAME;
+    }
+
+    bool KeepsPackets() const {
+        return (on_gpu || frame_threads) && !received;
     }
 
     static bool Rejected(int ret) {
@@ -544,7 +626,7 @@ struct Nx2VideoDecoder::Impl {
     }
 
     bool Replay(const AVPacket* unsent_packet, bool drain, std::vector<Nx2Picture>& pictures) {
-        for (const auto& [data, pts] : gpu_packets) {
+        for (const auto& [data, pts] : kept_packets) {
             FFmpeg::Packet replay{
                 std::span<const u8>{data.data(), data.size() - AV_INPUT_BUFFER_PADDING_SIZE}};
             replay.GetPacket()->pts = static_cast<s64>(pts);
@@ -561,7 +643,7 @@ struct Nx2VideoDecoder::Impl {
     }
 
     void FallBackToCpu(const AVPacket* unsent_packet, bool drain, std::vector<Nx2Picture>& pictures) {
-        auto cpu = gpu_packets_lost ? nullptr : OpenCpu();
+        auto cpu = kept_packets_lost ? nullptr : OpenCpu(1);
         if (!cpu) {
             return;
         }
@@ -608,7 +690,20 @@ struct Nx2VideoDecoder::Impl {
     }
 };
 
-Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime)
+u32 Nx2VideoDecoder::CpuFrameThreads(std::string_view mime, u32 hardware_threads) {
+    constexpr u32 GuestCores = 6;
+    const auto codec = CodecFromMime(mime);
+    return !codec || *codec != Tegra::Host1x::NvdecCommon::VideoCodec::H264 ||
+                   hardware_threads <= GuestCores
+               ? 1
+               : (std::min)(hardware_threads - GuestCores, MaxCpuFrameThreads);
+}
+
+u32 Nx2VideoDecoder::CpuFrameThreads(std::string_view mime) {
+    return CpuFrameThreads(mime, std::thread::hardware_concurrency());
+}
+
+Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime, u32 cpu_frame_threads)
     : Nx2VideoDecoder{mime, {
           .initialize_hardware = [](auto& hardware, auto& context, const auto& decoder) {
               static const bool gpu_decode = [] {
@@ -625,9 +720,10 @@ Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime)
               auto frame = context.ReceiveFrame();
               return ReceiveResult{std::move(frame), context.ReceiveFailed()};
           },
-      }} {}
+      }, cpu_frame_threads} {}
 
-Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime, CodecBackend backend)
+Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime, CodecBackend backend,
+                                 u32 cpu_frame_threads)
     : impl{std::make_unique<Impl>(std::move(backend))} {
     impl->name = std::string{mime};
     const auto codec = CodecFromMime(mime);
@@ -647,7 +743,7 @@ Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime, CodecBackend backend)
         if (impl->on_gpu) {
             LOG_WARNING(HW_GPU, "nx2 video: host GPU decoder failed to open, decoding on the CPU");
         }
-        impl->UseCpu(impl->OpenCpu());
+        impl->UseCpu(impl->OpenCpu(cpu_frame_threads));
         impl->open = impl->context != nullptr;
     }
     LOG_INFO(HW_GPU, "nx2 video: decoder for \"{}\" {}", mime, impl->open ? "open" : "failed to open");
@@ -676,26 +772,26 @@ void Nx2VideoDecoder::Decode(std::span<const u8> data, u64 pts, std::vector<Nx2P
 
     FFmpeg::Packet packet{std::span<const u8>{impl->packet.data(), data.size()}};
     packet.GetPacket()->pts = static_cast<s64>(pts);
-    const bool waiting = impl->on_gpu && !impl->received;
+    const bool waiting = impl->KeepsPackets();
     const int ret = impl->Send(packet.GetPacket());
     if (ret == 0) {
         if (impl->pending_pts.size() >= 64) {
             impl->pending_pts.erase(impl->pending_pts.begin());
         }
         impl->pending_pts.insert(pts);
-        if (waiting && impl->gpu_packets.size() == 64) {
-            impl->gpu_packets.clear();
-            impl->gpu_packets_lost = true;
-        } else if (waiting && !impl->gpu_packets_lost) {
-            impl->gpu_packets.emplace_back(impl->packet, pts);
+        if (waiting && impl->kept_packets.size() == 64) {
+            impl->kept_packets.clear();
+            impl->kept_packets_lost = true;
+        } else if (waiting && !impl->kept_packets_lost) {
+            impl->kept_packets.emplace_back(impl->packet, pts);
         }
     }
     const bool receive_ok = impl->Receive(pictures);
     if (impl->on_gpu && !impl->received && (Impl::Rejected(ret) || !receive_ok)) {
         impl->FallBackToCpu(ret == 0 ? nullptr : packet.GetPacket(), false, pictures);
     }
-    if (impl->received || !impl->on_gpu) {
-        impl->gpu_packets.clear();
+    if (!impl->KeepsPackets()) {
+        impl->kept_packets.clear();
     }
 }
 
@@ -716,9 +812,27 @@ void Nx2VideoDecoder::Reset() {
         avcodec_flush_buffers(impl->context->GetCodecContext());
     }
     impl->pending_pts.clear();
-    impl->gpu_packets.clear();
-    impl->gpu_packets_lost = false;
+    impl->kept_packets.clear();
+    impl->kept_packets_lost = false;
     impl->received = false;
+}
+
+bool Nx2VideoDecoder::HoldsFirstPicture() const {
+    return impl->open && impl->frame_threads && !impl->received && !impl->kept_packets.empty();
+}
+
+void Nx2VideoDecoder::ContinueOnOneThread(std::vector<Nx2Picture>& pictures) {
+    if (!HoldsFirstPicture()) {
+        return;
+    }
+    auto cpu = impl->OpenCpu(1);
+    if (!cpu) {
+        return;
+    }
+    impl->UseCpu(std::move(cpu));
+    impl->pending_pts.clear();
+    static_cast<void>(impl->Replay(nullptr, false, pictures));
+    impl->kept_packets.clear();
 }
 
 void Nx2VideoDecoder::Render(const Nx2Picture& picture, Nx2PictureFormat format, u32 width,

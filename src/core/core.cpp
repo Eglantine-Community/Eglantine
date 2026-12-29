@@ -313,7 +313,7 @@ struct System::Impl {
         debugger.emplace(system, port);
     }
 
-    void InitializeKernel(System& system) {
+    bool InitializeKernel(System& system) {
         LOG_DEBUG(Core, "initialized OK");
 
         if (!device_memory.has_value()) {
@@ -321,7 +321,13 @@ struct System::Impl {
         }
 
         ReinitializeIfNecessary(system);
+        if (device_memory->buffer.BackingBasePointer() == nullptr) {
+            LOG_CRITICAL(Core, "Failed to obtain the memory of the emulated console");
+            device_memory.reset();
+            return false;
+        }
         kernel.Initialize();
+        return true;
     }
 
     SystemResultStatus SetupForApplicationProcess(System& system, Frontend::EmuWindow& emu_window) {
@@ -380,7 +386,9 @@ struct System::Impl {
 
         Core::SaveState::LatchEnabled();
 
-        InitializeKernel(system);
+        if (!InitializeKernel(system)) {
+            return SystemResultStatus::ErrorNotInitialized;
+        }
 
         if (params.applet_type == Service::AM::AppletType::Application) {
             current_application_filepath = filepath;
@@ -399,6 +407,7 @@ struct System::Impl {
 
         if (!app_loader) {
             LOG_CRITICAL(Core, "Failed to obtain loader for {}!", filepath);
+            process.reset();
             ShutdownMainProcess();
             return SystemResultStatus::ErrorGetLoader;
         }
@@ -423,6 +432,7 @@ struct System::Impl {
         SystemResultStatus init_result{SetupForApplicationProcess(system, emu_window)};
         if (init_result != SystemResultStatus::Success) {
             LOG_CRITICAL(Core, "Failed to initialize system (Error {})!", int(init_result));
+            process.reset();
             ShutdownMainProcess();
             return init_result;
         }
@@ -492,14 +502,17 @@ struct System::Impl {
         stop_event.request_stop();
         core_timing.SyncPause(false);
         Network::CancelPendingSocketOperations();
+        if (app_loader) {
+            app_loader->CancelReads();
+        }
         kernel.SuspendEmulation(true);
         kernel.CloseServices();
         kernel.ShutdownCores();
+        cheat_engine.reset();
         services.reset();
         service_manager.reset();
         fs_controller.Reset();
         FileSys::SetLooseAOC({});
-        cheat_engine.reset();
         core_timing.ClearPendingEvents();
         if (content_provider) {
             content_provider->SetGameArchive(nullptr);

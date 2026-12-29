@@ -1935,6 +1935,13 @@ Setting to Handheld can help improve performance for low end systems."
   :specialization ("Default")
   :save nil)
 
+(defsetting "crash_report_offer" :type "bool"
+  :default t
+  :category "Debugging"
+  :specialization ("Default")
+  :save t
+  :runtime-modifiable t)
+
 (defsetting "jit_compile_diagnostics" :type "bool"
   :default nil
   :category "Debugging"
@@ -2451,7 +2458,6 @@ Setting to Handheld can help improve performance for low end systems."
 (defswitch "EDEN_NX2_TRY_INVALIDATE_WRITEBACK" :type integer :category Graphics :default "0")
 (defswitch "EDEN_NX2_TRY_MAX_FRAMES_IN_FLIGHT" :type string :category Graphics)
 (defswitch "EDEN_NX2_TRY_NATIVE_F32_ATOMICS" :type toggle :category Graphics)
-(defswitch "EDEN_NX2_TRY_RAWGLOBAL_FAST" :type toggle :category Graphics)
 (defswitch "EDEN_NX2_TRY_RAW_KEEP_ENTRIES" :type toggle :category Graphics :default "1")
 (defswitch "EDEN_NX2_TRY_REFUSED_SHADOW" :type toggle :category Graphics :default "1")
 (defswitch "EDEN_NX2_TRY_RO_MIRROR_EXACT" :type toggle :category Graphics)

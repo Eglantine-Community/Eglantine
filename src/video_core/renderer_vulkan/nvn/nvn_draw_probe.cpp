@@ -263,7 +263,7 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
             const bool is_image = binding.kind == VC::DescriptorKind::StorageImage;
             for (u32 i = 0; i < binding.count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
-                const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
+                const VC::HandleRef sampler_ref = VC::SeparateSamplerElement(binding, i);
                 const u32 texture_word =
                     ReadBindingHandleWord(layout, binding, texture_ref,
                                           is_image ? VC::HandleWordKind::Image
@@ -340,11 +340,15 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
             break;
         }
         case VC::DescriptorKind::UniformTexelBuffer:
+        case VC::DescriptorKind::StorageTexelBuffer:
             for (u32 i = 0; i < binding.count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const u32 texture_word =
-                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Texture,
-                                          i)
+                    ReadBindingHandleWord(layout, binding, texture_ref,
+                                          binding.kind == VC::DescriptorKind::StorageTexelBuffer
+                                              ? VC::HandleWordKind::Image
+                                              : VC::HandleWordKind::Texture,
+                                              i)
                         .value_or(0);
                 text += fmt::format("{} texel buffer slot {} handle {:#x}", head, texture_ref.slot,
                                     texture_word);
@@ -361,9 +365,15 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
             }
             break;
         default:
-            text += fmt::format("{} texel buffer slot {}: not supported, not bound\n", head,
+            text += fmt::format("{} descriptor slot {}: unknown kind, not bound\n", head,
                                 binding.slot);
             break;
+        }
+    }
+    for (const VC::DescriptorBinding& binding : layout.bindings) {
+        if (binding.texture.source == VC::HandleSource::Program) {
+            text += fmt::format("binding {} handle program {}: {}\n", binding.binding,
+                                binding.texture.slot, fmt::join(binding.handle_program, " "));
         }
     }
     for (u32 stage = 0; stage < BIND_STAGES; ++stage) {
@@ -431,10 +441,12 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
     info.indexed = index != nullptr;
     info.mesh = mesh;
     info.indirect = element_count == 0 && !mesh;
-    const auto staged = [&](u64 address, u64 size, const Pool* pool) {
-        if (staged_vertex.empty() || pass_shader_writes || pool == nullptr ||
-            pool->backing != Pool::Backing::Imported) {
+    const auto staged = [&](u64 address, u64 size, Pool* pool, u64 pool_offset) {
+        if (pass_shader_writes || pool == nullptr || pool->backing != Pool::Backing::Imported) {
             return false;
+        }
+        if (VertexMirrorServes(*pool, pool_offset, size)) {
+            return true;
         }
         const auto it = staged_vertex.find(address);
         return it != staged_vertex.end() && it->second.size >= size;
@@ -452,15 +464,18 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
             out.pool_offset = vertex[s].pool_offset;
             out.pool_address = range.address - vertex[s].pool_offset;
         }
-        out.staged = staged(range.address, range.size, vertex[s].pool);
+        out.staged = staged(range.address, range.size, vertex[s].pool,
+                            vertex[s].pool_offset);
     }
     if (index) {
         info.index_address = index->address;
         info.index_bytes = index->bytes;
         info.index_type = index->type;
-        info.index_staged = !staged_vertex.empty() && !pass_shader_writes &&
-                            staged_vertex.contains(index->address) &&
-                            staged_vertex.find(index->address)->second.size >= index->bytes;
+        Pool* pool = nullptr;
+        u64 pool_offset = 0;
+        info.index_staged =
+            impl.ResolveBuffer(index->address, index->bytes, pool, pool_offset) &&
+            staged(index->address, index->bytes, pool, pool_offset);
     }
     const bool skip = Probe::OnDraw(info);
     const auto ticket = Probe::DumpRequested(info);
@@ -681,11 +696,19 @@ void DrawContext::ProbeNoteImages(const std::string& prefix, u64 max_texels) {
         if (width * height > max_texels || (s.aspect & VK_IMAGE_ASPECT_COLOR_BIT) == 0) {
             continue;
         }
-        probe_images.push_back({b.texture->storage, b.key.base_level, b.key.base_layer,
-                                fmt::format("{}-b{}-{}{}-t{:x}-l{}-m{}.tga", prefix, index,
-                                            b.is_image ? "image" : "texture",
-                                            b.scratch ? "-copy" : "", b.texture->serial,
-                                            b.key.base_layer, b.key.base_level)});
+        constexpr u64 MaxVolumeTexels = u64{1} << 20;
+        const u64 depth = (std::max)(s.extent.depth >> b.key.base_level, 1u);
+        const bool every_slice =
+            s.type == VK_IMAGE_TYPE_3D && width * height * depth <= MaxVolumeTexels;
+        const u32 first = b.key.base_layer;
+        const u32 last = every_slice ? static_cast<u32>(depth) : first + 1;
+        for (u32 layer = first; layer < last; ++layer) {
+            probe_images.push_back({b.texture->storage, b.key.base_level, layer,
+                                    fmt::format("{}-b{}-{}{}-t{:x}-l{}-m{}.tga", prefix, index,
+                                                b.is_image ? "image" : "texture",
+                                                b.scratch ? "-copy" : "", b.texture->serial, layer,
+                                                b.key.base_level)});
+        }
     }
 }
 

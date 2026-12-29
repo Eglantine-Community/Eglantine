@@ -35,6 +35,7 @@
 #include "qt_common/config/qt_config.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
+#include "yuzu/crash_report.h"
 #include "yuzu/hotkeys.h"
 #include "yuzu/util/qml_message_box.h"
 
@@ -356,6 +357,7 @@ private slots:
     void OnGameListRemovePlayTimeData(u64 program_id);
     void OnGameListSetPlayTime(u64 program_id);
     void OnGameListDumpRomFS(u64 program_id, const std::string& game_path, DumpRomFSTarget target);
+    void OnGameListDumpExeFS(u64 program_id, const std::string& game_path);
     void OnGameListVerifyIntegrity(const std::string& game_path);
     void OnGameListConvertToNup(const std::string& game_path);
     void OnGameListPrepareShaderWarm(u64 program_id, const std::string& game_path);
@@ -396,6 +398,14 @@ private slots:
     void OnOpenSDMCFolder();
     void OnOpenModFolder();
     void OnOpenLogFolder();
+    void OnReportBug();
+    void OnSentCrashReports();
+    void CheckCrashMessages(bool notify);
+    void UpdateCrashMessageBadge(int unread_reports, int unread_messages);
+    void ShowCrashMessageNotice(int unread_messages);
+    void PositionCrashMessageNotice();
+    void ProcessPendingCrashReports();
+    void OnFreezeTick();
     void OnVerifyInstalledContents();
     void OnInstallFirmware();
     void OnInstallFirmwareFromZIP();
@@ -503,6 +513,8 @@ private:
                                   std::optional<u64> expected_stop_count = std::nullopt);
     void StartSaveStateTask(bool is_save, const std::filesystem::path& path, bool was_running);
     bool ConfirmShutdownGame();
+    void StartFreezeSession();
+    void ResetFreezeWait();
 
     QString GetTasStateDescription() const;
     bool CreateShortcutMessagesGUI(QWidget* parent, int imsg, const QString& game_title);
@@ -564,6 +576,8 @@ private:
     StatusItem* graphics_path_button = nullptr;
     StatusItem* renderer_status_button = nullptr;
     StatusItem* refresh_button = nullptr;
+    StatusItem* crash_message_badge = nullptr;
+    QPushButton* crash_message_notice = nullptr;
     StatusItem* dock_status_button = nullptr;
     StatusItem* filter_status_button = nullptr;
     StatusItem* aa_status_button = nullptr;
@@ -639,6 +653,20 @@ private:
 #endif
     QTimer mouse_hide_timer;
     QTimer update_input_timer;
+    QTimer freeze_timer;
+    CrashReports::SessionFacts crash_facts;
+    s64 freeze_session_start_ns{};
+    s64 freeze_build_start_ns{};
+    s64 freeze_last_present_ns{};
+    u64 freeze_last_count{};
+    bool freeze_ever_presented{};
+    bool freeze_recorded{};
+    bool freeze_build_active{};
+    bool crash_prompt_active{};
+    bool crash_prompt_scheduled{};
+    bool manual_report_active{};
+    u64 crash_message_check_request_{};
+    std::string last_load_failure_reason;
 
     QActionGroup* game_size_actions;
     QActionGroup* savestate_slot_group = nullptr;

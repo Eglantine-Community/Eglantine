@@ -70,6 +70,8 @@ Enabling it bypasses such prompts and directly exits the emulation."
 
 (defmember "std::set<u64> skipped_recommended_settings")
 
+(defmember "bool skip_hardware_warning{false}")
+
 (defsetting "pause_when_in_background" :type "bool"
   :text "Pause when not in focus"
   :tooltip "Pauses emulation when focusing on other windows."

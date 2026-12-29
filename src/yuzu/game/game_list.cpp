@@ -1189,6 +1189,12 @@ void GameList::FillMenu(QMenu& menu, const char* name, const QPersistentModelInd
     const bool is_nup_archive =
         game && !is_nup_dump &&
         QString::fromStdString(path).endsWith(QStringLiteral(".nup"), Qt::CaseInsensitive);
+    const auto lower_path = QString::fromStdString(path).toLower();
+    const bool can_dump_exefs =
+        is_nup_dump || is_nup_archive || lower_path.endsWith(QStringLiteral(".nsp")) ||
+        lower_path.endsWith(QStringLiteral(".nsz")) || lower_path.endsWith(QStringLiteral(".xci")) ||
+        lower_path.endsWith(QStringLiteral(".xcz")) || lower_path.endsWith(QStringLiteral(".nca")) ||
+        lower_path.endsWith(QStringLiteral(".nx"));
 #ifdef EGLANTINE_NX_TOOLS
     const bool can_convert_nx = game && NxTools::CanConvert(path);
     const bool is_nx_archive = game && NxTools::IsNxArchive(path);
@@ -1221,6 +1227,8 @@ void GameList::FillMenu(QMenu& menu, const char* name, const QPersistentModelInd
             return !nup_conversion_running;
         case GameMenuCondition::NupArchive:
             return is_nup_archive;
+        case GameMenuCondition::ExefsDump:
+            return can_dump_exefs;
         case GameMenuCondition::NxArchive:
             return is_nx_archive;
         case GameMenuCondition::NxIdle:
@@ -1382,6 +1390,9 @@ void GameList::RunCommand(int command, const QPersistentModelIndex& selected) {
         break;
     case GameMenuCommand::DumpRomfsSdmc:
         emit DumpRomFSRequested(program_id, path, DumpRomFSTarget::SDMC);
+        break;
+    case GameMenuCommand::DumpExefs:
+        emit DumpExeFSRequested(program_id, path);
         break;
     case GameMenuCommand::ExtractNx:
         emit ExtractNxRequested(path);

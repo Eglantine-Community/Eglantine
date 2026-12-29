@@ -244,6 +244,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_bc_encode.h
     renderer_vulkan/nvn/nvn_scaled_copy.cpp
     renderer_vulkan/nvn/nvn_scaled_copy.h
+    renderer_vulkan/nvn/nvn_depth_resample.cpp
+    renderer_vulkan/nvn/nvn_depth_resample.h
     renderer_vulkan/nvn/nvn_barrier_track.h
     renderer_vulkan/nvn/nvn_binding_repeats.h
     renderer_vulkan/nvn/nvn_command_stream.cpp
@@ -293,13 +295,19 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_handle_storage_memo.h
     renderer_vulkan/nvn/nvn_host_import.cpp
     renderer_vulkan/nvn/nvn_host_import.h
+    renderer_vulkan/nvn/nvn_image_check_repeats.h
+    renderer_vulkan/nvn/nvn_image_set_memo.h
     renderer_vulkan/nvn/nvn_impl.h
+    renderer_vulkan/nvn/nvn_memory_policy.h
+    renderer_vulkan/nvn/nvn_standin_upgrade.cpp
+    renderer_vulkan/nvn/nvn_standin_upgrade.h
     renderer_vulkan/nvn/nvn_line_guard.cpp
     renderer_vulkan/nvn/nvn_line_guard.h
     renderer_vulkan/nvn/nvn_mesh_indirect.cpp
     renderer_vulkan/nvn/nvn_mesh_indirect.h
     renderer_vulkan/nvn/nvn_quad_indirect.cpp
     renderer_vulkan/nvn/nvn_quad_indirect.h
+    renderer_vulkan/nvn/nvn_pass_segments.h
     renderer_vulkan/nvn/nvn_pass_state.h
     renderer_vulkan/nvn/nvn_pathdiff.cpp
     renderer_vulkan/nvn/nvn_pending_write_index.h
@@ -348,6 +356,7 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_texture_layout.cpp
     renderer_vulkan/nvn/nvn_target_history.h
     renderer_vulkan/nvn/nvn_texture_layout.h
+    renderer_vulkan/nvn/nvn_fault_ranges.h
     renderer_vulkan/nvn/nvn_uniform_snapshot.cpp
     renderer_vulkan/nvn/nvn_uniform_snapshot.h
     renderer_vulkan/nvn/nvn_untile_gpu.cpp
@@ -452,6 +461,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_update_descriptor.cpp
     renderer_vulkan/vk_update_descriptor.h
     vulkan_common/vulkan_commands.inc
+    vulkan_common/vulkan_address_log.cpp
+    vulkan_common/vulkan_address_log.h
     vulkan_common/vulkan_debug_callback.cpp
     vulkan_common/vulkan_debug_callback.h
     vulkan_common/vulkan_device.cpp

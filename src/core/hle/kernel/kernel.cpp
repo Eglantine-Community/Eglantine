@@ -1244,6 +1244,9 @@ void KernelCore::SuspendEmulation(bool suspended) {
 
 void KernelCore::ShutdownCores() {
     impl->TerminateAllProcesses();
+    if (!impl->system.GetCpuManager().HasHostThreads()) {
+        return;
+    }
     KScopedSchedulerLock lk{*this};
     for (auto* thread : impl->shutdown_threads)
         void(thread->Run(*this));

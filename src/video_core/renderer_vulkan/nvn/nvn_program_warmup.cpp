@@ -129,16 +129,6 @@ bool ProgramWarmup::ReadsLocation(const Signature& signature, u32 location) {
            ((signature.vertex.inputs[byte] >> ((location % 2) * 4)) & 0xf) != 0;
 }
 
-u32 ProgramWarmup::ReadMask(const Signature& signature) {
-    u32 mask = 0;
-    for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
-        if (ReadsLocation(signature, location)) {
-            mask |= 1U << location;
-        }
-    }
-    return mask;
-}
-
 u64 ProgramWarmup::Fingerprint(const Signature& signature, const Recipe& recipe) {
     struct Identity {
         GraphicsFixedState state;
@@ -205,7 +195,7 @@ void ProgramWarmup::NoteFirstUse(const Observation& note) {
     const auto& recipes = history.recipes;
     Recipe recipe = drawn;
     if (feeds_missing_inputs) {
-        history.input_use.FillMissing(recipe.state.vertex_types, ReadMask(signature));
+        history.input_use.FillMissing(recipe.state.vertex_types);
     }
     const auto used = std::ranges::find(recipes, Fingerprint(signature, recipe));
     const bool same = used == recipes.begin() && !recipes.empty();
@@ -557,10 +547,9 @@ std::shared_ptr<const void> ProgramWarmup::Revive(Candidate& candidate) {
     return {};
 }
 
-ProgramWarmup::Recipe ProgramWarmup::Adjusted(const History& history, Recipe recipe, bool feeds,
-                                              const Signature& signature) {
+ProgramWarmup::Recipe ProgramWarmup::Adjusted(const History& history, Recipe recipe, bool feeds) {
     if (feeds) {
-        history.input_use.FillMissing(recipe.state.vertex_types, ReadMask(signature));
+        history.input_use.FillMissing(recipe.state.vertex_types);
     }
     history.input_use.Correct(recipe.state.vertex_types);
     return recipe;
@@ -568,8 +557,7 @@ ProgramWarmup::Recipe ProgramWarmup::Adjusted(const History& history, Recipe rec
 
 bool ProgramWarmup::TriedFirstChoice(const History& history, const Signature& signature,
                                      const Selection& selection) const {
-    const Recipe recipe =
-        Adjusted(history, selection.recipes.front(), feeds_missing_inputs, signature);
+    const Recipe recipe = Adjusted(history, selection.recipes.front(), feeds_missing_inputs);
     return std::ranges::find(history.recipes, Fingerprint(signature, recipe)) !=
            history.recipes.end();
 }
@@ -592,8 +580,7 @@ std::optional<ProgramWarmup::Work> ProgramWarmup::Take(Candidate candidate) {
     }
     const Selection selection = Select(*candidate.signature);
     for (const Recipe& choice : selection.recipes) {
-        const Recipe recipe =
-            Adjusted(programs[program], choice, feeds_missing_inputs, *candidate.signature);
+        const Recipe recipe = Adjusted(programs[program], choice, feeds_missing_inputs);
         const u64 fingerprint = Fingerprint(*candidate.signature, recipe);
         if (std::ranges::find(tried, fingerprint) != tried.end()) {
             continue;

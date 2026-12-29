@@ -19,7 +19,7 @@
 
 namespace {
 
-class TestShaderCache {
+class TestProfile {
 public:
     bool Create() {
         std::error_code error;
@@ -50,15 +50,12 @@ public:
                 file.flush();
                 if (!file.good()) return false;
             }
-            Common::FS::SetEdenPath(Common::FS::EdenPath::ShaderDir, path);
-            if (Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir) != path) return false;
-            Common::Switch::Set("EDEN_NX2_NVN_CACHE_DIR", std::nullopt);
-            return true;
+            return MoveEdenPaths() && ClearCacheOverride();
         }
         return false;
     }
 
-    ~TestShaderCache() {
+    ~TestProfile() {
         if (path.empty()) return;
         std::error_code error;
         const auto resolved = std::filesystem::canonical(path, error);
@@ -79,6 +76,31 @@ public:
     }
 
 private:
+    bool MoveEdenPaths() const {
+        using Common::FS::EdenPath;
+        const auto user = path / "user";
+        for (int i = 0; i <= static_cast<int>(EdenPath::StreamlineDir); ++i) {
+            const auto directory = user / std::to_string(i);
+            std::error_code error;
+            std::filesystem::create_directories(directory, error);
+            if (error) return false;
+            Common::FS::SetEdenPath(static_cast<EdenPath>(i), directory);
+            if (Common::FS::GetEdenPath(static_cast<EdenPath>(i)) != directory) return false;
+        }
+        Common::FS::SetEdenPath(EdenPath::SaveDir,
+                                Common::FS::GetEdenPath(EdenPath::NANDDir));
+        Common::FS::SetEdenPath(EdenPath::ShaderDir, path);
+        return Common::FS::GetEdenPath(EdenPath::ShaderDir) == path;
+    }
+
+    static bool ClearCacheOverride() {
+#ifdef _WIN32
+        return _putenv_s("EDEN_NX2_NVN_CACHE_DIR", "") == 0;
+#else
+        return unsetenv("EDEN_NX2_NVN_CACHE_DIR") == 0;
+#endif
+    }
+
     std::filesystem::path path;
     std::filesystem::path owned;
     std::filesystem::path marker;
@@ -92,14 +114,14 @@ int main(int argc, char* argv[]) {
         if (!Common::Switch::TakeArguments(argc, argv)) {
             return 1;
         }
-        TestShaderCache cache;
-        if (!cache.Create()) {
-            std::cerr << "Cannot create isolated test shader cache\n";
+        TestProfile profile;
+        if (!profile.Create()) {
+            std::cerr << "Cannot create isolated test profile\n";
             return 1;
         }
         return Catch::Session().run(argc, argv);
     } catch (const std::exception& e) {
-        std::cerr << "Cannot initialize isolated test shader cache: " << e.what() << '\n';
+        std::cerr << "Cannot initialize isolated test profile: " << e.what() << '\n';
         return 1;
     }
 }

@@ -56,7 +56,7 @@
 (defconstructor "IStorage"
   :namespace "Service::FileSystem"
   :parameters ("Core::System& system_" "FileSys::VirtualFile backend_")
-  :initializers ("ServiceFramework{system_, \"IStorage\"}" "backend(std::move(backend_))")
+  :initializers ("ServiceFramework{system_, \"IStorage\"}" "backend(std::move(backend_))" "concurrent_reads{backend && backend->SupportsConcurrentReads()}")
   (register "nn::fssrv::sf::IStorage"
     (0 (d "Read"))
     (4 (d "GetSize"))))

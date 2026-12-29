@@ -17,7 +17,6 @@
 #include "common/logging.h"
 #include "common/scm_rev.h"
 #include "common/settings.h"
-#include "common/switches.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_movie_network.h"
@@ -107,7 +106,8 @@ constexpr VkBufferUsageFlags ARENA_USAGE =
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
     VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
     VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
+    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
+    VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
 
 VkSamplerAddressMode WrapMode(u32 nvn) {
     switch (nvn) {
@@ -239,7 +239,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
     options.title_id = title_id;
     options.game_build_id = build_id;
     const auto discovery = Discovery::PolicyForEnvironment(
-        !shader_refresh && Discovery::HasIdentity(title_id, build_id), Common::Switch::Get("EDEN_NX2_NVN_PORTABLE_DISCOVERY"));
+        !shader_refresh && Discovery::HasIdentity(title_id, build_id), std::getenv("EDEN_NX2_NVN_PORTABLE_DISCOVERY"));
     options.record_portable_discovery = discovery.record;
     options.read_portable_discovery = discovery.read;
     options.revision = Common::g_scm_rev;
@@ -267,7 +267,7 @@ void DrawResources::OpenCache(u64 title_id, const std::array<u8, 32>& build_id) 
              options.sync_diet ? "one barrier (nvn_sync_diet)"
                                : "barrier plus the render passes' two external dependencies");
     options.driver_cache_file = Settings::values.use_vulkan_driver_pipeline_cache.GetValue();
-    const char* const own_dir = Common::Switch::Get("EDEN_NX2_NVN_CACHE_DIR");
+    const char* const own_dir = std::getenv("EDEN_NX2_NVN_CACHE_DIR");
     const bool isolated_cache = own_dir != nullptr && *own_dir != '\0';
     const auto shader_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir);
     const auto title_dir = shader_dir / fmt::format("{:016x}", title_id);
@@ -396,7 +396,7 @@ void DrawResources::NoteAsyncSkips(u64 present) {
     const u64 absent = counters.shapes_absent.load(std::memory_order_relaxed);
     const u64 open = counters.shapes_left_open.load(std::memory_order_relaxed);
     const u64 depth_passes = counters.depth_passes_left_out.load(std::memory_order_relaxed);
-    counters.frames_with_async_skips.fetch_add(1, std::memory_order_relaxed);
+    ++counters.frames_with_async_skips;
     constexpr u64 MAX_LINES = 6000;
     if (async_skip_lines < MAX_LINES) {
         ++async_skip_lines;
@@ -928,7 +928,7 @@ std::shared_ptr<ShadowChunk> DrawResources::AcquireShadow(u64 min_size) {
         }
     }
     auto chunk = std::make_shared<ShadowChunk>();
-    const u64 granularity = impl.limited_amd_vram && min_size > SHADOW_KEEP_MAX
+    const u64 granularity = impl.LimitedVram() && min_size > SHADOW_KEEP_MAX
                                 ? SHADOW_CHUNK_SIZE
                                 : 256;
     chunk->size = ((std::max)(min_size, SHADOW_CHUNK_SIZE) + granularity - 1) /
@@ -953,7 +953,7 @@ void DrawResources::ReleaseShadows(std::vector<std::shared_ptr<ShadowChunk>>& ch
             free_bytes += existing->size;
         }
         for (auto& chunk : chunks) {
-            const u64 keep_max = impl.limited_amd_vram ? (u64{64} << 20) : SHADOW_KEEP_MAX;
+            const u64 keep_max = impl.LimitedVram() ? (u64{64} << 20) : SHADOW_KEEP_MAX;
             if (chunk->size <= keep_max && free_shadows.size() < MAX_FREE_SHADOWS &&
                 free_bytes + chunk->size <= MAX_FREE_SHADOW_BYTES) {
                 free_bytes += chunk->size;

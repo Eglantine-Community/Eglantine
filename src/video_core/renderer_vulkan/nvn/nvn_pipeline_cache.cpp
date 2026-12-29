@@ -32,13 +32,13 @@
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/diag_request.h"
-#include "common/switches.h"
 #include "common/thread.h"
 #include "common/thread_worker.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/program_header.h"
+#include "video_core/nvn/shader/nvn_driver_layout.h"
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/nx2_knobs.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
@@ -47,7 +47,6 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
-#include "video_core/buffer_cache/raw_global_table.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 #include "video_core/renderer_vulkan/legends_za_padding.h"
 #include "video_core/shader_environment.h"
@@ -257,6 +256,9 @@ ByteBuffer RuntimeKey(u32 nvn_stage, const Shader::RuntimeInfo& info,
     buf.Add(info.alpha_test_func.has_value());
     buf.Add(static_cast<u32>(info.alpha_test_func.value_or(Shader::CompareFunction::Never)));
     buf.Add(std::bit_cast<u32>(info.alpha_test_reference));
+    if (info.alpha_test_reference_offset) {
+        buf.Add(*info.alpha_test_reference_offset);
+    }
     buf.Add(info.y_negate);
     for (const Shader::AttributeType type : info.color_output_types) {
         buf.Add(static_cast<u8>(type));
@@ -298,6 +300,8 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(Shader::Profile::RAW_GLOBAL_TABLE_ADDRESS_OFFSET);
     buf.Add(Shader::Profile::RAW_GLOBAL_TABLE_ENTRY_SIZE);
     buf.Add(host.nvn_raw_global_memory);
+    constexpr bool alpha_reference_in_driver_bank = true;
+    buf.Add(alpha_reference_in_driver_bank);
     buf.Add(host.support_float64);
     buf.Add(host.compute_storage64);
     buf.Add(host.support_float16);
@@ -912,7 +916,7 @@ LoweredEntry PipelineCache::Impl::LowerProgram(const StageProgram& program, u32 
     if (entry.program && entry.program->error.empty()) {
         entry.c1 = std::shared_ptr<const std::vector<u32>>(entry.program, &entry.program->c1);
         static const bool log_keys = [] {
-            const char* value = Common::Switch::Get("EDEN_NX2_NVN_GPU_PROFILE");
+            const char* value = std::getenv("EDEN_NX2_NVN_GPU_PROFILE");
             return value != nullptr && value[0] != '\0' && value[0] != '0';
         }();
         if (log_keys) {
@@ -945,6 +949,17 @@ struct PipelineCache::Impl::StageOutputs {
         }
     }
 };
+
+void AddDriverFloat(Shader::Info& info, u32 offset) {
+    auto& cbufs = info.constant_buffer_descriptors;
+    if ((info.constant_buffer_mask & (1u << VC::DriverBank)) == 0) {
+        info.constant_buffer_mask |= 1u << VC::DriverBank;
+        cbufs.insert(cbufs.begin(), {.index = VC::DriverBank, .count = 1});
+    }
+    info.used_constant_buffer_types |= Shader::IR::Type::F32;
+    u32& used = info.constant_buffer_used_sizes[VC::DriverBank];
+    used = (std::max)(used, offset + static_cast<u32>(sizeof(f32)));
+}
 
 struct PipelineCache::Impl::CachedStage {
     std::vector<u8> runtime;
@@ -1005,6 +1020,9 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     case STAGE_FRAGMENT:
         if (ts.alpha_func != 0) {
             info.alpha_test_func = static_cast<Shader::CompareFunction>(ts.alpha_func - 1);
+            if (info.alpha_test_func != Shader::CompareFunction::Always) {
+                info.alpha_test_reference_offset = VC::DriverAlphaReferenceOffset;
+            }
         }
         info.alpha_test_reference = std::bit_cast<float>(ts.alpha_ref_bits);
         info.dual_source_blend = ts.dual_source_blend != 0;
@@ -1019,7 +1037,6 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     info.input_topology = nvn_stage == STAGE_GEOMETRY && tessellation
                               ? VC::TessellatedTopology(tessellation->primitive)
                               : topology;
-    info.force_early_z = false;
     info.y_negate = false;
     return info;
 }
@@ -1038,7 +1055,6 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         }
     } guard{ThreadPools()};
     Shader::HostTranslateInfo current_host_info = host_info;
-    current_host_info.raw_global_last_hit = VideoCommon::RawGlobalFastEnabled();
     current_host_info.raw_global_store_alias =
         Common::DiagRequest::TrySwitchEnabled("TRY_RO_MIRROR_EXACT") ||
         Common::DiagRequest::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH");
@@ -1094,6 +1110,13 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         lowered_programs[stage] = GetLowered(source, stage);
         const auto& lowered_program = lowered_programs[stage].program;
         if (!lowered_program || !lowered_program->error.empty()) {
+            if (lowered_program && lowered_program->failed_instruction != ~0U) {
+                const auto& words = lowered_program->error_words;
+                LOG_ERROR(Render_Vulkan,
+                          "[nvn] shader {:016x} instruction {}: {:08x} {:08x} {:08x} {:08x}",
+                          source.hash, lowered_program->failed_instruction, words[0], words[1],
+                          words[2], words[3]);
+            }
             reject(source.hash, stage, "lower",
                    lowered_program ? lowered_program->error : std::string{"no result"});
             return false;
@@ -1178,9 +1201,10 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
     for (const u32 stage : order) {
         const StageProgram& source = *in.programs[stage];
         Shader::IR::Program& program = programs[stage];
-        const Shader::RuntimeInfo runtime_info =
+        Shader::RuntimeInfo runtime_info =
             MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry, tessellation,
                             !is_compute && in.programs[STAGE_TASK] != nullptr);
+        runtime_info.force_early_z = ForceEarlyFragmentTests(stage, *source.control);
         auto runtime = RuntimeKey(stage, runtime_info, bindings, in.extra_key, mesh_registers);
         const bool emits_vertices =
             stage == STAGE_GEOMETRY && !(program.is_geometry_passthrough &&
@@ -1224,6 +1248,10 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
             if (!translate_stage(stage)) {
                 return false;
             }
+        }
+
+        if (runtime_info.alpha_test_reference_offset) {
+            AddDriverFloat(program.info, *runtime_info.alpha_test_reference_offset);
         }
 
         VC::DescriptorLayout layout;
@@ -1525,6 +1553,15 @@ bool PipelineCache::Impl::WouldWait(const GraphicsRequest& source) {
     if (HasGraphics(key, request.oracle != nullptr ? *request.oracle : DEFAULT_ORACLE)) {
         return false;
     }
+    if (AnyStageRejected(key.hashes)) {
+        return false;
+    }
+    {
+        std::scoped_lock lock{pipeline_mutex};
+        if (failed_graphics.contains(key)) {
+            return false;
+        }
+    }
     if (!GplEnabled()) {
         return true;
     }
@@ -1691,13 +1728,9 @@ bool PipelineCache::Impl::HasGraphics(const GraphicsKey& key, const TextureOracl
     if (it == graphics.end()) {
         return false;
     }
-    try {
-        return std::ranges::any_of(it->second, [&](const auto& candidate) {
-            return candidate->QueriesMatch(oracle);
-        });
-    } catch (const UncapturedTextureQuery&) {
-        return false;
-    }
+    return std::ranges::any_of(it->second, [&](const auto& candidate) {
+        return candidate->QueriesMatch(oracle);
+    });
 }
 
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::LinkIfReady(
@@ -1753,7 +1786,11 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::LinkIfReady(
 void PipelineCache::Impl::RunAsyncGraphics(AsyncGraphicsJob& job,
                                            const std::shared_ptr<PendingKey>& key) {
     std::shared_ptr<GraphicsPipeline> pipeline;
-    const bool built = key->linked_by_draw.load() && HasGraphics(job.key, *job.oracle);
+    bool built = false;
+    try {
+        built = key->linked_by_draw.load() && HasGraphics(job.key, *job.oracle);
+    } catch (const UncapturedTextureQuery&) {
+    }
     if (!stopping.load() && !built) {
         try {
             pipeline = CompileGraphics(job.request, job.key, job.had_variants, job.speculative);

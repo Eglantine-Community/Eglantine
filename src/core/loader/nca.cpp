@@ -200,6 +200,37 @@ ResultStatus AppLoader_NCA::ReadRomFS(FileSys::VirtualFile& dir) {
     return ResultStatus::Success;
 }
 
+ResultStatus AppLoader_NCA::ReadExeFS(Core::System& system, FileSys::VirtualDir& out_exefs) {
+    if (nca == nullptr) {
+        return ResultStatus::ErrorNotInitialized;
+    }
+
+    const auto status = nca->GetStatus();
+    if (status != ResultStatus::Success) {
+        return status;
+    }
+    if (nca->GetType() != FileSys::NCAContentType::Program) {
+        return ResultStatus::ErrorNCANotProgram;
+    }
+
+    auto exefs = nca->GetExeFS();
+    if (exefs == nullptr) {
+        const auto& installed = system.GetContentProvider();
+        const auto update_nca = installed.GetEntry(FileSys::GetUpdateTitleID(nca->GetTitleId()),
+                                                   FileSys::ContentRecordType::Program);
+        if (update_nca != nullptr) {
+            exefs = update_nca->GetExeFS();
+        }
+        if (exefs == nullptr) {
+            return ResultStatus::ErrorNoExeFS;
+        }
+    }
+
+    AppLoader_DeconstructedRomDirectory directory{
+        exefs, AppLoader_DeconstructedRomDirectory::ExeFSPatching::UpdatesAndMods};
+    return directory.ReadExeFS(system, out_exefs);
+}
+
 ResultStatus AppLoader_NCA::ReadProgramId(u64& out_program_id) {
     if (nca == nullptr || nca->GetStatus() != ResultStatus::Success) {
         return ResultStatus::ErrorNotInitialized;

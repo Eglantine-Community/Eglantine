@@ -298,15 +298,13 @@ private:
     [[nodiscard]] static Interface<16> Locations(Interface<16> key);
     [[nodiscard]] static Output OutputOf(const Signature& signature);
     [[nodiscard]] static bool ReadsLocation(const Signature& signature, u32 location);
-    [[nodiscard]] static u32 ReadMask(const Signature& signature);
     [[nodiscard]] static u64 Fingerprint(const Signature& signature, const Recipe& recipe);
     void Record(Choices& choices, const Recipe& recipe, bool same_targets_only);
     void NoteFirstUse(const Observation& note);
     [[nodiscard]] std::optional<Recipe> BorrowRecipe(const Output& output) const;
     [[nodiscard]] Selection Select(const Signature& signature) const;
     void UseCommonVertexTypes(const Signature& signature, Recipe& recipe) const;
-    [[nodiscard]] static Recipe Adjusted(const History& history, Recipe recipe, bool feeds,
-                                         const Signature& signature);
+    [[nodiscard]] static Recipe Adjusted(const History& history, Recipe recipe, bool feeds);
     [[nodiscard]] bool TriedFirstChoice(const History& history, const Signature& signature,
                                         const Selection& selection) const;
     [[nodiscard]] std::shared_ptr<const void> Revive(Candidate& candidate);

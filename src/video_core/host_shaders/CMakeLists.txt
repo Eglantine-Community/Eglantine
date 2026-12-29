@@ -27,6 +27,7 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/astc_bc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_bc_copy.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/nvn_scaled_copy.comp
+    ${CMAKE_CURRENT_SOURCE_DIR}/nvn_depth_resample.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/bc7_encoder.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_float.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_blit_color_point.frag
@@ -253,11 +254,11 @@ set(FSR3_FLAGS
     -DFFX_FSR3UPSCALER_OPTION_POSTPROCESSLOCKSTATUS_SAMPLERS_USE_DATA_HALF=0
     -DFFX_FSR3UPSCALER_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2
     -DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=0
-    -DFFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS=1
     -DFFX_FSR3UPSCALER_OPTION_JITTERED_MOTION_VECTORS=0
 )
 set(FSR3_VARIANTS
     "prepare_inputs|prepare_inputs|none"
+    "prepare_inputs_output_motion|prepare_inputs|OUTPUT_MOTION"
     "luma_pyramid|luma_pyramid|none"
     "luma_pyramid_nowave|luma_pyramid|-DFFX_SPD_NO_WAVE_OPERATIONS=1"
     "shading_change_pyramid|shading_change_pyramid|none"
@@ -266,7 +267,9 @@ set(FSR3_VARIANTS
     "prepare_reactivity|prepare_reactivity|none"
     "luma_instability|luma_instability|none"
     "accumulate|accumulate|none"
+    "accumulate_output_motion|accumulate|OUTPUT_MOTION"
     "accumulate_sharpen|accumulate|-DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=1"
+    "accumulate_sharpen_output_motion|accumulate|-DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=1 OUTPUT_MOTION"
     "rcas|rcas|none"
 )
 
@@ -278,6 +281,13 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
     list(GET VARIANT_PARTS 2 FSR3_DEFINE)
     if (FSR3_DEFINE STREQUAL "none")
         set(FSR3_DEFINE "")
+    endif()
+    string(REPLACE " " ";" FSR3_DEFINE "${FSR3_DEFINE}")
+    if ("OUTPUT_MOTION" IN_LIST FSR3_DEFINE)
+        list(REMOVE_ITEM FSR3_DEFINE "OUTPUT_MOTION")
+        list(APPEND FSR3_DEFINE -DFFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS=0)
+    else()
+        list(APPEND FSR3_DEFINE -DFFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS=1)
     endif()
     if (NOT FSR3_DEFINE MATCHES "APPLY_SHARPENING")
         list(APPEND FSR3_DEFINE -DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=0)

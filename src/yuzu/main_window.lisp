@@ -114,6 +114,8 @@
           "action_Version_Manager"
           separator
           "action_Quick_Start"
+          "action_Report_a_Bug"
+          "action_Sent_Crash_Reports"
           "action_About"
           "action_Eden_Dependencies"
           "action_Restore_Previous_Version"))
@@ -138,6 +140,8 @@
 (defaction "action_Stop" :enabled nil :text "&Stop")
 (defaction "action_Verify_installed_contents" :text "&Verify Installed Contents")
 (defaction "action_Quick_Start" :text "&Quick Start...")
+(defaction "action_Report_a_Bug" :text "&Report a Bug...")
+(defaction "action_Sent_Crash_Reports" :text "Sent Crash &Reports...")
 (defaction "action_About" :text "&About Eglantine")
 (defaction "action_Single_Window_Mode" :checkable t :text "Single &Window Mode")
 (defaction "action_Configure" :text "&Configure..." :shortcut "Ctrl+," :menu-role "PreferencesRole")
@@ -203,6 +207,7 @@
 (defaction "action_Delete_Save_Slot" :enabled nil :text "&Delete State in Current Slot")
 
 (defstatus "refresh_button" :kind button :object-name "RefreshButton")
+(defstatus "crash_message_badge" :kind button :object-name "CrashMessageBadge" :visible nil)
 (defstatus "renderer_status_button" :kind button :object-name "RendererStatusBarButton"
   :checkable t)
 (defstatus "gpu_accuracy_button" :kind button :object-name "GPUStatusBarButton" :checkable t

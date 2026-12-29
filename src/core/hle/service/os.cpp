@@ -9,6 +9,7 @@
 #include "core/hle/kernel/k_hardware_timer.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_synchronization_object.h"
+#include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/svc_common.h"
 #include "core/hle/kernel/svc_types.h"
@@ -117,10 +118,9 @@ void MultiWaitHolder::UnlinkFromMultiWait() {
 namespace Service {
 
 Mutex::Mutex(Core::System& system) : m_system(system) {
-    m_event = Kernel::KEvent::Create(system.Kernel());
-    m_event->Initialize(system.Kernel(), nullptr);
-
-    Kernel::KEvent::Register(system.Kernel(), m_event);
+    m_event = KernelHelpers::CreateOwnedEvent(system.Kernel(),
+                                              Kernel::GetCurrentProcess(system.Kernel()));
+    ASSERT(m_event != nullptr);
 
     ASSERT(R_SUCCEEDED(m_event->Signal(system.Kernel())));
 }

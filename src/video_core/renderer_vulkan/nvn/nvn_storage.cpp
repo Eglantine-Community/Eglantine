@@ -19,6 +19,7 @@
 #include <limits>
 #include <vector>
 
+#include "common/alignment.h"
 #include "common/assert.h"
 #include "common/boot_counter.h"
 #include "common/cityhash.h"
@@ -400,6 +401,10 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         return;
     }
     if (s.coherency_unhashed) {
+        s.upload_cause = forced        ? "forced"
+                         : !trusted    ? "untracked"
+                         : raw_pending ? "raw write"
+                                       : "pages";
         s.coherency_unhashed = false;
         s.cpu_trusted_gen = 0;
         s.page_hashes.clear();
@@ -709,7 +714,20 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
                                  smart_bc));
 }
 
+void Context::Impl::DropStandinImage(Storage& s, u64 seq) {
+    auto old_image = std::make_shared<vk::Image>(std::move(s.image));
+    auto old_views = std::make_shared<std::vector<vk::ImageView>>(
+        draw_resources ? draw_resources->TakeStorageViews(s) : std::vector<vk::ImageView>{});
+    retired.push_back({seq, [old_image, old_views]() mutable {
+                           old_views->clear();
+                           *old_image = vk::Image{};
+                       }});
+    s.image = vk::Image{};
+    UnaccountImage(s);
+}
+
 void Context::Impl::SetStandin(Storage& s, AstcStandin standin) {
+    s.standin_upgraded = false;
     s.host = ToBcStandin(s.host, standin);
     const u32 block_bytes = BcStandinBlockBytes(s.host);
     u64 bytes = 0;
@@ -1032,20 +1050,29 @@ bool Context::Impl::EnsureImage(Storage& s) {
         }
         ++s.image_gen;
     } catch (const vk::Exception& exception) {
-        if (limited_amd_vram && exception.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
-            s.retry_image_present = stats.presents.load(std::memory_order_relaxed) + 1;
+        const bool retry =
+            LimitedVram() && exception.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        const bool first_failure = s.image_retries == 0;
+        if (retry) {
+            s.retry_image_present = stats.presents.load(std::memory_order_relaxed) +
+                                    MemoryPolicy::RetryDelay(s.image_retries);
+            ++s.image_retries;
             ClearRecycledImages();
             trim_next_present = 0;
         } else {
             s.image_failed = true;
         }
         NoteBindlessStorageChanged(s);
-        stats.textures_failed.fetch_add(1, std::memory_order_relaxed);
-        LOG_ERROR(Render_Vulkan, "[nvn] texture storage ({}x{}x{}, {} levels, format {:#x}) image failed: {}",
-                  s.extent.width, s.extent.height, s.extent.depth, s.levels, s.desc.format,
-                  exception.what());
+        if (first_failure) {
+            stats.textures_failed.fetch_add(1, std::memory_order_relaxed);
+            LOG_ERROR(Render_Vulkan, "[nvn] texture storage ({}x{}x{}, {} levels, format {:#x}) image failed: {}",
+                      s.extent.width, s.extent.height, s.extent.depth, s.levels, s.desc.format,
+                      exception.what());
+        }
         return false;
     }
+    s.retry_image_present = 0;
+    s.image_retries = 0;
     create_stall.reset();
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     NoteBindlessLayoutDirty(s);
@@ -1287,6 +1314,7 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
     Pool& pool = *found->second;
     if (!mappings.empty()) {
         ++mkw_mapping_generation;
+        raw_generation.fetch_add(1, std::memory_order_release);
     }
     PoolIndex* const index = [&]() -> PoolIndex* {
         const auto it = storage_index.find(pool_serial);
@@ -1575,6 +1603,7 @@ void Context::Impl::NotifySparseWrite(u64 address, u64 size) {
 }
 
 void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
+    Common::FrameStats::Count(Common::FrameStats::Counter::CpuWrites, 1);
     if (!sparse_virtual_pools.empty()) {
         NotifySparseWrite(address, size);
     }
@@ -2212,8 +2241,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         const u64 slack = presents >= trim_slack_credit_resume_present
                               ? snapshot.replay_allocator_slack
                               : 0;
-        const u64 reserve = limited_amd_vram ? (std::min)(snapshot.budget / 12, u64{512} << 20) : 0;
-        return MeasureStoragePressure(snapshot.budget - reserve, snapshot.occupied, slack);
+        return MemoryPolicy::Pressure(snapshot.budget, snapshot.occupied, slack, LimitedVram());
     };
     if (trim_legacy) {
         if (at_present || !over_budget ||
@@ -2246,8 +2274,10 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         bool hard_pressure_due = false;
         if (presents >= trim_hard_next_present) {
             memory = device.GetDeviceMemoryPressure(vma);
-            spill_return_credit =
-                limited_amd_vram ? 0 : SpillReturnCredit(memory->budget, memory->occupied);
+            UpdateMemoryPolicy(*memory);
+            spill_return_credit = SpillReturnCredit(
+                memory->budget - MemoryPolicy::Reserve(memory->budget, LimitedVram()),
+                memory->occupied);
             if (memory->occupied > stats.device_peak_bytes.load(std::memory_order_relaxed)) {
                 stats.device_peak_bytes.store(memory->occupied, std::memory_order_relaxed);
             }
@@ -3124,6 +3154,7 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
         u64 buffer_offset;
         u64 guest_offset;
         u32 tile_h, tile_d;
+        u32 stride_alignment;
     };
     std::vector<Piece> pieces;
     u64 total = 0;
@@ -3147,6 +3178,7 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             piece.guest_offset = static_cast<u64>(layer) * s.layout.layer_size +
                                  (linear ? 0 : TextureLevelOffset(s.desc, level));
             TextureLevelTiles(s.desc, level, piece.tile_h, piece.tile_d);
+            piece.stride_alignment = TextureLevelStrideAlignment(s.desc, level);
             total = (total + region_alignment - 1) / region_alignment * region_alignment;
             piece.buffer_offset = total;
             total += static_cast<u64>(piece.cols) * piece.rows * piece.slices * block.bytes;
@@ -3278,7 +3310,8 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
                             static_cast<size_t>(row_bytes));
             }
         } else {
-            const u64 needed = Tegra::Texture::CalculateSize(true, block.bytes, piece.cols,
+            const u32 row_columns = Common::AlignUpLog2(piece.cols, piece.stride_alignment);
+            const u64 needed = Tegra::Texture::CalculateSize(true, block.bytes, row_columns,
                                                              piece.rows, piece.slices,
                                                              piece.tile_h, piece.tile_d);
             const u64 available = storage_size - piece.guest_offset;
@@ -3291,8 +3324,8 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             }
             Tegra::Texture::SwizzleTexture(std::span<u8>{target, static_cast<size_t>(needed)},
                                            source, block.bytes, piece.cols, piece.rows,
-                                           piece.slices, piece.tile_h, piece.tile_d, 0,
-                                           !s.desc.maxwell_gob_layout);
+                                           piece.slices, piece.tile_h, piece.tile_d,
+                                           piece.stride_alignment, !s.desc.maxwell_gob_layout);
             if (!padded.empty()) {
                 std::memcpy(storage_bytes + piece.guest_offset, padded.data(),
                             static_cast<size_t>(available));

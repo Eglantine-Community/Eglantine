@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
 #include "common/assert.h"
@@ -278,6 +279,7 @@ public:
     u32 op_log_count{0};
     std::filesystem::path gpu_capture_png;
     void WatchSnapshot(std::string tag, u64 peek_address = 0, u32 size_override = 0);
+    void UpgradeStandins();
     [[nodiscard]] bool RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>& generated,
                                      const VideoCommon::Nvn::PresentCrop& window_crop,
                                      u32 window_origin);
@@ -294,9 +296,11 @@ public:
                                VkImageLayout source_layout, const PixelRect& source_rect,
                                VkFilter filter, const PixelRect& target, bool flip_y = false);
     void Finish(std::span<const VkSemaphore> binary_signals);
-    void SetLookahead(const VC::Submission& submission, size_t list) {
+    void SetLookahead(const VC::Submission& submission, size_t list_index,
+                      const PassSegments* upcoming_segments = nullptr) {
         lookahead_submission = &submission;
-        lookahead_list = list;
+        lookahead_list = list_index;
+        pass_segments = upcoming_segments;
     }
 
     Context::Impl& HostImpl() override {
@@ -456,6 +460,10 @@ public:
     std::span<const u64> HostRecordsAhead() override {
         return next_record < current_list.size() ? current_list.subspan(next_record)
                                                  : std::span<const u64>{};
+    }
+    PassSegmentCursor HostPassSegments() override {
+        return pass_segments != nullptr ? pass_segments->CursorOf(lookahead_list, current_list)
+                                        : PassSegmentCursor{};
     }
     std::span<const std::vector<u64>> HostFollowingLists() override {
         if (lookahead_submission == nullptr) {
@@ -889,6 +897,8 @@ private:
                           bool relocate = false);
     [[nodiscard]] bool IsCpuReadablePool(const Storage& s) const;
     void MakeNativeCurrent(Storage& s);
+    void ConvertScale(Storage& native, bool to_scaled);
+    [[nodiscard]] bool ResampleDepth(Storage& native, bool to_scaled);
     bool PrepareScaledTarget(Storage& native);
     [[nodiscard]] Storage& PresentSource(Storage& guest);
     bool CopyTextureScaled(Storage& src, Storage& dst, u32 src_layer, u32 dst_layer, u32 layers,
@@ -918,6 +928,10 @@ private:
     bool PinStandin(Storage& s, std::string_view op);
     bool Restandin(Storage& s, AstcStandin standin, bool deferred = false);
     void ApplyPendingStandins();
+    void NoteStandinUpload(Storage& s);
+    [[nodiscard]] bool StartStandinUpgrade(u64 present);
+    [[nodiscard]] bool RecordStandinUpgrade();
+    void FinishStandinUpgrade();
     bool UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool, const u8* data,
                            u64 size);
     void VerifyAstcGpu(Storage& s, const UploadPlan& plan, const u8* data, u64 size);
@@ -1068,6 +1082,7 @@ private:
     std::vector<std::pair<VkBuffer, u64>> deferred_zero;
     const VC::Submission* lookahead_submission{};
     size_t lookahead_list{0};
+    const PassSegments* pass_segments{};
     std::span<const u64> current_list;
     size_t next_record{0};
     bool finished{false};
@@ -1910,6 +1925,7 @@ void Recorder::UploadRange(Pool& pool, u64 offset, u64 size) {
 void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_mirror,
                              u64 row_bytes, u64 row_stride, u32 row_count,
                              bool host_timestamp_write, bool direct_imported) {
+    Common::FrameStats::Count(Common::FrameStats::Counter::PoolWrites, 1);
     impl.NoteNonInlinePoolWrite(pool.address + offset, size, flight.seq);
     if (impl.mario_kart_world && (pool.flags & PoolFlag::Physical) != 0 &&
         !impl.sparse_virtual_pools.empty()) {
@@ -2127,6 +2143,7 @@ void Recorder::WriteReadbacks() {
     }
     host_barrier_needed = true;
     flight.readbacks = readbacks;
+    flight.readback_order = ++impl.readback_order;
     for (Pool* pool : dirty_pool_set) {
         flight.dirty_pools.push_back(impl.pools.at(pool->serial));
     }
@@ -2753,6 +2770,45 @@ void Recorder::FlushLinearWritebacks(const Pool* filter_pool, u64 filter_begin, 
     }
 }
 
+bool Recorder::ResampleDepth(Storage& native, bool to_scaled) {
+    Storage& source = to_scaled ? native : *native.scaled;
+    Storage& destination = to_scaled ? *native.scaled : native;
+    HostPauseCounting();
+    const bool saved = track_writes;
+    track_writes = false;
+    PrepareImages({{&source, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+                   {&destination, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}});
+    track_writes = saved;
+    std::shared_ptr<void> objects = impl.RecordDepthResample(Cmd(), native, to_scaled);
+    if (!objects) {
+        return false;
+    }
+    flight.keepalive.push_back(std::move(objects));
+    MarkWritten(VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                    VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    return true;
+}
+
+void Recorder::ConvertScale(Storage& native, bool to_scaled) {
+    const bool resample = impl.ResamplesDepth(native);
+    if (resample && !native.host.stencil && ResampleDepth(native, to_scaled)) {
+        return;
+    }
+    Storage& source = to_scaled ? native : *native.scaled;
+    Storage& destination = to_scaled ? *native.scaled : native;
+    const bool saved = track_writes;
+    track_writes = false;
+    PrepareImages({{&source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
+                   {&destination, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+    track_writes = saved;
+    impl.RecordScaleBlit(Cmd(), native, to_scaled);
+    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    if (resample && native.host.stencil) {
+        static_cast<void>(ResampleDepth(native, to_scaled));
+    }
+}
+
 void Recorder::MakeNativeCurrent(Storage& s) {
     if (!s.scaled || !Rescale::NativeIsStale(s.scale_state)) {
         return;
@@ -2765,13 +2821,7 @@ void Recorder::MakeNativeCurrent(Storage& s) {
     }
     NoteTouched(s.shared_from_this());
     NoteTouched(s.scaled);
-    const bool saved = track_writes;
-    track_writes = false;
-    PrepareImages({{&twin, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
-                   {&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
-    track_writes = saved;
-    impl.RecordScaleBlit(Cmd(), s, false);
-    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    ConvertScale(s, false);
     s.scale_state = Rescale::AfterBlit();
     impl.stats.rescale_downscales.fetch_add(1, std::memory_order_relaxed);
 }
@@ -2785,13 +2835,7 @@ bool Recorder::PrepareScaledTarget(Storage& native) {
         native.origin != StorageOrigin::None && native.contents_valid) {
         NoteTouched(native.shared_from_this());
         NoteTouched(native.scaled);
-        const bool saved = track_writes;
-        track_writes = false;
-        PrepareImages({{&native, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
-                       {twin, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
-        track_writes = saved;
-        impl.RecordScaleBlit(Cmd(), native, true);
-        MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        ConvertScale(native, true);
         native.scale_state = Rescale::AfterBlit();
         impl.stats.rescale_upscales.fetch_add(1, std::memory_order_relaxed);
     }
@@ -2870,6 +2914,7 @@ void Recorder::ResumeGpuSpan() {
 
 void Recorder::UploadStorage(Storage& s) {
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
+    Common::FrameStats::Count(Common::FrameStats::Counter::Uploads, 1);
     const bool again = s.origin != StorageOrigin::None || s.force_upload;
     s.force_upload = false;
     s.force_check = false;
@@ -2909,6 +2954,9 @@ void Recorder::UploadStorage(Storage& s) {
     const bool cpu_visible = pool.IsVirtual() || (pool.flags & PoolFlag::CpuNoAccess) == 0;
     u64 upload_tracked_pool = 0;
     u32 upload_tracked_gen = 0;
+    s64 log_changed_pages = -1;
+    u64 log_first_changed = 0;
+    u64 log_last_changed = 0;
     if (cpu_visible && impl.tex_hash_tracked) {
         Pool* track_pool = &pool;
         u64 track_offset = s.pool_offset;
@@ -2921,6 +2969,20 @@ void Recorder::UploadStorage(Storage& s) {
             const u64 first_page = track_offset / Pool::MIRROR_PAGE;
             const u64 last_page = (track_offset + size - 1) / Pool::MIRROR_PAGE;
             impl.ArmPoolMirrorPages(*track_pool, first_page, last_page);
+            if (Debug::Get().upload_log && s.upload_log_gen != 0 && track_pool == &pool) {
+                log_changed_pages = 0;
+                const u64 page_count = track_pool->page_write_gen.size();
+                for (u64 page = first_page; page <= last_page && page < page_count; ++page) {
+                    if (track_pool->page_write_gen[static_cast<size_t>(page)] >
+                        s.upload_log_gen) {
+                        log_first_changed = log_changed_pages == 0 ? page - first_page
+                                                                   : log_first_changed;
+                        log_last_changed = page - first_page;
+                        ++log_changed_pages;
+                    }
+                }
+            }
+            s.upload_log_gen = track_pool->cpu_write_gen;
             upload_tracked_pool = track_pool->serial;
             upload_tracked_gen = track_pool->cpu_write_gen;
         }
@@ -3122,7 +3184,8 @@ void Recorder::UploadStorage(Storage& s) {
             "[nvn] upload: present {} seq {} {}x{}x{} lv {} ly {} fmt {:#x} {} {} {} {:.2f} MB "
             "guest -> {:.2f} MB staged, pieces {}, pool flags {:#x} {} | ms: total {:.2f} "
             "guest {:.2f} plan {:.2f} hash {:.2f} staging {:.2f} fill {:.2f} record {:.2f} "
-            "decode {:.2f}",
+            "decode {:.2f} | created at present {}, recreated {}, cause {}, pages changed {} "
+            "({} to {}), pool {:#x} +{:#x}",
             impl.stats.presents.load(std::memory_order_relaxed), flight.seq, s.extent.width,
             s.extent.height, s.extent.depth, s.levels, s.layers, s.desc.format,
             on_gpu && s.host.bc_standin               ? "astcgpu-bc"
@@ -3136,8 +3199,11 @@ void Recorder::UploadStorage(Storage& s) {
             pool.IsVirtual() ? "virtual" : (pool.host ? "host" : "nohost"), ms(log_begin, log_end),
             ms(log_begin, log_guest), ms(log_guest, log_planned), ms(log_planned, log_hashed),
             ms(log_hashed, log_staged), ms(log_staged, log_filled), ms(log_filled, log_end),
-            upload_stats.decode_ns / 1e6);
+            upload_stats.decode_ns / 1e6, s.created_present, s.recreations, s.upload_cause,
+            log_changed_pages, log_first_changed, log_last_changed, s.pool_serial, s.pool_offset);
     }
+    s.recreations = 0;
+    s.upload_cause = "none";
 
     if (!std::exchange(s.contents_valid, true)) {
         impl.NoteBindlessStorageChanged(s);
@@ -3156,6 +3222,7 @@ void Recorder::UploadStorage(Storage& s) {
         s.scale_state =
             Rescale::AfterNativeWrite();
     }
+    NoteStandinUpload(s);
     if (size >= (u64{64} << 10) &&
         (!cpu_visible || s.host.needs_transcode || s.host.bc_standin ||
          (pool.flags & PoolFlag::Compressible) != 0 ||
@@ -3388,6 +3455,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
         return;
     }
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
+    Common::FrameStats::Count(Common::FrameStats::Counter::Uploads, 1);
     SparseBacking::Uploads uploads;
     {
         const Common::FrameStats::Scope bind{Common::FrameStats::Cause::UploadBind};
@@ -3703,7 +3771,8 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
                     .output_offset = gpu_regions.size() * SPARSE_TILE_BYTES,
                     .columns = layout.shape.tile_cols, .rows = layout.shape.tile_rows,
                     .slices = 1, .bytes_per_block = layout.block.bytes,
-                    .tile_height = layout.shape.tile_h, .tile_depth = 0};
+                    .tile_height = layout.shape.tile_h, .tile_depth = 0,
+                    .native_tiling = !s.desc.maxwell_gob_layout};
                 if (!UntileGpu::Fits(piece) || UntileGpu::InputSize(piece) != SPARSE_TILE_BYTES ||
                     UntileGpu::OutputSize(piece) != SPARSE_TILE_BYTES) {
                     continue;
@@ -3852,7 +3921,7 @@ bool Recorder::AstcGpuLevels(const Storage& s, const UploadPlan& plan, u64 input
         if (piece.layer != 0) {
             continue;
         }
-        if (piece.slices != 1 ||
+        if (piece.slices != 1 || piece.RowColumns() != piece.cols ||
             ((input_offset + piece.guest_offset) % decoder.OffsetAlignment()) != 0) {
             return false;
         }
@@ -4137,16 +4206,7 @@ bool Recorder::Restandin(Storage& s, AstcStandin standin, bool deferred) {
         if (s.sparse) {
             impl.WaitSparseImageBinds(s);
         }
-        auto old_image = std::make_shared<vk::Image>(std::move(s.image));
-        auto old_views = std::make_shared<std::vector<vk::ImageView>>(
-            impl.draw_resources ? impl.draw_resources->TakeStorageViews(s)
-                                : std::vector<vk::ImageView>{});
-        impl.retired.push_back({flight.seq, [old_image, old_views]() mutable {
-                                    old_views->clear();
-                                    *old_image = vk::Image{};
-                                }});
-        s.image = vk::Image{};
-        impl.UnaccountImage(s);
+        impl.DropStandinImage(s, flight.seq);
     }
     impl.SetStandin(s, standin);
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -4161,12 +4221,19 @@ bool Recorder::RefitStandin(Storage& s, const u8* data, u64 size) {
     if (!s.smart_standin) {
         return true;
     }
-    const AstcStandin current = BcStandinOf(s.host);
     if (s.standin_pinned) {
-        return current == AstcStandin::Bc3 || Restandin(s, AstcStandin::Bc3);
+        return BcStandinOf(s.host) == AstcStandin::Bc3 || Restandin(s, AstcStandin::Bc3);
     }
     const bool srgb =
         VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format) || s.standin_srgb_view;
+    if (std::exchange(s.standin_upgraded, false)) {
+        const AstcStandin first =
+            SmartFilterFor(s, SmartStandinFor(s.standin_class, srgb, impl.smart_bc), impl.smart_bc);
+        if (first != BcStandinOf(s.host) && !Restandin(s, first)) {
+            return false;
+        }
+    }
+    const AstcStandin current = BcStandinOf(s.host);
     if (s.standin_fresh) {
         s.standin_fresh = false;
     } else {
@@ -4220,6 +4287,336 @@ void Recorder::ApplyPendingStandins() {
         const AstcStandin standin = *storage->pending_standin;
         storage->pending_standin.reset();
         Restandin(*storage, standin, false);
+    }
+}
+
+void Recorder::NoteStandinUpload(Storage& s) {
+    StandinUpgrades& upgrades = impl.standin_upgrades;
+    if (!upgrades.enabled || !s.smart_standin) {
+        return;
+    }
+    ++s.standin_uploads;
+    s.standin_upload_present = impl.stats.presents.load(std::memory_order_relaxed);
+    s.standin_upload_gen = s.gpu_write_gen;
+    if (!s.standin_waiting) {
+        s.standin_waiting = true;
+        upgrades.waiting.push_back(s.weak_from_this());
+    }
+}
+
+namespace {
+
+enum class UpgradeTurn { Never, Later, Now };
+
+UpgradeTurn UpgradeTurnOf(const Storage& s, u64 present) {
+    const AstcStandin kind = BcStandinOf(s.host);
+    if (s.standin_pinned || s.sparse || s.scaled ||
+        (kind != AstcStandin::Bc1 && kind != AstcStandin::Bc3) ||
+        s.gpu_write_gen != s.standin_upload_gen) {
+        return s.pending_standin ? UpgradeTurn::Later : UpgradeTurn::Never;
+    }
+    if (!s.image || !s.contents_valid || s.force_upload || s.standin_empty || s.pending_standin ||
+        s.gpu_levels != 0 ||
+        present < s.standin_upload_present +
+                      StandinUpgradePolicy::QuietPresents(s.standin_attempts) ||
+        present > s.last_used_present + StandinUpgradePolicy::USED_PRESENTS) {
+        return UpgradeTurn::Later;
+    }
+    return UpgradeTurn::Now;
+}
+
+u64 Bc7Bytes(const Storage& s) {
+    u64 bytes = 0;
+    for (u32 level = 0; level < s.levels; ++level) {
+        bytes += BcBlocksSize((std::max)(s.extent.width >> level, 1u),
+                              (std::max)(s.extent.height >> level, 1u), s.layers, 16);
+    }
+    return bytes;
+}
+
+}
+
+bool Recorder::StartStandinUpgrade(u64 present) {
+    StandinUpgrades& upgrades = impl.standin_upgrades;
+    if (upgrades.ready.empty()) {
+        if (present < upgrades.next_scan) {
+            return false;
+        }
+        upgrades.next_scan = present + StandinUpgradePolicy::SCAN_PRESENTS;
+        std::vector<std::shared_ptr<Storage>> found;
+        std::erase_if(upgrades.waiting, [&](const std::weak_ptr<Storage>& weak) {
+            std::shared_ptr<Storage> storage = weak.lock();
+            if (!storage) {
+                return true;
+            }
+            const UpgradeTurn turn = UpgradeTurnOf(*storage, present);
+            if (turn == UpgradeTurn::Never) {
+                storage->standin_waiting = false;
+                return true;
+            }
+            if (turn == UpgradeTurn::Now) {
+                found.push_back(std::move(storage));
+                return true;
+            }
+            return false;
+        });
+        std::ranges::stable_sort(found, [](const auto& a, const auto& b) {
+            return a->last_used_present > b->last_used_present;
+        });
+        for (size_t i = 0; i < found.size(); ++i) {
+            (i < StandinUpgradePolicy::SCAN_KEEP ? upgrades.ready : upgrades.waiting)
+                .push_back(found[i]);
+        }
+        std::ranges::reverse(upgrades.ready);
+    }
+    AstcGpuDecoder* const decoder = impl.AstcDecoder();
+    if (upgrades.ready.empty() || !decoder) {
+        return false;
+    }
+    const auto pressure = impl.device.GetDeviceMemoryPressure(impl.vma);
+    const StandinUpgradePolicy::Memory memory{
+        .cache = impl.storage_cache_bytes,
+        .cache_budget = impl.storage_cache_budget,
+        .occupied = pressure.occupied,
+        .device_budget = pressure.budget,
+    };
+    while (!upgrades.ready.empty()) {
+        const std::shared_ptr<Storage> storage = upgrades.ready.back().lock();
+        upgrades.ready.pop_back();
+        if (!storage) {
+            continue;
+        }
+        Storage& s = *storage;
+        const auto pool_it = impl.pools.find(s.pool_serial);
+        if (UpgradeTurnOf(s, present) != UpgradeTurn::Now ||
+            !StandinUpgradePolicy::HasRoom(memory, s.vram_bytes, Bc7Bytes(s)) ||
+            pool_it == impl.pools.end() || s.pool_offset > pool_it->second->size ||
+            s.layout.size > pool_it->second->size - s.pool_offset) {
+            upgrades.waiting.push_back(storage);
+            continue;
+        }
+        ++s.standin_attempts;
+        upgrades.active = std::make_unique<StandinUpgrades::Active>();
+        StandinUpgrades::Active* const active = upgrades.active.get();
+        active->storage = storage;
+        const UploadPlan plan = PlanStorageUpload(s, s.layout.size);
+        const auto range = FindImportedRange(*pool_it->second, s.pool_offset, s.layout.size);
+        const u64 base =
+            range && range->offset % decoder->OffsetAlignment() == 0 ? range->offset : 0;
+        if (plan.unsupported || plan.decode != UploadPlan::Decode::Astc ||
+            !AstcGpuLevels(s, plan, base, *decoder, active->levels)) {
+            s.standin_waiting = false;
+            upgrades.active.reset();
+            continue;
+        }
+        auto target = std::make_shared<Storage>();
+        target->host = s.host;
+        target->desc = s.desc;
+        target->layout = s.layout;
+        target->type = s.type;
+        target->extent = s.extent;
+        target->samples = s.samples;
+        target->aspect = s.aspect;
+        target->levels = s.levels;
+        target->layers = s.layers;
+        target->create_flags = s.create_flags;
+        target->usage = s.usage;
+        target->view_formats = s.view_formats;
+        target->view_format_count = s.view_format_count;
+        target->pool_serial = s.pool_serial;
+        target->pool_offset = s.pool_offset;
+        target->origin = StorageOrigin::Gpu;
+        impl.SetStandin(*target, AstcStandin::Bc7);
+        target->standin_upgraded = true;
+        if (!impl.EnsureImage(*target) || !target->device_local) {
+            upgrades.Drop();
+            return false;
+        }
+        for (const AstcGpuDecoder::Level& level : active->levels) {
+            std::ranges::copy(SplitBcUpgrade(level.level, s.layers,
+                                             (std::max)(s.extent.width >> level.level, 1u),
+                                             (std::max)(s.extent.height >> level.level, 1u),
+                                             level.TileColumnTexels(), level.TileRowTexels(),
+                                             StandinUpgradePolicy::CHUNK_TEXELS),
+                              std::back_inserter(active->chunks));
+        }
+        active->target = std::move(target);
+        active->image_gen = s.image_gen;
+        active->uploads = s.standin_uploads;
+        return true;
+    }
+    return false;
+}
+
+bool Recorder::RecordStandinUpgrade() {
+    StandinUpgrades::Active& active = *impl.standin_upgrades.active;
+    const std::shared_ptr<Storage> storage = active.storage.lock();
+    const auto pool_it = impl.pools.find(active.target->pool_serial);
+    AstcGpuDecoder* const decoder = impl.AstcDecoder();
+    if (!storage || !decoder || pool_it == impl.pools.end()) {
+        return false;
+    }
+    Storage& s = *storage;
+    Pool& pool = *pool_it->second;
+    if (!s.image || s.image_gen != active.image_gen || s.standin_uploads != active.uploads ||
+        s.gpu_write_gen != s.standin_upload_gen || s.standin_pinned || s.pending_standin ||
+        s.force_upload || !s.contents_valid || s.pool_serial != active.target->pool_serial ||
+        s.pool_offset != active.target->pool_offset || s.layout.size > pool.size - s.pool_offset) {
+        return false;
+    }
+    const u64 budget = StandinUpgradePolicy::Texels(
+        impl.standin_upgrades.ps_per_texel.load(std::memory_order_relaxed));
+    const size_t first = active.next;
+    u64 texels = 0;
+    while (active.next < active.chunks.size()) {
+        const BcChunk& chunk = active.chunks[active.next];
+        const u64 next = u64{chunk.width} * chunk.height * chunk.layers;
+        if (texels != 0 && texels + next > budget) {
+            break;
+        }
+        texels += next;
+        ++active.next;
+    }
+    impl.standin_upgrades.next_turn =
+        impl.stats.presents.load(std::memory_order_relaxed) +
+        StandinUpgradePolicy::Rest(
+            texels, impl.standin_upgrades.ps_per_texel.load(std::memory_order_relaxed));
+    const std::span<const BcChunk> chunks{active.chunks.data() + first, active.next - first};
+    const u64 align = decoder->OffsetAlignment();
+    const auto range = FindImportedRange(pool, s.pool_offset, s.layout.size);
+    const bool from_pool = range && range->offset % align == 0;
+    std::vector<AstcGpuDecoder::Level> parts;
+    std::vector<u64> part_bytes;
+    parts.reserve(chunks.size());
+    part_bytes.reserve(chunks.size());
+    for (const BcChunk& chunk : chunks) {
+        const auto level = std::ranges::find(active.levels, chunk.level,
+                                             &AstcGpuDecoder::Level::level);
+        parts.push_back(level->Slice(chunk.first_layer, chunk.layers, chunk.y, chunk.height)
+                            .Columns(chunk.x, chunk.width));
+        const AstcGpuDecoder::Level& part = parts.back();
+        if (part.offset >= s.layout.size) {
+            return false;
+        }
+        part_bytes.push_back((std::min)(s.layout.size - part.offset, part.InputBytes()));
+        if (part_bytes.back() > impl.device.GetMaxStorageBufferRange() ||
+            (from_pool && (range->offset + part.offset) % align != 0)) {
+            return false;
+        }
+    }
+    if (from_pool) {
+        if (draw.HasShadows()) {
+            draw.FlushShadowsOverlapping(pool, s.pool_offset, s.layout.size);
+        }
+        FlushPending();
+    }
+    bool read = true;
+    size_t next = 0;
+    const bool recorded = RecordBcUpload(
+        *active.target, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
+            const size_t index = next++;
+            if (from_pool) {
+                decoder->RecordWithView(Cmd(), range->buffer, range->offset,
+                                        range->size - range->offset, *scratch.view, parts[index]);
+                return;
+            }
+            AstcGpuDecoder::Level part = parts[index];
+            const u64 bytes = part_bytes[index];
+            Common::ScratchBuffer<u8> copy;
+            const u8* const data =
+                read ? impl.GuestBytes(pool, s.pool_offset + part.offset, bytes, copy) : nullptr;
+            if (data == nullptr) {
+                read = false;
+                return;
+            }
+            const StagingRange staging = AllocStaging(bytes, align);
+            CopyUploadBytes(staging.pointer, data, static_cast<size_t>(bytes));
+            part.offset = 0;
+            decoder->RecordWithView(Cmd(), staging.buffer, staging.offset, bytes, *scratch.view,
+                                    part);
+        });
+    return recorded && read;
+}
+
+void Recorder::FinishStandinUpgrade() {
+    StandinUpgrades& upgrades = impl.standin_upgrades;
+    const std::shared_ptr<Storage> storage = upgrades.active->storage.lock();
+    Storage& s = *storage;
+    s.next_check_tick = 0;
+    s.checked_seq = ~u64{0};
+    if (impl.StorageNeedsCommands(s, false, flight.seq)) {
+        upgrades.Drop();
+        return;
+    }
+    Storage& target = *upgrades.active->target;
+    const bool saved = track_writes;
+    track_writes = false;
+    PrepareImages({{&target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}});
+    track_writes = saved;
+    impl.DropStandinImage(s, (std::max)(flight.seq, s.last_used_seq));
+    impl.SetStandin(s, AstcStandin::Bc7);
+    s.standin_upgraded = true;
+    s.standin_waiting = false;
+    s.image = std::move(target.image);
+    ++s.image_gen;
+    s.current_layout = target.current_layout;
+    s.device_local = target.device_local;
+    s.vram_bytes = target.vram_bytes;
+    if (s.cached) {
+        impl.AccountImage(s);
+    }
+    impl.NoteBindlessLayoutDirty(s);
+    impl.NoteBindlessStorageChanged(s);
+    NoteTouched(storage);
+    upgrades.finished.fetch_add(1, std::memory_order_relaxed);
+    upgrades.bytes.fetch_add(s.vram_bytes, std::memory_order_relaxed);
+    upgrades.active.reset();
+}
+
+void Recorder::UpgradeStandins() {
+    StandinUpgrades& upgrades = impl.standin_upgrades;
+    const u64 last_present = std::exchange(upgrades.last_present_seq, flight.seq);
+    if (!upgrades.enabled || upgrades.Idle()) {
+        return;
+    }
+    if (impl.LimitedVram()) {
+        upgrades.Drop();
+        return;
+    }
+    if (upgrades.active) {
+        const auto pressure = impl.device.GetDeviceMemoryPressure(impl.vma);
+        if (StandinUpgradePolicy::UnderPressure(pressure.occupied, pressure.budget)) {
+            upgrades.Drop();
+            return;
+        }
+    }
+    const u64 present = impl.stats.presents.load(std::memory_order_relaxed);
+    const bool behind = impl.completed_seq.load(std::memory_order_acquire) < last_present;
+    if (!StandinUpgradePolicy::Turn(behind, present, upgrades.next_turn) ||
+        (!upgrades.active && !StartStandinUpgrade(present))) {
+        return;
+    }
+    flight.keepalive.push_back(upgrades.active->target);
+    const bool timed = segments.back().has_gpu_span;
+    if (timed) {
+        PauseGpuSpan();
+    }
+    bool recorded = false;
+    {
+        GpuProf::Scope prof{flight.gpu_prof.get(), Cmd(),
+                            flight.gpu_prof
+                                ? ProfStorage(GpuProf::Kind::Upload, *upgrades.active->target,
+                                              GpuProf::SUB_STORAGE)
+                                : GpuProf::Tag{}};
+        recorded = RecordStandinUpgrade();
+    }
+    if (!recorded) {
+        upgrades.Drop();
+    } else if (upgrades.active->next == upgrades.active->chunks.size()) {
+        FinishStandinUpgrade();
+    }
+    if (timed) {
+        ResumeGpuSpan();
     }
 }
 
@@ -4299,6 +4696,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
     const bool bc7 = kind == AstcStandin::Bc7;
     const BcBlocks bc_blocks = BcBlocksOf(kind, s.smart_standin);
     const bool bc_refine = s.smart_standin && impl.smart_bc.refine;
+    const u32 bc7_quality = s.standin_upgraded ? StandinUpgradePolicy::QUALITY : impl.bc7_quality;
     std::array<std::shared_ptr<BcScratch>, Context::Impl::BC_SMALL_SCRATCH_COUNT> batch_scratches;
     std::array<VkImageMemoryBarrier, Context::Impl::BC_SMALL_SCRATCH_COUNT> batch_barriers;
     const auto chunk_texel_bytes = [](const BcChunk& c) {
@@ -4374,7 +4772,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
             const u64 blocks_size = BcBlocksSize(chunk.width, chunk.height, chunk.layers, block_bytes);
             if (bc7) {
                 encoder->RecordBc7(Cmd(), *batch_scratches[j]->view, chunk.width, chunk.height,
-                                   chunk.layers, impl.bc7_quality, *batch_scratches[j]->modes,
+                                   chunk.layers, bc7_quality, *batch_scratches[j]->modes,
                                    BcBlocksSize(chunk.width, chunk.height, chunk.layers, 8),
                                    *batch_scratches[j]->blocks, blocks_size);
             } else {
@@ -4440,6 +4838,7 @@ BcUploadTimes* Recorder::BeginBcUpload(const Storage& s) {
             .levels = s.levels,
             .format = s.desc.format,
             .kind = AstcStandinName(BcStandinOf(s.host)),
+            .upgrade = s.standin_upgraded,
         });
         Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query);
     }
@@ -4527,6 +4926,9 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         }
     }
     for (const UploadPiece& piece : linear.pieces) {
+        if (piece.RowColumns() != piece.cols) {
+            return false;
+        }
         UntileGpu::Piece gpu{
             .input_offset = 0,
             .output_offset = 0,
@@ -4882,7 +5284,7 @@ struct OverlapCopyPlan {
     bool covers_whole_destination{false};
     VkImageAspectFlags src_aspect{};
     VkImageAspectFlags dst_aspect{};
-    std::vector<VkImageCopy> image_copies;
+    boost::container::small_vector<VkImageCopy, 16> image_copies;
     struct BufferLevel {
         VkBufferImageCopy src_region;
         VkBufferImageCopy dst_region;
@@ -5171,7 +5573,7 @@ bool DenseStorageByteSpan(const Storage& s, u64& dense_begin, u64& dense_end) {
         dense_end = begin + row_bytes * piece.rows;
         return dense_end > dense_begin;
     }
-    const u64 gobs_in_x = (static_cast<u64>(piece.cols) * block.bytes + 63) / 64;
+    const u64 gobs_in_x = (static_cast<u64>(piece.RowColumns()) * block.bytes + 63) / 64;
     const u64 row_bytes = gobs_in_x << (9 + piece.tile_h + piece.tile_d);
     if (row_bytes == 0 || static_cast<u64>(piece.cols) * block.bytes != gobs_in_x * 64) {
         return false;
@@ -5523,10 +5925,10 @@ bool CollectAliasPieces(const Storage& s, const UploadPlan& plan, u64 window_beg
             pitch = static_cast<u32>(row_bytes);
             span = row_bytes * piece.rows;
         } else {
-            gobs_in_x = (static_cast<u64>(piece.cols) * block.bytes + 63) / 64;
+            gobs_in_x = (static_cast<u64>(piece.RowColumns()) * block.bytes + 63) / 64;
             row_bytes = gobs_in_x << (9 + piece.tile_h + piece.tile_d);
             rows_per_step = 8u << piece.tile_h;
-            span = Tegra::Texture::CalculateSize(true, block.bytes, piece.cols, piece.rows,
+            span = Tegra::Texture::CalculateSize(true, block.bytes, piece.RowColumns(), piece.rows,
                                                  piece.slices, piece.tile_h, piece.tile_d);
         }
         const u64 end = begin + span;
@@ -5780,7 +6182,7 @@ bool Recorder::TransferOverlapBytesBatch(std::span<Storage* const> sources, Stor
             if (!try_build(chunk_begin, chunk.end + 1, cand, cand_err)) {
                 break;
             }
-            if (impl.limited_amd_vram && cand.total > (u64{32} << 20)) {
+            if (impl.LimitedVram() && cand.total > MemoryPolicy::ALIAS_BATCH_MOST) {
                 break;
             }
             chunk = std::move(cand);
@@ -7788,11 +8190,15 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         }
         ++records_replayed;
         const auto op = static_cast<VC::Op>(header->op);
+        draw.NoteRecord(op);
         const void* payload = header + 1;
         const size_t payload_size = header->size - sizeof(VC::RecordHeader);
         std::optional<Common::FrameStats::Scope> op_timing;
         if (const auto cause = ReplayCauseOf(op)) {
             op_timing.emplace(*cause);
+        }
+        if (op == VC::Op::Dispatch) {
+            Common::FrameStats::Count(Common::FrameStats::Counter::Dispatches, 1);
         }
         if (flight.gpu_prof) {
             flight.gpu_prof->MarkOp(Cmd(), header->op, draw.PassOpen());
@@ -8394,6 +8800,9 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                         flight.gpu_prof ? ProfStorage(GpuProf::Kind::Present, guest)
                                         : GpuProf::Tag{}};
     NoteTouched(texture.storage);
+    if (impl.RescaleFactor().Active()) {
+        impl.rescale_scene_sizes.AddOutput(guest.extent.width, guest.extent.height);
+    }
     const bool image_ready = EnsureContentsAs("Present", guest, false, true);
     Storage& s = image_ready ? PresentSource(guest) : guest;
     const Rescale::Factor present_scale = &s != &guest ? impl.RescaleFactor() : Rescale::Factor{};
@@ -8990,7 +9399,7 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     finished = true;
     if (impl.submit_batch.batching && binary_signals.empty() && !impl.submit_batch.entries.empty()) {
         impl.submit_batch.marks.push_back({&flight, *queue.timeline, segments.back().signal_value});
-        if (has_sync_fence && impl.mario_kart_world) {
+        if (has_sync_fence) {
             impl.FlushSubmitBatchAsync();
         }
     } else {
@@ -9339,7 +9748,8 @@ void Recorder::SubmitPiece(bool flush_shadows) {
 class SubmissionItem final : public VC::StreamItem {
 public:
     SubmissionItem(Context::Impl& impl_, CmdSubmit&& submit)
-        : impl{impl_}, submission{std::move(submit.submission)}, flight{std::move(submit.flight)} {
+        : impl{impl_}, submission{std::move(submit.submission)}, flight{std::move(submit.flight)},
+          segments{std::move(submit.segments)} {
         if (submission.uniform_snapshot) {
             impl.uniform_snapshots.Arrive(submission.seq,
                                           submission.uniform_snapshot->completed_seq);
@@ -9349,6 +9759,7 @@ public:
     }
     ~SubmissionItem() override {
         recorder.reset();
+        segments.Release();
         if (submission.uniform_snapshot) {
             impl.uniform_snapshots.Leave(submission.seq,
                                          submission.uniform_snapshot->completed_seq);
@@ -9377,6 +9788,7 @@ private:
     Context::Impl& impl;
     VC::Submission submission;
     std::shared_ptr<InFlight> flight;
+    PassSegmentsHold segments;
     std::unique_ptr<Recorder> recorder;
     size_t list_index{0};
     size_t word{0};
@@ -9439,10 +9851,11 @@ VC::StreamItem::Step SubmissionItem::Advance(bool release) {
             recorder->BindSubmission(submission);
         }
         impl.replay_seq.store(submission.seq, std::memory_order_relaxed);
+        AddressLog::Get().NoteSubmission(submission.seq);
         const u64 replayed_before = recorder->RecordsReplayed();
         while (list_index < submission.lists.size()) {
             const std::vector<u64>& list = submission.lists[list_index];
-            recorder->SetLookahead(submission, list_index);
+            recorder->SetLookahead(submission, list_index, segments.Get());
             if (!list_noted) {
                 list_noted = true;
             }
@@ -9870,7 +10283,8 @@ bool Context::Impl::DependenciesKnown(const VC::Submission& submission, u64* mis
 void Context::Impl::PumpStreams(bool release_old) {
     streams.Pump(release_old, VC::StreamScheduler::Clock::now());
     streams_pending.store(streams.Pending(), std::memory_order_relaxed);
-    streams_wait_for_event.store(streams.WaitsForEvent(), std::memory_order_relaxed);
+    const bool waits_for_event = streams.WaitsForEvent();
+    streams_wait_for_event.store(waits_for_event, std::memory_order_relaxed);
 }
 
 void Context::Impl::ProcessSubmit(CmdSubmit&& submit) {
@@ -9951,6 +10365,7 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
                                                    request.window_origin)) {
             present_target->ReleaseFrame(std::exchange(frame, nullptr));
         }
+        recorder.UpgradeStandins();
         replay_stage.store("present: finish", std::memory_order_relaxed);
         {
             std::array<VkSemaphore, MaxPresentSignals> signals;
@@ -10010,6 +10425,7 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
                 present_target->ReleaseFrame(extra);
             }
         }
+        standin_upgrades.Drop();
         stats.ops_failed.fetch_add(1, std::memory_order_relaxed);
         LOG_ERROR(Render_Vulkan, "[nvn] present {} failed: {}", request.seq, exception.what());
         NoteIfDeviceLost("a present");

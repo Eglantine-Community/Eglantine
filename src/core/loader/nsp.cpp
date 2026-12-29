@@ -188,6 +188,13 @@ ResultStatus AppLoader_NSP::ReadRomFS(FileSys::VirtualFile& out_file) {
     return secondary_loader->ReadRomFS(out_file);
 }
 
+ResultStatus AppLoader_NSP::ReadExeFS(Core::System& system, FileSys::VirtualDir& out_exefs) {
+    if (secondary_loader == nullptr) {
+        return ResultStatus::ErrorNSPMissingProgramNCA;
+    }
+    return secondary_loader->ReadExeFS(system, out_exefs);
+}
+
 ResultStatus AppLoader_NSP::ReadUpdateRaw(FileSys::VirtualFile& out_file) {
     if (nsp->IsExtractedType()) {
         return ResultStatus::ErrorNoPackedUpdate;

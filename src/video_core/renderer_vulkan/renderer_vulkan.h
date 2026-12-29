@@ -69,6 +69,8 @@ public:
         return std::string{device.GetModelName()};
     }
 
+    [[nodiscard]] std::string GetDeviceDriverVersion() const override;
+
     [[nodiscard]] VideoCommon::Nvn::Sink* NvnSink() override {
         return nvn_context ? &*nvn_context : nullptr;
     }
@@ -110,6 +112,7 @@ private:
     vk::Instance instance;
 
     vk::DebugUtilsMessenger debug_messenger;
+    vk::DebugUtilsMessenger address_messenger;
 
     vk::SurfaceKHR surface;
 

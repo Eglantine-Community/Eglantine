@@ -43,6 +43,7 @@
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #include "video_core/textures/decoders.h"
+#include "video_core/vulkan_common/vulkan_address_log.h"
 #include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
@@ -160,6 +161,7 @@ try
                             Settings::values.renderer_debug.GetValue()))
     , debug_messenger(Settings::values.renderer_debug ? CreateDebugUtilsCallback(instance)
                                                     : vk::DebugUtilsMessenger{})
+    , address_messenger(AddressLog::CreateMessenger(instance))
     , surface(PresentsToWindow() ? CreateSurface(instance, render_window.GetWindowInfo())
                                  : vk::SurfaceKHR{})
     , device(CreateDevice(instance, dld, *surface))
@@ -264,6 +266,10 @@ RendererVulkan::~RendererVulkan() {
     VideoCommon::ShaderLog::Stop();
     scheduler.RegisterOnSubmit([] {});
     void(device.GetLogical().WaitIdle());
+}
+
+std::string RendererVulkan::GetDeviceDriverVersion() const {
+    return GetDriverVersion(device);
 }
 
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {

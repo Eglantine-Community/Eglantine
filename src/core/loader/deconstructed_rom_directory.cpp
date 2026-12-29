@@ -801,6 +801,37 @@ ResultStatus AppLoader_DeconstructedRomDirectory::ReadProgramRomFS(u64 program_i
     return ResultStatus::ErrorNoRomFS;
 }
 
+ResultStatus AppLoader_DeconstructedRomDirectory::ReadExeFS(Core::System& system,
+                                                            FileSys::VirtualDir& out_exefs) {
+    auto exefs = dir != nullptr ? dir : romfs_exefs_dir;
+    if (exefs == nullptr && file != nullptr) {
+        exefs = file->GetContainingDirectory();
+    }
+    if (exefs == nullptr) {
+        return ResultStatus::ErrorNullFile;
+    }
+
+    if (patching != ExeFSPatching::None) {
+        const auto npdm = exefs->GetFile("main.npdm");
+        if (npdm == nullptr) {
+            return ResultStatus::ErrorMissingNPDM;
+        }
+        FileSys::ProgramMetadata program_metadata;
+        const auto result = program_metadata.Load(npdm);
+        if (result != ResultStatus::Success) {
+            return result;
+        }
+        const FileSys::PatchManager patch_manager(
+            program_metadata.GetTitleID(), system.GetFileSystemController(),
+            system.GetContentProvider());
+        exefs = patching == ExeFSPatching::ModsOnly ? patch_manager.PatchExeFSMods(exefs)
+                                                    : patch_manager.PatchExeFS(exefs);
+    }
+
+    out_exefs = exefs;
+    return out_exefs != nullptr ? ResultStatus::Success : ResultStatus::ErrorNoExeFS;
+}
+
 ResultStatus AppLoader_DeconstructedRomDirectory::ReadIcon(std::vector<u8>& out_buffer) {
     if (icon_data.empty()) {
         return ResultStatus::ErrorNoIcon;

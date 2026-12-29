@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "common/common_funcs.h"
@@ -26,6 +27,7 @@
 #include "core/file_sys/vfs/vfs_types.h"
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/filesystem_types.h"
+#include "core/hle/service/filesystem/fsp/fs_service_lock.h"
 #include "core/hle/service/service.h"
 
 namespace FileSys {
@@ -45,6 +47,11 @@ private:
     Result Read(Out<s64> out_count,
                 const OutArray<FileSys::DirectoryEntry, BufferAttr_HipcMapAlias> out_entries);
     Result GetEntryCount(Out<s64> out_count);
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }
@@ -68,6 +75,11 @@ private:
     Result Flush();
     Result SetSize(s64 size);
     Result GetSize(Out<s64> out_size);
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }
@@ -145,6 +157,11 @@ public:
 private:
     std::unique_ptr<FileSys::Fsa::IFileSystem> backend;
     SizeGetter size_getter;
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }
@@ -161,6 +178,11 @@ private:
     Result Commit();
 
     FileSys::VirtualFile backend;
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }
@@ -202,6 +224,11 @@ private:
     std::shared_ptr<SaveDataController> save_data_controller;
     std::vector<SaveDataInfo> info;
     u64 next_entry_index = 0;
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }
@@ -214,13 +241,20 @@ public:
 
 private:
     FileSys::VirtualFile backend;
+    bool concurrent_reads{};
 
+    std::mutex pacing_mutex;
     std::chrono::steady_clock::time_point next_read_tick{};
 
     Result Read(
         OutBuffer<BufferAttr_HipcMapAlias | BufferAttr_HipcMapTransferAllowsNonSecure> out_bytes,
         s64 offset, s64 length);
     Result GetSize(Out<u64> out_size);
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return concurrent_reads ? std::unique_lock<std::mutex>{} : LockFileServices();
+    }
 };
 
 }
@@ -266,6 +300,11 @@ class FSP_LDR final : public ServiceFramework<FSP_LDR> {
 public:
     explicit FSP_LDR(Core::System& system_);
     ~FSP_LDR() override;
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }
@@ -280,6 +319,11 @@ class FSP_PR final : public ServiceFramework<FSP_PR> {
 public:
     explicit FSP_PR(Core::System& system_);
     ~FSP_PR() override;
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }
@@ -398,6 +442,11 @@ private:
     u64 program_id = 0;
     std::shared_ptr<SaveDataController> save_data_controller;
     std::shared_ptr<RomFsController> romfs_controller;
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }
@@ -408,6 +457,11 @@ class ISaveDataTransferProhibiter : public ServiceFramework<ISaveDataTransferPro
 public:
     explicit ISaveDataTransferProhibiter(Core::System& system_);
     ~ISaveDataTransferProhibiter() override;
+
+protected:
+    std::unique_lock<std::mutex> LockService() noexcept override {
+        return LockFileServices();
+    }
 };
 
 }

@@ -120,6 +120,8 @@ add_library(
     intrusive_red_black_tree.h
     literals.h
     log_ring.h
+    log_shm.cpp
+    log_shm.h
     logging.cpp
     logging.h
     lz4_compression.cpp
@@ -223,10 +225,11 @@ add_library(
     xspe_trap.cpp
     zstd_compression.cpp
     zstd_compression.h
-    fs/ryujinx_compat.h fs/ryujinx_compat.cpp
     fs/symlink.h fs/symlink.cpp
     cpu_features.cpp
     cpu_features.h
+    crash_record.cpp
+    crash_record.h
     httplib.h
     net/ca_store.h net/net.h net/net.cpp
     container/unordered_map.h container/unordered_set.h)
@@ -297,7 +300,8 @@ endif()
 target_link_libraries(common PRIVATE common_exception_boundary)
 
 if(WIN32)
-    target_sources(common PRIVATE windows/cpu_layout.cpp windows/cpu_layout.h windows/timer_resolution.cpp
+    target_sources(common PRIVATE windows/cpu_layout.cpp windows/cpu_layout.h windows/gpu_load.cpp
+        windows/gpu_load.h windows/timer_resolution.cpp
         windows/timer_resolution.h)
     target_link_libraries(common PRIVATE ntdll)
 endif()

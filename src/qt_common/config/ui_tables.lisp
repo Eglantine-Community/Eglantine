@@ -33,6 +33,7 @@
 (defhotkey "Next Save Slot" :keys "Shift+F2" :context "WindowShortcut")
 (defhotkey "Previous Save Slot" :keys "Shift+F1" :context "WindowShortcut")
 (defhotkey "Restart Emulation" :keys "F6" :controller "R+Plus+Minus" :context "WindowShortcut")
+(defhotkey "Report a Bug" :keys "Ctrl+F12" :context "ApplicationShortcut")
 (defhotkey "Save State" :keys "Shift+F5" :context "WindowShortcut")
 (defhotkey "Show Current Room" :keys "Ctrl+R" :context "ApplicationShortcut")
 (defhotkey "Stop Emulation" :keys "F5" :controller "L+Plus+Minus" :context "WindowShortcut")

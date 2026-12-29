@@ -841,6 +841,8 @@ class Emitter:
             return f"{vp}GlobalAddress(insn, {cargs})"
         if hk == "tex-desc-handle":
             return f"{vp}TextureDescriptorHandle({self.emit_expr(args[0])}, {self.emit_expr(args[1])})"
+        if hk == "surface-handle":
+            return f"{vp}SurfaceHandle(insn)"
         if hk == "half-source":
             return f"{vp}HalfSource(insn, {self.emit_expr(args[0])})"
         if hk == "eval-half-compare":

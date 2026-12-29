@@ -19,6 +19,10 @@ add_executable(yuzu
     stl_compat_shim.cpp
     about_dialog.cpp
     about_dialog.h
+    crash_report.cpp
+    crash_report.h
+    crash_report_dialog.cpp
+    crash_report_dialog.h
     applets/qt_amiibo_settings.cpp
     applets/qt_amiibo_settings.h
     applets/qt_controller.cpp
@@ -99,6 +103,8 @@ add_executable(yuzu
     qml/ConfigureSystem.qml
     qml/ConfigureUi.qml
     qml/ConfigureWeb.qml
+    qml/CrashReportDialog.qml
+    qml/SentReportsDialog.qml
     qml/ConsoleInputBar.qml
     qml/TitleBar.qml
     qml/QuickStart.qml
@@ -371,6 +377,8 @@ add_executable(yuzu
     data_dialog.h data_dialog.cpp
     ryujinx_dialog.h ryujinx_dialog.cpp
     main_window.h main_window.cpp main_window_ui.h
+    hardware_warning.h hardware_warning.cpp
+    hardware_warning_dialog.h hardware_warning_dialog.cpp
     recommended_settings_dialog.h recommended_settings_dialog.cpp
 
     configuration/system/new_user_dialog.h configuration/system/new_user_dialog.cpp
@@ -380,6 +388,7 @@ add_executable(yuzu
     render/game_overlay_surface.h
     render/performance_overlay.h render/performance_overlay.cpp
     render/shader_status_overlay.h render/shader_status_overlay.cpp
+    render/perf_metrics.h
     render/perf_overlay_layout.h
     render/perf_sampler.h render/perf_sampler.cpp
     updater/download.h updater/download.cpp
@@ -662,6 +671,11 @@ if (YUZU_QT_UI_TESTS)
     add_executable(qt-ui-tests
         tests/settings_restart_ui.cpp
         tests/settings_restart_ui.h
+        tests/hardware_warning_ui.cpp
+        tests/hardware_warning_ui.h
+        hardware_warning.cpp
+        hardware_warning_dialog.h
+        hardware_warning_dialog.cpp
         configuration/configuration_shared.cpp
         configuration/configuration_shared.h
         configuration/settings_theme.cpp

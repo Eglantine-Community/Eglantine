@@ -97,7 +97,7 @@
       "what": "QueueRelease and its timer",
       "from": "std::array<u32, 4> QueueRelease(",
       "to": "u32 m_release_syncpoint{~0U};",
-      "hash": "8d71cf6da95fea9d"
+      "hash": "0037eb5bb89ab169"
     }
   ]
 }

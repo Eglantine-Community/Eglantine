@@ -39,10 +39,10 @@ void Barrier(vk::CommandBuffer cmd, VkPipelineStageFlags src_stage, VkPipelineSt
 
 [[nodiscard]] bool ExcludesIdleGpuTime() {
     static const bool enabled = [] {
-        const char* const value = Common::Switch::Get("EDEN_NX2_NVN_TS_IDLE");
+        const char* const value = std::getenv("EDEN_NX2_NVN_TS_IDLE");
         return value == nullptr || std::string_view{value} != "count";
     }();
-    return enabled &&
+    return enabled && !false &&
            VideoCommon::Nvn::CurrentTimestampMode() == VideoCommon::Nvn::TimestampMode::Real;
 }
 
@@ -101,6 +101,8 @@ CounterEngine::CounterEngine(
         valid_bits = families[device.GetGraphicsFamily()].timestampValidBits;
     }
     timestamp_mask = valid_bits >= 64 ? ~u64{0} : (u64{1} << valid_bits) - 1;
+    wants_gpu_spans.store(timestamp_mask != 0 && !false,
+                          std::memory_order_relaxed);
 
     VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -618,9 +620,6 @@ void CounterEngine::WriteTimestamp(vk::CommandBuffer cmd, CounterFlight& flight,
                                    bool top_of_pipe, TimestampReport report) {
     report.query = Stamp(cmd, flight, top_of_pipe);
     flight.timestamps.push_back(std::move(report));
-    if (!WantsGpuSpans() && timestamp_mask != 0 && ExcludesIdleGpuTime()) {
-        wants_gpu_spans.store(true, std::memory_order_relaxed);
-    }
 }
 
 void CounterEngine::BeginGpuSpan(vk::CommandBuffer cmd, GpuSpanFlight& flight,
@@ -692,7 +691,10 @@ void CounterEngine::Complete(CounterFlight* reports, GpuSpanFlight* spans,
             if (begin_ticks && end_ticks) {
                 const s64 begin_ns = GpuNanoseconds(*begin_ticks);
                 const s64 end_ns = GpuNanoseconds(*end_ticks);
-                report_clock.NoteGpuSpan(static_cast<u64>(begin_ns), static_cast<u64>(end_ns));
+                if (ExcludesIdleGpuTime()) {
+                    report_clock.NoteGpuSpan(static_cast<u64>(begin_ns),
+                                             static_cast<u64>(end_ns));
+                }
                 const u64 busy_ns =
                     gpu_busy.Add(static_cast<u64>(begin_ns), static_cast<u64>(end_ns));
                 Common::FrameStats::Count(Common::FrameStats::Counter::GpuBusy, busy_ns);
@@ -713,10 +715,21 @@ void CounterEngine::CompleteReports(CounterFlight& flight, VideoCommon::Nvn::Gue
         VideoCommon::Nvn::CurrentTimestampMode() == VideoCommon::Nvn::TimestampMode::Legacy;
     const bool switch2 = Settings::CurrentProgramIsSwitch2();
     const auto clock = Settings::values.gpu_clock.GetValue();
+    const bool deterministic = false;
     block_ticks_index.reset();
     for (TimestampReport& report : flight.timestamps) {
         u64 field = 0;
-        if (legacy) {
+        if (deterministic) {
+            const u64 guest_ns = VideoCommon::Nvn::NextDeterministicReportNanoseconds();
+            if (legacy) {
+                field = switch2 ? guest_ns
+                                : VideoCommon::Nvn::NanosecondsToGpuTicks(guest_ns) /
+                                      VideoCommon::Nvn::CurrentGpuClockDivisor();
+            } else {
+                field = switch2 ? report_clock.Map(guest_ns, clock)
+                                : VideoCommon::Nvn::GuestNanosecondsToReportField(guest_ns);
+            }
+        } else if (legacy) {
             field = VideoCommon::Nvn::LegacyReportField();
         } else {
             const auto ticks = ReadReportTicks(flight, report.query);

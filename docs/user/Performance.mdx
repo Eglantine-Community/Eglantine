@@ -22,7 +22,7 @@ During window or sidebar resizing, photo and carousel banner backgrounds reuse t
 
 In builds with ScarletNX enabled, select **ScarletNX (Experimental)** under **CPU > Backend** and turn off **Enable Reactive Flushing** in the graphics settings for that game. Restart the game. Look for `Using ScarletNX for process` in the log to confirm the selection.
 
-Enabling ScarletNX at build time preserves the platform's default CPU backend. ScarletNX runs both 64-bit and 32-bit games and requires multicore emulation and fastmem. Debugging, reactive flushing or an unsupported memory configuration will cause a fallback to Dynarmic. The emulator compiles native code as it encounters new entry points and caches it under `scarletnx-sail` in the cache directory. A first boot may take longer.
+Enabling ScarletNX at build time preserves the platform's default CPU backend. ScarletNX runs both 64-bit and 32-bit games and requires multicore emulation and fastmem. Debugging, reactive flushing or an unsupported memory configuration will cause a fallback to Dynarmic. The emulator compiles native code as it encounters new entry points. On Linux x86-64 it loads new modules in process by default when the host policy allows, and otherwise caches linked modules under `scarletnx-sail` in the cache directory. It records observed entry points in that cache and later uses matching code pages to batch JIT compilation; `EDEN_SCARLETNX_PROFILE_BATCH=0` disables batching. A first boot may take longer.
 
 **ScarletNX multithreaded ahead-of-time compilation**, under CPU & Memory, is off by default. When enabled, the 64-bit ScarletNX backend compiles reachable code from module entry points and previously observed executable windows as modules load, using up to two ScarletNX compiler workers; code it does not discover is compiled on demand. This can increase startup time and memory use, especially on the first run. ScarletNX records JIT entry points in its cache even when ahead-of-time compilation is off. Later runs use matching executable pages to compile small batches of previously observed entry points on demand. When ahead-of-time compilation is enabled, matching entries also serve as hints while modules load. Disabling `EDEN_SCARLETNX_DISK_CACHE` also disables the saved profile and profile-guided JIT batches. Restart the game after changing the setting. The standalone ScarletNX AOT worker setting does not control this integration.
 
@@ -43,6 +43,11 @@ Switch 2 games normally read without an artificial delay. Hyrule Warriors: Age o
 uses a 100 MB/s delay on the full read for boot compatibility. Switch 1 keeps its 40 MB/s delay
 on up to 64 KiB per read. For testing, set `EDEN_NX2_FS_READ_MBPS` to a positive rate in MB/s
 to use the 64 KiB cap on either system, or to `0` to disable the delay.
+
+Reads from `.nup` games run in parallel, so a short sound read does not wait for a long movie or
+level read. The log names game
+file reads of 50 ms or more as `slow game file read`. Many of these lines mean that the drive is
+slow for the game. Move the game to an internal SSD or connect the external drive to a USB 3 port.
 
 ## First-run stutter and caches
 
@@ -166,10 +171,51 @@ emulated CPU core had no thread to run, and `guest_present_cpu` gives the CPU ti
 that presents. A slow frame with little idle time on a core was held up by game code or by
 emulation on that core. A slow frame with mostly idle cores was waiting for something else.
 
+When no frame arrives for 100 ms, the log also gets a `[frame] no present for` line. It samples the
+emulated cores every 50 ms until the next frame, at most 20 times, and gives for each core the CPU
+time of its host thread and the game threads it ran, with the system call each one was in. A core
+that ran a game thread with little CPU time was blocked in the emulator or paused by the system.
+
 `jit_compile` is the time spent translating game code when a core first needs it, and `jit_wait` is
 the time the other cores stood still for it, added up over the cores. `file_read` is the time game
 file reads took. `vram_alloc` and `vram_free` are the driver calls that allocate and free video
-memory; a call of 4 ms or more also gets a `slow memory call` line.
+memory; a call of 4 ms or more also gets a `slow memory call` line. `slow presentation call` names a
+swapchain step of 50 ms or more. `slow completion` means the GPU result came at least 100 ms after
+the emulator began to wait for it; `slow release` means freeing a finished submission took 20 ms or
+more. Frees normally run on their own
+thread, so `vram_free` normally stays 0.
+
+The last columns of the CSV are totals for the frame. `draws` counts the draws that the replay
+thread handled, and `draw_images` and `draw_ranges` count the images and buffer ranges it checked
+for them and for dispatches. `gpu_busy_us` is the time the GPU worked on NVN command buffers, with
+overlaps counted once, and `gpu_span_us` is the time from the first to the last GPU time report of a
+game frame. Both are added when the GPU has finished, so they appear a frame or more after the draws
+that caused them, and `gpu_busy_us` stays 0 until the game asks for GPU times. `page_arm_us` is the
+time the replay thread took to watch game memory pages for writes. `repeat_checked` counts the images
+and buffer ranges of one draw in 64 when the draw before it was in the same render pass, and
+`repeat_same` how many of those the draw before it also used.
+
+The `images_` columns say how often the replay thread checks the same textures again. They cover about
+one texture set in eight. `images_checked` counts the images of these sets, and the next five columns
+divide them: `images_same_pass` were checked before in the same render pass and did not change since,
+`images_other_pass` were checked before in the same command buffer but in another pass,
+`images_changed` changed since the last check, `images_new_set` belong to a set that the command buffer
+did not use before, and `images_written` belong to a set that the shader can also write.
+
+`passes` counts render passes, and `pass_splits` counts the passes that ended because the next draw
+needed an upload, a copy or a layout change. `barriers`, `dispatches` and `uploads` count barriers
+recorded for the encode thread, compute dispatches and texture uploads. `pool_writes` counts GPU
+writes to game memory, and `cpu_writes` counts the writes by the CPU that the game reported.
+
+On Windows the last columns describe the GPU, measured every two seconds. `gpu_busy_pct` is the
+share of the time in which the GPU worked on the game, from Eglantine's own GPU time stamps on the
+NVN (VTX-HLE) path. `gpu_clock_mhz` is the GPU clock, and `gpu_overlay_pct` is the GPU value of the
+performance overlay. The `gpu_held_` columns are the figures that Task Manager uses, for the busiest
+GPU engine of each type, and the `gpu_other_held_` columns are the same for all other programs.
+Windows also counts time in which a program holds an engine and waits, so on some drivers these
+figures are far too high: a small off-screen test with 9% real work read about 60%. A `GPU busy`
+line in the log shows the same numbers every ten seconds. A GPU at a low clock shows a higher
+percentage for the same work.
 
 The last columns of the CSV are totals for the frame. `draws` counts the draws that the replay
 thread handled, and `draw_images` and `draw_ranges` count the images and buffer ranges it checked
@@ -262,9 +308,12 @@ pipelines during play to leave driver time for required builds. Set
 `--set EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional whole-pipeline optimization
 during play.
 
-On NVIDIA devices with a main VRAM heap of up to 8 GiB, Mario Kart World skips optional
-graphics library warmup during play and caps the default NVN image cache at 3 GiB. It still
-loads saved pipeline recipes and builds pipelines as draws need them.
+On the NVN (VTX-HLE) path, every game follows the same rules on GPUs with up to 8 GiB of video
+memory. Eglantine keeps some memory free for render targets, sizes its image cache by what the
+game leaves, places large buffers and compressed textures in system memory when they no longer
+fit, and pauses optional shader preparation while memory is short. Larger cards are not affected,
+even when other programs use part of their memory. To try them on a larger card, set
+`EDEN_NX2_VRAM_LIMIT_MIB`, for example to `6144`.
 
 On AMD's proprietary Vulkan driver, Mario Kart World on the NVN (VTX-HLE) path keeps native
 mesh shaders in Auto mode and uses sparse residency for eligible terrain maps and texture
@@ -275,11 +324,6 @@ both tile switches.
 
 On the same driver, Mario Kart World looks ahead up to 96 draws for graphics pipelines
 and submits ready work sooner when only one or two batches are in flight.
-
-With up to 8 GiB of VRAM on that driver, Mario Kart World caps the default NVN image
-cache at 2816 MiB and retries transient allocation failures after the next present.
-On discrete GPUs in this range, the atlas switch also lets mipmapped BC textures use
-system memory under pressure.
 
 Vulkan sparse texture residency can keep replay recording while an accepted bind completes on
 the GPU. The next GPU work waits for that bind, and its image and released pages stay alive
@@ -309,6 +353,8 @@ target** setting applies to Vulkan VTX-HLE.
 ## Performance overlay
 
 **View > Show Performance Overlay** (default hotkey `Ctrl+V`) draws the **EGL PERF** panel over the running game. It shows emulation speed, FPS and frame-time statistics, a frame-time graph, host CPU and GPU load, RAM and VRAM use, busy emulator threads, and a limiter verdict.
+
+The GPU value is the share of the last second in which the GPU worked for Eglantine, with the current GPU clock beside it where the driver reports one. A high value at a low clock is not a heavy load. On the NVN (VTX-HLE) path it comes from Eglantine's own GPU time stamps; on the emulated GPU path it comes from the NVIDIA driver. `GPU*` means that other programs are included, because they use the GPU at the same time or because the driver only reports the whole GPU. A value with `≤` comes from the Windows counter behind Task Manager. That counter includes waiting time, so the real load can be much lower, and the limiter verdict ignores it. **GPU emulation** in the thread list is a CPU thread, not the graphics card.
 
 The **UI** configuration page has a **Performance Overlay** section. Its **Items** list controls which blocks the panel draws and in what order: check an item to show it, clear it to hide it, and drag the row to move it. Each row has a small grip on the left to show it can be dragged, and a highlight line shows where it will land. The available items are frame statistics, the frame-time graph, CPU and GPU names, host resources, CPU and GPU temperatures, host threads with their percentages, and the limiter verdict. The panel header stays at the top.
 

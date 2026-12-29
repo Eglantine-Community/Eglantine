@@ -344,6 +344,9 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case Sm86::Family::BAR_SYNC:
             visitor.BAR_SYNC();
             break;
+        case Sm86::Family::AL2P:
+            visitor.AL2P(insn);
+            break;
         case Sm86::Family::ALD_AST:
             visitor.ALD_AST(insn);
             break;

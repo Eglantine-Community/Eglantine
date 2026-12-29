@@ -8,5 +8,6 @@
 namespace FileSys {
 
 #include "core/hle/results/errors.inc"
+constexpr Result ResultDataCorrupted{ErrorModule::FS, 4000};
 
 }

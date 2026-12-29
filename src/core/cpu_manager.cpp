@@ -22,6 +22,7 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
+#include "core/late_frame_watch.h"
 #include "video_core/gpu.h"
 
 namespace Core {
@@ -32,6 +33,7 @@ CpuManager::~CpuManager() = default;
 void CpuManager::Initialize() {
     Core::Det::BeginLogRun();
     gpu_barrier.emplace(Core::Hardware::NUM_CPU_CORES + 1);
+    late_frame_watch = std::make_unique<LateFrameWatch>(system);
     for (std::size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; core++)
         core_data[core].host_thread = std::jthread([this, core](std::stop_token token) {
             RunThread(token, core);
@@ -39,6 +41,7 @@ void CpuManager::Initialize() {
 }
 
 void CpuManager::Shutdown() {
+    late_frame_watch.reset();
     for (std::size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; core++) {
         if (core_data[core].host_thread.joinable()) {
             core_data[core].host_thread.request_stop();
@@ -97,6 +100,9 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
     Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+    if (late_frame_watch) {
+        late_frame_watch->RegisterCurrentThread(core);
+    }
     auto& data = core_data[core];
     data.host_context = Common::Fiber::ThreadToFiber();
 
