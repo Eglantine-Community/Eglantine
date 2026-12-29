@@ -62,7 +62,7 @@ Item {
             Layout.preferredWidth: 8
         }
 
-        C.Slider {
+        SettingsSlider {
             id: sizeSlider
             Layout.preferredWidth: 140
             from: 0
