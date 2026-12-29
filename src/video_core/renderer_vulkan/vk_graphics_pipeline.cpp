@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -1652,6 +1653,30 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const bool remember_sampled = use_sampled_memo &&
                                   (verify_sampled || sampled_binding_misses <= 8 ||
                                    (sampled_binding_misses & 15) == 0);
+    const auto cache_sampled_handles = [&](VideoCommon::SampledBindingMemo::Entry& entry,
+                                           const VideoCommon::ImageViewInOut& view,
+                                           VideoCommon::SamplerId sampler, u8 type,
+                                           bool is_depth) {
+        if (!view.id || view.id == VideoCommon::NULL_IMAGE_VIEW_ID) {
+            entry.cached_handles_valid = false;
+            return;
+        }
+        Vulkan::ImageView& image_view = texture_cache.GetImageView(view.id);
+        const VkImageView vk_view =
+            image_view.Handle(static_cast<Shader::TextureType>(type));
+        if (vk_view == VK_NULL_HANDLE) {
+            entry.cached_handles_valid = false;
+            return;
+        }
+        Vulkan::Sampler& sampler_obj = texture_cache.GetSampler(sampler);
+        const VkSampler vk_sampler = sampler_obj.HandleFor(image_view, is_depth);
+        entry.cached_view = static_cast<u64>(reinterpret_cast<std::uintptr_t>(vk_view));
+        entry.cached_sampler = static_cast<u64>(reinterpret_cast<std::uintptr_t>(vk_sampler));
+        entry.cached_rescaled = Settings::values.resolution_info.active &&
+                                texture_cache.IsRescaling(image_view);
+        entry.cached_rectangle = image_view.type == VideoCommon::ImageViewType::Rect;
+        entry.cached_handles_valid = true;
+    };
     u32 last_sampler_handle = ~0U;
     VideoCommon::SamplerId last_sampler{};
     u32 sampled_slot{};
@@ -1746,10 +1771,18 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             }
             const u32 word = read_word(addr, view_index, sampler_index);
             if (remember_sampled) {
+                u8 sampled_type = 2;
+                bool sampled_depth = false;
+                if constexpr (std::is_same_v<std::decay_t<decltype(desc)>,
+                                             Shader::TextureDescriptor>) {
+                    sampled_type = static_cast<u8>(desc.type);
+                    sampled_depth = desc.is_depth;
+                }
                 sampled_inputs.push_back({addr, cbufs[desc.cbuf_index].address, word,
                                           static_cast<u8>(stage),
                                           static_cast<u8>(desc.cbuf_index),
-                                          static_cast<u16>(sampled_slot)});
+                                          static_cast<u16>(sampled_slot), sampled_type,
+                                          sampled_depth});
             }
             return TexturePair(word, via_header_index);
         }};
@@ -2085,6 +2118,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                             updated = false;
                             break;
                         }
+                        cache_sampled_handles(sampled_bindings.entries[slot], views[slot],
+                                              samplers[slot], input.type, input.is_depth);
                     }
                     if (!updated) {
                         sampled_bindings.entries.clear();
@@ -2093,6 +2128,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                     texture_cache.RememberSampledBindings(
                         sampled_bindings, via_header_index,
                         {sampled_inputs.data(), sampled_inputs.size()}, view_span, sampler_span);
+                    if (sampled_bindings.entries.size() == views.size() &&
+                        sampled_inputs.size() == views.size()) {
+                        for (size_t i = 0; i < views.size(); ++i) {
+                            cache_sampled_handles(sampled_bindings.entries[i], views[i],
+                                                  samplers[i], sampled_inputs[i].type,
+                                                  sampled_inputs[i].is_depth);
+                        }
+                    }
                 }
             }
             texture_cache.ReplaceAttachmentFeedbackViews(view_span);
@@ -2270,6 +2313,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         buffer_cache.SetDeferredUniformsOut(&deferred_uniforms, true);
     }
     SeparateArrayRefs separate_refs{.arrays = {}, .draw = NextSeparateDraw()};
+    size_t sampled_memo_slot = 0;
+    const VideoCommon::SampledBindingMemo* const sampled_memo =
+        reuse_all ? &sampled_bindings : nullptr;
     if (range_fill.size() == array_ranges.size()) {
         for (size_t i = 0; i < array_ranges.size(); ++i) {
             if (range_in_set1[i]) {
@@ -2293,10 +2339,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                 PushImageDescriptors<Spec::has_texture_buffers, Spec::has_image_buffers,
                                      Spec::has_images>(texture_cache, guest_descriptor_queue, info,
                                                        rescaling, samplers_it, views_it,
-                                                       stage_separate);
+                                                       stage_separate, sampled_memo,
+                                                       sampled_memo != nullptr
+                                                           ? &sampled_memo_slot
+                                                           : nullptr);
             } else {
                 PushImageDescriptors(texture_cache, guest_descriptor_queue, info, rescaling,
-                                     samplers_it, views_it, stage_separate);
+                                     samplers_it, views_it, stage_separate, sampled_memo,
+                                     sampled_memo != nullptr ? &sampled_memo_slot : nullptr);
             }
         }
     }};

@@ -1019,8 +1019,9 @@ u32 TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool l
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailTsc, 1);
             continue;
         }
-        auto& image = slot_images[slot_image_views[entry.view.id].image_id];
-        if (SamplingChangesImage(image)) {
+        const ImageViewBase& image_view = slot_image_views[entry.view.id];
+        auto& image = slot_images[image_view.image_id];
+        if (image_view.serial != entry.view_serial || SamplingChangesImage(image)) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailImage, 1);
             continue;
         }
@@ -1098,6 +1099,7 @@ void TextureCache<P>::RememberSampledBindings(SampledBindingMemo& memo, bool lin
             .sampler_id = samplers[i],
             .tic_index = tic_index,
             .sampler_index = sampler_index,
+            .view_serial = slot_image_views[views[i].id].serial,
         };
         if (entry.handle == nullptr || entry.texture == nullptr || entry.sampler == nullptr) {
             break;
@@ -1178,6 +1180,7 @@ bool TextureCache<P>::RememberSampledBindingSlot(SampledBindingMemo& memo, bool 
         .sampler_id = sampler,
         .tic_index = tic_index,
         .sampler_index = sampler_index,
+        .view_serial = slot_image_views[view.id].serial,
     };
     return true;
 }

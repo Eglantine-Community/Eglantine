@@ -86,6 +86,8 @@ struct SampledBindingInput {
     u8 stage;
     u8 slot;
     u16 sampled_slot{};
+    u8 type{2};
+    bool is_depth{};
 };
 
 struct SampledBindingMemo {
@@ -100,6 +102,12 @@ struct SampledBindingMemo {
         SamplerId sampler_id;
         u32 tic_index{};
         u32 sampler_index{};
+        u64 view_serial{};
+        u64 cached_view{};
+        u64 cached_sampler{};
+        bool cached_rescaled{};
+        bool cached_rectangle{};
+        bool cached_handles_valid{};
     };
 
     std::vector<Entry> entries;
