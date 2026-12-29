@@ -8,6 +8,7 @@ import re
 
 SCHEMA_VERSION = 1
 POLICY_VERSION = 10
+MIN_POLICY_VERSION = 3
 MAX_FRAMES = 64
 MAX_THREAD_STACKS = 16
 MAX_THREAD_FRAMES = 32
@@ -377,7 +378,9 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
 
     consent = report["consent"]
     require_keys(consent, ("granted", "version"), "consent")
-    if consent["granted"] is not True or consent["version"] != POLICY_VERSION:
+    policy_version = consent["version"]
+    if (consent["granted"] is not True or type(policy_version) is not int
+            or not (MIN_POLICY_VERSION <= policy_version <= POLICY_VERSION)):
         raise ValidationError("consent missing or out of date")
 
     build = report["build"]
@@ -407,15 +410,17 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("state is invalid")
 
     hardware = report["hardware"]
-    hardware_required = (
-        "cpu", "memory_gib", "available_gib", "pagefile_gib", "gpu", "gpu_driver", "gpu_api",
-    )
-    hardware_optional = ("commit_used_gib", "commit_limit_gib")
+    hardware_required = {"cpu", "memory_gib", "gpu", "gpu_driver", "gpu_api"}
+    if policy_version >= 6:
+        hardware_required.update({"available_gib", "pagefile_gib"})
+    hardware_optional = {
+        "available_gib", "pagefile_gib", "commit_used_gib", "commit_limit_gib",
+    }
     if not isinstance(hardware, dict):
         raise ValidationError("hardware must be an object")
-    if set(hardware_required) - set(hardware.keys()):
+    if hardware_required - set(hardware.keys()):
         raise ValidationError("hardware has unexpected fields")
-    if set(hardware.keys()) - set(hardware_required) - set(hardware_optional):
+    if set(hardware.keys()) - hardware_required - hardware_optional:
         raise ValidationError("hardware has unexpected fields")
     require_string(hardware["cpu"], "hardware.cpu", SAFE_TEXT_RE, 100)
     if hardware["cpu"] != "other" and not SAFE_TEXT_RE.fullmatch(hardware["cpu"]):
@@ -423,6 +428,8 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
     if type(hardware["memory_gib"]) is not int or hardware["memory_gib"] not in MEMORY_SIZES:
         raise ValidationError("hardware.memory_gib is invalid")
     for field in ("available_gib", "pagefile_gib"):
+        if field not in hardware:
+            continue
         value = hardware[field]
         if type(value) is not int or value < 0 or value > MAX_ROUNDED_GIB:
             raise ValidationError(f"hardware.{field} is invalid")
@@ -439,11 +446,16 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("hardware.gpu_api is invalid")
 
     failure = report["failure"]
-    allowed_failure = {"code", "where", "thread", "access", "error", "gpu_fault",
-                       "frames", "threads"}
+    failure_required = {"code", "where", "thread", "frames"}
+    if policy_version >= 6:
+        failure_required.update({"access", "error", "gpu_fault", "threads"})
+    allowed_failure = failure_required | {"access", "error", "gpu_fault", "threads"}
     if kind == "freeze":
         allowed_failure.update({"elapsed_s", "still_s"})
-    require_keys(failure, allowed_failure, "failure")
+    if not isinstance(failure, dict):
+        raise ValidationError("failure must be an object")
+    if failure_required - set(failure.keys()) or set(failure.keys()) - allowed_failure:
+        raise ValidationError("failure has unexpected fields")
     code = require_string(failure["code"], "failure.code", None, 32)
     if kind == "crash":
         if code not in CRASH_CODES and not HEX_CODE_RE.fullmatch(code):
@@ -459,19 +471,25 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
     require_string(failure["thread"], "failure.thread", None, 32)
     if failure["thread"] not in THREAD_NAMES:
         raise ValidationError("failure.thread is invalid")
-    require_string(failure["access"], "failure.access", None, 32)
-    require_string(failure["error"], "failure.error", None, 32)
+    access = failure.get("access", "")
+    error = failure.get("error", "")
+    require_string(access, "failure.access", None, 32)
+    require_string(error, "failure.error", None, 32)
     if kind == "crash":
-        if (failure["access"] not in FAULT_ACCESS_VALUES
-                or failure["error"] not in FAULT_ERROR_VALUES):
+        if (access and access not in FAULT_ACCESS_VALUES) or (
+                error and error not in FAULT_ERROR_VALUES):
             raise ValidationError("failure fault category is invalid")
-    elif failure["access"] or failure["error"]:
+        if policy_version >= 6 and (access not in FAULT_ACCESS_VALUES
+                                    or error not in FAULT_ERROR_VALUES):
+            raise ValidationError("failure fault category is invalid")
+    elif access or error:
         raise ValidationError("failure fault category must be empty")
-    require_string(failure["gpu_fault"], "failure.gpu_fault", None, 32)
+    gpu_fault = failure.get("gpu_fault", "")
+    require_string(gpu_fault, "failure.gpu_fault", None, 32)
     if kind == "device_lost":
-        if failure["gpu_fault"] not in GPU_FAULT_VALUES:
+        if (policy_version >= 6 or gpu_fault) and gpu_fault not in GPU_FAULT_VALUES:
             raise ValidationError("failure.gpu_fault is invalid")
-    elif failure["gpu_fault"]:
+    elif gpu_fault:
         raise ValidationError("failure.gpu_fault must be empty")
     def validate_frames(frames, maximum, label):
         if not isinstance(frames, list) or len(frames) > maximum:
@@ -488,7 +506,7 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
 
     frames = failure["frames"]
     failure["frames"] = validate_frames(frames, MAX_FRAMES, "failure")
-    threads = failure["threads"]
+    threads = failure.get("threads", [])
     if not isinstance(threads, list) or len(threads) > MAX_THREAD_STACKS:
         raise ValidationError("failure.threads is invalid")
     cleaned_threads = []

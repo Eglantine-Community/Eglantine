@@ -282,8 +282,6 @@ class AdminUiMixin:
             "th a{color:inherit;}tr:hover td{background:#faf7fa;}tr:last-child td{border-bottom:0;}"
             ".table-wrap{overflow:auto;max-height:calc(100vh - 15rem);border:1px solid #e0e1e8;"
             "border-radius:10px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04);}"
-            ".desc{max-width:22rem;overflow-wrap:anywhere;}"
-            ".notes-preview{max-width:18rem;overflow-wrap:anywhere;}"
             ".muted{color:#666;}"
             ".sub{display:block;color:#777;font-size:.78rem;line-height:1.25;margin-top:.15rem;}"
             ".mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85em;}"
@@ -476,18 +474,6 @@ class AdminUiMixin:
             gpu_detail = " · ".join(
                 part for part in (item["gpu_driver"], item["gpu_api"]) if part
             )
-            description = (
-                html.escape(item["description"])
-                if item["description"]
-                else '<span class="muted">—</span>'
-            )
-            if item["notes"].strip():
-                note_text = item["notes"].strip()
-                if len(note_text) > 120:
-                    note_text = note_text[:120] + "…"
-                notes_preview = html.escape(note_text)
-            else:
-                notes_preview = '<span class="muted">—</span>'
             outcome = (
                 html.escape(item["outcome"])
                 if item["outcome"]
@@ -535,8 +521,6 @@ class AdminUiMixin:
                 + (f'<span class="sub">{html.escape(gpu_detail)}</span>' if gpu_detail else "")
                 + "</td>"
                 f'<td>{game}</td>'
-                f'<td class="desc">{description}</td>'
-                f'<td class="notes-preview">{notes_preview}</td>'
                 f'<td>{item["attachment_count"]}</td>'
                 f'<td>{log_count(item["log_warnings"], "warning")}</td>'
                 f'<td>{log_count(item["log_errors"], "error")}</td>'
@@ -575,8 +559,6 @@ class AdminUiMixin:
             + sort_header("OS", "os")
             + sort_header("GPU", "gpu")
             + sort_header("Game", "game")
-            + sort_header("Description", "description")
-            + sort_header("Notes", "notes")
             + sort_header("Images", "images")
             + sort_header("Warn", "warnings")
             + sort_header("Errors", "errors")

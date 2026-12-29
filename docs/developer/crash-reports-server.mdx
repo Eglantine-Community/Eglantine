@@ -36,6 +36,11 @@ The opt-in crash reporter sends reports to the Eglantine report service at
 - No other upload endpoints exist. The upload handler only reads bounded JSON bodies (default
   16 MiB) and validates every field against the fixed schema in `schema.py`. The optional `log`
   text field is capped by `CRASH_REPORTS_MAX_LOG_BYTES` (default 512 KiB).
+- The upload API must stay backward compatible with older released clients. A schema or policy
+  change may add optional fields, but the server must keep accepting existing report shapes and
+  policy versions already in the wild (`v1.2.x` clients send policy versions 3 and 6). Never make
+  a newly added field required for older policy versions, and keep a regression test for each
+  retired client shape when bumping the policy version.
 - When `CRASH_REPORTS_DISCORD_WEBHOOK` is set, each accepted report posts a short embed to
   that Discord webhook in the background: report ID and link, kind, build, system,
   GPU, game, failure code and image count. Logs, descriptions and images are never sent to
@@ -423,7 +428,8 @@ data URI images, and no report is publicly readable.
 
 The privacy notice is templated from `tools/crash-reports-server/privacy.html`. Update the policy
 version in both `schema.py` and `src/yuzu/crash_report.h` if the collected fields or purpose
-change. The current version is 10 (optional description for any report, rounded available and
+change, keep accepting older policy versions as described above, and add their report shapes to
+the legacy-report tests. The current version is 10 (optional description for any report, rounded available and
 pagefile memory plus Windows commit usage, fixed crash and GPU fault categories, freeze
 thread stacks, manual bug reports with optional log and frame images, launch-session shutdown
 timelines, first failure plus recent guest IPC calls, bounded GPU breadcrumbs, exact failed API

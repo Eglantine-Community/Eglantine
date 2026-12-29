@@ -95,8 +95,10 @@ directory):
 
 ## Privacy and GDPR design
 
-- Consent is required in the schema (`consent.granted = true`, current `consent.version`); the
-  client only sends after the player presses **Send report**. The optional `log` field is the
+- Consent is required in the schema (`consent.granted = true`, `consent.version` between the
+  oldest supported policy and the current policy version); the client only sends after the
+  player presses **Send report**. Older `v1.2.x` report shapes (missing newer optional fields)
+  are still accepted. The optional `log` field is the
   last 256 KiB of the affected session's log (the saved failing-run snapshot for automatic
   reports), redacted by the client for home paths, user name and IP addresses and
   previewable/toggleable in the dialog.

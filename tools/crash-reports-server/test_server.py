@@ -191,6 +191,30 @@ class ServerTest(unittest.TestCase):
             status, data = self.post_report(report)
             self.assertEqual(status, 201, (kind, data))
 
+    def test_accepts_legacy_report_versions(self):
+        report = sample_report()
+        report["consent"]["version"] = 6
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+
+        for kind in ("crash", "freeze", "device_lost", "out_of_memory", "launch_failed"):
+            legacy = sample_report(kind)
+            legacy["consent"]["version"] = 3
+            legacy["hardware"].pop("available_gib")
+            legacy["hardware"].pop("pagefile_gib")
+            legacy["failure"].pop("access")
+            legacy["failure"].pop("error")
+            legacy["failure"].pop("gpu_fault")
+            legacy["failure"].pop("threads")
+            status, data = self.post_report(legacy)
+            self.assertEqual(status, 201, (kind, data))
+
+        for version in (2, 11, True):
+            report = sample_report()
+            report["consent"]["version"] = version
+            status, _ = self.post_report(report)
+            self.assertEqual(status, 400, version)
+
     def test_log_is_optional_and_bounded(self):
         report = sample_report()
         report["log"] = "[1.000000] Core <Info> test.cpp:1:line with /home/alice/game and 192.168.1.2\n"
@@ -1107,7 +1131,9 @@ class ServerTest(unittest.TestCase):
         self.assertIn('value="finished" selected', html_page)
         self.assertIn('name="assignee"', html_page)
         self.assertIn("Messages", html_page)
-        self.assertIn("suspect shader cache", html_page)
+        self.assertNotIn("suspect shader cache", html_page)
+        self.assertNotIn(">Description</a>", html_page)
+        self.assertNotIn(">Notes</a>", html_page)
         status, page = self.request(
             "GET", f"/report/{report_id}", headers=auth, admin=True
         )
@@ -2111,7 +2137,9 @@ class GitHubAdminTest(unittest.TestCase):
         status, _, page = self.admin_request("GET", "/", headers={"Cookie": session})
         self.assertEqual(status, 200)
         self.assertIn(report_id, page.decode())
-        self.assertIn("The minimap is black", page.decode())
+        self.assertNotIn("The minimap is black", page.decode())
+        self.assertNotIn(">Description</a>", page.decode())
+        self.assertNotIn(">Notes</a>", page.decode())
         status, _, page = self.admin_request(
             "GET", f"/report/{report_id}", headers={"Cookie": session}
         )
