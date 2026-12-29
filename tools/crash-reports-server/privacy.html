@@ -55,6 +55,10 @@ their own report with its report ID and deletion key.</p>
       was requested or forced and whether the failure happened after shutdown began, plus a
       bounded timeline of launch and shutdown events with relative times in seconds since
       launch. No wall-clock time or persistent identifier is included.</li>
+  <li><strong>First failure and recent guest IPC calls (optional):</strong> the first failure
+      category recorded in the session, and up to 24 recent guest service IPC calls with the
+      service name, function name, command number, result code and relative time. No guest
+      memory, buffers, paths or arguments are included.</li>
   <li><strong>Build:</strong> Eglantine's build tag or channel, and its commit hash when known.</li>
   <li><strong>Game:</strong> the game's 16-digit program ID and version, when it is a Switch
       title. The game's title and your file paths are not sent.</li>

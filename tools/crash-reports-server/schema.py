@@ -7,10 +7,11 @@ import re
 
 
 SCHEMA_VERSION = 1
-POLICY_VERSION = 7
+POLICY_VERSION = 8
 MAX_FRAMES = 64
 MAX_THREAD_STACKS = 16
 MAX_THREAD_FRAMES = 32
+MAX_IPC_CALLS = 24
 MAX_SETTINGS = 128
 REPORT_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -76,6 +77,8 @@ SAFE_TEXT_RE = re.compile(r"^[A-Za-z0-9 ._+()/,\-]{1,100}$")
 SOURCE_RE = re.compile(r"^[a-z0-9_]{1,60}\.(cpp|h|hpp|inc)$")
 OFFSET_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
 HEX_CODE_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
+IPC_SERVICE_RE = re.compile(r"^[A-Za-z0-9_:.\-]{1,64}$")
+IPC_FUNCTION_RE = re.compile(r"^[A-Za-z0-9_:.\-<>~,*]{0,96}$")
 REPORT_ID_RE = re.compile(r"^ER-[A-Z0-9]{4}-[A-Z0-9]{4}$")
 LOG_LEVEL_RE = re.compile(
     r"^\[[^\]\r\n]*\]\s+\S+\s+<(?P<level>Trace|Debug|Info|Warning|Error|Critical)>"
@@ -121,6 +124,7 @@ REPORT_SUMMARY_FIELDS = (
     "gpu_driver", "gpu_api", "cpu", "memory_gib", "available_gib", "pagefile_gib",
     "fault_access", "fault_error", "gpu_fault", "thread_count", "state", "build_channel", "log_bytes", "log_warnings",
     "log_errors", "log_criticals", "log_nvn_lines", "force_stopped", "after_shutdown",
+    "first_failure_kind", "first_failure_code", "ipc_count",
 )
 REPORT_STRING_FILTERS = {
     "kind": "kind",
@@ -324,7 +328,8 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
     if not isinstance(report, dict):
         raise ValidationError("report must be an object")
     required = set(SETTING_KEYS)
-    allowed = required | {"log", "description", "attachments", "session"}
+    allowed = required | {"log", "description", "attachments", "session",
+                          "first_failure", "ipc"}
     if required - set(report.keys()):
         raise ValidationError("report is missing fields")
     if set(report.keys()) - allowed:
@@ -496,6 +501,68 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
                 raise ValidationError("session event at_s is invalid")
             if item["event"] not in SESSION_EVENTS:
                 raise ValidationError("session event is invalid")
+
+    first = report.get("first_failure")
+    if first is not None:
+        if kind == "manual":
+            raise ValidationError("manual reports may not have a first failure")
+        require_keys(
+            first,
+            ("kind", "code", "where", "thread", "access", "error", "gpu_fault", "at_s"),
+            "first_failure",
+        )
+        first_kind = first["kind"]
+        if first_kind not in ("crash", "device_lost", "out_of_memory", "freeze",
+                              "launch_failed"):
+            raise ValidationError("first_failure.kind is invalid")
+        first_code = require_string(first["code"], "first_failure.code", None, 32)
+        if first_kind == "crash":
+            if first_code not in CRASH_CODES and not HEX_CODE_RE.fullmatch(first_code):
+                raise ValidationError("first_failure.code is invalid")
+        elif first_code not in FAILURE_CODES[first_kind]:
+            raise ValidationError("first_failure.code is invalid")
+        require_string(first["where"], "first_failure.where", None, 64)
+        if first["where"] and not SOURCE_RE.fullmatch(first["where"]):
+            raise ValidationError("first_failure.where is invalid")
+        require_string(first["thread"], "first_failure.thread", None, 32)
+        if first["thread"] not in THREAD_NAMES:
+            raise ValidationError("first_failure.thread is invalid")
+        require_string(first["access"], "first_failure.access", None, 32)
+        require_string(first["error"], "first_failure.error", None, 32)
+        if first_kind == "crash":
+            if (first["access"] not in FAULT_ACCESS_VALUES
+                    or first["error"] not in FAULT_ERROR_VALUES):
+                raise ValidationError("first_failure fault category is invalid")
+        elif first["access"] or first["error"]:
+            raise ValidationError("first_failure fault category must be empty")
+        require_string(first["gpu_fault"], "first_failure.gpu_fault", None, 32)
+        if first_kind == "device_lost":
+            if first["gpu_fault"] not in GPU_FAULT_VALUES:
+                raise ValidationError("first_failure.gpu_fault is invalid")
+        elif first["gpu_fault"]:
+            raise ValidationError("first_failure.gpu_fault must be empty")
+        if type(first["at_s"]) is not int or first["at_s"] < 0 or first["at_s"] > 86400:
+            raise ValidationError("first_failure.at_s is invalid")
+
+    ipc = report.get("ipc")
+    if ipc is not None:
+        if kind == "manual":
+            raise ValidationError("manual reports may not have IPC calls")
+        if not isinstance(ipc, list) or len(ipc) > MAX_IPC_CALLS:
+            raise ValidationError("ipc is invalid")
+        for call in ipc:
+            require_keys(call, ("at_s", "service", "command", "result", "function"),
+                         "ipc call")
+            if type(call["at_s"]) is not int or call["at_s"] < 0 or call["at_s"] > 86400:
+                raise ValidationError("ipc call at_s is invalid")
+            require_string(call["service"], "ipc call service", IPC_SERVICE_RE, 64)
+            require_string(call["function"], "ipc call function", IPC_FUNCTION_RE, 96)
+            if (type(call["command"]) is not int or call["command"] < 0
+                    or call["command"] > 4_294_967_295):
+                raise ValidationError("ipc call command is invalid")
+            if (type(call["result"]) is not int or call["result"] < 0
+                    or call["result"] > 4_294_967_295):
+                raise ValidationError("ipc call result is invalid")
 
     description = report.get("description")
     attachments = report.get("attachments")

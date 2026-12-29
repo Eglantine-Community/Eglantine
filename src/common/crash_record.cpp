@@ -46,6 +46,7 @@
 #endif
 
 #include "common/common_types.h"
+#include "common/crash_diagnostics.h"
 #include "common/crash_record.h"
 #include "common/logging.h"
 
@@ -116,7 +117,7 @@ s64 NowNanoseconds() {
         .count();
 }
 
-u32 ElapsedSeconds() {
+u32 SessionElapsedSeconds() {
     const s64 start = session_start_ns.load(std::memory_order_relaxed);
     if (start == 0) {
         return 0;
@@ -133,7 +134,7 @@ void AppendSessionEvent(SessionEvent event) {
     if (!enabled.load(std::memory_order_acquire)) {
         return;
     }
-    const u64 packed = (static_cast<u64>(ElapsedSeconds()) << 8) |
+    const u64 packed = (static_cast<u64>(SessionElapsedSeconds()) << 8) |
                        static_cast<u64>(event);
     const u32 index = session_event_count.fetch_add(1, std::memory_order_acq_rel);
     if (index < MaxSessionEvents) {
@@ -311,6 +312,62 @@ std::string_view KindName(Kind kind) {
         return "launch_failed";
     }
     return "crash";
+}
+
+void CurrentThreadName(std::array<char, 17>& out);
+
+struct FirstFailureData {
+    std::atomic<bool> claimed{};
+    std::atomic<bool> valid{};
+    Kind kind{};
+    std::array<char, 32> code{};
+    std::array<char, 65> where{};
+    std::array<char, 33> thread{};
+    std::array<char, 33> access{};
+    std::array<char, 33> error{};
+    std::array<char, 33> gpu_fault{};
+    u32 at_s{};
+};
+
+FirstFailureData first_failure{};
+
+void CopyFailureText(std::span<char> out, const char* text) {
+    if (out.empty()) {
+        return;
+    }
+    if (text == nullptr) {
+        text = "";
+    }
+    size_t at = 0;
+    while (text[at] != '\0' && at + 1 < out.size()) {
+        const char c = text[at];
+        out[at] = c == '\n' || c == '\r' ? ' ' : c;
+        ++at;
+    }
+    out[at] = '\0';
+}
+
+void CaptureFirstFailure(Kind kind, const Failure& failure) {
+    if (first_failure.valid.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (first_failure.claimed.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    first_failure.kind = kind;
+    CopyFailureText(first_failure.code, failure.code);
+    CopyFailureText(first_failure.where, failure.where);
+    std::array<char, 17> current{};
+    const char* const thread =
+        failure.thread != nullptr && failure.thread[0] != '\0' ? failure.thread
+                                                                : (CurrentThreadName(current),
+                                                                   current.data());
+    CopyFailureText(first_failure.thread, thread);
+    CopyFailureText(first_failure.access, failure.access);
+    CopyFailureText(first_failure.error, failure.error);
+    CopyFailureText(first_failure.gpu_fault, failure.gpu_fault);
+    first_failure.at_s = SessionElapsedSeconds();
+    first_failure.valid.store(true, std::memory_order_release);
 }
 
 #ifdef _WIN32
@@ -881,6 +938,9 @@ void Enable(const std::filesystem::path& directory) {
     session_complete.store(false, std::memory_order_relaxed);
     session_start_ns.store(NowNanoseconds(), std::memory_order_relaxed);
     session_id.store(NewSessionId(sequence), std::memory_order_relaxed);
+    first_failure.valid.store(false, std::memory_order_relaxed);
+    first_failure.claimed.store(false, std::memory_order_relaxed);
+    CrashDiagnostics::Reset();
     std::ranges::copy(path, record_paths[slot].begin());
     record_paths[slot][path.size()] = 0;
     active_path.store(slot, std::memory_order_release);
@@ -923,6 +983,14 @@ void Disable() {
     enabled.store(false, std::memory_order_release);
 }
 
+bool IsEnabled() {
+    return enabled.load(std::memory_order_acquire);
+}
+
+u32 ElapsedSeconds() {
+    return SessionElapsedSeconds();
+}
+
 void Clear() {
     if (!enabled.load(std::memory_order_acquire)) {
         return;
@@ -963,6 +1031,7 @@ void Write(const Failure& failure) {
     if (kind == Kind::Crash && memory_error) {
         kind = Kind::OutOfMemory;
     }
+    CaptureFirstFailure(kind, failure);
     if (!ShouldWrite(kind)) {
         return;
     }
@@ -1052,6 +1121,36 @@ void Write(const Failure& failure) {
         file << "session_event ";
         file.Int(static_cast<int>(packed >> 8));
         file << " " << name << "\n";
+    }
+    if (first_failure.valid.load(std::memory_order_acquire)) {
+        file << "first_kind " << KindName(first_failure.kind) << "\nfirst_code "
+             << first_failure.code.data() << "\nfirst_where " << first_failure.where.data()
+             << "\nfirst_thread " << first_failure.thread.data() << "\n";
+        if (first_failure.access[0] != '\0') {
+            file << "first_access " << first_failure.access.data() << "\n";
+        }
+        if (first_failure.error[0] != '\0') {
+            file << "first_error " << first_failure.error.data() << "\n";
+        }
+        if (first_failure.gpu_fault[0] != '\0') {
+            file << "first_gpu_fault " << first_failure.gpu_fault.data() << "\n";
+        }
+        file << "first_at_s ";
+        file.Int(static_cast<int>(first_failure.at_s));
+        file << "\n";
+    }
+    const std::vector<CrashDiagnostics::IpcCall> ipc_calls =
+        CrashDiagnostics::RecentIpcCalls();
+    for (const CrashDiagnostics::IpcCall& call : ipc_calls) {
+        file << "ipc ";
+        file.Int(static_cast<int>(call.at_s));
+        file << " " << call.service.data() << " ";
+        file.Int(static_cast<int>(call.command));
+        file << " ";
+        file.Hex(call.result);
+        file << " "
+             << (call.function[0] != '\0' ? call.function.data() : "-")
+             << "\n";
     }
     file.Flush();
     const std::uintptr_t main =

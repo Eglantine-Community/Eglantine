@@ -115,6 +115,9 @@ class AdminUiMixin:
                 "thread_count": row[36] or 0,
                 "force_stopped": bool(row[37]),
                 "after_shutdown": bool(row[38]),
+                "first_failure_kind": row[39] or "",
+                "first_failure_code": row[40] or "",
+                "ipc_count": row[41] or 0,
                 "state": row[17] or "",
                 "build_channel": row[18] or "",
                 "log_bytes": row[19] or 0,
@@ -149,7 +152,8 @@ class AdminUiMixin:
                     for key in (
                         "id", "kind", "build_tag", "program_id", "game_title", "outcome",
                         "status", "status_label", "assignee", "notes", "notes_updated_by",
-                        "description", "fault_access", "fault_error", "gpu_fault", "os", "os_version",
+                        "description", "fault_access", "fault_error", "gpu_fault",
+                        "first_failure_kind", "first_failure_code", "os", "os_version",
                         "arch", "gpu", "gpu_driver", "gpu_api", "cpu", "state",
                         "build_channel",
                     )

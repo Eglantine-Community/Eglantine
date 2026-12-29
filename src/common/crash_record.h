@@ -11,6 +11,8 @@
 #include <span>
 #include <string>
 
+#include "common/common_types.h"
+
 namespace Common::CrashRecord {
 
 enum class Kind {
@@ -45,6 +47,8 @@ void InstallHandlers();
 void Enable(const std::filesystem::path& directory);
 void Disable();
 void Clear();
+bool IsEnabled();
+u32 ElapsedSeconds();
 void MarkShutdownRequested();
 void MarkForceStop();
 void MarkShutdownComplete(bool abandoned);

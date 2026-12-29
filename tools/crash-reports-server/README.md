@@ -111,7 +111,9 @@ directory):
   Freeze reports can include up to 16 other thread stacks, each with a fixed thread category and
   up to 32 module-offset frames. Automatic reports can include a random per-launch session ID,
   `force_stopped` and `after_shutdown` flags, and bounded launch/shutdown events with relative
-  seconds since launch.
+  seconds since launch. They can also preserve the first failure category and up to 24 recent
+  guest IPC calls with service/function names, command, result and relative time (no arguments
+  or buffers).
 - Symbol files are kept out of the public release assets. Windows CI uploads `*.pdb` files as
   a separate private workflow artifact for each build; Linux CI uploads separate `.debug`
   files made with `objcopy --only-keep-debug`. Copy a build's symbols into

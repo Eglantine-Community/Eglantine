@@ -470,6 +470,31 @@ constexpr auto SessionEvents = std::to_array<std::string_view>({
     "launch", "shutdown_requested", "force_stop", "shutdown_complete", "abandoned",
 });
 
+constexpr auto FailureKinds = std::to_array<std::string_view>({
+    "crash", "device_lost", "out_of_memory", "freeze", "launch_failed",
+});
+
+bool IsIpcToken(std::string_view text, size_t maximum) {
+    if (text.size() > maximum) {
+        return false;
+    }
+    return std::ranges::all_of(text, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '_' || c == ':' || c == '.' || c == '-' ||
+               c == '<' || c == '>' || c == '~' || c == ',' || c == '*';
+    });
+}
+
+std::string_view NextToken(std::string_view& rest) {
+    while (!rest.empty() && rest.front() == ' ') {
+        rest.remove_prefix(1);
+    }
+    const size_t space = rest.find(' ');
+    const std::string_view token = rest.substr(0, space);
+    rest.remove_prefix(space == std::string_view::npos ? rest.size() : space + 1);
+    return token;
+}
+
 std::string Source(std::string_view text) {
     const size_t point = text.find('.');
     if (point == std::string_view::npos || point == 0 || point > 60) {
@@ -1194,6 +1219,8 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     json primary_frames = json::array();
     json extra_threads = json::array();
     json session_events = json::array();
+    json ipc_calls = json::array();
+    json first_failure = json::object();
     bool primary_thread_seen = false;
     std::string kind;
     std::string session_id;
@@ -1280,6 +1307,72 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             }
             session_events.push_back(
                 {{"at_s", number}, {"event", std::string{event}}});
+        } else if (key == "first_kind") {
+            if (Holds(FailureKinds, value)) {
+                first_failure["kind"] = std::string{value};
+            }
+        } else if (key == "first_code") {
+            first_failure["code"] = std::string{value};
+        } else if (key == "first_where") {
+            first_failure["where"] = Source(value);
+        } else if (key == "first_thread") {
+            first_failure["thread"] = Thread(value);
+        } else if (key == "first_access") {
+            first_failure["access"] = std::string{value};
+        } else if (key == "first_error") {
+            first_failure["error"] = std::string{value};
+        } else if (key == "first_gpu_fault") {
+            first_failure["gpu_fault"] = std::string{value};
+        } else if (key == "first_at_s") {
+            s64 number = 0;
+            const auto [end, error] =
+                std::from_chars(value.data(), value.data() + value.size(), number);
+            if (error == std::errc{} && end == value.data() + value.size() && number >= 0 &&
+                number <= 86400) {
+                first_failure["at_s"] = number;
+            }
+        } else if (key == "ipc") {
+            if (ipc_calls.size() >= 24) {
+                continue;
+            }
+            std::string_view rest = value;
+            const std::string_view seconds = NextToken(rest);
+            const std::string_view service = NextToken(rest);
+            const std::string_view command_text = NextToken(rest);
+            const std::string_view result_text = NextToken(rest);
+            std::string_view function = NextToken(rest);
+            s64 at_s = 0;
+            const auto [at_end, at_error] =
+                std::from_chars(seconds.data(), seconds.data() + seconds.size(), at_s);
+            u32 command = 0;
+            const auto [cmd_end, cmd_error] = std::from_chars(
+                command_text.data(), command_text.data() + command_text.size(), command);
+            u32 result = 0;
+            bool result_ok = result_text.starts_with("0x");
+            if (result_ok) {
+                const auto [res_end, res_error] =
+                    std::from_chars(result_text.data() + 2, result_text.data() + result_text.size(),
+                                    result, 16);
+                result_ok = res_error == std::errc{} &&
+                            res_end == result_text.data() + result_text.size();
+            }
+            if (function == "-") {
+                function = {};
+            }
+            if (at_error != std::errc{} || at_end != seconds.data() + seconds.size() ||
+                at_s < 0 || at_s > 86400 || !IsIpcToken(service, 64) || service.empty() ||
+                cmd_error != std::errc{} ||
+                cmd_end != command_text.data() + command_text.size() || !result_ok ||
+                !IsIpcToken(function, 96)) {
+                continue;
+            }
+            ipc_calls.push_back({
+                {"at_s", at_s},
+                {"service", std::string{service}},
+                {"command", command},
+                {"result", result},
+                {"function", std::string{function}},
+            });
         } else if (key == "frame") {
             if (!extra_threads.empty()) {
                 auto& frames = extra_threads.back()["frames"];
@@ -1368,6 +1461,60 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             {"after_shutdown", session_after_shutdown},
             {"events", std::move(session_events)},
         };
+    }
+    if (first_failure.contains("kind") && first_failure.contains("code")) {
+        const std::string first_kind = first_failure.value("kind", std::string{});
+        const std::string first_code = CodeForKind(
+            first_failure.value("code", std::string{}), first_kind);
+        std::string where = first_failure.value("where", std::string{});
+        where = Source(where);
+        const std::string thread =
+            Thread(first_failure.value("thread", std::string{}));
+        std::string access = first_failure.value("access", std::string{});
+        std::string error = first_failure.value("error", std::string{});
+        if (!Holds(FaultAccessValues, access)) {
+            access.clear();
+        }
+        if (!Holds(FaultErrorValues, error)) {
+            error.clear();
+        }
+        if (first_kind == "crash") {
+            if (error.empty()) {
+                error = DefaultFaultError(first_code);
+            }
+            if (access.empty()) {
+                access = "unknown";
+            }
+        } else {
+            access.clear();
+            error.clear();
+        }
+        std::string gpu_fault = first_failure.value("gpu_fault", std::string{});
+        if (!Holds(GpuFaultValues, gpu_fault)) {
+            gpu_fault.clear();
+        }
+        if (first_kind == "device_lost") {
+            if (gpu_fault.empty()) {
+                gpu_fault = "unavailable";
+            }
+        } else {
+            gpu_fault.clear();
+        }
+        if (!first_code.empty()) {
+            report.body["first_failure"] = {
+                {"kind", first_kind},
+                {"code", first_code},
+                {"where", where},
+                {"thread", thread},
+                {"access", access},
+                {"error", error},
+                {"gpu_fault", gpu_fault},
+                {"at_s", first_failure.value("at_s", 0)},
+            };
+        }
+    }
+    if (!ipc_calls.empty()) {
+        report.body["ipc"] = std::move(ipc_calls);
     }
     if (presented && report.body.value("state", "") == "loading") {
         report.body["state"] = "running";

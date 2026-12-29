@@ -73,8 +73,10 @@ fields or malformed values.
   emulator thread stacks, each with a fixed thread category and up to 32 frames. An automatic
   report may carry a per-launch session identifier, whether shutdown was requested or forced,
   whether the failure happened after shutdown began, and a bounded timeline of launch and
-  shutdown events with relative times in seconds since launch. Raw fault addresses and vendor
-  binaries are never sent;
+  shutdown events with relative times in seconds since launch. The report may also preserve
+  the first failure recorded in that session and up to 24 recent guest service IPC calls with
+  service and function names, command number, result code and relative time; no IPC arguments
+  or buffers are included. Raw fault addresses and vendor binaries are never sent;
 - Eglantine's build tag/channel and commit hash when known;
 - the game's 16-digit program ID and version, when it is a Switch title;
 - operating system and version, architecture, processor or a coarse fallback, rounded physical

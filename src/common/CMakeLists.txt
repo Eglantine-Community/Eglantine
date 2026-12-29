@@ -223,6 +223,8 @@ add_library(
     fs/symlink.h fs/symlink.cpp
     cpu_features.cpp
     cpu_features.h
+    crash_diagnostics.cpp
+    crash_diagnostics.h
     crash_record.cpp
     crash_record.h
     httplib.h

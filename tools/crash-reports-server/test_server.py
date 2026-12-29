@@ -67,7 +67,7 @@ def sample_report(kind="crash"):
         },
         "failure": failure,
         "settings": {"resolution_setup": 2, "use_multi_core": True},
-        "consent": {"granted": True, "version": 7},
+        "consent": {"granted": True, "version": 8},
     }
 
 
@@ -158,7 +158,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("General Data Protection", text)
         self.assertIn("90", text)
         self.assertIn("https://github.com/example/issues", text)
-        self.assertIn("Policy version 7", text)
+        self.assertIn("Policy version 8", text)
         self.assertIn("color attachments", text)
 
     def test_upload_retrieve_delete(self):
@@ -1538,6 +1538,74 @@ class ServerTest(unittest.TestCase):
         bad["session"] = {"id": "0x1", "force_stopped": False, "after_shutdown": False,
                           "events": [{"at_s": 1, "event": "unknown"}]}
         status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+
+    def test_first_failure_and_recent_ipc(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        report = sample_report()
+        report["first_failure"] = {
+            "kind": "device_lost",
+            "code": "device_lost",
+            "where": "vulkan_device.cpp",
+            "thread": "GPU",
+            "access": "",
+            "error": "",
+            "gpu_fault": "read_invalid",
+            "at_s": 10,
+        }
+        report["ipc"] = [
+            {"at_s": 11, "service": "fsp-srv", "command": 1, "result": 0, "function": "OpenFile"},
+            {"at_s": 12, "service": "nx2:gsv", "command": 903, "result": 0xE401, "function": ""},
+        ]
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+        report_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", f"/api/reports/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        detail_report = json.loads(data)["report"]
+        self.assertEqual(detail_report["first_failure"]["kind"], "device_lost")
+        self.assertEqual(detail_report["ipc"][1]["result"], 0xE401)
+        status, data = self.request(
+            "GET", "/api/reports?q=device_lost", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        listing = json.loads(data)["reports"]
+        self.assertEqual([item["id"] for item in listing], [report_id])
+        self.assertEqual(listing[0]["first_failure_kind"], "device_lost")
+        self.assertEqual(listing[0]["first_failure_code"], "device_lost")
+        self.assertEqual(listing[0]["ipc_count"], 2)
+        status, page = self.request(
+            "GET", f"/report/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = page.decode("utf-8")
+        for expected in ("First failure", "Recent guest IPC calls", "OpenFile", "0xe401"):
+            self.assertIn(expected, detail)
+        bad = sample_report()
+        bad["first_failure"] = {"kind": "device_lost", "code": "device_lost", "where": "",
+                                "thread": "GPU", "access": "", "error": "",
+                                "gpu_fault": "C:/secret", "at_s": 1}
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["ipc"] = [{"at_s": 1, "service": "fsp srv", "command": 1, "result": 0,
+                       "function": ""}]
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["ipc"] = [{"at_s": 1, "service": "fsp-srv", "command": -1, "result": 0,
+                       "function": ""}]
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        manual = sample_report("freeze")
+        manual["kind"] = "manual"
+        manual["failure"] = {"code": "", "where": "", "thread": "", "access": "",
+                             "error": "", "gpu_fault": "", "frames": [], "threads": []}
+        manual["ipc"] = []
+        status, _ = self.post_report(manual)
         self.assertEqual(status, 400)
 
     def test_legacy_store_backfills_log_metrics(self):

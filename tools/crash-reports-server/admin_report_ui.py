@@ -105,6 +105,40 @@ class AdminReportUiMixin:
                 f'<h2>Launch timeline</h2><div class="card"><pre>'
                 f"{html.escape(event_text)}</pre></div>"
             )
+        first_failure = (
+            body.get("first_failure") if isinstance(body.get("first_failure"), dict) else {}
+        )
+        first_failure_html = ""
+        if first_failure:
+            first_failure_html = fact_section(
+                "First failure",
+                [
+                    fact("Kind", first_failure.get("kind")),
+                    fact("Code", first_failure.get("code")),
+                    fact("Thread", first_failure.get("thread")),
+                    fact("Where", first_failure.get("where")),
+                    fact("Access", first_failure.get("access")),
+                    fact("Error", first_failure.get("error")),
+                    fact("GPU fault", first_failure.get("gpu_fault")),
+                    fact("At seconds", first_failure.get("at_s")),
+                ],
+            )
+        ipc = body.get("ipc") if isinstance(body.get("ipc"), list) else []
+        ipc_html = ""
+        if ipc:
+            lines = []
+            for call in ipc:
+                if not isinstance(call, dict):
+                    continue
+                lines.append(
+                    f"{call.get('at_s', 0)} s  {call.get('service', '')}  "
+                    f"{call.get('function', '') or '-'}  cmd {call.get('command', 0)}  "
+                    f"result {int(call.get('result', 0)):#x}"
+                )
+            ipc_html = (
+                f'<h2>Recent guest IPC calls <span class="muted">({len(lines)})</span></h2>'
+                f'<div class="card"><pre>{html.escape(chr(10).join(lines))}</pre></div>'
+            )
         failure_html = ""
         stack_html = ""
         if row["kind"] != "manual" and failure:
@@ -476,7 +510,8 @@ class AdminReportUiMixin:
             f'<span>Messages: <strong>{len(messages)}</strong></span>'
             "</div>"
             f"{triage_html}{notes_html}{messages_html}"
-            f"{notice}{build_html}{session_html}{failure_html}{stack_html}{description_html}{attachment_html}{log_html}"
+            f"{notice}{build_html}{session_html}{first_failure_html}{failure_html}"
+            f"{stack_html}{ipc_html}{description_html}{attachment_html}{log_html}"
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
         )

@@ -21,7 +21,7 @@
 namespace CrashReports {
 
 constexpr int SchemaVersion = 1;
-constexpr int PolicyVersion = 7;
+constexpr int PolicyVersion = 8;
 constexpr const char* DefaultServer = "https://reports.eglantine-emu.org";
 constexpr const char* PrivacyUrl = "https://reports.eglantine-emu.org/privacy";
 constexpr int MaxDescriptionLength = 4000;
