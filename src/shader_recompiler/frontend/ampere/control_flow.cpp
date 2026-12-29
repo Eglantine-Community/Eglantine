@@ -1411,7 +1411,7 @@ struct AmpereBranchTableInfo {
     case 0x307: case 0xb07:
         if ((insn.Bits(75, 2) != 1U && insn.Bits(75, 2) != 2U) ||
             insn.Bits(84, 2) != insn.Bits(75, 2) || insn.Bits(81, 3) ||
-            (insn.Bits(75, 2) == 1U && (insn.Bits(60, 2) || (insn.words[3] & 0xc00001ffU) ||
+            (insn.Bits(75, 2) == 1U && (insn.Bits(61, 1) || (insn.words[3] & 0xc00001ffU) ||
                                         (opcode == 0xb07 && insn.Bits(59, 3)))) ||
             insn.Bits(86, 6)) {
             return fail("native floating round format");

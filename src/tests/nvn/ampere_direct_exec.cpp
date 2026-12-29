@@ -991,6 +991,34 @@ TEST_CASE("Direct Ampere GPU execution: Batch B1 scalar/packed conversions and F
     CHECK(res.outputs[0][7] == 0x10U);
 }
 
+TEST_CASE("Direct Ampere GPU execution: half float round reads either half of a register",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = Rig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+
+    constexpr u32 floor_half = (1U << 20) | (1U << 14) | (1U << 11);
+    const std::array<Inst, 4> prog{{
+        {{0x00107307U, 8U, floor_half, Sched}},
+        {{0x00117307U, (1U << 28) | 8U, floor_half, Sched}},
+        {{0x00127307U, (1U << 31) | (1U << 28) | 8U, floor_half, Sched}},
+        {{0x00137307U, (1U << 30) | (1U << 28) | 8U, floor_half, Sched}},
+    }};
+
+    const std::vector<Words> cases{
+        {0xc3804080U, 0U, 0U, 0U},
+    };
+    const auto res = rig->Run(prog, cases);
+    INFO(res.error);
+    REQUIRE(res.error.empty());
+
+    CHECK((res.outputs[0][0] & 0xffffU) == 0x4000U);
+    CHECK((res.outputs[0][1] & 0xffffU) == 0xc400U);
+    CHECK((res.outputs[0][2] & 0xffffU) == 0x4200U);
+    CHECK((res.outputs[0][3] & 0xffffU) == 0x4200U);
+}
+
 TEST_CASE("Direct Ampere GPU execution: Batch B2 shared, LDGSTS dynamic enable, and global atomics",
           "[nvn][ampere_direct_exec]") {
     auto rig = CustomComputeRig::Create();
