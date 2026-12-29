@@ -55,11 +55,11 @@ Item {
 
     Component.onCompleted: rebuildGeometry()
     onVariantChanged: {
-        rebuildGeometry();
         if (interactive && connected) {
             variantFade.restart();
         }
     }
+    onSpecChanged: rebuildGeometry()
     onWidthChanged: canvas.requestPaint()
     onHeightChanged: canvas.requestPaint()
     onColorsChanged: canvas.requestPaint()
