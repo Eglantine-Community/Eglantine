@@ -1791,12 +1791,14 @@ struct Nx2NativeObjects {
         std::shared_ptr<std::mutex> decoder_mutex;
         u32 gpu_maps{};
         bool mapped_here{};
+        bool cpu_user_descriptor_diagnostic_logged{};
     };
     std::mutex mutex;
     std::map<u32, Memory> memories;
     std::map<u32, Image> images;
     u32 next_memory{1};
     u32 next_image{1};
+    u32 cpu_user_descriptor_diagnostics{};
 
     std::shared_ptr<std::mutex> DecoderMutex(u32 id) {
         std::scoped_lock lk{mutex};
@@ -5101,6 +5103,13 @@ private:
     void GetCpuImageDescriptor(HLERequestContext& ctx) {
         using Tegra::Host1x::Nx2PictureFormat;
         const u32 id = ctx.CommandBuffer()[2];
+        struct UserImageDiagnostic {
+            u32 index, count, pref_word1, pref_format, pref_block_height_log2, pref_pitch_gobs;
+            Nx2ImageLayout layout;
+            u64 image_size, memory_size;
+            bool bound;
+        };
+        std::optional<UserImageDiagnostic> diagnostic;
         std::array<u32, 32> words{};
         {
             std::scoped_lock lk{m_objects->mutex};
@@ -5117,7 +5126,50 @@ private:
                     words[6] = static_cast<u32>(offset + layout.chroma_offset);
                     words[8] = static_cast<u32>(layout.pitch);
                 }
+            } else if (auto pool = m_objects->images.upper_bound(id);
+                       pool != m_objects->images.begin()) {
+                --pool;
+                auto& native = pool->second;
+                const u32 index = id - pool->first;
+                static constexpr u32 DiagnosticLimit = 32;
+                if (!native.decoder && index < native.count &&
+                    !native.cpu_user_descriptor_diagnostic_logged &&
+                    m_objects->cpu_user_descriptor_diagnostics < DiagnosticLimit) {
+                    native.cpu_user_descriptor_diagnostic_logged = true;
+                    ++m_objects->cpu_user_descriptor_diagnostics;
+                    const auto layout = Nx2CalculateImageLayout(native.preference.data());
+                    const auto memory = m_objects->memories.find(native.memory);
+                    const bool bound =
+                        memory != m_objects->memories.end() && memory->second.address != 0;
+                    const u64 memory_size =
+                        memory != m_objects->memories.end() ? memory->second.size : 0;
+                    diagnostic = UserImageDiagnostic{
+                        .index = index,
+                        .count = native.count,
+                        .pref_word1 = native.preference[1],
+                        .pref_format = native.preference[6],
+                        .pref_block_height_log2 = native.preference[4],
+                        .pref_pitch_gobs = native.preference[5],
+                        .layout = layout,
+                        .image_size = native.size,
+                        .memory_size = memory_size,
+                        .bound = bound,
+                    };
+                }
             }
+        }
+        if (diagnostic) {
+            const auto& d = *diagnostic;
+            LOG_WARNING(Service,
+                        "nx2:gsv {} CPU user image descriptor unimplemented: "
+                        "pool_index={}/{} pref_word1={:#x} pref_format={:#x} "
+                        "extent={}x{} pref_block_height_log2={} pref_pitch_gobs={} "
+                        "layout_block_height_log2={} layout_pitch={:#x} "
+                        "image_size={:#x} pool_memory_size={:#x} bound={}; returning kind 0",
+                        ctx.GetCommand(), d.index, d.count, d.pref_word1, d.pref_format,
+                        d.layout.width, d.layout.height, d.pref_block_height_log2,
+                        d.pref_pitch_gobs, d.layout.block_height_log2, d.layout.pitch,
+                        d.image_size, d.memory_size, d.bound);
         }
         if (Nx2FirstVideoCommand("nx2:gsv", 961) || words[0] == 0) {
             LOG_INFO(Service, "nx2:gsv 961 image {} -> kind {:#x} offset {:#x} pitch {:#x}", id,
