@@ -5003,7 +5003,66 @@ TEST_CASE("NVN draw: only a viewport swizzle that changes something is reported"
         return rig.context.Stats().ops_unsupported;
     };
     CHECK(submit({0, 2, 4, 6, 0, 2, 4, 6}) == 0);
-    CHECK(submit({0, 2, 4, 6, 0, 3, 4, 6}) == 1);
+    CHECK(submit({0, 2, 4, 6, 0, 3, 4, 6}) == 0);
+    CHECK(submit({0, 2, 4, 6, 1, 2, 4, 6}) == 1);
+}
+
+TEST_CASE("NVN draw: a viewport swizzle that negates Y mirrors the picture",
+          "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    FakeMemory memory;
+    u8* data = memory.Add(POOL_VA, 64_KiB);
+    std::memset(data, 0xCD, 64_KiB);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+    constexpr Inst position{{0xff007322, 0x00007000, 0x00000cff, 0x000fe200}};
+    constexpr u32 HALF = 0x3f000000;
+    const std::array<Inst, 6> point{{AddImm(0, 255, 0x3c800000), AddImm(1, 255, HALF),
+                                     AddImm(2, 255, 0), AddImm(3, 255, 0x3f800000), position,
+                                     Exit}};
+    context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, point));
+    std::vector<u64> list;
+    Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 0}, {});
+    const VC::ViewportRect viewport{0.0f, 0.0f, 64.0f, 64.0f};
+    Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
+    Push(list, VC::Op::SetPointSize, VC::F32Payload{.value = 1.0f});
+    Push(list, VC::Op::BindProgram,
+         VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1u << 0});
+    constexpr std::array<std::array<u8, 4>, 3> swizzles{{{0, 2, 4, 6}, {0, 3, 4, 6}, {0, 2, 4, 6}}};
+    u64 address = POOL_VA;
+    for (const auto& swizzle : swizzles) {
+        Push(list, VC::Op::SetViewportSwizzles,
+             VC::SetViewportSwizzlesPayload{.first = 0, .count = 1}, swizzle);
+        for (const s32 top : {0, 32}) {
+            const VC::ScissorRect half{0, top, 64, 32};
+            Push(list, VC::Op::SetScissors, VC::SetScissorsPayload{.first = 0, .count = 1},
+                 {reinterpret_cast<const u8*>(&half), sizeof(half)});
+            Push(list, VC::Op::ResetCounter,
+                 VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+            Push(list, VC::Op::Draw,
+                 VC::DrawPayload{.mode = 0, .first = 0, .count = 1, .instance_count = 1});
+            Push(list, VC::Op::ReportCounter,
+                 VC::ReportCounterPayload{.address = address, .counter_type = SAMPLES_PASSED});
+            address += 16;
+        }
+    }
+    PushEnd(list);
+    context.Submit(MakeSubmission(1, std::move(list), {VERTEX_PROGRAM, 1}));
+    REQUIRE(context.Wait(1, 60s));
+    CHECK(context.Stats().ops_failed == 0);
+    CHECK(context.Stats().ops_unsupported == 0);
+    const std::array<u32, 2> upright{WordAt(data, 0), WordAt(data, 16)};
+    CHECK(upright[0] + upright[1] == 1);
+    CHECK(WordAt(data, 32) == upright[1]);
+    CHECK(WordAt(data, 48) == upright[0]);
+    CHECK(WordAt(data, 64) == upright[0]);
+    CHECK(WordAt(data, 80) == upright[1]);
 }
 
 TEST_CASE("NVN draw: an input the game does not supply reads zero and one", "[nvn][compute]") {

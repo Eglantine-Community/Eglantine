@@ -2797,6 +2797,9 @@ texture/buffer a draw bound, by reason.
   LOWER_LEFT the Vulkan front face is inverted. Without it, every back-face culled draw of a
   LOWER_LEFT game (the NVN default, e.g. Kirby and the Forgotten Land Switch 2 Edition) kept
   only its back faces: its full-screen lighting and post-processing quads were all culled.
+- **Viewport swizzle.** The swizzle acts on the clip-space position before the viewport transform, so
+  the winding follows it. {+X, -Y, +Z, +W} (Stardew Valley) is a viewport of the opposite height with
+  the front face left as it is. Other swizzles are still reported as unsupported.
 - **Handles of the wrong dimensionality.** DK binds 1x1 / 4x4 2D placeholder textures to slots a
   shader samples as 3D / cube / cube array; they stay a counted dummy fallback (3 draws per frame in
   the cave, DK's head light). Handle words read from a uniform buffer are rebased with the bound

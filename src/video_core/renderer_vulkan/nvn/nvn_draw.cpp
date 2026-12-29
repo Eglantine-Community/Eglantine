@@ -502,16 +502,31 @@ bool DrawContext::Handle(const VC::RecordHeader* header) {
         if (fits(sizeof(VC::SetViewportSwizzlesPayload))) {
             using Swizzle = std::array<u8, 4>;
             constexpr Swizzle identity{0, 2, 4, 6};
+            constexpr Swizzle negative_y{0, 3, 4, 6};
             const auto* p = VC::RecordPayload<VC::SetViewportSwizzlesPayload>(header);
-            for (const Swizzle& swizzle :
-                 Array<VC::SetViewportSwizzlesPayload, Swizzle>(header, p, p->count)) {
-                if (swizzle != identity) {
-                    host->HostUnsupported(
-                        "SetViewportSwizzles",
-                        fmt::format("viewport swizzle {} {} {} {} is not applied", swizzle[0],
-                                    swizzle[1], swizzle[2], swizzle[3]));
-                    break;
+            const auto values =
+                Array<VC::SetViewportSwizzlesPayload, Swizzle>(header, p, p->count);
+            u32 negated = viewports_y_negated;
+            const Swizzle* unsupported = nullptr;
+            for (u32 i = 0;
+                 i < values.size() && p->first < MAX_VIEWPORTS && i < MAX_VIEWPORTS - p->first;
+                 ++i) {
+                const u32 bit = 1u << (p->first + i);
+                negated = values[i] == negative_y ? negated | bit : negated & ~bit;
+                if (values[i] != identity && values[i] != negative_y && !unsupported) {
+                    unsupported = &values[i];
                 }
+            }
+            if (unsupported) {
+                const Swizzle& swizzle = *unsupported;
+                host->HostUnsupported(
+                    "SetViewportSwizzles",
+                    fmt::format("viewport swizzle {} {} {} {} is not applied", swizzle[0],
+                                swizzle[1], swizzle[2], swizzle[3]));
+            }
+            if (negated != viewports_y_negated) {
+                viewports_y_negated = negated;
+                dynamic_dirty |= DIRTY_VIEWPORT;
             }
         }
         return true;
@@ -3550,8 +3565,9 @@ VkViewport DrawContext::HostViewport(u32 index) const {
         const VC::ViewportRect& r = viewports[index];
         rect = {r.x, r.y, (std::max)(r.width, 1.0f), (std::max)(r.height, 1.0f)};
     }
-    const ViewportRect placed =
-        ToVulkanViewport(rect, fixed.window_origin == 0, Debug::Get().flip_viewport);
+    const bool y_negated = (viewports_y_negated & (1u << index)) != 0;
+    const ViewportRect placed = ToVulkanViewport(rect, fixed.window_origin == 0,
+                                                 Debug::Get().flip_viewport != y_negated);
     const VkViewport viewport{
         .x = placed.x,
         .y = placed.y,

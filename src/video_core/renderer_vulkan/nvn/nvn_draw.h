@@ -911,6 +911,7 @@ private:
     std::array<VC::DepthRange, MAX_VIEWPORTS> depth_ranges{};
     std::array<f32, 2> viewport_jitter{};
     u32 viewports_set{};
+    u32 viewports_y_negated{};
     u32 scissors_set{};
     std::array<StageBindings, BIND_STAGES> stages{};
     struct CachedBuffer {
