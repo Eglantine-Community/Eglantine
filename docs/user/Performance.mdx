@@ -34,6 +34,9 @@ and NVN HLE games still share the entry-point lookup over the thunk region once 
 ScarletNX links direct calls within the same compilation batch and checks for invalidated code.
 Linked batches use a different cache key, so some code may compile again after the update.
 
+For the backend's current bottlenecks, profiling switches and development workflow, see the
+[ScarletNX CPU backend developer notes](../developer/scarletnx).
+
 ## Movie playback and storage timing
 
 Switch 2 movie playback accounts for pauses and how long the game holds decoded images.
