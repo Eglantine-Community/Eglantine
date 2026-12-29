@@ -633,6 +633,7 @@ public:
         auto* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
         if (ptr == MAP_FAILED) {
             LOG_CRITICAL(HW_Memory, "Failed to allocate fallback buffer with size {:#x}, {}", size, strerror(errno));
+            return nullptr;
         }
         return ptr;
     }
@@ -771,25 +772,24 @@ HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
         }
     } else {
         LOG_WARNING(HW_Memory, "Platform can support fastmem, but can't create it");
-        fallback_buffer = true;
-        backing_base = static_cast<u8*>(impl->Allocate(backing_size));
+        fallback_buffer.get_deleter().size = backing_size;
+        fallback_buffer.reset(static_cast<u8*>(impl->Allocate(backing_size)));
+        backing_base = fallback_buffer.get();
         virtual_base = nullptr;
         impl.reset();
     }
 #endif
 }
 
-HostMemory::~HostMemory() {
+void HostMemory::FallbackDeleter::operator()(u8* ptr) const noexcept {
 #ifdef _WIN32
-    if (fallback_buffer) {
-        VirtualFree(backing_base, backing_size, MEM_RELEASE);
-    }
+    VirtualFree(ptr, 0, MEM_RELEASE);
 #else
-    if (fallback_buffer) {
-        munmap(backing_base, backing_size);
-    }
+    munmap(ptr, size);
 #endif
 }
+
+HostMemory::~HostMemory() = default;
 
 HostMemory::HostMemory(HostMemory&&) noexcept = default;
 

@@ -45,6 +45,37 @@ TEST_CASE("HostMemory: Initialize and deinitialize", "[common]") {
     }
 }
 
+#ifdef _WIN32
+TEST_CASE("HostMemory: moved fallback releases the Windows reservation", "[common][host-memory]") {
+    constexpr size_t OversizedAddressSpace = size_t{1} << 60;
+    const auto state_of = [](const void* address) {
+        MEMORY_BASIC_INFORMATION info{};
+        REQUIRE(VirtualQuery(address, &info, sizeof(info)) == sizeof(info));
+        return info.State;
+    };
+    const void* old_address{};
+    {
+        HostMemory owner(1_MiB, OversizedAddressSpace);
+        REQUIRE(owner.VirtualBasePointer() == nullptr);
+        old_address = owner.BackingBasePointer();
+        REQUIRE(old_address != nullptr);
+        {
+            HostMemory source(2_MiB, OversizedAddressSpace);
+            REQUIRE(source.VirtualBasePointer() == nullptr);
+            REQUIRE(source.BackingBasePointer() != nullptr);
+            const void* const source_address = source.BackingBasePointer();
+            HostMemory transferred(std::move(source));
+            owner = std::move(transferred);
+            REQUIRE(owner.BackingBasePointer() == source_address);
+            REQUIRE(state_of(old_address) == MEM_FREE);
+            old_address = source_address;
+        }
+        REQUIRE(state_of(old_address) == MEM_COMMIT);
+    }
+    REQUIRE(state_of(old_address) == MEM_FREE);
+}
+#endif
+
 TEST_CASE("HostMemory: Simple map", "[common]") {
     HostMemory mem(BACKING_SIZE, VIRTUAL_SIZE);
     Tests::RequireFastmem(mem);
