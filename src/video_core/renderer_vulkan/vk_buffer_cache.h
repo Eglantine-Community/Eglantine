@@ -17,6 +17,7 @@
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/renderer_vulkan/vk_buffer_arena.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_host_import.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
@@ -123,6 +124,30 @@ public:
 
     void TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept;
 
+    [[nodiscard]] BufferArena& Arena() noexcept {
+        return arena;
+    }
+
+    [[nodiscard]] const BufferArena& Arena() const noexcept {
+        return arena;
+    }
+
+    [[nodiscard]] static bool Collecting() noexcept {
+        return BufferArena::Collecting();
+    }
+
+    [[nodiscard]] u64 UsageStamp() const noexcept {
+        return arena.Now();
+    }
+
+    [[nodiscard]] u64 WriteStamp() const noexcept {
+        return arena.Now();
+    }
+
+    void WaitForWrite(u64 stamp) {
+        arena.WaitForWrite(stamp);
+    }
+
     u32 SetVertexRepackLayout(const Tegra::Engines::Maxwell3D::Regs& regs, bool dynamic_input);
 
     [[nodiscard]] u32 VertexRepackBindings() const noexcept {
@@ -207,7 +232,7 @@ public:
     std::span<u8> BindMappedUniformBuffer([[maybe_unused]] size_t stage,
                                           [[maybe_unused]] u32 binding_index,
                                           u32 size) {
-        const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
+        const StagingBufferRef ref = UploadPool().Request(size, MemoryUsage::Upload);
         last_stream_uniform = StreamUniformRef{
             .buffer = ref.buffer,
             .device_address = ref.device_address,
@@ -341,6 +366,13 @@ private:
 
     VkFormat TexelBufferFormat(VideoCore::Surface::PixelFormat format) const;
 
+    [[nodiscard]] StagingBufferPool& UploadPool() noexcept {
+        return upload_pool ? *upload_pool : staging_pool;
+    }
+    [[nodiscard]] const StagingBufferPool& UploadPool() const noexcept {
+        return upload_pool ? *upload_pool : staging_pool;
+    }
+
     void ReserveNullBuffer();
     vk::Buffer CreateNullBuffer();
 
@@ -351,6 +383,8 @@ private:
     StagingBufferPool& staging_pool;
     HostImporter host_importer;
     GuestDescriptorQueue& guest_descriptor_queue;
+    BufferArena arena;
+    std::unique_ptr<StagingBufferPool> upload_pool;
 
     std::array<std::shared_ptr<QuadIndexBuffer>, 2> quad_array_index_buffers;
     std::array<std::shared_ptr<QuadIndexBuffer>, 2> quad_strip_index_buffers;
@@ -371,12 +405,6 @@ private:
 
     bool limit_dynamic_storage_buffers = false;
     u32 max_dynamic_storage_buffers = (std::numeric_limits<u32>::max)();
-
-    VkBuffer bound_index_buffer = VK_NULL_HANDLE;
-    VkDeviceSize bound_index_offset = 0;
-    VkIndexType bound_index_type = VK_INDEX_TYPE_UINT32;
-    u64 bound_index_epoch = 0;
-    bool bound_index_valid = false;
 };
 
 struct BufferCacheParams {

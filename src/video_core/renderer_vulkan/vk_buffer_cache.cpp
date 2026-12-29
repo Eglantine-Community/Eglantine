@@ -201,10 +201,11 @@ VkBufferView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFormat 
 class QuadIndexBuffer {
 public:
     QuadIndexBuffer(const Device& device_, MemoryAllocator& memory_allocator_,
-                    Scheduler& scheduler_, StagingBufferPool& staging_pool_, u32 vertex_step_,
-                    bool provoke_last_)
+                    Scheduler& scheduler_, StagingBufferPool& staging_pool_, BufferArena& arena_,
+                    u32 vertex_step_, bool provoke_last_)
         : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
-          staging_pool{staging_pool_}, vertex_step{vertex_step_}, provoke_last{provoke_last_} {}
+          staging_pool{staging_pool_}, arena{arena_}, vertex_step{vertex_step_},
+          provoke_last{provoke_last_} {}
 
     virtual ~QuadIndexBuffer() = default;
 
@@ -261,29 +262,8 @@ public:
         }
 
         if (!host_visible) {
-            scheduler.RequestOutsideRenderPassOperationContext();
-            scheduler.Record([src_buffer = staging.buffer, src_offset = staging.offset,
-                              dst_buffer = *buffer, size_bytes](vk::CommandBuffer cmdbuf) {
-                const VkBufferCopy copy{
-                    .srcOffset = src_offset,
-                    .dstOffset = 0,
-                    .size = size_bytes,
-                };
-                const VkBufferMemoryBarrier write_barrier{
-                    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-                    .pNext = nullptr,
-                    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                    .dstAccessMask = VK_ACCESS_INDEX_READ_BIT,
-                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                    .buffer = dst_buffer,
-                    .offset = 0,
-                    .size = size_bytes,
-                };
-                cmdbuf.CopyBuffer(src_buffer, dst_buffer, copy);
-                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                       VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, write_barrier);
-            });
+            arena.OutsideRenderPass();
+            arena.IndexTable(staging.buffer, staging.offset, *buffer, size_bytes);
         } else {
             buffer.Flush();
         }
@@ -295,9 +275,7 @@ public:
             static_cast<size_t>(first % vertex_step) * GetQuadsNum(num_indices);
         const size_t offset =
             (sub_first_offset + first / vertex_step) * 6ULL * BytesPerIndex(index_type);
-        scheduler.Record([buffer_ = *buffer, index_type_, offset](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindIndexBuffer(buffer_, offset, index_type_);
-        });
+        arena.BindIndex(*buffer, offset, index_type_, false);
     }
 
 protected:
@@ -309,6 +287,7 @@ protected:
     MemoryAllocator& memory_allocator;
     Scheduler& scheduler;
     StagingBufferPool& staging_pool;
+    BufferArena& arena;
     const u32 vertex_step;
     const bool provoke_last;
 
@@ -322,8 +301,10 @@ protected:
 class QuadArrayIndexBuffer : public QuadIndexBuffer {
 public:
     QuadArrayIndexBuffer(const Device& device_, MemoryAllocator& memory_allocator_,
-                         Scheduler& scheduler_, StagingBufferPool& staging_pool_, bool provoke_last_)
-        : QuadIndexBuffer(device_, memory_allocator_, scheduler_, staging_pool_, 4, provoke_last_) {}
+                         Scheduler& scheduler_, StagingBufferPool& staging_pool_,
+                         BufferArena& arena_, bool provoke_last_)
+        : QuadIndexBuffer(device_, memory_allocator_, scheduler_, staging_pool_, arena_, 4,
+                          provoke_last_) {}
 
     ~QuadArrayIndexBuffer() = default;
 
@@ -363,8 +344,10 @@ private:
 class QuadStripIndexBuffer : public QuadIndexBuffer {
 public:
     QuadStripIndexBuffer(const Device& device_, MemoryAllocator& memory_allocator_,
-                         Scheduler& scheduler_, StagingBufferPool& staging_pool_, bool provoke_last_)
-        : QuadIndexBuffer(device_, memory_allocator_, scheduler_, staging_pool_, 2, provoke_last_) {}
+                         Scheduler& scheduler_, StagingBufferPool& staging_pool_,
+                         BufferArena& arena_, bool provoke_last_)
+        : QuadIndexBuffer(device_, memory_allocator_, scheduler_, staging_pool_, arena_, 2,
+                          provoke_last_) {}
 
     ~QuadStripIndexBuffer() = default;
 
@@ -409,7 +392,7 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
     : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
       master_semaphore{scheduler_.GetMasterSemaphore()}, staging_pool{staging_pool_},
       host_importer{device_, scheduler_.GetMasterSemaphore().HostImportWarmup()},
-      guest_descriptor_queue{guest_descriptor_queue_},
+      guest_descriptor_queue{guest_descriptor_queue_}, arena{device_, scheduler_},
       quad_index_pass(device, scheduler, descriptor_pool, staging_pool,
                       compute_pass_descriptor_queue),
       multi_range_buffers(device_) {
@@ -435,11 +418,15 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
         uint8_pass = std::make_unique<Uint8Pass>(device, scheduler, descriptor_pool, staging_pool,
                                                  compute_pass_descriptor_queue);
     }
+    if (scheduler.BufferArenaEnabled()) {
+        upload_pool = std::make_unique<StagingBufferPool>(device, memory_allocator_, scheduler,
+                                                          arena.Clock(), 2);
+    }
     for (const bool provoke_last : {false, true}) {
         quad_array_index_buffers[provoke_last] = std::make_shared<QuadArrayIndexBuffer>(
-            device, memory_allocator_, scheduler, staging_pool, provoke_last);
+            device, memory_allocator_, scheduler, staging_pool, arena, provoke_last);
         quad_strip_index_buffers[provoke_last] = std::make_shared<QuadStripIndexBuffer>(
-            device, memory_allocator_, scheduler, staging_pool, provoke_last);
+            device, memory_allocator_, scheduler, staging_pool, arena, provoke_last);
     }
 }
 
@@ -456,7 +443,7 @@ u32 BufferCacheRuntime::SetVertexRepackLayout(const Tegra::Engines::Maxwell3D::R
 }
 
 StagingBufferRef BufferCacheRuntime::UploadStagingBuffer(size_t size) {
-    return staging_pool.Request(size, MemoryUsage::Upload);
+    return UploadPool().Request(size, MemoryUsage::Upload);
 }
 
 StagingBufferRef BufferCacheRuntime::DownloadStagingBuffer(size_t size, bool deferred) {
@@ -497,6 +484,10 @@ u64 BufferCacheRuntime::GetMaxStorageBufferRange() const {
 
 void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {
     multi_range_buffers.TickFrame(scheduler);
+    arena.TickFrame();
+    if (upload_pool) {
+        upload_pool->TickFrame();
+    }
     for (auto it = slot_buffers.begin(); it != slot_buffers.end(); it++) {
         if (scheduler.IsFree(it->LastUsageTick())) {
             it->ResetUsageTracking();
@@ -561,6 +552,7 @@ void BufferCacheRuntime::WaitSubmittedTick(u64 tick) {
 }
 
 void BufferCacheRuntime::Finish() {
+    const BufferArena::ImmediateScope immediate{arena};
     scheduler.Finish();
 }
 
@@ -599,34 +591,19 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
 void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
                                     std::span<const VideoCommon::BufferCopy> copies, bool barrier,
                                     bool can_reorder_upload) {
-    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::BufferCopy);
     if (dst_buffer == VK_NULL_HANDLE || src_buffer == VK_NULL_HANDLE) {
         return;
     }
-    static constexpr VkMemoryBarrier READ_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-    };
-    static constexpr VkMemoryBarrier WRITE_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-    };
-
     boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
     std::ranges::transform(copies, vk_copies.begin(), MakeBufferCopy);
-    if (src_buffer == staging_pool.StreamBuf() && can_reorder_upload) {
-        scheduler.RecordWithUploadBuffer([src_buffer, dst_buffer, vk_copies](
-                                             vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
-            upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
-        });
+    const std::span<const VkBufferCopy> span{vk_copies.data(), vk_copies.size()};
+    const bool stream = src_buffer == UploadPool().StreamBuf();
+    if (stream && can_reorder_upload) {
+        arena.Copy(src_buffer, dst_buffer, span, BufferArena::CopyMode::UploadBuffer, false);
         return;
     }
-    if (std::exchange(hoist_next_upload, false) && src_buffer == staging_pool.StreamBuf() &&
-        scheduler.CanHoistUpload()) {
+    if (std::exchange(hoist_next_upload, false) && stream && scheduler.CanHoistUpload()) {
+        const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::BufferCopy);
         scheduler.RecordBeforeRenderPass(
             Scheduler::PrePassStage::Upload,
             [src_buffer, dst_buffer, vk_copies](vk::CommandBuffer cmdbuf) {
@@ -634,30 +611,16 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
             });
         return;
     }
-
-    scheduler.RequestOutsideRenderPassOperationContext();
-    if (barrier && !vk_copies.empty() &&
-        (src_buffer == staging_pool.StreamBuf() ||
-         VideoCommon::Nx2GpuSide::On(VideoCommon::Nx2GpuSide::Opt::CopyBatch))) {
-        scheduler.RecordUpload(src_buffer, dst_buffer,
-                               std::span<const VkBufferCopy>{vk_copies.data(), vk_copies.size()});
-        return;
-    }
-    scheduler.Record([src_buffer, dst_buffer, vk_copies, barrier](vk::CommandBuffer cmdbuf) {
-        if (barrier) {
-            cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
-                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
-        }
-        cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
-        if (barrier) {
-            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                   vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, 0, WRITE_BARRIER);
-        }
-    });
+    arena.OutsideRenderPass();
+    const bool batched =
+        barrier && !vk_copies.empty() &&
+        (stream || VideoCommon::Nx2GpuSide::On(VideoCommon::Nx2GpuSide::Opt::CopyBatch));
+    arena.Copy(src_buffer, dst_buffer, span,
+               batched ? BufferArena::CopyMode::Batched : BufferArena::CopyMode::Plain, barrier);
 }
 
 bool BufferCacheRuntime::CanBatchListPageCopies() const noexcept {
-    return VideoCommon::GpuSplit::OnBackThread();
+    return VideoCommon::GpuSplit::OnBackThread() && !scheduler.BufferArenaEnabled();
 }
 
 u64 BufferCacheRuntime::CopyListPageBatch(
@@ -679,60 +642,21 @@ u64 BufferCacheRuntime::CopyListPageBatch(
 }
 
 void BufferCacheRuntime::PreCopyBarrier() {
-    static constexpr VkMemoryBarrier READ_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-    };
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([](vk::CommandBuffer cmdbuf) {
-        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               0, READ_BARRIER);
-    });
+    arena.OutsideRenderPass();
+    arena.CopyBarrier(BufferArena::Barrier::PreCopy);
 }
 
 void BufferCacheRuntime::PostCopyBarrier() {
-    static constexpr VkMemoryBarrier WRITE_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask =
-            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_READ_BIT,
-    };
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([](vk::CommandBuffer cmdbuf) {
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER_HOST, 0, WRITE_BARRIER);
-    });
+    arena.OutsideRenderPass();
+    arena.CopyBarrier(BufferArena::Barrier::PostCopy);
 }
 
 void BufferCacheRuntime::ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t size, u32 value) {
-    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::BufferCopy);
     if (dest_buffer == VK_NULL_HANDLE) {
         return;
     }
-    static constexpr VkMemoryBarrier READ_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-    };
-    static constexpr VkMemoryBarrier WRITE_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-    };
-
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([dest_buffer, offset, size, value](vk::CommandBuffer cmdbuf) {
-        cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               0, READ_BARRIER);
-        cmdbuf.FillBuffer(dest_buffer, offset, size, value);
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
-                               0, WRITE_BARRIER);
-    });
+    arena.OutsideRenderPass();
+    arena.Clear(dest_buffer, offset, size, value);
 }
 
 bool BufferCacheRuntime::BindMultiRangeStorageBuffer(u64 key, bool is_written) {
@@ -774,12 +698,14 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
     VkBuffer vk_buffer = buffer;
     if (topology == PrimitiveTopology::Quads || topology == PrimitiveTopology::QuadStrip) {
         vk_index_type = VK_INDEX_TYPE_UINT32;
+        const BufferArena::ImmediateScope immediate{arena};
         std::tie(vk_buffer, vk_offset) =
             quad_index_pass.Assemble(index_format, num_indices, first_index, buffer, offset,
                                      topology == PrimitiveTopology::QuadStrip, provoke_last);
     } else if (vk_index_type == VK_INDEX_TYPE_UINT8_EXT && !device.IsExtIndexTypeUint8Supported()) {
         vk_index_type = VK_INDEX_TYPE_UINT16;
         if (uint8_pass) {
+            const BufferArena::ImmediateScope immediate{arena};
             std::tie(vk_buffer, vk_offset) = uint8_pass->Assemble(num_indices, buffer, offset);
         } else if (device.GetDriverID() == VK_DRIVER_ID_QUALCOMM_PROPRIETARY) {
             ReserveNullBuffer();
@@ -791,32 +717,15 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
         ReserveNullBuffer();
         vk_buffer = *null_buffer;
     }
-    if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::IndexRebind) && !VideoCommon::Nx2Perf::Verify()) {
-        const u64 epoch = scheduler.RecordingEpoch();
-        if (bound_index_valid && vk_buffer == bound_index_buffer &&
-            vk_offset == bound_index_offset && vk_index_type == bound_index_type &&
-            epoch == bound_index_epoch) {
-            return;
-        }
-        bound_index_valid = true;
-        bound_index_buffer = vk_buffer;
-        bound_index_offset = vk_offset;
-        bound_index_type = vk_index_type;
-        bound_index_epoch = epoch;
-    }
-    scheduler.RecordState([vk_buffer, vk_offset, vk_index_type](vk::CommandBuffer cmdbuf) {
-        cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
-    });
+    arena.BindIndex(vk_buffer, vk_offset, vk_index_type,
+                    VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::IndexRebind));
 }
 
 void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count,
                                            bool provoke_last) {
-    bound_index_valid = false;
     if (count < 4) {
         ReserveNullBuffer();
-        scheduler.RecordState([this](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindIndexBuffer(*null_buffer, 0, VK_INDEX_TYPE_UINT32);
-        });
+        arena.BindIndex(*null_buffer, 0, VK_INDEX_TYPE_UINT32, false);
         return;
     }
 
@@ -828,10 +737,7 @@ void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 fir
 }
 
 void BufferCacheRuntime::BindGeneratedIndexBuffer(const StagingBufferRef& indices) {
-    bound_index_valid = false;
-    scheduler.RecordState([buffer = indices.buffer, offset = indices.offset](vk::CommandBuffer cb) {
-        cb.BindIndexBuffer(buffer, offset, VK_INDEX_TYPE_UINT32);
-    });
+    arena.BindIndex(indices.buffer, indices.offset, VK_INDEX_TYPE_UINT32, false);
 }
 
 void BufferCacheRuntime::BindVertexBuffer(u32 index, VkBuffer buffer, u32 offset, u32 size, u32 stride) {
@@ -839,6 +745,7 @@ void BufferCacheRuntime::BindVertexBuffer(u32 index, VkBuffer buffer, u32 offset
         return;
     }
     if (buffer != VK_NULL_HANDLE && size != 0 && IsVertexRepacked(index)) {
+        const BufferArena::ImmediateScope immediate{arena};
         const auto repacked =
             vertex_repack_pass->Assemble(buffer, offset, size, u64{offset} + size);
         if (!repacked) {
@@ -850,22 +757,15 @@ void BufferCacheRuntime::BindVertexBuffer(u32 index, VkBuffer buffer, u32 offset
         stride = 72;
     }
     if (device.IsExtExtendedDynamicStateSupported()) {
-        scheduler.RecordState([index, buffer, offset, size, stride](vk::CommandBuffer cmdbuf) {
-            const VkDeviceSize vk_offset = buffer != VK_NULL_HANDLE ? offset : 0;
-            const VkDeviceSize vk_size = buffer != VK_NULL_HANDLE ? size : VK_WHOLE_SIZE;
-            const VkDeviceSize vk_stride = stride;
-            cmdbuf.BindVertexBuffers2EXT(index, 1, &buffer, &vk_offset, &vk_size, &vk_stride);
-        });
-    } else {
-        if (!device.HasNullDescriptor() && buffer == VK_NULL_HANDLE) {
-            ReserveNullBuffer();
-            buffer = *null_buffer;
-            offset = 0;
-        }
-        scheduler.RecordState([index, buffer, offset](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindVertexBuffer(index, buffer, offset);
-        });
+        arena.BindVertex(index, buffer, offset, size, stride, true);
+        return;
     }
+    if (!device.HasNullDescriptor() && buffer == VK_NULL_HANDLE) {
+        ReserveNullBuffer();
+        buffer = *null_buffer;
+        offset = 0;
+    }
+    arena.BindVertex(index, buffer, offset, 0, 0, false);
 }
 
 void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bindings) {
@@ -884,6 +784,7 @@ void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bi
         const u32 binding = bindings.min_index + i;
         if (handle != VK_NULL_HANDLE && IsVertexRepacked(binding) && bindings.strides[i] == 69 &&
             bindings.sizes[i] > 0) {
+            const BufferArena::ImmediateScope immediate{arena};
             const auto repacked = vertex_repack_pass->Assemble(
                 handle, static_cast<u32>(bindings.offsets[i]), static_cast<u32>(bindings.sizes[i]),
                 bindings.buffers[i]->SizeBytes());
@@ -908,32 +809,12 @@ void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bi
     if (binding_count == 0) {
         return;
     }
-    static constexpr bool small_command = true;
-    if (small_command && binding_count == 1) {
-        const VkBuffer handle = buffer_handles.front();
-        const VkDeviceSize offset = bindings.offsets.front();
-        if (device.IsExtExtendedDynamicStateSupported()) {
-            const VkDeviceSize size = bindings.sizes.front();
-            const VkDeviceSize stride = bindings.strides.front();
-            scheduler.RecordState([min_binding, handle, offset, size, stride](vk::CommandBuffer cmdbuf) {
-                cmdbuf.BindVertexBuffers2EXT(min_binding, 1, &handle, &offset, &size, &stride);
-            });
-        } else {
-            scheduler.RecordState([min_binding, handle, offset](vk::CommandBuffer cmdbuf) {
-                cmdbuf.BindVertexBuffers(min_binding, 1, &handle, &offset);
-            });
-        }
-        return;
-    }
-    if (device.IsExtExtendedDynamicStateSupported()) {
-        scheduler.RecordState([bindings_ = std::move(bindings), buffer_handles_ = std::move(buffer_handles), binding_count](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindVertexBuffers2EXT(bindings_.min_index, binding_count, buffer_handles_.data(), bindings_.offsets.data(), bindings_.sizes.data(), bindings_.strides.data());
-        });
-    } else {
-        scheduler.RecordState([bindings_ = std::move(bindings), buffer_handles_ = std::move(buffer_handles), binding_count](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindVertexBuffers(bindings_.min_index, binding_count, buffer_handles_.data(), bindings_.offsets.data());
-        });
-    }
+    const std::span<const VkBuffer> handles{buffer_handles.data(), binding_count};
+    const std::span<const u64> offsets{bindings.offsets.data(), binding_count};
+    const std::span<const u64> sizes{bindings.sizes.data(), binding_count};
+    const std::span<const u64> strides{bindings.strides.data(), binding_count};
+    arena.BindVertices(min_binding, handles, offsets, sizes, strides,
+                       device.IsExtExtendedDynamicStateSupported());
 }
 
 void BufferCacheRuntime::BindTransformFeedbackBuffer(u32 index, VkBuffer buffer, u32 offset,
@@ -947,11 +828,9 @@ void BufferCacheRuntime::BindTransformFeedbackBuffer(u32 index, VkBuffer buffer,
         offset = 0;
         size = 0;
     }
-    scheduler.RecordState([index, buffer, offset, size](vk::CommandBuffer cmdbuf) {
-        const VkDeviceSize vk_offset = offset;
-        const VkDeviceSize vk_size = size;
-        cmdbuf.BindTransformFeedbackBuffersEXT(index, 1, &buffer, &vk_offset, &vk_size);
-    });
+    const u64 vk_offset = offset;
+    const u64 vk_size = size;
+    arena.BindTransformFeedback(index, {&buffer, 1}, {&vk_offset, 1}, {&vk_size, 1});
 }
 
 void BufferCacheRuntime::BindTransformFeedbackBuffers(VideoCommon::HostBindings<Buffer>& bindings) {
@@ -969,9 +848,7 @@ void BufferCacheRuntime::BindTransformFeedbackBuffers(VideoCommon::HostBindings<
         }
         buffer_handles[i] = handle;
     }
-    scheduler.RecordState([bindings_ = std::move(bindings), buffer_handles_ = std::move(buffer_handles)](vk::CommandBuffer cmdbuf) {
-        cmdbuf.BindTransformFeedbackBuffersEXT(0, u32(buffer_handles_.size()), buffer_handles_.data(), bindings_.offsets.data(), bindings_.sizes.data());
-    });
+    arena.BindTransformFeedback(0, buffer_handles, bindings.offsets, bindings.sizes);
 }
 
 void BufferCacheRuntime::ReserveNullBuffer() {

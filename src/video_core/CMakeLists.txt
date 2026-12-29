@@ -32,6 +32,7 @@ add_library(video_core STATIC
     buffer_cache/buffer_cache_base.h
     buffer_cache/buffer_cache.cpp
     buffer_cache/buffer_cache.h
+    buffer_cache/command_arena.h
     buffer_cache/download_coalesce.h
     buffer_cache/memory_tracker_base.h
     buffer_cache/usage_tracker.h
@@ -405,6 +406,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_bindless_table.h
     renderer_vulkan/vk_blit_screen.cpp
     renderer_vulkan/vk_blit_screen.h
+    renderer_vulkan/vk_buffer_arena.cpp
+    renderer_vulkan/vk_buffer_arena.h
     renderer_vulkan/vk_buffer_cache_base.cpp
     renderer_vulkan/vk_buffer_cache.cpp
     renderer_vulkan/vk_buffer_cache.h
@@ -478,6 +481,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_texture_cache.h
     renderer_vulkan/vk_texture_cache_base.cpp
     renderer_vulkan/vk_turbo_mode.cpp
+    renderer_vulkan/vertex_bind_tracker.h
     renderer_vulkan/vk_turbo_mode.h
     renderer_vulkan/vk_update_descriptor.cpp
     renderer_vulkan/vk_update_descriptor.h

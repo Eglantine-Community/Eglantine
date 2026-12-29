@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/buffer_cache/command_arena.h"
 
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -34,7 +35,9 @@ public:
     static constexpr size_t NUM_SYNCS = 16;
 
     explicit StagingBufferPool(const Device& device, MemoryAllocator& memory_allocator,
-                               Scheduler& scheduler);
+                               Scheduler& scheduler,
+                               const VideoCommon::ArenaClock* clock = nullptr,
+                               u32 stream_divisor = 1);
     ~StagingBufferPool();
 
     StagingBufferRef Request(size_t size, MemoryUsage usage, bool deferred = false);
@@ -95,6 +98,9 @@ private:
 
     StagingBufferRef GetStagingBuffer(size_t size, MemoryUsage usage, bool deferred = false);
 
+    [[nodiscard]] u64 Now() const noexcept;
+    [[nodiscard]] bool IsFree(u64 tick) const noexcept;
+
     std::optional<StagingBufferRef> TryGetReservedBuffer(size_t size, MemoryUsage usage,
                                                          bool deferred);
 
@@ -112,6 +118,7 @@ private:
     const Device& device;
     MemoryAllocator& memory_allocator;
     Scheduler& scheduler;
+    const VideoCommon::ArenaClock* clock;
 
     vk::Buffer stream_buffer;
     VkDeviceAddress stream_buffer_address{};

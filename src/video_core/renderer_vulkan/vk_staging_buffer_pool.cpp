@@ -72,12 +72,25 @@ size_t GetStreamBufferSize(const Device& device) {
 }
 
 StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& memory_allocator_,
-                                     Scheduler& scheduler_)
-    : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
-      stream_buffer_size{GetStreamBufferSize(device)}, region_size{stream_buffer_size /
-                                                                   StagingBufferPool::NUM_SYNCS} {}
+                                     Scheduler& scheduler_,
+                                     const VideoCommon::ArenaClock* clock_, u32 stream_divisor)
+    : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_}, clock{clock_},
+      stream_buffer_size{Common::AlignDown(GetStreamBufferSize(device) / stream_divisor,
+                                           MAX_ALIGNMENT)},
+      region_size{stream_buffer_size / StagingBufferPool::NUM_SYNCS} {}
 
 StagingBufferPool::~StagingBufferPool() = default;
+
+u64 StagingBufferPool::Now() const noexcept {
+    return clock ? clock->Now() : scheduler.CurrentTick();
+}
+
+bool StagingBufferPool::IsFree(u64 tick) const noexcept {
+    if (!clock) {
+        return scheduler.IsFree(tick);
+    }
+    return clock->IsFree(tick, [this](u64 real) { return scheduler.IsFree(real); });
+}
 
 void StagingBufferPool::EnsureStreamBuffer() {
     if (stream_buffer) {
@@ -128,7 +141,7 @@ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) {
                                });
     ASSERT(it != entries.end() && it->index == ref.index);
     ASSERT(it->deferred);
-    it->tick = scheduler.CurrentTick();
+    it->tick = Now();
     it->deferred = false;
     level.free_ticks[std::distance(entries.begin(), it)] = it->tick;
 }
@@ -142,6 +155,15 @@ void StagingBufferPool::TickFrame() {
 }
 
 void StagingBufferPool::RefreshActiveRegions() {
+    if (clock) {
+        active_regions = 0;
+        for (size_t i = 0; i < NUM_SYNCS; ++i) {
+            if (sync_ticks[i] != 0 && !IsFree(sync_ticks[i])) {
+                active_regions |= 1u << i;
+            }
+        }
+        return;
+    }
     const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
     if (gpu_tick == cached_gpu_tick) {
         return;
@@ -156,6 +178,13 @@ void StagingBufferPool::RefreshActiveRegions() {
 }
 
 void StagingBufferPool::MarkRegions(size_t region_begin, size_t region_end, u64 tick) {
+    if (clock) {
+        for (size_t i = region_begin; i < region_end; ++i) {
+            sync_ticks[i] = tick;
+        }
+        RefreshActiveRegions();
+        return;
+    }
     const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
     if (gpu_tick != cached_gpu_tick) {
         cached_gpu_tick = gpu_tick;
@@ -183,7 +212,7 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
                          (std::min)(Region(iterator + size) + 1, NUM_SYNCS))) {
         return GetStagingBuffer(size, MemoryUsage::Upload);
     }
-    const u64 current_tick = scheduler.CurrentTick();
+    const u64 current_tick = Now();
     MarkRegions(Region(used_iterator), Region(iterator), current_tick);
     used_iterator = iterator;
     free_iterator = (std::max)(free_iterator, iterator + size);
@@ -231,7 +260,9 @@ std::optional<StagingBufferRef> StagingBufferPool::TryGetReservedBuffer(size_t s
     StagingBuffers& cache_level = GetCache(usage)[Common::Log2Ceil(size)];
 
     const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
-    const auto is_free = [gpu_tick](u64 tick) { return tick <= gpu_tick; };
+    const auto is_free = [this, gpu_tick](u64 tick) {
+        return clock ? IsFree(tick) : tick <= gpu_tick;
+    };
     auto& ticks = cache_level.free_ticks;
     const auto hint_it = ticks.begin() + cache_level.iterate_index;
     auto tick_it = std::find_if(hint_it, ticks.end(), is_free);
@@ -244,7 +275,7 @@ std::optional<StagingBufferRef> StagingBufferPool::TryGetReservedBuffer(size_t s
     const size_t position = static_cast<size_t>(std::distance(ticks.begin(), tick_it));
     StagingBuffer& entry = cache_level.entries[position];
     cache_level.iterate_index = position + 1;
-    entry.tick = deferred ? (std::numeric_limits<u64>::max)() : scheduler.CurrentTick();
+    entry.tick = deferred ? (std::numeric_limits<u64>::max)() : Now();
     ASSERT(!entry.deferred);
     entry.deferred = deferred;
     *tick_it = entry.tick;
@@ -290,7 +321,7 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
         .usage = usage,
         .log2_level = log2_size,
         .index = unique_ids++,
-        .tick = deferred ? (std::numeric_limits<u64>::max)() : scheduler.CurrentTick(),
+        .tick = deferred ? (std::numeric_limits<u64>::max)() : Now(),
         .deferred = deferred,
     });
     level.free_ticks.push_back(entry.tick);
@@ -322,7 +353,7 @@ void StagingBufferPool::ReleaseLevel(StagingBuffersCache& cache, size_t log2) {
     const size_t old_size = entries.size();
 
     const auto is_deletable = [this](const StagingBuffer& entry) {
-        return scheduler.IsFree(entry.tick);
+        return IsFree(entry.tick);
     };
     const size_t begin_offset = (std::min)(staging.delete_index, old_size);
     const size_t end_offset = (std::min)(begin_offset + deletions_per_tick, old_size);
