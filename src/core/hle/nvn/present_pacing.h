@@ -42,6 +42,10 @@ struct PresentPaceInputs {
     bool use_speed_limit{true};
     u32 speed_limit_percent{100};
     bool video_framerate{};
+    u32 vsync_hz{ConsoleDisplayHz};
+    u32 fps_limit{};
+    bool frame_rate_unlocked{};
+    bool release_paced{};
 };
 
 enum class PaceMode {
@@ -67,7 +71,8 @@ struct PacePlan {
     }
     const s64 percent = in.video_framerate ? 100 : in.speed_limit_percent;
     const s64 swap = std::clamp<s64>(in.present_interval, 1, 4);
-    s64 ns = 100'000'000'000LL * swap / in.display_hz / percent;
+    const bool timer_paced = !in.video_framerate && in.vsync_hz != ConsoleDisplayHz;
+    s64 ns = timer_paced ? 0 : 100'000'000'000LL * swap / in.display_hz / percent;
     if (in.frame_rate_cap != 0) {
         ns = std::max<s64>(ns, 100'000'000'000LL / in.frame_rate_cap / percent);
     }
@@ -80,6 +85,37 @@ struct PacePlan {
         return period_ns;
     }
     return period_ns * 100 / in.speed_limit_percent;
+}
+
+[[nodiscard]] constexpr u64 PacedIntervalNs(u64 interval_ns, u32 fps_limit) noexcept {
+    if (fps_limit == 0) {
+        return interval_ns;
+    }
+    return std::max(interval_ns, static_cast<u64>(1'000'000'000ULL / fps_limit));
+}
+
+[[nodiscard]] constexpr u32 UnpacedFpsCap(bool frame_rate_unlocked, bool paced,
+                                          u32 fps_limit) noexcept {
+    return frame_rate_unlocked && !paced && fps_limit == 0 ? 240 : 0;
+}
+
+[[nodiscard]] inline u64 DisplaySlotPeriodNs(const PresentPaceInputs& in) noexcept {
+    using std::chrono::nanoseconds;
+    if (!in.video_framerate) {
+        if (in.vsync_hz != ConsoleDisplayHz) {
+            const nanoseconds hold{in.release_paced && in.vsync_hz != 0
+                                       ? 1'000'000'000LL / in.vsync_hz
+                                       : 0};
+            return PacedIntervalNs(static_cast<u64>(hold.count()), in.fps_limit);
+        }
+        if ((!in.use_speed_limit || in.speed_limit_percent == 0) && in.fps_limit == 0) {
+            const u32 cap = UnpacedFpsCap(in.frame_rate_unlocked, false, 0);
+            return PacedIntervalNs(0, cap);
+        }
+    }
+    const u64 period = DisplayPeriodNs(in.display_hz) *
+                       static_cast<u64>(std::max(in.present_interval, 0));
+    return PacedIntervalNs(ScaledDisplayPeriodNs(period, in), in.fps_limit);
 }
 
 inline constexpr u64 SlotOnDisplay = ~u64{0};

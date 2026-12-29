@@ -822,10 +822,7 @@ void nvnQueuePresentTexture(Call& c) {
             state.acquired_mask &= ~(1u << slot);
             ++state.presents;
             const u64 now = HostNanoseconds(c);
-            const u64 period = ScaledDisplayPeriodNs(
-                DisplayPeriodNs(pace.display_hz) *
-                    static_cast<u64>(std::max(pace.present_interval, 0)),
-                pace);
+            const u64 period = DisplaySlotPeriodNs(pace);
             const u64 display = state.last_display_ns == 0 ? now : std::max(state.last_display_ns + period, now);
             if (state.displayed_slot >= 0 && state.displayed_slot != slot &&
                 state.displayed_slot < 4) {
