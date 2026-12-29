@@ -481,7 +481,8 @@ struct PipelineCache::Impl {
         return library_cache != nullptr;
     }
     [[nodiscard]] bool LinkPreload() const noexcept {
-        return GplEnabled() && !has_driver_blob && options.gpl_optimize_after_presents != 0;
+        return GplEnabled() && ShouldLinkPreload(device.GetDriverID(), has_driver_blob,
+                                                options.gpl_optimize_after_presents);
     }
     std::shared_ptr<ShaderSet> SavedShaderSet(
         const TranslationKey& key, const std::array<StageArtifact, GRAPHICS_STAGE_COUNT>& artifacts);
@@ -915,9 +916,7 @@ struct PipelineCache::Impl {
     std::atomic<bool> library_paused{};
     size_t library_share{};
     std::unique_ptr<Common::ThreadWorker> library_workers;
-    size_t warm_worker_limit{};
-    size_t light_warm_worker_limit{};
-    size_t loading_warm_worker_limit{};
+    ProgramWarmup::WorkerLimits warm_limits{};
     std::unique_ptr<Common::ThreadWorker> prepare_workers;
 
     std::jthread loader;

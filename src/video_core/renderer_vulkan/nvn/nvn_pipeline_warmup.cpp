@@ -215,20 +215,26 @@ bool PipelineCache::Impl::DrawPipelinesMissing() const {
 
 bool PipelineCache::Impl::WarmupMustYield() const {
     return stopping.load() || DrawPipelinesMissing() ||
-           live_recipe_compiles.load() >= warm_worker_limit;
+           live_recipe_compiles.load() >= warm_limits.play;
 }
 
 size_t PipelineCache::Impl::WarmWorkerLimit() const {
-    if (!Common::Loading::Active()) {
-        if (Common::Loading::LightFrames()) {
-            return light_warm_worker_limit;
+    const bool loading = Common::Loading::Active();
+    const bool light = !loading && Common::Loading::LightFrames();
+    const size_t limit = warm_limits.ForFrame(loading, light,
+                                              stat_loaded.load() != 0 && stat_compiled.load() == 0);
+    if (limit == 0) {
+        return 0;
+    }
+    if (!loading) {
+        if (light) {
+            return limit;
         }
         const bool large = library_running != 0 || LargeLibraryProgramWaits();
-        return warm_worker_limit -
-               LiveLibraryWorkerShare(warm_worker_limit, large);
+        return limit - LiveLibraryWorkerShare(limit, large);
     }
     const bool shared = library_running != 0 || LibraryWorkReady();
-    return loading_warm_worker_limit - (shared ? library_share : 0);
+    return limit - (shared ? library_share : 0);
 }
 
 bool PipelineCache::Impl::MayWarmPrograms() const {
@@ -450,12 +456,12 @@ void PipelineCache::Impl::StartLibraryPrograms() {
     if (!options.library_programs || !options.prefetch_graphics) {
         return;
     }
-    library_share = LibraryWorkerShare(loading_warm_worker_limit);
+    library_share = LibraryWorkerShare(warm_limits.loading);
     LOG_INFO(Render_Vulkan,
              "[nvn] compute programs of the game's shader libraries are compiled early; {} of {} "
              "workers are kept for them while loading",
-             library_share, loading_warm_worker_limit);
-    library_workers.reset(new Common::ThreadWorker(loading_warm_worker_limit, "NvnLibraryWarm", {},
+             library_share, warm_limits.loading);
+    library_workers.reset(new Common::ThreadWorker(warm_limits.loading, "NvnLibraryWarm", {},
                                                    Common::ThreadPlacement::Background));
     library_workers->QueueWork([this] { ReadLibraryPrograms(); });
 }
@@ -472,7 +478,7 @@ void PipelineCache::Impl::ReadLibraryPrograms() {
     if (library_queue.empty()) {
         return;
     }
-    for (size_t index = 0; index < loading_warm_worker_limit; ++index) {
+    for (size_t index = 0; index < warm_limits.loading; ++index) {
         library_workers->QueueWork([this, index] { CompileLibraryPrograms(index); });
     }
 }
@@ -492,20 +498,20 @@ bool PipelineCache::Impl::LibraryWorkReady() const {
 }
 
 bool PipelineCache::Impl::MayCompileLibraryProgram(size_t index) const {
-    if (warmups_paused || DrawPipelinesMissing() || !LibraryWorkReady() || !MayWarmPrograms()) {
+    if (warmups_paused || DrawPipelinesMissing() || !LibraryWorkReady() || !MayWarmPrograms() ||
+        WarmWorkerLimit() == 0) {
         return false;
     }
     const size_t running = library_running + warming_programs + prompt_running;
     if (Common::Loading::Active()) {
         return !WarmupMustYield() &&
-               (library_running < library_share || running < loading_warm_worker_limit);
+               (library_running < library_share || running < warm_limits.loading);
     }
     if (index != 0) {
         return false;
     }
-    const size_t share = LiveLibraryWorkerShare(warm_worker_limit,
-                                                LargeLibraryProgramWaits());
-    if (library_running < share && running < warm_worker_limit && !WarmupMustYield()) {
+    const size_t share = LiveLibraryWorkerShare(warm_limits.play, LargeLibraryProgramWaits());
+    if (library_running < share && running < warm_limits.play && !WarmupMustYield()) {
         return true;
     }
     return live_recipe_compiles.load() == 0 && running == 0;
