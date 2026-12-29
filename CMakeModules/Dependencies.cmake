@@ -198,7 +198,7 @@ if (ENABLE_QT)
         list(APPEND CMAKE_PREFIX_PATH "${Qt6_DIR}")
     endif()
 
-    find_package(Qt6 REQUIRED COMPONENTS Core)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Core)
 
     if (NOT DEFINED QT_TARGET_PATH)
         get_target_property(qtcore_path Qt6::Core LOCATION_Release)
@@ -242,7 +242,7 @@ if (ENABLE_QT)
         list(APPEND YUZU_QT_OPTIONAL LinguistTools)
     endif()
 
-    find_package(Qt6 REQUIRED COMPONENTS ${YUZU_QT_COMPONENTS} OPTIONAL_COMPONENTS ${YUZU_QT_OPTIONAL})
+    find_package(Qt6 6.8 REQUIRED COMPONENTS ${YUZU_QT_COMPONENTS} OPTIONAL_COMPONENTS ${YUZU_QT_OPTIONAL})
 
     if (ENABLE_QT_TRANSLATION AND NOT Qt6LinguistTools_FOUND)
         message(STATUS "Qt6 LinguistTools not found; disabling Qt translations")
