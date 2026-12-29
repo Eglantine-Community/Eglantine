@@ -2899,10 +2899,12 @@ void DumpRejectedGraphicsShaders(ShaderPools& pools, const GraphicsPipelineCache
             continue;
         }
 
-        const u32 cfg_offset{static_cast<u32>(env->StartAddress() + sizeof(Shader::ProgramHeader))};
-        try {
-            Shader::Maxwell::Flow::CFG cfg(*env, pools.flow_block, cfg_offset, index == 0);
-        } catch (const std::exception&) {
+        if (!env->NativeAmpereProgram()) {
+            const u32 cfg_offset{static_cast<u32>(env->StartAddress() + sizeof(Shader::ProgramHeader))};
+            try {
+                Shader::Maxwell::Flow::CFG cfg(*env, pools.flow_block, cfg_offset, index == 0);
+            } catch (const std::exception&) {
+            }
         }
         try {
             env->Dump(hash, key.unique_hashes[index]);
