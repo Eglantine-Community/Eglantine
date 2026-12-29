@@ -108,7 +108,6 @@ TEST_CASE("GPU-written page marking matches overlapping and seeded random ranges
 
 TEST_CASE("GPU-written range queries match marked pages and stay conservative past the bitmap",
           "[video_core][nx2_written_pages]") {
-    constexpr u64 AddressLimit = u64{1} << 36;
     WrittenPages pages;
     CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(0, 0));
     CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(123 * PageSize, 0));

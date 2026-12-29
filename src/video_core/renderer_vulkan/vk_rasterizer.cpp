@@ -1926,9 +1926,10 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
         if (std::find(skip_list.begin(), skip_list.end(), vs) != skip_list.end()) return;
     }
     if (VideoCommon::Nx2Diag::Active()) {
-        const auto& draw_state = maxwell3d->draw_manager.draw_state;
+        const auto& diag_draw_state = maxwell3d->draw_manager.draw_state;
         g_diag_draw = {is_indexed ? "indexed" : "draw",
-                       is_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count,
+                       is_indexed ? diag_draw_state.index_buffer.count
+                                  : diag_draw_state.vertex_buffer.count,
                        instance_count};
         if (VideoCommon::Nx2Diag::Ablates() && DiagAblated(*maxwell3d)) {
             DiagRecordDraw(*maxwell3d, *gpu_memory, "ablated", false);

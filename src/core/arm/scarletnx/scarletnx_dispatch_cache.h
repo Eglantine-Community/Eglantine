@@ -113,9 +113,16 @@ public:
     void PublishModule(const snx_recompiled* module);
 
     void Publish(u64 pc, GuestFn fn) {
+#if defined(__cpp_lib_atomic_ref)
         static_assert(std::atomic_ref<GuestFn>::is_always_lock_free);
+#endif
         if (fn && Contains(pc)) {
-            std::atomic_ref{m_slots.get()[(pc - m_begin) / 4]}.store(fn, std::memory_order_release);
+            GuestFn& slot = m_slots.get()[(pc - m_begin) / 4];
+#if defined(__cpp_lib_atomic_ref)
+            std::atomic_ref{slot}.store(fn, std::memory_order_release);
+#else
+            __atomic_store_n(&slot, fn, __ATOMIC_RELEASE);
+#endif
         }
     }
 
@@ -126,7 +133,12 @@ public:
         u64 index = begin > m_begin ? (begin - m_begin) / 4 : 0;
         const u64 limit = ((end < m_end ? end : m_end) - m_begin) / 4;
         for (; index < limit; ++index) {
-            std::atomic_ref{m_slots.get()[index]}.store(nullptr, std::memory_order_release);
+            GuestFn& slot = m_slots.get()[index];
+#if defined(__cpp_lib_atomic_ref)
+            std::atomic_ref{slot}.store(nullptr, std::memory_order_release);
+#else
+            __atomic_store_n(&slot, nullptr, __ATOMIC_RELEASE);
+#endif
         }
     }
 

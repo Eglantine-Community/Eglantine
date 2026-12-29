@@ -888,8 +888,16 @@ void ScarletNxSharedDispatch::PublishModule(const snx_recompiled* module) {
     const auto* entries = snx_recompiled_entries(module, &count);
     for (size_t i = 0; i < count; ++i) {
         const u64 pc = entries[i];
-        if (Contains(pc) &&
-            !std::atomic_ref{m_slots.get()[(pc - m_begin) / 4]}.load(std::memory_order_relaxed)) {
+        if (!Contains(pc)) {
+            continue;
+        }
+        auto& slot = m_slots.get()[(pc - m_begin) / 4];
+#if defined(__cpp_lib_atomic_ref)
+        const bool published = std::atomic_ref{slot}.load(std::memory_order_relaxed) != nullptr;
+#else
+        const bool published = __atomic_load_n(&slot, __ATOMIC_RELAXED) != nullptr;
+#endif
+        if (!published) {
             Publish(pc, snx_recompiled_function(module, pc));
         }
     }
