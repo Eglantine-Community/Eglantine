@@ -392,6 +392,11 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         return (!(insn.words[2] & ~0x200U) && insn.words[1] <= 32 && dest < 255)
                    ? true
                    : fail("native sign extend mode");
+    case 0x89a:
+        return ((insn.words[2] & ~0x200U) == 0x08000000U && insn.words[1] <= 32 && dest <= 63 &&
+                insn.Bits(24, 8) <= 63)
+                   ? true
+                   : fail("native uniform sign extend mode");
     case 0x21a:
         return (!(insn.words[2] & ~0x200U) && insn.words[1] <= 0xffU && dest < 255)
                    ? true
@@ -619,6 +624,7 @@ struct AmpereBranchTableInfo {
     case 0x2a5: case 0x8a5:
     case 0x292: case 0x892:
     case 0x299: case 0x499: case 0x899:
+    case 0x89a:
     case 0x896:
     case 0x2bd: case 0x2be: case 0x2bf:
     case 0x287: case 0x887:
@@ -2351,7 +2357,8 @@ bool IsDirectTier1Opcode(u32 opcode) noexcept {
     case Sm86::Opcode::SHF_RR: case Sm86::Opcode::SHF_RI:
     case Sm86::Opcode::SHF_IR: case Sm86::Opcode::SHF_CR: case Sm86::Opcode::SHF_UR:
     case Sm86::Opcode::USHF_RR: case Sm86::Opcode::USHF_RI: case Sm86::Opcode::USHF_IR:
-    case Sm86::Opcode::SGXT_RR: case Sm86::Opcode::SGXT_IR: case Sm86::Opcode::BMSK_RR:
+    case Sm86::Opcode::SGXT_RR: case Sm86::Opcode::SGXT_IR: case Sm86::Opcode::USGXT_IR:
+    case Sm86::Opcode::BMSK_RR:
     case Sm86::Opcode::PRMT_IR: case Sm86::Opcode::UPRMT_IR:
     case Sm86::Opcode::FLO_RR: case Sm86::Opcode::FLO_UR: case Sm86::Opcode::UFLO_RR:
     case Sm86::Opcode::POPC_RR: case Sm86::Opcode::POPC_UR: case Sm86::Opcode::UPOPC_RR:
