@@ -485,6 +485,8 @@ Item {
         anchors.fill: parent
         anchors.topMargin: 10
         anchors.bottomMargin: 10
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
         spacing: 8
 
         Item {
