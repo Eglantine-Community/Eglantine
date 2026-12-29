@@ -490,9 +490,9 @@ On the Ocarina of Time Hyrule Field route (`oot-hyrule-field-01`, emulated GPU L
 On the Ryzen 7 7840HS and RTX 4060 Laptop (Linux, NVIDIA 620.73.04), the automatic
 memory policy uses device-local mirrors. NVN downloaded roughly 66 MiB per frame.
 The old download cache discarded buffers over 16 MiB. Samples on `NvnReplay` led
-from submission finish to `AcquireDownload`. The two baseline runs logged 719 and
-721 allocations taking at least 4 ms over the final 720 presents. Those calls
-alone took 6.97 and 6.63 ms per frame. A `freed 0 KiB` line uses a placeholder size
+from submission finish to `AcquireDownload`. Each baseline logged 720 large
+allocations taking at least 4 ms over the final 720 presents. Those calls
+alone took 6.98 and 6.62 ms per frame. A `freed 0 KiB` line uses a placeholder size
 and measures the driver call on the release worker.
 
 Reusing completed large download buffers removed those slow large allocations in
@@ -517,13 +517,37 @@ Pooled throughput rose from 18.73 to 25.99 presents/s. Pipeline optimization
 workers used more CPU during the first baseline. The second pair also favored
 reuse. Hosts importing guest memory may have a different bottleneck.
 
+### Profiling with multithreaded AOT
+
+For current runs set `Cpu.cpu_backend=2` and `Cpu.scarletnx_aot=true` in
+the [benchmark profile](./benchmarks.mdx). Keep the ScarletNX cache and warm
+entry profile consistent between runs. Check the game's process ID in the
+`Using ScarletNX` line, the `ScarletNX AOT compiled` counts and any compilation
+failures. One cold profile can have very few entry points. The
+`[scarletnx][aot]` tests exercise the compiler workers.
+
+On this Linux host a warm Hyrule Field run compiled 74,193 functions from 503
+windows. Startup samples showed the loader and a helper executing
+`snx_x64_object` at the same time. With the existing
+`EDEN_NX2_NVN_NO_HOST_IMPORT=0` override and detailed frame statistics, the
+last 960 of 1,200 presents averaged 21.50 ms. GPU busy time averaged 15.38 ms,
+the GPU span 17.62 ms and replay execution 14.90 ms. These intervals overlap.
+Pass preparation took 3.27 ms and descriptor building 2.63 ms within replay.
+Use the CSV present numbers to align the camera sweep. The debug server's
+uptime starts after module loading and differs from the log clock.
+
+Samples in vertex staging showed repeated traversal from the head of the pass
+segment list. The recorder now advances a cursor to each replay position and
+hands a copy to the speculative scan. Resuming a list starts with a fresh
+cursor. A scan can still pick up segments published by the background worker.
+
 ## ScarletNX and the render follower on the experimental branch
 
 The port uses the timing, display pacing, memory tracking and buffer binding code from `nx2-experimental` at `14d0072fa5`. The follower remains opt-in. Forced fence releases still wait for the release to land, including at High accuracy.
 
 Only Dynarmic retains host protection on repeatedly uncached pages. ScarletNX retries protected writes and needs uncached pages to become writable again. The fastmem test in `src/tests/core/memory_page_watch.cpp` checks host write access before and after each of 32 cache transitions. Delta draws copy the cached image views and substitute attachment feedback views before binding descriptors and checking for feedback.
 
-For the [benchmark runner](./benchmarks.mdx), set `Cpu.cpu_backend=2`, `Cpu.scarletnx_aot=false` and `Renderer.use_reactive_flushing=false` in the trial profile. Check for `Using ScarletNX for process` with the game's program ID in every log. [ScarletNX prerequisites](../user/Performance.mdx#scarletnx-cpu-backend) explain when the emulator falls back to Dynarmic.
+The historical Kakariko runs used `Cpu.cpu_backend=2`, `Cpu.scarletnx_aot=false` and `Renderer.use_reactive_flushing=false`. Keep these separate from AOT comparisons. [ScarletNX prerequisites](../user/Performance.mdx#scarletnx-cpu-backend) explain when the emulator falls back to Dynarmic.
 
 ### Kakariko Village with ScarletNX
 
