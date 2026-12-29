@@ -28,8 +28,8 @@ void sw2_bridge_log(int level, const char* format, ...);
 #define SW2_MAX_SERIAL_LEN 32u
 #define SW2_MAX_NAME_LEN 64u
 #define SW2_USB_PRO2_RUMBLE_SIZE 43u
-#define SW2_BLE_PRO2_RUMBLE_SIZE 33u
-#define SW2_BLE_JC2_RUMBLE_SIZE 17u
+#define SW2_BLE_PRO2_RUMBLE_SIZE 42u
+#define SW2_BLE_JC2_RUMBLE_SIZE 42u
 #define SW2_DIAG_RAW_PKT_COUNT 3u
 #define SW2_DIAG_UUID_LEN 48u
 

@@ -274,6 +274,8 @@ void ConfigureInputAdvanced::setSw2Bool(const QString& key, bool value) {
         Settings::values.sw2_gyro_horizon_lock.SetValue(value);
     } else if (key == QStringLiteral("djgEnabled")) {
         Settings::values.sw2_djg_enabled.SetValue(value);
+    } else if (key == QStringLiteral("bondToHost")) {
+        Settings::values.sw2_bond_to_host.SetValue(value);
     } else if (key == QStringLiteral("mouseEnabled")) {
         Settings::values.sw2_mouse_enabled.SetValue(value);
         const auto hand = static_cast<Common::Input::MouseHandOverride>(
@@ -320,6 +322,7 @@ void ConfigureInputAdvanced::ReloadSwitch2Controls() {
          std::clamp(Settings::values.switch2_jc2_rumble_strength.GetValue(), 0, 150)},
         {QStringLiteral("pro2Strength"),
          std::clamp(Settings::values.switch2_pro2_rumble_strength.GetValue(), 0, 150)},
+        {QStringLiteral("bondToHost"), Settings::values.sw2_bond_to_host.GetValue()},
         {QStringLiteral("mouseEnabled"), Settings::values.sw2_mouse_enabled.GetValue()},
         {QStringLiteral("mouseSource"),
          std::clamp(Settings::values.switch2_mouse_source.GetValue(), 0, 3)},

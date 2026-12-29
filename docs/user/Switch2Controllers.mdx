@@ -12,6 +12,14 @@ Eglantine includes a built-in native driver (`switch2_native`) for Nintendo Swit
 
 Switch 2 controls live under **Emulation > Configure > Controls > Advanced > Switch 2 Controllers**. The card shows connected controllers, **Find Controllers** / **Stop Searching**, **Join / Split Joy-Con**, Joy-Con 2 mouse options and mouse sensitivity. **Open Settings...** contains the remaining connection, motion, vibration and GL/GR/C settings, while **Show advanced settings** reveals the tuning options in the card. Per-game overrides for Joy-Con 2 mouse and GL/GR/C buttons are available under **Properties > Input**. All settings apply live in-game without restarting and are saved to `qt-config.ini`.
 
+### Host Bonding (Opt-In)
+
+**Bond controllers to this PC (opt-in)** is off by default. When enabled, a successful connection in SYNC pairing mode sends the Switch 2 pseudo-OOB bonding sequence (`0x15/0x01`–`0x15/0x03`) to store this PC's Bluetooth address and LTK in the controller. After bonding, pressing any button reconnects the controller without holding SYNC.
+
+:::warning
+A Switch 2 controller stores only one active host bond. Enabling this option replaces the controller's bond to a Switch 2 console; re-bond to the console when returning to it. The controller must be in SYNC pairing mode (its advertisement carries an all-zero target host) for Eglantine to write the bond.
+:::
+
 ### BLE Scanner Auto-Stop, Pairing & Live Pairing Help
 
 - **Find Controllers**: Starts a manual search from the **Switch 2 Controllers** card in **Configure > Controls > Advanced** (or from **Open Settings...**). Connected controllers and search progress appear in the card.
@@ -96,6 +104,10 @@ Offline controllers are disabled with a note that HD Rumble 2 locating does not 
 - **Sleep Controllers on Exit / PC Sleep** (default ON): Automatically puts connected wireless Switch 2 controllers to sleep when Eglantine exits or Windows enters suspend (`WM_POWERBROADCAST`), and restarts Bluetooth discovery automatically on resume.
 - **Inactivity Sleep Timer** (`Off`, `5`, `10`, `15`, or `30` minutes): Automatically puts idle wireless controllers to sleep to preserve battery.
 - **Single-Half Recovery**: If one Joy-Con 2 in a Dual pair sleeps or drops, only that half's buttons, stick, mouse sensor, and rumble are cleared; waking it with any button reattaches it to the same Player slot and LED.
+
+### Linux BLE Connection Parameters and Reconnect Backoff
+
+On Linux, Eglantine requests the known-good fixed `7.5 ms` connection interval with zero latency and a `420 ms` supervision timeout through the Bluetooth management interface before connecting, so input reports and motion stay paced. Failed connection attempts back off from `1 s` up to `15 s` to avoid triggering the controller's multi-second connection cooldown, and the scanner does not contact a controller that already has a live session.
 
 ### Optional Windows 133 Hz Mode (WinUSB Direct HCI)
 

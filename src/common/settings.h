@@ -959,6 +959,7 @@ struct Values {
     Setting<int> sw2_ble_scan_mode{linkage, 0, "sw2_ble_scan_mode", Category::Controls};
     Setting<int> sw2_ble_backend{linkage, 0, "sw2_ble_backend", Category::Controls};
     Setting<bool> sw2_sleep_on_exit{linkage, true, "sw2_sleep_on_exit", Category::Controls};
+    Setting<bool> sw2_bond_to_host{linkage, false, "sw2_bond_to_host", Category::Controls};
     Setting<int> sw2_inactivity_sleep_min{linkage, 15, "sw2_inactivity_sleep_min",
                                           Category::Controls};
     Setting<int> sw2_stick_deadzone{linkage, 5, "sw2_stick_deadzone", Category::Controls};

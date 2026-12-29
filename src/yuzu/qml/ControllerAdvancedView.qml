@@ -472,6 +472,21 @@ Item {
 
                         SettingsCheckBox {
                             width: parent.width
+                            text: qsTr("Bond controllers to this PC (opt-in)")
+                            toolTip: qsTr("Stores this PC's Bluetooth address in the Switch 2 controller for button-press reconnects. This replaces the controller's bonded host, so leave it off if you also use the controller with a Switch 2 console.")
+                            checked: root.sw2.bondToHost ?? false
+                            onToggled: root.setSw2Bool("bondToHost", checked)
+                        }
+                        Text {
+                            width: parent.width
+                            text: qsTr("Bonding stores this PC as the controller's host so it reconnects without SYNC. It can replace the controller's bond to a Switch 2 console; enable only while the controller is in SYNC pairing mode.")
+                            color: theme.muted
+                            font.pixelSize: Math.max(9, theme.fontSize - 2)
+                            wrapMode: Text.WordWrap
+                        }
+
+                        SettingsCheckBox {
+                            width: parent.width
                             text: qsTr("Use Joy-Con 2 as a mouse")
                             toolTip: qsTr("Lets a Joy-Con 2 optical sensor move the in-game pointer. You can still use your PC mouse.")
                             checked: root.sw2.mouseEnabled ?? true

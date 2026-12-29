@@ -79,7 +79,7 @@ TEST_CASE("Switch2Native: 40-bit HD Rumble 2 encoder frequency clamp & noise flo
     CHECK(subtle_lf <= 450u);
 }
 
-TEST_CASE("Switch2Native: 30s dual Joy-Con 2 steady 0x70 3-slot delivery & rolling Hz",
+TEST_CASE("Switch2Native: 30s dual Joy-Con 2 steady 0x50 3-slot delivery & rolling Hz",
           "[input_common][switch2]") {
     const auto reg_l = MakeTestReg(0x990000000001ULL, SW2_KIND_JOYCON2_LEFT, SW2_PID_JOYCON2_LEFT,
                                    SW2_TRANSPORT_BLE, 15.0f);
@@ -127,8 +127,8 @@ TEST_CASE("Switch2Native: 30s dual Joy-Con 2 steady 0x70 3-slot delivery & rolli
         REQUIRE(act_r);
         REQUIRE(!neu_r);
         REQUIRE(pkt_l[0] == 0x00u);
-        REQUIRE(pkt_l[1] == (0x70u | exp_seq_l));
-        REQUIRE(pkt_r[1] == (0x70u | exp_seq_r));
+        REQUIRE(pkt_l[1] == (0x50u | exp_seq_l));
+        REQUIRE(pkt_r[1] == (0x50u | exp_seq_r));
         exp_seq_l = static_cast<uint8_t>((exp_seq_l + 1u) & 0x0Fu);
         exp_seq_r = static_cast<uint8_t>((exp_seq_r + 1u) & 0x0Fu);
         sw2_bridge_record_rumble_tx(slot_l, true, 30, pkt_l.data(), len_l, neu_l);
@@ -451,7 +451,7 @@ TEST_CASE("Switch2Native: GL/GR/C programmable remapping, chords, presets & mous
     CHECK(len == SW2_BLE_JC2_RUMBLE_SIZE);
     CHECK(act);
     CHECK(!neu);
-    CHECK((pkt[1] & 0xF0u) == 0x70u);
+    CHECK((pkt[1] & 0xF0u) == 0x50u);
     Common::Input::JoyCon2MouseHub::Instance().SetConnected(0, 1, false);
     sw2_bridge_unregister_device(slot);
 }

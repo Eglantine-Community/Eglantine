@@ -474,6 +474,7 @@ void Switch2Native::EnsureRuntimeStarted() {
     runtime->SetScanMode(static_cast<std::uint32_t>(
         std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2)));
     runtime->SetSleepOnSuspend(Settings::values.sw2_sleep_on_exit.GetValue());
+    runtime->SetHostBondEnabled(Settings::values.sw2_bond_to_host.GetValue());
     runtime->SetBleBackend(static_cast<Sw2Bridge::BleBackendKind>(
         std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1)));
     bool expected = false;
@@ -1547,6 +1548,7 @@ void Switch2Native::ReloadLiveSettings() {
         runtime->SetScanMode(static_cast<std::uint32_t>(
             std::clamp(Settings::values.sw2_ble_scan_mode.GetValue(), 0, 2)));
         runtime->SetSleepOnSuspend(Settings::values.sw2_sleep_on_exit.GetValue());
+        runtime->SetHostBondEnabled(Settings::values.sw2_bond_to_host.GetValue());
         runtime->SetBleBackend(static_cast<Sw2Bridge::BleBackendKind>(
             std::clamp(Settings::values.sw2_ble_backend.GetValue(), 0, 1)));
     } else {

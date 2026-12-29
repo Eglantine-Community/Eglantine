@@ -55,6 +55,7 @@ namespace Sw2Bridge {
 struct Runtime::Impl {
     bool started{false};
     std::atomic<bool> sleep_on_suspend{true};
+    std::atomic<bool> host_bond_enabled{false};
     std::atomic<int> requested_backend{static_cast<int>(BleBackendKind::StandardWinRt)};
     mutable std::mutex diag_mutex;
     std::string backend_note;
@@ -369,6 +370,13 @@ void Runtime::SetBleBackend(BleBackendKind backend) {
 
 void Runtime::SetSleepOnSuspend(bool enabled) {
     impl_->sleep_on_suspend.store(enabled, std::memory_order_release);
+}
+
+void Runtime::SetHostBondEnabled(bool enabled) {
+    impl_->host_bond_enabled.store(enabled, std::memory_order_release);
+#if defined(__linux__)
+    impl_->ble.SetHostBondEnabled(enabled);
+#endif
 }
 
 std::string Runtime::GetDiagnosticsText() const {
