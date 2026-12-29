@@ -42,10 +42,22 @@ Physical Joy-Con 2 optical sensors feed directly into Eglantine's guest Switch 2
   - **Swap Left/Right Mouse**: Swaps Left and Right optical mouse slots cleanly.
   - **Right-Only Hybrid**: Uses the Right Joy-Con 2 as a mouse while the Left Joy-Con 2 stays a standard gamepad half.
   - **Off**: Disables physical Joy-Con 2 optical mouse input so host PC mouse fallback is used.
-- **Sensitivity**: Scales optical mouse speed linearly from `0.25x` (`25%`) to `3.00x` (`300%`) live in-game without affecting HD Rumble 2.
+- **Sensitivity**: Scales optical mouse speed linearly from `1%` (`0.01x`) to `1000%` (`10.00x`) live in-game without affecting HD Rumble 2.
 - **Optical Stabilizer**: `Raw`, `Stable` (default), or `VStable` delta filtering (in **Controls > Advanced**).
 - **1000 Hz Optical Mouse Smoothing**: Smoothly interpolates BLE optical deltas between reports for high-refresh displays (in **Controls > Advanced**).
 - **Lift-Off Threshold**: Adjusts the surface distance cutoff (`100` to `2500`, default `1000`) so lifting the controller zeroes motion without cursor jumps (in **Controls > Advanced**).
+
+### PC Mouse, Trackpad & Hybrid Modes (No Joy-Con 2 Required)
+
+The **PC Mouse, Trackpad & Hybrid** card in **Configure > Controls > Advanced** configures independent PC mice, laptop trackpads, or Joy-Con 1 controllers taped to a mouse for Players 1–4 without needing a Joy-Con 2.
+
+- **Presets**: Custom / Per-Hand Settings, Native Joy-Con 2 (1:1 Hardware), Single PC Mouse / Laptop Trackpad (Right Hand), Dual PC Mice (Left + Right Independent), Hybrid: Joy-Con 1 Taped to Mouse / Trackpad (Right), or Dual Hybrid: 2x Joy-Con 1 + 2x PC Mice.
+- **Per-hand sensitivity**: Independent `1%–1000%` sensitivity for the left and right PC mouse or trackpad.
+- **Activation**: **Always Active**, **Auto on Motion** with an idle timeout (`50–30000 ms`, default `1000 ms`), or **Toggle (F9)**.
+- **Spoof Joy-Con 2 rail-down IMU**: Synthesizes rail-down gravity orientation while mouse mode is active so angled Joy-Con 1 controllers still pass Switch 2 orientation checks; real gyro stays live.
+- **Bind Mice & Live Test…**: Opens per-player, per-hand binding for each PC mouse or hybrid Joy-Con 1, with a live movement preview and rotation/invert options.
+
+For *Super Mario Galaxy 1 & 2* (Switch 2), the per-game properties window adds a **Galaxy Mouse & Co-op** tab with player routing, co-op presets, grip actions, hotkeys, and copy-to-other-title controls. The in-game Galaxy overlay shows the active mouse routing state.
 
 ### 9-Axis / 6-Axis Gyro & Dual Joy-Con Gyro (DJG)
 
@@ -67,6 +79,16 @@ Eglantine enables Joy-Con 2 Charging Grip back buttons (`0x08:0x02`) automatical
 - **HD Rumble 2 Weak Boost (`0%–100%`, default `0%`)** (`switch2_rumble_weak_boost`): Smooth soft-knee gamma lift applied only to subtle amplitudes (`0.001..0.35`) **after** the `<= 0.001` silence gate, so quiet menus and idle games never buzz.
 - **Joy-Con 2 HD Rumble 2 Strength (`0%–150%`, default `100%`)** (`switch2_jc2_rumble_strength`): Scales Joy-Con 2 amplitude cleanly with a smooth soft-limiter above `100%` into the hard combined-band ceiling (`lf_amp + hf_amp <= 450 / 1023`) enforced last so Joy-Con 2 actuators can never mechanically rattle.
 - **Pro Controller 2 HD Rumble 2 Strength (`0%–150%`, default `100%`)** (`switch2_pro2_rumble_strength`): Independent strength slider for Pro Controller 2's larger LRAs (bounded by the console `1002 / 1023` combined cap). All three sliders live under **Configure > Controls > Advanced** (and **Controls > Vibration > HD Rumble...**) under dedicated `switch2_*` INI keys, completely isolated from legacy `Controls.hd_rumble_gain` / `Controls.hd_rumble_low_boost`.
+
+### Find Controller (HD Rumble 2 Locator)
+
+Every connected Switch 2 controller can play an audible HD Rumble 2 locating signal from the **Find Controller** row in the Switch 2 Controllers card or the **HD Rumble (RenHDrum)** dialog:
+
+- **Click** a controller for a short tactile vibrate pulse.
+- **Press and hold** (over `250 ms`) for a continuous audible locating chirp.
+- **Ring 5s** plays a hands-free 5-second chirp and can be stopped early; the button text changes to **Stop** while active.
+
+Offline controllers are disabled with a note that HD Rumble 2 locating does not apply to Switch 1 or non-Switch 2 controllers.
 
 ### Power, Sleep & PC Suspend/Resume
 
