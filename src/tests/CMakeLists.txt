@@ -146,6 +146,7 @@ add_executable(tests
     core/page_tracker.cpp
     core/memory_page_watch.cpp
     core/priority_queue.cpp
+    core/internal_network/bounded_query.cpp
     core/internal_network/network.cpp
     video_core/frame_dump_schedule.cpp
     video_core/resource_trace.cpp
@@ -226,6 +227,7 @@ add_executable(tests
     video_core/ampere_ldc.cpp
     video_core/ampere_vote.cpp
     video_core/shader_attributes.cpp
+    video_core/shader_notify.cpp
     video_core/nx2_present.cpp
     video_core/indirect_reset.cpp
     video_core/object_pool.cpp
@@ -264,6 +266,7 @@ add_executable(tests
     nvn/handle_storage_memo.cpp
     nvn/hle_cmdbuf.cpp
     nvn/hle_cmdbuf_bind.cpp
+    nvn/guest_wait_deadline.cpp
     nvn/hle_core.cpp
     nvn/hle_device.cpp
     nvn/hle_dlss.cpp

@@ -38,6 +38,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/macro.h"
+#include "video_core/mme_dma.h"
 
 #include "common/assert.h"
 #include "common/bit_field.h"
@@ -1346,6 +1347,15 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                 }
                 constexpr u32 MemAddressA = 0x154, MemAddressB = 0x155, DataRamAddress = 0x156;
                 constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158;
+                if (Tegra::MmeDma::IsWrite(address)) {
+                    read_memory = true;
+                    Tegra::MmeDma::RunWrite(
+                        nullptr, maxwell3d.GetMemoryManager(), maxwell3d.Rasterizer(),
+                        std::span<u32>{*native_interpreter.active_dram},
+                        Tegra::MmeDma::Address(maxwell3d.GetRegisterValue(MemAddressA),
+                                               maxwell3d.GetRegisterValue(MemAddressB)),
+                        maxwell3d.GetRegisterValue(DataRamAddress), address, value);
+                }
                 if (address == DmaRead || address == DmaReadFifoed) {
                     read_memory = true;
                     const GPUVAddr source = (GPUVAddr{maxwell3d.GetRegisterValue(MemAddressA) & 0x1ffffff} << 32) |

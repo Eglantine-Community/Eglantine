@@ -79,8 +79,10 @@ public:
     }
     void SetNativeMacroMode(MacroEngine* shared_macro, std::span<u32> positions,
                             NativeMacroContext* context = nullptr) {
-        if (native_context != context)
+        if (native_context != context) {
             native_compute_uploaded = false;
+            native_starts = {};
+        }
         native_context = context;
         native_mode = shared_macro != nullptr;
         native_compute = native_mode;
@@ -292,15 +294,19 @@ public:
 private:
 public:
     bool SaveStateNative(std::array<u32, 0x1000>& registers, u32& bind_pointer,
-                         bool& compute_uploaded) const;
+                         bool& compute_uploaded, NativeMacroStarts& starts) const;
 
 private:
     struct FrontState;
+    [[nodiscard]] u32 NativeMacroStart(const NativeMacroStarts& starts, bool compute_uploaded,
+                                       size_t index) const;
+    void BindNativeMacroStart(NativeMacroStarts& starts, u32 index, u32 start);
+    void RunMacroDma(VideoCommon::GpuSplit* split, std::span<const u32> registers,
+                     std::vector<u32>& fifo, u32 method, u32 value);
     FrontState& Front(VideoCommon::GpuSplit& split);
     void ReleaseFront();
     void FrontApply(FrontState& state, u32 method, u32 argument);
     MacroEngine& FrontMacroEngine(FrontState& state);
-    std::span<u32> FrontMacroPositions(FrontState& state);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
     struct PlannedRange {
         GPUVAddr address;
@@ -494,6 +500,7 @@ public:
 private:
     NativeMacroContext* native_context{};
     bool native_compute_uploaded{};
+    NativeMacroStarts native_starts{};
     MacroEngine* native_macro{};
     std::array<u32, 0x1000> native_registers{};
     std::bitset<0xe00> native_plain_methods;

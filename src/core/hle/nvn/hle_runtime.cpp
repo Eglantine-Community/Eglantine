@@ -24,6 +24,7 @@
 #include "common/boot_counter.h"
 #include "common/frame_stats.h"
 #include "common/game_presets.h"
+#include "common/host_compile_clock.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
@@ -747,11 +748,16 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
     if (wait_hook) {
         return wait_hook(ready, timeout);
     }
+    Common::GuestWaitDeadline guest_deadline{Common::g_replay_compile_clock, timeout};
     if (system == nullptr || kernel == nullptr) {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto deadline = std::chrono::steady_clock::now() + timeout;
         while (!ready()) {
             if (timeout.count() >= 0 && std::chrono::steady_clock::now() >= deadline) {
-                return false;
+                const std::chrono::nanoseconds extension = guest_deadline.Extension();
+                if (extension.count() == 0) {
+                    return false;
+                }
+                deadline += extension;
             }
             std::this_thread::sleep_for(std::chrono::microseconds{100});
         }
@@ -788,7 +794,11 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
             break;
         }
         if (!infinite && kernel_ref.HardwareTimer().GetTick() >= deadline_tick) {
-            break;
+            const s64 extension = guest_deadline.Extension().count();
+            if (extension == 0) {
+                break;
+            }
+            deadline_tick = kernel_ref.HardwareTimer().GetTick() + extension;
         }
         NvnWaitQueue queue{kernel_ref};
         {

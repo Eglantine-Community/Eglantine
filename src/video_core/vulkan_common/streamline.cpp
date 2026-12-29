@@ -24,6 +24,7 @@
 #include "common/switches.h"
 #include "video_core/vulkan_common/streamline.h"
 #include "video_core/vulkan_common/streamline_api.h"
+#include "video_core/vulkan_common/streamline_log.h"
 
 #include <sl_security.h>
 
@@ -66,12 +67,19 @@ void LogFromStreamline(sl::LogType type, const char* message) {
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
         text.remove_suffix(1);
     }
+    static RepeatedMessages repeated;
+    const bool problem = type == sl::LogType::eError || type == sl::LogType::eWarn;
+    const u64 count = problem ? repeated.Note(text) : 0;
+    if (problem && count == 0) {
+        return;
+    }
+    const std::string times = count > 1 ? fmt::format(" ({} times)", count) : std::string{};
     switch (type) {
     case sl::LogType::eError:
-        LOG_ERROR(Render_Vulkan, "Streamline: {}", text);
+        LOG_ERROR(Render_Vulkan, "Streamline: {}{}", text, times);
         break;
     case sl::LogType::eWarn:
-        LOG_WARNING(Render_Vulkan, "Streamline: {}", text);
+        LOG_WARNING(Render_Vulkan, "Streamline: {}{}", text, times);
         break;
     default:
         if (LogLevel() > 0) {

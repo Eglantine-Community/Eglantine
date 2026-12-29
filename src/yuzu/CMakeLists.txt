@@ -101,7 +101,7 @@ add_executable(yuzu
     qml/ControlIconButton.qml
     qml/ControllerAdvancedView.qml
     qml/ControllerKeybinds.qml
-    qml/ControllerPreview.qml
+    qml/ControllerCanvas.qml
     qml/ControllerCatalog.qml
     qml/ControllerSetupWizard.qml
     qml/ControllerVariants.qml

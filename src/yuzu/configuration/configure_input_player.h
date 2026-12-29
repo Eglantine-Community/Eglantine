@@ -341,6 +341,7 @@ private:
     InputCommon::InputSubsystem* input_subsystem;
     InputProfiles* profiles;
     QPointer<PlayerControlPreview> preview_;
+    bool preview_owned_{};
     DialogButtons dialog_buttons_{DialogButtons::None};
 
     std::unique_ptr<QTimer> timeout_timer;

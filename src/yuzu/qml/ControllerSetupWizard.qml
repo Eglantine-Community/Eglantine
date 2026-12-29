@@ -743,7 +743,7 @@ Rectangle {
                                                 width: parent.width
                                                 height: modelCard.columns >= 4 ? 58 : 74
 
-                                                ControllerPreview {
+                                                ControllerCanvas {
                                                     anchors.fill: parent
                                                     variant: catalog.models[modelCard.modelData.id]?.variant ?? "Pro Controller"
                                                     colors: root.wizardColors(modelCard.modelData.id)
@@ -1073,7 +1073,7 @@ Rectangle {
                                     Layout.minimumHeight: 64
                                     Layout.maximumHeight: 130
 
-                                    ControllerPreview {
+                                    ControllerCanvas {
                                         anchors.fill: parent
                                         variant: catalog.models[root.selectedModelId]?.variant ?? "Pro Controller"
                                         colors: root.wizardColors(root.selectedModelId)
@@ -1126,7 +1126,9 @@ Rectangle {
                                         border.width: 1
                                         border.color: theme.highlight
                                         Text {
-                                            anchors.centerIn: parent
+                                            anchors.fill: parent
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
                                             text: index + 1
                                             color: theme.highlight
                                             font.pixelSize: 10
@@ -1206,7 +1208,7 @@ Rectangle {
                                     readonly property real previewX: (width - 500 * previewScale) / 2
                                     readonly property real previewY: (height - 336 * previewScale) / 2
 
-                                    ControllerPreview {
+                                    ControllerCanvas {
                                         x: guidePreviewBox.previewX
                                         y: guidePreviewBox.previewY
                                         width: 500 * guidePreviewBox.previewScale
@@ -1316,7 +1318,9 @@ Rectangle {
                                         border.width: 1
                                         border.color: theme.highlight
                                         Text {
-                                            anchors.centerIn: parent
+                                            anchors.fill: parent
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
                                             text: index + 1
                                             color: theme.highlight
                                             font.pixelSize: 10
@@ -1390,7 +1394,7 @@ Rectangle {
                                 anchors.margins: 10
                                 spacing: 6
 
-                                ControllerPreview {
+                                ControllerCanvas {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     Layout.minimumHeight: 160
@@ -1401,8 +1405,17 @@ Rectangle {
                                     liveStick: {
                                         const st = root.player ? root.player.liveState : null;
                                         if (!st || st.buttons === undefined) return { left: { x: 0, y: 0 }, right: { x: 0, y: 0 } };
-                                        return { left: { x: st.leftX ?? 0, y: -st.leftY ?? 0 }, right: { x: st.rightX ?? 0, y: -st.rightY ?? 0 } };
+                                        return { left: { x: st.leftX ?? 0, y: -(st.leftY ?? 0) }, right: { x: st.rightX ?? 0, y: -(st.rightY ?? 0) } };
                                     }
+                                    liveRawStick: {
+                                        const st = root.player ? root.player.liveState : null;
+                                        if (!st || st.buttons === undefined) return { left: { x: 0, y: 0 }, right: { x: 0, y: 0 } };
+                                        return { left: { x: st.leftRawX ?? 0, y: -(st.leftRawY ?? 0) }, right: { x: st.rightRawX ?? 0, y: -(st.rightRawY ?? 0) } };
+                                    }
+                                    leftRange: root.player ? ((root.player.analogData ?? [])[0]?.range ?? 95) : 95
+                                    leftDeadzone: root.player ? ((root.player.analogData ?? [])[0]?.deadzone ?? 15) : 15
+                                    rightRange: root.player ? ((root.player.analogData ?? [])[1]?.range ?? 95) : 95
+                                    rightDeadzone: root.player ? ((root.player.analogData ?? [])[1]?.deadzone ?? 15) : 15
                                     connected: root.player ? root.player.connected : true
                                     interactive: true
                                     showBadges: false

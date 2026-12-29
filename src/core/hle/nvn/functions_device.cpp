@@ -367,7 +367,7 @@ void nvnDeviceCalculateAccelerationStructureMemoryRequirements(Call& c) {
     u64 size = FallbackBytes;
     u64 scratch = FallbackBytes;
     const u64 geometries = info != 0 ? c.Load<u64>(info + 0x08) : 0;
-    const u64 count = info != 0 ? c.Load<u64>(info + 0x10) : 0;
+    const u32 count = info != 0 ? c.Load<u32>(info + 0x10) : 0;
     const u32 type = geometries != 0 ? c.Load<u32>(geometries) : 0;
     if (count == 1 && type == GeometryInstances) {
         const u64 instances = std::min<u64>(c.Load<u64>(geometries + 0x10), 1u << 24);

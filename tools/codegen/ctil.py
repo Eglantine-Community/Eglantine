@@ -92,7 +92,7 @@ def main():
     emitted = args.output.with_suffix(".emit")
     subprocess.run(
         [args.ctil, "--emit", emitted, "--engine", args.engine, "--prefix", args.prefix,
-         *files, args.entries],
+         *(path.as_posix() for path in [*files, args.entries])],
         check=True,
     )
     code = emitted.read_text(encoding="utf-8")
