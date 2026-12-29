@@ -21,7 +21,11 @@ class GitHooksTest(unittest.TestCase):
         self.repo = self.base / "repo"
         self.env = {key: value for key, value in os.environ.items()
                     if key != "CI" and not key.startswith("GIT_")}
-        self.env.update(HOME=str(self.base), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        python_user_base = os.environ.get(
+            "PYTHONUSERBASE", os.path.join(os.path.expanduser("~"), ".local"))
+        self.env.update(
+            HOME=str(self.base), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+            PYTHONUSERBASE=python_user_base)
         self.run_command("git", "init", "-q", "--template=", str(self.repo), cwd=self.base)
         shutil.copytree(ROOT / "hooks", self.repo / "hooks")
         (self.repo / "tools").mkdir()
