@@ -16,7 +16,7 @@
 
 namespace Common {
 
-class SpinRecursiveMutex {
+class alignas(64) SpinRecursiveMutex {
 public:
     void lock() {
         const std::thread::id self = std::this_thread::get_id();
@@ -54,8 +54,8 @@ public:
             return;
         }
         owner.store(std::thread::id{}, std::memory_order_relaxed);
-        if (state.exchange(0, std::memory_order_release) == 2) {
-            state.notify_one();
+        if (state.fetch_sub(1u, std::memory_order_release) != 1u) {
+            WakeWaiter();
         }
     }
 
@@ -70,19 +70,41 @@ private:
 #endif
     }
 
+#if defined(_MSC_VER)
+    __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+    __attribute__((noinline))
+#endif
+    void WakeWaiter() {
+        state.notify_one();
+    }
+
+#if defined(_MSC_VER)
+    __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+    __attribute__((noinline))
+#endif
     void LockContended() {
         for (int spin = 0; spin < SpinCount; ++spin) {
+            std::uint32_t cur = state.load(std::memory_order_relaxed);
+            if ((cur & 1u) == 0 &&
+                state.compare_exchange_weak(cur, cur | 1u, std::memory_order_acquire,
+                                            std::memory_order_relaxed)) {
+                return;
+            }
             Pause();
-            if (state.load(std::memory_order_relaxed) == 0) {
-                std::uint32_t expected = 0;
-                if (state.compare_exchange_weak(expected, 1, std::memory_order_acquire,
+        }
+        std::uint32_t cur = state.fetch_add(2u, std::memory_order_relaxed) + 2u;
+        for (;;) {
+            if ((cur & 1u) == 0) {
+                if (state.compare_exchange_weak(cur, (cur - 2u) | 1u, std::memory_order_acquire,
                                                 std::memory_order_relaxed)) {
                     return;
                 }
+                continue;
             }
-        }
-        while (state.exchange(2, std::memory_order_acquire) != 0) {
-            state.wait(2, std::memory_order_relaxed);
+            state.wait(cur, std::memory_order_relaxed);
+            cur = state.load(std::memory_order_relaxed);
         }
     }
 
