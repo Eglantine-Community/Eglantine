@@ -1434,6 +1434,55 @@ class ServerTest(unittest.TestCase):
         frame = json.loads(data)["report"]["failure"]["frames"][0]
         self.assertNotIn("symbol", frame)
 
+        tag_dir = self.symbols_dir / report["build"]["tag"]
+        tag_dir.mkdir()
+        (tag_dir / "eglantine.exe").write_bytes(b"fake exe")
+        (tag_dir / "eglantine.pdb").write_bytes(b"fake pdb")
+        status, data = self.request(
+            "GET", f"/api/reports/{missing_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("symbol", json.loads(data)["report"]["failure"]["frames"][0])
+
+        manifest_dir = self.symbols_dir / ("c" * 40)
+        manifest_dir.mkdir()
+        (manifest_dir / "eglantine.exe").write_bytes(b"fake exe")
+        (manifest_dir / "eglantine.pdb").write_bytes(b"fake pdb")
+        (manifest_dir / "manifest.json").write_text(
+            json.dumps({"commit": "c" * 40, "os": "windows", "arch": "x86_64"}),
+            encoding="utf-8",
+        )
+        mismatched = sample_report()
+        mismatched["build"]["commit"] = "c" * 40
+        mismatched["platform"] = {"os": "linux", "os_version": "Ubuntu 24.04", "arch": "x86_64"}
+        status, data = self.post_report(mismatched)
+        self.assertEqual(status, 201, data)
+        mismatched_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", f"/api/reports/{mismatched_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("symbol", json.loads(data)["report"]["failure"]["frames"][0])
+
+        freeze = sample_report("freeze")
+        freeze["platform"] = {"os": "windows", "os_version": "Windows 11", "arch": "x86_64"}
+        freeze["failure"]["frames"] = [{"module": "eglantine", "offset": "0x1234"}]
+        freeze["failure"]["threads"] = [
+            {"thread": "GPU", "frames": [{"module": "eglantine", "offset": "0x1234"}]}
+        ]
+        status, data = self.post_report(freeze)
+        self.assertEqual(status, 201, data)
+        freeze_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", f"/api/reports/{freeze_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        failure = json.loads(data)["report"]["failure"]
+        self.assertEqual(failure["frames"][0]["symbol"]["function"], "DemoFunction")
+        self.assertEqual(
+            failure["threads"][0]["frames"][0]["symbol"]["function"], "DemoFunction"
+        )
+
     def test_legacy_store_backfills_log_metrics(self):
         with tempfile.TemporaryDirectory() as directory:
             report = sample_report()

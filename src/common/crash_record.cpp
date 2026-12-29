@@ -233,10 +233,41 @@ std::string_view KindName(Kind kind) {
     return "crash";
 }
 
+#ifdef _WIN32
+std::atomic<u64> main_thread_id{};
+#endif
+
 void CurrentThreadName(std::array<char, 17>& out) {
+#ifdef _WIN32
+    if (const u64 id = GetCurrentThreadId(); main_thread_id.load(std::memory_order_relaxed) == id) {
+        std::memcpy(out.data(), "main", 5);
+        return;
+    }
+    using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+    static const auto get_description = reinterpret_cast<GetThreadDescriptionFn>(
+        GetProcAddress(GetModuleHandleW(L"KernelBase.dll"), "GetThreadDescription"));
+    if (get_description != nullptr) {
+        PWSTR description = nullptr;
+        if (SUCCEEDED(get_description(GetCurrentThread(), &description)) &&
+            description != nullptr) {
+            size_t at = 0;
+            for (; description[at] != 0 && at + 1 < out.size(); ++at) {
+                const wchar_t c = description[at];
+                out[at] = c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '_';
+            }
+            out[at] = 0;
+            LocalFree(description);
+            if (at != 0) {
+                return;
+            }
+        }
+    }
+    std::memcpy(out.data(), "other", 6);
+#else
     std::memcpy(out.data(), "main", 5);
 #ifdef __linux__
     prctl(PR_GET_NAME, out.data());
+#endif
 #endif
 }
 
@@ -345,6 +376,34 @@ std::vector<CapturedThread> CaptureOtherThreads() {
 }
 
 #elif defined(_WIN32)
+#if defined(_M_X64) || defined(__x86_64__)
+size_t UnwindContext(CONTEXT context, void* const* out, size_t maximum) {
+    size_t count = 0;
+    while (count < maximum && context.Rip != 0) {
+        out[count++] = reinterpret_cast<void*>(static_cast<uintptr_t>(context.Rip));
+        DWORD64 image_base = 0;
+        const PRUNTIME_FUNCTION function =
+            RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
+        if (function != nullptr) {
+            PVOID handler_data = nullptr;
+            ULONG64 establisher_frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function, &context,
+                             &handler_data, &establisher_frame, nullptr);
+        } else {
+            uintptr_t return_address = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(),
+                                   reinterpret_cast<LPCVOID>(static_cast<uintptr_t>(context.Rsp)),
+                                   &return_address, sizeof(return_address), nullptr)) {
+                break;
+            }
+            context.Rip = return_address;
+            context.Rsp += sizeof(return_address);
+        }
+    }
+    return count;
+}
+#endif
+
 std::vector<CapturedThread> CaptureOtherThreads() {
     std::vector<CapturedThread> captured;
     using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
@@ -397,30 +456,7 @@ std::vector<CapturedThread> CaptureOtherThreads() {
             CONTEXT context{};
             context.ContextFlags = CONTEXT_FULL;
             if (GetThreadContext(thread, &context)) {
-                while (item.count < MaxThreadFrames && context.Rip != 0) {
-                    item.frames[item.count++] =
-                        reinterpret_cast<void*>(static_cast<uintptr_t>(context.Rip));
-                    DWORD64 image_base = 0;
-                    const PRUNTIME_FUNCTION function =
-                        RtlLookupFunctionEntry(context.Rip, &image_base, nullptr);
-                    if (function != nullptr) {
-                        PVOID handler_data = nullptr;
-                        ULONG64 establisher_frame = 0;
-                        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function,
-                                         &context, &handler_data, &establisher_frame,
-                                         nullptr);
-                    } else {
-                        uintptr_t return_address = 0;
-                        if (!ReadProcessMemory(
-                                GetCurrentProcess(),
-                                reinterpret_cast<LPCVOID>(static_cast<uintptr_t>(context.Rsp)),
-                                &return_address, sizeof(return_address), nullptr)) {
-                            break;
-                        }
-                        context.Rip = return_address;
-                        context.Rsp += sizeof(return_address);
-                    }
-                }
+                item.count = UnwindContext(context, item.frames.data(), MaxThreadFrames);
             }
 #endif
             ResumeThread(thread);
@@ -540,6 +576,7 @@ const char* SignalAccess(int number, const void* raw_context) {
 }
 
 std::atomic<pid_t> crashed_thread{};
+std::array<struct sigaction, Signals.size()> previous_actions{};
 
 void OnSignal(int number, siginfo_t* info, void* raw_context) {
     pid_t none = 0;
@@ -575,7 +612,20 @@ void OnSignal(int number, siginfo_t* info, void* raw_context) {
                .frames = std::span<void* const>{frames.data(), count}});
         alarm(0);
     }
-    if (info->si_code <= 0 || number == SIGTRAP) {
+    if (const auto found =
+            std::ranges::find(Signals, number, &std::pair<int, const char*>::first);
+        found != Signals.end()) {
+        const struct sigaction& old = previous_actions[static_cast<size_t>(
+            std::distance(Signals.begin(), found))];
+        if ((old.sa_flags & SA_SIGINFO) != 0 && old.sa_sigaction != nullptr) {
+            old.sa_sigaction(number, info, raw_context);
+        } else if (old.sa_handler != nullptr && old.sa_handler != SIG_DFL &&
+                   old.sa_handler != SIG_IGN) {
+            old.sa_handler(number);
+        }
+        raise(number);
+    }
+    if (info == nullptr || info->si_code <= 0 || number == SIGTRAP) {
         raise(number);
     }
 }
@@ -583,66 +633,97 @@ void OnSignal(int number, siginfo_t* info, void* raw_context) {
 #endif
 
 #ifdef _WIN32
-LONG WINAPI OnException(EXCEPTION_POINTERS* exception) {
-    std::array<void*, MaxFrames> frames{};
-    const USHORT count =
-        RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(), nullptr);
-    const EXCEPTION_RECORD* const record =
-        exception != nullptr ? exception->ExceptionRecord : nullptr;
-    const DWORD exception_code = record != nullptr ? record->ExceptionCode : 0;
+struct ExceptionFault {
     std::array<char, 32> code{};
-    std::snprintf(code.data(), code.size(), "0x%08lx", static_cast<unsigned long>(exception_code));
-    const char* access = "unknown";
+    const char* access{"unknown"};
+    const char* error{"other"};
+};
+
+ExceptionFault DescribeException(const EXCEPTION_RECORD* record) {
+    ExceptionFault fault;
+    const DWORD exception_code = record != nullptr ? record->ExceptionCode : 0;
+    std::snprintf(fault.code.data(), fault.code.size(), "0x%08lx",
+                  static_cast<unsigned long>(exception_code));
     if (record != nullptr &&
         (exception_code == EXCEPTION_ACCESS_VIOLATION ||
          exception_code == EXCEPTION_IN_PAGE_ERROR) &&
         record->NumberParameters >= 2) {
         switch (record->ExceptionInformation[0]) {
         case 0:
-            access = "read";
+            fault.access = "read";
             break;
         case 1:
-            access = "write";
+            fault.access = "write";
             break;
         case 8:
-            access = "execute";
+            fault.access = "execute";
             break;
         default:
             break;
         }
     }
-    const char* error = "other";
     switch (exception_code) {
     case EXCEPTION_ACCESS_VIOLATION:
     case EXCEPTION_IN_PAGE_ERROR:
-        error = "access_violation";
+        fault.error = "access_violation";
         break;
     case EXCEPTION_STACK_OVERFLOW:
-        error = "stack_overflow";
+        fault.error = "stack_overflow";
         break;
     case EXCEPTION_INT_DIVIDE_BY_ZERO:
     case EXCEPTION_INT_OVERFLOW:
-        error = "arithmetic";
+        fault.error = "arithmetic";
         break;
     case EXCEPTION_ILLEGAL_INSTRUCTION:
     case EXCEPTION_PRIV_INSTRUCTION:
-        error = "illegal_instruction";
+        fault.error = "illegal_instruction";
         break;
     case EXCEPTION_BREAKPOINT:
     case EXCEPTION_SINGLE_STEP:
-        error = "breakpoint";
+        fault.error = "breakpoint";
         break;
     default:
         break;
     }
+    return fault;
+}
+
+std::array<void*, MaxFrames> ExceptionFrames(const EXCEPTION_POINTERS* exception, size_t& count) {
+    std::array<void*, MaxFrames> frames{};
+#if defined(_M_X64) || defined(__x86_64__)
+    if (exception != nullptr && exception->ContextRecord != nullptr) {
+        count = UnwindContext(*exception->ContextRecord, frames.data(), MaxFrames);
+        return frames;
+    }
+#endif
+    count = RtlCaptureStackBackTrace(0, static_cast<DWORD>(MaxFrames), frames.data(), nullptr);
+    return frames;
+}
+
+void WriteExceptionDetails(Kind kind, const EXCEPTION_POINTERS* exception, const char* code) {
+    size_t count = 0;
+    std::array<void*, MaxFrames> frames = ExceptionFrames(exception, count);
+    const EXCEPTION_RECORD* const record =
+        exception != nullptr ? exception->ExceptionRecord : nullptr;
+    const ExceptionFault fault = DescribeException(record);
     std::array<char, 17> thread{};
     CurrentThreadName(thread);
-    Write({.kind = Kind::Crash,
-           .code = code.data(),
+    Write({.kind = kind,
+           .code = code != nullptr && code[0] != '\0' ? code : fault.code.data(),
            .thread = thread.data(),
-           .access = access,
-           .error = error,
+           .access = fault.access,
+           .error = fault.error,
            .frames = std::span<void* const>{frames.data(), count}});
+}
+
+using ExceptionFilter = LPTOP_LEVEL_EXCEPTION_FILTER;
+ExceptionFilter previous_filter{};
+
+LONG WINAPI OnException(EXCEPTION_POINTERS* exception) {
+    WriteExceptionDetails(Kind::Crash, exception, "");
+    if (previous_filter != nullptr && previous_filter != OnException) {
+        return previous_filter(exception);
+    }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 #endif
@@ -655,12 +736,13 @@ void InstallHandlers() {
     std::call_once(once, [] {
         void* frame = nullptr;
         backtrace(&frame, 1);
-        for (const auto& [number, name] : Signals) {
+        for (size_t i = 0; i < Signals.size(); ++i) {
+            const auto& [number, name] = Signals[i];
             struct sigaction action {};
             action.sa_sigaction = OnSignal;
             action.sa_flags = SA_SIGINFO | SA_ONSTACK;
             sigemptyset(&action.sa_mask);
-            sigaction(number, &action, nullptr);
+            sigaction(number, &action, &previous_actions[i]);
         }
         struct sigaction capture {};
         capture.sa_sigaction = OnCaptureSignal;
@@ -670,9 +752,23 @@ void InstallHandlers() {
     });
 #elif defined(_WIN32)
     static std::once_flag once;
-    std::call_once(once, [] { SetUnhandledExceptionFilter(OnException); });
+    std::call_once(once, [] {
+        main_thread_id.store(GetCurrentThreadId(), std::memory_order_relaxed);
+        previous_filter = SetUnhandledExceptionFilter(OnException);
+    });
 #endif
 }
+
+#ifdef _WIN32
+void WriteException(Kind kind, const void* exception_pointers, const char* code) {
+    WriteExceptionDetails(kind, static_cast<const EXCEPTION_POINTERS*>(exception_pointers), code);
+}
+#else
+void WriteException(Kind kind, const void* exception_pointers, const char* code) {
+    static_cast<void>(exception_pointers);
+    WriteHere(kind, std::source_location::current(), code);
+}
+#endif
 
 void Enable(const std::filesystem::path& directory) {
     std::error_code error;

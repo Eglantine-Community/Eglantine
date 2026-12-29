@@ -42,10 +42,14 @@ crash-safe snapshot beside the failure record.
   exists.
 - Private CI symbol artifacts are kept out of public release assets. Windows builds upload PDBs
   with matching executables as a separate private artifact; Linux builds upload separate
-  `eglantine.debug`/`eden-cli.debug` files. The server optionally resolves `eglantine` frames in
-  admin detail and agent API responses to `function`, basename-only `file` and `line` using
-  `CRASH_REPORTS_SYMBOL_DIR` and `CRASH_REPORTS_SYMBOLIZER`; unresolved frames stay unchanged and
-  symbolization never blocks report acceptance.
+  `eglantine.debug`/`eden-cli.debug` files. The server resolves `eglantine` frames in admin
+  detail and agent API responses to `function`, basename-only `file` and `line` using
+  `CRASH_REPORTS_SYMBOL_DIR` and `CRASH_REPORTS_SYMBOLIZER`, matching only the report's exact
+  commit (or an optional symbol-directory manifest pinning commit, tag, OS and architecture).
+  Crashing signals and exceptions unwind the faulting thread from its context, record its
+  thread category, and chain to the previous signal or unhandled-exception handler so minidumps
+  are still produced; unresolved frames stay unchanged and symbolization never blocks report
+  acceptance.
 - The report policy version becomes 6. Schema validation, the privacy notice, server docs, tests
   and the client/server allowlist parity check change together with these fields.
 

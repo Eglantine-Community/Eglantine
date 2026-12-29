@@ -66,11 +66,15 @@ The opt-in crash reporter sends reports to the Eglantine report service at
   Linux CI uploads `eglantine.debug`/`eden-cli.debug` in a separate
   `eglantine-symbols-linux-<platform>-<sha>` artifact. Put a build's symbols
   under `CRASH_REPORTS_SYMBOL_DIR/<commit>/` (`eglantine.exe` plus `eglantine.pdb` on Windows,
-  `eglantine.debug` on Linux; the build tag is accepted as a fallback directory). Admin detail and
-  `GET /admin/api/reports/<id>` add a `symbol` object (`function`, `file` basename, `line`) to
-  each resolved `eglantine` frame; unresolved frames are unchanged. `CRASH_REPORTS_SYMBOLIZER`
-  selects the symbolizer executable (default `llvm-symbolizer`; GNU/LLVM `addr2line` is also
-  supported for ELF files). Symbolization is optional and never needed to accept reports.
+  `eglantine.debug` on Linux). When the report carries a commit, only symbols under that exact
+  commit directory are used; a build tag is used only when the commit is empty. An optional
+  `manifest.json` in the symbol directory may pin `commit`, `tag`, `os` and `arch`, and
+  mismatched symbols are left unresolved. Admin detail and `GET /admin/api/reports/<id>` add a
+  `symbol` object (`function`, `file` basename, `line`) to each resolved `eglantine` frame,
+  including the faulting thread stack and extra thread stacks; unresolved frames are unchanged.
+  `CRASH_REPORTS_SYMBOLIZER` selects the symbolizer executable (default `llvm-symbolizer`;
+  GNU/LLVM `addr2line` is also supported for ELF files). Symbolization is optional and never
+  needed to accept reports.
 - Reports have a status (`unreviewed`, `not_fixed`, `fixed_untested`, `fixed`, `finished`;
   default `unreviewed`), an optional GitHub-login assignee, and internal notes (up to 8,000
   characters) that maintainers and agents use as persistent memory for the report. Internal

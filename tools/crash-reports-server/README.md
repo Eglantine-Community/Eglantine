@@ -116,8 +116,10 @@ directory):
   `<CRASH_REPORTS_SYMBOL_DIR>/<commit>/` (for example `eglantine.exe` plus `eglantine.pdb`
   on Windows, or `eglantine.debug` on Linux) so admin/agent responses can resolve
   `eglantine` frames to function and file:line through `CRASH_REPORTS_SYMBOLIZER` (which
-  receives `--obj=<exe> --pdb=<pdb>` for Windows PDBs). Reports never carry raw paths,
-  and only basenames/line numbers are returned.
+  receives `--obj=<exe> --pdb=<pdb>` for Windows PDBs). Symbols are matched to the report's
+  exact commit (tags are used only when the commit is empty), and an optional `manifest.json`
+  may pin `commit`, `tag`, `os` and `arch`. Reports never carry raw paths, and only
+  basenames/line numbers are returned.
 - Validation is allowlisted at every level: top-level fields, game, build, platform, hardware,
   failure, thread names, module names, setting keys, attachment kinds/MIME types/names, and
   stack frame counts. Automatic reports reject attachments; attachment data must be valid base64.

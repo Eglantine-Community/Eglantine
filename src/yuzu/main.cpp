@@ -335,10 +335,10 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    Common::CrashRecord::InstallHandlers();
 #ifdef YUZU_CRASH_DUMPS
     Breakpad::InstallCrashHandler();
 #endif
+    Common::CrashRecord::InstallHandlers();
 
     QCoreApplication::setOrganizationName(QStringLiteral("eden"));
     QCoreApplication::setApplicationName(QStringLiteral("Eglantine"));
