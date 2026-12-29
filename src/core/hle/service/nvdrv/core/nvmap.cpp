@@ -223,9 +223,10 @@ void NvMap::UnpinHandle(Handle::Id handle) {
     }
 
     std::scoped_lock lock(handle_description->mutex);
-    if (--handle_description->pins < 0) {
+    const auto result = handle_description->DropPin();
+    if (result == Handle::UnpinResult::Imbalanced) {
         LOG_WARNING(Service_NVDRV, "Pin count imbalance detected!");
-    } else if (!handle_description->pins) {
+    } else if (result == Handle::UnpinResult::LastPin) {
         std::scoped_lock queueLock(unmap_queue_lock);
 
         unmap_queue.push_back(handle_description);
