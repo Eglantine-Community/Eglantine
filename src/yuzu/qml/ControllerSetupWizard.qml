@@ -24,6 +24,7 @@ Rectangle {
     property int currentStep: 0
     property int stepDirection: 1
     property var testedHistory: []
+    property var detectedButtons: ({})
     property var pressedLast: ({})
     property var sticksLast: ({ left: false, right: false })
     property int nextHistoryEntry: 0
@@ -94,6 +95,7 @@ Rectangle {
             searchingAgain = false;
             previewActive = false;
             testedHistory = [];
+            detectedButtons = ({});
             pressedLast = ({});
             sticksLast = ({ left: false, right: false });
             nextHistoryEntry = 0;
@@ -446,6 +448,11 @@ Rectangle {
     function recordTested(id) {
         if (!id || id.length === 0) return;
         if (!(catalog.models[selectedModelId]?.actions ?? []).includes(id)) return;
+        if (!root.detectedButtons[id]) {
+            const next = Object.assign({}, root.detectedButtons);
+            next[id] = true;
+            root.detectedButtons = next;
+        }
         root.appendHistory(id, catalog.actionLabel(selectedModelId, id));
     }
 
@@ -494,6 +501,7 @@ Rectangle {
         }
         previewActive = false;
         testedHistory = [];
+        detectedButtons = ({});
         pressedLast = ({});
         sticksLast = ({ left: false, right: false });
         localPressed = ({});
@@ -518,6 +526,7 @@ Rectangle {
         }
         if (currentStep === 2) {
             testedHistory = [];
+            detectedButtons = ({});
             pressedLast = ({});
             sticksLast = ({ left: false, right: false });
             nextHistoryEntry = 0;
@@ -1379,6 +1388,7 @@ Rectangle {
                                     variant: catalog.models[root.selectedModelId]?.variant ?? "Pro Controller"
                                     colors: root.wizardColors(root.selectedModelId)
                                     pressedButtons: root.mergedPressed()
+                                    detectedButtons: root.detectedButtons
                                     liveStick: {
                                         const st = root.player ? root.player.liveState : null;
                                         if (!st || st.buttons === undefined) return { left: { x: 0, y: 0 }, right: { x: 0, y: 0 } };

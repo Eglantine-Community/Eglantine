@@ -13,6 +13,7 @@ Item {
     property string variant: "Pro Controller"
     property var colors: ({"lBody": "#f2f2f2", "lBtn": "#3e3e3e", "rBody": "#f2f2f2", "rBtn": "#3e3e3e"})
     property var pressedButtons: ({})
+    property var detectedButtons: ({})
     property string hoveredId: ""
     property string selectedId: ""
     property string listeningId: ""
@@ -55,6 +56,7 @@ Item {
     onHeightChanged: canvas.requestPaint()
     onColorsChanged: canvas.requestPaint()
     onPressedButtonsChanged: canvas.requestPaint()
+    onDetectedButtonsChanged: canvas.requestPaint()
     onLiveStickChanged: canvas.requestPaint()
     onHoveredIdChanged: canvas.requestPaint()
     onSelectedIdChanged: canvas.requestPaint()
@@ -561,6 +563,7 @@ Item {
             const disabled = a["pointer-events"] === "none" && (!a.fill || a.fill === "none") &&
                              (!a.stroke || a.stroke === "none");
             const pressed = isPressed(ownButton);
+            const detected = !!(ownButton && detectedButtons && detectedButtons[ownButton]);
             const hovered = ownButton && (ownButton === hoveredId || ownButton === localHover);
             const selected = ownButton && (ownButton === selectedId || ownButton === listeningId);
             const listening = ownButton && ownButton === listeningId;
@@ -584,21 +587,33 @@ Item {
                 && (style.stroke === "none" || style.stroke === undefined);
             let fillValue = style.fill;
             let strokeValue = style.stroke;
+            const isDetectedBase = detected && !pressed && !disabled &&
+                                    className.split(/\s+/).includes("ctrl-base");
             if (isInvisibleHitBase) {
                 if (pressed) {
                     fillValue = palette["--color-accent"];
                     strokeValue = palette["--color-accent"];
+                } else if (isDetectedBase) {
+                    strokeValue = "#fb7185";
                 } else if (hovered || selected || listening) {
                     strokeValue = palette["--color-accent"];
                 }
             }
+            if (isDetectedBase) {
+                strokeValue = "#fb7185";
+            }
             const fill = resolveColor(fillValue, palette, pressed, className);
             const stroke = resolveColor(strokeValue, palette, pressed, className);
             const isAccentStroke = pressed || hovered || selected;
-            const strokeColor = isAccentStroke && stroke && stroke !== "none"
-                                    ? palette["--color-accent"]
-                                    : stroke;
-            const lineWidth = Number(style.strokeWidth || 1) * (listening ? 2.0 : (selected || hovered ? 1.8 : 1));
+            const strokeColor = isDetectedBase ? "#fb7185"
+                               : (isAccentStroke && stroke && stroke !== "none"
+                                      ? palette["--color-accent"]
+                                      : stroke);
+            const lineWidth = isDetectedBase ? Math.max(2.2, Number(style.strokeWidth || 1) * 2.0)
+                                             : Number(style.strokeWidth || 1) *
+                                                   (listening ? 2.0 : (selected || hovered ? 1.8 : 1));
+            const drawStroke = strokeColor !== "none" && strokeColor !== undefined &&
+                               (isDetectedBase || lineWidth > 0);
 
             if (!disabled && node.t !== "g") {
                 ctx.fillStyle = fill || "transparent";
@@ -623,7 +638,7 @@ Item {
                         }
                         ctx.closePath();
                         if (fill !== "none" && fill !== undefined) { ctx.fill(); }
-                        if (strokeColor !== "none" && strokeColor !== undefined && Number(style.strokeWidth || 1) > 0) { ctx.stroke(); }
+                        if (drawStroke) { ctx.stroke(); }
                     }
                 } else if (node.t === "circle") {
                     const cx = Number(a.cx || 0), cy = Number(a.cy || 0), r = Number(a.r || 0);
@@ -631,7 +646,7 @@ Item {
                     ctx.arc(cx, cy, r, 0, Math.PI * 2, false);
                     ctx.closePath();
                     if (fill !== "none" && fill !== undefined) { ctx.fill(); }
-                    if (strokeColor !== "none" && strokeColor !== undefined && Number(style.strokeWidth || 1) > 0) { ctx.stroke(); }
+                    if (drawStroke) { ctx.stroke(); }
                 } else if (node.t === "rect") {
                     const x = Number(a.x || 0), y = Number(a.y || 0);
                     const w = Number(a.width || 0), h = Number(a.height || 0);
@@ -643,16 +658,16 @@ Item {
                         ctx.rect(x, y, w, h);
                     }
                     if (fill !== "none" && fill !== undefined) { ctx.fill(); }
-                    if (strokeColor !== "none" && strokeColor !== undefined && Number(style.strokeWidth || 1) > 0) { ctx.stroke(); }
+                    if (drawStroke) { ctx.stroke(); }
                 } else if (node.t === "line") {
                     ctx.beginPath();
                     ctx.moveTo(Number(a.x1 || 0), Number(a.y1 || 0));
                     ctx.lineTo(Number(a.x2 || 0), Number(a.y2 || 0));
-                    if (strokeColor !== "none" && strokeColor !== undefined && Number(style.strokeWidth || 1) > 0) { ctx.stroke(); }
+                    if (drawStroke) { ctx.stroke(); }
                 } else if (node.t === "path") {
                     tracePath(ctx, a.d);
                     if (fill !== "none" && fill !== undefined) { ctx.fill(); }
-                    if (strokeColor !== "none" && strokeColor !== undefined && Number(style.strokeWidth || 1) > 0) { ctx.stroke(); }
+                    if (drawStroke) { ctx.stroke(); }
                 } else if (node.t === "text") {
                     const size = Number(style.fontSize || 10);
                     const weight = style.fontWeight || "400";
