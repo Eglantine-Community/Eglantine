@@ -8,6 +8,7 @@
 
 #include <array>
 #include <QQuickPaintedItem>
+#include <QVariantMap>
 
 #include "common/input.h"
 #include "common/settings_input.h"
@@ -40,6 +41,8 @@ public:
     void UpdateInput();
 
     void paint(QPainter* painter) override;
+
+    [[nodiscard]] QVariantMap GetLiveState() const;
 
 signals:
     void frameUpdated();

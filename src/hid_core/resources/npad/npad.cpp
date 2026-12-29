@@ -11,6 +11,7 @@
 #include "common/assert.h"
 #include "common/bit_field.h"
 #include "common/common_types.h"
+#include "common/galaxy_mouse.h"
 #include "common/joycon2_mouse.h"
 #include "common/logging.h"
 #include "common/settings.h"
@@ -463,7 +464,21 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
     using btn = Core::HID::NpadButton;
     pad_entry.npad_buttons.raw = btn::None;
     auto& mouse_hub = Common::Input::JoyCon2MouseHub::Instance();
-    const bool pc_click_active = npad_id == Core::HID::NpadIdType::Player1 &&
+    auto& galaxy = Common::Input::GalaxyMouseModule::Instance();
+    const bool galaxy_active = galaxy.IsActiveForCurrentTitle();
+    const std::size_t player_idx = NpadIdTypeToIndex(npad_id);
+    const bool has_raw_slots = mouse_hub.HasAnyRawPcMouseSlotConfigured();
+    const bool raw_slot_buttons_active =
+        !galaxy_active && has_raw_slots && hid_core.IsNmouseInUse() &&
+        player_idx < Common::Input::JoyCon2MouseHub::ConfigurablePlayers;
+    s32 raw_left_wheel = 0;
+    s32 raw_right_wheel = 0;
+    const u32 raw_left_mask =
+        raw_slot_buttons_active ? mouse_hub.GetRawSlotButtons(player_idx, 0, &raw_left_wheel) : 0u;
+    const u32 raw_right_mask =
+        raw_slot_buttons_active ? mouse_hub.GetRawSlotButtons(player_idx, 1, &raw_right_wheel) : 0u;
+    const bool pc_click_active = !galaxy_active && !has_raw_slots &&
+                                 npad_id == Core::HID::NpadIdType::Player1 &&
                                  hid_core.IsNmouseInUse() && mouse_hub.ShouldUsePcMouse(0) &&
                                  mouse_hub.IsPcClickMappingEnabled() &&
                                  mouse_hub.IsPcWindowActive();
@@ -477,6 +492,21 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
                                           btn::StickRRight | btn::StickRDown;
         pad_entry.npad_buttons.raw = button_state.raw & right_button_mask;
         pad_entry.r_stick = stick_state.right;
+
+        if (raw_right_mask != 0u) {
+            if ((raw_right_mask & (1u << 0)) != 0u) {
+                pad_entry.npad_buttons.raw |= btn::R;
+            }
+            if ((raw_right_mask & (1u << 1)) != 0u) {
+                pad_entry.npad_buttons.raw |= btn::ZR;
+            }
+            if ((raw_right_mask & (1u << 2)) != 0u) {
+                pad_entry.npad_buttons.raw |= btn::StickR;
+            }
+        }
+        if (raw_right_wheel != 0 && std::abs(pad_entry.r_stick.y) < 4096) {
+            pad_entry.r_stick.y = std::clamp(raw_right_wheel, -1, 1) * 32767;
+        }
 
         if (pc_click_active && !pc_click_left_hand) {
             if ((pc_click_mask & 1u) != 0u) {
@@ -504,6 +534,21 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
             }
         }
 
+        if (raw_left_mask != 0u) {
+            if ((raw_left_mask & (1u << 0)) != 0u) {
+                pad_entry.npad_buttons.raw |= btn::L;
+            }
+            if ((raw_left_mask & (1u << 1)) != 0u) {
+                pad_entry.npad_buttons.raw |= btn::ZL;
+            }
+            if ((raw_left_mask & (1u << 2)) != 0u) {
+                pad_entry.npad_buttons.raw |= btn::StickL;
+            }
+        }
+        if (raw_left_wheel != 0 && std::abs(pad_entry.l_stick.y) < 4096) {
+            pad_entry.l_stick.y = std::clamp(raw_left_wheel, -1, 1) * 32767;
+        }
+
         if (pc_click_active && pc_click_left_hand) {
             if ((pc_click_mask & 1u) != 0u) {
                 pad_entry.npad_buttons.raw |= btn::L;
@@ -516,14 +561,18 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
 
     if (controller_type == Core::HID::NpadStyleIndex::JoyconLeft ||
         controller_type == Core::HID::NpadStyleIndex::JoyconDual) {
-        pad_entry.npad_buttons.left_sl.Assign(button_state.left_sl);
-        pad_entry.npad_buttons.left_sr.Assign(button_state.left_sr);
+        pad_entry.npad_buttons.left_sl.Assign(button_state.left_sl ||
+                                              ((raw_left_mask & (1u << 3)) != 0u));
+        pad_entry.npad_buttons.left_sr.Assign(button_state.left_sr ||
+                                              ((raw_left_mask & (1u << 4)) != 0u));
     }
 
     if (controller_type == Core::HID::NpadStyleIndex::JoyconRight ||
         controller_type == Core::HID::NpadStyleIndex::JoyconDual) {
-        pad_entry.npad_buttons.right_sl.Assign(button_state.right_sl);
-        pad_entry.npad_buttons.right_sr.Assign(button_state.right_sr);
+        pad_entry.npad_buttons.right_sl.Assign(button_state.right_sl ||
+                                               ((raw_right_mask & (1u << 3)) != 0u));
+        pad_entry.npad_buttons.right_sr.Assign(button_state.right_sr ||
+                                               ((raw_right_mask & (1u << 4)) != 0u));
     }
 
     if (controller_type == Core::HID::NpadStyleIndex::GameCube) {
@@ -538,6 +587,35 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
 
     if (pad_entry.npad_buttons.raw != Core::HID::NpadButton::None) {
         hid_core.SetLastActiveController(npad_id);
+    }
+
+    if (galaxy_active) {
+        if (npad_id == Core::HID::NpadIdType::Player1 ||
+            npad_id == Core::HID::NpadIdType::Handheld) {
+            const u64 raw_mask = static_cast<u64>(pad_entry.npad_buttons.raw);
+            const u32 p1_pc_mask = galaxy.GetP1RawPcButtons();
+            const auto cap_state = controller.device->GetCaptureButtons();
+            const bool using_jc2_opt = mouse_hub.HasAnyConnectedSensor(0);
+            bool gl_held = false;
+            bool gr_held = false;
+            galaxy.GetP1GripButtons(gl_held, gr_held);
+            const auto remapped = galaxy.RemapP1Buttons(
+                raw_mask, p1_pc_mask, using_jc2_opt, cap_state.capture != 0, gl_held, gr_held);
+            pad_entry.npad_buttons.raw = static_cast<btn>(remapped.npad_buttons);
+        } else if (npad_id == Core::HID::NpadIdType::Player2) {
+            const auto p2 = galaxy.PeekP2MouseButtons();
+            if (p2.connected && p2.on_surface) {
+                if ((p2.buttons & Common::Input::GalaxyRawBtn::Left) != 0u) {
+                    pad_entry.npad_buttons.raw |= btn::ZR;
+                }
+                if ((p2.buttons & Common::Input::GalaxyRawBtn::Right) != 0u) {
+                    pad_entry.npad_buttons.raw |= btn::A;
+                }
+                if (p2.spin_pulse_active) {
+                    pad_entry.npad_buttons.raw |= btn::Y;
+                }
+            }
+        }
     }
 }
 

@@ -480,6 +480,72 @@ Rectangle {
                         }
                     }
 
+                    RowLayout {
+                        width: parent ? parent.width : 0
+                        spacing: 6
+
+                        Text {
+                            text: qsTr("Find Controller:")
+                            color: theme.text
+                            font.pixelSize: theme.fontSize
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        Repeater {
+                            model: hdRumble.sw2Finders
+
+                            delegate: RowLayout {
+                                id: finderTile
+                                required property var modelData
+                                spacing: 4
+
+                                SettingsButton {
+                                    id: finderButton
+                                    property bool holding: false
+                                    text: finderTile.modelData.label
+                                    enabled: finderTile.modelData.online
+                                    onPressed: {
+                                        holding = false;
+                                        holdTimer.start();
+                                    }
+                                    onReleased: {
+                                        holdTimer.stop();
+                                        if (holding) {
+                                            holding = false;
+                                            hdRumble.sw2FinderStop();
+                                        } else if (finderTile.modelData.online) {
+                                            hdRumble.sw2FinderTap(finderTile.modelData.slot);
+                                        }
+                                    }
+
+                                    Timer {
+                                        id: holdTimer
+                                        interval: 250
+                                        onTriggered: {
+                                            finderButton.holding = true;
+                                            hdRumble.sw2FinderHold(finderTile.modelData.slot);
+                                        }
+                                    }
+                                }
+
+                                SettingsButton {
+                                    text: finderTile.modelData.active ? qsTr("Stop") : qsTr("Ring 5s")
+                                    enabled: finderTile.modelData.online
+                                    onClicked: hdRumble.sw2FinderRing(finderTile.modelData.slot)
+                                }
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    Note {
+                        visible: hdRumble.sw2Available
+                        text: qsTr("Click a connected controller for a short vibrate pulse, press and hold (>250 ms) for the audible HD Rumble 2 locating chirp, or click Ring 5s for a 5-second hands-free chime.")
+                    }
+
                     Sw2SliderRow {
                         labelText: qsTr("HD Rumble 2 Weak Boost:")
                         settingKey: "weakBoost"

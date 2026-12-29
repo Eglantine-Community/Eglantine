@@ -18,6 +18,7 @@
 #include "input_common/drivers/renhdrum_pad.h"
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS
 #include "input_common/drivers/switch2_native.h"
+#include "sw2_input_bridge.h"
 #endif
 #include "yuzu/configuration/configure_hd_rumble.h"
 #include "yuzu/util/qml_message_box.h"
@@ -167,6 +168,11 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
                      static_cast<int>(InputCommon::Sw2RumbleTestKind::ChimeCoin)}},
     };
 #endif
+    sw2_finder_timer_ = new QTimer(this);
+    connect(sw2_finder_timer_, &QTimer::timeout, this, &ConfigureHdRumble::RefreshSw2Finders);
+    sw2_finder_timer_->start(500);
+    RefreshSw2Finders();
+
     BuildCards();
     LoadConfiguration();
 
@@ -179,7 +185,11 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     resize(640, 640);
 }
 
-ConfigureHdRumble::~ConfigureHdRumble() = default;
+ConfigureHdRumble::~ConfigureHdRumble() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StopSwitch2Finder();
+#endif
+}
 
 bool ConfigureHdRumble::libraryLoaded() const {
     return InputCommon::IsRenHDrumLoaded();
@@ -241,6 +251,86 @@ void ConfigureHdRumble::runSw2RumbleTest(int kind) {
 #else
     (void)kind;
 #endif
+}
+
+void ConfigureHdRumble::RefreshSw2Finders() {
+    QVariantList list;
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    const auto infos = InputCommon::GetSwitch2DeviceInfos();
+    struct FinderEntry {
+        QString label;
+        bool online{};
+        std::uint32_t slot{};
+    };
+    std::array<FinderEntry, 3> entries{{
+        {tr("Pro Controller 2"), false, 0},
+        {tr("Joy-Con 2 (L)"), false, 0},
+        {tr("Joy-Con 2 (R)"), false, 0},
+    }};
+    for (const auto& info : infos) {
+        if ((info.kind == SW2_KIND_PRO_CONTROLLER2 || info.kind == SW2_KIND_THIRD_PARTY_SW2) &&
+            !entries[0].online) {
+            entries[0].online = true;
+            entries[0].slot = info.slot;
+        } else if (info.kind == SW2_KIND_JOYCON2_LEFT && !entries[1].online) {
+            entries[1].online = true;
+            entries[1].slot = info.slot;
+        } else if (info.kind == SW2_KIND_JOYCON2_RIGHT && !entries[2].online) {
+            entries[2].online = true;
+            entries[2].slot = info.slot;
+        }
+    }
+    const bool finder_active = InputCommon::IsSwitch2FinderActive();
+    const std::uint32_t finder_slot = InputCommon::GetSwitch2FinderTargetSlot();
+    for (const auto& entry : entries) {
+        list.append(QVariantMap{
+            {QStringLiteral("label"), entry.label},
+            {QStringLiteral("online"), entry.online},
+            {QStringLiteral("slot"), static_cast<int>(entry.slot)},
+            {QStringLiteral("active"), finder_active && finder_slot == entry.slot},
+        });
+    }
+#endif
+    if (list == sw2_finders_) {
+        return;
+    }
+    sw2_finders_ = std::move(list);
+    emit sw2FindersChanged();
+}
+
+void ConfigureHdRumble::sw2FinderTap(int slot) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StartSwitch2FinderTap(static_cast<std::uint32_t>(slot));
+#endif
+    RefreshSw2Finders();
+}
+
+void ConfigureHdRumble::sw2FinderHold(int slot) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StartSwitch2FinderHold(static_cast<std::uint32_t>(slot));
+#endif
+    RefreshSw2Finders();
+}
+
+void ConfigureHdRumble::sw2FinderRing(int slot) {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (InputCommon::IsSwitch2FinderActive() &&
+        InputCommon::GetSwitch2FinderTargetSlot() == static_cast<std::uint32_t>(slot)) {
+        InputCommon::StopSwitch2Finder();
+    } else {
+        InputCommon::StartSwitch2FinderRing(static_cast<std::uint32_t>(slot), 5000u);
+    }
+#else
+    (void)slot;
+#endif
+    RefreshSw2Finders();
+}
+
+void ConfigureHdRumble::sw2FinderStop() {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    InputCommon::StopSwitch2Finder();
+#endif
+    RefreshSw2Finders();
 }
 
 int ConfigureHdRumble::AddRow(const OptionRow& row) {

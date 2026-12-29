@@ -434,6 +434,41 @@ void ConfigureHotkeys::restoreDefaults() {
     }
 }
 
+QString ConfigureHotkeys::assignHotkey(int group_index, int action_index,
+                                       const QString& sequence) {
+    auto* target = ActionAt(group_index, action_index);
+    if (target == nullptr) {
+        return QStringLiteral("Invalid action");
+    }
+    const QKeySequence key_sequence = QKeySequence::fromString(sequence, QKeySequence::NativeText);
+    if (key_sequence.isEmpty()) {
+        return QStringLiteral("Invalid key sequence");
+    }
+    target->setHotkey(key_sequence.toString(QKeySequence::NativeText));
+    return {};
+}
+
+void ConfigureHotkeys::resetHotkey(int group_index, int action_index) {
+    auto* target = ActionAt(group_index, action_index);
+    if (target == nullptr) {
+        return;
+    }
+    auto* group = group_objects_[static_cast<std::size_t>(group_index)];
+    const auto* default_hotkey = FindDefaultHotkey(group, target);
+    if (default_hotkey == nullptr) {
+        return;
+    }
+    const auto default_sequence = QKeySequence::fromString(
+        QString::fromStdString(default_hotkey->shortcut.keyseq), QKeySequence::NativeText);
+    target->setHotkey(default_sequence.toString(QKeySequence::NativeText));
+}
+
+void ConfigureHotkeys::clearHotkey(int group_index, int action_index) {
+    if (auto* target = ActionAt(group_index, action_index)) {
+        target->setHotkey(QString{});
+    }
+}
+
 void ConfigureHotkeys::clearAll() {
     for (auto* group : group_objects_) {
         for (auto* action : group->actionObjects()) {

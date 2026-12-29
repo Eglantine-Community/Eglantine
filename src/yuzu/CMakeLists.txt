@@ -95,8 +95,18 @@ add_executable(yuzu
     qml/ConfigureGraphicsExtensions.qml
     qml/ConfigureGpu.qml
     qml/ConfigureHotkeys.qml
+    qml/ConfigureInput.qml
     qml/ConfigureInputAdvanced.qml
     qml/ConfigureInputPlayer.qml
+    qml/ControlIconButton.qml
+    qml/ControllerAdvancedView.qml
+    qml/ControllerKeybinds.qml
+    qml/ControllerPreview.qml
+    qml/ControllerCatalog.qml
+    qml/ControllerSetupWizard.qml
+    qml/ControllerVariants.qml
+    qml/LucideIcon.qml
+    qml/LucidePaths.qml
     qml/ConfigureNetwork.qml
     qml/ConfigureProfileManager.qml
     qml/ConfigureShaders.qml
@@ -255,6 +265,10 @@ add_executable(yuzu
     configuration/configure_hd_rumble.h
     configuration/configure_switch2.cpp
     configuration/configure_switch2.h
+    configuration/configure_galaxy_mouse.cpp
+    configuration/configure_galaxy_mouse.h
+    configuration/configure_switch2_mouse.cpp
+    configuration/configure_switch2_mouse.h
     configuration/configure_vibration.cpp
     configuration/configure_vibration.h
     configuration/configure_web.cpp
@@ -384,6 +398,7 @@ add_executable(yuzu
     configuration/addon/mod_select_dialog.h configuration/addon/mod_select_dialog.cpp
 
     render/game_overlay_surface.h
+    render/galaxy_mouse_overlay.h render/galaxy_mouse_overlay.cpp
     render/performance_overlay.h render/performance_overlay.cpp
     render/shader_status_overlay.h render/shader_status_overlay.cpp
     render/perf_metrics.h

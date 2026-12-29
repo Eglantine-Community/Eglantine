@@ -29,6 +29,8 @@ class SettingsTheme : public QObject {
     Q_PROPERTY(QColor placeholderText READ placeholderText NOTIFY changed)
     Q_PROPERTY(QColor link READ link NOTIFY changed)
     Q_PROPERTY(QColor border READ border NOTIFY changed)
+    Q_PROPERTY(QColor borderLight READ borderLight NOTIFY changed)
+    Q_PROPERTY(QColor muted READ muted NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY changed)
     Q_PROPERTY(int fontSize READ fontSize NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
@@ -57,6 +59,8 @@ public:
     [[nodiscard]] QColor placeholderText() const { return placeholder_text_; }
     [[nodiscard]] QColor link() const { return link_; }
     [[nodiscard]] QColor border() const { return border_; }
+    [[nodiscard]] QColor borderLight() const { return border_light_; }
+    [[nodiscard]] QColor muted() const { return muted_; }
     [[nodiscard]] QString fontFamily() const { return font_family_; }
     [[nodiscard]] int fontSize() const { return font_size_; }
     [[nodiscard]] int revision() const { return revision_; }
@@ -83,6 +87,8 @@ private:
     QColor placeholder_text_;
     QColor link_;
     QColor border_;
+    QColor border_light_;
+    QColor muted_;
     QString font_family_;
     int font_size_{13};
     int revision_{};

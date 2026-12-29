@@ -1450,6 +1450,10 @@ Setting to Handheld can help improve performance for low end systems."
   :default t
   :category "Controls")
 
+(defsetting "sw2_bond_to_host" :type "bool"
+  :default nil
+  :category "Controls")
+
 (defsetting "sw2_inactivity_sleep_min" :type "int"
   :default 15
   :category "Controls")
@@ -1460,6 +1464,14 @@ Setting to Handheld can help improve performance for low end systems."
 
 (defswitchable "sw2_mouse_enabled" :type "bool"
   :default t
+  :category "Controls")
+
+(defswitchable "sw2_mouse_slots_config" :type "std::string"
+  :default (cxx "std::string()")
+  :category "Controls")
+
+(defswitchable "galaxy_mouse_config" :type "std::string"
+  :default (cxx "std::string()")
   :category "Controls")
 
 (defsetting "switch2_mouse_source" :type "int"
@@ -1519,7 +1531,7 @@ Setting to Handheld can help improve performance for low end systems."
   :category "Controls")
 
 (defsetting "sw2_gyro_mode" :type "int"
-  :default 1
+  :default 0
   :category "Controls")
 
 (defsetting "sw2_gyro_horizon_lock" :type "bool"

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -12,6 +13,8 @@
 #include <QVariantMap>
 
 #include "yuzu/util/qml_dialog.h"
+
+class QTimer;
 
 namespace Core::HID {
 class HIDCore;
@@ -72,6 +75,7 @@ class ConfigureHdRumble : public QmlDialog {
     Q_PROPERTY(QString sw2StatusSummary READ sw2StatusSummary CONSTANT)
     Q_PROPERTY(QVariantList sw2Tests READ sw2Tests CONSTANT)
     Q_PROPERTY(QVariantMap sw2Settings READ sw2Settings NOTIFY sw2SettingsChanged)
+    Q_PROPERTY(QVariantList sw2Finders READ sw2Finders NOTIFY sw2FindersChanged)
 
 public:
     explicit ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* parent);
@@ -109,15 +113,23 @@ public:
     Q_INVOKABLE void setValue(const QString& key, int value);
     Q_INVOKABLE void setSw2Setting(const QString& key, int value);
     Q_INVOKABLE void runSw2RumbleTest(int kind);
+    Q_INVOKABLE void sw2FinderTap(int slot);
+    Q_INVOKABLE void sw2FinderHold(int slot);
+    Q_INVOKABLE void sw2FinderRing(int slot);
+    Q_INVOKABLE void sw2FinderStop();
     Q_INVOKABLE void restoreDefaults();
     Q_INVOKABLE void testRumble();
     Q_INVOKABLE void showSupportedHardware();
     Q_INVOKABLE void enableRawInput();
+    [[nodiscard]] QVariantList sw2Finders() const {
+        return sw2_finders_;
+    }
 
 signals:
     void valuesChanged();
     void rawInputOfferedChanged();
     void sw2SettingsChanged();
+    void sw2FindersChanged();
 
 private:
     struct OptionRow {
@@ -137,6 +149,7 @@ private:
     QVariantList AddRows(unsigned device, int tier);
     int AddRow(const OptionRow& row);
     void LoadConfiguration();
+    void RefreshSw2Finders();
     [[nodiscard]] int Normalize(const OptionRow& row, int value) const;
     [[nodiscard]] int RowValue(const std::string& key) const;
     [[nodiscard]] bool RowEnabled(const OptionRow& row) const;
@@ -149,6 +162,8 @@ private:
     bool sw2_connected_{};
     QString sw2_status_summary_;
     QVariantList sw2_tests_;
+    QVariantList sw2_finders_;
+    QTimer* sw2_finder_timer_{};
 
     std::vector<OptionRow> option_rows;
     std::map<std::string, int> values;

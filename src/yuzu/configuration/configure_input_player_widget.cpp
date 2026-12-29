@@ -263,6 +263,28 @@ void PlayerControlPreview::paint(QPainter* painter) {
     }
 }
 
+QVariantMap PlayerControlPreview::GetLiveState() const {
+    QVariantMap map;
+    QVariantList buttons;
+    buttons.reserve(Settings::NativeButton::NumButtons);
+    for (const auto& button : button_values) {
+        buttons.push_back(button.value);
+    }
+    map.insert(QStringLiteral("buttons"), buttons);
+    QVariantList triggers;
+    triggers.reserve(Settings::NativeTrigger::NumTriggers);
+    for (const auto& trigger : trigger_values) {
+        triggers.push_back(trigger.pressed.value || trigger.analog.value > 0.5f);
+    }
+    map.insert(QStringLiteral("triggers"), triggers);
+    map.insert(QStringLiteral("leftX"), stick_values[Settings::NativeAnalog::LStick].x.value);
+    map.insert(QStringLiteral("leftY"), stick_values[Settings::NativeAnalog::LStick].y.value);
+    map.insert(QStringLiteral("rightX"), stick_values[Settings::NativeAnalog::RStick].x.value);
+    map.insert(QStringLiteral("rightY"), stick_values[Settings::NativeAnalog::RStick].y.value);
+    map.insert(QStringLiteral("connected"), is_connected);
+    return map;
+}
+
 void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center) {
     {
         using namespace Settings::NativeButton;

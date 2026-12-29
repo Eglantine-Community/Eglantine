@@ -58,6 +58,7 @@
 #include "yuzu/configuration/configure_network.h"
 #include "yuzu/configuration/configure_per_game.h"
 #include "yuzu/configuration/configure_per_game_addons.h"
+#include "yuzu/configuration/configure_galaxy_mouse.h"
 #include "yuzu/configuration/configure_per_game_tweaks.h"
 #include "yuzu/configuration/configure_performance.h"
 #include "yuzu/configuration/configure_search.h"
@@ -124,6 +125,9 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
         tweaks_tab = std::make_unique<ConfigurePerGameTweaks>(title_id, system_, *builder, this);
         connect(tweaks_tab.get(), &ConfigurePerGameTweaks::ApplyRecommendedRequested, this,
                 &ConfigurePerGame::ApplyRecommendedSettings);
+    }
+    if (ConfigureGalaxyMouse::HasContent(title_id)) {
+        galaxy_mouse_tab = std::make_unique<ConfigureGalaxyMouse>(title_id, this);
     }
 
     search = std::make_unique<SettingsSearch>(this);
@@ -246,6 +250,8 @@ void ConfigurePerGame::AddTabs() {
             return audio_tab.get();
         case SettingsPage::InputProfiles:
             return input_tab.get();
+        case SettingsPage::GalaxyMouse:
+            return galaxy_mouse_tab.get();
         case SettingsPage::Network:
             return network_tab.get();
         case SettingsPage::Applets:
@@ -311,6 +317,9 @@ void ConfigurePerGame::ApplyConfiguration() {
     }
     addons_tab->ApplyConfiguration();
     input_tab->ApplyConfiguration();
+    if (galaxy_mouse_tab != nullptr) {
+        galaxy_mouse_tab->ApplyConfiguration();
+    }
     network_tab->ApplyConfiguration();
     applets_tab->ApplyConfiguration();
 

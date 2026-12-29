@@ -25,11 +25,14 @@
 #include "common/frame_stats.h"
 #include "common/fs/path_util.h"
 #include "common/game_presets.h"
+#include "common/galaxy_mouse.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/thread.h"
 #include "frontend_common/settings_generator.h"
+#include "render/galaxy_mouse_overlay.h"
 #include "render/performance_overlay.h"
+#include "input_common/drivers/raw_mouse_win.h"
 #include "render/shader_status_overlay.h"
 #ifdef HAS_RESHADE
 #include "configuration/configure_post_processing.h"
@@ -2330,6 +2333,10 @@ void MainWindow::InitializeHotkeys() {
         auto& hub = Common::Input::JoyCon2MouseHub::Instance();
         const bool next = !hub.IsPcCaptureEnabled();
         hub.SetPcCaptureEnabled(next);
+        Common::Input::GalaxyMouseModule::Instance().SetPcCaptureEnabled(next);
+        if (hub.HasAnyRawPcMouseSlotConfigured()) {
+            hub.SetAllRawSlotsSurfaceActive(next);
+        }
         if (render_window != nullptr) {
             if (next) {
                 render_window->installEventFilter(render_window);
@@ -2339,8 +2346,8 @@ void MainWindow::InitializeHotkeys() {
             }
         }
         ui->statusbar->showMessage(
-            next ? tr("Switch 2 PC Mouse Emulation: Enabled")
-                 : tr("Switch 2 PC Mouse Emulation: Paused"),
+            next ? tr("Switch 2 PC Mouse Mode & Cursor Lock: Enabled (F9 or Esc to release)")
+                 : tr("Switch 2 PC Mouse Mode: Paused (OS Cursor Released)"),
             3000);
     });
 
@@ -2361,8 +2368,8 @@ void MainWindow::InitializeHotkeys() {
 void MainWindow::SetDefaultUIGeometry() {
     const QRect screenRect = QGuiApplication::primaryScreen()->geometry();
 
-    const int w = screenRect.width() * 2 / 3;
-    const int h = screenRect.height() * 2 / 3;
+    const int w = screenRect.width() * 3 / 4;
+    const int h = screenRect.height() * 3 / 4;
     const int x = (screenRect.x() + screenRect.width()) / 2 - w / 2;
     const int y = (screenRect.y() + screenRect.height()) / 2 - h * 53 / 100;
 
@@ -3783,6 +3790,12 @@ bool MainWindow::OnShutdownBegin() {
         shader_status_overlay->SetStatus({});
         shader_status_overlay->deleteLater();
         shader_status_overlay = nullptr;
+    }
+
+    if (galaxy_mouse_overlay) {
+        galaxy_mouse_overlay->hide();
+        galaxy_mouse_overlay->deleteLater();
+        galaxy_mouse_overlay = nullptr;
     }
 
     QtCommon::system->SetShuttingDown(true);
@@ -5705,6 +5718,10 @@ void MainWindow::OnLoadComplete() {
     loading_screen->OnLoadComplete();
 
     shader_status_overlay = new ShaderStatusOverlay(render_window);
+    galaxy_mouse_overlay = new GalaxyMouseOverlay(render_window);
+    if (Common::Input::GalaxyMouseModule::Instance().IsActiveForCurrentTitle()) {
+        InputCommon::RawMouseManager::Instance().Start();
+    }
     perf_overlay = new PerformanceOverlay(*QtCommon::system, this, render_window);
     perf_overlay->SetOptionsProvider([] {
         PerfOverlayOptions options;
@@ -6956,6 +6973,9 @@ void MainWindow::OnTogglePerfOverlay() {
 }
 
 void MainWindow::UpdateShaderStatusOverlay() {
+    if (galaxy_mouse_overlay) {
+        galaxy_mouse_overlay->RefreshOverlay();
+    }
     if (!shader_status_overlay) {
         return;
     }

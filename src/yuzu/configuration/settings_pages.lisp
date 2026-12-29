@@ -13,4 +13,4 @@
 (defgamecategory "System" :icon "microchip" :pages (system cpu network applets))
 (defgamecategory "Graphics" :icon "monitor" :pages (graphics shaders frame-generation graphics-advanced graphics-extensions))
 (defgamecategory "Audio" :icon "sliders-vertical" :pages (audio))
-(defgamecategory "Controls" :icon "gamepad-2" :pages (input-profiles))
+(defgamecategory "Controls" :icon "gamepad-2" :pages (input-profiles galaxy-mouse))

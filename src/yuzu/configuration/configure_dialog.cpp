@@ -103,6 +103,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     web_tab->SetWebServiceConfigEnabled(enable_web_config);
     hotkeys_tab->Populate(registry);
+    input_tab->setHotkeys(hotkeys_tab.get());
 
     input_tab->Initialize(input_subsystem);
 
@@ -162,7 +163,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     setWindowTitle(tr("Eglantine Configuration"));
     frame->Select(0, 0);
     const QSize available = screen()->availableGeometry().size() - QSize{48, 64};
-    resize(sizeHint().expandedTo(QSize{1150, 780}).boundedTo(available));
+    resize(sizeHint().expandedTo(QSize{1280, 860}).boundedTo(available));
 }
 
 ConfigureDialog::~ConfigureDialog() {
@@ -400,6 +401,7 @@ void ConfigureDialog::PopulateSelectionList() {
         case SettingsPage::Tweaks:
         case SettingsPage::GameInfo:
         case SettingsPage::InputProfiles:
+        case SettingsPage::GalaxyMouse:
             break;
         }
         return {};
