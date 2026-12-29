@@ -2320,7 +2320,7 @@ TEST_CASE("Disk cache files are pruned oldest first, earlier naming schemes incl
     REQUIRE(fs::exists(files[3]));
     REQUIRE(fs::exists(files[4]));
     REQUIRE(fs::exists(vkcache));
-    REQUIRE(fs::last_write_time(files[0]) > now - std::chrono::hours(1));
+    REQUIRE((fs::last_write_time(files[0]) > now - std::chrono::hours(1)));
 
     Disk::PruneCacheFiles(directory.path, files[0], 6);
     REQUIRE(fs::exists(files[3]));
