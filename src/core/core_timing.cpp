@@ -202,6 +202,9 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
             Common::SetCurrentThreadName("HostTiming");
             Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
             Common::SetCurrentThreadToPerformanceCores();
+            if (Settings::values.pin_gpu_threads.GetValue()) {
+                Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+            }
             on_thread_init();
             has_started = true;
 

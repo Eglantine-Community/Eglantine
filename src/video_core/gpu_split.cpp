@@ -43,6 +43,7 @@
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_sampler.h"
 #include "video_core/rasterizer_interface.h"
+#include "video_core/textures/workers.h"
 
 namespace VideoCommon {
 
@@ -1067,6 +1068,11 @@ bool GpuSplit::CanOverlapRender(u64 entry) const {
 
 void GpuSplit::RenderLoop() {
     Common::SetCurrentThreadName("GPURender");
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
+    Common::SetCurrentThreadToPerformanceCores();
+    if (Settings::values.pin_gpu_threads.GetValue()) {
+        Common::PinCurrentThread(Common::PinnedRole::GpuRender);
+    }
     system->RegisterHostThread();
     on_render_thread = true;
     u64 packets{};
@@ -1089,6 +1095,20 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     back_running.store(true, std::memory_order_release);
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
+    const bool pinned = Settings::values.pin_gpu_threads.GetValue();
+    if (pinned) {
+        if (Common::ReservesGpuBackCore()) {
+            Tegra::Texture::GetThreadWorkers();
+        }
+        if (Common::ReserveGpuBackCore()) {
+            Common::PinCurrentThread(Common::PinnedRole::GpuBack);
+        }
+    }
+    SCOPE_EXIT {
+        if (pinned) {
+            Common::ReleaseGpuBackCore();
+        }
+    };
     system->RegisterHostThread();
     static constexpr bool direct_loop = true;
     static constexpr bool short_spin = true;

@@ -13,6 +13,8 @@
 #include <condition_variable>
 #include <cstddef>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <thread>
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
@@ -146,6 +148,19 @@ void SetCurrentThreadToReplayCore();
 void SetCurrentThreadToEfficiencyCores();
 void SetCurrentThreadToBackgroundWork();
 void SetCurrentThreadToAllCores();
+
+enum class PinnedRole : u32 { GpuFront, GpuBack, GpuRender, GuestCore };
+
+void PinCurrentThread(PinnedRole role);
+
+std::optional<size_t> ReserveCpusForCurrentThread(std::span<const u32> cpus) noexcept;
+void ReleaseReservedCpus() noexcept;
+
+[[nodiscard]] bool ReserveGpuBackCore() noexcept;
+void ReleaseGpuBackCore() noexcept;
+
+[[nodiscard]] bool ReservesGpuBackCore();
+[[nodiscard]] bool PlansGpuThreadPinning();
 
 void RefreshThreadPolicies();
 void PollThreadPolicies();

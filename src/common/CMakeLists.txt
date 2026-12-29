@@ -78,6 +78,8 @@ add_library(
     cpu_layout.h
     concepts.h
     container_hash.h
+    core_pinning.cpp
+    core_pinning.h
     demangle.cpp
     demangle.h
     device_power_state.cpp
@@ -195,6 +197,7 @@ add_library(
     thread.h
     thread_cpu_clock.cpp
     thread_cpu_clock.h
+    thread_reservation.h
     driver_shader_cache.cpp
     driver_shader_cache.h
     adpf.cpp

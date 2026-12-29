@@ -331,7 +331,12 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Determines the number of depth slices processed in a single dispatch.\n"
               "Increasing this can improve throughput on high-end GPUs but may cause TDR or driver "
               "timeouts on weaker hardware."));
-
+    INSERT(Settings, pin_gpu_threads, tr("Pin GPU threads to their own cores"),
+           tr("Pins the emulator's GPU threads to dedicated physical CPU cores and keeps the "
+              "emulated CPU cores off them.\n"
+              "Can hurt performance on CPUs with few cores. On Linux, a CPU of 4 cores with "
+              "8 threads, such as the Steam Deck's, gives only the back GPU thread a core of its "
+              "own."));
     INSERT(Settings, mesh_shader_mode, tr("Task/mesh shaders"),
            tr("How the task and mesh shader geometry of Switch 2 games is drawn.\n"
               "Task/mesh shaders: the GPU's own task and mesh stages (VK_EXT_mesh_shader).\n"

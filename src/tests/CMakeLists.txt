@@ -79,6 +79,7 @@ add_executable(tests
     common/savestate_archive.cpp
     common/cityhash.cpp
     common/container_hash.cpp
+    common/core_pinning.cpp
     common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
     common/event.cpp

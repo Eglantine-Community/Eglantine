@@ -257,6 +257,9 @@ private:
         Common::SetCurrentThreadName("GPUFencingThread");
         Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
         Common::SetCurrentThreadToPerformanceCores();
+        if (Settings::values.pin_gpu_threads.GetValue()) {
+            Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+        }
 
         static const size_t MaxBatch = [] {
             const char* value = std::getenv("EDEN_NX2_FENCE_BATCH");

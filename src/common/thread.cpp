@@ -15,18 +15,22 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "common/adpf.h"
+#include "common/core_pinning.h"
 #include "common/error.h"
 #include "common/event_wait.h"
 #include "common/logging.h"
 #include "common/assert.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
+#include "common/thread_reservation.h"
 #ifdef __APPLE__
 #include <mach/mach.h>
 #elif defined(__HAIKU__)
@@ -56,7 +60,11 @@
 #ifdef __linux__
 #include <sys/resource.h>
 #include <algorithm>
+#include <cerrno>
+#include <charconv>
+#include <dirent.h>
 #include <fstream>
+#include <sys/syscall.h>
 
 namespace {
 constexpr int NICE_AUDIO = -16;
@@ -462,6 +470,7 @@ void RememberCurrentThreadNice(pid_t tid, s32 nice_value) {
 #ifdef _WIN32
 namespace {
 struct WindowsCpuSets {
+    std::vector<Common::LogicalProcessor> processors;
     std::vector<ULONG> performance;
     std::vector<ULONG> efficiency;
     std::vector<ULONG> replay;
@@ -495,12 +504,6 @@ const WindowsCpuSets& CpuSets() {
                  GetCurrentProcess(), 0)) {
             return result;
         }
-        struct Entry {
-            ULONG id;
-            u8 efficiency_class;
-            u32 core;
-        };
-        std::vector<Entry> entries;
         u8 best = 0;
         for (ULONG offset = 0; offset + sizeof(SYSTEM_CPU_SET_INFORMATION) <= length;) {
             const auto* info =
@@ -509,28 +512,34 @@ const WindowsCpuSets& CpuSets() {
                 break;
             }
             if (info->Type == CpuSetInformation) {
-                entries.push_back({info->CpuSet.Id, info->CpuSet.EfficiencyClass,
-                                   (u32{info->CpuSet.Group} << 8) | info->CpuSet.CoreIndex});
+                const u32 core =
+                    (static_cast<u32>(info->CpuSet.Group) << 8) | info->CpuSet.CoreIndex;
+                const u32 cache_domain = (static_cast<u32>(info->CpuSet.Group) << 8) |
+                                         info->CpuSet.LastLevelCacheIndex;
+                result.processors.push_back({static_cast<u32>(info->CpuSet.Id), core,
+                                             static_cast<u8>(info->CpuSet.EfficiencyClass),
+                                             cache_domain});
                 best = (std::max)(best, static_cast<u8>(info->CpuSet.EfficiencyClass));
             }
             offset += info->Size;
         }
         std::set<u32> performance_cores;
-        for (const Entry& entry : entries) {
-            if (entry.efficiency_class == best) {
-                performance_cores.insert(entry.core);
+        for (const Common::LogicalProcessor& processor : result.processors) {
+            if (processor.efficiency_class == best) {
+                performance_cores.insert(processor.core);
             }
         }
         const bool reservable = performance_cores.size() >= 6;
         const u32 last_core = performance_cores.empty() ? 0 : *performance_cores.rbegin();
-        for (const Entry& entry : entries) {
-            if (entry.efficiency_class != best) {
-                result.efficiency.push_back(entry.id);
+        for (const Common::LogicalProcessor& processor : result.processors) {
+            if (processor.efficiency_class != best) {
+                result.efficiency.push_back(processor.id);
                 continue;
             }
-            result.performance.push_back(entry.id);
+            result.performance.push_back(processor.id);
             if (reservable) {
-                (entry.core == last_core ? result.replay : result.shared).push_back(entry.id);
+                (processor.core == last_core ? result.replay : result.shared)
+                    .push_back(processor.id);
             }
         }
         result.hybrid = !result.efficiency.empty() && result.performance.size() >= 2;
@@ -630,6 +639,206 @@ void SelectCurrentThreadCpuSets(const std::vector<ULONG>& ids, bool performance 
     }
     SelectThreadCpuSets(GetCurrentThread(),
                         performance && state.reserved ? CpuSets().shared : ids);
+}
+}
+#endif
+
+#if defined(__linux__) && !defined(__ANDROID__)
+namespace {
+
+cpu_set_t ReadCpuList(const char* path) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    std::ifstream file{path};
+    std::string list;
+    if (!(file >> list)) {
+        return set;
+    }
+    for (const u32 cpu : Common::ParseCpuList(list)) {
+        if (cpu < CPU_SETSIZE) {
+            CPU_SET(static_cast<int>(cpu), &set);
+        }
+    }
+    return set;
+}
+
+std::vector<Common::LogicalProcessor> LinuxProcessors() {
+    std::vector<Common::LogicalProcessor> processors;
+    cpu_set_t allowed;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+        return processors;
+    }
+
+    const cpu_set_t efficiency = ReadCpuList("/sys/devices/cpu_atom/cpus");
+    const auto read = [](int cpu, const char* node) -> std::optional<u32> {
+        std::ifstream file{"/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/" + node};
+        u32 value{};
+        if (file >> value) {
+            return value;
+        }
+        return std::nullopt;
+    };
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (!CPU_ISSET(cpu, &allowed)) {
+            continue;
+        }
+        const auto core = read(cpu, "topology/core_id");
+        const auto package = read(cpu, "topology/physical_package_id");
+        if (!core || !package) {
+            return {};
+        }
+
+        const u32 capacity =
+            read(cpu, "cpu_capacity").value_or(CPU_ISSET(cpu, &efficiency) ? 512U : 1024U);
+        processors.push_back({static_cast<u32>(cpu), (*package << 16) | *core,
+                              static_cast<u8>((std::min)(capacity, 1024U) >> 3)});
+    }
+    return processors;
+}
+
+void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    for (const u32 cpu : cpus) {
+        CPU_SET(cpu, &set);
+    }
+    if (const int error = pthread_setaffinity_np(pthread_self(), sizeof(set), &set); error != 0) {
+        LOG_WARNING(Common, "pthread_setaffinity_np failed: {}", std::strerror(error));
+    }
+}
+
+const Common::GpuThreadPinning& LinuxPinningPlan() {
+    static const Common::GpuThreadPinning plan = [] {
+        Common::GpuThreadPinning result = Common::PlanGpuThreadPinning(LinuxProcessors());
+        if (result.back_core_reserved) {
+            LOG_INFO(Common,
+                     "GPU thread pinning: {} cores with SMT; while a GPU back thread runs, it "
+                     "gets a physical core of its own and every other thread the other {} "
+                     "logical processors",
+                     result.performance_cores, result.guest.size());
+        } else if (result.front.empty()) {
+            LOG_WARNING(Common,
+                        "GPU thread pinning skipped: {} physical performance cores, needs {}",
+                        result.performance_cores, Common::MinCoresForGpuThreadPinning);
+        } else if (result.render_core_dedicated) {
+            LOG_INFO(Common,
+                     "GPU thread pinning: front, back, and render on a physical core each, guest "
+                     "cores on the other {} performance cores ({} logical processors)",
+                     result.domain_cores - 3, result.guest.size());
+        } else {
+            LOG_INFO(Common,
+                     "GPU thread pinning: front and back on a physical core each, guest cores on "
+                     "the other {} performance cores ({} logical processors)",
+                     result.domain_cores - 2, result.guest.size());
+        }
+        return result;
+    }();
+    return plan;
+}
+
+thread_local int t_list_errno = 0;
+
+bool ForEachProcessThread(void (*visit)(void*, int), void* context) {
+    DIR* const dir = opendir("/proc/self/task");
+    if (dir == nullptr) {
+        t_list_errno = errno;
+        return false;
+    }
+
+    SCOPE_EXIT {
+        closedir(dir);
+    };
+    bool ok = true;
+    for (;;) {
+        errno = 0;
+        const dirent* const entry = readdir(dir);
+        if (entry == nullptr) {
+            t_list_errno = errno;
+            ok = errno == 0;
+            break;
+        }
+        const char* const name = entry->d_name;
+        const char* const end = name + std::strlen(name);
+        pid_t tid{};
+        if (const auto [ptr, ec] = std::from_chars(name, end, tid);
+            ec == std::errc{} && ptr == end) {
+            visit(context, tid);
+        }
+    }
+    return ok;
+}
+
+const char* ListFailure() noexcept {
+    return t_list_errno != 0 ? std::strerror(t_list_errno) : "the lister gave no reason";
+}
+
+Common::detail::AffinityWrite WriteMask(const Common::detail::ThreadAccess& access, pid_t tid,
+                                        const cpu_set_t& mask) {
+    return access.write(access.context, tid, &mask, sizeof(mask));
+}
+
+Common::detail::ThreadOwnership OwnerOf(const Common::detail::ThreadAccess& access, pid_t tid) {
+    return access.owner(access.context, tid);
+}
+
+enum class Narrowed {
+    Changed,
+
+    Unchanged,
+
+    Failed,
+};
+
+Narrowed NarrowThread(const Common::detail::ThreadAccess& access, pid_t tid, const cpu_set_t& mask,
+                      const cpu_set_t& reserved, cpu_set_t& result) {
+    result = mask;
+    cpu_set_t narrowed;
+    CPU_ZERO(&narrowed);
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (CPU_ISSET(cpu, &mask) && !CPU_ISSET(cpu, &reserved)) {
+            CPU_SET(cpu, &narrowed);
+        }
+    }
+    if (CPU_COUNT(&narrowed) == 0 || CPU_EQUAL(&narrowed, &mask)) {
+        return Narrowed::Unchanged;
+    }
+    switch (WriteMask(access, tid, narrowed)) {
+    case Common::detail::AffinityWrite::Set:
+        result = narrowed;
+        return Narrowed::Changed;
+    case Common::detail::AffinityWrite::Exited:
+        return Narrowed::Unchanged;
+    case Common::detail::AffinityWrite::Failed:
+        break;
+    }
+    return Narrowed::Failed;
+}
+
+struct ThreadRecord {
+    pid_t tid;
+    cpu_set_t taken;
+
+    bool pending = false;
+
+    bool late = false;
+};
+
+struct CpuReservation {
+    std::mutex mutex;
+    bool active{};
+    cpu_set_t reserved{};
+
+    cpu_set_t caller{};
+
+    std::vector<ThreadRecord> saved;
+
+    std::vector<ThreadRecord> pending;
+};
+
+CpuReservation& Reservation() {
+    static CpuReservation reservation;
+    return reservation;
 }
 }
 #endif
@@ -1092,6 +1301,571 @@ void SetCurrentThreadToPerformanceCores() {
     }
 #elif defined(__linux__)
     SetCurrentThreadLinuxGroup(LinuxCoreGroup::Performance);
+#endif
+}
+
+void PinCurrentThread(PinnedRole role) {
+#ifdef _WIN32
+    struct PinnedCpuSets {
+        std::vector<ULONG> front;
+        std::vector<ULONG> back;
+        std::vector<ULONG> render;
+        std::vector<ULONG> guest;
+    };
+    static const PinnedCpuSets pinned = [] {
+        const GpuThreadPinning plan = PlanGpuThreadPinning(CpuSets().processors);
+        if (plan.back_core_reserved) {
+            LOG_INFO(Common,
+                     "GPU thread pinning ({}-core SMT plan): back on a physical core, front, "
+                     "render, and guest on the other {} cores ({} logical processors)",
+                     plan.performance_cores, plan.performance_cores - 1, plan.guest.size());
+            return PinnedCpuSets{{plan.front.begin(), plan.front.end()},
+                                 {plan.back.begin(), plan.back.end()},
+                                 {plan.render.begin(), plan.render.end()},
+                                 {plan.guest.begin(), plan.guest.end()}};
+        }
+        if (plan.front.empty()) {
+            LOG_WARNING(Common,
+                        "GPU thread pinning skipped: {} physical performance cores, needs {}",
+                        plan.performance_cores, MinCoresForGpuThreadPinning);
+            return PinnedCpuSets{};
+        }
+        const std::size_t dedicated_gpu_cores = plan.render_core_dedicated ? 3 : 2;
+        if (plan.single_cache_domain) {
+            LOG_INFO(Common,
+                     "GPU thread pinning (single L3 domain: {} of {} performance cores): {} on a "
+                     "physical core each, guest and GPU workers on the other {} cores "
+                     "({} logical processors)",
+                     plan.domain_cores, plan.performance_cores,
+                     plan.render_core_dedicated ? "front, back, and render" : "front and back",
+                     plan.domain_cores - dedicated_gpu_cores, plan.guest.size());
+        } else {
+            LOG_INFO(Common,
+                     "GPU thread pinning: {} on a physical core each, guest cores on "
+                     "the other {} performance cores ({} logical processors)",
+                     plan.render_core_dedicated ? "front, back, and render" : "front and back",
+                     plan.performance_cores - dedicated_gpu_cores, plan.guest.size());
+        }
+        return PinnedCpuSets{{plan.front.begin(), plan.front.end()},
+                             {plan.back.begin(), plan.back.end()},
+                             {plan.render.begin(), plan.render.end()},
+                             {plan.guest.begin(), plan.guest.end()}};
+    }();
+    const std::vector<ULONG>& ids = role == PinnedRole::GpuFront   ? pinned.front
+                                    : role == PinnedRole::GpuBack  ? pinned.back
+                                    : role == PinnedRole::GpuRender ? pinned.render
+                                                                    : pinned.guest;
+    if (!ids.empty()) {
+        SetCurrentThreadWin32Group(Win32CoreGroup::Unrestricted);
+        SelectCurrentThreadCpuSets(ids);
+    }
+#elif defined(__linux__) && !defined(__ANDROID__)
+    const GpuThreadPinning& plan = LinuxPinningPlan();
+    if (plan.back_core_reserved && role != PinnedRole::GpuBack) {
+        return;
+    }
+    const std::vector<u32>& cpus = role == PinnedRole::GpuFront    ? plan.front
+                                   : role == PinnedRole::GpuBack   ? plan.back
+                                   : role == PinnedRole::GpuRender ? plan.render
+                                                                   : plan.guest;
+    if (!cpus.empty()) {
+        SetCurrentThreadAffinity(cpus);
+        const pid_t tid = gettid();
+        LinuxPolicyState& state = GetLinuxPolicyState();
+        std::scoped_lock lock{state.mutex};
+        std::erase_if(state.policies,
+                      [tid](const LinuxThreadPolicy& policy) { return policy.tid == tid; });
+    }
+#else
+    (void)role;
+    [[maybe_unused]] static const bool logged = [] {
+        LOG_INFO(Common, "GPU thread pinning is only supported on Windows and Linux");
+        return true;
+    }();
+#endif
+}
+
+#if defined(__linux__) && !defined(__ANDROID__)
+namespace {
+
+constexpr int ListAttempts = 3;
+
+template <typename Visit>
+bool ListOnce(const detail::ThreadAccess& access, const Visit& visit) {
+    t_list_errno = 0;
+    return access.list(
+        access.context, [](void* p, int tid) { (*static_cast<const Visit*>(p))(tid); },
+        const_cast<void*>(static_cast<const void*>(&visit)));
+}
+
+detail::AffinityRead ReadMask(const detail::ThreadAccess& access, pid_t tid, cpu_set_t& mask) {
+    return access.read(access.context, tid, &mask, sizeof(mask));
+}
+
+bool RestoreOne(const CpuReservation& reservation, const detail::ThreadAccess& access, pid_t tid,
+                const cpu_set_t* taken, cpu_set_t& used, bool& classified) noexcept {
+    used = taken != nullptr ? *taken : reservation.reserved;
+    classified = taken != nullptr;
+    switch (OwnerOf(access, tid)) {
+    case detail::ThreadOwnership::Own:
+        break;
+    case detail::ThreadOwnership::Gone:
+        return true;
+    case detail::ThreadOwnership::Unknown:
+        return false;
+    }
+    cpu_set_t current;
+    switch (ReadMask(access, tid, current)) {
+    case detail::AffinityRead::Read:
+        break;
+    case detail::AffinityRead::Exited:
+        return true;
+    case detail::AffinityRead::Failed:
+        return false;
+    }
+    if (taken == nullptr) {
+        cpu_set_t inside;
+        CPU_AND(&inside, &current, &reservation.reserved);
+        if (CPU_EQUAL(&inside, &current)) {
+            used = reservation.caller;
+        }
+        classified = true;
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (attempt != 0) {
+            switch (ReadMask(access, tid, current)) {
+            case detail::AffinityRead::Read:
+                break;
+            case detail::AffinityRead::Exited:
+                return true;
+            case detail::AffinityRead::Failed:
+                return false;
+            }
+        }
+        const cpu_set_t target = detail::RestoredMask(current, used);
+        if (CPU_EQUAL(&target, &current)) {
+            return true;
+        }
+        switch (WriteMask(access, tid, target)) {
+        case detail::AffinityWrite::Set:
+        case detail::AffinityWrite::Exited:
+            return true;
+        case detail::AffinityWrite::Failed:
+            break;
+        }
+    }
+    return false;
+}
+
+size_t RestoreEntries(const CpuReservation& reservation, const detail::ThreadAccess& access,
+                      std::vector<ThreadRecord>& entries) noexcept {
+    size_t pending = 0;
+    for (ThreadRecord& entry : entries) {
+        entry.pending = false;
+        if (CPU_COUNT(&entry.taken) == 0) {
+            continue;
+        }
+        cpu_set_t used;
+        bool classified = false;
+        entry.pending = !RestoreOne(reservation, access, entry.tid,
+                                    entry.late ? nullptr : &entry.taken, used, classified);
+        if (entry.pending && entry.late && classified) {
+
+            entry.taken = used;
+            entry.late = false;
+        }
+        pending += entry.pending ? 1 : 0;
+    }
+    return pending;
+}
+
+void KeepPending(CpuReservation& reservation) noexcept {
+    std::erase_if(reservation.saved, [](const ThreadRecord& entry) { return !entry.pending; });
+    if (reservation.pending.empty()) {
+        reservation.pending.swap(reservation.saved);
+    } else if (!reservation.saved.empty()) {
+        reservation.pending.insert(reservation.pending.end(), reservation.saved.begin(),
+                                   reservation.saved.end());
+    }
+    reservation.saved.clear();
+}
+
+bool RetryPending(CpuReservation& reservation, const detail::ThreadAccess& access) noexcept {
+    if (reservation.pending.empty()) {
+        return true;
+    }
+    const size_t left = RestoreEntries(reservation, access, reservation.pending);
+    std::erase_if(reservation.pending, [](const ThreadRecord& entry) { return !entry.pending; });
+    if (left != 0) {
+        LOG_WARNING(Common,
+                            "{} thread(s) narrowed by a CPU reservation still could not get their "
+                            "masks back",
+                            left);
+    }
+    return left == 0;
+}
+
+void RestoreReservation(CpuReservation& reservation, const detail::ThreadAccess& access) noexcept {
+    const size_t pending = RestoreEntries(reservation, access, reservation.saved);
+    size_t late_pending = 0;
+
+    std::vector<pid_t> kept_now;
+
+    const auto visit = [&](int tid) {
+        if (std::ranges::binary_search(reservation.saved, tid, {}, &ThreadRecord::tid)) {
+            return;
+        }
+        cpu_set_t used;
+        bool classified = false;
+        if (RestoreOne(reservation, access, tid, nullptr, used, classified)) {
+            const size_t removed =
+                std::erase_if(reservation.pending,
+                              [tid](const ThreadRecord& entry) { return entry.tid == tid; });
+            if (removed != 0 && std::ranges::find(kept_now, tid) != kept_now.end()) {
+                std::erase(kept_now, tid);
+                --late_pending;
+            }
+            return;
+        }
+        if (std::ranges::find(reservation.pending, tid, &ThreadRecord::tid) !=
+            reservation.pending.end()) {
+            return;
+        }
+        ++late_pending;
+        kept_now.push_back(tid);
+        reservation.pending.push_back(ThreadRecord{tid, used, true, !classified});
+    };
+    bool listed = false;
+    for (int attempt = 0; attempt < ListAttempts && !listed; ++attempt) {
+        listed = ListOnce(access, visit);
+    }
+    if (!listed) {
+        LOG_WARNING(Common,
+                    "Could not list the threads to restore the reserved CPUs ({}): "
+                    "threads created during the reservation may keep a narrowed mask",
+                    ListFailure());
+    }
+    if (pending + late_pending != 0) {
+        LOG_WARNING(Common,
+                    "{} thread(s) could not get their masks back after the CPU reservation: "
+                    "kept, and tried again by the next release or reservation (which reserves "
+                    "nothing until then)",
+                    pending + late_pending);
+    }
+}
+
+}
+
+namespace detail {
+
+ThreadAccess ProcessThreadAccess() noexcept {
+    return ThreadAccess{
+        .list = [](void*, void (*visit)(void*, int),
+                   void* visit_context) { return ForEachProcessThread(visit, visit_context); },
+        .owner =
+            [](void*, int tid) {
+                if (syscall(SYS_tgkill, getpid(), tid, 0) == 0) {
+                    return ThreadOwnership::Own;
+                }
+                if (errno == ESRCH) {
+                    return ThreadOwnership::Gone;
+                }
+                LOG_WARNING(Common, "Could not check that thread {} is ours: {}", tid,
+                                    std::strerror(errno));
+                return ThreadOwnership::Unknown;
+            },
+        .read =
+            [](void*, int tid, void* mask, std::size_t size) {
+                if (sched_getaffinity(tid, size, static_cast<cpu_set_t*>(mask)) == 0) {
+                    return AffinityRead::Read;
+                }
+                if (errno == ESRCH) {
+                    return AffinityRead::Exited;
+                }
+                LOG_WARNING(Common, "Could not read the affinity of thread {}: {}", tid,
+                                    std::strerror(errno));
+                return AffinityRead::Failed;
+            },
+        .write =
+            [](void*, int tid, const void* mask, std::size_t size) {
+                if (sched_setaffinity(tid, size, static_cast<const cpu_set_t*>(mask)) == 0) {
+                    return AffinityWrite::Set;
+                }
+                if (errno == ESRCH) {
+                    return AffinityWrite::Exited;
+                }
+                LOG_WARNING(Common, "Could not set the affinity of thread {}: {}", tid,
+                                    std::strerror(errno));
+                return AffinityWrite::Failed;
+            },
+        .context = nullptr,
+    };
+}
+
+namespace {
+
+std::optional<size_t> ReserveLocked(CpuReservation& reservation, std::span<const u32> cpus,
+                                    const ThreadAccess& access) {
+    if (reservation.active || cpus.empty()) {
+        return std::nullopt;
+    }
+
+    if (!RetryPending(reservation, access)) {
+        return std::nullopt;
+    }
+    CPU_ZERO(&reservation.reserved);
+    for (const u32 cpu : cpus) {
+        if (cpu < CPU_SETSIZE) {
+            CPU_SET(cpu, &reservation.reserved);
+        }
+    }
+
+    if (CPU_COUNT(&reservation.reserved) == 0) {
+        LOG_WARNING(Common, "CPU reservation not made: no CPU below {} to reserve",
+                            CPU_SETSIZE);
+        return std::nullopt;
+    }
+    if (sched_getaffinity(0, sizeof(reservation.caller), &reservation.caller) != 0) {
+        return std::nullopt;
+    }
+
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (CPU_ISSET(cpu, &reservation.reserved) && !CPU_ISSET(cpu, &reservation.caller)) {
+            LOG_WARNING(Common,
+                                "CPU reservation not made: CPU {} is offline or outside the "
+                                "calling thread's mask",
+                                cpu);
+            return std::nullopt;
+        }
+    }
+    const pid_t self = gettid();
+
+    bool listed = false;
+    bool read_failed = false;
+    for (int attempt = 0; attempt < ListAttempts && !listed; ++attempt) {
+        reservation.saved.clear();
+        read_failed = false;
+        const auto visit = [&](int tid) {
+
+            switch (OwnerOf(access, tid)) {
+            case ThreadOwnership::Own:
+                break;
+            case ThreadOwnership::Gone:
+                return;
+            case ThreadOwnership::Unknown:
+                read_failed = true;
+                return;
+            }
+
+            cpu_set_t mask;
+            switch (ReadMask(access, tid, mask)) {
+            case AffinityRead::Read:
+                reservation.saved.push_back(ThreadRecord{tid, {}, false});
+                break;
+            case AffinityRead::Exited:
+                break;
+            case AffinityRead::Failed:
+                read_failed = true;
+                break;
+            }
+        };
+        listed = ListOnce(access, visit);
+    }
+    if (!listed) {
+        LOG_WARNING(Common, "Could not list the threads of the process: {}", ListFailure());
+    }
+    if (!listed || read_failed) {
+        reservation.saved.clear();
+        return std::nullopt;
+    }
+    std::ranges::sort(reservation.saved, {}, &ThreadRecord::tid);
+
+    const auto caller_entry =
+        std::ranges::lower_bound(reservation.saved, self, {}, &ThreadRecord::tid);
+    if (caller_entry == reservation.saved.end() || caller_entry->tid != self) {
+        LOG_WARNING(Common, "The thread listing does not include the calling thread: "
+                                    "nothing is reserved");
+        reservation.saved.clear();
+        return std::nullopt;
+    }
+    caller_entry->taken = reservation.caller;
+    size_t count = 0;
+
+    bool narrow_failed = false;
+    for (ThreadRecord& entry : reservation.saved) {
+        if (entry.tid == self) {
+            continue;
+        }
+        const ThreadOwnership owner = OwnerOf(access, entry.tid);
+        if (owner == ThreadOwnership::Gone) {
+            continue;
+        }
+
+        cpu_set_t current;
+        const AffinityRead read = owner == ThreadOwnership::Own
+                                      ? ReadMask(access, entry.tid, current)
+                                      : AffinityRead::Failed;
+        if (read == AffinityRead::Exited) {
+            continue;
+        }
+        if (read == AffinityRead::Failed) {
+            narrow_failed = true;
+            break;
+        }
+        cpu_set_t left;
+        const Narrowed narrowed =
+            NarrowThread(access, entry.tid, current, reservation.reserved, left);
+        if (narrowed == Narrowed::Failed) {
+            narrow_failed = true;
+            break;
+        }
+        entry.taken = TakenCpus(current, left);
+        count += narrowed == Narrowed::Changed ? 1 : 0;
+    }
+
+    bool relisted = false;
+    bool relist_read_failed = false;
+    for (int attempt = 0; attempt < ListAttempts && !relisted && !narrow_failed; ++attempt) {
+        relist_read_failed = false;
+        const auto visit = [&](int tid) {
+            if (narrow_failed ||
+                std::ranges::binary_search(reservation.saved, tid, {}, &ThreadRecord::tid)) {
+                return;
+            }
+
+            switch (OwnerOf(access, tid)) {
+            case ThreadOwnership::Own:
+                break;
+            case ThreadOwnership::Gone:
+                return;
+            case ThreadOwnership::Unknown:
+                narrow_failed = true;
+                return;
+            }
+            cpu_set_t mask;
+            cpu_set_t left;
+            switch (ReadMask(access, tid, mask)) {
+            case AffinityRead::Read:
+                switch (NarrowThread(access, tid, mask, reservation.reserved, left)) {
+                case Narrowed::Changed: {
+                    ++count;
+
+                    const auto at =
+                        std::ranges::lower_bound(reservation.saved, tid, {}, &ThreadRecord::tid);
+                    reservation.saved.insert(at, ThreadRecord{tid, TakenCpus(mask, left), false});
+                    break;
+                }
+                case Narrowed::Unchanged:
+                    break;
+                case Narrowed::Failed: {
+                    narrow_failed = true;
+
+                    const auto at =
+                        std::ranges::lower_bound(reservation.saved, tid, {}, &ThreadRecord::tid);
+                    reservation.saved.insert(at, ThreadRecord{tid, {}, false});
+                    break;
+                }
+                }
+                break;
+            case AffinityRead::Exited:
+                break;
+            case AffinityRead::Failed:
+                relist_read_failed = true;
+                break;
+            }
+        };
+        relisted = ListOnce(access, visit);
+    }
+    if (narrow_failed) {
+        LOG_WARNING(Common, "A thread could not be moved off the CPUs to reserve: nothing "
+                                    "is reserved");
+    } else if (!relisted) {
+        LOG_WARNING(Common, "Could not list the threads of the process again: {}",
+                            ListFailure());
+    }
+    if (narrow_failed || !relisted || relist_read_failed) {
+
+        RestoreReservation(reservation, access);
+        KeepPending(reservation);
+        return std::nullopt;
+    }
+    reservation.active = true;
+    return count;
+}
+
+}
+
+std::optional<size_t> ReserveCpusForCurrentThread(std::span<const u32> cpus,
+                                                  const ThreadAccess& access) noexcept {
+    CpuReservation& reservation = Reservation();
+    std::scoped_lock lock{reservation.mutex};
+    return ReserveLocked(reservation, cpus, access);
+}
+
+void ReleaseReservedCpus(const ThreadAccess& access) noexcept {
+    CpuReservation& reservation = Reservation();
+    std::scoped_lock lock{reservation.mutex};
+    (void)RetryPending(reservation, access);
+    if (!reservation.active) {
+        return;
+    }
+    RestoreReservation(reservation, access);
+    reservation.active = false;
+    KeepPending(reservation);
+}
+
+}
+#endif
+
+std::optional<size_t> ReserveCpusForCurrentThread(std::span<const u32> cpus) noexcept {
+#if defined(__linux__) && !defined(__ANDROID__)
+    return detail::ReserveCpusForCurrentThread(cpus, detail::ProcessThreadAccess());
+#else
+    (void)cpus;
+    return std::nullopt;
+#endif
+}
+
+void ReleaseReservedCpus() noexcept {
+#if defined(__linux__) && !defined(__ANDROID__)
+    detail::ReleaseReservedCpus(detail::ProcessThreadAccess());
+#endif
+}
+
+bool ReserveGpuBackCore() noexcept {
+#if defined(__linux__) && !defined(__ANDROID__)
+    const GpuThreadPinning& plan = LinuxPinningPlan();
+    if (!plan.back_core_reserved) {
+        return true;
+    }
+    if (const auto count = ReserveCpusForCurrentThread(plan.back)) {
+        LOG_INFO(Common, "GPU back core reserved: {} other threads moved off it", *count);
+        return true;
+    }
+    LOG_WARNING(Common, "GPU back core not reserved: the GPU back thread is left unpinned");
+    return false;
+#else
+    return true;
+#endif
+}
+
+void ReleaseGpuBackCore() noexcept {
+    ReleaseReservedCpus();
+}
+
+bool ReservesGpuBackCore() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    return LinuxPinningPlan().back_core_reserved;
+#else
+    return false;
+#endif
+}
+
+bool PlansGpuThreadPinning() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    return !LinuxPinningPlan().back.empty();
+#else
+    return false;
 #endif
 }
 

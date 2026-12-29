@@ -554,6 +554,7 @@ struct System::Impl {
             device_memory.reset();
         }
 
+        Common::ReleaseGpuBackCore();
         LOG_DEBUG(Core, "Shutdown OK");
     }
 
