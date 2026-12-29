@@ -90,11 +90,12 @@ Mesa, the Vulkan spec, ScarletNX, xspe, ucas and Amberlith are read from local c
 Documentation is part of the change, not a follow-up. Whenever a change alters
 user-visible or developer-facing behavior, settings, defaults, commands, paths,
 environment variables, or workflows, update the matching page under `docs/` in
-the same commit. If no page exists, add one and link it from `docs/index.mdx`
+the same commit. If no page exists, add one, add its doc id to
+`docs/_sidebars.json` under the right category, and link it from `docs/index.mdx`
 and the relevant user or developer index. Verify claims against the current
-source and run `python3 -I tools/knowledge.py check`, which finds paths, links, test
-tags and switches that no longer exist. All documentation content
-lives under `docs/`. The site rebuild runs through
+source and run `python3 -I tools/knowledge.py check`, which finds paths, links,
+sidebar gaps, test tags and switches that no longer exist. All documentation
+content lives under `docs/`. The site rebuild runs through
 `.github/workflows/docs-dispatch.yml` when documentation changes reach
 `nx2` or `nx2-experimental`.
 

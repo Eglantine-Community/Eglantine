@@ -1,3 +1,8 @@
+---
+title: Terrain resource history
+sidebar_label: Terrain resource trace
+---
+
 # Terrain resource history (emulated GPU)
 
 This opt-in recorder follows OoT's native terrain fragment program

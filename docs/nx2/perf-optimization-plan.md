@@ -1,3 +1,8 @@
+---
+title: Performance optimization plan
+sidebar_label: Performance optimization plan
+---
+
 # Performance optimization plan: fix/amberlith-and-oot-rendering
 
 Source: code review on 2026-11-30 of the 44 commits on `fix/amberlith-and-oot-rendering` that are not on `nx2-experimental`.
