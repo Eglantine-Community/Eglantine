@@ -86,6 +86,12 @@ Use `--set EDEN_NX2_NVN_NO_HOST_IMPORT=0` to allow imports on supported
 devices or `--set EDEN_NX2_NVN_NO_HOST_IMPORT=1` to disable them.
 Omit the switch to use automatic selection.
 
+NVN reuses completed readback buffers when it copies writes from GPU mirrors
+back to game memory. Buffers above 16 MiB and up to 128 MiB use a separate
+cache that holds up to 256 MiB. Allocations in this range round up to 4 MiB
+boundaries so small changes in the amount written can reuse the same buffer.
+The game receives only the requested bytes.
+
 ## Resolution, upscaling, and frame generation
 
 Reducing internal resolution scaling can reduce GPU workload; increasing it improves image detail but costs GPU time and memory bandwidth. The scaling options and filters are described in [Graphics](./Graphics.mdx). Some lower-than-native scale choices are experimental and may introduce artifacts.

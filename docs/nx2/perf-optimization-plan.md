@@ -485,6 +485,38 @@ On the warmed `fast-low-suite` Ocarina of Time route (low accuracy, emulated GPU
 
 On the Ocarina of Time Hyrule Field route (`oot-hyrule-field-01`, emulated GPU Low accuracy, 1×, background, three trials per binary), baseline (`78c8560eb4`) median presents/s was 29.63 (values 19.95, 29.65, 29.63; spread 9.71) and the fix median was 29.96 (23.31, 29.96, 30.59; spread 7.28); median game FPS was 30.00 vs 31.77 and median frame time 30.56 vs 29.86 ms. The difference is within the shared-host run-to-run spread; the change targets lock hold time on guest writes. Hyrule Field start screenshots matched (mean luma 0.589–0.596 baseline vs 0.593–0.596 fix, no missing or corrupted content).
 
+## ScarletNX and NVN in Hyrule Field
+
+On the Ryzen 7 7840HS and RTX 4060 Laptop (Linux, NVIDIA 620.73.04), the automatic
+memory policy uses device-local mirrors. NVN downloaded roughly 66 MiB per frame.
+The old download cache discarded buffers over 16 MiB. Samples on `NvnReplay` led
+from submission finish to `AcquireDownload`. The two baseline runs logged 719 and
+721 allocations taking at least 4 ms over the final 720 presents. Those calls
+alone took 6.97 and 6.63 ms per frame. A `freed 0 KiB` line uses a placeholder size
+and measures the driver call on the release worker.
+
+Reusing completed large download buffers removed those slow large allocations in
+both trials. The commands still copy the same ranges and the completion thread
+lands the bytes before returning a buffer to the cache. The cache holds at most
+256 MiB and rejects allocations over 128 MiB.
+
+The test used the local integration of `nx2-experimental` at `3e8a9736b6`, ScarletNX
+JIT, NVN, Low accuracy, 1x resolution, unlocked speed, no frame generation,
+reactive flushing off and the same cache. Each trial panned the camera for 960
+presents on Hyrule Field slot 1. The last 720 rate uses interpolation between
+the SDL samples at present 240.
+
+| Run order | Presents/s | Last 720 presents/s | Median game FPS | Replay CPU ms/frame, last 720 |
+| --- | ---: | ---: | ---: | ---: |
+| Original 1 | 18.37 | 18.85 | 19.92 | 32.1 |
+| Reuse 1 | 25.92 | 26.78 | 25.95 | 20.4 |
+| Reuse 2 | 26.05 | 27.35 | 27.89 | 19.8 |
+| Original 2 | 19.10 | 19.35 | 19.96 | 31.1 |
+
+Pooled throughput rose from 18.73 to 25.99 presents/s. Pipeline optimization
+workers used more CPU during the first baseline. The second pair also favored
+reuse. Hosts importing guest memory may have a different bottleneck.
+
 ## ScarletNX and the render follower on the experimental branch
 
 The port uses the timing, display pacing, memory tracking and buffer binding code from `nx2-experimental` at `14d0072fa5`. The follower remains opt-in. Forced fence releases still wait for the release to land, including at High accuracy.

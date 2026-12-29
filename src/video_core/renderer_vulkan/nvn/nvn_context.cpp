@@ -900,6 +900,7 @@ Context::Impl::~Impl() {
     staging_cache = {};
     large_staging_cache.Clear();
     download_cache = {};
+    large_download_cache.Clear();
     quad_indirect.reset();
     camera_motion_pass.reset();
     game_fsr3.clear();
@@ -1773,9 +1774,13 @@ vk::Buffer Context::Impl::AcquireStaging(u64 size) {
 }
 
 vk::Buffer Context::Impl::AcquireDownload(u64 size) {
-    const u64 alloc_size = (std::max)(size, u64{64} << 10);
-    const u64 max_reuse = (std::max)(size * 2, u64{1} << 20);
-    {
+    if (size > SmallDownloadLimit) {
+        std::scoped_lock lock{download_cache_mutex};
+        if (auto buffer = large_download_cache.Take(size)) {
+            return buffer;
+        }
+    } else {
+        const u64 max_reuse = (std::max)(size * 2, u64{1} << 20);
         std::scoped_lock lock{download_cache_mutex};
         size_t best = download_cache.size();
         u64 best_size = ~u64{0};
@@ -1793,7 +1798,8 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
             return std::move(download_cache[best]);
         }
     }
-    return CreateHostBuffer(alloc_size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUsage::Download);
+    return CreateHostBuffer(DownloadAllocationSize(size), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                            MemoryUsage::Download);
 }
 
 void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
@@ -1854,13 +1860,18 @@ void Context::Impl::ReleaseFlight(InFlight& flight, bool gpu_complete) {
         }
     }
     mark(3);
-    if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire) &&
-        flight.download.Mapped().size() <= (u64{16} << 20)) {
+    if (gpu_complete && flight.download && !device_lost.load(std::memory_order_acquire)) {
+        const u64 size = flight.download.Mapped().size();
+        std::vector<vk::Buffer> evicted;
         std::scoped_lock lock{download_cache_mutex};
-        for (auto& slot : download_cache) {
-            if (!slot) {
-                slot = std::move(flight.download);
-                break;
+        if (size > SmallDownloadLimit) {
+            large_download_cache.Put(std::move(flight.download), size, evicted);
+        } else {
+            for (auto& slot : download_cache) {
+                if (!slot) {
+                    slot = std::move(flight.download);
+                    break;
+                }
             }
         }
     }

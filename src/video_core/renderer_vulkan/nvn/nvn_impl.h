@@ -1153,6 +1153,7 @@ struct Context::Impl {
     [[nodiscard]] vk::Buffer AcquireStaging(u64 size);
     std::mutex download_cache_mutex;
     std::array<vk::Buffer, 6> download_cache;
+    LargeStagingCache<vk::Buffer> large_download_cache;
     [[nodiscard]] vk::Buffer AcquireDownload(u64 size);
 
     VkBufferUsageFlags pool_usage{POOL_BUFFER_USAGE};
