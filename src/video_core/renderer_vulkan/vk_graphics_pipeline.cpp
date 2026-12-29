@@ -633,6 +633,10 @@ GraphicsPipeline::GraphicsPipeline(
             continue;
         }
         stage_infos[stage] = *info;
+        stages_present_mask |= static_cast<u8>(1U << stage);
+        if (!info->storage_buffers_descriptors.empty()) {
+            ssbo_stages_mask |= static_cast<u8>(1U << stage);
+        }
         for (auto& desc : stage_infos[stage].texture_descriptors) {
             if (desc.bindless) {
                 bindless_table = bindless_table_;
@@ -771,6 +775,57 @@ GraphicsPipeline::GraphicsPipeline(
                 continue;
             }
             handles |= 1U << desc.cbuf_index;
+        }
+        bool handle_cbuf{handles != 0};
+        bool handle_ssbo{};
+        const auto scan_handle_program = [&](const auto& descriptors) {
+            for (const auto& desc : descriptors) {
+                if (desc.handle_program == ~0U ||
+                    desc.handle_program >= info.handle_programs.size()) {
+                    continue;
+                }
+                const auto& code = info.handle_programs[desc.handle_program];
+                for (size_t pc = 0; pc < code.size();) {
+                    const auto op = static_cast<Shader::HandleOp>(code[pc++]);
+                    switch (op) {
+                    case Shader::HandleOp::Immediate:
+                    case Shader::HandleOp::Tee:
+                    case Shader::HandleOp::Load:
+                        ++pc;
+                        break;
+                    case Shader::HandleOp::Storage:
+                        if (pc < code.size()) {
+                            const u32 binding = code[pc];
+                            if (binding < info.storage_buffers_descriptors.size()) {
+                                handle_ssbo = true;
+                                handle_cbuf = true;
+                            }
+                        }
+                        ++pc;
+                        break;
+                    case Shader::HandleOp::Cbuf:
+                        handle_cbuf = true;
+                        pc += 2;
+                        break;
+                    case Shader::HandleOp::CbufDynamic:
+                        handle_cbuf = true;
+                        ++pc;
+                        break;
+                    default:
+                        break;
+                    }
+                }
+            }
+        };
+        scan_handle_program(info.texture_buffer_descriptors);
+        scan_handle_program(info.image_buffer_descriptors);
+        scan_handle_program(info.texture_descriptors);
+        scan_handle_program(info.image_descriptors);
+        if (handle_cbuf) {
+            handle_cbuf_stages_mask |= static_cast<u8>(1U << stage);
+        }
+        if (handle_ssbo) {
+            handle_ssbo_stages_mask |= static_cast<u8>(1U << stage);
         }
     }
 
@@ -968,7 +1023,9 @@ GraphicsPipeline::GraphicsPipeline(
 }
 
 bool GraphicsPipeline::Nx2MayWriteMemory() const noexcept {
-    for (const Shader::Info& info : stage_infos) {
+    for (u32 sm = stages_present_mask; sm != 0; sm &= sm - 1) {
+        const Shader::Info& info =
+            stage_infos[static_cast<size_t>(std::countr_zero(sm))];
         if (info.stores_global_memory || info.uses_global_increment ||
             info.uses_global_decrement || info.uses_int64_bit_atomics ||
             info.uses_atomic_f32_add || info.uses_atomic_f16x2_add ||
@@ -2113,6 +2170,9 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed,
                 continue;
             }
             buffer_cache.UnbindGraphicsStorageBuffers(stage);
+            if ((ssbo_stages_mask & (1U << stage)) == 0) {
+                continue;
+            }
             size_t ssbo_index{};
             for (const auto& desc : stage_infos[stage].storage_buffers_descriptors) {
                 ASSERT(desc.count == 1);

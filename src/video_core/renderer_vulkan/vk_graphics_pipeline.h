@@ -329,6 +329,22 @@ public:
         return handle_constant_buffers;
     }
 
+    [[nodiscard]] u8 StagesPresentMask() const noexcept {
+        return stages_present_mask;
+    }
+
+    [[nodiscard]] u8 SsboStagesMask() const noexcept {
+        return ssbo_stages_mask;
+    }
+
+    [[nodiscard]] u8 HandleCbufStagesMask() const noexcept {
+        return handle_cbuf_stages_mask;
+    }
+
+    [[nodiscard]] u8 HandleSsboStagesMask() const noexcept {
+        return handle_ssbo_stages_mask;
+    }
+
     bool ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory);
     [[nodiscard]] bool DeltaHandleWordsValidated() const noexcept {
         return delta_handle_words_ready;
@@ -478,6 +494,10 @@ private:
     bool delta_mismatch{};
     std::array<bool, NUM_STAGES> configured_stages{};
     std::array<u32, NUM_STAGES> handle_constant_buffers{};
+    u8 stages_present_mask{};
+    u8 ssbo_stages_mask{};
+    u8 handle_cbuf_stages_mask{};
+    u8 handle_ssbo_stages_mask{};
     static constexpr u16 InvalidDeltaHandleSlot = ~u16{0};
     static constexpr size_t MaxDeltaHandleRefresh = 32;
     struct DeltaHandleWord {
