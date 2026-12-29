@@ -75,9 +75,18 @@ public:
 
     void MarkUsage(u64 offset, u64 size) noexcept;
 
+    void NoteUpload() noexcept {
+        if (arena != nullptr) {
+            last_upload_tick = arena->Now();
+        }
+    }
+
     void ResetUsageTracking() noexcept {
         tracker.Reset();
         last_mark_tick = ~u64{0};
+        last_usage_tick = 0;
+        whole_used = false;
+        has_usage_tracking = false;
         ++usage_serial;
     }
 
@@ -99,12 +108,14 @@ private:
 
     const Device* device{};
     Scheduler* scheduler{};
+    const BufferArena* arena{};
     vk::Buffer buffer;
     std::vector<BufferView> views;
     VideoCommon::UsageTracker tracker;
     VideoCommon::UsageTracker pass_tracker;
     VkDeviceAddress device_address{};
     u64 last_usage_tick{};
+    u64 last_upload_tick{};
     u64 pass_epoch{};
     u64 last_mark_tick{~u64{0}};
     u64 last_mark_epoch{};
@@ -113,6 +124,8 @@ private:
     u32 usage_serial{};
     bool is_null{};
     bool sparse_compatible{};
+    bool has_usage_tracking{};
+    bool whole_used{};
 };
 
 class QuadIndexBuffer;

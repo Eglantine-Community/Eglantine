@@ -103,8 +103,8 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
 }
 
 Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_params)
-    : VideoCommon::BufferBase(null_params), scheduler{&runtime.scheduler}, tracker{4096},
-      pass_tracker{4096} {
+    : VideoCommon::BufferBase(null_params), scheduler{&runtime.scheduler},
+      arena{&runtime.arena}, tracker{4096}, pass_tracker{4096} {
     if (runtime.device.HasNullDescriptor()) {
         return;
     }
@@ -117,6 +117,9 @@ Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_p
 }
 
 bool Buffer::IsRegionUsed(u64 offset, u64 size) const noexcept {
+    if (whole_used && arena != nullptr) {
+        return last_usage_tick != 0 && !arena->IsFree(last_usage_tick);
+    }
     if (scheduler->CurrentTick() != last_usage_tick) {
         return false;
     }
@@ -124,21 +127,37 @@ bool Buffer::IsRegionUsed(u64 offset, u64 size) const noexcept {
 }
 
 void Buffer::MarkUsage(u64 offset, u64 size) noexcept {
-    const u64 current_tick = scheduler->CurrentTick();
+    const u64 now = arena != nullptr ? arena->Now() : scheduler->CurrentTick();
     const u64 epoch = scheduler->PassEpoch();
-    if (current_tick == last_mark_tick && epoch == last_mark_epoch &&
-        offset == last_mark_offset && size == last_mark_size) [[likely]] {
+    if (now == last_mark_tick && epoch == last_mark_epoch && offset == last_mark_offset &&
+        size == last_mark_size) [[likely]] {
         return;
     }
-    last_mark_tick = current_tick;
+    last_mark_tick = now;
     last_mark_epoch = epoch;
     last_mark_offset = offset;
     last_mark_size = size;
-    if (current_tick != last_usage_tick) {
-        tracker.Reset();
-        last_usage_tick = current_tick;
+    constexpr u64 FineUsageWindow = 64;
+    const bool fine_usage = last_upload_tick != 0 && now - last_upload_tick <= FineUsageWindow;
+    if (!fine_usage) {
+        if (!whole_used) {
+            tracker.Reset();
+            whole_used = true;
+        }
+        last_usage_tick = now;
+        has_usage_tracking = true;
+    } else {
+        if (whole_used) {
+            tracker.Reset();
+            whole_used = false;
+        }
+        if (now != last_usage_tick) {
+            tracker.Reset();
+            last_usage_tick = now;
+        }
+        tracker.Track(offset, size);
+        has_usage_tracking = true;
     }
-    tracker.Track(offset, size);
     if (epoch != pass_epoch) {
         pass_tracker.Reset();
         pass_epoch = epoch;
@@ -156,7 +175,7 @@ bool Buffer::IsRegionUsedInPass(u64 offset, u64 size) const noexcept {
 Buffer::Buffer(BufferCacheRuntime& runtime, DAddr cpu_addr_, u64 size_bytes_,
                bool sparse_compatible_)
     : VideoCommon::BufferBase(cpu_addr_, size_bytes_), device{&runtime.device},
-      scheduler{&runtime.scheduler},
+      scheduler{&runtime.scheduler}, arena{&runtime.arena},
       buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes(),
                           runtime.SparseAlignmentFor(sparse_compatible_))},
       tracker{SizeBytes()}, pass_tracker{SizeBytes()} {
@@ -493,7 +512,7 @@ void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noe
         upload_pool->TickFrame();
     }
     for (auto it = slot_buffers.begin(); it != slot_buffers.end(); it++) {
-        if (scheduler.IsFree(it->LastUsageTick())) {
+        if (it->LastUsageTick() != 0 && arena.IsFree(it->LastUsageTick())) {
             it->ResetUsageTracking();
         }
     }
@@ -760,6 +779,7 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
     if (Settings::values.disable_buffer_reorder) {
         return false;
     }
+    buffer.NoteUpload();
     const bool can_use_upload_cmdbuf =
         std::ranges::all_of(copies, [&](const VideoCommon::BufferCopy& copy) {
             return !buffer.IsRegionUsed(copy.dst_offset, copy.size);
