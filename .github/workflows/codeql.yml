@@ -43,6 +43,7 @@ jobs:
           config: |
             paths-ignore:
               - externals/
+              - src/dynarmic/externals/
               - src/tests/
 
       - name: Analyze

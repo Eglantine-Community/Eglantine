@@ -228,6 +228,10 @@ These have no other page. Names, accepted values and defaults come from the sour
 | `EDEN_NX2_REPLAY_CORE` | On; `0` disables | On hybrid processors with at least six performance cores (Windows), reserves one performance core for the VTX-HLE replay thread, keeps every thread without a placement of its own off it, and runs command encoding on the efficiency cores. |
 | `EDEN_NX2_JIT_AHEAD` | On; `0` disables | Lets the JIT compile blocks ahead of first execution. |
 | `EDEN_NX2_JIT_JOURNAL_DIR` | Directory, default `jit_blocks` in the cache directory | Where saved JIT block journals are written. |
+| `EDEN_JIT_CODE_CACHE_MB` | `32`–`1024` MiB per core | Overrides the saved JIT code cache size for this launch. |
+| `EDEN_JIT_COMPILE_ORIGIN` | Off; `1` enables | Enables Dynarmic compile-origin diagnostics. |
+| `EDEN_NX2_CNTPCT_PAUSE` | On; `0` disables | Pauses briefly on repeated guest counter reads. |
+| `EDEN_NX2_INLINE_CNTPCT` | On; `0` disables | Inlines the guest counter read from the host timestamp counter. |
 | `EDEN_NX2_CNTFRQ` | Hz | Forces the guest counter frequency. |
 | `EDEN_NX2_READ_TRAPS` | `0` disables | Read traps on guest memory. |
 | `EDEN_NX2_IPC_MIN_US` | Microseconds, default `50` | Minimum reply time for emulated services; `0` or less turns it off. |

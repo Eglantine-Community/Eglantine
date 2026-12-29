@@ -218,6 +218,7 @@ let
       # come from the binary cache instead of being compiled from the manifest.
       enet
       nlohmann_json
+      oaknut
       zlib
 
       # libusb's manifest entry carries one patch, 0001-netbsd-gettime.patch,
@@ -270,6 +271,7 @@ buildEdenEmulator (
       "-DSDL3_FORCE_SYSTEM=ON"
       "-Denet_FORCE_SYSTEM=ON"
       "-Dnlohmann_json_FORCE_SYSTEM=ON"
+      "-Doaknut_FORCE_SYSTEM=ON"
       "-Dlibusb_FORCE_SYSTEM=ON"
       "-Dfmt_FORCE_SYSTEM=ON"
       "-DSimpleIni_FORCE_SYSTEM=ON"
@@ -358,6 +360,7 @@ buildEdenEmulator (
   }
     // lib.optionalAttrs isDarwin {
 
+    # dynarmic dependencies on darwin
     extraNativeBuildInputs = pgoBintools ++ [
       pkgs.darwin.bootstrap_cmds # mig
       pkgs.darwin.DarwinTools # sw_ver

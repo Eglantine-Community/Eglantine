@@ -81,7 +81,8 @@ android {
                         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
                         "-DBUILD_TESTING=OFF",
                         "-DYUZU_TESTS=OFF",
-                                                *extraCMakeArgs.toTypedArray()
+                        "-DDYNARMIC_TESTS=OFF",
+                        *extraCMakeArgs.toTypedArray()
                     )
                 )
 
@@ -220,6 +221,22 @@ android {
 
             ndk {
                 abiFilters += listOf("arm64-v8a")
+            }
+        }
+
+        create("chromeOS") {
+            dimension = "version"
+            manifestPlaceholders += mapOf("appNameBase" to "Eglantine ChromeOS")
+            resValue("string", "app_name_suffixed", "Eglantine ChromeOS")
+
+            ndk {
+                abiFilters += listOf("x86_64")
+            }
+
+            externalNativeBuild {
+                cmake {
+                    abiFilters("x86_64")
+                }
             }
         }
     }

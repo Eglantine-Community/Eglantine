@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <signal.h>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -51,7 +52,16 @@ public:
     ScarletNxProcess(System& system, Kernel::KProcess& process);
     ~ScarletNxProcess();
 
-    static bool CanRun(System& system, const Kernel::KProcess& process);
+    static bool ShouldUse(System& system, const Kernel::KProcess& process);
+    static constexpr std::string_view MemoryModeFallback(bool fastmem, bool reactive_flushing) {
+        if (!fastmem) {
+            return "requires fastmem";
+        }
+        if (reactive_flushing) {
+            return "requires Reactive Flushing disabled";
+        }
+        return {};
+    }
 
     Function FindFunction(u64 pc, u64* generation = nullptr);
     void Resolve(u64 pc);

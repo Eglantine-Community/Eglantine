@@ -11,6 +11,8 @@
 (defcategory "Audio" :section "Audio")
 (defcategory "Core" :section "Core")
 (defcategory "Cpu" :section "Cpu")
+(defcategory "CpuDebug" :section "Cpu")
+(defcategory "CpuUnsafe" :section "Cpu")
 (defcategory "Overlay" :section "Overlay")
 (defcategory "Renderer" :section "Renderer")
 (defcategory "RendererAdvanced" :section "Renderer")
@@ -85,7 +87,9 @@
 
 (defenum "GpuFenceBehavior" "Default" "Immediate" "Balanced" "Accurate")
 
-(defenum "CpuBackend" ("Nce" :value 1) ("ScarletNx" :value 2))
+(defenum "CpuBackend" "Dynarmic" ("Nce" :value 1) ("ScarletNx" :value 2))
+
+(defenum "CpuAccuracy" "Auto" "Accurate" "Unsafe" "Paranoid" "Debugging")
 
 (defenum "CpuClock" "Normal" "Boost" "Overclock")
 
@@ -381,8 +385,19 @@ Uses some extra memory and CPU time while a game runs, even when you never save.
 (defswitchable "cpu_backend" :type "CpuBackend"
   :text "Backend:"
   :ranged t
-  :default (cpp-cond ("defined(HAS_NCE)" (enum "Nce")) (t (enum "ScarletNx")))
-  :min (enum "Nce") :max (enum "ScarletNx")
+  :default (cpp-cond ("defined(HAS_NCE)" (enum "Nce")) (t (enum "Dynarmic")))
+  :min (enum "Dynarmic") :max (enum "ScarletNx")
+  :category "Cpu")
+
+(defswitchable "cpu_accuracy" :type "CpuAccuracy"
+  :ranged t
+  :default (enum "Auto")
+  :category "Cpu")
+
+(defsetting "jit_code_cache_size" :type "u32"
+  :ranged t
+  :default 512
+  :min (cxx "JitCodeCacheMinMiB") :max (cxx "JitCodeCacheMaxMiB")
   :category "Cpu")
 
 (defswitchable "scarletnx_aot" :type "bool"
@@ -413,6 +428,82 @@ Weaker CPUs may see reduced performance, and certain games may behave improperly
   :specialization ("Default")
   :save t
   :runtime-modifiable t)
+
+(defsetting "cpuopt_page_tables" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_block_linking" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_return_stack_buffer" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_fast_dispatcher" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_context_elimination" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_const_prop" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_misc_ir" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_reduce_misalign_checks" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defswitchable "cpuopt_fastmem" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defswitchable "cpuopt_fastmem_exclusives" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_recompile_exclusives" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defsetting "cpuopt_ignore_memory_aborts" :type "bool"
+  :default t
+  :category "CpuDebug")
+
+(defswitchable "cpuopt_unsafe_host_mmu" :type "bool"
+  :default (cpp-cond ("!defined(__APPLE__) && !defined(__linux__) && !defined(__ANDROID__) && !defined(_WIN32)" nil) (t t))
+  :category "CpuUnsafe")
+
+(defswitchable "cpuopt_unsafe_unfuse_fma" :type "bool"
+  :default t
+  :category "CpuUnsafe")
+
+(defswitchable "cpuopt_unsafe_reduce_fp_error" :type "bool"
+  :default t
+  :category "CpuUnsafe")
+
+(defswitchable "cpuopt_unsafe_ignore_standard_fpcr" :type "bool"
+  :default t
+  :category "CpuUnsafe")
+
+(defswitchable "cpuopt_unsafe_inaccurate_nan" :type "bool"
+  :default t
+  :category "CpuUnsafe")
+
+(defswitchable "cpuopt_unsafe_fastmem_check" :type "bool"
+  :default t
+  :category "CpuUnsafe")
+
+(defswitchable "cpuopt_unsafe_ignore_global_monitor" :type "bool"
+  :default t
+  :category "CpuUnsafe")
 
 (defswitchable "renderer_backend" :type "RendererBackend"
   :text "API:"
@@ -1839,6 +1930,12 @@ Setting to Handheld can help improve performance for low end systems."
   :category "Debugging")
 
 (defsetting "reporting_services" :type "bool"
+  :default nil
+  :category "Debugging"
+  :specialization ("Default")
+  :save nil)
+
+(defsetting "jit_compile_diagnostics" :type "bool"
   :default nil
   :category "Debugging"
   :specialization ("Default")
