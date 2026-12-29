@@ -4,9 +4,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <atomic>
+#include <chrono>
 #include <exception>
 #include <limits>
 #include <random>
+#include <thread>
 #include <tuple>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -361,4 +364,23 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
 
     constexpr DAddr invalid_dev = DAddr{1} << Tegra::MaxwellDeviceMemoryManager::AS_BITS;
     CHECK_FALSE(memory.IsMappedContinuouslyTo(base, invalid_dev, small_page));
+}
+
+TEST_CASE("Device unmaps wait for deferred page count changes", "[memory_manager]") {
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    device_memory.BindInterface(&rasterizer);
+
+    device_memory.BeginDeferredCachedUpdates();
+    std::atomic<bool> unmapped{};
+    std::thread unmapper{[&] {
+        device_memory.Unmap(0x10000, 0x1000);
+        unmapped = true;
+    }};
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_FALSE(unmapped);
+    device_memory.EndDeferredCachedUpdates();
+    unmapper.join();
+    REQUIRE(unmapped);
 }

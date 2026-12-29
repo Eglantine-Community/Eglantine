@@ -1018,8 +1018,7 @@ bool TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool 
             return false;
         }
         auto& image = slot_images[slot_image_views[entry.view.id].image_id];
-        if (True(image.flags & (ImageFlagBits::CpuModified | ImageFlagBits::Alias |
-                                ImageFlagBits::SparseTilesUnmapped))) {
+        if (SamplingChangesImage(image)) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailImage, 1);
             return false;
         }
@@ -1154,14 +1153,20 @@ void TextureCache<P>::ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> v
             continue;
         }
         const ImageId image_id = image_view.image_id;
-        const auto& source = slot_images[image_id];
-        const GPUVAddr gpu_addr = source.gpu_addr;
-        const bool rescaled = source.IsRescaled();
+        const GPUVAddr gpu_addr = image_view.gpu_addr;
         bool is_target = depth_snapshot && image_id == rt_depth_image_id;
-        for (u32 index = 0; index < rt_count; ++index) {
-            is_target |= rt_addrs[index] == gpu_addr;
+        if (!depth_snapshot) {
+            for (u32 index = 0; index < rt_count; ++index) {
+                is_target |= rt_addrs[index] == gpu_addr;
+            }
         }
-        if (!is_target || (!depth_snapshot && rescaled) || source.info.num_samples != 1 ||
+        if (!is_target) {
+            last_non_target_view = view.id;
+            continue;
+        }
+        const auto& source = slot_images[image_id];
+        const bool rescaled = source.IsRescaled();
+        if ((!depth_snapshot && rescaled) || source.info.num_samples != 1 ||
             (depth_snapshot && VideoCore::Surface::GetFormatType(source.info.format) !=
                                    VideoCore::Surface::SurfaceType::Depth)) {
             last_non_target_view = view.id;
@@ -1850,7 +1855,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         if (cache_resolution) {
             const u64 mixed = descriptor.raw[0] ^ (descriptor.raw[1] >> 5) ^
                               (descriptor.raw[2] >> 17) ^ descriptor.raw[3];
-            const size_t slot = (mixed ^ (mixed >> 32)) & 255;
+            const size_t slot = (mixed ^ (mixed >> 32)) & 1023;
             resolved = &channel_state->resolved_image_entries[slot];
             if (resolved->id && resolved->memory_id == resolved_memory &&
                 resolved->map_serial == resolved_map && resolved->raw[0] == descriptor.raw[0] &&
@@ -1867,7 +1872,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
             if (!reuse_validity || compute) {
                 return IsValidEntry(*gpu_memory, descriptor);
             }
-            const size_t slot = ((descriptor.raw[1] >> 5) ^ descriptor.raw[2]) & 63;
+            const size_t slot = ((descriptor.raw[1] >> 5) ^ descriptor.raw[2]) & 255;
             auto& cached = channel_state->valid_image_entries[slot];
             const size_t memory_id = gpu_memory->GetID();
             const u64 map_serial = gpu_memory->GetMapSerial();
@@ -3655,8 +3660,6 @@ void TextureCache<P>::InvalidateScale(Image& image) {
         slot_image_views.erase(image_view_id);
         ++image_view_removal_serial;
     }
-    image.image_view_ids.clear();
-    image.image_view_infos.clear();
     for (size_t c : active_channel_ids) {
         auto& channel_info = channel_storage[c];
 
@@ -3664,11 +3667,17 @@ void TextureCache<P>::InvalidateScale(Image& image) {
         if constexpr (ENABLE_VALIDATION) {
             std::ranges::fill(channel_info.graphics_image_table.bound_ids, CORRUPT_ID);
             std::ranges::fill(channel_info.compute_image_table.bound_ids, CORRUPT_ID);
-        }
+            channel_info.graphics_image_table.Invalidate();
+            channel_info.compute_image_table.Invalidate();
+        } else
 #endif
-        channel_info.graphics_image_table.Invalidate();
-        channel_info.compute_image_table.Invalidate();
+        {
+            channel_info.graphics_image_table.InvalidateViews(image_view_ids);
+            channel_info.compute_image_table.InvalidateViews(image_view_ids);
+        }
     }
+    image.image_view_ids.clear();
+    image.image_view_infos.clear();
     has_deleted_images = true;
 }
 
@@ -4309,6 +4318,26 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             copied_whole = true;
             break;
         }
+    }
+    // Adapted from https://github.com/zortos293/Lichii/commit/6bb6eb4bd8d32b3e995f62b0b4bab41891b82276
+    if (!can_rescale && !copied_whole && new_info.num_samples == 1 &&
+        new_info.type == ImageType::e2D) {
+        std::vector<u8> written(
+            static_cast<size_t>(new_info.resources.levels * new_info.resources.layers));
+        for (const JoinCopy& copy : join_copies_to_do) {
+            const Image& overlap = slot_images[copy.id];
+            if (copy.is_alias || True(overlap.flags & ImageFlagBits::CpuModified) ||
+                False(overlap.flags & ImageFlagBits::GpuModified) ||
+                overlap.info.type != ImageType::e2D || overlap.info.num_samples != 1 ||
+                overlap.info.resources.levels > new_info.resources.levels) {
+                continue;
+            }
+            const SubresourceBase base = new_image.TryFindBase(overlap.gpu_addr).value();
+            MarkSubresourcesWrittenWhole(
+                new_image, overlap,
+                MakeShrinkImageCopies(new_info, overlap.info, base, 1, 0), written);
+        }
+        copied_whole = std::ranges::all_of(written, [](u8 whole) { return whole != 0; });
     }
     const auto stale_guest_bytes = [&] {
         static constexpr bool enabled = true;
@@ -5189,6 +5218,21 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
         slot_image_views.erase(image_view_id);
         ++image_view_removal_serial;
     }
+    for (size_t c : active_channel_ids) {
+        auto& channel_info = channel_storage[c];
+#ifndef NDEBUG
+        if constexpr (ENABLE_VALIDATION) {
+            std::ranges::fill(channel_info.graphics_image_table.bound_ids, CORRUPT_ID);
+            std::ranges::fill(channel_info.compute_image_table.bound_ids, CORRUPT_ID);
+            channel_info.graphics_image_table.Invalidate();
+            channel_info.compute_image_table.Invalidate();
+        } else
+#endif
+        {
+            channel_info.graphics_image_table.InvalidateViews(image_view_ids);
+            channel_info.compute_image_table.InvalidateViews(image_view_ids);
+        }
+    }
     const bool retained = RetainPendingImageDownloads(image_id, slot_images[image_id],
                                                       uncommitted_downloads, committed_downloads);
     if (retained) {
@@ -5209,17 +5253,6 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     if (alloc_images.empty()) {
         image_allocs_table.erase(alloc_it);
         slot_image_allocs.erase(alloc_id);
-    }
-    for (size_t c : active_channel_ids) {
-        auto& channel_info = channel_storage[c];
-#ifndef NDEBUG
-        if constexpr (ENABLE_VALIDATION) {
-            std::ranges::fill(channel_info.graphics_image_table.bound_ids, CORRUPT_ID);
-            std::ranges::fill(channel_info.compute_image_table.bound_ids, CORRUPT_ID);
-        }
-#endif
-        channel_info.graphics_image_table.Invalidate();
-        channel_info.compute_image_table.Invalidate();
     }
     has_deleted_images = true;
 }

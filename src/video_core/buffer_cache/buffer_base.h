@@ -115,6 +115,15 @@ public:
         write_tick = write_tick_;
     }
 
+    // Ported from https://github.com/zortos293/Lichii/commit/91f2160c8536fd1c1620ddac4887feaca5a7b2fc
+    u64 getLruTick() const noexcept {
+        return lru_tick;
+    }
+
+    void setLruTick(u64 lru_tick_) {
+        lru_tick = lru_tick_;
+    }
+
 private:
     VAddr cpu_addr = 0;
     BufferFlagBits flags{};
@@ -122,6 +131,7 @@ private:
     size_t lru_id = SIZE_MAX;
     size_t size_bytes = 0;
     u64 write_tick = 0;
+    u64 lru_tick = ~u64{0};
 };
 
 }

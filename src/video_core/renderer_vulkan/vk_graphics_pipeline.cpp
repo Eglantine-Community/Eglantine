@@ -501,6 +501,18 @@ ConfigureFuncPtr FindSpec(const std::array<VkShaderModule, NUM_STAGES>& modules,
     return GraphicsPipeline::MakeConfigureSpecFunc<Spec>();
 }
 
+template <typename Spec, typename... Specs>
+std::array<bool, NUM_STAGES> FindSpecStages(
+    const std::array<VkShaderModule, NUM_STAGES>& modules,
+    const std::array<Shader::Info, NUM_STAGES>& stage_infos) {
+    if constexpr (sizeof...(Specs) > 0) {
+        if (!Passes<Spec>(modules, stage_infos)) {
+            return FindSpecStages<Specs...>(modules, stage_infos);
+        }
+    }
+    return Spec::enabled_stages;
+}
+
 struct SimpleVertexFragmentSpec {
     static constexpr std::array<bool, 5> enabled_stages{true, false, false, false, true};
     static constexpr bool has_storage_buffers = false;
@@ -630,6 +642,10 @@ GraphicsPipeline::GraphicsPipeline(
             handle_caches[stage].resize(info->handle_programs.size());
             delta_handle_program_values[stage].resize(info->handle_programs.size());
         }
+        delta_handle_program_views[stage].resize(info->handle_programs.size(),
+                                                 InvalidDeltaHandleSlot);
+        delta_handle_program_samplers[stage].resize(info->handle_programs.size(),
+                                                    InvalidDeltaHandleSlot);
         enabled_uniform_buffer_masks[stage] = info->constant_buffer_mask;
         std::ranges::copy(info->constant_buffer_used_sizes, uniform_buffer_sizes[stage].begin());
         num_image_elements += Shader::NumDescriptors(info->texture_buffer_descriptors);
@@ -639,6 +655,14 @@ GraphicsPipeline::GraphicsPipeline(
         num_image_elements += Shader::NumDescriptors(info->image_descriptors);
         num_descriptor_entries += NumDescriptorEntries(stage_infos[stage]);
         has_render_area_push_constants |= info->uses_render_area;
+    }
+    if (!stage_infos[0].is_task && !stage_infos[0].is_mesh) {
+        loaded_generics = 0;
+        for (u32 i = 0; i < Maxwell::NumVertexAttributes; ++i) {
+            if (stage_infos[0].loads.Generic(i)) {
+                loaded_generics |= 1u << i;
+            }
+        }
     }
     direct_sampled_bindings = num_textures != 0 && num_textures <= 32 &&
                               num_image_elements == num_textures &&
@@ -925,6 +949,8 @@ GraphicsPipeline::GraphicsPipeline(
         }
     }};
     configure_func = ConfigureFunc(modules, stage_infos);
+    configured_stages = FindSpecStages<SimpleVertexSpec, SimpleVertexFragmentSpec, SimpleStorageSpec,
+                                       SimpleImageSpec, DefaultSpec>(modules, stage_infos);
     build_task = std::move(func);
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
@@ -1099,7 +1125,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     boost::container::small_vector<DeltaHandleWord, 32> built_handle_words;
     bool built_handle_words_ready = true;
     const u64 built_handle_shim = gpu_memory->GetNativeSyncpointShim();
-    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value) {
+    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value, u16 view_index,
+                                        u16 sampler_index,
+                                        const u8* const known_ptr = nullptr) {
         if (!built_handle_words_ready) {
             return;
         }
@@ -1110,14 +1138,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             return;
         }
         const GPUVAddr offset = word_addr & Core::Memory::YUZU_PAGEMASK;
-        const u8* ptr = offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
-                            ? gpu_memory->GetPointer(word_addr)
-                            : nullptr;
+        const u8* ptr = nullptr;
+        if (offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE) {
+            ptr = known_ptr != nullptr ? known_ptr : gpu_memory->GetPointer(word_addr);
+        }
         if (ptr == nullptr) {
             built_handle_words_ready = false;
             return;
         }
-        built_handle_words.push_back({ptr, value});
+        built_handle_words.push_back({ptr, word_addr, value, view_index, sampler_index});
     };
     bool reuse_sampled = false;
     if (use_sampled_memo && sampled_bindings.entries.size() == num_textures) {
@@ -1133,12 +1162,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     }
     const bool resolve_sampled = !reuse_sampled || verify_sampled;
     if (!resolve_sampled) {
-        for (const auto& entry : sampled_bindings.entries) {
+        for (size_t i = 0; i < sampled_bindings.entries.size(); ++i) {
+            const auto& entry = sampled_bindings.entries[i];
             if (entry.handle == nullptr) {
                 built_handle_words_ready = false;
                 break;
             }
-            built_handle_words.push_back({entry.handle, entry.input.value});
+            const u16 index =
+                i < InvalidDeltaHandleSlot ? static_cast<u16>(i) : InvalidDeltaHandleSlot;
+            record_handle_word(entry.input.address, entry.input.value, index, index);
         }
     }
     if (use_sampled_memo) {
@@ -1155,6 +1187,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                    (sampled_binding_misses & 15) == 0);
     u32 last_sampler_handle = ~0U;
     VideoCommon::SamplerId last_sampler{};
+    Tegra::MemoryManager::ReadPageCache handle_page{};
     const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
         buffer_cache.UnbindGraphicsStorageBuffers(stage);
@@ -1172,29 +1205,36 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             return true;
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
-        Tegra::MemoryManager::ReadPageCache handle_page{};
         const bool cache_handles{
             VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
-        const auto read_word{[&](GPUVAddr word_addr) -> u32 {
+        const auto read_word{[&](GPUVAddr word_addr, u16 view_index, u16 sampler_index) -> u32 {
             if (!cache_handles) {
                 const u32 value = gpu_memory->Read<u32>(word_addr);
-                record_handle_word(word_addr, value);
+                record_handle_word(word_addr, value, view_index, sampler_index);
                 return value;
             }
             const u32 value{gpu_memory->ReadU32(word_addr, handle_page)};
+            const GPUVAddr page_offset = word_addr & Core::Memory::YUZU_PAGEMASK;
+            const u8* const cached_ptr =
+                handle_page.pointer != nullptr &&
+                        handle_page.page == word_addr - page_offset &&
+                        page_offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
+                    ? handle_page.pointer + page_offset
+                    : nullptr;
             if (VideoCommon::Nx2Perf::Verify()) [[unlikely]] {
                 const u32 expected{gpu_memory->Read<u32>(word_addr)};
                 if (value != expected) {
                     LOG_ERROR(Render_Vulkan, "Nx2Perf handle_page_cache: {:#x} read {:#x}, not {:#x}",
                               word_addr, value, expected);
-                    record_handle_word(word_addr, expected);
+                    record_handle_word(word_addr, expected, view_index, sampler_index, cached_ptr);
                     return expected;
                 }
             }
-            record_handle_word(word_addr, value);
+            record_handle_word(word_addr, value, view_index, sampler_index, cached_ptr);
             return value;
         }};
-        const auto read_handle{[&](const auto& desc, u32 index) {
+        const auto read_handle{[&](const auto& desc, u32 index, u16 view_index,
+                                   u16 sampler_index) {
             if (desc.handle_program != ~0U) {
                 const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
                     return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
@@ -1211,6 +1251,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                           device.GetStorageBufferAlignment(), index);
                 if (cacheable && desc.handle_program < delta_handle_program_values[stage].size()) {
                     delta_handle_program_values[stage][desc.handle_program] = raw;
+                    delta_handle_program_views[stage][desc.handle_program] = view_index;
+                    delta_handle_program_samplers[stage][desc.handle_program] = sampler_index;
                 }
                 return TexturePair(raw, via_header_index);
             }
@@ -1225,14 +1267,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                     const u32 second_offset{desc.secondary_cbuf_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                  second_offset};
-                    const u32 lhs_raw{read_word(addr) << desc.shift_left};
-                    const u32 rhs_raw{read_word(separate_addr)
-                                      << desc.secondary_shift_left};
+                    const u32 lhs_raw{read_word(addr, InvalidDeltaHandleSlot, InvalidDeltaHandleSlot)
+                                      << desc.shift_left};
+                    const u32 rhs_raw{
+                        read_word(separate_addr, InvalidDeltaHandleSlot, InvalidDeltaHandleSlot)
+                        << desc.secondary_shift_left};
                     const u32 raw{lhs_raw | rhs_raw};
                     return TexturePair(raw, via_header_index);
                 }
             }
-            const u32 word = read_word(addr);
+            const u32 word = read_word(addr, view_index, sampler_index);
             if (remember_sampled) {
                 sampled_inputs.push_back({addr, cbufs[desc.cbuf_index].address, word,
                                           static_cast<u8>(stage),
@@ -1339,7 +1383,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         };
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
-                const auto handle{read_handle(desc, index)};
+                const u16 view_index = views.size() < InvalidDeltaHandleSlot
+                                           ? static_cast<u16>(views.size())
+                                           : InvalidDeltaHandleSlot;
+                const auto handle{read_handle(desc, index, view_index, InvalidDeltaHandleSlot)};
                 views.push_back({
                     .index = handle.first,
                     .blacklist = blacklist,
@@ -1380,7 +1427,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                 continue;
             }
             for (u32 index = 0; index < desc.count; ++index) {
-                const auto handle{read_handle(desc, index)};
+                const u16 view_index = views.size() < InvalidDeltaHandleSlot
+                                           ? static_cast<u16>(views.size())
+                                           : InvalidDeltaHandleSlot;
+                const u16 sampler_index = samplers.size() < InvalidDeltaHandleSlot
+                                              ? static_cast<u16>(samplers.size())
+                                              : InvalidDeltaHandleSlot;
+                const auto handle{read_handle(desc, index, view_index, sampler_index)};
                 views.push_back({handle.first});
 
                 if (handle.second != last_sampler_handle) {
@@ -1553,6 +1606,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         }
     }
     if (std::exchange(capture_delta, false) && delta_blocker == DeltaBlocker::None) {
+        delta_handle_refresh.clear();
         const auto same_view = [](const VideoCommon::ImageViewInOut& lhs,
                                   const VideoCommon::ImageViewInOut& rhs) {
             return lhs.index == rhs.index && lhs.id == rhs.id;
@@ -1565,11 +1619,26 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         if (texture_cache.FeedbackReplaced()) {
             delta_views_valid = false;
             delta_views.clear();
+            delta_view_serials.clear();
             delta_samplers.clear();
         } else {
             delta_views.assign(views.begin(), views.end());
+            delta_view_serials.resize(delta_views.size());
+            for (size_t i = 0; i < delta_views.size(); ++i) {
+                delta_view_serials[i] = texture_cache.ImageViewSerial(delta_views[i].id);
+            }
             delta_samplers.assign(samplers.begin(), samplers.end());
             configured_stages = Spec::enabled_stages;
+            delta_via_header_index = via_header_index;
+            delta_blacklist_images = Spec::has_images;
+            delta_validity = {
+                .map_serial = gpu_memory->GetMapSerial(),
+                .syncpoint_shim = gpu_memory->GetNativeSyncpointShim(),
+                .removal_serial = texture_cache.ImageViewRemovalSerial(),
+                .scale_epoch = texture_cache.ScaleEpoch(),
+                .sampler_table = texture_cache.GraphicsSamplerTableKey(),
+                .sampler_changes = texture_cache.GraphicsSamplerTableChanges(),
+            };
             delta_views_valid = true;
         }
     }
@@ -1786,14 +1855,24 @@ bool GraphicsPipeline::BindSeparateSet(const SeparateArrayRefs& refs) {
 
 bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
                                              Tegra::MemoryManager& memory) {
+    delta_handle_refresh.clear();
+    delta_program_refresh.clear();
     if (memory.GetNativeSyncpointShim() != delta_handle_shim) {
         return false;
     }
     if (delta_handle_words_ready) {
-        for (const DeltaHandleWord& word : delta_handle_words) {
-            if (std::memcmp(word.ptr, &word.value, sizeof(word.value)) != 0) {
+        for (u32 i = 0; i < delta_handle_words.size(); ++i) {
+            const DeltaHandleWord& word = delta_handle_words[i];
+            if (std::memcmp(word.ptr, &word.value, sizeof(word.value)) == 0) {
+                continue;
+            }
+            if (word.view_index == InvalidDeltaHandleSlot ||
+                delta_handle_refresh.size() >= MaxDeltaHandleRefresh) {
+                delta_handle_refresh.clear();
+                delta_program_refresh.clear();
                 return false;
             }
+            delta_handle_refresh.push_back(static_cast<u16>(i));
         }
     }
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
@@ -1809,15 +1888,209 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& engine,
         for (const u32 program : delta_handle_programs[stage]) {
             if (program >= info.handle_programs.size() || program >= handle_caches[stage].size() ||
                 program >= delta_handle_program_values[stage].size()) {
+                delta_handle_refresh.clear();
+                delta_program_refresh.clear();
                 return false;
             }
             const u32 raw = handle_caches[stage][program].Evaluate(
                 info, program, memory, cbuf_address, device.GetStorageBufferAlignment(), 0);
             if (raw != delta_handle_program_values[stage][program]) {
-                return false;
+                const u16 view_index = program < delta_handle_program_views[stage].size()
+                                           ? delta_handle_program_views[stage][program]
+                                           : InvalidDeltaHandleSlot;
+                const u16 sampler_index = program < delta_handle_program_samplers[stage].size()
+                                              ? delta_handle_program_samplers[stage][program]
+                                              : InvalidDeltaHandleSlot;
+                if (view_index == InvalidDeltaHandleSlot ||
+                    view_index >= delta_views.size() ||
+                    delta_program_refresh.size() >= MaxDeltaHandleRefresh) {
+                    delta_handle_refresh.clear();
+                    delta_program_refresh.clear();
+                    return false;
+                }
+                delta_program_refresh.push_back({
+                    .value = raw,
+                    .view_index = view_index,
+                    .sampler_index = sampler_index,
+                    .stage = static_cast<u16>(stage),
+                    .program = static_cast<u16>(program),
+                });
             }
         }
     }
+    return true;
+}
+
+bool GraphicsPipeline::ApplyDeltaHandleRefresh() {
+    if (delta_handle_refresh.empty() && delta_program_refresh.empty()) {
+        return true;
+    }
+    boost::container::small_vector<VideoCommon::ImageViewInOut, MaxDeltaHandleRefresh> changed;
+    boost::container::small_vector<u16, MaxDeltaHandleRefresh> changed_indices;
+    boost::container::small_vector<std::pair<u16, VideoCommon::SamplerId>, MaxDeltaHandleRefresh>
+        samplers;
+    std::array<u32, MaxDeltaHandleRefresh> values{};
+    const bool prepared = [&]() -> bool {
+        const auto add_refresh = [&](u32 value, u16 view_index, u16 sampler_index) {
+            if (view_index >= delta_views.size()) {
+                return false;
+            }
+            const auto [tic, tsc] = TexturePair(value, delta_via_header_index);
+            const VideoCommon::ImageViewInOut& view = delta_views[view_index];
+            if (view.index != tic) {
+                VideoCommon::ImageViewInOut next = view;
+                next.index = tic;
+                next.id = {};
+                changed.push_back(next);
+                changed_indices.push_back(view_index);
+            }
+            if (sampler_index != InvalidDeltaHandleSlot) {
+                if (sampler_index >= delta_samplers.size()) {
+                    return false;
+                }
+                const VideoCommon::SamplerId sampler = texture_cache.GetSamplerId(tsc, false);
+                if (sampler != delta_samplers[sampler_index]) {
+                    samplers.emplace_back(sampler_index, sampler);
+                }
+            }
+            return true;
+        };
+        for (size_t i = 0; i < delta_handle_refresh.size(); ++i) {
+            const DeltaHandleWord& word = delta_handle_words[delta_handle_refresh[i]];
+            const u8* const ptr = gpu_memory->GetPointer(word.address);
+            if (ptr == nullptr) {
+                return false;
+            }
+            std::memcpy(&values[i], ptr, sizeof(u32));
+            if (!add_refresh(values[i], word.view_index, word.sampler_index)) {
+                return false;
+            }
+        }
+        for (const PendingHandleProgramRefresh& entry : delta_program_refresh) {
+            if (!add_refresh(entry.value, entry.view_index, entry.sampler_index)) {
+                return false;
+            }
+        }
+        if (!changed.empty()) {
+            texture_cache.FillImageViews(changed, false, delta_blacklist_images, false);
+            if (texture_cache.SamplesRenderTarget(changed)) {
+                return false;
+            }
+        }
+        return true;
+    }();
+    if (!prepared) {
+        delta_handle_refresh.clear();
+        delta_program_refresh.clear();
+        return false;
+    }
+    for (size_t i = 0; i < changed.size(); ++i) {
+        delta_views[changed_indices[i]] = changed[i];
+    }
+    for (const auto& [index, sampler] : samplers) {
+        delta_samplers[index] = sampler;
+    }
+    for (size_t i = 0; i < delta_handle_refresh.size(); ++i) {
+        delta_handle_words[delta_handle_refresh[i]].value = values[i];
+    }
+    for (const PendingHandleProgramRefresh& entry : delta_program_refresh) {
+        delta_handle_program_values[entry.stage][entry.program] = entry.value;
+    }
+    delta_handle_refresh.clear();
+    delta_program_refresh.clear();
+    return true;
+}
+
+bool GraphicsPipeline::CanReuseOwnDeltaState(u32* reject) noexcept {
+    u32 index = 0;
+    const auto fail = [&](bool condition) {
+        const u32 bit = 1u << index++;
+        if (!condition) {
+            if (reject != nullptr) {
+                *reject |= bit;
+            }
+            return true;
+        }
+        return false;
+    };
+    if (fail(IsBuilt()) || fail(!IsRejected()) || fail(TakesDeltaDraws()) ||
+        fail(gpu_memory != nullptr) || fail(delta_views_valid)) {
+        return false;
+    }
+    if (fail(delta_validity.map_serial == gpu_memory->GetMapSerial()) ||
+        fail(delta_validity.syncpoint_shim == gpu_memory->GetNativeSyncpointShim())) {
+        return false;
+    }
+    const u64 removal_serial = texture_cache.ImageViewRemovalSerial();
+    if (delta_validity.removal_serial != removal_serial) {
+        bool valid = delta_view_serials.size() == delta_views.size();
+        for (size_t i = 0; valid && i < delta_views.size(); ++i) {
+            valid = delta_view_serials[i] == texture_cache.ImageViewSerial(delta_views[i].id);
+        }
+        if (fail(valid)) {
+            return false;
+        }
+        delta_validity.removal_serial = removal_serial;
+    } else {
+        ++index;
+    }
+    if (fail(delta_validity.scale_epoch == texture_cache.ScaleEpoch())) {
+        return false;
+    }
+    ++index;
+    if (fail(delta_validity.sampler_table == texture_cache.GraphicsSamplerTableKey()) ||
+        fail(delta_validity.sampler_changes == texture_cache.GraphicsSamplerTableChanges())) {
+        return false;
+    }
+    return true;
+}
+
+bool GraphicsPipeline::TakeDeltaStateFrom(const GraphicsPipeline& other) {
+    if (delta_blocker != DeltaBlocker::None || other.delta_blocker != DeltaBlocker::None ||
+        depth_feedback != VideoCommon::DepthFeedback::None ||
+        other.depth_feedback != VideoCommon::DepthFeedback::None || !other.delta_views_valid ||
+        !other.TakesDeltaDraws() || !IsBuilt() || IsRejected() || mesh_emulation.has_value() ||
+        other.mesh_emulation.has_value() || IsMeshPipeline() != other.IsMeshPipeline() ||
+        separate_set_layout || other.separate_set_layout ||
+        uses_push_descriptor != other.uses_push_descriptor ||
+        uses_descriptor_buffer != other.uses_descriptor_buffer ||
+        num_image_elements != other.num_image_elements || num_textures != other.num_textures ||
+        num_descriptor_entries != other.num_descriptor_entries) {
+        return false;
+    }
+    if (configured_stages != other.configured_stages) {
+        return false;
+    }
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        const Shader::Info& lhs = stage_infos[stage];
+        const Shader::Info& rhs = other.stage_infos[stage];
+        if (lhs.texture_buffer_descriptors != rhs.texture_buffer_descriptors ||
+            lhs.image_buffer_descriptors != rhs.image_buffer_descriptors ||
+            lhs.texture_descriptors != rhs.texture_descriptors ||
+            lhs.image_descriptors != rhs.image_descriptors) {
+            return false;
+        }
+    }
+    delta_views = other.delta_views;
+    delta_view_serials = other.delta_view_serials;
+    delta_samplers = other.delta_samplers;
+    configured_stages = other.configured_stages;
+    delta_handle_words = other.delta_handle_words;
+    delta_handle_refresh.clear();
+    delta_handle_words_ready = other.delta_handle_words_ready;
+    delta_via_header_index = other.delta_via_header_index;
+    delta_blacklist_images = other.delta_blacklist_images;
+    delta_validity = other.delta_validity;
+    delta_handle_shim = other.delta_handle_shim;
+    delta_handle_programs = other.delta_handle_programs;
+    delta_handle_program_values = other.delta_handle_program_values;
+    delta_handle_program_views = other.delta_handle_program_views;
+    delta_handle_program_samplers = other.delta_handle_program_samplers;
+    delta_program_refresh.clear();
+    delta_views_valid = true;
+    capture_delta = false;
+    verify_delta = false;
+    delta_mismatch = false;
     return true;
 }
 

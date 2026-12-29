@@ -425,6 +425,33 @@ TEST_CASE("Maxwell3D state method runs finish a deferred draw before changing it
     f.Compare();
 }
 
+TEST_CASE("GpuSplit replays two-word state runs as state blocks",
+          "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    Fixture f;
+    f.system.Initialize();
+    const u32 method = MAXWELL3D_REG_INDEX(global_base_instance_index);
+    REQUIRE_FALSE(f.slow.execution_mask[method]);
+    REQUIRE_FALSE(f.slow.execution_mask[method + 1]);
+    const std::array<u32, 2> arguments{9, 10};
+    f.slow.CallMethod(f.system, method, arguments[0], true);
+    f.slow.CallMethod(f.system, method + 1, arguments[1], true);
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    split.StateMethodRun(&f.fast, method, arguments.data(),
+                         static_cast<u32>(arguments.size()),
+                         VideoCommon::GpuSplit::Effect::None);
+    REQUIRE(Access::End(split) == 4);
+    REQUIRE((Access::Word(split, 2) >> 32) == arguments.size());
+    REQUIRE(((Access::Word(split, 2) >> 8) & 0xffff) == method);
+    u64 position{};
+    while (position < Access::End(split)) {
+        position = Access::Execute(split, position, Access::End(split));
+    }
+    REQUIRE(position == Access::End(split));
+    f.Compare();
+}
+
 TEST_CASE("GpuSplit CB batching respects device remaps within GPU big pages",
           "[video_core][maxwell_fast_method][gpu_split_dispatch]") {
     using Access = VideoCommon::GpuSplitTestAccess;

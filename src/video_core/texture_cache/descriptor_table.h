@@ -99,6 +99,25 @@ public:
         ++changes;
     }
 
+    void InvalidateViews(std::span<const Id> removed) noexcept {
+        ++binding_generation;
+        ++changes;
+        if (invalidated || removed.empty()) {
+            return;
+        }
+        const size_t ids = (std::min)(bound_ids.size(), size_t{current_limit} + 1);
+        for (size_t index = 0; index < ids; ++index) {
+            const Id id = bound_ids[index];
+            if (id == Id{} || std::ranges::find(removed, id) == removed.end()) {
+                continue;
+            }
+            bound_ids[index] = Id{};
+            if (index / 64 < read_descriptors.size()) {
+                read_descriptors[index / 64] &= ~(u64{1} << (index % 64));
+            }
+        }
+    }
+
     [[nodiscard]] bool ContainsIndex(u32 index) const noexcept {
         return index <= current_limit && index < bound_ids.size();
     }

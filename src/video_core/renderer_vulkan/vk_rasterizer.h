@@ -438,6 +438,9 @@ private:
         std::array<u64, static_cast<size_t>(DrawPath::Count)> prepare_draws{};
         u64 verified{};
         u64 pipeline_mismatches{};
+        u64 own_delta_hits{};
+        std::array<u64, 16> own_delta_rejects{};
+        std::array<u64, 3> state_break_reasons{};
         u64 view_mismatches{};
         std::array<u64, static_cast<size_t>(GraphicsPipeline::DeltaBlocker::Count)> delta_blockers{};
         std::array<u64, static_cast<size_t>(VideoCommon::Nx2FastDraw::Reason::Count)> breaks{};

@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
@@ -28,60 +28,188 @@ class UsageTracker {
     static constexpr size_t BUFFER_BYTES_PER_BITSHIFT = 6;
     static constexpr size_t BUFFER_PAGE_SHIFT = 6 + BUFFER_BYTES_PER_BITSHIFT;
     static constexpr size_t BUFFER_PAGE_BYTES = 1 << BUFFER_PAGE_SHIFT;
+    static constexpr size_t MaxIntervals = 32;
 public:
-    explicit UsageTracker(size_t size) {
-        const size_t num_pages = (size >> BUFFER_PAGE_SHIFT) + 1;
-        pages.resize(num_pages, 0ULL);
-        touched_begin = num_pages;
-    }
+    explicit UsageTracker(size_t size)
+        : page_words{(size >> BUFFER_PAGE_SHIFT) + 1} {}
 
     void Reset() noexcept {
-        interval_begin = interval_end = 0;
+        interval_count = 0;
         bitmap_mode = false;
-        if (!touched) {
-            return;
-        }
-        touched = false;
-        static constexpr bool reset_range = true;
-        if (reset_range) {
-            if (touched_begin < touched_end) {
-                std::fill(pages.begin() + touched_begin, pages.begin() + touched_end, 0ULL);
-            }
-        } else {
-            std::ranges::fill(pages, 0ULL);
-        }
-        touched_begin = pages.size();
-        touched_end = 0;
+        pages_valid = false;
         recent.fill({~u64{0}, 0});
+        recent_cursor = 0;
+        touched = false;
+        touched_begin = page_words;
+        touched_end = 0;
         full_begin = 0;
         full_end = 0;
     }
 
     void Track(u64 offset, u64 size) noexcept {
-        if (IntervalEnabled() && !bitmap_mode && !bitmap_observed && size != 0) {
-            const size_t page = offset >> BUFFER_PAGE_SHIFT;
-            const size_t page_end = (offset + size) >> BUFFER_PAGE_SHIFT;
-            if (page_end < page || page_end >= pages.size()) {
-                return;
-            }
+        if (size == 0) {
+            return;
+        }
+        const size_t page = offset >> BUFFER_PAGE_SHIFT;
+        const size_t page_end = (offset + size) >> BUFFER_PAGE_SHIFT;
+        if (page_end < page || page_end >= page_words) {
+            return;
+        }
+        if (!bitmap_mode) {
             constexpr u64 granule = u64{1} << BUFFER_BYTES_PER_BITSHIFT;
             const u64 begin = Common::AlignDown(offset, granule);
             const u64 end = Common::AlignUp(offset + size, granule);
-            if (interval_begin == interval_end) {
-                interval_begin = begin;
-                interval_end = end;
+            if (InsertInterval(begin, end)) {
+                pages_valid = false;
                 return;
             }
-            if (begin <= interval_end && interval_begin <= end) {
-                interval_begin = (std::min)(interval_begin, begin);
-                interval_end = (std::max)(interval_end, end);
-                return;
-            }
-            bitmap_mode = true;
-            TrackBitmap(interval_begin, interval_end - interval_begin - 1);
-            interval_begin = interval_end = 0;
+            SwitchToBitmap();
         }
         TrackBitmap(offset, size);
+    }
+
+private:
+    struct Interval {
+        u64 begin;
+        u64 end;
+    };
+
+    bool InsertInterval(u64 begin, u64 end) noexcept {
+        size_t index = 0;
+        while (index < interval_count && intervals[index].begin <= begin) {
+            if (intervals[index].end >= begin) {
+                begin = intervals[index].begin;
+                end = (std::max)(end, intervals[index].end);
+                size_t merge_end = index + 1;
+                while (merge_end < interval_count && intervals[merge_end].begin <= end) {
+                    end = (std::max)(end, intervals[merge_end].end);
+                    ++merge_end;
+                }
+                const size_t moved = interval_count - merge_end;
+                if (moved != 0) {
+                    std::move(intervals.begin() + merge_end, intervals.begin() + interval_count,
+                              intervals.begin() + index + 1);
+                }
+                interval_count -= merge_end - index - 1;
+                intervals[index] = Interval{begin, end};
+                pages_valid = false;
+                return true;
+            }
+            ++index;
+        }
+        size_t merge_end = index;
+        while (merge_end < interval_count && intervals[merge_end].begin <= end) {
+            end = (std::max)(end, intervals[merge_end].end);
+            ++merge_end;
+        }
+        const size_t merged = merge_end - index;
+        if (interval_count - merged + 1 > MaxIntervals) {
+            return false;
+        }
+        if (merge_end < interval_count) {
+            if (merge_end == index) {
+                std::move_backward(intervals.begin() + index, intervals.begin() + interval_count,
+                                   intervals.begin() + interval_count + 1);
+            } else if (merge_end > index + 1) {
+                std::move(intervals.begin() + merge_end, intervals.begin() + interval_count,
+                          intervals.begin() + index + 1);
+            }
+        }
+        intervals[index] = Interval{begin, end};
+        interval_count = interval_count - merged + 1;
+        pages_valid = false;
+        return true;
+    }
+
+    void EnsurePages() const noexcept {
+        if (pages.size() != page_words) {
+            pages.assign(page_words, 0ULL);
+            pages_valid = false;
+        }
+    }
+
+    void SetIntervalBits(u64 begin, u64 end) const noexcept {
+        if (begin >= end || pages.empty()) {
+            return;
+        }
+        const size_t max_bit = pages.size() * 64;
+        const size_t first = static_cast<size_t>((begin >> BUFFER_BYTES_PER_BITSHIFT));
+        const size_t last =
+            static_cast<size_t>((std::min<u64>)(end, u64{max_bit} << BUFFER_BYTES_PER_BITSHIFT) >>
+                                BUFFER_BYTES_PER_BITSHIFT);
+        if (first >= last || first >= max_bit) {
+            return;
+        }
+        const size_t clamped_last = (std::min)(last, max_bit);
+        size_t bit = first;
+        while (bit < clamped_last) {
+            const size_t word = bit >> 6;
+            const size_t offset = bit & 63;
+            const size_t count = (std::min)(size_t{64} - offset, clamped_last - bit);
+            const u64 mask =
+                (count == 64 ? ~u64{0} : ((u64{1} << count) - 1)) << offset;
+            pages[word] |= mask;
+            bit += count;
+        }
+    }
+
+    void SwitchToBitmap() noexcept {
+        EnsurePages();
+        std::fill(pages.begin(), pages.end(), 0ULL);
+        for (size_t i = 0; i < interval_count; ++i) {
+            SetIntervalBits(intervals[i].begin, intervals[i].end);
+        }
+        interval_count = 0;
+        bitmap_mode = true;
+        pages_valid = true;
+    }
+
+public:
+    [[nodiscard]] bool IsUsed(u64 offset, u64 size) const noexcept {
+        if (size == 0) {
+            return false;
+        }
+        const size_t page = offset >> BUFFER_PAGE_SHIFT;
+        const size_t page_end = (offset + size) >> BUFFER_PAGE_SHIFT;
+        if (page_end < page || page_end >= page_words) {
+            return false;
+        }
+        if (!bitmap_mode) {
+            for (size_t i = 0; i < interval_count; ++i) {
+                if (offset < intervals[i].end && intervals[i].begin < offset + size) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (IsPageUsed(page, offset, size)) {
+            return true;
+        }
+        if (page == page_end) {
+            return false;
+        }
+        for (size_t i = page + 1; i < page_end; i++) {
+            if (pages[i] != 0) {
+                return true;
+            }
+        }
+        const size_t offset_end = offset + size;
+        const size_t offset_end_page_aligned = Common::AlignDown(offset_end, BUFFER_PAGE_BYTES);
+        return offset_end > offset_end_page_aligned &&
+               IsPageUsed(page_end, offset_end_page_aligned, offset_end - offset_end_page_aligned);
+    }
+
+    [[nodiscard]] std::span<const u64> Pages() const noexcept {
+        if (!bitmap_mode && !pages_valid) {
+            EnsurePages();
+            std::fill(pages.begin(), pages.end(), 0ULL);
+            for (size_t i = 0; i < interval_count; ++i) {
+                SetIntervalBits(intervals[i].begin, intervals[i].end);
+            }
+            pages_valid = true;
+        }
+        EnsurePages();
+        return pages;
     }
 
 private:
@@ -115,50 +243,8 @@ private:
         }
     }
 
-public:
-    [[nodiscard]] bool IsUsed(u64 offset, u64 size) const noexcept {
-        if (size == 0) {
-            return false;
-        }
-        const size_t page = offset >> BUFFER_PAGE_SHIFT;
-        const size_t page_end = (offset + size) >> BUFFER_PAGE_SHIFT;
-        if (page_end < page || page_end >= pages.size()) {
-            return false;
-        }
-        if (interval_begin != interval_end) {
-            return offset < interval_end && interval_begin < offset + size;
-        }
-        if (IsPageUsed(page, offset, size)) {
-            return true;
-        }
-        if (page == page_end) {
-            return false;
-        }
-        for (size_t i = page + 1; i < page_end; i++) {
-            if (pages[i] != 0) {
-                return true;
-            }
-        }
-        const size_t offset_end = offset + size;
-        const size_t offset_end_page_aligned = Common::AlignDown(offset_end, BUFFER_PAGE_BYTES);
-        return offset_end > offset_end_page_aligned &&
-               IsPageUsed(page_end, offset_end_page_aligned, offset_end - offset_end_page_aligned);
-    }
-
-    [[nodiscard]] std::span<const u64> Pages() const noexcept {
-        bitmap_observed = true;
-        if (interval_begin != interval_end) {
-            TrackBitmap(interval_begin, interval_end - interval_begin - 1);
-            interval_begin = interval_end = 0;
-            bitmap_mode = true;
-        }
-        return pages;
-    }
-
-private:
-    [[nodiscard]] static bool IntervalEnabled() noexcept {
-        static constexpr bool enabled = true;
-        return enabled;
+    [[nodiscard]] bool IsPageUsed(u64 page, u64 offset, u64 size) const noexcept {
+        return (pages[page] & PageMask(offset, size)) != 0;
     }
 
     void FillPages(size_t begin, size_t end) const noexcept {
@@ -217,16 +303,13 @@ private:
         pages[page] |= PageMask(offset, size);
     }
 
-    bool IsPageUsed(u64 page, u64 offset, u64 size) const noexcept {
-        return (pages[page] & PageMask(offset, size)) != 0;
-    }
-
 private:
     mutable std::vector<u64> pages;
-    mutable u64 interval_begin{};
-    mutable u64 interval_end{};
-    mutable bool bitmap_mode{};
-    mutable bool bitmap_observed{};
+    size_t page_words{};
+    std::array<Interval, MaxIntervals> intervals{};
+    size_t interval_count{};
+    bool bitmap_mode{};
+    mutable bool pages_valid{};
     mutable std::array<std::pair<u64, u64>, 4> recent{{{~u64{0}, 0}, {~u64{0}, 0}, {~u64{0}, 0}, {~u64{0}, 0}}};
     mutable size_t recent_cursor{};
     mutable bool touched{};

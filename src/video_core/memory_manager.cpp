@@ -319,8 +319,8 @@ std::optional<DAddr> MemoryManager::TranslatePage(GPUVAddr gpu_addr) const {
         u64 page{};
         DAddr base{};
     };
-    static constexpr size_t BigTlbSize = 512;
-    static constexpr size_t SmallTlbSize = 1024;
+    static constexpr size_t BigTlbSize = 2048;
+    static constexpr size_t SmallTlbSize = 4096;
     static thread_local std::array<TlbEntry, BigTlbSize> big_tlb{};
     static thread_local std::array<TlbEntry, SmallTlbSize> small_tlb{};
     const u64 owner = static_cast<u64>(unique_identifier) + 1;

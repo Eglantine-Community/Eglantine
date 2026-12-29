@@ -212,7 +212,6 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
 }
 
 bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) {
-    RefreshActiveRegions();
     const u32 before = region_begin == 0 ? 0u : ((1u << region_begin) - 1u);
     const u32 through = region_end >= 32 ? ~0u : ((1u << region_end) - 1u);
     return (active_regions & (through & ~before)) != 0;

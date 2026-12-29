@@ -51,9 +51,37 @@ public:
     }
 
     [[nodiscard]] bool IsRegionCpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
+        if (FitsSingleWord(query_cpu_addr, query_size)) {
+            const size_t page = query_cpu_addr >> HIGHER_PAGE_BITS;
+            const Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr;
+            if (manager == nullptr) {
+                return true;
+            }
+            const size_t word = (query_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+            return (manager->Span(Type::CPU)[word] &
+                    WordMask(query_cpu_addr, query_size)) != 0;
+        }
         return IteratePages<true>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             return manager->IsRegionModified(Type::CPU, offset, size);
         });
+    }
+
+    [[nodiscard]] bool IsRegionUnmodified(VAddr query_cpu_addr, u64 query_size) noexcept {
+        if (FitsSingleWord(query_cpu_addr, query_size)) {
+            const size_t page = query_cpu_addr >> HIGHER_PAGE_BITS;
+            const Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr;
+            if (manager == nullptr) {
+                return true;
+            }
+            const size_t word = (query_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+            const u64 bits = manager->Span(Type::CPU)[word] |
+                             manager->Span(Type::Untracked)[word];
+            return (bits & WordMask(query_cpu_addr, query_size)) == 0;
+        }
+        return !IteratePages<false>(query_cpu_addr, query_size,
+                                    [](const Manager* manager, u64 offset, size_t size) {
+                                        return !manager->IsRegionUnmodified(offset, size);
+                                    });
     }
 
     [[nodiscard]] bool IsRegionGpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
@@ -87,7 +115,7 @@ public:
             if (Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr) {
                 const size_t word = (dirty_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
                 const u64 mask = WordMask(dirty_cpu_addr, query_size);
-                if ((manager->Span(Type::Untracked)[word] & mask) == mask) {
+                if ((manager->ClaimedWord(word) & mask) == mask) {
                     u64& cpu = manager->Span(Type::CPU)[word];
                     u64& cached = manager->Span(Type::CachedCPU)[word];
                     if ((cpu & ~cached & mask) != mask) {
@@ -105,6 +133,21 @@ public:
         });
     }
 
+    void MarkRegionAsHostModified(VAddr dirty_cpu_addr, u64 query_size) {
+        ++cpu_epoch;
+        if (FitsSingleWord(dirty_cpu_addr, query_size)) {
+            const size_t page = dirty_cpu_addr >> HIGHER_PAGE_BITS;
+            if (Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr) {
+                const size_t word = (dirty_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+                manager->MarkHostModifiedWord(word, WordMask(dirty_cpu_addr, query_size));
+                return;
+            }
+        }
+        IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
+            manager->MarkHostModified(offset, size);
+        });
+    }
+
     void UnmarkRegionAsCpuModified(VAddr dirty_cpu_addr, u64 query_size) {
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::CPU, false, manager->cpu_addr + offset, size);
@@ -112,6 +155,19 @@ public:
     }
 
     void MarkRegionAsGpuModified(VAddr dirty_cpu_addr, u64 query_size) noexcept {
+        if (FitsSingleWord(dirty_cpu_addr, query_size)) {
+            const size_t page = dirty_cpu_addr >> HIGHER_PAGE_BITS;
+            const Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr;
+            if (manager != nullptr) {
+                const size_t word = (dirty_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+                const u64 dirty = manager->Span(Type::GPU)[word] &
+                                  ~manager->Span(Type::Untracked)[word];
+                const u64 mask = WordMask(dirty_cpu_addr, query_size);
+                if ((dirty & mask) == mask) {
+                    return;
+                }
+            }
+        }
         ++gpu_epoch;
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::GPU, true, manager->cpu_addr + offset, size);

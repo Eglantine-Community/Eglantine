@@ -175,6 +175,10 @@ public:
                     std::span<const VideoCommon::BufferCopy> copies, bool barrier,
                     bool can_reorder_upload = false);
 
+    [[nodiscard]] bool CanBatchListPageCopies() const noexcept;
+
+    u64 CopyListPageBatch(std::vector<VideoCommon::Nx2ListPageCopy<VkBuffer>> copies);
+
     void PostCopyBarrier();
 
     void ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t size, u32 value);
@@ -224,7 +228,7 @@ public:
     }
 
     [[nodiscard]] bool CanImportHostMemory() const noexcept {
-        return host_importer.Usable();
+        return host_importer.CanImport();
     }
 
     [[nodiscard]] uintptr_t HostImportChunkSize() const {
@@ -234,7 +238,8 @@ public:
     bool TryBindImportedUniformBuffer(const u8* host_ptr, u32 size,
                                       std::span<const u8> chunk = {}) {
         const u64 alignment = device.GetUniformBufferAlignment();
-        if (alignment > 1 && (reinterpret_cast<uintptr_t>(host_ptr) & 0xfff) % alignment != 0) {
+        if (alignment > 1 &&
+            ((reinterpret_cast<uintptr_t>(host_ptr) & 0xfff) & (alignment - 1)) != 0) {
             return false;
         }
         HostImporter::Ref ref;

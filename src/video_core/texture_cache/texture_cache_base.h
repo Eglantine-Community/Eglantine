@@ -143,14 +143,14 @@ public:
         u64 map_serial{};
         bool valid{};
     };
-    std::array<ValidImageEntry, 64> valid_image_entries{};
+    std::array<ValidImageEntry, 256> valid_image_entries{};
     struct ResolvedImageEntry {
         std::array<u64, 4> raw{};
         size_t memory_id{};
         u64 map_serial{};
         ImageViewId id{};
     };
-    std::array<ResolvedImageEntry, 256> resolved_image_entries{};
+    std::array<ResolvedImageEntry, 1024> resolved_image_entries{};
 
     TextureCacheGPUMap* gpu_page_table = nullptr;
     TextureCacheGPUMap* sparse_page_table = nullptr;
@@ -296,6 +296,10 @@ public:
 
     [[nodiscard]] bool IsImageViewAlive(ImageViewId id) const noexcept {
         return slot_image_views.Contains(id);
+    }
+
+    [[nodiscard]] u64 ImageViewSerial(ImageViewId id) const noexcept {
+        return slot_image_views.Contains(id) ? slot_image_views[id].serial : 0;
     }
 
     [[nodiscard]] u64 FrameTick() const noexcept {

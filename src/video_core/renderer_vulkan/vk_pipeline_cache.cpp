@@ -1093,11 +1093,13 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
     if (stages_changed) {
         dirty.flags[VideoCommon::Dirty::Shaders] = true;
     }
+    const bool shader_inputs_changed = dirty.flags[VideoCommon::Dirty::Shaders];
     const bool refresh_state = !reuse || new_engine || dirty.pipeline_state_dirty ||
                               topology != graphics_key_topology || hint != graphics_key_hint ||
                               draw_state.use_array_instance_id !=
                                   (graphics_key.state.use_array_instance_id != 0) ||
-                              squashed_blend != graphics_key_squashed_blend;
+                              squashed_blend != graphics_key_squashed_blend ||
+                              shader_inputs_changed;
     if (reuse && !refresh_state && !dirty.flags[VideoCommon::Dirty::Shaders] &&
         last_shaders_valid && graphics_key_current && current_pipeline != nullptr) {
         current_pipeline->MarkUsed(frame_count);
@@ -1110,7 +1112,11 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
         return nullptr;
     }
     if (refresh_state) {
-        graphics_key.state.Refresh(*maxwell3d, dynamic_features);
+        u32 loaded_generics = ~0u;
+        if (reuse && !new_engine && !shader_inputs_changed && current_pipeline != nullptr) {
+            loaded_generics = current_pipeline->LoadedGenerics();
+        }
+        graphics_key.state.Refresh(*maxwell3d, dynamic_features, loaded_generics);
         graphics_key.state.use_array_instance_id.Assign(draw_state.use_array_instance_id);
         NormalizeSampleMask(graphics_key.state, device);
     }
@@ -2312,7 +2318,7 @@ void PipelineCache::TickFrame() {
            retired_compute_pipelines.front().second->IsBuildTaskDone()) {
         retired_compute_pipelines.pop_front();
     }
-    constexpr u64 EvictCheckFrames = 600;
+    constexpr u64 EvictCheckFrames = 1800;
     if (frame_count % EvictCheckFrames == 0) {
         EvictUnusedPipelines();
         if (deferred_builds != 0 || over_budget_small != 0 || over_budget_mesh != 0) {
@@ -2366,6 +2372,9 @@ void PipelineCache::EvictUnusedPipelines() {
     const u64 cutoff = frame_count - EvictAfterFrames;
     const bool keep_preloaded =
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::PipelineKeepPreloaded);
+    if (keep_limit == 0 && keep_preloaded && graphics_cache.size() <= 8192) {
+        return;
+    }
     size_t built = 0;
     size_t kept = 0;
     std::vector<GraphicsPipeline*> cold;

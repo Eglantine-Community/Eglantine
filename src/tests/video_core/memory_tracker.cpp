@@ -168,6 +168,86 @@ TEST_CASE("MemoryTracker: Rasterizer counting", "[video_core]") {
     REQUIRE(rasterizer.Count() == 0);
 }
 
+TEST_CASE("MemoryTracker: unmodified range query follows CPU and cached writes",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, PAGE * 2);
+    REQUIRE(tracker.IsRegionUnmodified(c, PAGE * 2));
+    tracker.MarkRegionAsHostModified(c, PAGE);
+    REQUIRE_FALSE(tracker.IsRegionUnmodified(c, PAGE * 2));
+    tracker.ForEachUploadRange(c, PAGE, [](u64, u64) {});
+    REQUIRE(tracker.IsRegionUnmodified(c, PAGE * 2));
+    tracker.CachedCpuWrite(c + PAGE, PAGE);
+    REQUIRE_FALSE(tracker.IsRegionUnmodified(c, PAGE * 2));
+    tracker.FlushCachedWrites();
+    tracker.ForEachUploadRange(c, PAGE, [](u64, u64) {});
+    tracker.ForEachUploadRange(c + PAGE, PAGE, [](u64, u64) {});
+    REQUIRE(tracker.IsRegionUnmodified(c, PAGE * 2));
+}
+
+TEST_CASE("MemoryTracker: repeated GPU writes keep the epoch when already marked",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, PAGE * 2);
+    tracker.MarkRegionAsGpuModified(c + PAGE, PAGE);
+    const u64 gpu_epoch = tracker.GpuEpoch();
+    REQUIRE(tracker.IsRegionGpuModified(c + PAGE, PAGE));
+    tracker.MarkRegionAsGpuModified(c + PAGE, PAGE);
+    REQUIRE(tracker.GpuEpoch() == gpu_epoch);
+    tracker.MarkRegionAsGpuModified(c, PAGE * 2);
+    REQUIRE(tracker.GpuEpoch() != gpu_epoch);
+    REQUIRE(tracker.IsRegionGpuModified(c, PAGE * 2));
+}
+
+TEST_CASE("MemoryTracker: host writes keep page protection until a guest write claims it",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, PAGE * 2);
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.Count(c + PAGE) == 1);
+    const size_t calls_before_host = rasterizer.UpdateCalls();
+
+    tracker.MarkRegionAsHostModified(c, PAGE);
+    REQUIRE(tracker.IsRegionCpuModified(c, PAGE));
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host);
+
+    bool uploaded = false;
+    tracker.ForEachUploadRange(c, PAGE, [&](u64 offset, u64 size) {
+        uploaded = true;
+        REQUIRE(offset == c);
+        REQUIRE(size == PAGE);
+    });
+    REQUIRE(uploaded);
+    REQUIRE_FALSE(tracker.IsRegionCpuModified(c, PAGE));
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host);
+
+    tracker.MarkRegionAsHostModified(c, PAGE);
+    tracker.UnmarkRegionAsCpuModified(c, PAGE);
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host);
+
+    tracker.MarkRegionAsHostModified(c, PAGE);
+    tracker.MarkRegionAsCpuModified(c, PAGE);
+    REQUIRE(rasterizer.Count(c) == 0);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host + 1);
+
+    uploaded = false;
+    tracker.ForEachUploadRange(c, PAGE, [&](u64 offset, u64 size) {
+        uploaded = true;
+        REQUIRE(offset == c);
+        REQUIRE(size == PAGE);
+    });
+    REQUIRE(uploaded);
+    REQUIRE(rasterizer.Count(c) == 1);
+    REQUIRE(rasterizer.UpdateCalls() == calls_before_host + 2);
+    REQUIRE(tracker.CleanWordsHold(c, WORD));
+}
+
 TEST_CASE("MemoryTracker: Basic range", "[video_core]") {
     RasterizerInterface rasterizer;
     std::optional<MemoryTracker> memory_track(rasterizer);
@@ -926,4 +1006,38 @@ TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     ranges.emplace_back(Core::Memory::YUZU_PAGESIZE, Core::Memory::YUZU_PAGESIZE);
     manager.UpdatePagesCachedBatch(ranges, 1);
     SUCCEED("UpdatePagesCachedBatch executed without error");
+}
+
+TEST_CASE("MemoryTracker: Deferred page caching untracks in order and tracks at once",
+          "[video_core]") {
+    RasterizerInterface rasterizer;
+    std::optional<MemoryTracker> memory_track(rasterizer);
+    memory_track->UnmarkRegionAsCpuModified(c, WORD);
+    REQUIRE(rasterizer.Count(c + PAGE) == 1);
+    const size_t calls = rasterizer.UpdateCalls();
+
+    VideoCommon::DeferredPageCaching deferred;
+    VideoCommon::t_deferred_page_caching = &deferred;
+    memory_track->MarkRegionAsCpuModified(c + PAGE, PAGE);
+    memory_track->UnmarkRegionAsCpuModified(c + PAGE, PAGE);
+    memory_track->MarkRegionAsCpuModified(c + PAGE * 3, PAGE);
+    VideoCommon::t_deferred_page_caching = nullptr;
+
+    REQUIRE(rasterizer.UpdateCalls() == calls + 1);
+    REQUIRE(memory_track->ModifiedCpuRegion(c, WORD) == Range{c + PAGE * 3, c + PAGE * 4});
+    REQUIRE(rasterizer.Count(c + PAGE) == 2);
+    REQUIRE(rasterizer.Count(c + PAGE * 3) == 1);
+
+    deferred.ApplyAll();
+    REQUIRE(deferred.Empty());
+    REQUIRE(rasterizer.UpdateCalls() == calls + 3);
+    REQUIRE(rasterizer.Count(c + PAGE) == 1);
+    REQUIRE(rasterizer.Count(c + PAGE * 3) == 0);
+    const auto& list = rasterizer.UpdateCallsList();
+    REQUIRE(list[list.size() - 3] == std::tuple{c + PAGE, PAGE, 1});
+    REQUIRE(list[list.size() - 2] == std::tuple{c + PAGE, PAGE, -1});
+    REQUIRE(list[list.size() - 1] == std::tuple{c + PAGE * 3, PAGE, -1});
+
+    deferred.ApplyAll();
+    REQUIRE(rasterizer.UpdateCalls() == calls + 3);
 }

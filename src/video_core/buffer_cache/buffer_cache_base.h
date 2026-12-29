@@ -40,6 +40,7 @@
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/buffer_cache/buffer_dependency_trace.h"
 #include "video_core/buffer_cache/list_copy_demand.h"
+#include "video_core/buffer_cache/list_page_copy.h"
 #include "video_core/buffer_cache/list_writer_trace.h"
 #include "video_core/buffer_cache/read_trap_tracker.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
@@ -154,6 +155,15 @@ public:
     std::array<Binding, NUM_VERTEX_BUFFERS> vertex_buffers;
     std::array<std::array<Binding, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_buffers;
     std::array<std::array<Binding, NUM_STORAGE_BUFFERS>, NUM_STAGES> storage_buffers;
+    struct StorageHandleCache {
+        GPUVAddr address{};
+        const u8* gpu_ptr{};
+        const u8* size_ptr{};
+        u64 map_serial{};
+        size_t memory_id{};
+    };
+    std::array<std::array<StorageHandleCache, NUM_STORAGE_BUFFERS>, NUM_STAGES>
+        storage_handle_cache{};
     std::array<std::array<TextureBufferBinding, NUM_TEXTURE_BUFFERS>, NUM_STAGES> texture_buffers;
     std::array<Binding, NUM_TRANSFORM_FEEDBACK_BUFFERS> transform_feedback_buffers;
     Binding count_buffer_binding;
@@ -161,6 +171,7 @@ public:
 
     std::array<Binding, NUM_COMPUTE_UNIFORM_BUFFERS> compute_uniform_buffers;
     std::array<Binding, NUM_COMPUTE_STORAGE_BUFFERS> compute_storage_buffers;
+    std::array<StorageHandleCache, NUM_COMPUTE_STORAGE_BUFFERS> compute_storage_handle_cache{};
     std::array<TextureBufferBinding, NUM_TEXTURE_BUFFERS> compute_texture_buffers;
 
     std::array<u32, NUM_STAGES> enabled_uniform_buffer_masks{};
@@ -262,6 +273,8 @@ public:
     void UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size);
 
     void WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data = true);
+
+    void HostWriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data = true);
 
     void CachedWriteMemory(DAddr device_addr, u64 size);
 
@@ -508,7 +521,7 @@ public:
     void Nx2TraceComputeBufferInputs();
     bool Nx2TracingBufferDependencies() const { return nx2_buffer_deps.has_value(); }
     void Nx2TraceBufferInput(DAddr addr, u64 size, BufferDependencyTrace::Input input);
-    bool Nx2CopyListPages(u64 tick);
+    bool Nx2CopyListPages(u64 tick, bool batch_compute = false);
     enum class Nx2ListRead { Unknown, Copied, Synced, NeedsSync };
     Nx2ListRead Nx2ReadListCopy(DAddr device_addr, std::span<u8> out, bool past_sync);
     void Nx2NoteListSynced(DAddr page);
@@ -644,6 +657,17 @@ public:
         uniform_bank_seen_addr{};
     std::array<std::array<u64, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
         uniform_bank_seen_frame{};
+    struct UniformGpuCheck {
+        const void* channel{};
+        DAddr device_addr{};
+        u64 map_serial{};
+        u64 gpu_epoch{};
+        u32 size{};
+        bool modified{};
+        bool valid{};
+    };
+    std::array<std::array<UniformGpuCheck, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
+        uniform_gpu_check{};
     std::unordered_map<DAddr, NativeUniformBankShadow> native_indirect_uniform_shadow;
     std::array<std::pair<DAddr, NativeUniformBankShadow*>, 8> native_indirect_uniform_cache{};
     DAddr native_indirect_uniform_last_bank = ~DAddr{0};
@@ -669,6 +693,7 @@ public:
         u32 size{};
         bool valid{};
         bool usage_marked{};
+        bool written_marked{};
         u64 cpu_epoch{};
         u64 gpu_epoch{};
         u64 tick{};
@@ -705,6 +730,7 @@ public:
         DAddr device_addr{};
         u64 map_serial{};
         size_t memory_id{};
+        u64 size_word{};
         u32 binding_size{};
         u8 flags{};
         bool single_range{};
@@ -725,6 +751,8 @@ public:
     u64 buffer_deletions = 0;
 
 private:
+    void WriteMemoryImpl(DAddr device_addr, u64 size, bool keep_page_gpu_data, bool host_origin);
+
     template <typename Mask, typename Func>
     static void ForEachEnabledBit(Mask enabled_mask, Func&& func) {
         for (u32 index = 0; enabled_mask != 0; ++index, enabled_mask >>= 1) {
@@ -836,7 +864,9 @@ private:
     void ChangeRegister(BufferId buffer_id);
 
     void TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept {
-        if (buffer_id != NULL_BUFFER_ID) {
+        // Ported from https://github.com/zortos293/Lichii/commit/91f2160c8536fd1c1620ddac4887feaca5a7b2fc
+        if (buffer_id != NULL_BUFFER_ID && buffer.getLruTick() != frame_tick) {
+            buffer.setLruTick(frame_tick);
             lru_cache.Touch(buffer.getLRUID(), frame_tick);
         }
     }
@@ -846,7 +876,7 @@ private:
     [[nodiscard]] bool BindMemoEnabled() const;
     [[nodiscard]] bool BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                    DAddr device_addr, u32 size, u32 offset, const char* kind,
-                                   size_t stage, u32 index);
+                                   size_t stage, u32 index, bool ignore_gpu_modified = false);
     template <typename B>
     [[nodiscard]] static u32 UsageSerial(const B& buffer) noexcept {
         if constexpr (requires { buffer.usage_serial; }) {
@@ -879,7 +909,8 @@ private:
 
     [[nodiscard]] Binding StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index, bool is_written,
                                                bool native_pointer = false,
-                                               bool table_pointer = false) const;
+                                               bool table_pointer = false,
+                                               const u64* words = nullptr) const;
 
     [[nodiscard]] TextureBufferBinding GetTextureBufferBinding(GPUVAddr gpu_addr, u32 size,
                                                                PixelFormat format);
@@ -1032,6 +1063,7 @@ private:
     Common::RangeSet<DAddr> cpu_read_ranges;
     bool download_cpu_read_ranges{};
     Common::RangeSet<DAddr> gpu_modified_ranges;
+    Common::RangeSet<DAddr> downloaded_ranges;
     PageFilter inline_gpu_write_filter;
     static bool InlineLockFilterEnabled() {
         static constexpr bool enabled = true;
@@ -1090,6 +1122,7 @@ private:
         bool copy_read{};
         ListCopyDemand demand;
         std::optional<Nx2Staging> copy;
+        Nx2ListCopyStamp record;
     };
     std::mutex nx2_list_mutex;
     std::optional<ListWriterTrace> nx2_writer_trace = []() -> std::optional<ListWriterTrace> {
@@ -1114,7 +1147,8 @@ private:
     static constexpr bool nx2_list_copy_demand = true;
     u64 nx2_list_copy_shader{};
     struct Nx2ListCopyStats {
-        u64 copies{}, bytes{}, replaced_unread{}, copied{}, synced{}, misses{}, waits{};
+        u64 copies{}, bytes{}, replaced_unread{}, superseded{}, copied{}, synced{}, misses{},
+            waits{};
         u64 demand_skipped{}, demand_promoted{};
     } nx2_list_copy_stats;
     std::unordered_map<DAddr, Nx2ListPage> nx2_list_pages;

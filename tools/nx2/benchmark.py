@@ -1025,7 +1025,9 @@ def run_suite(args, cases, variants, repeats, baseline):
         "config": str(args.config) if args.config else None, "data_dir": str(args.data_dir),
         "background": args.background,
         "mods": str(args.load_dir) if args.load_dir else None,
-        "cache": "cold per trial" if args.clear_shader_cache else "shared per game and variant within suite",
+        "cache": ("persistent cache directory" if args.cache_dir else
+                  "cold per trial" if args.clear_shader_cache else
+                  "shared per game and variant within suite"),
         "resolution": args.resolution,
     }
     args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -1066,7 +1068,9 @@ def run_suite(args, cases, variants, repeats, baseline):
         caches = {}
         for position, (case, name, repetition) in enumerate(planned):
             cache = None
-            if not args.clear_shader_cache:
+            if args.cache_dir:
+                cache = args.cache_dir
+            elif not args.clear_shader_cache:
                 key = (case["program_id"].upper(), case["game"], name)
                 cache = caches.setdefault(key, suite_dir / "caches" / str(len(caches)))
             out = args.output / case["id"] / name / f"{repetition:02d}"
@@ -1127,6 +1131,8 @@ def main():
     parser.add_argument("--resolution", choices=RESOLUTIONS, help="override the internal render scale")
     parser.add_argument("--clear-shader-cache", action="store_true",
                         help="start every trial with an empty benchmark cache")
+    parser.add_argument("--cache-dir", type=Path,
+                        help="persistent shader cache directory shared across trials and runs")
     parser.add_argument("--overlay-layout", default=OVERLAY_DEFAULT,
                         help="ordered comma-separated EGL PERF sections; prefix hidden sections with '-'")
     parser.add_argument("--overlay-corner", choices=OVERLAY_CORNERS, default="top-left")
@@ -1189,6 +1195,10 @@ def main():
             print(f"{case['id']}: {case['game']} — {', '.join(variants)} × {repeats}", flush=True)
         if args.dry_run:
             return 0
+        require(not args.clear_shader_cache or not args.cache_dir,
+                "--clear-shader-cache and --cache-dir cannot be combined")
+        if args.cache_dir:
+            args.cache_dir = args.cache_dir.resolve()
         require(args.output, "--output is required")
         args.output = args.output.resolve()
         args.binary = args.binary.resolve()

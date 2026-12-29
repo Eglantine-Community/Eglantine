@@ -20,6 +20,7 @@
 #include <boost/container/small_vector.hpp>
 
 #include "common/alignment.h"
+#include "common/assert.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/div_ceil.h"
@@ -43,6 +44,46 @@ enum class Type {
     Max
 };
 
+class DeferredPageCaching {
+public:
+    using Ranges = std::vector<std::pair<VAddr, size_t>>;
+    using Apply = void (*)(void* tracker, std::span<const std::pair<VAddr, size_t>>, s32 delta);
+
+    template <typename Collected>
+    void Add(void* tracker, Apply apply, const Collected& ranges, s32 delta) {
+        batches.push_back(Batch{tracker, apply, delta, collected.size(), ranges.size()});
+        collected.insert(collected.end(), ranges.begin(), ranges.end());
+    }
+
+    void ApplyAll() {
+        for (const Batch& batch : batches) {
+            batch.apply(batch.tracker,
+                        std::span<const std::pair<VAddr, size_t>>(collected).subspan(batch.begin,
+                                                                                    batch.count),
+                        batch.delta);
+        }
+        batches.clear();
+        collected.clear();
+    }
+
+    [[nodiscard]] bool Empty() const {
+        return batches.empty();
+    }
+
+private:
+    struct Batch {
+        void* tracker;
+        Apply apply;
+        s32 delta;
+        size_t begin;
+        size_t count;
+    };
+    std::vector<Batch> batches;
+    Ranges collected;
+};
+
+inline thread_local DeferredPageCaching* t_deferred_page_caching{};
+
 template <class DeviceTracker, size_t stack_words, size_t size_bytes>
 struct WordManager {
     using CollectedRanges = boost::container::small_vector<std::pair<VAddr, size_t>, 16>;
@@ -59,6 +100,8 @@ struct WordManager {
         u64 const last_word = (~u64{0} << shift) >> shift;
         heap[num_words * size_t(Type::CPU) + num_words - 1] = last_word;
         heap[num_words * size_t(Type::Untracked) + num_words - 1] = last_word;
+        claimed_words.fill(~u64{0});
+        claimed_words[num_words - 1] = last_word;
         for (size_t index = 0; index < num_words; ++index) {
             NoteCleanWord(index);
         }
@@ -131,20 +174,24 @@ struct WordManager {
         CollectedRanges ranges;
         IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
             if (type == Type::CPU || type == Type::CachedCPU) {
-                CollectChangedRanges(!enable, index, untracked_words[index], mask, ranges);
+                CollectChangedRanges(!enable, index, claimed_words[index], mask, ranges);
             }
             if (enable) {
                 state_words[index] |= mask;
-                if (type == Type::CPU || type == Type::CachedCPU)
+                if (type == Type::CPU || type == Type::CachedCPU) {
                     untracked_words[index] |= mask;
+                    claimed_words[index] |= mask;
+                }
                 if (type == Type::CPU)
                     cached_words[index] &= ~mask;
             } else {
                 if (type == Type::CPU)
                     cached_words[index] &= ~(state_words[index] & mask);
                 state_words[index] &= ~mask;
-                if (type == Type::CPU || type == Type::CachedCPU)
+                if (type == Type::CPU || type == Type::CachedCPU) {
                     untracked_words[index] &= ~mask;
+                    claimed_words[index] &= ~mask;
+                }
             }
             if (type == Type::CPU || type == Type::CachedCPU) {
                 NoteCleanWord(index);
@@ -180,11 +227,13 @@ struct WordManager {
             }
             if (clear) {
                 if (type == Type::CPU || type == Type::CachedCPU) {
-                    CollectChangedRanges(true, index, untracked_words[index], mask, ranges);
+                    CollectChangedRanges(true, index, claimed_words[index], mask, ranges);
                 }
                 state_words[index] &= ~mask;
-                if (type == Type::CPU || type == Type::CachedCPU)
+                if (type == Type::CPU || type == Type::CachedCPU) {
                     untracked_words[index] &= ~mask;
+                    claimed_words[index] &= ~mask;
+                }
                 if (type == Type::CPU)
                     cached_words[index] &= ~word;
                 if (type == Type::CPU || type == Type::CachedCPU)
@@ -225,6 +274,20 @@ struct WordManager {
         return result;
     }
 
+    [[nodiscard]] bool IsRegionUnmodified(u64 offset, u64 size) const noexcept {
+        const std::span<const u64> cpu_words = Span(Type::CPU);
+        const std::span<const u64> untracked_words = Span(Type::Untracked);
+        bool modified = false;
+        IterateWords(offset, size, [&](size_t index, u64 mask) {
+            if (((cpu_words[index] | untracked_words[index]) & mask) != 0) {
+                modified = true;
+                return true;
+            }
+            return false;
+        });
+        return !modified;
+    }
+
     [[nodiscard]] std::pair<u64, u64> ModifiedRegion(Type type, u64 offset, u64 size) const noexcept {
         const std::span<const u64> state_words = Span(type);
         const std::span<const u64> untracked_words = Span(Type::Untracked);
@@ -252,7 +315,8 @@ struct WordManager {
         CollectedRanges ranges;
         for (u64 word_index = 0; word_index < num_words; ++word_index) {
             const u64 cached_bits = cached_words[word_index];
-            CollectChangedRanges(false, word_index, untracked_words[word_index], cached_bits, ranges);
+            CollectChangedRanges(false, word_index, claimed_words[word_index], cached_bits, ranges);
+            claimed_words[word_index] |= cached_bits;
             untracked_words[word_index] |= cached_bits;
             cpu_words[word_index] |= cached_bits;
             cached_words[word_index] = 0;
@@ -283,6 +347,21 @@ struct WordManager {
         }
         if (Nx2Perf::On(Nx2Perf::Opt::SortedPageBatches) && !Nx2Perf::Verify()) {
             CoalesceInPlace(ranges);
+            if (t_deferred_page_caching != nullptr) {
+                ASSERT_MSG(delta < 0, "deferred page caching was asked to track pages");
+                if (delta < 0) {
+                    t_deferred_page_caching->Add(
+                        tracker,
+                        [](void* deferred_tracker,
+                           std::span<const std::pair<VAddr, size_t>> runs, s32 run_delta) {
+                            static_cast<DeviceTracker*>(deferred_tracker)
+                                ->UpdatePagesCachedBatch(runs, run_delta);
+                        },
+                        ranges, delta);
+                    ranges.clear();
+                    return;
+                }
+            }
             tracker->UpdatePagesCachedBatch(
                 std::span<const std::pair<VAddr, size_t>>(ranges.data(), ranges.size()), delta);
             ranges.clear();
@@ -335,6 +414,21 @@ struct WordManager {
         });
     }
 
+    [[nodiscard]] u64 ClaimedWord(size_t index) const noexcept {
+        return claimed_words[index];
+    }
+
+    void MarkHostModifiedWord(size_t index, u64 mask) noexcept {
+        Span(Type::CPU)[index] |= mask;
+        Span(Type::Untracked)[index] |= mask;
+        Span(Type::CachedCPU)[index] &= ~mask;
+        NoteCleanWord(index);
+    }
+
+    void MarkHostModified(u64 offset, u64 size) noexcept {
+        IterateWords(offset, size, [&](size_t index, u64 mask) { MarkHostModifiedWord(index, mask); });
+    }
+
     std::span<u64> Span(Type type) noexcept {
         return std::span<u64>(heap.data() + num_words * size_t(type), num_words);
     }
@@ -366,6 +460,7 @@ struct WordManager {
     }
 
     std::array<u64, size_t(Type::Max) * num_words> heap = {};
+    std::array<u64, num_words> claimed_words = {};
     u64 clean_words = 0;
     DeviceTracker* tracker = nullptr;
     VAddr cpu_addr = 0;

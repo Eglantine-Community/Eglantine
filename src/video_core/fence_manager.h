@@ -100,7 +100,6 @@ public:
         if constexpr (can_async_check) {
             guard.lock();
         }
-        const bool queue_was_empty = fences.empty();
         {
             std::scoped_lock lock{uncommitted_guard};
             if (delay_fence) {
@@ -125,11 +124,9 @@ public:
             rasterizer.FlushCommands();
         }
         if constexpr (can_async_check) {
+            const bool wake = fence_thread_waiting;
             guard.unlock();
-            static constexpr bool notify_empty = true;
-            if (!notify_empty) {
-                cv.notify_all();
-            } else if (queue_was_empty) {
+            if (wake) {
                 cv.notify_one();
             }
         }
@@ -282,7 +279,11 @@ private:
         while (!stop_token.stop_requested()) {
             {
                 std::unique_lock lock(guard);
-                cv.wait(lock, [&] { return stop_token.stop_requested() || !fences.empty(); });
+                cv.wait(lock, [&] {
+                    fence_thread_waiting = !stop_token.stop_requested() && fences.empty();
+                    return !fence_thread_waiting;
+                });
+                fence_thread_waiting = false;
                 if (stop_token.stop_requested()) [[unlikely]] {
                     return;
                 }
@@ -449,6 +450,7 @@ private:
     std::mutex ring_guard;
     std::mutex uncommitted_guard;
     std::condition_variable cv;
+    bool fence_thread_waiting{};
 
     std::jthread fence_thread;
 

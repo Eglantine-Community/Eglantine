@@ -49,8 +49,40 @@ inline bool BufferBytesEqualAvx2(const u8* left, const u8* right, size_t size) n
 }
 #endif
 
+#if defined(ARCHITECTURE_x86_64)
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((target("avx512f"), noinline))
+#endif
+inline bool BufferBytesEqualAvx512(const u8* left, const u8* right, size_t size) noexcept {
+    while (size >= 256) {
+        const auto diff0 = _mm512_xor_si512(
+            _mm512_loadu_si512(left), _mm512_loadu_si512(right));
+        const auto diff1 = _mm512_xor_si512(
+            _mm512_loadu_si512(left + 64), _mm512_loadu_si512(right + 64));
+        const auto diff2 = _mm512_xor_si512(
+            _mm512_loadu_si512(left + 128), _mm512_loadu_si512(right + 128));
+        const auto diff3 = _mm512_xor_si512(
+            _mm512_loadu_si512(left + 192), _mm512_loadu_si512(right + 192));
+        const auto diff = _mm512_or_si512(_mm512_or_si512(diff0, diff1),
+                                         _mm512_or_si512(diff2, diff3));
+        if (_mm512_test_epi64_mask(diff, diff) != 0) {
+            return false;
+        }
+        left += 256;
+        right += 256;
+        size -= 256;
+    }
+    return size == 0 || std::memcmp(left, right, size) == 0;
+}
+#endif
+
 [[nodiscard]] inline bool BufferBytesEqual(const u8* left, const u8* right, size_t size) noexcept {
 #if defined(ARCHITECTURE_x86_64)
+    if (Common::g_cpu_caps.avx512f && size >= 256) {
+        return BufferBytesEqualAvx512(left, right, size);
+    }
     if (Common::g_cpu_caps.avx2 && size >= 128) {
         return BufferBytesEqualAvx2(left, right, size);
     }

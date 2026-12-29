@@ -176,6 +176,10 @@ public:
     [[nodiscard]] bool IsMeshPipeline() const noexcept {
         return stage_infos[0].is_task || stage_infos[0].is_mesh;
     }
+
+    [[nodiscard]] u32 LoadedGenerics() const noexcept {
+        return loaded_generics;
+    }
     [[nodiscard]] bool Nx2MayWriteMemory() const noexcept;
 
     [[nodiscard]] bool IsEmulatedMesh() const noexcept {
@@ -303,7 +307,13 @@ public:
     [[nodiscard]] bool DeltaHandleWordsValidated() const noexcept {
         return delta_handle_words_ready;
     }
+    [[nodiscard]] bool HasPendingHandleRefresh() const noexcept {
+        return !delta_handle_refresh.empty() || !delta_program_refresh.empty();
+    }
+    bool ApplyDeltaHandleRefresh();
+    [[nodiscard]] bool CanReuseOwnDeltaState(u32* reject = nullptr) noexcept;
 
+    bool TakeDeltaStateFrom(const GraphicsPipeline& other);
     bool ConfigureDelta(bool is_indexed);
 
     void CaptureNextDelta(bool verify) noexcept {
@@ -436,19 +446,48 @@ private:
     bool delta_mismatch{};
     std::array<bool, NUM_STAGES> configured_stages{};
     std::array<u32, NUM_STAGES> handle_constant_buffers{};
+    static constexpr u16 InvalidDeltaHandleSlot = ~u16{0};
+    static constexpr size_t MaxDeltaHandleRefresh = 32;
     struct DeltaHandleWord {
         const u8* ptr;
+        GPUVAddr address;
         u32 value;
+        u16 view_index;
+        u16 sampler_index;
     };
     std::vector<DeltaHandleWord> delta_handle_words;
+    std::vector<u16> delta_handle_refresh;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_programs;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_program_values;
+    std::array<std::vector<u16>, NUM_STAGES> delta_handle_program_views;
+    std::array<std::vector<u16>, NUM_STAGES> delta_handle_program_samplers;
+    struct PendingHandleProgramRefresh {
+        u32 value{};
+        u16 view_index{};
+        u16 sampler_index{};
+        u16 stage{};
+        u16 program{};
+    };
+    std::vector<PendingHandleProgramRefresh> delta_program_refresh;
     bool delta_handle_words_ready{};
+    bool delta_via_header_index{};
+    bool delta_blacklist_images{};
     u64 delta_handle_shim{};
+    struct DeltaValidity {
+        u64 map_serial{};
+        u64 syncpoint_shim{};
+        u64 removal_serial{};
+        u64 scale_epoch{};
+        const void* sampler_table{};
+        u64 sampler_changes{};
+    };
+    DeltaValidity delta_validity{};
     std::vector<VideoCommon::ImageViewInOut> delta_views;
+    std::vector<u64> delta_view_serials;
     std::vector<VideoCommon::SamplerId> delta_samplers;
     std::vector<VideoCommon::ImageViewInOut> delta_draw_views;
     bool has_render_area_push_constants{};
+    u32 loaded_generics{~0u};
 
     std::shared_ptr<const PipelineLayouts> layouts;
     VkDescriptorSetLayout descriptor_set_layout{};
