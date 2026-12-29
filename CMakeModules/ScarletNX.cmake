@@ -78,6 +78,10 @@ if (APPLE)
         -DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT})
 endif()
 
+cmake_policy(PUSH)
+if (POLICY CMP0225)
+    cmake_policy(SET CMP0225 NEW)
+endif()
 ExternalProject_Add(scarletnx-project
     PREFIX "${snx_prefix}"
     SOURCE_DIR "${snx_source}"
@@ -104,6 +108,7 @@ ExternalProject_Add(scarletnx-project
                   --target scarletnx-recompiler
     BUILD_BYPRODUCTS "${snx_archive}"
     INSTALL_COMMAND "")
+cmake_policy(POP)
 ExternalProject_Add_StepDependencies(scarletnx-project download ${snx_patches})
 
 if (WIN32)

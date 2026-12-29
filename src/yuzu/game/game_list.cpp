@@ -188,11 +188,6 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     setClearColor(palette().color(QPalette::Window));
     rootContext()->setContextProperty(QStringLiteral("theme"), theme);
     rootContext()->setContextProperty(QStringLiteral("library"), this);
-    connect(qApp, &QGuiApplication::paletteChanged, this, [this](const QPalette& palette) {
-        theme->Update(palette);
-        setClearColor(palette.color(QPalette::Window));
-        Touch();
-    });
 
     details_timer.setSingleShot(true);
     details_timer.setInterval(120);
@@ -1945,6 +1940,7 @@ void GameList::changeEvent(QEvent* event) {
         emit controllerHintsChanged();
     } else if (event->type() == QEvent::PaletteChange) {
         theme->Update(palette());
+        setClearColor(palette().color(QPalette::Window));
         Touch();
     }
     QQuickWidget::changeEvent(event);
@@ -1986,10 +1982,6 @@ GameListPlaceholder::GameListPlaceholder(MainWindow* parent)
     setClearColor(palette().color(QPalette::Window));
     rootContext()->setContextProperty(QStringLiteral("theme"), theme);
     rootContext()->setContextProperty(QStringLiteral("placeholder"), this);
-    connect(qApp, &QGuiApplication::paletteChanged, this, [this](const QPalette& palette) {
-        theme->Update(palette);
-        setClearColor(palette.color(QPalette::Window));
-    });
     setSource(QUrl{QStringLiteral("qrc:/qml/GameListPlaceholder.qml")});
 }
 
@@ -2004,6 +1996,7 @@ void GameListPlaceholder::changeEvent(QEvent* event) {
         engine()->retranslate();
     } else if (event->type() == QEvent::PaletteChange) {
         theme->Update(palette());
+        setClearColor(palette().color(QPalette::Window));
     }
     QQuickWidget::changeEvent(event);
 }
