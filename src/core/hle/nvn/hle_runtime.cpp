@@ -15,6 +15,10 @@
 #include <thread>
 #include <vector>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include <fmt/format.h>
 
 #include "common/boot_counter.h"
@@ -22,6 +26,7 @@
 #include "common/game_presets.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
+#include "common/memory_detect.h"
 #include "common/settings.h"
 #include "common/switches.h"
 #include "common/thread_worker.h"
@@ -514,6 +519,10 @@ void Runtime::Release() {
 }
 
 void Runtime::HeartbeatLoop(std::stop_token token) {
+#if defined(__GLIBC__)
+    const auto ram = Common::GetMemInfo().TotalPhysicalMemory;
+    const bool trim_heap = ram != 0 && ram <= (u64{16} << 30);
+#endif
     u64 last_presents = ~0ull;
     const char* const memory_log_value = Common::Switch::Get("EDEN_NX2_NVN_MEMORY_LOG");
     const bool memory_log = memory_log_value == nullptr || std::strcmp(memory_log_value, "0") != 0;
@@ -528,6 +537,11 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
         if (token.stop_requested() || recorder == nullptr) {
             break;
         }
+#if defined(__GLIBC__)
+        if (trim_heap) {
+            malloc_trim(0);
+        }
+#endif
         std::unique_lock heartbeat_lock{heartbeat_mutex, std::try_to_lock};
         if (!heartbeat_lock.owns_lock()) {
             continue;

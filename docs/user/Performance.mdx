@@ -62,6 +62,12 @@ When host memory is low, the emulated Vulkan GPU can release graphics pipelines 
 
 If you get crashes or rendering problems after an update or renderer change, clearing the shader cache is a troubleshooting step: the migration dialog includes **Clear Shader Cache**. This removes cached work, so expect shader compilation and stutter again while caches are rebuilt. The Vulkan driver pipeline cache is separate; its availability and benefit depend on the driver. If a replacement cache cannot be saved, Eglantine keeps the previous cache. Do not clear caches repeatedly as a routine performance tweak.
 
+### NVN memory use on Linux
+
+On glibc systems with up to 16 GiB of physical RAM, NVN asks the allocator
+to return unused heap pages to the OS about every ten seconds. The check
+runs on the NVN status thread.
+
 ## Resolution, upscaling, and frame generation
 
 Reducing internal resolution scaling can reduce GPU workload; increasing it improves image detail but costs GPU time and memory bandwidth. The scaling options and filters are described in [Graphics](./Graphics.mdx). Some lower-than-native scale choices are experimental and may introduce artifacts.
