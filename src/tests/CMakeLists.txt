@@ -98,6 +98,7 @@ add_executable(tests
     common/ring_buffer.cpp
     common/scratch_buffer.cpp
     common/slot_vector.cpp
+    common/symlink.cpp
     common/undefined_fix.cpp
     common/thread_worker.cpp
     common/unique_function.cpp
