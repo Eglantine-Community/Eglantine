@@ -710,7 +710,10 @@ void SetCurrentThreadAffinity(const std::vector<u32>& cpus) {
 
 const Common::GpuThreadPinning& LinuxPinningPlan() {
     static const Common::GpuThreadPinning plan = [] {
-        Common::GpuThreadPinning result = Common::PlanGpuThreadPinning(LinuxProcessors());
+        const char* const render_follower = std::getenv("EDEN_NX2_RENDER_FOLLOWER");
+        const bool render_thread = render_follower != nullptr && render_follower[0] == '1';
+        Common::GpuThreadPinning result =
+            Common::PlanGpuThreadPinning(LinuxProcessors(), render_thread);
         if (result.back_core_reserved) {
             LOG_INFO(Common,
                      "GPU thread pinning: {} cores with SMT; while a GPU back thread runs, it "
@@ -1313,7 +1316,10 @@ void PinCurrentThread(PinnedRole role) {
         std::vector<ULONG> guest;
     };
     static const PinnedCpuSets pinned = [] {
-        const GpuThreadPinning plan = PlanGpuThreadPinning(CpuSets().processors);
+        const char* const render_follower = std::getenv("EDEN_NX2_RENDER_FOLLOWER");
+        const bool render_thread = render_follower != nullptr && render_follower[0] == '1';
+        const GpuThreadPinning plan =
+            PlanGpuThreadPinning(CpuSets().processors, render_thread);
         if (plan.back_core_reserved) {
             LOG_INFO(Common,
                      "GPU thread pinning ({}-core SMT plan): back on a physical core, front, "

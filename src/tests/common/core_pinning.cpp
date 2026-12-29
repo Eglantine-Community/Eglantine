@@ -137,6 +137,20 @@ TEST_CASE("Core pinning: 8 cores, 16 threads", "[common][core_pinning]") {
     CheckCoresAreDedicated(processors, plan);
 }
 
+
+TEST_CASE("Core pinning: without the render follower no render core is dedicated",
+          "[common][core_pinning]") {
+    const auto processors = Uniform(8, 2);
+    const auto plan = Common::PlanGpuThreadPinning(processors, false);
+    CHECK(plan.performance_cores == 8);
+    CHECK(!plan.render_core_dedicated);
+    CHECK(plan.front == Ids(2, 2));
+    CHECK(plan.back == Ids(4, 2));
+    CHECK(plan.guest == Concat(Ids(0, 2), Ids(6, 10)));
+    CHECK(plan.render == plan.guest);
+    CheckCoresAreDedicated(processors, plan);
+}
+
 TEST_CASE("Core pinning: 6 cores, 12 threads", "[common][core_pinning]") {
     const auto processors = Uniform(6, 2);
     const auto plan = Common::PlanGpuThreadPinning(processors);

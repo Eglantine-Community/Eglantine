@@ -12,7 +12,8 @@
 
 namespace Common {
 
-GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processors) {
+GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processors,
+                                      bool render_thread) {
     GpuThreadPinning plan;
     if (processors.empty()) {
         return plan;
@@ -94,7 +95,7 @@ GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processo
         }
     }
 
-    const bool dedicate_render = cores.size() >= MinCoresForDedicatedRenderThread;
+    const bool dedicate_render = render_thread && cores.size() >= MinCoresForDedicatedRenderThread;
 
     const std::vector<u32>& gpu_cores =
         (!restrict_domain && best_domain_cores.size() >= (dedicate_render ? 4u : 3u))

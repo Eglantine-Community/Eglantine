@@ -49,7 +49,8 @@ struct GpuThreadPinning {
     bool back_core_reserved{};
 };
 
-[[nodiscard]] GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processors);
+[[nodiscard]] GpuThreadPinning PlanGpuThreadPinning(std::span<const LogicalProcessor> processors,
+                                                    bool render_thread = true);
 
 [[nodiscard]] std::vector<u32> ParseCpuList(std::string_view list);
 
