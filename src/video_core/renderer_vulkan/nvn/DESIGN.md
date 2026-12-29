@@ -2538,7 +2538,11 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     decides which shaders it gets, so a wrong guess costs background time only. The
     pass only matters through its colour output types: on NVIDIA the parts of one shader pair for
     another render pass cost under 5 us once the first are built. When other output or attribute
-    types turn up, up to 3 different recipes are prepared per program. Mesh programs go first:
+    types turn up, up to 3 different recipes are prepared per program. A program with a stage of
+    more than 128 KiB of code gets one recipe, and only one such program is prepared at a time; the
+    others wait in `waiting_large` and the remaining workers go on with the ordinary programs. In
+    Splatoon Raiders eight fragment shaders of 216 to 672 KiB took up to 138 s each and held all
+    workers for minutes. Mesh programs go first:
     their parts take the driver longest (up to 2.7 s). The lock of a running translation includes the
     guessed state, so no draw waits for a wrong guess. Draws and program creation only leave a note
     (`ProgramWarmup::Inbox`); the workers read the notes and choose the next program under their own

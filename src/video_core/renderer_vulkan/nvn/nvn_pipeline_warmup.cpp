@@ -126,13 +126,13 @@ void ReportFirstUses(std::mutex& mutex, Detail::ProgramWarmup& warmup,
              "within 5 s, {} within 20 s, {} later, {} not announced; prepared with the same "
              "recipe {}, with an alternate {}, with another recipe {}, not prepared {} ({} of them "
              "within 1 s, {} later); prepared {} recipes and {} alternates, {} vertex type guesses corrected from the program; {} deleted before they were "
-             "prepared; still to prepare: {} matched or new, {} guesses, {} alternates",
+             "prepared; still to prepare: {} matched or new, {} guesses, {} alternates, {} very large",
              uses.ages[0], uses.ages[1], uses.ages[2], uses.ages[3], uses.ages[4],
              uses.unannounced, uses.same_recipe, uses.alternate_recipe, uses.other_recipe,
              uses.unprepared, uses.unprepared_ages[0] + uses.unprepared_ages[1],
              uses.unprepared_ages[2] + uses.unprepared_ages[3] + uses.unprepared_ages[4],
              uses.recipes_prepared, uses.alternates_prepared, uses.corrected, uses.released, backlog.pending,
-             backlog.guesses, backlog.alternates);
+             backlog.guesses, backlog.alternates, backlog.large);
     for (const auto& late : late_uses) {
         LOG_INFO(Render_Vulkan,
                  "[nvn] program drawn before it was prepared: {:016x} {:016x}, {} ms after its "
@@ -368,6 +368,13 @@ void PipelineCache::Impl::QueueProgramWarmup() {
                     if (!work) {
                         return;
                     }
+                    SCOPE_EXIT {
+                        if (work->large) {
+                            std::scoped_lock lock{warmup_mutex};
+                            program_warmup.FinishLarge();
+                            warmup_ready = true;
+                        }
+                    };
                     const auto began = std::chrono::steady_clock::now();
                     const bool warmed = WarmProgram(*work);
                     const auto finished = std::chrono::steady_clock::now();
