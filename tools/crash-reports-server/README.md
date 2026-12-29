@@ -15,12 +15,14 @@ standard-library server, its SQLite store, the privacy notice, and tests.
 - `schema.py` — constants, report schema validation, log analysis and triage/notes/message
   validation.
 - `store.py` — SQLite store, migrations, retention cleanup and rate limiters.
-- `github_auth.py` — GitHub OAuth/token membership verification.
+- `github_auth.py` — GitHub OAuth/token membership verification, organization member listing
+  and avatar fetching.
 - `notifications.py` — Discord new-report notification embed.
 - `symbols.py` — private symbol lookup and optional frame symbolization for admin/agent views.
 - `app.py` — shared state, game title loading, privacy HTML and security headers.
 - `upload_handler.py` — public upload/retrieve/delete and sender message endpoints.
-- `admin_core.py` — admin sessions, authentication, body parsing and Origin checks.
+- `admin_core.py` — admin sessions, authentication, body parsing, assignee member dropdowns,
+  avatar proxy and Origin checks.
 - `admin_ui.py` — admin layout, report list, status and agent reference pages.
 - `admin_report_ui.py` — report detail, triage/notes forms and sender message thread.
 - `admin_api.py` — agent API endpoints.
@@ -127,18 +129,23 @@ directory):
   their key from the desktop app or `DELETE /v1/reports/<id>`. Report messages are deleted with
   the report and by retention cleanup.
 - Maintainers can set a report status (`unreviewed`, `not_fixed`, `fixed_untested`, `fixed`,
-  `finished`), assign it to a GitHub login, keep internal notes (up to 8,000 characters) as
+  `finished`), assign it through a dropdown of GitHub organization members with avatars, keep
+  internal notes (up to 8,000 characters) as
   agent/maintainer memory, and send private messages to the sender. Internal notes are visible
   only to authenticated maintainers and agents, never to the sender and never sent to Discord.
   Only maintainers and the sender holding the report ID and deletion key can read the
   conversation; messages are never sent to Discord or included in public pages.
 - nginx must have `access_log off` for the reports hostname (see `nginx-reports.conf`).
 - The frontend and agent API are restricted to members of the configured GitHub organizations.
-  GitHub sees OAuth sign-ins and token verification requests; report contents are not sent to
-  GitHub. The server verifies tokens in memory and does not log them or store them.
+  GitHub sees OAuth sign-ins, token verification requests, organization member listings and avatar
+  fetches; report contents are not sent to
+  GitHub. The server verifies tokens in memory, keeps a browser session's OAuth token in memory
+  for its session lifetime to list organization members and fetch avatars, and never logs tokens
+  or writes them to SQLite.
 - Admin responses disable caching, disallow framing and scripts with CSP, HTML-escape all user
   text and validate the `Origin` of every cookie-authenticated mutation (triage, notes,
-  messages and deletion). Public sender message endpoints require the report deletion key and use constant-
+  messages and deletion) against the public URL or the public request host. Public sender
+  message endpoints require the report deletion key and use constant-
   time hash comparison. Use short-lived or fine-grained GitHub tokens for agents because
   Cloudflare is in front of the public host and can see request headers; configure a Cloudflare
   rate limit for `/admin/` as an extra layer.

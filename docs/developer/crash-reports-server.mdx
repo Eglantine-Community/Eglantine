@@ -113,7 +113,10 @@ common report views (**Crashes**, **Freezes**, **Bug reports**, **With errors**,
   messages read by maintainers.
 - `POST /admin/report/<id>/status` — update the report status (form field `status`).
 - `POST /admin/report/<id>/assignee` — update the assignee (form field `assignee`; empty
-  unassigns, `me` assigns the signed-in maintainer).
+  unassigns, `me` assigns the signed-in maintainer). The report page and list filter render the
+  assignee as a dropdown of members of the configured GitHub organizations with avatars.
+- `GET /admin/avatar/<login>` — authenticated avatar proxy for organization members, with a
+  generated initial icon fallback when GitHub has no image.
 - `POST /admin/report/<id>/notes` — replace the internal notes (form field `notes`; empty
   clears them).
 - `POST /admin/report/<id>/messages` — send a maintainer message to the sender (form field
@@ -236,7 +239,9 @@ CRASH_REPORTS_SESSION_SECRET=<random long value>
 
 4. Restart `eglantine-reports`. The OAuth flow requests the `read:org` scope, checks that the
    signed-in GitHub account is an active member of one of `CRASH_REPORTS_GITHUB_ORGS`, and sets
-   a signed HttpOnly session cookie for `CRASH_REPORTS_ADMIN_PATH` (12 hours). The client secret
+   a signed HttpOnly session cookie for `CRASH_REPORTS_ADMIN_PATH` (12 hours). The OAuth token is
+   kept in server memory keyed by the session for its 12-hour lifetime so the admin can list
+   organization members and proxy their avatars, and is discarded on logout. The client secret
    and GitHub tokens are never sent to the browser, logged, or stored in SQLite.
 
 Without the GitHub credentials, `/admin/` is disabled. The raw admin port on loopback still
@@ -286,8 +291,10 @@ the top, followed by game/build details, failure details, thread stacks, descrip
 with Warning/Error/Critical counts, an "Errors in log" list linking to matching lines,
 severity-highlighted log lines, All/Warnings/Errors/Critical/NVN filter buttons and
 "Oldest → latest", "Latest → oldest" and "Sort by type" controls (`log_type=`, `log_sort=`), and
-non-binary report fields. The list shows status and assignee columns and status/assignee
-filters, and the sidebar has status views. The report page has Triage controls for status and
+non-binary report fields. The list shows status and assignee columns (with avatars) and status/assignee
+filters, and the sidebar has status views. Assignee controls are custom dropdowns listing the
+members of the configured GitHub organizations with their avatars, plus an unassigned choice and
+the signed-in maintainer. The report page has Triage controls for status and
 assignee, an Internal notes section for agent/maintainer memory and a private Messages section
 for the sender conversation (with a message form). Game
 titles are shown instead of raw program IDs wherever the UI lists a game (the raw ID stays
@@ -295,8 +302,8 @@ available as a tooltip and in the agent API `program_id` field). The Delete repo
 alone at the top right of the report page
 and opens a separate confirmation page before the same-origin POST deletes the report. Automatic
 crash and freeze reports never contain images; attachment previews appear only on manual bug
-reports. All HTML is escaped, the CSP allows only inline styles and data URI images, and no report
-is publicly readable.
+reports. All HTML is escaped, the CSP allows only inline styles, same-origin avatar images and
+data URI images, and no report is publicly readable.
 
 ### Example responses
 
@@ -365,8 +372,10 @@ is publicly readable.
   attachment previews accept only validated PNG/JPEG data URIs.
 - Browser sessions are HMAC-signed, HttpOnly, Secure when the public URL is HTTPS, SameSite=Lax,
   and expire after 12 hours. Every cookie-authenticated mutation (status, assignee, messages and
-  notes, deletion, browser form or API) checks `Origin` against `CRASH_REPORTS_PUBLIC_URL`; API
-  bearer tokens and the direct loopback admin token are not tied to an Origin. Message bodies
+  notes, deletion, browser form or API) checks that `Origin` matches `CRASH_REPORTS_PUBLIC_URL`
+  or the public request scheme and `Host`; a missing `Origin` is accepted only with a same-origin
+  fetch metadata or matching referrer. API bearer tokens and the direct loopback admin token are
+  not tied to an Origin. Message bodies
   and notes are HTML-escaped in the browser, and messages and notes are never included in
   Discord notifications or sender responses.
 - The direct admin token is accepted only on loopback/direct connections. nginx marks proxied
@@ -376,7 +385,9 @@ is publicly readable.
   authenticated agents can read internal notes; only maintainers and the sender with the
   deletion key can read messages.
 - GitHub client secrets, GitHub tokens and session secrets are never logged or stored in SQLite.
-  Tokens are verified against GitHub and cached in memory for two minutes. Membership is checked
+  Tokens are verified against GitHub and cached in memory for two minutes. Browser OAuth tokens
+  stay in server memory for the session lifetime to list organization members and fetch avatars,
+  and organization member data is cached for five minutes. Membership is checked
   when a token is verified or a browser signs in; a removed member keeps an existing browser
   session until it expires.
 - `reports.eglantine-emu.org` is proxied through Cloudflare, so Cloudflare can observe request
@@ -400,11 +411,13 @@ The server is split into small modules in `tools/crash-reports-server/`:
 - `schema.py` — constants, report validation, log analysis, triage/notes/message validation.
 - `store.py` — SQLite schema, migrations, report/message/quota store and rate limiters.
 - `symbols.py` — private symbol lookup and optional frame symbolization for admin/agent views.
-- `github_auth.py` — GitHub OAuth token exchange and organization membership verification.
+- `github_auth.py` — GitHub OAuth token exchange, organization membership verification,
+  organization member listing and avatar fetching.
 - `notifications.py` — Discord new-report webhook embed builder.
 - `app.py` — shared application state, game title loading, privacy HTML and security headers.
 - `upload_handler.py` — public upload/retrieve/delete and sender message HTTP handlers.
-- `admin_core.py` — admin sessions, auth, response helpers, body parsing and Origin checks.
+- `admin_core.py` — admin sessions, auth, response helpers, member dropdown rendering, avatar
+  endpoint and Origin checks.
 - `admin_ui.py` — shared layout, report list, status page and agent reference page.
 - `admin_report_ui.py` — report detail, triage/notes forms and message forms.
 - `admin_api.py` — agent API handlers.

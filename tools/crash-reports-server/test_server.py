@@ -1603,14 +1603,48 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
             self.send_json(200, {"error": "bad_verification_code"})
 
     def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path.startswith("/avatars/"):
+            name = parsed.path[len("/avatars/"):]
+            bodies = {"alice": b"alice-avatar", "PastaLaPate": b"pasta-avatar"}
+            body = bodies.get(name)
+            if body is None:
+                self.send_json(404, {"message": "Not Found"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         header = self.headers.get("Authorization", "")
         token = header[7:] if header.startswith("Bearer ") else ""
         users = {"gho_member": "alice", "gho_outsider": "bob"}
         if token not in users:
             self.send_json(401, {"message": "Bad credentials"})
             return
-        if self.path == "/user":
+        if parsed.path == "/user":
             self.send_json(200, {"login": users[token]})
+            return
+        if parsed.path.startswith("/orgs/") and parsed.path.endswith("/members"):
+            org = urllib.parse.unquote(parsed.path[len("/orgs/"):-len("/members")])
+            query = urllib.parse.parse_qs(parsed.query)
+            page = query.get("page", ["1"])[0]
+            if token == "gho_member" and org == "Eglantine-Community" and page == "1":
+                host = self.headers.get("Host", "")
+                base = f"http://{host}"
+                self.send_json(
+                    200,
+                    [
+                        {"login": "alice", "avatar_url": base + "/avatars/alice"},
+                        {"login": "PastaLaPate", "avatar_url": base + "/avatars/PastaLaPate"},
+                        {"login": "ghost", "avatar_url": base + "/avatars/missing"},
+                    ],
+                )
+            elif token == "gho_member" and org == "Eglantine-Community":
+                self.send_json(200, [])
+            else:
+                self.send_json(403, {"message": "Forbidden"})
             return
         if self.path.startswith("/user/memberships/orgs/"):
             org = urllib.parse.unquote(self.path[len("/user/memberships/orgs/"):])
@@ -1939,6 +1973,77 @@ class GitHubAdminTest(unittest.TestCase):
         )
         self.assertEqual(status, 204)
         self.assertIsNone(self.app.store.get(report_id))
+
+    def test_assignee_dropdown_members_avatars_and_origin(self):
+        report_id = self.add_manual_report()
+        status, headers, _ = self.login("member")
+        self.assertEqual(status, 302)
+        session = self.cookie_from(headers, server.AdminHandler.session_cookie)
+        cookie = {"Cookie": session}
+        status, _, page = self.admin_request(
+            "GET", f"/report/{report_id}", headers=cookie
+        )
+        html_page = page.decode()
+        self.assertEqual(status, 200)
+        self.assertIn('class="member-menu"', html_page)
+        self.assertIn('name="assignee" value="PastaLaPate"', html_page)
+        self.assertIn(f"/avatar/PastaLaPate", html_page)
+        self.assertIn("ghost", html_page)
+        self.assertNotIn("placeholder=\"GitHub login", html_page)
+        status, _, listing_page = self.admin_request("GET", "/", headers=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn('name="assignee" value="PastaLaPate"', listing_page.decode())
+        status, _, avatar = self.admin_request(
+            "GET", "/avatar/PastaLaPate", headers=cookie
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(avatar, b"pasta-avatar")
+        status, headers, fallback = self.admin_request(
+            "GET", "/avatar/ghost", headers=cookie
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(fallback.startswith(b"<svg"))
+        self.assertIn("image/svg+xml", dict(headers)["Content-Type"])
+
+        origin = {
+            "Cookie": session,
+            "Host": "reports.alternate.test",
+            "X-Forwarded-Proto": "https",
+            "Origin": "https://reports.alternate.test",
+        }
+        status, _, body = self.admin_request(
+            "POST",
+            f"/report/{report_id}/assignee",
+            headers=origin,
+            body={"assignee": "PastaLaPate"},
+            form=True,
+        )
+        self.assertEqual(status, 303, body)
+        self.assertEqual(self.app.store.get(report_id)["assignee"], "PastaLaPate")
+        status, _, _ = self.admin_request(
+            "POST",
+            f"/report/{report_id}/assignee",
+            headers={
+                "Cookie": session,
+                "Sec-Fetch-Site": "same-origin",
+            },
+            body={"assignee": "alice"},
+            form=True,
+        )
+        self.assertEqual(status, 303)
+        self.assertEqual(self.app.store.get(report_id)["assignee"], "alice")
+        status, _, _ = self.admin_request(
+            "POST",
+            f"/report/{report_id}/assignee",
+            headers={"Cookie": session, "Origin": "https://evil.example"},
+            body={"assignee": "ghost"},
+            form=True,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(self.app.store.get(report_id)["assignee"], "alice")
+        status, headers, _ = self.admin_request("GET", "/auth/logout", headers=cookie)
+        self.assertEqual(status, 302)
+        self.assertEqual(self.app.github.session_token(session), "")
 
     def test_outsider_and_bad_state_are_rejected(self):
         status, headers, body = self.login("outsider")

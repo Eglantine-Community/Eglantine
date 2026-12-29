@@ -281,6 +281,28 @@ class AdminUiMixin:
             "textarea{width:100%;min-height:5rem;resize:vertical;}"
             ".triage-form{display:flex;flex-wrap:wrap;gap:.7rem 1.2rem;align-items:center;"
             "margin:.6rem 0;}"
+            ".member-menu{position:relative;display:inline-block;}"
+            ".member-menu>summary{display:inline-flex;align-items:center;gap:.4rem;"
+            "padding:.38rem .6rem;border:1px solid #bbb;border-radius:6px;background:#fff;"
+            "cursor:pointer;list-style:none;font-size:.9rem;white-space:nowrap;}"
+            ".member-menu>summary::-webkit-details-marker{display:none;}"
+            ".member-menu[open]>summary{border-color:#9f2d5a;box-shadow:0 0 0 2px rgba(159,45,90,.14);}"
+            ".caret{font-size:.7rem;color:#666;margin-left:.1rem;}"
+            ".member-list{position:absolute;z-index:30;left:0;top:calc(100% + .25rem);"
+            "min-width:15rem;max-height:22rem;overflow:auto;background:#fff;"
+            "border:1px solid #d5d6de;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14);"
+            "padding:.3rem;}"
+            ".member-option{display:flex;width:100%;align-items:center;gap:.55rem;"
+            "padding:.36rem .45rem;border:0;border-radius:5px;background:#fff;text-align:left;"
+            "font-size:.88rem;white-space:nowrap;cursor:pointer;}"
+            ".member-option:hover,.member-option:focus{background:#f3f4f7;}"
+            ".member-option.selected{font-weight:700;background:#faf7fa;}"
+            ".member-option .muted{font-weight:400;}"
+            ".member-empty{padding:.35rem .45rem;font-size:.85rem;margin:0;}"
+            ".avatar{width:20px;height:20px;border-radius:50%;overflow:hidden;flex:0 0 20px;"
+            "background:#e3e4ec;display:inline-flex;align-items:center;justify-content:center;}"
+            ".avatar img{width:100%;height:100%;display:block;object-fit:cover;}"
+            ".assignee-cell{display:inline-flex;align-items:center;gap:.4rem;}"
             ".message{border:1px solid #e0e1e8;border-radius:8px;padding:.65rem .8rem;margin:.6rem 0;"
             "background:#fafafc;}"
             ".message-maintainer{border-left:4px solid #9f2d5a;}"
@@ -364,6 +386,12 @@ class AdminUiMixin:
         os_filter = query.get("os", [""])[0]
         status_filter = query.get("status", [""])[0]
         assignee_filter = query.get("assignee", [""])[0]
+        members = self.github_org_members()
+        include_me = (
+            self.identity.get("login", "")
+            if self.identity.get("via") == "github"
+            else ""
+        )
         sort = query.get("sort", ["received"])[0]
         if sort not in REPORT_SORT_FIELDS:
             sort = "received"
@@ -463,7 +491,8 @@ class AdminUiMixin:
                 f'{html.escape(item["status_label"])}</span>'
             )
             assignee = (
-                html.escape(item["assignee"])
+                f'<span class="assignee-cell">{self.render_avatar(item["assignee"])}'
+                f'<span>{html.escape(item["assignee"])}</span></span>'
                 if item["assignee"]
                 else '<span class="muted">—</span>'
             )
@@ -549,9 +578,9 @@ class AdminUiMixin:
             'placeholder="Search ID, OS, GPU, game, status, assignee, description...">'
             + select("kind", "Kind", kind, kind_options)
             + select("status", "Status", status_current, status_options)
-            + f'<label class="muted">Assignee <input type="text" name="assignee" '
-            f'value="{html.escape(assignee_filter)}" placeholder="GitHub login" maxlength="39">'
-            "</label>"
+            + self.render_member_menu(
+                assignee_filter, members, "Any assignee", include_me
+            )
             + select("os", "OS", os_filter, os_options)
             + extra_hidden
             + hidden_sort

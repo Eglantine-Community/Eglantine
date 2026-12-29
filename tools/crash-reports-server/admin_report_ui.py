@@ -374,6 +374,12 @@ class AdminReportUiMixin:
             f'{html.escape(REPORT_STATUS_LABELS[status])}</option>'
             for status in REPORT_STATUSES
         )
+        members = self.github_org_members()
+        include_me = (
+            self.identity.get("login", "")
+            if self.identity.get("via") == "github"
+            else ""
+        )
         triage_html = (
             "<h2>Triage</h2>"
             '<div class="card">'
@@ -383,10 +389,10 @@ class AdminReportUiMixin:
             '<button type="submit">Save status</button></form>'
             f'<form class="triage-form" method="post" '
             f'action="{html.escape(report_link + "/assignee")}">'
-            f'<label>Assignee <input type="text" name="assignee" '
-            f'value="{html.escape(row["assignee"])}" '
-            'placeholder="GitHub login (empty to unassign)" maxlength="39"></label>'
-            '<button type="submit">Save assignee</button></form>'
+            + self.render_member_menu(
+                row["assignee"], members, "Unassigned", include_me
+            )
+            + "</form>"
             "</div>"
         )
         notes_meta = ""
@@ -439,7 +445,9 @@ class AdminReportUiMixin:
             f'<div class="card meta">'
             f'<span>Kind: {kind_badge}</span>'
             f'<span>Status: {status_badge}</span>'
-            f'<span>Assignee: <strong>{html.escape(row["assignee"] or "—")}</strong></span>'
+            f'<span class="assignee-cell">Assignee: '
+            + (self.render_avatar(row["assignee"]) if row["assignee"] else "")
+            + f'<strong>{html.escape(row["assignee"] or "—")}</strong></span>'
             f'<span>Build: <strong>{html.escape(row["build_tag"])}</strong></span>'
             f'<span>Received: <strong>{html.escape(received)}</strong></span>'
             f'<span>Outcome: <strong>{html.escape(row["outcome"] or "—")}</strong></span>'
