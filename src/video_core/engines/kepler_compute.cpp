@@ -47,6 +47,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/game_dlss_status.h"
 #include "video_core/memory_manager.h"
+#include "video_core/mme_dma.h"
 #include "video_core/native_query_trace.h"
 #include "video_core/ocarina_upscale.h"
 #include "video_core/upscaler.h"
@@ -152,7 +153,7 @@ void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
 
 bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 argument, bool is_last_call) {
     if (native_context && !front_macros) {
-        if (method == 0x45 || method == 0x47) native_compute_uploaded = true;
+        if (method == 0x45) native_compute_uploaded = true;
         native_macro = native_compute_uploaded ? &native_context->compute_engine : &native_context->engine;
         native_macro_positions = native_compute_uploaded ? std::span<u32>{native_context->compute_positions} : std::span<u32>{native_context->positions};
     }
@@ -167,7 +168,8 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
         native_parameters.push_back(argument);
         if (!is_last_call) return true;
-        const u32 entry = ((*native_executing_macro - 0xe00) / 2) % native_macro_positions.size();
+        const u32 start = NativeMacroStart(native_starts, native_compute_uploaded,
+                                           (*native_executing_macro - 0xe00) / 2);
         native_executing_macro_logged = native_executing_macro;
         native_executing_macro.reset();
         static const u32 watch = [] {
@@ -178,10 +180,10 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             [](u32 parameter) { return (parameter & ~0xfU) == watch; });
         if (watched) {
             LOG_INFO(HW_GPU, "Semaphore watch: compute macro start={:#x} parameters={:08x}",
-                     native_macro_positions[entry], fmt::join(native_parameters, ","));
+                     start, fmt::join(native_parameters, ","));
         }
         if (static const bool mme_dump = Common::Switch::Get("EDEN_NX2_MME_DUMP") != nullptr; mme_dump) {
-            if (!native_mme_dumped && native_macro_positions[entry] == 0xda) {
+            if (!native_mme_dumped && start == 0xda) {
                 native_mme_dumped = true;
                 std::ofstream dump(fmt::format("native-compute-mme-{}.bin", fmt::ptr(this)),
                                    std::ios::binary);
@@ -189,12 +191,11 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                            sizeof(native_macro->native_code));
             }
             LOG_INFO(HW_GPU, "MME call engine {} method {:#x} start={:#x} parameters={:08x}",
-                     fmt::ptr(this), *native_executing_macro_logged, native_macro_positions[entry],
+                     fmt::ptr(this), *native_executing_macro_logged, start,
                      fmt::join(native_parameters, ","));
         }
         if (native_data_ram) native_macro->native_interpreter.active_dram = native_data_ram;
         const u32 dram0_before = (*native_macro->native_interpreter.active_dram)[0x27];
-        const u32 start = native_macro_positions[entry];
         constexpr u32 data_upload = KEPLER_COMPUTE_REG_INDEX(data_upload);
         boost::container::small_vector<u32, 64> upload_batch;
         const auto flush_upload_batch = [&] {
@@ -206,6 +207,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             CallMultiMethod(system, data_upload, upload_batch.data(), count, count);
             upload_batch.clear();
         };
+        bool used_dma = false;
         const auto emit = [&](u32 address, u32 value) {
             static u32 diagnostic_writes{};
             static const bool log_emits = Common::Switch::Get("EDEN_NX2_SEM_WATCH_EMITS") != nullptr;
@@ -226,6 +228,10 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             flush_upload_batch();
             VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
             CallMethod(system, address, value, true);
+            if (MmeDma::IsDma(address)) {
+                used_dma = true;
+                RunMacroDma(nullptr, native_registers, native_parameters, address, value);
+            }
             return true;
         };
 #ifdef ARCHITECTURE_x86_64
@@ -290,7 +296,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             });
         flush_upload_batch();
         const auto& interpreter = native_macro->native_interpreter;
-        if (use_memo && !watched && result.success && !interpreter.read_registers &&
+        if (use_memo && !watched && result.success && !used_dma && !interpreter.read_registers &&
             !interpreter.reread_data_ram && code_generation == native_macro->native_code_generation) {
             memo.Store(start, native_memo_parameters, interpreter.data_ram_reads,
                        interpreter.data_ram_writes, native_macro->native_writes);
@@ -299,7 +305,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             mme_dump && (*native_macro->native_interpreter.active_dram)[0x27] != dram0_before) {
             LOG_INFO(HW_GPU, "MME data RAM[0x27] {:#x} -> {:#x} by engine {} macro start={:#x}",
                      dram0_before, (*native_macro->native_interpreter.active_dram)[0x27], fmt::ptr(this),
-                     native_macro_positions[entry]);
+                     start);
         }
         if (!result.success) {
             native_macro->native_execution_failed = true;
@@ -309,7 +315,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 dump.write(reinterpret_cast<const char*>(native_macro->native_code.data()), sizeof(native_macro->native_code));
             }
             LOG_ERROR(HW_GPU, "Native MME failed: compute start={:#x}, pc={:#x}, consumed={}/{}, error={}, parameters={:08x}",
-                native_macro_positions[entry], result.pc, result.consumed, native_parameters.size(), result.error,
+                start, result.pc, result.consumed, native_parameters.size(), result.error,
                 fmt::join(native_parameters, ","));
         }
         native_parameters.clear();
@@ -368,7 +374,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
     case 0x46: native_macro->AddCode(0, argument); return true;
     case 0x47: native_bind_pointer = argument; return true;
     case 0x48:
-        if (native_bind_pointer < native_macro_positions.size()) native_macro_positions[native_bind_pointer++] = argument;
+        if (native_bind_pointer < native_starts.starts.size()) BindNativeMacroStart(native_starts, native_bind_pointer++, argument);
         else LOG_ERROR(HW_GPU, "Native compute macro bind out of bounds");
         return true;
     case 0xae: case 0xaf: case 0xb0: {
@@ -2276,6 +2282,7 @@ struct KeplerCompute::FrontState {
     std::optional<u32> executing_macro;
     std::vector<u32> parameters;
     bool compute_uploaded{};
+    NativeMacroStarts starts{};
     u32 bind_pointer{};
     MacroEngine* macro{};
 };
@@ -2327,6 +2334,7 @@ KeplerCompute::FrontState& KeplerCompute::Front(VideoCommon::GpuSplit& split) {
         native_parameters.clear();
         native_executing_macro.reset();
         front->compute_uploaded = native_compute_uploaded;
+        front->starts = native_starts;
         front->bind_pointer = native_bind_pointer;
         front->macro = native_macro;
         ClearQmdTracking();
@@ -2336,13 +2344,14 @@ KeplerCompute::FrontState& KeplerCompute::Front(VideoCommon::GpuSplit& split) {
 }
 
 bool KeplerCompute::SaveStateNative(std::array<u32, 0x1000>& registers, u32& bind_pointer,
-                                    bool& compute_uploaded) const {
+                                    bool& compute_uploaded, NativeMacroStarts& starts) const {
     if (native_executing_macro || !native_parameters.empty()) {
         return false;
     }
     registers = native_registers;
     bind_pointer = native_bind_pointer;
     compute_uploaded = native_compute_uploaded;
+    starts = native_starts;
     if (front) {
         if (front->executing_macro || !front->parameters.empty()) {
             return false;
@@ -2350,6 +2359,7 @@ bool KeplerCompute::SaveStateNative(std::array<u32, 0x1000>& registers, u32& bin
         registers = front->registers;
         bind_pointer = front->bind_pointer;
         compute_uploaded = front->compute_uploaded;
+        starts = front->starts;
     }
     return true;
 }
@@ -2358,6 +2368,7 @@ void KeplerCompute::ReleaseFront() {
     native_executing_macro = front->executing_macro;
     native_parameters = std::move(front->parameters);
     native_compute_uploaded = front->compute_uploaded;
+    native_starts = front->starts;
     native_bind_pointer = front->bind_pointer;
     native_macro = front->macro;
     front.reset();
@@ -2367,7 +2378,7 @@ void KeplerCompute::ReleaseFront() {
 }
 
 void KeplerCompute::FrontApply(FrontState& fs, u32 method, u32 argument) {
-    if (method == 0x45 || method == 0x47) {
+    if (method == 0x45) {
         fs.compute_uploaded = true;
     }
     fs.registers[method] = argument;
@@ -2381,15 +2392,13 @@ void KeplerCompute::FrontApply(FrontState& fs, u32 method, u32 argument) {
     case 0x47:
         fs.bind_pointer = argument;
         break;
-    case 0x48: {
-        const auto positions = FrontMacroPositions(fs);
-        if (fs.bind_pointer < positions.size()) {
-            positions[fs.bind_pointer++] = argument;
+    case 0x48:
+        if (fs.bind_pointer < fs.starts.starts.size()) {
+            BindNativeMacroStart(fs.starts, fs.bind_pointer++, argument);
         } else {
             LOG_ERROR(HW_GPU, "Native compute macro bind out of bounds");
         }
         break;
-    }
     default:
         break;
     }
@@ -2402,12 +2411,44 @@ MacroEngine& KeplerCompute::FrontMacroEngine(FrontState& fs) {
     return *fs.macro;
 }
 
-std::span<u32> KeplerCompute::FrontMacroPositions(FrontState& fs) {
-    if (native_context) {
-        return fs.compute_uploaded ? std::span<u32>{native_context->compute_positions}
-                                      : std::span<u32>{native_context->positions};
+u32 KeplerCompute::NativeMacroStart(const NativeMacroStarts& starts, bool compute_uploaded,
+                                    size_t index) const {
+    index %= starts.starts.size();
+    if (starts.bound[index] != 0) {
+        return starts.starts[index];
     }
-    return native_macro_positions;
+    if (native_context) {
+        return compute_uploaded ? native_context->compute_positions[index]
+                                : native_context->positions[index];
+    }
+    return index < native_macro_positions.size() ? native_macro_positions[index] : 0;
+}
+
+void KeplerCompute::BindNativeMacroStart(NativeMacroStarts& starts, u32 index, u32 start) {
+    starts.starts[index] = start;
+    starts.bound[index] = 1;
+    if (native_context) {
+        native_context->compute_positions[index] = start;
+    } else if (index < native_macro_positions.size()) {
+        native_macro_positions[index] = start;
+    }
+}
+
+void KeplerCompute::RunMacroDma(VideoCommon::GpuSplit* split, std::span<const u32> registers,
+                                std::vector<u32>& fifo, u32 method, u32 value) {
+    if (!native_data_ram) {
+        return;
+    }
+    const std::span<u32> data_ram{*native_data_ram};
+    const GPUVAddr address =
+        MmeDma::Address(registers[MmeDma::AddressHigh], registers[MmeDma::AddressLow]);
+    const u32 ram = registers[MmeDma::DataRamAddress];
+    if (MmeDma::IsRead(method)) {
+        MmeDma::RunRead(split, memory_manager, data_ram, fifo, address, ram, method, value);
+    } else {
+        MmeDma::RunWrite(split, memory_manager, *rasterizer, data_ram, address, ram, method,
+                         value);
+    }
 }
 
 
@@ -3276,6 +3317,15 @@ VideoCommon::SplitWriteTracker::Effect KeplerCompute::FrontEffect(u32 method, u3
     case 0x47:
     case 0x48:
     case static_cast<u32>(KEPLER_COMPUTE_REG_INDEX(exec_upload)):
+    case MmeDma::AddressHigh:
+    case MmeDma::AddressLow:
+    case MmeDma::DataRamAddress:
+    case MmeDma::Read:
+    case MmeDma::ReadFifoed:
+    case MmeDma::Write:
+    case MmeDma::Reduction:
+    case MmeDma::SysmemBarrier:
+    case MmeDma::Sync:
         return Effect::None;
     case static_cast<u32>(KEPLER_COMPUTE_REG_INDEX(data_upload)):
         return Effect::Unknown;
@@ -3441,8 +3491,8 @@ void KeplerCompute::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuS
 void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
                                   FrontState& fs) {
 #ifdef ARCHITECTURE_x86_64
-    const auto positions = FrontMacroPositions(fs);
-    const u32 start = positions[((*fs.executing_macro - 0xe00) / 2) % positions.size()];
+    const u32 start = NativeMacroStart(fs.starts, fs.compute_uploaded,
+                                       (*fs.executing_macro - 0xe00) / 2);
     fs.executing_macro.reset();
     auto& macro = FrontMacroEngine(fs);
     if (native_data_ram) {
@@ -3493,6 +3543,9 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
             FrontUploadExec(fs.registers, split.WritePosition());
         } else {
             FrontNoteWrites(split, fs, address, &plan);
+        }
+        if (MmeDma::IsDma(address)) [[unlikely]] {
+            RunMacroDma(&split, fs.registers, fs.parameters, address, value);
         }
         return true;
     };

@@ -128,6 +128,7 @@ add_library(video_core STATIC
     invalidation_accumulator.h
     memory_manager.cpp
     memory_manager.h
+    mme_dma.h
     nvn/gpu_contents.cpp
     nvn/gpu_contents.h
     nvn/guest_layouts.h

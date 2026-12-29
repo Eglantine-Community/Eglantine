@@ -784,6 +784,13 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
         LOG_ERROR(HW_GPU, "Special puller engine method Yield not implemented");
         break;
     }
+    case BufferMethods::SemaphoreExecuteAddressLow:
+    case BufferMethods::SemaphoreExecuteAddressHigh:
+    case BufferMethods::SemaphoreExecutePayload:
+        if (g_nx2_ampere) {
+            break;
+        }
+        [[fallthrough]];
     default:
         LOG_ERROR(HW_GPU, "Special puller engine method {:X} not implemented", method);
         if (static bool dumped = false; g_nx2_ampere && !dumped) {
