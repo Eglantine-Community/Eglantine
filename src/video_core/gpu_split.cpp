@@ -165,14 +165,20 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         const char* const value = std::getenv("EDEN_NX2_RENDER_FOLLOWER");
         return value != nullptr && value[0] == '1';
     }();
+    static const bool render_unlend_enabled = [] {
+        const char* const value = std::getenv("EDEN_NX2_RENDER_UNLEND");
+        return value != nullptr && value[0] == '1';
+    }();
     static const bool render_unlend_clear_enabled = [] {
         const char* const value = std::getenv("EDEN_NX2_RENDER_UNLEND_CLEAR");
         return value == nullptr || value[0] != '0';
     }();
+    render_unlend = false;
     render_unlend_clear = false;
     if (render_follower_supported && render_follower_enabled) {
         render_terminal_draw = false;
         render_terminal_clear = false;
+        render_unlend = render_unlend_enabled;
         render_unlend_clear = render_unlend_clear_enabled;
         render_overlap_entries = 0;
         render_joins = 0;
@@ -180,7 +186,8 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         render_lent_clears = 0;
         render_follower.emplace();
         render_thread = std::jthread([this] { RenderLoop(); });
-        LOG_INFO(HW_GPU, "GPU render follower: enabled{}",
+        LOG_INFO(HW_GPU, "GPU render follower: enabled{}{}",
+                 render_unlend ? ", unlent draws" : "",
                  render_unlend_clear ? ", unlent clears" : "");
     }
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
@@ -212,6 +219,7 @@ void GpuSplit::Stop() {
     }
     render_terminal_draw = false;
     render_terminal_clear = false;
+    render_unlend = false;
     render_unlend_clear = false;
     active = false;
     ring.reset();

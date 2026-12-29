@@ -90,8 +90,18 @@ public:
         return upload_start;
     }
 
+    size_t UpdateCount() const noexcept {
+        return upload_start ? static_cast<size_t>(payload_cursor - upload_start) : 0;
+    }
+
     DescriptorUpdateEntry* UpdateDataMutable() noexcept {
         return const_cast<DescriptorUpdateEntry*>(upload_start);
+    }
+
+    void BeginCaptureInto(DescriptorUpdateEntry* out, bool use_descriptor_buffer_) noexcept {
+        use_descriptor_buffer = supports_descriptor_buffer && use_descriptor_buffer_;
+        payload_start = payload_cursor = out;
+        upload_start = out;
     }
 
     [[nodiscard]] u16 ReserveDeferredEntry() noexcept {

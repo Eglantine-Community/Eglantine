@@ -202,6 +202,14 @@ private:
     void PlayUnlentClear(UnlentClear& clear);
     void ClearImpl(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
 
+    struct UnlentDraw;
+    bool TryUnlendDraw(bool is_indexed, u32 instance_count, GraphicsPipeline* pipeline, bool delta,
+                       bool capture_delta, UnlentDraw& draw);
+    void PlayUnlentDraw(UnlentDraw& draw);
+    [[nodiscard]] Tegra::Engines::Maxwell3D& DrawEngine() noexcept {
+        return render_engine != nullptr ? *render_engine : *maxwell3d;
+    }
+
     template <typename Func>
     void PrepareDraw(bool is_indexed, bool is_indirect, Func&&,
                      bool use_generated_indices = false,
@@ -295,6 +303,7 @@ private:
     StagingBufferPool staging_pool;
     DescriptorPool descriptor_pool;
     GuestDescriptorQueue guest_descriptor_queue;
+    std::optional<GuestDescriptorQueue> unlend_capture;
     ComputePassDescriptorQueue compute_pass_descriptor_queue;
     DescriptorBufferRing descriptor_buffer_ring;
     BlitImageHelper blit_image;
@@ -326,6 +335,7 @@ private:
     u32 submit_waited_draws{64};
     u32 submit_idle_draws{128};
     bool mesh_draw{};
+    Tegra::Engines::Maxwell3D* render_engine{};
     u32 dump_instance_count{};
     const Tegra::Engines::Maxwell3D::DrawManager::IndirectParams* dump_indirect{};
     u32 last_color_output_mask{};
@@ -466,7 +476,9 @@ private:
     };
     GraphicsPipeline* TakeReusableDraw(bool is_indexed, bool is_indirect, bool generated);
     void NoteResolvedDraw(GraphicsPipeline* pipeline, bool is_indexed, bool is_indirect,
-                          bool generated);
+                          bool generated, Tegra::Engines::Maxwell3D* engine = nullptr,
+                          std::optional<u64> serial = std::nullopt,
+                          std::optional<u64> map_serial = std::nullopt);
     void ReportFastDraws();
     ReusableDraw reusable_draw;
     std::array<std::array<VideoCommon::Nx2FastDraw::DeviceSpans,

@@ -258,6 +258,44 @@ public:
         bool is_rescaling{};
     };
 
+    struct UnlendHandleWord {
+        const u8* ptr{};
+        GPUVAddr address{};
+        u32 value{};
+        u16 view_index{};
+        u16 sampler_index{};
+    };
+
+    struct BackHalf {
+        BackHalf() {}
+
+        u64 stamp{};
+        size_t channel_id{};
+        u32 ensure_vertex_mask{};
+        bool handles_ready{true};
+        u64 handle_shim{};
+        std::array<u16, NUM_STAGES> stage_entries{};
+        boost::container::small_vector<u32, 64> handles;
+        boost::container::small_vector<DescriptorUpdateEntry, 24> entries;
+        boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> stream_uniforms;
+        std::vector<UnlendHandleWord> handle_words;
+        std::array<std::vector<u32>, NUM_STAGES> handle_program_values;
+        std::array<std::vector<u16>, NUM_STAGES> handle_program_views;
+        std::array<std::vector<u16>, NUM_STAGES> handle_program_samplers;
+        u64 inline_ring_end{};
+        VideoCommon::CommandArena commands;
+    };
+
+    [[nodiscard]] bool CanUnlend() const noexcept {
+        return IsBuilt() && !IsRejected() && !IsMeshPipeline() && !mesh_emulation &&
+               !unlend_texel_buffers &&
+               depth_feedback == VideoCommon::DepthFeedback::None;
+    }
+
+    void ConfigureBack(bool is_indexed, bool delta, BackHalf& half, GuestDescriptorQueue& capture);
+    bool ConfigureRender(BackHalf& half, Tegra::Engines::Maxwell3D& view, bool is_indexed,
+                         bool delta, bool capture_delta);
+
     bool Configure(bool is_indexed, bool use_generated_indices,
                    std::optional<PreparedBinding>* deferred = nullptr) {
         return !IsRejected() &&
@@ -417,7 +455,8 @@ private:
 
     bool ConfigureDraw(const RescalingPushConstant& rescaling,
                        const RenderAreaPushConstant& render_are, bool is_indexed,
-                       std::optional<PreparedBinding>* deferred);
+                       std::optional<PreparedBinding>* deferred,
+                       Tegra::Engines::Maxwell3D* engine_override = nullptr);
 
     void RecordBinding(const PreparedBinding& binding,
                        const DescriptorUpdateEntry* descriptor_data);
@@ -486,6 +525,7 @@ private:
     u32 color_output_mask{};
     bool writes_storage{};
     bool writes_images{};
+    bool unlend_texel_buffers{};
 
     DeltaBlocker delta_blocker{};
     bool delta_views_valid{};

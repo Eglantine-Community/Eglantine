@@ -174,6 +174,12 @@ public:
         return vertex_repack_mask != 0;
     }
 
+    GuestDescriptorQueue* SwapDescriptorQueue(GuestDescriptorQueue* queue) noexcept {
+        GuestDescriptorQueue* const old = guest_descriptor_queue;
+        guest_descriptor_queue = queue;
+        return old;
+    }
+
     bool IsFree(u64 tick);
 
     void Wait(u64 tick);
@@ -285,8 +291,8 @@ public:
         if (!host_importer.Get(host_ptr, size, ref, chunk)) {
             return false;
         }
-        guest_descriptor_queue.AddBuffer(ref.buffer, ref.address, ref.offset, size);
-        guest_descriptor_queue.TraceMappedBuffer({host_ptr, size});
+        guest_descriptor_queue->AddBuffer(ref.buffer, ref.address, ref.offset, size);
+        guest_descriptor_queue->TraceMappedBuffer({host_ptr, size});
         return true;
     }
 
@@ -298,8 +304,8 @@ public:
         if (ref.stream_epoch0 != 0) [[likely]] {
             UploadPool().TouchStreamRange(ref.offset, ref.alloc_size);
         }
-        guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address, ref.offset, size);
-        if (ref.mapped) guest_descriptor_queue.TraceMappedBuffer({ref.mapped, size});
+        guest_descriptor_queue->AddBuffer(ref.buffer, ref.device_address, ref.offset, size);
+        if (ref.mapped) guest_descriptor_queue->TraceMappedBuffer({ref.mapped, size});
     }
 
     [[nodiscard]] bool IsStreamUniformAlive(const StreamUniformRef& ref) const noexcept {
@@ -315,7 +321,7 @@ public:
     }
 
     [[nodiscard]] u16 ReserveDeferredUniformEntry() noexcept {
-        return guest_descriptor_queue.ReserveDeferredEntry();
+        return guest_descriptor_queue->ReserveDeferredEntry();
     }
 
     void TickFrameRender();
@@ -430,7 +436,7 @@ public:
         if (format == VideoCore::Surface::PixelFormat::Invalid) {
             format = VideoCore::Surface::PixelFormat::R8_UNORM;
         }
-        guest_descriptor_queue.AddTexelBuffer(buffer.View(offset, size, format),
+        guest_descriptor_queue->AddTexelBuffer(buffer.View(offset, size, format),
                                               buffer.DeviceAddress(), offset, size,
                                               TexelBufferFormat(format));
     }
@@ -449,9 +455,9 @@ private:
     void BindBuffer(const Buffer& buffer, u32 offset, u32 size) {
         const VkBuffer handle = buffer.Handle();
         if (handle == VK_NULL_HANDLE) {
-            guest_descriptor_queue.AddBuffer(handle, 0, 0, VK_WHOLE_SIZE);
+            guest_descriptor_queue->AddBuffer(handle, 0, 0, VK_WHOLE_SIZE);
         } else {
-            guest_descriptor_queue.AddBuffer(handle, buffer.DeviceAddress(), offset, size);
+            guest_descriptor_queue->AddBuffer(handle, buffer.DeviceAddress(), offset, size);
         }
     }
 
@@ -473,7 +479,7 @@ private:
     const MasterSemaphore& master_semaphore;
     StagingBufferPool& staging_pool;
     HostImporter host_importer;
-    GuestDescriptorQueue& guest_descriptor_queue;
+    GuestDescriptorQueue* guest_descriptor_queue;
     BufferArena arena;
     std::unique_ptr<StagingBufferPool> upload_pool;
     std::unique_ptr<StagingBufferPool> render_uniform_pool;

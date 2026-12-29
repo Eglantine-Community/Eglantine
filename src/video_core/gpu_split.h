@@ -171,7 +171,10 @@ public:
                render_follower.has_value();
     }
     [[nodiscard]] static bool UnlendEnabled() {
-        return instance.render_unlend_clear;
+        return instance.render_unlend || instance.render_unlend_clear;
+    }
+    [[nodiscard]] static bool Unlends() {
+        return on_back_thread && instance.render_unlend;
     }
     [[nodiscard]] static bool UnlendsClear() {
         return on_back_thread && instance.render_unlend_clear;
@@ -737,6 +740,7 @@ private:
     bool render_follower_supported{};
     bool render_terminal_draw{};
     bool render_terminal_clear{};
+    bool render_unlend{};
     bool render_unlend_clear{};
     std::optional<Nx2RenderFollower> render_follower;
     std::jthread render_thread;
