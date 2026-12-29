@@ -1464,7 +1464,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         .levels = d.levels,
         .samples = d.samples,
         .flags_class = d.flags & (TexFlag::Sparse | TexFlag::Linear | TexFlag::LinearRenderTarget |
-                                   TexFlag::MinimalLayout),
+                                   TexFlag::MinimalLayout | TexFlag::SingleGobLayout),
         .stride = d.stride,
         .pkg_block_h = d.pkg_block_h,
         .bytes_per_block = layout.bytes_per_block,
