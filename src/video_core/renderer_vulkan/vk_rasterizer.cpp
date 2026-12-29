@@ -2585,6 +2585,13 @@ bool RasterizerVulkan::TryUnlendClear(u32 layer_count) {
         .view = maxwell3d->render_view_writes->Pack(*maxwell3d, true),
         .layer_count = layer_count,
     };
+    static const VideoCommon::Nx2RenderView::Flags taken = [] {
+        VideoCommon::Nx2RenderView::Flags flags = VideoCommon::Nx2RenderView::Forwarded();
+        flags.reset(VideoCommon::Dirty::Shaders);
+        flags.reset(VideoCommon::Dirty::VertexBuffers);
+        return flags;
+    }();
+    maxwell3d->dirty.flags &= ~taken;
     split.NoteUnlentClear();
     split.PostRender(std::move(clear));
     if (gpu.HasSyncRequests()) {
