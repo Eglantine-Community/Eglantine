@@ -13,7 +13,7 @@ if (YUZU_USE_BUNDLED_QT AND LINUX)
     set(CMAKE_BUILD_RPATH "${CMAKE_BINARY_DIR}/bin/lib/")
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Qml Quick QuickWidgets QuickControls2)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Qml Quick QuickWidgets QuickControls2)
 
 add_executable(yuzu
     Info.plist
