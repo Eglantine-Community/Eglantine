@@ -382,8 +382,12 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                tex->storage->type == VK_IMAGE_TYPE_2D &&
                tex->storage->samples == VK_SAMPLE_COUNT_1_BIT;
     };
+    const bool ndsr_shape = VideoCore::Upscaler::IsNdsrDispatchShape(
+        control->thread_group, control->compute.texture_count, control->compute.image_count,
+        PushConstants(true).size());
     if (movie_network_skip > 0) {
-        if (!movie_network_input) {
+        if (!movie_network_input || (movie_network_other > 0 && ndsr_shape)) {
+            movie_network_input.reset();
             movie_network_skip = 0;
         } else {
             std::shared_ptr<Texture> output;
@@ -430,8 +434,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                     return;
                 }
             } else if (!uses_tensor) {
-                movie_network_input.reset();
-                movie_network_skip = 0;
+                if (++movie_network_other > VideoCore::Upscaler::MovieNetworkOtherDispatches) {
+                    movie_network_input.reset();
+                    movie_network_skip = 0;
+                }
             } else {
                 if (prepare_movie_network) {
                     PrepareDeferredMemory();
@@ -467,35 +473,26 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             }
             return false;
         };
-        std::shared_ptr<Texture> fallback_tex;
-        std::shared_ptr<Texture> input_tex;
-        size_t chosen_slot = 0;
-        size_t fallback_slot = 0;
+        std::vector<VideoCore::Upscaler::MovieInputCandidate> candidates(tex_limit);
+        std::vector<std::shared_ptr<Texture>> textures(tex_limit);
         for (size_t i = 0; i < tex_limit; ++i) {
             const u64 handle = bound.combined[i];
             if (handle == 0) {
                 continue;
             }
             auto tex = TextureOfId(VideoCommon::Nvn::TextureIdOf(static_cast<u32>(handle)));
-            if (!is_movie_colour(tex) || !tex->storage->image || tex->desc.width < 640 ||
-                tex->desc.height < 360) {
+            if (!tex) {
                 continue;
             }
-            if (recently_compute_written(*tex)) {
-                input_tex = std::move(tex);
-                chosen_slot = i;
-                break;
-            }
-            if (!fallback_tex) {
-                fallback_tex = std::move(tex);
-                fallback_slot = i;
-            }
+            const bool usable = is_movie_colour(tex) && tex->storage->image;
+            candidates[i] = {.width = tex->desc.width,
+                             .height = tex->desc.height,
+                             .usable = usable,
+                             .written = usable && recently_compute_written(*tex)};
+            textures[i] = std::move(tex);
         }
-        if (!input_tex && fallback_tex) {
-            input_tex = std::move(fallback_tex);
-            chosen_slot = fallback_slot;
-        }
-        if (input_tex) {
+        if (const auto chosen_slot = VideoCore::Upscaler::ChooseMovieInput(candidates)) {
+            std::shared_ptr<Texture> input_tex = std::move(textures[*chosen_slot]);
             static Common::BootCounter boot;
             static std::unordered_set<u64> logged;
             if (boot.First()) {
@@ -505,7 +502,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                 LOG_INFO(Render_Vulkan,
                          "[nvn] movie tensor network detected (hash={:016x}, slot={}, input={}x{}); "
                          "replacing chain with HLE upscale",
-                         program_hash, chosen_slot, input_tex->desc.width, input_tex->desc.height);
+                         program_hash, *chosen_slot, input_tex->desc.width, input_tex->desc.height);
             }
             if (prepare_movie_network) {
                 PrepareDeferredMemory();
@@ -514,14 +511,12 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             }
             movie_network_input = std::move(input_tex);
             movie_network_skip = 16;
+            movie_network_other = 0;
             skipped();
             return;
         }
     }
 
-    const bool ndsr_shape = VideoCore::Upscaler::IsNdsrDispatchShape(
-        control->thread_group, control->compute.texture_count, control->compute.image_count,
-        PushConstants(true).size());
     if (replacement_wanted && !ndsr_shape) {
         log_skip(program_hash, "dispatch shape", [&] {
             return fmt::format("hash={:016x} threads={}x{}x{} textures={} images={} push_bytes={}",

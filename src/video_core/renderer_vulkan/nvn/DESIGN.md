@@ -510,7 +510,11 @@ The film itself first passes a tensor network of the game that removes coding st
 frames, so the game's own programs run (`MovieNetwork`, `nvn_movie_network.h`). Their programs
 (tensor maths, 32 threads in x) are compiled before other warm-up work, when the game creates them.
 Until every program of the chain is ready, the replay skips the chain and runs FSR1; it never waits
-for a film shader. The programs compile on their own low-priority threads (2, or 1 with fewer than
+for a film shader. The film is a texture of the first program: one that a recent dispatch wrote, or
+else the first one with at least the area of 640x360, whatever its shape (the menu film of Mario Kart
+8 Deluxe is 512x608); a smaller film counts only if a dispatch wrote it (`ChooseMovieInput`). Up to
+eight dispatches without tensor maths may stand between the network and the program that writes the
+picture; they run as they are, and a draw ends the wait. The programs compile on their own low-priority threads (2, or 1 with fewer than
 8 hardware threads), so a draw's pipeline does not queue behind them. FSR1 also stays when the device has no cooperative matrices, when a resolution
 scale is active, or when the median of nine film frames takes more than 8 ms of GPU time, about half
 of a 60 fps frame.
