@@ -1002,14 +1002,28 @@ u32 TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool l
             continue;
         }
         const auto& input = entry.input;
-        const auto& cbuf = maxwell3d->state.shader_stages[input.stage].const_buffers[input.slot];
-        if (!cbuf.enabled || cbuf.address != input.buffer_address) {
-            Nx2Profile::Add(Nx2Profile::Counter::SampledFailCbuf, 1);
-            continue;
-        }
-        if (std::memcmp(entry.handle, &input.value, sizeof(input.value)) != 0) {
-            Nx2Profile::Add(Nx2Profile::Counter::SampledFailHandle, 1);
-            continue;
+        if (input.program != ~0U) {
+            const auto& cbufs = maxwell3d->state.shader_stages[input.stage].const_buffers;
+            const bool matches = VideoCommon::HandleProgramSnapshotMatches(
+                input.program_snapshot, *gpu_memory, [&](u32 index) -> GPUVAddr {
+                    return index < cbufs.size() && cbufs[index].enabled ? cbufs[index].address
+                                                                        : GPUVAddr{};
+                });
+            if (!matches) {
+                Nx2Profile::Add(Nx2Profile::Counter::SampledFailHandle, 1);
+                continue;
+            }
+        } else {
+            const auto& cbuf =
+                maxwell3d->state.shader_stages[input.stage].const_buffers[input.slot];
+            if (!cbuf.enabled || cbuf.address != input.buffer_address) {
+                Nx2Profile::Add(Nx2Profile::Counter::SampledFailCbuf, 1);
+                continue;
+            }
+            if (std::memcmp(entry.handle, &input.value, sizeof(input.value)) != 0) {
+                Nx2Profile::Add(Nx2Profile::Counter::SampledFailHandle, 1);
+                continue;
+            }
         }
         if (std::memcmp(entry.texture, &entry.tic, sizeof(entry.tic)) != 0) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailTic, 1);
@@ -1063,12 +1077,32 @@ void TextureCache<P>::RememberSampledBindings(SampledBindingMemo& memo, bool lin
         return offset + size <= Core::Memory::YUZU_PAGESIZE ? gpu_memory->GetPointer(addr)
                                                            : nullptr;
     };
+    const auto program_rememorable = [&](const HandleProgramSnapshot& snapshot) {
+        if (!snapshot.valid) {
+            return false;
+        }
+        for (const auto& dependency : snapshot.memory) {
+            if (dependency.pointer == nullptr) {
+                return false;
+            }
+            if (memo.syncpoint_shim && dependency.address >= memo.syncpoint_shim &&
+                dependency.address - memo.syncpoint_shim <
+                    Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32)) {
+                return false;
+            }
+        }
+        return true;
+    };
     const bool byte_offsets = Tegra::Texture::UsesHeaderByteOffsetHandles(
         gpu_memory->UsesNativeTiling());
     for (size_t i = 0; i < inputs.size(); ++i) {
         const auto& input = inputs[i];
-        if (memo.syncpoint_shim && input.address >= memo.syncpoint_shim &&
+        const bool program = input.program != ~0U;
+        if (!program && memo.syncpoint_shim && input.address >= memo.syncpoint_shim &&
             input.address - memo.syncpoint_shim < Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32)) {
+            break;
+        }
+        if (program && !program_rememorable(input.program_snapshot)) {
             break;
         }
         const auto [view_index, sampler_index] =
@@ -1087,7 +1121,7 @@ void TextureCache<P>::RememberSampledBindings(SampledBindingMemo& memo, bool lin
             break;
         }
         SampledBindingMemo::Entry entry{
-            .handle = host_of(input.address, sizeof(u32)),
+            .handle = program ? nullptr : host_of(input.address, sizeof(u32)),
             .texture = host_of(images.current_gpu_addr + tic_index * sizeof(TICEntry),
                                sizeof(TICEntry)),
             .sampler = host_of(sampler_table.current_gpu_addr + sampler_index * sizeof(TSCEntry),
@@ -1101,7 +1135,8 @@ void TextureCache<P>::RememberSampledBindings(SampledBindingMemo& memo, bool lin
             .sampler_index = sampler_index,
             .view_serial = slot_image_views[views[i].id].serial,
         };
-        if (entry.handle == nullptr || entry.texture == nullptr || entry.sampler == nullptr) {
+        if ((!program && entry.handle == nullptr) || entry.texture == nullptr ||
+            entry.sampler == nullptr) {
             break;
         }
         memo.entries.push_back(entry);
@@ -1127,18 +1162,36 @@ bool TextureCache<P>::RememberSampledBindingSlot(SampledBindingMemo& memo, bool 
     if (slot >= memo.entries.size()) {
         return false;
     }
-    if (memo.syncpoint_shim && input.address >= memo.syncpoint_shim &&
-        input.address - memo.syncpoint_shim <
-            Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32)) {
-        return false;
-    }
-    const GPUVAddr offset = input.address & Core::Memory::YUZU_PAGEMASK;
-    if (offset + sizeof(u32) > Core::Memory::YUZU_PAGESIZE) {
-        return false;
-    }
-    const u8* const handle = gpu_memory->GetPointer(input.address);
-    if (handle == nullptr) {
-        return false;
+    const bool program = input.program != ~0U;
+    const u8* handle = nullptr;
+    if (program) {
+        if (!input.program_snapshot.valid) {
+            return false;
+        }
+        for (const auto& dependency : input.program_snapshot.memory) {
+            if (dependency.pointer == nullptr) {
+                return false;
+            }
+            if (memo.syncpoint_shim && dependency.address >= memo.syncpoint_shim &&
+                dependency.address - memo.syncpoint_shim <
+                    Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32)) {
+                return false;
+            }
+        }
+    } else {
+        if (memo.syncpoint_shim && input.address >= memo.syncpoint_shim &&
+            input.address - memo.syncpoint_shim <
+                Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32)) {
+            return false;
+        }
+        const GPUVAddr offset = input.address & Core::Memory::YUZU_PAGEMASK;
+        if (offset + sizeof(u32) > Core::Memory::YUZU_PAGESIZE) {
+            return false;
+        }
+        handle = gpu_memory->GetPointer(input.address);
+        if (handle == nullptr) {
+            return false;
+        }
     }
     const auto [view_index, sampler_index] = Tegra::Texture::TexturePair(input.value, linked_sampler);
     const bool byte_offsets = Tegra::Texture::UsesHeaderByteOffsetHandles(

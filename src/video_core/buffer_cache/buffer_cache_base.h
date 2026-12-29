@@ -654,10 +654,14 @@ public:
     bool any_buffer_uploaded = false;
     std::unordered_set<DAddr> native_indirect_uniforms_this_frame;
     struct NativeUniformBankState {
+        u64 creation_id{};
+        u64 hash{};
         u64 last_draw_ticket{};
         u64 last_frame_tick{~u64{0}};
         u64 last_skipped_draw_ticket{~u64{0}};
         u32 initialized_mask{};
+        u32 hash_size{};
+        bool hash_valid{};
     };
     struct NativeUniformBankShadow : NativeUniformBankState {
         std::array<u8, 0x10000> bytes{};

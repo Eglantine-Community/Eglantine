@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include "video_core/page_filter.h"
 #include "video_core/pending_cpu_writes.h"
+#include "video_core/shader_handle_program.h"
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <vector>
@@ -88,6 +89,10 @@ struct SampledBindingInput {
     u16 sampled_slot{};
     u8 type{2};
     bool is_depth{};
+    u32 program{~0U};
+    u32 element{};
+    bool program_delta{};
+    HandleProgramSnapshot program_snapshot;
 };
 
 struct SampledBindingMemo {

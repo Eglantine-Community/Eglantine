@@ -673,14 +673,13 @@ GraphicsPipeline::GraphicsPipeline(
             }
         }
     }
-    direct_sampled_bindings = num_textures != 0 && num_textures <= 32 &&
-                              num_image_elements == num_textures &&
-                              std::ranges::all_of(stage_infos, [](const Shader::Info& info) {
-                                  return std::ranges::all_of(info.texture_descriptors,
-                                                             [](const auto& desc) {
-                                      return desc.handle_program == ~0U && !desc.has_secondary;
-                                  });
-                              });
+    sampled_bindings_eligible =
+        num_textures != 0 && num_textures <= 32 && num_image_elements == num_textures &&
+        std::ranges::all_of(stage_infos, [](const Shader::Info& info) {
+            return std::ranges::all_of(info.texture_descriptors, [](const auto& desc) {
+                return desc.handle_program != ~0U || !desc.has_secondary;
+            });
+        });
     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
     selects_viewport = std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
         return info.stores[Shader::IR::Attribute::ViewportIndex] ||
@@ -1581,7 +1580,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     }();
     const bool verify_sampled = reuse_mode == ReuseMode::Verify;
     const bool use_sampled_memo = reuse_mode != ReuseMode::Off &&
-                                  direct_sampled_bindings && gpu_memory->UsesNativeTiling();
+                                  sampled_bindings_eligible && gpu_memory->UsesNativeTiling();
     boost::container::small_vector<VideoCommon::SampledBindingInput, 32> sampled_inputs;
     boost::container::small_vector<DeltaHandleWord, 32> built_handle_words;
     bool built_handle_words_ready = true;
@@ -1629,16 +1628,35 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const bool reuse_partial = use_sampled_memo && !verify_sampled && reuse_mask != 0 &&
                                reuse_mask != full_reuse_mask;
     const bool resolve_sampled = !reuse_all;
+    const auto note_reused_sampled = [&](const VideoCommon::SampledBindingMemo::Entry& entry,
+                                         u16 index) {
+        if (entry.input.program != ~0U) {
+            if (entry.input.program_delta && entry.input.stage < NUM_STAGES) {
+                const u32 stage = entry.input.stage;
+                const u32 program = entry.input.program;
+                if (program < delta_handle_program_values[stage].size()) {
+                    delta_handle_program_values[stage][program] = entry.input.value;
+                    delta_handle_program_views[stage][program] = index;
+                    delta_handle_program_samplers[stage][program] = index;
+                }
+            }
+            return;
+        }
+        if (entry.handle == nullptr) {
+            built_handle_words_ready = false;
+            return;
+        }
+        record_handle_word(entry.input.address, entry.input.value, index, index);
+    };
     if (reuse_all) {
         for (size_t i = 0; i < sampled_bindings.entries.size(); ++i) {
             const auto& entry = sampled_bindings.entries[i];
-            if (entry.handle == nullptr) {
-                built_handle_words_ready = false;
-                break;
-            }
             const u16 index =
                 i < InvalidDeltaHandleSlot ? static_cast<u16>(i) : InvalidDeltaHandleSlot;
-            record_handle_word(entry.input.address, entry.input.value, index, index);
+            note_reused_sampled(entry, index);
+            if (!built_handle_words_ready) {
+                break;
+            }
         }
     }
     if (use_sampled_memo) {
@@ -1727,7 +1745,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             return value;
         }};
         const auto read_handle{[&](const auto& desc, u32 index, u16 view_index,
-                                   u16 sampler_index) {
+                                   u16 sampler_index, u32 memo_slot = ~0U) {
             if (desc.handle_program != ~0U) {
                 const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
                     return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
@@ -1735,17 +1753,50 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                 };
                 const bool cacheable{VideoCommon::TextureHandleCache::Enabled() &&
                                      desc.count == 1};
-                const u32 raw = cacheable
-                                    ? handle_caches[stage][desc.handle_program].Evaluate(
-                                          info, desc.handle_program, *gpu_memory, cbuf_address,
-                                          device.GetStorageBufferAlignment(), index)
-                                    : VideoCommon::EvaluateTextureHandle(
-                                          info, desc.handle_program, *gpu_memory, cbuf_address,
-                                          device.GetStorageBufferAlignment(), index);
+                const bool record_snapshot = remember_sampled && memo_slot != ~0U;
+                VideoCommon::HandleProgramSnapshot snapshot;
+                u32 raw{};
+                if (record_snapshot) {
+                    snapshot = VideoCommon::RecordHandleProgram(
+                        info, desc.handle_program, *gpu_memory, cbuf_address,
+                        device.GetStorageBufferAlignment(), index);
+                    raw = snapshot.value;
+                } else {
+                    raw = cacheable
+                              ? handle_caches[stage][desc.handle_program].Evaluate(
+                                    info, desc.handle_program, *gpu_memory, cbuf_address,
+                                    device.GetStorageBufferAlignment(), index)
+                              : VideoCommon::EvaluateTextureHandle(
+                                    info, desc.handle_program, *gpu_memory, cbuf_address,
+                                    device.GetStorageBufferAlignment(), index);
+                }
                 if (cacheable && desc.handle_program < delta_handle_program_values[stage].size()) {
                     delta_handle_program_values[stage][desc.handle_program] = raw;
                     delta_handle_program_views[stage][desc.handle_program] = view_index;
                     delta_handle_program_samplers[stage][desc.handle_program] = sampler_index;
+                }
+                if (record_snapshot) {
+                    u8 sampled_type = 2;
+                    bool sampled_depth = false;
+                    if constexpr (std::is_same_v<std::decay_t<decltype(desc)>,
+                                                 Shader::TextureDescriptor>) {
+                        sampled_type = static_cast<u8>(desc.type);
+                        sampled_depth = desc.is_depth;
+                    }
+                    sampled_inputs.push_back({
+                        .address = 0,
+                        .buffer_address = 0,
+                        .value = raw,
+                        .stage = static_cast<u8>(stage),
+                        .slot = 0,
+                        .sampled_slot = static_cast<u16>(memo_slot),
+                        .type = sampled_type,
+                        .is_depth = sampled_depth,
+                        .program = desc.handle_program,
+                        .element = index,
+                        .program_delta = cacheable,
+                        .program_snapshot = std::move(snapshot),
+                    });
                 }
                 return TexturePair(raw, via_header_index);
             }
@@ -1907,7 +1958,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             }
         }
         for (const auto& desc : info.texture_descriptors) {
-            if (desc.count > 1 && desc.handle_program != ~0U) {
+            if (!use_sampled_memo && desc.count > 1 && desc.handle_program != ~0U) {
                 const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
                     return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                                   : GPUVAddr{};
@@ -1936,12 +1987,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                     const u16 slot_index = sampled_slot < InvalidDeltaHandleSlot
                                                ? static_cast<u16>(sampled_slot)
                                                : InvalidDeltaHandleSlot;
-                    if (entry.handle == nullptr) {
-                        built_handle_words_ready = false;
-                    } else {
-                        record_handle_word(entry.input.address, entry.input.value, slot_index,
-                                           slot_index);
-                    }
+                    note_reused_sampled(entry, slot_index);
                     last_sampler_handle = ~0U;
                     ++sampled_slot;
                     continue;
@@ -1952,7 +1998,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                 const u16 sampler_index = samplers.size() < InvalidDeltaHandleSlot
                                               ? static_cast<u16>(samplers.size())
                                               : InvalidDeltaHandleSlot;
-                const auto handle{read_handle(desc, index, view_index, sampler_index)};
+                const u32 memo_slot = use_sampled_memo && remember_sampled ? sampled_slot : ~0U;
+                const auto handle{
+                    read_handle(desc, index, view_index, sampler_index, memo_slot)};
                 views.push_back({handle.first});
 
                 if (handle.second != last_sampler_handle) {
@@ -2307,6 +2355,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const VideoCommon::SamplerId* samplers_it{samplers.data()};
     const VideoCommon::ImageViewInOut* views_it{views.data()};
     boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> deferred_uniforms;
+    PendingDeferredUniforms pending_deferred;
+    SCOPE_EXIT {
+        if (pending_deferred.inline_ring_end != 0) {
+            buffer_cache.runtime.ReleaseRenderInline(pending_deferred.inline_ring_end);
+        }
+    };
     const bool capture_deferred = buffer_cache.runtime.HasRenderUniformPool() &&
                                   buffer_cache.runtime.RenderInlineBase() != nullptr;
     if (capture_deferred) {
@@ -2368,14 +2422,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     if (capture_deferred) {
         buffer_cache.SetDeferredUniformsOut(nullptr, false);
         if (!deferred_uniforms.empty()) {
-            const u64 ring_end = buffer_cache.runtime.InlineRingWritePos();
-            buffer_cache.runtime.ResolveDeferredUniforms(
-                buffer_cache.ChannelId(), deferred_uniforms,
-                std::span<DescriptorUpdateEntry>{guest_descriptor_queue.UpdateDataMutable(),
-                                                 num_descriptor_entries},
-                uses_descriptor_buffer, buffer_cache.DeviceMemory(),
-                buffer_cache.runtime.RenderInlineSpan());
-            buffer_cache.runtime.ReleaseRenderInline(ring_end);
+            pending_deferred.uniforms = std::move(deferred_uniforms);
+            pending_deferred.channel_id = buffer_cache.ChannelId();
+            pending_deferred.inline_ring_end = buffer_cache.runtime.InlineRingWritePos();
         }
     }
     if (!BindSeparateSet(separate_refs)) {
@@ -2430,7 +2479,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         return false;
     }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
-    return ConfigureDraw(rescaling, render_area, is_indexed, deferred);
+    return ConfigureDraw(rescaling, render_area, is_indexed, deferred, nullptr, &pending_deferred);
 }
 
 bool GraphicsPipeline::BindSeparateSet(const SeparateArrayRefs& refs) {
@@ -2782,6 +2831,12 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed,
     const VideoCommon::SamplerId* samplers_it{delta_samplers.data()};
     const VideoCommon::ImageViewInOut* views_it{delta_draw_views.data()};
     boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> deferred_uniforms;
+    PendingDeferredUniforms pending_deferred;
+    SCOPE_EXIT {
+        if (pending_deferred.inline_ring_end != 0) {
+            buffer_cache.runtime.ReleaseRenderInline(pending_deferred.inline_ring_end);
+        }
+    };
     const bool capture_deferred = buffer_cache.runtime.HasRenderUniformPool() &&
                                   buffer_cache.runtime.RenderInlineBase() != nullptr;
     if (capture_deferred) {
@@ -2813,14 +2868,9 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed,
     if (capture_deferred) {
         buffer_cache.SetDeferredUniformsOut(nullptr, false);
         if (!deferred_uniforms.empty()) {
-            const u64 ring_end = buffer_cache.runtime.InlineRingWritePos();
-            buffer_cache.runtime.ResolveDeferredUniforms(
-                buffer_cache.ChannelId(), deferred_uniforms,
-                std::span<DescriptorUpdateEntry>{guest_descriptor_queue.UpdateDataMutable(),
-                                                 num_descriptor_entries},
-                uses_descriptor_buffer, buffer_cache.DeviceMemory(),
-                buffer_cache.runtime.RenderInlineSpan());
-            buffer_cache.runtime.ReleaseRenderInline(ring_end);
+            pending_deferred.uniforms = std::move(deferred_uniforms);
+            pending_deferred.channel_id = buffer_cache.ChannelId();
+            pending_deferred.inline_ring_end = buffer_cache.runtime.InlineRingWritePos();
         }
     }
     if (buffer_cache.any_buffer_uploaded) {
@@ -2844,7 +2894,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed,
         return false;
     }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
-    return ConfigureDraw(rescaling, render_area, is_indexed, deferred);
+    return ConfigureDraw(rescaling, render_area, is_indexed, deferred, nullptr, &pending_deferred);
 }
 
 
@@ -2856,46 +2906,11 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                      const RenderAreaPushConstant& render_area,
                                      bool is_indexed,
                                      std::optional<PreparedBinding>* deferred,
-                                     Tegra::Engines::Maxwell3D* engine_override) {
+                                     Tegra::Engines::Maxwell3D* engine_override,
+                                     PendingDeferredUniforms* pending_deferred) {
     static constexpr bool reuse_descriptors = true;
     static constexpr bool reuse_draw_state = true;
     const void* const descriptor_data{guest_descriptor_queue.UpdateData()};
-
-    VkDeviceSize descriptor_buffer_offset{};
-    u32 descriptor_buffer_chunk{};
-    if (descriptor_set_layout && uses_descriptor_buffer) {
-        const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
-        const bool reuse_allocation =
-            reuse_descriptors &&
-            last_descriptor_buffer_generation == descriptor_buffer_ring.CurrentGeneration() &&
-            last_descriptor_payload.size() == num_descriptor_entries &&
-            std::memcmp(last_descriptor_payload.data(), entries,
-                        num_descriptor_entries * sizeof(DescriptorUpdateEntry)) == 0;
-        if (reuse_allocation) {
-            descriptor_buffer_offset = last_descriptor_buffer_offset;
-            descriptor_buffer_chunk = last_descriptor_buffer_chunk;
-            descriptor_buffer_ring.TouchFrame(scheduler);
-        } else {
-            const DescriptorBufferRing::Allocation alloc{
-                descriptor_buffer_ring.Allocate(scheduler, descriptor_buffer_layout.size)};
-            if (!alloc.host) {
-                LOG_DEBUG(Render_Vulkan, "Failed to reserve descriptor memory, skipping draw");
-                return false;
-            }
-            const bool can_diff = last_descriptor_buffer_generation == alloc.generation &&
-                                  last_descriptor_payload.size() == num_descriptor_entries;
-            if (last_descriptor_payload.size() != num_descriptor_entries) {
-                last_descriptor_payload.resize(num_descriptor_entries);
-            }
-            WriteDescriptorBuffer(device, descriptor_buffer_layout, entries, alloc.host,
-                                  last_descriptor_payload, last_descriptor_bytes, can_diff);
-            descriptor_buffer_offset = alloc.offset;
-            descriptor_buffer_chunk = alloc.chunk;
-            last_descriptor_buffer_offset = alloc.offset;
-            last_descriptor_buffer_chunk = alloc.chunk;
-            last_descriptor_buffer_generation = alloc.generation;
-        }
-    }
 
     const Framebuffer* const framebuffer = DrawFramebuffer();
     std::shared_ptr<VkDescriptorSet> mesh_set_slot;
@@ -3207,6 +3222,74 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     const bool is_rescaling{texture_cache.IsRescaling()};
     const bool update_rescaling{scheduler.UpdateRescaling(is_rescaling)};
     const bool bind_pipeline{scheduler.UpdateGraphicsPipeline(this)};
+    const bool can_defer =
+        deferred != nullptr && IsBuilt() && !IsRejected() && !IsMeshPipeline() &&
+        !mesh_emulation && !writes_storage && scheduler.RenderPassSerial() == render_pass &&
+        already_bound && !bind_pipeline &&
+        (!descriptor_set_layout || num_descriptor_entries != 0);
+    const bool defer_uniforms =
+        can_defer && pending_deferred != nullptr && !pending_deferred->uniforms.empty();
+    if (pending_deferred != nullptr && !pending_deferred->uniforms.empty() && !defer_uniforms) {
+        buffer_cache.runtime.ResolveDeferredUniforms(
+            pending_deferred->channel_id, pending_deferred->uniforms,
+            std::span<DescriptorUpdateEntry>{guest_descriptor_queue.UpdateDataMutable(),
+                                             num_descriptor_entries},
+            uses_descriptor_buffer, buffer_cache.DeviceMemory(),
+            buffer_cache.runtime.RenderInlineSpan());
+        buffer_cache.runtime.ReleaseRenderInline(
+            std::exchange(pending_deferred->inline_ring_end, u64{0}));
+    }
+    VkDeviceSize descriptor_buffer_offset{};
+    u32 descriptor_buffer_chunk{};
+    u8* deferred_descriptor_buffer_host{};
+    if (descriptor_set_layout && uses_descriptor_buffer) {
+        if (defer_uniforms) {
+            const DescriptorBufferRing::Allocation alloc{
+                descriptor_buffer_ring.Allocate(scheduler, descriptor_buffer_layout.size)};
+            if (!alloc.host) {
+                LOG_DEBUG(Render_Vulkan, "Failed to reserve descriptor memory, skipping draw");
+                return false;
+            }
+            descriptor_buffer_offset = alloc.offset;
+            descriptor_buffer_chunk = alloc.chunk;
+            deferred_descriptor_buffer_host = alloc.host;
+            last_descriptor_payload.clear();
+            last_descriptor_buffer_generation = ~u64{0};
+        } else {
+            const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
+            const bool reuse_allocation =
+                reuse_descriptors &&
+                last_descriptor_buffer_generation == descriptor_buffer_ring.CurrentGeneration() &&
+                last_descriptor_payload.size() == num_descriptor_entries &&
+                std::memcmp(last_descriptor_payload.data(), entries,
+                            num_descriptor_entries * sizeof(DescriptorUpdateEntry)) == 0;
+            if (reuse_allocation) {
+                descriptor_buffer_offset = last_descriptor_buffer_offset;
+                descriptor_buffer_chunk = last_descriptor_buffer_chunk;
+                descriptor_buffer_ring.TouchFrame(scheduler);
+            } else {
+                const DescriptorBufferRing::Allocation alloc{
+                    descriptor_buffer_ring.Allocate(scheduler, descriptor_buffer_layout.size)};
+                if (!alloc.host) {
+                    LOG_DEBUG(Render_Vulkan,
+                              "Failed to reserve descriptor memory, skipping draw");
+                    return false;
+                }
+                const bool can_diff = last_descriptor_buffer_generation == alloc.generation &&
+                                      last_descriptor_payload.size() == num_descriptor_entries;
+                if (last_descriptor_payload.size() != num_descriptor_entries) {
+                    last_descriptor_payload.resize(num_descriptor_entries);
+                }
+                WriteDescriptorBuffer(device, descriptor_buffer_layout, entries, alloc.host,
+                                      last_descriptor_payload, last_descriptor_bytes, can_diff);
+                descriptor_buffer_offset = alloc.offset;
+                descriptor_buffer_chunk = alloc.chunk;
+                last_descriptor_buffer_offset = alloc.offset;
+                last_descriptor_buffer_chunk = alloc.chunk;
+                last_descriptor_buffer_generation = alloc.generation;
+            }
+        }
+    }
     const bool bind_descriptor_buffer{
         descriptor_set_layout && uses_descriptor_buffer &&
         scheduler.UpdateDescriptorBufferChunk(descriptor_buffer_chunk)};
@@ -3227,26 +3310,31 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     bool update_descriptors = true;
     if (descriptor_set_layout && !uses_descriptor_buffer &&
         (!uses_push_descriptor || (reuse_draw_state && !mesh_emulation))) {
-        const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
-        update_descriptors =
-            !reuse_descriptors || bind_pipeline ||
-            (reuse_draw_state && !same_draw_state) ||
-            last_descriptor_payload.size() != num_descriptor_entries ||
-            std::memcmp(last_descriptor_payload.data(), entries,
-                        num_descriptor_entries * sizeof(DescriptorUpdateEntry)) != 0;
-        if (update_descriptors) {
-            static constexpr bool copy_payload = true;
-            if (copy_payload) {
-                static_assert(std::is_trivially_copyable_v<DescriptorUpdateEntry>);
-                if (last_descriptor_payload.size() != num_descriptor_entries) {
-                    last_descriptor_payload.resize(num_descriptor_entries);
+        if (defer_uniforms) {
+            update_descriptors = true;
+            last_descriptor_payload.clear();
+        } else {
+            const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
+            update_descriptors =
+                !reuse_descriptors || bind_pipeline ||
+                (reuse_draw_state && !same_draw_state) ||
+                last_descriptor_payload.size() != num_descriptor_entries ||
+                std::memcmp(last_descriptor_payload.data(), entries,
+                            num_descriptor_entries * sizeof(DescriptorUpdateEntry)) != 0;
+            if (update_descriptors) {
+                static constexpr bool copy_payload = true;
+                if (copy_payload) {
+                    static_assert(std::is_trivially_copyable_v<DescriptorUpdateEntry>);
+                    if (last_descriptor_payload.size() != num_descriptor_entries) {
+                        last_descriptor_payload.resize(num_descriptor_entries);
+                    }
+                    if (num_descriptor_entries != 0) {
+                        std::memcpy(last_descriptor_payload.data(), entries,
+                                    num_descriptor_entries * sizeof(DescriptorUpdateEntry));
+                    }
+                } else {
+                    last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
                 }
-                if (num_descriptor_entries != 0) {
-                    std::memcpy(last_descriptor_payload.data(), entries,
-                                num_descriptor_entries * sizeof(DescriptorUpdateEntry));
-                }
-            } else {
-                last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
             }
         }
     }
@@ -3313,15 +3401,21 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         .push_rectangles = push_rectangles,
         .is_rescaling = is_rescaling,
     };
-    const bool can_defer =
-        deferred != nullptr && IsBuilt() && !IsRejected() && !IsMeshPipeline() &&
-        !mesh_emulation && !writes_storage && scheduler.RenderPassSerial() == render_pass &&
-        already_bound && !bind_pipeline &&
-        (!descriptor_set_layout || num_descriptor_entries != 0);
     if (can_defer) {
-        if (descriptor_set_layout && !uses_descriptor_buffer && num_descriptor_entries != 0) {
+        if (defer_uniforms) {
             const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
-            binding.descriptors = std::make_shared<const std::vector<DescriptorUpdateEntry>>(
+            binding.descriptors = std::make_shared<std::vector<DescriptorUpdateEntry>>(
+                entries, entries + num_descriptor_entries);
+            binding.deferred_uniforms = std::move(pending_deferred->uniforms);
+            binding.deferred_channel_id = pending_deferred->channel_id;
+            binding.deferred_inline_ring_end =
+                std::exchange(pending_deferred->inline_ring_end, u64{0});
+            binding.deferred_descriptor_buffer = uses_descriptor_buffer;
+            binding.deferred_descriptor_buffer_host = deferred_descriptor_buffer_host;
+        } else if (descriptor_set_layout && !uses_descriptor_buffer &&
+                   num_descriptor_entries != 0) {
+            const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
+            binding.descriptors = std::make_shared<std::vector<DescriptorUpdateEntry>>(
                 entries, entries + num_descriptor_entries);
         }
         *deferred = std::move(binding);
@@ -3335,7 +3429,27 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     return true;
 }
 
-void GraphicsPipeline::RecordPreparedBinding(const PreparedBinding& binding) {
+void GraphicsPipeline::RecordPreparedBinding(PreparedBinding& binding) {
+    if (!binding.deferred_uniforms.empty()) {
+        if (binding.descriptors) {
+            buffer_cache.runtime.ResolveDeferredUniforms(
+                binding.deferred_channel_id, binding.deferred_uniforms,
+                std::span<DescriptorUpdateEntry>{binding.descriptors->data(),
+                                                 binding.descriptors->size()},
+                uses_descriptor_buffer, buffer_cache.DeviceMemory(),
+                buffer_cache.runtime.RenderInlineSpan());
+            if (binding.deferred_descriptor_buffer &&
+                binding.deferred_descriptor_buffer_host != nullptr) {
+                WriteDescriptorBuffer(device, descriptor_buffer_layout,
+                                      binding.descriptors->data(),
+                                      binding.deferred_descriptor_buffer_host);
+            }
+        }
+        if (binding.deferred_inline_ring_end != 0) {
+            buffer_cache.runtime.ReleaseRenderInline(binding.deferred_inline_ring_end);
+            binding.deferred_inline_ring_end = 0;
+        }
+    }
     RecordBinding(binding, binding.descriptors ? binding.descriptors->data() : nullptr);
 }
 

@@ -1966,6 +1966,14 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                 shadow = legacy;
                 shadow_bytes = legacy->bytes;
             }
+            const u64 buffer_creation_id = buffer.getCreationId();
+            if (shadow->creation_id != buffer_creation_id) {
+                shadow->creation_id = buffer_creation_id;
+                shadow->initialized_mask = 0;
+                shadow->hash_valid = false;
+                shadow->last_frame_tick = ~u64{0};
+                shadow->last_draw_ticket = 0;
+            }
             const bool seen_this_frame = shadow->last_frame_tick == frame_tick;
             if (skip_this_frame && seen_this_frame) {
                 if (Nx2Profile::Enabled() &&
@@ -1986,6 +1994,9 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                     const u8* const base_ptr = device_memory.GetSpan(device_addr, check_size);
                     const bool contiguous = base_ptr != nullptr;
                     bool equal = false;
+                    bool hash_hit = false;
+                    bool has_hash = false;
+                    u64 chunk_hash = 0;
                     if (contiguous) {
                         const u64 first_offset = device_addr & Core::DEVICE_PAGEMASK;
                         const u32 page_count = static_cast<u32>(Common::DivCeil(
@@ -2009,8 +2020,28 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                                           device_addr, check_size);
                             }
                         }
+                        if (!equal && initialized && !Nx2Perf::Verify() &&
+                            shadow->hash_valid && shadow->hash_size == check_size) {
+                            chunk_hash = BufferHashBytes(base_ptr, check_size);
+                            has_hash = true;
+                            hash_hit = chunk_hash == shadow->hash;
+                        }
                     }
-                    if (!equal) {
+                    if (!equal && !hash_hit) {
+                        shadow->hash_valid = false;
+                        bool marked_host = false;
+                        bool mark_active = false;
+                        DAddr mark_begin = 0;
+                        DAddr mark_end = 0;
+                        const auto flush_mark = [&] {
+                            if (!mark_active) {
+                                return;
+                            }
+                            memory_tracker.MarkRegionAsHostModified(
+                                mark_begin, mark_end - mark_begin);
+                            mark_active = false;
+                            marked_host = true;
+                        };
                         u32 offset_in_bank = 0;
                         u32 page_idx = 0;
                         while (offset_in_bank < check_size) {
@@ -2022,6 +2053,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                                                       ? (base_ptr + offset_in_bank)
                                                       : device_memory.template GetPointer<u8>(cur_addr);
                             if (ptr == nullptr) {
+                                flush_mark();
                                 break;
                             }
                             const u32 page_bit = 1U << (page_idx & 31);
@@ -2056,12 +2088,37 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                                 std::memcpy(shadow_dst, ptr, chunk_size);
                                 shadow->initialized_mask |= page_bit;
                                 if (!already_cpu_modified) {
-                                    memory_tracker.MarkRegionAsHostModified(cur_addr, chunk_size);
-                                    last_synced_count = 0;
+                                    if (mark_active && mark_end == cur_addr) {
+                                        mark_end += chunk_size;
+                                    } else {
+                                        flush_mark();
+                                        mark_begin = cur_addr;
+                                        mark_end = cur_addr + chunk_size;
+                                        mark_active = true;
+                                    }
                                 }
                             }
                             offset_in_bank += chunk_size;
                             ++page_idx;
+                        }
+                        flush_mark();
+                        if (marked_host) {
+                            last_synced_count = 0;
+                        }
+                    }
+                    if (contiguous && !equal && !Nx2Perf::Verify()) {
+                        const u64 first_offset = device_addr & Core::DEVICE_PAGEMASK;
+                        const u32 page_count = static_cast<u32>(Common::DivCeil(
+                            first_offset + check_size, Core::DEVICE_PAGESIZE));
+                        const u32 all_pages = page_count >= 32 ? ~u32{0}
+                                                               : (u32{1} << page_count) - 1;
+                        if ((shadow->initialized_mask & all_pages) == all_pages) {
+                            if (!has_hash) {
+                                chunk_hash = BufferHashBytes(base_ptr, check_size);
+                            }
+                            shadow->hash = chunk_hash;
+                            shadow->hash_size = check_size;
+                            shadow->hash_valid = true;
                         }
                     }
                 }

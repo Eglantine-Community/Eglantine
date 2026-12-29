@@ -236,16 +236,26 @@ public:
 
     void AddTransition(GraphicsPipeline* transition);
 
+    struct PendingDeferredUniforms {
+        boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> uniforms;
+        size_t channel_id{};
+        u64 inline_ring_end{};
+    };
+
     struct PreparedBinding {
         std::array<u32, Shader::Backend::SPIRV::NUM_TEXTURE_AND_IMAGE_SCALING_WORDS> rescaling{};
         std::array<u32, Shader::Backend::SPIRV::NUM_TEXTURE_SCALING_WORDS> rectangles{};
         RenderAreaPushConstant render_area{};
-        std::shared_ptr<const std::vector<DescriptorUpdateEntry>> descriptors{};
+        std::shared_ptr<std::vector<DescriptorUpdateEntry>> descriptors{};
+        boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> deferred_uniforms;
         std::shared_ptr<VkDescriptorSet> mesh_set_slot{};
         VkDescriptorSet bindless_set{};
         std::shared_ptr<SeparateArraySet> separate_set{};
         VkDeviceSize descriptor_buffer_offset{};
         u32 descriptor_buffer_chunk{};
+        size_t deferred_channel_id{};
+        u64 deferred_inline_ring_end{};
+        u8* deferred_descriptor_buffer_host{};
         f32 down_factor{};
         bool bind_pipeline{};
         bool update_rescaling{};
@@ -255,6 +265,7 @@ public:
         bool push_rescaling{};
         bool push_render_area{};
         bool push_rectangles{};
+        bool deferred_descriptor_buffer{};
         bool is_rescaling{};
     };
 
@@ -302,7 +313,7 @@ public:
                configure_func(this, is_indexed, use_generated_indices, deferred);
     }
 
-    void RecordPreparedBinding(const PreparedBinding& binding);
+    void RecordPreparedBinding(PreparedBinding& binding);
 
     [[nodiscard]] GraphicsPipeline* Next(const GraphicsPipelineCacheKey& current_key) noexcept;
 
@@ -456,7 +467,8 @@ private:
     bool ConfigureDraw(const RescalingPushConstant& rescaling,
                        const RenderAreaPushConstant& render_are, bool is_indexed,
                        std::optional<PreparedBinding>* deferred,
-                       Tegra::Engines::Maxwell3D* engine_override = nullptr);
+                       Tegra::Engines::Maxwell3D* engine_override = nullptr,
+                       PendingDeferredUniforms* pending_deferred = nullptr);
 
     void RecordBinding(const PreparedBinding& binding,
                        const DescriptorUpdateEntry* descriptor_data);
@@ -509,7 +521,7 @@ private:
     VideoCommon::DepthFeedback depth_feedback{};
     std::array<std::vector<VideoCommon::TextureHandleCache>, NUM_STAGES> handle_caches;
     VideoCommon::SampledBindingMemo sampled_bindings;
-    bool direct_sampled_bindings{};
+    bool sampled_bindings_eligible{};
     u8 sampled_binding_misses{};
     std::array<u32, 5> enabled_uniform_buffer_masks{};
     VideoCommon::UniformBufferSizes uniform_buffer_sizes{};
