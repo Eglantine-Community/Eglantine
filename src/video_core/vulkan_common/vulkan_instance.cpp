@@ -184,4 +184,22 @@ VkResult TryCreateInstance(const Common::DynamicLibrary& library, vk::InstanceDi
     return VK_SUCCESS;
 }
 
+VkResult TryGetFirstPhysicalDevice(const Common::DynamicLibrary& library, vk::InstanceDispatch& dld,
+                                   vk::Instance& instance, vk::PhysicalDevice& physical_device) {
+    if (const VkResult result = TryCreateInstance(library, dld, VK_API_VERSION_1_1, instance);
+        result != VK_SUCCESS) {
+        return result;
+    }
+    std::vector<VkPhysicalDevice> devices;
+    if (const VkResult result = instance.EnumeratePhysicalDevices(devices);
+        result != VK_SUCCESS) {
+        return result;
+    }
+    if (devices.empty()) {
+        return VK_ERROR_INCOMPATIBLE_DRIVER;
+    }
+    physical_device = vk::PhysicalDevice{devices.front(), dld};
+    return VK_SUCCESS;
+}
+
 }

@@ -194,6 +194,7 @@ object NativeLibrary {
     external fun isTurboMode(): Boolean
     external fun isSlowMode(): Boolean
 
+    external fun isVulkanAvailable(): Boolean
     external fun getVulkanDriverVersion(): String
     external fun getVulkanApiVersion(): String
     external fun getGpuModel(): String

@@ -86,6 +86,10 @@ Check [Platform Caveats](../Caveats.mdx). If the issue persists on a supported b
 </TabItem>
 </Tabs>
 
+## Vulkan is not available on Android
+
+If Android's Vulkan loader or driver cannot be used, the app stays open and **System Information** says that Vulkan is not available on this device. The log has a `Vulkan is not available` line with the Vulkan result. Games cannot run without Vulkan. Install the latest system update for the device; if the message stays, include that log line in the report.
+
 ## Flicker or missing effects
 
 Record what flickers or disappears (for example, shadows, geometry, or the whole scene), and whether it changes with a game restart. Avoid stacking workarounds: compare one change at a time.
