@@ -58,6 +58,10 @@ public:
     void Initialize();
     void Shutdown();
 
+    [[nodiscard]] bool HasHostThreads() const {
+        return core_data.front().host_thread.joinable();
+    }
+
     std::function<void()> GetGuestActivateFunc(Kernel::KernelCore& kernel) {
         return [this, &kernel] { GuestActivate(kernel); };
     }
