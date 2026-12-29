@@ -66,7 +66,8 @@ If you get crashes or rendering problems after an update or renderer change, cle
 
 On glibc systems with up to 16 GiB of physical RAM, NVN asks the allocator
 to return unused heap pages to the OS about every ten seconds. The check
-runs on the NVN status thread.
+runs on the NVN status thread. The Vulkan driver cache writer also keeps
+the header and payload in a single buffer to reduce peak memory during saves.
 
 ## Resolution, upscaling, and frame generation
 
