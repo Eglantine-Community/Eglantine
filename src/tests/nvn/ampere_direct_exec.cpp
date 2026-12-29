@@ -520,6 +520,35 @@ TEST_CASE("Direct Ampere GPU execution: logic, bitfield, shifts, predicates, P2R
     }
 }
 
+TEST_CASE("Direct Ampere GPU execution: SHF shifts a constant buffer value by a register",
+          "[nvn][ampere_direct_exec][shf]") {
+    auto rig = CustomComputeRig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    constexpr std::array<Inst, 8> shader{{
+        {{0x00007919U, 0x00000000U, 0x00002100U, 0x000fc000U}},
+        {{0xff027619U, 0x00400700U, 0x00010600U, 0x000fc000U}},
+        {{0xff057619U, 0x00400700U, 0x00010e00U, 0x000fc000U}},
+        {{0x00037819U, 0x00000002U, 0x000006ffU, 0x000fc000U}},
+        {{0x00047ab9U, 0x0000c400U, 0x00000a00U, 0x000fc000U}},
+        {{0x03007986U, 0x00000002U, 0x08000904U, 0x000fc000U}},
+        {{0x03007986U, 0x00010005U, 0x08000904U, 0x000fc000U}},
+        {{0x0000794dU, 0x00000000U, 0x03800000U, 0x000fc000U}},
+    }};
+    constexpr u32 threads = 64;
+    constexpr u32 value = 0x89abcdefU;
+    const std::array<u32, 8> constants{1U, 2U, 3U, 4U, 5U, 6U, 7U, value};
+    std::array<u32, 2 * threads> output{};
+    constexpr u8 push_constant_words = (0x310 - 0x20) / 4;
+    REQUIRE(rig->Run(shader, constants, threads, 1, {}, output, 32, 0, 0, push_constant_words));
+    for (u32 shift = 0; shift < threads; ++shift) {
+        CAPTURE(shift);
+        CHECK(output[shift] == (shift < 32 ? value << shift : 0U));
+        CHECK(output[threads + shift] == value << (shift & 31U));
+    }
+}
+
 TEST_CASE("Direct Ampere GPU execution: PRMT selects every byte with any selector",
           "[nvn][ampere_direct_exec][prmt]") {
     auto rig = Rig::Create();

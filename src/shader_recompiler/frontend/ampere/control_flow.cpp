@@ -367,19 +367,19 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         }
         return true;
     }
-    case 0x219: case 0x419: case 0x819: case 0xa19: case 0xc19:
+    case 0x219: case 0x419: case 0x619: case 0x819: case 0xa19: case 0xc19:
     case 0x299: case 0x499: case 0x899: {
         const bool is_uniform = opcode == 0x299 || opcode == 0x499 || opcode == 0x899;
         if (is_uniform && (dest > 63 || insn.Bits(24, 8) > 63 || insn.Bits(64, 8) > 63)) {
             return fail("native uniform shift mode");
         }
-        if (opcode == 0xa19 && (!ValidCbuf(insn) || insn.Bits(62, 2))) {
+        if ((opcode == 0x619 || opcode == 0xa19) && (!ValidCbuf(insn) || insn.Bits(62, 2))) {
             return fail("native constant buffer address");
         }
         if (insn.Bits(73, 2) == 0) {
             return fail("native funnel-shift mode");
         }
-        if (opcode == 0x419 || opcode == 0x499) {
+        if (opcode == 0x419 || opcode == 0x499 || opcode == 0x619) {
             const u32 zero_reg = is_uniform ? 63U : 255U;
             const u32 expected_w2 = is_uniform ? 0x08010600U : 0x00010600U;
             if (insn.Bits(24, 8) != zero_reg || (insn.words[2] & ~0x000008ffU) != expected_w2) {
@@ -2354,7 +2354,7 @@ bool IsDirectTier1Opcode(u32 opcode) noexcept {
     case Sm86::Opcode::LOP3_RR: case Sm86::Opcode::LOP3_IR:
     case Sm86::Opcode::LOP3_CR: case Sm86::Opcode::LOP3_UR:
     case Sm86::Opcode::ULOP3_RR: case Sm86::Opcode::ULOP3_IR:
-    case Sm86::Opcode::SHF_RR: case Sm86::Opcode::SHF_RI:
+    case Sm86::Opcode::SHF_RR: case Sm86::Opcode::SHF_RI: case Sm86::Opcode::SHF_RC:
     case Sm86::Opcode::SHF_IR: case Sm86::Opcode::SHF_CR: case Sm86::Opcode::SHF_UR:
     case Sm86::Opcode::USHF_RR: case Sm86::Opcode::USHF_RI: case Sm86::Opcode::USHF_IR:
     case Sm86::Opcode::SGXT_RR: case Sm86::Opcode::SGXT_IR: case Sm86::Opcode::USGXT_IR:

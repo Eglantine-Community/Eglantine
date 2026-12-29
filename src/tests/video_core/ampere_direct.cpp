@@ -983,6 +983,30 @@ TEST_CASE("Direct Ampere translates SGXT with a register bit count", "[ampere_di
     CHECK_FALSE(static_cast<bool>(AnalyzeProgram(wrap_mode)));
 }
 
+TEST_CASE("Direct Ampere shifts a constant buffer value by a register",
+          "[ampere_direct][video_core]") {
+    const Instruction shift{{0xff071619U, 0x00c00700U, 0x00010606U, 0x080fe400U}};
+    const std::array<Instruction, 3> code{{
+        shift,
+        {{0x06007386U, (8U << 8) | 7U, 0x0010a900U, Sched}},
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::GetCbufU32) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ShiftLeftLogical32) == 1);
+
+    for (const Instruction& rejected :
+         {Instruction{{0x08071619U, 0x00c00700U, 0x00010606U, 0x080fe400U}},
+          Instruction{{0xff071619U, 0x00c00700U, 0x00011606U, 0x080fe400U}},
+          Instruction{{0xff071619U, 0x00c00700U, 0x00000606U, 0x080fe400U}},
+          Instruction{{0xff071619U, 0x40c00700U, 0x00010606U, 0x080fe400U}}}) {
+        CAPTURE(rejected.words[0], rejected.words[1], rejected.words[2]);
+        const std::array<Instruction, 2> other{{rejected, EXIT}};
+        CHECK_FALSE(static_cast<bool>(AnalyzeProgram(other)));
+    }
+}
+
 TEST_CASE("Direct Ampere translates the uniform SGXT", "[ampere_direct][video_core]") {
     const std::array<Instruction, 7> code{{
         {{0x00047ab9U, 0x100U << 6, 4U << 9, Sched}},
