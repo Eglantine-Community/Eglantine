@@ -321,7 +321,8 @@ private:
                 LOG_CRITICAL(HW_Memory, "Failed to free backing memory");
             }
         }
-        if (!CloseHandle(backing_handle)) {
+        if (const HANDLE handle = std::exchange(backing_handle, nullptr);
+            handle && !CloseHandle(handle)) {
             LOG_CRITICAL(HW_Memory, "Failed to free backing memory file handle");
         }
     }
