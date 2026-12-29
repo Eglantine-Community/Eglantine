@@ -1783,6 +1783,24 @@ const FrontMacroSwitches &FrontMacroOptions() {
 
 }
 
+namespace {
+
+constexpr u32 FrontInfoExecutable = 1;
+constexpr u32 FrontInfoDrawProgram = 2;
+constexpr u32 FrontInfoClassShift = 8;
+
+bool DmaForwardStructuralFailure(std::string_view reason) {
+    return reason == "instruction outside uploaded RAM" ||
+           reason == "invalid source register" || reason == "invalid destination register" ||
+           reason == "invalid output selector" || reason == "invalid merge destination" ||
+           reason == "unsupported extended operation" || reason == "MME DMA read into data RAM" ||
+           reason == "more than one MME DMA read" || reason == "macro method write" ||
+           reason == "no MME DMA read" || reason == "nothing to forward" ||
+           reason == "too much code" || reason == "instruction limit exceeded";
+}
+
+}
+
 struct Maxwell3D::FrontState {
     std::array<ControlWrite, 16> control_writes{};
     u32 control_count{};
@@ -1795,6 +1813,15 @@ struct Maxwell3D::FrontState {
     std::bitset<Regs::NUM_REGS> unknown_regs;
     u32 unknown_count{};
     std::bitset<256> dma_macros;
+    struct DmaForwardMiss {
+        u32 macro{};
+        u32 start{};
+        u64 generation{};
+        Regs::ShadowRamControl control{};
+        std::string_view reason;
+        bool valid{};
+    };
+    std::array<DmaForwardMiss, 32> dma_forward_misses{};
     void MarkUnknown(u32 method) {
         if (!unknown_regs[method]) {
             unknown_regs[method] = true;
@@ -1825,6 +1852,7 @@ struct Maxwell3D::FrontState {
     bool instance_coalesce{};
     FrontMacroSwitches options{};
     std::array<u8, Regs::NUM_REGS> method_kinds{};
+    std::array<u32, Regs::NUM_REGS> method_info{};
     bool in_macro{};
     bool macro_draw_valid{};
     VideoCommon::GpuSplit::Effect macro_draw_effect{};
@@ -2253,6 +2281,12 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         front->draw_begin_coalesce =
             VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::DrawBeginCoalesce);
         front->verify = VideoCommon::Nx2Perf::Verify();
+        for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
+            front->method_info[method] =
+                (execution_mask[method] ? FrontInfoExecutable : 0) |
+                (IsDrawProgramRegister(method) ? FrontInfoDrawProgram : 0) |
+                (u32{FrontClass(method, front->verify)} << FrontInfoClassShift);
+        }
         front->executing_macro = executing_macro;
         front->parameters = std::move(macro_params);
         macro_params.clear();
@@ -2315,7 +2349,10 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             fs.Learn(*this, split, method);
         }
     }
-    const bool executable = execution_mask[method];
+    const u32 method_info = fs.method_info[method];
+    const bool executable = (method_info & FrontInfoExecutable) != 0;
+    const bool draw_program = (method_info & FrontInfoDrawProgram) != 0;
+    const u8 cls = static_cast<u8>(method_info >> FrontInfoClassShift);
     bool same_first = false;
     if (fs.same_first) {
         const bool tracked = fs.control == Regs::ShadowRamControl::Track ||
@@ -2344,7 +2381,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         value = fs.shadow[method];
     }
     if (fs.same_first && fs.verify) [[unlikely]] {
-        const bool old_skip = !execution_mask[method] && fs.regs[method] == value &&
+        const bool old_skip = !executable && fs.regs[method] == value &&
                               shadow_kept && fs.skip_same;
         if (old_skip != same_first) {
             static std::atomic<u32> reports{};
@@ -2375,7 +2412,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             return;
         }
         fs.regs[method] = value;
-        if (IsDrawProgramRegister(method)) {
+        if (draw_program) {
             fs.draw_key_valid = false;
             fs.macro_draw_valid = false;
         }
@@ -2398,8 +2435,7 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         Profile::AddSameExecutable(method);
     }
     fs.regs[method] = value;
-    const u8 cls = FrontClass(method, fs.verify);
-    if (IsDrawProgramRegister(method)) {
+    if (draw_program) {
         fs.draw_key_valid = false;
         fs.macro_draw_valid = false;
     }
@@ -2502,7 +2538,8 @@ void Maxwell3D::FrontCallMethodRun(Core::System& system, VideoCommon::GpuSplit& 
         VideoCommon::GpuSplit::WritePipeEnabled() && fs.unknown_count == 0) {
         for (u32 i = 0; i < count;) {
             const auto eligible = [&](u32 index) {
-                return !execution_mask[method + index] && !IsDrawProgramRegister(method + index);
+                return (fs.method_info[method + index] &
+                        (FrontInfoExecutable | FrontInfoDrawProgram)) == 0;
             };
             if (!eligible(i)) {
                 FrontWrite(split, fs, method + i, words[i], methods_pending - i <= 1, false);
@@ -2597,7 +2634,8 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     Effect effect = fs.draw_pending ? FrontDrawEffect(split, fs) : Effect::None;
     std::optional<GPUVAddr> cb_write;
     u32 cb_room{};
-    const u8 cls = fs.class_table ? FrontClass(method, fs.verify) : u8{0};
+    const u32 method_info = fs.method_info[method];
+    const u8 cls = static_cast<u8>(method_info >> FrontInfoClassShift);
     if (method >= cb_data && method < cb_data + 16) {
         cb_write = ConstBufferWriteAddress(fs.regs);
         cb_room = ConstBufferRoomWords(fs.regs);
@@ -2633,11 +2671,11 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
             }
             fs.regs[method] = value;
             FrontTrackInstanceLoop(fs, method, value);
-            if (IsDrawProgramRegister(method)) {
+            if ((method_info & FrontInfoDrawProgram) != 0) {
                 fs.draw_key_valid = false;
                 fs.macro_draw_valid = false;
             }
-            if (!execution_mask[method]) {
+            if ((method_info & FrontInfoExecutable) == 0) {
                 continue;
             }
             effect = FrontExecEffect(effect, method, cls, fs.class_table, fs.lean,
@@ -2776,6 +2814,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                                        std::span<const u32>{native_data_ram}, MacroRegistersStart,
                                        read, forwardable);
         };
+        DmaForward::Plan cached_miss;
         if (fs.control == Regs::ShadowRamControl::Replay) {
             static const DmaForward::Plan replay_plan = [] {
                 DmaForward::Plan plan;
@@ -2783,8 +2822,36 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 return plan;
             }();
             dma_plan = &replay_plan;
+        } else if (!VideoCommon::Nx2Perf::Verify()) {
+            const auto cached = std::ranges::find_if(fs.dma_forward_misses, [&](const auto& miss) {
+                return miss.valid && miss.macro == macro_index && miss.start == start &&
+                       miss.generation == engine.native_code_generation &&
+                       miss.control == fs.control;
+            });
+            if (cached != fs.dma_forward_misses.end()) {
+                cached_miss.reason = cached->reason;
+                dma_plan = &cached_miss;
+            } else {
+                analyzed_plan = analyze(read_register);
+                dma_plan = &*analyzed_plan;
+                if (!dma_plan->eligible && DmaForwardStructuralFailure(dma_plan->reason)) {
+                    auto slot = std::ranges::find_if(fs.dma_forward_misses,
+                                                     [](const auto& miss) { return !miss.valid; });
+                    if (slot == fs.dma_forward_misses.end()) {
+                        slot = fs.dma_forward_misses.begin() +
+                               (fs.calls % fs.dma_forward_misses.size());
+                    }
+                    *slot = {.macro = macro_index,
+                             .start = start,
+                             .generation = engine.native_code_generation,
+                             .control = fs.control,
+                             .reason = dma_plan->reason,
+                             .valid = true};
+                }
+            }
         } else {
-            dma_plan = &analyzed_plan.emplace(analyze(read_register));
+            analyzed_plan = analyze(read_register);
+            dma_plan = &*analyzed_plan;
         }
         if (!dma_plan->eligible) {
             ++fallen_back;
@@ -2871,8 +2938,8 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         engine.native_jit->Prepare(engine.native_code, engine.native_code_generation,
                                    options.batch);
         const size_t parameter_count = borrowed.empty() ? fs.parameters.size() : borrowed.size();
-        const auto same_value = [&fs, this](u32 address, u32 value) NX2_FRONT_LAMBDA_INLINE {
-            if (execution_mask[address] || !fs.skip_same) {
+        const auto same_value = [&fs](u32 address, u32 value) NX2_FRONT_LAMBDA_INLINE {
+            if ((fs.method_info[address] & FrontInfoExecutable) != 0 || !fs.skip_same) {
                 return false;
             }
             if (fs.control == Regs::ShadowRamControl::Track ||
@@ -2990,10 +3057,11 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             for (u32 i = 0; i < count; ++i) {
                 const u32 address = pairs[i * 2];
                 const u32 value = pairs[i * 2 + 1];
-                if (address >= MacroRegistersStart || execution_mask[address] ||
+                if (address >= MacroRegistersStart ||
+                    (fs.method_info[address] & (FrontInfoExecutable | FrontInfoDrawProgram)) != 0 ||
                     address == 0x157 || address == 0x158 ||
                     (fs.unknown_count != 0 && fs.unknown_regs[address]) ||
-                    IsDrawProgramRegister(address) || pending == out.size() / 2) [[unlikely]] {
+                    pending == out.size() / 2) [[unlikely]] {
                     flush();
                     front_emit(address, value);
                     continue;
