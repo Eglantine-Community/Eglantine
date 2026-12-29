@@ -723,7 +723,12 @@ Item {
                             hoverEnabled: true
                             onClicked: {
                                 root.keybindsOpen = !root.keybindsOpen;
-                                if (!root.keybindsOpen) root.finishRemap();
+                                if (!root.keybindsOpen) {
+                                    root.finishRemap();
+                                    root.selectedControl = "";
+                                    root.rowHovered = "";
+                                    root.previewHovered = "";
+                                }
                             }
                         }
                         HoverHandler { id: keybindsHover }
