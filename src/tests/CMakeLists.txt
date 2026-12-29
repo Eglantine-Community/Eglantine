@@ -114,6 +114,7 @@ add_executable(tests
     core/ldn.cpp
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
+    core/nca_lazy_sections.cpp
     core/ncz_decompressor.cpp
     core/savedata_path.cpp
     core/savestate_result.cpp
