@@ -32,7 +32,7 @@ env:
 
 concurrency:
   group: sanitizers-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/nx2-experimental') }}
 
 jobs:
   # Fail-closed gate (pattern from prosper's CI): a PR that changes no built files skips the builds, but
