@@ -266,7 +266,6 @@ struct Values {
     Setting<bool> cache_game_list{linkage, true, "cache_game_list", Category::UiGameList};
     Setting<bool> favorites_expanded{linkage, true, "favorites_expanded", Category::UiGameList};
     QVector<u64> favorited_ids;
-    QMap<u64, QDir> ryujinx_link_paths;
 
     Setting<bool> show_shader_status_overlay{linkage, false, "show_shader_status_overlay",
                                              Category::UiGameList};
