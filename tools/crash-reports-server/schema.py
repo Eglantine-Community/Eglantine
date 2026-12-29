@@ -7,7 +7,7 @@ import re
 
 
 SCHEMA_VERSION = 1
-POLICY_VERSION = 6
+POLICY_VERSION = 7
 MAX_FRAMES = 64
 MAX_THREAD_STACKS = 16
 MAX_THREAD_FRAMES = 32
@@ -92,6 +92,9 @@ GPU_FAULT_VALUES = frozenset({
     "instruction_pointer_invalid", "instruction_pointer_unknown", "instruction_pointer_fault",
     "vendor", "other",
 })
+SESSION_EVENTS = frozenset({
+    "launch", "shutdown_requested", "force_stop", "shutdown_complete", "abandoned",
+})
 REPORT_KINDS = ("crash", "freeze", "manual", "device_lost", "out_of_memory", "launch_failed")
 REPORT_STATUSES = ("unreviewed", "not_fixed", "fixed_untested", "fixed", "finished")
 REPORT_STATUS_LABELS = {
@@ -117,7 +120,7 @@ REPORT_SUMMARY_FIELDS = (
     "description", "attachment_count", "size_bytes", "os", "os_version", "arch", "gpu",
     "gpu_driver", "gpu_api", "cpu", "memory_gib", "available_gib", "pagefile_gib",
     "fault_access", "fault_error", "gpu_fault", "thread_count", "state", "build_channel", "log_bytes", "log_warnings",
-    "log_errors", "log_criticals", "log_nvn_lines",
+    "log_errors", "log_criticals", "log_nvn_lines", "force_stopped", "after_shutdown",
 )
 REPORT_STRING_FILTERS = {
     "kind": "kind",
@@ -178,6 +181,8 @@ REPORT_BOOL_FILTERS = {
     "has_messages": "message_count",
     "has_unread_messages": "unread_messages",
     "has_notes": "notes",
+    "force_stopped": "force_stopped",
+    "after_shutdown": "after_shutdown",
 }
 REPORT_SORT_FIELDS = {
     "id": "id",
@@ -319,7 +324,7 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
     if not isinstance(report, dict):
         raise ValidationError("report must be an object")
     required = set(SETTING_KEYS)
-    allowed = required | {"log", "description", "attachments"}
+    allowed = required | {"log", "description", "attachments", "session"}
     if required - set(report.keys()):
         raise ValidationError("report is missing fields")
     if set(report.keys()) - allowed:
@@ -473,6 +478,24 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("crash report has no frames")
     if kind == "manual" and frames:
         raise ValidationError("manual report has frames")
+
+    session = report.get("session")
+    if session is not None:
+        require_keys(session, ("id", "force_stopped", "after_shutdown", "events"), "session")
+        require_string(session["id"], "session.id", re.compile(r"^0x[0-9a-f]{1,16}$"), 18)
+        for field in ("force_stopped", "after_shutdown"):
+            if type(session[field]) is not bool:
+                raise ValidationError(f"session.{field} must be a boolean")
+        events = session["events"]
+        if not isinstance(events, list) or len(events) > 32:
+            raise ValidationError("session.events is invalid")
+        for item in events:
+            require_keys(item, ("at_s", "event"), "session event")
+            value = item["at_s"]
+            if type(value) is not int or value < 0 or value > 86400:
+                raise ValidationError("session event at_s is invalid")
+            if item["event"] not in SESSION_EVENTS:
+                raise ValidationError("session event is invalid")
 
     description = report.get("description")
     attachments = report.get("attachments")

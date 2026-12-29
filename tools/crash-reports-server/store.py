@@ -430,7 +430,9 @@ class Store:
                 "coalesce(json_extract(body, '$.failure.gpu_fault'), ''), "
                 "coalesce(json_array_length(json_extract(body, '$.failure.threads')), 0) "
                 "+ CASE WHEN coalesce(json_extract(body, '$.failure.thread'), '') != '' "
-                "THEN 1 ELSE 0 END "
+                "THEN 1 ELSE 0 END, "
+                "coalesce(json_extract(body, '$.session.force_stopped'), 0), "
+                "coalesce(json_extract(body, '$.session.after_shutdown'), 0) "
                 "FROM reports ORDER BY received_at DESC"
             ).fetchall()
         return rows

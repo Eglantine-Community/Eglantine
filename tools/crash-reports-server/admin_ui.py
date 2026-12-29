@@ -113,6 +113,8 @@ class AdminUiMixin:
                 "fault_error": row[34] or "",
                 "gpu_fault": row[35] or "",
                 "thread_count": row[36] or 0,
+                "force_stopped": bool(row[37]),
+                "after_shutdown": bool(row[38]),
                 "state": row[17] or "",
                 "build_channel": row[18] or "",
                 "log_bytes": row[19] or 0,

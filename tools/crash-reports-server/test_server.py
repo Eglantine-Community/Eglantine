@@ -67,7 +67,7 @@ def sample_report(kind="crash"):
         },
         "failure": failure,
         "settings": {"resolution_setup": 2, "use_multi_core": True},
-        "consent": {"granted": True, "version": 6},
+        "consent": {"granted": True, "version": 7},
     }
 
 
@@ -158,7 +158,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("General Data Protection", text)
         self.assertIn("90", text)
         self.assertIn("https://github.com/example/issues", text)
-        self.assertIn("Policy version 6", text)
+        self.assertIn("Policy version 7", text)
         self.assertIn("color attachments", text)
 
     def test_upload_retrieve_delete(self):
@@ -1482,6 +1482,63 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(
             failure["threads"][0]["frames"][0]["symbol"]["function"], "DemoFunction"
         )
+
+    def test_session_shutdown_timeline(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        report = sample_report()
+        report["session"] = {
+            "id": "0x1234abcd",
+            "force_stopped": True,
+            "after_shutdown": True,
+            "events": [
+                {"at_s": 0, "event": "launch"},
+                {"at_s": 42, "event": "shutdown_requested"},
+                {"at_s": 43, "event": "force_stop"},
+                {"at_s": 44, "event": "abandoned"},
+            ],
+        }
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+        report_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", "/api/reports?after_shutdown=1&force_stopped=1",
+            headers=auth, admin=True,
+        )
+        self.assertEqual(status, 200, data)
+        listing = json.loads(data)["reports"]
+        self.assertEqual([item["id"] for item in listing], [report_id])
+        self.assertTrue(listing[0]["after_shutdown"])
+        self.assertTrue(listing[0]["force_stopped"])
+        status, page = self.request(
+            "GET", f"/report/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = page.decode("utf-8")
+        for expected in ("Session", "Launch timeline", "force_stop", "After shutdown began"):
+            self.assertIn(expected, detail)
+        status, data = self.request(
+            "GET", f"/api/reports/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        self.assertEqual(
+            json.loads(data)["report"]["session"]["events"][2]["event"], "force_stop"
+        )
+        bad = sample_report()
+        bad["session"] = {"id": "session", "force_stopped": False, "after_shutdown": False,
+                          "events": []}
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["session"] = {"id": "0x1", "force_stopped": "yes", "after_shutdown": False,
+                          "events": []}
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["session"] = {"id": "0x1", "force_stopped": False, "after_shutdown": False,
+                          "events": [{"at_s": 1, "event": "unknown"}]}
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
 
     def test_legacy_store_backfills_log_metrics(self):
         with tempfile.TemporaryDirectory() as directory:

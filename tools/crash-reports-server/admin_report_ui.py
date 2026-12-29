@@ -83,6 +83,28 @@ class AdminReportUiMixin:
                 fact("Commit", build.get("commit")),
             ],
         )
+        session = body.get("session") if isinstance(body.get("session"), dict) else {}
+        session_html = ""
+        if session:
+            events = session.get("events") if isinstance(session.get("events"), list) else []
+            session_facts = [
+                fact("Session", session.get("id")),
+                fact("Force stopped", "yes" if session.get("force_stopped") else "no"),
+                fact("After shutdown began", "yes" if session.get("after_shutdown") else "no"),
+                fact("Launch events", len(events)),
+            ]
+            event_lines = []
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                event_lines.append(
+                    f"{event.get('at_s', 0)} s: {event.get('event', '')}"
+                )
+            event_text = "\n".join(event_lines) if event_lines else "No session events."
+            session_html = fact_section("Session", session_facts) + (
+                f'<h2>Launch timeline</h2><div class="card"><pre>'
+                f"{html.escape(event_text)}</pre></div>"
+            )
         failure_html = ""
         stack_html = ""
         if row["kind"] != "manual" and failure:
@@ -454,7 +476,7 @@ class AdminReportUiMixin:
             f'<span>Messages: <strong>{len(messages)}</strong></span>'
             "</div>"
             f"{triage_html}{notes_html}{messages_html}"
-            f"{notice}{build_html}{failure_html}{stack_html}{description_html}{attachment_html}{log_html}"
+            f"{notice}{build_html}{session_html}{failure_html}{stack_html}{description_html}{attachment_html}{log_html}"
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
         )

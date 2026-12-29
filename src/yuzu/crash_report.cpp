@@ -454,6 +454,22 @@ std::string CodeForKind(std::string_view text, std::string_view kind) {
     return {};
 }
 
+std::string SessionId(std::string_view text) {
+    if (!text.starts_with("0x") || text.size() < 3 || text.size() > 18 ||
+        !IsHex(text.substr(2))) {
+        return {};
+    }
+    std::string out{"0x"};
+    for (const char c : text.substr(2)) {
+        out.push_back(Lower(c));
+    }
+    return out;
+}
+
+constexpr auto SessionEvents = std::to_array<std::string_view>({
+    "launch", "shutdown_requested", "force_stop", "shutdown_complete", "abandoned",
+});
+
 std::string Source(std::string_view text) {
     const size_t point = text.find('.');
     if (point == std::string_view::npos || point == 0 || point > 60) {
@@ -1177,9 +1193,13 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     json failure = EmptyFailure();
     json primary_frames = json::array();
     json extra_threads = json::array();
+    json session_events = json::array();
     bool primary_thread_seen = false;
     std::string kind;
+    std::string session_id;
     bool presented = false;
+    bool session_force_stopped = false;
+    bool session_after_shutdown = false;
     while (!record.empty()) {
         const std::string_view line = next_line();
         const std::string_view key = line.substr(0, line.find(' '));
@@ -1235,6 +1255,31 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
             }
         } else if (key == "presented") {
             presented = true;
+        } else if (key == "session") {
+            session_id = SessionId(value);
+            if (session_id.empty()) {
+                return std::nullopt;
+            }
+        } else if (key == "force_stopped") {
+            session_force_stopped = true;
+        } else if (key == "after_shutdown") {
+            session_after_shutdown = true;
+        } else if (key == "session_event") {
+            const size_t space = value.find(' ');
+            if (space == std::string_view::npos || session_events.size() >= 32) {
+                continue;
+            }
+            s64 number = 0;
+            const std::string_view seconds = value.substr(0, space);
+            const auto [end, error] =
+                std::from_chars(seconds.data(), seconds.data() + seconds.size(), number);
+            const std::string_view event = value.substr(space + 1);
+            if (error != std::errc{} || end != seconds.data() + seconds.size() ||
+                number < 0 || number > 86400 || !Holds(SessionEvents, event)) {
+                continue;
+            }
+            session_events.push_back(
+                {{"at_s", number}, {"event", std::string{event}}});
         } else if (key == "frame") {
             if (!extra_threads.empty()) {
                 auto& frames = extra_threads.back()["frames"];
@@ -1316,6 +1361,14 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     }
     report.body["kind"] = kind;
     report.body["failure"] = std::move(failure);
+    if (!session_id.empty()) {
+        report.body["session"] = {
+            {"id", session_id},
+            {"force_stopped", session_force_stopped},
+            {"after_shutdown", session_after_shutdown},
+            {"events", std::move(session_events)},
+        };
+    }
     if (presented && report.body.value("state", "") == "loading") {
         report.body["state"] = "running";
     }

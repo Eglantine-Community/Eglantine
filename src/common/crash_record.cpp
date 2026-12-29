@@ -56,6 +56,32 @@ constexpr size_t MaxFrames = 64;
 constexpr size_t MaxPath = 1024;
 constexpr size_t MaxThreadFrames = 32;
 constexpr size_t MaxExtraThreads = 15;
+constexpr size_t MaxSessionEvents = 24;
+constexpr s64 MaxEventSeconds = 86400;
+
+enum class SessionEvent : u8 {
+    Launch = 1,
+    ShutdownRequested,
+    ForceStop,
+    ShutdownComplete,
+    Abandoned,
+};
+
+const char* SessionEventName(u8 code) {
+    switch (static_cast<SessionEvent>(code)) {
+    case SessionEvent::Launch:
+        return "launch";
+    case SessionEvent::ShutdownRequested:
+        return "shutdown_requested";
+    case SessionEvent::ForceStop:
+        return "force_stop";
+    case SessionEvent::ShutdownComplete:
+        return "shutdown_complete";
+    case SessionEvent::Abandoned:
+        return "abandoned";
+    }
+    return nullptr;
+}
 
 struct CapturedThread {
     std::array<char, 17> name{};
@@ -74,8 +100,62 @@ std::atomic<int> active_path{0};
 std::atomic<bool> enabled{};
 std::atomic<int> written_kind{0};
 std::atomic<u32> session_sequence{};
+std::atomic<u64> session_id{};
+std::atomic<s64> session_start_ns{};
+std::atomic<u32> session_event_count{};
+std::array<std::atomic<u64>, MaxSessionEvents> session_events{};
+std::atomic<bool> session_shutdown_begun{};
+std::atomic<bool> session_force_stopped{};
+std::atomic<bool> session_complete{};
 std::atomic<const std::string*> context{};
 thread_local bool memory_error{};
+
+s64 NowNanoseconds() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+u32 ElapsedSeconds() {
+    const s64 start = session_start_ns.load(std::memory_order_relaxed);
+    if (start == 0) {
+        return 0;
+    }
+    const s64 elapsed = NowNanoseconds() - start;
+    if (elapsed <= 0) {
+        return 0;
+    }
+    return static_cast<u32>(
+        std::min<s64>(elapsed / 1'000'000'000LL, MaxEventSeconds));
+}
+
+void AppendSessionEvent(SessionEvent event) {
+    if (!enabled.load(std::memory_order_acquire)) {
+        return;
+    }
+    const u64 packed = (static_cast<u64>(ElapsedSeconds()) << 8) |
+                       static_cast<u64>(event);
+    const u32 index = session_event_count.fetch_add(1, std::memory_order_acq_rel);
+    if (index < MaxSessionEvents) {
+        session_events[index].store(packed, std::memory_order_release);
+    }
+}
+
+u64 NewSessionId(u32 sequence) {
+#ifdef _WIN32
+    const u64 process = GetCurrentProcessId();
+#else
+    const u64 process = static_cast<u64>(getpid());
+#endif
+    u64 value = static_cast<u64>(NowNanoseconds()) ^ (process << 32) ^
+                (static_cast<u64>(sequence) * 0x9E3779B97F4A7C15ULL);
+    value ^= value >> 30;
+    value *= 0xBF58476D1CE4E5B9ULL;
+    value ^= value >> 27;
+    value *= 0x94D049BB133111EBULL;
+    value ^= value >> 31;
+    return value != 0 ? value : 1;
+}
 
 class File {
 public:
@@ -784,18 +864,59 @@ void Enable(const std::filesystem::path& directory) {
 #else
     const auto process = getpid();
 #endif
+    const u32 sequence = session_sequence.fetch_add(1) + 1;
     const auto name = "crash-" + std::to_string(process) + "-" +
-                      std::to_string(session_sequence.fetch_add(1) + 1) + ".txt";
+                      std::to_string(sequence) + ".txt";
     const auto path = (directory / name).native();
     const int slot = 1 - active_path.load(std::memory_order_relaxed);
     if (path.size() >= MaxPath) {
         return;
     }
+    for (std::atomic<u64>& event : session_events) {
+        event.store(0, std::memory_order_relaxed);
+    }
+    session_event_count.store(0, std::memory_order_relaxed);
+    session_shutdown_begun.store(false, std::memory_order_relaxed);
+    session_force_stopped.store(false, std::memory_order_relaxed);
+    session_complete.store(false, std::memory_order_relaxed);
+    session_start_ns.store(NowNanoseconds(), std::memory_order_relaxed);
+    session_id.store(NewSessionId(sequence), std::memory_order_relaxed);
     std::ranges::copy(path, record_paths[slot].begin());
     record_paths[slot][path.size()] = 0;
     active_path.store(slot, std::memory_order_release);
     written_kind.store(0, std::memory_order_release);
     enabled.store(true, std::memory_order_release);
+    AppendSessionEvent(SessionEvent::Launch);
+}
+
+void MarkShutdownRequested() {
+    if (!enabled.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (!session_shutdown_begun.exchange(true, std::memory_order_acq_rel)) {
+        AppendSessionEvent(SessionEvent::ShutdownRequested);
+    }
+}
+
+void MarkForceStop() {
+    if (!enabled.load(std::memory_order_acquire)) {
+        return;
+    }
+    session_shutdown_begun.store(true, std::memory_order_release);
+    if (!session_force_stopped.exchange(true, std::memory_order_acq_rel)) {
+        AppendSessionEvent(SessionEvent::ForceStop);
+    }
+}
+
+void MarkShutdownComplete(bool abandoned) {
+    if (!enabled.load(std::memory_order_acquire)) {
+        return;
+    }
+    session_shutdown_begun.store(true, std::memory_order_release);
+    if (!session_complete.exchange(true, std::memory_order_acq_rel)) {
+        AppendSessionEvent(abandoned ? SessionEvent::Abandoned
+                                     : SessionEvent::ShutdownComplete);
+    }
 }
 
 void Disable() {
@@ -905,6 +1026,32 @@ void Write(const Failure& failure) {
     }
     if (failure.ever_presented) {
         file << "presented\n";
+    }
+    file << "session ";
+    file.Hex(session_id.load(std::memory_order_relaxed));
+    file << "\n";
+    if (session_force_stopped.load(std::memory_order_acquire)) {
+        file << "force_stopped\n";
+    }
+    if (session_shutdown_begun.load(std::memory_order_acquire)) {
+        file << "after_shutdown\n";
+    }
+    const u32 event_count =
+        std::min(session_event_count.load(std::memory_order_acquire),
+                 static_cast<u32>(MaxSessionEvents));
+    for (u32 i = 0; i < event_count; ++i) {
+        const u64 packed = session_events[i].load(std::memory_order_acquire);
+        if (packed == 0) {
+            continue;
+        }
+        const u8 code = static_cast<u8>(packed & 0xFF);
+        const char* const name = SessionEventName(code);
+        if (name == nullptr) {
+            continue;
+        }
+        file << "session_event ";
+        file.Int(static_cast<int>(packed >> 8));
+        file << " " << name << "\n";
     }
     file.Flush();
     const std::uintptr_t main =

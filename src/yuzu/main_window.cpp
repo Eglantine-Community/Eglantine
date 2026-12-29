@@ -3892,6 +3892,7 @@ bool MainWindow::OnShutdownBegin() {
     }
 
     QtCommon::system->SetShuttingDown(true);
+    Common::CrashRecord::MarkShutdownRequested();
     ErrorDisplayRequestExit();
     status_bar_update_timer.stop();
     LOG_INFO(Frontend, "Shutdown requested; waiting for emulation thread");
@@ -3973,6 +3974,7 @@ void MainWindow::AbandonEmulationThread() {
     LOG_CRITICAL(Frontend, "Emulation thread still running {} ms after a cooperative stop; "
                            "abandoning it",
                  EmuThreadAbandonWaitMs);
+    Common::CrashRecord::MarkShutdownComplete(true);
     FinishAbandonedShutdown();
 }
 
@@ -4034,6 +4036,7 @@ void MainWindow::OnEmulationStopped() {
     emulation_running = false;
     freeze_timer.stop();
     crash_facts = {};
+    Common::CrashRecord::MarkShutdownComplete(false);
     Common::CrashRecord::Disable();
     freeze_recorded = false;
     freeze_ever_presented = false;

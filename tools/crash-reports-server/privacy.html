@@ -51,6 +51,10 @@ their own report with its report ID and deletion key.</p>
       GPU fault category such as read/write/execute-invalid or instruction-pointer-invalid
       when the Vulkan driver reports one; no raw fault address or vendor binary is sent.
       A manual report has an empty failure field and no stack frames.</li>
+  <li><strong>Session (optional):</strong> a random per-launch identifier, whether a shutdown
+      was requested or forced and whether the failure happened after shutdown began, plus a
+      bounded timeline of launch and shutdown events with relative times in seconds since
+      launch. No wall-clock time or persistent identifier is included.</li>
   <li><strong>Build:</strong> Eglantine's build tag or channel, and its commit hash when known.</li>
   <li><strong>Game:</strong> the game's 16-digit program ID and version, when it is a Switch
       title. The game's title and your file paths are not sent.</li>

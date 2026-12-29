@@ -109,7 +109,9 @@ directory):
   includes fixed `access` and `error` categories instead of raw fault addresses. Device-loss
   reports include a fixed `gpu_fault` category when Vulkan device fault info is available.
   Freeze reports can include up to 16 other thread stacks, each with a fixed thread category and
-  up to 32 module-offset frames.
+  up to 32 module-offset frames. Automatic reports can include a random per-launch session ID,
+  `force_stopped` and `after_shutdown` flags, and bounded launch/shutdown events with relative
+  seconds since launch.
 - Symbol files are kept out of the public release assets. Windows CI uploads `*.pdb` files as
   a separate private workflow artifact for each build; Linux CI uploads separate `.debug`
   files made with `objcopy --only-keep-debug`. Copy a build's symbols into
