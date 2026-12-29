@@ -202,3 +202,47 @@ TEST_CASE("A failed Vulkan enumeration keeps the previous result", "[vulkan_surf
     REQUIRE(device.GetSurfacePresentModesKHR(VK_NULL_HANDLE, modes) == VK_ERROR_SURFACE_LOST_KHR);
     REQUIRE(modes == previous);
 }
+
+
+TEST_CASE("Vulkan instance extension enumeration retries incomplete and trims output",
+          "[vulkan_surface]") {
+    struct Probe {
+        static unsigned& FailedAttempts() {
+            static unsigned attempts{};
+            return attempts;
+        }
+        static VKAPI_ATTR VkResult VKAPI_CALL Query(const char*, u32* count,
+                                                    VkExtensionProperties* values) {
+            if (!values) {
+                *count = 3;
+                return VK_SUCCESS;
+            }
+            if (FailedAttempts()++ == 0) {
+                return VK_INCOMPLETE;
+            }
+            *count = 1;
+            values[0] = {};
+            values[0].specVersion = 2;
+            return VK_SUCCESS;
+        }
+        static VKAPI_ATTR VkResult VKAPI_CALL Layers(u32* count, VkLayerProperties* values) {
+            if (!values) {
+                *count = 4;
+                return VK_SUCCESS;
+            }
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+    };
+    Probe::FailedAttempts() = 0;
+    Vulkan::vk::InstanceDispatch dispatch{};
+    dispatch.vkEnumerateInstanceExtensionProperties = Probe::Query;
+    dispatch.vkEnumerateInstanceLayerProperties = Probe::Layers;
+    std::vector<VkExtensionProperties> extensions;
+    std::vector<VkLayerProperties> layers(1);
+    REQUIRE(Vulkan::vk::EnumerateInstanceExtensionProperties(dispatch, extensions) == VK_SUCCESS);
+    REQUIRE(extensions.size() == 1);
+    CHECK(extensions[0].specVersion == 2);
+    CHECK(Vulkan::vk::EnumerateInstanceLayerProperties(dispatch, layers) ==
+          VK_ERROR_OUT_OF_HOST_MEMORY);
+    CHECK(layers.size() == 1);
+}

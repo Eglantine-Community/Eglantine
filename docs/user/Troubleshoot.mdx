@@ -37,7 +37,7 @@ Error 1455 means Windows could not commit the requested amount of memory. Close 
 
 ### Cause
 
-The installed graphics driver may be outdated or Vulkan may not work correctly with the selected GPU or API.
+The installed graphics driver may be outdated or Vulkan may not work correctly with the selected GPU or API. The instance-extension query retries incomplete enumeration and reports the original Vulkan error if it cannot finish; an enumeration failure does not necessarily mean an extension is missing.
 
 ### Fix
 

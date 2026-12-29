@@ -1118,31 +1118,18 @@ u32 AvailableVersion(const InstanceDispatch& dld) noexcept {
     return version;
 }
 
-std::optional<std::vector<VkExtensionProperties>> EnumerateInstanceExtensionProperties(
-    const InstanceDispatch& dld) {
-    u32 num;
-    if (dld.vkEnumerateInstanceExtensionProperties(nullptr, &num, nullptr) != VK_SUCCESS) {
-        return std::nullopt;
-    }
-    std::vector<VkExtensionProperties> properties(num);
-    if (dld.vkEnumerateInstanceExtensionProperties(nullptr, &num, properties.data()) !=
-        VK_SUCCESS) {
-        return std::nullopt;
-    }
-    return properties;
+VkResult EnumerateInstanceExtensionProperties(const InstanceDispatch& dld,
+                                              std::vector<VkExtensionProperties>& properties) {
+    return Enumerate(properties, [&](u32* count, VkExtensionProperties* values) {
+        return dld.vkEnumerateInstanceExtensionProperties(nullptr, count, values);
+    });
 }
 
-std::optional<std::vector<VkLayerProperties>> EnumerateInstanceLayerProperties(
-    const InstanceDispatch& dld) {
-    u32 num;
-    if (dld.vkEnumerateInstanceLayerProperties(&num, nullptr) != VK_SUCCESS) {
-        return std::nullopt;
-    }
-    std::vector<VkLayerProperties> properties(num);
-    if (dld.vkEnumerateInstanceLayerProperties(&num, properties.data()) != VK_SUCCESS) {
-        return std::nullopt;
-    }
-    return properties;
+VkResult EnumerateInstanceLayerProperties(const InstanceDispatch& dld,
+                                          std::vector<VkLayerProperties>& properties) {
+    return Enumerate(properties, [&](u32* count, VkLayerProperties* values) {
+        return dld.vkEnumerateInstanceLayerProperties(count, values);
+    });
 }
 
 std::string GetDriverName(VkPhysicalDeviceDriverProperties driver) {
