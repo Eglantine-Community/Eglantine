@@ -26,6 +26,7 @@
 #include <boost/container/small_vector.hpp>
 #include <fmt/format.h>
 
+#include "common/switches.h"
 #include "common/cityhash.h"
 #include "common/frame_stats.h"
 #include "common/logging.h"
@@ -665,18 +666,19 @@ PipelineCache::Impl::Impl(const Device& device_, PipelineCacheOptions options_)
             part_workers.reset(new Common::ThreadWorker(part_threads, "NvnPipelineParts"));
             optimize_workers.reset(new Common::ThreadWorker(optimize_threads, "NvnPipelineOptimize",
                                                             {}, Common::ThreadPlacement::Background));
-            warm_worker_limit = std::clamp<size_t>(hardware_threads / 4, 1, 4);
-            light_warm_worker_limit = std::clamp<size_t>(hardware_threads / 2, 1, 8);
-            loading_warm_worker_limit = std::clamp<size_t>(hardware_threads * 3 / 4, 1, 12);
-            warm_workers.reset(new Common::ThreadWorker(loading_warm_worker_limit,
+            warm_limits = ProgramWarmup::WorkerLimits::ForDevice(hardware_threads,
+                                                                 device.IsNvidia(), options);
+            warm_workers.reset(new Common::ThreadWorker(warm_limits.loading,
                                                         "NvnPipelineWarm", {},
                                                         Common::ThreadPlacement::Background));
-            prompt_threads = warm_worker_limit > 2 ? 2 : 1;
+            prompt_threads = warm_limits.play > 2 ? 2 : 1;
             prompt_workers.reset(new Common::ThreadWorker(prompt_threads, "NvnComputePrompt"));
             StartLibraryPrograms();
-            LOG_INFO(Render_Vulkan, "[nvn] program warmup workers: {}, {} in light frames, {} while "
-                     "loading",
-                     warm_worker_limit, light_warm_worker_limit, loading_warm_worker_limit);
+            LOG_INFO(Render_Vulkan, "[nvn] program warmup workers: up to {} in play, {} in light "
+                     "frames, {} while loading{}",
+                     warm_limits.ForFrame(false, false, false), warm_limits.light,
+                     warm_limits.loading,
+                     warm_limits.defer_guesses ? " (paused while all requests hit the cache)" : "");
             LOG_INFO(Render_Vulkan,
                      "[nvn] nvn_pipeline_library on: graphics pipelines are fast-linked from "
                      "pipeline libraries when a draw needs them (cull, depth and stencil state {}), "
@@ -960,7 +962,7 @@ LoweredEntry PipelineCache::Impl::LowerProgram(const StageProgram& program, u32 
     if (entry.program && entry.program->error.empty()) {
         entry.c1 = std::shared_ptr<const std::vector<u32>>(entry.program, &entry.program->c1);
         static const bool log_keys = [] {
-            const char* value = std::getenv("EDEN_NX2_NVN_GPU_PROFILE");
+            const char* value = Common::Switch::Get("EDEN_NX2_NVN_GPU_PROFILE");
             return value != nullptr && value[0] != '\0' && value[0] != '0';
         }();
         if (log_keys) {
@@ -1570,8 +1572,8 @@ void PipelineCache::Impl::QueueMovie(const std::shared_ptr<PendingKey>& key,
     }
 }
 
-void PipelineCache::Impl::QueueHelper(Common::UniqueFunction<void> work) {
-    async_helpers->QueueWork([this, work = std::move(work)]() mutable {
+void PipelineCache::Impl::QueueHelper(Common::UniqueFunction<void> task) {
+    async_helpers->QueueWork([work = std::move(task)]() mutable {
         Common::RaisableThread thread;
         thread.Raise(Common::ThreadPriority::Normal);
         SCOPE_EXIT { thread.Restore(); };

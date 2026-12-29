@@ -202,7 +202,10 @@ the same reason. `--keep-going` runs the rest anyway.
 The output directory must be new. Remove `--case` to run every enabled case;
 the example defaults to two repeats and rotates variant order. `--binary`
 selects another compatible SDL build. `--data-dir` selects the source profile
-(default: `$XDG_DATA_HOME/eglantine` or `~/.local/share/eglantine`). The runner takes
+(default: `$XDG_DATA_HOME/eglantine` or `~/.local/share/eglantine`). `--cache-dir`
+reuses one shader cache directory across trials, repeats, and separate runs so
+warm-cache comparisons do not rebuild at startup; it cannot be combined with
+`--clear-shader-cache`. The runner takes
 private copies of its keys, NAND and SD card, including the existing user
 profile and other saves. Each trial starts from a fresh copy. A case with an
 export replaces the target title save folder in that copy, including all

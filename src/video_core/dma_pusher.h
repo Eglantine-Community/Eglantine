@@ -210,6 +210,8 @@ private:
     [[nodiscard]] bool WantsSegment() const;
     void ReportUnboundSubchannel();
     void WatchArgument(u32 method, u32 argument) const;
+    void ShadowEngineMethod(Engines::EngineTypes type, u32 method, u32 argument);
+    void NoteEngineWrites(Engines::EngineTypes type, u32 method);
 
 public:
     void DumpCurrentEntry(const char* reason);
@@ -228,6 +230,7 @@ public:
     }
     bool ReadGpuWrittenCommands(GPUVAddr address, u32 count);
     void FlushGpuWrittenCommands(GPUVAddr address, size_t size);
+    bool FlushCachedCommands(GPUVAddr address, size_t size, bool live);
 
 private:
 
@@ -278,6 +281,11 @@ public:
 
     std::array<Engines::EngineInterface*, max_subchannels> subchannels{};
     std::array<Engines::EngineTypes, max_subchannels> subchannel_type;
+
+    static constexpr size_t DmaRegisterCount = 0x800;
+    static constexpr size_t InlineToMemoryRegisterCount = 0x7f;
+    std::array<u32, DmaRegisterCount> dma_registers{};
+    std::array<u32, InlineToMemoryRegisterCount> inline_to_memory_registers{};
 
     Engines::Puller puller;
     std::mutex sync_mutex;

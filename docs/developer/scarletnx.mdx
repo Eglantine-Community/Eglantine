@@ -107,6 +107,13 @@ the decoded scalar and SSE store forms in `scarletnx_x64_store.h`, including
 and helper string or `memcpy` stores stay on the general path, which invalidates
 the page (`InvalidateNCE`) or reads it (`ReadBlock`) and retries the instruction.
 
+On Linux x86-64, a scalar or unaligned SSE store can span two pages in the
+same mapping. The handler checks that both pages are mapped in the arena,
+the faulting page is rasterizer-cached and its neighbour is ordinary or cached
+memory. It accepts a fault at the start of the store or at the page boundary
+and uses the original address and width for the guest write. Windows retains
+the single-page rule.
+
 The general path is also used for transient protection changes. On Windows it
 can retry a protection fault up to eight times with `Sleep(1)` between attempts;
 Linux uses retry counters and a 10 ms window for repeated faults. This is why

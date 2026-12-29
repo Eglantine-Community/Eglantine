@@ -68,6 +68,19 @@ struct Memory::Impl final : PageClaimSink {
 
     void SetCurrentPageTable(Kernel::KProcess& process) {
         current_page_table = &process.GetPageTable().GetImpl();
+        if (Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Dynarmic &&
+            current_page_table->GetAddressSpaceBits() > YUZU_PAGEBITS) {
+            const u64 watch_pages =
+                u64{1} << (current_page_table->GetAddressSpaceBits() - YUZU_PAGEBITS);
+            if (page_watch_table != current_page_table ||
+                page_watch_states.size() != watch_pages) {
+                page_watch_states.ResizeAndClear(watch_pages);
+                page_watch_states.ZeroRegion(0, watch_pages);
+                page_watch_table = current_page_table;
+            }
+        } else {
+            page_watch_table = nullptr;
+        }
 
         if (process.IsApplication() && Settings::IsFastmemEnabled()) {
             current_page_table->fastmem_arena = system.DeviceMemory().buffer.VirtualBasePointer();
@@ -92,6 +105,9 @@ struct Memory::Impl final : PageClaimSink {
                    GetInteger(target));
         MapPages(page_table, base / YUZU_PAGESIZE, size / YUZU_PAGESIZE, target,
                  Common::PageType::Memory);
+        if (&page_table == current_page_table) {
+            ResetPageWatch(GetInteger(base), size);
+        }
 
         if (current_page_table->fastmem_arena) {
             host_buffer->Map(GetInteger(base), GetInteger(target) - DramMemoryMap::Base, size, perms, separate_heap);
@@ -114,6 +130,9 @@ struct Memory::Impl final : PageClaimSink {
         }
         MapPages(page_table, base / YUZU_PAGESIZE, size / YUZU_PAGESIZE, 0,
                  Common::PageType::Unmapped);
+        if (&page_table == current_page_table) {
+            ResetPageWatch(GetInteger(base), size);
+        }
 
         if (current_page_table->fastmem_arena) {
             host_buffer->Unmap(GetInteger(base), size, separate_heap);
@@ -137,6 +156,7 @@ struct Memory::Impl final : PageClaimSink {
             switch (page_type) {
             case Common::PageType::RasterizerCachedMemory:
                 if (protect_bytes > 0) {
+                    ResetPageWatch(protect_begin, protect_bytes);
                     host_buffer->Protect(protect_begin, protect_bytes, perms);
                     protect_bytes = 0;
                 }
@@ -149,6 +169,7 @@ struct Memory::Impl final : PageClaimSink {
         }
 
         if (protect_bytes > 0) {
+            ResetPageWatch(protect_begin, protect_bytes);
             host_buffer->Protect(protect_begin, protect_bytes, perms);
         }
     }
@@ -471,19 +492,20 @@ struct Memory::Impl final : PageClaimSink {
             return;
         }
 
-        if (current_page_table->fastmem_arena) {
-            const auto perm{debug ? Common::MemoryPermission{}
-                                  : Common::MemoryPermission::ReadWrite};
-            host_buffer->Protect(vaddr, size, perm);
-        }
-
-
         const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - (vaddr >> YUZU_PAGEBITS) + 1;
 
         current_page_table->entries.CommitRegion(vaddr >> YUZU_PAGEBITS, (vaddr >> YUZU_PAGEBITS) + num_pages);
         for (u64 i = 0; i < num_pages; ++i, vaddr += YUZU_PAGESIZE) {
             auto& entry = current_page_table->entries.GetUnchecked(vaddr >> YUZU_PAGEBITS);
             const auto [pointer, type, block] = entry.PointerTypeBlock(true);
+            if (current_page_table->fastmem_arena &&
+                (debug || type != Common::PageType::RasterizerCachedMemory)) {
+                const u64 page = vaddr & ~YUZU_PAGEMASK;
+                ResetPageWatch(page, YUZU_PAGESIZE);
+                host_buffer->Protect(page, YUZU_PAGESIZE,
+                                     debug ? Common::MemoryPermission{}
+                                           : Common::MemoryPermission::ReadWrite);
+            }
             if (debug) {
                 switch (type) {
                 case Common::PageType::Unmapped:
@@ -542,8 +564,81 @@ struct Memory::Impl final : PageClaimSink {
                         claim, true);
     }
 
+    // Adapted from https://github.com/zortos293/Lichii/pull/3798
+    template <typename Protect>
+    void ForEachRegionToProtect(u64 vaddr, u64 size, bool cached, Protect&& protect) {
+        const u64 page_begin = vaddr >> YUZU_PAGEBITS;
+        const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        if (page_watch_table != current_page_table || page_begin >= page_watch_states.size() ||
+            page_end > page_watch_states.size()) {
+            protect(vaddr, size);
+            return;
+        }
+        const auto protect_run = [&](u64 begin, u64 end) {
+            if (end > begin) {
+                protect(begin << YUZU_PAGEBITS, (end - begin) << YUZU_PAGEBITS);
+            }
+        };
+        page_watch_states.CommitRegion(page_begin, page_end);
+        if (cached) {
+            u64 change_begin = page_end;
+            u64 change_end = page_end;
+            for (u64 page = page_begin; page != page_end; ++page) {
+                auto& state = page_watch_states.GetUnchecked(page);
+                const u8 value = state.load(std::memory_order_relaxed);
+                if ((value & WatchHeld) != 0) {
+                    state.store(value & ~WatchHeld, std::memory_order_relaxed);
+                } else if (current_page_table->entries.GetUnchecked(page).Type() !=
+                           Common::PageType::RasterizerCachedMemory) {
+                    change_begin = (std::min)(change_begin, page);
+                    change_end = page + 1;
+                }
+            }
+            protect_run(change_begin, change_end);
+            return;
+        }
+        u64 run_begin = page_begin;
+        for (u64 page = page_begin; page != page_end; ++page) {
+            auto& state = page_watch_states.GetUnchecked(page);
+            const u8 value = state.load(std::memory_order_relaxed);
+            if ((value & WatchHeld) == 0) {
+                if (current_page_table->entries.GetUnchecked(page).Type() !=
+                    Common::PageType::RasterizerCachedMemory) {
+                    continue;
+                }
+                if (value < WatchHoldAfter) {
+                    state.store(value + 1, std::memory_order_relaxed);
+                    continue;
+                }
+                if (Common::HostPageSize != YUZU_PAGESIZE) {
+                    continue;
+                }
+                state.store(value | WatchHeld, std::memory_order_relaxed);
+            }
+            protect_run(run_begin, page);
+            run_begin = page + 1;
+        }
+        protect_run(run_begin, page_end);
+    }
+
+    void ResetPageWatch(u64 vaddr, u64 size) {
+        if (size == 0 || page_watch_states.size() == 0) {
+            return;
+        }
+        const u64 first = vaddr >> YUZU_PAGEBITS;
+        const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        if (first >= page_watch_states.size()) {
+            return;
+        }
+        page_watch_states.ZeroRegion(first,
+                                     (std::min)(end, static_cast<u64>(page_watch_states.size())));
+    }
+
     void MarkRegionClaim(u64 vaddr, u64 size, PageClaim claim, bool trap_locked) {
         const bool cached = claim.Cached();
+        const u64 first_page = vaddr >> YUZU_PAGEBITS;
+        const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - first_page + 1;
+        current_page_table->entries.CommitRegion(first_page, first_page + num_pages);
         if (current_page_table->fastmem_arena) {
             Common::MemoryPermission perm{};
             static const bool nx2_no_reactive = [] {
@@ -564,7 +659,9 @@ struct Memory::Impl final : PageClaimSink {
             const auto stats_start = stats_enabled || spikes
                                          ? std::chrono::steady_clock::now()
                                          : std::chrono::steady_clock::time_point{};
-            host_buffer->Protect(vaddr, size, perm);
+            ForEachRegionToProtect(vaddr, size, cached, [&](u64 begin, u64 bytes) {
+                host_buffer->Protect(begin, bytes, perm);
+            });
             if (spikes) {
                 VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::ProtectChange,
                                              std::chrono::steady_clock::now() - stats_start,
@@ -608,8 +705,6 @@ struct Memory::Impl final : PageClaimSink {
         }
 
 
-        const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - (vaddr >> YUZU_PAGEBITS) + 1;
-        current_page_table->entries.CommitRegion(vaddr >> YUZU_PAGEBITS, (vaddr >> YUZU_PAGEBITS) + num_pages);
         for (u64 i = 0; i < num_pages; ++i, vaddr += YUZU_PAGESIZE) {
             auto& entry = current_page_table->entries.GetUnchecked(vaddr >> YUZU_PAGEBITS);
             const Common::PageType page_type = entry.Type();
@@ -1120,6 +1215,10 @@ struct Memory::Impl final : PageClaimSink {
     std::atomic<u64> read_trap_generation{};
     RasterizerReadTraps armed_read_traps;
     std::mutex read_trap_mutex;
+    static constexpr u8 WatchHeld = 0x80;
+    static constexpr u8 WatchHoldAfter = 8;
+    Common::SparseLargeVector<std::atomic<u8>> page_watch_states;
+    const Common::PageTable* page_watch_table{};
     std::atomic<bool> page_tracker_enabled{};
     PageTrackerState page_tracker_state{*this};
     Core::Memory::PageTracker page_tracker{*this};

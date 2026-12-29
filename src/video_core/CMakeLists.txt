@@ -32,6 +32,7 @@ add_library(video_core STATIC
     buffer_cache/buffer_cache_base.h
     buffer_cache/buffer_cache.cpp
     buffer_cache/buffer_cache.h
+    buffer_cache/command_arena.h
     buffer_cache/download_coalesce.h
     buffer_cache/memory_tracker_base.h
     buffer_cache/usage_tracker.h
@@ -120,6 +121,8 @@ add_library(video_core STATIC
     buffer_cache/raw_coverage.h
     buffer_cache/raw_global_table.h
     gpu_timestamp.h
+    front_qmd.h
+    front_sleep.h
     gpu_split.cpp
     gpu_split.h
     gpu_thread.cpp
@@ -163,6 +166,7 @@ add_library(video_core STATIC
     pending_cpu_writes.h
     clean_inval_table.h
     native_qmd.h
+    nx2_drain_check.h
     native_tensor_programs.h
     native_query_trace.h
     nvn_draw_probe.cpp
@@ -172,6 +176,9 @@ add_library(video_core STATIC
     nx2_debug_control.h
     nx2_fast_draw.cpp
     nx2_fast_draw.h
+    nx2_render_follower.h
+    nx2_render_view.cpp
+    nx2_render_view.h
     nx2_resource_trace.cpp
     nx2_resource_trace.h
     nx2_diag.h
@@ -191,6 +198,7 @@ add_library(video_core STATIC
     query_cache/query_cache_base.h
     query_cache/query_cache.h
     query_cache/query_stream.h
+    query_cache/stable_slots.h
     query_cache/types.h
     query_cache.h
     rasterizer_interface.h
@@ -387,6 +395,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_bindless_table.h
     renderer_vulkan/vk_blit_screen.cpp
     renderer_vulkan/vk_blit_screen.h
+    renderer_vulkan/vk_buffer_arena.cpp
+    renderer_vulkan/vk_buffer_arena.h
     renderer_vulkan/vk_buffer_cache_base.cpp
     renderer_vulkan/vk_buffer_cache.cpp
     renderer_vulkan/vk_buffer_cache.h
@@ -436,6 +446,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_rasterizer.h
     renderer_vulkan/vk_render_pass_cache.cpp
     renderer_vulkan/vk_render_pass_cache.h
+    renderer_vulkan/vk_render_view.cpp
+    renderer_vulkan/vk_render_view.h
     renderer_vulkan/vk_resource_pool.cpp
     renderer_vulkan/vk_resource_pool.h
     renderer_vulkan/vk_gpu_pass_timer.cpp
@@ -446,10 +458,12 @@ add_library(video_core STATIC
     renderer_vulkan/fragment_barrier_state.h
     renderer_vulkan/vk_shader_util.cpp
     renderer_vulkan/vk_shader_util.h
+    renderer_vulkan/vk_staging_buffer_entries.h
     renderer_vulkan/vk_staging_buffer_pool.cpp
     renderer_vulkan/vk_staging_buffer_pool.h
     renderer_vulkan/vk_state_tracker.cpp
     renderer_vulkan/vk_state_tracker.h
+    renderer_vulkan/vk_stream_ring.h
     renderer_vulkan/vk_swapchain.cpp
     renderer_vulkan/vk_swapchain_legacy.cpp
     renderer_vulkan/vk_swapchain_present.cpp
@@ -458,6 +472,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_texture_cache.h
     renderer_vulkan/vk_texture_cache_base.cpp
     renderer_vulkan/vk_turbo_mode.cpp
+    renderer_vulkan/vertex_bind_tracker.h
     renderer_vulkan/vk_turbo_mode.h
     renderer_vulkan/vk_update_descriptor.cpp
     renderer_vulkan/vk_update_descriptor.h

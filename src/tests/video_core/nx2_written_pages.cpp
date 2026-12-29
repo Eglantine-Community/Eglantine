@@ -93,6 +93,30 @@ TEST_CASE("GPU-written page marking preserves boundaries and wrapping arithmetic
     }
 }
 
+TEST_CASE("GPU-written range test is false only when no page in the range is marked",
+          "[video_core][nx2_written_pages]") {
+    WrittenPages pages;
+    CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(0, 0));
+    CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(0, PageSize));
+    pages.MarkReference(64 * PageSize, PageSize);
+    Tegra::Nx2MarkGpuWritten(64 * PageSize, PageSize);
+    CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(0, 64 * PageSize));
+    CHECK(Tegra::Nx2MayBeGpuWritten(63 * PageSize, 2 * PageSize));
+    CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(63 * PageSize, PageSize));
+    CHECK(Tegra::Nx2MayBeGpuWritten(64 * PageSize, 1));
+    CHECK(Tegra::Nx2MayBeGpuWritten(65 * PageSize - 1, 2));
+    CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(65 * PageSize, PageSize));
+    pages.MarkReference(130 * PageSize, PageSize);
+    Tegra::Nx2MarkGpuWritten(130 * PageSize, PageSize);
+    CHECK(Tegra::Nx2MayBeGpuWritten(0, 131 * PageSize));
+    CHECK(Tegra::Nx2MayBeGpuWritten(0, 192 * PageSize));
+    CHECK_FALSE(Tegra::Nx2MayBeGpuWritten(65 * PageSize, 64 * PageSize));
+    CHECK(Tegra::Nx2MayBeGpuWritten(AddressLimit, 1));
+    CHECK(Tegra::Nx2MayBeGpuWritten(AddressLimit + PageSize, PageSize));
+    CHECK(Tegra::Nx2MayBeGpuWritten(std::numeric_limits<u64>::max(), 2));
+    pages.Check();
+}
+
 TEST_CASE("GPU-written page marking matches overlapping and seeded random ranges",
           "[video_core][nx2_written_pages]") {
     WrittenPages pages;

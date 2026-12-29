@@ -1,5 +1,5 @@
 {
-  "synced_commit": "5acdedb8ae6283fcb7c2fbf509b7aaff6029f671",
+  "synced_commit": "14d0072fa523644f804ce828f699cfb495ba7474",
   "covered": [
     {
       "file": "src/core/hle/service/nvdrv.cpp",
@@ -32,9 +32,9 @@
     {
       "file": "src/video_core/dma_pusher.cpp",
       "what": "Step: choose the submitted copy or live memory",
-      "from": "const bool submitted =\n",
+      "from": "bool submitted =\n",
       "to": "static const bool check_parsed_entries",
-      "hash": "05b56498406ac23d"
+      "hash": "4225ec294d8614fb"
     },
     {
       "file": "src/video_core/dma_pusher.cpp",
@@ -45,17 +45,24 @@
     },
     {
       "file": "src/video_core/engines/puller.cpp",
-      "what": "ResumeAcquire",
-      "from": "bool Puller::ResumeAcquire(",
+      "what": "pass a matching known queued semaphore release",
+      "from": "AcquireCheck CheckWithoutDrain(",
+      "to": "void DrainBack(",
+      "hash": "1b35f4413fde617f"
+    },
+    {
+      "file": "src/video_core/engines/puller.cpp",
+      "what": "poll a suspended acquire and resume the channel",
+      "from": "bool Puller::PollAcquire(",
       "to": "void Puller::ProcessBindMethod(",
-      "hash": "98d69fea4a338ed7"
+      "hash": "80cff559816a0ab8"
     },
     {
       "file": "src/video_core/engines/puller.cpp",
       "what": "suspend on an unmet acquire",
       "from": "PendingAcquire acquire{\n            .address = regs.semaphore_address",
       "to": "void Puller::ProcessSemaphoreRelease(",
-      "hash": "51122f5b5eec9695"
+      "hash": "c21204bdb47aaf59"
     },
     {
       "file": "src/video_core/control.cpp",

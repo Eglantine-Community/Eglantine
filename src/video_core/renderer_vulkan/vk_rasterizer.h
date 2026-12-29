@@ -14,11 +14,13 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include <boost/container/static_vector.hpp>
 
 #include "common/common_types.h"
 #include "video_core/control.h"
+#include "common/unique_function.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/nx2.h"
@@ -119,6 +121,8 @@ public:
     bool MustFlushRegion(DAddr addr, u64 size,
                          VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     VideoCore::RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) override;
+    bool MayHoldImagesOrReports(DAddr addr, u64 size) override;
+    bool HoldsQueries(DAddr addr, u64 size) override;
     void InvalidateRegion(DAddr addr, u64 size,
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     void PrepareRegionWrite(DAddr addr, u64 size, VideoCommon::CacheType which) override;
@@ -135,6 +139,7 @@ public:
     void SignalSyncPoint(u32 value) override;
     void SignalReference() override;
     void ReleaseFences(bool force = true) override;
+    void KickPendingFences() override;
     void WaitAllFences(std::stop_token stop) override;
     void FlushAndInvalidateRegion(
         DAddr addr, u64 size, VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
@@ -195,9 +200,24 @@ private:
 
     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
 
+    struct UnlentClear;
+    bool TryUnlendClear(u32 layer_count);
+    void PlayUnlentClear(UnlentClear& clear);
+    void ClearImpl(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
+
+    struct UnlentDraw;
+    bool TryUnlendDrawDirect(bool is_indexed, u32 instance_count);
+    bool TryUnlendDraw(bool is_indexed, u32 instance_count, GraphicsPipeline* pipeline, bool delta,
+                       bool capture_delta, UnlentDraw& draw);
+    void PlayUnlentDraw(UnlentDraw& draw);
+    [[nodiscard]] Tegra::Engines::Maxwell3D& DrawEngine() noexcept {
+        return render_engine != nullptr ? *render_engine : *maxwell3d;
+    }
+
     template <typename Func>
     void PrepareDraw(bool is_indexed, bool is_indirect, Func&&,
-                     bool use_generated_indices = false);
+                     bool use_generated_indices = false,
+                     std::optional<u32> direct_instances = std::nullopt);
     void DrawIndirectWithGeneratedIndices();
     bool TryNx2IndirectReset();
     void Nx2ProveNonWriterDraw(const GraphicsPipeline& pipeline);
@@ -221,12 +241,20 @@ private:
 
     void UpdateDynamicStates(const GraphicsPipeline* pipeline);
 
+    using DynamicCommands =
+        std::vector<Common::UniqueFunction<void, const vk::CommandBuffer&>>;
+    DynamicCommands* dynamic_commands{};
+
+    template <typename F>
+    void RecordDynamic(F&& command);
+
     void NoteCameraMotionDraw();
     void NoteCameraMotionClear();
 
     void HandleTransformFeedback();
 
-    void UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs);
+    void UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs,
+                              Tegra::Engines::Maxwell3D* engine = nullptr);
     void UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateDepthBias(Tegra::Engines::Maxwell3D::Regs& regs);
     void UpdateBlendConstants(Tegra::Engines::Maxwell3D::Regs& regs);
@@ -286,6 +314,9 @@ private:
     StagingBufferPool staging_pool;
     DescriptorPool descriptor_pool;
     GuestDescriptorQueue guest_descriptor_queue;
+    std::optional<GuestDescriptorQueue> unlend_capture;
+    std::mutex query_mutex;
+    bool host_conditional_may_be_set{};
     ComputePassDescriptorQueue compute_pass_descriptor_queue;
     DescriptorBufferRing descriptor_buffer_ring;
     BlitImageHelper blit_image;
@@ -318,6 +349,7 @@ private:
     u32 submit_waited_draws{64};
     u32 submit_idle_draws{128};
     bool mesh_draw{};
+    Tegra::Engines::Maxwell3D* render_engine{};
     u32 dump_instance_count{};
     const Tegra::Engines::Maxwell3D::DrawManager::IndirectParams* dump_indirect{};
     u32 last_color_output_mask{};
@@ -386,6 +418,7 @@ private:
         bool pending{};
     } mesh_probe;
     void ReadMeshEmulationProbe();
+    void PrepareMeshEmulation(GraphicsPipeline& pipeline, u32 groups);
     struct MeshArena {
         vk::Buffer buffer;
         vk::Buffer counter;
@@ -447,6 +480,9 @@ private:
         std::array<u64, static_cast<size_t>(DrawPath::Count)> prepare_draws{};
         u64 verified{};
         u64 pipeline_mismatches{};
+        u64 own_delta_hits{};
+        std::array<u64, 16> own_delta_rejects{};
+        std::array<u64, 3> state_break_reasons{};
         u64 view_mismatches{};
         std::array<u64, static_cast<size_t>(GraphicsPipeline::DeltaBlocker::Count)> delta_blockers{};
         std::array<u64, static_cast<size_t>(VideoCommon::Nx2FastDraw::Reason::Count)> breaks{};
@@ -455,9 +491,20 @@ private:
     };
     GraphicsPipeline* TakeReusableDraw(bool is_indexed, bool is_indirect, bool generated);
     void NoteResolvedDraw(GraphicsPipeline* pipeline, bool is_indexed, bool is_indirect,
-                          bool generated);
+                          bool generated, Tegra::Engines::Maxwell3D* engine = nullptr,
+                          std::optional<u64> serial = std::nullopt,
+                          std::optional<u64> map_serial = std::nullopt);
     void ReportFastDraws();
     ReusableDraw reusable_draw;
+    struct UnlentLookup {
+        Tegra::Engines::Maxwell3D* engine{};
+        u64 invalidation{};
+        u64 map_serial{};
+        Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology topology{};
+        GraphicsPipeline* pipeline{};
+        bool is_indexed{};
+    };
+    UnlentLookup unlent_lookup;
     std::array<std::array<VideoCommon::Nx2FastDraw::DeviceSpans,
                           Tegra::Engines::Maxwell3D::Regs::MaxConstBuffers>,
                Tegra::Engines::Maxwell3D::Regs::MaxShaderStage>

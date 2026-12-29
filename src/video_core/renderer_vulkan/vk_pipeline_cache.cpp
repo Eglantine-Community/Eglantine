@@ -1135,6 +1135,16 @@ size_t GraphicsFastCacheSlot(const GraphicsPipelineCacheKey& key, size_t size) {
 }
 }
 
+GraphicsPipeline* PipelineCache::ReuseGraphicsPipeline(GraphicsPipeline* expected,
+                                                      bool is_indexed) {
+    if (last_shaders_valid && graphics_key_current && current_pipeline != nullptr &&
+        current_pipeline == expected) {
+        current_pipeline->MarkUsed(frame_count);
+        return BuiltPipeline(current_pipeline, is_indexed);
+    }
+    return CurrentGraphicsPipeline(is_indexed);
+}
+
 GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
     static constexpr bool reuse_key = true;
     const bool reuse = reuse_key && maxwell3d->GetNativeMacroEngine().native_turing &&
@@ -1157,11 +1167,13 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
     if (stages_changed) {
         dirty.flags[VideoCommon::Dirty::Shaders] = true;
     }
+    const bool shader_inputs_changed = dirty.flags[VideoCommon::Dirty::Shaders];
     const bool refresh_state = !reuse || new_engine || dirty.pipeline_state_dirty ||
                               topology != graphics_key_topology || hint != graphics_key_hint ||
                               draw_state.use_array_instance_id !=
                                   (graphics_key.state.use_array_instance_id != 0) ||
-                              squashed_blend != graphics_key_squashed_blend;
+                              squashed_blend != graphics_key_squashed_blend ||
+                              shader_inputs_changed;
     const bool stages_clean = StagesClean();
     if (reuse && !refresh_state && stages_clean && graphics_key_current &&
         current_pipeline != nullptr) {
@@ -1175,7 +1187,11 @@ GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
         return nullptr;
     }
     if (refresh_state) {
-        graphics_key.state.Refresh(*maxwell3d, dynamic_features);
+        u32 loaded_generics = ~0u;
+        if (reuse && !new_engine && !shader_inputs_changed && current_pipeline != nullptr) {
+            loaded_generics = current_pipeline->LoadedGenerics();
+        }
+        graphics_key.state.Refresh(*maxwell3d, dynamic_features, loaded_generics);
         graphics_key.state.use_array_instance_id.Assign(draw_state.use_array_instance_id);
         NormalizeSampleMask(graphics_key.state, device);
     }
@@ -2407,7 +2423,7 @@ void PipelineCache::TickFrame() {
            retired_compute_pipelines.front().second->IsBuildTaskDone()) {
         retired_compute_pipelines.pop_front();
     }
-    constexpr u64 EvictCheckFrames = 600;
+    constexpr u64 EvictCheckFrames = 1800;
     if (frame_count % EvictCheckFrames == 0) {
         EvictUnusedPipelines();
         if (deferred_builds != 0 || over_budget_small != 0 || over_budget_mesh != 0) {

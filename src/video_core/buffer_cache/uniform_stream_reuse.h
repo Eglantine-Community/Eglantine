@@ -17,11 +17,19 @@
 #include <emmintrin.h>
 #endif
 
+#include "common/switches.h"
 #include "common/common_types.h"
 #include "video_core/buffer_cache/buffer_bytes_equal.h"
 #include "video_core/nx2_draw_stats.h"
 
 namespace VideoCommon {
+struct DeferredStreamUniform {
+    u64 device_addr;
+    u32 size;
+    u16 entry_index;
+    u8 stage;
+    u8 slot;
+};
 
 [[nodiscard]] inline bool SmallBytesEqual(const u8* a, const u8* b, u32 size) noexcept {
     if (size >= 8) {
@@ -154,7 +162,7 @@ concept StreamUniformReusable = requires(R& runtime, u32 size) {
 };
 
 inline const bool g_uniform_stream_reuse_enabled = [] {
-    const char* const value = std::getenv("EDEN_NX2_UBOREUSE");
+    const char* const value = Common::Switch::Get("EDEN_NX2_UBOREUSE");
     return value == nullptr || value[0] != '0';
 }();
 

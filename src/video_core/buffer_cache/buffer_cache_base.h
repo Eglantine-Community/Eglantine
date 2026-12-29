@@ -28,6 +28,8 @@
 #include "common/container/unordered_map.h"
 
 #include "common/common_types.h"
+#include "video_core/buffer_cache/list_page_copy.h"
+#include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "common/div_ceil.h"
 #include "common/literals.h"
 #include "common/lru_cache.h"
@@ -252,6 +254,35 @@ public:
                                   std::vector<MultiRangeSegment>& pool);
 
     void UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size);
+
+    void HostWriteMemory(DAddr address, u64 size, bool keep_page_gpu_data = true) {
+        WriteMemory(address, size, keep_page_gpu_data, true);
+    }
+
+    [[nodiscard]] u32 EnabledVertexBuffersMask() const noexcept {
+        return enabled_vertex_buffers_mask;
+    }
+
+    [[nodiscard]] bool DownloadsNothing(DAddr addr, size_t size) const {
+        if (download_cpu_read_ranges) {
+            return false;
+        }
+        return !gpu_modified_ranges.Intersects(addr, size);
+    }
+
+    void SetDeferredUniformsOut(boost::container::small_vector<DeferredStreamUniform, 16>* out,
+                                bool allow_inline = false) noexcept {
+        deferred_uniforms_out = out;
+        deferred_uniforms_allow_inline = allow_inline;
+    }
+
+    [[nodiscard]] auto& DeviceMemory() noexcept {
+        return device_memory;
+    }
+
+    [[nodiscard]] size_t ChannelId() const noexcept {
+        return current_channel_id;
+    }
 
     void WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu_data = true,
                      bool engine_write = false);
@@ -498,7 +529,7 @@ public:
     void Nx2TraceComputeBufferInputs();
     bool Nx2TracingBufferDependencies() const { return nx2_buffer_deps.has_value(); }
     void Nx2TraceBufferInput(DAddr addr, u64 size, BufferDependencyTrace::Input input);
-    bool Nx2CopyListPages(u64 tick);
+    bool Nx2CopyListPages(u64 tick, bool batch_compute = false);
     enum class Nx2ListRead { Unknown, Copied, Synced, NeedsSync };
     Nx2ListRead Nx2ReadListCopy(DAddr device_addr, std::span<u8> out, bool past_sync);
     void Nx2NoteListSynced(DAddr page);
@@ -800,6 +831,9 @@ private:
 
     void BindHostDrawIndirectBuffers();
 
+    boost::container::small_vector<DeferredStreamUniform, 16>* deferred_uniforms_out{};
+    bool deferred_uniforms_allow_inline{};
+    bool DeferUniform(const Binding& binding, u32 size, size_t stage, u32 index);
     void BindHostGraphicsUniformBuffers(size_t stage);
 
     void BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind);
@@ -1123,6 +1157,7 @@ private:
         bool copy_read{};
         ListCopyDemand demand;
         std::optional<Nx2Staging> copy;
+        Nx2ListCopyStamp record;
     };
     std::mutex nx2_list_mutex;
     std::optional<ListWriterTrace> nx2_writer_trace = []() -> std::optional<ListWriterTrace> {
@@ -1147,7 +1182,7 @@ private:
     static constexpr bool nx2_list_copy_demand = true;
     u64 nx2_list_copy_shader{};
     struct Nx2ListCopyStats {
-        u64 copies{}, bytes{}, replaced_unread{}, copied{}, synced{}, misses{}, waits{};
+        u64 copies{}, bytes{}, replaced_unread{}, superseded{}, copied{}, synced{}, misses{}, waits{};
         u64 demand_skipped{}, demand_promoted{};
     } nx2_list_copy_stats;
     std::unordered_map<DAddr, Nx2ListPage> nx2_list_pages;

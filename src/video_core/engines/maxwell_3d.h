@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -46,6 +47,11 @@ struct Nx2DrawPrograms;
 
 namespace VideoCommon {
 class GpuSplit;
+}
+
+namespace VideoCommon::Nx2RenderView {
+class Writes;
+void NoteWrite(Writes& writes, u32 index) noexcept;
 }
 
 namespace VideoCore {
@@ -3249,6 +3255,8 @@ public:
         bool method_info_valid{};
     } dirty;
 
+    std::unique_ptr<VideoCommon::Nx2RenderView::Writes> render_view_writes;
+
     DrawManager draw_manager;
 
     GPUVAddr GetMacroAddress(size_t index) const {
@@ -3287,6 +3295,8 @@ public:
     static bool IsFastDrawDeltaMethod(u32 method);
     static bool IsFastDrawVertexBuffer(u32 method);
     void NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end);
+
+    bool WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes);
 
     void ProcessCBData(u32 value);
     void ProcessCBMultiData(const u32* start_base, u32 amount);
@@ -3349,6 +3359,16 @@ private:
 
     VideoCommon::Nx2FastDraw::DeviceSpans fast_draw_header_spans;
     VideoCommon::Nx2FastDraw::DeviceSpans fast_draw_sampler_spans;
+
+    struct BoundConstantBuffer {
+        GPUVAddr address{};
+        u32 size{};
+        u64 map_serial{};
+        DAddr device{};
+    };
+    static constexpr size_t BoundConstBufferSlots = 4;
+    std::array<BoundConstantBuffer, BoundConstBufferSlots> bound_constant_buffers{};
+    u32 bound_cb_next{};
 
     VideoCore::RasterizerInterface* rasterizer = nullptr;
 

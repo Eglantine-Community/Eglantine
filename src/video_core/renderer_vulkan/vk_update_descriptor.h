@@ -73,6 +73,7 @@ public:
     void Acquire(Scheduler& scheduler, size_t required_entries = 0,
                  bool use_descriptor_buffer_ = false) {
         trace_buffers.clear();
+        trace_bindings = TraceBindingsNow();
         if (!payload) [[unlikely]] {
             EnsureAllocated();
         }
@@ -89,6 +90,26 @@ public:
 
     const DescriptorUpdateEntry* UpdateData() const noexcept {
         return upload_start;
+    }
+
+    size_t UpdateCount() const noexcept {
+        return upload_start ? static_cast<size_t>(payload_cursor - upload_start) : 0;
+    }
+
+    DescriptorUpdateEntry* UpdateDataMutable() noexcept {
+        return const_cast<DescriptorUpdateEntry*>(upload_start);
+    }
+
+    void BeginCaptureInto(DescriptorUpdateEntry* out, bool use_descriptor_buffer_) noexcept {
+        use_descriptor_buffer = supports_descriptor_buffer && use_descriptor_buffer_;
+        payload_start = payload_cursor = out;
+        upload_start = out;
+    }
+
+    [[nodiscard]] u16 ReserveDeferredEntry() noexcept {
+        const u16 index = static_cast<u16>(payload_cursor - upload_start);
+        ++payload_cursor;
+        return index;
     }
 
     void AddSampledImage(VkImageView image_view, VkSampler sampler) {
@@ -157,18 +178,18 @@ public:
 
     std::span<const TraceBuffer> TraceBuffers() const { return trace_buffers; }
     void TraceMappedBuffer(std::span<const u8> mapped) {
-        if (TraceBindings() && !trace_buffers.empty()) {
+        if (trace_bindings && !trace_buffers.empty()) {
             trace_buffers.back().mapped = mapped;
         }
     }
 
 private:
-    static bool TraceBindings() {
+    static bool TraceBindingsNow() {
         return VideoCommon::ResourceTrace::Sampling() ||
                (VideoCommon::ResourceTrace::Enabled() && RecordingWrittenImages());
     }
     void TraceBufferBinding(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size) {
-        if (TraceBindings()) {
+        if (trace_bindings) {
             trace_buffers.push_back({static_cast<size_t>(payload_cursor - upload_start),
                                      {buffer, offset, size}, {}});
         }
@@ -199,6 +220,7 @@ private:
     const size_t frame_payload_size;
     const bool supports_descriptor_buffer;
     bool use_descriptor_buffer{false};
+    bool trace_bindings{false};
     size_t frame_index{0};
     DescriptorUpdateEntry* payload_cursor = nullptr;
     DescriptorUpdateEntry* payload_start = nullptr;

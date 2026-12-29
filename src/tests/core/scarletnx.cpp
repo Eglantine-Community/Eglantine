@@ -793,6 +793,53 @@ TEST_CASE("ScarletNX decodes x86-64 cached stores", "[scarletnx][fastmem]") {
     CHECK_FALSE(decode({0x0f, 0x29, 0x04, 0x0c}, 0xff8));
 }
 
+TEST_CASE("ScarletNX identifies unaligned stores faulting on the next page",
+          "[scarletnx][fastmem]") {
+    using Core::ScarletNxX64::DecodeStore;
+    using Core::ScarletNxX64::Store;
+    constexpr u64 Arena = 0x100000000ULL;
+    constexpr std::array<u8, 5> code{0x48, 0x89, 0x7c, 0x35, 0x00};
+    std::array<u64, 16> regs{};
+    regs[5] = Arena;
+    Store store;
+    for (u64 bytes = 1; bytes < 8; ++bytes) {
+        regs[6] = 0x2000 - bytes;
+        CHECK_FALSE(DecodeStore(code.data(), regs, Arena, regs[6], 4096, store));
+        REQUIRE(DecodeStore(code.data(), regs, Arena, regs[6], 4096, store, true));
+        CHECK(store.address == regs[6]);
+        CHECK_FALSE(DecodeStore(code.data(), regs, Arena, 0x2000, 4096, store));
+        REQUIRE(DecodeStore(code.data(), regs, Arena, 0x2000, 4096, store, true));
+        CHECK(store.address == regs[6]);
+        CHECK(store.index == 7);
+        CHECK(store.size == 8);
+        CHECK(store.length == code.size());
+        CHECK_FALSE(DecodeStore(code.data(), regs, Arena, 0x2001, 4096, store, true));
+    }
+    regs[6] = 0x1ff8;
+    CHECK_FALSE(DecodeStore(code.data(), regs, Arena, 0x2000, 4096, store, true));
+    constexpr std::array<u8, 7> movdqu{0xf3, 0x45, 0x0f, 0x7f, 0x74, 0x35, 0x00};
+    constexpr std::array<u8, 6> movups{0x45, 0x0f, 0x11, 0x74, 0x35, 0x00};
+    constexpr std::array<u8, 6> movaps{0x45, 0x0f, 0x29, 0x74, 0x35, 0x00};
+    regs[13] = Arena;
+    REQUIRE(DecodeStore(movdqu.data(), regs, Arena, 0x2000, 4096, store, true));
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 14);
+    CHECK(store.address == 0x1ff8);
+    CHECK(store.size == 16);
+    CHECK(store.length == movdqu.size());
+    CHECK(DecodeStore(movups.data(), regs, Arena, 0x2000, 4096, store, true));
+    CHECK_FALSE(DecodeStore(movaps.data(), regs, Arena, 0x2000, 4096, store, true));
+    constexpr std::array<u8, 6> movq{0x66, 0x47, 0x0f, 0xd6, 0x34, 0x06};
+    regs[14] = Arena;
+    regs[8] = 0x1ffc;
+    REQUIRE(DecodeStore(movq.data(), regs, Arena, 0x2000, 4096, store, true));
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 14);
+    CHECK(store.address == 0x1ffc);
+    CHECK(store.size == 8);
+    CHECK(store.length == movq.size());
+}
+
 TEST_CASE("ScarletNX classifies host faults before selecting a retry", "[scarletnx][fastmem]") {
     using Access = Core::ScarletNxAccess;
     CHECK(Core::X86PageAccess(0x5) == Access::Read);

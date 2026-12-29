@@ -193,6 +193,9 @@ public:
     size_t GetMemoryLayoutSizeUncached(GPUVAddr gpu_addr) const;
 
     void FlushCaching();
+    [[nodiscard]] bool CachingEmpty() const noexcept {
+        return accumulator.Empty();
+    }
 
     void AccumulateInvalidation(GPUVAddr gpu_addr, std::size_t size) {
         NoteDeferredCodeWrite(gpu_addr, size);
@@ -202,6 +205,10 @@ public:
 
     const u8* GetSpan(const GPUVAddr src_addr, const std::size_t size) const;
     u8* GetSpan(const GPUVAddr src_addr, const std::size_t size);
+
+    [[nodiscard]] u8* GetDevicePointer(DAddr device_addr) const {
+        return memory.GetPointer<u8>(device_addr);
+    }
 
 private:
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>

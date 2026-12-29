@@ -41,6 +41,7 @@
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/gpu.h"
+#include "video_core/gpu_split.h"
 #include "video_core/gpu_thread.h"
 #include "video_core/gpu_timestamp.h"
 #include "video_core/host1x/host1x.h"
@@ -159,13 +160,15 @@ struct GPU::Impl {
         writes.clear();
         std::function<void(PAddr, size_t)> callback_writes(
             [&writes](PAddr address, size_t size) { writes.emplace_back(address, size); });
-        std::scoped_lock gather_lock{gather_mutex};
-        system.GatherGPUDirtyMemory(callback_writes);
+        {
+            std::scoped_lock gather_lock{gather_mutex};
+            system.GatherGPUDirtyMemory(callback_writes);
+            for (auto& manager : system.GetGPUDirtyMemoryManager()) {
+                manager.ClearGathered();
+            }
+        }
         if (!writes.empty()) {
             renderer->ReadRasterizer()->OnCacheInvalidations(writes);
-        }
-        for (auto& manager : system.GetGPUDirtyMemoryManager()) {
-            manager.ClearGathered();
         }
     }
 
@@ -245,6 +248,9 @@ struct GPU::Impl {
             auto request = std::move(sync_requests.front());
             sync_requests.pop_front();
             sync_request_mutex.unlock();
+            if (VideoCommon::GpuSplit::OnBackThread()) {
+                VideoCommon::GpuSplit::Get().WaitRender();
+            }
             VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::TickWork);
             request();
             current_sync_fence.fetch_add(1, std::memory_order_release);
@@ -633,6 +639,10 @@ bool GPU::WaitForSyncOperation(u64 fence) {
 
 void GPU::TickWork() {
     impl->TickWork();
+}
+
+bool GPU::HasSyncRequests() const {
+    return impl->has_sync_requests.load(std::memory_order_acquire);
 }
 
 Host1x::Host1x& GPU::Host1x() {

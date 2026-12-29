@@ -385,8 +385,20 @@ private:
                (method == 0xb0 && (argument & 15) > 1);
     }
     VideoCommon::SplitWriteTracker::Effect FrontEffect(u32 method, u32 argument) const;
-    void FrontNoteWrites(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
+    void ApplyQmdWrites(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
                          const WritePlan* plan);
+    void FrontSubmit(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
+                     const u32* words, u32 amount, u32 pending, const GPUVAddr* segment,
+                     bool multi, bool macro);
+    void FrontNoteWrites(VideoCommon::GpuSplit& split, FrontState& state, u32 method, u32 argument,
+                         bool last_call);
+    void FrontNoteUpload(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
+                         u32 argument, bool last_call);
+    void FrontNoteUploadBatch(VideoCommon::GpuSplit& split, FrontState& state,
+                              std::span<const u32> words, bool last_call);
+    void FrontNoteReport(VideoCommon::GpuSplit& split, const FrontState& state, u32 control);
+    void FrontInlineQmd(VideoCommon::GpuSplit& split, const FrontState& state, u32 last_word);
+    void FrontQmdCheck(VideoCommon::GpuSplit& split);
     std::unique_ptr<FrontState> front;
     bool front_macros{};
 

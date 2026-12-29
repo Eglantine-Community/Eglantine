@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include "video_core/page_filter.h"
 #include "video_core/pending_cpu_writes.h"
+#include "video_core/shader_handle_program.h"
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <vector>
@@ -85,6 +86,13 @@ struct SampledBindingInput {
     u32 value;
     u8 stage;
     u8 slot;
+    u16 sampled_slot{};
+    u8 type{2};
+    bool is_depth{};
+    u32 program{~0U};
+    u32 element{};
+    bool program_delta{};
+    HandleProgramSnapshot program_snapshot;
 };
 
 struct SampledBindingMemo {
@@ -99,6 +107,12 @@ struct SampledBindingMemo {
         SamplerId sampler_id;
         u32 tic_index{};
         u32 sampler_index{};
+        u64 view_serial{};
+        u64 cached_view{};
+        u64 cached_sampler{};
+        bool cached_rescaled{};
+        bool cached_rectangle{};
+        bool cached_handles_valid{};
     };
 
     std::vector<Entry> entries;
@@ -143,14 +157,14 @@ public:
         u64 map_serial{};
         bool valid{};
     };
-    std::array<ValidImageEntry, 64> valid_image_entries{};
+    std::array<ValidImageEntry, 256> valid_image_entries{};
     struct ResolvedImageEntry {
         std::array<u64, 4> raw{};
         size_t memory_id{};
         u64 map_serial{};
         ImageViewId id{};
     };
-    std::array<ResolvedImageEntry, 256> resolved_image_entries{};
+    std::array<ResolvedImageEntry, 1024> resolved_image_entries{};
 
     size_t gpu_page_table_index{};
 };
@@ -297,6 +311,10 @@ public:
         return slot_image_views.Contains(id);
     }
 
+    [[nodiscard]] u64 ImageViewSerial(ImageViewId id) const noexcept {
+        return slot_image_views.Contains(id) ? slot_image_views[id].serial : 0;
+    }
+
     [[nodiscard]] u64 FrameTick() const noexcept {
         return frame_tick;
     }
@@ -331,13 +349,16 @@ public:
 
     void FillImageViews(std::span<ImageViewInOut> views, bool compute, bool blacklist = true,
                         bool replace_feedback = true);
-    bool ReuseSampledBindings(const SampledBindingMemo& memo, bool linked_sampler,
-                              std::span<ImageViewInOut> views, std::span<SamplerId> samplers,
-                              bool verify);
+    u32 ReuseSampledBindings(const SampledBindingMemo& memo, bool linked_sampler,
+                             std::span<ImageViewInOut> views, std::span<SamplerId> samplers,
+                             bool verify);
     void RememberSampledBindings(SampledBindingMemo& memo, bool linked_sampler,
                                  std::span<const SampledBindingInput> inputs,
                                  std::span<const ImageViewInOut> views,
                                  std::span<const SamplerId> samplers);
+    bool RememberSampledBindingSlot(SampledBindingMemo& memo, bool linked_sampler,
+                                    const SampledBindingInput& input, const ImageViewInOut& view,
+                                    SamplerId sampler);
     void FinishReusedSampledBindings(std::span<ImageViewInOut> views);
 
     [[nodiscard]] bool FeedbackReplaced() const noexcept {
@@ -362,6 +383,14 @@ public:
 
     [[nodiscard]] bool SampledViewsChange(std::span<const ImageViewInOut> views) const noexcept {
         return VideoCommon::SampledViewsChange(views, slot_image_views, slot_images);
+    }
+
+    [[nodiscard]] const void* GraphicsImageTableKey() const noexcept {
+        return &channel_state->graphics_image_table;
+    }
+
+    [[nodiscard]] u64 GraphicsImageTableChanges() const noexcept {
+        return channel_state->graphics_image_table.changes;
     }
 
     [[nodiscard]] const void* GraphicsSamplerTableKey() const noexcept {

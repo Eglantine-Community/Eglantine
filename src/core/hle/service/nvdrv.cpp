@@ -61,6 +61,7 @@
 #include "frontend_common/firmware_manager.h"
 #include "video_core/control.h"
 #include "video_core/gpu.h"
+#include "video_core/front_qmd.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
@@ -126,6 +127,8 @@ Module::Module(Core::System& system)
     Tegra::Nx2ClearSparseRegions();
     Tegra::Nx2ClearGpuWrittenPages();
     Tegra::Nx2ClearAsyncReports();
+    Tegra::NativeQmdScheduler::ClearSharedStates();
+    VideoCommon::FrontQmdView::Get().Reset();
     Devices::g_nx2_driver = false;
     Tegra::g_nx2_ampere = false;
     Core::g_nx2_present_count = 0;

@@ -36,11 +36,13 @@ add_executable(tests
     core/vfs_real_read.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
+    video_core/readback_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
     video_core/astc_decode_pool.cpp
     video_core/texture_swizzle.cpp
+    video_core/vk_staging_buffer_pool.cpp
     video_core/disabled_color_aliases.cpp
     core/nx2_oot_time.cpp
     core/address_space.cpp
@@ -58,7 +60,9 @@ add_executable(tests
     video_core/split_write_tracker.cpp
     video_core/list_writer_trace.cpp
     video_core/list_copy_demand.cpp
+    video_core/list_page_copy.cpp
     video_core/buffer_dependency_trace.cpp
+    video_core/buffer_hash.cpp
     video_core/nx2_written_pages.cpp
     video_core/clean_inval_table.cpp
     video_core/nx2_compute_writes.cpp
@@ -82,10 +86,10 @@ add_executable(tests
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
     common/bit_field.cpp
-    common/core_pinning.cpp
     common/savestate_archive.cpp
     common/cityhash.cpp
     common/container_hash.cpp
+    common/core_pinning.cpp
     common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
     common/renderer_backend_settings.cpp
@@ -140,12 +144,16 @@ add_executable(tests
     core/nx2_movie_pacing.cpp
     core/nx2_gpu_memory_registry.cpp
     core/page_tracker.cpp
+    core/memory_page_watch.cpp
     core/priority_queue.cpp
     core/internal_network/network.cpp
     video_core/frame_dump_schedule.cpp
     video_core/resource_trace.cpp
     video_core/framebuffer_limits.cpp
     video_core/texture_alias_ticks.cpp
+    video_core/buffer_lru_tick.cpp
+    video_core/join_whole_copy.cpp
+    video_core/fermi_2d_blit.cpp
     video_core/padded_square.cpp
     video_core/blit_dither.cpp
     video_core/texture_handles.cpp
@@ -155,6 +163,7 @@ add_executable(tests
     video_core/nx2_perf.cpp
     video_core/nx2_perf_draw_binds.cpp
     video_core/nx2_perf_texture_writes.cpp
+    video_core/native_qmd.cpp
     video_core/nx2_perf_native_qmd.cpp
     video_core/nx2_perf_query_callback.cpp
     video_core/nx2_perf_switches.cpp
@@ -178,6 +187,8 @@ add_executable(tests
     video_core/vertex_repack.cpp
     video_core/virtual_range_cache.cpp
     video_core/query_copy.cpp
+    video_core/query_stream.cpp
+    video_core/query_flush_race.cpp
     video_core/texture_readback.cpp
     video_core/ampere_lowering.cpp
     video_core/ampere_direct.cpp
@@ -219,6 +230,9 @@ add_executable(tests
     video_core/indirect_reset.cpp
     video_core/object_pool.cpp
     video_core/ocarina_upscale.cpp
+    video_core/front_sleep.cpp
+    video_core/nx2_render_follower.cpp
+    video_core/nx2_render_view.cpp
     input_common/calibration_configuration_job.cpp
     input_common/input_engine.cpp
     common/vtx_hle_settings.cpp

@@ -104,8 +104,23 @@ bool TryCompleteCachedStore(ScarletNxFaultScope& scope, ucontext_t& context, u64
     };
     ScarletNxX64::Store store;
     if (!ScarletNxX64::DecodeStore(code, regs, reinterpret_cast<uintptr_t>(scope.arena), fault_address,
-                                   Memory::YUZU_PAGESIZE, store)) {
+                                   Memory::YUZU_PAGESIZE, store, true)) {
         return false;
+    }
+    if (store.size > Memory::YUZU_PAGESIZE - (store.address & Memory::YUZU_PAGEMASK)) {
+        if (store.address >= scope.arena_size || store.size > scope.arena_size - store.address ||
+            !scope.memory->IsValidVirtualAddressRange(store.address, store.size)) {
+            return false;
+        }
+        const auto first = store.address >> Memory::YUZU_PAGEBITS;
+        const auto& fault_page = scope.page_table->entries[fault_address >> Memory::YUZU_PAGEBITS];
+        const auto& other_page = scope.page_table->entries[first + (store.address == fault_address)];
+        if (fault_page.Type() != Common::PageType::RasterizerCachedMemory ||
+            !Common::PageTable::PageEntryData::CanFastSpan(fault_page.Block(), other_page.Block()) ||
+            (other_page.Type() != Common::PageType::Memory &&
+             other_page.Type() != Common::PageType::RasterizerCachedMemory)) {
+            return false;
+        }
     }
     const void* data{};
     if (store.source == ScarletNxX64::Store::Source::Register) {
