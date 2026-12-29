@@ -113,12 +113,21 @@ void OnBackRelease(DmaPusher& dma_pusher, GPUVAddr address, u32 payload, bool is
     if (VideoCommon::GpuSplit::AcquireKnownReleaseEnabled()) {
         split.NoteRelease(dma_pusher.memory_manager, address, is_fence ? 4 : 16, payload,
                           VideoCommon::GpuSplit::PayloadReleaseSynchronous(is_fence));
+        split.NoteReport(is_fence);
         return;
     }
     split.NoteWrite(dma_pusher.memory_manager, address, 16, VideoCommon::GpuSplit::WriteKind::Other);
     if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
         split.NoteAsyncWrite(*device, 16);
     }
+}
+
+bool ReleasesLandAtOnce() {
+    const bool delay_fence =
+        Settings::IsGPUFenceBehaviorDefault()
+            ? Settings::IsGPULevelHigh()
+            : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+    return !delay_fence && !Settings::IsGPULevelHigh();
 }
 
 enum class AcquireCheck {
@@ -176,14 +185,11 @@ bool AcquireEarly(DmaPusher& dma_pusher, GPUVAddr address, const auto& matches) 
 }
 
 AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcquire& acquire,
-                               u64& release) {
+                               u64& release, bool resumed_poll = false) {
     auto& split = VideoCommon::GpuSplit::Get();
-    if (!split.Active() || !split.FrontMacros() ||
-        !VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::MacroReadEarly) ||
-        !VideoCommon::GpuSplit::AcquireKnownReleaseEnabled() || (acquire.address & 3) != 0) {
+    if (!split.Active() || !split.FrontMacros() || (acquire.address & 3) != 0) {
         return AcquireCheck::Drain;
     }
-    split.SettleWrites();
     if (acquire.address < Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed) &&
         Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed) <
             acquire.address + sizeof(u32)) {
@@ -199,47 +205,19 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
                    : AcquireCheck::NotMet;
     }
     const auto device = dma_pusher.memory_manager.GpuToCpuAddress(acquire.address);
-    if (!device) {
-        return AcquireCheck::Drain;
-    }
-    if (Tegra::Nx2IsGpuWritten(*device) || Tegra::Nx2IsGpuWrittenRegion(*device)) {
-        return AcquireCheck::Drain;
-    }
-    const u64 consumed = split.RetireWrites();
-    const bool writer_set =
-        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::MacroReadWriterSet);
-    if (writer_set && split.Writes().LastGpu() > consumed) {
-        const u64 epoch = Tegra::g_nx2_code_epoch.load(std::memory_order_acquire);
-        if (!split.Writes().DrawsValid(consumed, epoch) ||
-            split.Writes().AnyPendingWrite(consumed, split.Writes().LastGpu(),
-                                           [](u64 begin, u64 end) {
-                                               return Tegra::Nx2IsProvenCode(begin, end - begin);
-                                           })) {
-            return AcquireCheck::Drain;
-        }
-    }
-    const u64 slot = *device & ~u64{0xf};
-    const auto queued_now = split.QueuedSemaphoreWriteAt(*device);
-    if (queued_now && queued_now->known && acquire.Matches(queued_now->payload) &&
-        (!queued_now->at_least || acquire.WaitsToReach())) {
-        if (queued_now->fenced &&
-            (split.HasAsyncWrite(slot, 0x10) > consumed ||
-             !Tegra::Nx2AsyncReportsSettled(slot, 0x10) ||
-             Tegra::g_nx2_async_reports_pending.load(std::memory_order_acquire) != 0)) {
-            split.NoteAcquiredRelease();
-        }
-        release = queued_now->position;
-        return AcquireCheck::MetByQueued;
-    }
-    if (split.HasAsyncWrite(slot, 0x10) > consumed ||
-        !Tegra::Nx2AsyncReportsSettled(slot, 0x10)) {
+    if (!device || Tegra::Nx2MayBeGpuWritten(*device, sizeof(u32))) {
         return AcquireCheck::Drain;
     }
     if (!acquire.WaitsToReach()) {
         VideoCommon::AcquireUnsettled why{};
+        std::optional<u32> cache_only_value;
+        std::optional<u32> current_word;
+        bool fenced_ran = false;
         u64 unsettled_target = 0;
-        if (const auto settled = split.SettledWordAt(dma_pusher.memory_manager, acquire.address,
-                                                     *device, why, &unsettled_target)) {
+        const auto settled = split.SettledWordAt(
+            dma_pusher.memory_manager, acquire.address, *device, why, &cache_only_value, &fenced_ran,
+            &unsettled_target, &current_word);
+        if (settled) {
             if (acquire.Matches(settled->value)) {
                 if (!settled->release) {
                     return AcquireCheck::Met;
@@ -249,43 +227,62 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
             }
             return AcquireCheck::NotMet;
         }
-        if (why == VideoCommon::AcquireUnsettled::Writes && unsettled_target != 0) {
-            split.WaitUntilOnEngine(unsettled_target, VideoCommon::DrainSite::Acquire);
-            VideoCommon::AcquireUnsettled re_why{};
-            if (const auto re_settled = split.SettledWordAt(dma_pusher.memory_manager,
-                                                            acquire.address, *device, re_why)) {
-                if (acquire.Matches(re_settled->value)) {
-                    if (!re_settled->release) {
-                        return AcquireCheck::Met;
-                    }
-                    release = *re_settled->release;
-                    return AcquireCheck::MetByQueued;
-                }
+        if (resumed_poll && why == VideoCommon::AcquireUnsettled::Fenced) {
+            if (!fenced_ran) {
+                split.Publish();
+            }
+            return AcquireCheck::NotMet;
+        }
+        if (why == VideoCommon::AcquireUnsettled::Writes) {
+            if (cache_only_value && !acquire.Matches(*cache_only_value)) {
                 return AcquireCheck::NotMet;
+            }
+            if (split.SoftReleasesEnabled() && unsettled_target != 0 &&
+                !Tegra::Nx2MayBeGpuWritten(*device, sizeof(u32))) {
+                split.WaitUntilOnEngine(unsettled_target, VideoCommon::DrainSite::Acquire);
+                if (!Tegra::Nx2MayBeGpuWritten(*device, sizeof(u32))) {
+                    VideoCommon::AcquireUnsettled re_why{};
+                    if (const auto re_settled = split.SettledWordAt(
+                            dma_pusher.memory_manager, acquire.address, *device, re_why)) {
+                        if (acquire.Matches(re_settled->value)) {
+                            if (!re_settled->release) {
+                                return AcquireCheck::Met;
+                            }
+                            release = *re_settled->release;
+                            return AcquireCheck::MetByQueued;
+                        }
+                        return AcquireCheck::NotMet;
+                    }
+                }
             }
         }
         return AcquireCheck::Drain;
     }
-    if (const auto queued = split.QueuedSemaphoreWriteAt(*device)) {
-        if (queued->known && acquire.Matches(queued->payload) &&
-            (!queued->at_least || acquire.WaitsToReach())) {
-            if (queued->fenced &&
-                (split.HasAsyncWrite(slot, 0x10) > consumed ||
-                 !Tegra::Nx2AsyncReportsSettled(slot, 0x10) ||
-                 Tegra::g_nx2_async_reports_pending.load(std::memory_order_acquire) != 0)) {
-                split.NoteAcquiredRelease();
+    const auto queued = split.QueuedSemaphoreWriteAt(*device);
+    const auto read_current = [&] {
+        return dma_pusher.memory_manager.Read<u32>(acquire.address);
+    };
+    if (queued) {
+        if (queued->known && acquire.Matches(queued->payload)) {
+            if (queued->fenced && !ReleasesLandAtOnce()) {
+                split.NoteAcquiredRelease(queued->entry);
             }
             release = queued->position;
             return AcquireCheck::MetByQueued;
         }
-        if (!queued->known || queued->at_least) {
+        if (!split.Ran(queued->position)) {
+            if (queued->known) {
+                if (!queued->at_least) {
+                    return AcquireCheck::NotMet;
+                }
+                if (split.SoftReleasesEnabled() && acquire.Matches(read_current())) {
+                    return AcquireCheck::Met;
+                }
+            }
             return AcquireCheck::Drain;
         }
-        return AcquireCheck::NotMet;
     }
-    return acquire.Matches(dma_pusher.memory_manager.Read<u32>(acquire.address))
-               ? AcquireCheck::Met
-               : AcquireCheck::NotMet;
+    return acquire.Matches(read_current()) ? AcquireCheck::Met : AcquireCheck::NotMet;
 }
 
 void DrainBack(VideoCommon::DrainSite site = VideoCommon::DrainSite::Acquire) {
@@ -296,6 +293,27 @@ void ReleaseFences(DmaPusher& dma_pusher) {
     VideoCommon::GpuSplit::Get().Run(
         [rasterizer = dma_pusher.rasterizer] { rasterizer->ReleaseFences(); },
         VideoCommon::DrainSite::FenceRelease, VideoCommon::GpuSplit::FastDrawNeutral);
+}
+
+void KickPendingFences(DmaPusher& dma_pusher) {
+    VideoCommon::GpuSplit::Get().Run(
+        [rasterizer = dma_pusher.rasterizer] { rasterizer->KickPendingFences(); },
+        VideoCommon::DrainSite::FenceRelease);
+}
+
+void FenceReports(DmaPusher& dma_pusher) {
+    auto& split = VideoCommon::GpuSplit::Get();
+    if (ReleasesLandAtOnce() || !split.TakeReportWithoutFence()) {
+        return;
+    }
+    if (split.Active()) {
+        split.Defer([rasterizer = dma_pusher.rasterizer] { rasterizer->KickPendingFences(); },
+                    VideoCommon::GpuSplit::Effect::None,
+                    VideoCommon::GpuSplit::FastDrawNeutral);
+        split.NoteCacheWrite();
+    } else {
+        dma_pusher.rasterizer->KickPendingFences();
+    }
 }
 
 }
@@ -356,14 +374,18 @@ bool Puller::PollAcquire(DmaPusher& dma_pusher) {
     bool valve = false;
     if (split.Active()) {
         u64 release = 0;
-        const auto check = CheckWithoutDrain(dma_pusher, *pending_acquire, release);
+        const auto check = CheckWithoutDrain(dma_pusher, *pending_acquire, release, true);
         if (check == AcquireCheck::Met || check == AcquireCheck::MetByQueued) {
             if (check == AcquireCheck::MetByQueued) {
                 split.NoteSync(release);
+                FenceReports(dma_pusher);
             }
             return true;
         }
         if (check == AcquireCheck::NotMet) {
+            if (Nx2SemaphoreWaiters::Get().Latched(this)) {
+                return true;
+            }
             const auto now = std::chrono::steady_clock::now();
             if (now - pending_acquire->last_drain < std::chrono::milliseconds{1}) {
                 return false;
@@ -392,10 +414,14 @@ bool Puller::PollAcquire(DmaPusher& dma_pusher) {
                              : Settings::IsGPUFenceBehaviorBalanced() ||
                                    Settings::IsGPUFenceBehaviorAccurate();
     if (const auto now = std::chrono::steady_clock::now();
-        delayed && (Core::Det::ModeActive() ||
-                    now - pending_acquire->last_fences >= std::chrono::milliseconds{1})) {
-        ReleaseFences(dma_pusher);
+        Core::Det::ModeActive() ||
+        now - pending_acquire->last_fences >= std::chrono::milliseconds{1}) {
         pending_acquire->last_fences = std::chrono::steady_clock::now();
+        if (delayed) {
+            ReleaseFences(dma_pusher);
+        } else {
+            KickPendingFences(dma_pusher);
+        }
         if (Nx2SemaphoreWaiters::Get().Latched(this) ||
             pending_acquire->Matches(ReadSemaphoreWord(dma_pusher, pending_acquire->address))) {
             return true;
@@ -591,12 +617,14 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         }
         VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::AcquireChecks, 1);
         auto& split = VideoCommon::GpuSplit::Get();
+        AcquireCheck check = AcquireCheck::Drain;
         if (split.Active()) {
             u64 release = 0;
-            const auto check = CheckWithoutDrain(dma_pusher, acquire, release);
+            check = CheckWithoutDrain(dma_pusher, acquire, release);
             if (check == AcquireCheck::Met || check == AcquireCheck::MetByQueued) {
                 if (check == AcquireCheck::MetByQueued) {
                     split.NoteSync(release);
+                    FenceReports(dma_pusher);
                 }
                 return;
             }
@@ -606,6 +634,8 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 return;
             }
         }
+        const bool not_met = check == AcquireCheck::NotMet;
+        const bool skip_not_met_drain = not_met && split.SoftReleasesEnabled();
         static const bool defer_check = [] {
             const char* value = std::getenv("EDEN_NX2_DEFER_ACQUIRE");
             return value && value[0] == '1';
@@ -634,16 +664,22 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
             split.Publish();
             return;
         }
-        DrainBack(VideoCommon::DrainSite::AcquireTrigger);
-        const u32 drained = ReadSemaphoreWord(dma_pusher, acquire.address);
-        if (acquire.Matches(drained)) {
-            return;
+        if (!skip_not_met_drain) {
+            DrainBack(VideoCommon::DrainSite::AcquireTrigger);
+            const u32 drained = ReadSemaphoreWord(dma_pusher, acquire.address);
+            if (acquire.Matches(drained)) {
+                return;
+            }
         }
         auto& waiters = Nx2SemaphoreWaiters::Get();
         if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(acquire.address)) {
             waiters.Add(this, *device, acquire.value, acquire.operation);
         }
-        ReleaseFences(dma_pusher);
+        if (!skip_not_met_drain) {
+            ReleaseFences(dma_pusher);
+        } else {
+            FenceReports(dma_pusher);
+        }
         if (!waiters.Latched(this) && !acquire.Matches(ReadSemaphoreWord(dma_pusher, acquire.address))) {
             acquire.last_drain = std::chrono::steady_clock::now();
             pending_acquire = acquire;

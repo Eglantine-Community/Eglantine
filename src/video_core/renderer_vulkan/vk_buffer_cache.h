@@ -239,6 +239,8 @@ public:
                          u32 num_indices, VkBuffer buffer, u32 offset, u32 size, bool provoke_last);
 
     void BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count, bool provoke_last);
+    [[nodiscard]] bool HasQuadIndexCapacity(PrimitiveTopology topology, u32 required_indices,
+                                            bool provoke_last) const noexcept;
     void BindGeneratedIndexBuffer(const StagingBufferRef& indices);
 
     void BindVertexBuffer(u32 index, VkBuffer buffer, u32 offset, u32 size, u32 stride);

@@ -151,6 +151,11 @@ public:
     ~PipelineCache();
 
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipeline(bool is_indexed = false);
+    [[nodiscard]] GraphicsPipeline* ReuseGraphicsPipeline(GraphicsPipeline* expected,
+                                                         bool is_indexed = false);
+    [[nodiscard]] u64 GraphicsInvalidationSerial() const noexcept {
+        return InvalidationSerial();
+    }
     [[nodiscard]] const DynamicFeatures& Features() const noexcept {
         return dynamic_features;
     }

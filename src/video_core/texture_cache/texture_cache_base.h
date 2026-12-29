@@ -386,6 +386,14 @@ public:
         return VideoCommon::SampledViewsChange(views, slot_image_views, slot_images);
     }
 
+    [[nodiscard]] const void* GraphicsImageTableKey() const noexcept {
+        return &channel_state->graphics_image_table;
+    }
+
+    [[nodiscard]] u64 GraphicsImageTableChanges() const noexcept {
+        return channel_state->graphics_image_table.changes;
+    }
+
     [[nodiscard]] const void* GraphicsSamplerTableKey() const noexcept {
         return &channel_state->graphics_sampler_table;
     }

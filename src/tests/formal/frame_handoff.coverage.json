@@ -1,5 +1,5 @@
 {
-  "synced_commit": "84403397d7f2bdc7318ab8b5fea065585b5495b0",
+  "synced_commit": "1dd61b0921839054bd5dcc30c5357465f8987929",
   "covered": [
     {
       "file": "src/core/hle/service/nvdrv/devices/nvhost_gpu.cpp",
@@ -45,17 +45,24 @@
     },
     {
       "file": "src/video_core/engines/puller.cpp",
-      "what": "ResumeAcquire",
-      "from": "bool Puller::ResumeAcquire(",
+      "what": "pass a matching known queued semaphore release",
+      "from": "AcquireCheck CheckWithoutDrain(",
+      "to": "void DrainBack(",
+      "hash": "1b35f4413fde617f"
+    },
+    {
+      "file": "src/video_core/engines/puller.cpp",
+      "what": "poll a suspended acquire and resume the channel",
+      "from": "bool Puller::PollAcquire(",
       "to": "void Puller::ProcessBindMethod(",
-      "hash": "98d69fea4a338ed7"
+      "hash": "79f0ff3dbaf7bc41"
     },
     {
       "file": "src/video_core/engines/puller.cpp",
       "what": "suspend on an unmet acquire",
       "from": "PendingAcquire acquire{\n            .address = regs.semaphore_address",
       "to": "void Puller::ProcessSemaphoreRelease(",
-      "hash": "13729379320e3e4d"
+      "hash": "4ae653ce7c7b1025"
     },
     {
       "file": "src/video_core/control/scheduler.cpp",

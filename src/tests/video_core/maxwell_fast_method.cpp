@@ -55,6 +55,18 @@ struct GpuSplitTestAccess {
         split.consumed.store(position, std::memory_order_release);
     }
 
+    static GpuSplit::FencedHold PostWrite(GpuSplit& split, u64 position) {
+        const bool previous = GpuSplit::on_back_thread;
+        GpuSplit::on_back_thread = true;
+        SCOPE_EXIT { GpuSplit::on_back_thread = previous; };
+        split.back_entry_start = position;
+        return split.TrackFencedWrite();
+    }
+
+    static void Seal(GpuSplit& split, u64 position) {
+        split.SealFencedEntries(position);
+    }
+
     static u64 Word(const GpuSplit& split, u64 position) {
         return split.ring[position & GpuSplit::RingMask];
     }
@@ -891,6 +903,30 @@ TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]
                                          << " ns as a run (unmapped buffer)");
 }
 
+TEST_CASE("GpuSplit waits for all holds on the earliest acquired release",
+          "[video_core][nx2_render_follower][split_acquires]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    VideoCommon::GpuSplit split;
+    auto packet = Access::PostWrite(split, 10);
+    auto callback = Access::PostWrite(split, 10);
+    auto later = Access::PostWrite(split, 20);
+    split.NoteAcquiredRelease(split.EntryTag(20));
+    Access::Seal(split, 30);
+    CHECK_FALSE(split.AcquiredReleasesLanded());
+    later.Release();
+    packet.Release();
+    CHECK_FALSE(split.AcquiredReleasesLanded());
+    auto transferred = std::move(callback);
+    CHECK_FALSE(callback);
+    CHECK_FALSE(split.AcquiredReleasesLanded());
+    transferred.Release();
+    CHECK(split.AcquiredReleasesLanded());
+    split.NoteAcquiredRelease(split.EntryTag(30));
+    CHECK_FALSE(split.AcquiredReleasesLanded());
+    Access::Seal(split, 31);
+    CHECK(split.AcquiredReleasesLanded());
+}
+
 TEST_CASE("GpuSplit settles queued semaphore, mirror and syncpoint state",
           "[video_core][maxwell_fast_method][split_acquires]") {
     using Access = VideoCommon::GpuSplitTestAccess;
@@ -902,7 +938,7 @@ TEST_CASE("GpuSplit settles queued semaphore, mirror and syncpoint state",
     GpuSplit split;
     Access::Initialize(split, f.system, 10);
     Access::SetConsumed(split, 0);
-    constexpr u64 device = (u64{1} << 40) | 0x1000;
+    constexpr u64 device = (u64{1} << 35) | 0x1000;
     constexpr GPUVAddr gpu = 0x100000;
     split.NoteSemaphoreWrite(device, 7, true);
     auto queued = split.QueuedSemaphoreWriteAt(device);

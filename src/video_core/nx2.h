@@ -371,6 +371,16 @@ inline void Nx2ClearSemaphoreRegions() {
     }
 }
 
+inline bool Nx2InSemaphoreFirstPage(u64 address) {
+    const u64 page = address & ~u64{0xfff};
+    for (const auto& region : g_nx2_semaphore_regions) {
+        if (region.load(std::memory_order_relaxed) == page) {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline thread_local bool g_nx2_writing_mirror = false;
 
 inline bool Nx2NoteSemaphoreRelease(u64 address, u64 size) {

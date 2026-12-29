@@ -188,6 +188,9 @@ public:
     size_t GetMemoryLayoutSizeUncached(GPUVAddr gpu_addr) const;
 
     void FlushCaching();
+    [[nodiscard]] bool CachingEmpty() const noexcept {
+        return accumulator.Empty();
+    }
 
     void AccumulateInvalidation(GPUVAddr gpu_addr, std::size_t size) {
         NoteDeferredCodeWrite(gpu_addr, size);

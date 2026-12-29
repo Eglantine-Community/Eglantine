@@ -319,7 +319,7 @@ void BufferArena::WaitForWrite(u64 stamp) {
     }
     const ImmediateScope immediate{*this};
     scheduler.JoinRecorders();
-    if (!TickOf(stamp)) {
+    if (!VideoCommon::GpuSplit::PlayingUnlent() && !TickOf(stamp)) {
         NoteStamp();
         clock.Map(scheduler.CurrentTick());
     }
@@ -340,8 +340,10 @@ void BufferArena::Play() {
         return;
     }
     play.Swap(queued);
-    NoteStamp();
-    clock.Map(scheduler.CurrentTick());
+    if (!VideoCommon::GpuSplit::PlayingUnlent()) {
+        NoteStamp();
+        clock.Map(scheduler.CurrentTick());
+    }
     PlayRecords(play);
     play.Clear();
 }

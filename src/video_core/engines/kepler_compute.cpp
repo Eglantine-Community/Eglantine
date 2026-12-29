@@ -108,6 +108,9 @@ void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
     if ((argument >> 3) & 1) {
         const u32 reduction = (argument >> 9) & 7;
         Tegra::Nx2NoteSemaphoreRelease(address, sizeof(u32));
+        if (const auto device = memory_manager.GpuToCpuAddress(address)) {
+            VideoCommon::GpuSplit::Get().NoteFencedWrite(*device, sizeof(u32));
+        }
         rasterizer->SignalFence([this, address, payload, reduction] {
             const u32 value = ReduceSemaphore(reduction, false,
                                               memory_manager.Read<u32>(address), payload);
@@ -406,6 +409,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 if (!memory_manager.IsFullyMappedRange(address, four_words ? 16 : sizeof(payload))) return false;
                 if (const auto device = memory_manager.GpuToCpuAddress(address);
                     device && (flags & ((1U << 26) | (1U << 19)))) {
+                    VideoCommon::GpuSplit::Get().NoteFencedWrite(*device, sizeof(u32));
                     Tegra::Nx2SemaphoreWaiters::Get().Note(
                         *device, payload, Tegra::Nx2SemaphoreWaiters::Event::Queued);
                 }

@@ -80,6 +80,10 @@ public:
 
     virtual void ReleaseFences(bool force = true) = 0;
 
+    virtual void KickPendingFences() {
+        ReleaseFences(false);
+    }
+
     virtual void WaitAllFences([[maybe_unused]] std::stop_token stop) {
         ReleaseFences(true);
     }
@@ -114,6 +118,11 @@ public:
 
     [[nodiscard]] virtual bool MayHoldImagesOrReports([[maybe_unused]] DAddr addr,
                                                       [[maybe_unused]] u64 size) {
+        return true;
+    }
+
+    [[nodiscard]] virtual bool HoldsQueries([[maybe_unused]] DAddr addr,
+                                            [[maybe_unused]] u64 size) {
         return true;
     }
 

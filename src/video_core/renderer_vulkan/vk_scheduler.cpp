@@ -145,6 +145,10 @@ void Scheduler::FlushDeferred() {
         return;
     }
     auto& split = VideoCommon::GpuSplit::Get();
+    if (VideoCommon::GpuSplit::OnRenderThread()) {
+        Flush();
+        return;
+    }
     if (!VideoCommon::GpuSplit::OnBackThread() && split.BackRunning()) {
         if (WaitSubmitted(tick) || split.BackRunning()) {
             return;

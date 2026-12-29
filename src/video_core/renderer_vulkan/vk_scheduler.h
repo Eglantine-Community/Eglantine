@@ -60,7 +60,8 @@ public:
     explicit Scheduler(const Device& device, StateTracker& state_tracker);
     ~Scheduler();
 
-    void JoinRecorders() const {
+    void JoinRecorders(std::source_location site = std::source_location::current()) const {
+        VideoCommon::GpuSplit::JoinRender(site);
         if (buffer_arena) {
             BufferArena::PlayPending();
         }
@@ -285,6 +286,10 @@ public:
         return pass_held && state.renderpass != VK_NULL_HANDLE &&
                state.framebuffer == framebuffer && !render_pass_has_stores &&
                deferred_clear.framebuffer == nullptr;
+    }
+
+    [[nodiscard]] bool HasActiveRenderPassNoJoin() const noexcept {
+        return state.renderpass != VK_NULL_HANDLE;
     }
 
     enum class PrePassStage : u32 {

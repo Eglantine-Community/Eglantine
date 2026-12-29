@@ -298,14 +298,14 @@ public:
     };
 
     [[nodiscard]] bool CanUnlend() const noexcept {
-        return IsBuilt() && !IsRejected() && !IsMeshPipeline() && !mesh_emulation &&
-               !unlend_texel_buffers &&
+        return IsBuilt() && !IsRejected() && !unlend_texel_buffers &&
                depth_feedback == VideoCommon::DepthFeedback::None;
     }
 
-    void ConfigureBack(bool is_indexed, bool delta, BackHalf& half, GuestDescriptorQueue& capture);
+    void ConfigureBack(bool is_indexed, bool delta, bool capture_draw_delta, BackHalf& half,
+                       GuestDescriptorQueue& capture);
     bool ConfigureRender(BackHalf& half, Tegra::Engines::Maxwell3D& view, bool is_indexed,
-                         bool delta, bool capture_delta);
+                         bool delta, bool capture_draw_delta);
 
     bool Configure(bool is_indexed, bool use_generated_indices,
                    std::optional<PreparedBinding>* deferred = nullptr) {
@@ -584,6 +584,8 @@ private:
         u64 scale_epoch{};
         const void* sampler_table{};
         u64 sampler_changes{};
+        const void* image_table{};
+        u64 image_changes{};
     };
     DeltaValidity delta_validity{};
     std::vector<VideoCommon::ImageViewInOut> delta_views;

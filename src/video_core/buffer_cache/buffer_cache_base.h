@@ -299,6 +299,13 @@ public:
         return !AsyncBufferDownloads();
     }
 
+    [[nodiscard]] bool DownloadsNothing(DAddr addr, size_t size) const {
+        if (download_cpu_read_ranges) {
+            return false;
+        }
+        return !gpu_modified_ranges.Intersects(addr, size);
+    }
+
     void TrapImageReadback(GPUVAddr gpu_addr, u64 size) {
         if (const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
             device_addr && FlushesOnCpuRead()) {

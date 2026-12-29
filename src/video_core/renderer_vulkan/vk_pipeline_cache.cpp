@@ -1071,6 +1071,16 @@ size_t GraphicsFastCacheSlot(const GraphicsPipelineCacheKey& key, size_t size) {
 }
 }
 
+GraphicsPipeline* PipelineCache::ReuseGraphicsPipeline(GraphicsPipeline* expected,
+                                                      bool is_indexed) {
+    if (last_shaders_valid && graphics_key_current && current_pipeline != nullptr &&
+        current_pipeline == expected) {
+        current_pipeline->MarkUsed(frame_count);
+        return BuiltPipeline(current_pipeline, is_indexed);
+    }
+    return CurrentGraphicsPipeline(is_indexed);
+}
+
 GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline(bool is_indexed) {
     static constexpr bool reuse_key = true;
     const bool reuse = reuse_key && maxwell3d->GetNativeMacroEngine().native_turing &&

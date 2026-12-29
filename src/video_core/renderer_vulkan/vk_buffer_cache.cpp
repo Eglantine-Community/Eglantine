@@ -229,6 +229,10 @@ public:
 
     virtual ~QuadIndexBuffer() = default;
 
+    [[nodiscard]] bool HasCapacity(u32 required_indices) const noexcept {
+        return buffer && required_indices <= num_indices;
+    }
+
     void UpdateBuffer(u32 num_indices_) {
         while (!retired_buffers.empty() && scheduler.IsFree(retired_buffers.front().first)) {
             retired_buffers.erase(retired_buffers.begin());
@@ -785,6 +789,15 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
             return !buffer.IsRegionUsed(copy.dst_offset, copy.size);
         });
     hoist_next_upload = false;
+    if (BufferArena::Collecting()) {
+        return can_use_upload_cmdbuf;
+    }
+    if (!scheduler.HasActiveRenderPassNoJoin()) {
+        for (const VideoCommon::BufferCopy& copy : copies) {
+            buffer.MarkUsage(copy.dst_offset, copy.size);
+        }
+        return false;
+    }
     if (!can_use_upload_cmdbuf && UploadHoistEnabled() && scheduler.CanHoistUpload() &&
         std::ranges::none_of(copies, [&](const VideoCommon::BufferCopy& copy) {
             return buffer.IsRegionUsedInPass(copy.dst_offset, copy.size);
@@ -943,6 +956,19 @@ void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 fir
                               : quad_strip_index_buffers[provoke_last];
     indices->UpdateBuffer(first + count);
     indices->BindBuffer(first);
+}
+
+bool BufferCacheRuntime::HasQuadIndexCapacity(PrimitiveTopology topology, u32 required_indices,
+                                              bool provoke_last) const noexcept {
+    if (topology == PrimitiveTopology::Quads) {
+        return quad_array_index_buffers[provoke_last] &&
+               quad_array_index_buffers[provoke_last]->HasCapacity(required_indices);
+    }
+    if (topology == PrimitiveTopology::QuadStrip) {
+        return quad_strip_index_buffers[provoke_last] &&
+               quad_strip_index_buffers[provoke_last]->HasCapacity(required_indices);
+    }
+    return false;
 }
 
 void BufferCacheRuntime::BindGeneratedIndexBuffer(const StagingBufferRef& indices) {

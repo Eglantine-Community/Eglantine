@@ -312,6 +312,7 @@ private:
     void NoteStamp() noexcept {
         if (VideoCommon::GpuSplit::UnlendEnabled()) {
             unlend_seen = true;
+            unowned_stamps += VideoCommon::GpuSplit::PlayingUnlent() ? 1 : 0;
         }
     }
     static inline std::atomic<u64> outside_records{};

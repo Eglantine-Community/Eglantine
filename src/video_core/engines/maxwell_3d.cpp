@@ -3157,7 +3157,8 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         fs.draw_window_writer = false;
         fs.draw_window_epoch = 0;
         split.Defer([this, system_ptr = &system] { FinishFrontMacro(*system_ptr); },
-                    finish_effect, VideoCommon::GpuSplit::FastDrawNeutral);
+                    finish_effect, VideoCommon::GpuSplit::FastDrawNeutral |
+                                      VideoCommon::GpuSplit::OverlapRender);
         if (FrontIsWriterDraw(fs.regs)) {
             split.NoteWriter();
         }
@@ -3226,23 +3227,40 @@ void Maxwell3D::FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& fs, u32 m
         FrontDmaReadEarly(split, fs, macro, method, source, ram, words)) {
         return;
     }
+    split.WaitForWrites(memory_manager, source, read_bytes);
     if (rasterizer != nullptr) {
         split.LandAcquiredReleases(*rasterizer, memory_manager, source, read_bytes);
     }
-    split.Drain(VideoCommon::DrainSite::MacroDmaRead);
     if (VideoCommon::Nx2Profile::Enabled()) {
         VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::DmaReadBytes, read_bytes);
     }
     const bool flush_buffers =
         memory_manager.IsMemoryDirty(source, read_bytes, VideoCommon::CacheType::BufferCache);
-    split.Run(
-        [memory = &memory_manager, source, read_bytes, flush_buffers] {
-            if (flush_buffers) {
-                memory->FlushRegion(source, read_bytes, VideoCommon::CacheType::BufferCache);
+    bool flush_queries = false;
+    if (rasterizer != nullptr) {
+        constexpr GPUVAddr page_size = 0x1000;
+        const GPUVAddr end = source + read_bytes;
+        for (GPUVAddr begin = source; begin < end && !flush_queries;) {
+            const GPUVAddr page_end = (std::min)((begin & ~(page_size - 1)) + page_size, end);
+            const auto device = memory_manager.GpuToCpuAddress(begin);
+            if (device && rasterizer->HoldsQueries(*device, page_end - begin)) {
+                flush_queries = true;
             }
-            memory->FlushQueryResults(source, read_bytes);
-        },
-        VideoCommon::DrainSite::MacroDmaFlush, VideoCommon::GpuSplit::FastDrawNeutral);
+            begin = page_end;
+        }
+    }
+    if (flush_buffers || flush_queries) {
+        split.Run(
+            [memory = &memory_manager, source, read_bytes, flush_buffers, flush_queries] {
+                if (flush_buffers) {
+                    memory->FlushRegion(source, read_bytes, VideoCommon::CacheType::BufferCache);
+                }
+                if (flush_queries) {
+                    memory->FlushQueryResults(source, read_bytes);
+                }
+            },
+            VideoCommon::DrainSite::MacroDmaFlush, VideoCommon::GpuSplit::FastDrawNeutral);
+    }
     if (method == 0x158) {
         const size_t old_size = fs.parameters.size();
         fs.parameters.resize(old_size + words);
@@ -3522,7 +3540,8 @@ void Maxwell3D::FrontRunIndirectRecord(Core::System& system, VideoCommon::GpuSpl
         fs.draw_window_writer = false;
         fs.draw_window_epoch = 0;
         split.Defer([this, system_ptr = &system] { FinishFrontMacro(*system_ptr); },
-                    finish_effect, VideoCommon::GpuSplit::FastDrawNeutral);
+                    finish_effect, VideoCommon::GpuSplit::FastDrawNeutral |
+                                      VideoCommon::GpuSplit::OverlapRender);
     }
     split.Defer([this, system_ptr = &system, topology,
                  record] { BackDrawIndexedIndirect(*system_ptr, topology, record); },

@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <deque>
 #include <memory>
@@ -200,6 +201,7 @@ QueryCacheBase<Traits>::~QueryCacheBase() = default;
 
 template <typename Traits>
 void QueryCacheBase<Traits>::CounterEnable(QueryType counter_type, bool is_enabled) {
+    std::scoped_lock streamer_lock{streamer_mutex};
     size_t index = static_cast<size_t>(counter_type);
     StreamerInterface* streamer = impl->streamers[index];
     if (!streamer) [[unlikely]] {
@@ -215,6 +217,7 @@ void QueryCacheBase<Traits>::CounterEnable(QueryType counter_type, bool is_enabl
 
 template <typename Traits>
 void QueryCacheBase<Traits>::CounterClose(QueryType counter_type) {
+    std::scoped_lock streamer_lock{streamer_mutex};
     size_t index = static_cast<size_t>(counter_type);
     StreamerInterface* streamer = impl->streamers[index];
     if (!streamer) [[unlikely]] {
@@ -226,6 +229,7 @@ void QueryCacheBase<Traits>::CounterClose(QueryType counter_type) {
 
 template <typename Traits>
 void QueryCacheBase<Traits>::CounterReset(QueryType counter_type) {
+    std::scoped_lock streamer_lock{streamer_mutex};
     size_t index = static_cast<size_t>(counter_type);
     StreamerInterface* streamer = impl->streamers[index];
     if (!streamer) [[unlikely]] {
@@ -252,7 +256,9 @@ Tegra::Engines::Maxwell3D* QueryCacheBase<Traits>::SwapMaxwell3D(
 
 template <typename Traits>
 void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type,
-                                           QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+                                           QueryPropertiesFlags flags, u32 payload, u32 subreport,
+                                           const PostedReport* posted) {
+    std::scoped_lock streamer_lock{streamer_mutex};
     const bool has_timestamp = True(flags & QueryPropertiesFlags::HasTimeout);
     const bool is_fence = True(flags & QueryPropertiesFlags::IsAFence);
     static const GPUVAddr watch = [] {
@@ -279,11 +285,15 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         streamer_id = static_cast<size_t>(counter_type);
         streamer = impl->streamers[streamer_id];
     }
-    auto cpu_addr_opt = gpu_memory->GpuToCpuAddress(addr);
+    const auto cpu_addr_opt =
+        posted ? std::optional{posted->device} : gpu_memory->GpuToCpuAddress(addr);
     if (!cpu_addr_opt) [[unlikely]] {
         return;
     }
     DAddr cpu_addr = *cpu_addr_opt;
+    if (!posted && (is_fence || Settings::IsGPULevelHigh())) {
+        GpuSplit::Get().NoteFencedWrite(cpu_addr, has_timestamp ? 16 : 4);
+    }
     u8* const pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
     if constexpr (requires { impl->runtime.InvalidateHostQuery(cpu_addr); }) {
         impl->runtime.InvalidateHostQuery(cpu_addr);
@@ -299,7 +309,13 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             std::memcpy(pointer, &payload, sizeof(payload));
         }
         Tegra::Nx2SemaphoreWaiters::Get().OnWrite(cpu_addr, payload);
+        if (posted && posted->pending_noted) {
+            NoteReportLanded(cpu_addr);
+        }
         return;
+    }
+    if (!posted || !posted->pending_noted) {
+        NotePendingReport(cpu_addr);
     }
     const size_t new_query_id = streamer->WriteCounter(cpu_addr, has_timestamp, payload, subreport);
     auto* query = streamer->GetQuery(new_query_id);
@@ -322,7 +338,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     const u64 operation_data = static_cast<u64>(query_location.raw) |
                                (static_cast<u64>(settle_slot) << 32) |
                                (static_cast<u64>(is_synced) << 48);
-    auto operation_fn = [this, operation_data] {
+    auto operation_fn = [this, operation_data, report_addr = cpu_addr] {
         const QueryLocation query_location{
             .raw = static_cast<u32>(operation_data)};
         const u16 settle_slot = static_cast<u16>(operation_data >> 32);
@@ -335,6 +351,9 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
                 Tegra::g_nx2_async_reports_pending.fetch_sub(1, std::memory_order_release);
             }
         } const settle{settle_slot};
+        SCOPE_EXIT {
+            NoteReportLanded(report_addr);
+        };
         std::unique_lock result_lock{cache_mutex};
         QueryBase* const query_base = impl->ObtainQuery(query_location);
         if (query_base == nullptr) {
@@ -391,8 +410,6 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             impl->pending_unregister.push_back(query_location);
         }
     };
-    static_assert(sizeof(operation_fn) <= 16,
-                  "CounterReport operation lambda should fit in std::function SBO");
     std::function<void()> operation(std::move(operation_fn));
     Tegra::Nx2SemaphoreWaiters::Get().Note(cpu_addr, payload,
                                            Tegra::Nx2SemaphoreWaiters::Event::Queued);
@@ -482,6 +499,7 @@ void QueryCacheBase<Traits>::UnregisterPending() {
 
 template <typename Traits>
 void QueryCacheBase<Traits>::NotifyWFI() {
+    std::scoped_lock streamer_lock{streamer_mutex};
     bool should_sync = false;
     impl->ForEachStreamer(
         [&should_sync](StreamerInterface* streamer) { should_sync |= streamer->HasPendingSync(); });
@@ -496,7 +514,14 @@ void QueryCacheBase<Traits>::NotifyWFI() {
 }
 
 template <typename Traits>
+void QueryCacheBase<Traits>::EndHostConditionalRendering() {
+    std::scoped_lock streamer_lock{streamer_mutex};
+    impl->runtime.EndHostConditionalRendering();
+}
+
+template <typename Traits>
 void QueryCacheBase<Traits>::NotifySegment(bool resume) {
+    std::scoped_lock streamer_lock{streamer_mutex};
     if (resume) {
         impl->runtime.ResumeHostConditionalRendering();
     } else {
@@ -506,6 +531,7 @@ void QueryCacheBase<Traits>::NotifySegment(bool resume) {
 
 template <typename Traits>
 bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
+    std::scoped_lock streamer_lock{streamer_mutex};
     bool qc_dirty = false;
     const auto gen_lookup = [this, &qc_dirty](GPUVAddr address) -> VideoCommon::LookupData {
         auto cpu_addr_opt = gpu_memory->GpuToCpuAddress(address);
@@ -583,6 +609,7 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
 
 template <typename Traits>
 void QueryCacheBase<Traits>::CommitAsyncFlushes() {
+    std::scoped_lock streamer_lock{streamer_mutex};
     NotifyWFI();
 
     u64 mask{};
@@ -618,6 +645,7 @@ void QueryCacheBase<Traits>::CommitAsyncFlushes() {
 
 template <typename Traits>
 bool QueryCacheBase<Traits>::HasUncommittedFlushes() const {
+    std::scoped_lock streamer_lock{streamer_mutex};
     bool result = false;
     impl->ForEachStreamer([&result](StreamerInterface* streamer) {
         result |= streamer->HasUnsyncedQueries();
@@ -628,6 +656,7 @@ bool QueryCacheBase<Traits>::HasUncommittedFlushes() const {
 
 template <typename Traits>
 bool QueryCacheBase<Traits>::HasPendingFenceWork() const {
+    std::scoped_lock streamer_lock{streamer_mutex};
     bool result = false;
     impl->ForEachStreamer([&result](StreamerInterface* streamer) {
         result |= streamer->HasUnsyncedQueries() || streamer->HasPendingSync();
@@ -638,12 +667,14 @@ bool QueryCacheBase<Traits>::HasPendingFenceWork() const {
 
 template <typename Traits>
 bool QueryCacheBase<Traits>::ShouldWaitAsyncFlushes() {
+    std::scoped_lock streamer_lock{streamer_mutex};
     std::scoped_lock lk(impl->flush_guard);
     return !impl->flushes_pending.empty() && impl->flushes_pending.front() != 0ULL;
 }
 
 template <typename Traits>
 void QueryCacheBase<Traits>::PopAsyncFlushes() {
+    std::scoped_lock streamer_lock{streamer_mutex};
     std::unique_lock result_lock{cache_mutex, std::defer_lock};
     if (HostQueryReadbackEnabled()) {
         result_lock.lock();

@@ -121,6 +121,7 @@ public:
                          VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     VideoCore::RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) override;
     bool MayHoldImagesOrReports(DAddr addr, u64 size) override;
+    bool HoldsQueries(DAddr addr, u64 size) override;
     void InvalidateRegion(DAddr addr, u64 size,
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     void PrepareRegionWrite(DAddr addr, u64 size, VideoCommon::CacheType which) override;
@@ -137,6 +138,7 @@ public:
     void SignalSyncPoint(u32 value) override;
     void SignalReference() override;
     void ReleaseFences(bool force = true) override;
+    void KickPendingFences() override;
     void WaitAllFences(std::stop_token stop) override;
     void FlushAndInvalidateRegion(
         DAddr addr, u64 size, VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
@@ -203,6 +205,7 @@ private:
     void ClearImpl(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
 
     struct UnlentDraw;
+    bool TryUnlendDrawDirect(bool is_indexed, u32 instance_count);
     bool TryUnlendDraw(bool is_indexed, u32 instance_count, GraphicsPipeline* pipeline, bool delta,
                        bool capture_delta, UnlentDraw& draw);
     void PlayUnlentDraw(UnlentDraw& draw);
@@ -304,6 +307,8 @@ private:
     DescriptorPool descriptor_pool;
     GuestDescriptorQueue guest_descriptor_queue;
     std::optional<GuestDescriptorQueue> unlend_capture;
+    std::mutex query_mutex;
+    bool host_conditional_may_be_set{};
     ComputePassDescriptorQueue compute_pass_descriptor_queue;
     DescriptorBufferRing descriptor_buffer_ring;
     BlitImageHelper blit_image;
@@ -404,6 +409,7 @@ private:
         bool pending{};
     } mesh_probe;
     void ReadMeshEmulationProbe();
+    void PrepareMeshEmulation(GraphicsPipeline& pipeline, u32 groups);
     struct MeshArena {
         vk::Buffer buffer;
         vk::Buffer counter;
@@ -481,6 +487,15 @@ private:
                           std::optional<u64> map_serial = std::nullopt);
     void ReportFastDraws();
     ReusableDraw reusable_draw;
+    struct UnlentLookup {
+        Tegra::Engines::Maxwell3D* engine{};
+        u64 invalidation{};
+        u64 map_serial{};
+        Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology topology{};
+        GraphicsPipeline* pipeline{};
+        bool is_indexed{};
+    };
+    UnlentLookup unlent_lookup;
     std::array<std::array<VideoCommon::Nx2FastDraw::DeviceSpans,
                           Tegra::Engines::Maxwell3D::Regs::MaxConstBuffers>,
                Tegra::Engines::Maxwell3D::Regs::MaxShaderStage>

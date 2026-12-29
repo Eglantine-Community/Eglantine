@@ -14,7 +14,9 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <source_location>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -22,6 +24,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/scope_exit.h"
 #include "video_core/front_sleep.h"
 #include "video_core/nx2_render_follower.h"
 #include "video_core/split_write_tracker.h"
@@ -132,7 +135,21 @@ public:
     }
 
     [[nodiscard]] static bool OnBackThread() {
-        return on_back_thread;
+        return on_back_thread || render_lent;
+    }
+    [[nodiscard]] static bool OnRenderThread() {
+        return on_render_thread;
+    }
+    [[nodiscard]] static bool LendsToRender() {
+        return on_back_thread && instance.render_owns;
+    }
+    [[nodiscard]] static bool PlayingUnlent() {
+        return on_render_thread && !render_lent;
+    }
+    static void JoinRender(std::source_location site = std::source_location::current()) {
+        if (on_back_thread && instance.render_follower) {
+            instance.WaitRender(site);
+        }
     }
     static void MarkGpuThread() {
         on_gpu_thread = true;
@@ -140,6 +157,9 @@ public:
     [[nodiscard]] static bool OwnsScheduler() {
         if (on_render_thread) {
             return true;
+        }
+        if (on_back_thread && instance.render_owns) {
+            return false;
         }
         return Get().BackRunning() ? on_back_thread && !instance.RenderPending() : on_gpu_thread;
     }
@@ -179,34 +199,131 @@ public:
     [[nodiscard]] static bool UnlendsClear() {
         return on_back_thread && instance.render_unlend_clear;
     }
+    [[nodiscard]] static bool UnlendsMesh() {
+        return on_back_thread && instance.render_unlend && instance.unlend_mesh;
+    }
+    [[nodiscard]] static bool SoftReleasesEnabled() noexcept {
+        return instance.render_unlend || instance.render_unlend_clear;
+    }
+    [[nodiscard]] static bool SoftReleasesOnBack() {
+        return on_back_thread && SoftReleasesEnabled();
+    }
+    [[nodiscard]] u64 Starts() const {
+        return starts;
+    }
+    [[nodiscard]] u64 EntryTag(u64 position) const {
+        return (starts << 48) | position;
+    }
+    static void SetPlayingPosition(u64 position) {
+        playing_position = position;
+    }
     void NoteUnlentClear() {
         ++render_unlent_clears;
     }
     void NoteClearLent() {
         ++render_lent_clears;
     }
+    void NoteUnlentDraw() {
+        ++render_unlent_draws;
+    }
+    void NoteLentDraw() {
+        ++render_lent_draws;
+    }
     template <typename Packet>
     void PostRender(Packet&& packet) {
-        render_follower->Post(0, std::forward<Packet>(packet));
+        const u64 position = back_entry_start;
+        render_follower->Post(
+            position, [entry = position, body = std::forward<Packet>(packet)]() mutable {
+                SetPlayingPosition(entry);
+                SCOPE_EXIT {
+                    SetPlayingPosition(~u64{0});
+                };
+                body();
+            });
     }
+    template <typename Packet>
+    void PostRenderOp(Packet&& packet) {
+        const u64 position = back_entry_start;
+        FencedHold hold = TrackFencedWrite();
+        render_follower->Post(
+            position,
+            [entry = position, held = std::move(hold), body = std::forward<Packet>(packet)]() mutable {
+                SetPlayingPosition(entry);
+                SCOPE_EXIT {
+                    SetPlayingPosition(~u64{0});
+                };
+                body();
+                held.Release();
+            });
+    }
+    class FencedHold {
+    public:
+        FencedHold() = default;
+        FencedHold(FencedHold&& other) noexcept
+            : split{std::exchange(other.split, nullptr)}, tag{other.tag} {}
+        FencedHold& operator=(FencedHold&& other) noexcept {
+            if (this != &other) {
+                Release();
+                split = std::exchange(other.split, nullptr);
+                tag = other.tag;
+            }
+            return *this;
+        }
+        FencedHold(const FencedHold&) = delete;
+        FencedHold& operator=(const FencedHold&) = delete;
+        ~FencedHold() {
+            Release();
+        }
+        explicit operator bool() const {
+            return split != nullptr;
+        }
+        void Release() {
+            if (split != nullptr) {
+                std::exchange(split, nullptr)->ReleaseFencedWrite(tag);
+            }
+        }
+
+    private:
+        friend class GpuSplit;
+        FencedHold(GpuSplit* owner, u64 entry) : split{owner}, tag{entry} {}
+        GpuSplit* split{};
+        u64 tag{};
+    };
+    [[nodiscard]] FencedHold TrackFencedWrite();
+    void TrackFencedWrite(FencedHold& hold);
+    void NoteFencedWrite(DAddr device_address, u64 size);
     template <typename Call>
-    void LendRender(Call&& call) {
+    void LendRender(Call&& call, std::source_location = std::source_location::current()) {
         if (!on_back_thread || !render_follower) {
             call();
             return;
         }
+        ++render_lends;
         using Stored = std::remove_reference_t<Call>;
         Stored* const target = std::addressof(call);
-        render_follower->Lend(
-            0, [](void* argument) { (*static_cast<Stored*>(argument))(); }, target);
+        LendRenderCall(
+            [](void* argument) {
+                render_lent = true;
+                SCOPE_EXIT {
+                    render_lent = false;
+                };
+                (*static_cast<Stored*>(argument))();
+            },
+            target);
+        if (two_positions) {
+            RaisePlayed();
+        }
     }
-    void WaitRender();
+    void WaitRender(std::source_location site = std::source_location::current());
+    void RaisePlayed();
+    bool RaisePlayedAfterConsumed(u64 position);
 
     using Effect = SplitWriteTracker::Effect;
     using WriteKind = SplitWriteTracker::WriteKind;
     enum class Writes : u8 { Anywhere, Unplaced, Caches, Noted };
     enum class Landing : u8 { AtRun, Fenced };
     static constexpr u64 FastDrawNeutral = u64{1} << 63;
+    static constexpr u64 OverlapRender = u64{1} << 62;
     static bool WritePipeEnabled();
     void StateMethodRun(Tegra::Engines::EngineInterface* engine, u32 method, const u32* arguments,
                         u32 count, Effect effect);
@@ -278,6 +395,7 @@ public:
                             (ring[position & RingMask] & ~(Repeatable | RepeatMask)) == word &&
                             (ring[position & RingMask] & RepeatMask) != RepeatMask;
         if (repeat && !verify) {
+            last_entry_start = position;
             ring[position & RingMask] += RepeatOne;
             instance_pair_end = pair ? write_position : ~u64{0};
             writes.Entry(effect, write_position);
@@ -337,7 +455,7 @@ public:
 
     template <typename Func>
     void Run(const Func& func, DrainSite site = DrainSite::Other, u64 flags = 0) {
-        if (on_back_thread || !active) {
+        if (OnBackThread() || !active) {
             func();
             return;
         }
@@ -376,7 +494,7 @@ public:
         return write_position;
     }
     [[nodiscard]] bool Ran(u64 position) const {
-        return consumed.load(std::memory_order_acquire) >= position;
+        return FrontPosition(std::memory_order_acquire) >= position;
     }
     void Drain(DrainSite site = DrainSite::Other);
     void WaitForPending(DrainSite site = DrainSite::Other);
@@ -439,8 +557,9 @@ public:
         u32 payload;
         bool known;
         bool at_least;
-        u64 position;
         bool fenced;
+        u64 position;
+        u64 entry;
     };
     [[nodiscard]] std::optional<QueuedSemaphoreWrite> QueuedSemaphoreWriteAt(
         u64 device_address) const;
@@ -454,7 +573,7 @@ public:
         }
     }
     void NoteUnnotedReleases() {
-        unnoted_releases_position = write_position;
+        unnoted_releases_position = EntryTag(last_entry_start) + 1;
     }
     [[nodiscard]] bool UnnotedReleasesLanded() const;
     void NoteReport(bool fence_flagged) {
@@ -469,14 +588,20 @@ public:
     };
     [[nodiscard]] std::optional<SettledWord> SettledWordAt(
         const Tegra::MemoryManager& memory, GPUVAddr address, u64 device_address,
-        AcquireUnsettled& why, u64* unsettled_target = nullptr) const;
-    void NoteAcquiredRelease() {
-        acquired_release.fetch_add(1, std::memory_order_relaxed);
+        AcquireUnsettled& why, std::optional<u32>* cache_only_value = nullptr,
+        bool* fenced_ran = nullptr, u64* unsettled_target = nullptr,
+        std::optional<u32>* current_word = nullptr) const;
+    void NoteAcquiredRelease(u64 entry) {
+        if (entry >= acquired_release.load(std::memory_order_relaxed)) {
+            acquired_release.store(entry + 1, std::memory_order_relaxed);
+        }
     }
     [[nodiscard]] bool AcquiredReleasesLanded() const {
-        return acquired_landed.load(std::memory_order_acquire) >=
+        return fenced_landed.load(std::memory_order_acquire) >=
                acquired_release.load(std::memory_order_relaxed);
     }
+    [[nodiscard]] bool AcquiredReleaseMayLandOn(const Tegra::MemoryManager& memory,
+                                                GPUVAddr address, u64 size) const;
     void LandAcquiredReleases(VideoCore::RasterizerInterface& rasterizer);
     void LandAcquiredReleases(VideoCore::RasterizerInterface& rasterizer,
                               const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
@@ -511,6 +636,13 @@ public:
             newest = (std::max)(newest, async_writes[AsyncWriteBucket(slot)]);
         }
         return newest;
+    }
+    void MarkGuestWrite() {
+        guest_write_op.store(back_entry_start + 1, std::memory_order_release);
+    }
+    [[nodiscard]] static bool SiteOnEngine(DrainSite site) noexcept;
+    [[nodiscard]] bool UsesEngine(DrainSite site) const {
+        return waits_e && SiteOnEngine(site);
     }
     [[nodiscard]] u64 WritePosition() const {
         return write_position;
@@ -578,6 +710,7 @@ private:
     }
     u64* ReserveSlow(size_t words);
     void Commit(size_t words, Effect effect) {
+        last_entry_start = write_position;
         write_position += words;
         writes.Entry(effect, write_position);
         NoteEntryEffect(effect, write_position);
@@ -619,14 +752,21 @@ private:
     void SwitchEngine(Tegra::Engines::EngineInterface* engine);
     bool WaitFor(u64 target, DrainSite site);
 
-    void Backoff(u32 spins, u64 target);
-    void SleepForBack(u64 target, bool wait_for_idle = false);
+    void Backoff(u32 spins, u64 target, bool on_engine = false);
+    void SleepForBack(u64 target, bool wait_for_idle = false, bool on_engine = false);
     void RunIdleHook();
     void NotifyBack();
+    [[nodiscard]] u64 FrontPosition(std::memory_order order) const {
+        return two_positions ? played.load(order) : consumed.load(order);
+    }
+    [[nodiscard]] bool Reached(u64 target, bool on_engine, std::memory_order order) const {
+        return on_engine ? ReachedOnEngine(target, order) : FrontPosition(order) >= target;
+    }
+    [[nodiscard]] bool ReachedOnEngine(u64 target, std::memory_order order) const;
     void NotifyFront() {
         front_sleep.Notify([this](const FrontSleep::For& wait) {
             const u64 target = wait.target - (std::min)(wait.target, FrontSleep::Lead);
-            return consumed.load(std::memory_order_seq_cst) >= target &&
+            return Reached(target, wait.on_engine, std::memory_order_seq_cst) &&
                    (!wait.idle || back_quiet.load(std::memory_order_seq_cst));
         });
     }
@@ -649,26 +789,33 @@ private:
     bool verify_repeats{};
     bool front_macros{};
     u32 started_accuracy{};
+    u64 starts{};
     std::unique_ptr<u64[]> ring;
 
     struct SemaphoreWrite {
         u64 position;
+        u64 entry;
         u32 payload;
         bool known;
         bool at_least;
         bool fenced;
     };
+    [[nodiscard]] bool InMemory(const SemaphoreWrite& write) const {
+        return write.position <= FrontPosition(std::memory_order_acquire) &&
+               (!write.fenced || fenced_landed.load(std::memory_order_acquire) > write.entry);
+    }
     static constexpr size_t NumTrackedSyncpoints = 192;
     std::unordered_map<u64, SemaphoreWrite> semaphore_writes;
     std::unordered_map<u64, SemaphoreWrite> mirror_semaphore_writes;
     size_t semaphore_writes_limit = 1024;
     size_t mirror_semaphore_writes_limit = 1024;
-    std::array<u64, NumTrackedSyncpoints> syncpoint_writes{};
+    std::array<SemaphoreWrite, NumTrackedSyncpoints> syncpoint_writes{};
     void NoteSemaphoreWriteTo(std::unordered_map<u64, SemaphoreWrite>& writes_map,
                               size_t& writes_limit, u64 device_address, u32 payload, bool known,
                               bool at_least, Landing landing);
 
     alignas(128) u64 write_position{};
+    u64 last_entry_start{};
     u32 eager_repeats{};
     u64 last_writer_position{};
     u64 last_sync_position{};
@@ -681,7 +828,22 @@ private:
     bool report_without_fence{};
     bool publish_held{};
     std::atomic<u64> acquired_release{};
-    std::atomic<u64> acquired_landed{};
+    struct HeldEntry {
+        u64 tag;
+        u32 holds;
+    };
+    std::mutex fenced_mutex;
+    std::deque<HeldEntry> fenced_entries;
+    u64 fenced_sealed{};
+    [[nodiscard]] std::deque<HeldEntry>::iterator FindHeldEntry(u64 tag);
+    void ReleaseFencedWrite(u64 tag);
+    void SealFencedEntries(u64 position);
+    void PublishFencedLanded();
+    static constexpr u64 FencedGranuleBits = 4;
+    static constexpr u64 FencedPageBits = 12;
+    using FencedSlots = std::array<std::atomic<u64>, 4096>;
+    alignas(64) FencedSlots fenced_granules{};
+    alignas(64) FencedSlots fenced_pages{};
     SplitWriteTracker writes;
     struct ConstBufferWord {
         u64 device;
@@ -724,12 +886,14 @@ private:
 
     alignas(128) std::atomic<u64> published{};
     alignas(128) std::atomic<u64> consumed{};
+    alignas(128) std::atomic<u64> played{};
     static constexpr size_t AsyncWriteBuckets = size_t{1} << 16;
     [[nodiscard]] static size_t AsyncWriteBucket(u64 slot) {
         return static_cast<size_t>((slot ^ (slot >> 16) ^ (slot >> 32)) & (AsyncWriteBuckets - 1));
     }
     alignas(128) std::vector<u64> async_writes = std::vector<u64>(AsyncWriteBuckets);
     bool any_async_write{};
+    alignas(128) std::atomic<u64> fenced_landed{};
     alignas(128) std::atomic<u64> wait_target{~u64{0}};
     alignas(128) std::atomic<bool> back_waiting{};
     std::atomic<bool> back_idle{};
@@ -737,18 +901,37 @@ private:
     alignas(128) FrontSleep front_sleep;
     std::jthread back_thread;
     static inline thread_local bool on_render_thread{};
+    static inline thread_local bool render_lent{};
+    static inline thread_local u64 playing_position{~u64{0}};
     bool render_follower_supported{};
     bool render_terminal_draw{};
     bool render_terminal_clear{};
+    bool render_owns{};
     bool render_unlend{};
     bool render_unlend_clear{};
+    bool unlend_mesh{true};
     bool fast_draw_restore{};
+    bool two_positions{};
+    bool waits_e{};
+    alignas(128) std::atomic<u64> guest_write_op{};
+    u64 back_entry_start{};
     std::optional<Nx2RenderFollower> render_follower;
     std::jthread render_thread;
     u64 render_overlap_entries{};
     u64 render_joins{};
     u64 render_unlent_clears{};
     u64 render_lent_clears{};
+    u64 render_unlent_draws{};
+    u64 render_lent_draws{};
+    struct BlockedEntry {
+        u64 head{};
+        u64 count{};
+    };
+    std::array<BlockedEntry, 16> blocked_entries{};
+    u32 blocked_entry_count{};
+    void NoteBlockedEntry(u64 head);
+    void LendRenderCall(void (*call)(void*), void* argument);
+    u64 render_lends{};
 };
 
 #if defined(__GNUC__) || defined(__clang__)

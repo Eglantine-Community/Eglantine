@@ -161,13 +161,15 @@ struct GPU::Impl {
         writes.clear();
         std::function<void(PAddr, size_t)> callback_writes(
             [&writes](PAddr address, size_t size) { writes.emplace_back(address, size); });
-        std::scoped_lock gather_lock{gather_mutex};
-        system.GatherGPUDirtyMemory(callback_writes);
+        {
+            std::scoped_lock gather_lock{gather_mutex};
+            system.GatherGPUDirtyMemory(callback_writes);
+            for (auto& manager : system.GetGPUDirtyMemoryManager()) {
+                manager.ClearGathered();
+            }
+        }
         if (!writes.empty()) {
             renderer->ReadRasterizer()->OnCacheInvalidations(writes);
-        }
-        for (auto& manager : system.GetGPUDirtyMemoryManager()) {
-            manager.ClearGathered();
         }
     }
 
