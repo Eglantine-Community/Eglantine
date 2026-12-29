@@ -735,3 +735,44 @@ TEST_CASE("A 1D fetch through a computed handle is a texel buffer unless only an
         CHECK(shader.program.info.texture_buffer_descriptors.empty());
     }
 }
+
+
+TEST_CASE("Deep computed handle expressions terminate before exhausting the host stack",
+          "[video_core][texture_handles]") {
+    {
+        HandleProgram shader;
+        shader.handle_table_arrays = false;
+        Value handle{shader.Storage(0)};
+        for (u32 i = 0; i < 16; ++i) {
+            handle = shader.Emit(Opcode::IAdd32, {handle, Value{1U}});
+        }
+        auto& sample{shader.Sample(handle)};
+        shader.Run();
+        CHECK(shader.Evaluate(sample) == 0x1244);
+    }
+    {
+        HandleProgram shader;
+        shader.handle_table_arrays = false;
+        Value handle{shader.Storage(0)};
+        for (u32 i = 0; i < 512; ++i) {
+            handle = shader.Emit(Opcode::BitwiseAnd32, {handle, Value{0xfffffff0U}});
+        }
+        shader.Sample(handle);
+        CHECK_THROWS_AS(shader.Run(), Shader::NotImplementedException);
+    }
+    {
+        HandleProgram shader;
+        Value handle{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}})};
+        for (u32 i = 0; i < 512; ++i) {
+            handle = shader.Emit(Opcode::BitwiseAnd32, {handle, Value{0xfffffff0U}});
+        }
+        shader.Sample(handle);
+        CHECK_THROWS_AS(shader.Run(), Shader::NotImplementedException);
+    }
+    {
+        HandleProgram shader;
+        auto& sample{shader.Sample(shader.Storage(0))};
+        shader.Run();
+        CHECK(shader.Evaluate(sample) == 0x1234);
+    }
+}
