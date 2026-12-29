@@ -1392,6 +1392,10 @@ struct AmpereBranchTableInfo {
             !(insn.words[1] & 0xefffff00U)) {
             return true;
         }
+        if (!uniform && (insn.words[2] & ~0x400U) == 0x00100800U &&
+            !(insn.words[1] & ~0xffU)) {
+            return true;
+        }
         if ((insn.words[2] & ~0x400U) != (uniform ? 0x08001000U : 0x1000U) ||
             (insn.words[1] & (!uniform || lower_extended ? 0xcfffff00U : 0xffffff00U))) {
             return fail("native byte-to-float conversion mode");

@@ -727,10 +727,16 @@ void TranslatorVisitor::I2F(const Instruction& insn) {
         return;
     }
 
-    const bool is_16bit = (insn.words[2] & ~0x400U) == (uniform ? 0x08101000U : 0x00101000U);
+    const bool narrow_half = !uniform && (insn.words[2] & ~0x400U) == 0x00100800U;
+    const bool is_16bit = narrow_half ||
+                          (insn.words[2] & ~0x400U) == (uniform ? 0x08101000U : 0x00101000U);
     const u32 sel = insn.Bits(60, 2);
     const IR::U32 extracted = ir.BitFieldExtract(
         raw, ir.Imm32(sel * (is_16bit ? 16U : 8U)), ir.Imm32(is_16bit ? 16U : 8U), is_signed);
+    if (narrow_half) {
+        R(dest, ConvertI32ToF16Bits(ir, extracted, is_signed, 0));
+        return;
+    }
     const IR::FpControl control{
         .no_contraction = false,
         .rounding = IR::FpRounding::RN,

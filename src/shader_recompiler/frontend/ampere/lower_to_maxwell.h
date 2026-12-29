@@ -2879,6 +2879,12 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             const u32 source = opcode == 0xd06 ? uniform_register(insn.Bits(32, 8)) : insn.Bits(32, 8);
             const u64 is_signed = insn.Bits(74, 1);
             const bool uniform = opcode == 0xd06;
+            if (!uniform && (insn.words[2] & ~0x400U) == 0x00100800U &&
+                !(insn.words[1] & ~0xffU)) {
+                emit(base(0x5cb8000000000000ULL) | (u64{1} << 8) | (u64{1} << 10) |
+                     (is_signed << 13) | (u64{source} << 20));
+                break;
+            }
             if ((insn.words[2] & ~0x400U) == (uniform ? 0x08101000U : 0x00101000U) &&
                 !(insn.words[1] & 0xefffff00U) && source != ~0U) {
                 emit(base(0x5cb8000000000000ULL) | (u64{2} << 8) | (u64{1} << 10) | (is_signed << 13) |
