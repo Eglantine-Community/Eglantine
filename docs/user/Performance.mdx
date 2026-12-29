@@ -65,7 +65,9 @@ If you get crashes or rendering problems after an update or renderer change, cle
 ### Emulated GPU memory use
 
 The GPU memory manager commits page status storage as mappings change.
-Unmapped regions start with a free status.
+Unmapped regions start with a free status. Vulkan reserves space for eight
+frames of descriptor updates and initializes entries as it writes them.
+This reduces host RAM use without lowering the descriptor limit.
 
 ### NVN memory use on Linux
 
