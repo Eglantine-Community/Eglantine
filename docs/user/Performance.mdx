@@ -69,6 +69,16 @@ to return unused heap pages to the OS about every ten seconds. The check
 runs on the NVN status thread. The Vulkan driver cache writer also keeps
 the header and payload in a single buffer to reduce peak memory during saves.
 
+On Linux hosts with at most 16 GiB of physical RAM and a discrete GPU with
+at least 7 GiB in its main memory heap, NVN defaults to Vulkan buffer copies
+instead of importing guest pages. This reduces the number of guest pages
+that must stay resident during loading, but can increase VRAM use and upload
+time. Other machines keep the existing host import behavior.
+
+Use `--set EDEN_NX2_NVN_NO_HOST_IMPORT=0` to allow imports on supported
+devices or `--set EDEN_NX2_NVN_NO_HOST_IMPORT=1` to disable them.
+Omit the switch to use automatic selection.
+
 ## Resolution, upscaling, and frame generation
 
 Reducing internal resolution scaling can reduce GPU workload; increasing it improves image detail but costs GPU time and memory bandwidth. The scaling options and filters are described in [Graphics](./Graphics.mdx). Some lower-than-native scale choices are experimental and may introduce artifacts.

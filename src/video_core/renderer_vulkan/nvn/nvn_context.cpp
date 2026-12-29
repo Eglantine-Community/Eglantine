@@ -2346,6 +2346,16 @@ Context::Context(const Device& device, Scheduler& scheduler, PresentManager& pre
           device, scheduler.submit_mutex,
           std::make_unique<PresentManagerTarget>(device, present_manager, render_window),
           ContextOptions{
+              .allow_host_import = !MemoryPolicy::AutoDisableHostImport(
+#ifdef __linux__
+                  true,
+#else
+                  false,
+#endif
+                  device.GetPhysical().GetProperties().deviceType ==
+                      VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
+                  HostImporter::QueryPhysicalMemory().total, device.GetMainHeapSize(),
+                  Common::Switch::Get("EDEN_NX2_NVN_NO_HOST_IMPORT") != nullptr),
               .in_pass_queries = Settings::values.nvn_in_pass_queries.GetValue(),
               .shader_notify = &shader_notify,
               .load_progress = &load_progress,
