@@ -496,7 +496,9 @@ bool GpuSplit::NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u
             note_device = *device & page_mask;
             note_function = last_function_position;
         }
-        writes.Write(note_device, note_device + 0x1000, write_position, kind);
+        const u64 begin = std::max(page, address);
+        const u64 end = std::min(page + 0x1000, address + size);
+        writes.Write(note_device + (begin - page), note_device + (end - page), write_position, kind);
     }
     return true;
 }
