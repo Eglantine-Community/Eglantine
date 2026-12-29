@@ -963,6 +963,20 @@ Rectangle {
                                     }
                                 }
 
+                                SettingsCheckBox {
+                                    Layout.fillWidth: true
+                                    visible: root.isSwitch2
+                                    text: qsTr("Bond this controller to this PC (replaces its Switch 2 console bond)")
+                                    toolTip: qsTr("Stores this PC's Bluetooth address in the controller so later presses reconnect without SYNC. Only use while the controller is in SYNC pairing mode; it replaces the controller's bond to a Switch 2 console.")
+                                    checked: root.page && root.page.advanced && root.page.advanced.sw2Settings
+                                             ? (root.page.advanced.sw2Settings.bondToHost ?? false) : false
+                                    onToggled: {
+                                        if (root.page && root.page.advanced) {
+                                            root.page.advanced.setSw2Bool("bondToHost", checked);
+                                        }
+                                    }
+                                }
+
                                 RowLayout {
                                     Layout.alignment: Qt.AlignHCenter
                                     spacing: 6

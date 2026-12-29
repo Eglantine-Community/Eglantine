@@ -137,6 +137,7 @@ bool ParseMacString(const std::string& mac, Sw2BdAddr& out_bd, uint64_t& out_key
 
 #ifdef SW2_ENABLE_DBUS
 bool ReadBluezAdapterAddress(Sw2BdAddr& out_bd);
+std::string FindBluezAdapterPath(DBusConnection* bus);
 #endif
 
 bool ReadLocalAdapterAddress(Sw2BdAddr& out_bd) {
@@ -192,6 +193,38 @@ bool ReadLocalAdapterIndex(const Sw2BdAddr& local_bd, uint16_t& out_index) {
         Sw2BdAddr bd{};
         uint64_t key = 0;
         if (ParseMacString(text, bd, key) && key == want) {
+            out_index = static_cast<uint16_t>(i);
+            return true;
+        }
+    }
+#ifdef SW2_ENABLE_DBUS
+    DBusError err{};
+    dbus_error_init(&err);
+    DBusConnection* bus = dbus_bus_get(DBUS_BUS_SYSTEM, &err);
+    if (bus && !dbus_error_is_set(&err)) {
+        const std::string adapter_path = FindBluezAdapterPath(bus);
+        const auto pos = adapter_path.rfind("hci");
+        if (pos != std::string::npos) {
+            try {
+                const int index = std::stoi(adapter_path.substr(pos + 3));
+                if (index >= 0 && index < 65535) {
+                    out_index = static_cast<uint16_t>(index);
+                    dbus_connection_unref(bus);
+                    return true;
+                }
+            } catch (...) {
+            }
+        }
+        dbus_connection_unref(bus);
+    }
+    if (dbus_error_is_set(&err)) {
+        dbus_error_free(&err);
+    }
+#endif
+    for (int i = 0; i < 8; ++i) {
+        char path[64]{};
+        std::snprintf(path, sizeof(path), "/sys/class/bluetooth/hci%d", i);
+        if (::access(path, F_OK) == 0) {
             out_index = static_cast<uint16_t>(i);
             return true;
         }
@@ -1114,6 +1147,10 @@ struct LinuxBleTransport::Impl {
                                dev.mac.c_str(), params_ok ? "applied" : "not applied",
                                static_cast<unsigned>(adapter_index));
             }
+        } else {
+            sw2_bridge_log(SW2_LOG_LEVEL_WARNING,
+                           "[SW2 BLE] %s connection parameters not applied (no adapter index)",
+                           dev.mac.c_str());
         }
         int fd = -1;
         int connect_error = 0;
