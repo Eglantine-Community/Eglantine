@@ -776,3 +776,20 @@ TEST_CASE("Deep computed handle expressions terminate before exhausting the host
         CHECK(shader.Evaluate(sample) == 0x1234);
     }
 }
+
+
+TEST_CASE("Truncated legacy texture handle search cannot use an unrelated shallow constant",
+          "[video_core][texture_handles]") {
+    HandleProgram shader;
+    shader.handle_table_arrays = false;
+    const Value shallow{shader.Emit(Opcode::GetCbufU32, {Value{0U}, Value{0U}})};
+    Value deep{shader.Storage(0)};
+    for (u32 i = 0; i < 512; ++i) {
+        deep = shader.Emit(Opcode::BitwiseAnd32, {deep, Value{0xfffffff0U}});
+    }
+    const Value pair{shader.Emit(Opcode::CompositeConstructU32x2, {shallow, deep})};
+    const Value address{shader.Emit(Opcode::PackUint2x32, {pair})};
+    const Value handle{shader.Emit(Opcode::LoadGlobal32, {address})};
+    shader.Sample(handle);
+    CHECK_THROWS_AS(shader.Run(), Shader::NotImplementedException);
+}

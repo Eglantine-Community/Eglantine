@@ -1598,6 +1598,9 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                     [&env, &host_info, block](const IR::Inst* candidate) {
                         return TryGetConstBuffer(candidate, env, host_info, block);
                     }, [&](IR::Value operand) { return ResolveConditionalHandle(operand, block); })};
+                if (g_handle_depth_limited) {
+                    throw NotImplementedException("Texture handle expression exceeds supported recursion depth");
+                }
                 if (!legacy) {
                     throw NotImplementedException("Failed to track bindless texture constant buffer (stopped at {}, budget {})",
                                                   g_handle_failure, budget);
