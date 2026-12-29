@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -455,8 +456,15 @@ std::vector<VkPhysicalDevice> Instance::EnumeratePhysicalDevices() const {
 }
 
 VkResult Instance::EnumeratePhysicalDevices(std::vector<VkPhysicalDevice>& devices) const {
+    u32 retry_slack{};
     const VkResult result = Enumerate(devices, [&](u32* count, VkPhysicalDevice* values) {
-        return dld->vkEnumeratePhysicalDevices(handle, count, values);
+        const VkResult status = dld->vkEnumeratePhysicalDevices(handle, count, values);
+        if (values && status == VK_INCOMPLETE) {
+            ++retry_slack;
+        } else if (!values && status == VK_SUCCESS && *count != 0) {
+            *count += (std::min)(retry_slack, (std::numeric_limits<u32>::max)() - *count);
+        }
+        return status;
     });
     if (result == VK_SUCCESS) {
         SortPhysicalDevices(devices, *dld);
