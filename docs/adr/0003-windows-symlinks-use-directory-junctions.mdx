@@ -25,7 +25,8 @@ Boost.Filesystem identifies it as one.
 `Common::FS::CreateJunction` writes the mount-point reparse data itself with
 `FSCTL_SET_REPARSE_POINT`. It does not start a shell, so spaces, `&`, `%` and
 characters outside the system code page need no quoting. Junctions only reach
-local volumes, so a target without a drive letter is refused.
+local volumes, so a target without a drive letter is refused. The Windows tester
+build installer also uses this helper to share the release user folder.
 
 ## Consequences
 

@@ -349,6 +349,7 @@ TEST_CASE("NUP reads zstd members above the memory cache through a temporary fil
             REQUIRE(count == std::min(chunk.size(), large.size() - offset));
             REQUIRE(chunk.compare(0, count, large, offset, count) == 0);
         }
+        REQUIRE(file->Read(nullptr, 0, 0) == 0);
         REQUIRE(file->Read(reinterpret_cast<u8*>(chunk.data()), 10, large.size()) == 0);
     }
 }

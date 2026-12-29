@@ -441,7 +441,7 @@ public:
     }
 
     std::size_t Read(u8* data, std::size_t length, std::size_t offset) const override {
-        if (offset >= uncompressed_size) {
+        if (length == 0 || offset >= uncompressed_size) {
             return 0;
         }
         length = std::min(length, static_cast<std::size_t>(uncompressed_size) - offset);
@@ -963,8 +963,8 @@ private:
                actual == sha256 && out.Commit();
         out.Close();
         std::scoped_lock lock{spill.mutex};
-        spill.file.Close();
         if (keep) {
+            spill.file.Close();
             const auto kept = KeptPath();
             std::filesystem::rename(spill.path, kept, ec);
             if (!ec) {
