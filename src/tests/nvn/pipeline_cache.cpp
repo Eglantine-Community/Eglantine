@@ -78,6 +78,12 @@ using Vulkan::Nvn::PipelineCacheOptions;
 using Vulkan::Nvn::RenderPassKey;
 using Vulkan::Nvn::TextureInfo;
 using Vulkan::Nvn::TextureOracle;
+
+void RequireSpeculativeWarmup(const HeadlessVulkan& vulkan) {
+    if (!Vulkan::Nvn::AllowSpeculativeLibraryWarmup(*vulkan.device)) {
+        SKIP("GPU memory pressure disables speculative pipeline warmup");
+    }
+}
 using Vulkan::Nvn::TextureQuery;
 
 
@@ -5578,8 +5584,10 @@ TEST_CASE("GPL: a wrongly guessed pass leaves the first draw as it is without a 
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
+    RequireSpeculativeWarmup(*vulkan);
 
     auto options = GplOptions();
+    options.title_id = Settings::MarioKartWorldProgramId;
     options.prefetch_graphics = true;
     options.gpl_optimize_after_presents = 30;
     FreezableOracle oracle;
@@ -5618,8 +5626,10 @@ TEST_CASE("GPL: an interface hint warms reusable stages without bypassing live v
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
+    RequireSpeculativeWarmup(*vulkan);
 
     auto options = GplOptions();
+    options.title_id = Settings::MarioKartWorldProgramId;
     options.prefetch_graphics = true;
     options.gpl_optimize_after_presents = 30;
     PipelineCache cache{*vulkan->device, options};
@@ -5700,7 +5710,9 @@ TEST_CASE("GPL: a new compute program is warmed once without a present",
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
+    RequireSpeculativeWarmup(*vulkan);
     auto options = GplOptions();
+    options.title_id = Settings::MarioKartWorldProgramId;
     options.prefetch_graphics = true;
     PipelineCache cache{*vulkan->device, options};
     const auto program = std::make_shared<TestProgram>(MakeAddProgram(5, 42));
@@ -5724,8 +5736,10 @@ TEST_CASE("GPL: a library compute program is compiled before the game asks for i
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
+    RequireSpeculativeWarmup(*vulkan);
     const auto program = MakeAddProgram(5, 42);
     auto options = GplOptions();
+    options.title_id = Settings::MarioKartWorldProgramId;
     options.prefetch_graphics = true;
     options.library_programs = [&program](std::stop_token) {
         VideoCommon::ShaderWarm::LibraryPrograms programs;
@@ -5753,6 +5767,7 @@ TEST_CASE("GPL: a library compute program that reads a buffer texture is compile
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
     }
+    RequireSpeculativeWarmup(*vulkan);
     static constexpr u32 BUFFER_HANDLE = 0x28;
     static constexpr u32 IMAGE_HANDLE = 0x2a;
     class SceneOracle final : public TextureOracle {
@@ -5799,6 +5814,7 @@ TEST_CASE("GPL: a library compute program that reads a buffer texture is compile
     INFO(prepared->error);
     REQUIRE(prepared->error.empty());
     auto options = GplOptions();
+    options.title_id = Settings::MarioKartWorldProgramId;
     options.prefetch_graphics = true;
     options.library_programs = [&program](std::stop_token) {
         VideoCommon::ShaderWarm::LibraryPrograms programs;
