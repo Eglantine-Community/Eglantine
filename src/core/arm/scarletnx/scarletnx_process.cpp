@@ -9,6 +9,7 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <optional>
 
 #ifndef _WIN32
 #include <signal.h>
@@ -79,6 +80,150 @@ void ChainSignal(int sig, siginfo_t* info, void* raw_context) {
     }
 }
 
+#endif
+
+
+#if defined(ARCHITECTURE_x86_64) && !defined(_WIN32)
+struct X64StoreInfo {
+    u64 address{};
+    const void* data{};
+    size_t size{};
+    size_t length{};
+};
+
+std::optional<X64StoreInfo> DecodeX64Store(const ScarletNxFaultScope& scope, const ucontext_t& context,
+                                           u64 fault_address) {
+    const auto* code = reinterpret_cast<const u8*>(context.uc_mcontext.gregs[REG_RIP]);
+    if (code == nullptr) {
+        return std::nullopt;
+    }
+    size_t pos = 0;
+    u8 prefix = 0;
+    if (code[pos] == 0x66 || code[pos] == 0xf2 || code[pos] == 0xf3) {
+        prefix = code[pos++];
+    }
+    const u8 rex = (code[pos] & 0xf0) == 0x40 ? code[pos++] : 0;
+    const u8 op = code[pos++];
+    bool vector = false;
+    size_t size = 0;
+    if (op == 0x0f) {
+        vector = true;
+        const u8 second = code[pos++];
+        if (second == 0x7f && (prefix == 0xf3 || prefix == 0x66)) {
+            size = 16;
+        } else if (second == 0x11) {
+            size = prefix == 0xf3 ? 4 : prefix == 0xf2 ? 8 : 16;
+        } else if (second == 0x7e && prefix == 0x66) {
+            size = (rex & 8) != 0 ? 8 : 4;
+        } else if (second == 0xd6 && prefix == 0x66) {
+            size = 8;
+        } else if (second == 0x29 || second == 0x2b) {
+            size = 16;
+        } else {
+            return std::nullopt;
+        }
+    } else if (op == 0x88 || op == 0x89) {
+        if (prefix != 0 && prefix != 0x66) {
+            return std::nullopt;
+        }
+        if (op == 0x88) {
+            size = 1;
+        } else if ((rex & 8) != 0) {
+            size = 8;
+        } else {
+            size = prefix == 0x66 ? 2 : 4;
+        }
+    } else if (op == 0xc6) {
+        size = 1;
+    } else if (op == 0xc7) {
+        size = (rex & 8) != 0 ? 8 : 4;
+    } else {
+        return std::nullopt;
+    }
+
+    const u8 modrm = code[pos++];
+    const u8 mod = modrm >> 6;
+    const unsigned reg = ((modrm >> 3) & 7) | ((rex & 4) << 1);
+    if (mod == 3 || (size == 1 && rex == 0 && reg >= 4)) {
+        return std::nullopt;
+    }
+    unsigned rm = (modrm & 7) | ((rex & 1) << 3);
+    unsigned index = 4;
+    unsigned scale = 0;
+    if ((modrm & 7) == 4) {
+        const u8 sib = code[pos++];
+        rm = (sib & 7) | ((rex & 1) << 3);
+        index = ((sib >> 3) & 7) | ((rex & 2) << 2);
+        scale = sib >> 6;
+        if (mod == 0 && (rm & 7) == 5) {
+            return std::nullopt;
+        }
+    } else if (mod == 0 && (modrm & 7) == 5) {
+        return std::nullopt;
+    }
+    s32 displacement = 0;
+    if (mod == 1) {
+        displacement = static_cast<s8>(code[pos++]);
+    } else if (mod == 2) {
+        std::memcpy(&displacement, code + pos, sizeof(displacement));
+        pos += sizeof(displacement);
+    }
+    const u8* immediate = nullptr;
+    if (op == 0xc6) {
+        immediate = code + pos;
+        pos += 1;
+    } else if (op == 0xc7) {
+        immediate = code + pos;
+        pos += 4;
+    }
+
+    const auto& g = context.uc_mcontext.gregs;
+    const std::array<u64, 16> regs{
+        static_cast<u64>(g[REG_RAX]), static_cast<u64>(g[REG_RCX]),
+        static_cast<u64>(g[REG_RDX]), static_cast<u64>(g[REG_RBX]),
+        static_cast<u64>(g[REG_RSP]), static_cast<u64>(g[REG_RBP]),
+        static_cast<u64>(g[REG_RSI]), static_cast<u64>(g[REG_RDI]),
+        static_cast<u64>(g[REG_R8]),  static_cast<u64>(g[REG_R9]),
+        static_cast<u64>(g[REG_R10]), static_cast<u64>(g[REG_R11]),
+        static_cast<u64>(g[REG_R12]), static_cast<u64>(g[REG_R13]),
+        static_cast<u64>(g[REG_R14]), static_cast<u64>(g[REG_R15]),
+    };
+    u64 address = regs[rm];
+    if (index != 4) {
+        address += regs[index] << scale;
+    }
+    address += displacement;
+    address -= reinterpret_cast<uintptr_t>(scope.arena);
+    if (address != fault_address || size > Memory::YUZU_PAGESIZE - (address % Memory::YUZU_PAGESIZE)) {
+        return std::nullopt;
+    }
+    const void* data{};
+    if (vector) {
+        if (context.uc_mcontext.fpregs == nullptr || reg >= 16) {
+            return std::nullopt;
+        }
+        data = &context.uc_mcontext.fpregs->_xmm[reg];
+    } else if (immediate != nullptr) {
+        data = immediate;
+    } else {
+        data = &regs[reg];
+    }
+    return X64StoreInfo{address, data, size, pos};
+}
+
+bool TryCompleteCachedStore(ScarletNxFaultScope& scope, ucontext_t& context, u64 fault_address) {
+    const auto store = DecodeX64Store(scope, context, fault_address);
+    if (!store) {
+        return false;
+    }
+    if (!scope.memory->WriteBlock(store->address, store->data, store->size)) {
+        return false;
+    }
+    context.uc_mcontext.gregs[REG_RIP] += static_cast<greg_t>(store->length);
+    scope.last_attempt = {};
+    scope.fault = {};
+    return true;
+}
 #endif
 
 #ifdef _WIN32
@@ -288,6 +433,17 @@ void FaultHandler(int sig, siginfo_t* info, void* raw_context) {
         }
 #endif
     }
+#if defined(ARCHITECTURE_x86_64) && !defined(_WIN32)
+    if (raw_context && fault.IsWrite() && fault.protection_fault) {
+        const u64 guest_page = guest_address >> Memory::YUZU_PAGEBITS;
+        if (guest_page < scope->page_table->entries.size() &&
+            scope->page_table->entries[guest_page].Type() ==
+                Common::PageType::RasterizerCachedMemory &&
+            TryCompleteCachedStore(*scope, *static_cast<ucontext_t*>(raw_context), guest_address)) {
+            return;
+        }
+    }
+#endif
     if (!RetryFault(scope, fault)) {
         siglongjmp(scope->env, 1);
     }

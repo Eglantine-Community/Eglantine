@@ -345,6 +345,7 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
         return false;
     }
     if (memory_tracker.IsRegionGpuModified(device_addr, size)) {
+        WriteMemory(device_addr, size, false);
         return true;
     }
     WriteMemory(device_addr, size);
