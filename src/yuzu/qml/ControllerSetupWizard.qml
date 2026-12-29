@@ -563,31 +563,35 @@ Rectangle {
     Timer {
         id: managedTimer
         property int mode: 0
-        interval: 120
+        interval: mode === 2 ? 16 : 120
         repeat: true
         running: root.open && (mode === 2 || (mode === 1 && root.isSwitch2))
         onTriggered: {
             if (mode === 2) {
-                const current = root.livePressed;
-                const prev = root.pressedLast ?? {};
-                for (const id in current) {
-                    if (current[id] && !prev[id]) root.recordTested(id);
-                }
-                root.pressedLast = Object.assign({}, current);
-                const st = root.player ? root.player.liveState : null;
-                const leftStick = !!st && st.buttons !== undefined
-                                  && (Math.abs(st.leftX ?? 0) > 0.18 || Math.abs(st.leftY ?? 0) > 0.18);
-                const rightStick = !!st && st.buttons !== undefined
-                                   && (Math.abs(st.rightX ?? 0) > 0.18 || Math.abs(st.rightY ?? 0) > 0.18);
-                const prevSticks = root.sticksLast ?? {};
-                if (leftStick && !prevSticks.left) root.appendHistory("stick-left", qsTr("Left Stick"));
-                if (rightStick && !prevSticks.right) root.appendHistory("stick-right", qsTr("Right Stick"));
-                root.sticksLast = { left: leftStick, right: rightStick };
+                root.sampleTestInput();
             } else if (mode === 1 && root.isSwitch2) {
                 root.deviceRevision++;
                 root.adoptFoundDevice();
             }
         }
+    }
+
+    function sampleTestInput() {
+        const current = root.livePressed;
+        const prev = root.pressedLast ?? {};
+        for (const id in current) {
+            if (current[id] && !prev[id]) root.recordTested(id);
+        }
+        root.pressedLast = Object.assign({}, current);
+        const st = root.player ? root.player.liveState : null;
+        const leftStick = !!st && st.buttons !== undefined
+                          && (Math.abs(st.leftX ?? 0) > 0.18 || Math.abs(st.leftY ?? 0) > 0.18);
+        const rightStick = !!st && st.buttons !== undefined
+                           && (Math.abs(st.rightX ?? 0) > 0.18 || Math.abs(st.rightY ?? 0) > 0.18);
+        const prevSticks = root.sticksLast ?? {};
+        if (leftStick && !prevSticks.left) root.appendHistory("stick-left", qsTr("Left Stick"));
+        if (rightStick && !prevSticks.right) root.appendHistory("stick-right", qsTr("Right Stick"));
+        root.sticksLast = { left: leftStick, right: rightStick };
     }
 
     Connections {
@@ -596,6 +600,11 @@ Rectangle {
             root.deviceRevision++;
             if (root.open && root.currentStep === 1) {
                 root.adoptFoundDevice();
+            }
+        }
+        function onPreviewChanged() {
+            if (root.open && root.currentStep === 2) {
+                root.sampleTestInput();
             }
         }
     }

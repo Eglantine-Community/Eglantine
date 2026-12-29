@@ -35,6 +35,11 @@ Item {
     property var sticks: ({})
     property var hitboxes: []
     property var activeButton: ""
+    property string pressedSignature: ""
+    property real lastStickLeftX: 0
+    property real lastStickLeftY: 0
+    property real lastStickRightX: 0
+    property real lastStickRightY: 0
 
     signal controlPressed(string id)
     signal controlReleased(string id)
@@ -55,9 +60,30 @@ Item {
     onWidthChanged: canvas.requestPaint()
     onHeightChanged: canvas.requestPaint()
     onColorsChanged: canvas.requestPaint()
-    onPressedButtonsChanged: canvas.requestPaint()
+    onPressedButtonsChanged: {
+        const map = pressedButtons ?? ({});
+        const key = Object.keys(map).filter((k) => map[k]).sort().join(",");
+        if (key !== pressedSignature) {
+            pressedSignature = key;
+            canvas.requestPaint();
+        }
+    }
     onDetectedButtonsChanged: canvas.requestPaint()
-    onLiveStickChanged: canvas.requestPaint()
+    onLiveStickChanged: {
+        const stick = liveStick ?? ({});
+        const l = stick.left ?? ({ x: 0, y: 0 });
+        const r = stick.right ?? ({ x: 0, y: 0 });
+        const lx = Number(l.x ?? 0), ly = Number(l.y ?? 0);
+        const rx = Number(r.x ?? 0), ry = Number(r.y ?? 0);
+        if (Math.abs(lx - lastStickLeftX) > 0.005 || Math.abs(ly - lastStickLeftY) > 0.005 ||
+            Math.abs(rx - lastStickRightX) > 0.005 || Math.abs(ry - lastStickRightY) > 0.005) {
+            lastStickLeftX = lx;
+            lastStickLeftY = ly;
+            lastStickRightX = rx;
+            lastStickRightY = ry;
+            canvas.requestPaint();
+        }
+    }
     onHoveredIdChanged: canvas.requestPaint()
     onSelectedIdChanged: canvas.requestPaint()
     onListeningIdChanged: canvas.requestPaint()
