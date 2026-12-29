@@ -234,6 +234,13 @@ private:
 
 class ManualContentProvider : public ContentProvider {
 public:
+    struct ScanObserver {
+        std::function<void(const VirtualFile&)> ticket;
+        std::function<void(TitleType, ContentRecordType, u64, u32, const std::string&,
+                           const VirtualFile&)>
+            entry;
+    };
+
     ~ManualContentProvider() override;
 
     void AddEntry(TitleType title_type, ContentRecordType content_type, u64 title_id,
@@ -241,7 +248,8 @@ public:
     void AddEntryWithVersion(TitleType title_type, ContentRecordType content_type, u64 title_id,
                              u32 version, const std::string& version_string, VirtualFile file);
     bool AddEntriesFromContainer(VirtualFile file, bool only_content = false,
-                                 std::optional<u64> base_program_id = std::nullopt);
+                                 std::optional<u64> base_program_id = std::nullopt,
+                                 const ScanObserver* observer = nullptr);
     void ClearAllEntries();
 
     void Refresh() override;

@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "common/common_funcs.h"
@@ -75,6 +76,9 @@ public:
     virtual std::string GetName() const = 0;
     virtual std::string GetExtension() const;
     virtual std::size_t GetSize() const = 0;
+    virtual std::optional<std::pair<VirtualFile, std::size_t>> GetBackingFileSlice() const {
+        return std::nullopt;
+    }
     virtual bool Resize(std::size_t new_size) = 0;
     virtual VirtualDir GetContainingDirectory() const = 0;
 

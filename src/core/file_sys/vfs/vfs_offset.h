@@ -17,6 +17,9 @@ public:
 
     std::string GetName() const override;
     std::size_t GetSize() const override;
+    std::optional<std::pair<VirtualFile, std::size_t>> GetBackingFileSlice() const override {
+        return std::pair{file, offset};
+    }
     bool Resize(std::size_t new_size) override;
     VirtualDir GetContainingDirectory() const override;
     bool IsWritable() const override;

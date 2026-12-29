@@ -1278,7 +1278,8 @@ void ManualContentProvider::AddEntryWithVersion(TitleType title_type, ContentRec
 }
 
 bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_content,
-                                                    std::optional<u64> base_program_id) {
+                                                    std::optional<u64> base_program_id,
+                                                    const ScanObserver* observer) {
     const auto nsp = OpenContainerAsNsp(file, Loader::FileType::Unknown);
     if (!nsp) {
         return false;
@@ -1289,15 +1290,28 @@ bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_
         return false;
     }
 
+    if (observer && observer->ticket && !nsp->IsExtractedType()) {
+        for (const auto& entry : nsp->GetFiles()) {
+            if (entry && entry->GetExtension() == "tik") {
+                observer->ticket(entry);
+            }
+        }
+    }
+
     return ForEachContainerEntry(
         nsp, only_content, base_program_id,
-        [this](TitleType title_type, ContentRecordType content_type, u64 title_id,
-               const VirtualFile& entry_file, u32 version, const std::string& version_string) {
+        [this, observer](TitleType title_type, ContentRecordType content_type, u64 title_id,
+                         const VirtualFile& entry_file, u32 version,
+                         const std::string& version_string) {
             if (title_type == TitleType::Update) {
                 AddEntryWithVersion(title_type, content_type, title_id, version, version_string,
                                     entry_file);
             } else {
                 AddEntry(title_type, content_type, title_id, entry_file);
+            }
+            if (observer && observer->entry) {
+                observer->entry(title_type, content_type, title_id, version, version_string,
+                                entry_file);
             }
         });
 }

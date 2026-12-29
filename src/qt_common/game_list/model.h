@@ -15,6 +15,7 @@
 #include "common/common_types.h"
 #include "frontend_common/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
+#include "qt_common/game_list/scan_gate.h"
 
 namespace Core {
 class System;
@@ -51,7 +52,22 @@ public:
 
     void AddDirEntry(GameListDir* entry_items);
     void AddEntry(const QList<QStandardItem*>& entry_items, GameListDir* parent);
+    void ShowCachedScan(const QStringList& watch_list);
+    void ResetForVerifiedScan();
     void DonePopulating(const QStringList& watch_list);
+
+    bool IsVerifying() const {
+        return gate.Verifying();
+    }
+    bool IsShowingSnapshot() const {
+        return gate.ShowingSnapshot();
+    }
+    bool IsContentReady() const {
+        return gate.ContentReady();
+    }
+    bool DeferLaunch() const {
+        return gate.DeferLaunch();
+    }
 
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
     void WorkerEvent();
@@ -61,17 +77,19 @@ public:
 
     void ToggleFavorite(u64 program_id);
 
-    void RefreshGameDirectory();
-    void RefreshExternalContent();
-    void ResetExternalWatcher();
+    void RefreshContent(bool reload_keys = false);
+    void InvalidateCache();
+    void QueuePathChange(const QString& path);
+    void UpdatePlayTime(u64 program_id);
 
     void RetranslateUI();
 
-    QFileSystemWatcher* GetWatcher() const;
+    void SetFlat(bool flat);
 
 signals:
     void ShowList(bool show);
-    void PopulatingCompleted(const QStringList& watch_list);
+    void RowsReady();
+    void PopulatingCompleted();
     void PopulatingStarted();
     void SaveConfig();
 
@@ -80,10 +98,19 @@ private:
 
     void AddFavorite(u64 program_id);
     void RemoveFavorite(u64 program_id);
-    void Repopulate();
+    void StartScan(QVector<UISettings::GameDir>& game_dirs, const QStringList& changed_paths);
+    void FinishRows();
+    void SetWatchedPaths(const QStringList& paths);
+    void ScheduleDirectoryChanges();
+    void ResetExternalWatcher();
     void StopWorker();
 
     bool scan_enabled = true;
+    GameListScanGate::Gate gate;
+    bool scan_queued = false;
+    bool content_changed = false;
+    bool keys_changed = false;
+    QStringList changed_paths;
 
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;

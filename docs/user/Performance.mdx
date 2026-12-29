@@ -13,6 +13,8 @@ Carousel icon size can be set up to 512 pixels in the home screen size slider or
 
 Refreshing the library rescans configured game directories and content. In grid and tree views, games fade in as they are found; grid cards move into their sorted positions after the scan. The carousel shows a scanning indicator, then fades in the results and returns to the previously centered game when it is still present. Refresh time depends on the number of files and storage speed.
 
+When **Cache Game List Metadata** is enabled, Eglantine saves the last verified library scan in `cache/game_list/scan.v1` and shows its rows immediately on the next start. It checks the saved directory entries, game files, loose-dump sidecars such as `control.nacp`, `main.npdm`, icons and images, installed content, firmware and key files in the background. Unchanged games are reused without re-reading their metadata; changed files and invalidated dependencies are rescanned and the library is updated when validation finishes. Starting a cached game while validation is still running waits for the scan to finish so it boots with verified content. **Reset Metadata Cache** deletes both the saved scan and per-title metadata. The cache is also invalidated when keys, firmware, installed content, configured directories, language, or mod/add-on settings change.
+
 In grid view, the hover and selection highlight fits around the artwork and title, with titles wrapped to fit the card.
 Switching library views briefly fades the previous game area into the updated view. When a search changes the grid results, remaining cards move to their new positions.
 Tree, Grid, and Carousel share the same library, so switching views does not rescan game directories.
