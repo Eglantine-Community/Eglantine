@@ -23,10 +23,11 @@ Rectangle {
     property bool pairJoined: true
     property int currentStep: 0
     property int stepDirection: 1
-    property var testedActions: ({})
+    property var testedHistory: []
+    property var pressedLast: ({})
+    property var sticksLast: ({ left: false, right: false })
+    property int nextHistoryEntry: 0
     property int deviceRevision: 0
-    property string lastInputText: ""
-    property string testedSummary: ""
     property var localPressed: ({})
     signal finished(string modelId)
     signal closed()
@@ -68,15 +69,6 @@ Rectangle {
         return qsTr("Fine-tune Range, Deadzone and keybinds on the Controls page afterwards.");
     }
     readonly property var livePressed: livePressedMap()
-    readonly property string liveStickText: {
-        const st = player ? player.liveState : null;
-        if (!st || st.buttons === undefined) return "";
-        const moves = [];
-        if (Math.abs(st.leftX ?? 0) > 0.18 || Math.abs(st.leftY ?? 0) > 0.18) moves.push(qsTr("Left Stick"));
-        if (Math.abs(st.rightX ?? 0) > 0.18 || Math.abs(st.rightY ?? 0) > 0.18) moves.push(qsTr("Right Stick"));
-        return moves.join(", ");
-    }
-
     visible: open || opacity > 0
     opacity: open ? 1 : 0
     scale: open ? 1 : 0.985
@@ -101,10 +93,11 @@ Rectangle {
             startedScan = false;
             searchingAgain = false;
             previewActive = false;
-            testedActions = ({});
+            testedHistory = [];
+            pressedLast = ({});
+            sticksLast = ({ left: false, right: false });
+            nextHistoryEntry = 0;
             localPressed = ({});
-            lastInputText = "";
-            testedSummary = "";
             const candidate = player ? player.modelId : "pro";
             const available = models;
             let found = false;
@@ -439,35 +432,21 @@ Rectangle {
         return out;
     }
 
+    function appendHistory(actionId, label) {
+        const entry = ({ entryId: nextHistoryEntry, actionId: actionId, label: label });
+        nextHistoryEntry++;
+        const next = testedHistory.slice();
+        next.push(entry);
+        if (next.length > 120) {
+            next.splice(0, next.length - 120);
+        }
+        testedHistory = next;
+    }
+
     function recordTested(id) {
         if (!id || id.length === 0) return;
         if (!(catalog.models[selectedModelId]?.actions ?? []).includes(id)) return;
-        const next = Object.assign({}, testedActions);
-        next[id] = true;
-        if (Object.keys(next).length !== Object.keys(testedActions).length) {
-            testedActions = next;
-        }
-        updateTestSummary();
-    }
-
-    function updateTestSummary() {
-        const names = [];
-        for (const id in testedActions) {
-            if (testedActions[id]) names.push(catalog.actionLabel(selectedModelId, id));
-        }
-        if (liveStickText.length) {
-            for (const part of liveStickText.split(", ")) {
-                if (names.indexOf(part) < 0) names.push(part);
-            }
-        }
-        if (names.length === 0) {
-            testedSummary = "";
-            lastInputText = "";
-            return;
-        }
-        const shown = names.slice(0, 4).join(", ");
-        const extra = names.length > 4 ? " +" + (names.length - 4) + " " + qsTr("more") : "";
-        testedSummary = qsTr("Responding: %1%2 — looks good.").arg(shown).arg(extra);
+        root.appendHistory(id, catalog.actionLabel(selectedModelId, id));
     }
 
     function selectedModelIndex() {
@@ -514,7 +493,9 @@ Rectangle {
             player.finishSetupPreview(false);
         }
         previewActive = false;
-        testedActions = ({});
+        testedHistory = [];
+        pressedLast = ({});
+        sticksLast = ({ left: false, right: false });
         localPressed = ({});
         managedTimer.stop();
     }
@@ -536,9 +517,12 @@ Rectangle {
             }
         }
         if (currentStep === 2) {
+            testedHistory = [];
+            pressedLast = ({});
+            sticksLast = ({ left: false, right: false });
+            nextHistoryEntry = 0;
             beginPreviewForTest();
         }
-        updateTestSummary();
         managedTimer.mode = currentStep;
     }
 
@@ -576,10 +560,20 @@ Rectangle {
         onTriggered: {
             if (mode === 2) {
                 const current = root.livePressed;
+                const prev = root.pressedLast ?? {};
                 for (const id in current) {
-                    if (current[id]) root.recordTested(id);
+                    if (current[id] && !prev[id]) root.recordTested(id);
                 }
-                root.updateTestSummary();
+                root.pressedLast = Object.assign({}, current);
+                const st = root.player ? root.player.liveState : null;
+                const leftStick = !!st && st.buttons !== undefined
+                                  && (Math.abs(st.leftX ?? 0) > 0.18 || Math.abs(st.leftY ?? 0) > 0.18);
+                const rightStick = !!st && st.buttons !== undefined
+                                   && (Math.abs(st.rightX ?? 0) > 0.18 || Math.abs(st.rightY ?? 0) > 0.18);
+                const prevSticks = root.sticksLast ?? {};
+                if (leftStick && !prevSticks.left) root.appendHistory("stick-left", qsTr("Left Stick"));
+                if (rightStick && !prevSticks.right) root.appendHistory("stick-right", qsTr("Right Stick"));
+                root.sticksLast = { left: leftStick, right: rightStick };
             } else if (mode === 1 && root.isSwitch2) {
                 root.deviceRevision++;
                 root.adoptFoundDevice();
@@ -1406,7 +1400,9 @@ Rectangle {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            spacing: 8
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 18
+                            spacing: 14
 
                             Text {
                                 text: qsTr("%1 · Test").arg(root.selectedModel.label)
@@ -1416,6 +1412,7 @@ Rectangle {
                             }
                             Text {
                                 Layout.fillWidth: true
+                                Layout.bottomMargin: 8
                                 text: qsTr("Give it a quick test")
                                 color: theme.text
                                 font.pixelSize: theme.fontSize + 5
@@ -1424,7 +1421,7 @@ Rectangle {
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: qsTr("Press a few buttons, or move the sticks on the picture. Anything that responds lights up in rose.%1").arg(root.selectedModel.family === "switch2" ? " " + qsTr("The native driver passes Switch 2 buttons, sticks and motion through the same player mapping.") : (root.selectedModelId === "handheld" ? " " + qsTr("Handheld mode uses the console's built-in controls.") : ""))
+                                text: qsTr("Press a few buttons, or move the sticks on the picture. Anything that responds lights up in rose and appears in the history.%1").arg(root.selectedModel.family === "switch2" ? " " + qsTr("The native driver passes Switch 2 buttons, sticks and motion through the same player mapping.") : (root.selectedModelId === "handheld" ? " " + qsTr("Handheld mode uses the console's built-in controls.") : ""))
                                 color: theme.muted
                                 font.pixelSize: theme.fontSize
                                 wrapMode: Text.WordWrap
@@ -1432,48 +1429,137 @@ Rectangle {
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                implicitHeight: testStatusRow.implicitHeight + 16
-                                radius: 6
+                                Layout.fillHeight: true
+                                Layout.topMargin: 10
+                                Layout.minimumHeight: 120
+                                radius: 8
                                 color: theme.alternateBase
                                 border.width: 1
-                                border.color: root.testedSummary.length > 0 ? Qt.rgba(0.29, 0.87, 0.50, 0.5) : theme.border
+                                border.color: root.testedHistory.length > 0 ? Qt.rgba(0.29, 0.87, 0.50, 0.5) : theme.border
 
-                                RowLayout {
-                                    id: testStatusRow
+                                ColumnLayout {
                                     anchors.fill: parent
-                                    anchors.margins: 8
+                                    anchors.margins: 10
                                     spacing: 8
 
-                                    Rectangle {
-                                        width: 18; height: 18; radius: 9
-                                        color: root.testedSummary.length > 0 ? Qt.rgba(0.29, 0.87, 0.50, 0.2) : "transparent"
-                                        border.width: 1
-                                        border.color: root.testedSummary.length > 0 ? "#4ade80" : theme.border
-                                        LucideIcon {
-                                            anchors.centerIn: parent
-                                            visible: root.testedSummary.length > 0
-                                            width: 10
-                                            height: 10
-                                            name: "check"
-                                            color: "#4ade80"
-                                            strokeWidth: 3
-                                        }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
                                         Rectangle {
-                                            anchors.centerIn: parent
-                                            visible: root.testedSummary.length === 0
-                                            width: 4
-                                            height: 4
-                                            radius: 2
+                                            width: 18
+                                            height: 18
+                                            radius: 9
+                                            color: root.testedHistory.length > 0 ? Qt.rgba(0.29, 0.87, 0.50, 0.2) : "transparent"
+                                            border.width: 1
+                                            border.color: root.testedHistory.length > 0 ? "#4ade80" : theme.border
+                                            LucideIcon {
+                                                anchors.centerIn: parent
+                                                visible: root.testedHistory.length > 0
+                                                width: 10
+                                                height: 10
+                                                name: "check"
+                                                color: "#4ade80"
+                                                strokeWidth: 3
+                                            }
+                                            Rectangle {
+                                                anchors.centerIn: parent
+                                                visible: root.testedHistory.length === 0
+                                                width: 4
+                                                height: 4
+                                                radius: 2
+                                                color: theme.muted
+                                            }
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            text: root.testedHistory.length > 0 ? qsTr("Input history") : qsTr("Waiting for the first input…")
+                                            color: root.testedHistory.length > 0 ? theme.text : theme.muted
+                                            font.pixelSize: Math.max(10, theme.fontSize - 1)
+                                            font.bold: root.testedHistory.length > 0
+                                        }
+                                        Text {
+                                            visible: root.testedHistory.length > 0
+                                            text: qsTr("%1 inputs").arg(root.testedHistory.length)
                                             color: theme.muted
+                                            font.pixelSize: Math.max(9, theme.fontSize - 2)
                                         }
                                     }
-                                    Text {
+
+                                    Rectangle {
                                         Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        text: root.testedSummary.length > 0 ? root.testedSummary : qsTr("Waiting for the first input…")
-                                        color: root.testedSummary.length > 0 ? theme.text : theme.muted
-                                        font.pixelSize: Math.max(10, theme.fontSize - 1)
-                                        wrapMode: Text.WordWrap
+                                        implicitHeight: 1
+                                        color: theme.border
+                                    }
+
+                                    Flickable {
+                                        id: historyFlick
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        clip: true
+                                        contentWidth: width
+                                        contentHeight: historyColumn.height
+                                        boundsBehavior: Flickable.StopAtBounds
+                                        C.ScrollBar.vertical: C.ScrollBar {}
+                                        onContentHeightChanged: contentY = Math.max(0, contentHeight - height)
+
+                                        Column {
+                                            id: historyColumn
+                                            width: historyFlick.width - 6
+                                            spacing: 4
+
+                                            Text {
+                                                visible: root.testedHistory.length === 0
+                                                width: historyColumn.width
+                                                text: qsTr("Press buttons or move the sticks to see each input appear here.")
+                                                color: theme.muted
+                                                font.pixelSize: Math.max(9, theme.fontSize - 2)
+                                                wrapMode: Text.WordWrap
+                                            }
+
+                                            Repeater {
+                                                model: root.testedHistory
+                                                delegate: Rectangle {
+                                                    required property var modelData
+                                                    width: historyColumn.width
+                                                    implicitHeight: 26
+                                                    radius: 5
+                                                    color: theme.base
+                                                    border.width: 1
+                                                    border.color: Qt.rgba(0.29, 0.87, 0.50, 0.35)
+
+                                                    RowLayout {
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 8
+                                                        anchors.rightMargin: 8
+                                                        spacing: 8
+
+                                                        LucideIcon {
+                                                            width: 11
+                                                            height: 11
+                                                            name: "check"
+                                                            color: "#4ade80"
+                                                            strokeWidth: 3
+                                                        }
+                                                        Text {
+                                                            Layout.fillWidth: true
+                                                            Layout.preferredWidth: 1
+                                                            text: modelData.label
+                                                            color: theme.text
+                                                            font.pixelSize: Math.max(10, theme.fontSize - 1)
+                                                            font.bold: true
+                                                            elide: Text.ElideRight
+                                                        }
+                                                        Text {
+                                                            text: qsTr("Responding")
+                                                            color: theme.muted
+                                                            font.pixelSize: Math.max(8, theme.fontSize - 3)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1485,8 +1571,6 @@ Rectangle {
                                 font.pixelSize: Math.max(9, theme.fontSize - 2)
                                 wrapMode: Text.WordWrap
                             }
-
-                            Item { Layout.fillHeight: true; Layout.preferredHeight: 1 }
                         }
                     }
                 }
