@@ -596,7 +596,10 @@ void Scheduler::InvalidateState() {
 }
 
 void Scheduler::EndPendingOperations() {
-    query_cache->CounterClose(VideoCommon::QueryType::ZPassPixelCount64);
+    // Adapted from https://github.com/zortos293/lichii/pull/2393
+    if (query_cache) {
+        query_cache->CounterClose(VideoCommon::QueryType::ZPassPixelCount64);
+    }
     EndRenderPass();
 }
 
