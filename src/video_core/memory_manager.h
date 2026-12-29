@@ -277,15 +277,15 @@ private:
         Mapped = 2,
     };
 
-    std::vector<u64> entries;
-    std::vector<u64> big_entries;
+    Common::SparseLargeVector<u64> entries;
+    Common::SparseLargeVector<u64> big_entries;
 
     GPUVAddr PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
     GPUVAddr BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
 
     [[nodiscard]] EntryType GetEntry(size_t position, bool is_big_page) const {
         const size_t page = position >> (is_big_page ? big_page_bits : page_bits);
-        const u64 word = (is_big_page ? big_entries : entries)[page / 32];
+        const u64 word = (is_big_page ? big_entries : entries).GetOrDefault(page / 32);
         return static_cast<EntryType>((word >> (2 * (page % 32))) & 3);
     }
 

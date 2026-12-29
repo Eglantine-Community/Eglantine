@@ -142,9 +142,9 @@ MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& 
     big_page_table_mask = big_page_table_size - 1;
 
     big_page_table_dev.ResizeAndClear(big_page_table_size);
-    big_entries.resize(big_page_table_size / 32, 0);
+    big_entries.ResizeAndClear(big_page_table_size / 32);
     big_page_continuous.resize(big_page_table_size / continuous_bits, 0);
-    entries.resize(page_table_size / 32, 0);
+    entries.ResizeAndClear(page_table_size / 32);
 }
 
 MemoryManager::MemoryManager(Core::System& system_, u64 address_space_bits_,
@@ -174,19 +174,10 @@ std::optional<u32> MemoryManager::SyncpointShimId(GPUVAddr address) const {
 MemoryManager::~MemoryManager() = default;
 
 void MemoryManager::SetEntry(size_t position, MemoryManager::EntryType entry, bool is_big_page) {
-    if (is_big_page) {
-        position = position >> big_page_bits;
-        const u64 entry_mask = big_entries[position / 32];
-        const size_t sub_index = position % 32;
-        big_entries[position / 32] =
-            (~(3ULL << sub_index * 2) & entry_mask) | (static_cast<u64>(entry) << sub_index * 2);
-    } else {
-        position = position >> page_bits;
-        const u64 entry_mask = entries[position / 32];
-        const size_t sub_index = position % 32;
-        entries[position / 32] =
-            (~(3ULL << sub_index * 2) & entry_mask) | (static_cast<u64>(entry) << sub_index * 2);
-    }
+    const size_t page = position >> (is_big_page ? big_page_bits : page_bits);
+    const size_t shift = 2 * (page % 32);
+    u64& word = (is_big_page ? big_entries : entries).GetAndFault(page / 32);
+    word = (word & ~(3ULL << shift)) | (static_cast<u64>(entry) << shift);
 }
 
 PTEKind MemoryManager::GetPageKind(GPUVAddr gpu_addr) const {

@@ -6976,7 +6976,7 @@ TEST_CASE("nvn memory: a pool inside an imported chunk keeps the raw table and t
     constexpr u64 REGION_VA = 0x3000'0000;
     constexpr u32 CPU_CACHED = 0x22;
     FakeMemory memory;
-    memory.Add(REGION_VA, 4_MiB, 64_KiB);
+    memory.Add(REGION_VA, 16_MiB, 64_KiB);
     Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
                             {.background_backing = false});
     impl.guest.store(&memory);
@@ -6998,6 +6998,7 @@ TEST_CASE("nvn memory: a pool inside an imported chunk keeps the raw table and t
     create(1, 0, 1_MiB);
     REQUIRE(impl.RawGlobalMemoryTable().entries.size() == 1);
     REQUIRE(impl.import_chunks.size() == 1);
+    CHECK(impl.import_chunks.front()->size == 4_MiB);
     CHECK(resolve(0, 256) == 1);
     const u64 rebuilds = impl.stats.raw_global_rebuilds.load();
     const u64 pool_generation = impl.pool_generation.load();
@@ -7228,6 +7229,8 @@ TEST_CASE("nvn memory: split pools share the imported blocks of the guest memory
     };
     check(1, VA);
     CHECK(impl.host_window_imports.load() == 1);
+    REQUIRE(impl.host_windows.size() == 1);
+    CHECK(impl.host_windows.front()->size == 2_MiB);
     check(2, VA + 2 * RUN);
     CHECK(impl.host_window_imports.load() == 1);
     impl.PrepareHostWindows(VA + 4 * RUN, 2 * RUN);

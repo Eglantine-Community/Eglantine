@@ -26,6 +26,18 @@ using Nvn::ImageCacheBudget;
 using Nvn::MemoryFacts;
 using Nvn::MemoryPolicy;
 
+TEST_CASE("nvn memory: automatic host import fallback is narrowly scoped", "[nvn]") {
+    const auto disabled = MemoryPolicy::AutoDisableHostImport;
+    CHECK(disabled(true, true, 16_GiB, 8188_MiB, false));
+    CHECK(disabled(true, true, 8_GiB, 7_GiB, false));
+    CHECK_FALSE(disabled(false, true, 16_GiB, 8_GiB, false));
+    CHECK_FALSE(disabled(true, false, 16_GiB, 8_GiB, false));
+    CHECK_FALSE(disabled(true, true, 0, 8_GiB, false));
+    CHECK_FALSE(disabled(true, true, 16_GiB + 1, 8_GiB, false));
+    CHECK_FALSE(disabled(true, true, 16_GiB, 7_GiB - 1, false));
+    CHECK_FALSE(disabled(true, true, 16_GiB, 8_GiB, true));
+}
+
 struct Card {
     const char* name;
     u64 heap;
