@@ -85,6 +85,7 @@ struct SampledBindingInput {
     u32 value;
     u8 stage;
     u8 slot;
+    u16 sampled_slot{};
 };
 
 struct SampledBindingMemo {
@@ -336,13 +337,16 @@ public:
 
     void FillImageViews(std::span<ImageViewInOut> views, bool compute, bool blacklist = true,
                         bool replace_feedback = true);
-    bool ReuseSampledBindings(const SampledBindingMemo& memo, bool linked_sampler,
-                              std::span<ImageViewInOut> views, std::span<SamplerId> samplers,
-                              bool verify);
+    u32 ReuseSampledBindings(const SampledBindingMemo& memo, bool linked_sampler,
+                             std::span<ImageViewInOut> views, std::span<SamplerId> samplers,
+                             bool verify);
     void RememberSampledBindings(SampledBindingMemo& memo, bool linked_sampler,
                                  std::span<const SampledBindingInput> inputs,
                                  std::span<const ImageViewInOut> views,
                                  std::span<const SamplerId> samplers);
+    bool RememberSampledBindingSlot(SampledBindingMemo& memo, bool linked_sampler,
+                                    const SampledBindingInput& input, const ImageViewInOut& view,
+                                    SamplerId sampler);
     void FinishReusedSampledBindings(std::span<ImageViewInOut> views);
 
     [[nodiscard]] bool FeedbackReplaced() const noexcept {

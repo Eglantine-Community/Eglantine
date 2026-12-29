@@ -1608,20 +1608,27 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         }
         built_handle_words.push_back({ptr, word_addr, value, view_index, sampler_index});
     };
-    bool reuse_sampled = false;
+    u32 reuse_mask = 0;
+    const u32 full_reuse_mask =
+        num_textures >= 32 ? ~u32{0}
+                           : (num_textures == 0 ? 0 : ((u32{1} << num_textures) - 1));
     if (use_sampled_memo && sampled_bindings.entries.size() == num_textures) {
         views.resize(num_textures);
         samplers.resize(num_textures);
-        reuse_sampled = texture_cache.ReuseSampledBindings(
+        reuse_mask = texture_cache.ReuseSampledBindings(
             sampled_bindings, via_header_index, {views.data(), views.size()},
             {samplers.data(), samplers.size()}, verify_sampled);
-        if (!reuse_sampled || verify_sampled) {
+        if (reuse_mask != full_reuse_mask || verify_sampled || num_textures == 0) {
             views.clear();
             samplers.clear();
         }
     }
-    const bool resolve_sampled = !reuse_sampled || verify_sampled;
-    if (!resolve_sampled) {
+    const bool reuse_all = use_sampled_memo && !verify_sampled && num_textures != 0 &&
+                           reuse_mask == full_reuse_mask;
+    const bool reuse_partial = use_sampled_memo && !verify_sampled && reuse_mask != 0 &&
+                               reuse_mask != full_reuse_mask;
+    const bool resolve_sampled = !reuse_all;
+    if (reuse_all) {
         for (size_t i = 0; i < sampled_bindings.entries.size(); ++i) {
             const auto& entry = sampled_bindings.entries[i];
             if (entry.handle == nullptr) {
@@ -1634,11 +1641,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         }
     }
     if (use_sampled_memo) {
-        sampled_binding_misses = reuse_sampled ? 0 : sampled_binding_misses + 1;
-        Profile::Add(reuse_sampled ? Profile::Counter::SampledMemoHits
-                                   : Profile::Counter::SampledMemoMisses,
+        sampled_binding_misses = reuse_all ? 0 : sampled_binding_misses + 1;
+        Profile::Add(reuse_all ? Profile::Counter::SampledMemoHits
+                               : Profile::Counter::SampledMemoMisses,
                      1);
-        if (!reuse_sampled && sampled_bindings.entries.size() != num_textures) {
+        if (!reuse_all && sampled_bindings.entries.size() != num_textures) {
             Profile::Add(Profile::Counter::SampledFailNotRemembered, 1);
         }
     }
@@ -1647,6 +1654,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                    (sampled_binding_misses & 15) == 0);
     u32 last_sampler_handle = ~0U;
     VideoCommon::SamplerId last_sampler{};
+    u32 sampled_slot{};
     Tegra::MemoryManager::ReadPageCache handle_page{};
     const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
@@ -1740,7 +1748,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             if (remember_sampled) {
                 sampled_inputs.push_back({addr, cbufs[desc.cbuf_index].address, word,
                                           static_cast<u8>(stage),
-                                          static_cast<u8>(desc.cbuf_index)});
+                                          static_cast<u8>(desc.cbuf_index),
+                                          static_cast<u16>(sampled_slot)});
             }
             return TexturePair(word, via_header_index);
         }};
@@ -1887,6 +1896,23 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                 continue;
             }
             for (u32 index = 0; index < desc.count; ++index) {
+                if (reuse_partial && (reuse_mask & (u32{1} << sampled_slot)) != 0) {
+                    const auto& entry = sampled_bindings.entries[sampled_slot];
+                    views.push_back(entry.view);
+                    samplers.push_back(entry.sampler_id);
+                    const u16 slot_index = sampled_slot < InvalidDeltaHandleSlot
+                                               ? static_cast<u16>(sampled_slot)
+                                               : InvalidDeltaHandleSlot;
+                    if (entry.handle == nullptr) {
+                        built_handle_words_ready = false;
+                    } else {
+                        record_handle_word(entry.input.address, entry.input.value, slot_index,
+                                           slot_index);
+                    }
+                    last_sampler_handle = ~0U;
+                    ++sampled_slot;
+                    continue;
+                }
                 const u16 view_index = views.size() < InvalidDeltaHandleSlot
                                            ? static_cast<u16>(views.size())
                                            : InvalidDeltaHandleSlot;
@@ -1901,6 +1927,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                     last_sampler = texture_cache.GetSamplerId(handle.second, false);
                 }
                 samplers.push_back(last_sampler);
+                ++sampled_slot;
             }
         }
         if constexpr (Spec::has_images) {
@@ -2005,15 +2032,33 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                                        &range_fill[i]);
             }
             texture_cache.ReplaceAttachmentFeedbackViews(view_span);
+        } else if (reuse_partial) {
+            boost::container::small_vector<VideoCommon::ImageViewInOut, 32> pending_views;
+            boost::container::small_vector<u32, 32> pending_slots;
+            for (u32 slot = 0; slot < num_textures; ++slot) {
+                if ((reuse_mask & (u32{1} << slot)) == 0) {
+                    pending_views.push_back(views[slot]);
+                    pending_slots.push_back(slot);
+                }
+            }
+            if (!pending_views.empty()) {
+                texture_cache.FillImageViews(pending_views, false, Spec::has_images, false);
+                for (size_t i = 0; i < pending_views.size(); ++i) {
+                    views[pending_slots[i]] = pending_views[i];
+                }
+            }
         } else {
             texture_cache.FillImageViews(view_span, false, Spec::has_images, !use_sampled_memo);
         }
         if (use_sampled_memo) {
             static thread_local u64 verified_hits{};
             static thread_local u64 eligible{};
-            if (reuse_sampled && verify_sampled &&
-                texture_cache.ReuseSampledBindings(sampled_bindings, via_header_index,
-                                                   view_span, sampler_span, true)) {
+            const u32 verified_mask =
+                verify_sampled
+                    ? texture_cache.ReuseSampledBindings(sampled_bindings, via_header_index,
+                                                         view_span, sampler_span, true)
+                    : 0;
+            if (verify_sampled && verified_mask == full_reuse_mask) {
                 ++verified_hits;
                 for (size_t i = 0; i < views.size(); ++i) {
                     const auto& entry = sampled_bindings.entries[i];
@@ -2028,9 +2073,27 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                          verified_hits, eligible);
             }
             if (remember_sampled) {
-                texture_cache.RememberSampledBindings(
-                    sampled_bindings, via_header_index,
-                    {sampled_inputs.data(), sampled_inputs.size()}, view_span, sampler_span);
+                if (reuse_partial) {
+                    bool updated = true;
+                    for (size_t i = 0; i < sampled_inputs.size(); ++i) {
+                        const auto& input = sampled_inputs[i];
+                        const u32 slot = input.sampled_slot;
+                        if (slot >= views.size() ||
+                            !texture_cache.RememberSampledBindingSlot(
+                                sampled_bindings, via_header_index, input, views[slot],
+                                samplers[slot])) {
+                            updated = false;
+                            break;
+                        }
+                    }
+                    if (!updated) {
+                        sampled_bindings.entries.clear();
+                    }
+                } else {
+                    texture_cache.RememberSampledBindings(
+                        sampled_bindings, via_header_index,
+                        {sampled_inputs.data(), sampled_inputs.size()}, view_span, sampler_span);
+                }
             }
             texture_cache.ReplaceAttachmentFeedbackViews(view_span);
         }

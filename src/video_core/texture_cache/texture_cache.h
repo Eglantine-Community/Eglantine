@@ -966,9 +966,9 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
 }
 
 template <class P>
-bool TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool linked_sampler,
-                                           std::span<ImageViewInOut> views,
-                                           std::span<SamplerId> samplers, bool verify) {
+u32 TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool linked_sampler,
+                                          std::span<ImageViewInOut> views,
+                                          std::span<SamplerId> samplers, bool verify) {
     const auto& images = channel_state->graphics_image_table;
     const auto& sampler_table = channel_state->graphics_sampler_table;
     if (memo.entries.size() != views.size() || views.size() != samplers.size() ||
@@ -977,19 +977,21 @@ bool TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool 
         memo.syncpoint_shim != gpu_memory->GetNativeSyncpointShim() ||
         memo.linked_sampler != linked_sampler) {
         Nx2Profile::Add(Nx2Profile::Counter::SampledFailMeta, 1);
-        return false;
+        return 0;
     }
     if (memo.image_generation != images.table_generation ||
         memo.sampler_generation != sampler_table.table_generation) {
         Nx2Profile::Add(Nx2Profile::Counter::SampledFailTable, 1);
-        return false;
+        return 0;
     }
     if (images.invalidated || sampler_table.invalidated) {
         Nx2Profile::Add(Nx2Profile::Counter::SampledFailInvalidated, 1);
-        return false;
+        return 0;
     }
 
-    for (const auto& entry : memo.entries) {
+    u32 reused_mask = 0;
+    for (size_t i = 0; i < memo.entries.size(); ++i) {
+        const auto& entry = memo.entries[i];
         if (entry.tic_index >= images.bound_ids.size() ||
             entry.tic_index > images.current_limit ||
             images.bound_ids[entry.tic_index] != entry.view.id ||
@@ -997,43 +999,42 @@ bool TextureCache<P>::ReuseSampledBindings(const SampledBindingMemo& memo, bool 
             entry.sampler_index > sampler_table.current_limit ||
             sampler_table.bound_ids[entry.sampler_index] != entry.sampler_id) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailView, 1);
-            return false;
+            continue;
         }
         const auto& input = entry.input;
         const auto& cbuf = maxwell3d->state.shader_stages[input.stage].const_buffers[input.slot];
         if (!cbuf.enabled || cbuf.address != input.buffer_address) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailCbuf, 1);
-            return false;
+            continue;
         }
         if (std::memcmp(entry.handle, &input.value, sizeof(input.value)) != 0) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailHandle, 1);
-            return false;
+            continue;
         }
         if (std::memcmp(entry.texture, &entry.tic, sizeof(entry.tic)) != 0) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailTic, 1);
-            return false;
+            continue;
         }
         if (std::memcmp(entry.sampler, &entry.tsc, sizeof(entry.tsc)) != 0) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailTsc, 1);
-            return false;
+            continue;
         }
         auto& image = slot_images[slot_image_views[entry.view.id].image_id];
         if (SamplingChangesImage(image)) {
             Nx2Profile::Add(Nx2Profile::Counter::SampledFailImage, 1);
-            return false;
+            continue;
         }
         if (image.sampled_lru_frame != frame_tick) {
             lru_cache.Touch(image.lru_index, frame_tick);
             image.sampled_lru_frame = frame_tick;
         }
-    }
-    if (!verify) {
-        for (size_t i = 0; i < memo.entries.size(); ++i) {
-            views[i] = memo.entries[i].view;
-            samplers[i] = memo.entries[i].sampler_id;
+        if (!verify) {
+            views[i] = entry.view;
+            samplers[i] = entry.sampler_id;
         }
+        reused_mask |= u32{1} << i;
     }
-    return true;
+    return reused_mask;
 }
 
 template <class P>
@@ -1106,6 +1107,79 @@ void TextureCache<P>::RememberSampledBindings(SampledBindingMemo& memo, bool lin
     if (memo.entries.size() != inputs.size()) {
         memo.entries.clear();
     }
+}
+
+template <class P>
+bool TextureCache<P>::RememberSampledBindingSlot(SampledBindingMemo& memo, bool linked_sampler,
+                                                 const SampledBindingInput& input,
+                                                 const ImageViewInOut& view, SamplerId sampler) {
+    const auto& images = channel_state->graphics_image_table;
+    const auto& sampler_table = channel_state->graphics_sampler_table;
+    if (memo.channel != current_channel_id || memo.memory_id != gpu_memory->GetID() ||
+        memo.map_serial != gpu_memory->GetMapSerial() ||
+        memo.syncpoint_shim != gpu_memory->GetNativeSyncpointShim() ||
+        memo.linked_sampler != linked_sampler) {
+        return false;
+    }
+    const size_t slot = input.sampled_slot;
+    if (slot >= memo.entries.size()) {
+        return false;
+    }
+    if (memo.syncpoint_shim && input.address >= memo.syncpoint_shim &&
+        input.address - memo.syncpoint_shim <
+            Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32)) {
+        return false;
+    }
+    const GPUVAddr offset = input.address & Core::Memory::YUZU_PAGEMASK;
+    if (offset + sizeof(u32) > Core::Memory::YUZU_PAGESIZE) {
+        return false;
+    }
+    const u8* const handle = gpu_memory->GetPointer(input.address);
+    if (handle == nullptr) {
+        return false;
+    }
+    const auto [view_index, sampler_index] = Tegra::Texture::TexturePair(input.value, linked_sampler);
+    const bool byte_offsets = Tegra::Texture::UsesHeaderByteOffsetHandles(
+        gpu_memory->UsesNativeTiling());
+    const u32 tic_index =
+        Tegra::Texture::TextureHeaderIndex(view_index, images.current_limit, byte_offsets);
+    if (!view.id || view.id == NULL_IMAGE_VIEW_ID || !sampler ||
+        tic_index >= images.bound_ids.size() || tic_index > images.current_limit ||
+        sampler_index >= sampler_table.bound_ids.size() ||
+        sampler_index > sampler_table.current_limit ||
+        images.bound_ids[tic_index] != view.id ||
+        sampler_table.bound_ids[sampler_index] != sampler) {
+        return false;
+    }
+    if (slot_image_views[view.id].IsBuffer()) {
+        return false;
+    }
+    const auto host_of = [&](GPUVAddr addr, size_t size) -> const u8* {
+        const GPUVAddr page_offset = addr & Core::Memory::YUZU_PAGEMASK;
+        return page_offset + size <= Core::Memory::YUZU_PAGESIZE ? gpu_memory->GetPointer(addr)
+                                                                 : nullptr;
+    };
+    const u8* const texture =
+        host_of(images.current_gpu_addr + tic_index * sizeof(TICEntry), sizeof(TICEntry));
+    const u8* const sampler_ptr =
+        host_of(sampler_table.current_gpu_addr + sampler_index * sizeof(TSCEntry),
+                sizeof(TSCEntry));
+    if (texture == nullptr || sampler_ptr == nullptr) {
+        return false;
+    }
+    memo.entries[slot] = SampledBindingMemo::Entry{
+        .handle = handle,
+        .texture = texture,
+        .sampler = sampler_ptr,
+        .tic = images.descriptors[tic_index],
+        .tsc = sampler_table.descriptors[sampler_index],
+        .input = input,
+        .view = view,
+        .sampler_id = sampler,
+        .tic_index = tic_index,
+        .sampler_index = sampler_index,
+    };
+    return true;
 }
 
 template <class P>
