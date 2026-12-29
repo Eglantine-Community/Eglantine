@@ -216,6 +216,7 @@ add_executable(tests
     video_core/ampere_ldc.cpp
     video_core/ampere_vote.cpp
     video_core/shader_attributes.cpp
+    video_core/shader_notify.cpp
     video_core/nx2_present.cpp
     video_core/indirect_reset.cpp
     video_core/object_pool.cpp

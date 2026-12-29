@@ -1403,7 +1403,7 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     REQUIRE(context.Wait(1, 60s));
     CHECK(context.Stats().ops_failed == 0);
     CHECK(context.Stats().ops_unsupported == 0);
-    CHECK(notify.ShadersBuilding() == 2);
+    CHECK(notify.NumComplete() == 2);
     CHECK(WordAt(data, 0x1000) == 0x1337);
     CHECK(WordAt(data, 0x2000) == 0x1234);
 }

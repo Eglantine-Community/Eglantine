@@ -3054,6 +3054,7 @@ TEST_CASE("Async compile: the shader notifier counts queued and running compiles
     not_ready = false;
     [[maybe_unused]] const auto again = cache.GetGraphics(request, &not_ready);
     REQUIRE(notify.NumBuildingNoReport() == 1);
+    REQUIRE(notify.ShadersBuilding() == 1);
 
     oracle.SetGate(true);
     cache.Flush();
