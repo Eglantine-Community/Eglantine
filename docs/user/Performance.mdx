@@ -62,6 +62,11 @@ When host memory is low, the emulated Vulkan GPU can release graphics pipelines 
 
 If you get crashes or rendering problems after an update or renderer change, clearing the shader cache is a troubleshooting step: the migration dialog includes **Clear Shader Cache**. This removes cached work, so expect shader compilation and stutter again while caches are rebuilt. The Vulkan driver pipeline cache is separate; its availability and benefit depend on the driver. If a replacement cache cannot be saved, Eglantine keeps the previous cache. Do not clear caches repeatedly as a routine performance tweak.
 
+### Emulated GPU memory use
+
+The GPU memory manager commits page status storage as mappings change.
+Unmapped regions start with a free status.
+
 ### NVN memory use on Linux
 
 On glibc systems with up to 16 GiB of physical RAM, NVN asks the allocator
