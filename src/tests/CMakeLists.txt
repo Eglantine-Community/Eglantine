@@ -33,6 +33,7 @@ add_executable(tests
     core/kernel_shared_memory.cpp
     core/vfs_real_read.cpp
     core/vfs_vector.cpp
+    core/loader_delivered_reads.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp

@@ -137,6 +137,9 @@ public:
     }
 };
 
+std::vector<u8> ReadDeliveredBytes(const VfsFile& file, std::size_t size,
+                                   std::size_t offset = 0);
+
 class VfsDirectory {
 public:
     YUZU_NON_COPYABLE(VfsDirectory);

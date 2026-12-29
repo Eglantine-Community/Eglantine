@@ -47,7 +47,7 @@ VirtualFile PatchIPS(const VirtualFile& in, const VirtualFile& ips) {
     if (type == IPSFileType::Error)
         return nullptr;
 
-    auto in_data = in->ReadAllBytes();
+    auto in_data = ReadDeliveredBytes(*in, in->GetSize());
     if (in_data.size() == 0)
         return nullptr;
 
