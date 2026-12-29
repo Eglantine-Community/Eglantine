@@ -21,10 +21,13 @@ Item {
     property bool interactive: true
     property bool pickMode: false
     property bool showBadges: true
-    property int range: 95
-    property int deadzone: 0
+    property int leftRange: 95
+    property int leftDeadzone: 15
+    property int rightRange: 95
+    property int rightDeadzone: 15
     property string tuningStick: ""
     property var liveStick: ({"left": {"x": 0, "y": 0}, "right": {"x": 0, "y": 0}})
+    property var liveRawStick: ({"left": {"x": 0, "y": 0}, "right": {"x": 0, "y": 0}})
     property bool showTestTrace: false
 
     property var pointerPressed: ({})
@@ -97,9 +100,12 @@ Item {
         }
         canvas.requestPaint();
     }
+    onLiveRawStickChanged: canvas.requestPaint()
     onTuningStickChanged: canvas.requestPaint()
-    onRangeChanged: canvas.requestPaint()
-    onDeadzoneChanged: canvas.requestPaint()
+    onLeftRangeChanged: canvas.requestPaint()
+    onLeftDeadzoneChanged: canvas.requestPaint()
+    onRightRangeChanged: canvas.requestPaint()
+    onRightDeadzoneChanged: canvas.requestPaint()
     onInteractiveChanged: canvas.requestPaint()
     onShowBadgesChanged: canvas.requestPaint()
 
@@ -472,6 +478,43 @@ Item {
         return { x, y };
     }
 
+    function rawOffsetFor(stick) {
+        const l = liveRawStick ?? {};
+        const s = l[stick] ?? { x: 0, y: 0 };
+        const liveX = Number(s.x ?? 0);
+        const liveY = Number(s.y ?? 0);
+        const p = pointerSticks[stick] ?? { x: 0, y: 0 };
+        let x = liveX + Number(p.x ?? 0);
+        let y = -liveY + Number(p.y ?? 0);
+        const mag = Math.hypot(x, y);
+        if (mag > 1) { x /= mag; y /= mag; }
+        return { x, y };
+    }
+
+    function rangePercentFor(stick) {
+        return stick === "right" ? rightRange : leftRange;
+    }
+
+    function deadzonePercentFor(stick) {
+        return stick === "right" ? rightDeadzone : leftDeadzone;
+    }
+
+    function rangeFractionFor(stick) {
+        return Math.max(0.25, Math.min(2, rangePercentFor(stick) / 100));
+    }
+
+    function deadzoneFractionFor(stick) {
+        return Math.max(0, Math.min(1, deadzonePercentFor(stick) / 100));
+    }
+
+    function rawTestKind(a) {
+        if (a["stroke-dasharray"] === "2 3.5") return "range";
+        if (a.stroke === "#CC8888" && a["stroke-dasharray"]) return "deadzone";
+        if (a.fill === "#AAEEFF" && Number(a.r) <= 3) return "raw";
+        if (a.fill === "#4ADE80" && Number(a.r) <= 3) return "cal";
+        return "";
+    }
+
     function resolveColor(value, palette, pressed, state) {
         if (!value || value === "none") return value;
         let out = value;
@@ -593,6 +636,12 @@ Item {
             const hovered = ownButton && (ownButton === hoveredId || ownButton === localHover);
             const selected = ownButton && (ownButton === selectedId || ownButton === listeningId);
             const listening = ownButton && ownButton === listeningId;
+            const isStickThumb = className.split(/\s+/).includes("ctrl-stick-thumb");
+            const accentAllowed = !stickWhich || isStickThumb;
+            const accentPressed = pressed && accentAllowed;
+            const accentHovered = hovered && accentAllowed;
+            const accentSelected = selected && accentAllowed;
+            const accentListening = listening && accentAllowed;
 
             ctx.save();
             if (a.transform) {
@@ -602,9 +651,9 @@ Item {
             if (style.opacity !== inherited.opacity && a.opacity !== undefined) {
                 ctx.globalAlpha *= Math.max(0, Math.min(1, Number(a.opacity)));
             }
-            if (className.indexOf("ctrl-stick-thumb") >= 0 && stickWhich) {
+            if (isStickThumb && stickWhich) {
                 const off = liveOffsetFor(stickWhich);
-                const factor = Math.max(0.5, Math.min(1.5, range / 95));
+                const factor = Math.max(0.5, Math.min(1.5, rangePercentFor(stickWhich) / 95));
                 ctx.translate(off.x * 12 * factor, off.y * 12 * factor);
             }
 
@@ -613,31 +662,32 @@ Item {
                 && (style.stroke === "none" || style.stroke === undefined);
             let fillValue = style.fill;
             let strokeValue = style.stroke;
-            const isDetectedBase = detected && !pressed && !disabled &&
+            const isDetectedBase = detected && !accentPressed && !disabled &&
                                     className.split(/\s+/).includes("ctrl-base");
             if (isInvisibleHitBase) {
-                if (pressed) {
+                if (accentPressed) {
                     fillValue = palette["--color-accent"];
                     strokeValue = palette["--color-accent"];
                 } else if (isDetectedBase) {
                     strokeValue = "#fb7185";
-                } else if (hovered || selected || listening) {
+                } else if (accentHovered || accentSelected || accentListening) {
                     strokeValue = palette["--color-accent"];
                 }
             }
             if (isDetectedBase) {
                 strokeValue = "#fb7185";
             }
-            const fill = resolveColor(fillValue, palette, pressed, className);
-            const stroke = resolveColor(strokeValue, palette, pressed, className);
-            const isAccentStroke = pressed || hovered || selected;
+            const fill = resolveColor(fillValue, palette, accentPressed, className);
+            const stroke = resolveColor(strokeValue, palette, accentPressed, className);
+            const isAccentStroke = accentPressed || accentHovered || accentSelected;
             const strokeColor = isDetectedBase ? "#fb7185"
                                : (isAccentStroke && stroke && stroke !== "none"
                                       ? palette["--color-accent"]
                                       : stroke);
             const lineWidth = isDetectedBase ? Math.max(2.2, Number(style.strokeWidth || 1) * 2.0)
                                              : Number(style.strokeWidth || 1) *
-                                                   (listening ? 2.0 : (selected || hovered ? 1.8 : 1));
+                                                   (accentListening ? 2.0
+                                                                    : (accentSelected || accentHovered ? 1.8 : 1));
             const drawStroke = strokeColor !== "none" && strokeColor !== undefined &&
                                (isDetectedBase || lineWidth > 0);
 
@@ -667,7 +717,24 @@ Item {
                         if (drawStroke) { ctx.stroke(); }
                     }
                 } else if (node.t === "circle") {
-                    const cx = Number(a.cx || 0), cy = Number(a.cy || 0), r = Number(a.r || 0);
+                    let cx = Number(a.cx || 0), cy = Number(a.cy || 0), r = Number(a.r || 0);
+                    const testKind = rawTestKind(a);
+                    if (testKind) {
+                        const side = cx < 0 ? "left" : "right";
+                        if (testKind === "range") {
+                            r = 45 * rangeFractionFor(side);
+                        } else if (testKind === "deadzone") {
+                            r = 45 * deadzoneFractionFor(side);
+                        } else if (testKind === "raw") {
+                            const off = rawOffsetFor(side);
+                            cx += off.x * 45;
+                            cy += off.y * 45;
+                        } else if (testKind === "cal") {
+                            const off = liveOffsetFor(side);
+                            cx += off.x * 45 * rangeFractionFor(side);
+                            cy += off.y * 45 * rangeFractionFor(side);
+                        }
+                    }
                     ctx.beginPath();
                     ctx.arc(cx, cy, r, 0, Math.PI * 2, false);
                     ctx.closePath();
@@ -702,7 +769,7 @@ Item {
                     ctx.font = weight + " " + size + "px " + theme.fontFamily;
                     ctx.textAlign = anchor === "middle" ? "center" : (anchor === "end" ? "right" : "left");
                     ctx.textBaseline = baseline === "central" || baseline === "middle" ? "middle" : "alphabetic";
-                    ctx.fillStyle = resolveColor(style.fill, palette, pressed, className) || palette["--ctrl-l-btn-ink"];
+                    ctx.fillStyle = resolveColor(style.fill, palette, accentPressed, className) || palette["--ctrl-l-btn-ink"];
                     ctx.fillText(String(node.x ?? ""), Number(a.x || 0), Number(a.y || 0));
                 }
             }
@@ -732,7 +799,8 @@ Item {
             const stick = sticks[which];
             const active = tuningStick === which;
             if (active) {
-                const rangeScale = Math.min(1.35, Math.max(0.5, range / 95));
+                const rangeScale = Math.min(1.35, Math.max(0.5, rangePercentFor(which) / 95));
+                const deadzoneRadius = stick.r * deadzoneFractionFor(which);
                 ctx.save();
                 ctx.strokeStyle = palette["--color-accent"];
                 ctx.lineWidth = 1.6;
@@ -745,11 +813,11 @@ Item {
                 ctx.globalAlpha = 0.35;
                 ctx.fillStyle = palette["--color-accent"];
                 ctx.beginPath();
-                ctx.arc(stick.cx, stick.cy, stick.r * Math.max(0, Math.min(1, deadzone / 100)), 0, Math.PI * 2);
+                ctx.arc(stick.cx, stick.cy, deadzoneRadius, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.globalAlpha = 0.9;
                 ctx.beginPath();
-                ctx.arc(stick.cx, stick.cy, stick.r * Math.max(0, Math.min(1, deadzone / 100)), 0, Math.PI * 2);
+                ctx.arc(stick.cx, stick.cy, deadzoneRadius, 0, Math.PI * 2);
                 ctx.stroke();
                 ctx.restore();
             }
@@ -858,7 +926,7 @@ Item {
                     let dy = (vp.y - stick.cy) / stick.r;
                     const mag = Math.hypot(dx, dy);
                     if (mag > 1) { dx /= mag; dy /= mag; }
-                    const dz = root.deadzone / 100;
+                    const dz = root.deadzoneFractionFor(root.dragStick);
                     if (Math.hypot(dx, dy) < dz) { dx = 0; dy = 0; }
                     const next = {
                         "left": {"x": root.pointerSticks.left.x, "y": root.pointerSticks.left.y},
@@ -903,6 +971,8 @@ Item {
                     let dy = (vp.y - stick.cy) / stick.r;
                     const mag = Math.hypot(dx, dy);
                     if (mag > 1) { dx /= mag; dy /= mag; }
+                    const dz = root.deadzoneFractionFor(hit.stick);
+                    if (Math.hypot(dx, dy) < dz) { dx = 0; dy = 0; }
                     const next = {
                         "left": {"x": root.pointerSticks.left.x, "y": root.pointerSticks.left.y},
                         "right": {"x": root.pointerSticks.right.x, "y": root.pointerSticks.right.y}

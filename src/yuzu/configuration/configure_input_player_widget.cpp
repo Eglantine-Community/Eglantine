@@ -281,6 +281,14 @@ QVariantMap PlayerControlPreview::GetLiveState() const {
     map.insert(QStringLiteral("leftY"), stick_values[Settings::NativeAnalog::LStick].y.value);
     map.insert(QStringLiteral("rightX"), stick_values[Settings::NativeAnalog::RStick].x.value);
     map.insert(QStringLiteral("rightY"), stick_values[Settings::NativeAnalog::RStick].y.value);
+    map.insert(QStringLiteral("leftRawX"),
+               stick_values[Settings::NativeAnalog::LStick].x.raw_value);
+    map.insert(QStringLiteral("leftRawY"),
+               stick_values[Settings::NativeAnalog::LStick].y.raw_value);
+    map.insert(QStringLiteral("rightRawX"),
+               stick_values[Settings::NativeAnalog::RStick].x.raw_value);
+    map.insert(QStringLiteral("rightRawY"),
+               stick_values[Settings::NativeAnalog::RStick].y.raw_value);
     map.insert(QStringLiteral("connected"), is_connected);
     return map;
 }

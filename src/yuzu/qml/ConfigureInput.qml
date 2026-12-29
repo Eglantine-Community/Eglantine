@@ -1042,6 +1042,12 @@ Item {
                                             return { left: { x: st.leftX ?? 0, y: -(st.leftY ?? 0) },
                                                      right: { x: st.rightX ?? 0, y: -(st.rightY ?? 0) } };
                                         }
+                                        liveRawStick: {
+                                            const st = root.liveState;
+                                            if (!st || st.buttons === undefined) return { left: { x: 0, y: 0 }, right: { x: 0, y: 0 } };
+                                            return { left: { x: st.leftRawX ?? 0, y: -(st.leftRawY ?? 0) },
+                                                     right: { x: st.rightRawX ?? 0, y: -(st.rightRawY ?? 0) } };
+                                        }
                                         hoveredId: root.hoveredControl
                                         selectedId: root.selectedControl
                                         listeningId: root.effectiveListening
@@ -1049,8 +1055,10 @@ Item {
                                         interactive: true
                                         pickMode: root.remapMode
                                         showBadges: !root.remapMode
-                                        range: root.tuningStick === "right" ? root.analog1.range : root.analog0.range
-                                        deadzone: root.tuningStick === "right" ? root.analog1.deadzone : root.analog0.deadzone
+                                        leftRange: root.analog0.range ?? 95
+                                        leftDeadzone: root.analog0.deadzone ?? 15
+                                        rightRange: root.analog1.range ?? 95
+                                        rightDeadzone: root.analog1.deadzone ?? 15
                                         tuningStick: root.tuningStick
                                         onControlClicked: function(id) { root.pickControl(id); }
                                         onControlHovered: function(id) { root.previewHovered = id; }
