@@ -1126,7 +1126,9 @@ Rectangle {
                                         border.width: 1
                                         border.color: theme.highlight
                                         Text {
-                                            anchors.centerIn: parent
+                                            anchors.fill: parent
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
                                             text: index + 1
                                             color: theme.highlight
                                             font.pixelSize: 10
@@ -1316,7 +1318,9 @@ Rectangle {
                                         border.width: 1
                                         border.color: theme.highlight
                                         Text {
-                                            anchors.centerIn: parent
+                                            anchors.fill: parent
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
                                             text: index + 1
                                             color: theme.highlight
                                             font.pixelSize: 10
