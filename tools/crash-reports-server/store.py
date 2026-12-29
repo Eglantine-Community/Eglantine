@@ -435,7 +435,11 @@ class Store:
                 "coalesce(json_extract(body, '$.session.after_shutdown'), 0), "
                 "coalesce(json_extract(body, '$.first_failure.kind'), ''), "
                 "coalesce(json_extract(body, '$.first_failure.code'), ''), "
-                "coalesce(json_array_length(json_extract(body, '$.ipc')), 0) "
+                "coalesce(json_array_length(json_extract(body, '$.ipc')), 0), "
+                "coalesce(json_array_length(json_extract(body, '$.gpu_breadcrumbs')), 0), "
+                "coalesce(json_extract(body, '$.gpu_breadcrumbs[#-1].kind'), ''), "
+                "coalesce(json_extract(body, '$.gpu_breadcrumbs[#-1].api'), ''), "
+                "coalesce(json_extract(body, '$.gpu_breadcrumbs[#-1].result'), '') "
                 "FROM reports ORDER BY received_at DESC"
             ).fetchall()
         return rows

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/crash_diagnostics.h"
 #include "common/logging.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vma.h"
@@ -870,7 +871,10 @@ VkResult Device::CreateSwapchainKHR(const VkSwapchainCreateInfoKHR& ci,
 
 DeviceMemory Device::TryAllocateMemory(const VkMemoryAllocateInfo& ai) const noexcept {
     VkDeviceMemory memory;
-    if (dld->vkAllocateMemory(handle, &ai, nullptr, &memory) != VK_SUCCESS) {
+    const VkResult result = dld->vkAllocateMemory(handle, &ai, nullptr, &memory);
+    Common::CrashDiagnostics::RecordGpuAllocation(
+        "vkAllocateMemory", string_VkResult(result), ai.allocationSize);
+    if (result != VK_SUCCESS) {
         return {};
     }
     return DeviceMemory(memory, handle, *dld);
@@ -878,7 +882,10 @@ DeviceMemory Device::TryAllocateMemory(const VkMemoryAllocateInfo& ai) const noe
 
 DeviceMemory Device::AllocateMemory(const VkMemoryAllocateInfo& ai) const {
     VkDeviceMemory memory;
-    Check(dld->vkAllocateMemory(handle, &ai, nullptr, &memory));
+    const VkResult result = dld->vkAllocateMemory(handle, &ai, nullptr, &memory);
+    Common::CrashDiagnostics::RecordGpuAllocation(
+        "vkAllocateMemory", string_VkResult(result), ai.allocationSize);
+    Check(result);
     return DeviceMemory(memory, handle, *dld);
 }
 

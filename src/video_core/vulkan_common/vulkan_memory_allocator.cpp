@@ -21,11 +21,13 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/common_types.h"
+#include "common/crash_diagnostics.h"
 #include "common/literals.h"
 #include "common/logging.h"
 #include <ranges>
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/unbacked_image_policy.h"
+#include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -108,8 +110,14 @@ namespace {
         };
         VkResult result = create(alloc_ci);
         if (result != VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+            if (result != VK_SUCCESS) {
+                Common::CrashDiagnostics::RecordGpuAllocation(
+                    "vkCreateBuffer", string_VkResult(result), ci.size);
+            }
             return result;
         }
+        Common::CrashDiagnostics::RecordGpuAllocation("vkCreateBuffer", string_VkResult(result),
+                                                      ci.size);
         static std::atomic<u32> logged{};
         VmaAllocationCreateInfo relaxed = alloc_ci;
         relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
@@ -122,6 +130,8 @@ namespace {
             }
             return result;
         }
+        Common::CrashDiagnostics::RecordGpuAllocation("vkCreateBuffer", string_VkResult(result),
+                                                      ci.size);
         VmaAllocationCreateInfo host = relaxed;
         host.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
         host.preferredFlags &= ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -135,6 +145,8 @@ namespace {
             }
             return result;
         }
+        Common::CrashDiagnostics::RecordGpuAllocation("vkCreateBuffer", string_VkResult(result),
+                                                      ci.size);
         LOG_CRITICAL(Render_Vulkan,
                      "Buffer of {} bytes (usage {:#x}) failed in device and host memory: {}",
                      ci.size, static_cast<u32>(ci.usage), static_cast<int>(result));
@@ -446,6 +458,13 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
                         ci.arrayLayers, static_cast<u32>(ci.format));
         }
         pressure_events.fetch_add(1, std::memory_order_relaxed);
+        const Device::DeviceMemoryPressure memory_pressure = device.GetDeviceMemoryPressure();
+        if (memory_pressure.budget != 0 || memory_pressure.occupied != 0) {
+            Common::CrashDiagnostics::RecordGpuVram(memory_pressure.occupied,
+                                                    memory_pressure.budget, "pressure");
+        }
+        Common::CrashDiagnostics::RecordGpuAllocation("vkCreateImage", string_VkResult(result),
+                                                      alloc_info.size);
         VmaAllocationCreateInfo relaxed = alloc_ci;
         relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         result = vmaCreateImage(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
@@ -494,7 +513,14 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !limited_image && ci.imageType != VK_IMAGE_TYPE_1D) {
         if (!huge) {
             pressure_events.fetch_add(1, std::memory_order_relaxed);
+            const Device::DeviceMemoryPressure memory_pressure = device.GetDeviceMemoryPressure();
+            if (memory_pressure.budget != 0 || memory_pressure.occupied != 0) {
+                Common::CrashDiagnostics::RecordGpuVram(memory_pressure.occupied,
+                                                        memory_pressure.budget, "pressure");
+            }
         }
+        Common::CrashDiagnostics::RecordGpuAllocation("vkCreateImage", string_VkResult(result),
+                                                      alloc_info.size);
         if (vk::Image sparse = CreateUnbackedImage(ci)) {
             LOG_WARNING(Render_Vulkan,
                         "Image {}x{}x{} ({} levels, {} layers, format {}) does not fit; using an "
@@ -505,11 +531,14 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci, bool dedicat
         }
     }
     if (result != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordGpuAllocation("vkCreateImage", string_VkResult(result),
+                                                      alloc_info.size);
         LOG_CRITICAL(Render_Vulkan, "Image {}x{}x{} ({} levels, {} layers, format {}) failed: {}",
                      ci.extent.width, ci.extent.height, ci.extent.depth, ci.mipLevels,
                      ci.arrayLayers, static_cast<u32>(ci.format), static_cast<int>(result));
     }
     vk::Check(result);
+    Common::CrashDiagnostics::RecordGpuAllocation("vkCreateImage", "VK_SUCCESS", alloc_info.size);
 
     if (spills != nullptr) {
         VkMemoryPropertyFlags property_flags{};
@@ -688,13 +717,24 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
                     }
                 }
             }
+            if (result != VK_SUCCESS) {
+                Common::CrashDiagnostics::RecordGpuAllocation("vkCreateBuffer",
+                                                              string_VkResult(result), ci.size);
+            }
             vk::Check(result);
         } else {
-            vk::Check(CreateBufferWithFallback(allocator, ci, alloc_ci, 1, handle, allocation,
-                                               alloc_info));
+            const VkResult result = CreateBufferWithFallback(allocator, ci, alloc_ci, 1, handle,
+                                                             allocation, alloc_info);
+            if (result != VK_SUCCESS) {
+                Common::CrashDiagnostics::RecordGpuAllocation("vkCreateBuffer",
+                                                              string_VkResult(result), ci.size);
+            }
+            vk::Check(result);
         }
     }
     vmaGetAllocationMemoryProperties(allocator, allocation, &property_flags);
+    Common::CrashDiagnostics::RecordGpuAllocation(
+        "vkCreateBuffer", "VK_SUCCESS", alloc_info.size != 0 ? alloc_info.size : ci.size);
     if (spills != nullptr) {
         CountSpill(*spills, kind,
                    usage == MemoryUsage::DeviceLocal || usage == MemoryUsage::Stream,
@@ -753,9 +793,16 @@ vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsa
     VmaAllocation allocation{};
     VkMemoryPropertyFlags property_flags{};
 
-    vk::Check(CreateBufferWithFallback(allocator, ci, alloc_ci, min_alignment, handle,
-                                       allocation, alloc_info));
+    const VkResult result = CreateBufferWithFallback(allocator, ci, alloc_ci, min_alignment,
+                                                     handle, allocation, alloc_info);
+    if (result != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordGpuAllocation("vkCreateBuffer", string_VkResult(result),
+                                                      ci.size);
+    }
+    vk::Check(result);
     vmaGetAllocationMemoryProperties(allocator, allocation, &property_flags);
+    Common::CrashDiagnostics::RecordGpuAllocation(
+        "vkCreateBuffer", "VK_SUCCESS", alloc_info.size != 0 ? alloc_info.size : ci.size);
 
     u8 *data = reinterpret_cast<u8 *>(alloc_info.pMappedData);
     std::span<u8> mapped_data{};
@@ -787,19 +834,29 @@ MemoryCommit MemoryAllocator::Commit(const VkMemoryRequirements &reqs, MemoryUsa
     VmaAllocationInfo info{};
 
     VkResult res = vmaAllocateMemory(allocator, &reqs, &ci, &a, &info);
-
     if (res != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordGpuAllocation("vkAllocateMemory", string_VkResult(res),
+                                                      reqs.size);
         auto ci2 = ci;
         ci2.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         res = vmaAllocateMemory(allocator, &reqs, &ci2, &a, &info);
 
         if (res != VK_SUCCESS && (ci.preferredFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+            Common::CrashDiagnostics::RecordGpuAllocation("vkAllocateMemory",
+                                                          string_VkResult(res), reqs.size);
             auto ci3 = ci2;
             ci3.preferredFlags &= ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
             res = vmaAllocateMemory(allocator, &reqs, &ci3, &a, &info);
         }
     }
 
+    if (res != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordGpuAllocation("vkAllocateMemory", string_VkResult(res),
+                                                      reqs.size);
+    } else {
+        Common::CrashDiagnostics::RecordGpuAllocation("vkAllocateMemory", "VK_SUCCESS",
+                                                      info.size != 0 ? info.size : reqs.size);
+    }
     vk::Check(res);
     return MemoryCommit(allocator, a, info);
 }
@@ -822,19 +879,29 @@ MemoryCommit MemoryAllocator::Commit(const vk::Buffer &buffer, MemoryUsage usage
     VmaAllocationInfo info{};
 
     VkResult res = vmaAllocateMemoryForBuffer(allocator, raw, &ci, &a, &info);
-
     if (res != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordGpuAllocation("vkAllocateMemory", string_VkResult(res),
+                                                      info.size);
         auto ci2 = ci;
         ci2.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         res = vmaAllocateMemoryForBuffer(allocator, raw, &ci2, &a, &info);
 
         if (res != VK_SUCCESS && (ci.preferredFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+            Common::CrashDiagnostics::RecordGpuAllocation("vkAllocateMemory",
+                                                          string_VkResult(res), info.size);
             auto ci3 = ci2;
             ci3.preferredFlags &= ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
             res = vmaAllocateMemoryForBuffer(allocator, raw, &ci3, &a, &info);
         }
     }
 
+    if (res != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordGpuAllocation("vkAllocateMemory", string_VkResult(res),
+                                                      info.size);
+    } else {
+        Common::CrashDiagnostics::RecordGpuAllocation("vkAllocateMemory", "VK_SUCCESS",
+                                                      info.size);
+    }
     vk::Check(res);
     vk::Check(vmaBindBufferMemory2(allocator, a, 0, raw, nullptr));
     return MemoryCommit(allocator, a, info);

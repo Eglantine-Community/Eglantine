@@ -13,11 +13,19 @@ namespace {
 std::mutex ipc_mutex;
 std::array<IpcCall, MaxIpcCalls> ipc_ring{};
 u64 ipc_total{};
+std::mutex gpu_mutex;
+std::array<GpuBreadcrumb, MaxGpuBreadcrumbs> gpu_ring{};
+u64 gpu_total{};
 
 bool IsTokenChar(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
            c == '_' || c == ':' || c == '.' || c == '-' || c == '<' || c == '>' || c == '~' ||
            c == ',' || c == '*';
+}
+
+bool IsGpuTokenChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '_' || c == '.' || c == '-';
 }
 
 void CopyToken(std::span<char> out, std::string_view text) {
@@ -31,12 +39,69 @@ void CopyToken(std::span<char> out, std::string_view text) {
     out[at] = '\0';
 }
 
+void CopyGpuToken(std::span<char> out, std::string_view text) {
+    size_t at = 0;
+    for (const char c : text) {
+        if (at + 1 >= out.size()) {
+            break;
+        }
+        out[at++] = IsGpuTokenChar(c) ? c : '_';
+    }
+    out[at] = '\0';
+}
+
+void PushGpuBreadcrumb(GpuBreadcrumb breadcrumb) {
+    if (!CrashRecord::IsEnabled()) {
+        return;
+    }
+    std::scoped_lock lock{gpu_mutex};
+    breadcrumb.at_s = CrashRecord::ElapsedSeconds();
+    gpu_ring[gpu_total % MaxGpuBreadcrumbs] = breadcrumb;
+    ++gpu_total;
+}
+
+}
+
+const char* GpuBreadcrumbKindName(GpuBreadcrumbKind kind) {
+    switch (kind) {
+    case GpuBreadcrumbKind::Submit:
+        return "submit";
+    case GpuBreadcrumbKind::Fence:
+        return "fence";
+    case GpuBreadcrumbKind::Allocation:
+        return "allocation";
+    case GpuBreadcrumbKind::Pipeline:
+        return "pipeline";
+    case GpuBreadcrumbKind::Vram:
+        return "vram";
+    }
+    return "submit";
+}
+
+bool GpuBreadcrumbKindFromName(std::string_view name, GpuBreadcrumbKind& kind) {
+    if (name == "submit") {
+        kind = GpuBreadcrumbKind::Submit;
+    } else if (name == "fence") {
+        kind = GpuBreadcrumbKind::Fence;
+    } else if (name == "allocation") {
+        kind = GpuBreadcrumbKind::Allocation;
+    } else if (name == "pipeline") {
+        kind = GpuBreadcrumbKind::Pipeline;
+    } else if (name == "vram") {
+        kind = GpuBreadcrumbKind::Vram;
+    } else {
+        return false;
+    }
+    return true;
 }
 
 void Reset() {
     std::scoped_lock lock{ipc_mutex};
     ipc_ring = {};
     ipc_total = 0;
+    std::scoped_lock gpu_lock{gpu_mutex};
+    gpu_ring = {};
+    gpu_total = 0;
 }
 
 void RecordIpcCall(std::string_view service, std::string_view function, u32 command,
@@ -67,6 +132,63 @@ std::vector<IpcCall> RecentIpcCalls() {
         calls.push_back(ipc_ring[i % MaxIpcCalls]);
     }
     return calls;
+}
+
+void RecordGpuSubmit(u64 tick, std::string_view result) {
+    GpuBreadcrumb breadcrumb;
+    breadcrumb.kind = GpuBreadcrumbKind::Submit;
+    breadcrumb.tick = tick;
+    CopyGpuToken(breadcrumb.api, "vkQueueSubmit");
+    CopyGpuToken(breadcrumb.result, result);
+    PushGpuBreadcrumb(breadcrumb);
+}
+
+void RecordGpuFence(std::string_view api, u64 tick, std::string_view result) {
+    GpuBreadcrumb breadcrumb;
+    breadcrumb.kind = GpuBreadcrumbKind::Fence;
+    breadcrumb.tick = tick;
+    CopyGpuToken(breadcrumb.api, api);
+    CopyGpuToken(breadcrumb.result, result);
+    PushGpuBreadcrumb(breadcrumb);
+}
+
+void RecordGpuAllocation(std::string_view api, std::string_view result, u64 bytes) {
+    GpuBreadcrumb breadcrumb;
+    breadcrumb.kind = GpuBreadcrumbKind::Allocation;
+    breadcrumb.size_bytes = bytes;
+    CopyGpuToken(breadcrumb.api, api);
+    CopyGpuToken(breadcrumb.result, result);
+    PushGpuBreadcrumb(breadcrumb);
+}
+
+void RecordGpuPipeline(std::string_view api, u64 hash, std::string_view result) {
+    GpuBreadcrumb breadcrumb;
+    breadcrumb.kind = GpuBreadcrumbKind::Pipeline;
+    breadcrumb.hash = hash;
+    CopyGpuToken(breadcrumb.api, api);
+    CopyGpuToken(breadcrumb.result, result);
+    PushGpuBreadcrumb(breadcrumb);
+}
+
+void RecordGpuVram(u64 used_bytes, u64 budget_bytes, std::string_view result) {
+    GpuBreadcrumb breadcrumb;
+    breadcrumb.kind = GpuBreadcrumbKind::Vram;
+    breadcrumb.size_bytes = used_bytes;
+    breadcrumb.budget_bytes = budget_bytes;
+    CopyGpuToken(breadcrumb.api, "vram");
+    CopyGpuToken(breadcrumb.result, result);
+    PushGpuBreadcrumb(breadcrumb);
+}
+
+std::vector<GpuBreadcrumb> RecentGpuBreadcrumbs() {
+    std::scoped_lock lock{gpu_mutex};
+    const u64 count = std::min<u64>(gpu_total, MaxGpuBreadcrumbs);
+    std::vector<GpuBreadcrumb> breadcrumbs;
+    breadcrumbs.reserve(static_cast<size_t>(count));
+    for (u64 i = gpu_total - count; i < gpu_total; ++i) {
+        breadcrumbs.push_back(gpu_ring[i % MaxGpuBreadcrumbs]);
+    }
+    return breadcrumbs;
 }
 
 }

@@ -21,6 +21,7 @@
 #include <thread>
 #include <tuple>
 #include <unordered_map>
+#include "common/crash_diagnostics.h"
 #include "common/crash_record.h"
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
@@ -1291,6 +1292,10 @@ void Device::ReportLoss() const {
 
 void Device::WriteLossRecord() const {
     const std::string fault = DescribeDeviceFault();
+    const DeviceMemoryPressure pressure = GetDeviceMemoryPressure();
+    if (pressure.budget != 0 || pressure.occupied != 0) {
+        Common::CrashDiagnostics::RecordGpuVram(pressure.occupied, pressure.budget, "loss");
+    }
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred! (gpu fault: {})", fault);
     Common::CrashRecord::WriteHere(Common::CrashRecord::Kind::DeviceLost,
                                    std::source_location::current(), "device_lost", 0, 0, false,

@@ -139,6 +139,34 @@ class AdminReportUiMixin:
                 f'<h2>Recent guest IPC calls <span class="muted">({len(lines)})</span></h2>'
                 f'<div class="card"><pre>{html.escape(chr(10).join(lines))}</pre></div>'
             )
+        breadcrumbs = (
+            body.get("gpu_breadcrumbs")
+            if isinstance(body.get("gpu_breadcrumbs"), list)
+            else []
+        )
+        breadcrumb_html = ""
+        if breadcrumbs:
+            lines = []
+            for item in breadcrumbs:
+                if not isinstance(item, dict):
+                    continue
+                line = (
+                    f"{item.get('at_s', 0)} s  {item.get('kind', '')}  "
+                    f"{item.get('api', '')}  {item.get('result', '')}"
+                )
+                if item.get("hash", "0x0") not in ("0x0", ""):
+                    line += f"  hash {item.get('hash')}"
+                if item.get("size_bytes"):
+                    line += f"  bytes {item.get('size_bytes')}"
+                if item.get("budget_bytes"):
+                    line += f"  budget {item.get('budget_bytes')}"
+                if item.get("tick"):
+                    line += f"  tick {item.get('tick')}"
+                lines.append(line)
+            breadcrumb_html = (
+                f'<h2>GPU breadcrumbs <span class="muted">({len(lines)})</span></h2>'
+                f'<div class="card"><pre>{html.escape(chr(10).join(lines))}</pre></div>'
+            )
         failure_html = ""
         stack_html = ""
         if row["kind"] != "manual" and failure:
@@ -511,7 +539,7 @@ class AdminReportUiMixin:
             "</div>"
             f"{triage_html}{notes_html}{messages_html}"
             f"{notice}{build_html}{session_html}{first_failure_html}{failure_html}"
-            f"{stack_html}{ipc_html}{description_html}{attachment_html}{log_html}"
+            f"{stack_html}{ipc_html}{breadcrumb_html}{description_html}{attachment_html}{log_html}"
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
         )

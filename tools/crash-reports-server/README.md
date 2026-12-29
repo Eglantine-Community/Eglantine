@@ -113,7 +113,8 @@ directory):
   `force_stopped` and `after_shutdown` flags, and bounded launch/shutdown events with relative
   seconds since launch. They can also preserve the first failure category and up to 24 recent
   guest IPC calls with service/function names, command, result and relative time (no arguments
-  or buffers).
+  or buffers). They can carry up to 24 bounded GPU breadcrumbs for the latest submission,
+  fence, resource allocation, pipeline hash and VRAM pressure.
 - Symbol files are kept out of the public release assets. Windows CI uploads `*.pdb` files as
   a separate private workflow artifact for each build; Linux CI uploads separate `.debug`
   files made with `objcopy --only-keep-debug`. Copy a build's symbols into

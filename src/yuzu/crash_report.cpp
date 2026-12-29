@@ -473,6 +473,35 @@ constexpr auto SessionEvents = std::to_array<std::string_view>({
 constexpr auto FailureKinds = std::to_array<std::string_view>({
     "crash", "device_lost", "out_of_memory", "freeze", "launch_failed",
 });
+constexpr auto GpuBreadcrumbKinds = std::to_array<std::string_view>({
+    "submit", "fence", "allocation", "pipeline", "vram",
+});
+
+bool IsGpuToken(std::string_view text, size_t maximum) {
+    if (text.empty() || text.size() > maximum) {
+        return false;
+    }
+    return std::ranges::all_of(text, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
+    });
+}
+
+bool ParseU64(std::string_view text, u64& value) {
+    const auto [end, error] =
+        std::from_chars(text.data(), text.data() + text.size(), value);
+    return error == std::errc{} && end == text.data() + text.size();
+}
+
+bool ParseHexU64(std::string_view text, u64& value) {
+    if (!text.starts_with("0x") || text.size() < 3 || text.size() > 18 ||
+        !IsHex(text.substr(2))) {
+        return false;
+    }
+    const auto [end, error] =
+        std::from_chars(text.data() + 2, text.data() + text.size(), value, 16);
+    return error == std::errc{} && end == text.data() + text.size();
+}
 
 bool IsIpcToken(std::string_view text, size_t maximum) {
     if (text.size() > maximum) {
@@ -1220,6 +1249,7 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     json extra_threads = json::array();
     json session_events = json::array();
     json ipc_calls = json::array();
+    json gpu_breadcrumbs = json::array();
     json first_failure = json::object();
     bool primary_thread_seen = false;
     std::string kind;
@@ -1373,6 +1403,42 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
                 {"result", result},
                 {"function", std::string{function}},
             });
+        } else if (key == "gpu") {
+            if (gpu_breadcrumbs.size() >= 24) {
+                continue;
+            }
+            std::string_view rest = value;
+            const std::string_view seconds = NextToken(rest);
+            const std::string_view kind = NextToken(rest);
+            const std::string_view api = NextToken(rest);
+            const std::string_view result = NextToken(rest);
+            const std::string_view hash_text = NextToken(rest);
+            const std::string_view size_text = NextToken(rest);
+            const std::string_view budget_text = NextToken(rest);
+            const std::string_view tick_text = NextToken(rest);
+            u64 seconds_value = 0;
+            u64 hash = 0;
+            u64 size_bytes = 0;
+            u64 budget_bytes = 0;
+            u64 tick = 0;
+            if (!ParseU64(seconds, seconds_value) || seconds_value > 86400 ||
+                !Holds(GpuBreadcrumbKinds, kind) || !IsGpuToken(api, 64) ||
+                !IsGpuToken(result, 64) || !ParseHexU64(hash_text, hash) ||
+                !ParseU64(size_text, size_bytes) || size_bytes > (u64{1} << 50) ||
+                !ParseU64(budget_text, budget_bytes) || budget_bytes > (u64{1} << 50) ||
+                !ParseU64(tick_text, tick)) {
+                continue;
+            }
+            gpu_breadcrumbs.push_back({
+                {"at_s", seconds_value},
+                {"kind", std::string{kind}},
+                {"api", std::string{api}},
+                {"result", std::string{result}},
+                {"hash", hash_text},
+                {"size_bytes", size_bytes},
+                {"budget_bytes", budget_bytes},
+                {"tick", tick},
+            });
         } else if (key == "frame") {
             if (!extra_threads.empty()) {
                 auto& frames = extra_threads.back()["frames"];
@@ -1515,6 +1581,9 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     }
     if (!ipc_calls.empty()) {
         report.body["ipc"] = std::move(ipc_calls);
+    }
+    if (!gpu_breadcrumbs.empty()) {
+        report.body["gpu_breadcrumbs"] = std::move(gpu_breadcrumbs);
     }
     if (presented && report.body.value("state", "") == "loading") {
         report.body["state"] = "running";

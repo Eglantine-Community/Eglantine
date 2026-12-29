@@ -76,7 +76,10 @@ fields or malformed values.
   shutdown events with relative times in seconds since launch. The report may also preserve
   the first failure recorded in that session and up to 24 recent guest service IPC calls with
   service and function names, command number, result code and relative time; no IPC arguments
-  or buffers are included. Raw fault addresses and vendor binaries are never sent;
+  or buffers are included. A bounded list of recent GPU breadcrumbs records the last submission,
+  fence, resource allocation, shader/pipeline hash and VRAM usage with relative time and fixed
+  API/result names; no addresses, shader code or texture data are included. Raw fault addresses
+  and vendor binaries are never sent;
 - Eglantine's build tag/channel and commit hash when known;
 - the game's 16-digit program ID and version, when it is a Switch title;
 - operating system and version, architecture, processor or a coarse fallback, rounded physical

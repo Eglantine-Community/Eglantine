@@ -223,6 +223,16 @@ public:
         return *this << std::string_view{text.data() + at, text.size() - at};
     }
 
+    File& U64(u64 value) {
+        std::array<char, 24> text;
+        size_t at = text.size();
+        do {
+            text[--at] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        } while (value != 0);
+        return *this << std::string_view{text.data() + at, text.size() - at};
+    }
+
     void Flush() {
 #ifdef _WIN32
         DWORD done = 0;
@@ -1151,6 +1161,22 @@ void Write(const Failure& failure) {
         file << " "
              << (call.function[0] != '\0' ? call.function.data() : "-")
              << "\n";
+    }
+    const std::vector<CrashDiagnostics::GpuBreadcrumb> gpu_breadcrumbs =
+        CrashDiagnostics::RecentGpuBreadcrumbs();
+    for (const CrashDiagnostics::GpuBreadcrumb& breadcrumb : gpu_breadcrumbs) {
+        file << "gpu ";
+        file.Int(static_cast<int>(breadcrumb.at_s));
+        file << " " << CrashDiagnostics::GpuBreadcrumbKindName(breadcrumb.kind) << " "
+             << breadcrumb.api.data() << " " << breadcrumb.result.data() << " ";
+        file.Hex(breadcrumb.hash);
+        file << " ";
+        file.U64(breadcrumb.size_bytes);
+        file << " ";
+        file.U64(breadcrumb.budget_bytes);
+        file << " ";
+        file.U64(breadcrumb.tick);
+        file << "\n";
     }
     file.Flush();
     const std::uintptr_t main =

@@ -42,6 +42,10 @@ crash-safe snapshot beside the failure record.
   primary failure, and carry up to 24 recent guest service IPC calls with service/function
   names, command number, result word and relative time, captured in a bounded in-memory ring
   rather than parsed from the rotating log. A manual report has neither field.
+- Automatic reports carry up to 24 bounded GPU breadcrumbs covering the latest submission,
+  fence wait/reset, resource allocation, graphics/compute pipeline hash and VRAM pressure with
+  fixed API/result names, sizes, hashes, ticks and relative times; no addresses, shader code or
+  texture data are collected.
 - Hardware data includes rounded available memory and pagefile/swap size beside total memory.
 - Freeze reports capture up to 16 other emulator thread stacks, each with a fixed thread category
   and up to 32 module-offset frames.

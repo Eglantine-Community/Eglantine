@@ -67,7 +67,7 @@ def sample_report(kind="crash"):
         },
         "failure": failure,
         "settings": {"resolution_setup": 2, "use_multi_core": True},
-        "consent": {"granted": True, "version": 8},
+        "consent": {"granted": True, "version": 9},
     }
 
 
@@ -158,7 +158,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("General Data Protection", text)
         self.assertIn("90", text)
         self.assertIn("https://github.com/example/issues", text)
-        self.assertIn("Policy version 8", text)
+        self.assertIn("Policy version 9", text)
         self.assertIn("color attachments", text)
 
     def test_upload_retrieve_delete(self):
@@ -1606,6 +1606,77 @@ class ServerTest(unittest.TestCase):
                              "error": "", "gpu_fault": "", "frames": [], "threads": []}
         manual["ipc"] = []
         status, _ = self.post_report(manual)
+        self.assertEqual(status, 400)
+
+    def test_bounded_gpu_breadcrumbs(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        report = sample_report("device_lost")
+        report["gpu_breadcrumbs"] = [
+            {"at_s": 20, "kind": "submit", "api": "vkQueueSubmit",
+             "result": "VK_ERROR_DEVICE_LOST", "hash": "0x0", "size_bytes": 0,
+             "budget_bytes": 0, "tick": 42},
+            {"at_s": 20, "kind": "fence", "api": "vkWaitForFences",
+             "result": "VK_ERROR_DEVICE_LOST", "hash": "0x0", "size_bytes": 0,
+             "budget_bytes": 0, "tick": 41},
+            {"at_s": 21, "kind": "allocation", "api": "vkCreateImage",
+             "result": "VK_ERROR_OUT_OF_DEVICE_MEMORY", "hash": "0x0",
+             "size_bytes": 67108864, "budget_bytes": 0, "tick": 0},
+            {"at_s": 21, "kind": "pipeline", "api": "Graphics",
+             "result": "VK_SUCCESS", "hash": "0x1234abcd", "size_bytes": 0,
+             "budget_bytes": 0, "tick": 0},
+            {"at_s": 22, "kind": "vram", "api": "vram", "result": "pressure",
+             "hash": "0x0", "size_bytes": 7340032000, "budget_bytes": 8589934592,
+             "tick": 0},
+        ]
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+        report_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", f"/api/reports/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        detail_report = json.loads(data)["report"]
+        self.assertEqual(len(detail_report["gpu_breadcrumbs"]), 5)
+        self.assertEqual(detail_report["gpu_breadcrumbs"][3]["hash"], "0x1234abcd")
+        self.assertEqual(detail_report["gpu_breadcrumbs"][4]["budget_bytes"], 8589934592)
+        status, data = self.request(
+            "GET", "/api/reports?q=pressure", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        listing = json.loads(data)["reports"]
+        self.assertEqual([item["id"] for item in listing], [report_id])
+        self.assertEqual(listing[0]["gpu_breadcrumb_count"], 5)
+        self.assertEqual(listing[0]["gpu_last_kind"], "vram")
+        self.assertEqual(listing[0]["gpu_last_api"], "vram")
+        self.assertEqual(listing[0]["gpu_last_result"], "pressure")
+        status, page = self.request(
+            "GET", f"/report/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = page.decode("utf-8")
+        for expected in ("GPU breadcrumbs", "vkQueueSubmit", "0x1234abcd", "pressure"):
+            self.assertIn(expected, detail)
+        bad = sample_report()
+        bad["gpu_breadcrumbs"] = [
+            {"at_s": 1, "kind": "unknown", "api": "vkQueueSubmit", "result": "VK_SUCCESS",
+             "hash": "0x0", "size_bytes": 0, "budget_bytes": 0, "tick": 0}
+        ]
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["gpu_breadcrumbs"] = [
+            {"at_s": 1, "kind": "submit", "api": "vkQueueSubmit", "result": "VK_SUCCESS",
+             "hash": "bad", "size_bytes": 0, "budget_bytes": 0, "tick": 0}
+        ]
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["gpu_breadcrumbs"] = [
+            {"at_s": 1, "kind": "submit", "api": "vkQueueSubmit", "result": "VK_SUCCESS",
+             "hash": "0x0", "size_bytes": -1, "budget_bytes": 0, "tick": 0}
+        ]
+        status, _ = self.post_report(bad)
         self.assertEqual(status, 400)
 
     def test_legacy_store_backfills_log_metrics(self):

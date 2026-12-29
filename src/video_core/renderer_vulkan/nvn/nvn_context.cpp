@@ -16,6 +16,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include "common/crash_diagnostics.h"
 #include "common/diag_request.h"
 #include "common/frame_stats.h"
 #include "common/game_presets.h"
@@ -1217,7 +1218,13 @@ void Context::Impl::Dispatch(Command& command) {
                 c.title_id != 0 && !impl.options.storage_cache_budget_bytes.has_value() &&
                 Debug::Get().storage_budget_bytes == 0;
             impl.image_cache_budget = {};
-            impl.UpdateMemoryPolicy(impl.device.GetDeviceMemoryPressure(impl.vma));
+            const Device::DeviceMemoryPressure memory_pressure =
+                impl.device.GetDeviceMemoryPressure(impl.vma);
+            if (memory_pressure.budget != 0 || memory_pressure.occupied != 0) {
+                Common::CrashDiagnostics::RecordGpuVram(memory_pressure.occupied,
+                                                        memory_pressure.budget, "ok");
+            }
+            impl.UpdateMemoryPolicy(memory_pressure);
             if (impl.HostImportEnabled()) {
                 std::string probe_error;
                 VkResult probe_result = VK_SUCCESS;

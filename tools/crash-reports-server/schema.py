@@ -7,11 +7,12 @@ import re
 
 
 SCHEMA_VERSION = 1
-POLICY_VERSION = 8
+POLICY_VERSION = 9
 MAX_FRAMES = 64
 MAX_THREAD_STACKS = 16
 MAX_THREAD_FRAMES = 32
 MAX_IPC_CALLS = 24
+MAX_GPU_BREADCRUMBS = 24
 MAX_SETTINGS = 128
 REPORT_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -79,6 +80,7 @@ OFFSET_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
 HEX_CODE_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
 IPC_SERVICE_RE = re.compile(r"^[A-Za-z0-9_:.\-]{1,64}$")
 IPC_FUNCTION_RE = re.compile(r"^[A-Za-z0-9_:.\-<>~,*]{0,96}$")
+GPU_BREADCRUMB_KINDS = frozenset({"submit", "fence", "allocation", "pipeline", "vram"})
 REPORT_ID_RE = re.compile(r"^ER-[A-Z0-9]{4}-[A-Z0-9]{4}$")
 LOG_LEVEL_RE = re.compile(
     r"^\[[^\]\r\n]*\]\s+\S+\s+<(?P<level>Trace|Debug|Info|Warning|Error|Critical)>"
@@ -125,6 +127,7 @@ REPORT_SUMMARY_FIELDS = (
     "fault_access", "fault_error", "gpu_fault", "thread_count", "state", "build_channel", "log_bytes", "log_warnings",
     "log_errors", "log_criticals", "log_nvn_lines", "force_stopped", "after_shutdown",
     "first_failure_kind", "first_failure_code", "ipc_count",
+    "gpu_breadcrumb_count", "gpu_last_kind", "gpu_last_api", "gpu_last_result",
 )
 REPORT_STRING_FILTERS = {
     "kind": "kind",
@@ -329,7 +332,7 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("report must be an object")
     required = set(SETTING_KEYS)
     allowed = required | {"log", "description", "attachments", "session",
-                          "first_failure", "ipc"}
+                          "first_failure", "ipc", "gpu_breadcrumbs"}
     if required - set(report.keys()):
         raise ValidationError("report is missing fields")
     if set(report.keys()) - allowed:
@@ -563,6 +566,33 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
             if (type(call["result"]) is not int or call["result"] < 0
                     or call["result"] > 4_294_967_295):
                 raise ValidationError("ipc call result is invalid")
+
+    breadcrumbs = report.get("gpu_breadcrumbs")
+    if breadcrumbs is not None:
+        if kind == "manual":
+            raise ValidationError("manual reports may not have GPU breadcrumbs")
+        if not isinstance(breadcrumbs, list) or len(breadcrumbs) > MAX_GPU_BREADCRUMBS:
+            raise ValidationError("gpu_breadcrumbs is invalid")
+        for item in breadcrumbs:
+            require_keys(
+                item,
+                ("at_s", "kind", "api", "result", "hash", "size_bytes", "budget_bytes", "tick"),
+                "GPU breadcrumb",
+            )
+            if type(item["at_s"]) is not int or item["at_s"] < 0 or item["at_s"] > 86400:
+                raise ValidationError("GPU breadcrumb at_s is invalid")
+            if item["kind"] not in GPU_BREADCRUMB_KINDS:
+                raise ValidationError("GPU breadcrumb kind is invalid")
+            require_string(item["api"], "GPU breadcrumb api",
+                           re.compile(r"^[A-Za-z0-9_.\-]{1,64}$"), 64)
+            require_string(item["result"], "GPU breadcrumb result",
+                           re.compile(r"^[A-Za-z0-9_.\-]{1,64}$"), 64)
+            require_string(item["hash"], "GPU breadcrumb hash", OFFSET_RE, 18)
+            for field, maximum in (("size_bytes", 1 << 50), ("budget_bytes", 1 << 50),
+                                   ("tick", 1 << 62)):
+                value = item[field]
+                if type(value) is not int or value < 0 or value > maximum:
+                    raise ValidationError(f"GPU breadcrumb {field} is invalid")
 
     description = report.get("description")
     attachments = report.get("attachments")
