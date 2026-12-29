@@ -332,6 +332,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             ~Settle() {
                 Tegra::g_nx2_async_reports_completed[slot].fetch_add(1,
                                                                      std::memory_order_release);
+                Tegra::g_nx2_async_reports_pending.fetch_sub(1, std::memory_order_release);
             }
         } const settle{settle_slot};
         std::unique_lock result_lock{cache_mutex};
@@ -396,6 +397,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     Tegra::Nx2SemaphoreWaiters::Get().Note(cpu_addr, payload,
                                            Tegra::Nx2SemaphoreWaiters::Event::Queued);
     Tegra::g_nx2_async_reports_issued[settle_slot].fetch_add(1, std::memory_order_release);
+    Tegra::g_nx2_async_reports_pending.fetch_add(1, std::memory_order_release);
     if (is_fence) {
         impl->rasterizer.SignalFence(std::move(operation));
     } else {

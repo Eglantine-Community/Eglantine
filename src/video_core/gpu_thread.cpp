@@ -27,6 +27,7 @@
 #include "core/frontend/graphics_context.h"
 #include "video_core/control/scheduler.h"
 #include "video_core/dma_pusher.h"
+#include "video_core/front_qmd.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_thread.h"
 #include "video_core/gpu_split.h"
@@ -245,6 +246,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
                 if (pending_wake) [[unlikely]] {
                     Tegra::Nx2PendingWake::verify_resume = false;
                 }
+                if (split.Active()) {
+                    VideoCommon::FrontQmdView::Get().MaybeTakeOver(split);
+                }
                 if (!state.queue.TryPop(next)) {
                     if (det_gated) {
                         det_quiesce();
@@ -296,6 +300,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
                 HoldForGpuLatency(*list, stop_token);
             }
             if (split.Active()) {
+                VideoCommon::FrontQmdView::Get().MaybeTakeOver(split);
                 auto* const rasterizer_ptr = renderer.ReadRasterizer();
                 if (auto* submit_list = std::get_if<SubmitListCommand>(&next.data)) {
                     Profile::Scope scope{Profile::Zone::Push};
@@ -319,7 +324,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
                     }
                 } else if (std::holds_alternative<GPUTickCommand>(next.data)) {
                     split.Defer([gpu = &system.GPU()] { gpu->TickWork(); },
-                                VideoCommon::GpuSplit::Effect::Unknown,
+                                VideoCommon::GpuSplit::Effect::Gpu,
                                 VideoCommon::GpuSplit::FastDrawNeutral);
                 } else if (auto* run = std::get_if<RunCommand>(&next.data)) {
                     if (run->before_later_reads) {
@@ -333,7 +338,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
                 } else if (const auto* flush = std::get_if<FlushRegionCommand>(&next.data)) {
                     split.Defer([rasterizer_ptr, addr = flush->addr, size = flush->size] {
                         rasterizer_ptr->FlushRegion(addr, size);
-                    }, VideoCommon::GpuSplit::Effect::Unknown,
+                    }, VideoCommon::GpuSplit::Effect::Gpu,
                         VideoCommon::GpuSplit::FastDrawNeutral);
                 } else if (const auto* invalidate = std::get_if<InvalidateRegionCommand>(&next.data)) {
                     split.Defer(

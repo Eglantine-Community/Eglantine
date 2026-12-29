@@ -129,6 +129,7 @@ add_library(video_core STATIC
     buffer_cache/raw_coverage.h
     buffer_cache/raw_global_table.h
     gpu_timestamp.h
+    front_qmd.h
     gpu_split.cpp
     gpu_split.h
     gpu_thread.cpp
@@ -173,6 +174,7 @@ add_library(video_core STATIC
     page_filter.h
     pending_cpu_writes.h
     native_qmd.h
+    nx2_drain_check.h
     native_tensor_programs.h
     native_query_trace.h
     nvn_draw_probe.cpp

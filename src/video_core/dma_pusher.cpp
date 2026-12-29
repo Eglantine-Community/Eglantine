@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -22,8 +23,11 @@
 #include "video_core/nx2_profile.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/control/channel_state.h"
+#include "video_core/engines/engine_upload.h"
 #include "video_core/engines/kepler_compute.h"
+#include "video_core/engines/kepler_memory.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/engines/maxwell_dma.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_split.h"
 #include "video_core/guest_memory.h"
@@ -52,6 +56,29 @@ bool DmaPusher::IsMemoryWriter(const Engines::EngineInterface& engine, Engines::
 }
 constexpr u32 ComputeInline = 0x6D;
 
+static_assert(DmaPusher::DmaRegisterCount == Engines::MaxwellDMA::RegisterCount);
+static_assert(DmaPusher::InlineToMemoryRegisterCount == Engines::KeplerMemory::Regs::NUM_REGS);
+
+namespace {
+
+VideoCommon::GpuSplit::Effect EngineWrites(const Engines::EngineInterface& engine,
+                                           Engines::EngineTypes type, u32 method) {
+    using Effect = VideoCommon::GpuSplit::Effect;
+    if (method >= engine.execution_mask.size() || !engine.execution_mask[method]) {
+        return Effect::None;
+    }
+    switch (type) {
+    case Engines::EngineTypes::MaxwellDMA:
+        return Effect::Gpu;
+    case Engines::EngineTypes::KeplerMemory:
+        return Effect::None;
+    default:
+        return Effect::Unknown;
+    }
+}
+
+}
+
 DmaPusher::DmaPusher(Core::System& system_, MemoryManager& memory_manager_, Control::ChannelState& channel_state_)
     : system{system_}
     , memory_manager{memory_manager_}
@@ -79,7 +106,7 @@ void DmaPusher::DispatchCalls() {
                 gpu->FlushCommands();
                 gpu->OnCommandListEnd();
             },
-            VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
+            VideoCommon::GpuSplit::Effect::Gpu, VideoCommon::GpuSplit::FastDrawNeutral);
         split.Publish();
         return;
     }
@@ -179,6 +206,7 @@ bool DmaPusher::Step() {
                             },
                             VideoCommon::GpuSplit::Effect::None,
                             VideoCommon::GpuSplit::FastDrawNeutral);
+                        split.NoteWrites(VideoCommon::GpuSplit::Writes::Noted);
                     }
                 } else {
                     engine_state->current_dirty = memory_manager.IsMemoryDirty(dma_state.dma_get, words * sizeof(u32));
@@ -821,8 +849,9 @@ void DmaPusher::CallMethod(u32 argument) {
             ReportUnboundSubchannel();
             return;
         }
+        const auto engine_type = subchannel_type[dma_state.subchannel];
         if (split.Active() && split.FrontMacros() &&
-            subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+            engine_type == Engines::EngineTypes::Maxwell3D) {
             auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
             if (maxwell3d->GetNativeMacroEngine().native_turing) {
                 maxwell3d->FrontCallMethod(system, split, dma_state.method, argument,
@@ -830,40 +859,30 @@ void DmaPusher::CallMethod(u32 argument) {
                 return;
             }
         }
-        const auto engine_type = subchannel_type[dma_state.subchannel];
+        if (split.Active() && split.FrontMacros() &&
+            engine_type == Engines::EngineTypes::KeplerCompute) {
+            auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
+            if (compute->FrontRunsMacros()) {
+                const GPUVAddr segment = dma_state.dma_get + dma_state.dma_word_offset;
+                compute->FrontCallMethod(system, split, dma_state.method, argument,
+                                         dma_state.is_last_call,
+                                         WantsSegment() ? &segment : nullptr);
+                return;
+            }
+        }
+        ShadowEngineMethod(engine_type, dma_state.method, argument);
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
-        const auto effect = engine_type == Engines::EngineTypes::MaxwellDMA ||
-                                    engine_type == Engines::EngineTypes::Fermi2D
-                                ? VideoCommon::GpuSplit::Effect::Gpu
-                                : VideoCommon::GpuSplit::Effect::Unknown;
         SCOPE_EXIT {
-            if (writer) {
+            if (writer && split.Active()) {
                 split.NoteWriter();
             }
         };
         if (split.Active()) {
             const GPUVAddr segment = dma_state.dma_get + dma_state.dma_word_offset;
             const GPUVAddr* const opt_segment = WantsSegment() ? &segment : nullptr;
-            if (split.FrontMacros()) {
-                const auto type = subchannel_type[dma_state.subchannel];
-                if (type == Engines::EngineTypes::Maxwell3D) {
-                    auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
-                    if (maxwell3d->GetNativeMacroEngine().native_turing) {
-                        maxwell3d->FrontCallMethod(system, split, dma_state.method, argument,
-                                                   dma_state.is_last_call);
-                        return;
-                    }
-                } else if (type == Engines::EngineTypes::KeplerCompute) {
-                    auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
-                    if (compute->FrontRunsMacros()) {
-                        compute->FrontCallMethod(system, split, dma_state.method, argument,
-                                                 dma_state.is_last_call, opt_segment);
-                        return;
-                    }
-                }
-            }
             split.Method(subchannel, dma_state.method, argument, dma_state.is_last_call,
-                         opt_segment, effect);
+                         opt_segment, EngineWrites(*subchannel, engine_type, dma_state.method));
+            NoteEngineWrites(engine_type, dma_state.method);
             return;
         }
         if (!subchannel->execution_mask[dma_state.method]) {
@@ -892,8 +911,9 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             ReportUnboundSubchannel();
             return;
         }
+        const auto engine_type = subchannel_type[dma_state.subchannel];
         if (split.Active() && split.FrontMacros() &&
-            subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+            engine_type == Engines::EngineTypes::Maxwell3D) {
             auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
             if (maxwell3d->GetNativeMacroEngine().native_turing) {
                 maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
@@ -901,46 +921,102 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
                 return;
             }
         }
-        const auto engine_type = subchannel_type[dma_state.subchannel];
+        if (split.Active() && split.FrontMacros() &&
+            engine_type == Engines::EngineTypes::KeplerCompute) {
+            auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
+            if (compute->FrontRunsMacros()) {
+                const GPUVAddr segment = dma_state.dma_get + dma_state.dma_word_offset;
+                compute->FrontCallMultiMethod(system, split, dma_state.method, base_start,
+                                              num_methods, dma_state.method_count,
+                                              WantsSegment() ? &segment : nullptr);
+                return;
+            }
+        }
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
-        const auto effect = engine_type == Engines::EngineTypes::MaxwellDMA ||
-                                    engine_type == Engines::EngineTypes::Fermi2D
-                                ? VideoCommon::GpuSplit::Effect::Gpu
-                                : VideoCommon::GpuSplit::Effect::Unknown;
         SCOPE_EXIT {
-            if (writer) {
+            if (writer && split.Active()) {
                 split.NoteWriter();
             }
         };
         if (split.Active()) {
             const GPUVAddr segment = dma_state.dma_get + dma_state.dma_word_offset;
             const GPUVAddr* const opt_segment = WantsSegment() ? &segment : nullptr;
-            if (split.FrontMacros()) {
-                const auto type = subchannel_type[dma_state.subchannel];
-                if (type == Engines::EngineTypes::Maxwell3D) {
-                    auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
-                    if (maxwell3d->GetNativeMacroEngine().native_turing) {
-                        maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
-                                                        num_methods, dma_state.method_count);
-                        return;
-                    }
-                } else if (type == Engines::EngineTypes::KeplerCompute) {
-                    auto* const compute = static_cast<Engines::KeplerCompute*>(subchannel);
-                    if (compute->FrontRunsMacros()) {
-                        compute->FrontCallMultiMethod(system, split, dma_state.method, base_start,
-                                                      num_methods, dma_state.method_count, opt_segment);
-                        return;
-                    }
+            split.MultiMethod(subchannel, dma_state.method, base_start, num_methods,
+                              dma_state.method_count, opt_segment,
+                              EngineWrites(*subchannel, engine_type, dma_state.method));
+            const bool launches =
+                engine_type == Engines::EngineTypes::MaxwellDMA &&
+                dma_state.method == Engines::MaxwellDMA::LaunchDmaMethod;
+            for (u32 i = 0; i < num_methods; ++i) {
+                ShadowEngineMethod(engine_type, dma_state.method, base_start[i]);
+                if (launches) {
+                    NoteEngineWrites(engine_type, dma_state.method);
                 }
             }
-            split.MultiMethod(subchannel, dma_state.method, base_start, num_methods,
-                              dma_state.method_count, opt_segment, effect);
+            if (!launches && num_methods != 0) {
+                NoteEngineWrites(engine_type, dma_state.method);
+            }
             return;
+        }
+        for (u32 i = 0; i < num_methods; ++i) {
+            ShadowEngineMethod(engine_type, dma_state.method, base_start[i]);
         }
         VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
         subchannel->ConsumeSink(system);
         subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
         subchannel->CallMultiMethod(system, dma_state.method, base_start, num_methods, dma_state.method_count);
+    }
+}
+
+void DmaPusher::ShadowEngineMethod(Engines::EngineTypes type, u32 method, u32 argument) {
+    if (type == Engines::EngineTypes::MaxwellDMA) {
+        if (method < dma_registers.size()) {
+            dma_registers[method] = argument;
+        }
+    } else if (type == Engines::EngineTypes::KeplerMemory) {
+        if (method < inline_to_memory_registers.size()) {
+            inline_to_memory_registers[method] = argument;
+        }
+    }
+}
+
+void DmaPusher::NoteEngineWrites(Engines::EngineTypes type, u32 method) {
+    auto& split = VideoCommon::GpuSplit::Get();
+    if (!split.Active()) {
+        return;
+    }
+    if (type == Engines::EngineTypes::KeplerMemory) {
+        if (method != KEPLERMEMORY_REG_INDEX(data)) {
+            return;
+        }
+        Engines::Upload::Registers upload;
+        std::memcpy(&upload, &inline_to_memory_registers[KEPLERMEMORY_REG_INDEX(upload)],
+                    sizeof(upload));
+        const bool linear = (inline_to_memory_registers[KEPLERMEMORY_REG_INDEX(exec)] & 1) != 0;
+        const auto range = Engines::Upload::UploadedRange(upload, linear);
+        split.NoteWrite(memory_manager, range.address, range.size);
+        return;
+    }
+    using Engines::MaxwellDMA;
+    if (type != Engines::EngineTypes::MaxwellDMA || method != MaxwellDMA::LaunchDmaMethod) {
+        return;
+    }
+    const auto writes = MaxwellDMA::WritesOfLaunch(dma_registers);
+    split.NoteWrite(memory_manager, writes.destination.address, writes.destination.size);
+    if (writes.semaphore.size == 0) {
+        return;
+    }
+    split.NoteSemaphoreRelease(memory_manager, writes.semaphore.address, writes.semaphore.size);
+    const auto device = memory_manager.GpuToCpuAddress(writes.semaphore.address);
+    if (!device) {
+        return;
+    }
+    constexpr auto landing = VideoCommon::GpuSplit::Landing::Fenced;
+    split.NoteSemaphoreWrite(*device, dma_registers[MaxwellDMA::SemaphoreMethod + 2], true, false,
+                             landing);
+    if (writes.semaphore.size > sizeof(u32)) {
+        split.NoteSemaphoreWrite(*device + 4, 0, true, false, landing);
+        split.NoteUnknownWrites(*device + 8, writes.semaphore.size - 8, landing);
     }
 }
 

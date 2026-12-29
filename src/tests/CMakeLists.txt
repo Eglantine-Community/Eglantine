@@ -147,6 +147,7 @@ add_executable(tests
     video_core/nx2_perf.cpp
     video_core/nx2_perf_draw_binds.cpp
     video_core/nx2_perf_texture_writes.cpp
+    video_core/native_qmd.cpp
     video_core/nx2_perf_native_qmd.cpp
     video_core/nx2_perf_query_callback.cpp
     video_core/nx2_perf_switches.cpp

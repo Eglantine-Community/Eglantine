@@ -26,8 +26,10 @@
 #include "common/settings.h"
 #include "shader_recompiler/exception.h"
 #include "core/core.h"
+#include "video_core/front_qmd.h"
 #include "video_core/gpu_split.h"
 #include "video_core/nx2_debug_control.h"
+#include "video_core/nx2_drain_check.h"
 #include "video_core/nx2_diag.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
@@ -366,10 +368,22 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                     qmd_address, fmt::join(descriptor, ","));
             }
         }
+        namespace DrainCheck = VideoCommon::Nx2DrainCheck;
+        const bool checked = DrainCheck::g_enabled && VideoCommon::GpuSplit::OnBackThread();
+        if (checked) {
+            DrainCheck::BeginBackSignal();
+        }
         const auto error = native_qmd.Signal(qmd_address, argument,
             [&](u64 address, NativeQmdScheduler::Descriptor& descriptor) {
                 if (!memory_manager.IsFullyMappedRange(address, sizeof(descriptor))) return false;
+                if (rasterizer != nullptr) {
+                    VideoCommon::GpuSplit::Get().LandAcquiredReleases(
+                        *rasterizer, memory_manager, address, sizeof(descriptor));
+                }
                 memory_manager.ReadBlockUnsafe(address, descriptor.data(), sizeof(descriptor));
+                if (checked) {
+                    DrainCheck::NoteBackRead(address, descriptor);
+                }
                 if (static u32 logged{}; (descriptor[53] & (1U << 23)) && logged < 8) {
                     ++logged;
                     LOG_INFO(HW_GPU, "Native QMD {:#x} releases: {:08x} | {:08x} | {:08x}", address,
@@ -398,11 +412,15 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 if (flags & ((1U << 26) | (1U << 19))) {
                     Tegra::Nx2NoteSemaphoreRelease(address, sizeof(u32));
                 }
+                const auto checked_device =
+                    checked ? memory_manager.GpuToCpuAddress(address) : std::nullopt;
                 if (flags & (1U << 26)) {
+                    const DrainCheck::BackRelease check{checked_device};
                     rasterizer->SignalFence([this, address, payload, flags] {
                         const u32 value = ReduceSemaphore((flags >> 20) & 7, (flags >> 24) & 1,
                                                           memory_manager.Read<u32>(address), payload);
                         memory_manager.Write<u32>(address, value);
+                        VideoCommon::Nx2DrainCheck::BackReleased(value);
                         if (const auto device = memory_manager.GpuToCpuAddress(address)) {
                             Tegra::Nx2SemaphoreWaiters::Get().OnWrite(*device, value);
                         }
@@ -420,13 +438,19 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                         }
                     });
                 } else if (four_words) {
+                    if (checked_device) {
+                        DrainCheck::NoteBackRelease(*checked_device, payload);
+                        DrainCheck::NoteBackRelease(*checked_device + 4, 0);
+                    }
                     rasterizer->Query(address, VideoCommon::QueryType::Payload,
                         VideoCommon::QueryPropertiesFlags::IsAFence | VideoCommon::QueryPropertiesFlags::HasTimeout,
                         payload, 0);
                 } else if (flags & (1U << 19)) {
+                    const DrainCheck::BackRelease check{checked_device};
                     rasterizer->SignalFence([this, address, payload] {
                         const u32 value = (std::max)(memory_manager.Read<u32>(address), payload);
                         memory_manager.Write<u32>(address, value);
+                        VideoCommon::Nx2DrainCheck::BackReleased(value);
                         if (const auto device = memory_manager.GpuToCpuAddress(address)) {
                             Tegra::Nx2SemaphoreWaiters::Get().OnWrite(*device, value);
                         }
@@ -438,6 +462,9 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                     }();
                     if (watch != 0 && (address & ~u64{0xf}) == (watch & ~u64{0xf})) {
                         LOG_INFO(HW_GPU, "Semaphore watch: QMD release {:#x} = {:#x} flags {:#x}", address, payload, flags);
+                    }
+                    if (checked_device) {
+                        DrainCheck::NoteBackRelease(*checked_device, payload);
                     }
                     rasterizer->Query(address, VideoCommon::QueryType::Payload,
                         VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);
@@ -2245,6 +2272,69 @@ Texture::TSCEntry KeplerCompute::GetTSCEntry(u32 tsc_index) const {
     return tsc_entry;
 }
 
+namespace {
+
+VideoCommon::FrontQmdView& GetFrontQmd() {
+    return VideoCommon::FrontQmdView::Get();
+}
+
+struct FrontQmdMemory {
+    const MemoryManager& memory;
+
+    [[nodiscard]] bool IsMapped(GPUVAddr address, u64 size) const {
+        return memory.IsFullyMappedRange(address, size);
+    }
+    void Read(GPUVAddr address, void* data, u64 size) const {
+        memory.ReadBlockUnsafe(address, data, size);
+    }
+    [[nodiscard]] u32 ReadWord(GPUVAddr address) const {
+        return memory.Read<u32>(address);
+    }
+    [[nodiscard]] bool InSyncpointShim(GPUVAddr address, u64 size) const {
+        return memory.OverlapsSyncpointShim(address, size);
+    }
+    [[nodiscard]] std::optional<u64> Device(GPUVAddr address) const {
+        return memory.GpuToCpuAddress(address);
+    }
+    [[nodiscard]] bool GpuWritten(u64 device, u64 size) const {
+        return Tegra::Nx2MayBeGpuWritten(device, size);
+    }
+    [[nodiscard]] u64 WritesTarget(const VideoCommon::GpuSplit& split, GPUVAddr address,
+                                   u64 size) const {
+        return split.MemoryWritesTarget(memory, address, size);
+    }
+    void NoteWrite(VideoCommon::GpuSplit& split, GPUVAddr address, u64 size) const {
+        split.NoteWrite(memory, address, size);
+    }
+    void NoteWriteAt(VideoCommon::GpuSplit& split, GPUVAddr address, u64 size, u64 position) const {
+        split.NoteWriteAt(memory, address, size, position);
+    }
+    [[nodiscard]] u64 OtherWritesTarget(const VideoCommon::GpuSplit& split,
+                                        GPUVAddr address) const {
+        return split.OtherWritesTarget(memory, address);
+    }
+    void NoteSemaphoreRelease(VideoCommon::GpuSplit& split, GPUVAddr address,
+                              u64 size = sizeof(u32)) const {
+        split.NoteSemaphoreRelease(memory, address, size);
+    }
+    [[nodiscard]] const void* Id() const {
+        return &memory;
+    }
+};
+
+[[nodiscard]] bool IsQmdMethod(u32 method) {
+    return method == 0xae || method == 0xaf || method == 0xb0 || method == 0x107;
+}
+
+[[nodiscard]] bool SignalsQmd(u32 method, u32 argument) {
+    if (method == 0xaf) {
+        return (argument & 2) != 0;
+    }
+    return method == 0xb0 && (argument & 15) != 0 && (argument & 15) != 1;
+}
+
+}
+
 struct KeplerCompute::FrontState {
     std::array<u32, 0x1000> registers{};
     std::optional<u32> executing_macro;
@@ -2252,6 +2342,11 @@ struct KeplerCompute::FrontState {
     bool compute_uploaded{};
     u32 bind_pointer{};
     MacroEngine* macro{};
+    std::vector<u32> upload_words;
+    bool upload_kept{};
+    Upload::WrittenRange upload_range;
+    u64 upload_prior{};
+    u64 upload_last{};
 };
 
 KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
@@ -2303,6 +2398,11 @@ KeplerCompute::FrontState& KeplerCompute::Front(VideoCommon::GpuSplit& split) {
         front->bind_pointer = native_bind_pointer;
         front->macro = native_macro;
         front_macros = true;
+        GetFrontQmd().TakeOver(native_qmd);
+        if (VideoCommon::Nx2DrainCheck::g_enabled) {
+            split.DeferFunction([] { VideoCommon::Nx2DrainCheck::BackSignals().clear(); },
+                                VideoCommon::GpuSplit::Effect::None);
+        }
     }
     return *front;
 }
@@ -2334,6 +2434,7 @@ void KeplerCompute::ReleaseFront() {
     native_macro = front->macro;
     front.reset();
     front_macros = false;
+    GetFrontQmd().Lose();
     LOG_INFO(HW_GPU, "GPU thread split stopped: compute macros back on the engine");
 }
 
@@ -2386,7 +2487,8 @@ void KeplerCompute::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit&
                                     const GPUVAddr* segment) {
     auto& fs = Front(split);
     if (method >= fs.registers.size()) {
-        split.Method(this, method, argument, is_last_call, segment);
+        split.Method(this, method, argument, is_last_call, segment, FrontEffect(method));
+        split.NoteWriter();
         return;
     }
     if (method >= 0xe00) {
@@ -2404,52 +2506,198 @@ void KeplerCompute::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit&
         return;
     }
     FrontApply(fs, method, argument);
+    if (IsQmdMethod(method)) {
+        GetFrontQmd().MaybeTakeOver(split, native_qmd);
+    }
+    const VideoCommon::GpuSplit::PublishHold hold{split, IsQmdMethod(method)};
     split.Method(this, method, argument, is_last_call, segment, FrontEffect(method));
-    FrontNoteWrites(split, fs, method);
+    FrontNoteWrites(split, fs, method, argument, is_last_call);
+    FrontQmdCheck(split);
+}
+
+void KeplerCompute::FrontQmdCheck(VideoCommon::GpuSplit& split) {
+    if (!VideoCommon::Nx2DrainCheck::g_enabled) {
+        return;
+    }
+    auto checks = GetFrontQmd().TakeChecks();
+    if (!checks) {
+        return;
+    }
+    split.DeferFunction(
+        [signals = std::move(checks->signals), table = std::move(checks->table)] {
+            VideoCommon::Nx2DrainCheck::Check(signals, table);
+        },
+        VideoCommon::GpuSplit::Effect::None);
 }
 
 VideoCommon::SplitWriteTracker::Effect KeplerCompute::FrontEffect(u32 method) const {
-    using Effect = VideoCommon::SplitWriteTracker::Effect;
-    if (method < native_plain_methods.size() && native_plain_methods[method]) {
-        return Effect::None;
+    if (method < 0xe00) {
+        return VideoCommon::SplitWriteTracker::Effect::None;
     }
+    return VideoCommon::SplitWriteTracker::Effect::Unknown;
+}
+
+void KeplerCompute::FrontNoteWrites(VideoCommon::GpuSplit& split, FrontState& fs, u32 method,
+                                    u32 argument, bool last_call) {
     switch (method) {
-    case 0x45:
-    case 0x46:
-    case 0x47:
-    case 0x48:
-        return Effect::None;
+    case 0x6c3: {
+        const GPUVAddr address =
+            (GPUVAddr{fs.registers[0x6c0] & 0x1ffffff} << 32) | fs.registers[0x6c1];
+        split.NoteSemaphoreRelease(memory_manager, address, 16);
+        FrontNoteReport(split, fs, argument);
+        break;
+    }
+    case 0x107:
+        FrontInlineQmd(split, fs, argument);
+        break;
+    case KEPLER_COMPUTE_REG_INDEX(exec_upload):
+    case KEPLER_COMPUTE_REG_INDEX(data_upload):
+        FrontNoteUpload(split, fs, method, argument, last_call);
+        break;
     case 0xae:
     case 0xaf:
     case 0xb0:
-    case 0x107:
-        return Effect::Gpu;
-    case 0x6c3:
-        return VideoCommon::GpuSplit::AcquireKnownReleaseEnabled() ? Effect::None : Effect::Gpu;
+        if (SignalsQmd(method, argument)) {
+            auto& view = GetFrontQmd();
+            const bool placed = view.Signal(
+                split, FrontQmdMemory{memory_manager}, GPUVAddr{fs.registers[0xad]} << 8, argument,
+                nullptr, [](const NativeQmdScheduler::Descriptor&) { return true; });
+            if (!placed) {
+                split.NoteWriter();
+            }
+        }
+        break;
     default:
-        return Effect::Unknown;
+        break;
     }
 }
 
-void KeplerCompute::FrontNoteWrites(VideoCommon::GpuSplit& split, FrontState& fs, u32 method) {
-    if (method == 0x107) {
-        const GPUVAddr qmd = ((GPUVAddr{fs.registers[0xc6]} << 32) | fs.registers[0xc7]) << 8;
-        split.NoteWrite(memory_manager, qmd, 256, VideoCommon::GpuSplit::WriteKind::Other);
-    } else if (method == 0x6c3) {
-        const GPUVAddr address =
-            (GPUVAddr{fs.registers[0x6c0] & 0x1ffffff} << 32) | fs.registers[0x6c1];
-        const u32 control = fs.registers[0x6c3];
-        if (!VideoCommon::GpuSplit::AcquireKnownReleaseEnabled()) {
-            split.NoteWrite(memory_manager, address, 16, VideoCommon::GpuSplit::WriteKind::Other);
-            return;
+void KeplerCompute::FrontNoteUpload(VideoCommon::GpuSplit& split, FrontState& fs, u32 method,
+                                    u32 argument, bool last_call) {
+    Upload::Registers upload;
+    std::memcpy(&upload, fs.registers.data() + KEPLER_COMPUTE_REG_INDEX(upload), sizeof(upload));
+    const bool linear = (fs.registers[KEPLER_COMPUTE_REG_INDEX(exec_upload)] & 1) != 0;
+    const auto range = Upload::UploadedRange(upload, linear);
+    if (method == KEPLER_COMPUTE_REG_INDEX(exec_upload)) {
+        fs.upload_words.clear();
+        fs.upload_kept = linear && upload.line_count == 1 && range.size != 0 &&
+                         range.size <= VideoCommon::FrontQmdView::MaxUploadBytes;
+        if (fs.upload_kept) {
+            fs.upload_range = range;
+            fs.upload_prior = split.MemoryWritesTarget(memory_manager, range.address, range.size);
+            fs.upload_last = fs.upload_prior;
         }
-        const u32 operation = control & 3;
-        const bool payload = address != 0 && (operation == 0 || operation == 2) &&
-                             (control & (1U << 3)) == 0;
-        split.NoteRelease(memory_manager, address, (control & (1U << 28)) != 0 ? 4 : 16,
-                          fs.registers[0x6c2],
-                          payload && VideoCommon::GpuSplit::PayloadReleaseSynchronous(
-                                         (control & (1U << 28)) != 0));
+        return;
+    }
+    if (fs.upload_kept &&
+        (range.address != fs.upload_range.address || range.size != fs.upload_range.size ||
+         split.MemoryWritesTarget(memory_manager, range.address, range.size) != fs.upload_last)) {
+        fs.upload_kept = false;
+    }
+    split.NoteWrite(memory_manager, range.address, range.size);
+    if (!fs.upload_kept) {
+        return;
+    }
+    fs.upload_last = split.MemoryWritesTarget(memory_manager, range.address, range.size);
+    if (fs.upload_words.size() * sizeof(u32) < range.size) {
+        fs.upload_words.push_back(argument);
+    }
+    if (!last_call || fs.upload_words.size() * sizeof(u32) < range.size) {
+        return;
+    }
+    GetFrontQmd().NoteUpload(
+        &memory_manager, range.address,
+        std::span<const u8>{reinterpret_cast<const u8*>(fs.upload_words.data()),
+                            static_cast<size_t>(range.size)},
+        split.Position(), fs.upload_prior);
+    fs.upload_kept = false;
+}
+
+void KeplerCompute::FrontNoteUploadBatch(VideoCommon::GpuSplit& split, FrontState& fs,
+                                         std::span<const u32> words, bool last_call) {
+    if (words.empty()) {
+        return;
+    }
+    Upload::Registers upload;
+    std::memcpy(&upload, fs.registers.data() + KEPLER_COMPUTE_REG_INDEX(upload), sizeof(upload));
+    const bool linear = (fs.registers[KEPLER_COMPUTE_REG_INDEX(exec_upload)] & 1) != 0;
+    const auto range = Upload::UploadedRange(upload, linear);
+    if (fs.upload_kept &&
+        (range.address != fs.upload_range.address || range.size != fs.upload_range.size ||
+         split.MemoryWritesTarget(memory_manager, range.address, range.size) != fs.upload_last)) {
+        fs.upload_kept = false;
+    }
+    split.NoteWrite(memory_manager, range.address, range.size);
+    if (!fs.upload_kept) {
+        return;
+    }
+    fs.upload_last = split.MemoryWritesTarget(memory_manager, range.address, range.size);
+    const size_t max_words = (static_cast<size_t>(range.size) + sizeof(u32) - 1) / sizeof(u32);
+    if (fs.upload_words.size() < max_words) {
+        const size_t take = (std::min)(words.size(), max_words - fs.upload_words.size());
+        fs.upload_words.insert(fs.upload_words.end(), words.data(), words.data() + take);
+    }
+    if (!last_call || fs.upload_words.size() * sizeof(u32) < range.size) {
+        return;
+    }
+    GetFrontQmd().NoteUpload(
+        &memory_manager, range.address,
+        std::span<const u8>{reinterpret_cast<const u8*>(fs.upload_words.data()),
+                            static_cast<size_t>(range.size)},
+        split.Position(), fs.upload_prior);
+    fs.upload_kept = false;
+}
+
+void KeplerCompute::FrontNoteReport(VideoCommon::GpuSplit& split, const FrontState& fs,
+                                    u32 control) {
+    const u32 operation = control & 3;
+    if (operation != 0 && operation != 2) {
+        return;
+    }
+    const GPUVAddr address =
+        (GPUVAddr{fs.registers[0x6c0] & 0x1ffffff} << 32) | fs.registers[0x6c1];
+    const auto device = memory_manager.GpuToCpuAddress(address);
+    if (!device) {
+        return;
+    }
+    const bool reduction = ((control >> 3) & 1) != 0;
+    const bool one_word = ((control >> 28) & 1) != 0;
+    const auto landing = reduction ? VideoCommon::GpuSplit::FenceLanding()
+                                   : VideoCommon::GpuSplit::ReportLanding(one_word);
+    split.NoteReport(reduction || one_word);
+    split.NoteSemaphoreWrite(*device, fs.registers[0x6c2], !reduction, false, landing);
+    if (!reduction && !one_word) {
+        split.NoteSemaphoreWrite(*device + 4, 0, true, false, landing);
+        split.NoteUnknownWrites(*device + 8, 8, landing);
+    }
+}
+
+void KeplerCompute::FrontInlineQmd(VideoCommon::GpuSplit& split, const FrontState& fs,
+                                   u32 last_word) {
+    const GPUVAddr address = ((GPUVAddr{fs.registers[0xc6]} << 32) | fs.registers[0xc7]) << 8;
+    if (!memory_manager.IsFullyMappedRange(address, 256)) {
+        if (!split.Ran(split.LastMappingChange())) {
+            GetFrontQmd().Lose();
+            split.NoteUnplacedWrite();
+            split.NoteWriter();
+        }
+        return;
+    }
+    split.NoteWrite(memory_manager, address, 256);
+    NativeQmdScheduler::Descriptor qmd;
+    std::memcpy(qmd.data(), fs.registers.data() + 0xc8, sizeof(qmd));
+    qmd[63] = last_word;
+    if (const auto device = memory_manager.GpuToCpuAddress(address)) {
+        GetFrontQmd().NoteInlineWrite(split, *device, qmd);
+    }
+    if ((fs.registers[0xa7] & (1U << 24)) != 0 || (fs.registers[0xcc] & (1U << 12)) == 0) {
+        auto& view = GetFrontQmd();
+        const bool placed = view.Signal(
+            split, FrontQmdMemory{memory_manager}, address, 3, &qmd,
+            [](const NativeQmdScheduler::Descriptor&) { return true; });
+        if (!placed) {
+            split.NoteWriter();
+        }
     }
 }
 
@@ -2472,23 +2720,29 @@ void KeplerCompute::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuS
         return;
     }
     if (method >= fs.registers.size() || amount == 0) {
-        split.MultiMethod(this, method, base_start, amount, methods_pending, segment);
+        split.MultiMethod(this, method, base_start, amount, methods_pending, segment,
+                          FrontEffect(method));
+        split.NoteWriter();
         return;
     }
     for (u32 i = 0; i < amount; ++i) {
         FrontApply(fs, method, base_start[i]);
     }
+    if (IsQmdMethod(method)) {
+        GetFrontQmd().MaybeTakeOver(split, native_qmd);
+    }
+    const VideoCommon::GpuSplit::PublishHold hold{split, IsQmdMethod(method)};
     split.MultiMethod(this, method, base_start, amount, methods_pending, segment,
                       FrontEffect(method));
-    FrontNoteWrites(split, fs, method);
-    if (method == 0x6c3 && amount > 1 &&
-        VideoCommon::GpuSplit::AcquireKnownReleaseEnabled()) {
-        const GPUVAddr address =
-            (GPUVAddr{fs.registers[0x6c0] & 0x1ffffff} << 32) | fs.registers[0x6c1];
-        if (const auto device = memory_manager.GpuToCpuAddress(address)) {
-            split.NoteAsyncWrite(*device, 16);
+    if (method == KEPLER_COMPUTE_REG_INDEX(data_upload)) {
+        FrontNoteUploadBatch(split, fs, std::span<const u32>{base_start, amount},
+                             methods_pending <= amount);
+    } else {
+        for (u32 i = 0; i < amount; ++i) {
+            FrontNoteWrites(split, fs, method, base_start[i], methods_pending - i <= 1);
         }
     }
+    FrontQmdCheck(split);
 }
 
 void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
@@ -2514,6 +2768,7 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
         const u32 count = static_cast<u32>(upload_batch.size());
         split.MultiMethod(this, data_upload, upload_batch.data(), count, count, nullptr,
                           FrontEffect(data_upload));
+        FrontNoteUploadBatch(split, fs, upload_batch, true);
         upload_batch.clear();
     };
     const auto emit = [&](u32 address, u32 value) {
@@ -2527,8 +2782,13 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
             return true;
         }
         flush_upload_batch();
+        if (IsQmdMethod(address)) {
+            GetFrontQmd().MaybeTakeOver(split, native_qmd);
+        }
+        const VideoCommon::GpuSplit::PublishHold hold{split, IsQmdMethod(address)};
         split.MacroWrite(this, address, value, FrontEffect(address));
-        FrontNoteWrites(split, fs, address);
+        FrontNoteWrites(split, fs, address, value, true);
+        FrontQmdCheck(split);
         return true;
     };
     if (!macro.native_jit) {

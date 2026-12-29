@@ -230,6 +230,7 @@ inline void Nx2ClearGpuWrittenPages() {
 inline constexpr u64 Nx2AsyncReportSlots = u64{1} << 16;
 inline std::array<std::atomic<u32>, Nx2AsyncReportSlots> g_nx2_async_reports_issued{};
 inline std::array<std::atomic<u32>, Nx2AsyncReportSlots> g_nx2_async_reports_completed{};
+inline std::atomic<u64> g_nx2_async_reports_pending{};
 
 inline void Nx2ClearAsyncReports() {
     for (auto& count : g_nx2_async_reports_issued) {
@@ -238,6 +239,7 @@ inline void Nx2ClearAsyncReports() {
     for (auto& count : g_nx2_async_reports_completed) {
         count.store(0, std::memory_order_relaxed);
     }
+    g_nx2_async_reports_pending.store(0, std::memory_order_relaxed);
 }
 
 [[nodiscard]] inline u64 Nx2AsyncReportSlot(u64 device_address) {

@@ -82,6 +82,41 @@ enum class AcquireUnsettled : u32 {
     Count,
 };
 
+enum class QmdLoss : u32 {
+    Mappings,
+    Unreadable,
+    WrittenAfter,
+    ReleasedInto,
+    TooMany,
+    Count,
+};
+
+enum class QmdBase : u32 {
+    ExactNote,
+    ExactMemory,
+    LowerBound,
+    Unknown,
+    Diverted,
+    Count,
+};
+
+struct AcquireStats {
+    std::atomic<u64> qmd_valued{};
+    std::atomic<u64> qmd_waits{};
+    std::atomic<u64> qmd_late{};
+    std::atomic<u64> qmd_unvalued{};
+    std::atomic<u64> qmd_takeovers{};
+    std::atomic<u64> qmd_inline_reads{};
+    std::atomic<u64> qmd_patched_reads{};
+    std::array<std::atomic<u64>, static_cast<size_t>(QmdLoss::Count)> qmd_losses{};
+    std::array<std::atomic<u64>, static_cast<size_t>(QmdBase::Count)> qmd_reduction_bases{};
+};
+inline AcquireStats g_acquire_stats;
+
+inline void Count(std::atomic<u64>& counter, u64 amount = 1) {
+    counter.fetch_add(amount, std::memory_order_relaxed);
+}
+
 class GpuSplit {
 public:
     static GpuSplit& Get() {
@@ -166,6 +201,8 @@ public:
 
     using Effect = SplitWriteTracker::Effect;
     using WriteKind = SplitWriteTracker::WriteKind;
+    enum class Writes : u8 { Anywhere, Unplaced, Caches, Noted };
+    enum class Landing : u8 { AtRun, Fenced };
     static constexpr u64 FastDrawNeutral = u64{1} << 63;
     static bool WritePipeEnabled();
     void StateMethodRun(Tegra::Engines::EngineInterface* engine, u32 method, const u32* arguments,
@@ -241,9 +278,10 @@ public:
             ring[position & RingMask] += RepeatOne;
             instance_pair_end = pair ? write_position : ~u64{0};
             writes.Entry(effect, write_position);
+            NoteEntryEffect(effect, write_position);
             if (eager_publish && ++eager_repeats >= EagerWords) {
                 eager_repeats = 0;
-                if (back_idle.load(std::memory_order_relaxed)) {
+                if (!publish_held && back_idle.load(std::memory_order_relaxed)) {
                     Publish();
                 }
             }
@@ -285,7 +323,14 @@ public:
         std::memcpy(entry + 2, &func, sizeof(Func));
         Commit(2 + payload, effect);
     }
-    void DeferFunction(std::function<void()>&& func);
+
+    template <typename Func>
+    void Defer(const Func& func, u64 flags, Writes writes_kind) {
+        Defer(func, Effect::None, flags);
+        NoteWrites(writes_kind);
+    }
+    void DeferFunction(std::function<void()>&& func, Effect effect = Effect::Unknown,
+                       u64 flags = FastDrawNeutral);
 
     template <typename Func>
     void Run(const Func& func, DrainSite site = DrainSite::Other, u64 flags = 0) {
@@ -301,6 +346,35 @@ public:
     static void CheckOwner(const char* where);
 
     void Publish();
+    class PublishHold {
+    public:
+        PublishHold(GpuSplit& split_, bool hold) : split{split_}, was_held{split_.publish_held} {
+            if (hold) {
+                split.publish_held = true;
+            }
+        }
+        ~PublishHold() {
+            if (split.publish_held != was_held) {
+                split.publish_held = was_held;
+                split.PublishIfDue();
+            }
+        }
+        PublishHold(const PublishHold&) = delete;
+        PublishHold& operator=(const PublishHold&) = delete;
+
+    private:
+        GpuSplit& split;
+        bool was_held;
+    };
+    [[nodiscard]] u64 Position() {
+        return write_position;
+    }
+    [[nodiscard]] u64 Position() const {
+        return write_position;
+    }
+    [[nodiscard]] bool Ran(u64 position) const {
+        return consumed.load(std::memory_order_acquire) >= position;
+    }
     void Drain(DrainSite site = DrainSite::Other);
     void WaitForPending(DrainSite site = DrainSite::Other);
 
@@ -320,14 +394,48 @@ public:
     bool WaitForSync();
     bool NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
                    WriteKind kind = WriteKind::Other);
+    bool NoteSemaphoreRelease(const Tegra::MemoryManager& memory, GPUVAddr address,
+                              u64 size = sizeof(u32));
+    void NoteWriteAt(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
+                     u64 position);
     void NoteRelease(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size, u32 value,
                      bool synchronous, bool mirror = false);
-    void NoteSemaphoreWrite(u64 device_address, u32 payload, bool known, bool fenced = false);
+    void NoteCacheWrite();
+    void NoteUnplacedWrite();
+    void NoteAnyWrite();
+    void NoteShimWrite() {
+        last_shim_write = write_position;
+    }
+    void NoteWrites(Writes writes_kind) {
+        if (writes_kind == Writes::Anywhere) {
+            NoteAnyWrite();
+        } else if (writes_kind == Writes::Unplaced) {
+            NoteUnplacedWrite();
+        } else if (writes_kind == Writes::Caches) {
+            NoteCacheWrite();
+        }
+    }
+    [[nodiscard]] u64 LastUnplacedWrite() const {
+        return (std::min)(last_unplaced_write, write_position);
+    }
+    [[nodiscard]] u64 LastMappingChange() const {
+        return (std::min)(last_mapping_change, write_position);
+    }
+    [[nodiscard]] u64 MemoryWritesTarget(const Tegra::MemoryManager& memory, GPUVAddr address,
+                                         u64 size) const;
+    [[nodiscard]] u64 OtherWritesTarget(const Tegra::MemoryManager& memory,
+                                        GPUVAddr address) const;
+    bool WaitForWrites(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
+    static Landing ReportLanding(bool fence_flagged);
+    static Landing FenceLanding();
+    void NoteSemaphoreWrite(u64 device_address, u32 payload, bool known, bool at_least = false,
+                            Landing landing = Landing::AtRun);
     void NoteMirrorSemaphoreWrite(u64 device_address, u32 payload, bool known,
                                   bool fenced = false);
     struct QueuedSemaphoreWrite {
         u32 payload;
         bool known;
+        bool at_least;
         u64 position;
         bool fenced;
     };
@@ -335,8 +443,23 @@ public:
         u64 device_address) const;
     [[nodiscard]] std::optional<QueuedSemaphoreWrite> QueuedMirrorSemaphoreWriteAt(
         u64 device_address) const;
-    void NoteSyncpointIncrement(u32 id);
+    void NoteSyncpointIncrement(u32 id, Landing landing = Landing::AtRun);
     [[nodiscard]] bool SyncpointIncrementLanded(u32 id) const;
+    void NoteUnknownWrites(u64 device_address, u64 size, Landing landing = Landing::AtRun) {
+        for (u64 word = 0; word < size; word += sizeof(u32)) {
+            NoteSemaphoreWrite(device_address + word, 0, false, false, landing);
+        }
+    }
+    void NoteUnnotedReleases() {
+        unnoted_releases_position = write_position;
+    }
+    [[nodiscard]] bool UnnotedReleasesLanded() const;
+    void NoteReport(bool fence_flagged) {
+        report_without_fence = !fence_flagged;
+    }
+    [[nodiscard]] bool TakeReportWithoutFence() {
+        return std::exchange(report_without_fence, false);
+    }
     struct SettledWord {
         u32 value;
         std::optional<u64> release;
@@ -454,6 +577,22 @@ private:
     void Commit(size_t words, Effect effect) {
         write_position += words;
         writes.Entry(effect, write_position);
+        NoteEntryEffect(effect, write_position);
+        PublishIfDue();
+    }
+    void NoteEntryEffect(Effect effect, u64 position) {
+        if (effect == Effect::Unknown) {
+            last_unplaced_write = (std::max)(last_unplaced_write, position);
+            last_mapping_change = (std::max)(last_mapping_change, position);
+            last_any_write = (std::max)(last_any_write, position);
+        } else if (effect == Effect::Gpu || effect == Effect::Draw) {
+            last_any_write = (std::max)(last_any_write, position);
+        }
+    }
+    void PublishIfDue() {
+        if (publish_held) {
+            return;
+        }
         const u64 pending = write_position - published_local;
         if (pending >= publish_every ||
             (eager_publish && pending >= EagerWords &&
@@ -512,6 +651,7 @@ private:
         u64 position;
         u32 payload;
         bool known;
+        bool at_least;
         bool fenced;
     };
     static constexpr size_t NumTrackedSyncpoints = 192;
@@ -522,13 +662,20 @@ private:
     std::array<u64, NumTrackedSyncpoints> syncpoint_writes{};
     void NoteSemaphoreWriteTo(std::unordered_map<u64, SemaphoreWrite>& writes_map,
                               size_t& writes_limit, u64 device_address, u32 payload, bool known,
-                              bool fenced);
+                              bool at_least, Landing landing);
 
     alignas(128) u64 write_position{};
     u32 eager_repeats{};
     u64 last_writer_position{};
     u64 last_sync_position{};
     u64 last_function_position{};
+    u64 last_unplaced_write{};
+    u64 last_mapping_change{};
+    u64 last_any_write{};
+    u64 last_shim_write{};
+    u64 unnoted_releases_position{};
+    bool report_without_fence{};
+    bool publish_held{};
     std::atomic<u64> acquired_release{};
     std::atomic<u64> acquired_landed{};
     SplitWriteTracker writes;

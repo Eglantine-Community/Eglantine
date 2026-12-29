@@ -30,6 +30,7 @@
 #include "video_core/gpu.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/host1x/syncpoint_manager.h"
+#include "video_core/nx2.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/rasterizer_interface.h"
@@ -75,9 +76,17 @@ public:
         SignalFence(std::move(do_nothing));
     }
 
+    static std::function<void()> TrackFencedOperation(std::function<void()>&& func) {
+        Tegra::g_nx2_async_reports_pending.fetch_add(1, std::memory_order_release);
+        return [operation = std::move(func)]() mutable {
+            operation();
+            Tegra::g_nx2_async_reports_pending.fetch_sub(1, std::memory_order_release);
+        };
+    }
+
     void SyncOperation(std::function<void()>&& func) {
         std::scoped_lock lock{uncommitted_guard};
-        uncommitted_operations.emplace_back(std::move(func));
+        uncommitted_operations.emplace_back(TrackFencedOperation(std::move(func)));
     }
 
     void SignalFence(std::function<void()>&& func, bool force_completion = false) {
@@ -103,7 +112,7 @@ public:
         {
             std::scoped_lock lock{uncommitted_guard};
             if (delay_fence) {
-                uncommitted_operations.emplace_back(std::move(func));
+                uncommitted_operations.emplace_back(TrackFencedOperation(std::move(func)));
             }
             pending_operations.emplace_back(std::move(uncommitted_operations));
             uncommitted_operations.clear();

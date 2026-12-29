@@ -950,3 +950,60 @@ TEST_CASE("GpuSplit settles queued semaphore, mirror and syncpoint state",
     f.memory.SetNativeSyncpointShim(0);
     Tegra::Nx2ClearAsyncReports();
 }
+
+TEST_CASE("Split tracks placed memory writes and semaphore lower bounds",
+          "[video_core][maxwell_fast_method][gpu_split_dependencies]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    using VideoCommon::GpuSplit;
+    Fixture f;
+    f.system.Initialize();
+    Kernel::KProcess process{f.system.Kernel()};
+    SCOPE_EXIT {
+        f.system.Kernel().UnregisterKernelObject(&process);
+    };
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    constexpr GPUVAddr gpu_address = 0x100000;
+    constexpr DAddr device_address = 0x10000;
+    auto* backing = f.physical.GetPointerFromRaw<u8>(0x10000);
+    table.entries.GetAndFault(0x4000 >> 12)
+        .Store(false, Common::PageType::Memory, 1,
+               reinterpret_cast<uintptr_t>(backing) - 0x4000);
+    process.GetMemory().SetCurrentPageTable(process);
+    const auto asid = f.device_memory.RegisterProcess(&process.GetMemory());
+    f.device_memory.BindInterface(&f.rasterizer);
+    SCOPE_EXIT {
+        f.device_memory.Unmap(device_address, 0x1000);
+        f.device_memory.UnregisterProcess(asid);
+    };
+    f.device_memory.Map(device_address, 0x4000, 0x1000, asid);
+    f.memory.BindRasterizer(&f.rasterizer);
+    f.memory.Map(gpu_address, device_address, 0x1000, Tegra::PTEKind::PITCH, false);
+    constexpr GPUVAddr word = gpu_address + 0x40;
+    constexpr GPUVAddr other = gpu_address + 0x140;
+    Tegra::Nx2ClearAsyncReports();
+    GpuSplit split;
+    Access::Initialize(split, f.system);
+    split.Defer([] {}, GpuSplit::Effect::None, GpuSplit::FastDrawNeutral);
+    split.NoteWrite(f.memory, word, 4);
+    const u64 noted = Access::End(split);
+    split.NoteCacheWrite();
+    CHECK(split.MemoryWritesTarget(f.memory, word, 4) == noted);
+    CHECK(split.MemoryWritesTarget(f.memory, other, 4) == 0);
+    CHECK(split.LastUnplacedWrite() == 0);
+    split.Defer([] {}, GpuSplit::Effect::None, GpuSplit::FastDrawNeutral);
+    split.NoteWrite(f.memory, word, 4);
+    const u64 rewritten = Access::End(split);
+    split.NoteWriteAt(f.memory, word, 4, noted);
+    CHECK(split.MemoryWritesTarget(f.memory, word, 4) == rewritten);
+    split.NoteUnplacedWrite();
+    CHECK(split.LastUnplacedWrite() == Access::End(split));
+    CHECK(split.MemoryWritesTarget(f.memory, other, 4) == Access::End(split));
+    split.NoteSemaphoreWrite(device_address + 0x40, 5, true, true);
+    const auto queued = split.QueuedSemaphoreWriteAt(device_address + 0x40);
+    REQUIRE(queued.has_value());
+    CHECK(queued->known);
+    CHECK(queued->at_least);
+    CHECK(queued->payload == 5);
+    Tegra::Nx2ClearAsyncReports();
+}

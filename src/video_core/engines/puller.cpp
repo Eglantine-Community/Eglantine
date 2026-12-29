@@ -121,14 +121,6 @@ void OnBackRelease(DmaPusher& dma_pusher, GPUVAddr address, u32 payload, bool is
     }
 }
 
-bool ReleasesLandAtOnce() {
-    const bool delay_fence =
-        Settings::IsGPUFenceBehaviorDefault()
-            ? Settings::IsGPULevelHigh()
-            : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
-    return !delay_fence && !Settings::IsGPULevelHigh();
-}
-
 enum class AcquireCheck {
     Met,
     MetByQueued,
@@ -228,10 +220,12 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
     }
     const u64 slot = *device & ~u64{0xf};
     const auto queued_now = split.QueuedSemaphoreWriteAt(*device);
-    if (queued_now && queued_now->known && acquire.Matches(queued_now->payload)) {
+    if (queued_now && queued_now->known && acquire.Matches(queued_now->payload) &&
+        (!queued_now->at_least || acquire.WaitsToReach())) {
         if (queued_now->fenced &&
             (split.HasAsyncWrite(slot, 0x10) > consumed ||
-             !Tegra::Nx2AsyncReportsSettled(slot, 0x10))) {
+             !Tegra::Nx2AsyncReportsSettled(slot, 0x10) ||
+             Tegra::g_nx2_async_reports_pending.load(std::memory_order_acquire) != 0)) {
             split.NoteAcquiredRelease();
         }
         release = queued_now->position;
@@ -273,11 +267,18 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
         return AcquireCheck::Drain;
     }
     if (const auto queued = split.QueuedSemaphoreWriteAt(*device)) {
-        if (queued->known && acquire.Matches(queued->payload)) {
+        if (queued->known && acquire.Matches(queued->payload) &&
+            (!queued->at_least || acquire.WaitsToReach())) {
+            if (queued->fenced &&
+                (split.HasAsyncWrite(slot, 0x10) > consumed ||
+                 !Tegra::Nx2AsyncReportsSettled(slot, 0x10) ||
+                 Tegra::g_nx2_async_reports_pending.load(std::memory_order_acquire) != 0)) {
+                split.NoteAcquiredRelease();
+            }
             release = queued->position;
             return AcquireCheck::MetByQueued;
         }
-        if (!queued->known) {
+        if (!queued->known || queued->at_least) {
             return AcquireCheck::Drain;
         }
         return AcquireCheck::NotMet;
@@ -493,7 +494,7 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
     switch (regs.fence_action.op) {
     case Puller::FenceOperation::Acquire:
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->ReleaseFences(); },
-               VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
+               VideoCommon::GpuSplit::Effect::Gpu, VideoCommon::GpuSplit::FastDrawNeutral);
         VideoCommon::GpuSplit::Get().NoteSync();
         break;
     case Puller::FenceOperation::Increment: {
@@ -503,7 +504,7 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
                 VideoCommon::GpuSplit::Get().LandAcquiredReleases(*rasterizer);
                 rasterizer->SignalSyncPoint(id);
             },
-            VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
+            VideoCommon::GpuSplit::Effect::Gpu, VideoCommon::GpuSplit::FastDrawNeutral);
         if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
             split.NoteSyncpointIncrement(syncpoint_id);
         }
@@ -744,14 +745,14 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
         break;
     case BufferMethods::RefCnt:
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->SignalReference(); },
-               VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
+               VideoCommon::GpuSplit::Effect::Gpu, VideoCommon::GpuSplit::FastDrawNeutral);
         break;
     case BufferMethods::SyncpointOperation:
         ProcessFenceActionMethod(dma_pusher);
         break;
     case BufferMethods::WaitForIdle:
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->WaitForIdle(); },
-               VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
+               VideoCommon::GpuSplit::Effect::Gpu, VideoCommon::GpuSplit::FastDrawNeutral);
         VideoCommon::GpuSplit::Get().NoteSync();
         break;
     case BufferMethods::SemaphoreOperation: {
@@ -768,7 +769,7 @@ void Puller::CallPullerMethod(DmaPusher& dma_pusher, const MethodCall& method_ca
     }
     case BufferMethods::MemOpB: {
         OnBack([rasterizer = dma_pusher.rasterizer] { rasterizer->InvalidateGPUCache(); },
-               VideoCommon::GpuSplit::Effect::None);
+               VideoCommon::GpuSplit::Effect::Gpu);
         break;
     }
     case BufferMethods::MemOpC:

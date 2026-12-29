@@ -1829,6 +1829,8 @@ VideoCommon::GpuSplit::Effect FrontMethodEffect(u32 method) {
     case MAXWELL3D_REG_INDEX(render_enable.mode):
     case MAXWELL3D_REG_INDEX(clear_report_value):
     case MAXWELL3D_REG_INDEX(sync_info):
+    case MAXWELL3D_REG_INDEX(launch_dma):
+    case MAXWELL3D_REG_INDEX(inline_data):
     case MAXWELL3D_REG_INDEX(fragment_barrier):
     case MAXWELL3D_REG_INDEX(invalidate_texture_data_cache):
     case MAXWELL3D_REG_INDEX(tiled_cache_barrier):
@@ -1871,7 +1873,7 @@ void NoteLateReport(VideoCommon::GpuSplit& split, const MemoryManager& memory,
 }
 
 void NoteFrontReport(VideoCommon::GpuSplit& split, const MemoryManager& memory,
-                     std::span<const u32> regs, bool single = true) {
+                     std::span<const u32> regs) {
     if (!VideoCommon::GpuSplit::AcquireKnownReleaseEnabled()) {
         split.NoteWrite(memory, ReportAddress(regs), ReportBytes, VideoCommon::GpuSplit::WriteKind::Other);
         NoteLateReport(split, memory, regs);
@@ -1880,13 +1882,51 @@ void NoteFrontReport(VideoCommon::GpuSplit& split, const MemoryManager& memory,
     using Report = Maxwell3D::Regs::ReportSemaphore;
     decltype(Report::query) query{};
     query.raw = regs[MAXWELL3D_REG_INDEX(report_semaphore.query)];
-    const bool payload = query.report == Report::Report::Payload &&
-                         (query.operation == Report::Operation::Release ||
-                          query.operation == Report::Operation::ReportOnly);
-    const bool is_fence = query.operation == Report::Operation::Release && query.short_query != 0;
-    split.NoteRelease(memory, ReportAddress(regs), query.short_query != 0 ? 4 : ReportBytes,
-                      regs[MAXWELL3D_REG_INDEX(report_semaphore.payload)],
-                      single && payload && VideoCommon::GpuSplit::PayloadReleaseSynchronous(is_fence));
+    const auto operation = query.operation.Value();
+    if (operation != Report::Operation::Release &&
+        operation != Report::Operation::ReportOnly) {
+        return;
+    }
+    const auto device = memory.GpuToCpuAddress(ReportAddress(regs));
+    if (!device) {
+        return;
+    }
+    const bool payload = query.report == Report::Report::Payload;
+    const bool fence_flagged =
+        operation == Report::Operation::Release && query.short_query != 0;
+    const auto landing = payload ? VideoCommon::GpuSplit::ReportLanding(fence_flagged)
+                                 : VideoCommon::GpuSplit::Landing::Fenced;
+    split.NoteSemaphoreRelease(memory, ReportAddress(regs), ReportBytes);
+    split.NoteReport(fence_flagged);
+    split.NoteSemaphoreWrite(*device, regs[MAXWELL3D_REG_INDEX(report_semaphore.payload)], payload,
+                             false, landing);
+    if (query.short_query == 0) {
+        split.NoteSemaphoreWrite(*device + 4, 0, payload, false, landing);
+        split.NoteUnknownWrites(*device + 8, 8, landing);
+    }
+}
+
+void NoteFrontExtraWrites(VideoCommon::GpuSplit& split, const MemoryManager& memory,
+                          std::span<const u32> regs, u32 method) {
+    if (method == MAXWELL3D_REG_INDEX(inline_data)) {
+        const auto launch = std::bit_cast<Maxwell3D::Regs::LaunchDMA>(
+            regs[MAXWELL3D_REG_INDEX(launch_dma)]);
+        Upload::Registers upload;
+        std::memcpy(&upload, regs.data() + MAXWELL3D_REG_INDEX(upload), sizeof(upload));
+        const auto range = Upload::UploadedRange(
+            upload, launch.memory_layout == Maxwell3D::Regs::LaunchDMA::Layout::Pitch);
+        split.NoteWrite(memory, range.address, range.size);
+    } else if (method == MAXWELL3D_REG_INDEX(render_enable.mode)) {
+        const auto mode = static_cast<Maxwell3D::Regs::RenderEnable::Mode>(
+            regs[MAXWELL3D_REG_INDEX(render_enable.mode)]);
+        if (mode == Maxwell3D::Regs::RenderEnable::Mode::Conditional ||
+            mode == Maxwell3D::Regs::RenderEnable::Mode::IfEqual ||
+            mode == Maxwell3D::Regs::RenderEnable::Mode::IfNotEqual) {
+            split.NoteCacheWrite();
+        }
+    } else if (method == MAXWELL3D_REG_INDEX(sync_info)) {
+        split.NoteShimWrite();
+    }
 }
 
 bool FrontSkipSame() {
@@ -2328,6 +2368,8 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         split.NoteConstBufferWrite(memory_manager, *cb_write, &value, 1, (std::min)(cb_room, 1U));
     } else if (method == MAXWELL3D_REG_INDEX(report_semaphore.query)) {
         NoteFrontReport(split, memory_manager, fs.regs);
+    } else {
+        NoteFrontExtraWrites(split, memory_manager, fs.regs, method);
     }
 }
 
@@ -2461,7 +2503,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         cb_room = ConstBufferRoomWords(fs.regs);
         fs.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] += amount * sizeof(u32);
     } else if (method == MAXWELL3D_REG_INDEX(inline_data)) {
-        effect = Effect::Unknown;
+        effect = Effect::None;
     } else if ((method == MAXWELL3D_REG_INDEX(draw_inline_index) ||
                 method == MAXWELL3D_REG_INDEX(inline_index_2x16.even) ||
                 method == MAXWELL3D_REG_INDEX(inline_index_4x8.index0)) &&
@@ -2541,7 +2583,9 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         split.NoteConstBufferWrite(memory_manager, *cb_write, base_start, amount,
                                    (std::min)(cb_room, amount));
     } else if (method == MAXWELL3D_REG_INDEX(report_semaphore.query) && amount != 0) {
-        NoteFrontReport(split, memory_manager, fs.regs, amount == 1);
+        NoteFrontReport(split, memory_manager, fs.regs);
+    } else {
+        NoteFrontExtraWrites(split, memory_manager, fs.regs, method);
     }
 }
 
