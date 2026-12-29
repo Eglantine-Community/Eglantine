@@ -4984,7 +4984,8 @@ struct VertexMirrorRig {
     VertexMirrorRig(HeadlessVulkan& vulkan, bool vtx_mirror, bool ubo_mirror, u32 vtxcov = 0,
                     std::optional<u64> storage_vram_max_bytes = std::nullopt,
                     u32 vertex_pool_flags = static_cast<u32>(POOL_CPU_CACHED),
-                    bool early_submit = true, bool vtxcov_diag = true)
+                    bool early_submit = true, bool vtxcov_diag = true,
+                    bool split_vertex_pool = false)
         : context(*vulkan.device, vulkan.submit_mutex, nullptr,
                   {.early_submit = early_submit,
                    .pool_mirror = 1,
@@ -4997,10 +4998,14 @@ struct VertexMirrorRig {
         std::memset(report, 0xCD, 64_KiB);
         vertex = memory.Add(VERTEX_POOL_VA, 64_KiB);
         std::memset(vertex, 0, 64_KiB);
+        if (split_vertex_pool) {
+            std::memset(memory.Add(VERTEX_POOL_VA + 64_KiB, 64_KiB), 0, 64_KiB);
+        }
         context.SetGuestMemory(&memory);
         context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                             .flags = POOL_CPU_CACHED});
-        context.CreatePool({.serial = 2, .guest_address = VERTEX_POOL_VA, .size = 64_KiB,
+        context.CreatePool({.serial = 2, .guest_address = VERTEX_POOL_VA,
+                            .size = split_vertex_pool ? 128_KiB : 64_KiB,
                             .flags = vertex_pool_flags});
         const std::array<Inst, 6> attribute{{AldAttribute(0, 0x80), AddImm(1, 255, 0),
                                               AddImm(2, 255, 0), AddImm(3, 255, F32_ONE),
@@ -5605,6 +5610,183 @@ TEST_CASE("NVN vertex mirror: draws that read the mirror directly see every kind
         REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 2);
     }
     CHECK(rig.context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("NVN split vertex mirror: vertices of a pool in several host runs come from its buffer",
+          "[nvn][compute][mirror][split-vertex]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    namespace D = Common::DiagRequest;
+    struct SwitchGuard {
+        bool initial = D::TrySwitchEnabled("TRY_RO_MIRROR_EXACT");
+        ~SwitchGuard() {
+            static_cast<void>(D::SetTrySwitch("TRY_RO_MIRROR_EXACT", initial));
+        }
+    } guard;
+    const bool lazy_raw = GENERATE(false, true);
+    const bool written_through = GENERATE(true, false);
+    INFO("lazy raw stores " << lazy_raw << ", written through " << written_through);
+    REQUIRE(D::SetTrySwitch("TRY_RO_MIRROR_EXACT", written_through));
+    constexpr u64 EDGE = VERTEX_POOL_VA + 64_KiB - 256;
+    VertexMirrorRig rig(*vulkan, true, false, 0, std::nullopt, static_cast<u32>(POOL_CPU_CACHED),
+                        false, true, true);
+    if (lazy_raw) {
+        rig.context.SetTitleId(Settings::MarioKartWorldProgramId);
+    }
+    rig.context.CreateProgram(
+        MakeProgram(PROGRAM, FillProgramBase(0x20, 0), {.uniform = 1, .storage = 1}));
+    const auto stats = [&] { return rig.context.Stats(); };
+    const auto set_all = [&](u32 bits) {
+        for (u32 i = 0; i < 3; ++i) {
+            rig.CpuSetVertex(i * 4, bits);
+        }
+    };
+    const auto binds = [](std::vector<u64>& list) { VertexMirrorRig::BindVertices(list); };
+    const auto clear = [](std::vector<u64>& list, u32 bits) {
+        Push(list, VC::Op::ClearBuffer,
+             VC::ClearBufferPayload{.address = VERTEX_POOL_VA, .size = 12, .value = bits});
+    };
+    const auto draw = [](std::vector<u64>& list) {
+        Push(list, VC::Op::Draw,
+             VC::DrawPayload{.mode = 0, .first = 0, .count = 3, .instance_count = 1});
+    };
+    for (u32 i = 0; i < 3; ++i) {
+        rig.SetVertex(i, F32_ONE_64TH);
+    }
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 3);
+    if (stats().pools_split_imported == 0) {
+        SKIP("device could not import split runs");
+    }
+    CHECK(stats().vram_vertex_ranges == 0);
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds, [&](std::vector<u64>& list) {
+        Dispatch(list, PROGRAM, EDGE, 4096, 66);
+    }) == 3);
+
+    u64 ranges = 0;
+    const auto settle = [&](u32 expected) {
+        for (u32 i = 0; i < 4; ++i) {
+            INFO("draw " << i);
+            ranges = stats().vram_vertex_ranges;
+            REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == expected);
+        }
+        REQUIRE(stats().vram_vertex_ranges > ranges);
+    };
+    settle(3);
+
+    SECTION("CPU writes") {
+        set_all(F32_FIVE);
+        settle(0);
+        set_all(F32_ONE_64TH);
+        settle(3);
+    }
+    SECTION("a page rewritten while the draw before it has not completed") {
+        for (u32 round = 0; round < 8; ++round) {
+            INFO("round " << round);
+            std::atomic<bool> entered{false};
+            std::atomic<bool> release{false};
+            const u64 first = rig.seq + 1;
+            rig.context.SetCompletionCallback([&, first](u64 done) {
+                if (done == first) {
+                    entered.store(true);
+                    while (!release.load()) {
+                        std::this_thread::sleep_for(1ms);
+                    }
+                }
+            });
+            const auto submit = [&] {
+                ++rig.seq;
+                std::vector<u64> list;
+                VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, 0x4000, 256);
+                VertexMirrorRig::BindVertices(list);
+                Push(list, VC::Op::ResetCounter,
+                     VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+                draw(list);
+                Push(list, VC::Op::ReportCounter,
+                     VC::ReportCounterPayload{.address = POOL_VA + 0x2000 + 16 * rig.seq,
+                                              .counter_type = SAMPLES_PASSED});
+                PushEnd(list);
+                rig.context.Submit(
+                    MakeSubmission(rig.seq, std::move(list), {PROGRAM_ATTRIBUTE, 1, 2}));
+            };
+            submit();
+            const auto deadline = std::chrono::steady_clock::now() + 20s;
+            while (!entered.load() && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(1ms);
+            }
+            const bool held = entered.load();
+            set_all(F32_FIVE);
+            submit();
+            submit();
+            release.store(true);
+            const bool finished = rig.context.Wait(rig.seq, 60s);
+            rig.context.SetCompletionCallback({});
+            REQUIRE(held);
+            REQUIRE(finished);
+            CHECK(WordAt(rig.report, 0x2000 + 16 * first) == 3);
+            CHECK(WordAt(rig.report, 0x2000 + 16 * (first + 1)) == 0);
+            CHECK(WordAt(rig.report, 0x2000 + 16 * (first + 2)) == 0);
+            set_all(F32_ONE_64TH);
+            settle(3);
+        }
+    }
+    SECTION("GPU writes between draws and submissions that are in flight together") {
+        const u64 first = rig.seq + 1;
+        for (u32 i = 0; i < 24; ++i) {
+            ++rig.seq;
+            std::vector<u64> list;
+            VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, 0x4000, 256);
+            VertexMirrorRig::BindVertices(list);
+            Push(list, VC::Op::ResetCounter,
+                 VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+            draw(list);
+            draw(list);
+            Push(list, VC::Op::ReportCounter,
+                 VC::ReportCounterPayload{.address = POOL_VA + 0x2000 + 16 * rig.seq,
+                                          .counter_type = SAMPLES_PASSED});
+            if (i % 3 == 2) {
+                clear(list, (i / 3) % 2 == 0 ? F32_FIVE : F32_ONE_64TH);
+            }
+            PushEnd(list);
+            rig.context.Submit(MakeSubmission(rig.seq, std::move(list), {PROGRAM_ATTRIBUTE, 1, 2}));
+        }
+        REQUIRE(rig.context.Wait(rig.seq, 60s));
+        for (u32 i = 0; i < 24; ++i) {
+            INFO("submission " << i);
+            CHECK(WordAt(rig.report, 0x2000 + 16 * (first + i)) == ((i / 3) % 2 == 0 ? 6u : 0u));
+        }
+    }
+    SECTION("compute writes") {
+        set_all(F32_FIVE);
+        settle(0);
+        REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds, [](std::vector<u64>& list) {
+            Dispatch(list, PROGRAM, VERTEX_POOL_VA, 4096, 3);
+        }) == 3);
+        settle(3);
+        set_all(F32_FIVE);
+        settle(0);
+    }
+    SECTION("a CPU write that brings back the bytes from before a GPU write") {
+        rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds,
+                 [&](std::vector<u64>& list) { clear(list, F32_FIVE); });
+        settle(0);
+        set_all(F32_ONE_64TH);
+        settle(3);
+    }
+    SECTION("raw global stores") {
+        if (!vulkan->device->IsBufferDeviceAddressSupported() ||
+            !vulkan->device->IsShaderInt64Supported() ||
+            !vulkan->device->IsDescriptorAliasingSupported()) {
+            SKIP("raw-global memory is unsupported on this Vulkan device");
+        }
+        rig.RawStore(VERTEX_POOL_VA + 4);
+        settle(2);
+        rig.CpuSetVertex(4, F32_ONE_64TH);
+        settle(3);
+    }
+    CHECK(stats().ops_failed == 0);
+    CHECK(stats().ops_unsupported == 0);
 }
 
 TEST_CASE("NVN vertex mirror: a raw global store makes the read-only mirror stale",

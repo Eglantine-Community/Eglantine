@@ -766,6 +766,13 @@ void Context::Impl::EnsureBacking(Pool& pool) {
                 pool.buffer = CreatePoolMirrorBuffer(pool.address, pool.size);
                 pool.InitMirrorPages(
                     static_cast<size_t>((pool.size + Pool::MIRROR_PAGE - 1) / Pool::MIRROR_PAGE));
+                const VkPhysicalDeviceMemoryProperties memory =
+                    device.GetPhysical().GetMemoryProperties().memoryProperties;
+                const u32 type = pool.buffer.Location().memory_type;
+                pool.buffer_in_vram =
+                    type < memory.memoryTypeCount &&
+                    (memory.memoryTypes[type].propertyFlags &
+                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
                 RawMemoryChanged();
                 if (!pool.split_runs.empty()) {
                     split_alias_generation.fetch_add(1, std::memory_order_release);

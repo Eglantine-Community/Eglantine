@@ -480,6 +480,17 @@ The guest memory stays the CPU truth.
   the per-frame round trip of large compute storage buffers (Kirby Air Riders writes a 64 MiB
   buffer in a 64 MiB+4 KiB two-run pool every frame) while keeping raw-global memory on the
   same imported runs.
+- **Vertices and indices of split-imported pools** are read many times per frame, and a run is
+  system memory. When the pool already has its device-local buffer, `SplitVertexServes` binds that
+  buffer if `HostSplitMirror` finds every page of the range current. A stale range is bound to its
+  run as before and noted; the next `BeginPass` copies the noted ranges, up to
+  `VTX_MIRROR_COPY_BYTES`, ahead of the pass (`KeepSplitVertexRanges`), so the copy never ends one.
+  A page copied for the fourth time with at most 8 presents between copies stays in guest memory for 240
+  presents (`MirrorPageHeat`). A direct GPU write makes its pages stale, raw global stores that are not
+  followed page by page turn the copies off until their submission has completed, and a page the CPU
+  wrote is copied again without looking at its hash: the copy runs on the GPU timeline and may have
+  read bytes newer than the ones hashed at record time. No buffer is allocated for this
+  (Hyrule Warriors: Age of Imprisonment: one 4.5 GiB pool in 12 runs).
 - **After** an op that writes a range (copy destination, clear), the range is recorded as
   GPU-dirty and, at the end of the submission, copied into a download buffer.
 - **At completion** the completion thread copies the download buffer into the guest bytes (host

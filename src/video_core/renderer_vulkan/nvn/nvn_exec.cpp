@@ -477,6 +477,12 @@ public:
     void HostUploadRanges(std::span<const MirrorUploadSpan> ranges) override {
         UploadRanges(ranges);
     }
+    SplitMirror HostSplitMirror(Pool& pool, u64 offset, u64 size) override {
+        return FindSplitMirror(pool, offset, size);
+    }
+    void HostKeepSplitMirrors(std::span<const MirrorUploadSpan> ranges) override {
+        KeepSplitMirrors(ranges);
+    }
     bool HostMirrorNeedsUpload(Pool& pool, u64 offset, u64 size) override {
         return MirrorNeedsUpload(pool, offset, size);
     }
@@ -496,7 +502,9 @@ public:
         ClearPrefetchedConditions(true);
         host_barrier_needed = true;
         flight.raw_writes = true;
+        impl.split_raw_seq = flight.seq;
         if (!written_through) {
+            impl.split_raw_unaliased_seq = flight.seq;
             flight.raw_writes_unaliased = true;
         }
         impl.uniform_snapshots.NoteRawWrite(impl.raw_table.generation, impl.raw_table.entries,
@@ -863,6 +871,9 @@ private:
     bool MirrorHasPendingGpuWrites(Pool& pool, u64 offset, u64 size);
     u64 GuestPageHash(const Pool& pool, u64 page) const;
     bool MirrorTakeCpuWrites(Pool& pool);
+    SplitMirror FindSplitMirror(Pool& pool, u64 offset, u64 size);
+    void KeepSplitMirrors(std::span<const MirrorUploadSpan> ranges);
+    [[nodiscard]] static bool SplitPageCurrent(const Pool& pool, const Pool::MirrorPage& page);
     MirrorWriteCoverage MirrorPageWrites(Pool& pool, u64 page, MirrorWriteCursor& writes);
     void NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_mirror = true,
                        u64 row_bytes = 0, u64 row_stride = 0, u32 row_count = 0,
@@ -1548,6 +1559,70 @@ bool Recorder::MirrorTakeCpuWrites(Pool& pool) {
     return impl.TakePoolCpuWrites(pool);
 }
 
+bool Recorder::SplitPageCurrent(const Pool& pool, const Pool::MirrorPage& page) {
+    return page.valid && page.trusted &&
+           (pool.raw_written_through ? page.raw_epoch >= pool.split_raw_epoch_unaliased_seen
+                                     : page.raw_epoch == pool.split_raw_epoch_seen);
+}
+
+SplitMirror Recorder::FindSplitMirror(Pool& pool, u64 offset, u64 size) {
+    if (pool.split_runs.empty() || !pool.buffer_in_vram || pool.mirror_pages.empty() ||
+        size == 0 || offset >= pool.size || size > pool.size - offset ||
+        pool.pending.load(std::memory_order_acquire)) {
+        return SplitMirror::Unfit;
+    }
+    if ((pool.raw_written_through ? impl.split_raw_unaliased_seq : impl.split_raw_seq) >
+        impl.completed_seq.load(std::memory_order_acquire)) {
+        return SplitMirror::Unfit;
+    }
+    const std::pair<u64, u64> check{flight.seq, impl.split_mirror_pass};
+    if (pool.split_checked != check) {
+        if (!MirrorTakeCpuWrites(pool) || pool.mirror_track == 0) {
+            return SplitMirror::Unfit;
+        }
+        pool.split_checked = check;
+    }
+    const u64 first = offset / Pool::MIRROR_PAGE;
+    const u64 last = (offset + size - 1) / Pool::MIRROR_PAGE;
+    const u64 present = impl.stats.presents.load(std::memory_order_relaxed);
+    bool current = true;
+    for (u64 index = first; index <= last; ++index) {
+        const size_t page = static_cast<size_t>(index);
+        if (SplitPageCurrent(pool, pool.mirror_pages[page])) {
+            continue;
+        }
+        if (!pool.mirror_heat.empty() && pool.mirror_heat[page].Rests(present)) {
+            return SplitMirror::Unfit;
+        }
+        current = false;
+    }
+    return current ? SplitMirror::Current : SplitMirror::Stale;
+}
+
+void Recorder::KeepSplitMirrors(std::span<const MirrorUploadSpan> ranges) {
+    ++impl.split_mirror_pass;
+    if (ranges.empty()) {
+        return;
+    }
+    const u64 present = impl.stats.presents.load(std::memory_order_relaxed);
+    for (const MirrorUploadSpan& range : ranges) {
+        Pool& pool = *range.pool;
+        impl.NoteUse(pool, flight.seq);
+        MirrorTakeCpuWrites(pool);
+        pool.mirror_heat.resize(pool.mirror_pages.size());
+        const u64 end = (std::min)(range.offset + range.size, pool.size);
+        for (u64 index = range.offset / Pool::MIRROR_PAGE; index * Pool::MIRROR_PAGE < end;
+             ++index) {
+            const size_t page = static_cast<size_t>(index);
+            if (page < pool.mirror_pages.size() &&
+                !SplitPageCurrent(pool, pool.mirror_pages[page])) {
+                pool.mirror_heat[page].NoteUpload(present);
+            }
+        }
+    }
+    UploadRanges(ranges);
+}
+
 MirrorWriteCoverage Recorder::MirrorPageWrites(Pool& pool, u64 page, MirrorWriteCursor& writes) {
     if (!writes.snapshot_ready) {
         mirror_pending_writes.clear();
@@ -1757,11 +1832,15 @@ bool Recorder::CollectMirrorUploadParts(Pool& pool, u64 offset, u64 size,
         const bool hash_fresh =
             page.hash_valid && (!pool.raw_mirror_enabled || !pool.split_runs.empty() || !tracked ||
                                 page.raw_epoch == impl.mirror_raw_write_epoch);
-        ++hashed;
-        const u64 hash = GuestPageHash(pool, index);
-        const bool changed = !page.valid || !hash_fresh || page.hash != hash;
-        page.hash = hash;
-        page.hash_valid = true;
+        const bool gpu_copy_only = !page.valid && !pool.split_runs.empty();
+        bool changed = true;
+        if (!gpu_copy_only) {
+            ++hashed;
+            const u64 hash = GuestPageHash(pool, index);
+            changed = !page.valid || !hash_fresh || page.hash != hash;
+            page.hash = hash;
+        }
+        page.hash_valid = !gpu_copy_only;
         page.valid = true;
         page.checked = stamp;
         page.raw_epoch =

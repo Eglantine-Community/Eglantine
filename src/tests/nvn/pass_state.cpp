@@ -33,6 +33,24 @@ namespace {
 
 using Vulkan::Nvn::PassBoundState;
 
+TEST_CASE("NVN split vertex mirror: a page written every few frames rests in guest memory",
+          "[nvn][pass_state]") {
+    Vulkan::Nvn::MirrorPageHeat page;
+    CHECK_FALSE(page.Rests(100));
+    page.NoteUpload(65530);
+    CHECK_FALSE(page.Rests(65530));
+    page.NoteUpload(65530);
+    page.NoteUpload(65532);
+    page.NoteUpload(65535);
+    CHECK_FALSE(page.Rests(65535));
+    page.NoteUpload(65537);
+    CHECK(page.Rests(65537));
+    CHECK(page.Rests(65537 + 239));
+    CHECK_FALSE(page.Rests(65537 + 240));
+    page.NoteUpload(65537 + 240);
+    CHECK_FALSE(page.Rests(65537 + 240));
+}
+
 TEST_CASE("NVN device fault: the address names every range it touches", "[nvn]") {
     using Vulkan::Nvn::FaultRange;
     const std::vector<FaultRange> ranges{

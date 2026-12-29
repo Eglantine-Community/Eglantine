@@ -1438,6 +1438,7 @@ bool DrawContext::BeginPass(bool read_only_depth) {
     }
     PrefetchMirrors();
     host->HostTransitionMany(transition_scratch);
+    KeepSplitVertexRanges();
     host->HostFlushBarrier();
     StageVertexRanges();
 
@@ -2145,6 +2146,57 @@ void DrawContext::StageVertexRanges() {
     counters.vertex_stage_ranges += ranges;
     counters.vertex_stage_regions += stage_copies.size();
     counters.vertex_stage_bytes += bytes;
+}
+
+void DrawContext::KeepSplitVertexRanges() {
+    split_uploads.clear();
+    u64 bytes = 0;
+    for (const WantedRange& wanted : split_wanted) {
+        const auto it = impl.pools.find(wanted.pool_serial);
+        if (it == impl.pools.end() || !it->second || wanted.offset >= it->second->size) {
+            continue;
+        }
+        split_uploads.push_back({it->second.get(), wanted.offset, wanted.size});
+        bytes += wanted.size;
+        if (bytes >= VTX_MIRROR_COPY_BYTES) {
+            break;
+        }
+    }
+    split_wanted.clear();
+    host->HostKeepSplitMirrors(split_uploads);
+}
+
+bool DrawContext::SplitVertexServes(BufferRef& ref, u64 size, VtxCov& found) {
+    constexpr u64 MAX_RANGE_BYTES = u64{16} << 20;
+    constexpr size_t MAX_WANTED = 4096;
+    found = VtxCov::Device;
+    if (!impl.vtx_mirror || size == 0 || size > MAX_RANGE_BYTES) {
+        return false;
+    }
+    Pool& pool = *ref.pool;
+    if (HasOverlappingShadow(pool, ref.pool_offset, ref.pool_offset + size)) {
+        found = VtxCov::Shadowed;
+        return false;
+    }
+    switch (host->HostSplitMirror(pool, ref.pool_offset, size)) {
+    case SplitMirror::Current:
+        ref.buffer = pool.Handle();
+        ref.offset = ref.pool_offset;
+        ref.direct_imported = false;
+        impl.stats.vram_bindings.fetch_add(1, std::memory_order_relaxed);
+        impl.stats.vram_vertex_ranges.fetch_add(1, std::memory_order_relaxed);
+        found = VtxCov::Mirror;
+        return true;
+    case SplitMirror::Stale:
+        if (split_wanted.size() < MAX_WANTED) {
+            split_wanted.push_back({pool.serial, ref.pool_offset, size});
+        }
+        found = VtxCov::MirrorStale;
+        return false;
+    case SplitMirror::Unfit:
+        break;
+    }
+    return false;
 }
 
 void DrawContext::VtxCovNoteScan(std::span<const u64> ahead) {
@@ -4233,6 +4285,27 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     const bool direct_mirror = DirectVertexMirror(impl);
     const bool use_staged = (direct_mirror || !staged_vertex.empty()) && !pass_shader_writes;
     const bool vtxcov = impl.vtxcov_diag || impl.vtxcov != 0;
+    u32 split_streams = 0;
+    const auto serve_split = [&](BufferRef& ref, u64 size, bool is_index) {
+        VtxCov found;
+        if (SplitVertexServes(ref, size, found)) {
+            ++(is_index ? counters.index_stage_binds : counters.vertex_stage_binds);
+        }
+        if (impl.vtxcov_diag) {
+            impl.NoteVtxCov(is_index, found, size);
+        }
+    };
+    for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {
+        const u32 s = static_cast<u32>(std::countr_zero(mask));
+        if (vertex[s].pool != nullptr && vertex[s].direct_imported) {
+            serve_split(vertex[s], vertex_buffers[s].size, false);
+            split_streams |= 1u << s;
+        }
+    }
+    const bool split_index = index && index_ref.pool != nullptr && index_ref.direct_imported;
+    if (split_index) {
+        serve_split(index_ref, index->bytes, true);
+    }
     if (use_staged || vtxcov) {
         const auto take_staged = [&](BufferRef& ref, u64 address, u64 size, VtxCov& found) {
             found = VtxCov::Other;
@@ -4270,6 +4343,9 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
         for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {
             const u32 s = static_cast<u32>(std::countr_zero(mask));
             const u64 size = vertex_buffers[s].size;
+            if ((split_streams >> s) & 1) {
+                continue;
+            }
             if (vertex[s].pool == nullptr) {
                 if (impl.vtxcov_diag && ((inpass_arena_streams >> s) & 1)) {
                     impl.NoteVtxCov(false, VtxCov::Device, size);
@@ -4293,7 +4369,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
                 impl.NoteVtxCov(false, reason, size);
             }
         }
-        if (index) {
+        if (index && !split_index) {
             if (index_ref.pool == nullptr) {
                 if (impl.vtxcov_diag && inpass_arena_index) {
                     impl.NoteVtxCov(true, VtxCov::Device, index->bytes);

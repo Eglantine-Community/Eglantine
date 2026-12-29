@@ -81,6 +81,12 @@ struct TargetBinding {
     std::shared_ptr<Texture> native;
 };
 
+enum class SplitMirror : u8 {
+    Current,
+    Stale,
+    Unfit,
+};
+
 struct MirrorUploadSpan {
     Pool* pool;
     u64 offset;
@@ -149,6 +155,15 @@ public:
         for (const MirrorUploadSpan& range : ranges) {
             HostUploadRange(*range.pool, range.offset, range.size);
         }
+    }
+    virtual SplitMirror HostSplitMirror(Pool& pool, u64 offset, u64 size) {
+        static_cast<void>(pool);
+        static_cast<void>(offset);
+        static_cast<void>(size);
+        return SplitMirror::Unfit;
+    }
+    virtual void HostKeepSplitMirrors(std::span<const MirrorUploadSpan> ranges) {
+        static_cast<void>(ranges);
     }
     virtual bool HostMirrorNeedsUpload(Pool& pool, u64 offset, u64 size) = 0;
     virtual bool HostMirrorHasPendingGpuWrites(Pool& pool, u64 offset, u64 size) {
@@ -1153,6 +1168,15 @@ private:
     [[nodiscard]] bool StagedMirrorCurrent(const StagedRange& staged, Pool& pool, u64 offset,
                                            u64 size);
     void StageVertexRanges();
+    struct WantedRange {
+        u64 pool_serial;
+        u64 offset;
+        u64 size;
+    };
+    std::vector<WantedRange> split_wanted;
+    std::vector<MirrorUploadSpan> split_uploads;
+    void KeepSplitVertexRanges();
+    bool SplitVertexServes(BufferRef& ref, u64 size, VtxCov& found);
     ServedVertexRanges served_vertex;
     void VtxCovNoteScan(std::span<const u64> ahead);
     VtxCov VtxCovServeOrMiss(BufferRef& ref, u64 address, u64 size, bool indirect_index,
