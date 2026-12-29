@@ -250,7 +250,7 @@ void GpuSplit::Stop() {
     consumed.store(0, std::memory_order_relaxed);
     back_waiting.store(false, std::memory_order_relaxed);
     back_idle.store(false, std::memory_order_relaxed);
-    front_waiting.store(false, std::memory_order_relaxed);
+    front_sleep.Reset();
     render_overlap_entries = 0;
     render_joins = 0;
     render_unlent_clears = 0;
@@ -413,14 +413,11 @@ void GpuSplit::SleepForBack(u64 target, bool wait_for_idle) {
         std::this_thread::yield();
         return;
     }
-    front_waiting.store(true, std::memory_order_seq_cst);
-    const u32 seen = front_wake.load(std::memory_order_seq_cst);
-    if (back_running.load(std::memory_order_seq_cst) &&
-        (consumed.load(std::memory_order_seq_cst) < target ||
-         (wait_for_idle && !back_quiet.load(std::memory_order_seq_cst)))) {
-        front_wake.wait(seen, std::memory_order_seq_cst);
-    }
-    front_waiting.store(false, std::memory_order_relaxed);
+    front_sleep.Sleep({target, wait_for_idle, true}, [this](const FrontSleep::For& wait) {
+        return !back_running.load(std::memory_order_seq_cst) ||
+               (consumed.load(std::memory_order_seq_cst) >= wait.target &&
+                (!wait.idle || back_quiet.load(std::memory_order_seq_cst)));
+    });
 }
 
 void GpuSplit::SwitchEngine(Tegra::Engines::EngineInterface* engine) {
@@ -1529,8 +1526,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     }
     WaitRender();
     back_running.store(false, std::memory_order_seq_cst);
-    front_wake.fetch_add(1, std::memory_order_seq_cst);
-    front_wake.notify_all();
+    front_sleep.WakeAll();
 }
 
 }

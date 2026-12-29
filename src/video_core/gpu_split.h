@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "video_core/front_sleep.h"
 #include "video_core/nx2_render_follower.h"
 #include "video_core/split_write_tracker.h"
 
@@ -153,8 +154,7 @@ public:
     void SettleIdleBack();
     [[nodiscard]] bool FrontWaitsForBack() const {
         return wait_target.load(std::memory_order_relaxed) != ~u64{0} ||
-               hook_requested.load(std::memory_order_relaxed) ||
-               front_waiting.load(std::memory_order_relaxed);
+               hook_requested.load(std::memory_order_relaxed) || front_sleep.Waiting();
     }
 
     void MaybeStart(Core::System& system);
@@ -621,10 +621,11 @@ private:
     void RunIdleHook();
     void NotifyBack();
     void NotifyFront() {
-        if (front_waiting.load(std::memory_order_seq_cst)) {
-            front_wake.fetch_add(1, std::memory_order_seq_cst);
-            front_wake.notify_one();
-        }
+        front_sleep.Notify([this](const FrontSleep::For& wait) {
+            const u64 target = wait.target - (std::min)(wait.target, FrontSleep::Lead);
+            return consumed.load(std::memory_order_seq_cst) >= target &&
+                   (!wait.idle || back_quiet.load(std::memory_order_seq_cst));
+        });
     }
 
     void BackLoop(std::stop_token stop_token);
@@ -730,8 +731,7 @@ private:
     alignas(128) std::atomic<bool> back_waiting{};
     std::atomic<bool> back_idle{};
     std::atomic<u32> wake{};
-    alignas(128) std::atomic<bool> front_waiting{};
-    std::atomic<u32> front_wake{};
+    alignas(128) FrontSleep front_sleep;
     std::jthread back_thread;
     static inline thread_local bool on_render_thread{};
     bool render_follower_supported{};
@@ -765,7 +765,7 @@ inline void GpuSplit::CheckLayout() {
     static_assert(offsetof(GpuSplit, async_writes) >= offsetof(GpuSplit, consumed) + 128);
     static_assert(offsetof(GpuSplit, wait_target) % 128 == 0);
     static_assert(offsetof(GpuSplit, back_waiting) >= offsetof(GpuSplit, wait_target) + 128);
-    static_assert(offsetof(GpuSplit, front_waiting) >= offsetof(GpuSplit, back_waiting) + 128);
+    static_assert(offsetof(GpuSplit, front_sleep) >= offsetof(GpuSplit, back_waiting) + 128);
 }
 
 #if defined(__GNUC__) || defined(__clang__)

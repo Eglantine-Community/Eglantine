@@ -130,6 +130,7 @@ add_library(video_core STATIC
     buffer_cache/raw_global_table.h
     gpu_timestamp.h
     front_qmd.h
+    front_sleep.h
     gpu_split.cpp
     gpu_split.h
     gpu_thread.cpp
