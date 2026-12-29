@@ -226,8 +226,10 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/nup_writer.h"
+#include "core/file_sys/program_metadata.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/savedata_factory.h"
+#include "core/loader/loader.h"
 #include "core/loader/nx.h"
 
 #include "core/tools/renderdoc.h"
@@ -2588,6 +2590,7 @@ void MainWindow::ConnectWidgetEvents() {
             &MainWindow::OnGameListRemovePlayTimeData);
     connect(game_list, &GameList::SetPlayTimeRequested, this, &MainWindow::OnGameListSetPlayTime);
     connect(game_list, &GameList::DumpRomFSRequested, this, &MainWindow::OnGameListDumpRomFS);
+    connect(game_list, &GameList::DumpExeFSRequested, this, &MainWindow::OnGameListDumpExeFS);
     connect(game_list, &GameList::VerifyIntegrityRequested, this,
             &MainWindow::OnGameListVerifyIntegrity);
     connect(game_list, &GameList::ConvertToNupRequested, this, &MainWindow::OnGameListConvertToNup);
@@ -4544,6 +4547,54 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
         failed();
         QtCommon::vfs->DeleteDirectory(path);
     }
+}
+
+void MainWindow::OnGameListDumpExeFS(u64 program_id, const std::string& game_path) {
+    const auto failed = [this] {
+        QMessageBox::warning(this, tr("ExeFS Extraction Failed!"),
+                             tr("There was an error copying the ExeFS files."));
+    };
+
+    const auto loader = Loader::GetLoader(
+        *QtCommon::system, QtCommon::vfs->OpenFile(game_path, FileSys::OpenMode::Read), program_id);
+    if (loader == nullptr) {
+        failed();
+        return;
+    }
+
+    FileSys::VirtualDir exefs;
+    if (loader->ReadExeFS(*QtCommon::system, exefs) != Loader::ResultStatus::Success ||
+        exefs == nullptr) {
+        failed();
+        return;
+    }
+
+    u64 title_id = program_id;
+    if (title_id == 0) {
+        if (const auto npdm = exefs->GetFile("main.npdm"); npdm != nullptr) {
+            FileSys::ProgramMetadata metadata;
+            if (metadata.Load(npdm) == Loader::ResultStatus::Success) {
+                title_id = metadata.GetTitleID();
+            }
+        }
+    }
+    if (title_id == 0) {
+        failed();
+        return;
+    }
+
+    const auto dump_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::DumpDir);
+    const auto path = Common::FS::PathToUTF8String(
+        dump_dir / fmt::format("{:016X}", title_id) / "exefs");
+    const auto out = VfsFilesystemCreateDirectoryWrapper(path, FileSys::OpenMode::ReadWrite);
+    if (out == nullptr || !FileSys::VfsRawCopyD(exefs, out)) {
+        failed();
+        return;
+    }
+
+    QMessageBox::information(this, tr("ExeFS Extraction Succeeded!"),
+                             tr("The operation completed successfully."));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(path)));
 }
 
 void MainWindow::OnGameListVerifyIntegrity(const std::string& game_path) {

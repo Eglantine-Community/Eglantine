@@ -1861,6 +1861,14 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     }
     QAction* dump_romfs = dump_menu->addAction(tr("Dump RomFS"));
     QAction* dump_romfs_sdmc = dump_menu->addAction(tr("Dump RomFS to SDMC"));
+    const auto lower_path = QString::fromStdString(path).toLower();
+    const bool can_dump_exefs =
+        is_nup_dump || is_nup_archive || lower_path.endsWith(QStringLiteral(".nsp")) ||
+        lower_path.endsWith(QStringLiteral(".nsz")) || lower_path.endsWith(QStringLiteral(".xci")) ||
+        lower_path.endsWith(QStringLiteral(".xcz")) || lower_path.endsWith(QStringLiteral(".nca")) ||
+        lower_path.endsWith(QStringLiteral(".nx"));
+    QAction* dump_exefs =
+        can_dump_exefs ? dump_menu->addAction(tr("Dump ExeFS")) : nullptr;
 
     QAction* verify_integrity =
         context_menu.addAction(MenuIcons::Make(MenuIcons::Glyph::Verify), tr("Verify Integrity"));
@@ -2011,6 +2019,11 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     connect(dump_romfs_sdmc, &QAction::triggered, this, [this, program_id, path]() {
         emit DumpRomFSRequested(program_id, path, DumpRomFSTarget::SDMC);
     });
+    if (dump_exefs) {
+        connect(dump_exefs, &QAction::triggered, this, [this, program_id, path]() {
+            emit DumpExeFSRequested(program_id, path);
+        });
+    }
     connect(verify_integrity, &QAction::triggered, this,
             [this, path]() { emit VerifyIntegrityRequested(path); });
     connect(copy_tid, &QAction::triggered, this,

@@ -304,6 +304,16 @@ ResultStatus AppLoader_NUP::ReadProgramRomFS(u64 program_id, FileSys::VirtualFil
     return ResultStatus::Success;
 }
 
+ResultStatus AppLoader_NUP::ReadExeFS(Core::System& system, FileSys::VirtualDir& out_exefs) {
+    if (nup->GetStatus() != ResultStatus::Success) {
+        return nup->GetStatus();
+    }
+    if (!has_program || secondary_loader == nullptr) {
+        return ResultStatus::ErrorNUPNoBasePackage;
+    }
+    return secondary_loader->ReadExeFS(system, out_exefs);
+}
+
 bool AppLoader_NUP::IsRomFSUpdatable() const {
     return false;
 }
