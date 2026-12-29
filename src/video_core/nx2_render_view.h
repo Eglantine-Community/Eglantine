@@ -3,6 +3,7 @@
 
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Adapted from https://github.com/zortos293/Lichii/blob/main/src/video_core/nx2_render_view.h
 
 #pragma once
 
@@ -85,9 +86,11 @@ struct EngineValues {
 };
 
 struct Packet {
+    Packet() {}
+
     std::vector<u32> seed;
-    boost::container::small_vector<RegPair, 16> words;
-    std::vector<BindValue> binds;
+    boost::container::small_vector<RegPair, 32> words;
+    boost::container::small_vector<BindValue, 8> binds;
     Flags consumed;
     Flags raised;
     Flags cleared;
@@ -130,21 +133,76 @@ inline constexpr std::array<u64, NumRegs / 64> KeyMask = [] {
     return mask;
 }();
 
+using KeyMaskArray = std::array<u64, NumRegs / 64>;
+
 class Writes {
 public:
     explicit Writes(Maxwell3D& engine);
     ~Writes();
 
+    void SetKeyMask(const KeyMaskArray& mask) noexcept {
+        key_mask = mask;
+        key_words_written = true;
+    }
+
     void Note(u32 index) noexcept {
         if (index < NumRegs) {
-            const u64 bit = u64{1} << (index % 64);
-            dirty[index / 64] |= WatchMask[index / 64] & bit;
-            key_dirty |= KeyMask[index / 64] & bit;
+            const u32 word = index >> 6;
+            const u64 bit = u64{1} << (index & 63);
+            const u64 masked = WatchMask[word] & bit;
+            if (masked != 0) {
+                dirty[word] |= masked;
+                dirty_words_mask |= u64{1} << word;
+                key_dirty |= key_mask[word] & bit;
+            }
         }
     }
+
+    template <typename Range>
+    void NoteUncheckedBatch(const Range& writes) noexcept {
+        u64 words_mask = dirty_words_mask;
+        u64 key = key_dirty;
+        for (const u64 write : writes) {
+            const u32 index = static_cast<u32>(write);
+            const u32 word = index >> 6;
+            const u64 bit = u64{1} << (index & 63);
+            const u64 masked = WatchMask[word] & bit;
+            if (masked != 0) {
+                dirty[word] |= masked;
+                words_mask |= u64{1} << word;
+                key |= key_mask[word] & bit;
+            }
+        }
+        dirty_words_mask = words_mask;
+        key_dirty = key;
+    }
+
+    void NoteUncheckedInto(u32 index, u64& words_mask, u64& key) noexcept {
+        const u32 word = index >> 6;
+        const u64 bit = u64{1} << (index & 63);
+        const u64 masked = WatchMask[word] & bit;
+        if (masked != 0) {
+            dirty[word] |= masked;
+            words_mask |= u64{1} << word;
+            key |= key_mask[word] & bit;
+        }
+    }
+
+    [[nodiscard]] u64 DirtyWordsMask() const noexcept {
+        return dirty_words_mask;
+    }
+    [[nodiscard]] u64 KeyDirty() const noexcept {
+        return key_dirty;
+    }
+    void CommitNoted(u64 words_mask, u64 key) noexcept {
+        dirty_words_mask = words_mask;
+        key_dirty = key;
+    }
+
     void NoteBind(size_t stage, u32 slot) noexcept;
 
     [[nodiscard]] Packet Pack(Maxwell3D& engine, bool events = false);
+    void PackInto(Maxwell3D& engine, bool events, Packet& packet);
     void DrawDone(const Maxwell3D& engine);
 
     [[nodiscard]] bool KeyWordsWritten(Maxwell3D& engine) const;
@@ -158,7 +216,10 @@ public:
 
 private:
     std::unique_ptr<Maxwell3D> view;
+    static_assert(NumRegs / 64 <= 64);
     std::array<u64, NumRegs / 64> dirty{};
+    KeyMaskArray key_mask{KeyMask};
+    u64 dirty_words_mask{};
     u64 key_dirty{};
     std::array<u64, 2> binds{};
     Flags after;
