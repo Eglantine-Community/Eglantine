@@ -64,8 +64,8 @@ Rectangle {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             z: 2
-            width: 24
-            height: 28
+            width: 22
+            height: 24
             radius: 6
             color: leftHover.hovered ? theme.alternateBase : theme.window
 
@@ -139,7 +139,7 @@ Rectangle {
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.topMargin: 6
+                    anchors.topMargin: 4
                     anchors.bottomMargin: 1
                     radius: 6
                     color: hover.hovered && !tab.current ? theme.alternateBase : "transparent"
@@ -148,7 +148,6 @@ Rectangle {
                 Text {
                     id: label
                     anchors.centerIn: parent
-                    anchors.verticalCenterOffset: 1
                     text: tab.modelData
                     color: theme.text
                     font.pixelSize: theme.fontSize
@@ -186,8 +185,8 @@ Rectangle {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             z: 2
-            width: 24
-            height: 28
+            width: 22
+            height: 24
             radius: 6
             color: rightHover.hovered ? theme.alternateBase : theme.window
 

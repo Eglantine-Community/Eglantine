@@ -60,7 +60,7 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     auto* right = new QVBoxLayout;
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(0);
-    tab_bar = MakeView(QStringLiteral("qrc:/qml/SettingsFrameTabs.qml"), 44);
+    tab_bar = MakeView(QStringLiteral("qrc:/qml/SettingsFrameTabs.qml"), 36);
     tab_bar->setObjectName(QStringLiteral("settingsTabBar"));
     right->addWidget(tab_bar);
     stack = new QStackedWidget(dialog);
@@ -69,7 +69,7 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     body->addLayout(right, 1);
     root->addLayout(body, 1);
 
-    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 56);
+    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 40);
     footer->setObjectName(QStringLiteral("settingsFooter"));
     root->addWidget(footer);
 }

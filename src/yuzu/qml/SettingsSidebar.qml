@@ -18,9 +18,11 @@ Rectangle {
     Rectangle {
         id: panel
         anchors.fill: parent
-        anchors.margins: 8
+        anchors.leftMargin: 8
+        anchors.topMargin: 4
+        anchors.bottomMargin: 4
         anchors.rightMargin: 0
-        radius: 12
+        radius: 10
         color: theme.alternateBase
         border.width: 1
         border.color: theme.border
