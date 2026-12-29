@@ -916,7 +916,6 @@ Item {
                                 Layout.preferredWidth: 120
                                 from: 50
                                 to: 30000
-                                stepSize: 100
                                 suffix: qsTr(" ms")
                                 enabled: root.advanced && (root.advanced.sw2MouseSlotSettings.activation ?? 0) === 1
                                 value: root.advanced ? root.advanced.sw2MouseSlotSettings.timeoutMs ?? 1000 : 1000
