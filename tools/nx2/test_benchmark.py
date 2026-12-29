@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -194,6 +195,43 @@ class BuildIdentityTest(unittest.TestCase):
             data = b"eglantine test binary\n"
             path.write_bytes(data)
             self.assertEqual(benchmark.sha256_file(path), hashlib.sha256(data).hexdigest())
+
+
+class WaitForServerTest(unittest.TestCase):
+    def test_a_split_log_line_still_finds_the_debug_server(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log_path = Path(folder) / "emulator.log"
+            log_path.write_bytes(b"booting\nDebug server listening on 127.0.0.1:")
+
+            class Process:
+                exited = False
+
+                def poll(self):
+                    return 0 if self.exited else None
+
+            process = Process()
+            outcome = {}
+
+            def wait():
+                try:
+                    outcome["client"] = benchmark.wait_for_server(
+                        process, log_path, time.monotonic() + 5)
+                except Exception as error:
+                    outcome["error"] = error
+
+            thread = threading.Thread(target=wait)
+            thread.start()
+            time.sleep(0.3)
+            with log_path.open("ab") as stream:
+                stream.write(b"45678, dump dir /tmp\n")
+                stream.flush()
+            time.sleep(0.5)
+            process.exited = True
+            thread.join(5)
+            self.assertFalse(thread.is_alive())
+            self.assertNotIn("error", outcome)
+            self.assertEqual((outcome["client"].host, outcome["client"].port),
+                             ("127.0.0.1", 45678))
 
 
 class FakeClient:

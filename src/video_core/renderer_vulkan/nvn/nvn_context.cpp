@@ -3089,8 +3089,12 @@ std::string Context::DescribeMemory() const {
         if (const auto& cache = impl->draw_resources->cache_instance) {
             const PipelineCacheStats p = cache->Stats();
             text += fmt::format(
-                "; pipelines graphics {} compute {}, lowered programs {}, shader refreshes {}",
+                "; pipelines graphics {} compute {}, lowered programs {} ({} MiB native, {} MiB "
+                "emitted), translated sets {} ({} modules, {} MiB records), driver cache {} MiB, "
+                "shader refreshes {}",
                 p.graphics_pipelines, p.compute_pipelines, p.lowered_programs,
+                p.lowered_native_bytes >> 20, p.emitted_cache_bytes >> 20, p.translated_sets,
+                p.shader_modules, p.shader_record_bytes >> 20, p.driver_cache_bytes >> 20,
                 cache->ShaderGeneration());
         }
     }

@@ -998,7 +998,9 @@ host heaps' usage is the Vulkan memory that sits in system RAM); the spills: all
 for device-local memory (images, DeviceLocal and Stream buffers) and got a memory type without
 DEVICE_LOCAL, count and MiB per kind (storage images, pool buffers, shadows, mirrors, arenas,
 staging, other; cumulative, `MemoryAllocator::TrackSpills`); the strict mode's counters; the
-storage cache, imported chunks, pipelines and lowered programs.
+storage cache, imported chunks, pipelines and lowered programs, the lower cache's native and
+emitted bytes, the translated shader sets, shader modules and unique record bytes, and the driver
+pipeline cache bytes.
 
 **Texture holders.** Set `EDEN_NX2_NVN_MEMORY_LOG=1` or enable the storage census to include the
 detailed breakdown of texture ownership. This walks the recorder's lists and the replay's textures
@@ -1268,7 +1270,9 @@ waits, it does not limit the frame rate, so no code change was made and the defa
   before, and in every mode the display's slot period is scaled by 100 / limit
   (`ScaledDisplayPeriodNs`, used where `QueuePresentTexture` frees the previous texture), so the
   game gets its next texture, and with it its next frame, at the limited rate (as the VI conductor
-  scales its vsync event). Limit off or 0: the 60 Hz slots as before.
+  scales its vsync event). Limit off or 0: the 60 Hz slots as before, except under Immediate VSync
+  with Auto cap, no video and no speed limit, where `WindowSlotPeriodNs` releases each slot as soon
+  as its GPU present completes so the unlocked benchmark measures the real frame cost.
 - *Sync to framerate of video playback* (`use_video_framerate`): while the guest has NVDEC open
   (`System::GetNVDECActive`) the present is paced at the swap interval's period at 100%, whatever
   the speed limit (turbo, slow motion or off) says, as the VI conductor does for its vsync event.
@@ -2540,7 +2544,10 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     long draws waited for work the warmup had started. It handles up to 16384 programs and queues each
     of them once, with the last copy the game created; a former queue limit of 4096 entries dropped the
     programs that OoT creates first. An earlier limit of 2048 programs was reached 130 s into an OoT session, and programs
-    loaded later compiled their parts at the first draw.
+    loaded later compiled their parts at the first draw. Speculative preparation is bounded to
+    `MAX_WARMED_PROGRAM_SETS` (512) attempted recipes per shader generation, because the OoT programs
+    created ahead of use otherwise keep thousands of pipeline parts and driver host memory alive;
+    later programs still lower on the prepare worker and compile their parts at the first draw.
     Creating a program wakes a worker, so loading screens without presents are used too. A new
     compute program goes straight to an idle thread of `prompt_workers`, otherwise to this queue.
     `CompileClaims` keeps one driver compile per compute shader in flight: a dispatch waits for it

@@ -478,13 +478,19 @@ def remaining(deadline, limit=900):
 
 def wait_for_server(process, log_path, deadline):
     with log_path.open("rb") as log:
+        pending = b""
         while process.poll() is None:
             remaining(deadline)
-            for line in log:
+            chunk = log.read()
+            if not chunk:
+                time.sleep(0.25)
+                continue
+            lines = (pending + chunk).split(b"\n")
+            pending = lines.pop()
+            for line in lines:
                 match = LISTENING.search(line)
                 if match:
                     return Emulator(match[1].decode())
-            time.sleep(0.25)
     raise RuntimeError(f"emulator exited before starting the debug server ({process.returncode})")
 
 
@@ -742,7 +748,7 @@ def wait_for_scene(client, stage, deadline, out):
             result = subprocess.run(
                 ["ffmpeg", "-v", "error", "-f", "image2pipe", "-i", "-", "-vf",
                  "scale=1:1:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-frames:v", "1", "-"],
-                input=png, capture_output=True, check=True, timeout=5,
+                input=png, capture_output=True, check=True, timeout=20,
             )
             r, g, b = result.stdout
             luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255

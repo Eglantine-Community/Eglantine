@@ -716,6 +716,7 @@ PresentPaceInputs PaceInputsFor(Call& c, s32 present_interval) {
         .use_speed_limit = Settings::values.use_speed_limit.GetValue(),
         .speed_limit_percent = Settings::SpeedLimit(),
         .video_framerate = Settings::values.use_video_framerate.GetValue() && video,
+        .immediate_vsync = Settings::values.vsync_mode.GetValue() == Settings::VSyncMode::Immediate,
     };
 }
 
@@ -821,10 +822,7 @@ void nvnQueuePresentTexture(Call& c) {
             state.acquired_mask &= ~(1u << slot);
             ++state.presents;
             const u64 now = HostNanoseconds();
-            const u64 period = ScaledDisplayPeriodNs(
-                DisplayPeriodNs(pace.display_hz) *
-                    static_cast<u64>(std::max(pace.present_interval, 0)),
-                pace);
+            const u64 period = WindowSlotPeriodNs(pace);
             const u64 display = state.last_display_ns == 0 ? now : std::max(state.last_display_ns + period, now);
             if (state.displayed_slot >= 0 && state.displayed_slot != slot &&
                 state.displayed_slot < 4) {
