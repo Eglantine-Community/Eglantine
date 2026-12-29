@@ -16,7 +16,6 @@ namespace Common::Input {
 namespace {
 
 constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
-constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 constexpr double kTwoPi = 6.28318530717958647692;
 constexpr u64 kWheelPulseUs = 70'000ULL;
 constexpr u64 kPeakHoldUs = 40'000ULL;
