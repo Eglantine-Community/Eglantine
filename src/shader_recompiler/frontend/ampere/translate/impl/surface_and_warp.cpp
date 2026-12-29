@@ -294,6 +294,8 @@ void TranslatorVisitor::SUATOM(const Instruction& insn) {
     IR::Value result;
     if (operation == 0U) {
         result = ir.ImageAtomicIAdd(handle, coords, operand, info);
+    } else if (operation == 2U) {
+        result = ir.ImageAtomicIMax(handle, coords, operand, false, info);
     } else if (operation == 6U) {
         result = ir.ImageAtomicOr(handle, coords, operand, info);
     } else if (operation == 8U) {

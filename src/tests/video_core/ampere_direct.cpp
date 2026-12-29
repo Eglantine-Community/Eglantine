@@ -1196,7 +1196,7 @@ TEST_CASE("Direct Ampere translates surface stores and atomics with a register h
     const auto mov_cbuf = [](u32 rd, u32 byte_off) -> Instruction {
         return {{0xff007a02U | (rd << 16), (2U << 22) | (byte_off << 6), 0x00000f00U, Sched}};
     };
-    const std::array<Instruction, 13> code{{
+    const std::array<Instruction, 14> code{{
         {{0x00007919U, 0U, 0x25U << 8, Sched}},
         {{0x00017802U, 0U, 0x00000f00U, Sched}},
         {{0x00027802U, 1U, 0x00000f00U, Sched}},
@@ -1205,6 +1205,7 @@ TEST_CASE("Direct Ampere translates surface stores and atomics with a register h
         mov_cbuf(10U, 0x18U),
         mov_cbuf(15U, 0x1cU),
         {{0x02027394U, 0x20000001U, 0x001ee008U, Sched}},
+        {{0x04127394U, 0x6000000cU, 0x011ee00aU, Sched}},
         {{0x08107394U, 0x2000000fU, 0x041ee00eU, Sched}},
         {{0x0400799cU, 0x6000000cU, 0x00100f0aU, Sched}},
         {{0x1000799cU, 0xa0000000U, 0x00100f0fU, Sched}},
@@ -1243,6 +1244,7 @@ TEST_CASE("Direct Ampere translates surface stores and atomics with a register h
     };
     using Shader::TextureType;
     CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicIAdd32, TextureType::Buffer, 0x10U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicUMax32, TextureType::Color2D, 0x18U));
     CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicExchange32, TextureType::Buffer, 0x14U));
     CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Color2D, 0x18U));
     CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Color3D, 0x1cU));

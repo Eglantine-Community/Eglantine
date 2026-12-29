@@ -2062,7 +2062,8 @@ struct AmpereBranchTableInfo {
         const u32 dimension = insn.Bits(61, 3);
         const u32 operation = insn.Bits(87, 4);
         if ((insn.words[2] & ~0x078000ffU) != 0x001ee000U ||
-            (operation != 0U && operation != 6U && operation != 8U) || insn.Bits(40, 21) ||
+            (operation != 0U && operation != 2U && operation != 6U && operation != 8U) ||
+            insn.Bits(40, 21) ||
             insn.Bits(64, 8) == 255U || dimension == 2U || dimension > 5U ||
             coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {
             return fail("native bindless surface atomic mode");
