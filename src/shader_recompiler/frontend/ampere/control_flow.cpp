@@ -1774,9 +1774,11 @@ struct AmpereBranchTableInfo {
         const u32 a = insn.Bits(24, 8), b = insn.Bits(32, 8);
         const u32 count = static_cast<u32>(std::popcount(mask));
         const u32 low_count = (std::min)(count, 2U);
+        const bool array = insn.Bits(61, 3) == 5U;
         if (insn.Bits(40, 19) || !insn.Bits(59, 1) || !insn.Bits(60, 1) ||
-            insn.Bits(61, 3) != 1U || insn.Bits(76, 5) || insn.Bits(81, 3) != 7U ||
-            insn.Bits(89, 1) || insn.Bits(91, 1) || !mask || a >= 254U || b == 255U ||
+            (insn.Bits(61, 3) != 1U && !array) || insn.Bits(76, 5) || insn.Bits(81, 3) != 7U ||
+            insn.Bits(89, 1) || insn.Bits(91, 1) || !mask || a >= 254U ||
+            b >= (array ? 254U : 255U) ||
             (dest != 255U && dest + low_count > 255U) ||
             (dest2 != 255U && (count <= 2U || dest2 + count - 2U > 255U))) {
             return fail("native bindless texture gather mode");

@@ -248,6 +248,36 @@ TEST_CASE("Ampere bindless gathers compare depth with and without an offset",
     CHECK_FALSE(static_cast<bool>(AnalyzeProgram(per_tap)));
 }
 
+TEST_CASE("Ampere gathers take an array layer beside a handle in a register",
+          "[video_core][ampere]") {
+    const Instruction load_handle{{0x00047ab9, (2U << 22) | (4U << 8), 0x00000800, Sched}};
+    const Instruction handle{{0x000d7c02, 0x00000004, 0x08000f00, Sched}};
+    const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};
+    const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};
+    const Instruction store{{0x10007386, 0x1eU, 0x0010a900U, Sched}};
+    const Instruction gather{{0x0e1e7364, 0xb800000c, 0x041e0f18, 0x00014800}};
+    const auto analysis =
+        AnalyzeProgram(std::array{load_handle, handle, gather, ptr0, ptr1, store, EXIT});
+    INFO(analysis.error);
+    REQUIRE(static_cast<bool>(analysis));
+    IrPools pools;
+    const auto program =
+        TranslateDirect(pools, std::array{load_handle, handle, gather, ptr0, ptr1, store, EXIT},
+                        Shader::TextureType::ColorArray2D);
+    CHECK(HasOpcode(program, Shader::IR::Opcode::ImageGather));
+
+    for (const Instruction refused : {
+             Instruction{{0x0e1e7364, 0xb80000fe, 0x041e0f18, 0x00014800}},
+             Instruction{{0x0e1e7364, 0xd800000c, 0x041e0f18, 0x00014800}},
+             Instruction{{0x0e1e7364, 0xa800000c, 0x041e0f18, 0x00014800}},
+             Instruction{{0x0e1e7364, 0xb800000c, 0x041e1f18, 0x00014800}},
+             Instruction{{0xfe1e7364, 0xb800000c, 0x041e0f18, 0x00014800}},
+         }) {
+        CAPTURE(refused.words[0], refused.words[1], refused.words[2]);
+        CHECK_FALSE(static_cast<bool>(AnalyzeProgram(std::array{refused, EXIT})));
+    }
+}
+
 TEST_CASE("Ampere signed high-word shifts keep sign extension", "[video_core][ampere]") {
     const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};
     const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};

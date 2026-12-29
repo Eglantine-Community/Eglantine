@@ -407,6 +407,67 @@ TEST_CASE("Ampere bindless TLD4 with an offset compares the four texels of a lay
     }
 }
 
+TEST_CASE("Ampere TLD4 with a handle in a register gathers from the selected layer",
+          "[nvn][ampere_exec][tld4]") {
+    auto rig = Rig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 size = 8;
+    constexpr u32 layers = 3;
+    const auto value_at = [](u32 x, u32 y, u32 layer) {
+        return static_cast<float>(1 + (x * 29 + y * 53 + layer * 71) % 97) / 128.0f;
+    };
+    Rig::SampledTexture texture = MakePositionTexture();
+    texture.clears.clear();
+    texture.uniform_offset = 0x300000;
+    texture.texture.target = 4;
+    texture.texture.format = 0x34;
+    texture.texture.depth = layers;
+    for (u32 layer = 0; layer < layers; ++layer) {
+        VC::CopyBufferTexturePayload upload{};
+        upload.buffer = texture.upload_words.size() * sizeof(u32);
+        upload.texture = {.serial = texture.texture.serial, .level = 0, .layer = layer};
+        upload.region = {0, 0, 0, size, size, 1};
+        texture.uploads.push_back(upload);
+        for (u32 y = 0; y < size; ++y) {
+            for (u32 x = 0; x < size; ++x) {
+                texture.upload_words.push_back(AsBits(value_at(x, y, layer)));
+            }
+        }
+    }
+
+    std::vector<std::array<u32, 3>> cases;
+    std::vector<Words> inputs;
+    for (u32 layer = 0; layer < layers; ++layer) {
+        for (u32 y = 0; y + 1 < size; ++y) {
+            for (u32 x = 0; x + 1 < size; ++x) {
+                cases.push_back({x, y, layer});
+                inputs.push_back({layer, AsBits(static_cast<float>(x + 1) / size),
+                                  AsBits(static_cast<float>(y + 1) / size), 0, 0, 0, 0, 0});
+            }
+        }
+    }
+
+    const std::array body{
+        Inst{{0x00047ab9, (14U << 22) | (4U << 8), 0x00000800, Sched}},
+        Inst{{0x000b7c02, 0x00000004, 0x08000f00, Sched}},
+        Inst{{0x08107364, 0xb800000a, 0x041e0f12, 0x000f4200}},
+    };
+    const auto result = rig->Run(body, inputs, &texture);
+    INFO(result.error);
+    REQUIRE(result.error.empty());
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const auto [x, y, layer] = cases[i];
+        const std::array expected{value_at(x, y + 1, layer), value_at(x + 1, y + 1, layer),
+                                  value_at(x + 1, y, layer), value_at(x, y, layer)};
+        for (u32 tap = 0; tap < expected.size(); ++tap) {
+            INFO("case " << i << " tap " << tap);
+            REQUIRE(AsFloat(result.outputs[i][tap]) == expected[tap]);
+        }
+    }
+}
+
 TEST_CASE("Ampere I2F from 16 bits of a uniform register rounds to the nearest half",
           "[nvn][ampere_exec][i2f]") {
     auto rig = Rig::Create();
