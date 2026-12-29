@@ -264,6 +264,9 @@ void ConfigureDialog::UpdateSearchColors() {
     if (search) {
         search->SetPalette(palette());
     }
+    for (auto* field : findChildren<QQuickWidget*>(QStringLiteral("settingsSearchField"))) {
+        field->setClearColor(palette().color(QPalette::Window));
+    }
 }
 
 void ConfigureDialog::UpdateSearchPopup() {
@@ -465,8 +468,7 @@ void ConfigureDialog::PopulateSelectionList() {
             field->setObjectName(QStringLiteral("settingsSearchField"));
             field->setFixedSize(250, 28);
             field->setResizeMode(QQuickWidget::SizeRootObjectToView);
-            field->setClearColor(Qt::transparent);
-            field->setAttribute(Qt::WA_TranslucentBackground);
+            field->setClearColor(palette().color(QPalette::Window));
             field->rootContext()->setContextProperty(QStringLiteral("settingsSearch"), search.get());
             field->setSource(QUrl(QStringLiteral("qrc:/qml/SettingsSearchField.qml")));
             corner_layout->addWidget(field);

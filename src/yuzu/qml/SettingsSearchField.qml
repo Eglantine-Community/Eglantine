@@ -5,7 +5,7 @@ import QtQuick
 
 Rectangle {
     id: root
-    radius: 6
+    radius: 8
     color: settingsSearch.inputColor
     border.width: 1
     border.color: input.activeFocus ? settingsSearch.accentColor : settingsSearch.borderColor
