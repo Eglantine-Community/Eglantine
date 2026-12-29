@@ -735,6 +735,56 @@ TEST_CASE("Direct Ampere BRX finds a jump table loaded before an if/else",
     }
 }
 
+TEST_CASE("Direct Ampere BRX finds a jump table bounded before an if/else",
+          "[ampere_direct][video_core]") {
+    const auto program = [](u32 branch_at, u32 skipped) {
+        std::vector<Instruction> code{
+            NOP,
+            NOP,
+            {{0x04047817U, 1U, 0x03800000U, Sched}},
+            NOP,
+            NOP,
+            {{0x00007941U, 0U, 0x03800000U, Sched}},
+            {{0x04047819U, 2U, 0x000006ffU, Sched}},
+            {{0x04047b82U, (1U << 22), 0x00000800U, Sched}},
+            NOP,
+        };
+        const auto skip_rel = Rel50(static_cast<s64>(skipped) * 16);
+        code[branch_at] = {{0x00000947U, skip_rel[0], 0x03800000U | skip_rel[1], Sched}};
+        const auto brx_rel = Rel50(-10 * 16);
+        code.push_back({{0x04007949U, brx_rel[0], 0x03800000U | brx_rel[1], Sched}});
+        code.push_back({{0x00057802U, 11U, 0xf00U, Sched}});
+        code.push_back(EXIT);
+        code.push_back({{0x00057802U, 22U, 0xf00U, Sched}});
+        code.push_back(EXIT);
+        const auto self_rel = Rel50(-16);
+        code.push_back({{0x00007947U, self_rel[0], 0x03800000U | self_rel[1], Sched}});
+        return code;
+    };
+    const std::vector<u32> targets{10U * 16U, 12U * 16U};
+    const auto translate = [&](const std::vector<Instruction>& code) {
+        IrPools pools;
+        return CountSyntaxNodes(TranslateDirect(pools, code, targets),
+                                Shader::IR::AbstractSyntaxNode::Type::If);
+    };
+    SECTION("the branch joins between the bound and the shift") {
+        CHECK(translate(program(3U, 1U)) >= 2);
+    }
+    SECTION("a branch skips the bound") {
+        CHECK_THROWS_AS(translate(program(0U, 2U)), Shader::NotImplementedException);
+    }
+    SECTION("a branch skips the shift") {
+        CHECK_THROWS_AS(translate(program(3U, 3U)), Shader::NotImplementedException);
+    }
+    SECTION("a sync before the bound joins after it") {
+        auto code = program(4U, 0U);
+        const auto join_rel = Rel50(3 * 16);
+        code[0] = {{0x00007945U, join_rel[0], 0x03800000U | join_rel[1], Sched}};
+        code[1] = {{0x00000941U, 0U, 0x03800000U, Sched}};
+        CHECK_THROWS_AS(translate(code), Shader::NotImplementedException);
+    }
+}
+
 TEST_CASE("Direct Ampere BRX keeps its table next to a narrow surface load",
           "[ampere_direct][video_core]") {
     const auto code_with_load = [](u32 rd, u32 mask) {
@@ -1189,6 +1239,30 @@ TEST_CASE("Direct Ampere translates Batch B2 ALD/AST, OUT, and ISBERD/ISBEWR",
                                        &mesh_analysis.branch_targets, MakeHostInfo());
     CHECK(CountOpcode(mesh, Shader::IR::Opcode::IsbeReadOutput) == 1);
     CHECK(CountOpcode(mesh, Shader::IR::Opcode::IsbeWriteAttribute) == 1);
+}
+
+TEST_CASE("Direct Ampere exchanges a surface word through a bound handle",
+          "[ampere_direct][video_core]") {
+    const std::array<Instruction, 3> code{{
+        {{0x10ff7593U, 0x20001c03U, 0x041ee000U, 0x0001e200U}},
+        {{0x10007593U, 0x20001c03U, 0x011ee000U, 0x0001e200U}},
+        EXIT,
+    }};
+    const auto analysis = AnalyzeProgram(code, {});
+    INFO(analysis.error);
+    REQUIRE(static_cast<bool>(analysis));
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ImageAtomicExchange32) == 1U);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ImageAtomicUMax32) == 1U);
+    for (const u32 operation : {1U, 3U, 4U, 9U, 15U}) {
+        CAPTURE(operation);
+        const std::array<Instruction, 2> other{{
+            {{0x10ff7593U, 0x20001c03U, 0x001ee000U | (operation << 23), 0x0001e200U}},
+            EXIT,
+        }};
+        CHECK_FALSE(static_cast<bool>(AnalyzeProgram(other, {})));
+    }
 }
 
 TEST_CASE("Direct Ampere translates surface stores and atomics with a register handle",

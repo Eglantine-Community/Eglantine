@@ -749,19 +749,68 @@ struct AmpereBranchTableInfo {
     }
 }
 
+[[nodiscard]] bool IsCrossableBranch(const Instruction& insn) noexcept {
+    const u32 op = insn.Bits(0, 12);
+    return op == 0x947 || op == 0x941;
+}
+
+[[nodiscard]] bool OnlyEnteredThrough(std::span<const Instruction> code, u32 first,
+                                      u32 last) noexcept {
+    for (u32 i = 0; i < code.size(); ++i) {
+        const Instruction& insn = code[i];
+        if ((i > first && i <= last) || insn.Bits(12, 4) == 15U) {
+            continue;
+        }
+        const u32 op = insn.Bits(0, 12);
+        if (op == 0x949 || op == 0x958) {
+            return false;
+        }
+        const bool is_branch = op == 0x947 && insn.Bits(32, 2) != 2U;
+        if (!is_branch && op != 0x944 && op != 0x945) {
+            continue;
+        }
+        const u64 raw = (insn.words[1] & ~3U) | (u64{insn.words[2] & 0x3ffff} << 32);
+        const s64 target = s64{i} + 1 + SignExtend50(raw) / 16;
+        if (target <= s64{first} || target > s64{last}) {
+            continue;
+        }
+        if (op != 0x945) {
+            return false;
+        }
+        for (u32 sync = i + 1; sync <= first; ++sync) {
+            if (code[sync].Bits(0, 12) == 0x941 && code[sync].Bits(12, 4) != 15U &&
+                code[sync].Bits(16, 4) == insn.Bits(16, 4)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] std::optional<AmpereBranchTableInfo> TrackGprJumpTable(
-    std::span<const Instruction> code, u32 start_idx, u32 ldc_reg, u32 cbuf_index,
-    u32 cbuf_offset, IR::Reg branch_reg) noexcept {
+    std::span<const Instruction> code, u32 start_idx, u32 brx_index, bool crossed_branch,
+    u32 ldc_reg, u32 cbuf_index, u32 cbuf_offset, IR::Reg branch_reg) {
+    std::vector<u32> definitions{start_idx};
+    const auto always_defined = [&] {
+        return !crossed_branch || std::ranges::all_of(definitions, [&](u32 definition) {
+            return OnlyEnteredThrough(code, definition, brx_index);
+        });
+    };
     std::optional<u32> shl_idx;
     u32 shl_reg = ldc_reg;
     for (u32 i = start_idx; i-- > 0;) {
         const Instruction& insn = code[i];
         if (StopsJumpTableScan(insn)) {
-            return std::nullopt;
+            if (!IsCrossableBranch(insn)) {
+                return std::nullopt;
+            }
+            crossed_branch = true;
+            continue;
         }
         if (!InstructionWritesGpr(insn, shl_reg)) {
             continue;
         }
+        definitions.push_back(i);
         const u32 op = insn.Bits(0, 12);
         if (op == 0x202 && insn.Bits(12, 4) == 7 && !insn.Bits(72, 20) && !insn.Bits(40, 24)) {
             shl_reg = insn.Bits(32, 8);
@@ -793,17 +842,25 @@ struct AmpereBranchTableInfo {
     for (u32 i = *shl_idx; i-- > 0;) {
         const Instruction& insn = code[i];
         if (StopsJumpTableScan(insn)) {
-            return std::nullopt;
+            if (!IsCrossableBranch(insn)) {
+                return std::nullopt;
+            }
+            crossed_branch = true;
+            continue;
         }
         if (!InstructionWritesGpr(insn, shl_reg)) {
             continue;
         }
+        definitions.push_back(i);
         const u32 op = insn.Bits(0, 12);
         if (op == 0x202 && insn.Bits(12, 4) == 7 && !insn.Bits(72, 20) && !insn.Bits(40, 24)) {
             shl_reg = insn.Bits(32, 8);
             continue;
         }
         if (op == 0x817 && insn.Bits(87, 4) == 7 && (insn.words[1] >> 31) == 0) {
+            if (!always_defined()) {
+                return std::nullopt;
+            }
             return AmpereBranchTableInfo{
                 .cbuf_index = cbuf_index,
                 .cbuf_offset = cbuf_offset,
@@ -839,7 +896,8 @@ struct AmpereBranchTableInfo {
                         const u32 sel_val = insn.words[1];
                         const u32 n =
                             (cmp_op == 1U && sel_val + 1U <= max_val) ? max_val : (sel_val + 1U);
-                        if (n > 0U && n < 0x10000U) {
+                        definitions.push_back(j);
+                        if (n > 0U && n < 0x10000U && always_defined()) {
                             return AmpereBranchTableInfo{
                                 .cbuf_index = cbuf_index,
                                 .cbuf_offset = cbuf_offset,
@@ -857,32 +915,8 @@ struct AmpereBranchTableInfo {
     return std::nullopt;
 }
 
-[[nodiscard]] bool OnlyEnteredThrough(std::span<const Instruction> code, u32 first,
-                                      u32 last) noexcept {
-    for (u32 i = 0; i < code.size(); ++i) {
-        const Instruction& insn = code[i];
-        if ((i > first && i <= last) || insn.Bits(12, 4) == 15U) {
-            continue;
-        }
-        const u32 op = insn.Bits(0, 12);
-        if (op == 0x949 || op == 0x958) {
-            return false;
-        }
-        const bool is_branch = op == 0x947 && insn.Bits(32, 2) != 2U;
-        if (!is_branch && op != 0x944) {
-            continue;
-        }
-        const u64 raw = (insn.words[1] & ~3U) | (u64{insn.words[2] & 0x3ffff} << 32);
-        const s64 target = s64{i} + 1 + SignExtend50(raw) / 16;
-        if (target > s64{first} && target <= s64{last}) {
-            return false;
-        }
-    }
-    return true;
-}
-
 [[nodiscard]] std::optional<AmpereBranchTableInfo> TrackAmpereIndirectBranchTable(
-    std::span<const Instruction> code, u32 brx_index) noexcept {
+    std::span<const Instruction> code, u32 brx_index) {
     const Instruction& brx = code[brx_index];
     const u32 brx_op = brx.Bits(0, 12);
     const bool is_uniform = brx_op == 0x958;
@@ -895,7 +929,7 @@ struct AmpereBranchTableInfo {
         for (u32 i = brx_index; i-- > 0;) {
             const Instruction& insn = code[i];
             if (StopsJumpTableScan(insn)) {
-                if (const u32 op = insn.Bits(0, 12); op == 0x947 || op == 0x941) {
+                if (IsCrossableBranch(insn)) {
                     crossed_branch = true;
                     continue;
                 }
@@ -918,12 +952,12 @@ struct AmpereBranchTableInfo {
             }
             break;
         }
-        if (!ldc_idx || ldc_reg >= 255 ||
-            (crossed_branch && !OnlyEnteredThrough(code, *ldc_idx, brx_index))) {
+        if (!ldc_idx || ldc_reg >= 255) {
             return std::nullopt;
         }
         const Instruction& ldc = code[*ldc_idx];
-        return TrackGprJumpTable(code, *ldc_idx, ldc_reg, CbufBank(ldc), IndexedConstantOffset(ldc),
+        return TrackGprJumpTable(code, *ldc_idx, brx_index, crossed_branch, ldc_reg,
+                                 CbufBank(ldc), IndexedConstantOffset(ldc),
                                  GprReg(brx.Bits(24, 8)));
     }
 
@@ -974,8 +1008,8 @@ struct AmpereBranchTableInfo {
             continue;
         }
         if (op == 0x3c2) {
-            return TrackGprJumpTable(code, i, insn.Bits(24, 8), cbuf_index, cbuf_offset,
-                                     UniformReg(brx.Bits(24, 8)));
+            return TrackGprJumpTable(code, i, brx_index, false, insn.Bits(24, 8), cbuf_index,
+                                     cbuf_offset, UniformReg(brx.Bits(24, 8)));
         }
         if (op == 0x899 && !insn.Bits(80, 1) && !insn.Bits(76, 1) && insn.Bits(64, 8) == 63 &&
             insn.Bits(73, 2) == 3 && insn.words[1] == 2) {
@@ -1393,7 +1427,7 @@ struct AmpereBranchTableInfo {
             !(insn.words[1] & 0xefffff00U)) {
             return true;
         }
-        if (!uniform && (insn.words[2] & ~0x400U) == 0x00100800U &&
+        if ((insn.words[2] & ~0x400U) == (uniform ? 0x08100800U : 0x00100800U) &&
             !(insn.words[1] & ~0xffU)) {
             return true;
         }
@@ -1761,7 +1795,7 @@ struct AmpereBranchTableInfo {
         }
         if ((insn.Bits(61, 3) != 1U && !array) || offset_mode == 3U || (!f16 && insn.Bits(79, 1)) ||
             insn.Bits(81, 3) != 7U || insn.Bits(59, 1) ||
-            (bindless && (offset_mode == 2U || depth)) || (offset_mode && source_b == 255U) ||
+            (bindless && offset_mode == 2U) || (offset_mode && source_b == 255U) ||
             insn.Bits(89, 1) || mask == 0U ||
             (bindless ? (insn.Bits(40, 6) >= 63U || insn.Bits(46, 13) || !insn.Bits(91, 1))
                       : (insn.Bits(40, 14) > 0x1fffU || binding >= 18U))) {
@@ -2080,9 +2114,10 @@ struct AmpereBranchTableInfo {
         const u32 offset = insn.Bits(40, 14);
         const u32 coordinate = insn.Bits(24, 8);
         const u32 dimension = insn.Bits(61, 3);
-        const u32 operation = insn.Bits(87, 3);
-        if ((insn.words[2] & ~0x03800000U) != 0x001ee000U ||
-            (operation != 0U && operation != 6U) || dimension == 2U || dimension > 5U ||
+        const u32 operation = insn.Bits(87, 4);
+        if ((insn.words[2] & ~0x07800000U) != 0x001ee000U ||
+            (operation != 0U && operation != 2U && operation != 6U && operation != 8U) ||
+            dimension == 2U || dimension > 5U ||
             binding >= 18U || offset > 0x1fffU || insn.Bits(59, 2) ||
             coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {
             return fail("native surface reduction mode");
@@ -3311,7 +3346,7 @@ CFG::AnalysisState CFG::AnalyzeBRX(Block* block, FunctionId function_id, Maxwell
     const s64 base = s64{index} * 16 + 16 + SignExtend50(raw);
     const auto table = TrackAmpereIndirectBranchTable(code, index);
     if (!table) {
-        const u32 lo = index > 20 ? index - 20 : 0;
+        const u32 lo = index > 64 ? index - 64 : 0;
         for (u32 k = lo; k <= index; ++k) {
             const Instruction& p = code[k];
             LOG_WARNING(Shader,

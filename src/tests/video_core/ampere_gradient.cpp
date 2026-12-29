@@ -224,6 +224,30 @@ TEST_CASE("Ampere gathers support high-register coordinate pairs natively", "[vi
     }
 }
 
+TEST_CASE("Ampere bindless gathers compare depth with and without an offset",
+          "[video_core][ampere]") {
+    const Instruction load_handle{{0x00047ab9, (2U << 22) | (4U << 8), 0x00000800, Sched}};
+    const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};
+    const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};
+    for (const Instruction gather : {
+             Instruction{{0x040c7f63, 0xa000041c, 0x0c1e5f0e, 0x000f4200}},
+             Instruction{{0x141a7f63, 0xa000041a, 0x081e5f26, 0x000f4200}},
+             Instruction{{0x040c7f63, 0xa000041c, 0x0c1e4f0e, 0x000f4200}},
+         }) {
+        CAPTURE(gather.words[2]);
+        const Instruction store{{0x10007386, (gather.words[0] >> 16) & 0xffU, 0x0010a900U, Sched}};
+        const std::array code{load_handle, gather, ptr0, ptr1, store, EXIT};
+        const auto analysis = AnalyzeProgram(code);
+        INFO(analysis.error);
+        REQUIRE(static_cast<bool>(analysis));
+        IrPools pools;
+        const auto program = TranslateDirect(pools, code, Shader::TextureType::ColorArray2D);
+        CHECK(HasOpcode(program, Shader::IR::Opcode::ImageGatherDref));
+    }
+    const std::array per_tap{Instruction{{0x040c7f63, 0xa000041c, 0x0c1e6f0e, 0x000f4200}}, EXIT};
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(per_tap)));
+}
+
 TEST_CASE("Ampere signed high-word shifts keep sign extension", "[video_core][ampere]") {
     const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};
     const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};

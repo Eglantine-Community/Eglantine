@@ -702,6 +702,47 @@ TEST_CASE("Direct Ampere GPU execution: multi-lane warp ops and BRXU jump table"
         CHECK(out[7] == 201U);
     }
 
+    SECTION("BRX whose index is bounded before an if/else") {
+        const auto table = Rel50(-16 * 16);
+        const auto skip = Rel50(1 * 16);
+        const auto sync = Rel50(5 * 16);
+        const auto self = Rel50(-16);
+        std::vector<Inst> shader{
+            S2R(4, SR_CTAID_X),
+            MovC0(2, 0x20),
+            MovC0(3, 0x24),
+            LeaReg(6, 4, 2, ZeroGpr, 2U, false, false, false, 0U),
+            Iadd3Reg(7, 3, ZeroGpr, ZeroGpr, false, false, false, 7U, 7U, true, 0U),
+            Ldg(5, 6, 0U),
+            MovImm(10, 0U),
+            {{0x00007945U, sync[0], 0x03800000U | sync[1], Sched}},
+            {{0x0500780cU, 2U, (7U << 23) | (7U << 20) | (0U << 17) | (6U << 12), Sched}},
+            {{0x05087817U, 3U, 0x03800000U, Sched}},
+            {{0x00000947U, skip[0], 0x03800000U | skip[1], Sched}},
+            MovImm(10, 1000U),
+            {{0x00007941U, 0U, 0x03800000U, Sched}},
+            {{0x08087819U, 2U, 0x000006ffU, Sched}},
+            {{0x08087b82U, (1U << 22), 0x00000800U, Sched}},
+            {{0x08007949U, table[0], 0x03800000U | table[1], Sched}},
+        };
+        std::vector<u32> c1;
+        for (const u32 value : {100U, 201U, 302U, 403U}) {
+            c1.push_back(static_cast<u32>(shader.size()) * 16U);
+            shader.push_back({{0x0a097810U, value, 0x07ffe0ffU, Sched}});
+            shader.push_back(Stg(6, 32U, 9U));
+            shader.push_back(Exit);
+        }
+        shader.push_back({{0x00007947U, self[0], 0x03800000U | self[1], Sched}});
+
+        std::vector<u32> init(16, 0U);
+        const std::array<u32, 8> indices{2U, 0U, 99U, 1U, 3U, 0U, 2U, 1U};
+        std::ranges::copy(indices, init.begin());
+        std::vector<u32> out(16, 0U);
+        REQUIRE(rig->Run(shader, c1, 1, 8, init, out));
+        const std::vector<u32> results(out.begin() + 8, out.end());
+        CHECK(results == std::vector<u32>{302U, 1100U, 403U, 1201U, 403U, 1100U, 302U, 1201U});
+    }
+
     SECTION("Predicated calls and returns preserve per-lane fallthrough") {
         const auto call_rel = Rel50(2 * 16);
         const auto early_return_rel = Rel50(-14 * 16);
