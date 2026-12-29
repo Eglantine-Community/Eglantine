@@ -36,7 +36,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ControlIconButton.qml">qml/ControlIconButton.qml</file>
         <file alias="ControllerAdvancedView.qml">qml/ControllerAdvancedView.qml</file>
         <file alias="ControllerKeybinds.qml">qml/ControllerKeybinds.qml</file>
-        <file alias="ControllerPreview.qml">qml/ControllerPreview.qml</file>
+        <file alias="ControllerCanvas.qml">qml/ControllerCanvas.qml</file>
         <file alias="ControllerCatalog.qml">qml/ControllerCatalog.qml</file>
         <file alias="ControllerSetupWizard.qml">qml/ControllerSetupWizard.qml</file>
         <file alias="ControllerVariants.qml">qml/ControllerVariants.qml</file>

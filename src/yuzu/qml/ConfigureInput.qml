@@ -1031,7 +1031,7 @@ Item {
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: -4
 
-                                    ControllerPreview {
+                                    ControllerCanvas {
                                         anchors.fill: parent
                                         variant: root.previewVariant
                                         colors: root.colorValues

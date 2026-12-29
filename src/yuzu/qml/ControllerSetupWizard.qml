@@ -743,7 +743,7 @@ Rectangle {
                                                 width: parent.width
                                                 height: modelCard.columns >= 4 ? 58 : 74
 
-                                                ControllerPreview {
+                                                ControllerCanvas {
                                                     anchors.fill: parent
                                                     variant: catalog.models[modelCard.modelData.id]?.variant ?? "Pro Controller"
                                                     colors: root.wizardColors(modelCard.modelData.id)
@@ -1073,7 +1073,7 @@ Rectangle {
                                     Layout.minimumHeight: 64
                                     Layout.maximumHeight: 130
 
-                                    ControllerPreview {
+                                    ControllerCanvas {
                                         anchors.fill: parent
                                         variant: catalog.models[root.selectedModelId]?.variant ?? "Pro Controller"
                                         colors: root.wizardColors(root.selectedModelId)
@@ -1206,7 +1206,7 @@ Rectangle {
                                     readonly property real previewX: (width - 500 * previewScale) / 2
                                     readonly property real previewY: (height - 336 * previewScale) / 2
 
-                                    ControllerPreview {
+                                    ControllerCanvas {
                                         x: guidePreviewBox.previewX
                                         y: guidePreviewBox.previewY
                                         width: 500 * guidePreviewBox.previewScale
@@ -1390,7 +1390,7 @@ Rectangle {
                                 anchors.margins: 10
                                 spacing: 6
 
-                                ControllerPreview {
+                                ControllerCanvas {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     Layout.minimumHeight: 160

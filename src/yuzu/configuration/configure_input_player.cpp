@@ -427,6 +427,14 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
 
     QmlItems::Register();
 
+    preview_ = new PlayerControlPreview();
+    preview_owned_ = true;
+    connect(preview_, &PlayerControlPreview::frameUpdated, this, [this] {
+        ++preview_revision_;
+        emit previewChanged();
+    });
+    preview_->SetController(emulated_controller);
+
     Expose(QStringLiteral("page"), this);
     LoadQml(QUrl(QStringLiteral("qrc:/qml/ConfigureInputPlayer.qml")));
 
@@ -437,6 +445,10 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
 
 ConfigureInputPlayer::~ConfigureInputPlayer() {
     finishSetupPreview(false);
+    if (preview_owned_ && preview_ != nullptr) {
+        delete preview_.data();
+    }
+    preview_owned_ = false;
     if (player_index == 0) {
         auto* emulated_controller_p1 =
             hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
@@ -1753,14 +1765,20 @@ void ConfigureInputPlayer::rejectDialog() {
 }
 
 void ConfigureInputPlayer::attachPreview(QObject* item) {
-    preview_ = qobject_cast<PlayerControlPreview*>(item);
-    if (preview_ != nullptr) {
-        connect(preview_, &PlayerControlPreview::frameUpdated, this, [this] {
-            ++preview_revision_;
-            emit previewChanged();
-        });
-        preview_->SetController(emulated_controller);
+    auto* preview = qobject_cast<PlayerControlPreview*>(item);
+    if (preview == nullptr || preview == preview_) {
+        return;
     }
+    if (preview_owned_ && preview_ != nullptr) {
+        delete preview_.data();
+    }
+    preview_ = preview;
+    preview_owned_ = false;
+    connect(preview_, &PlayerControlPreview::frameUpdated, this, [this] {
+        ++preview_revision_;
+        emit previewChanged();
+    });
+    preview_->SetController(emulated_controller);
 }
 
 void ConfigureInputPlayer::showButtonMenu(int button_id, int global_x, int global_y) {
