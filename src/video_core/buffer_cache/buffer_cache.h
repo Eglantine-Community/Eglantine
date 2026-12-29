@@ -1657,6 +1657,61 @@ void BufferCache<P>::BindHostGraphicsUniformBuffers(size_t stage) {
         dirty = std::exchange(channel_state->dirty_uniform_buffers[stage], 0);
     }
     u32 binding_index = 0;
+    if constexpr (!IS_OPENGL && !NEEDS_BIND_UNIFORM_INDEX &&
+                  VideoCommon::StreamUniformReusable<Runtime> &&
+                  requires(Runtime& r) {
+                      r.ReserveDeferredUniformEntry();
+                      r.AllocRenderInline(u32{});
+                      r.HasRenderUniformPool();
+                  }) {
+        if (deferred_uniforms_out != nullptr && deferred_uniforms_allow_inline &&
+            runtime.HasRenderUniformPool()) {
+            u32 mask = channel_state->enabled_uniform_buffer_masks[stage];
+            if (mask == 0) {
+                return;
+            }
+            constexpr u32 MaxDeferred = 16384;
+            while (mask != 0) {
+                const u32 index = static_cast<u32>(std::countr_zero(mask));
+                mask &= mask - 1;
+                bool deferred = false;
+                if (index != 17) {
+                    const Binding& binding = channel_state->uniform_buffers[stage][index];
+                    const u32 size = (std::min)(binding.size,
+                                                (*channel_state->uniform_buffer_sizes)[stage][index]);
+                    const DAddr device_addr = binding.device_addr;
+                    if (binding.buffer_id != NULL_BUFFER_ID && size > 0 &&
+                        size <= MaxDeferred &&
+                        !memory_tracker.IsRegionGpuModified(device_addr, size)) {
+                        const auto [dst, ring_off] = runtime.AllocRenderInline(size);
+                        if (dst != nullptr) {
+                            if (const u8* const src = device_memory.GetSpan(device_addr, size)) {
+                                std::memcpy(dst, src, size);
+                            } else {
+                                device_memory.ReadBlockUnsafe(device_addr, dst, size);
+                            }
+                            const u16 entry_idx = runtime.ReserveDeferredUniformEntry();
+                            deferred_uniforms_out->push_back(VideoCommon::DeferredStreamUniform{
+                                .device_addr = (u64{1} << 63) | ring_off,
+                                .size = size,
+                                .entry_index = entry_idx,
+                                .stage = static_cast<u8>(stage),
+                                .slot = static_cast<u8>(index),
+                            });
+                            channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
+                            channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
+                            deferred = true;
+                        }
+                    }
+                }
+                if (!deferred) {
+                    const bool needs_bind = ((dirty >> index) & 1) != 0;
+                    BindHostGraphicsUniformBuffer(stage, index, binding_index, needs_bind);
+                }
+            }
+            return;
+        }
+    }
     ForEachEnabledBit(channel_state->enabled_uniform_buffer_masks[stage], [&](u32 index) {
         const bool needs_bind = ((dirty >> index) & 1) != 0;
         BindHostGraphicsUniformBuffer(stage, index, binding_index, needs_bind);
@@ -2274,6 +2329,41 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
     u32 binding_index = 0;
     ForEachEnabledBit(channel_state->enabled_compute_uniform_buffer_mask, [&](u32 index) {
         const Binding& binding = channel_state->compute_uniform_buffers[index];
+        if constexpr (!IS_OPENGL && !NEEDS_BIND_UNIFORM_INDEX &&
+                      VideoCommon::StreamUniformReusable<Runtime> &&
+                      requires(Runtime& r) {
+                          r.ReserveDeferredUniformEntry();
+                          r.AllocRenderInline(u32{});
+                          r.HasRenderUniformPool();
+                      }) {
+            if (deferred_uniforms_out != nullptr && deferred_uniforms_allow_inline &&
+                runtime.HasRenderUniformPool()) {
+                const u32 size = (std::min)(
+                    binding.size, (*channel_state->compute_uniform_buffer_sizes)[index]);
+                constexpr u32 MaxDeferred = 16384;
+                if (binding.buffer_id != NULL_BUFFER_ID && size > 0 && size <= MaxDeferred &&
+                    !memory_tracker.IsRegionGpuModified(binding.device_addr, size)) {
+                    const auto [dst, ring_off] = runtime.AllocRenderInline(size);
+                    if (dst != nullptr) {
+                        if (const u8* const src =
+                                device_memory.GetSpan(binding.device_addr, size)) {
+                            std::memcpy(dst, src, size);
+                        } else {
+                            device_memory.ReadBlockUnsafe(binding.device_addr, dst, size);
+                        }
+                        const u16 entry_idx = runtime.ReserveDeferredUniformEntry();
+                        deferred_uniforms_out->push_back(VideoCommon::DeferredStreamUniform{
+                            .device_addr = (u64{1} << 63) | ring_off,
+                            .size = size,
+                            .entry_index = entry_idx,
+                            .stage = 0,
+                            .slot = static_cast<u8>(index),
+                        });
+                        return;
+                    }
+                }
+            }
+        }
         Buffer& buffer = slot_buffers[binding.buffer_id];
         const u32 size =
             (std::min)(binding.size, (*channel_state->compute_uniform_buffer_sizes)[index]);

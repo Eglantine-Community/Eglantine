@@ -18,6 +18,7 @@
 #include "common/scope_exit.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/gpu_split.h"
+#include "video_core/memory_manager.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -421,6 +422,9 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
     if (scheduler.BufferArenaEnabled()) {
         upload_pool = std::make_unique<StagingBufferPool>(device, memory_allocator_, scheduler,
                                                           arena.Clock(), 2);
+        render_uniform_pool = std::make_unique<StagingBufferPool>(
+            device, memory_allocator_, scheduler, nullptr, 4);
+        render_inline_ring = std::make_unique<u8[]>(RenderInlineRingBytes);
     }
     for (const bool provoke_last : {false, true}) {
         quad_array_index_buffers[provoke_last] = std::make_shared<QuadArrayIndexBuffer>(
@@ -493,6 +497,191 @@ void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noe
             it->ResetUsageTracking();
         }
     }
+}
+
+void BufferCacheRuntime::TickFrameRender() {
+    if (render_uniform_pool) {
+        render_uniform_pool->TickFrame();
+    }
+}
+
+void BufferCacheRuntime::ExtendRenderUniformsTick(u64 from_tick) noexcept {
+    if (render_uniform_pool) {
+        render_uniform_pool->ExtendTick(from_tick);
+    }
+}
+
+void BufferCacheRuntime::ResolveDeferredUniforms(
+    size_t channel_id, std::span<const VideoCommon::DeferredStreamUniform> uniforms,
+    std::span<DescriptorUpdateEntry> entries, bool use_descriptor_buffer,
+    Tegra::MaxwellDeviceMemoryManager& device_memory, std::span<const u8> inline_data) {
+    struct RenderUniformRuntime {
+        using StreamUniformRef = BufferCacheRuntime::StreamUniformRef;
+        StagingBufferPool& pool;
+        const MasterSemaphore& master_semaphore;
+        bool use_descriptor_buffer;
+        DescriptorUpdateEntry* target_entry{};
+        StreamUniformRef last_ref{};
+
+        [[nodiscard]] u64 CurrentTick() const noexcept {
+            return master_semaphore.CurrentTick();
+        }
+        [[nodiscard]] bool IsStreamUniformAlive(const StreamUniformRef& ref) const noexcept {
+            if (ref.stream_epoch0 != 0) [[likely]] {
+                return pool.IsStreamRangeReusable(ref.offset, ref.alloc_size, ref.stream_epoch0,
+                                                  ref.stream_epoch1);
+            }
+            return false;
+        }
+        [[nodiscard]] StreamUniformRef LastStreamUniformRef() const noexcept {
+            return last_ref;
+        }
+        void WriteEntry(const StreamUniformRef& ref, u32 size) noexcept {
+            if (!use_descriptor_buffer) {
+                *target_entry = VkDescriptorBufferInfo{
+                    .buffer = ref.buffer,
+                    .offset = ref.offset,
+                    .range = size,
+                };
+            } else {
+                *target_entry = DescriptorAddress{
+                    .address = ref.device_address == 0 ? 0 : ref.device_address + ref.offset,
+                    .range = ref.device_address == 0 ? VK_WHOLE_SIZE : size,
+                    .format = VK_FORMAT_UNDEFINED,
+                };
+            }
+        }
+        std::span<u8> BindMappedUniformBuffer(size_t, u32, u32 size) {
+            const StagingBufferRef ref = pool.Request(size, MemoryUsage::Upload);
+            last_ref = StreamUniformRef{
+                .buffer = ref.buffer,
+                .device_address = ref.device_address,
+                .offset = static_cast<u32>(ref.offset),
+                .alloc_size = size,
+                .stream_epoch0 = ref.stream_epoch0,
+                .stream_epoch1 = ref.stream_epoch1,
+                .mapped = ref.mapped_span.data(),
+            };
+            WriteEntry(last_ref, size);
+            return ref.mapped_span;
+        }
+        void RebindStreamUniform(const StreamUniformRef& ref, u32 size) {
+            if (ref.stream_epoch0 != 0) [[likely]] {
+                pool.TouchStreamRange(ref.offset, ref.alloc_size);
+            }
+            WriteEntry(ref, size);
+        }
+    };
+
+    StagingBufferPool& pool = *render_uniform_pool;
+    RenderUniformRuntime render_runtime{pool, master_semaphore, use_descriptor_buffer};
+    const auto source_of = [&](const VideoCommon::DeferredStreamUniform& u) -> const u8* {
+        if ((u.device_addr >> 63) != 0) {
+            const u64 offset = u.device_addr & 0x7FFFFFFFULL;
+            if (offset + u.size > inline_data.size()) [[unlikely]] {
+                return nullptr;
+            }
+            return inline_data.data() + offset;
+        }
+        if (const u8* const direct = device_memory.GetSpan(u.device_addr, u.size)) [[likely]] {
+            return direct;
+        }
+        if (render_large_scratch.size() < u.size) {
+            render_large_scratch.resize(u.size);
+        }
+        device_memory.ReadBlockUnsafe(u.device_addr, render_large_scratch.data(), u.size);
+        return render_large_scratch.data();
+    };
+    if (VideoCommon::UniformStreamReuseEnabled()) [[likely]] {
+        RenderUniformReuse* reuse = last_render_reuse;
+        if (channel_id != last_render_reuse_channel || reuse == nullptr) [[unlikely]] {
+            auto& ptr = render_uniform_reuse[channel_id];
+            if (!ptr) {
+                ptr = std::make_unique<RenderUniformReuse>();
+            }
+            reuse = ptr.get();
+            last_render_reuse_channel = channel_id;
+            last_render_reuse = reuse;
+        }
+        for (const auto& u : uniforms) {
+            if (u.size == 0 || u.entry_index >= entries.size()) [[unlikely]] {
+                continue;
+            }
+            render_runtime.target_entry = &entries[u.entry_index];
+            const u8* const src = source_of(u);
+            if (src == nullptr) [[unlikely]] {
+                render_runtime.WriteEntry(StreamUniformRef{}, u.size);
+                continue;
+            }
+            if (u.stage < RenderUniformReuse::NumStages &&
+                u.slot < RenderUniformReuse::NumSlots &&
+                u.size <= RenderUniformReuse::MaxBytes) [[likely]] {
+                auto& slot = reuse->slots[u.stage][u.slot];
+                const bool same_bytes = slot.size == u.size &&
+                                        VideoCommon::BufferBytesEqual(slot.bytes.data(), src, u.size);
+                const bool same_tick =
+                    same_bytes && slot.tick == render_runtime.CurrentTick() &&
+                    render_runtime.IsStreamUniformAlive(slot.ref);
+                if (same_tick) [[likely]] {
+                    slot.misses = 0;
+                    slot.cooldown = 0;
+                    render_runtime.RebindStreamUniform(slot.ref, u.size);
+                    continue;
+                }
+                if (same_bytes) {
+                    slot.misses = 0;
+                }
+                const std::span<u8> span =
+                    render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+                std::memcpy(span.data(), src, u.size);
+                slot.ref = render_runtime.LastStreamUniformRef();
+                slot.tick = render_runtime.CurrentTick();
+                slot.size = u.size;
+                slot.misses = 0;
+                slot.cooldown = 0;
+                std::memcpy(slot.bytes.data(), src, u.size);
+                continue;
+            }
+            const std::span<u8> span = render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+            std::memcpy(span.data(), src, u.size);
+        }
+        return;
+    }
+    for (const auto& u : uniforms) {
+        if (u.size == 0 || u.entry_index >= entries.size()) [[unlikely]] {
+            continue;
+        }
+        render_runtime.target_entry = &entries[u.entry_index];
+        const u8* const src = source_of(u);
+        if (src == nullptr) [[unlikely]] {
+            render_runtime.WriteEntry(StreamUniformRef{}, u.size);
+            continue;
+        }
+        const std::span<u8> span = render_runtime.BindMappedUniformBuffer(u.stage, 0, u.size);
+        std::memcpy(span.data(), src, u.size);
+    }
+}
+
+const u8* BufferCacheRuntime::LookupRenderGpuPageHost(const Tegra::MemoryManager& mem,
+                                                      GPUVAddr gpu_page) noexcept {
+    const u64 serial = mem.GetMapSerial();
+    if (render_page_memo.memory != &mem || render_page_memo.serial != serial) [[unlikely]] {
+        render_page_memo.memory = &mem;
+        render_page_memo.serial = serial;
+        render_page_memo.gpu_pages.fill(~GPUVAddr{0});
+        render_page_memo.cursor = 0;
+    }
+    for (size_t i = 0; i < RenderPageMemo::Slots; ++i) {
+        if (render_page_memo.gpu_pages[i] == gpu_page) [[likely]] {
+            return render_page_memo.host_ptrs[i];
+        }
+    }
+    const auto dev = mem.GpuToCpuAddress(gpu_page);
+    const u8* const ptr = dev ? mem.DeviceMemory().template GetPointer<u8>(*dev) : nullptr;
+    const size_t slot = render_page_memo.cursor++ & (RenderPageMemo::Slots - 1);
+    render_page_memo.gpu_pages[slot] = gpu_page;
+    render_page_memo.host_ptrs[slot] = ptr;
+    return ptr;
 }
 
 bool BufferCacheRuntime::IsFree(u64 tick) {

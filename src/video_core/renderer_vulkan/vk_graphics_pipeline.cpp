@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -1799,6 +1800,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     RenderAreaPushConstant render_area;
     const VideoCommon::SamplerId* samplers_it{samplers.data()};
     const VideoCommon::ImageViewInOut* views_it{views.data()};
+    boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> deferred_uniforms;
+    const bool capture_deferred = buffer_cache.runtime.HasRenderUniformPool() &&
+                                  buffer_cache.runtime.RenderInlineBase() != nullptr;
+    if (capture_deferred) {
+        buffer_cache.SetDeferredUniformsOut(&deferred_uniforms, true);
+    }
     SeparateArrayRefs separate_refs{.arrays = {}, .draw = NextSeparateDraw()};
     if (range_fill.size() == array_ranges.size()) {
         for (size_t i = 0; i < array_ranges.size(); ++i) {
@@ -1844,6 +1851,19 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     }
     if constexpr (Spec::enabled_stages[4]) {
         prepare_stage(4);
+    }
+    if (capture_deferred) {
+        buffer_cache.SetDeferredUniformsOut(nullptr, false);
+        if (!deferred_uniforms.empty()) {
+            const u64 ring_end = buffer_cache.runtime.InlineRingWritePos();
+            buffer_cache.runtime.ResolveDeferredUniforms(
+                buffer_cache.ChannelId(), deferred_uniforms,
+                std::span<DescriptorUpdateEntry>{guest_descriptor_queue.UpdateDataMutable(),
+                                                 num_descriptor_entries},
+                uses_descriptor_buffer, buffer_cache.DeviceMemory(),
+                buffer_cache.runtime.RenderInlineSpan());
+            buffer_cache.runtime.ReleaseRenderInline(ring_end);
+        }
     }
     if (!BindSeparateSet(separate_refs)) {
         return false;
@@ -2248,6 +2268,12 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed,
     RenderAreaPushConstant render_area;
     const VideoCommon::SamplerId* samplers_it{delta_samplers.data()};
     const VideoCommon::ImageViewInOut* views_it{delta_draw_views.data()};
+    boost::container::small_vector<VideoCommon::DeferredStreamUniform, 16> deferred_uniforms;
+    const bool capture_deferred = buffer_cache.runtime.HasRenderUniformPool() &&
+                                  buffer_cache.runtime.RenderInlineBase() != nullptr;
+    if (capture_deferred) {
+        buffer_cache.SetDeferredUniformsOut(&deferred_uniforms, true);
+    }
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         if (!configured_stages[stage]) {
             continue;
@@ -2269,6 +2295,19 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed,
             const bool clip_set = clip_width != 0 && clip_height != 0;
             render_area.words = {static_cast<float>(clip_set ? clip_width : u32{regs.rt[0].width}),
                                  static_cast<float>(clip_set ? clip_height : u32{regs.rt[0].height})};
+        }
+    }
+    if (capture_deferred) {
+        buffer_cache.SetDeferredUniformsOut(nullptr, false);
+        if (!deferred_uniforms.empty()) {
+            const u64 ring_end = buffer_cache.runtime.InlineRingWritePos();
+            buffer_cache.runtime.ResolveDeferredUniforms(
+                buffer_cache.ChannelId(), deferred_uniforms,
+                std::span<DescriptorUpdateEntry>{guest_descriptor_queue.UpdateDataMutable(),
+                                                 num_descriptor_entries},
+                uses_descriptor_buffer, buffer_cache.DeviceMemory(),
+                buffer_cache.runtime.RenderInlineSpan());
+            buffer_cache.runtime.ReleaseRenderInline(ring_end);
         }
     }
     if (buffer_cache.any_buffer_uploaded) {

@@ -39,6 +39,7 @@ add_executable(tests
     video_core/download_coalesce.cpp
     video_core/astc_decode_pool.cpp
     video_core/texture_swizzle.cpp
+    video_core/vk_staging_buffer_pool.cpp
     video_core/disabled_color_aliases.cpp
     core/nx2_oot_time.cpp
     core/address_space.cpp

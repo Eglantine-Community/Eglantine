@@ -43,6 +43,7 @@
 #include "video_core/buffer_cache/list_page_copy.h"
 #include "video_core/buffer_cache/list_writer_trace.h"
 #include "video_core/buffer_cache/read_trap_tracker.h"
+#include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -384,6 +385,20 @@ public:
         channel_state->compute_uniform_buffer_sizes = sizes;
     }
 
+    void SetDeferredUniformsOut(boost::container::small_vector<DeferredStreamUniform, 16>* out,
+                                bool allow_inline = false) noexcept {
+        deferred_uniforms_out = out;
+        deferred_uniforms_allow_inline = allow_inline;
+    }
+
+    [[nodiscard]] auto& DeviceMemory() noexcept {
+        return device_memory;
+    }
+
+    [[nodiscard]] size_t ChannelId() const noexcept {
+        return current_channel_id;
+    }
+
     void UnbindGraphicsStorageBuffers(size_t stage) {
         if (channel_state->enabled_storage_buffers[stage] == 0) {
             return;
@@ -722,6 +737,8 @@ public:
         bool valid{};
     } vertex_bind_fast_check{};
     u64 bind_memo_mismatches = 0;
+    boost::container::small_vector<DeferredStreamUniform, 16>* deferred_uniforms_out{};
+    bool deferred_uniforms_allow_inline{};
 
     static constexpr size_t ResolvedStorageAddrCacheSize = 4096;
     struct ResolvedStorageAddrCacheEntry {

@@ -9,12 +9,16 @@
 
 #pragma once
 
+#include <atomic>
 #include <limits>
+#include <memory>
+#include <unordered_map>
 
 #include <boost/container/small_vector.hpp>
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
+#include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/vk_buffer_arena.h"
@@ -27,6 +31,10 @@
 #include "video_core/surface.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
+
+namespace Tegra {
+class MemoryManager;
+}
 
 namespace Vulkan {
 
@@ -226,6 +234,9 @@ public:
         VkBuffer buffer;
         VkDeviceAddress device_address;
         u32 offset;
+        u32 alloc_size{};
+        u64 stream_epoch0{};
+        u64 stream_epoch1{};
         const u8* mapped{};
     };
 
@@ -237,6 +248,9 @@ public:
             .buffer = ref.buffer,
             .device_address = ref.device_address,
             .offset = static_cast<u32>(ref.offset),
+            .alloc_size = size,
+            .stream_epoch0 = ref.stream_epoch0,
+            .stream_epoch1 = ref.stream_epoch1,
             .mapped = ref.mapped_span.data(),
         };
         RebindStreamUniform(last_stream_uniform, size);
@@ -281,9 +295,86 @@ public:
     }
 
     void RebindStreamUniform(const StreamUniformRef& ref, u32 size) {
+        if (ref.stream_epoch0 != 0) [[likely]] {
+            UploadPool().TouchStreamRange(ref.offset, ref.alloc_size);
+        }
         guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address, ref.offset, size);
         if (ref.mapped) guest_descriptor_queue.TraceMappedBuffer({ref.mapped, size});
     }
+
+    [[nodiscard]] bool IsStreamUniformAlive(const StreamUniformRef& ref) const noexcept {
+        if (ref.stream_epoch0 != 0) [[likely]] {
+            return UploadPool().IsStreamRangeReusable(ref.offset, ref.alloc_size, ref.stream_epoch0,
+                                                      ref.stream_epoch1);
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool HasRenderUniformPool() const noexcept {
+        return render_uniform_pool != nullptr;
+    }
+
+    [[nodiscard]] u16 ReserveDeferredUniformEntry() noexcept {
+        return guest_descriptor_queue.ReserveDeferredEntry();
+    }
+
+    void TickFrameRender();
+
+    void ExtendRenderUniformsTick(u64 from_tick) noexcept;
+
+    static constexpr size_t RenderInlineRingBytes = 16 * 1024 * 1024;
+    static_assert((RenderInlineRingBytes & (RenderInlineRingBytes - 1)) == 0);
+
+    [[nodiscard]] std::pair<u8*, u32> AllocRenderInline(u32 bytes) noexcept {
+        if (!render_inline_ring || bytes == 0 || bytes > 65536) [[unlikely]] {
+            return {nullptr, 0};
+        }
+        const u32 alloc = (bytes + 7u) & ~7u;
+        const u32 off = static_cast<u32>(inline_ring_write & (RenderInlineRingBytes - 1));
+        const u64 pad =
+            (u64{off} + alloc > RenderInlineRingBytes) ? (RenderInlineRingBytes - off) : 0;
+        const u64 needed = pad + alloc;
+        if (inline_ring_write + needed - inline_ring_freed_cache > RenderInlineRingBytes)
+            [[unlikely]] {
+            inline_ring_freed_cache = inline_ring_freed.load(std::memory_order_acquire);
+            if (inline_ring_write + needed - inline_ring_freed_cache > RenderInlineRingBytes) {
+                return {nullptr, 0};
+            }
+        }
+        const u32 res_off = pad != 0 ? 0u : off;
+        inline_ring_write += needed;
+        return {render_inline_ring.get() + res_off, res_off};
+    }
+
+    [[nodiscard]] u64 InlineRingWritePos() const noexcept {
+        return inline_ring_write;
+    }
+
+    void ReleaseRenderInline(u64 end_pos) noexcept {
+        if (end_pos != 0) {
+            inline_ring_freed.store(end_pos, std::memory_order_release);
+        }
+    }
+
+    [[nodiscard]] const u8* RenderInlineBase() const noexcept {
+        return render_inline_ring.get();
+    }
+
+    [[nodiscard]] std::span<const u8> RenderInlineSpan() const noexcept {
+        return render_inline_ring
+                   ? std::span<const u8>{render_inline_ring.get(), RenderInlineRingBytes}
+                   : std::span<const u8>{};
+    }
+
+    void ResolveDeferredUniforms(size_t channel_id,
+                                 std::span<const VideoCommon::DeferredStreamUniform> uniforms,
+                                 std::span<DescriptorUpdateEntry> entries,
+                                 bool use_descriptor_buffer,
+                                 Tegra::MaxwellDeviceMemoryManager& device_memory,
+                                 std::span<const u8> inline_data = {});
+
+    [[nodiscard]] const u8* LookupRenderGpuPageHost(const Tegra::MemoryManager& mem,
+                                                    GPUVAddr gpu_page) noexcept;
 
     [[nodiscard]] VkDeviceSize SparseAlignmentFor(bool sparse_compatible) const noexcept {
         if (!sparse_compatible || !multi_range_buffers.use_sparse) {
@@ -385,6 +476,27 @@ private:
     GuestDescriptorQueue& guest_descriptor_queue;
     BufferArena arena;
     std::unique_ptr<StagingBufferPool> upload_pool;
+    std::unique_ptr<StagingBufferPool> render_uniform_pool;
+    std::unique_ptr<u8[]> render_inline_ring;
+    u64 inline_ring_write{};
+    u64 inline_ring_freed_cache{};
+    alignas(64) std::atomic<u64> inline_ring_freed{};
+    using RenderUniformReuse = VideoCommon::UniformStreamReuse<StreamUniformRef>;
+    std::unordered_map<size_t, std::unique_ptr<RenderUniformReuse>> render_uniform_reuse;
+    size_t last_render_reuse_channel{~size_t{0}};
+    RenderUniformReuse* last_render_reuse{};
+    std::vector<u8> render_large_scratch;
+    struct RenderPageMemo {
+        static constexpr size_t Slots = 8;
+        const Tegra::MemoryManager* memory{};
+        u64 serial{};
+        std::array<GPUVAddr, Slots> gpu_pages{~GPUVAddr{0}, ~GPUVAddr{0}, ~GPUVAddr{0},
+                                              ~GPUVAddr{0}, ~GPUVAddr{0}, ~GPUVAddr{0},
+                                              ~GPUVAddr{0}, ~GPUVAddr{0}};
+        std::array<const u8*, Slots> host_ptrs{};
+        u32 cursor{};
+    };
+    RenderPageMemo render_page_memo{};
 
     std::array<std::shared_ptr<QuadIndexBuffer>, 2> quad_array_index_buffers;
     std::array<std::shared_ptr<QuadIndexBuffer>, 2> quad_strip_index_buffers;

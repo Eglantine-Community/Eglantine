@@ -3747,6 +3747,7 @@ void RasterizerVulkan::TickFrame() {
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.TickFrame();
     }
+    buffer_cache_runtime.TickFrameRender();
 }
 
 bool RasterizerVulkan::AccelerateConditionalRendering() {

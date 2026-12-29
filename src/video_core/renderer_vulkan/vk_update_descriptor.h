@@ -90,6 +90,16 @@ public:
         return upload_start;
     }
 
+    DescriptorUpdateEntry* UpdateDataMutable() noexcept {
+        return const_cast<DescriptorUpdateEntry*>(upload_start);
+    }
+
+    [[nodiscard]] u16 ReserveDeferredEntry() noexcept {
+        const u16 index = static_cast<u16>(payload_cursor - upload_start);
+        ++payload_cursor;
+        return index;
+    }
+
     void AddSampledImage(VkImageView image_view, VkSampler sampler) {
         AddImageInfo(image_view, sampler);
     }

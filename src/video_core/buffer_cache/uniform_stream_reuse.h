@@ -20,6 +20,14 @@
 
 namespace VideoCommon {
 
+struct DeferredStreamUniform {
+    u64 device_addr;
+    u32 size;
+    u16 entry_index;
+    u8 stage;
+    u8 slot;
+};
+
 template <class R>
 concept StreamUniformReusable = requires(R& runtime, u32 size) {
     typename R::StreamUniformRef;
