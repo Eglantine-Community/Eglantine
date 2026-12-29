@@ -972,6 +972,7 @@ private:
     std::shared_ptr<Texture> movie_network_input;
     u32 movie_network_skip{};
     u32 movie_network_other{};
+    u64 movie_network_unfinished{};
     u64 memory_prepared_frame{};
 
     struct {

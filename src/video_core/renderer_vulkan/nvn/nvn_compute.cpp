@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <set>
 #include <vector>
@@ -385,6 +386,18 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     const bool ndsr_shape = VideoCore::Upscaler::IsNdsrDispatchShape(
         control->thread_group, control->compute.texture_count, control->compute.image_count,
         PushConstants(true).size());
+    const auto log_movie = [program_hash](u64 subject, std::string_view reason,
+                                          const auto& details) {
+        static Common::BootCounter boot;
+        static std::set<std::tuple<u64, u64, std::string_view>> logged;
+        if (boot.First()) {
+            logged.clear();
+        }
+        if (logged.emplace(program_hash, subject, reason).second) {
+            LOG_INFO(Render_Vulkan, "[nvn] movie network, program {:016x}: {}{}", program_hash,
+                     reason, details());
+        }
+    };
     if (movie_network_skip > 0) {
         if (!movie_network_input || (movie_network_other > 0 && ndsr_shape)) {
             movie_network_input.reset();
@@ -420,6 +433,14 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             }
             if (output) {
                 auto input_tex = std::move(movie_network_input);
+                log_movie(movie_network_unfinished, "writes the picture", [&] {
+                    return fmt::format(" of network {:016x}, {}x{}x{}, tensor {}, after {} "
+                                       "dispatches without tensor maths",
+                                       movie_network_unfinished, control->thread_group[0],
+                                       control->thread_group[1], control->thread_group[2],
+                                       uses_tensor, movie_network_other);
+                });
+                movie_network_unfinished = 0;
                 movie_network_skip = 0;
                 if (prepare_movie_network &&
                     impl.movie_network.Finish(program_hash, PrefetchMovieProgram(
@@ -512,9 +533,26 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             movie_network_input = std::move(input_tex);
             movie_network_skip = 16;
             movie_network_other = 0;
+            if (movie_network_unfinished != 0) {
+                log_movie(movie_network_unfinished, "starts while no program has written a picture",
+                          [&] { return fmt::format(" of network {:016x}", movie_network_unfinished); });
+            }
+            movie_network_unfinished = program_hash;
             skipped();
             return;
         }
+        log_movie(0, "finds no input", [&] {
+            std::string slots;
+            for (size_t i = 0; i < tex_limit; ++i) {
+                slots += textures[i]
+                             ? fmt::format("; slot {}: {}x{} format {:#x} usable {} written {}", i,
+                                           candidates[i].width, candidates[i].height,
+                                           textures[i]->desc.format, candidates[i].usable,
+                                           candidates[i].written)
+                             : fmt::format("; slot {}: no texture", i);
+            }
+            return slots;
+        });
     }
 
     if (replacement_wanted && !ndsr_shape) {
