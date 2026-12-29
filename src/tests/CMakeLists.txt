@@ -252,6 +252,7 @@ add_executable(tests
     nvn/handle_storage_memo.cpp
     nvn/hle_cmdbuf.cpp
     nvn/hle_cmdbuf_bind.cpp
+    nvn/guest_wait_deadline.cpp
     nvn/hle_core.cpp
     nvn/hle_device.cpp
     nvn/hle_dlss.cpp

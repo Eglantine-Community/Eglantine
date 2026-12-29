@@ -1300,6 +1300,11 @@ waits, it does not limit the frame rate, so no code change was made and the defa
   Tears of the Kingdom and Super Mario Bros. Wonder time the CPU part of a frame around the acquire
   but not around the sync wait: with the wait inside the acquire every frame measured longer than
   one display period and they chose present interval 2 (30 FPS).
+- *Fence wait limits* (`Runtime::WaitUntil`, `common/host_compile_clock.h`): games give
+  `nvnSyncWait` a limit of seconds (Kirby Air Riders 4 s) and treat its end as a failed GPU: they
+  go on and reuse memory the replay still reads. The console has its shaders compiled already, so
+  the time the replay waits for the driver to compile one is added to every limit of 1 s or more.
+  Shorter waits are polls and keep their limit.
 - *Force maximum clocks* (`renderer_force_max_clock`): `RendererVulkan` creates `TurboMode`; the
   scheduler's submit hook never fires for the replay's work, so the context's
   `ContextOptions::on_queue_submit` calls `TurboMode::QueueSubmitted` after every replay queue

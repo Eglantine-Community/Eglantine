@@ -15,6 +15,7 @@
 #include "common/diag_request.h"
 #include "common/loading_signal.h"
 #include "common/frame_stats.h"
+#include "common/host_compile_clock.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "shader_recompiler/stage.h"
@@ -2721,6 +2722,7 @@ void DrawContext::HoldSceneStart(u64 frame) {
     const auto scanned = std::chrono::steady_clock::now();
     size_t unfinished = 0;
     {
+        const Common::HostCompileClock::Scope compiling{Common::g_replay_compile_clock};
         const Common::FrameStats::AlwaysOnStall wait{Common::FrameStats::Cause::PipelineCompile};
         unfinished = resources.Cache().WaitForBatch(
             batch, std::max(scene_start.Remaining() - (scanned - start), std::chrono::nanoseconds{}));
@@ -3146,6 +3148,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     const auto lookup_start = std::chrono::steady_clock::now();
     std::shared_ptr<GraphicsPipeline> result;
     {
+        const Common::HostCompileClock::Scope compiling{Common::g_replay_compile_clock};
         const Common::FrameStats::AlwaysOnStall lookup{Common::FrameStats::Cause::PipelineCompile};
         result = resources.Cache().GetGraphics(
             request, may_skip ? &awaiting_async : nullptr,

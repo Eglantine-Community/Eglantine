@@ -18,6 +18,7 @@
 
 #include "common/boot_counter.h"
 #include "common/frame_stats.h"
+#include "common/host_compile_clock.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/scope_exit.h"
@@ -674,6 +675,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
             first_dispatch ? std::chrono::steady_clock::now()
                            : std::chrono::steady_clock::time_point{};
         {
+            const Common::HostCompileClock::Scope compiling{Common::g_replay_compile_clock};
             const Common::FrameStats::AlwaysOnStall lookup{
                 Common::FrameStats::Cause::PipelineCompile};
             compute = resources.Cache().GetCompute(request, nullptr, [this](u64 hash) {
