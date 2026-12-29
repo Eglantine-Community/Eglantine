@@ -524,7 +524,7 @@ std::vector<CapturedThread> CaptureOtherThreads() {
 
 #elif defined(_WIN32)
 #if defined(_M_X64) || defined(__x86_64__)
-size_t UnwindContext(CONTEXT context, void* const* out, size_t maximum) {
+size_t UnwindContext(CONTEXT context, void** out, size_t maximum) {
     size_t count = 0;
     while (count < maximum && context.Rip != 0) {
         out[count++] = reinterpret_cast<void*>(static_cast<uintptr_t>(context.Rip));
