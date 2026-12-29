@@ -46,15 +46,32 @@ void nvnSyncWait(Call& c) {
         c.ret.SetU32(SyncFailed);
         return;
     }
+    const u64 timeout_us = timeout / 1000;
     if (state->signaled) {
-        c.ret.SetU32(SyncAlreadySignaled);
+        u32 result = SyncAlreadySignaled;
+        if (!state->fenced) {
+            const std::chrono::nanoseconds wait =
+                timeout >= InfiniteTimeoutNs
+                    ? std::chrono::nanoseconds{-1}
+                    : std::chrono::microseconds{static_cast<s64>(timeout_us)};
+            switch (WaitWindowSync(c, sync, wait)) {
+            case WindowSyncWait::Ready:
+                break;
+            case WindowSyncWait::Released:
+                result = SyncConditionSatisfied;
+                break;
+            case WindowSyncWait::Expired:
+                result = SyncTimeoutExpired;
+                break;
+            }
+        }
+        c.ret.SetU32(result);
         return;
     }
     if (!state->fenced) {
         c.ret.SetU32(SyncFailed);
         return;
     }
-    const u64 timeout_us = timeout / 1000;
     if (timeout != ~u64{0} && timeout_us == 0) {
         c.ret.SetU32(SyncTimeoutExpired);
         return;
@@ -67,8 +84,8 @@ void nvnSyncWait(Call& c) {
     const bool profile = Runtime::GpuProfileEnabled();
     const bool stats = Common::FrameStats::Enabled();
     const auto begin = std::chrono::steady_clock::now();
-    const u64 last = (profile || stats) ? rec.LastSeq() : 0;
-    const u64 completed = (profile || stats) ? rec.CompletedSeq() : 0;
+    const u64 last = rec.LastSeq();
+    const u64 completed = rec.CompletedSeq();
     bool signaled;
     const bool timeline = Runtime::TimelineEnabled();
     if (timeline) {
@@ -82,18 +99,16 @@ void nvnSyncWait(Call& c) {
     if (timeline) {
         Runtime::TimelineNote("guest_wait_end", fence);
     }
-    if (stats) {
-        static Common::BootCounter logged;
-        const auto waited_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                                   std::chrono::steady_clock::now() - begin)
-                                   .count();
-        if (waited_us > 2000 && logged.Next() < 400) {
-            LOG_INFO(Core,
-                     "[framestats] nvnSyncWait fence {} (last submitted {}, completed {}) waited {} us, "
-                     "present {}",
-                     fence, last, completed, waited_us,
-                     Core::g_nx2_present_count.load(std::memory_order_relaxed));
-        }
+    static Common::BootCounter logged;
+    const auto waited_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                               std::chrono::steady_clock::now() - begin)
+                               .count();
+    if (waited_us > 100'000 || (stats && waited_us > 2000 && logged.Next() < 400)) {
+        LOG_INFO(Core,
+                 "[framestats] nvnSyncWait fence {} (last submitted {}, completed {}) waited {} us, "
+                 "completed now {}, present {}",
+                 fence, last, completed, waited_us, rec.CompletedSeq(),
+                 Core::g_nx2_present_count.load(std::memory_order_relaxed));
     }
     if (profile) {
         c.runtime.NoteSyncWait(fence, last, completed, std::chrono::steady_clock::now() - begin);

@@ -10,6 +10,7 @@ SettingsPage {
 
     property int selectedOverlayIndex: 0
     property int overlayDropTarget: -1
+    property int overlayDropRow: 0
 
     spacing: 12
 
@@ -266,6 +267,14 @@ SettingsPage {
                 boundsBehavior: Flickable.StopAtBounds
                 model: overlayModel
 
+                move: Transition {
+                    NumberAnimation { property: "y"; duration: 160; easing.type: Easing.OutCubic }
+                }
+
+                moveDisplaced: Transition {
+                    NumberAnimation { property: "y"; duration: 160; easing.type: Easing.OutCubic }
+                }
+
                 delegate: Rectangle {
                     id: overlayRow
 
@@ -277,17 +286,27 @@ SettingsPage {
                     width: overlayList.width
                     height: 34
                     radius: 4
+                    scale: rowMouse.dragging ? 1.015 : 1.0
+                    opacity: rowMouse.dragging ? 0.96 : 1.0
+                    z: rowMouse.dragging ? 2 : 0
                     color: uiRoot.selectedOverlayIndex === index
                            ? theme.highlight
                            : (rowHover.hovered ? theme.alternateBase : "transparent")
 
-                    HoverHandler {
-                        id: rowHover
+                    Behavior on color {
+                        ColorAnimation { duration: 120 }
                     }
 
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: uiRoot.selectedOverlayIndex = overlayRow.index
+                    Behavior on scale {
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
+
+                    HoverHandler {
+                        id: rowHover
                     }
 
                     SettingsCheckBox {
@@ -328,60 +347,93 @@ SettingsPage {
                                 }
                             }
                         }
+                    }
 
-                        MouseArea {
-                            id: gripMouse
+                    MouseArea {
+                        id: rowMouse
 
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        preventStealing: true
+                        cursorShape: pressed ? Qt.ClosedHandCursor
+                                             : (mouseX < 24 ? Qt.OpenHandCursor : Qt.ArrowCursor)
 
-                            property int dragFrom: -1
+                        property int dragFrom: -1
+                        property bool dragging: false
+                        property real pressX: 0
+                        property real pressY: 0
 
-                            onPressed: function(mouse) {
-                                dragFrom = overlayRow.index;
-                                uiRoot.selectedOverlayIndex = overlayRow.index;
-                                uiRoot.overlayDropTarget = overlayRow.index;
+                        onPressed: function(mouse) {
+                            dragFrom = overlayRow.index;
+                            dragging = false;
+                            pressX = mouse.x;
+                            pressY = mouse.y;
+                            uiRoot.selectedOverlayIndex = overlayRow.index;
+                        }
+
+                        onPositionChanged: function(mouse) {
+                            if (!pressed || dragFrom < 0) {
+                                return;
                             }
-
-                            onPositionChanged: function(mouse) {
-                                if (!pressed || dragFrom < 0) {
-                                    return;
-                                }
-                                const pos = mapToItem(overlayList, mouse.x, mouse.y);
-                                const target = Math.max(0, Math.min(overlayModel.count - 1,
-                                                                   Math.floor(pos.y / 36)));
-                                uiRoot.overlayDropTarget = target;
+                            if (!dragging && Math.abs(mouse.x - pressX) < 4
+                                    && Math.abs(mouse.y - pressY) < 4) {
+                                return;
                             }
+                            dragging = true;
+                            const pos = mapToItem(overlayList, mouse.x, mouse.y);
+                            const pitch = overlayRow.height + overlayList.spacing;
+                            const target = Math.max(0, Math.min(overlayModel.count - 1,
+                                                               Math.floor(pos.y / pitch)));
+                            uiRoot.overlayDropTarget = target;
+                            uiRoot.overlayDropRow = target;
+                        }
 
-                            onReleased: function(mouse) {
-                                if (dragFrom >= 0 && uiRoot.overlayDropTarget >= 0
+                        onReleased: function(mouse) {
+                            if (dragging) {
+                                if (uiRoot.overlayDropTarget >= 0
                                         && uiRoot.overlayDropTarget !== dragFrom) {
-                                    overlayModel.move(dragFrom, uiRoot.overlayDropTarget);
+                                    overlayModel.move(dragFrom, uiRoot.overlayDropTarget, 1);
                                     uiRoot.syncOverlayLayout();
                                 }
-                                dragFrom = -1;
                                 uiRoot.overlayDropTarget = -1;
+                            } else if (dragFrom >= 0 && pressX >= 24) {
+                                overlayModel.setProperty(dragFrom, "checked",
+                                                         !overlayModel.get(dragFrom).checked);
+                                uiRoot.syncOverlayLayout();
                             }
+                            dragFrom = -1;
+                            dragging = false;
+                        }
 
-                            onCanceled: {
-                                dragFrom = -1;
-                                uiRoot.overlayDropTarget = -1;
-                            }
+                        onCanceled: {
+                            dragFrom = -1;
+                            dragging = false;
+                            uiRoot.overlayDropTarget = -1;
                         }
                     }
                 }
             }
 
             Rectangle {
-                visible: uiRoot.overlayDropTarget >= 0
+                id: overlayDropLine
+
+                visible: opacity > 0.01
+                opacity: uiRoot.overlayDropTarget >= 0 ? 1 : 0
                 x: 2
-                y: 4 + uiRoot.overlayDropTarget * 36 - 1
+                y: 4 + uiRoot.overlayDropRow * 36 - 1
                 width: overlayList.width
                 height: 2
                 radius: 1
                 color: theme.highlight
                 z: 3
+
+                Behavior on y {
+                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                }
+
+                Behavior on opacity {
+                    NumberAnimation { duration: 120 }
+                }
             }
 
             HoverHandler {
@@ -392,7 +444,7 @@ SettingsPage {
                 host: uiRoot
                 anchorItem: overlayListBox
                 active: overlayListHover.hovered
-                text: qsTr("Drag rows to reorder. Checked rows are drawn.")
+                text: qsTr("Drag a row to reorder. Checked rows are drawn.")
             }
         }
 

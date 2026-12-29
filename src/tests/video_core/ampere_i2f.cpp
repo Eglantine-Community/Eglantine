@@ -161,4 +161,24 @@ TEST_CASE("Ampere I2F converts 16-bit uniform sources", "[video_core][ampere]") 
     REQUIRE_FALSE(static_cast<bool>(AnalyzeProgram(std::array{signed_inst, EXIT})));
 }
 
+TEST_CASE("Ampere I2F low 16-bit integer source to half", "[video_core][ampere]") {
+    std::array<Instruction, 6> code{{
+        PTR0,
+        PTR1,
+        TID_R1,
+        {{0x00017306, 0x00000001, 0x00100800, Sched}},
+        StoreAt(1, 0),
+        EXIT,
+    }};
+    IrPools pools;
+    const auto unsigned_result = TranslateDirect(pools, code);
+    CHECK(HasOpcode(unsigned_result, Shader::IR::Opcode::BitFieldUExtract));
+    code[3].words[2] |= 0x400U;
+    IrPools signed_pools;
+    const auto signed_result = TranslateDirect(signed_pools, code);
+    CHECK(HasOpcode(signed_result, Shader::IR::Opcode::BitFieldSExtract));
+    code[3].words[1] |= 0x10000000U;
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(code)));
+}
+
 }

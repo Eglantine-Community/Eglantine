@@ -321,7 +321,8 @@ private:
                 LOG_CRITICAL(HW_Memory, "Failed to free backing memory");
             }
         }
-        if (!CloseHandle(backing_handle)) {
+        if (const HANDLE handle = std::exchange(backing_handle, nullptr);
+            handle && !CloseHandle(handle)) {
             LOG_CRITICAL(HW_Memory, "Failed to free backing memory file handle");
         }
     }
@@ -632,6 +633,7 @@ public:
         auto* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
         if (ptr == MAP_FAILED) {
             LOG_CRITICAL(HW_Memory, "Failed to allocate fallback buffer with size {:#x}, {}", size, strerror(errno));
+            return nullptr;
         }
         return ptr;
     }
@@ -770,25 +772,24 @@ HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
         }
     } else {
         LOG_WARNING(HW_Memory, "Platform can support fastmem, but can't create it");
-        fallback_buffer = true;
-        backing_base = static_cast<u8*>(impl->Allocate(backing_size));
+        fallback_buffer.get_deleter().size = backing_size;
+        fallback_buffer.reset(static_cast<u8*>(impl->Allocate(backing_size)));
+        backing_base = fallback_buffer.get();
         virtual_base = nullptr;
         impl.reset();
     }
 #endif
 }
 
-HostMemory::~HostMemory() {
+void HostMemory::FallbackDeleter::operator()(u8* ptr) const noexcept {
 #ifdef _WIN32
-    if (fallback_buffer) {
-        VirtualFree(backing_base, backing_size, MEM_RELEASE);
-    }
+    VirtualFree(ptr, 0, MEM_RELEASE);
 #else
-    if (fallback_buffer) {
-        munmap(backing_base, backing_size);
-    }
+    munmap(ptr, size);
 #endif
 }
+
+HostMemory::~HostMemory() = default;
 
 HostMemory::HostMemory(HostMemory&&) noexcept = default;
 
@@ -1145,6 +1146,35 @@ void HostMemory::MarkUsed(size_t physical_offset, size_t length) {
             granules[index].fetch_or(GranuleUsed, std::memory_order_release);
         }
     }
+}
+
+std::span<u8> HostMemory::UsedSpanAround(const void* host, size_t length, size_t block) const {
+    const uintptr_t base = reinterpret_cast<uintptr_t>(backing_base);
+    const uintptr_t address = reinterpret_cast<uintptr_t>(host);
+    if (backing_base == nullptr || length == 0 || block == 0 || address < base ||
+        address - base >= backing_size || length > backing_size - (address - base)) {
+        return {};
+    }
+    const size_t offset = address - base;
+    const size_t last = (offset + length - 1) / block * block;
+    const size_t low = (offset / block * block) >> GranuleShift;
+    const size_t high = (std::min)(((std::min)(block, backing_size - last) + last +
+                                    (size_t{1} << GranuleShift) - 1) >>
+                                       GranuleShift,
+                                   num_granules);
+    const auto used = [this](size_t index) {
+        return (granules[index].load(std::memory_order_acquire) & GranuleUsed) != 0;
+    };
+    size_t first = offset >> GranuleShift;
+    size_t end = ((offset + length - 1) >> GranuleShift) + 1;
+    while (first > low && used(first - 1)) {
+        --first;
+    }
+    while (end < high && used(end)) {
+        ++end;
+    }
+    const size_t begin = first << GranuleShift;
+    return {backing_base + begin, (std::min)(end << GranuleShift, backing_size) - begin};
 }
 
 void HostMemory::MarkDirty(size_t physical_offset, size_t length) {

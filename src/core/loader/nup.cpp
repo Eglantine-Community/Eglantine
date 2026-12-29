@@ -223,6 +223,10 @@ FileType AppLoader_NUP::IdentifyType(const FileSys::VirtualFile& nup_file) {
     return FileSys::NupContainer::IsNupFile(nup_file) ? FileType::NUP : FileType::Error;
 }
 
+void AppLoader_NUP::CancelReads() {
+    nup->CancelReads();
+}
+
 AppLoader::LoadResult AppLoader_NUP::Load(Kernel::KProcess& process, Core::System& system) {
     if (is_loaded) {
         return {ResultStatus::ErrorAlreadyLoaded, {}};
@@ -298,6 +302,16 @@ ResultStatus AppLoader_NUP::ReadProgramRomFS(u64 program_id, FileSys::VirtualFil
         return ResultStatus::ErrorNoRomFS;
     }
     return ResultStatus::Success;
+}
+
+ResultStatus AppLoader_NUP::ReadExeFS(Core::System& system, FileSys::VirtualDir& out_exefs) {
+    if (nup->GetStatus() != ResultStatus::Success) {
+        return nup->GetStatus();
+    }
+    if (!has_program || secondary_loader == nullptr) {
+        return ResultStatus::ErrorNUPNoBasePackage;
+    }
+    return secondary_loader->ReadExeFS(system, out_exefs);
 }
 
 bool AppLoader_NUP::IsRomFSUpdatable() const {

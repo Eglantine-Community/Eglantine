@@ -22,6 +22,10 @@
 
 namespace Vulkan::Nvn {
 
+void RaiseReplayPriority() {
+    Common::SetCurrentThreadPriority(Common::ThreadPriority::VeryHigh);
+}
+
 namespace {
 
 using DispatchTable = vk::DeviceDispatch;
@@ -141,6 +145,7 @@ private:
 
     void Run() {
         Common::SetCurrentThreadName("NvnEncode");
+        RaiseReplayPriority();
         constexpr std::chrono::microseconds spin{100};
         for (u64 n = 0; published.WaitFor(n + 1, spin) == Counter::WaitResult::Reached; ++n) {
             chunks[n % CHUNKS].Execute();
@@ -382,6 +387,7 @@ struct CommandStream::Impl {
     }
 
     static void VKAPI_CALL Barrier(VkCommandBuffer cmd, const VkDependencyInfo* deps) {
+        Common::FrameStats::Count(Common::FrameStats::Counter::Barriers, 1);
         const auto fn = current->direct.vkCmdPipelineBarrier2;
         const size_t buffers = deps->memoryBarrierCount * sizeof(VkMemoryBarrier2);
         const size_t images =

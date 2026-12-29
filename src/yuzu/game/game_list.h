@@ -136,6 +136,7 @@ signals:
     void RemovePlayTimeRequested(u64 program_id);
     void SetPlayTimeRequested(u64 program_id);
     void DumpRomFSRequested(u64 program_id, const std::string& game_path, DumpRomFSTarget target);
+    void DumpExeFSRequested(u64 program_id, const std::string& game_path);
     void VerifyIntegrityRequested(const std::string& game_path);
     void ConvertToNupRequested(const std::string& game_path);
     void ExtractNupRequested(const std::string& game_path);

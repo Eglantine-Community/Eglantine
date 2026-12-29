@@ -4927,9 +4927,10 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     image.flags |= ImageFlagBits::Registered;
     total_used_memory += ImageMemoryBytes(slot_images[image_id]);
     image.lru_index = lru_cache.Insert(image_id, frame_tick);
+    image.gpu_page_table_index = channel_state->gpu_page_table_index;
 
-    ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, image_id](u64 page) {
-        (*channel_state->gpu_page_table)[page].push_back(image_id);
+    ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, &image, image_id](u64 page) {
+        gpu_page_table_storage[image.gpu_page_table_index][page].push_back(image_id);
     });
     if (False(image.flags & ImageFlagBits::Sparse)) {
         auto map_id =
@@ -4950,8 +4951,8 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
             sparse_maps.push_back(map_id);
         });
     sparse_views.emplace(image_id, std::move(sparse_maps));
-    ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, image_id](u64 page) {
-        (*channel_state->sparse_page_table)[page].push_back(image_id);
+    ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, &image, image_id](u64 page) {
+        gpu_page_table_storage[image.gpu_page_table_index + 1][page].push_back(image_id);
     });
 }
 
@@ -4984,8 +4985,8 @@ void TextureCache<P>::UnregisterImage(ImageId image_id) {
                 selected_page_table.erase(page_it);
             }
         };
-    ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, &clear_page_table](u64 page) {
-        clear_page_table(page, (*channel_state->gpu_page_table));
+    ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, &image, &clear_page_table](u64 page) {
+        clear_page_table(page, gpu_page_table_storage[image.gpu_page_table_index]);
     });
     if (False(image.flags & ImageFlagBits::Sparse)) {
         const auto map_id = image.map_view_id;
@@ -5010,8 +5011,8 @@ void TextureCache<P>::UnregisterImage(ImageId image_id) {
         slot_map_views.erase(map_id);
         return;
     }
-    ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, &clear_page_table](u64 page) {
-        clear_page_table(page, (*channel_state->sparse_page_table));
+    ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, &image, &clear_page_table](u64 page) {
+        clear_page_table(page, gpu_page_table_storage[image.gpu_page_table_index + 1]);
     });
     auto it = sparse_views.find(image_id);
     ASSERT(it != sparse_views.end());
@@ -5686,8 +5687,7 @@ void TextureCache<P>::CreateChannel(struct Tegra::Control::ChannelState& channel
     const auto it = channel_map.find(channel.bind_id);
     auto* this_state = &channel_storage[it->second];
     const auto& this_as_ref = address_spaces[channel.memory_manager->GetID()];
-    this_state->gpu_page_table = &gpu_page_table_storage[this_as_ref.storage_id * 2];
-    this_state->sparse_page_table = &gpu_page_table_storage[this_as_ref.storage_id * 2 + 1];
+    this_state->gpu_page_table_index = this_as_ref.storage_id * 2;
 }
 
 template <class P>

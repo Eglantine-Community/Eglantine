@@ -242,11 +242,13 @@ inline std::vector<std::string> VerifyInstalledContents(
         }
         if (status != Loader::ResultStatus::Success) {
             FileSys::NCA nca(nca_file);
-            const auto title_id = nca.GetTitleId();
+            const auto title_id = nca.HasParsedHeader() ? nca.GetTitleId() : 0;
             std::string title_name = "unknown";
 
-            const auto control = provider.GetEntry(FileSys::GetBaseTitleID(title_id),
-                                                   FileSys::ContentRecordType::Control);
+            const auto control =
+                title_id != 0 ? provider.GetEntry(FileSys::GetBaseTitleID(title_id),
+                                                 FileSys::ContentRecordType::Control)
+                              : nullptr;
             if (control && control->GetStatus() == Loader::ResultStatus::Success) {
                 const FileSys::PatchManager pm{title_id, system.GetFileSystemController(),
                                                provider};

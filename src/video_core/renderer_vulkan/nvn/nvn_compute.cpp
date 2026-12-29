@@ -109,6 +109,30 @@ bool DrawContext::PrefetchMovieProgram(u64 hash, const VC::ProgramDesc& program,
     return resources.Cache().PrefetchCompute(request, 0, true);
 }
 
+void DrawContext::PrepareDeferredMemory() {
+    const u64 frame = impl.presents_recorded + 1;
+    if (memory_prepared_frame == frame) {
+        return;
+    }
+    const StageBindings& bound = stages[STAGE_COMPUTE];
+    const auto prepare = [&](const auto& buffers) {
+        for (const auto& buffer : buffers) {
+            Pool* pool{};
+            u64 offset{};
+            if (buffer.address != 0 &&
+                impl.ResolveBuffer(buffer.address, buffer.size, pool, offset) &&
+                impl.PrepareGuestVisibleBacking(*pool)) {
+                memory_prepared_frame = frame;
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!prepare(bound.storage)) {
+        static_cast<void>(prepare(bound.uniform));
+    }
+}
+
 void DrawContext::TimeMovieNetwork(bool end) {
     InFlight& flight = host->HostFlight();
     if (end) {
@@ -409,6 +433,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                 movie_network_skip = 0;
             } else {
                 if (prepare_movie_network) {
+                    PrepareDeferredMemory();
                     impl.movie_network.Note(program_hash,
                                             PrefetchMovieProgram(program_hash, program, *control));
                 }
@@ -482,6 +507,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                          program_hash, chosen_slot, input_tex->desc.width, input_tex->desc.height);
             }
             if (prepare_movie_network) {
+                PrepareDeferredMemory();
                 impl.movie_network.Begin(program_hash,
                                          PrefetchMovieProgram(program_hash, program, *control));
             }
@@ -795,7 +821,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     }
     if (grass && !probe_skip && (indirect || (p.x && p.y && p.z))) {
         const u32 count_slot = scatter ? 0U : 1U;
-        const u64 count_offset = scatter ? 4U : 8U;
+        const u64 count_offset =
+            (scatter ? 4U : 8U) +
+            bound.storage[count_slot].address %
+                (std::max<u64>)(impl.device.GetStorageBufferAlignment(), 1);
         size_t buffer = 0;
         for (const auto& binding : compute->descriptors.bindings) {
             if (binding.kind == VC::DescriptorKind::StorageBuffer &&

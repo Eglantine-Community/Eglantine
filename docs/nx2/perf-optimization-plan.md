@@ -1,3 +1,8 @@
+---
+title: Performance optimization plan
+sidebar_label: Performance optimization plan
+---
+
 # Performance optimization plan: fix/amberlith-and-oot-rendering
 
 Source: code review on 2026-11-30 of the 44 commits on `fix/amberlith-and-oot-rendering` that are not on `nx2-experimental`.
@@ -387,6 +392,11 @@ of reading and flushing the existing GPU-written destination first. The old
 read could download a whole GPU texture before overwriting it. On the Donkey
 Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
 43.51 and presents/s from 27.79 to 43.90 in an interleaved run.
+
+Single-line DMA between pitch-linear and block-linear page kinds retains the
+existing 16-byte contiguous GOB runs. A partial run now stops at the tiled
+16-byte boundary and at the requested transfer length, preserving surrounding
+bytes for unaligned starts and lengths.
 
 ## Smart BC classification of single-plane ASTC blocks
 

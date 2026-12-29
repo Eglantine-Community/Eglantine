@@ -19,6 +19,7 @@
 
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 
+#include "common/crash_diagnostics.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -561,6 +562,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             result = master_semaphore->SubmitQueue(cmdbuf, current_upload_cmdbuf, signal_semaphore,
                                                    wait_semaphore, signal_value);
         }
+        Common::CrashDiagnostics::RecordGpuSubmit(signal_value, string_VkResult(result));
         if (result == VK_SUCCESS) {
             if (GPU::Logging::IsActive() &&
                 Settings::values.gpu_log_vulkan_calls.GetValue()) {
@@ -569,6 +571,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             }
             return;
         }
+        Common::CrashDiagnostics::RecordApiFailure("vkQueueSubmit", string_VkResult(result), 0);
         LOG_CRITICAL(Render_Vulkan, "Submitting GPU tick {} failed: {}", signal_value,
                      string_VkResult(result));
         if (result == VK_ERROR_DEVICE_LOST) {

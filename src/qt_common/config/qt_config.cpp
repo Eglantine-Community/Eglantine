@@ -77,10 +77,10 @@ void QtConfig::ReloadAllValues() {
     UISettings::values.recent_files.clear();
     Settings::values.external_content_dirs.clear();
     UISettings::values.favorited_ids.clear();
-    UISettings::values.ryujinx_link_paths.clear();
     UISettings::values.recent_home_backgrounds.clear();
     UISettings::values.shortcuts.clear();
     UISettings::values.skipped_recommended_settings.clear();
+    UISettings::values.skip_hardware_warning = false;
     UISettings::values.multiplayer_ban_list = {};
     Reload();
     ReadQtValues();
@@ -316,6 +316,9 @@ void QtConfig::ReadUIValues() {
     }
     EndArray();
 
+    UISettings::values.skip_hardware_warning =
+        ReadBooleanSetting("skip_hardware_warning", false);
+
     EndGroup();
 }
 
@@ -329,17 +332,6 @@ void QtConfig::ReadUIGamelistValues() {
         SetArrayIndex(i);
         UISettings::values.favorited_ids.append(
             ReadUnsignedIntegerSetting(std::string("program_id")));
-    }
-    EndArray();
-
-    const int linked_size = BeginArray("ryujinx_linked");
-    for (int i = 0; i < linked_size; ++i) {
-        SetArrayIndex(i);
-
-        QDir ryu_dir = QString::fromStdString(ReadStringSetting("ryujinx_path"));
-        u64 program_id = ReadUnsignedIntegerSetting("program_id");
-
-        UISettings::values.ryujinx_link_paths.insert(program_id, ryu_dir);
     }
     EndArray();
 
@@ -541,6 +533,8 @@ void QtConfig::SaveUIValues() {
     }
     EndArray();
 
+    WriteBooleanSetting("skip_hardware_warning", UISettings::values.skip_hardware_warning, false);
+
     WriteStringSetting("theme", UISettings::values.theme, std::string(UISettings::default_theme));
 
     SaveUIGamelistValues();
@@ -563,21 +557,6 @@ void QtConfig::SaveUIGamelistValues() {
         SetArrayIndex(i);
         WriteIntegerSetting(std::string("program_id"), UISettings::values.favorited_ids[i]);
     }
-    EndArray();
-
-    BeginArray(std::string("ryujinx_linked"));
-    int i = 0;
-    QMapIterator iter(UISettings::values.ryujinx_link_paths);
-
-    while (iter.hasNext()) {
-        iter.next();
-
-        SetArrayIndex(i);
-        WriteIntegerSetting("program_id", iter.key());
-        WriteStringSetting("ryujinx_path", iter.value().absolutePath().toStdString());
-        ++i;
-    }
-
     EndArray();
 
     BeginArray(std::string("recent_home_backgrounds"));

@@ -61,9 +61,37 @@ void CollectVideoParameterSets(std::string_view mime, std::span<const u8> data,
 void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vector<u8>>& sets,
                                std::vector<u8>& packet);
 
+class VideoSetupData {
+public:
+    bool Configure(std::span<const u8> data);
+
+    void Restore(std::vector<std::vector<u8>> sets_);
+
+    void Restart();
+
+    void Apply(std::string_view mime, std::vector<u8>& packet);
+
+    [[nodiscard]] size_t Count() const {
+        return sets.size();
+    }
+
+    [[nodiscard]] const std::vector<std::vector<u8>>& Sets() const {
+        return sets;
+    }
+
+private:
+    std::vector<std::vector<u8>> sets;
+    bool pending{};
+};
+
 class Nx2VideoDecoder {
 public:
-    explicit Nx2VideoDecoder(std::string_view mime);
+    static constexpr u32 MaxCpuFrameThreads = 4;
+
+    static u32 CpuFrameThreads(std::string_view mime, u32 hardware_threads);
+    static u32 CpuFrameThreads(std::string_view mime);
+
+    explicit Nx2VideoDecoder(std::string_view mime, u32 cpu_frame_threads = 1);
     ~Nx2VideoDecoder();
 
     bool IsOpen() const;
@@ -75,6 +103,10 @@ public:
     void Drain(std::vector<Nx2Picture>& pictures);
 
     void Reset();
+
+    [[nodiscard]] bool HoldsFirstPicture() const;
+
+    void ContinueOnOneThread(std::vector<Nx2Picture>& pictures);
 
     void Render(const Nx2Picture& picture, Nx2PictureFormat format, u32 width, u32 height,
                 u64 pitch, u64 chroma_offset, std::span<u8> out);
@@ -95,7 +127,7 @@ private:
         std::function<ReceiveResult(FFmpeg::DecoderContext&, bool)> receive;
     };
 
-    Nx2VideoDecoder(std::string_view mime, CodecBackend backend);
+    Nx2VideoDecoder(std::string_view mime, CodecBackend backend, u32 cpu_frame_threads);
 
     struct Impl;
     std::unique_ptr<Impl> impl;

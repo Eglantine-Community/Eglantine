@@ -12,6 +12,7 @@
 #include <atomic>
 #include <memory>
 #include <optional>
+#include <span>
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/settings_enums.h"
@@ -64,6 +65,9 @@ public:
                             std::optional<size_t> virtual_offset) const;
     void MarkUsed(size_t physical_offset, size_t length);
 
+    [[nodiscard]] std::span<u8> UsedSpanAround(const void* host, size_t length,
+                                               size_t block) const;
+
     void MarkDirty(size_t physical_offset, size_t length);
 
     void ForgetContents();
@@ -113,7 +117,11 @@ private:
     static constexpr u8 GranuleDirty = 1 << 1;
     std::unique_ptr<std::atomic<u8>[]> granules;
     size_t num_granules{};
-    bool fallback_buffer{false};
+    struct FallbackDeleter {
+        size_t size{};
+        void operator()(u8* ptr) const noexcept;
+    };
+    std::unique_ptr<u8, FallbackDeleter> fallback_buffer{nullptr, FallbackDeleter{}};
 
     class PinState;
     void PinBackingRange(size_t physical_offset, size_t length);

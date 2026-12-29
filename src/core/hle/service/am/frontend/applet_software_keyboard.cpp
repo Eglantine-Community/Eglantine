@@ -246,11 +246,17 @@ void SoftwareKeyboard::InitializeForeground() {
 
     const auto& work_buffer = work_buffer_storage->GetData();
 
-    std::vector<char16_t> initial_string(swkbd_config_common.initial_string_length);
+    const size_t offset = swkbd_config_common.initial_string_offset;
+    const size_t length = swkbd_config_common.initial_string_length;
+    if (offset > work_buffer.size() || length > (work_buffer.size() - offset) / sizeof(char16_t)) {
+        LOG_WARNING(Service_AM, "Ignoring initial keyboard text outside the work buffer");
+        initial_text.clear();
+        InitializeFrontendNormalKeyboard();
+        return;
+    }
 
-    std::memcpy(initial_string.data(),
-                work_buffer.data() + swkbd_config_common.initial_string_offset,
-                swkbd_config_common.initial_string_length * sizeof(char16_t));
+    std::vector<char16_t> initial_string(length);
+    std::memcpy(initial_string.data(), work_buffer.data() + offset, length * sizeof(char16_t));
 
     initial_text = Common::UTF16StringFromFixedZeroTerminatedBuffer(initial_string.data(),
                                                                     initial_string.size());

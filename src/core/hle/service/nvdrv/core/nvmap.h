@@ -76,6 +76,14 @@ public:
 
         [[nodiscard]] NvResult Duplicate(bool internal_session);
 
+        enum class UnpinResult { Imbalanced, StillPinned, LastPin };
+        [[nodiscard]] UnpinResult DropPin() {
+            if (pins <= 0) {
+                return UnpinResult::Imbalanced;
+            }
+            return --pins == 0 ? UnpinResult::LastPin : UnpinResult::StillPinned;
+        }
+
         u8* GetPointer() {
             if (!address) {
                 return nullptr;

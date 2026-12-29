@@ -10,6 +10,7 @@
 add_library(core STATIC
     arm/arm_interface.cpp
     arm/arm_interface.h
+    arm/stall_gate.h
     arm/debug.cpp
     arm/debug.h
     arm/exclusive_monitor.cpp
@@ -29,6 +30,8 @@ add_library(core STATIC
     cpu_manager.h
     det_mode.cpp
     det_mode.h
+    late_frame_watch.cpp
+    late_frame_watch.h
     launch_params.cpp
     launch_params.h
     savestate/core_timing_state.cpp
@@ -228,6 +231,7 @@ add_library(core STATIC
     file_sys/vfs/vfs_layered.h
     file_sys/vfs/vfs_offset.cpp
     file_sys/vfs/vfs_offset.h
+    file_sys/vfs/vfs_read_part.h
     file_sys/vfs/vfs_real.cpp
     file_sys/vfs/vfs_real.h
     file_sys/vfs/vfs_static.h
@@ -236,6 +240,8 @@ add_library(core STATIC
     file_sys/vfs/vfs_vector.h
     file_sys/xts_archive.cpp
     file_sys/xts_archive.h
+    file_sys/zstd_seek.cpp
+    file_sys/zstd_seek.h
     frontend/applets/cabinet.cpp
     frontend/applets/cabinet.h
     frontend/applets/controller.cpp
@@ -738,6 +744,7 @@ add_library(core STATIC
     hle/service/filesystem/fsp/fs_i_storage.cpp
     hle/service/filesystem/fsp/fs_i_storage.h
     hle/service/filesystem/fsp/fs_read_timing.h
+    hle/service/filesystem/fsp/fs_service_lock.h
     hle/service/filesystem/fsp/fsp_ldr.cpp
     hle/service/filesystem/fsp/fsp_ldr.h
     hle/service/filesystem/fsp/fsp_pr.cpp
@@ -1141,6 +1148,7 @@ add_library(core STATIC
     hle/service/nx2_streamplay.h
     hle/service/nx2_stub_interface.h
     hle/service/nx2_gsv.h
+    hle/service/nx2_display_rate.h
     hle/service/nx2_present.h
     hle/service/nx2_movie_pacing.h
     hle/service/nx2_video_input_queue.h

@@ -199,6 +199,10 @@ public:
         return ResultStatus::ErrorNotImplemented;
     }
 
+    virtual ResultStatus ReadExeFS(Core::System& system, FileSys::VirtualDir& out_exefs) {
+        return ResultStatus::ErrorNotImplemented;
+    }
+
     virtual ResultStatus ReadUpdateRaw(FileSys::VirtualFile& out_file) {
         return ResultStatus::ErrorNotImplemented;
     }
@@ -230,6 +234,8 @@ public:
     virtual ResultStatus ReadNSOModules(Modules& modules) {
         return ResultStatus::ErrorNotImplemented;
     }
+
+    virtual void CancelReads() {}
 
 protected:
     FileSys::VirtualFile file;

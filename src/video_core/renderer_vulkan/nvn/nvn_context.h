@@ -13,6 +13,7 @@
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vtxcov.h"
+#include "video_core/shader_warm/library_programs.h"
 
 namespace Core::Frontend {
 class EmuWindow;
@@ -109,6 +110,7 @@ struct ContextOptions {
     std::function<void()> on_queue_submit{};
     std::optional<u32> barrier_merge{};
     std::chrono::seconds shader_refresh_interval{60};
+    VideoCommon::ShaderWarm::LibraryProgramSource library_programs{};
 };
 
 struct ContextStats {
@@ -184,6 +186,7 @@ struct ContextStats {
     u64 driver_bank_uploads{};
     u64 handle_bank_uploads{};
     u64 pipeline_state_reuses{};
+    u64 repeated_descriptors{};
     u64 texels_flushed{};
     u64 ops_unsupported{};
     u64 ops_failed{};
@@ -236,6 +239,7 @@ struct ContextStats {
     u64 counter_occlusion_folds{};
     u64 device_lost{};
     u64 dropped_after_device_loss{};
+    u64 device_fault_lookups{};
 };
 
 class Context final : public VideoCommon::Nvn::Sink {
@@ -243,7 +247,8 @@ public:
     Context(const Device& device, Scheduler& scheduler, PresentManager& present_manager,
             Core::Frontend::EmuWindow& render_window, VideoCore::ShaderNotify& shader_notify,
             VideoCore::LoadProgressSink& load_progress,
-            std::function<void()> on_queue_submit = {});
+            std::function<void()> on_queue_submit = {},
+            VideoCommon::ShaderWarm::LibraryProgramSource library_programs = {});
 
     Context(const Device& device, std::mutex& submit_mutex, std::unique_ptr<PresentTarget> present,
             ContextOptions options = {});
@@ -295,6 +300,7 @@ public:
     void RestoreCompletedSync(u64 serial) override;
     void ClearSync(u64 serial) override;
 
+    friend struct DrawContextTest;
     struct Impl;
 
 private:

@@ -32,7 +32,10 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from debug_mcp import Emulator, EmulatorError
+import debug_mcp
+
+Emulator = debug_mcp.Emulator
+EmulatorError = debug_mcp.EmulatorError
 
 ROOT = HERE.parents[1]
 IMAGE_METRICS = ("dark", "stripes", "seam", "flicker", "jump", "difference")
@@ -187,6 +190,9 @@ def save_results(folder, proof, runs):
                                                  if key != "reference"},
                "verdict": verdict, "reason": reason,
                "side_effects": side_effects(proof["detector"], runs), "runs": runs}
+    allowed = [run["allow_changes"] for run in runs if run.get("allow_changes")]
+    if allowed:
+        results["allow_changes"] = allowed[-1] if len(set(allowed)) == 1 else allowed
     if "reference" in proof["detector"]:
         results["detector"]["reference_sha256"] = digest(Path(proof["detector"]["reference"]))
     temporary = folder / "results.tmp"
@@ -373,6 +379,20 @@ def boot_side(benchmark, args, proof, seed, side, out, cache):
     return run
 
 
+def seed_shader_caches(cache_root, shader_cache, copy_tree):
+    for side in SIDES:
+        copy_tree(shader_cache, cache_root / side / "eglantine" / "shader")
+
+
+def seed_scarletnx_profile(cache, profile, program_id):
+    import shutil
+
+    directory = cache / "eglantine" / "scarletnx-sail"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"aot-profile-v2-{program_id.lower()}.txt"
+    shutil.copyfile(profile, target)
+
+
 def command_run(args):
     require(sys.platform == "linux", "run needs Linux; use observe on this system")
     import fcntl
@@ -409,6 +429,10 @@ def command_run(args):
             "without the fix, or give the sides different env or ini")
     game = benchmark.source_path(args.games_dir or args.proof.parent, case["game"])
     require(game.exists(), f"missing game: {game}")
+    if args.shader_cache_seed:
+        require(args.shader_cache_seed.is_dir(), "--shader-cache-seed must be a shader directory")
+    if args.scarletnx_profile_seed:
+        require(args.scarletnx_profile_seed.is_file(), "--scarletnx-profile-seed must be a file")
     case["game"] = str(game)
     case.setdefault("measure", [{"frames": max(120, args.frames * 3)}])
     require(args.frame_check.is_file(), f"build it first: ninja -C build frame-check ({args.frame_check})")
@@ -433,6 +457,11 @@ def command_run(args):
         for directory in ("keys", "nand", "sdmc"):
             if (data / directory).is_dir():
                 benchmark.copy_tree(data / directory, work / "seed" / directory)
+        profile_seed = None
+        if args.scarletnx_profile_seed:
+            profile_seed = Path(shutil.copyfile(args.scarletnx_profile_seed, work / "scarletnx-profile-seed"))
+        elif args.shader_cache_seed:
+            seed_shader_caches(work / "caches", args.shader_cache_seed, benchmark.copy_tree)
         started, stopped = time.monotonic(), None
         for repetition in range(args.runs):
             if stopped:
@@ -444,7 +473,15 @@ def command_run(args):
                         f"only {available >> 20} GiB of memory is free; close something first")
                 out = args.output / f"{repetition + 1:02d}-{side}"
                 out.mkdir()
-                run = boot_side(benchmark, args, proof, work / "seed", side, out, work / "caches" / side)
+                cache = work / "caches" / side
+                if profile_seed:
+                    cache = work / "caches" / f"{repetition}-{side}"
+                    seed_scarletnx_profile(cache, profile_seed, case["program_id"])
+                    if args.shader_cache_seed:
+                        benchmark.copy_tree(args.shader_cache_seed, cache / "eglantine" / "shader")
+                run = boot_side(benchmark, args, proof, work / "seed", side, out, cache)
+                if profile_seed:
+                    run["identity"]["scarletnx_profile_sha256_prefix"] = digest(profile_seed)
                 runs.append(run)
                 results = save_results(args.output, proof, runs)
                 stopped = futile(runs, args.runs)
@@ -461,22 +498,39 @@ def command_run(args):
     return 0 if results["verdict"] == "proven" else 1
 
 
+def describe_ledger(entries):
+    parts = []
+    for entry in entries:
+        mark = " (uncertain)" if entry.get("uncertain") else ""
+        changed = json.dumps(entry.get("changed"), sort_keys=True)
+        parts.append(f"{entry.get('tool')}{mark} {changed}")
+    return "; ".join(parts)
+
+
 def command_observe(args):
     proof = load_proof(args.proof)
     metric = proof["detector"]["metric"]
     require(metric != "stops", "observe cannot tell a crash from a closed game; use run")
     require(metric != "jump", "observe takes screenshots too far apart to see a jump; use run")
-    args.output.mkdir(parents=True, exist_ok=True)
-    previous = read_results(args.output)
-    runs = previous["runs"] if previous else []
     client = Emulator(args.server)
     status = client.call("status", {"fps_window_ms": 1000}, 10)
     expected = proof["case"]["program_id"].upper()
     require(status.get("program_id") == expected,
             f"the running title is {status.get('program_id')}, the proof is for {expected}")
+    entries = debug_mcp.Ledger().entries_for(status)
+    if entries and not args.allow_changes:
+        client.close()
+        raise ValueError(
+            f"live debug changes are not restored: {describe_ledger(entries)}; "
+            "run restore_all (or restore them) first, or pass --allow-changes \"<reason>\"")
+    args.output.mkdir(parents=True, exist_ok=True)
+    previous = read_results(args.output)
+    runs = previous["runs"] if previous else []
     out = args.output / f"{len(runs) + 1:02d}-{args.side}"
     out.mkdir()
     run = new_run(args.side, {"binary": f"{status['build']} {status['scm_rev']}", "settings": args.label})
+    if args.allow_changes:
+        run["allow_changes"] = args.allow_changes
     run["machine"] = {**machine_of(""), "gpu": args.gpu, "driver": args.driver}
     images = []
     for index in range(args.frames):
@@ -544,6 +598,10 @@ def main():
     run.add_argument("--games-dir", type=Path)
     run.add_argument("--data-dir", type=Path)
     run.add_argument("--config", type=Path)
+    run.add_argument("--shader-cache-seed", type=Path,
+                     help="copy the same shader directory into both sides before the first run")
+    run.add_argument("--scarletnx-profile-seed", type=Path,
+                     help="start each trial with the same ScarletNX profile and a fresh module cache")
     run.add_argument("--scratch-dir", type=Path, default=Path.home() / ".cache")
     run.add_argument("--ignore-pid", type=int, action="append", default=[],
                      help="an open emulator window without a game")
@@ -558,6 +616,9 @@ def main():
     observe.add_argument("--output", type=Path, required=True)
     observe.add_argument("--server", default="127.0.0.1:6545")
     observe.add_argument("--frames", type=int, default=20)
+    observe.add_argument("--allow-changes", metavar="REASON",
+                         help="record evidence despite unrestored live debug changes, recording "
+                              "this reason in results.json")
 
     calibrate = commands.add_parser("calibrate", help="check the detector against known images")
     calibrate.add_argument("proof", type=Path)

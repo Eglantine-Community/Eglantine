@@ -25,6 +25,7 @@
 #include <QStandardPaths>
 #endif
 
+#include "common/crash_record.h"
 #include "common/driver_shader_cache.h"
 #include "common/fs/path_util.h"
 #include "common/settings.h"
@@ -337,6 +338,7 @@ int main(int argc, char* argv[]) {
 #ifdef YUZU_CRASH_DUMPS
     Breakpad::InstallCrashHandler();
 #endif
+    Common::CrashRecord::InstallHandlers();
 
     QCoreApplication::setOrganizationName(QStringLiteral("eden"));
     QCoreApplication::setApplicationName(QStringLiteral("Eglantine"));

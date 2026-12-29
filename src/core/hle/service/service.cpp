@@ -23,6 +23,7 @@
 #include <cstring>
 #include <fmt/ranges.h>
 #include "common/assert.h"
+#include "common/crash_diagnostics.h"
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/arm/debug.h"
@@ -493,12 +494,16 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
                              result_word, request_words, std::span<const u32>{cmd_buf, 16},
                              buffers);
         }
+        const auto& table = type >= 16 ? handlers_tipc : handlers;
+        const auto it = table.find(ctx.GetCommand());
+        const std::string_view function =
+            it != table.end() && it->second.name ? it->second.name : "";
+        Common::CrashDiagnostics::RecordIpcCall(service_name, function, ctx.GetCommand(),
+                                                result_word);
         if (ipc_hook != nullptr) {
-            const auto& table = type >= 16 ? handlers_tipc : handlers;
-            const auto it = table.find(ctx.GetCommand());
             ipc_hook(Core::Trace::IpcCall{
                 .service = service_name,
-                .function = it != table.end() && it->second.name ? it->second.name : "",
+                .function = function,
                 .command = ctx.GetCommand(),
                 .type = type,
                 .result = result_word,

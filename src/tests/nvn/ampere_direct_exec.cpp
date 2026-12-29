@@ -520,6 +520,59 @@ TEST_CASE("Direct Ampere GPU execution: logic, bitfield, shifts, predicates, P2R
     }
 }
 
+TEST_CASE("Direct Ampere GPU execution: PRMT selects every byte with any selector",
+          "[nvn][ampere_direct_exec][prmt]") {
+    auto rig = Rig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    struct Permute {
+        u32 a;
+        u32 c;
+        u32 sel;
+    };
+    const std::vector<Permute> permutes{
+        {8, 255, 0x4410U},  {8, 255, 0x4432U},  {8, 255, 0x4440U},  {8, 255, 0x4443U},
+        {255, 10, 0x3254U}, {8, 10, 0x3210U},   {8, 10, 0x7654U},   {8, 10, 0x6543U},
+        {8, 10, 0x4321U},   {8, 10, 0x2107U},   {8, 10, 0x0123U},   {8, 10, 0x1032U},
+        {8, 10, 0x5410U},   {8, 10, 0x5432U},   {8, 10, 0x7610U},   {8, 10, 0x7632U},
+        {8, 10, 0xba98U},   {8, 10, 0x9810U},   {8, 10, 0x2198U},   {8, 10, 0xfedcU},
+        {8, 10, 0x0000U},   {8, 10, 0x6521U},   {255, 255, 0x3210U}, {8, 255, 0xc210U},
+    };
+    const std::vector<Words> cases{
+        {0U, 0U, 0U, 0U},
+        {0x12345678U, 0U, 0x9abcdef0U, 0U},
+        {0x80ff7f01U, 0U, 0x7f8001feU, 0U},
+        {0xffffffffU, 0U, 0xffffffffU, 0U},
+    };
+    for (size_t first = 0; first < permutes.size(); first += 8) {
+        std::vector<Inst> body;
+        for (u32 i = 0; i < 8U; ++i) {
+            const Permute& permute = permutes[first + i];
+            body.push_back(PrmtImm(16U + i, permute.a, permute.c, permute.sel));
+        }
+        const auto res = rig->Run(body, cases);
+        INFO(res.error);
+        REQUIRE(res.error.empty());
+        for (size_t i = 0; i < cases.size(); ++i) {
+            for (size_t out = 0; out < 8; ++out) {
+                const Permute& permute = permutes[first + out];
+                const u64 a = permute.a == 255U ? 0U : cases[i][0];
+                const u64 c = permute.c == 255U ? 0U : cases[i][2];
+                const u64 bytes = a | (c << 32);
+                u32 expected = 0U;
+                for (u32 byte = 0; byte < 4U; ++byte) {
+                    const u32 nib = (permute.sel >> (byte * 4U)) & 0xfU;
+                    const u32 value = static_cast<u32>(bytes >> ((nib & 7U) * 8U)) & 0xffU;
+                    expected |= ((nib & 8U) == 0U ? value : (value >> 7U) * 0xffU) << (byte * 8U);
+                }
+                INFO("selector " << permute.sel << " case " << i);
+                CHECK(res.outputs[i][out] == expected);
+            }
+        }
+    }
+}
+
 TEST_CASE("Direct Ampere GPU execution: UPRMT extends a signed byte into a uniform register",
           "[nvn][ampere_direct_exec][uprmt]") {
     auto rig = Rig::Create();
@@ -769,6 +822,31 @@ TEST_CASE("Direct Ampere GPU execution: Tier 2 FP32 ALU and predicated if-conver
 
     CHECK((res.outputs[2][5] & 0x7fffffffU) > 0x7f800000U);
     CHECK(res.outputs[2][7] == 10U);
+}
+
+TEST_CASE("Direct Ampere GPU execution: FSEL takes its second source from a uniform register",
+          "[nvn][ampere_direct_exec]") {
+    auto rig = Rig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    const std::array<Inst, 4> prog{{
+        UMovImm(5U, std::bit_cast<u32>(0.25f)),
+        {{0x0800720bU, 0x00000009U, (7U << 23) | (1U << 20) | (0U << 17) | (1U << 12), Sched}},
+        {{0x08107c08U, 0x00000005U, 0x08000000U, Sched}},
+        {{0x08117c08U, 0x00000005U, 0x08000000U | (8U << 23), Sched}},
+    }};
+    const std::vector<Words> cases{
+        {std::bit_cast<u32>(1.5f), std::bit_cast<u32>(2.0f), 0U, 0U},
+        {std::bit_cast<u32>(3.0f), std::bit_cast<u32>(2.0f), 0U, 0U},
+    };
+    const auto res = rig->Run(prog, cases);
+    INFO(res.error);
+    REQUIRE(res.error.empty());
+    CHECK(res.outputs[0][0] == std::bit_cast<u32>(1.5f));
+    CHECK(res.outputs[0][1] == std::bit_cast<u32>(0.25f));
+    CHECK(res.outputs[1][0] == std::bit_cast<u32>(0.25f));
+    CHECK(res.outputs[1][1] == std::bit_cast<u32>(3.0f));
 }
 
 TEST_CASE("Direct Ampere GPU execution: Batch B1 FP16 ALU, comparisons, and MUFU.F16",

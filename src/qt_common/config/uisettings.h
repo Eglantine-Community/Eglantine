@@ -115,6 +115,7 @@ struct Values {
     Setting<bool> first_start{linkage, true, "firstStart", Category::Ui};
     Setting<bool> quickstart_completed{linkage, true, "quickstart_completed", Category::UiGeneral};
     std::set<u64> skipped_recommended_settings;
+    bool skip_hardware_warning{false};
     Setting<bool> pause_when_in_background{linkage,
                                            false,
                                            "pauseWhenInBackground",
@@ -265,7 +266,6 @@ struct Values {
     Setting<bool> cache_game_list{linkage, true, "cache_game_list", Category::UiGameList};
     Setting<bool> favorites_expanded{linkage, true, "favorites_expanded", Category::UiGameList};
     QVector<u64> favorited_ids;
-    QMap<u64, QDir> ryujinx_link_paths;
 
     Setting<bool> show_shader_status_overlay{linkage, false, "show_shader_status_overlay",
                                              Category::UiGameList};
@@ -310,7 +310,7 @@ u32 GameIconSize();
 void SaveWindowState();
 void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig);
 
-extern const std::array<Shortcut, 38> default_hotkeys;
+extern const std::array<Shortcut, 39> default_hotkeys;
 
 }
 

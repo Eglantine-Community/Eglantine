@@ -25,6 +25,7 @@
 
 #include "common/bit_field.h"
 #include "common/cityhash.h"
+#include "common/crash_diagnostics.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "video_core/memory_manager.h"
@@ -884,6 +885,8 @@ GraphicsPipeline::GraphicsPipeline(
             if (const VkResult result =
                     render_pass_cache.TryGet(MakeRenderPassKey(key.state, device), render_pass);
                 result != VK_SUCCESS) {
+                Common::CrashDiagnostics::RecordGpuPipeline("Graphics", key.Hash(),
+                                                            string_VkResult(result));
                 LOG_ERROR(Render_Vulkan, "Graphics pipeline {:016x} render pass creation failed: {}",
                           key.Hash(), string_VkResult(result));
                 return;
@@ -893,6 +896,8 @@ GraphicsPipeline::GraphicsPipeline(
                 MakePipeline(render_pass);
             } catch (const vk::Exception& exception) {
                 pipeline.reset();
+                Common::CrashDiagnostics::RecordGpuPipeline("Graphics", key.Hash(),
+                                                            string_VkResult(exception.GetResult()));
                 LOG_ERROR(Render_Vulkan,
                           "Graphics pipeline {:016x} build failed: {} (stages: tcs={} tes={} "
                           "geom={}, patch control points {}, device max patch size {})",
@@ -902,6 +907,7 @@ GraphicsPipeline::GraphicsPipeline(
                 return;
             }
             if (!pipeline) {
+                Common::CrashDiagnostics::RecordGpuPipeline("Graphics", key.Hash(), "no_pipeline");
                 LOG_WARNING(Render_Vulkan, "Graphics pipeline {:016x} has no host pipeline",
                             key.Hash());
                 return;
@@ -918,6 +924,7 @@ GraphicsPipeline::GraphicsPipeline(
                 module.reset();
             }
             modules = {};
+            Common::CrashDiagnostics::RecordGpuPipeline("Graphics", key.Hash(), "ok");
             ReportPipelineBuild("Graphics", key.Hash(), queued_at, started_at);
         }
         if (compiled_whole_for_library) {

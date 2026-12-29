@@ -40,6 +40,11 @@ alternate, three runs each by default. Each side keeps its own shader cache acro
 stops if an emulator is already running or less than 14 GiB of memory is free (`--min-free-gib`).
 `--ignore-pid` allows one named emulator process that you know is idle.
 
+To compare profile-guided ScarletNX startup, pass `--scarletnx-profile-seed` with the title's
+saved `aot-profile-v2-<program id>.txt`. Each trial gets a fresh module cache and its own copy of
+that profile; the source stays unchanged. If `--shader-cache-seed` is also set, each trial gets a
+fresh copy of that shader cache. Each result records the first 16 hexadecimal digits of the profile seed's SHA-256 digest.
+
 Both sides use your settings, except debug knobs: leftover knobs change how the emulator works, so the
 tool resets `debug_knobs` to 0 and says so. A proof cannot set another value.
 
@@ -71,6 +76,10 @@ Install the other build, repeat with `--side fixed` and the same folder. When bo
 with a different setting, pass `--label` with the setting. Restart the game between attempts, or they
 are not separate runs. `observe` needs `frame-check` from the same checkout (`ninja -C build frame-check`,
 or `--frame-check <path>` before `observe`). It has not been tried on Windows or macOS yet.
+
+`observe` refuses to record evidence while the debug adapter's live-change ledger for the running
+game is non-empty, naming the entries. Restore them (`restore_all`) first, or pass
+`--allow-changes "<reason>"`, which is saved in `results.json`.
 
 Combine the folders of several machines into one table:
 
