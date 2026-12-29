@@ -1379,7 +1379,8 @@ bool RasterizerVulkan::TryUnlendDraw(bool is_indexed, u32 instance_count,
         }
         return false;
     }();
-    if (!split.CanPostRender() || !split.Unlends() || fast_draw_verify || diagnostics ||
+    if (!split.CanPostRender() || !split.Unlends() || fast_draw_on ||
+        VideoCommon::Nx2FastDraw::Enabled() || fast_draw_verify || diagnostics ||
         frame_dump.Capturing() || RecordingSampledTextures() ||
         VideoCommon::ResourceTrace::Sampling() || VideoCommon::Nx2Diag::Active() ||
         GPU::Logging::IsActive() || Tegra::Engines::g_nx2_trace_draws_after_upscale > 0 ||

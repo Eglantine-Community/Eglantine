@@ -742,6 +742,7 @@ private:
     bool render_terminal_clear{};
     bool render_unlend{};
     bool render_unlend_clear{};
+    bool fast_draw_restore{};
     std::optional<Nx2RenderFollower> render_follower;
     std::jthread render_thread;
     u64 render_overlap_entries{};

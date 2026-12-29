@@ -180,6 +180,9 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         render_terminal_clear = false;
         render_unlend = render_unlend_enabled;
         render_unlend_clear = render_unlend_clear_enabled;
+        if (render_unlend) {
+            fast_draw_restore = Nx2FastDraw::g_enabled.exchange(false, std::memory_order_relaxed);
+        }
         render_overlap_entries = 0;
         render_joins = 0;
         render_unlent_clears = 0;
@@ -219,6 +222,10 @@ void GpuSplit::Stop() {
     }
     render_terminal_draw = false;
     render_terminal_clear = false;
+    if (render_unlend && fast_draw_restore) {
+        Nx2FastDraw::g_enabled.store(true, std::memory_order_relaxed);
+    }
+    fast_draw_restore = false;
     render_unlend = false;
     render_unlend_clear = false;
     active = false;
