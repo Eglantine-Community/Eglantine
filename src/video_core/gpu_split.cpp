@@ -905,10 +905,11 @@ void GpuSplit::NoteConstBufferWrite(const Tegra::MemoryManager& memory, GPUVAddr
 void GpuSplit::OverlayConstBufferWords(u64 consumed_position, u64 begin, u64 size,
                                        u8* out) const {
     const u64 end = begin + size;
-    for (const ConstBufferWord& word : cb_words) {
-        if (word.position <= consumed_position) {
-            continue;
-        }
+    const auto first = std::upper_bound(
+        cb_words.begin(), cb_words.end(), consumed_position,
+        [](u64 position, const ConstBufferWord& word) { return position < word.position; });
+    for (auto it = first; it != cb_words.end(); ++it) {
+        const ConstBufferWord& word = *it;
         const u64 low = (std::max)(word.device, begin);
         const u64 high = (std::min)(word.device + sizeof(u32), end);
         if (low < high) {
