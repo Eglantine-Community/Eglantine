@@ -1007,3 +1007,70 @@ TEST_CASE("Split tracks placed memory writes and semaphore lower bounds",
     CHECK(queued->payload == 5);
     Tegra::Nx2ClearAsyncReports();
 }
+
+TEST_CASE("MemoryManager: GpuToCpuSpan and ReadBlockUnsafe follow page mappings",
+          "[video_core][memory_manager]") {
+    Fixture f;
+    f.system.Initialize();
+    Kernel::KProcess process{f.system.Kernel()};
+    SCOPE_EXIT {
+        f.system.Kernel().UnregisterKernelObject(&process);
+    };
+    auto& table = process.GetPageTable().GetImpl();
+    table.Resize(20, 12);
+    constexpr GPUVAddr gpu_address = 0x100000;
+    constexpr DAddr device_address = 0x10000;
+    constexpr u64 page = 0x1000;
+    for (u64 i = 0; i < 3; ++i) {
+        auto* backing = f.physical.GetPointerFromRaw<u8>(0x10000 + i * 0x4000);
+        table.entries.GetAndFault((0x4000 >> 12) + i)
+            .Store(false, Common::PageType::Memory, 1,
+                   reinterpret_cast<uintptr_t>(backing) - (0x4000 + i * page));
+    }
+    process.GetMemory().SetCurrentPageTable(process);
+    const auto asid = f.device_memory.RegisterProcess(&process.GetMemory());
+    f.device_memory.BindInterface(&f.rasterizer);
+    SCOPE_EXIT {
+        f.device_memory.Unmap(device_address, 3 * page);
+        f.device_memory.UnregisterProcess(asid);
+    };
+    f.device_memory.Map(device_address, 0x4000, 3 * page, asid);
+    f.memory.BindRasterizer(&f.rasterizer);
+    f.memory.Map(gpu_address, device_address, 2 * page, Tegra::PTEKind::PITCH, false);
+
+    for (u64 i = 0; i < 3 * page; ++i) {
+        auto* ptr = f.device_memory.GetPointer<u8>(device_address + i);
+        REQUIRE(ptr != nullptr);
+        *ptr = static_cast<u8>((i * 7 + 3) & 0xff);
+    }
+    const auto [device, step] = f.memory.GpuToCpuSpan(gpu_address + page - 8, 2 * page);
+    REQUIRE(device.has_value());
+    CHECK(*device == device_address + page - 8);
+    CHECK(step == 8);
+    const auto [next_device, next_step] =
+        f.memory.GpuToCpuSpan(gpu_address + page, 2 * page);
+    REQUIRE(next_device.has_value());
+    CHECK(*next_device == device_address + page);
+    CHECK(next_step == page);
+
+    std::array<u8, 2 * page> data{};
+    f.memory.ReadBlockUnsafe(gpu_address, data.data(), data.size());
+    for (u64 i = 0; i < data.size(); ++i) {
+        REQUIRE(data[i] == static_cast<u8>((i * 7 + 3) & 0xff));
+    }
+
+    f.memory.Map(gpu_address + page, device_address + 2 * page, page, Tegra::PTEKind::PITCH,
+                 false);
+    const auto [remapped, remapped_step] =
+        f.memory.GpuToCpuSpan(gpu_address + page, 2 * page);
+    REQUIRE(remapped.has_value());
+    CHECK(*remapped == device_address + 2 * page);
+    CHECK(remapped_step == page);
+    f.memory.ReadBlockUnsafe(gpu_address, data.data(), data.size());
+    for (u64 i = page; i < data.size(); ++i) {
+        const u64 source = i - page;
+        REQUIRE(data[i] == static_cast<u8>(((source + page) * 7 + 3) & 0xff));
+    }
+    f.memory.Unmap(gpu_address, 2 * page);
+    CHECK_FALSE(f.memory.GpuToCpuSpan(gpu_address, page).first.has_value());
+}

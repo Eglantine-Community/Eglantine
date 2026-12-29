@@ -51,6 +51,7 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/page_filter.h"
 #include "video_core/pending_cpu_writes.h"
@@ -116,7 +117,7 @@ struct Binding {
     BufferId buffer_id;
     u32 segment_first{};
     u32 segment_count{};
-    bool single_range{};
+    bool known_single_range{};
 };
 
 struct MultiRangeSegment {
@@ -706,17 +707,46 @@ public:
         u64 map_serial{};
         u64 deletions{};
         u32 size{};
+        u64 ext_cpu_serial{};
+        u64 tracked_write_serial{};
+        u64 gpu_serial{};
+        u64 frame{};
+        u64 tick{};
+        u32 usage_serial{};
+        bool may_be_gpu_written{};
         bool valid{};
         bool usage_marked{};
         bool written_marked{};
-        u64 cpu_epoch{};
-        u64 gpu_epoch{};
-        u64 tick{};
-        u32 usage_serial{};
         bool usage_serial_init{};
+        bool native_checked{};
     };
+    [[nodiscard]] bool BindMemoSyncHit(BindMemo& memo, BufferId buffer_id, DAddr device_addr,
+                                       u32 size) const noexcept {
+        if (!memo.valid || memo.channel != channel_state || memo.buffer_id != buffer_id ||
+            memo.device_addr != device_addr || memo.size != size ||
+            memo.memory_id != (gpu_memory != nullptr ? gpu_memory->GetID() : 0) ||
+            memo.map_serial != (gpu_memory != nullptr ? gpu_memory->GetMapSerial() : 0) ||
+            memo.deletions != buffer_deletions || memo.frame != frame_tick) {
+            return false;
+        }
+        const u64 cur_gpu = memory_tracker.GpuDirtySerial();
+        if (memo.gpu_serial != cur_gpu) {
+            if (memo.may_be_gpu_written || Tegra::Nx2MayBeGpuWritten(device_addr, size)) {
+                return false;
+            }
+            memo.gpu_serial = cur_gpu;
+        }
+        if (!memory_tracker.CleanSince(memo.ext_cpu_serial, memo.tracked_write_serial,
+                                       device_addr, size)) {
+            return false;
+        }
+        memo.tracked_write_serial = memory_tracker.TrackedWriteSerial();
+        return true;
+    }
     std::array<std::array<BindMemo, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_bind_memo{};
     std::array<std::array<BindMemo, NUM_STORAGE_BUFFERS>, NUM_STAGES> storage_bind_memo{};
+    std::array<BindMemo, NUM_COMPUTE_UNIFORM_BUFFERS> compute_uniform_bind_memo{};
+    std::array<BindMemo, NUM_STORAGE_BUFFERS> compute_storage_bind_memo{};
     struct GeometryMemo {
         BindMemo binding;
         size_t memory_id{};
@@ -732,8 +762,10 @@ public:
         u32 enabled_mask{};
         u64 vertex_serial{};
         u64 deletions{};
-        u64 cpu_epoch{};
-        u64 gpu_epoch{};
+        u64 ext_cpu_serial{};
+        u64 tracked_write_serial{};
+        u64 gpu_serial{};
+        u64 frame_tick{};
         bool valid{};
     } vertex_bind_fast_check{};
     u64 bind_memo_mismatches = 0;
@@ -750,7 +782,7 @@ public:
         u64 size_word{};
         u32 binding_size{};
         u8 flags{};
-        bool single_range{};
+        bool known_single_range{};
         bool valid{};
     };
     mutable std::array<ResolvedStorageAddrCacheEntry, ResolvedStorageAddrCacheSize>
@@ -764,8 +796,24 @@ public:
         BufferId buffer_id{};
         bool sparse_compatible{};
     };
-    std::array<FindMemo, 256> find_memos{};
+    std::array<FindMemo, 512> find_memos{};
+    struct SingleRangeMemo {
+        const Tegra::MemoryManager* memory{};
+        u64 map_serial{};
+        GPUVAddr gpu_addr{};
+        u32 size{};
+    };
+    std::array<SingleRangeMemo, 1024> single_ranges{};
+    struct CleanUploadMemo {
+        u64 ext_cpu_serial{};
+        u64 tracked_write_serial{};
+        u64 creation_id{};
+        DAddr device_addr{};
+        u32 size{};
+    };
+    std::array<CleanUploadMemo, 1024> clean_upload_memos{};
     u64 buffer_deletions = 0;
+    u64 next_buffer_creation_id{1};
 
 private:
     void WriteMemoryImpl(DAddr device_addr, u64 size, bool keep_page_gpu_data, bool host_origin);
@@ -893,7 +941,8 @@ private:
     [[nodiscard]] bool BindMemoEnabled() const;
     [[nodiscard]] bool BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                    DAddr device_addr, u32 size, u32 offset, const char* kind,
-                                   size_t stage, u32 index, bool ignore_gpu_modified = false);
+                                   size_t stage, u32 index, bool ignore_gpu_modified = false,
+                                   bool native_bank = false);
     template <typename B>
     [[nodiscard]] static u32 UsageSerial(const B& buffer) noexcept {
         if constexpr (requires { buffer.usage_serial; }) {
@@ -903,7 +952,7 @@ private:
         }
     }
     void BindMemoNote(BindMemo& memo, BufferId buffer_id, DAddr device_addr, u32 size,
-                      u64 cpu_epoch_before, u32 usage_serial);
+                      u64 ext_cpu_before, u64 tracked_before, bool native_checked = false);
     void BindMemoNoteUsage(BindMemo& memo, u32 usage_serial);
 
     void UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,

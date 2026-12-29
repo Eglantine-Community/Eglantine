@@ -78,3 +78,33 @@ TEST_CASE("Covered-page tracking preserves queries and never loses registered us
         query(offset, 0);
     }
 }
+
+TEST_CASE("Usage tracking resets implicit full ranges and recent generations",
+          "[video_core][usage_tracker]") {
+    constexpr u64 Page = 4096;
+    VideoCommon::UsageTracker tracker(128 * Page);
+    tracker.Track(0, 128 * Page);
+    REQUIRE(tracker.IsTracked());
+    REQUIRE(tracker.IsUsed(0, 128 * Page));
+    const auto materialized = tracker.Pages();
+    REQUIRE(materialized.size() == (128 * Page >> 12) + 1);
+    REQUIRE(std::all_of(materialized.begin(), materialized.end() - 1,
+                        [](u64 word) { return word == ~u64{0}; }));
+    tracker.Reset();
+    REQUIRE_FALSE(tracker.IsTracked());
+    const auto cleared = tracker.Pages();
+    REQUIRE(std::all_of(cleared.begin(), cleared.end(), [](u64 word) { return word == 0; }));
+    tracker.Track(0, 128 * Page);
+    REQUIRE(tracker.IsUsed(0, 128 * Page));
+    tracker.Reset();
+    for (u64 page = 0; page < 100; ++page) {
+        tracker.Track(page * Page, 64);
+    }
+    tracker.Reset();
+    const auto sparse_cleared = tracker.Pages();
+    REQUIRE(std::all_of(sparse_cleared.begin(), sparse_cleared.end(),
+                        [](u64 word) { return word == 0; }));
+    tracker.Track(5 * Page, 64);
+    REQUIRE(tracker.IsUsed(5 * Page, 64));
+    REQUIRE_FALSE(tracker.IsUsed(4 * Page, Page));
+}

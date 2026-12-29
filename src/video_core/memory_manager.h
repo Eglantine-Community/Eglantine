@@ -89,6 +89,9 @@ public:
 
     [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr, std::size_t size) const;
 
+    [[nodiscard]] std::pair<std::optional<DAddr>, u64> GpuToCpuSpan(GPUVAddr addr,
+                                                                    u64 max_size) const;
+
     template <typename T>
     [[nodiscard]] T Read(GPUVAddr addr) const;
 
@@ -194,6 +197,10 @@ public:
 
     const u8* GetSpan(const GPUVAddr src_addr, const std::size_t size) const;
     u8* GetSpan(const GPUVAddr src_addr, const std::size_t size);
+
+    [[nodiscard]] u8* GetDevicePointer(DAddr device_addr) const {
+        return memory.GetPointer<u8>(device_addr);
+    }
 
 private:
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>

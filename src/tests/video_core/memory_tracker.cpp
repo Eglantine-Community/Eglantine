@@ -1041,3 +1041,27 @@ TEST_CASE("MemoryTracker: Deferred page caching untracks in order and tracks at 
     deferred.ApplyAll();
     REQUIRE(rasterizer.UpdateCalls() == calls + 3);
 }
+
+TEST_CASE("MemoryTracker: CleanSince separates external and tracked writes",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    tracker.UnmarkRegionAsCpuModified(c, PAGE * 4);
+    const u64 ext = tracker.ExternalCpuDirtySerial();
+    const u64 tracked = tracker.TrackedWriteSerial();
+    REQUIRE(tracker.CleanSince(ext, tracked, c, PAGE * 4));
+    tracker.NoteTrackedWrite(c + PAGE * 2, 16);
+    REQUIRE(tracker.TrackedWriteSerial() == tracked + 1);
+    REQUIRE(tracker.CleanSince(ext, tracked, c, PAGE));
+    REQUIRE_FALSE(tracker.CleanSince(ext, tracked, c + PAGE * 2, 16));
+    REQUIRE(tracker.CleanSince(ext, tracker.TrackedWriteSerial(), c + PAGE * 2, 16));
+    tracker.MarkRegionAsCpuModified(c + PAGE * 3, 4);
+    REQUIRE_FALSE(tracker.CleanSince(ext, tracker.TrackedWriteSerial(), c + PAGE * 3, 4));
+    const u64 ext_after = tracker.ExternalCpuDirtySerial();
+    const u64 tracked_after = tracker.TrackedWriteSerial();
+    for (u64 i = 0; i < 70; ++i) {
+        tracker.NoteTrackedWrite(c + (i % 4) * PAGE, 8);
+    }
+    REQUIRE_FALSE(tracker.CleanSince(ext_after, tracked_after, c, PAGE * 4));
+    REQUIRE_FALSE(tracker.CleanSince(ext, tracked_after, c, PAGE * 4));
+}

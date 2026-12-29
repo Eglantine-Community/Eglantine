@@ -158,3 +158,52 @@ TEST_CASE("Uniform stream reuse preserves data through mutation and session rese
         bind(stage, slot, address, size);
     }
 }
+
+TEST_CASE("Uniform stream reuse follows stream region liveness across ticks",
+          "[video_core][uniform_stream]") {
+    struct AliveRuntime {
+        struct StreamUniformRef {
+            size_t allocation;
+        };
+        std::vector<std::vector<u8>> allocations;
+        StreamUniformRef last{}, bound{};
+        u64 tick{1};
+        bool alive{true};
+        u64 CurrentTick() const {
+            return tick;
+        }
+        StreamUniformRef LastStreamUniformRef() const {
+            return last;
+        }
+        std::span<u8> BindMappedUniformBuffer(size_t, u32, u32 size) {
+            allocations.emplace_back(size);
+            last = bound = StreamUniformRef{allocations.size() - 1};
+            return allocations.back();
+        }
+        void RebindStreamUniform(StreamUniformRef ref, u32 size) {
+            Check(ref.allocation < allocations.size(), "reused a recycled allocation");
+            Check(allocations[ref.allocation].size() == size, "reused wrong allocation size");
+            bound = ref;
+        }
+        bool IsStreamUniformAlive(StreamUniformRef) const {
+            return alive;
+        }
+        void NextTick() {
+            ++tick;
+        }
+    };
+    Memory memory;
+    AliveRuntime runtime;
+    VideoCommon::ResetUniformStreamReuse<AliveRuntime>();
+    REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 64));
+    REQUIRE(runtime.allocations.size() == 1);
+    runtime.NextTick();
+    runtime.alive = true;
+    REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 64));
+    Check(runtime.allocations.size() == 1, "a live stream region was not reused across ticks");
+    runtime.alive = false;
+    runtime.NextTick();
+    REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 0, 64));
+    Check(runtime.allocations.size() == 2, "a dead stream region was reused");
+    VideoCommon::ResetUniformStreamReuse<AliveRuntime>();
+}

@@ -1051,7 +1051,9 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
     if (VideoCommon::Nx2FastDraw::Enabled()) {
         NoteFastDrawConstantData(address + offset, address + offset + bytes);
     }
-    memory_manager.WriteWordsCached(address + offset, values.data(), count);
+    if (!WriteBoundConstantBuffer(offset, values.data(), static_cast<u32>(bytes))) {
+        memory_manager.WriteWordsCached(address + offset, values.data(), count);
+    }
     regs.const_buffer.offset += static_cast<u32>(bytes);
 }
 
@@ -1594,6 +1596,101 @@ void Maxwell3D::NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end) {
     }
 }
 
+bool Maxwell3D::WriteBoundConstantBuffer(u32 offset, const void* data, u32 bytes) {
+    const GPUVAddr address = regs.const_buffer.Address();
+    const u32 size = regs.const_buffer.size;
+    if (bytes == 0 || address == 0 || offset > size || bytes > size - offset) {
+        return false;
+    }
+    const GPUVAddr begin = address + offset;
+    const GPUVAddr sparse_low = Tegra::g_nx2_sparse_low.load(std::memory_order_relaxed);
+    const GPUVAddr sparse_high = Tegra::g_nx2_sparse_high.load(std::memory_order_relaxed);
+    if (sparse_high != 0 && begin + bytes > sparse_low && begin < sparse_high) {
+        return false;
+    }
+    const u64 map_serial = memory_manager.GetMapSerial();
+    BoundConstantBuffer* hit = nullptr;
+    for (size_t i = 0; i < BoundConstBufferSlots; ++i) {
+        BoundConstantBuffer& slot = bound_constant_buffers[i];
+        if (slot.address == address && slot.size == size && slot.map_serial == map_serial &&
+            slot.device != 0) {
+            hit = &slot;
+            if (i != 0) {
+                std::swap(bound_constant_buffers[0], slot);
+                hit = &bound_constant_buffers[0];
+            }
+            break;
+        }
+    }
+    if (hit == nullptr) {
+        BoundConstantBuffer& slot =
+            bound_constant_buffers[bound_cb_next++ & (BoundConstBufferSlots - 1)];
+        slot = BoundConstantBuffer{address, size, map_serial, 0};
+        if (!memory_manager.IsContinuousRange(address, size)) {
+            return false;
+        }
+        const auto device = memory_manager.GpuToCpuAddress(address);
+        if (!device) {
+            return false;
+        }
+        slot.device = *device;
+        hit = &slot;
+    }
+    const DAddr device_base = hit->device + offset;
+    if ((device_base & Core::DEVICE_PAGEMASK) + u64{bytes} > Core::DEVICE_PAGESIZE) {
+        return false;
+    }
+    u8* const physical = memory_manager.GetDevicePointer(device_base);
+    if (physical == nullptr) {
+        return false;
+    }
+    const auto matches = [physical, data, bytes]() noexcept -> bool {
+        const auto* const a = physical;
+        const auto* const b = static_cast<const u8*>(data);
+        if (bytes == 4) {
+            u32 va, vb;
+            std::memcpy(&va, a, 4);
+            std::memcpy(&vb, b, 4);
+            return va == vb;
+        }
+        if (bytes == 16) {
+            u64 va0, vb0, va1, vb1;
+            std::memcpy(&va0, a, 8);
+            std::memcpy(&vb0, b, 8);
+            std::memcpy(&va1, a + 8, 8);
+            std::memcpy(&vb1, b + 8, 8);
+            return ((va0 ^ vb0) | (va1 ^ vb1)) == 0;
+        }
+        if (bytes <= 64 && (bytes & 3) == 0) {
+            u32 off = 0;
+            while (off + 8 <= bytes) {
+                u64 va, vb;
+                std::memcpy(&va, a + off, sizeof(u64));
+                std::memcpy(&vb, b + off, sizeof(u64));
+                if (va != vb) {
+                    return false;
+                }
+                off += 8;
+            }
+            if (off < bytes) {
+                u32 va, vb;
+                std::memcpy(&va, a + off, sizeof(u32));
+                std::memcpy(&vb, b + off, sizeof(u32));
+                if (va != vb) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return std::memcmp(a, b, bytes) == 0;
+    };
+    if (!matches()) {
+        std::memcpy(physical, data, bytes);
+    }
+    memory_manager.AccumulateInvalidation(begin, bytes);
+    return true;
+}
+
 void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
     const GPUVAddr buffer_address = regs.const_buffer.Address();
     ASSERT(buffer_address != 0);
@@ -1610,7 +1707,10 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
         if (VideoCommon::Nx2FastDraw::Enabled()) {
             NoteFastDrawConstantData(address, address + write_size);
         }
-        memory_manager.WriteBlockCached(address, start_base, write_size);
+        if (!WriteBoundConstantBuffer(regs.const_buffer.offset, start_base,
+                                      static_cast<u32>(write_size))) {
+            memory_manager.WriteBlockCached(address, start_base, write_size);
+        }
     }
     if (write_size != copy_size) {
         static std::atomic<bool> warned{};
