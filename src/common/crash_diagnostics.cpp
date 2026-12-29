@@ -16,6 +16,8 @@ u64 ipc_total{};
 std::mutex gpu_mutex;
 std::array<GpuBreadcrumb, MaxGpuBreadcrumbs> gpu_ring{};
 u64 gpu_total{};
+ApiFailure last_api_failure{};
+bool has_api_failure{};
 
 bool IsTokenChar(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
@@ -54,7 +56,10 @@ void PushGpuBreadcrumb(GpuBreadcrumb breadcrumb) {
     if (!CrashRecord::IsEnabled()) {
         return;
     }
-    std::scoped_lock lock{gpu_mutex};
+    std::unique_lock lock{gpu_mutex, std::try_to_lock};
+    if (!lock.owns_lock()) {
+        return;
+    }
     breadcrumb.at_s = CrashRecord::ElapsedSeconds();
     gpu_ring[gpu_total % MaxGpuBreadcrumbs] = breadcrumb;
     ++gpu_total;
@@ -102,6 +107,8 @@ void Reset() {
     std::scoped_lock gpu_lock{gpu_mutex};
     gpu_ring = {};
     gpu_total = 0;
+    last_api_failure = {};
+    has_api_failure = false;
 }
 
 void RecordIpcCall(std::string_view service, std::string_view function, u32 command,
@@ -124,7 +131,10 @@ void RecordIpcCall(std::string_view service, std::string_view function, u32 comm
 }
 
 std::vector<IpcCall> RecentIpcCalls() {
-    std::scoped_lock lock{ipc_mutex};
+    std::unique_lock lock{ipc_mutex, std::try_to_lock};
+    if (!lock.owns_lock()) {
+        return {};
+    }
     const u64 count = std::min<u64>(ipc_total, MaxIpcCalls);
     std::vector<IpcCall> calls;
     calls.reserve(static_cast<size_t>(count));
@@ -181,7 +191,10 @@ void RecordGpuVram(u64 used_bytes, u64 budget_bytes, std::string_view result) {
 }
 
 std::vector<GpuBreadcrumb> RecentGpuBreadcrumbs() {
-    std::scoped_lock lock{gpu_mutex};
+    std::unique_lock lock{gpu_mutex, std::try_to_lock};
+    if (!lock.owns_lock()) {
+        return {};
+    }
     const u64 count = std::min<u64>(gpu_total, MaxGpuBreadcrumbs);
     std::vector<GpuBreadcrumb> breadcrumbs;
     breadcrumbs.reserve(static_cast<size_t>(count));
@@ -189,6 +202,29 @@ std::vector<GpuBreadcrumb> RecentGpuBreadcrumbs() {
         breadcrumbs.push_back(gpu_ring[i % MaxGpuBreadcrumbs]);
     }
     return breadcrumbs;
+}
+
+void RecordApiFailure(std::string_view api, std::string_view result, u64 allocation_bytes) {
+    if (!CrashRecord::IsEnabled()) {
+        return;
+    }
+    std::unique_lock lock{gpu_mutex, std::try_to_lock};
+    if (!lock.owns_lock()) {
+        return;
+    }
+    last_api_failure = {};
+    last_api_failure.allocation_bytes = allocation_bytes;
+    CopyGpuToken(last_api_failure.api, api);
+    CopyGpuToken(last_api_failure.result, result);
+    has_api_failure = true;
+}
+
+std::optional<ApiFailure> LastApiFailure() {
+    std::unique_lock lock{gpu_mutex, std::try_to_lock};
+    if (!lock.owns_lock() || !has_api_failure) {
+        return std::nullopt;
+    }
+    return last_api_failure;
 }
 
 }

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -48,6 +49,12 @@ struct GpuBreadcrumb {
     std::array<char, MaxGpuApiLength + 1> result{};
 };
 
+struct ApiFailure {
+    u64 allocation_bytes{};
+    std::array<char, MaxGpuApiLength + 1> api{};
+    std::array<char, MaxGpuApiLength + 1> result{};
+};
+
 void Reset();
 void RecordIpcCall(std::string_view service, std::string_view function, u32 command,
                    u32 result);
@@ -58,5 +65,7 @@ void RecordGpuAllocation(std::string_view api, std::string_view result, u64 byte
 void RecordGpuPipeline(std::string_view api, u64 hash, std::string_view result);
 void RecordGpuVram(u64 used_bytes, u64 budget_bytes, std::string_view result);
 std::vector<GpuBreadcrumb> RecentGpuBreadcrumbs();
+void RecordApiFailure(std::string_view api, std::string_view result, u64 allocation_bytes);
+std::optional<ApiFailure> LastApiFailure();
 
 }

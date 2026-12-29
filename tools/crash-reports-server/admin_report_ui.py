@@ -57,21 +57,29 @@ class AdminReportUiMixin:
         available_text = f"{available} GiB" if available is not None else ""
         pagefile = hardware.get("pagefile_gib")
         pagefile_text = f"{pagefile} GiB" if pagefile is not None else ""
-        system_html = fact_section(
-            "System",
-            [
-                fact("Operating system", platform.get("os")),
-                fact("OS version", platform.get("os_version")),
-                fact("Architecture", platform.get("arch")),
-                fact("CPU", hardware.get("cpu")),
-                fact("Memory", memory_text),
-                fact("Available memory", available_text),
-                fact("Page file / swap", pagefile_text),
-                fact("GPU", hardware.get("gpu")),
-                fact("GPU driver", hardware.get("gpu_driver")),
-                fact("Graphics API", hardware.get("gpu_api")),
-            ],
-        )
+        system_facts = [
+            fact("Operating system", platform.get("os")),
+            fact("OS version", platform.get("os_version")),
+            fact("Architecture", platform.get("arch")),
+            fact("CPU", hardware.get("cpu")),
+            fact("Memory", memory_text),
+            fact("Available memory", available_text),
+            fact("Page file / swap", pagefile_text),
+            fact("GPU", hardware.get("gpu")),
+            fact("GPU driver", hardware.get("gpu_driver")),
+            fact("Graphics API", hardware.get("gpu_api")),
+        ]
+        if "commit_used_gib" in hardware or "commit_limit_gib" in hardware:
+            commit_used = hardware.get("commit_used_gib")
+            commit_limit = hardware.get("commit_limit_gib")
+            system_facts.append(
+                fact(
+                    "Commit used / limit",
+                    f"{commit_used if commit_used is not None else 0} / "
+                    f"{commit_limit if commit_limit is not None else 0} GiB",
+                )
+            )
+        system_html = fact_section("System", system_facts)
         game_title = self.app.game_title(game.get("program_id"))
         build_html = fact_section(
             "Game and build",
@@ -138,6 +146,27 @@ class AdminReportUiMixin:
             ipc_html = (
                 f'<h2>Recent guest IPC calls <span class="muted">({len(lines)})</span></h2>'
                 f'<div class="card"><pre>{html.escape(chr(10).join(lines))}</pre></div>'
+            )
+        failed_api = body.get("failed_api") if isinstance(body.get("failed_api"), dict) else {}
+        failed_api_html = ""
+        if failed_api:
+            failed_api_html = fact_section(
+                "Failed API",
+                [
+                    fact("API", failed_api.get("api")),
+                    fact("Result", failed_api.get("result")),
+                    fact("Allocation bytes", failed_api.get("allocation_bytes")),
+                ],
+            )
+        graphics = body.get("graphics") if isinstance(body.get("graphics"), dict) else {}
+        graphics_html = ""
+        if graphics:
+            graphics_lines = [
+                f"{key} = {value}" for key, value in sorted(graphics.items())
+            ]
+            graphics_html = (
+                f'<h2>Effective graphics settings <span class="muted">({len(graphics)})</span></h2>'
+                f'<div class="card"><pre>{html.escape(chr(10).join(graphics_lines))}</pre></div>'
             )
         breadcrumbs = (
             body.get("gpu_breadcrumbs")
@@ -539,7 +568,8 @@ class AdminReportUiMixin:
             "</div>"
             f"{triage_html}{notes_html}{messages_html}"
             f"{notice}{build_html}{session_html}{first_failure_html}{failure_html}"
-            f"{stack_html}{ipc_html}{breadcrumb_html}{description_html}{attachment_html}{log_html}"
+            f"{stack_html}{failed_api_html}{ipc_html}{breadcrumb_html}{graphics_html}"
+            f"{description_html}{attachment_html}{log_html}"
             "<h2>Report fields</h2>"
             f"<details><summary>Show JSON</summary><pre>{html.escape(raw)}</pre></details>"
         )

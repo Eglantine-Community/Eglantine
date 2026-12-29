@@ -67,7 +67,7 @@ def sample_report(kind="crash"):
         },
         "failure": failure,
         "settings": {"resolution_setup": 2, "use_multi_core": True},
-        "consent": {"granted": True, "version": 9},
+        "consent": {"granted": True, "version": 10},
     }
 
 
@@ -158,7 +158,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("General Data Protection", text)
         self.assertIn("90", text)
         self.assertIn("https://github.com/example/issues", text)
-        self.assertIn("Policy version 9", text)
+        self.assertIn("Policy version 10", text)
         self.assertIn("color attachments", text)
 
     def test_upload_retrieve_delete(self):
@@ -1679,6 +1679,73 @@ class ServerTest(unittest.TestCase):
         status, _ = self.post_report(bad)
         self.assertEqual(status, 400)
 
+    def test_failed_api_commit_usage_and_graphics(self):
+        self.app.config.admin_token = "test-token"
+        auth = {"Authorization": "Bearer test-token"}
+        report = sample_report("out_of_memory")
+        report["hardware"]["commit_used_gib"] = 14
+        report["hardware"]["commit_limit_gib"] = 24
+        report["failed_api"] = {
+            "api": "vkAllocateMemory",
+            "result": "VK_ERROR_OUT_OF_DEVICE_MEMORY",
+            "allocation_bytes": 268435456,
+        }
+        report["graphics"] = {
+            "renderer_backend": 1,
+            "graphics_path": 0,
+            "resolution_setup": 3,
+            "nvn_hle": False,
+            "vram_usage_mode": 1,
+        }
+        status, data = self.post_report(report)
+        self.assertEqual(status, 201, data)
+        report_id = json.loads(data)["id"]
+        status, data = self.request(
+            "GET", f"/api/reports/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        detail_report = json.loads(data)["report"]
+        self.assertEqual(detail_report["failed_api"]["allocation_bytes"], 268435456)
+        self.assertEqual(detail_report["hardware"]["commit_limit_gib"], 24)
+        self.assertEqual(detail_report["graphics"]["nvn_hle"], False)
+        status, data = self.request(
+            "GET", "/api/reports?q=vkAllocateMemory", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200, data)
+        listing = json.loads(data)["reports"]
+        self.assertEqual([item["id"] for item in listing], [report_id])
+        self.assertEqual(listing[0]["failed_api"], "vkAllocateMemory")
+        self.assertEqual(listing[0]["failed_result"], "VK_ERROR_OUT_OF_DEVICE_MEMORY")
+        self.assertEqual(listing[0]["allocation_bytes"], 268435456)
+        self.assertEqual(listing[0]["commit_used_gib"], 14)
+        self.assertEqual(listing[0]["commit_limit_gib"], 24)
+        status, page = self.request(
+            "GET", f"/report/{report_id}", headers=auth, admin=True
+        )
+        self.assertEqual(status, 200)
+        detail = page.decode("utf-8")
+        for expected in ("Failed API", "vkAllocateMemory", "268435456",
+                         "Commit used / limit", "14 / 24 GiB",
+                         "Effective graphics settings", "nvn_hle = False"):
+            self.assertIn(expected, detail)
+        bad = sample_report()
+        bad["failed_api"] = {"api": "vkQueueSubmit", "result": "VK_ERROR",
+                             "allocation_bytes": -1}
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["graphics"] = {"unknown_setting": 1}
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["graphics"] = {"nvn_hle": "yes"}
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+        bad = sample_report()
+        bad["hardware"]["commit_limit_gib"] = 513
+        status, _ = self.post_report(bad)
+        self.assertEqual(status, 400)
+
     def test_legacy_store_backfills_log_metrics(self):
         with tempfile.TemporaryDirectory() as directory:
             report = sample_report()
@@ -1817,6 +1884,10 @@ class ServerTest(unittest.TestCase):
         import re
         names = set(re.findall(r'"([a-z0-9_]+)"', block))
         self.assertEqual(names, set(server.SETTING_NAMES))
+        start = text.index("constexpr auto GraphicsSettingNames")
+        block = text[start:text.index("});", start)]
+        graphics = set(re.findall(r'"([a-z0-9_]+)"', block))
+        self.assertEqual(graphics, set(server.GRAPHICS_SETTING_NAMES))
         header = (Path(__file__).resolve().parents[2] / "src/yuzu/crash_report.h").read_text(
             encoding="utf-8"
         )

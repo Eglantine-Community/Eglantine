@@ -98,6 +98,24 @@ constexpr auto SettingNames = std::to_array<std::string_view>({
     "dump_macros", "use_dev_keys",
 });
 
+constexpr auto GraphicsSettingNames = std::to_array<std::string_view>({
+    "renderer_backend", "graphics_path", "resolution_setup", "use_docked_mode", "use_vsync",
+    "vsync_mode", "frame_pacing_mode", "scaling_filter", "upscaler", "anti_aliasing",
+    "aspect_ratio", "max_anisotropy", "accelerate_astc", "astc_recompression",
+    "use_disk_shader_cache", "use_vulkan_driver_pipeline_cache", "graphics_pipeline_library",
+    "use_asynchronous_gpu_emulation", "gpu_accuracy", "dma_accuracy", "gpu_fence_behavior",
+    "nvdec_emulation", "sync_memory_operations", "async_presentation",
+    "use_asynchronous_shaders", "vram_usage_mode", "vram_reserve_mib", "mesh_shader_mode",
+    "enable_compute_pipelines", "use_reactive_flushing", "barrier_feedback_loops",
+    "enable_buffer_history", "cold_hint_mode", "vertex_input_dynamic_state",
+    "sample_shading_fraction", "emulate_bgr565", "fix_bloom_effects", "force_max_clock",
+    "use_video_framerate", "mkw_30fps", "mkw_60fps", "mkw_dynamic_fps", "hyrule_dynamic_fps",
+    "hyrule_30fps", "nvidia_dlss", "nvidia_dlss_quality", "frame_gen", "frame_gen_type",
+    "frame_gen_multiplier", "frame_gen_target_rate", "frame_gen_queue_target",
+    "disable_shader_loop_safety_checks", "disable_buffer_reorder", "disable_macro_jit",
+    "disable_macro_hle", "nvn_hle",
+});
+
 constexpr auto ThreadNames = std::to_array<std::string_view>({
     "main", "AudioManager", "AudioRenderSystemManager", "BugReportUpload", "CPUCore_0",
     "CPUCore_1", "CPUCore_2", "CPUCore_3", "CPUCore_4", "CPUCore_5", "CPUCore_6", "CPUCore_7",
@@ -367,6 +385,32 @@ std::string Today() {
                        static_cast<unsigned>(day.month()), static_cast<unsigned>(day.day()));
 }
 
+std::optional<json> SettingValue(std::string_view name) {
+    if (name == "nvn_hle") {
+        return Settings::ResolveNvnHle().hle;
+    }
+    if (name == "astc_recompression") {
+        return static_cast<u32>(Settings::GetAstcRecompression());
+    }
+    const auto& settings = Settings::values.linkage.by_key;
+    const std::string key{name == "renderer_backend" ? std::string_view{"backend"} : name};
+    const auto found = settings.find(key);
+    if (found == settings.end()) {
+        return std::nullopt;
+    }
+    const std::string value = found->second->ToString();
+    if (value == "true" || value == "false") {
+        return value == "true";
+    }
+    s64 number{};
+    const char* const end = value.data() + value.size();
+    const auto [stopped, error] = std::from_chars(value.data(), end, number);
+    if (error == std::errc{} && stopped == end) {
+        return number;
+    }
+    return std::nullopt;
+}
+
 json ChangedSettings() {
     json out = json::object();
     size_t count = 0;
@@ -375,7 +419,8 @@ json ChangedSettings() {
         if (count >= MaxSettings) {
             break;
         }
-        const auto found = settings.find(std::string{name});
+        const std::string key{name == "renderer_backend" ? std::string_view{"backend"} : name};
+        const auto found = settings.find(key);
         if (found == settings.end()) {
             continue;
         }
@@ -392,6 +437,16 @@ json ChangedSettings() {
         } else if (error == std::errc{} && stopped == end) {
             out[std::string{name}] = number;
             ++count;
+        }
+    }
+    return out;
+}
+
+json EffectiveGraphicsSettings() {
+    json out = json::object();
+    for (const std::string_view name : GraphicsSettingNames) {
+        if (const auto value = SettingValue(name)) {
+            out[std::string{name}] = *value;
         }
     }
     return out;
@@ -1185,7 +1240,12 @@ json BuildReport(const SessionFacts& facts) {
           {"gpu_api", GpuApi(facts.gpu_api)}}},
         {"failure", EmptyFailure()},
         {"settings", ChangedSettings()},
+        {"graphics", EffectiveGraphicsSettings()},
     };
+    if (HostOs() == "windows") {
+        out["hardware"]["commit_used_gib"] = RoundedGiB(memory.CommitUsedMemory);
+        out["hardware"]["commit_limit_gib"] = RoundedGiB(memory.CommitLimitMemory);
+    }
     if (const u64 family = facts.program_id >> 48; family == 0x0100 || family == 0x0400) {
         out["game"] = {{"program_id", fmt::format("{:016X}", facts.program_id)},
                        {"version", Version(facts.game_version)}};
@@ -1250,6 +1310,7 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     json session_events = json::array();
     json ipc_calls = json::array();
     json gpu_breadcrumbs = json::array();
+    json failed_api = json::object();
     json first_failure = json::object();
     bool primary_thread_seen = false;
     std::string kind;
@@ -1439,6 +1500,21 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
                 {"budget_bytes", budget_bytes},
                 {"tick", tick},
             });
+        } else if (key == "api_failure") {
+            std::string_view rest = value;
+            const std::string_view api = NextToken(rest);
+            const std::string_view result = NextToken(rest);
+            const std::string_view bytes_text = NextToken(rest);
+            u64 allocation_bytes = 0;
+            if (IsGpuToken(api, 64) && IsGpuToken(result, 64) &&
+                ParseU64(bytes_text, allocation_bytes) &&
+                allocation_bytes <= (u64{1} << 50)) {
+                failed_api = {
+                    {"api", std::string{api}},
+                    {"result", std::string{result}},
+                    {"allocation_bytes", allocation_bytes},
+                };
+            }
         } else if (key == "frame") {
             if (!extra_threads.empty()) {
                 auto& frames = extra_threads.back()["frames"];
@@ -1584,6 +1660,9 @@ std::optional<PendingReport> ReadPendingReport(const std::filesystem::path& path
     }
     if (!gpu_breadcrumbs.empty()) {
         report.body["gpu_breadcrumbs"] = std::move(gpu_breadcrumbs);
+    }
+    if (!failed_api.empty()) {
+        report.body["failed_api"] = std::move(failed_api);
     }
     if (presented && report.body.value("state", "") == "loading") {
         report.body["state"] = "running";
@@ -1963,6 +2042,10 @@ void RemoveSentReport(std::string_view id) {
 
 std::vector<std::string_view> ReportedSettings() {
     return {SettingNames.begin(), SettingNames.end()};
+}
+
+std::vector<std::string_view> ReportedGraphicsSettings() {
+    return {GraphicsSettingNames.begin(), GraphicsSettingNames.end()};
 }
 
 }

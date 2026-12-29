@@ -7,7 +7,7 @@ import re
 
 
 SCHEMA_VERSION = 1
-POLICY_VERSION = 9
+POLICY_VERSION = 10
 MAX_FRAMES = 64
 MAX_THREAD_STACKS = 16
 MAX_THREAD_FRAMES = 32
@@ -42,6 +42,24 @@ SETTING_NAMES = frozenset({
     "disable_macro_hle", "debug", "shader_feedback", "nsight_aftermath", "reporting_services",
     "extended_logging", "use_debug_asserts", "enable_fs_access_log", "dump_guest_shaders",
     "dump_macros", "use_dev_keys",
+})
+
+GRAPHICS_SETTING_NAMES = frozenset({
+    "renderer_backend", "graphics_path", "resolution_setup", "use_docked_mode", "use_vsync",
+    "vsync_mode", "frame_pacing_mode", "scaling_filter", "upscaler", "anti_aliasing",
+    "aspect_ratio", "max_anisotropy", "accelerate_astc", "astc_recompression",
+    "use_disk_shader_cache", "use_vulkan_driver_pipeline_cache", "graphics_pipeline_library",
+    "use_asynchronous_gpu_emulation", "gpu_accuracy", "dma_accuracy", "gpu_fence_behavior",
+    "nvdec_emulation", "sync_memory_operations", "async_presentation",
+    "use_asynchronous_shaders", "vram_usage_mode", "vram_reserve_mib", "mesh_shader_mode",
+    "enable_compute_pipelines", "use_reactive_flushing", "barrier_feedback_loops",
+    "enable_buffer_history", "cold_hint_mode", "vertex_input_dynamic_state",
+    "sample_shading_fraction", "emulate_bgr565", "fix_bloom_effects", "force_max_clock",
+    "use_video_framerate", "mkw_30fps", "mkw_60fps", "mkw_dynamic_fps", "hyrule_dynamic_fps",
+    "hyrule_30fps", "nvidia_dlss", "nvidia_dlss_quality", "frame_gen", "frame_gen_type",
+    "frame_gen_multiplier", "frame_gen_target_rate", "frame_gen_queue_target",
+    "disable_shader_loop_safety_checks", "disable_buffer_reorder", "disable_macro_jit",
+    "disable_macro_hle", "nvn_hle",
 })
 
 THREAD_NAMES = frozenset({
@@ -128,6 +146,7 @@ REPORT_SUMMARY_FIELDS = (
     "log_errors", "log_criticals", "log_nvn_lines", "force_stopped", "after_shutdown",
     "first_failure_kind", "first_failure_code", "ipc_count",
     "gpu_breadcrumb_count", "gpu_last_kind", "gpu_last_api", "gpu_last_result",
+    "commit_used_gib", "commit_limit_gib", "failed_api", "failed_result", "allocation_bytes",
 )
 REPORT_STRING_FILTERS = {
     "kind": "kind",
@@ -332,7 +351,7 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("report must be an object")
     required = set(SETTING_KEYS)
     allowed = required | {"log", "description", "attachments", "session",
-                          "first_failure", "ipc", "gpu_breadcrumbs"}
+                          "first_failure", "ipc", "gpu_breadcrumbs", "failed_api", "graphics"}
     if required - set(report.keys()):
         raise ValidationError("report is missing fields")
     if set(report.keys()) - allowed:
@@ -388,11 +407,16 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         raise ValidationError("state is invalid")
 
     hardware = report["hardware"]
-    require_keys(
-        hardware,
-        ("cpu", "memory_gib", "available_gib", "pagefile_gib", "gpu", "gpu_driver", "gpu_api"),
-        "hardware",
+    hardware_required = (
+        "cpu", "memory_gib", "available_gib", "pagefile_gib", "gpu", "gpu_driver", "gpu_api",
     )
+    hardware_optional = ("commit_used_gib", "commit_limit_gib")
+    if not isinstance(hardware, dict):
+        raise ValidationError("hardware must be an object")
+    if set(hardware_required) - set(hardware.keys()):
+        raise ValidationError("hardware has unexpected fields")
+    if set(hardware.keys()) - set(hardware_required) - set(hardware_optional):
+        raise ValidationError("hardware has unexpected fields")
     require_string(hardware["cpu"], "hardware.cpu", SAFE_TEXT_RE, 100)
     if hardware["cpu"] != "other" and not SAFE_TEXT_RE.fullmatch(hardware["cpu"]):
         raise ValidationError("hardware.cpu is invalid")
@@ -402,6 +426,11 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
         value = hardware[field]
         if type(value) is not int or value < 0 or value > MAX_ROUNDED_GIB:
             raise ValidationError(f"hardware.{field} is invalid")
+    for field in hardware_optional:
+        if field in hardware:
+            value = hardware[field]
+            if type(value) is not int or value < 0 or value > MAX_ROUNDED_GIB:
+                raise ValidationError(f"hardware.{field} is invalid")
     if hardware["gpu"]:
         require_string(hardware["gpu"], "hardware.gpu", SAFE_TEXT_RE, 100)
     if hardware["gpu_driver"]:
@@ -593,6 +622,31 @@ def validate_report(report, max_log_bytes=524_288, max_attachment_bytes=2_097_15
                 value = item[field]
                 if type(value) is not int or value < 0 or value > maximum:
                     raise ValidationError(f"GPU breadcrumb {field} is invalid")
+
+    failed_api = report.get("failed_api")
+    if failed_api is not None:
+        if kind == "manual":
+            raise ValidationError("manual reports may not have a failed API")
+        require_keys(failed_api, ("api", "result", "allocation_bytes"), "failed_api")
+        require_string(failed_api["api"], "failed_api.api",
+                       re.compile(r"^[A-Za-z0-9_.\-]{1,64}$"), 64)
+        require_string(failed_api["result"], "failed_api.result",
+                       re.compile(r"^[A-Za-z0-9_.\-]{1,64}$"), 64)
+        value = failed_api["allocation_bytes"]
+        if type(value) is not int or value < 0 or value > (1 << 50):
+            raise ValidationError("failed_api.allocation_bytes is invalid")
+
+    graphics = report.get("graphics")
+    if graphics is not None:
+        if not isinstance(graphics, dict):
+            raise ValidationError("graphics is invalid")
+        for key, value in graphics.items():
+            if key not in GRAPHICS_SETTING_NAMES:
+                raise ValidationError("graphic setting is not allowed")
+            if not isinstance(value, (bool, int)) or isinstance(value, float):
+                raise ValidationError("graphic setting value must be boolean or integer")
+            if type(value) is int and (value < -2_147_483_648 or value > 4_294_967_295):
+                raise ValidationError("graphic setting integer is out of range")
 
     description = report.get("description")
     attachments = report.get("attachments")

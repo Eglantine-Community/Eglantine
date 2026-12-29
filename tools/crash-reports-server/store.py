@@ -439,7 +439,12 @@ class Store:
                 "coalesce(json_array_length(json_extract(body, '$.gpu_breadcrumbs')), 0), "
                 "coalesce(json_extract(body, '$.gpu_breadcrumbs[#-1].kind'), ''), "
                 "coalesce(json_extract(body, '$.gpu_breadcrumbs[#-1].api'), ''), "
-                "coalesce(json_extract(body, '$.gpu_breadcrumbs[#-1].result'), '') "
+                "coalesce(json_extract(body, '$.gpu_breadcrumbs[#-1].result'), ''), "
+                "coalesce(json_extract(body, '$.hardware.commit_used_gib'), 0), "
+                "coalesce(json_extract(body, '$.hardware.commit_limit_gib'), 0), "
+                "coalesce(json_extract(body, '$.failed_api.api'), ''), "
+                "coalesce(json_extract(body, '$.failed_api.result'), ''), "
+                "coalesce(json_extract(body, '$.failed_api.allocation_bytes'), 0) "
                 "FROM reports ORDER BY received_at DESC"
             ).fetchall()
         return rows

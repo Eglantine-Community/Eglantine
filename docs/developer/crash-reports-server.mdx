@@ -61,6 +61,12 @@ The opt-in crash reporter sends reports to the Eglantine report service at
   `kind` (`submit`, `fence`, `allocation`, `pipeline`, `vram`), `api`, `result`, `hash`,
   `size_bytes`, `budget_bytes` and `tick`. The list exposes `gpu_breadcrumb_count`,
   `gpu_last_kind`, `gpu_last_api` and `gpu_last_result` summary fields.
+- Automatic reports may carry `failed_api` (`api`, `result` and exact `allocation_bytes`) when
+  a graphics or allocation call failed. Windows reports also include rounded
+  `hardware.commit_used_gib` and `hardware.commit_limit_gib`. Every report may carry `graphics`,
+  a map of allowlisted effective graphics setting names (`GRAPHICS_SETTING_NAMES`, including
+  `nvn_hle`) to boolean or integer values, including defaults. The list exposes `failed_api`,
+  `failed_result`, `allocation_bytes`, `commit_used_gib` and `commit_limit_gib` summary fields.
 - Hardware reports rounded `memory_gib`, `available_gib` and `pagefile_gib`. Crash reports carry
   fixed fault categories `failure.access` (`read`, `write`, `execute` or `unknown`) and
   `failure.error` (`access_violation`, `bus_error`, `illegal_instruction`, `arithmetic`,
@@ -192,7 +198,8 @@ Summary keys: `id`, `received_at`, `kind`, `build_tag`, `program_id`, `game_titl
 `pagefile_gib`, `fault_access`, `fault_error`, `gpu_fault`, `thread_count`, `state`, `build_channel`, `log_bytes`,
 `log_warnings`, `log_errors`, `log_criticals`, `log_nvn_lines`, `force_stopped`, `after_shutdown`,
 `first_failure_kind`, `first_failure_code`, `ipc_count`, `gpu_breadcrumb_count`,
-`gpu_last_kind`, `gpu_last_api`, `gpu_last_result`. In maintenance responses `unread_messages` counts sender
+`gpu_last_kind`, `gpu_last_api`, `gpu_last_result`, `commit_used_gib`, `commit_limit_gib`,
+`failed_api`, `failed_result`, `allocation_bytes`. In maintenance responses `unread_messages` counts sender
 messages not yet read by maintainers; in sender responses it counts maintainer messages not yet
 read by the sender. Status keys are `unreviewed`, `not_fixed`, `fixed_untested`, `fixed` and
 `finished`; labels are `Unreviewed`, `Not fixed`, `Fixed, untested`, `Fixed` and `Finished`.
@@ -416,10 +423,11 @@ data URI images, and no report is publicly readable.
 
 The privacy notice is templated from `tools/crash-reports-server/privacy.html`. Update the policy
 version in both `schema.py` and `src/yuzu/crash_report.h` if the collected fields or purpose
-change. The current version is 9 (optional description for any report, rounded available and
-pagefile memory, fixed crash and GPU fault categories, freeze thread stacks, manual bug
-reports with optional log and frame images, launch-session shutdown timelines, first failure
-plus recent guest IPC calls, and bounded GPU breadcrumbs).
+change. The current version is 10 (optional description for any report, rounded available and
+pagefile memory plus Windows commit usage, fixed crash and GPU fault categories, freeze
+thread stacks, manual bug reports with optional log and frame images, launch-session shutdown
+timelines, first failure plus recent guest IPC calls, bounded GPU breadcrumbs, exact failed API
+with allocation size, and effective graphics settings).
 
 ## Server layout
 

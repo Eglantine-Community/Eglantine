@@ -789,6 +789,10 @@ Pipeline Device::CreateGraphicsPipeline(const VkGraphicsPipelineCreateInfo& ci, 
     auto const result = dld->vkCreateGraphicsPipelines(handle, cache, 1, &ci, nullptr, &object);
     if (result == VK_INCOMPLETE)
         return Pipeline(object, handle, *dld);
+    if (result != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordApiFailure("vkCreateGraphicsPipelines",
+                                                   string_VkResult(result), 0);
+    }
     Check(result);
     return Pipeline(object, handle, *dld);
 }
@@ -796,7 +800,12 @@ Pipeline Device::CreateGraphicsPipeline(const VkGraphicsPipelineCreateInfo& ci, 
 Pipeline Device::CreateComputePipeline(const VkComputePipelineCreateInfo& ci,
                                        VkPipelineCache cache) const {
     VkPipeline object;
-    Check(dld->vkCreateComputePipelines(handle, cache, 1, &ci, nullptr, &object));
+    const VkResult result = dld->vkCreateComputePipelines(handle, cache, 1, &ci, nullptr, &object);
+    if (result != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordApiFailure("vkCreateComputePipelines",
+                                                   string_VkResult(result), 0);
+    }
+    Check(result);
     return Pipeline(object, handle, *dld);
 }
 
@@ -875,6 +884,8 @@ DeviceMemory Device::TryAllocateMemory(const VkMemoryAllocateInfo& ai) const noe
     Common::CrashDiagnostics::RecordGpuAllocation(
         "vkAllocateMemory", string_VkResult(result), ai.allocationSize);
     if (result != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordApiFailure("vkAllocateMemory",
+                                                   string_VkResult(result), ai.allocationSize);
         return {};
     }
     return DeviceMemory(memory, handle, *dld);
@@ -885,6 +896,10 @@ DeviceMemory Device::AllocateMemory(const VkMemoryAllocateInfo& ai) const {
     const VkResult result = dld->vkAllocateMemory(handle, &ai, nullptr, &memory);
     Common::CrashDiagnostics::RecordGpuAllocation(
         "vkAllocateMemory", string_VkResult(result), ai.allocationSize);
+    if (result != VK_SUCCESS) {
+        Common::CrashDiagnostics::RecordApiFailure("vkAllocateMemory",
+                                                   string_VkResult(result), ai.allocationSize);
+    }
     Check(result);
     return DeviceMemory(memory, handle, *dld);
 }

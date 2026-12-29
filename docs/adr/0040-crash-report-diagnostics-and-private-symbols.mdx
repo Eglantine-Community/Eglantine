@@ -46,7 +46,11 @@ crash-safe snapshot beside the failure record.
   fence wait/reset, resource allocation, graphics/compute pipeline hash and VRAM pressure with
   fixed API/result names, sizes, hashes, ticks and relative times; no addresses, shader code or
   texture data are collected.
-- Hardware data includes rounded available memory and pagefile/swap size beside total memory.
+- Automatic reports carry the exact last failed fixed API name and result string with the
+  requested allocation size in bytes when known. Hardware data includes rounded available
+  memory, pagefile/swap size and Windows commit used/limit beside total memory. Reports include
+  the effective values of all allowlisted game-affecting graphics settings (including defaults
+  and the resolved NVN HLE choice), not only changed settings.
 - Freeze reports capture up to 16 other emulator thread stacks, each with a fixed thread category
   and up to 32 module-offset frames.
 - Automatic reports attach the saved log snapshot from the failing session only. Pending snapshots

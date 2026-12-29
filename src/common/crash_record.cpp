@@ -1178,6 +1178,11 @@ void Write(const Failure& failure) {
         file.U64(breadcrumb.tick);
         file << "\n";
     }
+    if (const auto failure = CrashDiagnostics::LastApiFailure()) {
+        file << "api_failure " << failure->api.data() << " " << failure->result.data() << " ";
+        file.U64(failure->allocation_bytes);
+        file << "\n";
+    }
     file.Flush();
     const std::uintptr_t main =
         ModuleAt(reinterpret_cast<const void*>(&Enable)).base;

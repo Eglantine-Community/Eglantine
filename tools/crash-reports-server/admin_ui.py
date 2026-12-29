@@ -122,6 +122,11 @@ class AdminUiMixin:
                 "gpu_last_kind": row[43] or "",
                 "gpu_last_api": row[44] or "",
                 "gpu_last_result": row[45] or "",
+                "commit_used_gib": row[46] or 0,
+                "commit_limit_gib": row[47] or 0,
+                "failed_api": row[48] or "",
+                "failed_result": row[49] or "",
+                "allocation_bytes": row[50] or 0,
                 "state": row[17] or "",
                 "build_channel": row[18] or "",
                 "log_bytes": row[19] or 0,
@@ -158,9 +163,9 @@ class AdminUiMixin:
                         "status", "status_label", "assignee", "notes", "notes_updated_by",
                         "description", "fault_access", "fault_error", "gpu_fault",
                         "first_failure_kind", "first_failure_code", "gpu_last_kind",
-                        "gpu_last_api", "gpu_last_result", "os", "os_version",
-                        "arch", "gpu", "gpu_driver", "gpu_api", "cpu", "state",
-                        "build_channel",
+                        "gpu_last_api", "gpu_last_result", "failed_api", "failed_result",
+                        "os", "os_version", "arch", "gpu", "gpu_driver", "gpu_api",
+                        "cpu", "state", "build_channel",
                     )
                 ).casefold()
                 if q not in haystack:

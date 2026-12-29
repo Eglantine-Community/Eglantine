@@ -571,6 +571,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             }
             return;
         }
+        Common::CrashDiagnostics::RecordApiFailure("vkQueueSubmit", string_VkResult(result), 0);
         LOG_CRITICAL(Render_Vulkan, "Submitting GPU tick {} failed: {}", signal_value,
                      string_VkResult(result));
         if (result == VK_ERROR_DEVICE_LOST) {

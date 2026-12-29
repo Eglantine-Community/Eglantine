@@ -923,6 +923,9 @@ VKAPI_ATTR VkResult VKAPI_CALL TimedAllocateMemory(VkDevice device,
     }
     if (result == VK_SUCCESS) {
         releaser.NoteAllocation(*memory, info->allocationSize);
+    } else {
+        Common::CrashDiagnostics::RecordApiFailure("vkAllocateMemory", string_VkResult(result),
+                                                   info->allocationSize);
     }
     NoteMemoryCall("allocated", info->allocationSize, info->memoryTypeIndex, start);
     return result;
