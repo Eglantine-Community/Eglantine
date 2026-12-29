@@ -74,7 +74,8 @@ static bool IsNetworkAvailable() {
     if (Network::GetRoomIPv4Address()) {
         return true;
     }
-    return Network::GetHostIPv4Address().has_value() && !Settings::values.airplane_mode.GetValue();
+    return !Settings::values.airplane_mode.GetValue() &&
+           Network::GetSelectedNetworkInterfaceBounded().has_value();
 }
 
 enum class RequestState : u32 {
@@ -543,7 +544,7 @@ void IGeneralService::CreateRequest(HLERequestContext& ctx) {
 void IGeneralService::GetCurrentNetworkProfile(HLERequestContext& ctx) {
 
     Network::RefreshFromHost();
-    const auto net_iface = Network::GetSelectedNetworkInterface();
+    const auto net_iface = Network::GetSelectedNetworkInterfaceBounded();
     const auto& st = Network::EmuNetState::Get();
 
     SfNetworkProfileData profile{};
@@ -637,7 +638,7 @@ void IGeneralService::EnumerateNetworkInterfaces(HLERequestContext& ctx) {
 }
 
 void IGeneralService::EnumerateNetworkProfiles(HLERequestContext& ctx) {
-    const auto adapter = Network::GetSelectedNetworkInterface();
+    const auto adapter = Network::GetSelectedNetworkInterfaceBounded();
     const bool room_active = Network::GetRoomIPv4Address().has_value();
 
     if (!adapter && !room_active) {
@@ -673,7 +674,7 @@ void IGeneralService::GetNetworkProfile(HLERequestContext& ctx) {
     ASSERT_MSG(ctx.GetWriteBufferSize() == sizeof(SfNetworkProfileData),
                "Caller expects SfNetworkProfileData (0x17C bytes)");
 
-    const auto net_iface = Network::GetSelectedNetworkInterface();
+    const auto net_iface = Network::GetSelectedNetworkInterfaceBounded();
 
     SfNetworkProfileData profile = [&] {
         if (!net_iface && !Network::GetRoomIPv4Address()) {
@@ -1088,6 +1089,7 @@ private:
 };
 
 void LoopProcess(Core::System& system) {
+    Network::PrefetchNetworkInterfaces();
     auto server_manager = std::make_unique<ServerManager>(system);
 
     server_manager->RegisterNamedService("nifm:a",

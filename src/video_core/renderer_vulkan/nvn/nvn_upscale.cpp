@@ -414,11 +414,14 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
     if (new_target || (new_render && !job.camera_motion)) {
         LOG_INFO(Render_Vulkan,
                  "[nvn] game DLSS (Streamline) network {}: {}x{} -> {}x{}{}{}{}, motion vectors "
-                 "{}x{}",
+                 "{}x{}, formats: color {}, depth {}, motion {}, exposure {}, bias {}",
                  job.viewport, render.width, render.height, output.width, output.height,
                  dlaa ? " DLAA" : "", job.hdr_color ? " HDR" : " LDR",
                  job.depth_inverted ? " inverted depth" : "", request.motion_vectors.rect_width,
-                 request.motion_vectors.rect_height);
+                 request.motion_vectors.rect_height, static_cast<int>(request.color.format),
+                 static_cast<int>(request.depth.format),
+                 static_cast<int>(request.motion_vectors.format),
+                 static_cast<int>(request.exposure.format), static_cast<int>(request.bias.format));
         reset = true;
     }
     if (new_target) {

@@ -206,7 +206,8 @@ TEST_CASE("nvn hle device: ray tracing sizing, uniform handles and fast-clear in
     rig.memory.Put<u32>(geom, 3);
     rig.memory.Put<u64>(geom + 0x10, 4096);
     rig.memory.Put<u64>(info + 0x08, geom);
-    rig.memory.Put<u64>(info + 0x10, 1);
+    rig.memory.Put<u32>(info + 0x10, 1);
+    rig.memory.Put<u32>(info + 0x14, 0x10);
     rig.Call("nvnDeviceCalculateAccelerationStructureMemoryRequirements",
              {Rig::I(DEVICE), Rig::I(info), Rig::I(out_as), Rig::I(out_build), Rig::I(out_update)});
     CHECK(rig.memory.Get<u64>(out_as) == 0x1000 + u64{4096} * 0x130);

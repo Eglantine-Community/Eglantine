@@ -29,6 +29,7 @@
 #include "video_core/gpu.h"
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
+#include "video_core/mme_dma.h"
 #include "video_core/nx2.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_perf.h"
@@ -2062,7 +2063,7 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         for (u32 method = 0; method < Regs::NUM_REGS; ++method) {
             front->fast_read_mask[method] = 1;
             front->fast_skip_mask[method] =
-                (!execution_mask[method] && method != 0x157 && method != 0x158) ? 1 : 0;
+                (!execution_mask[method] && !MmeDma::IsDma(method)) ? 1 : 0;
         }
         front->executing_macro = executing_macro;
         front->parameters = std::move(macro_params);
@@ -2118,7 +2119,7 @@ void Maxwell3D::SyncFastMasks(FrontState& fs, u32 method) const {
     const bool unknown = fs.unknown_count != 0 && fs.unknown_regs[method];
     fs.fast_read_mask[method] = unknown ? 0 : 1;
     fs.fast_skip_mask[method] =
-        (!unknown && !execution_mask[method] && method != 0x157 && method != 0x158) ? 1 : 0;
+        (!unknown && !execution_mask[method] && !MmeDma::IsDma(method)) ? 1 : 0;
 }
 
 namespace {
@@ -2739,6 +2740,14 @@ struct Maxwell3D::FrontJitCtx {
                           fs.shadow[address], split.WritePosition() - ring, differences);
             }
         }
+        if (MmeDma::IsWrite(address)) [[unlikely]] {
+            fs.macro_draw_valid = false;
+            MmeDma::RunWrite(&split, self->memory_manager, *self->rasterizer,
+                             std::span<u32>{self->native_data_ram},
+                             MmeDma::Address(fs.regs[MmeDma::AddressHigh],
+                                             fs.regs[MmeDma::AddressLow]),
+                             fs.regs[MmeDma::DataRamAddress], address, value);
+        }
         if (address == 0x157 || address == 0x158) {
             if (!ctx->borrowed.empty() && fs.parameters.empty()) {
                 fs.parameters.assign(ctx->borrowed.begin(), ctx->borrowed.end());
@@ -2819,7 +2828,7 @@ struct Maxwell3D::FrontJitCtx {
             const u32 address = pairs[i * 2];
             const u32 value = pairs[i * 2 + 1];
             if (address >= MacroRegistersStart || self->execution_mask[address] ||
-                address == 0x157 || address == 0x158 ||
+                MmeDma::IsDma(address) ||
                 (fs.unknown_count != 0 && fs.unknown_regs[address]) ||
                 IsDrawProgramRegister(address) || pending == out.size() / 2) [[unlikely]] {
                 flush();

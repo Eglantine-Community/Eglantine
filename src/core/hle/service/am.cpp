@@ -2405,11 +2405,6 @@ void SoftwareKeyboard::InitializeForeground() {
                     sizeof(SwkbdConfigNew));
         break;
     case SwkbdAppletVersion::Version1310736:
-        ASSERT(swkbd_config_data.size() >= sizeof(SwkbdConfigCommon) + sizeof(SwkbdConfigNew));
-        std::memcpy(&swkbd_config_new, swkbd_config_data.data() + sizeof(SwkbdConfigCommon),
-                    sizeof(SwkbdConfigNew));
-        swkbd_config_common.use_utf8 = true;
-        break;
     case SwkbdAppletVersion::Version1441810: {
         const bool decoded =
             DecodeNativeSwkbdConfig(swkbd_config_data, swkbd_config_common, swkbd_config_new);

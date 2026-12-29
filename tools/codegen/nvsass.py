@@ -228,8 +228,8 @@ def sm86_family_name(xspe_name, alu_bases):
         return "ALD_AST"
     if xspe_name in ("isberd", "isbewr"):
         return "ISBE"
-    if xspe_name in ("out-rr", "out-ir"):
-        return "OUT"
+    if xspe_name in ("out-rr", "out-ir", "out-cr", "out-ur"):
+        return "OUT_EMIT"
     if xspe_name in ("ipa", "ipa-idx"):
         return "IPA"
     if xspe_name in ("match",):

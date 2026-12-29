@@ -51,6 +51,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
+#include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_diag_textures.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
@@ -169,6 +170,9 @@ struct Pool {
         u64 raw_epoch{};
     };
     static constexpr u64 MIRROR_PAGE = 4096;
+    std::vector<MirrorPageHeat> mirror_heat;
+    bool buffer_in_vram{false};
+    std::pair<u64, u64> split_checked{};
     std::vector<MirrorPage> mirror_pages;
     std::vector<u64> mirror_trusted_bits;
     u64 mirror_trusted_count{};
@@ -417,6 +421,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     }
     u64 gpu_write_gen{0};
     u64 sync_gen{0};
+    u64 content_gen{1};
     u64 feedback_epoch{0};
     u64 touched_seq{~u64{0}};
 
@@ -1589,6 +1594,9 @@ struct Context::Impl {
     std::atomic<bool> raw_split_import{true};
     std::atomic<u64> split_raw_epoch{0};
     std::atomic<u64> split_raw_epoch_unaliased{0};
+    u64 split_raw_seq{0};
+    u64 split_raw_unaliased_seq{0};
+    u64 split_mirror_pass{1};
     u32 barrier_merge{0};
     bool flush_tracked{false};
     bool mirror_hash_tracked{false};

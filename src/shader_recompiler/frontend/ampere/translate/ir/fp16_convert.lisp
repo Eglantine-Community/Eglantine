@@ -519,7 +519,7 @@
          ((half bool) (= (bits 75 2) 1U))
          ((base ir-f32)
           (if half
-              (as-f32 (ir-fp-convert 32 (as-f16 (ir-composite-extract (ir-unpack-float2x16 raw) 0U))))
+              (as-f32 (ir-fp-convert 32 (as-f16 (ir-composite-extract (ir-unpack-float2x16 raw) (bits 60 1)))))
               (ir-bitcast ir-f32 raw)))
          ((src ir-f32) (as-f32 (ir-fp-abs-neg base (nz? (slot1-abs)) (nz? (slot1-neg)))))
          ((fmz ir-fmz-mode) (if (nz? (bits 80 1)) IR::FmzMode::FTZ IR::FmzMode::None))
@@ -540,7 +540,7 @@
           (write-r dest (ConvertI32ToF16Bits ir raw is-signed (bits 78 2)))
           (write-f dest (ConvertI32ToF32Rounded ir raw is-signed (bits 78 2))))
       (return))
-    (let* (((narrow-half bool) (and (not unif) (= (band (word 2) (bnot #x400U)) #x00100800U)))
+    (let* (((narrow-half bool) (= (band (word 2) (bnot #x400U)) (if unif #x08100800U #x00100800U)))
            ((is-16bit bool) (or narrow-half
                                  (= (band (word 2) (bnot #x400U)) (if unif #x08101000U #x00101000U))))
            ((sel u32) (bits 60 2))
