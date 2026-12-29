@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -126,12 +127,14 @@ public:
         }
     }
 
-    void ClearWindow(u64 begin, u64 end) {
-        if (begin >= m_end || end <= m_begin) {
+    void ClearRange(u64 begin, u64 end) {
+        if (!m_slots || begin >= end || begin >= m_end || end <= m_begin) {
             return;
         }
+        const u64 count = (m_end - m_begin) / 4;
         u64 index = begin > m_begin ? (begin - m_begin) / 4 : 0;
-        const u64 limit = ((end < m_end ? end : m_end) - m_begin) / 4;
+        const u64 clamp_end = end < m_end ? end : m_end;
+        const u64 limit = std::min(count, (clamp_end - m_begin + 3) / 4);
         for (; index < limit; ++index) {
             GuestFn& slot = m_slots.get()[index];
 #if defined(__cpp_lib_atomic_ref)
@@ -140,6 +143,10 @@ public:
             __atomic_store_n(&slot, nullptr, __ATOMIC_RELEASE);
 #endif
         }
+    }
+
+    void ClearWindow(u64 begin, u64 end) {
+        ClearRange(begin, end);
     }
 
 private:

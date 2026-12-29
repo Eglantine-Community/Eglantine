@@ -145,7 +145,8 @@ compile rather than retrying or caching the image.
   includes acquiring the module-table lock. `library` covers the full library
   call. `resolve_other` accounts for the rest, including cleanup. The totals
   sum host wall time across calls and cores, **not** elapsed boot time. In
-  particular, `compile_lock_wait` on one core can overlap `library` on another.
+  particular, `compile_lock_wait` (waiting for a code-window compile lock or a free
+  recompiler instance) on one core can overlap `library` on another.
 - A `cache_lookup` success means a linked module was accepted, not just that
   its file existed. Lookup includes hashing, `cache_read`, and any
   `cache_image_load`. Both `cache_image_load` and `image_load` (new modules)

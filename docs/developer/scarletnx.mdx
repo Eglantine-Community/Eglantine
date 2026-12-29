@@ -21,14 +21,14 @@ checked in; CMake downloads and patches it while configuring. Read
 
 | File | Role |
 | --- | --- |
-| `src/core/arm/scarletnx/scarletnx_process.cpp` and `src/core/arm/scarletnx/scarletnx_process.h` | One shared `ScarletNxProcess` per application process: selection rules, code windows, module cache, `PrepareCode`/`Resolve`, shared dispatch publication, invalidation, fault handling and profiling. |
+| `src/core/arm/scarletnx/scarletnx_process.cpp` and `src/core/arm/scarletnx/scarletnx_process.h` | One shared `ScarletNxProcess` per application process: selection rules, recompiler pool, code windows, module cache, `PrepareCode`/`Resolve`, shared dispatch publication, selective invalidation, fault handling and profiling. |
 | `src/core/arm/scarletnx/arm_scarletnx_64.cpp` and `src/core/arm/scarletnx/arm_scarletnx_64.h` | AArch64 execution, host context switching, NVN scalar SVC and direct-call shortcuts, dispatch misses and guest memory faults. |
 | `src/core/arm/scarletnx/arm_scarletnx_32.cpp` and `src/core/arm/scarletnx/arm_scarletnx_32.h` | A32 execution, the per-core block cache and coprocessor hooks. |
 | `src/core/arm/scarletnx/scarletnx_dispatch_cache.h` | Per-core 256-entry dispatch cache, optional NVN cache and the process-wide shared dispatch table. |
 | `src/core/arm/scarletnx/scarletnx_aot_profile.h` | Profile file reader/writer and the profile-guided entry batch used on cache misses. |
 | `src/core/arm/scarletnx/scarletnx_jit_budget.h` | JIT instruction budget parsing and bounds (default 2048, maximum 8192). |
 | `src/core/arm/scarletnx/scarletnx_fault.h` | Fault access classification and fault action selection. |
-| `src/core/arm/scarletnx/scarletnx_win64_store.h` | Windows x86-64 recovery of protected single-page stores. |
+| `src/core/arm/scarletnx/scarletnx_x64_store.h` and `src/core/arm/scarletnx/scarletnx_win64_store.h` | x86-64 protected-store decoding and Windows recovery of protected single-page stores. |
 | `src/core/arm/scarletnx/scarletnx_stack.h` and `src/core/arm/scarletnx/scarletnx_api.h` | Guest stack allocation and the recompiler helper ABI. |
 | `src/core/hle/kernel/k_process.cpp` | Selects ScarletNX for a process, creates the four `ArmInterface` instances and runs module-load AOT through `PrepareCode`. |
 | `src/tests/core/scarletnx.cpp` | AOT, profile batching, fastmem/fault classification, dispatch sharing, JIT budget, loader and Win64 store tests. |
@@ -62,14 +62,15 @@ These are the current bottlenecks to measure before changing the execution or
 compiler paths. They are visible in the code; the profiling switch records the
 amount of time each resolution stage takes.
 
-### 1. Demand compilation is serialized
+### 1. Demand compilation across code windows
 
-`ScarletNxProcess::Resolve` holds `m_compile_mutex` while it snapshots the
-current 128 KiB code window, looks up profile hints, calls
-`snx_recompile_from` and publishes the module. `PrepareCode` (module-load AOT)
-takes the same mutex. A second core that needs a missing entry waits in the
-`compile_lock_wait` stage of `Resolve`; the core that missed yields to the host
-with `CodeCacheMiss` while the first core compiles.
+Each core borrows one of `Hardware::NUM_CPU_CORES` recompiler instances from a
+per-process pool. A 128 KiB code window has its own compile lock, so a second
+core that misses inside the window being compiled waits in the
+`compile_lock_wait` stage of `Resolve`, then rechecks whether the first compile
+already published the entry. Cores missing in different windows compile in
+parallel. `PrepareCode` (module-load AOT) uses the same window locks and
+recompiler pool, and is still serialized by the module compile mutex.
 
 The recompiler is configured with two internal jobs, and the instruction budget
 is 2048 by default with an 8192 maximum. The budget affects discovery within an
@@ -99,30 +100,35 @@ measurement of that build and route, not a promise for every title.
 ### 3. Cached-memory write faults and instruction decoding
 
 When a guest writes through a rasterizer-cached page, the host protection fault
-first tries to complete the x86-64 store directly on Linux and Windows. The
-Linux decoder recognizes the common scalar and SSE/AVX store forms; the Windows
-decoder in `ScarletNxWin64::TryStore` recognizes a narrower set. A store outside
-those forms goes through the general `RetryFault` path, which invalidates the
-page (`InvalidateNCE`) or reads it (`ReadBlock`) and retries the instruction.
+first tries to complete the x86-64 store directly on Linux and Windows. Both use
+the decoded scalar and SSE store forms in `scarletnx_x64_store.h`, including
+64-bit sign-extended immediates, `movlps`/`movhps`, `movaps`, `movntps`,
+`movntdq` and `movnti`. Read-modify-write stores (locked operations and `xchg`)
+and helper string or `memcpy` stores stay on the general path, which invalidates
+the page (`InvalidateNCE`) or reads it (`ReadBlock`) and retries the instruction.
 
 The general path is also used for transient protection changes. On Windows it
 can retry a protection fault up to eight times with `Sleep(1)` between attempts;
 Linux uses retry counters and a 10 ms window for repeated faults. This is why
 completing a supported store on its first write fault was worth roughly
 28.2 to 35.5 presents/s in the branch's Hyrule Field measurement. Extending
-store decoding to other hot encodings is a direct candidate after profiling
-the remaining fault counts.
+store decoding to VEX/AVX or string-store encodings is a direct candidate after
+profiling the remaining fault counts.
 
-### 4. Code invalidation clears windows and retires modules
+### 4. Code invalidation retires changed functions
 
-`InvalidateCacheRange` and `ClearInstructionCache` take both `m_compile_mutex`
-and `m_mutex`, bump `m_code_generation` on both sides (so dispatch caches reject
-the epoch), clear every shared dispatch slot in the affected 128 KiB windows,
-invalidate matching modules and signal every emulated core. Cleared modules are
-moved to `m_retired_modules` and are only freed when the process is destroyed.
-Long sessions with frequent code revocation can therefore spend time clearing
-dispatch slots and retain retired code until exit. `InvalidateCacheRange`
-clears the whole 128 KiB code window even when only one line changed.
+`InvalidateCacheRange` and `ClearInstructionCache` take `m_compile_mutex` and
+`m_mutex`, bump `m_code_generation` around the change (so dispatch caches reject
+the epoch) and signal every emulated core. `InvalidateCacheRange` refreshes the
+matching module code snapshots from guest memory, invalidates only functions
+overlapping the requested range, clears shared dispatch slots for the retired
+function spans and republishes the remaining entries in affected windows. Other
+functions in the same 128 KiB window stay compiled. A module whose functions
+are all retired is removed from the window and moved to `m_retired_modules`;
+native code stays loaded until the process is destroyed because running threads
+may still be inside it. `ClearInstructionCache` still invalidates all modules
+and windows at once. Long sessions with frequent code revocation can still
+retain retired module code until exit.
 
 ### 5. Dispatch misses and small caches
 
@@ -153,10 +159,11 @@ decision and the Dynarmic stability gate.
 
 Every 64-bit resolve with the disk cache enabled hashes a 4 KiB code page with
 CityHash and looks it up in `ScarletNxAotProfile`. The in-memory profile uses
-an `unordered_map` of page hashes to `unordered_set` offsets, accepts up to two
-million entries and appends each new entry to a text file under
-`scarletnx-sail` in the cache directory. `PrepareCode` hashes every 4 KiB page
-of a compiled window for hints. Large libraries with many observed entries can
+a shared-mutex-protected `unordered_map` of page hashes to `unordered_set`
+offsets, accepts up to two million entries and appends each new entry to a text
+file under `scarletnx-sail` in the cache directory. Loading parses each line
+directly with `std::from_chars`; `PrepareCode` hashes every 4 KiB page of a
+compiled window for hints. Large libraries with many observed entries can still
 spend measurable time in this bookkeeping; the profile is a startup hint, not
 required for correctness.
 

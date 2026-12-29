@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <chrono>
@@ -56,6 +57,7 @@
 #include "core/arm/scarletnx/scarletnx_dispatch_cache.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
+#include "core/arm/scarletnx/scarletnx_x64_store.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/device_memory.h"
@@ -701,6 +703,96 @@ TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pa
     expect_undefined(SNX_RECOMPILER_A64_MAX, 0x9ad13662);
 }
 
+TEST_CASE("ScarletNX decodes x86-64 cached stores", "[scarletnx][fastmem]") {
+    using Core::ScarletNxX64::DecodeStore;
+    using Core::ScarletNxX64::Store;
+    constexpr u64 Arena = 0x100000000ULL;
+    std::array<u64, 16> regs{};
+    regs[4] = Arena + 0x1000;
+    regs[12] = Arena + 0x1000;
+    regs[1] = 0x20;
+    Store store;
+    const auto decode = [&](std::initializer_list<u8> bytes, u64 fault) {
+        std::array<u8, 16> buffer{};
+        std::copy(bytes.begin(), bytes.end(), buffer.begin());
+        return DecodeStore(buffer.data(), regs, Arena, fault, 4096, store);
+    };
+
+    REQUIRE(decode({0x4d, 0x89, 0x04, 0x0c}, 0x1020));
+    CHECK(store.address == 0x1020);
+    CHECK(store.size == 8);
+    CHECK(store.length == 4);
+    CHECK(store.source == Store::Source::Register);
+    CHECK(store.index == 8);
+
+    REQUIRE(decode({0xf3, 0x41, 0x0f, 0x7f, 0x44, 0x0c, 0xf0}, 0x1010));
+    CHECK(store.size == 16);
+    CHECK(store.length == 7);
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 0);
+
+    REQUIRE(decode({0x66, 0x0f, 0xd6, 0x04, 0x0c}, 0x1020));
+    CHECK(store.size == 8);
+    CHECK(store.length == 5);
+    CHECK(store.source == Store::Source::Xmm);
+
+    REQUIRE(decode({0x0f, 0x29, 0x04, 0x0c}, 0x1020));
+    CHECK(store.size == 16);
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 0);
+
+    REQUIRE(decode({0x0f, 0x2b, 0x0c, 0x0c}, 0x1020));
+    CHECK(store.size == 16);
+    CHECK(store.source == Store::Source::Xmm);
+    CHECK(store.index == 1);
+
+    REQUIRE(decode({0x0f, 0x13, 0x44, 0x0c, 0xf0}, 0x1010));
+    CHECK(store.size == 8);
+    CHECK(store.length == 5);
+    CHECK(store.source_offset == 0);
+
+    REQUIRE(decode({0x0f, 0x17, 0x44, 0x0c, 0xf0}, 0x1010));
+    CHECK(store.size == 8);
+    CHECK(store.source_offset == 8);
+
+    REQUIRE(decode({0x66, 0x0f, 0xe7, 0x44, 0x0c, 0xf0}, 0x1010));
+    CHECK(store.size == 16);
+    CHECK(store.length == 6);
+
+    REQUIRE(decode({0x48, 0x0f, 0xc3, 0x04, 0x0c}, 0x1020));
+    CHECK(store.size == 8);
+    CHECK(store.length == 5);
+    CHECK(store.source == Store::Source::Register);
+    CHECK(store.index == 0);
+
+    REQUIRE(decode({0x48, 0xc7, 0x04, 0x0c, 0x78, 0x56, 0x34, 0x12}, 0x1020));
+    CHECK(store.size == 8);
+    CHECK(store.length == 8);
+    CHECK(store.source == Store::Source::Immediate);
+    CHECK(store.immediate == std::array<u8, 8>{0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0});
+
+    REQUIRE(decode({0x48, 0xc7, 0x04, 0x0c, 0xff, 0xff, 0xff, 0xff}, 0x1020));
+    CHECK(store.immediate == std::array<u8, 8>{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
+
+    REQUIRE(decode({0x66, 0xc7, 0x04, 0x0c, 0x34, 0x12}, 0x1020));
+    CHECK(store.size == 2);
+    CHECK(store.length == 6);
+    CHECK(store.immediate[0] == 0x34);
+    CHECK(store.immediate[1] == 0x12);
+
+    REQUIRE(decode({0xc6, 0x04, 0x0c, 0x7f}, 0x1020));
+    CHECK(store.size == 1);
+    CHECK(store.length == 4);
+    CHECK(store.immediate[0] == 0x7f);
+
+    CHECK_FALSE(decode({0x48, 0x89, 0x05, 0, 0, 0, 0}, 0x1020));
+    CHECK_FALSE(decode({0x4d, 0x89, 0x04, 0x0c}, 0x1024));
+    CHECK_FALSE(decode({0x88, 0x20}, 0x1000));
+    CHECK_FALSE(decode({0xc7, 0x0c, 0x0c, 0, 0, 0, 0}, 0x1020));
+    regs[4] = Arena + 0xff8;
+    CHECK_FALSE(decode({0x0f, 0x29, 0x04, 0x0c}, 0xff8));
+}
+
 TEST_CASE("ScarletNX classifies host faults before selecting a retry", "[scarletnx][fastmem]") {
     using Access = Core::ScarletNxAccess;
     CHECK(Core::X86PageAccess(0x5) == Access::Read);
@@ -993,6 +1085,152 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
     REQUIRE(snx_recompiled_invalidate(third.get(), Entry, sizeof(u32), nullptr, nullptr) == 1);
     CHECK(lookup(Entry).entry == nullptr);
     CHECK(locked == 16);
+}
+
+TEST_CASE("ScarletNX clears only the requested shared dispatch range",
+          "[scarletnx][dispatch-cache]") {
+    Core::ScarletNxSharedDispatch table;
+    constexpr u64 Base = 0x40000;
+    REQUIRE(table.Initialize(Base, Base + 0x40));
+    const auto first = reinterpret_cast<Core::ScarletNxSharedDispatch::GuestFn>(0x1000);
+    const auto second = reinterpret_cast<Core::ScarletNxSharedDispatch::GuestFn>(0x2000);
+    table.Publish(Base, first);
+    table.Publish(Base + 0x10, second);
+    table.ClearRange(Base + 1, Base + 2);
+    RtAPI rt{};
+    snx_runtime_defaults(&rt);
+    rt.miss = +[](CPU* cpu, u64) {
+        cpu->pc = cpu->x[30];
+    };
+    CPU cpu{};
+    cpu.rt = &rt;
+    table.Bind(cpu);
+    CHECK(snx_lookup(&cpu, Base) == rt.miss);
+    CHECK(snx_lookup(&cpu, Base + 0x10) == second);
+    table.Publish(Base, first);
+    table.ClearRange(Base + 0x10, Base + 0x14);
+    CHECK(snx_lookup(&cpu, Base) == first);
+    CHECK(snx_lookup(&cpu, Base + 0x10) == rt.miss);
+}
+
+TEST_CASE("ScarletNX separate recompilers compile concurrently",
+          "[scarletnx][parallel]") {
+    constexpr size_t CompilerCount = 4;
+    constexpr size_t ModuleCount = 4;
+    constexpr u64 Base = 0x20000;
+    constexpr u64 Return = Base + 0x10000;
+    std::atomic<bool> passed{true};
+    std::vector<std::thread> workers;
+    workers.reserve(CompilerCount);
+    for (size_t compiler_index = 0; compiler_index < CompilerCount; ++compiler_index) {
+        workers.emplace_back([&, compiler_index] {
+            std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+                snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+            if (!compiler) {
+                passed.store(false);
+                return;
+            }
+            snx_recompiler_set_jobs(compiler.get(), 1);
+            snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+            snx_recompiler_set_local_links(compiler.get(), 1);
+            RtAPI runtime{};
+            snx_runtime_defaults(&runtime);
+            runtime.svc = +[](CPU*, u32) {};
+            runtime.undef = +[](CPU* cpu, u64, u32) {
+                cpu->x[0] = 0;
+            };
+            runtime.brk = runtime.undef;
+            for (size_t module_index = 0; module_index < ModuleCount; ++module_index) {
+                const u32 value = static_cast<u32>(compiler_index * ModuleCount + module_index + 1);
+                const u64 entry = Base + value * 0x20;
+                const std::array<u32, 2> code{0xd2800000 | (value << 5), 0xd65f03c0};
+                const snx_code_range range{entry, code.data(), sizeof(code)};
+                std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+                    snx_recompile_from(compiler.get(), &range, 1, &entry, 1, code.size(), nullptr,
+                                       nullptr),
+                    &snx_recompiled_free};
+                if (!module) {
+                    passed.store(false);
+                    return;
+                }
+                CPU cpu{};
+                cpu.rt = &runtime;
+                cpu.x[30] = Return;
+                if (snx_recompiled_bind(module.get(), &cpu) != 0) {
+                    passed.store(false);
+                    return;
+                }
+                snx_recompiled_call(module.get(), &cpu, entry);
+                if (cpu.x[0] != value || cpu.pc != Return) {
+                    passed.store(false);
+                    return;
+                }
+            }
+        });
+    }
+    for (auto& worker : workers) {
+        worker.join();
+    }
+    CHECK(passed.load());
+}
+
+TEST_CASE("ScarletNX partial invalidation keeps unaffected dispatch entries",
+          "[scarletnx][dispatch-cache]") {
+    constexpr u64 Entry = 0x10000;
+    constexpr u64 Other = Entry + 0x40;
+    constexpr u64 Return = Entry + 0x1000;
+    std::array<u32, 2 + 16 + 2> code{};
+    code[0] = 0xd2800020;
+    code[1] = 0xd65f03c0;
+    code[18] = 0xd2800040;
+    code[19] = 0xd65f03c0;
+    const snx_code_range range{Entry, code.data(), code.size() * sizeof(u32)};
+    const std::array<u64, 2> hints{Entry, Other};
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    snx_recompiler_set_optimization(compiler.get(), '0');
+    std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
+        snx_recompile_from(compiler.get(), &range, 1, hints.data(), hints.size(), code.size(),
+                           nullptr, nullptr),
+        &snx_recompiled_free};
+    INFO(snx_recompiler_error(compiler.get()));
+    REQUIRE(module);
+    REQUIRE(snx_recompiled_function(module.get(), Entry));
+    REQUIRE(snx_recompiled_function(module.get(), Other));
+
+    Core::ScarletNxSharedDispatch table;
+    REQUIRE(table.Initialize(Entry, Other + 8));
+    table.PublishModule(module.get());
+    RtAPI runtime{};
+    snx_runtime_defaults(&runtime);
+    runtime.svc = +[](CPU*, u32) {};
+    runtime.undef = +[](CPU* cpu, u64, u32) {
+        cpu->x[0] = 0;
+    };
+    runtime.brk = runtime.undef;
+    CPU cpu{};
+    cpu.rt = &runtime;
+    cpu.x[30] = Return;
+    table.Bind(cpu);
+    CHECK(snx_lookup(&cpu, Entry) == snx_recompiled_function(module.get(), Entry));
+    CHECK(snx_lookup(&cpu, Other) == snx_recompiled_function(module.get(), Other));
+
+    const auto retired = snx_recompiled_invalidate(
+        module.get(), Other, sizeof(u32),
+        [](void* context, u64 start, u64 end) {
+            static_cast<Core::ScarletNxSharedDispatch*>(context)->ClearRange(start, end);
+        },
+        &table);
+    CHECK(retired == 1);
+    table.PublishModule(module.get());
+    CHECK(snx_lookup(&cpu, Entry) == snx_recompiled_function(module.get(), Entry));
+    CHECK(snx_lookup(&cpu, Other) == runtime.miss);
+    snx_lookup(&cpu, Entry)(&cpu, Entry);
+    CHECK(cpu.x[0] == 1);
+    CHECK(cpu.pc == Return);
 }
 
 TEST_CASE("ScarletNX shares NVN entries across modules and drops invalidated windows",

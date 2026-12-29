@@ -26,9 +26,11 @@
 #include "core/arm/scarletnx/scarletnx_aot_profile.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
+#include "core/arm/scarletnx/scarletnx_x64_store.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/device_memory.h"
+#include "core/hardware_properties.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/nvn/bridge.h"
@@ -84,99 +86,11 @@ void ChainSignal(int sig, siginfo_t* info, void* raw_context) {
 
 
 #if defined(ARCHITECTURE_x86_64) && !defined(_WIN32)
-struct X64StoreInfo {
-    u64 address{};
-    const void* data{};
-    size_t size{};
-    size_t length{};
-};
-
-std::optional<X64StoreInfo> DecodeX64Store(const ScarletNxFaultScope& scope, const ucontext_t& context,
-                                           u64 fault_address) {
+bool TryCompleteCachedStore(ScarletNxFaultScope& scope, ucontext_t& context, u64 fault_address) {
     const auto* code = reinterpret_cast<const u8*>(context.uc_mcontext.gregs[REG_RIP]);
     if (code == nullptr) {
-        return std::nullopt;
+        return false;
     }
-    size_t pos = 0;
-    u8 prefix = 0;
-    if (code[pos] == 0x66 || code[pos] == 0xf2 || code[pos] == 0xf3) {
-        prefix = code[pos++];
-    }
-    const u8 rex = (code[pos] & 0xf0) == 0x40 ? code[pos++] : 0;
-    const u8 op = code[pos++];
-    bool vector = false;
-    size_t size = 0;
-    if (op == 0x0f) {
-        vector = true;
-        const u8 second = code[pos++];
-        if (second == 0x7f && (prefix == 0xf3 || prefix == 0x66)) {
-            size = 16;
-        } else if (second == 0x11) {
-            size = prefix == 0xf3 ? 4 : prefix == 0xf2 ? 8 : 16;
-        } else if (second == 0x7e && prefix == 0x66) {
-            size = (rex & 8) != 0 ? 8 : 4;
-        } else if (second == 0xd6 && prefix == 0x66) {
-            size = 8;
-        } else if (second == 0x29 || second == 0x2b) {
-            size = 16;
-        } else {
-            return std::nullopt;
-        }
-    } else if (op == 0x88 || op == 0x89) {
-        if (prefix != 0 && prefix != 0x66) {
-            return std::nullopt;
-        }
-        if (op == 0x88) {
-            size = 1;
-        } else if ((rex & 8) != 0) {
-            size = 8;
-        } else {
-            size = prefix == 0x66 ? 2 : 4;
-        }
-    } else if (op == 0xc6) {
-        size = 1;
-    } else if (op == 0xc7) {
-        size = (rex & 8) != 0 ? 8 : 4;
-    } else {
-        return std::nullopt;
-    }
-
-    const u8 modrm = code[pos++];
-    const u8 mod = modrm >> 6;
-    const unsigned reg = ((modrm >> 3) & 7) | ((rex & 4) << 1);
-    if (mod == 3 || (size == 1 && rex == 0 && reg >= 4)) {
-        return std::nullopt;
-    }
-    unsigned rm = (modrm & 7) | ((rex & 1) << 3);
-    unsigned index = 4;
-    unsigned scale = 0;
-    if ((modrm & 7) == 4) {
-        const u8 sib = code[pos++];
-        rm = (sib & 7) | ((rex & 1) << 3);
-        index = ((sib >> 3) & 7) | ((rex & 2) << 2);
-        scale = sib >> 6;
-        if (mod == 0 && (rm & 7) == 5) {
-            return std::nullopt;
-        }
-    } else if (mod == 0 && (modrm & 7) == 5) {
-        return std::nullopt;
-    }
-    s32 displacement = 0;
-    if (mod == 1) {
-        displacement = static_cast<s8>(code[pos++]);
-    } else if (mod == 2) {
-        std::memcpy(&displacement, code + pos, sizeof(displacement));
-        pos += sizeof(displacement);
-    }
-    const u8* immediate = nullptr;
-    if (op == 0xc6) {
-        immediate = code + pos;
-        pos += 1;
-    } else if (op == 0xc7) {
-        immediate = code + pos;
-        pos += 4;
-    }
-
     const auto& g = context.uc_mcontext.gregs;
     const std::array<u64, 16> regs{
         static_cast<u64>(g[REG_RAX]), static_cast<u64>(g[REG_RCX]),
@@ -188,38 +102,27 @@ std::optional<X64StoreInfo> DecodeX64Store(const ScarletNxFaultScope& scope, con
         static_cast<u64>(g[REG_R12]), static_cast<u64>(g[REG_R13]),
         static_cast<u64>(g[REG_R14]), static_cast<u64>(g[REG_R15]),
     };
-    u64 address = regs[rm];
-    if (index != 4) {
-        address += regs[index] << scale;
-    }
-    address += displacement;
-    address -= reinterpret_cast<uintptr_t>(scope.arena);
-    if (address != fault_address || size > Memory::YUZU_PAGESIZE - (address % Memory::YUZU_PAGESIZE)) {
-        return std::nullopt;
+    ScarletNxX64::Store store;
+    if (!ScarletNxX64::DecodeStore(code, regs, reinterpret_cast<uintptr_t>(scope.arena), fault_address,
+                                   Memory::YUZU_PAGESIZE, store)) {
+        return false;
     }
     const void* data{};
-    if (vector) {
-        if (context.uc_mcontext.fpregs == nullptr || reg >= 16) {
-            return std::nullopt;
+    if (store.source == ScarletNxX64::Store::Source::Register) {
+        data = &regs[store.index];
+    } else if (store.source == ScarletNxX64::Store::Source::Xmm) {
+        if (context.uc_mcontext.fpregs == nullptr || store.index >= 16) {
+            return false;
         }
-        data = &context.uc_mcontext.fpregs->_xmm[reg];
-    } else if (immediate != nullptr) {
-        data = immediate;
+        data = reinterpret_cast<const u8*>(&context.uc_mcontext.fpregs->_xmm[store.index]) +
+               store.source_offset;
     } else {
-        data = &regs[reg];
+        data = store.immediate.data();
     }
-    return X64StoreInfo{address, data, size, pos};
-}
-
-bool TryCompleteCachedStore(ScarletNxFaultScope& scope, ucontext_t& context, u64 fault_address) {
-    const auto store = DecodeX64Store(scope, context, fault_address);
-    if (!store) {
+    if (!scope.memory->WriteBlock(store.address, data, store.size)) {
         return false;
     }
-    if (!scope.memory->WriteBlock(store->address, store->data, store->size)) {
-        return false;
-    }
-    context.uc_mcontext.gregs[REG_RIP] += static_cast<greg_t>(store->length);
+    context.uc_mcontext.gregs[REG_RIP] += static_cast<greg_t>(store.length);
     scope.last_attempt = {};
     scope.fault = {};
     return true;
@@ -725,46 +628,36 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
 {
     InstallScarletNxFaultHandler();
 
-    m_recompiler = snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE);
-    ASSERT(m_recompiler && "cannot create the recompiler");
     const char* unit_cache = Common::Switch::Get("EDEN_SCARLETNX_UNIT_CACHE");
-    snx_recompiler_set_unit_cache(m_recompiler, unit_cache && std::string_view{unit_cache} == "1");
-    snx_recompiler_set_jobs(m_recompiler, 2);
-    snx_recompiler_set_hook_direct_calls(m_recompiler, 1);
-    snx_recompiler_set_local_links(m_recompiler, 1);
+    const bool unit_cache_enabled = unit_cache && std::string_view{unit_cache} == "1";
     const char* disk_cache = Common::Switch::Get("EDEN_SCARLETNX_DISK_CACHE");
     const bool disk_cache_enabled = !disk_cache || std::string_view{disk_cache} != "0";
-    if (process.IsSwitch2()) {
-        snx_recompiler_set_a64_target(m_recompiler, SNX_RECOMPILER_A64_MAX);
-    }
 #ifdef _WIN32
     constexpr bool inprocess_loader = true;
     constexpr bool file_backed_rx = false;
     constexpr bool fresh_image_loader = false;
+    constexpr bool delta_loader = false;
+    constexpr bool prune_rtlib = false;
 #elif defined(__linux__) && defined(ARCHITECTURE_x86_64)
     const char* loader = Common::Switch::Get("EDEN_SCARLETNX_INPROCESS_LOADER");
     const bool inprocess_loader =
         loader ? std::string_view{loader} == "1" : snx_recompiler_inprocess_loader_supported() != 0;
     const bool fresh_image_loader = inprocess_loader;
-    if (inprocess_loader) {
-        snx_recompiler_set_inprocess_delta_loader(m_recompiler, 1);
-    }
+    const bool delta_loader = inprocess_loader;
     const char* prune_helpers = Common::Switch::Get("EDEN_SCARLETNX_PRUNE_HELPERS");
-    snx_recompiler_set_prune_rtlib(m_recompiler,
-                                  !prune_helpers || std::string_view{prune_helpers} != "0");
+    const bool prune_rtlib = !prune_helpers || std::string_view{prune_helpers} != "0";
     const char* backing = Common::Switch::Get("EDEN_SCARLETNX_FILE_RX");
     const bool file_backed_rx_requested = inprocess_loader && backing && std::string_view{backing} == "1";
     const bool file_backed_rx = file_backed_rx_requested && disk_cache_enabled;
     if (file_backed_rx_requested && !disk_cache_enabled) {
         LOG_WARNING(Core_ARM, "ScarletNX disk RX requires the disk cache; using anonymous RX");
     }
-    if (file_backed_rx) {
-        snx_recompiler_set_file_backed_rx(m_recompiler, 1);
-    }
 #else
     constexpr bool inprocess_loader = false;
     constexpr bool file_backed_rx = false;
     constexpr bool fresh_image_loader = false;
+    constexpr bool delta_loader = false;
+    constexpr bool prune_rtlib = false;
 #endif
     if (const char* value = Common::Switch::Get("EDEN_SCARLETNX_PROFILE");
         value && std::string_view{value} == "1") {
@@ -776,6 +669,8 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
                  file_backed_rx ? "disk" : inprocess_loader ? "anonymous" : "legacy");
     }
 
+    std::string cache_path;
+    bool use_cache = false;
     if (disk_cache_enabled) {
         const auto cache = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "scarletnx-sail";
         if (process.Is64Bit() && Common::FS::CreateDirs(cache)) {
@@ -784,12 +679,41 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
         }
         if (fresh_image_loader && !file_backed_rx) {
             LOG_INFO(Core_ARM, "ScarletNX in-process loader skips the persistent module cache");
-        } else if (snx_recompiler_set_cache(m_recompiler,
-                                           Common::FS::PathToUTF8String(cache).c_str()) != 0) {
-            LOG_WARNING(Core_ARM, "no code cache: {}", snx_recompiler_error(m_recompiler));
+        } else {
+            cache_path = Common::FS::PathToUTF8String(cache);
+            use_cache = true;
         }
     } else {
         LOG_INFO(Core_ARM, "ScarletNX persistent module cache disabled");
+    }
+
+    bool cache_warned = false;
+    m_recompilers.reserve(Hardware::NUM_CPU_CORES);
+    m_free_recompilers.reserve(Hardware::NUM_CPU_CORES);
+    for (size_t i = 0; i < Hardware::NUM_CPU_CORES; ++i) {
+        auto* recompiler = snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE);
+        ASSERT(recompiler && "cannot create the recompiler");
+        snx_recompiler_set_unit_cache(recompiler, unit_cache_enabled);
+        snx_recompiler_set_jobs(recompiler, 2);
+        snx_recompiler_set_hook_direct_calls(recompiler, 1);
+        snx_recompiler_set_local_links(recompiler, 1);
+        snx_recompiler_set_prune_rtlib(recompiler, prune_rtlib);
+        if (process.IsSwitch2()) {
+            snx_recompiler_set_a64_target(recompiler, SNX_RECOMPILER_A64_MAX);
+        }
+        if (delta_loader) {
+            snx_recompiler_set_inprocess_delta_loader(recompiler, 1);
+        }
+        if (file_backed_rx) {
+            snx_recompiler_set_file_backed_rx(recompiler, 1);
+        }
+        if (use_cache && snx_recompiler_set_cache(recompiler, cache_path.c_str()) != 0 &&
+            !cache_warned) {
+            cache_warned = true;
+            LOG_WARNING(Core_ARM, "no code cache: {}", snx_recompiler_error(recompiler));
+        }
+        m_recompilers.push_back(recompiler);
+        m_free_recompilers.push_back(recompiler);
     }
     if (process.Is64Bit()) {
         const u64 begin = GetInteger(m_process.GetEntryPoint());
@@ -812,8 +736,31 @@ ScarletNxProcess::~ScarletNxProcess() {
     for (auto* module : m_retired_modules) {
         snx_recompiled_free(module);
     }
-    snx_recompiler_free(m_recompiler);
+    for (auto* recompiler : m_recompilers) {
+        snx_recompiler_free(recompiler);
+    }
     snx_arm_exec_free(m_exec32);
+}
+
+ScarletNxProcess::RecompilerLease::RecompilerLease(ScarletNxProcess& process)
+    : m_process{process}, m_recompiler{process.BorrowRecompiler()} {}
+
+ScarletNxProcess::RecompilerLease::~RecompilerLease() {
+    m_process.ReturnRecompiler(m_recompiler);
+}
+
+snx_recompiler* ScarletNxProcess::BorrowRecompiler() {
+    std::unique_lock lk{m_recompiler_mutex};
+    m_recompiler_cv.wait(lk, [&] { return !m_free_recompilers.empty(); });
+    auto* recompiler = m_free_recompilers.back();
+    m_free_recompilers.pop_back();
+    return recompiler;
+}
+
+void ScarletNxProcess::ReturnRecompiler(snx_recompiler* recompiler) {
+    std::scoped_lock lk{m_recompiler_mutex};
+    m_free_recompilers.push_back(recompiler);
+    m_recompiler_cv.notify_one();
 }
 
 bool ScarletNxProcess::ShouldUse(System& system, const Kernel::KProcess& process) {
@@ -948,6 +895,15 @@ void ScarletNxProcess::CountDispatchMiss(const Function& function) {
     m_profile->CountDispatch(function);
 }
 
+std::shared_ptr<std::mutex> ScarletNxProcess::WindowCompileLock(u64 pc) {
+    std::scoped_lock lk{m_mutex};
+    auto& lock = m_window_locks[CodeWindow(pc)];
+    if (!lock) {
+        lock = std::make_shared<std::mutex>();
+    }
+    return lock;
+}
+
 void ScarletNxProcess::PrepareCode(u64 address, std::size_t size) {
     if (!size || address > UINT64_MAX - size) {
         return;
@@ -959,6 +915,8 @@ void ScarletNxProcess::PrepareCode(u64 address, std::size_t size) {
         if (!range || range->thunk_slot || range->size == 0) {
             break;
         }
+        const auto window_lock = WindowCompileLock(pc);
+        std::unique_lock window_lk{*window_lock};
         std::vector<u8> snapshot(range->size);
         if (!m_process.GetMemory().ReadBlockUnsafe(range->addr, snapshot.data(), snapshot.size())) {
             break;
@@ -984,19 +942,21 @@ void ScarletNxProcess::PrepareCode(u64 address, std::size_t size) {
         }
         std::sort(hints.begin(), hints.end());
         hints.erase(std::unique(hints.begin(), hints.end()), hints.end());
+        RecompilerLease recompiler{*this};
         LOG_INFO(Core_ARM, "ScarletNX AOT compiling {:#x}-{:#x}: {} entry hints", range->addr,
                  range->addr + range->size, hints.size());
-        auto* module = snx_recompile_ranges(m_recompiler, &code, 1, hints.data(), hints.size());
+        auto* module = snx_recompile_ranges(recompiler.Get(), &code, 1, hints.data(), hints.size());
         if (module) {
             std::scoped_lock lk{m_mutex};
-            auto& mod = m_windows[CodeWindow(pc)].emplace_back(Module{*range, 0, 0, module});
+            auto& mod = m_windows[CodeWindow(pc)].emplace_back(
+                Module{*range, 0, 0, module, snx_recompiled_functions(module), 0});
             snx_recompiled_range(module, &mod.lo, &mod.hi);
             m_shared_dispatch.PublishModule(module);
             LOG_INFO(Core_ARM, "ScarletNX AOT compiled {:#x}-{:#x}: {} functions", range->addr,
                      range->addr + range->size, snx_recompiled_functions(module));
         } else {
             LOG_WARNING(Core_ARM, "ScarletNX AOT failed at {:#x}: {}", pc,
-                        snx_recompiler_error(m_recompiler));
+                        snx_recompiler_error(recompiler.Get()));
         }
         pc = range->addr + range->size;
     }
@@ -1014,7 +974,9 @@ void ScarletNxProcess::Resolve(u64 pc) {
     const auto range = GetCodeRange(pc);
     sample.Record(Profile::Query, range.has_value());
     sample.Start();
-    std::scoped_lock compile_lk{m_compile_mutex};
+    const auto window_lock = WindowCompileLock(pc);
+    std::unique_lock window_lk{*window_lock};
+    RecompilerLease recompiler{*this};
     sample.Record(Profile::CompileLockWait);
     sample.Start();
     Function known;
@@ -1080,16 +1042,16 @@ void ScarletNxProcess::Resolve(u64 pc) {
             }
             const snx_code_range code{range->addr, snapshot.data(), snapshot.size()};
             LOG_DEBUG(Core_ARM, "ScarletNX compiling from {:#x}", pc);
-            sample.AttachLibrary(m_recompiler);
+            sample.AttachLibrary(recompiler.Get());
             sample.Start();
-            module = snx_recompile_from(m_recompiler, &code, 1, hints.data(), hint_count,
+            module = snx_recompile_from(recompiler.Get(), &code, 1, hints.data(), hint_count,
                                         m_compile_instruction_budget, nullptr, nullptr);
             sample.Record(Profile::Library, module != nullptr);
-            sample.DetachLibrary(m_recompiler);
+            sample.DetachLibrary(recompiler.Get());
             if (!module) {
                 sample.outcome = Profile::CompileFailed;
                 LOG_ERROR(Core_ARM, "ScarletNX compilation failed at {:#x}: {}", pc,
-                          snx_recompiler_error(m_recompiler));
+                          snx_recompiler_error(recompiler.Get()));
             }
         } else {
             sample.outcome = Profile::SnapshotFailed;
@@ -1102,18 +1064,24 @@ void ScarletNxProcess::Resolve(u64 pc) {
     {
         std::scoped_lock lk{m_mutex};
         if (generation == CodeGeneration()) {
-            if (module && snx_recompiled_function(module, pc)) {
+            const auto existing = FindFunctionLocked(pc);
+            if (existing.entry || existing.failed) {
+                sample.Record(Profile::Publish, false);
+                sample.outcome = Profile::AlreadyKnown;
+            } else if (module && snx_recompiled_function(module, pc)) {
                 if (profile_hash) {
                     m_aot_profile->Record(*profile_hash, static_cast<u32>((pc - range->addr) % 4096));
                 }
-                auto& mod = m_windows[CodeWindow(pc)].emplace_back(Module{*range, 0, 0, module});
+                auto& mod = m_windows[CodeWindow(pc)].emplace_back(
+                    Module{*range, 0, 0, module, snx_recompiled_functions(module), 0});
                 snx_recompiled_range(module, &mod.lo, &mod.hi);
                 m_shared_dispatch.PublishModule(module);
                 sample.Record(Profile::Publish);
                 sample.outcome = Profile::Published;
                 return;
+            } else {
+                m_failed_entries.insert(pc);
             }
-            m_failed_entries.insert(pc);
         } else {
             sample.outcome = Profile::InvalidatedAfter;
         }
@@ -1145,34 +1113,96 @@ SnxArmBlock ScarletNxProcess::FindBlock32(u32 pc, bool thumb) {
 }
 
 void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
+    if (!size) {
+        return;
+    }
+    const u64 end = addr > UINT64_MAX - size ? UINT64_MAX : addr + size;
     std::scoped_lock compile_lk{m_compile_mutex};
     if (m_exec32) {
         constexpr u64 MaxBlockBytes = 0x1000;
-        snx_arm_exec_forget(m_exec32, addr - std::min(addr, MaxBlockBytes), addr + size);
+        snx_arm_exec_forget(m_exec32, addr - std::min(addr, MaxBlockBytes), end);
     }
-    std::scoped_lock lk{m_mutex};
-    m_code_generation.fetch_add(1, std::memory_order_acq_rel);
-    for (auto& [window, modules] : m_windows) {
-        bool cleared = false;
-        std::erase_if(modules, [&](const Module& mod) {
-            if (addr >= mod.range.addr + mod.range.size || mod.range.addr >= addr + size) {
-                return false;
-            }
-            if (!cleared) {
-                m_shared_dispatch.ClearWindow(window, window + CodeWindowSize);
-                cleared = true;
-            }
-            snx_recompiled_invalidate(mod.mod, mod.lo, mod.hi - mod.lo, nullptr, nullptr);
-            m_retired_modules.push_back(mod.mod);
-            return true;
-        });
-        if (cleared && m_shared_dispatch.Initialized()) {
-            for (const auto& module : modules) {
-                m_shared_dispatch.PublishModule(module.mod);
+    struct PendingUpdate {
+        snx_recompiled* module;
+        u64 addr;
+        u64 size;
+        bool thunk;
+    };
+    std::vector<PendingUpdate> updates;
+    {
+        std::scoped_lock lk{m_mutex};
+        m_code_generation.fetch_add(1, std::memory_order_acq_rel);
+        for (const auto& [_, modules] : m_windows) {
+            for (const auto& mod : modules) {
+                if (end <= mod.range.addr || addr >= mod.range.addr + mod.range.size) {
+                    continue;
+                }
+                const u64 lo = std::max(addr, mod.range.addr) & ~u64{3};
+                const u64 hi_raw = std::min(end, mod.range.addr + mod.range.size);
+                const u64 hi = static_cast<u64>(std::min(u64{hi_raw + 3}, mod.range.addr + mod.range.size)) &
+                               ~u64{3};
+                if (lo < hi) {
+                    updates.push_back({mod.mod, lo, hi - lo, mod.range.thunk_slot.has_value()});
+                }
             }
         }
     }
-    std::erase_if(m_failed_entries, [&](u64 pc) { return pc >= addr && pc - addr < size; });
+    for (const auto& update : updates) {
+        if (update.thunk || !update.size) {
+            continue;
+        }
+        std::vector<u8> bytes(update.size);
+        if (m_process.GetMemory().ReadBlockUnsafe(update.addr, bytes.data(), bytes.size())) {
+            snx_recompiled_update_code(update.module, update.addr, bytes.data(), bytes.size());
+        }
+    }
+    std::scoped_lock lk{m_mutex};
+    for (auto& [window, modules] : m_windows) {
+        bool changed = false;
+        for (auto it = modules.begin(); it != modules.end();) {
+            Module& mod = *it;
+            if (end <= mod.range.addr || addr >= mod.range.addr + mod.range.size) {
+                ++it;
+                continue;
+            }
+            const size_t retired = snx_recompiled_invalidate(
+                mod.mod, addr, end - addr,
+                [](void* context, u64 start, u64 range_end) {
+                    static_cast<ScarletNxSharedDispatch*>(context)->ClearRange(start, range_end);
+                },
+                &m_shared_dispatch);
+            if (!retired) {
+                ++it;
+                continue;
+            }
+            changed = true;
+            mod.retired += retired;
+            bool empty = false;
+            if (mod.retired >= mod.functions) {
+                size_t count = 0;
+                const auto* entries = snx_recompiled_entries(mod.mod, &count);
+                empty = true;
+                for (size_t i = 0; i < count; ++i) {
+                    if (snx_recompiled_function(mod.mod, entries[i])) {
+                        empty = false;
+                        break;
+                    }
+                }
+            }
+            if (empty) {
+                m_retired_modules.push_back(mod.mod);
+                it = modules.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (changed) {
+            for (const auto& mod : modules) {
+                m_shared_dispatch.PublishModule(mod.mod);
+            }
+        }
+    }
+    std::erase_if(m_failed_entries, [&](u64 pc) { return pc >= addr && pc - addr < end - addr; });
     m_code_generation.fetch_add(1, std::memory_order_release);
 }
 
