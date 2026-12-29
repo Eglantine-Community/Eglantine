@@ -41,8 +41,10 @@
 #include "video_core/nx2.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_resource_trace.h"
+#include "video_core/texture_cache/dirty_layers.h"
 #include "video_core/texture_cache/format_lookup_table.h"
 #include "video_core/texture_cache/image_view_base.h"
+#include "video_core/texture_cache/layer_upload.h"
 #include "video_core/texture_cache/memory_budget.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/savestate_channel.h"
@@ -2976,6 +2978,7 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
     VideoCommon::Nx2Profile::Scope profile_scope{VideoCommon::Nx2Profile::Zone::TextureUpload};
 
     ResourceTrace::Image("upload-begin", image, image_id.Value());
+    const u64 previous_modification_tick = image.modification_tick;
     image.flags &= ~ImageFlagBits::CpuModified;
     image.flags &= ~ImageFlagBits::GpuModified;
     SetModificationTick(slot_images, image,
@@ -2994,11 +2997,21 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         RefreshSparseTiles(image);
         return;
     }
-    if (!image.dirty_layers.empty() && UploadWrittenLayers(image)) {
-        runtime.InsertUploadMemoryBarrier();
-        return;
+    if (!image.dirty_layers.empty()) {
+        bool uploaded = false;
+        try {
+            uploaded = UploadWrittenLayers(image);
+        } catch (...) {
+            image.flags |= ImageFlagBits::CpuModified;
+            SetModificationTick(slot_images, image, previous_modification_tick);
+            throw;
+        }
+        if (uploaded) {
+            runtime.InsertUploadMemoryBarrier();
+            return;
+        }
+        image.dirty_layers.clear();
     }
-    image.dirty_layers.clear();
 
     if (True(image.flags & ImageFlagBits::Unbacked)) {
         runtime.TransitionImageLayout(image);
@@ -3114,16 +3127,9 @@ bool TextureCache<P>::UploadInChunks(Image& image) {
 }
 
 template <class P>
-bool TextureCache<P>::UploadsByLayer(const ImageBase& image) const noexcept {
+bool TextureCache<P>::UploadsByLayer(const ImageBase& image) noexcept {
     if constexpr (requires { &Runtime::AccelerateImageUploadLayers; }) {
-        if (True(image.flags & ImageFlagBits::SparseLayers)) {
-            return true;
-        }
-        return True(image.flags & ImageFlagBits::AcceleratedUpload) &&
-               image.info.type == ImageType::e2D && image.info.resources.layers > 1 &&
-               image.guest_size_bytes >= LayerUploadMinSize &&
-               False(image.flags &
-                     (ImageFlagBits::Unbacked | ImageFlagBits::Sparse | ImageFlagBits::Remapped));
+        return UploadsImageByLayer(image);
     } else {
         return false;
     }
@@ -3316,19 +3322,17 @@ bool TextureCache<P>::BackSparseTilesWhole(Image& image) {
 template <class P>
 bool TextureCache<P>::UploadWrittenLayers(Image& image) {
     if constexpr (requires { &Runtime::AccelerateImageUploadLayers; }) {
-        const u32 num_layers = static_cast<u32>(image.info.resources.layers);
-        std::vector<u32> layers;
-        for (u32 layer = 0; layer < num_layers; ++layer) {
-            if ((image.dirty_layers[layer / 64] >> (layer % 64)) & 1) {
-                layers.push_back(layer);
-            }
-        }
-        image.dirty_layers.clear();
-        if (layers.empty() || layers.size() == num_layers) {
+        const bool accelerated = True(image.flags & ImageFlagBits::AcceleratedUpload);
+        if (!accelerated && !UploadsByLayer(image)) {
             return false;
         }
-        UploadLayers(image, layers);
-        return true;
+        return UploadDirtyLayers(
+            image.dirty_layers, static_cast<u32>(image.info.resources.layers),
+            [&image] {
+                return True(image.flags & ImageFlagBits::CpuModified) &&
+                       image.dirty_layers.empty();
+            },
+            [this, &image](std::span<const u32> layers) { UploadLayers(image, layers); });
     } else {
         return false;
     }
