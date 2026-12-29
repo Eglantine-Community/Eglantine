@@ -40,6 +40,7 @@
 #include "video_core/buffer_cache/buffer_base.h"
 #include "video_core/buffer_cache/buffer_dependency_trace.h"
 #include "video_core/buffer_cache/list_copy_demand.h"
+#include "video_core/buffer_cache/list_page_copy.h"
 #include "video_core/buffer_cache/list_writer_trace.h"
 #include "video_core/buffer_cache/read_trap_tracker.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
@@ -508,7 +509,7 @@ public:
     void Nx2TraceComputeBufferInputs();
     bool Nx2TracingBufferDependencies() const { return nx2_buffer_deps.has_value(); }
     void Nx2TraceBufferInput(DAddr addr, u64 size, BufferDependencyTrace::Input input);
-    bool Nx2CopyListPages(u64 tick);
+    bool Nx2CopyListPages(u64 tick, bool batch_compute = false);
     enum class Nx2ListRead { Unknown, Copied, Synced, NeedsSync };
     Nx2ListRead Nx2ReadListCopy(DAddr device_addr, std::span<u8> out, bool past_sync);
     void Nx2NoteListSynced(DAddr page);
@@ -1090,6 +1091,7 @@ private:
         bool copy_read{};
         ListCopyDemand demand;
         std::optional<Nx2Staging> copy;
+        Nx2ListCopyStamp record;
     };
     std::mutex nx2_list_mutex;
     std::optional<ListWriterTrace> nx2_writer_trace = []() -> std::optional<ListWriterTrace> {
@@ -1114,7 +1116,8 @@ private:
     static constexpr bool nx2_list_copy_demand = true;
     u64 nx2_list_copy_shader{};
     struct Nx2ListCopyStats {
-        u64 copies{}, bytes{}, replaced_unread{}, copied{}, synced{}, misses{}, waits{};
+        u64 copies{}, bytes{}, replaced_unread{}, superseded{}, copied{}, synced{}, misses{},
+            waits{};
         u64 demand_skipped{}, demand_promoted{};
     } nx2_list_copy_stats;
     std::unordered_map<DAddr, Nx2ListPage> nx2_list_pages;

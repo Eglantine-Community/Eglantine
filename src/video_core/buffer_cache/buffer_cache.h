@@ -132,11 +132,11 @@ void BufferCache<P>::TickFrame() {
         std::scoped_lock lock{nx2_list_mutex};
         const auto& stats = nx2_list_copy_stats;
         LOG_INFO(HW_GPU,
-                 "Command page copies last 600 frames: {} copies {} KiB, {} replaced unread; "
-                 "reads {} copied {} synced {} missed {} waited; {} pages {} retired; "
-                 "{} demand skipped {} promoted",
-                 stats.copies, stats.bytes >> 10, stats.replaced_unread, stats.copied,
-                 stats.synced, stats.misses, stats.waits, nx2_list_pages.size(),
+                 "Command page copies last 600 frames: {} copies {} KiB, {} replaced unread, "
+                 "{} superseded; reads {} copied {} synced {} missed {} waited; {} pages {} "
+                 "retired; {} demand skipped {} promoted",
+                 stats.copies, stats.bytes >> 10, stats.replaced_unread, stats.superseded,
+                 stats.copied, stats.synced, stats.misses, stats.waits, nx2_list_pages.size(),
                  nx2_retired_list_copies.size(), stats.demand_skipped, stats.demand_promoted);
         nx2_list_copy_stats = {};
     }
@@ -2705,7 +2705,7 @@ void BufferCache<P>::Nx2NoteListWrite(BufferId buffer_id, DAddr device_addr, u64
 }
 
 template <class P>
-bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
+bool BufferCache<P>::Nx2CopyListPages(u64 tick, bool batch_compute) {
     if constexpr (IS_OPENGL) {
         return false;
     } else {
@@ -2714,6 +2714,16 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
         }
         std::ranges::sort(nx2_list_copy_requests, {}, &std::pair<BufferId, DAddr>::second);
         constexpr DAddr page_size = DAddr{1} << Tegra::Nx2WrittenPageBits;
+        using ListCopy = Nx2ListPageCopy<decltype(std::declval<Nx2Staging>().buffer)>;
+        constexpr bool has_batch = requires { runtime.CanBatchListPageCopies(); };
+        bool batch = false;
+        std::vector<ListCopy> copies;
+        if constexpr (has_batch) {
+            batch = batch_compute && runtime.CanBatchListPageCopies();
+            if (batch) {
+                copies.reserve(nx2_list_copy_requests.size());
+            }
+        }
         bool recorded = false;
         for (size_t i = 0; i < nx2_list_copy_requests.size(); ++i) {
             const DAddr page = nx2_list_copy_requests[i].second;
@@ -2744,11 +2754,19 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
                 continue;
             }
             std::optional<Nx2Staging> open_copy;
-            if (!nx2_writer_trace) {
+            Nx2ListPage* page_state = nullptr;
+            bool replaces = false;
+            {
                 std::scoped_lock lock{nx2_list_mutex};
                 const auto it = nx2_list_pages.find(page);
-                if (it != nx2_list_pages.end() && it->second.copy && it->second.copy_tick == tick) {
-                    open_copy = it->second.copy;
+                if (it != nx2_list_pages.end()) {
+                    page_state = &it->second;
+                    if (!nx2_writer_trace && page_state->copy &&
+                        page_state->copy_tick == tick) {
+                        open_copy = page_state->copy;
+                        replaces = begin - page <= page_state->copy_begin &&
+                                   end - page >= page_state->copy_end;
+                    }
                 }
             }
             const Nx2Staging staging =
@@ -2759,10 +2777,23 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
                 .size = end - begin,
             };
             buffer.MarkUsage(copy.src_offset, copy.size);
-            runtime.CopyBuffer(staging.buffer, buffer, std::span{&copy, 1}, true);
+            if (!recorded) {
+                runtime.PreCopyBarrier();
+            }
+            if constexpr (has_batch) {
+                if (batch) {
+                    if (const auto src = buffer.Handle(); src && staging.buffer) {
+                        copies.push_back({src, staging.buffer, copy,
+                                          page_state ? &page_state->record : nullptr, replaces});
+                    }
+                }
+            }
+            if (!batch) {
+                runtime.CopyBuffer(staging.buffer, buffer, std::span{&copy, 1}, false);
+            }
             recorded = true;
             std::scoped_lock lock{nx2_list_mutex};
-            Nx2ListPage& entry = nx2_list_pages[page];
+            Nx2ListPage& entry = page_state ? *page_state : nx2_list_pages[page];
             if (nx2_list_copy_log) {
                 ++nx2_list_copy_stats.copies;
                 nx2_list_copy_stats.bytes += copy.size;
@@ -2787,6 +2818,23 @@ bool BufferCache<P>::Nx2CopyListPages(u64 tick) {
             entry.copy_time = Nx2Profile::Enabled() ? Nx2Profile::Now() : 0;
             entry.copy_begin = static_cast<u32>(begin - page);
             entry.copy_end = static_cast<u32>(end - page);
+            if constexpr (has_batch) {
+                if (!batch) {
+                    entry.record = {};
+                }
+            }
+        }
+        if (recorded) {
+            if constexpr (has_batch) {
+                if (batch) {
+                    const u64 superseded = runtime.CopyListPageBatch(std::move(copies));
+                    if (nx2_list_copy_log) {
+                        std::scoped_lock lock{nx2_list_mutex};
+                        nx2_list_copy_stats.superseded += superseded;
+                    }
+                }
+            }
+            runtime.PostCopyBarrier();
         }
         nx2_list_copy_requests.clear();
         std::erase_if(nx2_retired_list_copies, [this](auto& retired) {
