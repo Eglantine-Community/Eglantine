@@ -393,6 +393,11 @@ read could download a whole GPU texture before overwriting it. On the Donkey
 Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
 43.51 and presents/s from 27.79 to 43.90 in an interleaved run.
 
+Single-line DMA between pitch-linear and block-linear page kinds retains the
+existing 16-byte contiguous GOB runs. A partial run now stops at the tiled
+16-byte boundary and at the requested transfer length, preserving surrounding
+bytes for unaligned starts and lengths.
+
 ## Smart BC classification of single-plane ASTC blocks
 
 `Tegra::Texture::ASTC::ClassifyChannels` checks each ASTC block's endpoint modes to choose the smallest stand-in format. Single-partition blocks only depend on the low 17 block bits, so the classifier now looks them up in a per-block-size table and keeps the bit-level path for multi-partition, dual-plane and error blocks. On the Ocarina of Time Hyrule Field route, the first smart BC scan window dropped from 1.96 s to 1.48 s, and a single run raised presents/s from 18.42 to 19.43 and lowered route elapsed from 16.10 s to 15.35 s.
