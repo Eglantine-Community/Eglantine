@@ -30,6 +30,7 @@ add_executable(tests
     core/kernel_light_lock.cpp
     core/kernel_object_list.cpp
     core/kernel_page_table.cpp
+    core/kernel_shared_memory.cpp
     core/vfs_real_read.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
