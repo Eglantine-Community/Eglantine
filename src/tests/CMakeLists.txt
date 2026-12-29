@@ -13,6 +13,7 @@ add_executable(tests
     audio_core/multi_tap_biquad.cpp
     audio_core/opus_mailbox.cpp
     audio_core/output_underrun.cpp
+    audio_core/xspe_dsp.cpp
     audio_core/renderer_hold.cpp
     audio_core/sink_restore.cpp
     common/test_shader_cache_isolation.cpp
@@ -49,13 +50,18 @@ add_executable(tests
     video_core/macro_dma_forward.cpp
     video_core/gpu_timestamp.cpp
     video_core/maxwell_fast_method.cpp
+    video_core/null_rasterizer.cpp
+    video_core/null_rasterizer.h
     video_core/semaphore_waiters.cpp
     video_core/engine_upload.cpp
+    video_core/kepler_upload_batch.cpp
     video_core/split_write_tracker.cpp
     video_core/list_writer_trace.cpp
     video_core/list_copy_demand.cpp
     video_core/buffer_dependency_trace.cpp
     video_core/nx2_written_pages.cpp
+    video_core/clean_inval_table.cpp
+    video_core/nx2_compute_writes.cpp
     video_core/frame_dump_schedule.cpp
     video_core/resource_trace.cpp
     video_core/raiders_ink_bake.cpp
@@ -76,11 +82,13 @@ add_executable(tests
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
     common/bit_field.cpp
+    common/core_pinning.cpp
     common/savestate_archive.cpp
     common/cityhash.cpp
     common/container_hash.cpp
     common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
+    common/renderer_backend_settings.cpp
     common/event.cpp
     common/fibers.cpp
     common/frame_stats.cpp
@@ -105,15 +113,19 @@ add_executable(tests
     common/undefined_fix.cpp
     common/thread_worker.cpp
     common/unique_function.cpp
+    common/lz4_compression.cpp
+    common/zbic_compression.cpp
     common/zstd_compression.cpp
     input_common/switch2_native.cpp
     input_common/synced_pointer.cpp
     core/core_timing.cpp
+    core/crypto_primitives.cpp
     core/host_wait_margin.cpp
     core/font_merge.cpp
     core/ldn.cpp
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
+    core/partition_filesystem.cpp
     core/ncz_decompressor.cpp
     core/savedata_path.cpp
     core/savestate_result.cpp
@@ -189,14 +201,17 @@ add_executable(tests
     video_core/pipeline_layout_cache.cpp
     video_core/nx2_backx.cpp
     video_core/descriptor_table.cpp
+    video_core/texture_cache_churn.cpp
     video_core/vp9_range_encoder.cpp
     video_core/vulkan_probe.cpp
     video_core/vulkan_surface.cpp
     video_core/vk_timeline_waits.cpp
+    video_core/submission_policy.cpp
     video_core/global_address_tracking.cpp
     video_core/global_atomic_routing.cpp
     video_core/nvn_storage_descriptor.cpp
     video_core/ampere_f2i.cpp
+    video_core/nvsass_ir_equivalence.cpp
     video_core/ampere_ldc.cpp
     video_core/ampere_vote.cpp
     video_core/shader_attributes.cpp
@@ -298,11 +313,8 @@ if (ENABLE_UPDATE_CHECKER)
         common/update_checker.cpp
         common/net_heads.cpp
         common/update_installer.cpp
-        common/tester_build.cpp
-        ../frontend_common/update_checker.cpp
-        ../frontend_common/update_installer.cpp
-        ../frontend_common/tester_build.cpp
-        ${CMAKE_BINARY_DIR}/src/frontend_common/tester_recipe.cpp)
+        common/tester_build.cpp)
+    target_link_libraries(tests PRIVATE nlohmann_json::nlohmann_json)
 endif()
 
 target_link_libraries(tests PRIVATE common core input_common video_core frontend_common Opus::opus)

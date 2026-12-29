@@ -135,7 +135,7 @@ Item {
             radius: 6
             color: theme.base
             border.width: 1
-            border.color: tableFlick.activeFocus ? theme.highlight : theme.mid
+            border.color: tableFlick.activeFocus ? theme.highlight : theme.border
             clip: true
 
             Rectangle {

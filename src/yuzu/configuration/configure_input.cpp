@@ -22,7 +22,8 @@
 #include "common/joycon2_mouse.h"
 #include "common/settings.h"
 #include "core/core.h"
-#include "core/hle/service/am/applet_manager.h"
+#include "core/hle/service/am.h"
+#include "core/hle/service/sm.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #ifdef ENABLE_SW2_NATIVE_CONTROLLERS

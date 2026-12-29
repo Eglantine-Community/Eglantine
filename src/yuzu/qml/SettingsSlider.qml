@@ -27,7 +27,7 @@ C.Slider {
         radius: 7
         color: root.pressed ? theme.highlight : theme.button
         border.width: 1
-        border.color: root.hovered || root.visualFocus ? theme.highlight : theme.mid
+        border.color: root.hovered || root.visualFocus ? theme.highlight : theme.border
         opacity: root.enabled ? 1 : 0.5
     }
 }

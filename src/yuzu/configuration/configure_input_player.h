@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <QPointer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QWidget>
@@ -58,6 +59,7 @@ class ConfigureInputPlayer : public ConfigurationShared::QmlTab {
     Q_PROPERTY(QVariantList buttonTexts READ buttonTexts NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList buttonEnabled READ buttonEnabled NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList buttonVisible READ buttonVisible NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantList buttonLabels READ buttonLabels NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList analogData READ analogData NOTIFY bindingsChanged)
     Q_PROPERTY(QVariantList motionTexts READ motionTexts NOTIFY bindingsChanged)
     Q_PROPERTY(int zlThreshold READ zlThreshold NOTIFY bindingsChanged)
@@ -72,9 +74,11 @@ class ConfigureInputPlayer : public ConfigurationShared::QmlTab {
     Q_PROPERTY(bool showMotionLeft READ showMotionLeft NOTIFY layoutChanged)
     Q_PROPERTY(bool showMotionRight READ showMotionRight NOTIFY layoutChanged)
     Q_PROPERTY(bool showMousePanning READ showMousePanning NOTIFY layoutChanged)
-    Q_PROPERTY(int previewRevision READ previewRevision NOTIFY previewChanged)
+    Q_PROPERTY(int dialogButtons READ dialogButtons NOTIFY dialogButtonsChanged)
 
 public:
+    enum class DialogButtons { None, Ok, OkCancel };
+
     explicit ConfigureInputPlayer(QWidget* parent, std::size_t player_index, QWidget* bottom_row,
                                   InputCommon::InputSubsystem* input_subsystem_,
                                   InputProfiles* profiles_, Core::HID::HIDCore& hid_core_,
@@ -86,6 +90,13 @@ public:
 
     Q_INVOKABLE void RestoreDefaults();
     Q_INVOKABLE void ClearAll();
+
+    void SetDialogButtons(DialogButtons buttons);
+    [[nodiscard]] int dialogButtons() const {
+        return static_cast<int>(dialog_buttons_);
+    }
+    Q_INVOKABLE void acceptDialog();
+    Q_INVOKABLE void rejectDialog();
 
     void UpdateInputDeviceCombobox();
     void UpdateInputProfiles();
@@ -121,6 +132,10 @@ public:
     [[nodiscard]] QVariantList buttonVisible() const {
         return button_visible_;
     }
+    [[nodiscard]] QVariantList buttonLabels() const {
+        return button_labels_;
+    }
+    Q_INVOKABLE QVariantList buttonGroup(const QString& group) const;
     [[nodiscard]] QVariantList analogData() const {
         return analog_data_;
     }
@@ -163,9 +178,6 @@ public:
     [[nodiscard]] bool showMousePanning() const {
         return show_mouse_panning_;
     }
-    [[nodiscard]] int previewRevision() const {
-        return preview_revision_;
-    }
 
     Q_INVOKABLE void setConnected(bool connected);
     Q_INVOKABLE void ConnectPlayer(bool connected);
@@ -190,6 +202,7 @@ public:
     Q_INVOKABLE void setAnalogDeadzone(int analog_id, int value);
     Q_INVOKABLE void setAnalogModifierRange(int analog_id, int value);
     Q_INVOKABLE void setAnalogRange(int analog_id, int value);
+    Q_INVOKABLE void attachPreview(QObject* item);
 
 signals:
     void Connected(bool connected);
@@ -202,7 +215,9 @@ signals:
     void selectionChanged();
     void bindingsChanged();
     void layoutChanged();
-    void previewChanged();
+    void dialogButtonsChanged();
+    void dialogAccepted();
+    void dialogRejected();
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -249,7 +264,8 @@ private:
 
     InputCommon::InputSubsystem* input_subsystem;
     InputProfiles* profiles;
-    PlayerControlPreview* preview_{};
+    QPointer<PlayerControlPreview> preview_;
+    DialogButtons dialog_buttons_{DialogButtons::None};
 
     std::unique_ptr<QTimer> timeout_timer;
     std::unique_ptr<QTimer> poll_timer;
@@ -278,12 +294,12 @@ private:
     QVariantList button_texts_;
     QVariantList button_enabled_;
     QVariantList button_visible_;
+    QVariantList button_labels_;
     QVariantList analog_data_;
     QVariantList motion_texts_;
 
     int zl_threshold_{};
     int zr_threshold_{};
-    int preview_revision_{};
 
     bool game_cube_layout_{};
     bool show_left_stick_{true};

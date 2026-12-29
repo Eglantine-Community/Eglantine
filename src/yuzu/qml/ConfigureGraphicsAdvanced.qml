@@ -7,10 +7,50 @@ SettingsPage {
     spacing: 12
 
     SettingsCard {
-        title: qsTr("Advanced Graphics Settings")
+        visible: page.accuracyRows.length > 0
+        title: qsTr("Accuracy & Synchronization")
 
         Repeater {
-            model: page.rows
+            model: page.accuracyRows
+            delegate: SettingRow {
+                required property var modelData
+                row: modelData
+            }
+        }
+    }
+
+    SettingsCard {
+        visible: page.textureRows.length > 0
+        title: qsTr("Textures & Filtering")
+
+        Repeater {
+            model: page.textureRows
+            delegate: SettingRow {
+                required property var modelData
+                row: modelData
+            }
+        }
+    }
+
+    SettingsCard {
+        visible: page.videoRows.length > 0
+        title: qsTr("Video & Frame Pacing")
+
+        Repeater {
+            model: page.videoRows
+            delegate: SettingRow {
+                required property var modelData
+                row: modelData
+            }
+        }
+    }
+
+    SettingsCard {
+        visible: page.vramRows.length > 0
+        title: qsTr("VRAM & Compatibility")
+
+        Repeater {
+            model: page.vramRows
             delegate: SettingRow {
                 required property var modelData
                 row: modelData

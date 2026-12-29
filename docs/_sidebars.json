@@ -139,7 +139,10 @@
             "HosKernel",
             "CPMUtil",
             "Debug",
-            "Settings"
+            "Settings",
+            "developer/ipc-services",
+            "developer/scarletnx",
+            "developer/shared-fonts"
           ]
         },
         {

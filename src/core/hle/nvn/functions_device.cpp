@@ -11,6 +11,7 @@
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/nvn/hle_call.h"
@@ -280,7 +281,7 @@ void nvnDeviceGetTimestampInNanoseconds(Call& c) {
     const u64 counter_data = c.args.NextPointer();
     const u64 field = c.Load<u64>(counter_data + 8);
     static const u64 dk_lr_low = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_DKFRAME");
+        const char* value = Common::Switch::Get("EDEN_NX2_NVN_DKFRAME");
         return value != nullptr ? static_cast<u64>(std::strtoull(value, nullptr, 16)) : u64{0};
     }();
     if (dk_lr_low != 0 && (c.ctx.lr & 0xfff) == dk_lr_low) {

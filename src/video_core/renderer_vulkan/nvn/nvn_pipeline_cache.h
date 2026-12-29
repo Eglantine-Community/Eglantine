@@ -401,6 +401,12 @@ struct PipelineCacheStats {
     u64 graphics_pipelines{};
     u64 compute_pipelines{};
     u64 lowered_programs{};
+    u64 lowered_native_bytes{};
+    u64 emitted_cache_bytes{};
+    u64 translated_sets{};
+    u64 shader_modules{};
+    u64 shader_record_bytes{};
+    u64 driver_cache_bytes{};
 };
 
 inline constexpr u16 RENDER_PASS_CLEAR_DEPTH = 1u << 8;

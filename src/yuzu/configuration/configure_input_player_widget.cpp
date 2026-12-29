@@ -5,15 +5,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <QMenu>
+#include <QIcon>
 #include <QPainter>
 #include <QTimer>
 
 #include "hid_core/frontend/emulated_controller.h"
 #include "yuzu/configuration/configure_input_player_widget.h"
 
-PlayerControlPreview::PlayerControlPreview(QWidget* parent) : QWidget(parent) {
+PlayerControlPreview::PlayerControlPreview(QQuickItem* parent) : QQuickPaintedItem(parent) {
     is_controller_set = false;
+    setAntialiasing(true);
+    connect(this, &PlayerControlPreview::frameUpdated, this, [this] { update(); });
     QTimer* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, QOverload<>::of(&PlayerControlPreview::UpdateInput));
 
@@ -223,15 +225,18 @@ void PlayerControlPreview::UpdateInput() {
     }
 }
 
-QImage PlayerControlPreview::RenderImage(const QSize& size) {
-    QImage image(size.expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    QPainter p(&image);
+void PlayerControlPreview::paint(QPainter* painter) {
+    if (!is_controller_set) {
+        return;
+    }
+    QPainter& p = *painter;
     p.setRenderHint(QPainter::Antialiasing);
     constexpr qreal preview_width = 500.0;
     constexpr qreal preview_height = 330.0;
-    const qreal scale = std::min({1.0, size.width() / preview_width, size.height() / preview_height});
-    p.translate(QRectF(0, 0, size.width(), size.height()).center());
+    const QSizeF size{width(), height()};
+    const qreal scale =
+        std::min({1.0, size.width() / preview_width, size.height() / preview_height});
+    p.translate(QRectF(QPointF{}, size).center());
     p.scale(scale, scale);
     const QPointF center{};
 
@@ -256,31 +261,6 @@ QImage PlayerControlPreview::RenderImage(const QSize& size) {
         DrawProController(p, center);
         break;
     }
-    return image;
-}
-
-void PlayerControlPreview::paintEvent(QPaintEvent* event) {
-    QWidget::paintEvent(event);
-    QPainter painter(this);
-    painter.drawImage(0, 0, RenderImage(size()));
-}
-
-QImage PlayerPreviewImageProvider::requestImage(const QString& id, QSize* size,
-                                                const QSize& requestedSize) {
-    QSize render_size = requestedSize;
-    if (render_size.width() <= 0 || render_size.height() <= 0) {
-        render_size = QSize(500, 330);
-    }
-    if (size != nullptr) {
-        *size = render_size;
-    }
-    Q_UNUSED(id);
-    if (preview == nullptr) {
-        QImage image(render_size, QImage::Format_ARGB32_Premultiplied);
-        image.fill(Qt::transparent);
-        return image;
-    }
-    return preview->RenderImage(render_size);
 }
 
 void PlayerControlPreview::DrawLeftController(QPainter& p, const QPointF center) {

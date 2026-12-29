@@ -16,6 +16,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/core.h"
 #include "core/hle/nvn/bridge.h"
 #include "tests/nvn/hle_rig.h"
@@ -39,7 +40,7 @@ constexpr u64 SYNC = Rig::Obj(8);
 class ScopedEnv {
 public:
     ScopedEnv(const char* name_, const char* value) : name{name_} {
-        if (const char* old = std::getenv(name); old != nullptr) {
+        if (const char* old = Common::Switch::Find(name); old != nullptr) {
             previous = old;
         }
         Set(value);
@@ -51,15 +52,8 @@ public:
 
 private:
     void Set(const char* value) const {
-#ifdef _WIN32
-        _putenv_s(name, value != nullptr ? value : "");
-#else
-        if (value != nullptr) {
-            setenv(name, value, 1);
-        } else {
-            unsetenv(name);
-        }
-#endif
+        Common::Switch::Set(name, value != nullptr ? std::optional<std::string_view>{value}
+                                                  : std::nullopt);
     }
 
     const char* name;

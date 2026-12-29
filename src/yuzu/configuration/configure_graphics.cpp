@@ -10,7 +10,8 @@
 #include "yuzu/configuration/configure_graphics.h"
 
 #include <algorithm>
-#include <map>
+#include <array>
+#include <unordered_map>
 #include <utility>
 
 #include <QColorDialog>
@@ -133,12 +134,12 @@ QVariantList ConfigureGraphics::pathRows() const {
     return ToVariantList(path_rows_);
 }
 
-QVariantList ConfigureGraphics::graphicsRows() const {
-    return ToVariantList(graphics_rows_);
-}
-
 QVariantList ConfigureGraphics::displayRows() const {
     return ToVariantList(display_rows_);
+}
+
+QVariantList ConfigureGraphics::upscalingRows() const {
+    return ToVariantList(upscaling_rows_);
 }
 
 QObject* ConfigureGraphics::dlssRow() const {
@@ -152,17 +153,8 @@ QObject* ConfigureGraphics::postShaderRow() const {
 void ConfigureGraphics::SetConfiguration() {}
 
 void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
-    std::map<u32, ConfigurationShared::SettingRow*> hold_graphics;
-    std::map<u32, ConfigurationShared::SettingRow*> hold_display;
-    std::map<u32, ConfigurationShared::SettingRow*> hold_path;
-
-    const auto is_path_setting = [](u32 id) {
-        return id == Settings::values.graphics_path.Id() ||
-               id == Settings::values.nvn_in_pass_queries.Id() ||
-               id == Settings::values.nvn_pipeline_library.Id() ||
-               id == Settings::values.nvn_sync_diet.Id() ||
-               id == Settings::values.nvn_shader_refresh.Id();
-    };
+    std::unordered_map<u32, ConfigurationShared::SettingRow*> built;
+    std::vector<u32> remaining_ids;
 
     for (auto* setting : Settings::values.linkage.by_category[Settings::Category::Renderer]) {
         if (ConfigureFrameGeneration::IsFrameGenerationSetting(setting->Id())) {
@@ -202,73 +194,45 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
             continue;
         }
 
-        if (setting->Id() == Settings::values.renderer_backend.Id()) {
+        const u32 id = setting->Id();
+        if (id == Settings::values.renderer_backend.Id()) {
             api_row_ = row;
-            row->SetSearchGroup(tr("API Settings"));
-        } else if (setting->Id() == Settings::values.vulkan_device.Id()) {
+        } else if (id == Settings::values.vulkan_device.Id()) {
             vulkan_row_ = row;
-            row->SetSearchGroup(tr("API Settings"));
-        } else if (setting->Id() == Settings::values.vsync_mode.Id()) {
+        } else if (id == Settings::values.vsync_mode.Id()) {
             vsync_row_ = row;
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
-        } else if (setting->Id() == Settings::values.aspect_ratio.Id()) {
+        } else if (id == Settings::values.aspect_ratio.Id()) {
             aspect_row_ = row;
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
-        } else if (setting->Id() == Settings::values.resolution_setup.Id()) {
+        } else if (id == Settings::values.resolution_setup.Id()) {
             resolution_row_ = row;
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
-        } else if (setting->Id() == Settings::values.nx2_render_target.Id()) {
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
+        } else if (id == Settings::values.scaling_filter.Id()) {
+            scaling_row_ = row;
+        } else if (id == Settings::values.anti_aliasing.Id()) {
+            anti_aliasing_row_ = row;
+        } else if (id == Settings::values.graphics_path.Id()) {
+            path_row_ = row;
+        } else if (id == Settings::values.nvn_in_pass_queries.Id()) {
+            hle_only_rows_[0] = row;
+        } else if (id == Settings::values.nvn_pipeline_library.Id()) {
+            hle_only_rows_[1] = row;
+        } else if (id == Settings::values.nvn_sync_diet.Id()) {
+            hle_only_rows_[2] = row;
+        } else if (id == Settings::values.nvn_shader_refresh.Id()) {
+            hle_only_rows_[3] = row;
 #ifdef HAS_RESHADE
-        } else if (setting->Id() == Settings::values.post_shader_enabled.Id()) {
+        } else if (id == Settings::values.post_shader_enabled.Id()) {
             post_shader_row_ = row;
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
 #endif
 #ifdef EGLANTINE_STREAMLINE
-        } else if (setting->Id() == Settings::values.nvidia_dlss.Id()) {
+        } else if (id == Settings::values.nvidia_dlss.Id()) {
             dlss_row_ = row;
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
-        } else if (setting->Id() == Settings::values.nvidia_dlss_quality.Id()) {
+        } else if (id == Settings::values.nvidia_dlss_quality.Id()) {
             dlss_quality_row_ = row;
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
 #endif
-        } else if (setting->Id() == Settings::values.fullscreen_mode.Id() ||
-                   setting->Id() == Settings::values.fullscreen_on_launch.Id()) {
-            row->SetSearchGroup(tr("Display"));
-            hold_display.emplace(setting->Id(), row);
-        } else if (setting->Id() == Settings::values.scaling_filter.Id()) {
-            scaling_row_ = row;
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
-        } else if (setting->Id() == Settings::values.anti_aliasing.Id()) {
-            anti_aliasing_row_ = row;
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
-        } else if (is_path_setting(setting->Id())) {
-            row->SetSearchGroup(tr("Graphics Path"));
-            hold_path.emplace(setting->Id(), row);
-            if (setting->Id() == Settings::values.graphics_path.Id()) {
-                path_row_ = row;
-            } else if (setting->Id() == Settings::values.nvn_in_pass_queries.Id()) {
-                hle_only_rows_[0] = row;
-            } else if (setting->Id() == Settings::values.nvn_pipeline_library.Id()) {
-                hle_only_rows_[1] = row;
-            } else if (setting->Id() == Settings::values.nvn_sync_diet.Id()) {
-                hle_only_rows_[2] = row;
-            } else if (setting->Id() == Settings::values.nvn_shader_refresh.Id()) {
-                hle_only_rows_[3] = row;
-            }
-        } else {
-            row->SetSearchGroup(tr("Graphics Settings"));
-            hold_graphics.emplace(setting->Id(), row);
         }
+
+        built.emplace(id, row);
+        remaining_ids.push_back(id);
     }
 
     if (vulkan_row_ != nullptr) {
@@ -287,20 +251,70 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         vulkan_row_->SetCustomOptions(texts, values, selected);
     }
 
-    if (api_row_ != nullptr) {
-        api_rows_.push_back(api_row_);
+    const auto take = [&](u32 id, std::vector<ConfigurationShared::SettingRow*>& dest,
+                          const QString& group) {
+        const auto it = built.find(id);
+        if (it == built.end()) {
+            return;
+        }
+        it->second->SetSearchGroup(group);
+        dest.push_back(it->second);
+        built.erase(it);
+    };
+
+    const QString api_group = tr("API & Device");
+    const std::array api_order{
+        Settings::values.renderer_backend.Id(),
+        Settings::values.vulkan_device.Id(),
+        Settings::values.use_asynchronous_gpu_emulation.Id(),
+    };
+    for (const u32 id : api_order) {
+        take(id, api_rows_, api_group);
     }
-    if (vulkan_row_ != nullptr) {
-        api_rows_.push_back(vulkan_row_);
+
+    const QString path_group = tr("Switch 2 Graphics Path");
+    const std::array path_order{
+        Settings::values.graphics_path.Id(),
+        Settings::values.nvn_in_pass_queries.Id(),
+        Settings::values.nvn_pipeline_library.Id(),
+        Settings::values.nvn_sync_diet.Id(),
+        Settings::values.nvn_shader_refresh.Id(),
+    };
+    for (const u32 id : path_order) {
+        take(id, path_rows_, path_group);
     }
-    for (const auto& [id, row] : hold_path) {
-        path_rows_.push_back(row);
+
+    const QString display_group = tr("Display & Resolution");
+    const std::array display_order{
+        Settings::values.resolution_setup.Id(),
+        Settings::values.nx2_render_target.Id(),
+        Settings::values.aspect_ratio.Id(),
+        Settings::values.vsync_mode.Id(),
+        Settings::values.fullscreen_mode.Id(),
+        Settings::values.fullscreen_on_launch.Id(),
+    };
+    for (const u32 id : display_order) {
+        take(id, display_rows_, display_group);
     }
-    for (const auto& [id, row] : hold_graphics) {
-        graphics_rows_.push_back(row);
+    AddSearchItem(tr("Background Color"), display_group,
+                  tr("Renderer letterbox and clear background color"));
+
+    const QString upscaling_group = tr("Upscaling & Post-Processing");
+    const std::array upscaling_order{
+        Settings::values.upscaler.Id(),
+        Settings::values.nvidia_dlss.Id(),
+        Settings::values.nvidia_dlss_quality.Id(),
+        Settings::values.scaling_filter.Id(),
+        Settings::values.fsr_sharpening_slider.Id(),
+        Settings::values.anti_aliasing.Id(),
+        Settings::values.post_shader_enabled.Id(),
+    };
+    for (const u32 id : upscaling_order) {
+        take(id, upscaling_rows_, upscaling_group);
     }
-    for (const auto& [id, row] : hold_display) {
-        display_rows_.push_back(row);
+
+    for (const u32 id : remaining_ids) {
+        take(id, upscaling_rows_, upscaling_group);
     }
 }
 
@@ -324,8 +338,7 @@ void ConfigureGraphics::PopulateVSyncModeSelection(bool use_setting) {
 
     const int device = vulkan_row_ != nullptr ? vulkan_row_->currentIndex() : -1;
     const std::vector<VkPresentModeKHR>& present_modes =
-        backend == Settings::RendererBackend::Vulkan && device >= 0 &&
-                static_cast<size_t>(device) < device_present_modes.size()
+        device >= 0 && static_cast<size_t>(device) < device_present_modes.size()
             ? device_present_modes[static_cast<size_t>(device)]
             : default_present_modes;
 
@@ -334,7 +347,7 @@ void ConfigureGraphics::PopulateVSyncModeSelection(bool use_setting) {
     int selected_index = -1;
     int index = 0;
     for (const auto present_mode : present_modes) {
-        const auto mode_name = TranslateVSyncMode(present_mode, backend);
+        const auto mode_name = TranslateVSyncMode(present_mode);
         if (mode_name.isEmpty()) {
             continue;
         }
@@ -352,14 +365,7 @@ void ConfigureGraphics::PopulateVSyncModeSelection(bool use_setting) {
     vsync_populated_ = true;
 
     if (!Settings::IsConfiguringGlobal()) {
-        const Settings::VSyncMode global_vsync_mode = Settings::values.vsync_mode.GetValue(true);
-        const bool is_gl = backend == Settings::RendererBackend::OpenGL_GLSL ||
-                           backend == Settings::RendererBackend::OpenGL_GLASM ||
-                           backend == Settings::RendererBackend::OpenGL_SPIRV;
-        vsync_row_->SetRestoreEnabled(
-            (is_gl && (global_vsync_mode == Settings::VSyncMode::Immediate ||
-                       global_vsync_mode == Settings::VSyncMode::Fifo)) ||
-            backend == Settings::RendererBackend::Vulkan);
+        vsync_row_->SetRestoreEnabled(true);
     }
 }
 
@@ -414,15 +420,13 @@ void ConfigureGraphics::UpdateAPILayout() {
     }
 
     const bool runtime_lock = !system.IsPoweredOn();
-    const bool need_global =
-        !Settings::IsConfiguringGlobal() && !api_row_->customized();
+    const bool need_global = !Settings::IsConfiguringGlobal() && !api_row_->customized();
     vulkan_device_ = Settings::values.vulkan_device.GetValue(need_global);
 
     if (vulkan_row_ != nullptr) {
         vulkan_row_->setEnabled(!need_global && runtime_lock);
-        const bool is_vulkan = GetCurrentGraphicsBackend() == Settings::RendererBackend::Vulkan;
-        vulkan_row_->setVisible(is_vulkan);
-        if (is_vulkan && static_cast<int>(vulkan_device_) < vulkan_row_->options().size()) {
+        vulkan_row_->setVisible(true);
+        if (static_cast<int>(vulkan_device_) < vulkan_row_->options().size()) {
             vulkan_row_->SetOptionValueProgrammatic(vulkan_device_);
         }
     }
@@ -448,8 +452,7 @@ void ConfigureGraphics::UpdateVtxHle() {
         return;
     }
     vtx_hle_->SetPathSelection(
-        static_cast<Settings::GraphicsPath>(path_row_->currentOptionValue()),
-        GetCurrentGraphicsBackend() == Settings::RendererBackend::Vulkan);
+        static_cast<Settings::GraphicsPath>(path_row_->currentOptionValue()));
 }
 
 void ConfigureGraphics::UpdateDlssLayout() {
@@ -463,8 +466,8 @@ void ConfigureGraphics::UpdateDlssLayout() {
     if (scaling_row_ != nullptr) {
         scaling_row_->setControlEnabled(!checked);
         if (checked) {
-            const int index =
-                scaling_row_->OptionIndexForValue(static_cast<u32>(Settings::ScalingFilter::Bilinear));
+            const int index = scaling_row_->OptionIndexForValue(
+                static_cast<u32>(Settings::ScalingFilter::Bilinear));
             if (index >= 0) {
                 scaling_row_->SetOptionIndexProgrammatic(index);
             }
@@ -473,8 +476,8 @@ void ConfigureGraphics::UpdateDlssLayout() {
     if (anti_aliasing_row_ != nullptr) {
         anti_aliasing_row_->setControlEnabled(!checked);
         if (checked) {
-            const int index =
-                anti_aliasing_row_->OptionIndexForValue(static_cast<u32>(Settings::AntiAliasing::None));
+            const int index = anti_aliasing_row_->OptionIndexForValue(
+                static_cast<u32>(Settings::AntiAliasing::None));
             if (index >= 0) {
                 anti_aliasing_row_->SetOptionIndexProgrammatic(index);
             }
@@ -491,9 +494,7 @@ void ConfigureGraphics::UpdateDeviceSelection(int device) {
     if (device == -1) {
         return;
     }
-    if (GetCurrentGraphicsBackend() == Settings::RendererBackend::Vulkan) {
-        vulkan_device_ = static_cast<u32>(device);
-    }
+    vulkan_device_ = static_cast<u32>(device);
 }
 
 void ConfigureGraphics::NotifyAspectRatioChanged() {
@@ -541,32 +542,20 @@ void ConfigureGraphics::ApplyConfiguration() {
 
     Settings::values.vulkan_device.SetGlobal(true);
     if (Settings::IsConfiguringGlobal() || api_row_->customized()) {
-        const auto backend = static_cast<Settings::RendererBackend>(api_row_->currentOptionValue());
-        if (backend == Settings::RendererBackend::Vulkan) {
-            Settings::values.vulkan_device.SetGlobal(Settings::IsConfiguringGlobal());
-            const int device = vulkan_row_ != nullptr ? vulkan_row_->currentIndex() : 0;
-            Settings::values.vulkan_device.SetValue(static_cast<u32>(std::max(0, device)));
-        }
+        Settings::values.vulkan_device.SetGlobal(Settings::IsConfiguringGlobal());
+        const int device = vulkan_row_ != nullptr ? vulkan_row_->currentIndex() : 0;
+        Settings::values.vulkan_device.SetValue(static_cast<u32>(std::max(0, device)));
     }
 }
 
-QString ConfigureGraphics::TranslateVSyncMode(VkPresentModeKHR mode,
-                                              Settings::RendererBackend backend) const {
+QString ConfigureGraphics::TranslateVSyncMode(VkPresentModeKHR mode) const {
     switch (mode) {
     case VK_PRESENT_MODE_IMMEDIATE_KHR:
-        return (backend == Settings::RendererBackend::OpenGL_GLSL ||
-                backend == Settings::RendererBackend::OpenGL_GLASM ||
-                backend == Settings::RendererBackend::OpenGL_SPIRV)
-                   ? tr("Off")
-                   : QStringLiteral("Immediate (%1)").arg(tr("VSync Off"));
+        return QStringLiteral("Immediate (%1)").arg(tr("VSync Off"));
     case VK_PRESENT_MODE_MAILBOX_KHR:
         return QStringLiteral("Mailbox (%1)").arg(tr("Recommended"));
     case VK_PRESENT_MODE_FIFO_KHR:
-        return (backend == Settings::RendererBackend::OpenGL_GLSL ||
-                backend == Settings::RendererBackend::OpenGL_GLASM ||
-                backend == Settings::RendererBackend::OpenGL_SPIRV)
-                   ? tr("On")
-                   : QStringLiteral("FIFO (%1)").arg(tr("VSync On"));
+        return QStringLiteral("FIFO (%1)").arg(tr("VSync On"));
     case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
         return QStringLiteral("FIFO Relaxed");
     default:
@@ -590,14 +579,7 @@ void ConfigureGraphics::RetrieveVulkanDevices() {
 }
 
 Settings::RendererBackend ConfigureGraphics::GetCurrentGraphicsBackend() const {
-    const auto selected_backend = api_row_ != nullptr
-                                     ? static_cast<Settings::RendererBackend>(
-                                           api_row_->currentOptionValue())
-                                     : Settings::values.renderer_backend.GetValue();
-
-    if (selected_backend == Settings::RendererBackend::Vulkan &&
-        UISettings::values.has_broken_vulkan) {
-        return Settings::RendererBackend::OpenGL_GLSL;
-    }
-    return selected_backend;
+    return api_row_ != nullptr
+               ? static_cast<Settings::RendererBackend>(api_row_->currentOptionValue())
+               : Settings::values.renderer_backend.GetValue();
 }

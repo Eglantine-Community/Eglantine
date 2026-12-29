@@ -65,12 +65,6 @@ endif()
 
 AddJsonPackage(fmt)
 
-AddJsonPackage(lz4)
-
-if (lz4_ADDED)
-    add_library(lz4::lz4 ALIAS lz4_static)
-endif()
-
 set(zstd_FORCE_BUNDLED ON)
 AddJsonPackage(zstd)
 
@@ -156,7 +150,6 @@ endif()
 if (NOT YUZU_STATIC_ROOM)
     find_package(libusb)
     find_package(VulkanMemoryAllocator)
-    find_package(VulkanUtilityLibraries)
     find_package(SimpleIni)
     find_package(sirit)
     find_package(gamemode)
@@ -166,12 +159,8 @@ if (NOT YUZU_STATIC_ROOM)
         find_package(biscuit)
     endif()
 
-    if (ENABLE_WEB_SERVICE OR ENABLE_UPDATE_CHECKER)
+    if (ENABLE_WEB_SERVICE OR ANDROID)
         find_package(cpp-jwt)
-    endif()
-
-    if (ARCHITECTURE_arm64 OR DYNARMIC_TESTS)
-        find_package(oaknut)
     endif()
 
     if (NOT ANDROID)
@@ -189,7 +178,7 @@ endif()
 
 if (ENABLE_QT)
     if (YUZU_USE_BUNDLED_QT)
-        AddQt(crueter-ci/Qt v6.9.3 6.9.3)
+        AddQt(Eden-CI/Qt 6.11.1)
     else()
         message(STATUS "Using system Qt")
         if (NOT Qt6_DIR)
@@ -219,7 +208,7 @@ if (ENABLE_QT)
     message(STATUS "Using host Qt at ${QT_HOST_PATH}")
 
 
-    set(YUZU_QT_COMPONENTS Core Widgets Charts Concurrent Gui Qml Quick QuickWidgets QuickControls2)
+    set(YUZU_QT_COMPONENTS Core Widgets Concurrent Gui Qml Quick QuickWidgets QuickControls2)
     if (YUZU_QT_UI_TESTS)
         list(APPEND YUZU_QT_COMPONENTS Test)
         list(APPEND YUZU_QT_OPTIONAL GuiPrivate)
@@ -227,7 +216,6 @@ if (ENABLE_QT)
     if (LINUX OR FREEBSD)
         list(APPEND YUZU_QT_COMPONENTS DBus)
         set(QT_NO_PRIVATE_MODULE_WARNING ON)
-        list(APPEND YUZU_QT_OPTIONAL GuiPrivate)
     endif()
 
     if (YUZU_USE_QT_MULTIMEDIA)
@@ -235,7 +223,7 @@ if (ENABLE_QT)
     endif()
 
     if (YUZU_USE_QT_WEB_ENGINE)
-        list(APPEND YUZU_QT_COMPONENTS WebEngineCore WebEngineWidgets)
+        list(APPEND YUZU_QT_COMPONENTS WebEngineCore WebEngineQuick)
     endif()
 
     if (ENABLE_QT_TRANSLATION)

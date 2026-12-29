@@ -41,6 +41,7 @@
 #include <ranges>
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#include "common/switches.h"
 #include "common/thread.h"
 #include "shader_recompiler/bindless_table.h"
 #include "video_core/vulkan_common/nsight_aftermath_tracker.h"
@@ -1209,7 +1210,7 @@ const Device::FaultReport* Device::Fault() const {
         for (const VkDeviceFaultAddressInfoEXT& address : report.addresses) {
             LOG_CRITICAL(Render_Vulkan, "Device fault address {:#x} (precision {:#x}): {}",
                          address.reportedAddress, address.addressPrecision,
-                         string_VkDeviceFaultAddressTypeEXT(address.addressType));
+                         string_VkDeviceFaultAddressTypeKHR(address.addressType));
             if (AddressLog::Enabled()) {
                 for (const std::string& line : AddressLog::Get().Describe(
                          address.reportedAddress, address.addressPrecision)) {
@@ -1802,7 +1803,7 @@ void Device::RemoveUnsuitableExtensions() {
     }
 
     extensions.descriptor_buffer = features.descriptor_buffer.descriptorBuffer &&
-                                   std::getenv("EDEN_NX2_NO_DESCRIPTOR_BUFFER") == nullptr;
+                                   Common::Switch::Get("EDEN_NX2_NO_DESCRIPTOR_BUFFER") == nullptr;
     RemoveExtensionFeatureIfUnsuitable(extensions.descriptor_buffer, features.descriptor_buffer,
                                        VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
 
@@ -1991,7 +1992,7 @@ void Device::RemoveUnsuitableExtensions() {
                                        VK_EXT_MESH_SHADER_EXTENSION_NAME);
 
     {
-        const char* const gpl_override = std::getenv("EDEN_NX2_GPL");
+        const char* const gpl_override = Common::Switch::Get("EDEN_NX2_GPL");
         const bool gpl_allowed =
             gpl_override != nullptr
                 ? gpl_override[0] == '1'
@@ -2240,7 +2241,7 @@ void Device::CollectPhysicalMemoryInfo() {
     device_access_memory = 0;
     u64 device_initial_usage = 0;
     u64 local_memory = 0;
-    if (const char* value = std::getenv("EDEN_NX2_VRAM_LIMIT_MIB")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_VRAM_LIMIT_MIB")) {
         heap_size_limit = std::strtoull(value, nullptr, 10) << 20;
         if (heap_size_limit != 0) {
             LOG_INFO(Render_Vulkan, "EDEN_NX2_VRAM_LIMIT_MIB: device-local heaps limited to {} MiB",

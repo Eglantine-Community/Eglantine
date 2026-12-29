@@ -218,6 +218,10 @@ bool PipelineCache::Impl::WarmupMustYield() const {
            live_recipe_compiles.load() >= warm_worker_limit;
 }
 
+bool PipelineCache::Impl::WarmupBudgetExhausted() const {
+    return warm_attempts.load(std::memory_order_relaxed) >= MAX_WARMED_PROGRAM_SETS;
+}
+
 size_t PipelineCache::Impl::WarmWorkerLimit() const {
     if (!Common::Loading::Active()) {
         if (Common::Loading::LightFrames()) {
@@ -286,7 +290,7 @@ bool PipelineCache::Impl::WarmComputePromptly(const StageProgram& program,
 }
 
 void PipelineCache::Impl::QueueProgramWarmup() {
-    if (!MayWarmPrograms()) {
+    if (!MayWarmPrograms() || WarmupBudgetExhausted()) {
         return;
     }
     {
@@ -316,6 +320,9 @@ void PipelineCache::Impl::QueueProgramWarmup() {
             SCOPE_EXIT { warming_thread = false; };
             auto& activity = warmup_activity;
             while (!stopping.load()) {
+                if (WarmupBudgetExhausted()) {
+                    return;
+                }
                 {
                     std::scoped_lock lock{gpl_mutex};
                     if (warming_programs > WarmWorkerLimit()) {
@@ -643,6 +650,9 @@ void PipelineCache::Impl::LogDriverCacheSize(std::string_view moment) {
 }
 
 bool PipelineCache::Impl::WarmProgram(const ProgramWarmup::Work& work, bool may_correct) {
+    if (warm_attempts.fetch_add(1, std::memory_order_relaxed) >= MAX_WARMED_PROGRAM_SETS) {
+        return false;
+    }
     const auto& [state, targets] = work.recipe;
     auto translation =
         MakeTranslationState(state, targets, vertex_input_mode, must_emulate_scaled_formats);

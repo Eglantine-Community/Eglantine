@@ -26,6 +26,7 @@
 #include "common/crash_diagnostics.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "core/arm/debug.h"
 #include "core/core.h"
 #include "core/debugger/det_log.h"
@@ -48,7 +49,7 @@
 #include "core/savestate/service_inventory.h"
 #include "core/hle/service/unimplemented_registry.h"
 #include "core/hle/service/nx2_stub_interface.h"
-#include "core/hle/service/sm/sm.h"
+#include "core/hle/service/sm.h"
 #include "core/reporter.h"
 
 namespace Service {
@@ -89,7 +90,7 @@ void PushStubZeroes(IPC::ResponseBuilder& rb) {
 }
 
 bool ServiceFrameworkBase::StubAllowed(HLERequestContext& ctx) {
-    static const bool env_auto_stub = std::getenv("EDEN_NX2_AUTO_STUB") != nullptr;
+    static const bool env_auto_stub = Common::Switch::Get("EDEN_NX2_AUTO_STUB") != nullptr;
     const auto* const caller = ctx.GetThread().GetOwnerProcess();
     if (Settings::values.use_auto_stub || env_auto_stub ||
         std::string_view{service_name}.starts_with(Nx2StubPrefix) ||
@@ -138,21 +139,25 @@ void ServiceFrameworkBase::StubReplyInterface(HLERequestContext& ctx) {
     ReturnNx2StubInterface(system, ctx, service_name);
 }
 
-void ServiceFrameworkBase::RegisterHandlersBase(const FunctionInfoBase* functions, std::size_t n) {
-    handlers.reserve(handlers.size() + n);
-    for (std::size_t i = 0; i < n; ++i)
-        handlers.emplace_hint(handlers.cend(), functions[i].expected_header, functions[i]);
+void ServiceFrameworkBase::DeclareCommands(HandlerTable& table, const Xspe::Interface& interface) {
+    table.reserve(table.size() + interface.commands.size());
+    for (const auto& command : interface.commands) {
+        table.try_emplace(command.id, FunctionInfoBase{command.id, nullptr, command.name});
+    }
 }
 
-void ServiceFrameworkBase::RegisterHandlersBaseTipc(const FunctionInfoBase* functions, std::size_t n) {
-    handlers_tipc.reserve(handlers_tipc.size() + n);
-    for (std::size_t i = 0; i < n; ++i)
-        handlers_tipc.emplace_hint(handlers_tipc.cend(), functions[i].expected_header, functions[i]);
+void ServiceFrameworkBase::BindHandler(HandlerTable& table, u32 command,
+                                       HandlerFnP<ServiceFrameworkBase> callback) {
+    const auto it = table.find(command);
+    ASSERT_MSG(it != table.end(), "handler bound to undeclared command {}", command);
+    if (it != table.end() && it->second.handler_callback == nullptr) {
+        it->second.handler_callback = callback;
+    }
 }
 
 void ServiceFrameworkBase::ReportUnimplementedFunction(HLERequestContext& ctx,
                                                        const FunctionInfoBase* info) {
-    static const bool env_auto_stub = std::getenv("EDEN_NX2_AUTO_STUB") != nullptr;
+    static const bool env_auto_stub = Common::Switch::Get("EDEN_NX2_AUTO_STUB") != nullptr;
     const auto* const caller = ctx.GetThread().GetOwnerProcess();
     const bool auto_stub = Settings::values.use_auto_stub || env_auto_stub ||
                            std::string_view{service_name}.starts_with(Nx2StubPrefix) ||
@@ -206,7 +211,7 @@ void ServiceFrameworkBase::InvokeRequest(HLERequestContext& ctx) {
         return ReportUnimplementedFunction(ctx, info);
 
     LOG_TRACE(Service, "{}", MakeFunctionString(info->name, GetServiceName(), ctx.CommandBuffer()));
-    static const bool ipc_trace = std::getenv("EDEN_NX2_IPC_TRACE") != nullptr;
+    static const bool ipc_trace = Common::Switch::Get("EDEN_NX2_IPC_TRACE") != nullptr;
     if (ipc_trace) {
         LOG_INFO(Service, "ipc {}::{} ({}) thread {:#x}", service_name, ctx.GetCommand(),
                  info->name, ctx.GetThread().GetThreadId());
@@ -233,7 +238,7 @@ void ServiceFrameworkBase::InvokeRequestTipc(HLERequestContext& ctx) {
         return ReportUnimplementedFunction(ctx, info);
 
     LOG_TRACE(Service, "{}", MakeFunctionString(info->name, GetServiceName(), ctx.CommandBuffer()));
-    static const bool ipc_trace = std::getenv("EDEN_NX2_IPC_TRACE") != nullptr;
+    static const bool ipc_trace = Common::Switch::Get("EDEN_NX2_IPC_TRACE") != nullptr;
     if (ipc_trace) {
         const auto* w = ctx.CommandBuffer();
         LOG_INFO(Service, "tipc {}::{} ({}) [2]={:#x} [3]={:#x} [4]={:#x}", service_name,
@@ -408,7 +413,7 @@ CapturedIpcRequest CaptureIncomingRequest(
 }
 
 void CountRequest(const std::string& service, u32 command, u32 type, u32 result) {
-    static const bool enabled = std::getenv("EDEN_NX2_IPC_SUMMARY") != nullptr;
+    static const bool enabled = Common::Switch::Get("EDEN_NX2_IPC_SUMMARY") != nullptr;
     if (!enabled) {
         return;
     }

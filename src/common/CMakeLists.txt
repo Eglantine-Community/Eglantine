@@ -73,6 +73,8 @@ add_library(
     progress_counter.h
     cityhash.cpp
     cityhash.h
+    core_pinning.cpp
+    core_pinning.h
     common_funcs.h
     common_types.h
     cpu_layout.h
@@ -162,6 +164,8 @@ add_library(
     settings_setting.h
     settings_restart.cpp
     settings_restart.h
+    switches.cpp
+    switches.h
     vtx_hle_settings.cpp
     vtx_hle_settings.h
     frame_stats.cpp
@@ -218,6 +222,7 @@ add_library(
     vector_math.h
     zbic_compression.cpp
     zbic_compression.h
+    xspe_trap.cpp
     zstd_compression.cpp
     zstd_compression.h
     fs/symlink.h fs/symlink.cpp
@@ -230,6 +235,59 @@ add_library(
     httplib.h
     net/ca_store.h net/net.h net/net.cpp
     container/unordered_map.h container/unordered_set.h)
+
+if (ANDROID)
+    set(codec_processor "${ANDROID_ABI}")
+elseif (APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(codec_processor "${CMAKE_OSX_ARCHITECTURES}")
+else()
+    set(codec_processor "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+
+set(codec_plan "")
+set(codec_kernel_definition "")
+if (codec_processor MATCHES "^(x86_64|amd64|AMD64)$")
+    set(codec_isa x86)
+    set(codec_kernel_definition CODEC_KERNEL_X86)
+elseif (codec_processor MATCHES "^(aarch64|arm64|ARM64|arm64-v8a)$")
+    set(codec_isa a64)
+    set(codec_kernel_definition CODEC_KERNEL_A64)
+endif()
+if (codec_kernel_definition)
+    set(codec_plan_file "${DECLARATIVE_GENERATED_DIR}/common/codecs_kernels.lisp")
+    generate_declarative("${DECLARATIVE_CODEGEN_DIR}/decomphw.py"
+        --ctil "${ctil_program}"
+        --xspe "${xspe_SOURCE_DIR}"
+        --isa ${codec_isa}
+        --output "${codec_plan_file}")
+    set(codec_plan --source "${codec_plan_file}")
+endif()
+
+generate_xspe_engine(codecs xspe_codecs src/common/codecs.lisp common/xspe_codecs.c
+    --include common/codecs_memory.h
+    --source lib/package.lisp
+    --source "${PROJECT_SOURCE_DIR}/src/common/xspe_no_plan.lisp"
+    --source lib/util.lisp
+    --source lib/hosts.lisp
+    ${codec_plan}
+    --source lib/decomphw.lisp
+    --source lib/inflate.lisp
+    --source lib/zstd.lisp
+    --package lib
+    --extract os/horizon/loader/lz4.lisp
+        define-lz4-decoder lz4-flat-r8 lz4-flat-r16 lz4-flat-r32 lz4-flat-r64
+        lz4-flat-w8 lz4-flat-w16 lz4-flat-w32 lz4-flat-w64)
+
+add_library(xspe_common STATIC "${DECLARATIVE_GENERATED_DIR}/common/xspe_codecs.c")
+set_target_properties(xspe_common PROPERTIES C_STANDARD 11)
+target_compile_definitions(xspe_common PRIVATE ${codec_kernel_definition})
+target_include_directories(xspe_common PRIVATE
+    "${PROJECT_SOURCE_DIR}/src"
+    "${xspe_SOURCE_DIR}/tools/ctil/resolute/common"
+    "${xspe_SOURCE_DIR}/tools/btil/src")
+target_compile_options(xspe_common PRIVATE $<$<COMPILE_LANGUAGE:C>:$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>>)
+target_link_libraries(xspe_common PRIVATE common)
+target_link_libraries(common PRIVATE xspe_common)
 
 set_source_files_properties(zbic_compression.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${ZBIC_INCLUDE_DIR}"
@@ -315,12 +373,8 @@ endif()
 target_link_libraries(common PRIVATE OpenSSL::SSL)
 target_link_libraries(common PUBLIC Boost::filesystem Boost::context httplib::httplib nlohmann_json::nlohmann_json)
 
-if (lz4_ADDED)
-    target_include_directories(common PRIVATE ${lz4_SOURCE_DIR}/lib)
-endif()
-
 target_link_libraries(common PUBLIC fmt::fmt stb::headers Threads::Threads)
-target_link_libraries(common PRIVATE lz4::lz4 zstd::zstd)
+target_link_libraries(common PRIVATE zstd::zstd)
 
 if (WIN32)
     target_link_libraries(common PRIVATE LLVM::Demangle)

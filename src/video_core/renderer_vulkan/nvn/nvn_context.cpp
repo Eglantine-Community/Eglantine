@@ -24,8 +24,8 @@
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "common/thread.h"
-#include "core/det_mode.h"
 #include "video_core/game_frame_size.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
@@ -209,27 +209,27 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     : device{device_}, dld{device_.GetDispatchLoader()}, logical{*device_.GetLogical()},
       submit_mutex{submit_mutex_}, present_target{std::move(present)}, options{options_},
       present_frame_gen{std::move(present_frame_gen_)} {
-    if (const char* directory = std::getenv("EDEN_NX2_FRAME_CAPTURE"); directory != nullptr) {
+    if (const char* directory = Common::Switch::Get("EDEN_NX2_FRAME_CAPTURE"); directory != nullptr) {
         capture_directory = directory;
     }
     Debug::ResetRequests();
     RegisterDiagRequests();
     VideoCore::GameFrameSize::Reset();
-    if (const char* cpu = std::getenv("EDEN_NX2_NVN_CPU_CONDITIONS");
+    if (const char* cpu = Common::Switch::Get("EDEN_NX2_NVN_CPU_CONDITIONS");
         cpu != nullptr && cpu[0] != '0') {
         options.allow_conditional_rendering = false;
     }
-    if (const char* no_import = std::getenv("EDEN_NX2_NVN_NO_HOST_IMPORT");
+    if (const char* no_import = Common::Switch::Get("EDEN_NX2_NVN_NO_HOST_IMPORT");
         no_import != nullptr && no_import[0] != '0') {
         options.allow_host_import = false;
     }
-    if (const char* value = std::getenv("EDEN_NX2_NVN_ASYNC_SUBMIT")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_NVN_ASYNC_SUBMIT")) {
         async_submit = value[0] != '0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_NVN_ASYNC_RELEASE")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_NVN_ASYNC_RELEASE")) {
         async_release = value[0] != '0';
     }
-    if (const char* value = std::getenv("EDEN_NX2_NVN_EARLY_IDLE_US")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_NVN_EARLY_IDLE_US")) {
         early_idle_us = std::strtoull(value, nullptr, 10);
     }
     vma = device.CreateThreadSafeAllocator();
@@ -322,22 +322,22 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     }
     if (!device.IsOptimalAstcSupported()) {
         const AstcStandin chosen = ChooseAstcStandin(
-            std::getenv("EDEN_NX2_NVN_ASTC_STANDIN"),
+            Common::Switch::Get("EDEN_NX2_NVN_ASTC_STANDIN"),
             Settings::values.astc_recompression.GetValue());
         const bool encodable = BcGpuEncoder::Supported(device);
         astc_standin = !encodable ? AstcStandin::Rgba8
                        : chosen == AstcStandin::Bc7 && !BcGpuEncoder::SupportsBc7(device)
                            ? AstcStandin::Bc3
                            : chosen;
-        bc7_quality = ParseBc7Quality(std::getenv("EDEN_NX2_NVN_BC7_QUALITY"));
+        bc7_quality = ParseBc7Quality(Common::Switch::Get("EDEN_NX2_NVN_BC7_QUALITY"));
         smart_bc = ParseSmartBc(astc_standin, Settings::values.nvn_smart_bc.GetValue(),
-                                std::getenv("EDEN_NX2_NVN_SMART_BC"),
-                                std::getenv("EDEN_NX2_NVN_SMART_BC1"),
-                                std::getenv("EDEN_NX2_NVN_SMART_BC45"),
-                                std::getenv("EDEN_NX2_NVN_BC_REFINE"));
+                                Common::Switch::Get("EDEN_NX2_NVN_SMART_BC"),
+                                Common::Switch::Get("EDEN_NX2_NVN_SMART_BC1"),
+                                Common::Switch::Get("EDEN_NX2_NVN_SMART_BC45"),
+                                Common::Switch::Get("EDEN_NX2_NVN_BC_REFINE"));
         const bool bc45_unsupported = smart_bc.bc45 && !BcGpuEncoder::SupportsBc45(device);
         smart_bc.bc45 = smart_bc.bc45 && !bc45_unsupported;
-        const char* const smart_bc7 = std::getenv("EDEN_NX2_NVN_SMART_BC7");
+        const char* const smart_bc7 = Common::Switch::Get("EDEN_NX2_NVN_SMART_BC7");
         smart_bc.bc7 = smart_bc.enabled && BcGpuEncoder::SupportsBc7(device) &&
                        (smart_bc7 == nullptr || std::string_view{smart_bc7} != "0");
         standin_upgrades.enabled = smart_bc.bc7 && astc_gpu_enabled;
@@ -1035,7 +1035,7 @@ void Context::Impl::UpdateMemoryPolicy(const Device::DeviceMemoryPressure& memor
 }
 
 void Context::Impl::PlaceReplayThreads(bool reserve) {
-    if (const char* value = std::getenv("EDEN_NX2_REPLAY_CORE")) {
+    if (const char* value = Common::Switch::Get("EDEN_NX2_REPLAY_CORE")) {
         reserve = reserve && std::strtol(value, nullptr, 10) != 0;
     }
     if (reserve == replay_core_reserved || !Common::ReserveReplayCore(reserve)) {
@@ -1180,9 +1180,9 @@ void Context::Impl::Dispatch(Command& command) {
             }
             impl.PlaceReplayThreads(c.title_id != 0);
             impl.coalesce_early_submit =
-                c.title_id != 0 && std::getenv("EDEN_NX2_NVN_EARLY_SUBMIT_US") == nullptr &&
-                std::getenv("EDEN_NX2_NVN_EARLY_FIRST_US") == nullptr &&
-                std::getenv("EDEN_NX2_NVN_EARLY_PASS_US") == nullptr;
+                c.title_id != 0 && Common::Switch::Get("EDEN_NX2_NVN_EARLY_SUBMIT_US") == nullptr &&
+                Common::Switch::Get("EDEN_NX2_NVN_EARLY_FIRST_US") == nullptr &&
+                Common::Switch::Get("EDEN_NX2_NVN_EARLY_PASS_US") == nullptr;
             if (impl.coalesce_early_submit && impl.options.early_submit) {
                 LOG_INFO(Render_Vulkan, "[nvn] title {:#018x}: early submit coalesced; live "
                                         "passes, shadows, and queued GPU work avoid extra splits",
@@ -1190,11 +1190,11 @@ void Context::Impl::Dispatch(Command& command) {
             }
             if (c.title_id != 0) {
                 if (!impl.options.barrier_merge &&
-                    std::getenv("EDEN_NX2_TRY_BARRIER_MERGE") == nullptr) {
+                    Common::Switch::Get("EDEN_NX2_TRY_BARRIER_MERGE") == nullptr) {
                     impl.barrier_merge = BarrierMergeMask(1);
                 }
                 if (!impl.options.ubo_mirror &&
-                    std::getenv("EDEN_NX2_TRY_UBO_MIRROR") == nullptr &&
+                    Common::Switch::Get("EDEN_NX2_TRY_UBO_MIRROR") == nullptr &&
                     impl.pool_mirror_mode != 0) {
                     impl.ubo_mirror = true;
                     impl.live_switch_startup[static_cast<size_t>(
@@ -1202,11 +1202,11 @@ void Context::Impl::Dispatch(Command& command) {
                 }
             }
             if (!impl.options.dispatch_order_by_barriers.has_value() &&
-                std::getenv("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
+                Common::Switch::Get("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
                 impl.dispatch_order_by_barriers = c.title_id != 0 && !impl.mario_kart_world;
             }
             if (c.title_id != 0 && !impl.options.storage_trim_age_presents.has_value() &&
-                std::getenv("EDEN_NX2_NVN_TRIM_AGE_PRESENTS") == nullptr &&
+                Common::Switch::Get("EDEN_NX2_NVN_TRIM_AGE_PRESENTS") == nullptr &&
                 impl.trim_age_presents == 0) {
                 impl.trim_age_presents = 300;
                 LOG_INFO(Render_Vulkan,
@@ -1337,12 +1337,6 @@ void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 v
 }
 
 void Context::Impl::FailFlight(InFlight& flight) {
-    if (Core::Det::ModeActive() && !device_lost.load(std::memory_order_acquire) &&
-        !det_replay_failure_noted.exchange(true, std::memory_order_acq_rel)) {
-        LOG_ERROR(Render_Vulkan,
-                  "[nvn] deterministic mode: a submission failed to replay and is completed "
-                  "without its GPU work, so the run is no longer reproducible from here");
-    }
     CommandStream::Drain();
     MarkSubmitted(flight, VK_NULL_HANDLE, 0);
 }
@@ -2627,7 +2621,7 @@ void Context::SetCompletionCallback(std::function<void(u64 seq)> callback) {
 
 void Context::RequestQueueFinish(u64 seq, u64 predecessor) {
     static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS");
+        const char* const value = Common::Switch::Get("EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS");
         return value == nullptr || std::string_view{value} != "0";
     }();
     if (!enabled) {
@@ -3102,8 +3096,12 @@ std::string Context::DescribeMemory() const {
         if (const auto& cache = impl->draw_resources->cache_instance) {
             const PipelineCacheStats p = cache->Stats();
             text += fmt::format(
-                "; pipelines graphics {} compute {}, lowered programs {}, shader refreshes {}",
+                "; pipelines graphics {} compute {}, lowered programs {} ({} MiB native, {} MiB "
+                "emitted), translated sets {} ({} modules, {} MiB records), driver cache {} MiB, "
+                "shader refreshes {}",
                 p.graphics_pipelines, p.compute_pipelines, p.lowered_programs,
+                p.lowered_native_bytes >> 20, p.emitted_cache_bytes >> 20, p.translated_sets,
+                p.shader_modules, p.shader_record_bytes >> 20, p.driver_cache_bytes >> 20,
                 cache->ShaderGeneration());
         }
     }

@@ -27,6 +27,7 @@
 #include "common/cityhash.h"
 #include "common/crash_diagnostics.h"
 #include "common/logging.h"
+#include "common/fast_copy.h"
 #include "common/scope_exit.h"
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -53,6 +54,7 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "common/settings.h"
+#include "common/switches.h"
 #include "video_core/nx2_profile.h"
 
 #if defined(__clang__) && defined(NDEBUG)
@@ -668,6 +670,22 @@ GraphicsPipeline::GraphicsPipeline(
     writes_images = std::ranges::any_of(stage_infos, [&](const Shader::Info& info) {
         return any_written(info.image_descriptors) || any_written(info.image_buffer_descriptors);
     });
+    stores_viewport_index = std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
+        return info.stores[Shader::IR::Attribute::ViewportIndex];
+    });
+    may_write_memory = std::ranges::any_of(stage_infos, [&](const Shader::Info& info) {
+        return info.stores_global_memory || info.uses_global_increment ||
+               info.uses_global_decrement || info.uses_int64_bit_atomics ||
+               info.uses_atomic_f32_add || info.uses_atomic_f16x2_add ||
+               info.uses_atomic_f16x2_min || info.uses_atomic_f16x2_max ||
+               info.uses_atomic_f32x2_add || info.uses_atomic_f32x2_min ||
+               info.uses_atomic_f32x2_max || info.uses_atomic_s32_min ||
+               info.uses_atomic_s32_max || info.uses_atomic_image_u32 ||
+               info.uses_typeless_image_writes || info.is_task || info.is_mesh ||
+               any_written(info.storage_buffers_descriptors) ||
+               any_written(info.image_buffer_descriptors) ||
+               any_written(info.image_descriptors);
+    });
     const auto block = [&](DeltaBlocker blocker) {
         if (delta_blocker == DeltaBlocker::None) {
             delta_blocker = blocker;
@@ -948,34 +966,7 @@ GraphicsPipeline::GraphicsPipeline(
 }
 
 bool GraphicsPipeline::Nx2MayWriteMemory() const noexcept {
-    for (const Shader::Info& info : stage_infos) {
-        if (info.stores_global_memory || info.uses_global_increment ||
-            info.uses_global_decrement || info.uses_int64_bit_atomics ||
-            info.uses_atomic_f32_add || info.uses_atomic_f16x2_add ||
-            info.uses_atomic_f16x2_min || info.uses_atomic_f16x2_max ||
-            info.uses_atomic_f32x2_add || info.uses_atomic_f32x2_min ||
-            info.uses_atomic_f32x2_max || info.uses_atomic_s32_min || info.uses_atomic_s32_max ||
-            info.uses_atomic_image_u32 || info.uses_typeless_image_writes ||
-            info.is_task || info.is_mesh) {
-            return true;
-        }
-        for (const auto& desc : info.storage_buffers_descriptors) {
-            if (desc.is_written) {
-                return true;
-            }
-        }
-        for (const auto& desc : info.image_buffer_descriptors) {
-            if (desc.is_written) {
-                return true;
-            }
-        }
-        for (const auto& desc : info.image_descriptors) {
-            if (desc.is_written) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return may_write_memory;
 }
 
 void GraphicsPipeline::RunBuild() {
@@ -996,7 +987,10 @@ bool ReuseTransitionKeys() {
 GraphicsPipeline* GraphicsPipeline::Next(const GraphicsPipelineCacheKey& current_key) noexcept {
     static constexpr bool hash_transitions = true;
     if (hash_transitions && ReuseTransitionKeys()) {
-        const size_t hash = current_key.Hash();
+        if (key == current_key) {
+            return this;
+        }
+        const size_t hash = current_key.QuickHash();
         if (transition_hash == hash && key == current_key) {
             return this;
         }
@@ -1079,10 +1073,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         regs.window_origin.mode == Maxwell::WindowOrigin::Mode::UpperLeft &&
         scissor.enable && scissor.max_x > scissor.min_x && scissor.max_y > scissor.min_y &&
         !Settings::values.resolution_info.active &&
-        !regs.transform_feedback_enabled && !Nx2MayWriteMemory() &&
-        std::ranges::none_of(stage_infos, [](const Shader::Info& info) {
-            return info.stores[Shader::IR::Attribute::ViewportIndex];
-        })) {
+        !regs.transform_feedback_enabled && !may_write_memory && !stores_viewport_index) {
         texture_cache.SetFeedbackDrawRegion(VideoCommon::Region2D{
             {static_cast<s32>(scissor.min_x.Value()), static_cast<s32>(scissor.min_y.Value())},
             {static_cast<s32>(scissor.max_x.Value()), static_cast<s32>(scissor.max_y.Value())}});
@@ -1093,7 +1084,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
     enum class ReuseMode { Off, On, Verify };
     static const ReuseMode reuse_mode = [] {
-        const char* value = std::getenv("EDEN_NX2_SAMPLED_BINDINGS");
+        const char* value = Common::Switch::Get("EDEN_NX2_SAMPLED_BINDINGS");
         if (value && std::string_view{value} == "verify") {
             return ReuseMode::Verify;
         }
@@ -1103,10 +1094,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const bool use_sampled_memo = reuse_mode != ReuseMode::Off &&
                                   direct_sampled_bindings && gpu_memory->UsesNativeTiling();
     boost::container::small_vector<VideoCommon::SampledBindingInput, 32> sampled_inputs;
-    boost::container::small_vector<DeltaHandleWord, 32> built_handle_words;
+    built_handle_words.clear();
     bool built_handle_words_ready = true;
     const u64 built_handle_shim = gpu_memory->GetNativeSyncpointShim();
-    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value) {
+    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value, const u8* ptr) {
         if (!built_handle_words_ready) {
             return;
         }
@@ -1116,10 +1107,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             built_handle_words_ready = false;
             return;
         }
-        const GPUVAddr offset = word_addr & Core::Memory::YUZU_PAGEMASK;
-        const u8* ptr = offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
-                            ? gpu_memory->GetPointer(word_addr)
-                            : nullptr;
+        if (ptr == nullptr) {
+            const GPUVAddr offset = word_addr & Core::Memory::YUZU_PAGEMASK;
+            ptr = offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
+                      ? gpu_memory->GetPointer(word_addr)
+                      : nullptr;
+        }
         if (ptr == nullptr) {
             built_handle_words_ready = false;
             return;
@@ -1162,6 +1155,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                    (sampled_binding_misses & 15) == 0);
     u32 last_sampler_handle = ~0U;
     VideoCommon::SamplerId last_sampler{};
+    Tegra::MemoryManager::ReadPageCache handle_page{~GPUVAddr{0}, nullptr};
+    const bool cache_handles{
+        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
     const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
         buffer_cache.UnbindGraphicsStorageBuffers(stage);
@@ -1179,26 +1175,41 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             return true;
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
-        Tegra::MemoryManager::ReadPageCache handle_page{};
-        const bool cache_handles{
-            VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
         const auto read_word{[&](GPUVAddr word_addr) -> u32 {
             if (!cache_handles) {
                 const u32 value = gpu_memory->Read<u32>(word_addr);
-                record_handle_word(word_addr, value);
+                record_handle_word(word_addr, value, nullptr);
                 return value;
             }
-            const u32 value{gpu_memory->ReadU32(word_addr, handle_page)};
-            if (VideoCommon::Nx2Perf::Verify()) [[unlikely]] {
-                const u32 expected{gpu_memory->Read<u32>(word_addr)};
-                if (value != expected) {
-                    LOG_ERROR(Render_Vulkan, "Nx2Perf handle_page_cache: {:#x} read {:#x}, not {:#x}",
-                              word_addr, value, expected);
-                    record_handle_word(word_addr, expected);
-                    return expected;
+            const u32 offset = static_cast<u32>(word_addr & Core::Memory::YUZU_PAGEMASK);
+            const GPUVAddr page = word_addr - offset;
+            const bool shim_addr = built_handle_shim != 0 && word_addr >= built_handle_shim &&
+                                   word_addr - built_handle_shim <
+                                       Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32);
+            if (!shim_addr && offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE) {
+                if (handle_page.page != page || handle_page.pointer == nullptr) {
+                    handle_page.page = page;
+                    handle_page.pointer = gpu_memory->GetPointer(page);
+                }
+                if (handle_page.pointer != nullptr) [[likely]] {
+                    u32 value;
+                    std::memcpy(&value, handle_page.pointer + offset, sizeof(value));
+                    if (VideoCommon::Nx2Perf::Verify()) [[unlikely]] {
+                        const u32 expected{gpu_memory->Read<u32>(word_addr)};
+                        if (value != expected) {
+                            LOG_ERROR(Render_Vulkan,
+                                      "Nx2Perf handle_page_cache: {:#x} read {:#x}, not {:#x}",
+                                      word_addr, value, expected);
+                            record_handle_word(word_addr, expected, nullptr);
+                            return expected;
+                        }
+                    }
+                    record_handle_word(word_addr, value, handle_page.pointer + offset);
+                    return value;
                 }
             }
-            record_handle_word(word_addr, value);
+            const u32 value = gpu_memory->Read<u32>(word_addr);
+            record_handle_word(word_addr, value, nullptr);
             return value;
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
@@ -1754,7 +1765,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
     }
-    delta_handle_words.assign(built_handle_words.begin(), built_handle_words.end());
+    std::swap(delta_handle_words, built_handle_words);
     delta_handle_words_ready = built_handle_words_ready;
     delta_handle_shim = built_handle_shim;
     {
@@ -1834,8 +1845,6 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     }
     namespace Profile = VideoCommon::Nx2Profile;
     const auto& regs{maxwell3d->regs};
-    delta_draw_views.assign(delta_views.begin(), delta_views.end());
-    texture_cache.ReplaceAttachmentFeedbackViews(delta_draw_views);
     buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
     {
         Profile::Scope scope{Profile::Zone::ReadHandles};
@@ -1856,7 +1865,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     }
     {
         Profile::Scope scope{Profile::Zone::TextureBuffers};
-        VideoCommon::ImageViewInOut* texture_buffer_it{delta_draw_views.data()};
+        VideoCommon::ImageViewInOut* texture_buffer_it{delta_views.data()};
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             if (!configured_stages[stage]) {
                 continue;
@@ -1918,7 +1927,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     RescalingPushConstant rescaling;
     RenderAreaPushConstant render_area;
     const VideoCommon::SamplerId* samplers_it{delta_samplers.data()};
-    const VideoCommon::ImageViewInOut* views_it{delta_draw_views.data()};
+    const VideoCommon::ImageViewInOut* views_it{delta_views.data()};
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         if (!configured_stages[stage]) {
             continue;
@@ -1949,7 +1958,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
         texture_cache.UpdateRenderTargets(false);
-        const std::span<const VideoCommon::ImageViewInOut> view_span{delta_draw_views};
+        const std::span<const VideoCommon::ImageViewInOut> view_span{delta_views};
         if (!view_span.empty()) {
             texture_cache.CheckFeedbackLoop(view_span);
         }
@@ -2356,8 +2365,8 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                     last_descriptor_payload.resize(num_descriptor_entries);
                 }
                 if (num_descriptor_entries != 0) {
-                    std::memcpy(last_descriptor_payload.data(), entries,
-                                num_descriptor_entries * sizeof(DescriptorUpdateEntry));
+                    Common::CopyBytes(last_descriptor_payload.data(), entries,
+                                   num_descriptor_entries * sizeof(DescriptorUpdateEntry));
                 }
             } else {
                 last_descriptor_payload.assign(entries, entries + num_descriptor_entries);

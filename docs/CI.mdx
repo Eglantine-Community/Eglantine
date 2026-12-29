@@ -41,7 +41,7 @@ The `ci` manual dispatch offers these options:
 | `save_cache` | Boolean | `false`; caches are restored regardless |
 | `publish` | Boolean | `true`; when false, only workflow artifacts are produced |
 
-Version pushes and scheduled builds request both PGO variants. Branch builds default to no PGO variants. Linux standard and PGO builds, the sanitizer workflow, and the Dynarmic test workflow all compile with pinned Clang 23 from apt.llvm.org and link with lld. macOS does not have a PGO build, and Windows PGO is deferred.
+Version pushes and scheduled builds request both PGO variants. Branch builds default to no PGO variants. Linux standard and PGO builds and the sanitizer workflow compile with pinned Clang 23 from apt.llvm.org and link with lld. macOS does not have a PGO build, and Windows PGO is deferred.
 
 ## PGO profile
 
