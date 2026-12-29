@@ -37,6 +37,10 @@ namespace Tegra::Engines {
 class EngineInterface;
 }
 
+namespace VideoCore {
+class RasterizerInterface;
+}
+
 namespace VideoCommon {
 
 enum class DrainSite : u32 {
@@ -57,6 +61,7 @@ enum class DrainSite : u32 {
     Map,
     FrontStart,
     FrontVerify,
+    SafeRead,
     Count,
 };
 
@@ -65,7 +70,7 @@ inline constexpr std::array<const char*, static_cast<size_t>(DrainSite::Count)> 
     "semaphore flush", "fence release",
     "list writers", "list sync",      "list flush", "macro dma read",  "macro dma writes",
     "macro dma flush",
-    "gp sync fence", "map",           "front start", "front verify",
+    "gp sync fence", "map",           "front start", "front verify", "safe read",
 };
 
 enum class AcquireUnsettled : u32 {
@@ -317,12 +322,14 @@ public:
                    WriteKind kind = WriteKind::Other);
     void NoteRelease(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size, u32 value,
                      bool synchronous, bool mirror = false);
-    void NoteSemaphoreWrite(u64 device_address, u32 payload, bool known);
-    void NoteMirrorSemaphoreWrite(u64 device_address, u32 payload, bool known);
+    void NoteSemaphoreWrite(u64 device_address, u32 payload, bool known, bool fenced = false);
+    void NoteMirrorSemaphoreWrite(u64 device_address, u32 payload, bool known,
+                                  bool fenced = false);
     struct QueuedSemaphoreWrite {
         u32 payload;
         bool known;
         u64 position;
+        bool fenced;
     };
     [[nodiscard]] std::optional<QueuedSemaphoreWrite> QueuedSemaphoreWriteAt(
         u64 device_address) const;
@@ -337,6 +344,16 @@ public:
     [[nodiscard]] std::optional<SettledWord> SettledWordAt(
         const Tegra::MemoryManager& memory, GPUVAddr address, u64 device_address,
         AcquireUnsettled& why, u64* unsettled_target = nullptr) const;
+    void NoteAcquiredRelease() {
+        acquired_release.fetch_add(1, std::memory_order_relaxed);
+    }
+    [[nodiscard]] bool AcquiredReleasesLanded() const {
+        return acquired_landed.load(std::memory_order_acquire) >=
+               acquired_release.load(std::memory_order_relaxed);
+    }
+    void LandAcquiredReleases(VideoCore::RasterizerInterface& rasterizer);
+    void LandAcquiredReleases(VideoCore::RasterizerInterface& rasterizer,
+                              const Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     void NoteConstBufferWrite(const Tegra::MemoryManager& memory, GPUVAddr address,
                               const u32* words, u32 count, u32 stored);
     [[nodiscard]] bool ConstBufferWordsKept(u64 consumed_position) const {
@@ -488,12 +505,14 @@ private:
     static constexpr u64 EagerWords = 16;
     bool verify_repeats{};
     bool front_macros{};
+    u32 started_accuracy{};
     std::unique_ptr<u64[]> ring;
 
     struct SemaphoreWrite {
         u64 position;
         u32 payload;
         bool known;
+        bool fenced;
     };
     static constexpr size_t NumTrackedSyncpoints = 192;
     std::unordered_map<u64, SemaphoreWrite> semaphore_writes;
@@ -502,13 +521,16 @@ private:
     size_t mirror_semaphore_writes_limit = 1024;
     std::array<u64, NumTrackedSyncpoints> syncpoint_writes{};
     void NoteSemaphoreWriteTo(std::unordered_map<u64, SemaphoreWrite>& writes_map,
-                              size_t& writes_limit, u64 device_address, u32 payload, bool known);
+                              size_t& writes_limit, u64 device_address, u32 payload, bool known,
+                              bool fenced);
 
     alignas(128) u64 write_position{};
     u32 eager_repeats{};
     u64 last_writer_position{};
     u64 last_sync_position{};
     u64 last_function_position{};
+    std::atomic<u64> acquired_release{};
+    std::atomic<u64> acquired_landed{};
     SplitWriteTracker writes;
     struct ConstBufferWord {
         u64 device;

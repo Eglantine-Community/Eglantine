@@ -227,6 +227,7 @@ public:
     }
     bool ReadGpuWrittenCommands(GPUVAddr address, u32 count);
     void FlushGpuWrittenCommands(GPUVAddr address, size_t size);
+    bool FlushCachedCommands(GPUVAddr address, size_t size, bool live);
 
 private:
 

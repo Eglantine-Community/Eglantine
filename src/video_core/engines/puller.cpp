@@ -188,8 +188,7 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
     auto& split = VideoCommon::GpuSplit::Get();
     if (!split.Active() || !split.FrontMacros() ||
         !VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::MacroReadEarly) ||
-        !VideoCommon::GpuSplit::AcquireKnownReleaseEnabled() || !ReleasesLandAtOnce() ||
-        (acquire.address & 3) != 0) {
+        !VideoCommon::GpuSplit::AcquireKnownReleaseEnabled() || (acquire.address & 3) != 0) {
         return AcquireCheck::Drain;
     }
     split.SettleWrites();
@@ -228,6 +227,16 @@ AcquireCheck CheckWithoutDrain(DmaPusher& dma_pusher, const Puller::PendingAcqui
         }
     }
     const u64 slot = *device & ~u64{0xf};
+    const auto queued_now = split.QueuedSemaphoreWriteAt(*device);
+    if (queued_now && queued_now->known && acquire.Matches(queued_now->payload)) {
+        if (queued_now->fenced &&
+            (split.HasAsyncWrite(slot, 0x10) > consumed ||
+             !Tegra::Nx2AsyncReportsSettled(slot, 0x10))) {
+            split.NoteAcquiredRelease();
+        }
+        release = queued_now->position;
+        return AcquireCheck::MetByQueued;
+    }
     if (split.HasAsyncWrite(slot, 0x10) > consumed ||
         !Tegra::Nx2AsyncReportsSettled(slot, 0x10)) {
         return AcquireCheck::Drain;
@@ -491,6 +500,7 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
         const u32 syncpoint_id = static_cast<u32>(regs.fence_action.syncpoint_id.Value());
         OnBack(
             [rasterizer = dma_pusher.rasterizer, id = syncpoint_id] {
+                VideoCommon::GpuSplit::Get().LandAcquiredReleases(*rasterizer);
                 rasterizer->SignalSyncPoint(id);
             },
             VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);

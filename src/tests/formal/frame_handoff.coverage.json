@@ -1,5 +1,5 @@
 {
-  "synced_commit": "4e8859cc2f6e361a1ad4151128cc9712edc533f9",
+  "synced_commit": "84403397d7f2bdc7318ab8b5fea065585b5495b0",
   "covered": [
     {
       "file": "src/core/hle/service/nvdrv/devices/nvhost_gpu.cpp",
@@ -32,9 +32,9 @@
     {
       "file": "src/video_core/dma_pusher.cpp",
       "what": "Step: choose the submitted copy or live memory",
-      "from": "const bool submitted =\n",
+      "from": "bool submitted =\n",
       "to": "static const bool check_parsed_entries",
-      "hash": "05b56498406ac23d"
+      "hash": "4225ec294d8614fb"
     },
     {
       "file": "src/video_core/dma_pusher.cpp",

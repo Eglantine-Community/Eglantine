@@ -29,6 +29,7 @@ struct Rules {
     bool release_after_fence{};
     bool check_run{true};
     bool check_release{};
+    bool cache_flush_forces_live{};
 };
 
 enum class Guest {
@@ -218,8 +219,9 @@ private:
     }
 
     [[nodiscard]] Words Parsed(const State& s, const List& list) const {
-        const bool use_copy = !rules.suspension_check ||
-                              (list.snapshot == s.suspensions && list.snapshot % 2 == 0);
+        const bool use_copy = !rules.cache_flush_forces_live &&
+                              (!rules.suspension_check ||
+                               (list.snapshot == s.suspensions && list.snapshot % 2 == 0));
         return use_copy ? list.words : s.memory[Slot(list.frame)];
     }
 
@@ -392,4 +394,9 @@ TEST_CASE("Frame handoff: removing a guard is caught", "[formal][frame_handoff][
     REQUIRE_BREAKS(Rules{.present = PresentWait::None});
     REQUIRE_BREAKS(Rules{.present = PresentWait::None, .check_run = false, .check_release = true});
     REQUIRE_BREAKS(Rules{.late_draw = true, .resnapshot = false, .suspension_check = false});
+}
+
+TEST_CASE("Frame handoff: a flushed cache list reads live memory",
+          "[formal][frame_handoff]") {
+    REQUIRE_HOLDS(Rules{.check_release = true, .cache_flush_forces_live = true});
 }

@@ -141,6 +141,8 @@ bool DmaPusher::Step() {
     }
 
     if (header.size > 0) {
+        const bool safe_reads =
+            Settings::IsDMALevelDefault() ? Settings::IsGPULevelHigh() : Settings::IsDMALevelSafe();
         bool skip_record_read = false;
         if (header.sync && g_nx2_ampere.load(std::memory_order_relaxed)) {
             VideoCommon::GpuSplit::Get().NoteSync();
@@ -158,7 +160,7 @@ bool DmaPusher::Step() {
                 auto* const engine_state = subchannels[dma_state.subchannel];
                 if (macro_payload && words == 5 && header.size == 5 &&
                     dma_state.method_count == 5 && command_resume_offset == 0 &&
-                    VideoCommon::GpuSplit::Get().Active() &&
+                    !safe_reads && VideoCommon::GpuSplit::Get().Active() &&
                     static_cast<Engines::Maxwell3D*>(engine_state)
                         ->FrontTakeIndirectRecord(dma_state.method, dma_state.dma_get)) {
                     skip_record_read = true;
@@ -228,23 +230,28 @@ bool DmaPusher::Step() {
                 CheckSubmitHash(header, command_list.submit_hashes[dma_pushbuffer_subindex]);
             }
         }
-        const bool use_safe = !VideoCommon::GpuSplit::Get().Active() &&
-                              (Settings::IsDMALevelDefault() ? Settings::IsGPULevelHigh() : Settings::IsDMALevelSafe());
-        bool gpu_written = !skip_record_read &&
-            (front_lean
-                 ? IsGpuWrittenCommandsFront(dma_state.dma_get, size_t{header.size} * sizeof(u32))
-                 : IsGpuWrittenCommands(dma_state.dma_get, size_t{header.size} * sizeof(u32)));
+        auto& split = VideoCommon::GpuSplit::Get();
+        const bool use_safe = !split.Active() && safe_reads;
+        const auto written_commands = [&] {
+            return front_lean
+                       ? IsGpuWrittenCommandsFront(dma_state.dma_get,
+                                                   size_t{header.size} * sizeof(u32))
+                       : IsGpuWrittenCommands(dma_state.dma_get,
+                                              size_t{header.size} * sizeof(u32));
+        };
+        bool gpu_written = !skip_record_read && written_commands();
+        if (split.Active() && safe_reads) {
+            split.WaitForSync();
+            gpu_written = !skip_record_read && written_commands();
+        }
         const bool wait_entry_writers =
             (front_lean ? dispatch_program_id : system.GetApplicationProcessProgramID()) ==
             Common::GameIds::CullingArgumentsProgramId;
-        if (!skip_record_read && !gpu_written && VideoCommon::GpuSplit::Get().Active() &&
-            wait_entry_writers && VideoCommon::GpuSplit::Get().WaitForWriters()) {
-            gpu_written = (front_lean ? IsGpuWrittenCommandsFront(dma_state.dma_get,
-                                                                  size_t{header.size} * sizeof(u32))
-                                      : IsGpuWrittenCommands(dma_state.dma_get,
-                                                             size_t{header.size} * sizeof(u32)));
+        if (!skip_record_read && !gpu_written && split.Active() &&
+            wait_entry_writers && split.WaitForWriters()) {
+            gpu_written = written_commands();
         }
-        const bool submitted =
+        bool submitted =
             command_resume_offset < header.size &&
             dma_pushbuffer_subindex < command_list.submitted_offsets.size() &&
             (command_list.snapshot_suspensions & 1) == 0 &&
@@ -256,6 +263,12 @@ bool DmaPusher::Step() {
             !gpu_written &&
             !(use_safe &&
               memory_manager.IsMemoryDirty(dma_state.dma_get, header.size * sizeof(u32)));
+        const bool caches_flushed =
+            safe_reads && split.Active() &&
+            FlushCachedCommands(dma_state.dma_get, size_t{header.size} * sizeof(u32), !submitted);
+        if (caches_flushed) {
+            submitted = false;
+        }
         static const bool check_parsed_entries = VideoCommon::Nx2Perf::Verify();
         if (check_parsed_entries && !submitted &&
             dma_pushbuffer_subindex < command_list.submitted_offsets.size()) {
@@ -321,19 +334,22 @@ bool DmaPusher::Step() {
             RecordParsedEntry(header, commands);
             command_resume_offset +=
                 ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
-        } else if (skip_record_read) {
+        } else if (skip_record_read && !caches_flushed) {
             Tegra::Memory::GpuGuestMemory<Tegra::CommandHeader, Tegra::Memory::GuestMemoryFlags::UnsafeRead>headers(memory_manager, dma_state.dma_get, header.size, &command_headers);
             const std::span<const CommandHeader> commands{headers.data(), headers.size()};
             RecordParsedEntry(header, commands);
             command_resume_offset +=
                 ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
-        } else if (ReadGpuWrittenCommands(dma_state.dma_get, static_cast<u32>(header.size))) {
+        } else if (!caches_flushed &&
+                   ReadGpuWrittenCommands(dma_state.dma_get, static_cast<u32>(header.size))) {
             const std::span<const CommandHeader> commands{command_headers.data(), header.size};
             RecordParsedEntry(header, commands);
             command_resume_offset +=
                 ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
         } else {
-            FlushGpuWrittenCommands(dma_state.dma_get, size_t{header.size} * sizeof(u32));
+            if (!caches_flushed) {
+                FlushGpuWrittenCommands(dma_state.dma_get, size_t{header.size} * sizeof(u32));
+            }
             Tegra::Memory::GpuGuestMemory<Tegra::CommandHeader, Tegra::Memory::GuestMemoryFlags::UnsafeRead>headers(memory_manager, dma_state.dma_get, header.size, &command_headers);
             const std::span<const CommandHeader> commands{headers.data(), headers.size()};
             RecordParsedEntry(header, commands);
@@ -1070,6 +1086,39 @@ void DmaPusher::FlushGpuWrittenCommands(GPUVAddr address, size_t size) {
             rasterizer->NoteGpuWrittenCommandListSynced(*device);
         }
     }
+}
+
+bool DmaPusher::FlushCachedCommands(GPUVAddr address, size_t size, bool live) {
+    if (rasterizer == nullptr) {
+        return false;
+    }
+    auto& split = VideoCommon::GpuSplit::Get();
+    split.WaitForSync();
+    bool cached = false;
+    for (GPUVAddr chunk = address; chunk < address + size && !cached;) {
+        const GPUVAddr chunk_end = (std::min)(address + size, (chunk & ~GPUVAddr{0xfff}) + 0x1000);
+        const auto device = memory_manager.GpuToCpuAddress(chunk);
+        cached = device && rasterizer->MayHoldImagesOrReports(*device, chunk_end - chunk);
+        chunk = chunk_end;
+    }
+    if (!cached) {
+        return false;
+    }
+    bool image_written = false;
+    split.Run(
+        [memory = &memory_manager, address, size, live, image_written = &image_written,
+         rasterizer = this->rasterizer] {
+            using VideoCommon::CacheType;
+            VideoCommon::GpuSplit::Get().LandAcquiredReleases(*rasterizer);
+            *image_written = memory->IsMemoryDirty(address, size, CacheType::TextureCache);
+            if (*image_written) {
+                memory->FlushRegion(address, size, CacheType::All);
+            } else if (live) {
+                memory->FlushRegion(address, size, CacheType::TextureCache | CacheType::QueryCache);
+            }
+        },
+        VideoCommon::DrainSite::SafeRead);
+    return image_written;
 }
 
 void DmaPusher::ReportUnboundSubchannel() {

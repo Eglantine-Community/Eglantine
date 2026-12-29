@@ -42,6 +42,7 @@
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_sampler.h"
+#include "video_core/rasterizer_interface.h"
 
 namespace VideoCommon {
 
@@ -141,19 +142,20 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     if (!wanted || !Tegra::g_nx2_ampere.load(std::memory_order_relaxed)) {
         return;
     }
-    const bool safe_reads = Settings::IsDMALevelDefault() ? Settings::IsGPULevelHigh()
-                                                          : Settings::IsDMALevelSafe();
-    const bool allowed = !safe_reads && !Settings::IsGPULevelHigh() &&
-                         Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
-    if (active && !allowed) {
-        Drain();
-        Stop();
-        LOG_INFO(HW_GPU, "GPU thread split: stopped, the accuracy settings need the caches on the front");
+    const u32 accuracy = static_cast<u32>(Settings::values.current_gpu_accuracy) |
+                         static_cast<u32>(Settings::values.dma_accuracy.GetValue()) << 8 |
+                         static_cast<u32>(Settings::values.gpu_fence_behavior.GetValue()) << 16;
+    if (active) {
+        if (accuracy != started_accuracy) {
+            Drain();
+            started_accuracy = accuracy;
+        }
         return;
     }
-    if (active || !allowed) {
+    if (Settings::values.renderer_backend.GetValue() != Settings::RendererBackend::Vulkan) {
         return;
     }
+    started_accuracy = accuracy;
     system = &system_;
     check_owner = std::getenv("EDEN_NX2_SPLIT_CHECK") != nullptr;
     ring = std::make_unique<u64[]>(RingWords);
@@ -245,6 +247,8 @@ void GpuSplit::Stop() {
     render_joins = 0;
     render_unlent_clears = 0;
     render_lent_clears = 0;
+    acquired_release.store(0, std::memory_order_relaxed);
+    acquired_landed.store(0, std::memory_order_release);
 }
 
 u64* GpuSplit::ReserveSlow(size_t words) {
@@ -486,21 +490,24 @@ void GpuSplit::NoteRelease(const Tegra::MemoryManager& memory, GPUVAddr address,
                             u32 value, bool synchronous, bool mirror) {
     const bool noted = NoteWrite(memory, address, size, WriteKind::Other);
     if (const auto device = memory.GpuToCpuAddress(address)) {
-        const bool known = AcquireKnownReleaseEnabled() && synchronous && noted &&
-                           (address & 3) == 0;
+        const bool known = AcquireKnownReleaseEnabled() && noted && (address & 3) == 0;
+        const bool fenced = known && !synchronous;
         if (known) {
             writes.Release(*device, write_position, value);
             if (size >= sizeof(u64)) {
                 writes.Release(*device + sizeof(u32), write_position, 0);
+            }
+            if (fenced) {
+                NoteAsyncWrite(*device, size);
             }
         } else {
             NoteAsyncWrite(*device, size);
         }
         const auto note = [&](u64 word, u32 payload, bool known_word) {
             if (mirror) {
-                NoteMirrorSemaphoreWrite(word, payload, known_word);
+                NoteMirrorSemaphoreWrite(word, payload, known_word, fenced);
             } else {
-                NoteSemaphoreWrite(word, payload, known_word);
+                NoteSemaphoreWrite(word, payload, known_word, fenced);
             }
         };
         note(*device, value, known);
@@ -515,11 +522,11 @@ void GpuSplit::NoteRelease(const Tegra::MemoryManager& memory, GPUVAddr address,
 
 void GpuSplit::NoteSemaphoreWriteTo(std::unordered_map<u64, SemaphoreWrite>& writes_map,
                                     size_t& writes_limit, u64 device_address, u32 payload,
-                                    bool known) {
+                                    bool known, bool fenced) {
     if ((device_address & 3) != 0) {
         const u64 word = device_address & ~u64{3};
-        NoteSemaphoreWriteTo(writes_map, writes_limit, word, 0, false);
-        NoteSemaphoreWriteTo(writes_map, writes_limit, word + sizeof(u32), 0, false);
+        NoteSemaphoreWriteTo(writes_map, writes_limit, word, 0, false, false);
+        NoteSemaphoreWriteTo(writes_map, writes_limit, word + sizeof(u32), 0, false, false);
         return;
     }
     if (writes_map.size() >= writes_limit) {
@@ -529,16 +536,17 @@ void GpuSplit::NoteSemaphoreWriteTo(std::unordered_map<u64, SemaphoreWrite>& wri
         writes_limit = std::max<size_t>(1024, writes_map.size() * 2);
     }
     writes_map.insert_or_assign(device_address & ~u64{3},
-                                SemaphoreWrite{write_position, payload, known});
+                                SemaphoreWrite{write_position, payload, known, fenced});
 }
 
-void GpuSplit::NoteSemaphoreWrite(u64 device_address, u32 payload, bool known) {
-    NoteSemaphoreWriteTo(semaphore_writes, semaphore_writes_limit, device_address, payload, known);
+void GpuSplit::NoteSemaphoreWrite(u64 device_address, u32 payload, bool known, bool fenced) {
+    NoteSemaphoreWriteTo(semaphore_writes, semaphore_writes_limit, device_address, payload, known,
+                         fenced);
 }
 
-void GpuSplit::NoteMirrorSemaphoreWrite(u64 device_address, u32 payload, bool known) {
+void GpuSplit::NoteMirrorSemaphoreWrite(u64 device_address, u32 payload, bool known, bool fenced) {
     NoteSemaphoreWriteTo(mirror_semaphore_writes, mirror_semaphore_writes_limit, device_address,
-                         payload, known);
+                         payload, known, fenced);
 }
 
 std::optional<GpuSplit::QueuedSemaphoreWrite> GpuSplit::QueuedSemaphoreWriteAt(
@@ -554,7 +562,8 @@ std::optional<GpuSplit::QueuedSemaphoreWrite> GpuSplit::QueuedSemaphoreWriteAt(
         const SemaphoreWrite& write = it->second;
         if (!result || write.position > result->position ||
             (write.position == result->position && !write.known)) {
-            result = QueuedSemaphoreWrite{write.payload, write.known, write.position};
+            result = QueuedSemaphoreWrite{write.payload, write.known, write.position,
+                                          write.fenced};
         }
     };
     consider(semaphore_writes);
@@ -570,7 +579,8 @@ std::optional<GpuSplit::QueuedSemaphoreWrite> GpuSplit::QueuedMirrorSemaphoreWri
     if (it == mirror_semaphore_writes.end() || it->second.position <= done) {
         return std::nullopt;
     }
-    return QueuedSemaphoreWrite{it->second.payload, it->second.known, it->second.position};
+    return QueuedSemaphoreWrite{it->second.payload, it->second.known, it->second.position,
+                                it->second.fenced};
 }
 
 void GpuSplit::NoteSyncpointIncrement(u32 id) {
@@ -633,6 +643,41 @@ std::optional<GpuSplit::SettledWord> GpuSplit::SettledWordAt(
         return SettledWord{queued->payload, queued->position};
     }
     return SettledWord{memory.Read<u32>(address), std::nullopt};
+}
+
+void GpuSplit::LandAcquiredReleases(VideoCore::RasterizerInterface& rasterizer) {
+    if (AcquiredReleasesLanded()) {
+        return;
+    }
+    if (!on_back_thread) {
+        Run([this, &rasterizer] { LandAcquiredReleases(rasterizer); }, DrainSite::FenceRelease);
+        return;
+    }
+    const u64 target = acquired_release.load(std::memory_order_acquire);
+    rasterizer.ReleaseFences(true);
+    if (target > acquired_landed.load(std::memory_order_relaxed)) {
+        acquired_landed.store(target, std::memory_order_release);
+    }
+}
+
+void GpuSplit::LandAcquiredReleases(VideoCore::RasterizerInterface& rasterizer,
+                                    const Tegra::MemoryManager& memory, GPUVAddr address, u64 size) {
+    if (AcquiredReleasesLanded()) {
+        return;
+    }
+    if (size != 0) {
+        if (const auto first = memory.GpuToCpuAddress(address)) {
+            const auto last = size > 1 ? memory.GpuToCpuAddress(address + size - 1) : first;
+            if (last && *last >= *first && *last - *first < size) {
+                const u64 slot = *first & ~u64{0xf};
+                if (HasAsyncWrite(slot, size) == 0 &&
+                    Tegra::Nx2AsyncReportsSettled(slot, size)) {
+                    return;
+                }
+            }
+        }
+    }
+    LandAcquiredReleases(rasterizer);
 }
 
 void GpuSplit::NoteConstBufferWrite(const Tegra::MemoryManager& memory, GPUVAddr address,

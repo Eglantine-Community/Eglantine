@@ -84,6 +84,10 @@ void KeplerCompute::CallStateMethod(Core::System& system, u32 method, u32 method
 void KeplerCompute::ProcessNativeReportSemaphore(u32 argument) {
     const GPUVAddr address = (GPUVAddr{native_registers[0x6c0] & 0x1ffffff} << 32) |
                              native_registers[0x6c1];
+    if (rasterizer != nullptr) {
+        VideoCommon::GpuSplit::Get().LandAcquiredReleases(*rasterizer, memory_manager, address,
+                                                          (argument >> 28) & 1 ? 4 : 16);
+    }
     const u32 payload = native_registers[0x6c2];
     const u32 operation = argument & 3;
     const bool one_word = (argument >> 28) & 1;

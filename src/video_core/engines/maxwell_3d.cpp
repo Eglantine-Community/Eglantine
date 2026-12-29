@@ -1044,6 +1044,10 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
     if (pipeline_dirty) {
         dirty.pipeline_state_dirty = true;
     }
+    if (rasterizer != nullptr) {
+        VideoCommon::GpuSplit::Get().LandAcquiredReleases(*rasterizer, memory_manager,
+                                                           address + offset, bytes);
+    }
     if (VideoCommon::Nx2FastDraw::Enabled()) {
         NoteFastDrawConstantData(address + offset, address + offset + bytes);
     }
@@ -1435,6 +1439,11 @@ void Maxwell3D::ProcessQueryGet() {
 }
 
 void Maxwell3D::ProcessQueryCondition() {
+    if (rasterizer != nullptr) {
+        VideoCommon::GpuSplit::Get().LandAcquiredReleases(
+            *rasterizer, memory_manager, regs.render_enable.Address(),
+            sizeof(Regs::ReportSemaphore::Compare));
+    }
     if (rasterizer->AccelerateConditionalRendering()) {
         execute_on = true;
         return;
@@ -1513,6 +1522,7 @@ void Maxwell3D::ProcessSyncPoint() {
     }
     const u32 sync_point = regs.sync_info.sync_point.Value();
     [[maybe_unused]] const u32 cache_flush = regs.sync_info.clean_l2.Value();
+    VideoCommon::GpuSplit::Get().LandAcquiredReleases(*rasterizer);
     rasterizer->SignalSyncPoint(sync_point);
 }
 
@@ -1595,6 +1605,8 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
     const size_t write_size = std::min(copy_size, room / sizeof(u32) * sizeof(u32));
     if (write_size != 0) {
         const GPUVAddr address{buffer_address + regs.const_buffer.offset};
+        VideoCommon::GpuSplit::Get().LandAcquiredReleases(*rasterizer, memory_manager, address,
+                                                           write_size);
         if (VideoCommon::Nx2FastDraw::Enabled()) {
             NoteFastDrawConstantData(address, address + write_size);
         }
@@ -3001,6 +3013,9 @@ void Maxwell3D::FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& fs, u32 m
     if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::MacroReadEarly) &&
         FrontDmaReadEarly(split, fs, macro, method, source, ram, words)) {
         return;
+    }
+    if (rasterizer != nullptr) {
+        split.LandAcquiredReleases(*rasterizer, memory_manager, source, read_bytes);
     }
     split.Drain(VideoCommon::DrainSite::MacroDmaRead);
     if (VideoCommon::Nx2Profile::Enabled()) {
