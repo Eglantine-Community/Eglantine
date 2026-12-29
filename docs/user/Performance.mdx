@@ -261,7 +261,13 @@ time the replay thread took to watch game memory pages for writes. `repeat_check
 and buffer ranges of one draw in 64 when the draw before it was in the same render pass, and
 `repeat_same` how many of those the draw before it also used.
 
-When you enable `EDEN_NX2_FRAME_STATS`, the CSV includes CPU timings in microseconds
+Launch with `--set EDEN_NX2_FRAME_STATS=1` for detailed NVN timing summaries in
+the log. Use `--set EDEN_NX2_FRAME_STATS=/absolute/path/frames.csv` to also
+write a row per present. Choose the path before boot and make sure the parent
+directory exists. The recorder truncates an existing file at that path.
+Leave the switch off for throughput comparisons because the extra timers add work.
+
+The CSV includes CPU timings in microseconds
 for graphics pipeline selection (`draw_pipeline`), descriptor building (`descriptors`),
 pass preparation (`prepare_pass`) and recording mirror write-back (`mirror_writeback`).
 The `encode_wait` column measures waits for the Vulkan recording worker and

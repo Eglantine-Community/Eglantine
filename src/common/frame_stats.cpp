@@ -42,9 +42,6 @@ const char* Env() {
 
 double NanosecondsPerTick() {
 #if defined(__x86_64__) || defined(_M_X64)
-    if (Env() == nullptr) {
-        return 0.0;
-    }
     const auto begin = std::chrono::steady_clock::now();
     const u64 first = Detail::Ticks();
     auto now = begin;
@@ -165,8 +162,16 @@ void FlushWindow(State& state) {
 namespace Detail {
 std::atomic<u64> g_present_count{};
 std::atomic<u64> g_last_present_ns{};
-const bool g_enabled = Env() != nullptr;
-const double g_ns_per_tick = NanosecondsPerTick();
+constinit std::atomic_bool g_enabled{};
+double g_ns_per_tick{};
+const Common::Switch::Latch g_frame_stats_latch{[] {
+    const bool enabled = Env() != nullptr;
+    if (enabled) {
+        static std::once_flag calibrated;
+        std::call_once(calibrated, [] { g_ns_per_tick = NanosecondsPerTick(); });
+    }
+    g_enabled.store(enabled, std::memory_order_release);
+}};
 std::array<std::atomic<u64>, CauseCount> g_stall_ns{};
 std::array<std::atomic<u64>, CounterCount> g_counters{};
 std::atomic<u64> g_present_crop{};
@@ -390,7 +395,7 @@ std::optional<SlowFrameTracker::Slow> SlowFrameTracker::Note(u32 frame_us, u64 n
 }
 
 void NotePresentCrop(u32 width, u32 height) {
-    if (Detail::g_enabled) {
+    if (Enabled()) {
         Detail::g_present_crop.store(u64{width} << 32 | height, std::memory_order_relaxed);
     }
 }
@@ -407,7 +412,7 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
     SampleGuest();
     NoteAlwaysOn(now, present);
     StartGpuMonitor();
-    if (!Detail::g_enabled) {
+    if (!Enabled()) {
         return;
     }
     State& state = GetState();
@@ -522,7 +527,7 @@ u64 LastPresentNs() noexcept {
 }
 
 void DumpNow(const std::filesystem::path& directory) {
-    if (!Detail::g_enabled) {
+    if (!Enabled()) {
         return;
     }
     State& state = GetState();

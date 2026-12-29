@@ -3,12 +3,15 @@
 
 #include <array>
 #include <chrono>
+#include <optional>
 #include <string_view>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/frame_stats.h"
+#include "common/scope_exit.h"
+#include "common/switches.h"
 #include "common/thread_cpu_clock.h"
 
 #ifdef _WIN32
@@ -17,6 +20,40 @@
 
 using Common::FrameStats::Cause;
 using Common::FrameStats::SlowFrameTracker;
+
+TEST_CASE("Frame stats: launch switches select detailed counters after initialization",
+          "[common][frame-stats][frame-stats-switch]") {
+    using namespace Common;
+    constexpr auto name = "EDEN_NX2_FRAME_STATS";
+    const auto* original = Switch::Find(name);
+    const bool overridden = Switch::FromCommandLine(name);
+    SCOPE_EXIT {
+        Switch::Set(name, overridden ? std::optional<std::string_view>{original} : std::nullopt);
+    };
+    CHECK(Switch::Declared[Switch::Name{name}.index].type == Switch::Type::string);
+    CHECK(Switch::Declared[Switch::Name{"EDEN_NX2_NVN_GPU_PROFILE"}.index].type ==
+          Switch::Type::string);
+    REQUIRE(Switch::Set(name, "0"));
+    CHECK_FALSE(FrameStats::Enabled());
+    const auto index = static_cast<size_t>(FrameStats::Counter::Draws);
+    const auto before = FrameStats::Detail::g_counters[index].load();
+    SCOPE_EXIT {
+        FrameStats::Detail::g_counters[index].store(before);
+    };
+    constexpr const char* args[]{"eden-cli", "--set", "EDEN_NX2_FRAME_STATS=frames.csv"};
+    {
+        FrameStats::CountedTime disabled{FrameStats::Counter::Draws};
+        REQUIRE(Switch::ApplyArguments(3, args));
+    }
+    CHECK(FrameStats::Detail::g_counters[index].load() == before);
+    CHECK(FrameStats::Enabled());
+    REQUIRE(Switch::Find(name) != nullptr);
+    CHECK(std::string_view{Switch::Find(name)} == "frames.csv");
+    FrameStats::Count(FrameStats::Counter::Draws, 3);
+    CHECK(FrameStats::Detail::g_counters[index].load() == before + 3);
+    REQUIRE(Switch::Set(name, "0"));
+    CHECK_FALSE(FrameStats::Enabled());
+}
 
 TEST_CASE("Frame stats: a slow frame is one over 1.4 times the recent median",
           "[common][frame-stats]") {
