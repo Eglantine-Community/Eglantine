@@ -540,6 +540,45 @@ Samples in vertex staging showed repeated traversal from the head of the pass
 segment list. The recorder now advances a cursor to each replay position and
 hands a copy to the speculative scan. Resuming a list starts with a fresh
 cursor. A scan can still pick up segments published by the background worker.
+With detailed timings off, two runs per build in reverse order gave 44.64
+steady presents/s before and 45.40 with the cursor. Replay CPU time dropped
+from 16.49 and 15.99 to 15.34 and 15.27 ms per present. The individual
+throughput comparisons went in opposite directions. This supports less replay
+work, with a small and uncertain effect on frame rate.
+
+### NVN memory path with AOT
+
+The following four Hyrule Field trials used the same large-buffer reuse build
+(`8c953ea5615be0084da60be3f99eecd764d5b86d698f4f785a0955546d13fd61`),
+warm cache, AOT, Low accuracy, 1x, unlocked, no frame generation, no reactive
+flushing and no GPU thread pinning. Each run compiled at least 74,000 functions
+at startup. Automatic selection on this 16 GB Linux laptop used mirrors. Import
+trials explicitly set `EDEN_NX2_NVN_NO_HOST_IMPORT=0`.
+
+| Run order | Presents/s | Last 720 presents/s | Median game FPS | GPU use, last 720 | Replay CPU ms/frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Automatic 1 | 25.75 | 27.09 | 26.00 | 49% | 20.41 |
+| Import 1 | 43.07 | 45.20 | 45.82 | 67% | 15.74 |
+| Import 2 | 42.82 | 44.31 | 43.92 | 66% | 16.26 |
+| Automatic 2 | 24.96 | 26.70 | 25.95 | 50% | 20.67 |
+
+Dividing total presents by total time gives 25.35 and 42.94 presents/s.
+The final 720 presents per run give 26.89 and 44.75 presents/s. Completion
+worker CPU time fell from 7.53 to 0.39 ms per present. Available system RAM
+dipped below 1 GiB in every trial. Importing every eligible pool can increase
+pressure during loading. Evaluate peak memory as well as steady throughput.
+
+On the mirror path, disjoint reports can arrive in ascending address order.
+The recorder tracks the largest end offset written to each pool in a submission
+and appends writes strictly beyond it without scanning the earlier dirty ranges
+and readbacks. Adjacent or overlapping writes still use the merge logic. The
+`[mirror-writes]` test uses two pools and checks both new data and untouched gaps.
+A timed headless Vulkan run of the same workload varied the report count,
+discarded one warm-up per size and measured 20 submissions per version in
+alternating order. Median submission and completion time for 8,192 sparse
+reports fell from 41.58 to 17.51 ms. At 2,048 reports it was 5.40 and 5.50 ms.
+Two Hyrule Field runs per build on the automatic path gave 26.54 and 26.53
+presents/s overall, with no measurable gameplay improvement.
 
 ## ScarletNX and the render follower on the experimental branch
 
