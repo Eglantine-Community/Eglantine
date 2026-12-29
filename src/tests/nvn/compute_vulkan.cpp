@@ -6892,6 +6892,265 @@ TEST_CASE("NVN draw: replay cost of many small draws", "[.draw-bench]") {
                                        << total[0] / 1000.0 / DRAWS);
 }
 
+struct TextureTableRig {
+    static constexpr u32 ENTRIES = 640;
+    static constexpr u32 TABLES = 3;
+    static constexpr u32 TABLE_OFFSET = 160;
+    static constexpr u32 TABLE_SIZE = 32 * 1024;
+    static constexpr u32 TEXTURES = 24;
+    static constexpr u32 TABLE_SLOT = 3;
+    static constexpr u64 UNIFORM_SIZE = 4_MiB;
+    static constexpr u64 OUTPUT_OFFSET = 1_MiB;
+    static constexpr u64 INDEX_OFFSET = 2_MiB;
+
+    explicit TextureTableRig(HeadlessVulkan& vulkan)
+        : data{memory.Add(POOL_VA, UNIFORM_SIZE)},
+          context(*vulkan.device, vulkan.submit_mutex, nullptr, {}) {
+        memory.Add(TEXTURE_POOL_VA, 16_MiB);
+        context.SetGuestMemory(&memory);
+        context.CreatePool({.serial = 1,
+                            .guest_address = POOL_VA,
+                            .size = UNIFORM_SIZE,
+                            .flags = POOL_CPU_CACHED});
+        context.CreatePool(
+            {.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 16_MiB, .flags = 1});
+        VC::TextureDesc texture{};
+        texture.target = 1;
+        texture.format = 0x25;
+        texture.width = texture.height = 16;
+        texture.depth = texture.levels = 1;
+        texture.pool_serial = 2;
+        for (u32 i = 0; i < TEXTURES; ++i) {
+            texture.serial = 1000 + i;
+            texture.pool_offset = i * 64_KiB;
+            context.CreateTexture(texture);
+            retained.push_back(texture.serial);
+        }
+        VC::SamplerDesc sampler{};
+        sampler.serial = 20;
+        sampler.wrap_s = sampler.wrap_t = sampler.wrap_r = 7;
+        context.CreateSampler(sampler);
+        constexpr Inst LoadHandle{
+            {0x01067b82, (VC::FirstUniformBank + TABLE_SLOT) << 22, 0x00000800, Sched}};
+        std::vector<Inst> code{AddImm(4, 255, 0x3f000000), AddImm(5, 255, 0x3f000000),
+                               MovC0(2, 0x110), MovC0(3, 0x114)};
+        for (u32 t = 0; t < TABLES; ++t) {
+            code.push_back(MovCb(0, VC::FirstUniformBank, t * 4));
+            code.push_back(MulImm(1, 0, 8));
+            Inst load = LoadHandle;
+            load.w[1] |= OffsetOf(t) << 6;
+            code.push_back(load);
+            code.push_back({{0x04087361, 0x28000006, 0x008e01ff, Sched}});
+            code.push_back(Stg(2, 8));
+            code.push_back(AddImm(2, 2, 4));
+        }
+        code.push_back(MovCb(8, VC::FirstUniformBank + TABLE_SLOT, 0));
+        code.push_back(Stg(2, 8));
+        code.push_back(Exit);
+        VC::ProgramDesc program = MakeVertexProgram(VERTEX_PROGRAM, code);
+        program.code[0][2] |= 0x01;
+        context.CreateProgram(std::move(program));
+    }
+
+    static constexpr u32 OffsetOf(u32 table) {
+        return TABLE_OFFSET + table * ENTRIES * 8;
+    }
+    static constexpr u32 HandleOf(u32 id) {
+        return id | (1u << 20);
+    }
+    static void Uniform(std::vector<u64>& list, u32 slot, u64 offset, u64 size) {
+        const VC::BufferRange range{POOL_VA + offset, size};
+        Push(list, VC::Op::BindUniformBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = slot, .count = 1},
+             {reinterpret_cast<const u8*>(&range), sizeof(range)});
+    }
+    static void Begin(std::vector<u64>& list) {
+        Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 0});
+        Push(list, VC::Op::SetRasterizerDiscard, VC::EnablePayload{.enable = 1});
+        Push(list, VC::Op::BindProgram,
+             VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1});
+    }
+    void Draw(std::vector<u64>& list, u32 index, const std::array<u32, TABLES>& entries) {
+        std::memcpy(data + INDEX_OFFSET + index * 256, entries.data(), sizeof(entries));
+        Uniform(list, 0, INDEX_OFFSET + index * 256, 256);
+        const VC::BufferRange output{POOL_VA + OUTPUT_OFFSET + index * 256, 256};
+        Push(list, VC::Op::BindStorageBuffers,
+             VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&output), sizeof(output)});
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    }
+    void Submit(u64 seq, std::vector<u64> list, const std::vector<u64>& ids) {
+        std::vector<u64> serials = retained;
+        serials.insert(serials.end(), {VERTEX_PROGRAM, 20, 1, 2});
+        VC::Submission submission = MakeSubmission(seq, std::move(list), std::move(serials));
+        submission.texture_pool_snapshot =
+            VC::IdSnapshot{std::make_shared<const std::vector<u64>>(ids)};
+        submission.sampler_pool_snapshot =
+            VC::IdSnapshot{std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 20})};
+        context.Submit(std::move(submission));
+        REQUIRE(context.Wait(seq, 60s));
+    }
+
+    FakeMemory memory;
+    u8* data;
+    std::vector<u64> retained;
+    Vulkan::Nvn::Context context;
+};
+
+TEST_CASE("NVN draw: large texture tables follow every change of their handles",
+          "[nvn][texture-tables]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Rig = TextureTableRig;
+    constexpr u32 BUFFERS = 3;
+    constexpr u32 SUBMISSIONS = 12;
+    constexpr u32 DRAWS = 60;
+    Rig rig(*vulkan);
+    std::mt19937 random{0x7AB1E};
+    const auto below = [&](u32 limit) { return static_cast<u32>(random() % limit); };
+    std::vector<u64> ids(Rig::TEXTURES + 9, 0);
+    for (u32 i = 0; i < Rig::TEXTURES; ++i) {
+        ids[1 + i] = 1000 + i;
+    }
+    std::vector<u32> words(BUFFERS * Rig::TABLES * Rig::ENTRIES, 0);
+    const auto address = [](u32 word) {
+        const u32 table = word / Rig::ENTRIES;
+        return u64{table / Rig::TABLES} * Rig::TABLE_SIZE + Rig::OffsetOf(table % Rig::TABLES) +
+               word % Rig::ENTRIES * 8;
+    };
+    const auto pick = [&] {
+        return below(4) == 0 ? 0u : Rig::HandleOf(1 + below(static_cast<u32>(ids.size())));
+    };
+    const auto texture_of = [&](u32 word) -> u64 {
+        const u32 id = word & 0xFFFFF;
+        return id < ids.size() ? ids[id] : 0;
+    };
+    std::vector<u64> first;
+    for (u32 i = 0; i < Rig::TEXTURES; ++i) {
+        VC::ClearTexturePayload clear{};
+        clear.texture = {.serial = 1000 + i};
+        clear.region = {0, 0, 0, 16, 16, 1};
+        clear.layer_count = 1;
+        const std::array<float, 4> color{(1 + i) * 8 / 255.0f, 0.0f, 0.0f, 1.0f};
+        std::memcpy(clear.color, color.data(), sizeof(color));
+        Push(first, VC::Op::ClearTexture, clear, {}, 0xF);
+    }
+    PushEnd(first);
+    rig.Submit(1, std::move(first), ids);
+    u32 checked = 0;
+    for (u64 seq = 2; seq < 2 + SUBMISSIONS; ++seq) {
+        for (u32 change = below(3) == 0 ? 0 : 1 + below(200); change != 0; --change) {
+            const u32 word = below(static_cast<u32>(words.size()));
+            words[word] = pick();
+            std::memcpy(rig.data + address(word), &words[word], sizeof(u32));
+        }
+        for (u32 swap = below(3); swap != 0; --swap) {
+            std::swap(ids[1 + below(static_cast<u32>(ids.size()) - 1)],
+                      ids[1 + below(static_cast<u32>(ids.size()) - 1)]);
+        }
+        std::vector<u64> list;
+        Rig::Begin(list);
+        std::array<std::array<u32, Rig::TABLES>, DRAWS> expected{};
+        u32 buffer = 0;
+        const bool inline_updates = below(2) == 0;
+        for (u32 draw = 0; draw < DRAWS; ++draw) {
+            if (draw == 0 || below(5) == 0) {
+                buffer = below(BUFFERS);
+                Rig::Uniform(list, Rig::TABLE_SLOT, u64{buffer} * Rig::TABLE_SIZE, Rig::TABLE_SIZE);
+            }
+            if (inline_updates && below(6) == 0) {
+                const u32 word = below(static_cast<u32>(words.size()));
+                words[word] = pick();
+                Push(list, VC::Op::UpdateUniformBuffer,
+                     VC::UpdateUniformBufferPayload{POOL_VA + address(word), sizeof(u32)},
+                     {reinterpret_cast<const u8*>(&words[word]), sizeof(u32)});
+            }
+            std::array<u32, Rig::TABLES> entries{};
+            for (u32 t = 0; t < Rig::TABLES; ++t) {
+                const u32 begin = (buffer * Rig::TABLES + t) * Rig::ENTRIES;
+                const u32 from = below(Rig::ENTRIES);
+                for (u32 i = 0; i < Rig::ENTRIES; ++i) {
+                    const u32 entry = (from + i) % Rig::ENTRIES;
+                    if (const u64 serial = texture_of(words[begin + entry])) {
+                        entries[t] = entry;
+                        expected[draw][t] = static_cast<u32>(serial - 999) * 8;
+                        break;
+                    }
+                }
+            }
+            rig.Draw(list, draw, entries);
+        }
+        PushEnd(list);
+        rig.Submit(seq, std::move(list), ids);
+        for (u32 draw = 0; draw < DRAWS; ++draw) {
+            for (u32 t = 0; t < Rig::TABLES; ++t) {
+                if (expected[draw][t] == 0) {
+                    continue;
+                }
+                CAPTURE(seq, draw, t);
+                const u32 word = WordAt(rig.data, Rig::OUTPUT_OFFSET + draw * 256 + t * 4);
+                CHECK(std::lround(std::bit_cast<float>(word) * 255.0f) == expected[draw][t]);
+                ++checked;
+            }
+        }
+    }
+    CHECK(checked > SUBMISSIONS * DRAWS);
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+}
+
+TEST_CASE("NVN draw: replay cost of draws with large texture tables", "[.table-bench]") {
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Rig = TextureTableRig;
+    constexpr u32 DRAWS = 60;
+    constexpr u32 FRAMES = 400;
+    const u32 filled = GENERATE(0u, 30u);
+    Rig rig(*vulkan);
+    std::vector<u64> ids{0};
+    for (u32 i = 0; i < Rig::TEXTURES; ++i) {
+        ids.push_back(1000 + i);
+    }
+    for (u32 t = 0; t < Rig::TABLES; ++t) {
+        for (u32 i = 0; i < filled; ++i) {
+            const u32 handle = Rig::HandleOf(1 + (i + t) % Rig::TEXTURES);
+            std::memcpy(rig.data + Rig::OffsetOf(t) + i * 21 * 8, &handle, sizeof(handle));
+        }
+    }
+    std::vector<u64> list;
+    Rig::Begin(list);
+    Rig::Uniform(list, Rig::TABLE_SLOT, 0, Rig::TABLE_SIZE);
+    for (u32 draw = 0; draw < DRAWS; ++draw) {
+        rig.Draw(list, draw, {draw % 30 * 21, 0, 21});
+    }
+    PushEnd(list);
+    const auto cause = [](Common::FrameStats::Cause which) {
+        return Common::FrameStats::Detail::g_stall_ns[static_cast<size_t>(which)].load();
+    };
+    using Common::FrameStats::Cause;
+    std::vector<u64> total;
+    std::vector<u64> build;
+    for (u32 frame = 1; frame <= FRAMES; ++frame) {
+        const u64 draws = cause(Cause::ReplayDraw);
+        const u64 descriptors = cause(Cause::BuildDescriptors);
+        rig.Submit(frame, list, ids);
+        total.push_back(cause(Cause::ReplayDraw) - draws);
+        build.push_back(cause(Cause::BuildDescriptors) - descriptors);
+    }
+    CHECK(rig.context.Stats().ops_failed == 0);
+    std::ranges::sort(total);
+    std::ranges::sort(build);
+    WARN(filled * Rig::TABLES << " handles; replay us per draw: median "
+                              << total[FRAMES / 2] / 1000.0 / DRAWS << ", building descriptors "
+                              << build[FRAMES / 2] / 1000.0 / DRAWS << "; fastest "
+                              << total[0] / 1000.0 / DRAWS << ", " << build[0] / 1000.0 / DRAWS);
+}
+
 namespace Vulkan::Nvn {
 
 struct DrawContextTest {

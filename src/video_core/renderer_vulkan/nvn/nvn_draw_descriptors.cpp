@@ -1049,6 +1049,36 @@ ImageSetStamp DrawContext::CurrentImageSetStamp() const {
             resources.samplers_epoch};
 }
 
+std::optional<std::span<const u32>> DrawContext::FilledTableEntries(
+    const VC::DescriptorBinding& binding) {
+    const u32 stage = static_cast<u32>(binding.stage);
+    const VC::HandleRef& ref = binding.texture;
+    if (ref.source != VC::HandleSource::UniformBuffer || !ref.per_element ||
+        ref.element_stride < sizeof(u32) || VC::IsUniformHandlePair(binding)) {
+        return std::nullopt;
+    }
+    const u8* const block = UniformBlockBytes(stage, ref.slot);
+    if (block == nullptr) {
+        return std::nullopt;
+    }
+    const BufferBinding& buffer = stages[stage].uniform[ref.slot];
+    const u64 begin = u64{ref.byte_offset} + sizeof(u32);
+    const u32 count =
+        begin > buffer.size
+            ? 0
+            : static_cast<u32>((std::min)(u64{binding.count},
+                                          (buffer.size - begin) / ref.element_stride + 1));
+    const HandleTableMemo::Key key{buffer.address + ref.byte_offset, count, ref.element_stride,
+                                   texture_pool_base};
+    const size_t bytes = count != 0 ? size_t{count - 1} * ref.element_stride + sizeof(u32) : 0;
+    return handle_tables.Filled(
+        key, CurrentImageSetStamp(), {block + ref.byte_offset, bytes}, [&](u32 word) {
+            const auto handle = static_cast<u32>(VC::RebaseHandleWord(
+                word, VC::HandleWordKind::Texture, texture_pool_base, sampler_pool_base));
+            return !TextureOfId(VC::TextureIdOf(handle));
+        });
+}
+
 bool DrawContext::ReadImageSet(const VC::DescriptorLayout& layout) {
     image_words.clear();
     UniformBlock block;
@@ -1783,7 +1813,25 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             const bool is_table = !is_image && count > 1 && !Debug::Tracing();
             bool binding_scaled = false;
             u32 empty_entries = 0;
+            const std::optional<std::span<const u32>> filled =
+                is_table && !images_read ? FilledTableEntries(binding) : std::nullopt;
+            size_t next_filled = 0;
             for (u32 i = 0; i < count; ++i) {
+                if (filled) {
+                    const u32 next =
+                        next_filled < filled->size() ? (*filled)[next_filled++] : count;
+                    if (next != i) {
+                        empty_entries += next - i;
+                        scratch_images.insert(
+                            scratch_images.end(), next - i,
+                            {fallback_sampler, resources.DummyView(DummyViewType(binding.type)),
+                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+                        i = next;
+                        if (i == count) {
+                            break;
+                        }
+                    }
+                }
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
                 const bool word_pair = IsUniformHandlePair(texture_ref, sampler_ref);

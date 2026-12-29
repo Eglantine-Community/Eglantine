@@ -3224,6 +3224,14 @@ Sets with storage images, feedback copies, stand-ins for missing textures, resca
 yet are resolved in full every time. Counters: `texture sets: draws served from a remembered set / that looked their
 textures up`.
 
+## Texture tables in uniform memory (`HandleTableMemo`, test `[texture-tables]`)
+
+A shader that picks a texture by a computed index into a uniform buffer gets a table of up to 1,024 handles, of which most
+are usually empty: Welcome Tour binds two or three such tables in about 60 draws per frame. `FilledTableEntries` keeps
+the bytes of the last 16 tables and the entries that name a texture. When the bytes, the submission and
+`texture_change_epoch` are unchanged, `BuildDescriptors` writes the empty stretches in one go and resolves only the
+other entries. A table with an inline update waiting is read entry by entry as before.
+
 ## Feedback copies per target epoch (`PruneFreshFeedback`)
 
 City measurement (DK Ingot Isle, main 6c5f2bfec8, whole run): 14.2 M draws, 1.25 M passes, of which 972 k

@@ -1286,6 +1286,9 @@ private:
     std::vector<VkDescriptorImageInfo> scratch_images;
     std::vector<ImageSetWord> image_words;
     ImageSetMemo image_sets;
+    HandleTableMemo handle_tables;
+    [[nodiscard]] std::optional<std::span<const u32>> FilledTableEntries(
+        const VC::DescriptorBinding& binding);
     [[nodiscard]] ImageSetStamp CurrentImageSetStamp() const;
     [[nodiscard]] bool ReadImageSet(const VC::DescriptorLayout& layout);
     std::vector<VkBufferView> scratch_views;
