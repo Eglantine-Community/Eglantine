@@ -22,7 +22,7 @@ cmake --preset release
 cmake --build build --parallel
 ```
 
-The presets use Clang; on Windows use `cmake --preset windows-clang-cl` after loading the Visual C++ environment. Use `cmake --preset release-tests` to configure the test target when needed; tests are off by default so the normal build graph stays smaller. For the optional [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend), add `-DENABLE_SCARLETNX=ON` to the configure command for a native build. Windows and Linux daily packages enable it by default. An explicit `-DENABLE_SCARLETNX=OFF` overrides this default.
+The presets use Clang. On Windows use `cmake --preset windows-clang-cl` after loading the Visual C++ environment. Use `cmake --preset release-tests` to configure the test target when needed. Tests are off by default. Emulator builds include the [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend).
 
 The supported targets are Linux on x86-64 and ARM64, Android on ARM64, Windows on x86-64 with clang-cl, macOS on Apple Silicon, and FreeBSD on x86-64. Clang is the only supported compiler family: `clang`/`clang++` on Unix, AppleClang on macOS, and clang-cl on Windows against the MSVC ABI. Put Clang, Clang++ and GNU `patch` (or `gpatch`) on PATH. Windows builds use Ninja in a Visual Studio developer shell with the C++ Clang tools component; Visual Studio supplies the MSVC headers, libraries and linker, and Clang builds the pinned recompiler for the same ABI. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
 
