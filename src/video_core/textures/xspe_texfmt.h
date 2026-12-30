@@ -20,7 +20,7 @@ u8 xspe_bc5_snorm_block(u32 w0, u32 w1, u32 w2, u32 w3);
 u8 xspe_bc6h_block(u32 w0, u32 w1, u32 w2, u32 w3, u32 is_signed);
 u8 xspe_bc7_block(u32 w0, u32 w1, u32 w2, u32 w3);
 
-extern thread_local u32 xspe_tx_out[144];
-extern thread_local u64 xspe_tx_wide[16];
+extern thread_local constinit u32 xspe_tx_out[144];
+extern thread_local constinit u64 xspe_tx_wide[16];
 
 }
