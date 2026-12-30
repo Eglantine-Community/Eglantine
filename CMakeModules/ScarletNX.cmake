@@ -60,6 +60,9 @@ set(snx_patches
     sail-prune-dlopen.patch
     sail-loader-auto.patch
     sail-fastmem-regs.patch)
+if (LINUX AND NOT ANDROID)
+    list(APPEND snx_patches native-targets.patch)
+endif()
 if (ARCHITECTURE_arm64)
     list(APPEND snx_patches sail-arm64.patch)
 endif()

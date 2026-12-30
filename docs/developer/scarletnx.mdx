@@ -211,6 +211,12 @@ ARM64. It downloads the pinned ScarletNX archive, applies the patches listed in
 `externals/scarletnx/`, and builds `ScarletNX::recompiler` with two parallel
 jobs. The recompiler's build needs Clang and GNU `patch`/`gpatch`.
 
+On native Linux x86-64 and ARM64, `native-targets.patch` uses the pinned
+recompiler's existing unavailable-host stubs for RISC-V, PowerPC, MIPS,
+LoongArch and s390x. Eglantine requests `SNX_RECOMPILER_FLAG_NATIVE`, so
+those code generators cannot be selected on these hosts. The x86-64 and
+ARM64 implementations and the Dynarmic fallback remain in the build.
+
 With the single-configuration Ninja generator, emulator sources can compile
 as soon as ScarletNX configuration writes its public header. The final link
 depends on the archive declared in `BUILD_BYPRODUCTS`. Other generators wait
