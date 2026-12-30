@@ -11090,7 +11090,7 @@
         "src/yuzu/configuration/nvidia_dlss_panel.h"
       ],
       "owners": [],
-      "source_hash": "d4ce43ce8c181588b9ee0ab37ed3b3f995648c76fde8bfb92daf08447be0e82b"
+      "source_hash": "ef6487a375e7e37d6078cbd0dc1c54c8ad6125f87b9588468fcbc736559b6c5d"
     },
     "src/yuzu/configuration/nvidia_dlss_panel.h": {
       "summary": "nvidia dlss panel desktop frontend declarations. Types: NvidiaDlssPanel.",
@@ -11099,7 +11099,7 @@
         "src/yuzu/configuration/nvidia_dlss_panel.cpp"
       ],
       "owners": [],
-      "source_hash": "9059d93dd38c29a2289490173d34e6ae736503401b0951848eb7dbe1724a2464"
+      "source_hash": "9fe5aa726588c1d2b6348968dd195ab3bd2e30c9b1f3b8a11526c7ce799431e3"
     },
     "src/yuzu/configuration/profile_sidebar.h": {
       "summary": "profile sidebar desktop frontend declarations. Types: ProfileSidebarSource.",

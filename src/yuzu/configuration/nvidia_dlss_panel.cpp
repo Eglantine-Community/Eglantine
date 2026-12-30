@@ -20,7 +20,9 @@
 #include <vector>
 
 #include <QApplication>
+#include <QColor>
 #include <QDesktopServices>
+#include <QEvent>
 #include <QStringList>
 #include <QUrl>
 #include <fmt/format.h>
@@ -31,6 +33,7 @@
 #include "common/logging.h"
 #include "video_core/vulkan_common/streamline.h"
 #include "yuzu/configuration/nvidia_dlss_panel.h"
+#include "yuzu/configuration/settings_theme.h"
 #include "yuzu/util/qml_message_box.h"
 #include "yuzu/util/qml_progress_dialog.h"
 
@@ -297,7 +300,18 @@ QString PathText(const std::filesystem::path& path) {
 }
 
 NvidiaDlssPanel::NvidiaDlssPanel(QWidget* parent) : QObject(parent), owner_(parent) {
+    if (owner_ != nullptr) {
+        owner_->installEventFilter(this);
+    }
     Refresh();
+}
+
+bool NvidiaDlssPanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == owner_ && (event->type() == QEvent::PaletteChange ||
+                              event->type() == QEvent::ApplicationPaletteChange)) {
+        Refresh();
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void NvidiaDlssPanel::openFolder() {
@@ -337,8 +351,16 @@ void NvidiaDlssPanel::Refresh() {
     }
     const bool ready = has_loader && has_model;
     status_ = status;
-    icon_text_ = ready ? QStringLiteral("<span style=\"color:#2ea043\">&#10004;</span>")
-                       : QStringLiteral("<span style=\"color:#d29922\">&#9888;</span>");
+    SettingsTheme theme;
+    if (owner_ != nullptr) {
+        theme.Update(owner_->palette());
+    }
+    const QColor icon_color = ready ? theme.success() : theme.warning();
+    icon_text_ = ready
+                     ? QStringLiteral("<span style=\"color:%1\">&#10004;</span>")
+                           .arg(icon_color.name())
+                     : QStringLiteral("<span style=\"color:%1\">&#9888;</span>")
+                           .arg(icon_color.name());
     download_text_ = button;
     download_visible_ = !ready;
     folder_tooltip_ = Tr("Folder: %1").arg(PathText(files.folder));
