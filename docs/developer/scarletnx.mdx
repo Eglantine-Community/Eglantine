@@ -25,11 +25,13 @@ checked in; CMake downloads and patches it while configuring. Read
 | `src/core/arm/scarletnx/arm_scarletnx_32.cpp` and `src/core/arm/scarletnx/arm_scarletnx_32.h` | A32 execution, the per-core block cache and coprocessor hooks. |
 | `src/core/arm/scarletnx/scarletnx_dispatch_cache.h` | Per-core 256-entry dispatch cache, optional NVN cache and the process-wide shared dispatch table. |
 | `src/core/arm/scarletnx/scarletnx_aot_profile.h` | Profile file reader/writer and the profile-guided entry batch used on cache misses. |
+| `src/core/arm/scarletnx/scarletnx_module_metadata.h` | Extracts Switch `MOD0` executable metadata (`.dynamic` `STT_FUNC` symbols, init/fini arrays, relative and jump-slot code pointers, and `.eh_frame_hdr`/`.eh_frame` FDE ranges) for full-module AOT discovery. |
 | `src/core/arm/scarletnx/scarletnx_jit_budget.h` | JIT instruction budget parsing and bounds (default 2048, maximum 8192). |
 | `src/core/arm/scarletnx/scarletnx_fault.h` | Fault access classification and fault action selection. |
 | `src/core/arm/scarletnx/scarletnx_x64_store.h` and `src/core/arm/scarletnx/scarletnx_win64_store.h` | x86-64 protected-store decoding and Windows recovery of protected single-page stores. |
 | `src/core/arm/scarletnx/scarletnx_stack.h` and `src/core/arm/scarletnx/scarletnx_api.h` | Guest stack allocation and the recompiler helper ABI. |
-| `src/core/hle/kernel/k_process.cpp` | Selects ScarletNX for a process, creates the four `ArmInterface` instances and runs module-load AOT through `PrepareCode`. |
+| `src/core/hle/kernel/k_process.cpp` | Selects ScarletNX for a process, creates the four `ArmInterface` instances and runs module-load AOT through `PrepareCode` with full module images (`.text`, `.rodata`, `.data`). |
+| `src/core/hle/service/ro.cpp` | Feeds dynamically loaded NRO images into `PrepareCode` when ScarletNX AOT is enabled. |
 | `src/tests/core/scarletnx.cpp` | AOT, profile batching, fastmem/fault classification, dispatch sharing, JIT budget, loader and Win64 store tests. |
 
 ## Selection and requirements
@@ -65,14 +67,16 @@ per-process pool. A 128 KiB code window has its own compile lock, so a second
 core that misses inside the window being compiled waits in the
 `compile_lock_wait` stage of `Resolve`, then rechecks whether the first compile
 already published the entry. Cores missing in different windows compile in
-parallel. `PrepareCode` (module-load AOT) uses the same window locks and
-recompiler pool, and is still serialized by the module compile mutex.
+parallel. `PrepareCode` (module-load AOT) borrows a recompiler from the same
+pool, temporarily raises its internal job count to all host CPUs (`jobs = 0`)
+while compiling a full module image, and is serialized by the module compile
+mutex.
 
-The recompiler is configured with two internal jobs, and the instruction budget
-is 2048 by default with an 8192 maximum. The budget affects discovery within an
-already captured code snapshot. Raising it, or compiling while modules load,
-trades boot time and memory for fewer later misses; the first boot may stay
-slower than later boots.
+For demand compilation, each recompiler is configured with two internal jobs,
+and the instruction budget is 2048 by default with an 8192 maximum. The budget
+affects discovery within an already captured code snapshot. Raising it, or
+compiling while modules load, trades boot time and memory for fewer later
+misses; the first boot may stay slower than later boots.
 
 ### 2. Cold starts still rebuild most code
 
@@ -82,12 +86,17 @@ addresses, so guest ASLR makes many entries miss after a fresh boot; writing
 them would add about 0.8 GiB of dead modules per boot according to the branch's
 startup measurements.
 
-AOT is off by default. When it is enabled, `KProcess::LoadModule` calls
-`PrepareCode` for the code segment on the loading thread, and `PrepareCode`
-compiles only ranges for which it has profile hints or the module entry point.
-Profile-guided demand compilation adds at most 16 hints from the same 4 KiB
-profile page per resolve. Code that was not observed or reachable from those
-hints still compiles on first use.
+AOT is off by default. When it is enabled, `KProcess::LoadModule` (for NSO/NRO/KIP
+modules) and `Service::RO` (for dynamically loaded NROs) pass the full module image
+(`.text`, `.rodata`, and `.data`) to `PrepareCode`. `PrepareCode` extracts `MOD0`
+executable metadata (`DT_SYMTAB` `STT_FUNC` symbols, `DT_INIT`/`DT_FINI` and init/fini
+arrays, `DT_RELA`/`DT_REL`/`DT_JMPREL`/`DT_RELR` code pointers, and `.eh_frame_hdr`
+FDE ranges), combines it with any saved `ScarletNxAotProfile` hints across `.text`, and
+compiles the whole module via `snx_recompile_images` using all host CPU workers, storing
+the result in `m_aot_modules`. Passing the full image also lets ScarletNX's discovery
+read switch jump tables in `.rodata` and explore cross-window calls across the entire
+module. Profile-guided demand compilation adds at most 16 hints from the same 4 KiB
+profile page per resolve for any code not discovered ahead of time.
 
 The paired cold-cache Ocarina title boot recorded during the startup work was
 38.45 s with ScarletNX and 41.15 s with Dynarmic. This is a historical
@@ -119,12 +128,12 @@ the epoch) and signal every emulated core. `InvalidateCacheRange` refreshes the
 matching module code snapshots from guest memory, invalidates only functions
 overlapping the requested range, clears shared dispatch slots for the retired
 function spans and republishes the remaining entries in affected windows. Other
-functions in the same 128 KiB window stay compiled. A module whose functions
-are all retired is removed from the window and moved to `m_retired_modules`;
-native code stays loaded until the process is destroyed because running threads
-may still be inside it. `ClearInstructionCache` still invalidates all modules
-and windows at once. Long sessions with frequent code revocation can still
-retain retired module code until exit.
+functions in the same 128 KiB window or whole-module AOT image stay compiled. A module
+whose functions are all retired is removed from `m_aot_modules` or `m_windows` and moved
+to `m_retired_modules`; native code stays loaded until the process is destroyed because
+running threads may still be inside it. `ClearInstructionCache` still invalidates all
+modules (both `m_aot_modules` and `m_windows`) at once. Long sessions with frequent code
+revocation can still retain retired module code until exit.
 
 ### 5. Dispatch misses and small caches
 

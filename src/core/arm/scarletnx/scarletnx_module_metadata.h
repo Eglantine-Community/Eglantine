@@ -27,7 +27,7 @@ struct ScarletNxModuleMetadata {
     bool has_mod0{};
 };
 
-namespace detail {
+namespace scarletnx_metadata_detail {
 
 constexpr u32 ScarletNxMod0Magic = 0x30444F4D;
 constexpr u64 ScarletNxMod0Size = 0x18;
@@ -247,7 +247,8 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
                                                               std::size_t text_size) {
     namespace Elf = Common::ELF;
     ScarletNxModuleMetadata result;
-    if (image.size() < 8 || text_size == 0 || !detail::InsideImage(text_off, text_size, image.size())) {
+    if (image.size() < 8 || text_size == 0 ||
+        !scarletnx_metadata_detail::InsideImage(text_off, text_size, image.size())) {
         return result;
     }
 
@@ -256,21 +257,23 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
     };
 
     u32 mod0_off{};
-    if (!detail::ReadImageAt(image, 4, mod0_off) ||
-        !detail::InsideImage(mod0_off, detail::ScarletNxMod0Size, image.size())) {
+    if (!scarletnx_metadata_detail::ReadImageAt(image, 4, mod0_off) ||
+        !scarletnx_metadata_detail::InsideImage(mod0_off, scarletnx_metadata_detail::ScarletNxMod0Size,
+                                                image.size())) {
         return result;
     }
     u32 magic{};
-    if (!detail::ReadImageAt(image, mod0_off, magic) || magic != detail::ScarletNxMod0Magic) {
+    if (!scarletnx_metadata_detail::ReadImageAt(image, mod0_off, magic) ||
+        magic != scarletnx_metadata_detail::ScarletNxMod0Magic) {
         return result;
     }
 
     u64 dynamic_off{};
     u64 ehf_start{};
     u64 ehf_end{};
-    if (!detail::ReadMod0Field(image, mod0_off, 4, dynamic_off) ||
-        !detail::ReadMod0Field(image, mod0_off, 16, ehf_start) ||
-        !detail::ReadMod0Field(image, mod0_off, 20, ehf_end)) {
+    if (!scarletnx_metadata_detail::ReadMod0Field(image, mod0_off, 4, dynamic_off) ||
+        !scarletnx_metadata_detail::ReadMod0Field(image, mod0_off, 16, ehf_start) ||
+        !scarletnx_metadata_detail::ReadMod0Field(image, mod0_off, 20, ehf_end)) {
         return result;
     }
     result.has_mod0 = true;
@@ -282,7 +285,8 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
     bool have_gnu_hash = false;
 
     if (dynamic_off < image.size()) {
-        for (u64 at = dynamic_off; detail::InsideImage(at, sizeof(Elf::Elf64_Dyn), image.size());
+        for (u64 at = dynamic_off;
+             scarletnx_metadata_detail::InsideImage(at, sizeof(Elf::Elf64_Dyn), image.size());
              at += sizeof(Elf::Elf64_Dyn)) {
             Elf::Elf64_Dyn dyn{};
             std::memcpy(&dyn, image.data() + at, sizeof(dyn));
@@ -293,7 +297,7 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
             if (tag < DtCount && !dt_have[tag]) {
                 dt_have[tag] = true;
                 dt_val[tag] = dyn.d_un.d_val;
-            } else if (tag == detail::ScarletNxElfDtGnuHash && !have_gnu_hash) {
+            } else if (tag == scarletnx_metadata_detail::ScarletNxElfDtGnuHash && !have_gnu_hash) {
                 have_gnu_hash = true;
                 gnu_hash = dyn.d_un.d_val;
             }
@@ -305,26 +309,29 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
     if (valid_elf64 && dt_have[Elf::ElfDtSymtab]) {
         u64 sym_count = 0;
         bool have_count = false;
-        if (dt_have[Elf::ElfDtHash] && detail::InsideImage(dt_val[Elf::ElfDtHash], 8, image.size())) {
+        if (dt_have[Elf::ElfDtHash] &&
+            scarletnx_metadata_detail::InsideImage(dt_val[Elf::ElfDtHash], 8, image.size())) {
             u32 nchain{};
-            detail::ReadImageAt(image, dt_val[Elf::ElfDtHash] + 4, nchain);
+            scarletnx_metadata_detail::ReadImageAt(image, dt_val[Elf::ElfDtHash] + 4, nchain);
             sym_count = nchain;
             have_count = true;
-        } else if (have_gnu_hash && detail::InsideImage(gnu_hash, 16, image.size())) {
+        } else if (have_gnu_hash &&
+                   scarletnx_metadata_detail::InsideImage(gnu_hash, 16, image.size())) {
             u32 nbuckets{};
             u32 symoffset{};
             u32 bloom_size{};
-            detail::ReadImageAt(image, gnu_hash, nbuckets);
-            detail::ReadImageAt(image, gnu_hash + 4, symoffset);
-            detail::ReadImageAt(image, gnu_hash + 8, bloom_size);
+            scarletnx_metadata_detail::ReadImageAt(image, gnu_hash, nbuckets);
+            scarletnx_metadata_detail::ReadImageAt(image, gnu_hash + 4, symoffset);
+            scarletnx_metadata_detail::ReadImageAt(image, gnu_hash + 8, bloom_size);
             const u64 bloom_bytes = u64{16} + u64{bloom_size} * 8;
-            if (detail::InsideImage(gnu_hash, bloom_bytes, image.size()) &&
-                detail::InsideImage(gnu_hash + bloom_bytes, u64{nbuckets} * 4, image.size())) {
+            if (scarletnx_metadata_detail::InsideImage(gnu_hash, bloom_bytes, image.size()) &&
+                scarletnx_metadata_detail::InsideImage(gnu_hash + bloom_bytes, u64{nbuckets} * 4,
+                                                       image.size())) {
                 const u64 buckets_off = gnu_hash + bloom_bytes;
                 u32 last = 0;
                 for (u32 i = 0; i < nbuckets; ++i) {
                     u32 bucket{};
-                    detail::ReadImageAt(image, buckets_off + u64{i} * 4, bucket);
+                    scarletnx_metadata_detail::ReadImageAt(image, buckets_off + u64{i} * 4, bucket);
                     if (bucket > last) {
                         last = bucket;
                     }
@@ -337,11 +344,11 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
                     u64 idx = last;
                     for (;; ++idx) {
                         const u64 link = chains_off + (idx - symoffset) * 4;
-                        if (!detail::InsideImage(link, 4, image.size())) {
+                        if (!scarletnx_metadata_detail::InsideImage(link, 4, image.size())) {
                             break;
                         }
                         u32 chain_val{};
-                        detail::ReadImageAt(image, link, chain_val);
+                        scarletnx_metadata_detail::ReadImageAt(image, link, chain_val);
                         if ((chain_val & 1u) != 0) {
                             sym_count = idx + 1;
                             have_count = true;
@@ -387,7 +394,8 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
             }
             const u64 arr = dt_val[addr_tag];
             const u64 sz = dt_val[size_tag];
-            if ((sz % sizeof(u64)) != 0 || !detail::InsideImage(arr, sz, image.size())) {
+            if ((sz % sizeof(u64)) != 0 ||
+                !scarletnx_metadata_detail::InsideImage(arr, sz, image.size())) {
                 return;
             }
             for (u64 off = 0; off < sz; off += sizeof(u64)) {
@@ -403,7 +411,8 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
 
         const auto record_relptr_at = [&](u64 target) {
             u64 value{};
-            if (detail::ReadImageAt(image, target, value) && is_code_offset(value)) {
+            if (scarletnx_metadata_detail::ReadImageAt(image, target, value) &&
+                is_code_offset(value)) {
                 result.relptrs.push_back(value);
             }
         };
@@ -413,7 +422,7 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
                 dt_have[Elf::ElfDtRelaent] ? dt_val[Elf::ElfDtRelaent] : sizeof(Elf::Elf64_Rela);
             const u64 sz = dt_val[Elf::ElfDtRelasz];
             if (ent == sizeof(Elf::Elf64_Rela) && (sz % ent) == 0 &&
-                detail::InsideImage(dt_val[Elf::ElfDtRela], sz, image.size())) {
+                scarletnx_metadata_detail::InsideImage(dt_val[Elf::ElfDtRela], sz, image.size())) {
                 for (u64 at = dt_val[Elf::ElfDtRela]; at < dt_val[Elf::ElfDtRela] + sz; at += ent) {
                     Elf::Elf64_Rela rela{};
                     std::memcpy(&rela, image.data() + at, sizeof(rela));
@@ -428,13 +437,13 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
         }
 
         if (dt_have[Elf::ElfDtRel] && dt_have[Elf::ElfDtRelsz]) {
-            const u64 ent =
-                dt_have[Elf::ElfDtRelent] ? dt_val[Elf::ElfDtRelent] : sizeof(detail::Elf64Rel);
+            const u64 ent = dt_have[Elf::ElfDtRelent] ? dt_val[Elf::ElfDtRelent]
+                                                      : sizeof(scarletnx_metadata_detail::Elf64Rel);
             const u64 sz = dt_val[Elf::ElfDtRelsz];
-            if (ent == sizeof(detail::Elf64Rel) && (sz % ent) == 0 &&
-                detail::InsideImage(dt_val[Elf::ElfDtRel], sz, image.size())) {
+            if (ent == sizeof(scarletnx_metadata_detail::Elf64Rel) && (sz % ent) == 0 &&
+                scarletnx_metadata_detail::InsideImage(dt_val[Elf::ElfDtRel], sz, image.size())) {
                 for (u64 at = dt_val[Elf::ElfDtRel]; at < dt_val[Elf::ElfDtRel] + sz; at += ent) {
-                    detail::Elf64Rel rel{};
+                    scarletnx_metadata_detail::Elf64Rel rel{};
                     std::memcpy(&rel, image.data() + at, sizeof(rel));
                     if (Elf::Elf64RelType(rel.r_info) == Elf::ElfAArch64Relative) {
                         record_relptr_at(rel.r_offset);
@@ -446,12 +455,14 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
         if (dt_have[Elf::ElfDtJmpRel] && dt_have[Elf::ElfDtPltRelSz]) {
             const bool is_rel =
                 dt_have[Elf::ElfDtPltRel] && dt_val[Elf::ElfDtPltRel] == Elf::ElfDtRel;
-            const u64 ent = is_rel ? sizeof(detail::Elf64Rel) : sizeof(Elf::Elf64_Rela);
+            const u64 ent =
+                is_rel ? sizeof(scarletnx_metadata_detail::Elf64Rel) : sizeof(Elf::Elf64_Rela);
             const u64 sz = dt_val[Elf::ElfDtPltRelSz];
-            if ((sz % ent) == 0 && detail::InsideImage(dt_val[Elf::ElfDtJmpRel], sz, image.size())) {
+            if ((sz % ent) == 0 &&
+                scarletnx_metadata_detail::InsideImage(dt_val[Elf::ElfDtJmpRel], sz, image.size())) {
                 for (u64 at = dt_val[Elf::ElfDtJmpRel]; at < dt_val[Elf::ElfDtJmpRel] + sz;
                      at += ent) {
-                    detail::Elf64Rel rel{};
+                    scarletnx_metadata_detail::Elf64Rel rel{};
                     std::memcpy(&rel, image.data() + at, sizeof(rel));
                     if (Elf::Elf64RelType(rel.r_info) == Elf::ElfAArch64JumpSlot) {
                         record_relptr_at(rel.r_offset);
@@ -464,7 +475,7 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
             const u64 ent = dt_have[Elf::ElfDtRelrent] ? dt_val[Elf::ElfDtRelrent] : sizeof(u64);
             const u64 sz = dt_val[Elf::ElfDtRelrsz];
             if (ent == sizeof(u64) && (sz % sizeof(u64)) == 0 &&
-                detail::InsideImage(dt_val[Elf::ElfDtRelr], sz, image.size())) {
+                scarletnx_metadata_detail::InsideImage(dt_val[Elf::ElfDtRelr], sz, image.size())) {
                 u64 where = 0;
                 for (u64 at = dt_val[Elf::ElfDtRelr]; at < dt_val[Elf::ElfDtRelr] + sz;
                      at += sizeof(u64)) {
@@ -492,27 +503,30 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
         u64 at = ehf_start + 4;
         u64 eh_frame_ptr{};
         u64 fde_count{};
-        if (detail::DecodeDwEhPe(image, ehf_end, at, image[ehf_start + 1], ehf_start, eh_frame_ptr) &&
-            detail::DecodeDwEhPe(image, ehf_end, at, image[ehf_start + 2], ehf_start, fde_count)) {
+        if (scarletnx_metadata_detail::DecodeDwEhPe(image, ehf_end, at, image[ehf_start + 1],
+                                                    ehf_start, eh_frame_ptr) &&
+            scarletnx_metadata_detail::DecodeDwEhPe(image, ehf_end, at, image[ehf_start + 2],
+                                                    ehf_start, fde_count)) {
             bool have_cached_cie = false;
             u64 cached_cie_off = 0;
             u8 cached_cie_enc = 0;
             for (u64 i = 0; i < fde_count; ++i) {
-                if (!detail::InsideImage(at + i * 8, 8, ehf_end)) {
+                if (!scarletnx_metadata_detail::InsideImage(at + i * 8, 8, ehf_end)) {
                     break;
                 }
                 s32 fde_rel{};
-                detail::ReadImageAt(image, at + i * 8 + 4, fde_rel);
+                scarletnx_metadata_detail::ReadImageAt(image, at + i * 8 + 4, fde_rel);
                 const u64 fde_off = ehf_start + static_cast<u64>(static_cast<s64>(fde_rel));
                 u32 fde_len{};
                 u32 cie_ptr{};
-                if (!detail::InsideImage(fde_off, 8, image.size()) ||
-                    !detail::ReadImageAt(image, fde_off, fde_len) ||
-                    !detail::ReadImageAt(image, fde_off + 4, cie_ptr)) {
+                if (!scarletnx_metadata_detail::InsideImage(fde_off, 8, image.size()) ||
+                    !scarletnx_metadata_detail::ReadImageAt(image, fde_off, fde_len) ||
+                    !scarletnx_metadata_detail::ReadImageAt(image, fde_off + 4, cie_ptr)) {
                     break;
                 }
                 if (fde_len == 0 || fde_len == 0xffffffffu || cie_ptr == 0 || cie_ptr > fde_off + 4 ||
-                    !detail::InsideImage(fde_off, u64{4} + fde_len, image.size())) {
+                    !scarletnx_metadata_detail::InsideImage(fde_off, u64{4} + fde_len,
+                                                            image.size())) {
                     break;
                 }
                 const u64 cie_off = fde_off + 4 - cie_ptr;
@@ -520,7 +534,7 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
                 if (have_cached_cie && cached_cie_off == cie_off) {
                     fde_enc = cached_cie_enc;
                 } else {
-                    if (!detail::ReadCieFdeEncoding(image, cie_off, fde_enc)) {
+                    if (!scarletnx_metadata_detail::ReadCieFdeEncoding(image, cie_off, fde_enc)) {
                         break;
                     }
                     have_cached_cie = true;
@@ -531,9 +545,10 @@ inline ScarletNxModuleMetadata ExtractScarletNxModuleMetadata(std::span<const u8
                 u64 fde_at = fde_off + 8;
                 u64 fn_start{};
                 u64 fn_len{};
-                if (!detail::DecodeDwEhPe(image, fde_end, fde_at, fde_enc, 0, fn_start) ||
-                    !detail::DecodeDwEhPe(image, fde_end, fde_at, static_cast<u8>(fde_enc & 0x0fu), 0,
-                                          fn_len)) {
+                if (!scarletnx_metadata_detail::DecodeDwEhPe(image, fde_end, fde_at, fde_enc, 0,
+                                                             fn_start) ||
+                    !scarletnx_metadata_detail::DecodeDwEhPe(
+                        image, fde_end, fde_at, static_cast<u8>(fde_enc & 0x0fu), 0, fn_len)) {
                     break;
                 }
                 const bool valid_len =

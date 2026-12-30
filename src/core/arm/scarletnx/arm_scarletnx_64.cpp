@@ -68,8 +68,9 @@ std::string_view FaultAccess(const ScarletNxFault& fault) {
 
 }
 
-void ArmScarletNx64::PrepareCode(u64 address, std::size_t size) {
-    m_process->PrepareCode(address, size);
+void ArmScarletNx64::PrepareCode(u64 base, std::span<const u8> image, u64 text_off,
+                                 std::size_t text_size) {
+    m_process->PrepareCode(base, image, text_off, text_size);
 }
 
 const RtAPI* ArmScarletNx64::Runtime() {

@@ -1171,7 +1171,8 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
 
     if (Settings::values.scarletnx_aot.GetValue() && m_arm_interfaces[0]) {
         const auto& code = code_set.CodeSegment();
-        m_arm_interfaces[0]->PrepareCode(GetInteger(base_addr + code.addr), code.size);
+        m_arm_interfaces[0]->PrepareCode(GetInteger(base_addr), code_set.memory,
+                                         GetInteger(code.addr), code.size);
     }
 
 #ifdef HAS_NCE

@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later AND GPL-3.0-or-later
 
 #include "common/scope_exit.h"
+#include "common/settings.h"
+#include "core/arm/arm_interface.h"
 #include "core/crypto/sha_util.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/cmif_serialization.h"
@@ -11,6 +13,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/xspe/ro.h"
+#include "core/memory.h"
 
 #ifdef HAS_NCE
 #include "core/arm/nce/patcher.h"
@@ -436,6 +439,17 @@ public:
         context->SetNroInfoInUse(nro_info, true);
         nro_info->code_size = rx_size + ro_size;
         nro_info->rw_size = rw_size;
+        if (Settings::values.scarletnx_aot.GetValue() && rx_size != 0) {
+            auto* process = context->GetProcess();
+            if (auto* arm = process ? process->GetArmInterface(0) : nullptr) {
+                const u64 image_bytes = rx_size + ro_size + rw_size;
+                std::vector<u8> nro_image(image_bytes);
+                if (process->GetMemory().ReadBlockUnsafe(nro_info->base_address, nro_image.data(),
+                                                         nro_image.size())) {
+                    arm->PrepareCode(nro_info->base_address, nro_image, 0, rx_size);
+                }
+            }
+        }
         *out_address = nro_info->base_address;
         R_SUCCEED();
     }

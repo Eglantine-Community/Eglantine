@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <signal.h>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -56,7 +57,7 @@ public:
 
     Function FindFunction(u64 pc, u64* generation = nullptr);
     void Resolve(u64 pc);
-    void PrepareCode(u64 address, std::size_t size);
+    void PrepareCode(u64 base, std::span<const u8> image, u64 text_off, std::size_t text_size);
     void (*FindBlock32(u32 pc, bool thumb))(SnxArmCPU*);
 
     const ScarletNxSharedDispatch* SharedDispatch() const;
@@ -114,6 +115,7 @@ private:
     const ScarletNxSharedDispatch* EnableSharedDispatch(u64 begin, u64 end);
     const ScarletNxSharedDispatch* EnableNvnDispatch();
     ScarletNxSharedDispatch m_shared_dispatch;
+    std::vector<Module> m_aot_modules;
     std::unordered_map<u64, std::vector<Module>> m_windows;
     std::unordered_map<u64, std::shared_ptr<std::mutex>> m_window_locks;
     std::vector<snx_recompiled*> m_retired_modules;

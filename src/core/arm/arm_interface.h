@@ -56,7 +56,8 @@ public:
 
     virtual void Initialize() {}
 
-    virtual void PrepareCode(u64 address, std::size_t size) {}
+    virtual void PrepareCode(u64 base, std::span<const u8> image, u64 text_off,
+                             std::size_t text_size) {}
 
     virtual HaltReason RunThread(Kernel::KThread* thread) = 0;
 

@@ -25,6 +25,7 @@
 #include "core/arm/scarletnx/scarletnx_api.h"
 #include "core/arm/scarletnx/scarletnx_aot_profile.h"
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
+#include "core/arm/scarletnx/scarletnx_module_metadata.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
 #include "core/arm/scarletnx/scarletnx_x64_store.h"
 #include "core/core.h"
@@ -728,6 +729,9 @@ ScarletNxProcess::~ScarletNxProcess() {
     if (m_profile) {
         m_profile->Report("shutdown");
     }
+    for (const auto& module : m_aot_modules) {
+        snx_recompiled_free(module.mod);
+    }
     for (const auto& [_, modules] : m_windows) {
         for (const auto& module : modules) {
             snx_recompiled_free(module.mod);
@@ -817,6 +821,13 @@ ScarletNxProcess::Function ScarletNxProcess::FindFunctionLocked(u64 pc) const {
             }
         }
     }
+    for (const auto& module : m_aot_modules) {
+        if (pc >= module.lo && pc < module.hi) {
+            if (const auto entry = snx_recompiled_function(module.mod, pc)) {
+                return {module.mod, entry, false};
+            }
+        }
+    }
     return {.failed = m_failed_entries.contains(pc)};
 }
 
@@ -855,6 +866,9 @@ const ScarletNxSharedDispatch* ScarletNxProcess::EnableSharedDispatch(u64 begin,
     if (!m_shared_dispatch.Initialized()) {
         if (!m_shared_dispatch.Initialize(begin, end)) {
             return nullptr;
+        }
+        for (const auto& module : m_aot_modules) {
+            m_shared_dispatch.PublishModule(module.mod);
         }
         for (const auto& [_, modules] : m_windows) {
             for (const auto& module : modules) {
@@ -899,61 +913,73 @@ std::shared_ptr<std::mutex> ScarletNxProcess::WindowCompileLock(u64 pc) {
     return lock;
 }
 
-void ScarletNxProcess::PrepareCode(u64 address, std::size_t size) {
-    if (!size || address > UINT64_MAX - size) {
+void ScarletNxProcess::PrepareCode(u64 base, std::span<const u8> image, u64 text_off,
+                                   std::size_t text_size) {
+    if (image.empty() || text_size == 0 || (base & 3) != 0 || (text_off & 3) != 0 ||
+        (text_size & 3) != 0 || text_off > image.size() || text_size > image.size() - text_off ||
+        base > UINT64_MAX - image.size()) {
         return;
     }
+    const u64 text_base = base + text_off;
+    const auto metadata = ExtractScarletNxModuleMetadata(image, text_off, text_size);
+
+    constexpr std::size_t ProfilePageSize = 4096;
+    std::vector<u64> hints;
+    hints.push_back(text_base);
+    if (m_aot_profile) {
+        for (std::size_t offset = 0; offset < text_size; offset += ProfilePageSize) {
+            const auto page_size = std::min(ProfilePageSize, text_size - offset);
+            const u64 hash = Common::CityHash64(
+                reinterpret_cast<const char*>(image.data() + text_off + offset), page_size);
+            auto page_hints = m_aot_profile->Hints(hash, text_base + offset, page_size);
+            hints.insert(hints.end(), page_hints.begin(), page_hints.end());
+        }
+    }
+    std::sort(hints.begin(), hints.end());
+    hints.erase(std::unique(hints.begin(), hints.end()), hints.end());
+
+    std::vector<snx_fde_range> fdes;
+    fdes.reserve(metadata.fdes.size());
+    for (const auto& fde : metadata.fdes) {
+        fdes.push_back({fde.start, fde.size});
+    }
+
+    snx_code_image desc{};
+    desc.base = base;
+    desc.image = image.data();
+    desc.image_size = image.size();
+    desc.text_off = text_off;
+    desc.text_size = text_size;
+    desc.functions = metadata.functions.data();
+    desc.function_count = metadata.functions.size();
+    desc.relptrs = metadata.relptrs.data();
+    desc.relptr_count = metadata.relptrs.size();
+    desc.fdes = fdes.data();
+    desc.fde_count = fdes.size();
+    desc.flags = SNX_CODE_IMAGE_NO_JIT;
+
     std::scoped_lock compile_lk{m_compile_mutex};
-    const u64 end = address + size;
-    for (u64 pc = address; pc < end;) {
-        const auto range = GetCodeRange(pc);
-        if (!range || range->thunk_slot || range->size == 0) {
-            break;
-        }
-        const auto window_lock = WindowCompileLock(pc);
-        std::unique_lock window_lk{*window_lock};
-        std::vector<u8> snapshot(range->size);
-        if (!m_process.GetMemory().ReadBlockUnsafe(range->addr, snapshot.data(), snapshot.size())) {
-            break;
-        }
-        const snx_code_range code{range->addr, snapshot.data(), snapshot.size()};
-        constexpr std::size_t ProfilePageSize = 4096;
-        std::vector<u64> hints;
-        if (m_aot_profile) {
-            for (std::size_t offset = 0; offset < snapshot.size(); offset += ProfilePageSize) {
-                const auto page_size = std::min(ProfilePageSize, snapshot.size() - offset);
-                const u64 hash = Common::CityHash64(
-                    reinterpret_cast<const char*>(snapshot.data() + offset), page_size);
-                auto page_hints = m_aot_profile->Hints(hash, range->addr + offset, page_size);
-                hints.insert(hints.end(), page_hints.begin(), page_hints.end());
-            }
-        }
-        if (hints.empty() && pc != address) {
-            pc = range->addr + range->size;
-            continue;
-        }
-        if (pc == address) {
-            hints.push_back(pc);
-        }
-        std::sort(hints.begin(), hints.end());
-        hints.erase(std::unique(hints.begin(), hints.end()), hints.end());
-        RecompilerLease recompiler{*this};
-        LOG_INFO(Core_ARM, "ScarletNX AOT compiling {:#x}-{:#x}: {} entry hints", range->addr,
-                 range->addr + range->size, hints.size());
-        auto* module = snx_recompile_ranges(recompiler.Get(), &code, 1, hints.data(), hints.size());
-        if (module) {
-            std::scoped_lock lk{m_mutex};
-            auto& mod = m_windows[CodeWindow(pc)].emplace_back(
-                Module{*range, 0, 0, module, snx_recompiled_functions(module), 0});
-            snx_recompiled_range(module, &mod.lo, &mod.hi);
-            m_shared_dispatch.PublishModule(module);
-            LOG_INFO(Core_ARM, "ScarletNX AOT compiled {:#x}-{:#x}: {} functions", range->addr,
-                     range->addr + range->size, snx_recompiled_functions(module));
-        } else {
-            LOG_WARNING(Core_ARM, "ScarletNX AOT failed at {:#x}: {}", pc,
-                        snx_recompiler_error(recompiler.Get()));
-        }
-        pc = range->addr + range->size;
+    RecompilerLease recompiler{*this};
+    snx_recompiler_set_jobs(recompiler.Get(), 0);
+    LOG_INFO(Core_ARM,
+             "ScarletNX AOT compiling {:#x}-{:#x} (image {:#x}): {} functions, {} relptrs, "
+             "{} FDEs, {} hints",
+             text_base, text_base + text_size, image.size(), metadata.functions.size(),
+             metadata.relptrs.size(), fdes.size(), hints.size());
+    auto* module = snx_recompile_images(recompiler.Get(), &desc, 1, hints.data(), hints.size());
+    snx_recompiler_set_jobs(recompiler.Get(), 2);
+    if (module) {
+        std::scoped_lock lk{m_mutex};
+        auto& mod = m_aot_modules.emplace_back(
+            Module{CodeRange{text_base, text_size}, 0, 0, module,
+                   snx_recompiled_functions(module), 0});
+        snx_recompiled_range(module, &mod.lo, &mod.hi);
+        m_shared_dispatch.PublishModule(module);
+        LOG_INFO(Core_ARM, "ScarletNX AOT compiled {:#x}-{:#x}: {} functions", text_base,
+                 text_base + text_size, snx_recompiled_functions(module));
+    } else {
+        LOG_WARNING(Core_ARM, "ScarletNX AOT failed for {:#x}-{:#x}: {}", text_base,
+                    text_base + text_size, snx_recompiler_error(recompiler.Get()));
     }
 }
 
@@ -1127,19 +1153,24 @@ void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
     {
         std::scoped_lock lk{m_mutex};
         m_code_generation.fetch_add(1, std::memory_order_acq_rel);
-        for (const auto& [_, modules] : m_windows) {
+        const auto collect_updates = [&](const std::vector<Module>& modules) {
             for (const auto& mod : modules) {
                 if (end <= mod.range.addr || addr >= mod.range.addr + mod.range.size) {
                     continue;
                 }
                 const u64 lo = std::max(addr, mod.range.addr) & ~u64{3};
                 const u64 hi_raw = std::min(end, mod.range.addr + mod.range.size);
-                const u64 hi = static_cast<u64>(std::min(u64{hi_raw + 3}, mod.range.addr + mod.range.size)) &
-                               ~u64{3};
+                const u64 hi =
+                    static_cast<u64>(std::min(u64{hi_raw + 3}, mod.range.addr + mod.range.size)) &
+                    ~u64{3};
                 if (lo < hi) {
                     updates.push_back({mod.mod, lo, hi - lo, mod.range.thunk_slot.has_value()});
                 }
             }
+        };
+        collect_updates(m_aot_modules);
+        for (const auto& [_, modules] : m_windows) {
+            collect_updates(modules);
         }
     }
     for (const auto& update : updates) {
@@ -1152,7 +1183,7 @@ void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
         }
     }
     std::scoped_lock lk{m_mutex};
-    for (auto& [window, modules] : m_windows) {
+    const auto invalidate_list = [&](std::vector<Module>& modules) {
         bool changed = false;
         for (auto it = modules.begin(); it != modules.end();) {
             Module& mod = *it;
@@ -1191,8 +1222,34 @@ void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
                 ++it;
             }
         }
-        if (changed) {
+        return changed;
+    };
+    const bool aot_changed = invalidate_list(m_aot_modules);
+    bool windows_changed = false;
+    for (auto& [window, modules] : m_windows) {
+        if (invalidate_list(modules)) {
+            windows_changed = true;
             for (const auto& mod : modules) {
+                m_shared_dispatch.PublishModule(mod.mod);
+            }
+        }
+    }
+    if (aot_changed) {
+        for (const auto& mod : m_aot_modules) {
+            if (end > mod.range.addr && addr < mod.range.addr + mod.range.size) {
+                m_shared_dispatch.PublishModule(mod.mod);
+            }
+        }
+        for (const auto& [window, modules] : m_windows) {
+            if (end > window && addr < window + CodeWindowSize) {
+                for (const auto& mod : modules) {
+                    m_shared_dispatch.PublishModule(mod.mod);
+                }
+            }
+        }
+    } else if (windows_changed) {
+        for (const auto& mod : m_aot_modules) {
+            if (end > mod.range.addr && addr < mod.range.addr + mod.range.size) {
                 m_shared_dispatch.PublishModule(mod.mod);
             }
         }
@@ -1208,6 +1265,12 @@ void ScarletNxProcess::ClearInstructionCache() {
     }
     std::scoped_lock lk{m_mutex};
     m_code_generation.fetch_add(1, std::memory_order_acq_rel);
+    for (const auto& mod : m_aot_modules) {
+        m_shared_dispatch.ClearRange(mod.lo, mod.hi);
+        snx_recompiled_invalidate(mod.mod, mod.lo, mod.hi - mod.lo, nullptr, nullptr);
+        m_retired_modules.push_back(mod.mod);
+    }
+    m_aot_modules.clear();
     for (const auto& [window, modules] : m_windows) {
         m_shared_dispatch.ClearWindow(window, window + CodeWindowSize);
         for (const auto& mod : modules) {

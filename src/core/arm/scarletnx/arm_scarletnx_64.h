@@ -27,7 +27,8 @@ public:
     HaltReason RunThread(Kernel::KThread* thread) override;
     HaltReason StepThread(Kernel::KThread* thread) override;
     void ResolveCodeCacheMiss() override;
-    void PrepareCode(u64 address, std::size_t size) override;
+    void PrepareCode(u64 base, std::span<const u8> image, u64 text_off,
+                     std::size_t text_size) override;
     void ReportMemoryFault() override;
 
     void GetContext(Kernel::Svc::ThreadContext& ctx) const override;
