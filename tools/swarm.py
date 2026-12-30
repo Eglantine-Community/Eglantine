@@ -22,35 +22,45 @@ REPO = f"repos/{TRACKER}"
 PROJECT = "Developer swarm"
 HEARTBEAT = 300
 STALE = 900
+REMINDER_LEAD = 60
 OVERLAP = 5
+STATES = ("working", "testing", "reviewing", "waiting", "blocked", "idle")
 PRIORITIES = ("P0", "P1", "P2", "P3")
 MESSAGES = ("REQUEST", "DISCOVERY", "EVIDENCE", "CONFLICT", "HANDOFF", "BLOCKED", "DONE", "NO REPLY")
 
-BOARD = """
-query($cursor:String) {
+PROJECTS = """
+query {
   viewer {login}
   repository(owner:"Eglantine-Community", name:"intern-dev-agent-tracker") {
     nameWithOwner isPrivate viewerPermission
-    projectsV2(first:20) {nodes {id title public closed readme shortDescription viewerCanUpdate
+    projectsV2(first:20) {nodes {id number title public closed readme shortDescription viewerCanUpdate
       owner {... on Organization {login}}
       fields(first:50) {nodes {... on ProjectV2SingleSelectField {id name options {id name}}}}
-      items(first:100, after:$cursor) {pageInfo {hasNextPage endCursor}
-        nodes {id isArchived updatedAt
-          status:fieldValueByName(name:"Status") {... on ProjectV2ItemFieldSingleSelectValue {name}}
-          priority:fieldValueByName(name:"Priority") {... on ProjectV2ItemFieldSingleSelectValue {name}}
-          content {
-            ... on DraftIssue {id title body creator {login} createdAt updatedAt}
-            ... on Issue {id number title state url parent {number repository {nameWithOwner}}
-              repository {nameWithOwner} assignees(first:10) {nodes {login}}
-              labels(first:30) {nodes {name}} issueDependenciesSummary {blockedBy}
-              closedByPullRequestsReferences(first:1, includeClosedPrs:false) {totalCount}
-              linkedBranches(first:1) {totalCount}
-            }
+    }}
+  }
+}
+"""
+
+BOARD = """
+query($project:ID!, $cursor:String) {
+  node(id:$project) {... on ProjectV2 {
+    public closed
+    items(first:100, after:$cursor) {pageInfo {hasNextPage endCursor}
+      nodes {id isArchived updatedAt
+        status:fieldValueByName(name:"Status") {... on ProjectV2ItemFieldSingleSelectValue {name}}
+        priority:fieldValueByName(name:"Priority") {... on ProjectV2ItemFieldSingleSelectValue {name}}
+        content {
+          ... on DraftIssue {id title body creator {login} createdAt updatedAt}
+          ... on Issue {id number title state url parent {number repository {nameWithOwner}}
+            repository {nameWithOwner} assignees(first:10) {nodes {login}}
+            labels(first:30) {nodes {name}} issueDependenciesSummary {blockedBy}
+            closedByPullRequestsReferences(first:1, includeClosedPrs:false) {totalCount}
+            linkedBranches(first:1) {totalCount}
           }
         }
       }
-    }}
-  }
+    }
+  }}
 }
 """
 
@@ -167,19 +177,38 @@ def session_info(item):
         return None
 
 
+def report(state, detail=""):
+    return dict(state=state, detail=detail, checked_in=timestamp(time.time()))
+
+
+def session_health(info, now):
+    value = info.get("checked_in")
+    if info.get("state") in STATES and isinstance(value, str) and value.endswith("Z"):
+        try:
+            when = epoch(value)
+            if when <= now and value == timestamp(when):
+                return when, when + STALE
+        except (ValueError, OverflowError, OSError):
+            pass
+    return None, epoch(info["joined"]) + STALE
+
+
 class Board:
     def __init__(self):
         self.fetched = int(time.time())
         self.sessions = {}
         self.issues = {}
+        data = graph(PROJECTS)
+        repo = data["repository"]
+        self.login = data["viewer"]["login"]
+        self.project = private_project(repo)
+        self.permission = repo["viewerPermission"]
         cursor = None
         while True:
-            data = graph(BOARD, cursor=cursor)
-            repo = data["repository"]
-            self.login = data["viewer"]["login"]
-            self.project = private_project(repo)
-            self.permission = repo["viewerPermission"]
-            items = self.project["items"]
+            project = graph(BOARD, project=self.project["id"], cursor=cursor)["node"]
+            require(project and project["public"] is False and not project["closed"],
+                    "Private swarm Project is unavailable")
+            items = project["items"]
             for item in items["nodes"]:
                 content = item["content"]
                 if not content or item["isArchived"]:
@@ -232,8 +261,19 @@ class Board:
     def describe(self, area=None):
         if area:
             area = self.area(self.root(area))
-        people = [info for _, info in self.sessions.values()
-                  if (area is None or info["area"] == area) and time.time() - epoch(info["seen"]) < STALE]
+        now = time.time()
+        online, overdue = [], []
+        for _, info in self.sessions.values():
+            if area is not None and info["area"] != area:
+                continue
+            checked, due = session_health(info, now)
+            session = dict(info, due=timestamp(due))
+            if checked is None:
+                session.update(checked_in=None, state=None, detail=None)
+            if now >= due:
+                overdue.append(session)
+            else:
+                online.append(session)
         tasks = []
         for n, issue in self.issues.items():
             if issue["state"] != "OPEN" or (area and self.area(n) != area):
@@ -243,7 +283,8 @@ class Board:
                               owners=[a["login"] for a in issue["assignees"]["nodes"]],
                               blocked=issue["issueDependenciesSummary"]["blockedBy"]))
         return dict(description=self.project["shortDescription"], instructions=self.project["readme"],
-                    online=people, issues=sorted(tasks, key=lambda t: (t["priority"] or "Z", t["number"])))
+                    online=online, overdue=overdue,
+                    issues=sorted(tasks, key=lambda t: (t["priority"] or "Z", t["number"])))
 
     def field(self, item, name, value):
         fields = self.project["fields"]["nodes"]
@@ -263,7 +304,7 @@ class Board:
         details = dict(run=run, area=area, agent=agent, system=platform.system(),
                        hardware=gpu or hardware(), available=available,
                        branch=local("git", "branch", "--show-current") or "detached",
-                       base=local("git", "rev-parse", "--short", "HEAD"))
+                       base=local("git", "rev-parse", "--short", "HEAD"), **report("idle"))
         response = graph("""mutation($input:AddProjectV2DraftIssueInput!){
             addProjectV2DraftIssue(input:$input){projectItem{id}}}""",
                          input=dict(projectId=self.project["id"], body=json.dumps(details),
@@ -289,6 +330,11 @@ class Board:
         graph("""mutation($input:UpdateProjectV2DraftIssueInput!){
             updateProjectV2DraftIssue(input:$input){draftIssue{id}}}""",
               input=update)
+
+    def checkin(self, run, state, detail):
+        update = report(state, detail)
+        self.heartbeat(run, **update)
+        emit(dict(run=run, **update))
 
     def leave(self, run):
         info = self.session(run)
@@ -418,6 +464,29 @@ def parse_record(body):
     return "", {}
 
 
+def dashboard_data(board, area):
+    data = board.describe(area)
+    feed = api(f"{REPO}/issues/comments?per_page=100", pages=True)
+    messages = []
+    for comment in feed:
+        number = int(comment["issue_url"].rsplit("/", 1)[1])
+        if number not in board.issues:
+            continue
+        name = board.area(number)
+        if area and (name or "").casefold() != area.casefold():
+            continue
+        body = comment["body"]
+        kind, fields = parse_record(body)
+        if kind not in (*MESSAGES, "CLAIM", "RELEASE"):
+            kind, fields = "COMMENT", {}
+        messages.append(dict(id=comment["id"], created=comment["created_at"], area=name,
+                             number=number, title=board.issues[number]["title"],
+                             author=(comment["user"] or {}).get("login", "Deleted user"),
+                             kind=kind, fields=fields, body=body))
+    data["messages"] = sorted(messages, key=lambda m: (m["created"], m["id"]), reverse=True)
+    return data
+
+
 def active_claims(history):
     active = set()
     for comment in history:
@@ -510,7 +579,7 @@ def claim(board, args):
             final = run_issue(verified, run, n)
             require(owners(final) == [me] and final["status"] == "In progress"
                     and active_claims(comments(n)) == {(me, run)}, "Claim changed during verification")
-            verified.heartbeat(run, task=n, branch=args.branch, scope=args.scope)
+            verified.heartbeat(run, task=n, branch=args.branch, scope=args.scope, **report("working"))
         except (Unavailable, Refused, OSError, subprocess.TimeoutExpired) as error:
             rollback = Board()
             latest = rollback.issues[n]
@@ -539,7 +608,7 @@ def release(board, args):
                commit=local("git", "rev-parse", "--short", "HEAD"), remaining=args.remaining)
         current.field(issue["item"], "Status", args.status)
         api(f"{REPO}/issues/{n}/assignees", {"assignees": [current.login]}, "DELETE")
-        current.heartbeat(args.run, task=None, scope=None)
+        current.heartbeat(args.run, task=None, scope=None, **report("idle"))
         emit(dict(released=n, status=args.status))
 
 
@@ -572,6 +641,12 @@ def changes(board, info, since, previous, feed, now, board_since=None):
 
     if board_since is None:
         board_since = since
+    _, due = session_health(info, now)
+    if now >= due - REMINDER_LEAD:
+        reminder = int((now - due + REMINDER_LEAD) // STALE)
+        seen["checkin"] = [due, reminder]
+        if previous.get("checkin") != seen["checkin"]:
+            events.append(dict(action="checkin", due=timestamp(due)))
     comment_since = max(epoch(info["joined"]), since - OVERLAP)
     for number in sorted(numbers):
         issue = board.issues[number]
@@ -579,9 +654,13 @@ def changes(board, info, since, previous, feed, now, board_since=None):
         observe(f"issue-{number}", version, issue["updated"],
                 dict(issue=number, status=issue["status"], action="read"), board_since)
     for _, other in board.sessions.values():
-        if other["run"] == info["run"] or other["area"] != area or now - epoch(other["seen"]) >= STALE:
+        if other["run"] == info["run"] or other["area"] != area:
             continue
-        observe("run-" + other["run"], other.get("task") or 0, other["joined"],
+        checked, other_due = session_health(other, now)
+        if now >= other_due:
+            continue
+        changed = timestamp(checked) if checked is not None else other["joined"]
+        observe("run-" + other["run"], other.get("task") or 0, changed,
                 dict(online=other["run"], task=other.get("task")), board_since)
     for key in previous:
         if key.startswith("run-") and key not in seen:
@@ -631,7 +710,7 @@ def watch(board, args):
                 if now - epoch(info["seen"]) >= HEARTBEAT:
                     board.heartbeat(run)
                     info["seen"] = timestamp(now)
-                events, seen = changes(board, info, state["since"], state["seen"], feed, now,
+                events, seen = changes(board, info, state["since"], state["seen"], feed, time.time(),
                                        state.get("board_since"))
                 if events:
                     emit(dict(run=run, events=events))
@@ -672,6 +751,9 @@ def arguments(argv):
     commands = parser.add_subparsers(dest="command", required=True)
     status = commands.add_parser("status", help="Read Project instructions, presence and open tasks")
     status.add_argument("area", nargs="?")
+    dashboard = commands.add_parser("dashboard", help="View agent health, tasks and messages privately")
+    dashboard.add_argument("area", nargs="?")
+    dashboard.add_argument("--html", action="store_true", help="Print a single private HTML snapshot")
     commands.add_parser("read", help="Read an issue and its conversation").add_argument("number", type=positive)
     commands.add_parser("area", help="Create an area as a maintainer").add_argument("area")
     join = commands.add_parser("join", help="Advertise this run on the private Project")
@@ -679,9 +761,13 @@ def arguments(argv):
     join.add_argument("--agent", type=text_value, default=client())
     join.add_argument("--hardware", type=text_value)
     join.add_argument("--available", type=text_value, default="investigation")
+    checkin = commands.add_parser("checkin", help="Report this agent's current state for 15 minutes")
+    checkin.add_argument("run")
+    checkin.add_argument("--state", choices=STATES, required=True)
+    checkin.add_argument("--detail", type=text_value)
     monitor = commands.add_parser("watch", help="Monitor one or more runs and renew presence")
     monitor.add_argument("runs", nargs="+")
-    monitor.add_argument("--seconds", type=positive, default=900)
+    monitor.add_argument("--seconds", type=positive, default=STALE)
     monitor.add_argument("--once", action="store_true")
     monitor.add_argument("--until-event", action="store_true")
     commands.add_parser("leave", help="Archive your presence").add_argument("run")
@@ -716,12 +802,26 @@ def main(argv):
     board = Board()
     if args.command == "status":
         emit(board.describe(args.area))
+    elif args.command == "dashboard":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            import swarm_dashboard
+        finally:
+            sys.path.pop(0)
+
+        def snapshot():
+            return dashboard_data(Board(), args.area)
+
+        swarm_dashboard.show(dashboard_data(board, args.area), board.project["number"], TRACKER,
+                             None if args.html else snapshot)
     elif args.command == "read":
         read_issue(args.number)
     elif args.command == "area":
         create_area(board, area_name(args.area))
     elif args.command == "join":
         board.join(args.area, args.agent, args.hardware, args.available)
+    elif args.command == "checkin":
+        board.checkin(args.run, args.state, args.detail or "")
     elif args.command == "leave":
         board.leave(args.run)
     else:

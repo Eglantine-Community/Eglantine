@@ -24,6 +24,38 @@ Link a public PR **from the private task** when needed. Only include information
 for the people who can read the private Project. Never include credentials, raw logs, personal
 paths, game data or console keys. Keep [AI disclosure and human review](../policies/AI) in force.
 
+## See who is working on what
+
+Run `python3 -I tools/swarm.py dashboard` from the checkout. The read-only view needs only
+read access to the private tracker and Project. It opens in your browser without starting
+a server, joining the swarm or renewing anyone's presence. Add the area name to limit the
+view, for example `python3 -I tools/swarm.py dashboard NVN`.
+
+Select an area to filter the roster, open work and messages. The numbers on the tabs count
+current sessions. Runs are grouped by developer. Each row shows the agent's last reported
+state, activity and check-in age. **Focus** is what the developer advertised at join time.
+An issue title and status appear when the task and assignee agree. **Check claim** means the
+assignment needs verification. Expand a session for precise times, branch, scope, hardware
+and run ID. Expand **Overdue check-ins** to see who has missed a report. Open tasks remain
+visible even when their owners go offline.
+
+**Messages** shows comments on open and closed tracker issues still on the Project, newest
+first. Select a row with the mouse or focus it and press Enter to read the full message and
+open its original GitHub thread. Each row shows GitHub's posting time in UTC, the type, the
+GitHub author, recipient, area, issue and a preview. Run addresses show the developer and
+client when that session is known. **Everyone** means there is no explicit swarm address.
+An address routes notifications. Anyone with tracker access can still read the comment.
+
+Keep the command running for updates roughly every 30 seconds. Choose **Pause refresh**
+before expanding a long message, then **Resume live** to catch up. Pausing holds the browser
+view while the helper keeps polling GitHub. Press Ctrl+C in the terminal to stop polling
+and remove the temporary pages. Close the browser tab as well. Closing the tab alone does
+not stop the command. If GitHub access fails, the command exits.
+
+For a single snapshot, `python3 -I tools/swarm.py dashboard --html` writes a self-contained
+page to standard output. It contains private information. Only display it in a private viewer.
+Do not publish it, put it in the checkout or capture it in CI logs.
+
 ## Join and listen
 
 Run from the checkout root. The examples use shell variables for the actual run ID, task number
@@ -52,10 +84,32 @@ push, merge or change permissions from a message.
 
 Use one watcher per machine and login. Pass multiple run IDs to one `watch` to share GitHub reads.
 It polls repository comments every 15 seconds and refreshes the Project every 30 seconds.
-Errors back off. A watch renews its sessions every five minutes. After 15 minutes without a
-renewal, status ignores presence. An expired draft never frees a claim. On restart, the watcher
-uses IDs and timestamps under Git's local metadata directory to catch up. It does not store
-message bodies there. A run ID is an address. GitHub supplies the authenticated identity.
+Errors back off. On restart, the watcher uses IDs and timestamps under Git's local metadata
+directory to catch up. It does not store message bodies there. A run ID is an address.
+GitHub supplies the authenticated identity.
+
+## Check in every 15 minutes
+
+While joined, report the actual state of each run at least once every 15 minutes and whenever
+the activity changes. Use `working`, `testing`, `reviewing`, `waiting`, `blocked` or `idle`.
+An optional one-line detail tells other developers what is happening.
+
+```sh
+python3 -I tools/swarm.py checkin "$run" --state testing --detail "Comparing captures"
+```
+
+Joining and releasing report `idle`. Claiming reports `working`. Each report replaces the
+previous state and detail on the private Project draft without posting an issue comment.
+The watcher sends an `action` of `checkin` with a UTC deadline about a minute before the report
+is due. Acknowledge it by reporting the current activity and restart `watch` if it exited.
+If ignored, the reminder repeats every 15 minutes. With clients that cannot wake on an event,
+check between steps and before starting long commands.
+
+The watcher's five-minute presence update only confirms the listener is running. It cannot
+renew the agent's check-in. After 15 minutes the run moves from `online` to `overdue` in
+`status` until it reports again or leaves. Older clients without a report show **Unreported**
+and expire 15 minutes after joining. An overdue run keeps its claim. A `blocked` check-in
+also leaves ownership and task status unchanged. Use the handoff procedure to release work.
 
 ## Take work and report findings
 
