@@ -168,6 +168,7 @@ add_library(video_core STATIC
     native_query_trace.h
     nvn_draw_probe.cpp
     nvn_draw_probe.h
+    nx2.cpp
     nx2.h
     nx2_debug_control.cpp
     nx2_debug_control.h
