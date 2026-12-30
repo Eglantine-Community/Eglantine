@@ -2416,7 +2416,10 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   Settings and environment switches the recompiler reads (`TranslationSwitches`: loop safety
   setting, `EDEN_NX2_FP32_DENORM_PRESERVE`, `EDEN_NAN_OUTPUTS`, `EDEN_NX2_UNDEF_ZERO`,
   `EDEN_NX2_TENSOR`, `EDEN_NX2_RAW_COVERAGE` when on) are hashed at open, so another value gets
-  its own file. **Not inputs:** HDR output, upscaler, anti-aliasing, scaling filter, frame
+  its own file. Leaving `EDEN_NX2_LEAN_SSBO` unset selects helpers by shader stage. The default
+  enables them outside task and mesh. Forcing either value changes at least one stage, so the
+  cache distinguishes both overrides from the default and from each other.
+  **Not inputs:** HDR output, upscaler, anti-aliasing, scaling filter, frame
   generation, and the resolution setting. The last one reached the SPIR-V through the rescaling
   pass (a `resolution_setup` change started an empty cache: Res1X/Res2X/Res3X were three files on
   the same build), but the HLE never rescales (`PushPlan` pushes zero scaling words), so
@@ -3000,6 +3003,27 @@ texture/buffer a draw bound, by reason.
   copy. This also applies to the raw store alias table. DK has ~300 small GPU-only pools inside
   chunk windows: 615 entries, no drops (`raw_global_ranges_dropped` is 0; it counts the entries of
   a table that could not be uploaded). Accesses outside every range are dropped (loads return 0).
+  The raw table can carry an index after the triples. When a table has 512 to 65,535
+  entries, `MakeRawGlobalDirectory` divides the mapped span at the highest bit that differs
+  between its first and last byte. This avoids indexing the empty space between separate
+  address ranges. The number of slots is the largest power of two no greater than the entry
+  count. Each half gets as many slots as the other and its own address shift. Each shift
+  covers all mapped bytes on that side in no more consecutive buckets than there are slots
+  on the side. Masking the bucket number preserves every mapped bucket, including across a
+  wrap in the slot numbers. Each slot packs the counts of bases below and through its bucket in
+  two 16-bit halves. These are the starting bounds for the same upper-bound search. Even
+  an empty bucket can refer to a range starting in the previous bucket. The candidate
+  still has to contain the address, including when an unmapped address aliases a slot.
+  The last-hit check stays ahead of the directory read.
+  Driver bank word `0xf04` carries two shifts and the split bit in three six-bit fields,
+  then the slot mask for each half in the top 14 bits. Zero selects the original full
+  search. Tiny or oversized tables, a wrapping last
+  range and tables with over one eighth of the starts in any bucket omit the index.
+  Both upload routes keep the index in the same allocation and submission as the immutable
+  ranges. An allocation failure retries the plain table. Store alias tables and the SSBO
+  path use their original layouts. The existing rebuild log reports occupied and total slots
+  plus the largest number of starts in one bucket. Zero slots indicates the plain search.
+  Tests are tagged `[raw_directory]` and `[nvn][shaders]`.
   Pool buffers have SHADER_DEVICE_ADDRESS usage and imports allocate with
   DEVICE_ADDRESS when the device has the feature (`EDEN_NX2_NVN_HLE` keeps the BDA feature on in
   `vulkan_device.cpp`; Vulkan 1.2+ never set the extension flag). Pipelines with raw accesses are
@@ -3018,6 +3042,11 @@ texture/buffer a draw bound, by reason.
   A shader with more than one raw access remembers the entry its thread found last and searches the table
   only when an address is outside it (`Info::raw_global_last_hit`). In Ocarina of Time about nine of ten
   raw accesses follow another one through the same pointer.
+  For HLE fragment programs with repeated raw reads and no raw writes, the load helper checks
+  the private range before calling the table search. Its SPIR-V requests inlining so
+  a hit can go straight to the physical load. A miss still searches the directory and
+  sorted table, updates the same private range and reports an unmapped address as before.
+  Programs with raw stores or atomics keep the shared translation check.
   Unit tests: `tests/nvn/raw_global.cpp`; `EDEN_NVN_RAW_GLOBAL=1` runs the coverage tool with the path.
 - Diagnostics added: `EDEN_NX2_NVN_ONLY_VS=h,..`, `_DEPTH_PROBE=3` (ALWAYS+write), `_OPLOG=1` (buffer/pass ops
   and dispatch bindings of the selected frame), `_WATCH=gs|ind|<hex addr>[:<hex bytes>]` (a buffer range

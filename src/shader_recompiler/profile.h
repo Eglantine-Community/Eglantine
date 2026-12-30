@@ -93,6 +93,7 @@ struct Profile {
 
     bool support_raw_global_memory{};
     static constexpr u32 RAW_GLOBAL_TABLE_OFFSET{0xF00};
+    static constexpr u32 RAW_GLOBAL_DIRECTORY_OFFSET{0xF04};
     static constexpr u32 RAW_GLOBAL_TABLE_ADDRESS_OFFSET{0xF08};
     static constexpr u32 RAW_GLOBAL_TABLE_ENTRY_SIZE{24};
     static constexpr u32 RAW_GLOBAL_TABLE_SSBO_ENTRIES_WORD{4};

@@ -1631,8 +1631,8 @@ u64 HashTranslationSwitches(const TranslationSwitches& switches) {
         switches.ro_mirror_exact ? " ro_mirror_exact=1" : "",
         switches.storage_raw_write_through ? " storage_raw_write_through=1" : "");
     std::string key = text;
-    if (!switches.lean_global_memory) {
-        key += " lean_global=0";
+    if (switches.lean_global_memory.has_value()) {
+        key += *switches.lean_global_memory ? " lean_global=1" : " lean_global=0";
     }
     if (switches.strong_global_fence) {
         key += " strong_fence=1";

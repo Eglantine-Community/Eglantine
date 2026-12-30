@@ -2179,7 +2179,14 @@ TEST_CASE("Translation switches: the hash covers what the recompiler reads and n
     REQUIRE(changes([](TranslationSwitches& s) { s.tensor_lowering = 1; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.tensor_lowering = 2; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.raw_coverage = true; }));
-    REQUIRE(changes([](TranslationSwitches& s) { s.lean_global_memory = !s.lean_global_memory; }));
+    TranslationSwitches forced = base;
+    forced.lean_global_memory = false;
+    const u64 disabled = HashTranslationSwitches(forced);
+    forced.lean_global_memory = true;
+    const u64 enabled = HashTranslationSwitches(forced);
+    REQUIRE(disabled != hash);
+    REQUIRE(enabled != hash);
+    REQUIRE(disabled != enabled);
     REQUIRE(changes([](TranslationSwitches& s) { s.ro_mirror_exact = true; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.strong_global_fence = true; }));
     REQUIRE_FALSE(changes([](TranslationSwitches&) {}));

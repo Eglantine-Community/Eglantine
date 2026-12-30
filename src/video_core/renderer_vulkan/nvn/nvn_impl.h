@@ -802,10 +802,31 @@ struct RawGlobalSource {
     u32 priority;
 };
 
+struct RawGlobalDirectory {
+    std::array<u32, 2> shifts{};
+    u32 mask{};
+    u32 split_bit{};
+    u32 split_index{};
+    u64 upper_base{};
+
+    [[nodiscard]] u32 Header() const {
+        return (mask << 18) | (split_bit << 12) | (shifts[1] << 6) | shifts[0];
+    }
+
+    [[nodiscard]] size_t SizeBytes() const {
+        return mask != 0 ? 2 * (mask + 1) * sizeof(u32) : 0;
+    }
+
+    void Write(std::span<const RawGlobalRange> entries, std::span<u8> destination) const;
+};
+
+[[nodiscard]] RawGlobalDirectory MakeRawGlobalDirectory(std::span<const RawGlobalRange> entries);
+
 struct RawTableBuffer {
     vk::Buffer buffer;
     u64 address{};
     u32 count{};
+    u32 directory{};
 };
 
 void AppendRawGlobalRange(std::vector<RawGlobalRange>& ranges, u64 guest, u64 device, u64 size);
@@ -1254,7 +1275,7 @@ struct Context::Impl {
     u64 raw_write_through_table_generation{0};
     [[nodiscard]] const RawWriteThroughTable& RawStoreAliasTable();
     [[nodiscard]] std::shared_ptr<RawTableBuffer> UploadRawTable(
-        std::span<const RawGlobalRange> entries);
+        std::span<const RawGlobalRange> entries, RawGlobalDirectory directory = {});
     [[nodiscard]] const RawGlobalTable& RawGlobalMemoryTable();
     void RawMemoryChanged() noexcept {
         raw_generation.fetch_add(1, std::memory_order_release);

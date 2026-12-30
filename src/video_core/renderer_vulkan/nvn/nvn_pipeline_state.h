@@ -46,7 +46,7 @@ struct TranslationSwitches {
     std::string tensor_mode;
     u8 tensor_lowering{};
     bool raw_coverage{};
-    bool lean_global_memory{false};
+    std::optional<bool> lean_global_memory;
     bool direct_unused_atomics{};
     bool native_f32_atomics{};
     bool atomic_reserve{};
