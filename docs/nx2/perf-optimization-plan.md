@@ -742,6 +742,47 @@ Field and from 2,283 to 2,142 MiB in Kakariko. This estimate excludes
 resident shared guest mappings. Median GPU memory use on B was 6,419
 and 6,611 MiB respectively. These readings cover the whole GPU.
 
+### CPU work left for 60 FPS on NVN
+
+On build B, the mean steady present interval must fall by 3.81 ms in
+Hyrule Field and 5.06 ms in Kakariko to average 60 presents/s. Both
+median intervals already exceed the 16.67 ms budget. How much would
+eliminating just the largest stalls help?
+
+For each steady window, take the recorded `dt_us` for every frame. Replace
+each interval longer than two frame budgets with exactly one budget
+and leave all others intact. Divide the number of frames by the new
+total time. The last column is a calculation on the trace. No change
+to the emulator was measured in that column.
+
+| Save | Median interval (ms) | Frames over 33.33 ms | Measured steady presents/s | With long frames at 16.67 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Hyrule Field | 18.50 | 72 / 1,440 | 48.83 | 53.13 |
+| Kakariko | 19.67 | 64 / 1,440 | 46.03 | 48.91 |
+| Alternate | 21.99 | 29 / 720 | 43.60 | 46.28 |
+| Second | 18.76 | 22 / 720 | 50.68 | 53.21 |
+
+This still leaves 2.15 ms per present in Hyrule Field and 3.78 ms in
+Kakariko. The calculation uses complete intervals. The measured rates
+use interpolated sweep boundaries, which differ slightly.
+
+1. Trace the work that delays the next submission. Match guest waits
+   and wakeups to the submitting thread, replay, encode and the first
+   GPU timestamp. Separate useful guest execution from idle spinning
+   and waiting for a prior submission. Summing worker CPU times would
+   count work that ran in parallel.
+2. Measure repeated work in `DrawContext::BuildDescriptors` and
+   `DrawContext::PrepareOutsidePass`. The two scopes averaged 2.63
+   and 2.33 ms in Hyrule Field, and 2.83 and 2.67 ms in Kakariko.
+   `BindingRepeats` samples adjacent draw plans every 64 draws. Of
+   the entries it checked, 73.4% and 70.2% respectively also appeared
+   in the previous plan. A match says nothing about changes to the
+   underlying bytes. Count candidates that also pass write, lifetime,
+   alias and layout checks before implementing reuse.
+3. Investigate the long frames separately. Correlate page faults and
+   wakeups with time spent blocked on the submission path. Compare
+   runs with the same pool import decisions and memory limits.
+
 ### Startup and long frames on the current build
 
 Two additional five-sweep Hyrule Field runs on `8d90b16483` recorded
