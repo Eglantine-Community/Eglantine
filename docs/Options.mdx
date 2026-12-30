@@ -6,6 +6,8 @@ sidebar_label: CMake Options
 
 Set an option with `-DOPTION_NAME=VALUE` when configuring CMake. Boolean values are `ON` or `OFF`. In Qt Creator, use **Project → Current Configuration**.
 
+On native Windows builds, CMake uses Clang and Ninja to build the ctil host tool during configuration. Install Clang with its compiler-rt builtins for the target architecture. The MSVC-compatible linker uses an 8 MiB stack for ctil.
+
 :::note[Platform-dependent defaults]
 Defaults shown as “platform-dependent” vary according to the conditions in CMake. Some options are also disabled or unavailable when their prerequisites are off.
 :::
