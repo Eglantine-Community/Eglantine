@@ -1,23 +1,25 @@
 :root {
-  --ink: var(--foreground, #182d2d);
-  --paper: var(--background, #f7f8f3);
-  --subtle: var(--muted-foreground, #536763);
-  --line: var(--border, #d7dfd8);
-  --accent-ink: var(--success, #08755b);
-  --river: var(--chart-2, #25648a);
-  --warn: var(--warning-foreground, #a4510b);
-  --alert: var(--destructive, #b43d2c);
-  --surface: color-mix(in srgb, var(--river) 5%, var(--paper));
+  color-scheme: dark;
+  --ink: #e5f0f1;
+  --paper: #0b1118;
+  --surface: #172530;
+  --subtle: #a6bbc6;
+  --line: #2b3e49;
+  --accent-ink: #62e2b5;
+  --river: #85caff;
+  --warn: #ffc477;
+  --alert: #ff918d;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", var(--font-mono, monospace);
   --curve: var(--radius, 12px);
+  background: var(--paper);
 }
 * { box-sizing: border-box }
+body { color: var(--ink); background: var(--paper) }
 body.live {
   margin: 0;
-  color: var(--ink);
   padding: 42px 5% 60px;
-  background: radial-gradient(ellipse at 0 0, #d9efe3, transparent 48%),
-              repeating-linear-gradient(125deg, #17473206 0 1px, transparent 1px 10px), var(--paper);
+  background-image: radial-gradient(ellipse at 0 0, #12332f, transparent 48%),
+                    repeating-linear-gradient(125deg, #85caff06 0 1px, transparent 1px 10px);
 }
 main {
   max-width: 980px;
@@ -43,6 +45,8 @@ body:not(:has(nav a:target:not(#all))) .overall { display: flex }
 .stats .quiet::before { background: var(--subtle); box-shadow: none }
 a { color: inherit; text-decoration: none }
 a:hover { text-decoration: underline }
+:focus-visible { outline: 2px solid var(--river); outline-offset: 2px }
+.log summary:focus-visible { outline-offset: -2px }
 nav { gap: 2px 20px; margin: 14px 0; border-bottom: 1px solid var(--line) }
 nav a {
   font-weight: 600;
@@ -133,7 +137,8 @@ dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 4px 14px;
-  background: var(--card, #fff);
+  background: var(--surface);
+  border: 1px solid var(--line);
   padding: 16px;
   border-radius: var(--curve);
   font: 12px/1.5 var(--mono);
