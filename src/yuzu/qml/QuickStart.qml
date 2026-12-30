@@ -126,7 +126,7 @@ Item {
 
     component Subtitle: Text {
         Layout.fillWidth: true
-        color: theme.disabledText
+        color: theme.muted
         font.pixelSize: theme.fontSize
         wrapMode: Text.Wrap
     }
@@ -610,6 +610,8 @@ Item {
                             }
                             SettingsComboBox {
                                 Layout.fillWidth: true
+                                objectName: "quickStartControllerCombo"
+                                accessibleName: qsTr("Player 1 device")
                                 options: quickStart.controllers
                                 currentIndex: root.controllerIndex()
                                 onActivated: index => root.selectedController = quickStart.controllers[index].value

@@ -51,10 +51,15 @@ Rectangle {
                 required property var modelData
                 readonly property var statusItem: modelData
                 readonly property bool isButton: statusItem.kind === 1
+                readonly property bool actionable: (isButton || statusItem.role === "clickable")
+                                                   && (statusItem.text.length > 0 || statusItem.toolTip.length > 0)
                 readonly property bool isGpu: statusItem.role === "gpu"
                 readonly property bool active: statusItem.checkable && statusItem.checked
 
                 visible: statusItem.visible || statusItem.stretch
+                enabled: statusItem.enabled
+                activeFocusOnTab: actionable && enabled && visible
+                objectName: statusItem.objectName + "Delegate"
                 height: row.height
                 implicitWidth: statusItem.stretch ? 0
                                                   : content.implicitWidth + (isButton ? 14 : 8)
@@ -69,11 +74,28 @@ Rectangle {
                 onWidthChanged: report()
                 Component.onCompleted: report()
 
-                Accessible.role: isButton ? Accessible.Button : Accessible.StaticText
-                Accessible.name: statusItem.stretch ? statusBar.message : statusItem.text
+                Accessible.role: actionable ? Accessible.Button : Accessible.StaticText
+                Accessible.name: statusItem.stretch ? statusBar.message
+                                : (statusItem.text.length > 0 ? statusItem.text : statusItem.toolTip)
                 Accessible.description: statusItem.toolTip
                 Accessible.checkable: statusItem.checkable
                 Accessible.checked: statusItem.checked
+                Accessible.onPressAction: if (actionable && enabled) statusItem.click()
+                Keys.onPressed: function(event) {
+                    if (actionable && enabled && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                        statusItem.click();
+                        event.accepted = true;
+                    }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 6
+                    color: "transparent"
+                    border.width: cell.activeFocus ? 2 : 0
+                    border.color: theme.focus
+                    z: 1
+                }
 
                 Rectangle {
                     anchors.fill: parent

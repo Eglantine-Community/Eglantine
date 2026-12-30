@@ -32,7 +32,7 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
   ./build/bin/quickstart-ui-tests
 ```
 
-The executable creates its own temporary `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and working directory before calling `Common::FS::CreateEdenPaths()`, so it never reads or writes the user's real Eglantine or legacy emulator data. Test functions: `dialogLoadsQmlWizard`, `wizardAppliesSettingsAndNavigates`, `unchangedControllerIsNotApplied`, `importShowsBusyAndErrorStates`, `cancelRestoresThemePreview`, `gamesRefreshShowsScanningAndResults`, `configReloadReplacesListValues`, `themePreviewsApplyAcrossThemes`.
+The executable creates its own temporary `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and working directory before calling `Common::FS::CreateEdenPaths()`, so it never reads or writes the user's real Eglantine or legacy emulator data. Test functions: `dialogLoadsQmlWizard`, `controllerIconsAndAccessibility`, `wizardAppliesSettingsAndNavigates`, `unchangedControllerIsNotApplied`, `importShowsBusyAndErrorStates`, `cancelRestoresThemePreview`, `gamesRefreshShowsScanningAndResults`, `configReloadReplacesListValues`, `themePreviewsApplyAcrossThemes`.
 
 Selectors: dialog `quickStartDialog` (title `Quick Start`), view `quickStartView`, model context property `quickStart`. Model API used by the QML and the tests: `steps`, `themes`, `emulators`, `gameFolders`, `games`, `controllers`, `startImport`, `setImportStrategy`, `installKeys`, `installFirmwareFolder`, `installFirmwareZip`, `previewTheme`, `finish`, `skip`.
 

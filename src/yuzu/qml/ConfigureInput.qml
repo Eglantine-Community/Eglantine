@@ -1120,7 +1120,7 @@ Item {
                                             width: finishText.implicitWidth + 14
                                             height: 22
                                             radius: 11
-                                            color: finishMouse.pressed ? theme.border : theme.highlight
+                                            color: finishMouse.pressed ? theme.accentPressed : theme.highlight
                                             Text {
                                                 id: finishText
                                                 anchors.centerIn: parent

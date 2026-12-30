@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <QApplication>
+#include <QAccessible>
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -25,6 +26,7 @@
 #include "qt_common/config/qt_config.h"
 #include "qt_common/config/uisettings.h"
 #include "quick_start_ui.h"
+#include "yuzu/configuration/settings_theme.h"
 #include "yuzu/quick_start_dialog.h"
 #include "yuzu/quick_start_model.h"
 
@@ -240,6 +242,33 @@ void QuickStartUiTest::dialogLoadsQmlWizard() {
     dialog.reject();
     QCOMPARE(dialog.result(), static_cast<int>(QDialog::Rejected));
     QCOMPARE(state.apply_calls, 0);
+    ResetSettings();
+}
+
+void QuickStartUiTest::controllerIconsAndAccessibility() {
+    ResetSettings();
+    FakeState state;
+    QuickStartDialog dialog{nullptr, MakeSetup(state)};
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+    auto* view = dialog.findChild<QQuickWidget*>(QStringLiteral("quickStartView"));
+    QVERIFY(view != nullptr);
+    QCOMPARE(view->status(), QQuickWidget::Ready);
+    QVERIFY(view->rootObject()->setProperty("page", 4));
+    auto* combo = view->rootObject()->findChild<QQuickItem*>(QStringLiteral("quickStartControllerCombo"));
+    QVERIFY(combo != nullptr);
+    auto* accessible = QAccessible::queryAccessibleInterface(combo);
+    QVERIFY(accessible != nullptr);
+    QCOMPARE(accessible->role(), QAccessible::ComboBox);
+    QCOMPARE(accessible->text(QAccessible::Name), QStringLiteral("Player 1 device"));
+    auto* current = combo->findChild<QObject*>(QStringLiteral("settingsComboCurrentIcon"));
+    QVERIFY(current != nullptr);
+    QTRY_COMPARE(current->property("status").toInt(), 1);
+    QVERIFY(current->property("source").toUrl().toString().startsWith(QStringLiteral("image://themeicon/keyboard?")));
+    QVERIFY(view->rootObject()->setProperty("selectedController", QStringLiteral("sdl:pro")));
+    QTRY_VERIFY(current->property("source").toUrl().toString().startsWith(QStringLiteral("image://themeicon/gamepad-2?")));
+    QTRY_COMPARE(current->property("status").toInt(), 1);
+    dialog.reject();
     ResetSettings();
 }
 
@@ -507,10 +536,9 @@ void QuickStartUiTest::paletteContrastMeetsWcagAA() {
         {QPalette::Link, QPalette::AlternateBase, "Link on AlternateBase"},
         {QPalette::PlaceholderText, QPalette::Base, "PlaceholderText on Base"},
     };
-    for (const std::string id :
-         {"system", "default_light", "default_dark", "eglantine_light", "eglantine_dark",
-          "high_contrast_light", "high_contrast_dark"}) {
-        const QPalette palette = UISettings::MakePalette(UISettings::GetTheme(id));
+    for (const auto& preset : UISettings::themes) {
+        const std::string id{preset.id};
+        const QPalette palette = UISettings::MakePalette(preset);
         for (const auto& pair : pairs) {
             const QColor foreground = palette.color(pair.foreground);
             const QColor background = palette.color(pair.background);
@@ -521,7 +549,44 @@ void QuickStartUiTest::paletteContrastMeetsWcagAA() {
                                          foreground.name(), background.name())
                                     .arg(ratio, 0, 'f', 2)));
         }
+        SettingsTheme semantic;
+        semantic.Update(palette);
+        for (const auto& surface : {semantic.window(), semantic.base(), semantic.alternateBase(),
+                                    semantic.button()}) {
+            QVERIFY(ContrastRatio(semantic.controlBorder(), surface) >= 3.0);
+            QVERIFY(ContrastRatio(semantic.focus(), surface) >= 3.0);
+            for (const auto& foreground : {semantic.success(), semantic.warning(), semantic.error()}) {
+                QVERIFY2(ContrastRatio(foreground, surface) >= 4.5,
+                         qPrintable(QStringLiteral("%1: status %2 on %3")
+                                        .arg(QString::fromStdString(id), foreground.name(), surface.name())));
+                const QColor tinted = QColor::fromRgbF(
+                    surface.redF() * 0.78 + foreground.redF() * 0.22,
+                    surface.greenF() * 0.78 + foreground.greenF() * 0.22,
+                    surface.blueF() * 0.78 + foreground.blueF() * 0.22);
+                QVERIFY(ContrastRatio(foreground, tinted) >= 4.5);
+            }
+        }
+        for (const auto& surface : {semantic.libraryCard(), semantic.libraryHover(),
+                                    semantic.librarySelected(), semantic.libraryUnfocused()}) {
+            QCOMPARE(surface.alpha(), 255);
+            QVERIFY(ContrastRatio(semantic.text(), surface) >= 4.5);
+            QVERIFY(ContrastRatio(semantic.librarySecondary(), surface) >= 4.5);
+        }
+        QVERIFY(ContrastRatio(semantic.focus(), semantic.librarySelected()) >= 3.0);
+        QVERIFY(ContrastRatio(semantic.onSuccess(), semantic.success()) >= 4.5);
+        QVERIFY(ContrastRatio(semantic.highlightedText(), semantic.accentHover()) >= 4.5);
+        QVERIFY(ContrastRatio(semantic.highlightedText(), semantic.accentPressed()) >= 4.5);
     }
+    const QPalette palette = UISettings::MakePalette(UISettings::GetTheme("eglantine_dark"));
+    SettingsTheme theme;
+    theme.Update(palette);
+    for (const QColor& surface : {theme.window(), theme.base(), theme.button(), theme.alternateBase()}) {
+        QVERIFY2(ContrastRatio(theme.controlBorder(), surface) >= 3.0,
+                 "Interactive control outline must contrast with its adjacent surfaces");
+    }
+    QVERIFY(ContrastRatio(theme.highlightedText(), theme.highlight().darker(115)) >= 4.5);
+    QVERIFY(ContrastRatio(theme.highlightedText(), theme.highlight()) >= 3.0);
+    QVERIFY(ContrastRatio(theme.muted(), theme.window()) >= 4.5);
 }
 
 int main(int argc, char** argv) {

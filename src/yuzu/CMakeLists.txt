@@ -874,11 +874,18 @@ if (YUZU_QT_UI_TESTS)
         configuration/settings_theme.h
         game/game_rows_model.cpp
         game/game_rows_model.h
+        game/game_art_item.cpp
+        game/game_art_item.h
+        game/carousel_item.cpp
+        game/carousel_item.h
+        game/home_background.cpp
+        game/home_background.h
         util/theme_icon_provider.cpp
         util/theme_icon_provider.h
         yuzu.qrc
         ${PROJECT_SOURCE_DIR}/dist/icons/ui/ui.qrc
         ${PROJECT_SOURCE_DIR}/dist/qt_themes/default/default.qrc
+        ${PROJECT_SOURCE_DIR}/dist/icons/game_borders/game_borders.qrc
     )
     target_link_libraries(game-library-ui-tests PRIVATE
         common frontend_common qt_common input_common

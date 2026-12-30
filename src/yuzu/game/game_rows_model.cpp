@@ -159,6 +159,7 @@ QHash<int, QByteArray> GameRowsModel::roleNames() const {
         {HasChildrenRole, "hasChildren"},
         {PlayTimeRole, "playTime"},
         {SectionTypeRole, "sectionType"},
+        {SectionIconRole, "sectionIconName"},
     };
 }
 
@@ -224,6 +225,8 @@ QVariant GameRowsModel::data(const QModelIndex& index, int role) const {
                     : QString{};
     case SectionTypeRole:
         return static_cast<int>(type);
+    case SectionIconRole:
+        return key.data(GameListItem::ThemeIconRole).toString();
     default:
         return {};
     }

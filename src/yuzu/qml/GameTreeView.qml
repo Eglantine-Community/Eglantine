@@ -109,6 +109,7 @@ ListView {
 
     delegate: Item {
         id: row
+        objectName: "gameTreeRow_" + index
 
         required property int index
         required property int kind
@@ -125,9 +126,20 @@ ListView {
         required property bool expanded
         required property int childCount
         required property bool hasChildren
+        required property string sectionIconName
 
         readonly property bool current: ListView.isCurrentItem
         readonly property bool game: kind === 0
+
+        Accessible.role: Accessible.TreeItem
+        Accessible.name: title
+        Accessible.selected: current
+        Accessible.onPressAction: {
+            if (row.game || row.kind === 2)
+                library.activate(row.index);
+            else if (row.hasChildren)
+                library.treeRows.toggleExpanded(row.index);
+        }
 
         width: view.width
         height: game ? view.gameRowHeight : view.sectionRowHeight
@@ -198,6 +210,7 @@ ListView {
 
         GameCard {
             id: card
+            objectName: "gameTreeCard_" + row.index
             visible: row.game
             x: view.cardMarginX
             y: view.cardMarginY
@@ -206,6 +219,16 @@ ListView {
             radius: view.cardRadius
             color: row.current ? (view.activeFocus ? colors.selected : colors.selectedUnfocused)
                                : (rowMouse.containsMouse ? colors.hover : colors.card)
+
+            Rectangle {
+                objectName: "gameTreeFocus_" + row.index
+                anchors.fill: parent
+                radius: parent.radius
+                color: "transparent"
+                border.width: row.current && view.activeFocus ? 2 : 0
+                border.color: theme.focus
+                z: 2
+            }
 
             GameArt {
                 id: art
@@ -355,10 +378,13 @@ ListView {
             anchors.bottomMargin: view.sectionBottom
 
             Rectangle {
+                objectName: "gameTreeSection_" + row.index
                 anchors.fill: parent
                 radius: view.cardRadius
-                visible: row.current || rowMouse.containsMouse
-                color: row.current ? colors.selectedUnfocused : colors.hover
+                border.width: row.current && view.activeFocus ? 2 : 0
+                border.color: theme.focus
+                color: row.current ? colors.selectedUnfocused
+                                   : (rowMouse.containsMouse ? colors.hover : colors.card)
             }
 
             Row {
@@ -376,12 +402,16 @@ ListView {
                     sourceSize: Qt.size(16, 16)
                 }
 
-                GameArt {
+                Image {
+                    objectName: "gameTreeSectionIcon_" + row.index
                     anchors.verticalCenter: parent.verticalCenter
                     width: view.sectionIcon
                     height: view.sectionIcon
-                    style: GameArt.Plain
-                    icon: row.icon
+                    sourceSize: Qt.size(view.sectionIcon, view.sectionIcon)
+                    source: row.sectionIconName.length > 0
+                            ? "image://themeicon/" + row.sectionIconName + "?color="
+                              + encodeURIComponent(String(theme.text)) + "&rev=" + theme.revision
+                            : ""
                 }
 
                 Text {

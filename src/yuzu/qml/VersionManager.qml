@@ -241,7 +241,7 @@ Rectangle {
                                     visible: commitRow.modelData.latest
                                     label: qsTr("Latest")
                                     fill: theme.success
-                                    textColor: "white"
+                                    textColor: theme.onSuccess
                                 }
 
                                 Badge {
