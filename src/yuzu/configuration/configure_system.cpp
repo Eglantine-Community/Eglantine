@@ -42,15 +42,6 @@ bool IsValidLocale(u32 region_index, u32 language_index) {
     return ((LOCALE_BLOCKLIST.at(region_index) >> language_index) & 1) == 0;
 }
 
-QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(rows.size()));
-    for (auto* row : rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
-}
-
 }
 
 ConfigureSystem::ConfigureSystem(Core::System& system_,
@@ -277,9 +268,9 @@ void ConfigureSystem::ApplyConfiguration() {
 }
 
 QVariantList ConfigureSystem::systemRows() const {
-    return ToVariantList(system_rows_);
+    return ConfigurationShared::ToVariantList(system_rows_);
 }
 
 QVariantList ConfigureSystem::coreRows() const {
-    return ToVariantList(core_rows_);
+    return ConfigurationShared::ToVariantList(core_rows_);
 }

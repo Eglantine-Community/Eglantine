@@ -102,7 +102,6 @@ private:
     void AddTabs();
     void ApplySettingTabs();
     [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
-    void RequestRestart(const Settings::RestartChanges& changes);
     void ApplyRecommendedSettings(const std::set<std::string>& keys);
 
     FileSys::VirtualFile file;

@@ -15,7 +15,6 @@
 #include "input_common/main.h"
 
 namespace InputBinding {
-namespace {
 
 QString GetKeyName(int key_code) {
     switch (key_code) {
@@ -31,6 +30,8 @@ QString GetKeyName(int key_code) {
         return QKeySequence(key_code).toString();
     }
 }
+
+namespace {
 
 QString GetButtonName(Common::Input::ButtonNames button_name) {
     switch (button_name) {

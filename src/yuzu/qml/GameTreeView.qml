@@ -105,19 +105,7 @@ ListView {
         font.bold: true
     }
 
-    footer: MouseArea {
-        width: view.width
-        height: 24
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onPressed: (mouse) => {
-            view.forceActiveFocus();
-            library.pressedEmpty();
-            if (mouse.button === Qt.RightButton) {
-                const pos = mapToItem(null, mouse.x, mouse.y);
-                library.contextMenu(-1, pos.x, pos.y);
-            }
-        }
-    }
+    footer: GameViewFooter { hostView: view }
 
     delegate: Item {
         id: row
@@ -220,7 +208,7 @@ ListView {
             text: row.toolTip
         }
 
-        Rectangle {
+        GameCard {
             id: card
             objectName: "gameTreeCard_" + row.index
             visible: row.game
@@ -231,9 +219,6 @@ ListView {
             radius: view.cardRadius
             color: row.current ? (view.activeFocus ? colors.selected : colors.selectedUnfocused)
                                : (rowMouse.containsMouse ? colors.hover : colors.card)
-            Behavior on color {
-                ColorAnimation { duration: theme.hoverDuration; easing.type: Easing.OutCubic }
-            }
 
             Rectangle {
                 objectName: "gameTreeFocus_" + row.index

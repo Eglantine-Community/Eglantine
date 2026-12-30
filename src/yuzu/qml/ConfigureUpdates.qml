@@ -10,19 +10,13 @@ SettingsPage {
     readonly property var builds: page.experimental.builds
     readonly property var columnWidths: [0.46, 0.18, 0.2, 0.16]
 
-    spacing: 12
+    spacing: theme.contentPadding
 
     SettingsCard {
         title: qsTr("Updates")
         spacing: 8
 
-        Repeater {
-            model: page.rows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.rows }
 
         SettingsButton {
             objectName: "checkForUpdatesButton"

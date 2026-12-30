@@ -294,6 +294,7 @@ add_executable(yuzu
     debugger/controller.h
 
     game/game_list.cpp game/game_list.h
+    game/library_settings.h
     game/flat_game_list.cpp game/flat_game_list.h
     game/game_rows_model.cpp game/game_rows_model.h
     game/game_art_item.cpp game/game_art_item.h
@@ -377,6 +378,7 @@ add_executable(yuzu
     util/sequence_dialog/sequence_dialog.h
     util/url_request_interceptor.cpp
     util/url_request_interceptor.h
+    util/languages.cpp
     util/util.cpp
     util/util.h
     util/icon_choice_dialog.cpp
@@ -735,6 +737,7 @@ if (YUZU_QT_UI_TESTS)
         quick_start_dialog.h
         quick_start_model.cpp
         quick_start_model.h
+        util/languages.cpp
         util/theme_icon_provider.cpp
         util/theme_icon_provider.h
         tests/vma_impl.cpp

@@ -64,7 +64,15 @@ checks that the shared spin box emits one edit per click.
 
 Use `DialogActions` for the standard accept and cancel buttons. Set
 `targetDialog` to the dialog model and use `acceptText`, `acceptName`,
-`acceptEnabled` and `cancelFirst` for dialog-specific behaviour.
+`acceptEnabled` and `cancelFirst` for dialog-specific behaviour. Set
+`showCancel` to false for a single confirmation button. Use `DialogLabel` for
+wrapping prompts. The `metadataFormsKeepTheirControls` test opens both variants
+of `MetadataForm` and exercises localized names and manual version entry.
+
+`SettingsRows` repeats a model of settings exposed by
+`ConfigurationShared::ToVariantList`. Grid and Tree share `GameCard` for hover
+feedback and `GameViewFooter` for clicks below the last row.
+
 The controller pages share `ExtraButtonComboBox` for GL, GR and C actions.
 Use `theme.hoverDuration`, `theme.slideDuration` and `theme.transitionDuration`
 for common animation timings. The `hotkeyCellsRouteInput` test checks the
@@ -162,6 +170,8 @@ string, moved cursor, decided enter and cancel). It also loads
 ```sh
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/software-keyboard-ui-tests
 ```
+
+`game-library-ui-tests` checks that the library settings comparison ignores the session timer, detects a changed path column and recognizes a reverted change.
 
 `game-library-ui-tests` (`src/yuzu/tests/game_library_ui.cpp`) builds a
 synthetic game list model with two folders and three games and checks the

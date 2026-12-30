@@ -1905,20 +1905,16 @@
       "Keys.onEnterPressed: dialog.accept()",
       "Keys.onEscapePressed: dialog.reject()",
       "Keys.onReturnPressed: dialog.accept()",
-      "control: SettingsButton",
       "control: TapHandler",
       "objectName: \"aboutBuild\"",
       "objectName: \"aboutLinks\"",
       "objectName: \"aboutLogo\"",
-      "objectName: \"okButton\"",
-      "onClicked: dialog.accept()",
       "onTapped: Qt.openUrlExternally(link.modelData.url)",
       "qsTr(\"Contributors\")",
       "qsTr(\"Discord\")",
       "qsTr(\"Eglantine is an experimental open-source emulator for the Nintendo Switch 2, based on the Eden emulator.\\n\\nThis software should not be used to play games you have not legally obtained.\")",
       "qsTr(\"Eglantine\")",
       "qsTr(\"License\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Source Code\")",
       "qsTr(\"Website\")",
       "qsTr(\"\\\"Nintendo Switch\\\" is a trademark of Nintendo. Eglantine is not affiliated with Nintendo in any way.\")",
@@ -1929,7 +1925,6 @@
       "text: qsTr(\"Eglantine is an experimental open-source emulator for the Nintendo Switch 2, based on the Eden emulator.\\n\\nThis software should not be used to play games you have not legally obtained.\")",
       "text: qsTr(\"Eglantine\")",
       "text: qsTr(\"License\"), url: \"https://github.com/Eglantine-Community/Eglantine/blob/nx2/LICENSE.txt\"",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Source Code\"), url: \"https://git.eglantine-emu.org\"",
       "text: qsTr(\"Website\"), url: \"https://eglantine-emu.org/\"",
       "text: qsTr(\"\\\"Nintendo Switch\\\" is a trademark of Nintendo. Eglantine is not affiliated with Nintendo in any way.\")"
@@ -2091,13 +2086,10 @@
       "text: qsTr(\"Moderation...\")"
     ],
     "src/yuzu/qml/ConfigureApplets.qml": [
-      "control: SettingRow",
       "qsTr(\"Applet mode preference\")",
       "title: qsTr(\"Applet mode preference\")"
     ],
     "src/yuzu/qml/ConfigureAudio.qml": [
-      "control: SettingRow",
-      "control: SettingRow",
       "qsTr(\"Output & Devices\")",
       "qsTr(\"Volume & Latency\")",
       "title: qsTr(\"Output & Devices\")",
@@ -2132,8 +2124,6 @@
       "title: qsTr(\"Preview\")"
     ],
     "src/yuzu/qml/ConfigureCpu.qml": [
-      "control: SettingRow",
-      "control: SettingRow",
       "qsTr(\"CPU\")",
       "qsTr(\"Clocks & Memory\")",
       "title: qsTr(\"CPU\")",
@@ -2362,14 +2352,11 @@
       "title: qsTr(\"Storage Directories\")"
     ],
     "src/yuzu/qml/ConfigureFrameGeneration.qml": [
-      "control: SettingRow",
       "qsTr(\"Frame Generation\")",
       "qsTr(\"Inserts generated frames between rendered frames for smoother motion at the cost of some latency and artifacts around fast-moving edges.\")",
       "title: qsTr(\"Frame Generation\")"
     ],
     "src/yuzu/qml/ConfigureGeneral.qml": [
-      "control: SettingRow",
-      "control: SettingRow",
       "control: SettingsButton",
       "onClicked: page.resetDefaults()",
       "qsTr(\"Behavior & Startup\")",
@@ -2396,9 +2383,6 @@
     "src/yuzu/qml/ConfigureGraphics.qml": [
       "control: Button",
       "control: Button",
-      "control: SettingRow",
-      "control: SettingRow",
-      "control: SettingRow",
       "control: SettingRow",
       "control: SettingsButton",
       "control: SettingsButton",
@@ -2434,10 +2418,6 @@
       "title: qsTr(\"Vulkan\")"
     ],
     "src/yuzu/qml/ConfigureGraphicsAdvanced.qml": [
-      "control: SettingRow",
-      "control: SettingRow",
-      "control: SettingRow",
-      "control: SettingRow",
       "qsTr(\"Accuracy & Synchronization\")",
       "qsTr(\"Textures & Filtering\")",
       "qsTr(\"VRAM & Compatibility\")",
@@ -2448,9 +2428,6 @@
       "title: qsTr(\"Video & Frame Pacing\")"
     ],
     "src/yuzu/qml/ConfigureGraphicsExtensions.qml": [
-      "control: SettingRow",
-      "control: SettingRow",
-      "control: SettingRow",
       "qsTr(\"Changing these options from their defaults may cause instability or visual issues.\")",
       "qsTr(\"Compute-assisted BCn 3D texture decoding. Disable if you hit driver timeouts or glitches.\")",
       "qsTr(\"GPU Unswizzle\")",
@@ -3442,11 +3419,9 @@
       "text: qsTr(\"Open in File Manager\")"
     ],
     "src/yuzu/qml/ConfigurePerGameTweaks.qml": [
-      "control: SettingRow",
       "control: SettingsButton",
       "control: SettingsButton",
       "control: SettingsButton",
-      "control: SettingsCheckBox",
       "objectName: \"applySelectedButton\"",
       "objectName: \"recommendationGrid\"",
       "objectName: \"recommendedStatus\"",
@@ -3455,32 +3430,21 @@
       "onClicked: page.applySelected()",
       "onClicked: page.setAllChecked(false)",
       "onClicked: page.setAllChecked(true)",
-      "onToggled: page.setRecommendationChecked(index, checked)",
+      "onRowToggled: (index, checked) => page.setRecommendationChecked(index, checked)",
       "qsTr(\"Apply Selected\")",
-      "qsTr(\"Current\")",
       "qsTr(\"Game Tweaks\")",
       "qsTr(\"Options that only affect this game.\")",
       "qsTr(\"Recommended Settings\")",
-      "qsTr(\"Recommended\")",
       "qsTr(\"Select All\")",
       "qsTr(\"Select None\")",
-      "qsTr(\"Setting\")",
-      "text: \"\\u2192\"",
-      "text: modelData.current",
-      "text: modelData.label",
-      "text: modelData.recommended",
       "text: page.recommendedIntro",
       "text: page.statusText",
       "text: qsTr(\"Apply Selected\")",
-      "text: qsTr(\"Current\")",
       "text: qsTr(\"Options that only affect this game.\")",
-      "text: qsTr(\"Recommended\")",
       "text: qsTr(\"Select All\")",
       "text: qsTr(\"Select None\")",
-      "text: qsTr(\"Setting\")",
       "title: qsTr(\"Game Tweaks\")",
-      "title: qsTr(\"Recommended Settings\")",
-      "toolTip: modelData.toolTip"
+      "title: qsTr(\"Recommended Settings\")"
     ],
     "src/yuzu/qml/ConfigureProfileManager.qml": [
       "control: MouseArea",
@@ -3539,16 +3503,12 @@
       "title: qsTr(\"Virtual Ring Sensor Parameters\")"
     ],
     "src/yuzu/qml/ConfigureShaders.qml": [
-      "control: SettingRow",
-      "control: SettingRow",
       "qsTr(\"Caches\")",
       "qsTr(\"Compilation\")",
       "title: qsTr(\"Caches\")",
       "title: qsTr(\"Compilation\")"
     ],
     "src/yuzu/qml/ConfigureSystem.qml": [
-      "control: SettingRow",
-      "control: SettingRow",
       "qsTr(\"Console\")",
       "qsTr(\"Emulation & Speed\")",
       "text: page.localeWarning",
@@ -3804,7 +3764,6 @@
       "Keys.onEnterPressed: page.experimental.launchSelected()",
       "Keys.onReturnPressed: page.experimental.launchSelected()",
       "control: MouseArea",
-      "control: SettingRow",
       "control: SettingsButton",
       "control: SettingsButton",
       "control: SettingsButton",
@@ -4950,20 +4909,15 @@
       "Accessible.name: row.modelData.name",
       "Accessible.role: Accessible.Link",
       "Keys.onEscapePressed: dialog.reject()",
-      "control: SettingsButton",
       "control: TapHandler",
       "objectName: \"dependencyList\"",
-      "objectName: \"okButton\"",
-      "onClicked: dialog.accept()",
       "onTapped: Qt.openUrlExternally(row.modelData.url)",
       "qsTr(\"Dependency\")",
       "qsTr(\"Eglantine Dependencies\")",
-      "qsTr(\"OK\")",
       "qsTr(\"The projects that make Eglantine possible\")",
       "qsTr(\"Version\")",
       "text: qsTr(\"Dependency\")",
       "text: qsTr(\"Eglantine Dependencies\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"The projects that make Eglantine possible\")",
       "text: qsTr(\"Version\")",
       "text: row.modelData.name",
@@ -4981,6 +4935,7 @@
       "text: qsTr(\"Cancel\")",
       "text: qsTr(\"OK\")"
     ],
+    "src/yuzu/qml/DialogLabel.qml": [],
     "src/yuzu/qml/DirectConnect.qml": [
       "Keys.onEscapePressed: dialog.reject()",
       "control: SettingsButton",
@@ -5080,6 +5035,7 @@
       "text: root.text"
     ],
     "src/yuzu/qml/FormLabel.qml": [],
+    "src/yuzu/qml/GameCard.qml": [],
     "src/yuzu/qml/GameCarouselView.qml": [
       "Accessible.description: announcement",
       "Accessible.name: qsTranslate(\"GameCarousel\", \"Games\")",
@@ -5207,7 +5163,6 @@
       "Component.onCompleted: updateFooterHeight()",
       "Keys.onPressed: (event) => { if (library.handleKey(event.key, currentIndex)) { event.accepted = true; } }",
       "control: MouseArea",
-      "control: MouseArea",
       "objectName: \"GameCard\"",
       "objectName: \"gameGridCard_\" + cell.index",
       "onClicked: (mouse) => { if (mouse.button === Qt.LeftButton && card.contains(mapToItem(card, mouse.x, mouse.y))) { const pos = mapToItem(null, mouse.x, mouse.y); library.clicked(cell.index, pos.x, pos.y); } }",
@@ -5216,7 +5171,6 @@
       "onDoubleClicked: (mouse) => { if (mouse.button === Qt.LeftButton && card.contains(mapToItem(card, mouse.x, mouse.y))) { library.activate(cell.index); } }",
       "onHeightChanged: updateFooterHeight()",
       "onPressed: (mouse) => { view.forceActiveFocus(); const inside = card.contains(mapToItem(card, mouse.x, mouse.y)); const pos = mapToItem(null, mouse.x, mouse.y); if (!inside) { library.pressedEmpty(); if (mouse.button === Qt.RightButton) { library.contextMenu(-1, pos.x, pos.y); } return; } view.currentIndex = cell.index; if (mouse.button === Qt.RightButton) { library.contextMenu(cell.index, pos.x, pos.y); } }",
-      "onPressed: (mouse) => { view.forceActiveFocus(); library.pressedEmpty(); if (mouse.button === Qt.RightButton) { const pos = mapToItem(null, mouse.x, mouse.y); library.contextMenu(-1, pos.x, pos.y); } }",
       "qsTranslate(\"GameList\", \"Games\")",
       "text: cell.title",
       "text: cell.toolTip"
@@ -5295,7 +5249,6 @@
       "Keys.onPressed: (event) => { if (library.handleKey(event.key, currentIndex)) { event.accepted = true; return; } const item = currentItem; if (!item || item.kind !== 1) { return; } if ((event.key === Qt.Key_Left && item.expanded) || (event.key === Qt.Key_Right && !item.expanded && item.hasChildren)) { library.treeRows.toggleExpanded(currentIndex); event.accepted = true; } }",
       "control: MouseArea",
       "control: MouseArea",
-      "control: MouseArea",
       "objectName: \"gameTreeCard_\" + row.index",
       "objectName: \"gameTreeFocus_\" + row.index",
       "objectName: \"gameTreeRow_\" + index",
@@ -5307,7 +5260,6 @@
       "onDoubleClicked: (mouse) => { if (mouse.button !== Qt.LeftButton || !insideCard(mouse)) { return; } if (row.game || row.kind === 2) { library.activate(row.index); } }",
       "onHeightChanged: updateFooterHeight()",
       "onPressed: (mouse) => { view.forceActiveFocus(); if (!insideCard(mouse)) { library.pressedEmpty(); if (mouse.button === Qt.RightButton) { const pos = mapToItem(null, mouse.x, mouse.y); library.contextMenu(-1, pos.x, pos.y); } return; } view.currentIndex = row.index; if (mouse.button === Qt.RightButton) { const pos = mapToItem(null, mouse.x, mouse.y); library.contextMenu(row.index, pos.x, pos.y); return; } if (!row.game) { if (row.hasChildren) { library.treeRows.toggleExpanded(row.index); } } }",
-      "onPressed: (mouse) => { view.forceActiveFocus(); library.pressedEmpty(); if (mouse.button === Qt.RightButton) { const pos = mapToItem(null, mouse.x, mouse.y); library.contextMenu(-1, pos.x, pos.y); } }",
       "qsTranslate(\"GameList\", \"Games\")",
       "qsTranslate(\"GameTree\", \"Show in file manager\")",
       "text: modelData",
@@ -5319,6 +5271,10 @@
       "text: row.title",
       "text: row.title",
       "text: row.toolTip"
+    ],
+    "src/yuzu/qml/GameViewFooter.qml": [
+      "control: MouseArea",
+      "onPressed: (mouse) => { hostView.forceActiveFocus(); library.pressedEmpty(); if (mouse.button === Qt.RightButton) { const pos = mapToItem(null, mouse.x, mouse.y); library.contextMenu(-1, pos.x, pos.y); } }"
     ],
     "src/yuzu/qml/HomeCustomizePanel.qml": [
       "Accessible.name: dropTip.text",
@@ -5766,6 +5722,23 @@
       "onTextEdited: metadata[field] = text",
       "text: metadata[field]"
     ],
+    "src/yuzu/qml/MetadataForm.qml": [
+      "Keys.onEnterPressed: dialog.accept()",
+      "Keys.onEscapePressed: dialog.reject()",
+      "Keys.onReturnPressed: dialog.accept()",
+      "onExtraClicked: root.iconActionClicked()",
+      "placeholderText: qsTr(\"Name shown in the game list\")",
+      "placeholderText: qsTr(\"Publisher shown in the game list\")",
+      "qsTr(\"Icon\")",
+      "qsTr(\"Name shown in the game list\")",
+      "qsTr(\"Name\")",
+      "qsTr(\"Publisher shown in the game list\")",
+      "qsTr(\"Publisher\")",
+      "signal iconActionClicked()",
+      "text: qsTr(\"Icon\")",
+      "text: qsTr(\"Name\")",
+      "text: qsTr(\"Publisher\")"
+    ],
     "src/yuzu/qml/ModSelect.qml": [
       "Keys.onEnterPressed: dialog.accept()",
       "Keys.onEscapePressed: dialog.reject()",
@@ -5786,17 +5759,13 @@
       "control: MouseArea",
       "control: SettingsButton",
       "control: SettingsButton",
-      "control: SettingsButton",
       "objectName: \"banList\"",
-      "objectName: \"okButton\"",
       "objectName: \"refreshButton\"",
       "objectName: \"unbanButton\"",
-      "onClicked: dialog.accept()",
       "onClicked: moderation.refresh()",
       "onClicked: moderation.unban()",
       "onClicked: { moderation.selectedRow = banRow.index; banList.forceActiveFocus(); }",
       "qsTr(\"Ban List\")",
-      "qsTr(\"OK\")",
       "qsTr(\"Refresh\")",
       "qsTr(\"Refreshing\")",
       "qsTr(\"Subject\")",
@@ -5806,7 +5775,6 @@
       "text: banRow.modelData.type",
       "text: moderation.refreshing ? qsTr(\"Refreshing\") : qsTr(\"Refresh\")",
       "text: qsTr(\"Ban List\")",
-      "text: qsTr(\"OK\")",
       "text: qsTr(\"Subject\")",
       "text: qsTr(\"Type\")",
       "text: qsTr(\"Unban\")"
@@ -5922,47 +5890,28 @@
       "text: qsTr(\"Username\")"
     ],
     "src/yuzu/qml/NupEdit.qml": [
-      "Keys.onEnterPressed: dialog.accept()",
-      "Keys.onEscapePressed: dialog.reject()",
-      "Keys.onReturnPressed: dialog.accept()",
       "control: IconButton",
-      "control: SettingsTextField",
       "control: SettingsTextField",
       "objectName: \"localizedPanel\"",
       "objectName: \"localizedToggle\"",
       "objectName: \"localized_\" + modelData.tag",
-      "objectName: \"pathLabel\"",
-      "objectName: \"versionField\"",
-      "onExtraClicked: dialog.clearIcon()",
+      "onIconActionClicked: dialog.clearIcon()",
       "onImplicitHeightChanged: dialog.fitHeight(implicitHeight)",
       "onTextEdited: dialog.setLocalized(index, text)",
-      "onTextEdited: dialog.version = text",
       "onToggled: root.localizedShown = checked",
       "placeholderText: dialog.name.trim().length > 0 ? dialog.name.trim()",
-      "placeholderText: qsTr(\"Name shown in the game list\")",
-      "placeholderText: qsTr(\"Publisher shown in the game list\")",
       "placeholderText: qsTr(\"e.g. 1.2.0\")",
       "qsTr(\"Empty fields remove that metadata. The change is written in place; game data is untouched.\")",
-      "qsTr(\"Icon\")",
       "qsTr(\"Localized names (%1 set)",
       "qsTr(\"Localized names\")",
-      "qsTr(\"Name shown in the game list\")",
-      "qsTr(\"Name\")",
-      "qsTr(\"Publisher shown in the game list\")",
-      "qsTr(\"Publisher\")",
       "qsTr(\"Remove Icon\")",
       "qsTr(\"Same as Name\")",
       "qsTr(\"Save\")",
       "qsTr(\"Version\")",
       "qsTr(\"e.g. 1.2.0\")",
-      "text: dialog.pathText",
-      "text: dialog.version",
       "text: modelData.label",
       "text: modelData.text",
       "text: qsTr(\"Empty fields remove that metadata. The change is written in place; game data is untouched.\")",
-      "text: qsTr(\"Icon\")",
-      "text: qsTr(\"Name\")",
-      "text: qsTr(\"Publisher\")",
       "text: qsTr(\"Version\")",
       "toolTip: dialog.localizedSet > 0"
     ],
@@ -5990,46 +5939,27 @@
       "text: root.extraText"
     ],
     "src/yuzu/qml/NupMetadata.qml": [
-      "Keys.onEnterPressed: dialog.accept()",
-      "Keys.onEscapePressed: dialog.reject()",
-      "Keys.onReturnPressed: dialog.accept()",
       "control: SettingsCheckBox",
       "control: SettingsRadioButton",
       "control: SettingsRadioButton",
-      "control: SettingsTextField",
       "objectName: \"lowStorageCheck\"",
-      "objectName: \"pathsLabel\"",
       "objectName: \"spaceLabel\"",
       "objectName: \"versionAuto\"",
-      "objectName: \"versionField\"",
       "objectName: \"versionManual\"",
-      "onExtraClicked: dialog.resetIcon()",
-      "onTextEdited: dialog.version = text",
+      "onIconActionClicked: dialog.resetIcon()",
       "onToggled: dialog.deleteSources = checked",
       "onToggled: if (checked) dialog.versionManual = false",
       "onToggled: { if (checked) { dialog.versionManual = true; versionField.forceActiveFocus(); } }",
-      "placeholderText: qsTr(\"Name shown in the game list\")",
-      "placeholderText: qsTr(\"Publisher shown in the game list\")",
       "placeholderText: qsTr(\"e.g. 1.2.0\")",
       "qsTr(\"Convert\")",
-      "qsTr(\"Icon\")",
       "qsTr(\"Low storage: delete the original files as they are packed (cannot be undone)",
-      "qsTr(\"Name shown in the game list\")",
-      "qsTr(\"Name\")",
-      "qsTr(\"Publisher shown in the game list\")",
-      "qsTr(\"Publisher\")",
       "qsTr(\"Set manually:\")",
       "qsTr(\"Use Detected\")",
       "qsTr(\"Version\")",
       "qsTr(\"e.g. 1.2.0\")",
-      "text: dialog.pathsText",
       "text: dialog.spaceText",
-      "text: dialog.version",
       "text: dialog.versionAutoText",
-      "text: qsTr(\"Icon\")",
       "text: qsTr(\"Low storage: delete the original files as they are packed (cannot be undone)\")",
-      "text: qsTr(\"Name\")",
-      "text: qsTr(\"Publisher\")",
       "text: qsTr(\"Set manually:\")",
       "text: qsTr(\"Version\")"
     ],
@@ -6632,11 +6562,12 @@
     "src/yuzu/qml/RecommendedSettingsTable.qml": [
       "control: SettingsCheckBox",
       "objectName: \"recommendedCheck\" + index",
-      "onToggled: root.model.setChecked(index, checked)",
+      "onToggled: { if (root.model) root.model.setChecked(index, checked); else root.rowToggled(index, checked); }",
       "qsTr(\"Already using the recommended value.\")",
       "qsTr(\"Current\")",
       "qsTr(\"Recommended\")",
       "qsTr(\"Setting\")",
+      "signal rowToggled(int index, bool checked)",
       "text: \"\\u2192\"",
       "text: modelData.current",
       "text: modelData.label",
@@ -6644,7 +6575,7 @@
       "text: qsTr(\"Current\")",
       "text: qsTr(\"Recommended\")",
       "text: qsTr(\"Setting\")",
-      "toolTip: modelData.alreadySet ? qsTr(\"Already using the recommended value.\") : \"\""
+      "toolTip: modelData.toolTip ?? (modelData.alreadySet ? qsTr(\"Already using the recommended value.\") : \"\")"
     ],
     "src/yuzu/qml/RenHDrumHardware.qml": [
       "Keys.onEscapePressed: dialog.reject()",
@@ -6793,6 +6724,8 @@
       "control: SettingsSpinBox",
       "control: SettingsTextField",
       "control: SettingsTextField",
+      "objectName: \"settingRowCombo\"",
+      "objectName: \"settingRowTip\"",
       "onActivated: function(index) { root.row.currentIndex = index; }",
       "onClicked: root.row.currentIndex = index",
       "onClicked: { if (root.row) { root.row.restore(); } }",
@@ -6845,6 +6778,7 @@
       "control: MouseArea",
       "control: MouseArea",
       "objectName: \"settingsComboCurrentIcon\"",
+      "objectName: \"settingsComboPopup\"",
       "onClicked: { root.activated(optionRow.index); popup.close(); root.forceActiveFocus(); }",
       "onClicked: { root.forceActiveFocus(); if (popup.visible) { popup.close(); } else { root.openPopup(); } }",
       "signal activated(int index)",
@@ -6922,6 +6856,9 @@
       "control: RadioButton",
       "text: root.text",
       "toolTip: \"\""
+    ],
+    "src/yuzu/qml/SettingsRows.qml": [
+      "control: SettingRow"
     ],
     "src/yuzu/qml/SettingsSearchField.qml": [
       "Keys.onEscapePressed: settingsSearch.dismiss()",
@@ -8808,7 +8745,7 @@
         "src/qt_common/util/game.h"
       ],
       "owners": [],
-      "source_hash": "38e824ef842b45b051feab2fbf0e2ff5c333dac3be1c07ecef012bbee68857a5"
+      "source_hash": "54511641f214b817425392b604464814dc421e2e79b259bf1c4beefb63e74ad1"
     },
     "src/qt_common/util/game.h": {
       "summary": "game shared Qt frontend declarations. Types: GameListRemoveTarget, InstalledEntryType, ShortcutMessages, ShortcutTarget.",
@@ -8817,7 +8754,7 @@
         "src/qt_common/util/game.cpp"
       ],
       "owners": [],
-      "source_hash": "ff9d4014a85455606e22252bf57750c6c0b1fdad12994487ea0bad3833a680da"
+      "source_hash": "9b4119fe219f92e1adee16b9feb3852dfe906dcaa774110f2bbe6ea181204cc1"
     },
     "src/qt_common/util/game_art.cpp": {
       "summary": "game art shared Qt frontend implementation.",
@@ -9318,10 +9255,10 @@
         "src/yuzu/configuration/configuration_shared.cpp"
       ],
       "owners": [],
-      "source_hash": "c6678b50fb351ce6b9d6e0ec24b2d6401e594258daebdd41745423dd75a758c0"
+      "source_hash": "0c05938ee098e23cb1d15535d05ac70add1c56b389cbd80fdd389901d6d595f1"
     },
     "src/yuzu/configuration/configure_applets.cpp": {
-      "summary": "configure applets desktop frontend implementation. Types: ConfigureApplets.",
+      "summary": "configure applets desktop frontend implementation. Types: ConfigurationShared, ConfigureApplets.",
       "keywords": [
         "Applet mode preference",
         "Applets"
@@ -9331,7 +9268,7 @@
         "src/yuzu/qml/ConfigureApplets.qml"
       ],
       "owners": [],
-      "source_hash": "31c3769c753e51167faf4692cf28655d718db93121fc0dbcfcfe082993ab090a"
+      "source_hash": "b17238ba577bd92945692bd23de52dfe92c10e2f718cb566f5148b76291fb00e"
     },
     "src/yuzu/configuration/configure_applets.h": {
       "summary": "configure applets desktop frontend declarations. Types: ConfigureApplets.",
@@ -9343,7 +9280,7 @@
       "source_hash": "694cacf8a8a213b99f9c4f8056c8358b0dfe45a7ea25f2cea34e489787b8352a"
     },
     "src/yuzu/configuration/configure_audio.cpp": {
-      "summary": "configure audio desktop frontend implementation. Types: ConfigureAudio.",
+      "summary": "configure audio desktop frontend implementation. Types: ConfigurationShared, ConfigureAudio.",
       "keywords": [
         "Audio",
         "Output & Devices",
@@ -9354,7 +9291,7 @@
         "src/yuzu/qml/ConfigureAudio.qml"
       ],
       "owners": [],
-      "source_hash": "952af7e0f6b27cf580c7dc096ec462a75ba195b5efe26d322e37971c6fd4bd68"
+      "source_hash": "7442defb1a13399c0e15211dba76edff9bb3707e569cedf5e197cd49a0cba32b"
     },
     "src/yuzu/configuration/configure_audio.h": {
       "summary": "configure audio desktop frontend declarations. Types: ConfigureAudio.",
@@ -9388,7 +9325,7 @@
       "source_hash": "aa84e3ff5c8bf2248c7ded0578b3d516090990e22e839b5475fe1f118180f1ac"
     },
     "src/yuzu/configuration/configure_cpu.cpp": {
-      "summary": "configure cpu desktop frontend implementation. Types: ConfigureCpu.",
+      "summary": "configure cpu desktop frontend implementation. Types: ConfigurationShared, ConfigureCpu.",
       "keywords": [
         "Clocks & Memory",
         "CPU",
@@ -9399,7 +9336,7 @@
         "src/yuzu/qml/ConfigureCpu.qml"
       ],
       "owners": [],
-      "source_hash": "8aef150ab19f13613ca264be40d7ccfddaed4aae2c1ce678440882012b92adbb"
+      "source_hash": "e1f22281232ff2f8de989b33b989b82737169ac1cc87c4ab2709b41e2fd282fe"
     },
     "src/yuzu/configuration/configure_cpu.h": {
       "summary": "configure cpu desktop frontend declarations. Types: ConfigureCpu.",
@@ -9527,7 +9464,7 @@
         "src/yuzu/configuration/configure_dialog.h"
       ],
       "owners": [],
-      "source_hash": "96d400384ca9c230037db135f09d294c5c0973d780fe2b1000e059da3cd740ce"
+      "source_hash": "1f5a81d1512e4eb10e956264dea5c109f433c2b019acbd193392dd4d4dd4df05"
     },
     "src/yuzu/configuration/configure_dialog.h": {
       "summary": "configure dialog desktop frontend declarations. Types: ConfigureDialog.",
@@ -9536,7 +9473,7 @@
         "src/yuzu/configuration/configure_dialog.cpp"
       ],
       "owners": [],
-      "source_hash": "a8ad994ff4abfbcb778239825daa0076aa76002cae578658741306c63a914f27"
+      "source_hash": "b057626334cbd9a7876c1045b5e8cd60debf3d23269aa65b5dbdbff2dd56cb11"
     },
     "src/yuzu/configuration/configure_filesystem.cpp": {
       "summary": "configure filesystem desktop frontend implementation. Types: ConfigureFilesystem.",
@@ -9600,7 +9537,7 @@
       "source_hash": "693e91f8d2481f879662c5c4fe29503b9388395bdf5f6f7a18e568c6bccd901a"
     },
     "src/yuzu/configuration/configure_frame_generation.cpp": {
-      "summary": "configure frame generation desktop frontend implementation. Types: ConfigureFrameGeneration.",
+      "summary": "configure frame generation desktop frontend implementation. Types: ConfigurationShared, ConfigureFrameGeneration.",
       "keywords": [
         "Frame Generation"
       ],
@@ -9609,7 +9546,7 @@
         "src/yuzu/qml/ConfigureFrameGeneration.qml"
       ],
       "owners": [],
-      "source_hash": "c4f355682eeb6d84936b45c11d8fb0c30dd992e75b704af6d88921d512549d35"
+      "source_hash": "2d0fbfadf893cf8b5ed43922b80e36108db43111f409ff529aa693971166cd9f"
     },
     "src/yuzu/configuration/configure_frame_generation.h": {
       "summary": "configure frame generation desktop frontend declarations. Types: ConfigureFrameGeneration.",
@@ -9734,7 +9671,7 @@
       "source_hash": "fdd96c56751beb5e89f3c1ea37bfefcb2746fad4b86b1ef72d84e4110c99da14"
     },
     "src/yuzu/configuration/configure_general.cpp": {
-      "summary": "configure general desktop frontend implementation. Types: ConfigureGeneral, Settings.",
+      "summary": "configure general desktop frontend implementation. Types: ConfigurationShared, ConfigureGeneral, Settings.",
       "keywords": [
         "Behavior & Startup",
         "Eglantine",
@@ -9749,7 +9686,7 @@
         "src/yuzu/qml/ConfigureGeneral.qml"
       ],
       "owners": [],
-      "source_hash": "2c02fdbbd45f3dc01a612170aa4b1b2eda0f5e2468a4de343d7248ebea2bbb76"
+      "source_hash": "0f304ffa5a412d7525af2edde00d00d0948dd18de348fcf10e52f08e2a7521d5"
     },
     "src/yuzu/configuration/configure_general.h": {
       "summary": "configure general desktop frontend declarations. Types: ConfigureGeneral.",
@@ -9761,7 +9698,7 @@
       "source_hash": "9e6387a7361c543487695e3809bf948c8adebc683ee682346dea52ad6aa93f9c"
     },
     "src/yuzu/configuration/configure_graphics.cpp": {
-      "summary": "configure graphics desktop frontend implementation. Types: ConfigureGraphics.",
+      "summary": "configure graphics desktop frontend implementation. Types: ConfigurationShared, ConfigureGraphics.",
       "keywords": [
         "%",
         "Background Color",
@@ -9780,7 +9717,7 @@
         "src/yuzu/qml/ConfigureGraphics.qml"
       ],
       "owners": [],
-      "source_hash": "e8b910bad14e072d3521cb16659051d5650e8499e5cb972f0c8713a5612865c6"
+      "source_hash": "9af66b7dd46999fdeb4e5d6178065fc250e2bc59793861422e9f5e808fbee44b"
     },
     "src/yuzu/configuration/configure_graphics.h": {
       "summary": "configure graphics desktop frontend declarations. Types: ConfigureGraphics.",
@@ -9792,7 +9729,7 @@
       "source_hash": "8e75d7de72c657ec66b40871bf0185dd7123a021b823200bc5be850ae4b6958c"
     },
     "src/yuzu/configuration/configure_graphics_advanced.cpp": {
-      "summary": "configure graphics advanced desktop frontend implementation. Types: ConfigureGraphicsAdvanced.",
+      "summary": "configure graphics advanced desktop frontend implementation. Types: ConfigurationShared, ConfigureGraphicsAdvanced.",
       "keywords": [
         "Accuracy & Synchronization",
         "Advanced",
@@ -9806,7 +9743,7 @@
         "src/yuzu/qml/ConfigureGraphicsAdvanced.qml"
       ],
       "owners": [],
-      "source_hash": "7bcbc9a558211b70621709795b951d53ac26e4fe958329e9acb7d1aa119ebc81"
+      "source_hash": "5ba553cd949db50c2a207080605f6207aafd2991670b5b7c3df72ab7628415fe"
     },
     "src/yuzu/configuration/configure_graphics_advanced.h": {
       "summary": "configure graphics advanced desktop frontend declarations. Types: ConfigureGraphicsAdvanced.",
@@ -9818,7 +9755,7 @@
       "source_hash": "907a4482b0a9f14c4c43b871a7f1fc28a13351deeae47d27808482d13a6ba04d"
     },
     "src/yuzu/configuration/configure_graphics_extensions.cpp": {
-      "summary": "configure graphics extensions desktop frontend implementation. Types: ConfigureGraphicsExtensions.",
+      "summary": "configure graphics extensions desktop frontend implementation. Types: ConfigurationShared, ConfigureGraphicsExtensions.",
       "keywords": [
         "%",
         "GPU Unswizzle",
@@ -9831,7 +9768,7 @@
         "src/yuzu/qml/ConfigureGraphicsExtensions.qml"
       ],
       "owners": [],
-      "source_hash": "7315d59098be67a5e2f207cc497b66b7b3dcd94d0c6703b0f8d61d3b709d2bd9"
+      "source_hash": "783bcb4c91b3a8391be54200c6da5137b15a49b87d5d5304a765b441db1db6ce"
     },
     "src/yuzu/configuration/configure_graphics_extensions.h": {
       "summary": "configure graphics extensions desktop frontend declarations. Types: ConfigureGraphicsExtensions.",
@@ -10278,7 +10215,7 @@
         "src/yuzu/qml/PerGameInfo.qml"
       ],
       "owners": [],
-      "source_hash": "4f9c8f997adb98b06b59bfe46e9baf1db17c96b55b2f04c31908a32225f58d61"
+      "source_hash": "144b67155270461d0059baf934820c6f06baea752a02fe774fdeea49dc67250f"
     },
     "src/yuzu/configuration/configure_per_game.h": {
       "summary": "configure per game desktop frontend declarations. Types: ConfigurePerGame.",
@@ -10287,7 +10224,7 @@
         "src/yuzu/configuration/configure_per_game.cpp"
       ],
       "owners": [],
-      "source_hash": "26ab1cfbdae357ca90097bfc0f4ca2fc559b3814b3b1b523372aef957d6a343c"
+      "source_hash": "c66e62250b7da6a59daeed7092e7d4877b354264a4fbd2aec797d8217e3f0a85"
     },
     "src/yuzu/configuration/configure_per_game_addons.cpp": {
       "summary": "configure per game addons desktop frontend implementation. Types: ConfigurePerGameAddons.",
@@ -10313,7 +10250,7 @@
         "src/yuzu/qml/ConfigurePerGameAddons.qml"
       ],
       "owners": [],
-      "source_hash": "6f89401a7fae9528063cf4e17c496b4e8f70078f57055c625915201677f358d1"
+      "source_hash": "64fd04e032a3121d35c73fd019f1c7ff22dd2d2d361e5a6cb44100ed8e696af1"
     },
     "src/yuzu/configuration/configure_per_game_addons.h": {
       "summary": "configure per game addons desktop frontend declarations. Types: Addon, ConfigurePerGameAddons.",
@@ -10325,7 +10262,7 @@
       "source_hash": "1278b71aee1f2bc8547fb70c0a0c7f78157edf04ba884bb40ff632d4bdc8dfd7"
     },
     "src/yuzu/configuration/configure_per_game_tweaks.cpp": {
-      "summary": "configure per game tweaks desktop frontend implementation. Types: ConfigurePerGameTweaks, Settings.",
+      "summary": "configure per game tweaks desktop frontend implementation. Types: ConfigurationShared, ConfigurePerGameTweaks, Settings.",
       "keywords": [
         "All recommended settings are in use.",
         "Already set",
@@ -10341,7 +10278,7 @@
         "src/yuzu/qml/ConfigurePerGameTweaks.qml"
       ],
       "owners": [],
-      "source_hash": "c457ac01fe339a39fa3e06a8218c9f8ddec782c6b848cbfcc7f41698af018262"
+      "source_hash": "10280cecef6598dcca42cc74698f8e77245424c58f3a819d4488f95a7970077d"
     },
     "src/yuzu/configuration/configure_per_game_tweaks.h": {
       "summary": "configure per game tweaks desktop frontend declarations. Types: ConfigurePerGameTweaks, Recommendation.",
@@ -10353,7 +10290,7 @@
       "source_hash": "520b1dc82ce5e77cfb3535284047021f59e5ccf684fe93b500ed56c19de69067"
     },
     "src/yuzu/configuration/configure_performance.cpp": {
-      "summary": "configure performance desktop frontend implementation. Types: ConfigureGpu, ConfigureShaders, Nx2Switches, State.",
+      "summary": "configure performance desktop frontend implementation. Types: ConfigurationShared, ConfigureGpu, ConfigureShaders, Nx2Switches.",
       "keywords": [
         "%1 (this system)",
         "%1 has an AMD driver: Auto uses the compute fallback.",
@@ -10383,7 +10320,7 @@
         "src/yuzu/qml/ConfigureShaders.qml"
       ],
       "owners": [],
-      "source_hash": "c921e63f9fcb5bff7bf52247255d4cbdf0f2fed95a7438df898a2a2700e0f736"
+      "source_hash": "a55b3846fdc414974d9bd5c498beca4680d6858bebea12a8ecff1bda9a9f4831"
     },
     "src/yuzu/configuration/configure_performance.h": {
       "summary": "configure performance desktop frontend declarations. Types: ConfigureGpu, ConfigureShaders, Platform, Row.",
@@ -10711,7 +10648,7 @@
       "source_hash": "912e8111f1d8cef0b5290fd9c8cee4461a946e04c7839869bfd09bdca877956e"
     },
     "src/yuzu/configuration/configure_system.cpp": {
-      "summary": "configure system desktop frontend implementation. Types: ConfigureSystem.",
+      "summary": "configure system desktop frontend implementation. Types: ConfigurationShared, ConfigureSystem.",
       "keywords": [
         "Console",
         "Emulation & Speed",
@@ -10723,7 +10660,7 @@
         "src/yuzu/qml/ConfigureSystem.qml"
       ],
       "owners": [],
-      "source_hash": "85b627f84c90799ea3b2fd36be030440567b375fe9ab38e2b5b9a4d1a1f5aba8"
+      "source_hash": "4d2ab9d0a854b803ed968525de8d463baba8fb0910e93be7dc9316f8eaf4d21b"
     },
     "src/yuzu/configuration/configure_system.h": {
       "summary": "configure system desktop frontend declarations. Types: ConfigureSystem.",
@@ -10757,31 +10694,28 @@
       "source_hash": "1886caa65fc8f884d9bb262979376ff43c21ffa016ff33b3eeb6a12d1ee251f5"
     },
     "src/yuzu/configuration/configure_touch_from_button.cpp": {
-      "summary": "configure touch from button desktop frontend implementation. Types: ConfigureTouchFromButton.",
+      "summary": "configure touch from button desktop frontend implementation. Types: ConfigureTouchFromButton, InputBinding.",
       "keywords": [
         "[not set]",
         "[press key]",
         "[unknown]",
-        "Alt",
         "Axis %1%2",
         "Button %1",
         "Configure Touchscreen Mappings",
-        "Ctrl",
         "Delete Profile",
         "Delete profile %1?",
         "Enter the name for the new profile.",
         "Hat %1 %2",
         "New name:",
         "New Profile",
-        "Rename Profile",
-        "Shift"
+        "Rename Profile"
       ],
       "related": [
         "src/yuzu/configuration/configure_touch_from_button.h",
         "src/yuzu/qml/ConfigureTouchFromButton.qml"
       ],
       "owners": [],
-      "source_hash": "bc6b132cc0e59d9bb8a6707680c7dec895cef5f2909e9662e4aabff98593a860"
+      "source_hash": "9002befcae0760f6b13be607b4175e428dd96e81eb6d796c6c7482ba9e0cbf04"
     },
     "src/yuzu/configuration/configure_touch_from_button.h": {
       "summary": "configure touch from button desktop frontend declarations. Types: Binding, ConfigureTouchFromButton.",
@@ -10877,7 +10811,7 @@
         "src/yuzu/qml/ConfigureUi.qml"
       ],
       "owners": [],
-      "source_hash": "3842b87565d877a4b723add4bc7e49994b20ab0b288876457af195c6abf3cf58"
+      "source_hash": "82e8574d0f26e1581b3181880fa882a00821ba6b344a4fdd2d36debf43f2818d"
     },
     "src/yuzu/configuration/configure_ui.h": {
       "summary": "configure ui desktop frontend declarations. Types: ConfigureUi.",
@@ -10886,10 +10820,10 @@
         "src/yuzu/configuration/configure_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "171046cc0f3d4969ad15440f738ce66b0f3b92020efbd73bb96221d643d5c76c"
+      "source_hash": "26b1b57e6e3dc164cd5b85f124eb350d18474f18d9597257557757ed52c85d5a"
     },
     "src/yuzu/configuration/configure_updates.cpp": {
-      "summary": "configure updates desktop frontend implementation. Types: ConfigureUpdates.",
+      "summary": "configure updates desktop frontend implementation. Types: ConfigurationShared, ConfigureUpdates.",
       "keywords": [
         "Installed version: %1",
         "Updates"
@@ -10899,7 +10833,7 @@
         "src/yuzu/qml/ConfigureUpdates.qml"
       ],
       "owners": [],
-      "source_hash": "b9f8307f2defd9003c0ce86973532e08d32ef5ccdd928532763f02d390352085"
+      "source_hash": "4cd397f882b0bd2915b4d8fad3057e3a20482faaf5ca6bb4e2cc27cd4b8374e3"
     },
     "src/yuzu/configuration/configure_updates.h": {
       "summary": "configure updates desktop frontend declarations. Types: ConfigureUpdates.",
@@ -11076,7 +11010,7 @@
         "src/yuzu/configuration/input_binding.h"
       ],
       "owners": [],
-      "source_hash": "5cc780da2896b2287d213c9307c057a7bf9bd20c3a2429c9b340245a68e4fca4"
+      "source_hash": "18ff6cb816469208942de4d37179ad4fc01ebe58aeb308929caf2ae7e5198b8b"
     },
     "src/yuzu/configuration/input_binding.h": {
       "summary": "input binding desktop frontend declarations.",
@@ -11085,7 +11019,7 @@
         "src/yuzu/configuration/input_binding.cpp"
       ],
       "owners": [],
-      "source_hash": "776fe72fed3c783c9e24d0ada37c780bbafd27245819bf1687e4109294fc3729"
+      "source_hash": "53a2aae29acea0fd5ee24fd97f1712d66ccbd882d66686b8c0d44824224808a3"
     },
     "src/yuzu/configuration/input_buttons.lisp": {
       "summary": "input buttons frontend definitions and metadata.",
@@ -11185,7 +11119,7 @@
         "src/yuzu/configuration/setting_row.h"
       ],
       "owners": [],
-      "source_hash": "24625b7bc48826efc2cc21938c06ae394a2d4c48bbc3d5b3acb8a1b012e95659"
+      "source_hash": "42417d089980e82bd4bdf912426f527d898d6ce559471b32539766182bfa73f5"
     },
     "src/yuzu/configuration/setting_row.h": {
       "summary": "setting row desktop frontend declarations. Types: Option, SettingRow.",
@@ -11194,7 +11128,7 @@
         "src/yuzu/configuration/setting_row.cpp"
       ],
       "owners": [],
-      "source_hash": "0640393eefe79367fcf95168911f86aea83bdcf9f1a22d300b48cbbaf94d4416"
+      "source_hash": "f9b80ed87b788f31455c197c07ffb838c6b780bc37a4e5f97a5c15c40bbf935a"
     },
     "src/yuzu/configuration/settings_frame.cpp": {
       "summary": "settings frame desktop frontend implementation. Types: SettingsFrame.",
@@ -11770,6 +11704,13 @@
       "owners": [],
       "source_hash": "6b507881154507e76ade6133612c9b2527902e035fdcddd32f0d23c33d4e56ed"
     },
+    "src/yuzu/game/library_settings.h": {
+      "summary": "library settings desktop frontend declarations.",
+      "keywords": [],
+      "related": [],
+      "owners": [],
+      "source_hash": "163051e53f20d9553fa3faa9d253df5f223fc78db2f2b834c651fe0109c34109"
+    },
     "src/yuzu/game/menu_icons.cpp": {
       "summary": "menu icons desktop frontend implementation. Types: GlyphProvider.",
       "keywords": [],
@@ -12216,7 +12157,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "a9c814ab18074c52f2fb3079474046ecc050cda408dc6a0609c47d37d37b070f"
+      "source_hash": "2fcc5a5b129269e22aa304f63cd66ba6523f40a2700a9f6f48fab7944d7018bd"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
@@ -12871,7 +12812,7 @@
       "source_hash": "3b6437602341ae8354e1fa00875381c83c846bb83e44344bed168ce51335687a"
     },
     "src/yuzu/qml/About.qml": {
-      "summary": "About Qt Quick UI component (Rectangle). Controls: SettingsButton, TapHandler.",
+      "summary": "About Qt Quick UI component (Rectangle). Controls: TapHandler.",
       "keywords": [
         "\"Nintendo Switch\" is a trademark of Nintendo. Eglantine is not affiliated with Nintendo in any way.",
         "Contributors",
@@ -12879,19 +12820,18 @@
         "Eglantine",
         "Eglantine is an experimental open-source emulator for the Nintendo Switch 2, based on the Eden emulator. This software should not be used to play games you have not legally obtained.",
         "License",
-        "OK",
         "Source Code",
         "Website"
       ],
       "related": [
         "src/yuzu/about_dialog.cpp",
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/about_dialog.cpp"
       ],
-      "source_hash": "00fce66c9a2bb3154394c4ea8223e1954756e5f35683b8c27399213b266bd962"
+      "source_hash": "c7c570645b5216bee8c761b127ec66be3cb60cdbdfb5d313a7adf7d820e6b95b"
     },
     "src/yuzu/qml/AddBranch.qml": {
       "summary": "Add Branch Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton, SettingsTextField.",
@@ -12978,13 +12918,14 @@
       "related": [
         "src/yuzu/checklist_dialog.cpp",
         "src/yuzu/qml/DialogActions.qml",
+        "src/yuzu/qml/DialogLabel.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/checklist_dialog.cpp"
       ],
-      "source_hash": "9a0e78c4c6de2fec3a56987d646f50b76d0aa3b77789b6b716bc1154bf5dc225"
+      "source_hash": "2290f43fc73891cd7eac4fda3fc0134df8b1884299c214e0f7947316562b3c1c"
     },
     "src/yuzu/qml/ClientRoom.qml": {
       "summary": "Client Room Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -13004,40 +12945,40 @@
       "source_hash": "a08d19527e9f41521fe6cdd71ab66db2a86cc897c507b167e3f5e73b15a0886a"
     },
     "src/yuzu/qml/ConfigureApplets.qml": {
-      "summary": "Configure Applets Qt Quick UI component (SettingsPage). Controls: SettingRow.",
+      "summary": "Configure Applets Qt Quick UI component (SettingsPage).",
       "keywords": [
         "Applet mode preference"
       ],
       "related": [
         "src/yuzu/configuration/configure_applets.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_applets.cpp"
       ],
-      "source_hash": "bacefd07e1a3408d8e8ee142892aaeb7eda2bd1f6785d82dc5bfb31b7034455d"
+      "source_hash": "90886f6bfb696845d17b44e28f3d956c1e48e29e282a14157c5ba6f5a31314a6"
     },
     "src/yuzu/qml/ConfigureAudio.qml": {
-      "summary": "Configure Audio Qt Quick UI component (SettingsPage). Controls: SettingRow.",
+      "summary": "Configure Audio Qt Quick UI component (SettingsPage).",
       "keywords": [
         "Output & Devices",
         "Volume & Latency"
       ],
       "related": [
         "src/yuzu/configuration/configure_audio.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_audio.cpp"
       ],
-      "source_hash": "914265789008fe9b7a4077ecf75e5581e8e62abca4a2ff04726c180f2f5d30e1"
+      "source_hash": "f82bee610ac3a887c2a34af2978fbaebf790f936af5126ab91d96dcb45e9dc1a"
     },
     "src/yuzu/qml/ConfigureCamera.qml": {
       "summary": "Configure Camera Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsComboBox.",
@@ -13065,23 +13006,23 @@
       "source_hash": "4cbb068b6951992549dedaa901277a2bae23fa0b87015188aa508ca571ef42c1"
     },
     "src/yuzu/qml/ConfigureCpu.qml": {
-      "summary": "Configure Cpu Qt Quick UI component (SettingsPage). Controls: SettingRow.",
+      "summary": "Configure Cpu Qt Quick UI component (SettingsPage).",
       "keywords": [
         "Clocks & Memory",
         "CPU"
       ],
       "related": [
         "src/yuzu/configuration/configure_cpu.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_cpu.cpp"
       ],
-      "source_hash": "b73f8f6f6c6325f51dde15fc5e1c4441cd20b320ac18f14fe15a0720667f0ce6"
+      "source_hash": "7fe5511615120d6ef531a622c7410cd2349971c6c35b6356a5931dff06ac5029"
     },
     "src/yuzu/qml/ConfigureDebugMcp.qml": {
       "summary": "Configure Debug Mcp Qt Quick UI component (SettingsPage). Controls: SettingsCheckBox, SettingsSpinBox, SettingsTextField.",
@@ -13199,26 +13140,26 @@
       "source_hash": "92d3e779765611bf5ba9d2ee6b997a9efe4d3914db48292e3f30d68bbda6344a"
     },
     "src/yuzu/qml/ConfigureFrameGeneration.qml": {
-      "summary": "Configure Frame Generation Qt Quick UI component (SettingsPage). Controls: SettingRow.",
+      "summary": "Configure Frame Generation Qt Quick UI component (SettingsPage).",
       "keywords": [
         "Frame Generation",
         "Inserts generated frames between rendered frames for smoother motion at the cost of some latency and artifacts around fast-moving edges."
       ],
       "related": [
         "src/yuzu/configuration/configure_frame_generation.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_frame_generation.cpp"
       ],
-      "source_hash": "c0c900c39e98d8cb68036f7c5841082bb995e02b061fc063e74330894bfdeb1a"
+      "source_hash": "063738693c77041c9f3eab039de561538d2a367d18499e12f0dd46f0c612d210"
     },
     "src/yuzu/qml/ConfigureGeneral.qml": {
-      "summary": "Configure General Qt Quick UI component (SettingsPage). Controls: SettingRow, SettingsButton.",
+      "summary": "Configure General Qt Quick UI component (SettingsPage). Controls: SettingsButton.",
       "keywords": [
         "Behavior & Startup",
         "Platform & Migration",
@@ -13228,17 +13169,17 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_general.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_general.cpp"
       ],
-      "source_hash": "11ceff381d5f56f0a541b6298e89a4f507e00d08c587b0ca3320c7a0e9856a20"
+      "source_hash": "2826d4f8d3ac3840a6f76a479b672d4a6cde01825adefc65c0c7bc1b91403872"
     },
     "src/yuzu/qml/ConfigureGpu.qml": {
       "summary": "Configure Gpu Qt Quick UI component (SettingsPage). Controls: SettingsComboBox.",
@@ -13281,6 +13222,7 @@
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/qml/SettingsToolTip.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
@@ -13288,10 +13230,10 @@
       "owners": [
         "src/yuzu/configuration/configure_graphics.cpp"
       ],
-      "source_hash": "b4feea7243310e9e874b93a66f54caadcfeec7f80365c8af895564f2139aeba8"
+      "source_hash": "b94d2ee71eb1ef07e9a3075f3c1cfc74ab157a130ae7808d0a7b309d70006495"
     },
     "src/yuzu/qml/ConfigureGraphicsAdvanced.qml": {
-      "summary": "Configure Graphics Advanced Qt Quick UI component (SettingsPage). Controls: SettingRow.",
+      "summary": "Configure Graphics Advanced Qt Quick UI component (SettingsPage).",
       "keywords": [
         "Accuracy & Synchronization",
         "Textures & Filtering",
@@ -13300,19 +13242,19 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_graphics_advanced.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_graphics_advanced.cpp"
       ],
-      "source_hash": "01538b3a61abaaf2c3e50d604c2ce95b19ede0d4dec0ccf961be7f46d452e7b0"
+      "source_hash": "676ef2452d5fd1c567225cddc2427ae6199eb3cfc74fe6c7ce2c0313934435d5"
     },
     "src/yuzu/qml/ConfigureGraphicsExtensions.qml": {
-      "summary": "Configure Graphics Extensions Qt Quick UI component (SettingsPage). Controls: SettingRow.",
+      "summary": "Configure Graphics Extensions Qt Quick UI component (SettingsPage).",
       "keywords": [
         "Changing these options from their defaults may cause instability or visual issues.",
         "Compute-assisted BCn 3D texture decoding. Disable if you hit driver timeouts or glitches.",
@@ -13322,16 +13264,16 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_graphics_extensions.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_graphics_extensions.cpp"
       ],
-      "source_hash": "77f7abaa9133a36eae3419e189815f562d26e1450f9338f9abcd8db3723416ad"
+      "source_hash": "f2ad1b3f6c61759fe32dcb05e99935347e8c888f98ea5d8e431a552bc6b1d76b"
     },
     "src/yuzu/qml/ConfigureHdRumble.qml": {
       "summary": "Configure Hd Rumble Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsSlider, SettingsSpinBox.",
@@ -13773,32 +13715,29 @@
       "source_hash": "d2aa2fb8e49ac67949aecee97b8c505eb15fbcc68721d48794f5c7c215e2d792"
     },
     "src/yuzu/qml/ConfigurePerGameTweaks.qml": {
-      "summary": "Configure Per Game Tweaks Qt Quick UI component (SettingsPage). Controls: SettingRow, SettingsButton, SettingsCheckBox.",
+      "summary": "Configure Per Game Tweaks Qt Quick UI component (SettingsPage). Controls: SettingsButton.",
       "keywords": [
         "Apply Selected",
-        "Current",
         "Game Tweaks",
         "Options that only affect this game.",
-        "Recommended",
         "Recommended Settings",
         "Select All",
-        "Select None",
-        "Setting",
-        "→"
+        "Select None"
       ],
       "related": [
         "src/yuzu/configuration/configure_per_game_tweaks.cpp",
-        "src/yuzu/qml/SettingRow.qml",
+        "src/yuzu/qml/RecommendedSettingsTable.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
-        "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
+        "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_per_game_tweaks.cpp"
       ],
-      "source_hash": "e7ad360ffd93673768ac067e2965040350f0817e3744e584fdf887a9c6ea60a5"
+      "source_hash": "fcc6f0ae92392111cad4849917499d062a6797908dbc29bcec0fb8d6d3e9fc3c"
     },
     "src/yuzu/qml/ConfigureProfileManager.qml": {
       "summary": "Configure Profile Manager Qt Quick UI component (SettingsPage). Controls: MouseArea, SettingsButton.",
@@ -13849,42 +13788,42 @@
       "source_hash": "0392a9725081dd1da76998e96be449b91d936e1b73079b27a9283cd730c48316"
     },
     "src/yuzu/qml/ConfigureShaders.qml": {
-      "summary": "Configure Shaders Qt Quick UI component (SettingsPage). Controls: SettingRow.",
+      "summary": "Configure Shaders Qt Quick UI component (SettingsPage).",
       "keywords": [
         "Caches",
         "Compilation"
       ],
       "related": [
         "src/yuzu/configuration/configure_performance.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_performance.cpp"
       ],
-      "source_hash": "c1c4ecb43c1e486059b2e021416fcaf7261422f333a1c3e6d91cf2c6626cdd8a"
+      "source_hash": "e17d621bf0a5154b8ecf7c0d5b276a0fdbbb678be3290ad7033de2ca221b2f68"
     },
     "src/yuzu/qml/ConfigureSystem.qml": {
-      "summary": "Configure System Qt Quick UI component (SettingsPage). Controls: SettingRow.",
+      "summary": "Configure System Qt Quick UI component (SettingsPage).",
       "keywords": [
         "Console",
         "Emulation & Speed"
       ],
       "related": [
         "src/yuzu/configuration/configure_system.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/configuration/configure_system.cpp"
       ],
-      "source_hash": "e4a43c466cd222c49233fe0c6b88445c1049d0661dae532c31b7270a45a6d620"
+      "source_hash": "d7bdc12a6cf595bbcf7c61a0290f808f575a973c3bf2e6604e34d2a31256c6fc"
     },
     "src/yuzu/qml/ConfigureTas.qml": {
       "summary": "Configure Tas Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, SettingsTextField.",
@@ -14017,7 +13956,7 @@
       "source_hash": "bc7c6ee53a3e7f098aad780325d495004d9c9bd5e72beaa2a2cefb5d3bb07b4f"
     },
     "src/yuzu/qml/ConfigureUpdates.qml": {
-      "summary": "Configure Updates Qt Quick UI component (SettingsPage). Controls: MouseArea, SettingRow, SettingsButton, SettingsTextField.",
+      "summary": "Configure Updates Qt Quick UI component (SettingsPage). Controls: MouseArea, SettingsButton, SettingsTextField.",
       "keywords": [
         "Actions",
         "Branch",
@@ -14038,10 +13977,10 @@
       ],
       "related": [
         "src/yuzu/configuration/configure_updates.cpp",
-        "src/yuzu/qml/SettingRow.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsCard.qml",
         "src/yuzu/qml/SettingsPage.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/qml/SettingsTextField.qml",
         "src/yuzu/qml/SettingsToolTip.qml",
         "src/yuzu/yuzu.qrc"
@@ -14049,7 +13988,7 @@
       "owners": [
         "src/yuzu/configuration/configure_updates.cpp"
       ],
-      "source_hash": "868a3289a326c3d2d1412c9541765a573a6e4c4faf638b9514d90e863089c3df"
+      "source_hash": "0267283c5733f38d46b523692f36a1c6da5245b74f4eacfaa6614a1357a67dc2"
     },
     "src/yuzu/qml/ConfigureVibration.qml": {
       "summary": "Configure Vibration Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, SettingsRadioButton, SettingsSpinBox.",
@@ -14636,6 +14575,7 @@
       ],
       "related": [
         "src/yuzu/data_dialog.cpp",
+        "src/yuzu/qml/DialogLabel.qml",
         "src/yuzu/qml/IconButton.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/qml/SettingsTabBar.qml",
@@ -14644,26 +14584,25 @@
       "owners": [
         "src/yuzu/data_dialog.cpp"
       ],
-      "source_hash": "ba704ce921448f15c98746e7f2c47f2105a850835fee09b13e91ca6ce93720fe"
+      "source_hash": "12684f626d9a0f72f2b69a16f85b3cf02b40fa00c4fa7497223ee28bea214c52"
     },
     "src/yuzu/qml/Dependencies.qml": {
-      "summary": "Dependencies Qt Quick UI component (Rectangle). Controls: SettingsButton, TapHandler.",
+      "summary": "Dependencies Qt Quick UI component (Rectangle). Controls: TapHandler.",
       "keywords": [
         "Dependency",
         "Eglantine Dependencies",
-        "OK",
         "The projects that make Eglantine possible",
         "Version"
       ],
       "related": [
         "src/yuzu/deps_dialog.cpp",
-        "src/yuzu/qml/SettingsButton.qml",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/deps_dialog.cpp"
       ],
-      "source_hash": "2d07798608f99f9c4088c9c61db5d1de0610812c6459ec0b454fd09be440b79a"
+      "source_hash": "ccfcc3950bae88d614a670e48b1370b65bc417c1e89c83cafa52310f187a62c8"
     },
     "src/yuzu/qml/DialogActions.qml": {
       "summary": "Dialog Actions Qt Quick UI component (RowLayout). Controls: SettingsButton.",
@@ -14672,6 +14611,7 @@
         "OK"
       ],
       "related": [
+        "src/yuzu/qml/About.qml",
         "src/yuzu/qml/AmiiboSettings.qml",
         "src/yuzu/qml/Checklist.qml",
         "src/yuzu/qml/ConfigureCamera.qml",
@@ -14680,11 +14620,13 @@
         "src/yuzu/qml/ConfigureTas.qml",
         "src/yuzu/qml/ConfigureTouchscreenAdvanced.qml",
         "src/yuzu/qml/ConfigureVibration.qml",
+        "src/yuzu/qml/Dependencies.qml",
         "src/yuzu/qml/IconChoice.qml",
         "src/yuzu/qml/IconCrop.qml",
         "src/yuzu/qml/InstallFiles.qml",
         "src/yuzu/qml/LimitableInput.qml",
         "src/yuzu/qml/ModSelect.qml",
+        "src/yuzu/qml/ModerationDialog.qml",
         "src/yuzu/qml/MusicExtract.qml",
         "src/yuzu/qml/NupEdit.qml",
         "src/yuzu/qml/NupMetadata.qml",
@@ -14695,6 +14637,7 @@
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
+        "src/yuzu/about_dialog.cpp",
         "src/yuzu/applets/qt_amiibo_settings.cpp",
         "src/yuzu/applets/qt_profile_select.cpp",
         "src/yuzu/checklist_dialog.cpp",
@@ -14704,7 +14647,9 @@
         "src/yuzu/configuration/configure_tas.cpp",
         "src/yuzu/configuration/configure_touchscreen_advanced.cpp",
         "src/yuzu/configuration/configure_vibration.cpp",
+        "src/yuzu/deps_dialog.cpp",
         "src/yuzu/install_dialog.cpp",
+        "src/yuzu/multiplayer/moderation_dialog.cpp",
         "src/yuzu/music_extract_dialog.cpp",
         "src/yuzu/nup_dialogs.cpp",
         "src/yuzu/nx_metadata_dialog.cpp",
@@ -14712,7 +14657,27 @@
         "src/yuzu/util/icon_choice_dialog.cpp",
         "src/yuzu/util/limitable_input_dialog.cpp"
       ],
-      "source_hash": "6911e3b388231f1d9a16f198f3c984ace8b88b4f920fdea3bbd10df2c39802ff"
+      "source_hash": "cd3052827d978d4bdeae1c5e66740983af5a6cce665779a1eb94a981014faa61"
+    },
+    "src/yuzu/qml/DialogLabel.qml": {
+      "summary": "Dialog Label Qt Quick UI component (Text).",
+      "keywords": [],
+      "related": [
+        "src/yuzu/qml/Checklist.qml",
+        "src/yuzu/qml/DataManager.qml",
+        "src/yuzu/qml/IconChoice.qml",
+        "src/yuzu/qml/InstallFiles.qml",
+        "src/yuzu/qml/NupMetadata.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [
+        "src/yuzu/checklist_dialog.cpp",
+        "src/yuzu/data_dialog.cpp",
+        "src/yuzu/install_dialog.cpp",
+        "src/yuzu/nup_dialogs.cpp",
+        "src/yuzu/util/icon_choice_dialog.cpp"
+      ],
+      "source_hash": "d4b5869f3891182197b6248e1f2b02426e3d6d8ebf013c1efe84e2fbb2433f9c"
     },
     "src/yuzu/qml/DirectConnect.qml": {
       "summary": "Direct Connect Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsTextField.",
@@ -14811,6 +14776,7 @@
         "src/yuzu/qml/AmiiboSettings.qml",
         "src/yuzu/qml/DirectConnect.qml",
         "src/yuzu/qml/HostRoom.qml",
+        "src/yuzu/qml/MetadataForm.qml",
         "src/yuzu/qml/MusicExtract.qml",
         "src/yuzu/qml/NupEdit.qml",
         "src/yuzu/qml/NupMetadata.qml",
@@ -14826,6 +14792,17 @@
         "src/yuzu/nx_metadata_dialog.cpp"
       ],
       "source_hash": "7294aca45b32e86e6e59172178ecdc458e0427a83cc7e749f4ce84d42358bbc7"
+    },
+    "src/yuzu/qml/GameCard.qml": {
+      "summary": "Game Card Qt Quick UI component (Rectangle).",
+      "keywords": [],
+      "related": [
+        "src/yuzu/qml/GameGridView.qml",
+        "src/yuzu/qml/GameTreeView.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [],
+      "source_hash": "a4d19b1926c19883e1cee59ec423c419c703498c765123fbc7d489a8c06c8d05"
     },
     "src/yuzu/qml/GameCarouselView.qml": {
       "summary": "Game Carousel View Qt Quick UI component (FocusScope). Controls: LibraryIconButton, SettingsButton.",
@@ -14895,14 +14872,16 @@
         "Games"
       ],
       "related": [
+        "src/yuzu/qml/GameCard.qml",
         "src/yuzu/qml/GameLibrary.qml",
+        "src/yuzu/qml/GameViewFooter.qml",
         "src/yuzu/qml/SettingsToolTip.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "a168696625e216097ab36c0b5aca0e002fbaeb4a7265a237717ece14e87afd89"
+      "source_hash": "fa40ac2ff64e98eba34a3581329a461ee7aee52bc39ba389d93643f33008102a"
     },
     "src/yuzu/qml/GameLibrary.qml": {
       "summary": "Game Library Qt Quick UI component (Rectangle).",
@@ -14974,7 +14953,9 @@
         "Show in file manager"
       ],
       "related": [
+        "src/yuzu/qml/GameCard.qml",
         "src/yuzu/qml/GameLibrary.qml",
+        "src/yuzu/qml/GameViewFooter.qml",
         "src/yuzu/qml/LibraryColors.qml",
         "src/yuzu/qml/SettingsToolTip.qml",
         "src/yuzu/yuzu.qrc"
@@ -14982,7 +14963,18 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "bce5283ee3854fce7984c949db2b94d281cb719982af825f98a1a9afb232f9fb"
+      "source_hash": "aa60167a237a99ae81415a019400a112e30e7229245ce5d04103eb5d4367383d"
+    },
+    "src/yuzu/qml/GameViewFooter.qml": {
+      "summary": "Game View Footer Qt Quick UI component (MouseArea). Controls: MouseArea.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/qml/GameGridView.qml",
+        "src/yuzu/qml/GameTreeView.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [],
+      "source_hash": "a4197f953d821fcd7221446aeff8a460c777e3e80e6fffc962a5a3db303612b1"
     },
     "src/yuzu/qml/HomeCustomizePanel.qml": {
       "summary": "Home Customize Panel Qt Quick UI component (Item). Controls: AbstractButton, ChoiceButton, LibraryIconButton, MouseArea, ResetButton, SettingsButton.",
@@ -15102,13 +15094,14 @@
       "keywords": [],
       "related": [
         "src/yuzu/qml/DialogActions.qml",
+        "src/yuzu/qml/DialogLabel.qml",
         "src/yuzu/util/icon_choice_dialog.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/util/icon_choice_dialog.cpp"
       ],
-      "source_hash": "6440d9eb8274f1ee65a1a442907d1edb34c12fe11563e9e858eebf06594c3018"
+      "source_hash": "da5ba189b4fb1144e9ef43361cab1297b97a0192a68c6750823e9c88acb02ec6"
     },
     "src/yuzu/qml/IconCrop.qml": {
       "summary": "Icon Crop Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsSlider.",
@@ -15172,13 +15165,14 @@
       "related": [
         "src/yuzu/install_dialog.cpp",
         "src/yuzu/qml/DialogActions.qml",
+        "src/yuzu/qml/DialogLabel.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/install_dialog.cpp"
       ],
-      "source_hash": "98befc6864ddf6b82991e592098abe139ee8bb0aea9c2f48066b7a864fd07af7"
+      "source_hash": "90685ba1eb6543ce54d41c796af56522e8107065ca1e80420617e1a59130fa56"
     },
     "src/yuzu/qml/LibraryColors.qml": {
       "summary": "Library Colors Qt Quick UI component (QtObject).",
@@ -15331,6 +15325,7 @@
       "summary": "Metadata Field Qt Quick UI component (SettingsTextField). Controls: SettingsTextField.",
       "keywords": [],
       "related": [
+        "src/yuzu/qml/MetadataForm.qml",
         "src/yuzu/qml/NupEdit.qml",
         "src/yuzu/qml/NupMetadata.qml",
         "src/yuzu/qml/NxMetadata.qml",
@@ -15342,6 +15337,28 @@
         "src/yuzu/nx_metadata_dialog.cpp"
       ],
       "source_hash": "53d75ce3e1439a6fe3edc53d52cacb134d2b9c7099b10fad036abc0b50a65496"
+    },
+    "src/yuzu/qml/MetadataForm.qml": {
+      "summary": "Metadata Form Qt Quick UI component (Rectangle).",
+      "keywords": [
+        "Icon",
+        "Name",
+        "Name shown in the game list",
+        "Publisher",
+        "Publisher shown in the game list"
+      ],
+      "related": [
+        "src/yuzu/qml/FormLabel.qml",
+        "src/yuzu/qml/MetadataField.qml",
+        "src/yuzu/qml/NupEdit.qml",
+        "src/yuzu/qml/NupIconEditor.qml",
+        "src/yuzu/qml/NupMetadata.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [
+        "src/yuzu/nup_dialogs.cpp"
+      ],
+      "source_hash": "8b5b061cec16d08e98a4e6f62c5b26d2dc0af837d5386300e77a78499c44e318"
     },
     "src/yuzu/qml/ModSelect.qml": {
       "summary": "Mod Select Qt Quick UI component (Rectangle). Controls: SettingsCheckBox.",
@@ -15360,7 +15377,6 @@
       "summary": "Moderation Dialog Qt Quick UI component (Rectangle). Controls: MouseArea, SettingsButton.",
       "keywords": [
         "Ban List",
-        "OK",
         "Refresh",
         "Refreshing",
         "Subject",
@@ -15369,13 +15385,14 @@
       ],
       "related": [
         "src/yuzu/multiplayer/moderation_dialog.cpp",
+        "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/multiplayer/moderation_dialog.cpp"
       ],
-      "source_hash": "c8b063f97df8751c7ee15fac5b68c597843daa64cce259b65746927cb4c64746"
+      "source_hash": "2d13da08b8e50d53a164a518503890d5a110dfe72285fdb06baa85710cbd02b8"
     },
     "src/yuzu/qml/MusicExtract.qml": {
       "summary": "Music Extract Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsRadioButton, SettingsTextField.",
@@ -15433,17 +15450,12 @@
       "source_hash": "961015f01576ed73933b8da56b7de1bd659c1e1e58e86ab852528cc76a6d3614"
     },
     "src/yuzu/qml/NupEdit.qml": {
-      "summary": "Nup Edit Qt Quick UI component (Rectangle). Controls: IconButton, SettingsTextField.",
+      "summary": "Nup Edit Qt Quick UI component (MetadataForm). Controls: IconButton, SettingsTextField.",
       "keywords": [
         "e.g. 1.2.0",
         "Empty fields remove that metadata. The change is written in place; game data is untouched.",
-        "Icon",
         "Localized names",
         "Localized names (%1 set)",
-        "Name",
-        "Name shown in the game list",
-        "Publisher",
-        "Publisher shown in the game list",
         "Remove Icon",
         "Same as Name",
         "Save",
@@ -15455,7 +15467,7 @@
         "src/yuzu/qml/FormLabel.qml",
         "src/yuzu/qml/IconButton.qml",
         "src/yuzu/qml/MetadataField.qml",
-        "src/yuzu/qml/NupIconEditor.qml",
+        "src/yuzu/qml/MetadataForm.qml",
         "src/yuzu/qml/SettingsTextField.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
@@ -15463,7 +15475,7 @@
       "owners": [
         "src/yuzu/nup_dialogs.cpp"
       ],
-      "source_hash": "2b95e2f9b8b816f46ff6873c85d66db0c67156f45cebb9f36a5c4a500824b4bc"
+      "source_hash": "2e0ad2c4b7076af7721bdda8aa5b8d07df8067792ea3459db672a5cd68b108cb"
     },
     "src/yuzu/qml/NupIconEditor.qml": {
       "summary": "Nup Icon Editor Qt Quick UI component (RowLayout). Controls: SettingsButton.",
@@ -15474,27 +15486,19 @@
       ],
       "related": [
         "src/yuzu/qml/IconDropZone.qml",
-        "src/yuzu/qml/NupEdit.qml",
-        "src/yuzu/qml/NupMetadata.qml",
+        "src/yuzu/qml/MetadataForm.qml",
         "src/yuzu/qml/SettingsButton.qml",
         "src/yuzu/yuzu.qrc"
       ],
-      "owners": [
-        "src/yuzu/nup_dialogs.cpp"
-      ],
+      "owners": [],
       "source_hash": "b281e9d52b9d921d2536bf068776a019be52f5f9566100bbb9a99bfd93eebba8"
     },
     "src/yuzu/qml/NupMetadata.qml": {
-      "summary": "Nup Metadata Qt Quick UI component (Rectangle). Controls: SettingsCheckBox, SettingsRadioButton, SettingsTextField.",
+      "summary": "Nup Metadata Qt Quick UI component (MetadataForm). Controls: SettingsCheckBox, SettingsRadioButton.",
       "keywords": [
         "Convert",
         "e.g. 1.2.0",
-        "Icon",
         "Low storage: delete the original files as they are packed (cannot be undone)",
-        "Name",
-        "Name shown in the game list",
-        "Publisher",
-        "Publisher shown in the game list",
         "Set manually:",
         "Use Detected",
         "Version"
@@ -15502,19 +15506,19 @@
       "related": [
         "src/yuzu/nup_dialogs.cpp",
         "src/yuzu/qml/DialogActions.qml",
+        "src/yuzu/qml/DialogLabel.qml",
         "src/yuzu/qml/FormLabel.qml",
         "src/yuzu/qml/MetadataField.qml",
-        "src/yuzu/qml/NupIconEditor.qml",
+        "src/yuzu/qml/MetadataForm.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsRadioButton.qml",
-        "src/yuzu/qml/SettingsTextField.qml",
         "src/yuzu/tests/qml_menu_ui.cpp",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
         "src/yuzu/nup_dialogs.cpp"
       ],
-      "source_hash": "7ca789a9f6eca6f7dc330215e19ff9853653fbc21a56e7bfb9369d3126d00bce"
+      "source_hash": "8303a1d3859ddcbdd5a3b1916efb8cb3c175d9624dfc52be36040b055fe265ad"
     },
     "src/yuzu/qml/NupProgress.qml": {
       "summary": "Nup Progress Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -15890,15 +15894,17 @@
         "→"
       ],
       "related": [
+        "src/yuzu/qml/ConfigurePerGameTweaks.qml",
         "src/yuzu/qml/RecommendedSettings.qml",
         "src/yuzu/qml/RecommendedSettingsList.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
+        "src/yuzu/configuration/configure_per_game_tweaks.cpp",
         "src/yuzu/recommended_settings_dialog.cpp"
       ],
-      "source_hash": "784a10a8172122d40e684a2f60d3924a6f87d8af09c79751961aaed2ff57091e"
+      "source_hash": "58a19e750bd562da5bc9be9529c6c963bae99b6350c912827420fa38850e23bb"
     },
     "src/yuzu/qml/RenHDrumHardware.qml": {
       "summary": "Ren HDrum Hardware Qt Quick UI component (Rectangle). Controls: SettingsButton.",
@@ -16005,47 +16011,25 @@
         "↺"
       ],
       "related": [
-        "src/yuzu/qml/ConfigureApplets.qml",
-        "src/yuzu/qml/ConfigureAudio.qml",
-        "src/yuzu/qml/ConfigureCpu.qml",
-        "src/yuzu/qml/ConfigureFrameGeneration.qml",
-        "src/yuzu/qml/ConfigureGeneral.qml",
         "src/yuzu/qml/ConfigureGraphics.qml",
-        "src/yuzu/qml/ConfigureGraphicsAdvanced.qml",
-        "src/yuzu/qml/ConfigureGraphicsExtensions.qml",
-        "src/yuzu/qml/ConfigurePerGameTweaks.qml",
-        "src/yuzu/qml/ConfigureShaders.qml",
-        "src/yuzu/qml/ConfigureSystem.qml",
-        "src/yuzu/qml/ConfigureUpdates.qml",
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsComboBox.qml",
         "src/yuzu/qml/SettingsRadioButton.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/qml/SettingsSlider.qml",
         "src/yuzu/qml/SettingsSpinBox.qml",
         "src/yuzu/qml/SettingsTextField.qml",
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
-        "src/yuzu/configuration/configure_applets.cpp",
-        "src/yuzu/configuration/configure_audio.cpp",
-        "src/yuzu/configuration/configure_cpu.cpp",
-        "src/yuzu/configuration/configure_frame_generation.cpp",
-        "src/yuzu/configuration/configure_general.cpp",
-        "src/yuzu/configuration/configure_graphics.cpp",
-        "src/yuzu/configuration/configure_graphics_advanced.cpp",
-        "src/yuzu/configuration/configure_graphics_extensions.cpp",
-        "src/yuzu/configuration/configure_per_game_tweaks.cpp",
-        "src/yuzu/configuration/configure_performance.cpp",
-        "src/yuzu/configuration/configure_system.cpp",
-        "src/yuzu/configuration/configure_updates.cpp"
+        "src/yuzu/configuration/configure_graphics.cpp"
       ],
-      "source_hash": "e38c55fb3d9218978c82f75bdb011d79f559b67c9bf6087d7ee32fa8ba1a815f"
+      "source_hash": "f8f5756df281ab06e0dda815b9fb74e506766bcd2d0f46ac1c62225e5025985f"
     },
     "src/yuzu/qml/SettingsButton.qml": {
       "summary": "Settings Button Qt Quick UI component (C.Button). Controls: Button.",
       "keywords": [],
       "related": [
-        "src/yuzu/qml/About.qml",
         "src/yuzu/qml/AddBranch.qml",
         "src/yuzu/qml/CalibrationConfiguration.qml",
         "src/yuzu/qml/ChatRoomView.qml",
@@ -16079,7 +16063,6 @@
         "src/yuzu/qml/ControllerSetupWizard.qml",
         "src/yuzu/qml/CrashReportDialog.qml",
         "src/yuzu/qml/DataManager.qml",
-        "src/yuzu/qml/Dependencies.qml",
         "src/yuzu/qml/DialogActions.qml",
         "src/yuzu/qml/DirectConnect.qml",
         "src/yuzu/qml/GameCarouselView.qml",
@@ -16115,7 +16098,6 @@
         "src/yuzu/yuzu.qrc"
       ],
       "owners": [
-        "src/yuzu/about_dialog.cpp",
         "src/yuzu/applets/qt_controller.cpp",
         "src/yuzu/configuration/configure_camera.cpp",
         "src/yuzu/configuration/configure_debug_tab.cpp",
@@ -16143,7 +16125,6 @@
         "src/yuzu/configuration/settings_frame.cpp",
         "src/yuzu/crash_report_dialog.cpp",
         "src/yuzu/data_dialog.cpp",
-        "src/yuzu/deps_dialog.cpp",
         "src/yuzu/multiplayer/client_room.cpp",
         "src/yuzu/multiplayer/direct_connect.cpp",
         "src/yuzu/multiplayer/host_room.cpp",
@@ -16262,7 +16243,6 @@
         "src/yuzu/qml/ConfigureMousePanning.qml",
         "src/yuzu/qml/ConfigureNetwork.qml",
         "src/yuzu/qml/ConfigurePerGameAddons.qml",
-        "src/yuzu/qml/ConfigurePerGameTweaks.qml",
         "src/yuzu/qml/ConfigureTas.qml",
         "src/yuzu/qml/ConfigureUi.qml",
         "src/yuzu/qml/ConfigureVibration.qml",
@@ -16302,7 +16282,6 @@
         "src/yuzu/configuration/configure_mouse_panning.cpp",
         "src/yuzu/configuration/configure_network.cpp",
         "src/yuzu/configuration/configure_per_game_addons.cpp",
-        "src/yuzu/configuration/configure_per_game_tweaks.cpp",
         "src/yuzu/configuration/configure_post_processing.cpp",
         "src/yuzu/configuration/configure_tas.cpp",
         "src/yuzu/configuration/configure_ui.cpp",
@@ -16372,7 +16351,7 @@
         "src/yuzu/quick_start_dialog.cpp",
         "src/yuzu/util/qml_message_box.cpp"
       ],
-      "source_hash": "28dff8e583fec615521f2251d6b8b7369a507a53b4ce84bc3a26d5dfa5d89cee"
+      "source_hash": "a6f514bd2b8042580ddfeb0b3576cd282c030243468bfaaf7d822e516c3b31a9"
     },
     "src/yuzu/qml/SettingsContextMenu.qml": {
       "summary": "Settings Context Menu Qt Quick UI component (C.Popup). Controls: MouseArea.",
@@ -16532,6 +16511,41 @@
       ],
       "source_hash": "bf7d03ea0a2bf50c40e5b26d4db7f57a785a8c482daf9342c16becf3d2a821b0"
     },
+    "src/yuzu/qml/SettingsRows.qml": {
+      "summary": "Settings Rows Qt Quick UI component (Repeater). Controls: SettingRow.",
+      "keywords": [],
+      "related": [
+        "src/yuzu/qml/ConfigureApplets.qml",
+        "src/yuzu/qml/ConfigureAudio.qml",
+        "src/yuzu/qml/ConfigureCpu.qml",
+        "src/yuzu/qml/ConfigureFrameGeneration.qml",
+        "src/yuzu/qml/ConfigureGeneral.qml",
+        "src/yuzu/qml/ConfigureGraphics.qml",
+        "src/yuzu/qml/ConfigureGraphicsAdvanced.qml",
+        "src/yuzu/qml/ConfigureGraphicsExtensions.qml",
+        "src/yuzu/qml/ConfigurePerGameTweaks.qml",
+        "src/yuzu/qml/ConfigureShaders.qml",
+        "src/yuzu/qml/ConfigureSystem.qml",
+        "src/yuzu/qml/ConfigureUpdates.qml",
+        "src/yuzu/qml/SettingRow.qml",
+        "src/yuzu/yuzu.qrc"
+      ],
+      "owners": [
+        "src/yuzu/configuration/configure_applets.cpp",
+        "src/yuzu/configuration/configure_audio.cpp",
+        "src/yuzu/configuration/configure_cpu.cpp",
+        "src/yuzu/configuration/configure_frame_generation.cpp",
+        "src/yuzu/configuration/configure_general.cpp",
+        "src/yuzu/configuration/configure_graphics.cpp",
+        "src/yuzu/configuration/configure_graphics_advanced.cpp",
+        "src/yuzu/configuration/configure_graphics_extensions.cpp",
+        "src/yuzu/configuration/configure_per_game_tweaks.cpp",
+        "src/yuzu/configuration/configure_performance.cpp",
+        "src/yuzu/configuration/configure_system.cpp",
+        "src/yuzu/configuration/configure_updates.cpp"
+      ],
+      "source_hash": "a58e68b444132320d40e9ed8282e7e5a9bbdd37e869aa4aa283546be12e10391"
+    },
     "src/yuzu/qml/SettingsSearchField.qml": {
       "summary": "Settings Search Field Qt Quick UI component (Rectangle). Controls: MouseArea.",
       "keywords": [
@@ -16686,7 +16700,6 @@
         "src/yuzu/qml/MusicExtract.qml",
         "src/yuzu/qml/NewUser.qml",
         "src/yuzu/qml/NupEdit.qml",
-        "src/yuzu/qml/NupMetadata.qml",
         "src/yuzu/qml/PerGameInfo.qml",
         "src/yuzu/qml/PostProcessing.qml",
         "src/yuzu/qml/SettingRow.qml",
@@ -16985,7 +16998,7 @@
         "src/yuzu/quick_start_model.h"
       ],
       "owners": [],
-      "source_hash": "174d52c59c98ef672e1cd86f7c1dce3438d39cb6458239c8dc17d0cb0419cb13"
+      "source_hash": "567c45b01de50dbccb2f113e9209e782aebae61ee167812517759e33d9e400f3"
     },
     "src/yuzu/quick_start_model.h": {
       "summary": "quick start model desktop frontend declarations.",
@@ -17244,7 +17257,7 @@
         "src/yuzu/tests/game_library_ui.h"
       ],
       "owners": [],
-      "source_hash": "9768ca81056fcc715b77e5c45ec2dbfff58960cd60722e157bd7f09f1cc99e2e"
+      "source_hash": "748e9ef52a19e5262f182ed20e366e351e3f286934f864262f25818ccc438725"
     },
     "src/yuzu/tests/game_library_ui.h": {
       "summary": "game library ui desktop UI test declarations.",
@@ -17253,7 +17266,7 @@
         "src/yuzu/tests/game_library_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "e46d70712cda68809099e389b1e712df9abfae31cb9032fab2d119afb2709ae7"
+      "source_hash": "d7ddfc2efc84e0e0735f2124b68d927b030c4d9cf93f06375f00c88abe7cdfad"
     },
     "src/yuzu/tests/hardware_warning_ui.cpp": {
       "summary": "hardware warning ui desktop UI test implementation.",
@@ -17299,8 +17312,11 @@
         "Backend and V-Cache pinning",
         "Clocks & Memory",
         "CPU",
+        "First",
         "GPU accuracy",
-        "Memory layout and cold hint"
+        "Memory layout and cold hint",
+        "Second",
+        "Select a graphics path"
       ],
       "related": [
         "src/yuzu/qml/ConfigureAudio.qml",
@@ -17317,6 +17333,7 @@
         "src/yuzu/qml/ConfigureHotkeys.qml",
         "src/yuzu/qml/ConfigureInputAdvanced.qml",
         "src/yuzu/qml/ConfigureInputPerGame.qml",
+        "src/yuzu/qml/ConfigurePerGameTweaks.qml",
         "src/yuzu/qml/ConfigureShaders.qml",
         "src/yuzu/qml/ConfigureSystem.qml",
         "src/yuzu/qml/ConfigureUi.qml",
@@ -17338,7 +17355,7 @@
         "src/yuzu/tests/qml_menu_ui.h"
       ],
       "owners": [],
-      "source_hash": "a0054a6da0ca3dac57bff8020890b86ddf47760eed9a89880ece3b83d9c6ba0b"
+      "source_hash": "67ee4466bfaf8ba207b6f22c6d901ed9925ca89fd6cf87812be18a44ed42d73c"
     },
     "src/yuzu/tests/qml_menu_ui.h": {
       "summary": "qml menu ui desktop UI test declarations.",
@@ -17347,7 +17364,7 @@
         "src/yuzu/tests/qml_menu_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "43cfd367995b8b04a50b96f5db13f6746a92d27b848c0f294ccfa6e92803fc0f"
+      "source_hash": "d17a104e69a1cc32d1998fd11c3dd49f3646bd4a636e7181a5756d888756d605"
     },
     "src/yuzu/tests/qml_tab_ui.cpp": {
       "summary": "qml tab ui desktop UI test implementation.",
@@ -17970,6 +17987,13 @@
       "owners": [],
       "source_hash": "ecc78a2289111bd6f038de274e186d8fc07cc35d3b7887df6c0dadce46143f5f"
     },
+    "src/yuzu/util/languages.cpp": {
+      "summary": "languages desktop frontend implementation.",
+      "keywords": [],
+      "related": [],
+      "owners": [],
+      "source_hash": "6ea2a2058d48fc908024edb576723fc09805924938f0b8ec39ff194669db97c8"
+    },
     "src/yuzu/util/limitable_input_dialog.cpp": {
       "summary": "limitable input dialog desktop frontend implementation. Types: LimitableInputDialog.",
       "keywords": [
@@ -18241,16 +18265,16 @@
         "src/yuzu/util/util.h"
       ],
       "owners": [],
-      "source_hash": "29c4cc4c23d0f85dac6f1820913a9693801fea91e639fdd3c748899612f1c156"
+      "source_hash": "b04dd080b5e44ecb3712edd424eab38b635dabf46d56328c837d61a0208f7869"
     },
     "src/yuzu/util/util.h": {
-      "summary": "util desktop frontend declarations.",
+      "summary": "util desktop frontend declarations. Types: UiLanguage.",
       "keywords": [],
       "related": [
         "src/yuzu/util/util.cpp"
       ],
       "owners": [],
-      "source_hash": "7d9142bb139cb58648b9ee1bdb64dbdcbf102a38aec110e70646d9dd5bbc9701"
+      "source_hash": "64b0187408b51deda09cc5117f537d191b208a4312ab6298b255de916613dd58"
     },
     "src/yuzu/util/window_decoration.cpp": {
       "summary": "window decoration desktop frontend implementation. Types: WindowChrome, WindowDecoration.",
@@ -18342,12 +18366,14 @@
         "DataManager.qml",
         "Dependencies.qml",
         "DialogActions.qml",
+        "DialogLabel.qml",
         "DirectConnect.qml",
         "eglantine.ico",
         "ExtraButtonComboBox.qml",
         "FieldBackground.qml",
         "FittedCheckBox.qml",
         "FormLabel.qml",
+        "GameCard.qml",
         "GameCarouselView.qml",
         "GameDetailsPanel.qml",
         "GameGridView.qml",
@@ -18355,6 +18381,7 @@
         "GameListPlaceholder.qml",
         "GameSearchBar.qml",
         "GameTreeView.qml",
+        "GameViewFooter.qml",
         "HomeCustomizePanel.qml",
         "HomeSidePanel.qml",
         "HostRoom.qml",
@@ -18375,6 +18402,7 @@
         "MenuPopup.qml",
         "MessageBox.qml",
         "MetadataField.qml",
+        "MetadataForm.qml",
         "mixed-dark.png",
         "mixed-light.png",
         "ModerationDialog.qml",
@@ -18453,11 +18481,13 @@
         "qml/DataManager.qml",
         "qml/Dependencies.qml",
         "qml/DialogActions.qml",
+        "qml/DialogLabel.qml",
         "qml/DirectConnect.qml",
         "qml/ExtraButtonComboBox.qml",
         "qml/FieldBackground.qml",
         "qml/FittedCheckBox.qml",
         "qml/FormLabel.qml",
+        "qml/GameCard.qml",
         "qml/GameCarouselView.qml",
         "qml/GameDetailsPanel.qml",
         "qml/GameGridView.qml",
@@ -18465,6 +18495,7 @@
         "qml/GameListPlaceholder.qml",
         "qml/GameSearchBar.qml",
         "qml/GameTreeView.qml",
+        "qml/GameViewFooter.qml",
         "qml/HomeCustomizePanel.qml",
         "qml/HomeSidePanel.qml",
         "qml/HostRoom.qml",
@@ -18485,6 +18516,7 @@
         "qml/MenuPopup.qml",
         "qml/MessageBox.qml",
         "qml/MetadataField.qml",
+        "qml/MetadataForm.qml",
         "qml/ModerationDialog.qml",
         "qml/ModSelect.qml",
         "qml/MusicExtract.qml",
@@ -18525,6 +18557,7 @@
         "qml/SettingsPage.qml",
         "qml/SettingsProgressBar.qml",
         "qml/SettingsRadioButton.qml",
+        "qml/SettingsRows.qml",
         "qml/SettingsSearchField.qml",
         "qml/SettingsSearchResults.qml",
         "qml/SettingsSidebar.qml",
@@ -18563,6 +18596,7 @@
         "SettingsPage.qml",
         "SettingsProgressBar.qml",
         "SettingsRadioButton.qml",
+        "SettingsRows.qml",
         "SettingsSearchField.qml",
         "SettingsSearchResults.qml",
         "SettingsSidebar.qml",
@@ -18640,11 +18674,13 @@
         "src/yuzu/qml/DataManager.qml",
         "src/yuzu/qml/Dependencies.qml",
         "src/yuzu/qml/DialogActions.qml",
+        "src/yuzu/qml/DialogLabel.qml",
         "src/yuzu/qml/DirectConnect.qml",
         "src/yuzu/qml/ExtraButtonComboBox.qml",
         "src/yuzu/qml/FieldBackground.qml",
         "src/yuzu/qml/FittedCheckBox.qml",
         "src/yuzu/qml/FormLabel.qml",
+        "src/yuzu/qml/GameCard.qml",
         "src/yuzu/qml/GameCarouselView.qml",
         "src/yuzu/qml/GameDetailsPanel.qml",
         "src/yuzu/qml/GameGridView.qml",
@@ -18652,6 +18688,7 @@
         "src/yuzu/qml/GameListPlaceholder.qml",
         "src/yuzu/qml/GameSearchBar.qml",
         "src/yuzu/qml/GameTreeView.qml",
+        "src/yuzu/qml/GameViewFooter.qml",
         "src/yuzu/qml/HomeCustomizePanel.qml",
         "src/yuzu/qml/HomeSidePanel.qml",
         "src/yuzu/qml/HostRoom.qml",
@@ -18672,6 +18709,7 @@
         "src/yuzu/qml/MenuPopup.qml",
         "src/yuzu/qml/MessageBox.qml",
         "src/yuzu/qml/MetadataField.qml",
+        "src/yuzu/qml/MetadataForm.qml",
         "src/yuzu/qml/ModSelect.qml",
         "src/yuzu/qml/ModerationDialog.qml",
         "src/yuzu/qml/MusicExtract.qml",
@@ -18712,6 +18750,7 @@
         "src/yuzu/qml/SettingsPage.qml",
         "src/yuzu/qml/SettingsProgressBar.qml",
         "src/yuzu/qml/SettingsRadioButton.qml",
+        "src/yuzu/qml/SettingsRows.qml",
         "src/yuzu/qml/SettingsSearchField.qml",
         "src/yuzu/qml/SettingsSearchResults.qml",
         "src/yuzu/qml/SettingsSidebar.qml",
@@ -18731,7 +18770,7 @@
         "src/yuzu/qml/WebApplet.qml"
       ],
       "owners": [],
-      "source_hash": "8771b9d5694abe30961ed4049bff3cd63b7b030d254d4fdfecc00994b40f02b2"
+      "source_hash": "3abab0e2c0db7d4995d177178fc6b0f6752f646b1df5b8ff78f0bf17a1a17f7b"
     }
   }
 }

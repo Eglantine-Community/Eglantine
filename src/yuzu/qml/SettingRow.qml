@@ -79,6 +79,7 @@ Item {
 
     HoverHandler {
         id: rowHover
+        enabled: !combo.popupVisible
         onHoveredChanged: {
             if (hovered) {
                 tipTimer.restart();
@@ -102,8 +103,10 @@ Item {
 
     C.Popup {
         id: tipPopup
-        x: 8
-        y: root.height + 2
+        objectName: "settingRowTip"
+        parent: editorHover.hovered ? editorArea : root
+        x: editorHover.hovered ? 0 : contentRow.x
+        y: parent.height + 2
         padding: theme.spacing
         width: Math.min(360, tipText.implicitWidth + 16)
         height: tipText.implicitHeight + 16
@@ -198,8 +201,13 @@ Item {
             implicitHeight: root.row && root.row.type === "radiogroup"
                                 ? Math.max(30, radioFlow.implicitHeight) : 30
 
+            HoverHandler {
+                id: editorHover
+            }
+
             SettingsComboBox {
                 id: combo
+                objectName: "settingRowCombo"
                 visible: root.row && root.row.type === "combobox"
                 anchors.left: parent.left
                 anchors.right: parent.right

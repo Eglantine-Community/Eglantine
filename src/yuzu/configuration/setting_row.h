@@ -332,6 +332,8 @@ private:
 };
 
 
+[[nodiscard]] QVariantList ToVariantList(const std::vector<SettingRow*>& rows);
+
 void TakeSettingRow(std::unordered_map<u32, SettingRow*>& rows, u32 id,
                     std::vector<SettingRow*>& destination, const QString& group);
 

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -366,9 +367,11 @@ private:
     struct Program : Xbyak::CodeGenerator {
         explicit Program(std::span<const Word> code, bool batch_emits_)
             : Xbyak::CodeGenerator(1 << 20, Xbyak::AutoGrow), batch_emits{batch_emits_} {
+            constexpr std::size_t EntryPadding = 16;
+            nop(EntryPadding);
             Generate(code);
             ready();
-            entry = getCode<Word (*)(State*)>();
+            entry = std::bit_cast<decltype(entry)>(getCode() + EntryPadding);
         }
 
         Word (*entry)(State*) = nullptr;

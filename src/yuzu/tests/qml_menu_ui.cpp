@@ -35,6 +35,7 @@
 #include "yuzu/configuration/profile_sidebar.h"
 #include "yuzu/configuration/settings_frame.h"
 #include "yuzu/util/image_store_provider.h"
+#include "yuzu/util/theme_icon_provider.h"
 #include "yuzu/util/qml_menu.h"
 #include "yuzu/util/qml_status_bar.h"
 
@@ -407,6 +408,7 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
         "qrc:/qml/ConfigureDebugMcp.qml",
         "qrc:/qml/PerGameInfo.qml",
         "qrc:/qml/ConfigureInputPerGame.qml",
+        "qrc:/qml/ConfigurePerGameTweaks.qml",
         "qrc:/qml/ProfileSwitcher.qml",
         "qrc:/qml/ControllerSetupWizard.qml",
         "qrc:/qml/ControllerAdvancedView.qml",
@@ -421,6 +423,75 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
                  qPrintable(QString::fromLatin1(path) + QStringLiteral(": ") +
                             component.errorString()));
     }
+}
+
+void QmlMenuUiTest::metadataFormsKeepTheirControls() {
+    SettingsTheme theme;
+    QQuickWidget view;
+    auto* icons = new ImageStoreProvider;
+    QImage icon(16, 16, QImage::Format_ARGB32);
+    icon.fill(Qt::transparent);
+    icons->Set(QStringLiteral("icon"), icon);
+    view.engine()->addImageProvider(QStringLiteral("nupicon"), icons);
+    view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider(&view));
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    QQmlComponent model(view.engine());
+    model.setData(R"(
+        import QtQuick
+        QtObject {
+            property string name: "Example"
+            property string publisher: "Publisher"
+            property string version: "1.0"
+            property bool hasIcon: false
+            property int iconRevision: 0
+            property bool searching: false
+            property string iconHint: ""
+            property int localizedSet: 0
+            property var localized: [{tag: "en", label: "English", text: ""}]
+            property string pathText: "Example.nup"
+            property string pathsText: "Example.nsp"
+            property string spaceText: ""
+            property bool deleteSources: false
+            property bool detectedIcon: true
+            property bool canReset: true
+            property bool versionManual: false
+            property string versionAutoText: "Automatic"
+            function fitHeight(height) {}
+        }
+    )", QUrl{});
+    QVERIFY2(model.isReady(), qPrintable(model.errorString()));
+    auto* dialog = model.create();
+    QVERIFY(dialog != nullptr);
+    dialog->setParent(view.engine());
+    view.rootContext()->setContextProperty(QStringLiteral("dialog"), dialog);
+    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.resize(600, 640);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/NupEdit.qml")});
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    auto* root = view.rootObject();
+    QVERIFY(FindItem(root, QStringLiteral("nameField")));
+    QVERIFY(FindItem(root, QStringLiteral("publisherField")));
+    QVERIFY(FindItem(root, QStringLiteral("versionField")));
+    QVERIFY(FindItem(root, QStringLiteral("saveButton")));
+    auto* toggle = FindItem(root, QStringLiteral("localizedToggle"));
+    QVERIFY(toggle != nullptr);
+    ClickQuickItem(&view, toggle);
+    auto* localized = FindItem(root, QStringLiteral("localized_en"));
+    QVERIFY(localized != nullptr && localized->isVisible());
+
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/NupMetadata.qml")});
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+    root = view.rootObject();
+    QVERIFY(FindItem(root, QStringLiteral("convertButton")));
+    QVERIFY(FindItem(root, QStringLiteral("lowStorageCheck")));
+    auto* version = FindItem(root, QStringLiteral("versionField"));
+    auto* manual = FindItem(root, QStringLiteral("versionManual"));
+    QVERIFY(version != nullptr && !version->isEnabled());
+    QVERIFY(manual != nullptr);
+    ClickQuickItem(&view, manual);
+    QVERIFY(version->isEnabled());
 }
 
 void QmlMenuUiTest::hotkeyCellsRouteInput() {
@@ -503,6 +574,74 @@ void QmlMenuUiTest::sharedThemeUpdatesControls() {
                       QPoint{view.width() - theme.compactHeight() / 2, view.height() / 2});
     QCOMPARE(edited.count(), 1);
     QCOMPARE(edited.first().first().toInt(), 1);
+}
+
+void QmlMenuUiTest::settingsDropdownAndTooltip() {
+    SettingsTheme theme;
+    QQuickWidget view;
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    auto* component = new QQmlComponent(view.engine(), &view);
+    component->setData(R"(
+        import QtQuick
+        Item {
+            width: 900
+            height: 300
+            SettingRow {
+                row: QtObject {
+                    property string type: "combobox"
+                    property string label: "Graphics path"
+                    property string toolTip: "Select a graphics path"
+                    property var options: [{text: "First"}, {text: "Second"}]
+                    property int currentIndex: 0
+                    property bool visible: true
+                    property bool active: true
+                    property bool controlEnabled: true
+                    property bool highlighted: false
+                    property bool hasRestore: false
+                    property bool hasOther: false
+                    property bool enabled: false
+                    property bool checked: false
+                    property bool otherChecked: false
+                    property string placeholder: ""
+                    property string text: ""
+                    property string suffix: ""
+                    property int spinMinimum: 0
+                    property int spinMaximum: 1
+                    property int spinValue: 0
+                    property int sliderMinimum: 0
+                    property int sliderMaximum: 1
+                    property int sliderValue: 0
+                    property string sliderText: ""
+                }
+            }
+        }
+    )", QUrl{QStringLiteral("qrc:/qml/DropdownTest.qml")});
+    QVERIFY2(component->isReady(), qPrintable(component->errorString()));
+    auto* root = qobject_cast<QQuickItem*>(component->create(view.rootContext()));
+    QVERIFY(root != nullptr);
+    view.setContent(component->url(), component, root);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    auto* combo = FindItem(root, QStringLiteral("settingRowCombo"));
+    auto* tip = root->findChild<QObject*>(QStringLiteral("settingRowTip"));
+    auto* popup = root->findChild<QObject*>(QStringLiteral("settingsComboPopup"));
+    QVERIFY(combo && tip && popup);
+    const auto center = combo->mapToScene(combo->boundingRect().center());
+    QMouseEvent move{QEvent::MouseMove, center, view.mapToGlobal(center), Qt::NoButton,
+                     Qt::NoButton, Qt::NoModifier};
+    QApplication::sendEvent(&view, &move);
+    QTRY_VERIFY_WITH_TIMEOUT(tip->property("visible").toBool(), 1500);
+    auto* content = tip->property("contentItem").value<QQuickItem*>();
+    QVERIFY(content != nullptr);
+    QCOMPARE(content->mapToScene({}).x(), combo->mapToScene({}).x() + theme.spacing());
+    ClickQuickItem(&view, combo);
+    QVERIFY(!tip->property("visible").toBool());
+    QVERIFY(popup->property("visible").toBool());
+    QVERIFY(!popup->property("dim").toBool());
+    QVERIFY(popup->property("scale").toReal() < 1.0);
+    QTRY_COMPARE(popup->property("scale").toReal(), 1.0);
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint{20, 220});
+    QVERIFY(!popup->property("visible").toBool());
 }
 
 void QmlMenuUiTest::joyConShouldersLightAcrossViews() {

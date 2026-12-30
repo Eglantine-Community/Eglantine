@@ -96,7 +96,6 @@ private:
     void SetConfiguration();
     void PopulateSelectionList();
     [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
-    void RequestRestart(const Settings::RestartChanges& changes);
 
     HotkeyRegistry& registry;
     int profiles_category{};

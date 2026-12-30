@@ -12,6 +12,8 @@ RowLayout {
     property alias acceptText: acceptButton.text
     property alias acceptEnabled: acceptButton.enabled
     property alias highlighted: acceptButton.highlighted
+    property alias acceptFocus: acceptButton.focus
+    property alias showCancel: cancelButton.visible
     property bool cancelFirst: false
 
     Layout.fillWidth: true
@@ -33,6 +35,7 @@ RowLayout {
         }
 
         SettingsButton {
+            id: cancelButton
             objectName: "cancelButton"
             text: qsTr("Cancel")
             onClicked: root.targetDialog.reject()

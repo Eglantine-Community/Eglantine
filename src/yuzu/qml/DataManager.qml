@@ -17,7 +17,7 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 10
-        spacing: 8
+        spacing: theme.spacing
 
         SettingsTabBar {
             id: tabs
@@ -53,7 +53,7 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            spacing: 8
+                            spacing: theme.spacing
 
                             Text {
                                 Layout.fillWidth: true
@@ -80,7 +80,7 @@ Rectangle {
 
                         RowLayout {
                             Layout.alignment: Qt.AlignHCenter
-                            spacing: 8
+                            spacing: theme.spacing
 
                             IconButton {
                                 objectName: "openButton" + page.index
@@ -126,14 +126,10 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: 10
-            spacing: 8
+            spacing: theme.spacing
 
-            Text {
-                Layout.fillWidth: true
+            DialogLabel {
                 text: qsTr("Deleting ANY data is IRREVERSABLE!")
-                color: theme.text
-                font.pixelSize: theme.fontSize
-                wrapMode: Text.WordWrap
             }
 
             SettingsButton {

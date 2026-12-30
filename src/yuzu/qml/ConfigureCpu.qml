@@ -4,32 +4,20 @@
 import QtQuick
 
 SettingsPage {
-    spacing: 12
+    spacing: theme.contentPadding
 
     SettingsCard {
         visible: page.cpuRows.length > 0
         title: qsTr("CPU")
 
-        Repeater {
-            model: page.cpuRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.cpuRows }
     }
 
     SettingsCard {
         visible: page.memoryRows.length > 0
         title: qsTr("Clocks & Memory")
 
-        Repeater {
-            model: page.memoryRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.memoryRows }
     }
 
     Item {

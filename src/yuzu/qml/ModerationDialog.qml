@@ -146,18 +146,9 @@ Rectangle {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            SettingsButton {
-                objectName: "okButton"
-                text: qsTr("OK")
-                onClicked: dialog.accept()
-            }
+        DialogActions {
+            targetDialog: dialog
+            showCancel: false
         }
     }
 }

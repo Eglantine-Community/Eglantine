@@ -6,32 +6,20 @@ import QtQuick
 SettingsPage {
     id: pageRoot
 
-    spacing: 12
+    spacing: theme.contentPadding
 
     SettingsCard {
         visible: page.behaviorRows.length > 0
         title: qsTr("Behavior & Startup")
 
-        Repeater {
-            model: page.behaviorRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.behaviorRows }
     }
 
     SettingsCard {
         visible: page.platformRows.length > 0
         title: qsTr("Platform & Migration")
 
-        Repeater {
-            model: page.platformRows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.platformRows }
     }
 
     SettingsCard {

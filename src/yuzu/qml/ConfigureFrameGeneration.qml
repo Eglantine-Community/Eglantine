@@ -4,19 +4,13 @@
 import QtQuick
 
 SettingsPage {
-    spacing: 12
+    spacing: theme.contentPadding
 
     SettingsCard {
         title: qsTr("Frame Generation")
         subtitle: qsTr("Inserts generated frames between rendered frames for smoother motion at the cost of some latency and artifacts around fast-moving edges.")
 
-        Repeater {
-            model: page.rows
-            delegate: SettingRow {
-                required property var modelData
-                row: modelData
-            }
-        }
+        SettingsRows { model: page.rows }
     }
 
     Item {

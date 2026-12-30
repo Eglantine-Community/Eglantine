@@ -26,19 +26,6 @@
 #include "yuzu/configuration/shared_widget.h"
 #include "yuzu/util/qml_message_box.h"
 
-namespace {
-
-QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(rows.size()));
-    for (auto* row : rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
-}
-
-}
-
 ConfigureGeneral::ConfigureGeneral(const Core::System& system_,
                                    std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group,
                                    const ConfigurationShared::Builder& builder, QWidget* parent)
@@ -158,11 +145,11 @@ void ConfigureGeneral::resetDefaults() {
 }
 
 QVariantList ConfigureGeneral::behaviorRows() const {
-    return ToVariantList(behavior_rows_);
+    return ConfigurationShared::ToVariantList(behavior_rows_);
 }
 
 QVariantList ConfigureGeneral::platformRows() const {
-    return ToVariantList(platform_rows_);
+    return ConfigurationShared::ToVariantList(platform_rows_);
 }
 
 bool ConfigureGeneral::canReset() const {

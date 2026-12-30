@@ -36,19 +36,6 @@
 #include "yuzu/configuration/configure_post_processing.h"
 #endif
 
-namespace {
-
-QVariantList ToVariantList(const std::vector<ConfigurationShared::SettingRow*>& rows) {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(rows.size()));
-    for (auto* row : rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
-}
-
-}
-
 ConfigureGraphics::ConfigureGraphics(
     const Core::System& system_, std::vector<VkDeviceInfo::Record>& records_,
     const std::function<void()>& expose_compute_option_,
@@ -115,19 +102,19 @@ ConfigureGraphics::ConfigureGraphics(
 ConfigureGraphics::~ConfigureGraphics() = default;
 
 QVariantList ConfigureGraphics::apiRows() const {
-    return ToVariantList(api_rows_);
+    return ConfigurationShared::ToVariantList(api_rows_);
 }
 
 QVariantList ConfigureGraphics::pathRows() const {
-    return ToVariantList(path_rows_);
+    return ConfigurationShared::ToVariantList(path_rows_);
 }
 
 QVariantList ConfigureGraphics::displayRows() const {
-    return ToVariantList(display_rows_);
+    return ConfigurationShared::ToVariantList(display_rows_);
 }
 
 QVariantList ConfigureGraphics::upscalingRows() const {
-    return ToVariantList(upscaling_rows_);
+    return ConfigurationShared::ToVariantList(upscaling_rows_);
 }
 
 QObject* ConfigureGraphics::dlssRow() const {

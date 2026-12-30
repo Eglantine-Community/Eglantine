@@ -33,23 +33,15 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 8
+        anchors.margins: theme.contentPadding
+        spacing: theme.spacing
 
-        Text {
-            Layout.fillWidth: true
+        DialogLabel {
             text: qsTr("Please confirm these are the files you wish to install.")
-            color: theme.text
-            font.pixelSize: theme.fontSize
-            wrapMode: Text.WordWrap
         }
 
-        Text {
-            Layout.fillWidth: true
+        DialogLabel {
             text: qsTr("Installing an Update or DLC will overwrite the previously installed one.")
-            color: theme.text
-            font.pixelSize: theme.fontSize
-            wrapMode: Text.WordWrap
         }
 
         Rectangle {

@@ -9,10 +9,12 @@ GridLayout {
 
     property QtObject model: null
     property Item tooltipHost: null
+    property var entries: model ? model.rows : []
+    signal rowToggled(int index, bool checked)
 
     columns: 4
     columnSpacing: 16
-    rowSpacing: 6
+    rowSpacing: theme.controlSpacing
 
     Text {
         Layout.fillWidth: true
@@ -48,7 +50,7 @@ GridLayout {
     }
 
     Repeater {
-        model: root.model ? root.model.rows : []
+        model: root.entries
 
         delegate: SettingsCheckBox {
             required property var modelData
@@ -60,14 +62,19 @@ GridLayout {
             text: modelData.label
             checked: modelData.checked
             enabled: !modelData.alreadySet
-            toolTip: modelData.alreadySet ? qsTr("Already using the recommended value.") : ""
+            toolTip: modelData.toolTip ?? (modelData.alreadySet ? qsTr("Already using the recommended value.") : "")
             tooltipHost: root.tooltipHost
-            onToggled: root.model.setChecked(index, checked)
+            onToggled: {
+                if (root.model)
+                    root.model.setChecked(index, checked);
+                else
+                    root.rowToggled(index, checked);
+            }
         }
     }
 
     Repeater {
-        model: root.model ? root.model.rows : []
+        model: root.entries
 
         delegate: Text {
             required property var modelData
@@ -81,7 +88,7 @@ GridLayout {
     }
 
     Repeater {
-        model: root.model ? root.model.rows : []
+        model: root.entries
 
         delegate: Text {
             required property var modelData
@@ -89,13 +96,13 @@ GridLayout {
             Layout.row: index + 2
             Layout.column: 2
             text: "\u2192"
-            color: root.rowActive(index) ? theme.text : theme.disabledText
+            color: root.rowActive(index, modelData) ? theme.text : theme.disabledText
             font.pixelSize: theme.fontSize
         }
     }
 
     Repeater {
-        model: root.model ? root.model.rows : []
+        model: root.entries
 
         delegate: Text {
             required property var modelData
@@ -103,7 +110,7 @@ GridLayout {
             Layout.row: index + 2
             Layout.column: 3
             text: modelData.recommended
-            color: root.rowActive(index) ? theme.text : theme.disabledText
+            color: root.rowActive(index, modelData) ? theme.text : theme.disabledText
             font.pixelSize: theme.fontSize
             font.bold: !modelData.alreadySet
         }
@@ -118,8 +125,8 @@ GridLayout {
         }
     }
 
-    function rowActive(index) {
+    function rowActive(index, row) {
         selectionRevision;
-        return root.model ? root.model.isActive(index) : false;
+        return root.model ? root.model.isActive(index) : !row.alreadySet && row.checked;
     }
 }

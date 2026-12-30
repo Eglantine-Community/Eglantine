@@ -135,12 +135,7 @@ QString ConfigurePerGameTweaks::statusText() const {
 }
 
 QVariantList ConfigurePerGameTweaks::tweakRows() const {
-    QVariantList list;
-    list.reserve(static_cast<qsizetype>(tweak_rows.size()));
-    for (auto* row : tweak_rows) {
-        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
-    }
-    return list;
+    return ConfigurationShared::ToVariantList(tweak_rows);
 }
 
 std::set<std::string> ConfigurePerGameTweaks::SelectedKeys() const {

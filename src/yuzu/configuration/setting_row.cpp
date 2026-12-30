@@ -25,6 +25,15 @@
 
 namespace ConfigurationShared {
 
+QVariantList ToVariantList(const std::vector<SettingRow*>& rows) {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(rows.size()));
+    for (auto* row : rows) {
+        list.push_back(QVariant::fromValue(static_cast<QObject*>(row)));
+    }
+    return list;
+}
+
 void TakeSettingRow(std::unordered_map<u32, SettingRow*>& rows, u32 id,
                     std::vector<SettingRow*>& destination, const QString& group) {
     const auto it = rows.find(id);

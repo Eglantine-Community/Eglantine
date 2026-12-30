@@ -68,6 +68,7 @@
 #include "util/util.h"
 #include "yuzu/configuration/settings_theme.h"
 #include "yuzu/game/game_list.h"
+#include "yuzu/game/library_settings.h"
 #include "yuzu/music_extract_dialog.h"
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/quick_start_dialog.h"
@@ -6219,7 +6220,12 @@ void MainWindow::OnConfigureProfiles() {
 void MainWindow::OpenConfigureDialog(bool select_profiles) {
     const auto old_theme = UISettings::values.theme;
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
-    const auto old_language_index = Settings::values.language_index.GetValue();
+    const auto refresh_library = [this, initial = UISettings::LibrarySettings()] {
+        if (UISettings::values.is_game_list_reload_pending.exchange(false) ||
+            UISettings::LibrarySettings() != initial) {
+            game_list->PopulateAsync(UISettings::values.game_dirs);
+        }
+    };
     const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
 #ifdef ENABLE_UPDATE_CHECKER
     const auto old_update_channel = UISettings::values.update_channel.GetValue();
@@ -6273,6 +6279,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     const auto result = configure_dialog.exec();
     if (result != QDialog::Accepted && !UISettings::values.configuration_applied &&
         !UISettings::values.reset_to_defaults) {
+        refresh_library();
         return;
     } else if (result == QDialog::Accepted) {
         configure_dialog.ApplyConfiguration();
@@ -6335,10 +6342,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
 
     emit UpdateThemedIcons();
 
-    const auto reload = UISettings::values.is_game_list_reload_pending.exchange(false);
-    if (reload || Settings::values.language_index.GetValue() != old_language_index) {
-        game_list->PopulateAsync(UISettings::values.game_dirs);
-    }
+    refresh_library();
 
     UISettings::values.configuration_applied = false;
 
@@ -6565,10 +6569,7 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
 
     const auto result = dialog.exec();
 
-    if (result != QDialog::Accepted && !UISettings::values.configuration_applied) {
-        Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
-        return;
-    } else if (result == QDialog::Accepted) {
+    if (result == QDialog::Accepted) {
         dialog.ApplyConfiguration();
     }
 
@@ -6579,6 +6580,9 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
 
     const bool is_powered_on = QtCommon::system->IsPoweredOn();
     Settings::RestoreGlobalState(is_powered_on);
+    if (result != QDialog::Accepted && !UISettings::values.configuration_applied) {
+        return;
+    }
     QtCommon::system->HIDCore().ReloadInputDevices();
     if (is_powered_on) {
         render_window->OnFramebufferSizeChanged();

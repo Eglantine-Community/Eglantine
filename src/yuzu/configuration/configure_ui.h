@@ -199,7 +199,6 @@ private:
     void RebuildRowOptions();
     void RebuildOverlayItems();
     void UpdateWidthText();
-    void RequestGameListUpdate();
 
     Core::System& system;
     QStringList language_locales_;
