@@ -256,7 +256,9 @@ and the same relative build directory in each checkout.
 
 With ccache 4.8 or newer, CMake passes the cache settings directly to ccache,
 saving one process per compile. Older versions and compiler symlinks to ccache
-use the environment wrapper.
+use the environment wrapper. On Linux, `USE_FASTER_LINKER=ON` also checks
+whether Clang can find lld in its own toolchain when neither mold nor
+an unversioned `ld.lld` is on the search path.
 
 If `ccache -sv` reports many precompiled header misses for bundled SDL3,
 try `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` for repeated clean builds with
