@@ -1286,7 +1286,7 @@ u32 FileEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
         if (guess) {
             return cbuf_index == 0 ? guess->cbuf_bank0 : guess->cbuf_other;
         }
-        throw Shader::LogicError("Uncached read texture type");
+        throw Shader::LogicError("Uncached constant buffer value");
     }
     return it->second;
 }
