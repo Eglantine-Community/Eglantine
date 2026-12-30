@@ -98,6 +98,9 @@ public:
     void ScheduleEvent(std::chrono::nanoseconds ns_into_future,
                        const std::shared_ptr<EventType>& event_type, bool absolute_time = false);
 
+    void RescheduleOneShotAt(std::chrono::nanoseconds deadline,
+                             const std::shared_ptr<EventType>& event_type);
+
     void ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
                               std::chrono::nanoseconds resched_time,
                               const std::shared_ptr<EventType>& event_type,
@@ -166,6 +169,9 @@ public:
     std::atomic<bool> has_started{};
     std::atomic<bool> stop_requested{};
     std::atomic<bool> host_wait_stats{};
+
+private:
+    NextEvents AdvanceEventsImpl(bool find_one_shot);
 };
 
 std::shared_ptr<EventType> CreateEvent(std::string name, TimedCallback&& callback);

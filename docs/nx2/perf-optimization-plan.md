@@ -762,7 +762,49 @@ The query cache now skips cache lookups when no query has touched the pages (`pa
 
 ### Core timer rescheduling
 
-`KHardwareTimer::EnableInterrupt` now updates its pending one-shot event in place through `CoreTiming::RescheduleEvent` instead of unscheduling and allocating a new heap node. `RescheduleEvent` identifies events by raw event-type pointer, erases duplicate handles before updating the heap node, and wakes the timing thread only when the new deadline can precede the current top event or the timing thread waits on an empty queue. `UnscheduleEvent` matches the raw event-type pointer and collects removable handles in a small inline vector, and `Advance` preserves the pointer when rescheduling a looping event. The `CoreTiming RescheduleEvent` tests cover duplicate erasure and in-place deadline updates.
+The hardware timer now replaces its pending one-shot under one queue
+lock. `CoreTiming::RescheduleOneShotAt` collects duplicate heap handles
+before erasing them and assigns the new deadline a fresh FIFO position.
+Rearming and unscheduling compare the cached event address and check
+weak ownership on a match. Only dispatch and snapshots need to acquire
+a strong reference. This follows therealshulgin's Lichii
+PR #3166 and the duplicate removal in Zortos's `8ff6f22848` and
+`f690af6489`. The host loop waits on the queue head. An earlier deadline,
+an empty queue or an idle waiter triggers a wake. A later deadline lets
+the previous wait expire and the thread check the queue again.
+
+`Advance` reads only the queue head after dispatch. `AdvanceEvents` still
+finds the earliest one-shot. Both discard due events whose owner expired
+so they cannot block later events. Dispatch checks for shutdown between
+callbacks. The `[core_timing]` suite covers rearming a running callback,
+restored duplicates, equal deadlines, waking a waiting host thread, an
+expired owner ahead of a live event and shutdown during dispatch.
+
+On the Ryzen 7 7840HS, 50,000 replacements of the earliest of 14
+queued events took 29 ns each in two trials. Separate unschedule and
+schedule calls in the same build took 50 and 71 ns. With the earlier
+weak-pointer scan they took 96 and 98 ns.
+
+Hyrule Field used ScarletNX AOT, Low GPU accuracy, 1x resolution, BC
+compression and the same warm profile. Each backend ran the merged
+baseline, the timer change twice and the baseline again. Each trial
+covered five 240-present camera sweeps. The steady rate excludes the
+first sweep. NVN used unrestricted host imports to hold admission
+constant across the comparison. These are diagnostic runs with CPU
+counters and frame statistics or light GPU profiling enabled.
+
+| Backend | Whole route before / after (presents/s) | Steady before / after (presents/s) |
+| --- | ---: | ---: |
+| NVN | 38.33 / 38.08 | 44.60 / 44.30 |
+| Emulated | 36.82 / 36.65 | 38.14 / 38.60 |
+
+The measurements do not establish a frame rate gain. The timer change
+removes a second lock acquisition and covers two reproducible failures
+in the merged baseline. An expired event stalled dispatch, and a stop
+request from a callback still allowed the next due callback to run.
+
+The following measurements used an earlier implementation of
+`CoreTiming::RescheduleEvent`.
 
 On the Ocarina of Time Hyrule Field route, a three-repeat Low/emulated GPU background run measured a median 28.76 presents/s baseline against 35.33 presents/s with timer rescheduling (warm repeats 28.76/30.70 versus 35.78/35.33; the shared-host spread was 10.15 and 12.70 presents/s). A successful interleaved warm pair measured 36.61 versus 35.15 presents/s (+4.1%); one baseline interleaved trial hit the harness luma checkpoint timeout. Start screenshots show the same Hyrule Field scene.
 
