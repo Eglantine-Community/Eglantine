@@ -191,9 +191,11 @@ jobs:
           cp build/release/bin/librenhdrum.dylib "$app/Contents/Resources/"
           "$(brew --prefix qt@6)/bin/macdeployqt" "$app" \
             -executable="$app/Contents/MacOS/eden-cli" -libpath="$(brew --prefix)/lib" \
-            -always-overwrite -verbose=1
-          # Qt's virtual keyboard input plugin pulls in the QML stack, which the emulator doesn't use.
+            -qmldir="$GITHUB_WORKSPACE/src/yuzu/qml" -always-overwrite -verbose=1
           rm -f "$app/Contents/PlugIns/platforminputcontexts/libqtvirtualkeyboardplugin.dylib"
+          basic_qml="$app/Contents/Resources/qml/QtQuick/Controls/Basic"
+          test -f "$basic_qml/qmldir"
+          test -f "$basic_qml/libqtquickcontrols2basicstyleplugin.dylib"
           binaries=$(find "$app/Contents" -type f \( -perm -u+x -o -name '*.dylib' \) \
             -exec sh -c 'file -b "$1" | grep -q Mach-O' _ {} \; -print)
           for binary in $binaries; do
