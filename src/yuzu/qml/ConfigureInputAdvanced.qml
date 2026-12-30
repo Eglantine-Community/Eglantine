@@ -8,7 +8,6 @@ import QtQuick.Controls.Basic as C
 SettingsPage {
     id: pageRoot
 
-    maxContentWidth: 0
     spacing: 12
 
     RowLayout {

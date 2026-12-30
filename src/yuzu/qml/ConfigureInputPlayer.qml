@@ -8,7 +8,6 @@ import Eglantine.Items
 SettingsPage {
     id: pageRoot
 
-    maxContentWidth: 0
     spacing: 8
 
     readonly property real mainHeight: Math.max(
