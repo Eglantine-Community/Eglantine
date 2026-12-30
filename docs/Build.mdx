@@ -248,6 +248,16 @@ The optional SDL command-line frontend (`YUZU_CMD`, enabled by default on non-An
 
 ## Faster cold builds on Linux
 
+For a first build or a machine with an empty compiler cache, use the
+`release-cold` preset. It builds both frontends with Release optimizations
+in a separate `build-cold` directory and disables the top-level ccache
+launcher. ScarletNX has its own compiler cache setting.
+
+```sh
+cmake --preset release-cold
+cmake --build --preset release-cold --parallel
+```
+
 On Linux, builds without a C++ compiler launcher precompile frequently used
 standard library, third-party and project headers separately for each
 selected target. The core shares kernel and IPC declarations, and the Qt
@@ -260,6 +270,9 @@ that use it in that target. Sources with different exception settings compile
 separately. Set `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` to disable precompiled
 headers across the build, including bundled dependencies.
 
+Use `release` for repeated clean builds or switching between worktrees with
+a populated cache.
+
 Native Linux Ninja builds use the configured Clang C compiler and Ninja
 for the `ctil1` host tool under `<build>/ctil-ninja`. The host tool builds
 with up to four jobs during configuration.
@@ -269,7 +282,7 @@ to choose a different limit.
 ## Faster rebuilds
 
 `USE_CCACHE=ON` runs the compiler through [ccache](https://ccache.dev/).
-The presets request it. The launcher rewrites paths
+All presets except `release-cold` request it. The launcher rewrites paths
 under the checkout relative to the build directory and checks compiler
 contents. For cache sharing across worktrees, use matching compiler flags
 and the same relative build directory in each checkout.

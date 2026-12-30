@@ -30,7 +30,8 @@ large backends helps, but some deletions are blocked on stability gates.
   headers, using opaque boundaries and splitting monolithic headers. Benchmark
   PCH and C++26 modules on stable layers only after the baseline exists.
 - On Linux, use private precompiled headers for selected emulator targets
-  when no compiler launcher is active. Keep sources with different
+  when no compiler launcher is active. Keep the cached `release` preset and
+  give `release-cold` its own build directory. Keep sources with different
   exception flags out of the target's precompiled header.
 - Keep CMake hygiene: explicit source lists, target-level flags, presets,
   isolated generated headers, no configure-time downloads or globs in the normal
