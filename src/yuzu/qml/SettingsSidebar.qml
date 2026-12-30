@@ -12,11 +12,11 @@ Rectangle {
     Rectangle {
         id: panel
         anchors.fill: parent
-        anchors.leftMargin: 8
+        anchors.leftMargin: 4
         anchors.topMargin: 4
         anchors.bottomMargin: 4
         anchors.rightMargin: 0
-        radius: theme.panelRadius
+        radius: theme.controlRadius
         color: theme.alternateBase
         border.width: 1
         border.color: theme.border
@@ -30,7 +30,7 @@ Rectangle {
             Loader {
                 objectName: "settingsSearchField"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: theme.controlHeight
                 active: frame.searchVisible
                 visible: active
                 source: "qrc:/qml/SettingsSearchField.qml"
@@ -146,7 +146,7 @@ Rectangle {
                     readonly property bool hasSep: Boolean(modelData.separator) && index > 0
 
                     width: list.width
-                    height: 36 + (hasSep ? 13 : 0)
+                    height: theme.controlHeight + (hasSep ? 13 : 0) + subpages.implicitHeight
 
                     Rectangle {
                         visible: wrapper.hasSep
@@ -168,9 +168,9 @@ Rectangle {
                         objectName: "category_" + wrapper.index
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 36
-                        radius: theme.controlRadius
+                        y: wrapper.hasSep ? 13 : 0
+                        height: theme.controlHeight
+                        radius: theme.compactRadius
                         color: current ? theme.highlight
                                        : (hover.hovered ? theme.midlight : "transparent")
 
@@ -203,8 +203,7 @@ Rectangle {
                                 Layout.alignment: Qt.AlignVCenter
                                 text: wrapper.modelData.name
                                 color: item.current ? theme.highlightedText : theme.text
-                                font.pixelSize: theme.fontSize + 1
-                                font.bold: item.current
+                                font.pixelSize: theme.fontSize
                                 elide: Text.ElideRight
                             }
                         }
@@ -221,6 +220,66 @@ Rectangle {
                             onActivated: {
                                 frame.selectCategory(wrapper.index);
                                 list.forceActiveFocus();
+                            }
+                        }
+                    }
+
+                    Column {
+                        id: subpages
+                        anchors.top: item.bottom
+                        anchors.left: parent.left
+                        anchors.leftMargin: 22
+                        anchors.right: parent.right
+                        spacing: theme.smallSpacing
+
+                        Repeater {
+                            model: item.current ? frame.tabs : []
+
+                            delegate: Rectangle {
+                                id: subpage
+                                required property int index
+                                required property string modelData
+                                readonly property bool selected: frame.currentTab === index
+
+                                objectName: "settingsSubpage_" + wrapper.index + "_" + index
+                                width: subpages.width
+                                height: theme.compactHeight
+                                radius: theme.compactRadius
+                                activeFocusOnTab: true
+                                color: selected ? theme.alternateBase
+                                                : (subpageHover.hovered ? theme.midlight : "transparent")
+                                border.width: activeFocus ? theme.focusWidth : 0
+                                border.color: theme.highlight
+
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: modelData
+                                Accessible.selected: selected
+                                Accessible.onPressAction: frame.selectTab(index)
+                                Keys.onReturnPressed: frame.selectTab(index)
+                                Keys.onSpacePressed: frame.selectTab(index)
+
+                                Text {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 4
+                                    text: subpage.modelData
+                                    color: subpage.selected ? theme.text : theme.placeholderText
+                                    font.pixelSize: theme.fontSize
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                HoverHandler {
+                                    id: subpageHover
+                                    onHoveredChanged: {
+                                        if (hovered)
+                                            frame.preparePage(wrapper.index, subpage.index);
+                                    }
+                                }
+
+                                SettingsNavigationHandler {
+                                    onActivated: frame.selectTab(subpage.index)
+                                }
                             }
                         }
                     }

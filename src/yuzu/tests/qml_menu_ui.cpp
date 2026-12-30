@@ -9,6 +9,8 @@
 #include <QActionGroup>
 #include <QAccessible>
 #include <QApplication>
+#include <QLineEdit>
+#include <QVBoxLayout>
 #include <QColor>
 #include <QDialog>
 #include <QDir>
@@ -344,7 +346,7 @@ void QmlMenuUiTest::settingsFrameDestroysWithoutContextErrors() {
     captured_warnings = &warnings;
     {
         QDialog dialog;
-        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false);
+        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr);
         frame->SetCategories(
             {{QStringLiteral("General"), {{QStringLiteral("General"), nullptr}}}});
         dialog.resize(640, 480);
@@ -388,7 +390,7 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
     const std::array qml_files{
         "qrc:/qml/SettingsSidebar.qml",
         "qrc:/qml/SettingsFrameTabs.qml",
-        "qrc:/qml/SettingsFooter.qml",
+        "qrc:/qml/SettingsDraftReminder.qml",
         "qrc:/qml/SettingsPage.qml",
         "qrc:/qml/SettingsCard.qml",
         "qrc:/qml/ConfigureGeneral.qml",
@@ -554,7 +556,7 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
         QDialog dialog;
         SettingsTheme page_theme;
         page_theme.Update(dialog.palette());
-        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, true);
+        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr);
 
         auto* sample_page = new QQuickWidget(&dialog);
         sample_page->setResizeMode(QQuickWidget::SizeRootObjectToView);
@@ -645,18 +647,28 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
         QVERIFY(sidebar != nullptr && sidebar->rootObject() != nullptr);
         QVERIFY(tab_bar != nullptr && tab_bar->rootObject() != nullptr);
         QCOMPARE(sidebar->width(), 260);
+        auto* category = FindItem(sidebar->rootObject(), QStringLiteral("category_0"));
+        QVERIFY(category != nullptr);
+        QCOMPARE(category->height(), qreal{SettingsTheme::controlHeight()});
         QCOMPARE(sidebar->geometry().bottom(), dialog.rect().bottom());
-        auto* actions = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsFooter"));
-        QVERIFY(actions != nullptr);
-        QVERIFY(actions->geometry().left() > sidebar->geometry().right());
+        auto* pages = dialog.findChild<QWidget*>(QStringLiteral("settingsPages"));
+        QVERIFY(pages != nullptr);
+        QCOMPARE(pages->geometry().bottom(), dialog.rect().bottom());
         auto* profile_footer =
             FindItem(sidebar->rootObject(), QStringLiteral("settingsProfileFooter"));
         QVERIFY(profile_footer != nullptr);
         QVERIFY(!profile_footer->isVisible());
         QCOMPARE(frame->categories().size(), 7);
+        auto* general_ui = FindItem(sidebar->rootObject(), QStringLiteral("settingsSubpage_0_1"));
+        QVERIFY(general_ui != nullptr && general_ui->isVisible());
+        QTest::mouseClick(sidebar, Qt::LeftButton, Qt::NoModifier,
+                          general_ui->mapToScene(general_ui->boundingRect().center()).toPoint());
+        QCOMPARE(frame->currentTab(), 1);
 
         frame->Select(3, 0);
         QTest::qWait(40);
+        QVERIFY(FindItem(sidebar->rootObject(), QStringLiteral("settingsSubpage_0_1")) == nullptr);
+        QVERIFY(FindItem(sidebar->rootObject(), QStringLiteral("settingsSubpage_3_1")) != nullptr);
         QMetaObject::invokeMethod(anchor_page->rootObject(), "revealAnchor",
                                   Q_ARG(QVariant, QStringLiteral("Clocks & Memory")));
         QTest::qWait(40);
@@ -717,6 +729,53 @@ void QmlMenuUiTest::settingsFrameOrganizationAndNavigation() {
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QLatin1Char('\n'))));
 }
 
+void QmlMenuUiTest::settingsDraftRemindsWhileEditorHasFocus() {
+    QDialog dialog;
+    auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr);
+    auto* page = new QWidget(&dialog);
+    auto* layout = new QVBoxLayout(page);
+    auto* editor = new QLineEdit(QStringLiteral("Saved value"), page);
+    auto* next = new QLineEdit(page);
+    layout->addWidget(editor);
+    layout->addWidget(next);
+    layout->addStretch();
+    frame->SetCategories({{QStringLiteral("General"), {{QStringLiteral("General"), page}}}});
+    frame->TrackDraftObject(editor, true);
+    frame->SaveDraftBaseline();
+    dialog.resize(800, 550);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog, 1000));
+
+    editor->setFocus();
+    QTRY_VERIFY(editor->hasFocus());
+    editor->setText(QStringLiteral("Draft"));
+    QTRY_VERIFY_WITH_TIMEOUT(frame->reminderVisible(), 500);
+    QVERIFY(editor->hasFocus());
+
+    auto* reminder = dialog.findChild<QQuickWidget*>(QStringLiteral("settingsDraftReminder"));
+    QVERIFY(reminder != nullptr);
+    QCOMPARE(reminder->status(), QQuickWidget::Ready);
+    auto* reset = FindItem(reminder->rootObject(), QStringLiteral("resetSettingsDraft"));
+    QVERIFY(reset != nullptr);
+    QTest::mouseClick(reminder, Qt::LeftButton, Qt::NoModifier,
+                      reset->mapToScene(reset->boundingRect().center()).toPoint());
+    QTRY_COMPARE(editor->text(), QStringLiteral("Saved value"));
+    QTRY_VERIFY(!frame->reminderVisible());
+
+    editor->setFocus();
+    editor->setText(QStringLiteral("New saved value"));
+    next->setFocus();
+    QTRY_VERIFY(frame->reminderVisible());
+    connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, frame,
+            &ConfigurationShared::SettingsFrame::SaveDraftBaseline);
+    auto* apply = FindItem(reminder->rootObject(), QStringLiteral("applySettingsDraft"));
+    QVERIFY(apply != nullptr);
+    QTest::mouseClick(reminder, Qt::LeftButton, Qt::NoModifier,
+                      apply->mapToScene(apply->boundingRect().center()).toPoint());
+    QTRY_VERIFY(!frame->reminderVisible());
+    QCOMPARE(editor->text(), QStringLiteral("New saved value"));
+}
+
 void QmlMenuUiTest::settingsFramePerGameHeaderAndDetails() {
     QStringList warnings;
     auto* previous = qInstallMessageHandler(CaptureWarnings);
@@ -726,7 +785,7 @@ void QmlMenuUiTest::settingsFramePerGameHeaderAndDetails() {
         SettingsTheme page_theme;
         page_theme.Update(dialog.palette());
         TestGameHeader game_header{&dialog};
-        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false);
+        auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr);
         auto* sidebar_icons = new ImageStoreProvider;
         QImage icon_img(256, 256, QImage::Format_ARGB32);
         icon_img.fill(QColor(0x52, 0x38, 0x6b));
@@ -819,7 +878,7 @@ void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
     auto* general_page = new QWidget(&dialog);
     auto* profile_page = new QWidget(&dialog);
     profile_page->setObjectName(QStringLiteral("profileManagerPage"));
-    auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, false, &profile,
+    auto* frame = new ConfigurationShared::SettingsFrame(&dialog, nullptr, nullptr, &profile,
                                                          profile_page);
 
     std::vector<ConfigurationShared::SettingsFrame::Category> categories;

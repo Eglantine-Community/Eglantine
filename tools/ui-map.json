@@ -1065,6 +1065,9 @@
       "Expose(const QString& name, QObject* object)",
       "LoadQml(const QUrl& source)"
     ],
+    "src/yuzu/configuration/setting_row.cpp": [
+      "connect(this, signal, this, &SettingRow::draftValuesChanged)"
+    ],
     "src/yuzu/configuration/setting_row.h": [
       "Q_INVOKABLE void highlight()",
       "Q_INVOKABLE void restore()",
@@ -1078,6 +1081,7 @@
       "Q_PROPERTY(QString text READ text WRITE setText NOTIFY textChanged)",
       "Q_PROPERTY(QString toolTip READ displayToolTip NOTIFY toolTipChanged)",
       "Q_PROPERTY(QString type READ type CONSTANT)",
+      "Q_PROPERTY(QVariantList draftValues READ DraftValues WRITE RestoreDraft NOTIFY draftValuesChanged)",
       "Q_PROPERTY(QVariantList options READ options NOTIFY optionsChanged)",
       "Q_PROPERTY(bool active READ active NOTIFY activeChanged)",
       "Q_PROPERTY(bool checked READ checked WRITE setChecked NOTIFY checkedChanged)",
@@ -1109,6 +1113,7 @@
       "addImageProvider(QStringLiteral(\"pergame\"), icon_provider)",
       "addImageProvider(QStringLiteral(\"themeicon\"), new ThemeIconProvider{dialog})",
       "addImageProvider(QStringLiteral(\"themeicon\"), new ThemeIconProvider{dialog})",
+      "connect(object, property.notifySignal(), this, slot, Qt::UniqueConnection)",
       "connect(page, &QObject::destroyed, scroll, &QObject::deleteLater)",
       "connect(page, &QObject::destroyed, this, [this, page] { containers.erase(page); })",
       "setContextProperty(QStringLiteral(\"frame\"), this)",
@@ -1122,13 +1127,12 @@
       "setSource(QUrl{})"
     ],
     "src/yuzu/configuration/settings_frame.h": [
-      "Q_INVOKABLE void accept()",
       "Q_INVOKABLE void addProfile()",
       "Q_INVOKABLE void apply()",
       "Q_INVOKABLE void closeProfileSwitcher()",
       "Q_INVOKABLE void openProfileManager()",
       "Q_INVOKABLE void preparePage(int category, int tab = -1)",
-      "Q_INVOKABLE void reject()",
+      "Q_INVOKABLE void resetDraft()",
       "Q_INVOKABLE void selectCategory(int category)",
       "Q_INVOKABLE void selectProfile(int index)",
       "Q_INVOKABLE void selectTab(int tab)",
@@ -1140,7 +1144,7 @@
       "Q_PROPERTY(QStringList categories READ categories NOTIFY structureChanged)",
       "Q_PROPERTY(QStringList tabs READ tabs NOTIFY currentChanged)",
       "Q_PROPERTY(QVariantList categoryItems READ categoryItems NOTIFY structureChanged)",
-      "Q_PROPERTY(bool applyVisible READ applyVisible CONSTANT)",
+      "Q_PROPERTY(bool reminderVisible READ reminderVisible NOTIFY reminderChanged)",
       "Q_PROPERTY(bool searchVisible READ searchVisible CONSTANT)",
       "Q_PROPERTY(int currentCategory READ currentCategory NOTIFY currentChanged)",
       "Q_PROPERTY(int currentTab READ currentTab NOTIFY currentChanged)"
@@ -1501,6 +1505,7 @@
       "connect(&configure_dialog, &ConfigureDialog::OpenVersionManagerRequested, this, [this] { QTimer::singleShot(0, this, &MainWindow::OnVersionManager); })",
       "connect(&configure_dialog, &ConfigureDialog::RestartEmulatorRequested, this, [this] { config->SaveAllValues(); QTimer::singleShot(0, this, &MainWindow::RestartEmulator); })",
       "connect(&configure_dialog, &ConfigureDialog::RestartGameRequested, this, [this] { config->SaveAllValues(); QTimer::singleShot(0, this, &MainWindow::OnRestartGame); })",
+      "connect(&configure_dialog, &ConfigureDialog::SaveSettingsRequested, this, [this, &apply_theme] { apply_theme(); config->SaveAllValues(); })",
       "connect(&dialog, &ConfigurePerGame::RestartEmulatorRequested, this, [this] { Settings::RestoreGlobalState(false); config->SaveAllValues(); QTimer::singleShot(0, this, &MainWindow::RestartEmulator); })",
       "connect(&dialog, &ConfigurePerGame::RestartGameRequested, this, [this] { QTimer::singleShot(0, this, &MainWindow::OnRestartGame); })",
       "connect(&emu_terminate_timer, &QTimer::timeout, this, &MainWindow::OnEmulationStopTimeout, Qt::UniqueConnection)",
@@ -6873,22 +6878,20 @@
       "text: entryRow.modelData.text",
       "text: entryRow.modelData.toolTip || \"\""
     ],
-    "src/yuzu/qml/SettingsFooter.qml": [
+    "src/yuzu/qml/SettingsDraftReminder.qml": [
+      "Accessible.role: Accessible.AlertMessage",
       "control: SettingsButton",
       "control: SettingsButton",
-      "control: SettingsButton",
-      "objectName: \"configureAcceptButton\"",
-      "objectName: \"configureApplyButton\"",
-      "objectName: \"configureCancelButton\"",
-      "onClicked: frame.accept()",
+      "objectName: \"applySettingsDraft\"",
+      "objectName: \"resetSettingsDraft\"",
       "onClicked: frame.apply()",
-      "onClicked: frame.reject()",
+      "onClicked: frame.resetDraft()",
       "qsTr(\"Apply\")",
-      "qsTr(\"Cancel\")",
-      "qsTr(\"OK\")",
+      "qsTr(\"Don't forget to save your changes!\")",
+      "qsTr(\"Reset\")",
       "text: qsTr(\"Apply\")",
-      "text: qsTr(\"Cancel\")",
-      "text: qsTr(\"OK\")"
+      "text: qsTr(\"Don't forget to save your changes!\")",
+      "text: qsTr(\"Reset\")"
     ],
     "src/yuzu/qml/SettingsFrameTabs.qml": [
       "Accessible.name: modelData",
@@ -6949,12 +6952,18 @@
       "text: qsTr(\"No settings found\")"
     ],
     "src/yuzu/qml/SettingsSidebar.qml": [
+      "Accessible.name: modelData",
       "Accessible.name: qsTr(\"Switch user\")",
       "Accessible.name: wrapper.modelData.name",
+      "Accessible.onPressAction: frame.selectTab(index)",
       "Accessible.role: Accessible.Button",
       "Accessible.role: Accessible.ListItem",
+      "Accessible.role: Accessible.ListItem",
       "Accessible.selected: current",
+      "Accessible.selected: selected",
       "Keys.onDownPressed: frame.selectCategory(Math.min(count - 1, frame.currentCategory + 1))",
+      "Keys.onReturnPressed: frame.selectTab(index)",
+      "Keys.onSpacePressed: frame.selectTab(index)",
       "Keys.onUpPressed: frame.selectCategory(Math.max(0, frame.currentCategory - 1))",
       "control: MouseArea",
       "objectName: \"category_\" + wrapper.index",
@@ -6967,10 +6976,13 @@
       "objectName: \"settingsProfileName\"",
       "objectName: \"settingsProfileSubtitle\"",
       "objectName: \"settingsSearchField\"",
+      "objectName: \"settingsSubpage_\" + wrapper.index + \"_\" + index",
+      "onActivated: frame.selectTab(subpage.index)",
       "onActivated: { frame.selectCategory(wrapper.index); list.forceActiveFocus(); }",
       "onClicked: frame.showProfileSwitcher()",
       "onCountChanged: positionViewAtIndex(frame.currentCategory, ListView.Contain)",
       "onHoveredChanged: { if (hovered) frame.preparePage(wrapper.index); }",
+      "onHoveredChanged: { if (hovered) frame.preparePage(wrapper.index, subpage.index); }",
       "qsTr(\"No profile\")",
       "qsTr(\"Switch user\")",
       "qsTr(\"Switch user\")",
@@ -6978,6 +6990,7 @@
       "text: frame.gameHeader ? frame.gameHeader.gameName : \"\"",
       "text: frame.profileManager",
       "text: qsTr(\"Switch user\")",
+      "text: subpage.modelData",
       "text: wrapper.modelData.name",
       "text: { if (!frame.gameHeader) { return \"\"; } const ver = frame.gameHeader.version; const tid = frame.gameHeader.titleId; if (ver.length > 0 && tid.length > 0) { return \"v\" + ver + \" \\u00B7 \" + tid; } return tid.length > 0 ? tid : ver; }"
     ],
@@ -9532,7 +9545,7 @@
         "src/yuzu/configuration/configure_dialog.h"
       ],
       "owners": [],
-      "source_hash": "20ba3fa7ade03db70fa934060536787a315425b7e8eea67cc91ca01fdb7cef4a"
+      "source_hash": "76b119fba895c898ce9d28da81d14dd334b5b5e2fb9f0e50ddeb5c153e62dfd4"
     },
     "src/yuzu/configuration/configure_dialog.h": {
       "summary": "configure dialog desktop frontend declarations. Types: ConfigureDialog.",
@@ -9541,7 +9554,7 @@
         "src/yuzu/configuration/configure_dialog.cpp"
       ],
       "owners": [],
-      "source_hash": "a8ad994ff4abfbcb778239825daa0076aa76002cae578658741306c63a914f27"
+      "source_hash": "38424c8b8e4830ca4017709a7714c69e1acd97331ef4b2f9e3b9eabe266687fe"
     },
     "src/yuzu/configuration/configure_filesystem.cpp": {
       "summary": "configure filesystem desktop frontend implementation. Types: ConfigureFilesystem.",
@@ -10282,7 +10295,7 @@
         "src/yuzu/qml/PerGameInfo.qml"
       ],
       "owners": [],
-      "source_hash": "35b8790c53dead008d22b0ff09e5848ce57f4634794e07fbd27b8c637ece43df"
+      "source_hash": "5962e4dc305a6fff3f08d2f2ed8381cfce25a71e2b81dce6c115aab90edb7d0e"
     },
     "src/yuzu/configuration/configure_per_game.h": {
       "summary": "configure per game desktop frontend declarations. Types: ConfigurePerGame.",
@@ -11189,7 +11202,7 @@
         "src/yuzu/configuration/setting_row.h"
       ],
       "owners": [],
-      "source_hash": "24625b7bc48826efc2cc21938c06ae394a2d4c48bbc3d5b3acb8a1b012e95659"
+      "source_hash": "e39622b45a3de2a4aded5cd127024593cf281e0a4d75c4e0af97da404efab586"
     },
     "src/yuzu/configuration/setting_row.h": {
       "summary": "setting row desktop frontend declarations. Types: Option, SettingRow.",
@@ -11198,7 +11211,7 @@
         "src/yuzu/configuration/setting_row.cpp"
       ],
       "owners": [],
-      "source_hash": "0640393eefe79367fcf95168911f86aea83bdcf9f1a22d300b48cbbaf94d4416"
+      "source_hash": "60b158a5c2c98fe5867a946ad3ba271396ef46c4e49a1945ee4713f13cbc0a39"
     },
     "src/yuzu/configuration/settings_frame.cpp": {
       "summary": "settings frame desktop frontend implementation. Types: SettingsFrame.",
@@ -11206,22 +11219,22 @@
       "related": [
         "src/yuzu/configuration/settings_frame.h",
         "src/yuzu/qml/ProfileSwitcher.qml",
-        "src/yuzu/qml/SettingsFooter.qml",
+        "src/yuzu/qml/SettingsDraftReminder.qml",
         "src/yuzu/qml/SettingsFrameTabs.qml",
         "src/yuzu/qml/SettingsSearchResults.qml",
         "src/yuzu/qml/SettingsSidebar.qml"
       ],
       "owners": [],
-      "source_hash": "5bab2da4a01ee897fbcc5e867c6fecc5dd89bdfd632e9b19ef85c8eab292b291"
+      "source_hash": "9afdcc6651e58368973fb35f84f217f093f943074c0c401db71767e77e431eb3"
     },
     "src/yuzu/configuration/settings_frame.h": {
-      "summary": "settings frame desktop frontend declarations. Types: Category, SettingsFrame, Tab.",
+      "summary": "settings frame desktop frontend declarations. Types: Category, DraftProperty, SettingsFrame, Tab.",
       "keywords": [],
       "related": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
       "owners": [],
-      "source_hash": "bf851434bd3d33fc2b883d1b81eeb75beed7642ecef29537cb7e60601e49cc0e"
+      "source_hash": "f678a965582973775668969f27165027ec54e575ce0a59ac278dc98a06d22f3a"
     },
     "src/yuzu/configuration/settings_pages.lisp": {
       "summary": "settings pages frontend definitions and metadata.",
@@ -12220,7 +12233,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "0daa759a0ed8d90a3149981ad29a651defb2b77c0dab403f907b064a44eb719f"
+      "source_hash": "050fd3d6d815cad088aedb64b8e4daf8d55d35b186d6eb84cebdd11709a98aac"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
@@ -16119,7 +16132,7 @@
         "src/yuzu/qml/RenHDrumWarning.qml",
         "src/yuzu/qml/SentReportsDialog.qml",
         "src/yuzu/qml/SequenceDialog.qml",
-        "src/yuzu/qml/SettingsFooter.qml",
+        "src/yuzu/qml/SettingsDraftReminder.qml",
         "src/yuzu/qml/ShaderWarm.qml",
         "src/yuzu/qml/TesterBuild.qml",
         "src/yuzu/qml/UpdateAvailable.qml",
@@ -16402,12 +16415,12 @@
       ],
       "source_hash": "254f337c5c531cf6c330f92b05000a86f73f032ec31486d52cc2788ec5363a7f"
     },
-    "src/yuzu/qml/SettingsFooter.qml": {
-      "summary": "Settings Footer Qt Quick UI component (Item). Controls: SettingsButton.",
+    "src/yuzu/qml/SettingsDraftReminder.qml": {
+      "summary": "Settings Draft Reminder Qt Quick UI component (Rectangle). Controls: SettingsButton.",
       "keywords": [
         "Apply",
-        "Cancel",
-        "OK"
+        "Don't forget to save your changes!",
+        "Reset"
       ],
       "related": [
         "src/yuzu/configuration/settings_frame.cpp",
@@ -16418,7 +16431,7 @@
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "f76d0e558deb675075234151e75bb45e4d045ee278e2f90a4446c9f6415e283f"
+      "source_hash": "f14efebe1459559075e4174ac425980addbb7b3bc5c57df5e1231403cdd842b4"
     },
     "src/yuzu/qml/SettingsFrameTabs.qml": {
       "summary": "Settings Frame Tabs Qt Quick UI component (Rectangle). Controls: TapHandler.",
@@ -16589,7 +16602,7 @@
       "owners": [
         "src/yuzu/configuration/settings_frame.cpp"
       ],
-      "source_hash": "188c05ffcfc22c4a7f50e7fc836b34c95e9d7a74742771959483fdb001c0ccad"
+      "source_hash": "83db1e1a1b02981e72d07b630e82643e5cf19b012a1d29e117aeb201e5c38a09"
     },
     "src/yuzu/qml/SettingsSlider.qml": {
       "summary": "Settings Slider Qt Quick UI component (C.Slider). Controls: Slider.",
@@ -17313,8 +17326,10 @@
         "Backend and V-Cache pinning",
         "Clocks & Memory",
         "CPU",
+        "Draft",
         "GPU accuracy",
-        "Memory layout and cold hint"
+        "Memory layout and cold hint",
+        "New saved value"
       ],
       "related": [
         "src/yuzu/qml/ConfigureAudio.qml",
@@ -17343,7 +17358,7 @@
         "src/yuzu/qml/PerGameInfo.qml",
         "src/yuzu/qml/ProfileSwitcher.qml",
         "src/yuzu/qml/SettingsCard.qml",
-        "src/yuzu/qml/SettingsFooter.qml",
+        "src/yuzu/qml/SettingsDraftReminder.qml",
         "src/yuzu/qml/SettingsFrameTabs.qml",
         "src/yuzu/qml/SettingsPage.qml",
         "src/yuzu/qml/SettingsSidebar.qml",
@@ -17352,7 +17367,7 @@
         "src/yuzu/tests/qml_menu_ui.h"
       ],
       "owners": [],
-      "source_hash": "b4af54ebe856ee686ff1014d2969d94b5bae3ea0eafd0a7c9d5a4546ff0ad44f"
+      "source_hash": "a99effe2e1f28b0950218b11b6e71a2cd7cc3e54d11d64a2e615bf6d14878aa7"
     },
     "src/yuzu/tests/qml_menu_ui.h": {
       "summary": "qml menu ui desktop UI test declarations.",
@@ -17361,7 +17376,7 @@
         "src/yuzu/tests/qml_menu_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "43cfd367995b8b04a50b96f5db13f6746a92d27b848c0f294ccfa6e92803fc0f"
+      "source_hash": "dfaa488fcddae3b428c58c2c8e15be4a96ad7d6430ecf794a06e7091cdad4b4f"
     },
     "src/yuzu/tests/qml_tab_ui.cpp": {
       "summary": "qml tab ui desktop UI test implementation.",
@@ -18533,7 +18548,7 @@
         "qml/SettingsCheckBox.qml",
         "qml/SettingsComboBox.qml",
         "qml/SettingsContextMenu.qml",
-        "qml/SettingsFooter.qml",
+        "qml/SettingsDraftReminder.qml",
         "qml/SettingsFrameTabs.qml",
         "qml/SettingsNavigationHandler.qml",
         "qml/SettingsPage.qml",
@@ -18571,7 +18586,7 @@
         "SettingsCheckBox.qml",
         "SettingsComboBox.qml",
         "SettingsContextMenu.qml",
-        "SettingsFooter.qml",
+        "SettingsDraftReminder.qml",
         "SettingsFrameTabs.qml",
         "SettingsNavigationHandler.qml",
         "SettingsPage.qml",
@@ -18720,7 +18735,7 @@
         "src/yuzu/qml/SettingsCheckBox.qml",
         "src/yuzu/qml/SettingsComboBox.qml",
         "src/yuzu/qml/SettingsContextMenu.qml",
-        "src/yuzu/qml/SettingsFooter.qml",
+        "src/yuzu/qml/SettingsDraftReminder.qml",
         "src/yuzu/qml/SettingsFrameTabs.qml",
         "src/yuzu/qml/SettingsNavigationHandler.qml",
         "src/yuzu/qml/SettingsPage.qml",
@@ -18745,7 +18760,7 @@
         "src/yuzu/qml/WebApplet.qml"
       ],
       "owners": [],
-      "source_hash": "8771b9d5694abe30961ed4049bff3cd63b7b030d254d4fdfecc00994b40f02b2"
+      "source_hash": "6e4520950e13e32272c7e8d47dcd2cb55ea93febe28ee620dd987921de58cb80"
     }
   }
 }

@@ -6206,7 +6206,14 @@ void MainWindow::OnConfigureProfiles() {
 }
 
 void MainWindow::OpenConfigureDialog(bool select_profiles) {
-    const auto old_theme = UISettings::values.theme;
+    auto applied_theme = UISettings::values.theme;
+    const auto apply_theme = [this, &applied_theme] {
+        if (UISettings::values.theme != applied_theme) {
+            applied_theme = UISettings::values.theme;
+            UpdateUITheme();
+            game_list->ApplyThemeBackgroundColor(qApp->palette().color(QPalette::AlternateBase));
+        }
+    };
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
     const auto old_language_index = Settings::values.language_index.GetValue();
     const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
@@ -6228,6 +6235,11 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     ConfigureDialog configure_dialog(this, hotkey_registry, input_subsystem.get(),
                                      vk_device_records, *QtCommon::system,
                                      !multiplayer_state->IsHostingPublicRoom());
+    connect(&configure_dialog, &ConfigureDialog::SaveSettingsRequested, this,
+            [this, &apply_theme] {
+                apply_theme();
+                config->SaveAllValues();
+            });
     connect(&configure_dialog, &ConfigureDialog::LanguageChanged, this,
             &MainWindow::OnLanguageChanged);
     connect(&configure_dialog, &ConfigureDialog::ExternalContentDirsChanged, this,
@@ -6302,10 +6314,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
                      old_mcp_writes);
 #endif
 
-    if (UISettings::values.theme != old_theme) {
-        UpdateUITheme();
-        game_list->ApplyThemeBackgroundColor(qApp->palette().color(QPalette::AlternateBase));
-    }
+    apply_theme();
     if (UISettings::values.enable_discord_presence.GetValue() != old_discord_presence) {
         SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
     }

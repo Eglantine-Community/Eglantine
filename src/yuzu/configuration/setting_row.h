@@ -26,6 +26,7 @@ namespace ConfigurationShared {
 class SettingRow : public QObject {
     Q_OBJECT
 
+    Q_PROPERTY(QVariantList draftValues READ DraftValues WRITE RestoreDraft NOTIFY draftValuesChanged)
     Q_PROPERTY(QString type READ type CONSTANT)
     Q_PROPERTY(QString label READ displayLabel NOTIFY labelChanged)
     Q_PROPERTY(QString toolTip READ displayToolTip NOTIFY toolTipChanged)
@@ -80,6 +81,9 @@ public:
     [[nodiscard]] Settings::BasicSetting* Setting() const {
         return setting_;
     }
+
+    [[nodiscard]] QVariantList DraftValues() const;
+    void RestoreDraft(const QVariantList& values);
 
     void SetUnavailable(const QString& reason, const QString& label_suffix);
     void SetSearchGroup(const QString& group);
@@ -217,6 +221,7 @@ public:
     Q_INVOKABLE void highlight();
 
 signals:
+    void draftValuesChanged();
     void labelChanged();
     void toolTipChanged();
     void enabledChanged();

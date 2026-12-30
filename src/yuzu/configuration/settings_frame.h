@@ -8,6 +8,8 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QMetaProperty>
+#include <QVariant>
 #include <QRect>
 #include <QString>
 
@@ -35,7 +37,7 @@ class SettingsFrame : public QObject {
     Q_PROPERTY(QString currentCategoryName READ currentCategoryName NOTIFY currentChanged)
     Q_PROPERTY(int currentCategory READ currentCategory NOTIFY currentChanged)
     Q_PROPERTY(int currentTab READ currentTab NOTIFY currentChanged)
-    Q_PROPERTY(bool applyVisible READ applyVisible CONSTANT)
+    Q_PROPERTY(bool reminderVisible READ reminderVisible NOTIFY reminderChanged)
     Q_PROPERTY(bool searchVisible READ searchVisible CONSTANT)
     Q_PROPERTY(QObject* gameHeader READ gameHeader NOTIFY gameHeaderChanged)
     Q_PROPERTY(QObject* profileManager READ profileManager NOTIFY profileManagerChanged)
@@ -56,7 +58,7 @@ public:
     };
 
     SettingsFrame(QDialog* dialog, QWidget* side_panel, SettingsSearch* search,
-                  bool apply_visible, ProfileSidebarSource* profile_manager = nullptr,
+                  ProfileSidebarSource* profile_manager = nullptr,
                   QWidget* profile_page = nullptr);
     ~SettingsFrame() override;
 
@@ -67,6 +69,8 @@ public:
     void SelectPage(QWidget* page);
     void UpdateSearchPopup();
     void RefreshPalette();
+    void TrackDraftObject(QObject* object, bool page_properties = false);
+    void SaveDraftBaseline();
     void Retranslate();
 
     [[nodiscard]] QWidget* CurrentPage() const;
@@ -85,8 +89,8 @@ public:
     [[nodiscard]] int currentTab() const {
         return current_tab;
     }
-    [[nodiscard]] bool applyVisible() const {
-        return apply_visible;
+    [[nodiscard]] bool reminderVisible() const {
+        return reminder_visible;
     }
     [[nodiscard]] bool searchVisible() const {
         return search != nullptr;
@@ -101,9 +105,8 @@ public:
     Q_INVOKABLE void preparePage(int category, int tab = -1);
     Q_INVOKABLE void selectCategory(int category);
     Q_INVOKABLE void selectTab(int tab);
-    Q_INVOKABLE void accept();
-    Q_INVOKABLE void reject();
     Q_INVOKABLE void apply();
+    Q_INVOKABLE void resetDraft();
     Q_INVOKABLE void showProfileSwitcher();
     Q_INVOKABLE void closeProfileSwitcher();
     Q_INVOKABLE void setProfileSwitcherSize(qreal width, qreal height);
@@ -118,21 +121,39 @@ signals:
     void gameHeaderChanged();
     void profileManagerChanged();
     void applyRequested();
+    void reminderChanged();
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private slots:
+    void DraftChanged();
 
 private:
     QQuickWidget* MakeView(const QString& source, int height);
     QWidget* Container(QWidget* page);
     void ShowCurrent();
+    void UpdateDraftReminder();
+    void PositionDraftReminder();
+
+    struct DraftProperty {
+        QPointer<QObject> object;
+        QMetaProperty property;
+        QVariant saved;
+    };
+
+    std::vector<DraftProperty> draft_properties;
+    QQuickWidget* draft_reminder{};
+    bool reminder_visible{};
+    bool draft_update_pending{};
     void CreateProfileSwitcher();
     void UpdateProfileSwitcherPosition();
 
     QDialog* dialog;
     SettingsSearch* search;
-    const bool apply_visible;
     SettingsTheme theme;
     QQuickWidget* sidebar{};
     QQuickWidget* tab_bar{};
-    QQuickWidget* footer{};
     QQuickWidget* search_results{};
     QStackedWidget* stack{};
     QObject* game_header{};

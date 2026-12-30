@@ -107,7 +107,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     search = std::make_unique<SettingsSearch>(this);
     frame = new ConfigurationShared::SettingsFrame(
-        this, nullptr, search.get(), system.IsPoweredOn(), profile_tab->SidebarSource(),
+        this, nullptr, search.get(), profile_tab->SidebarSource(),
         profile_tab.get());
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigureDialog::HandleApplyButtonClicked);
@@ -117,6 +117,17 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     SetConfiguration();
     PopulateSelectionList();
+    frame->TrackDraftObject(ui_tab.get(), true);
+    frame->TrackDraftObject(filesystem_tab.get(), true);
+    frame->TrackDraftObject(input_tab.get(), true);
+    for (auto* action : hotkeys_tab->findChildren<HotkeyAction*>()) {
+        frame->TrackDraftObject(action, true);
+    }
+    frame->TrackDraftObject(web_tab.get(), true);
+    frame->TrackDraftObject(network_tab.get(), true);
+    frame->TrackDraftObject(debug_tab_tab.get(), true);
+    frame->TrackDraftObject(debug_tab_tab->McpPage(), true);
+    frame->SaveDraftBaseline();
     applied_settings = CaptureState();
 
     connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged);
@@ -171,6 +182,7 @@ void ConfigureDialog::ApplyConfiguration() {
     Settings::SettingsSnapshot current = CaptureState();
     const Settings::RestartChanges changes = Settings::CompareSettings(applied_settings, current);
     applied_settings = std::move(current);
+    frame->SaveDraftBaseline();
     RequestRestart(changes);
 }
 
@@ -243,6 +255,7 @@ void ConfigureDialog::RetranslateUI() {
 void ConfigureDialog::HandleApplyButtonClicked() {
     UISettings::values.configuration_applied = true;
     ApplyConfiguration();
+    emit SaveSettingsRequested();
 }
 
 void ConfigureDialog::PopulateSelectionList() {

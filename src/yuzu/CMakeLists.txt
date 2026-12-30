@@ -176,7 +176,7 @@ add_executable(yuzu
     qml/SettingsSidebar.qml
     qml/ProfileSwitcher.qml
     qml/SettingsFrameTabs.qml
-    qml/SettingsFooter.qml
+    qml/SettingsDraftReminder.qml
     qml/PostProcessing.qml
     qml/ConfigureUpdates.qml
     qml/ProfileDeleteConfirm.qml

@@ -19,6 +19,7 @@ strengthen it.
 | Use the user's stated version-control workflow for the checkout | Use Git in this checkout as specified in `AGENTS.md`. Follow any newer explicit user instruction if the workflow changes. |
 | Stay in the project's languages; no Java or other runtimes | `tools/stack-lint.py` in the hook and CI |
 | The library icon sizing checkbox must respond to clicks on its label | The library UI test clicks the label and verifies that it switches both ways. |
+| Show the settings save reminder as soon as a tracked value changes | The Qt UI test verifies that the reminder appears while the edited field still has focus. |
 | No code comments | `tools/comment-lint.py` in the hook and CI |
 | A clean log is not proof that a bug is fixed | `tools/nx2/prove_fix.py` verdicts, `AGENTS.md`, `prove-fix` skill |
 | A model must describe the current code | `tools/formal-coverage.py` in the hook and CI |

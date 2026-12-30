@@ -8,6 +8,7 @@
 
 #include <QDialog>
 #include <QFrame>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLayout>
@@ -18,7 +19,9 @@
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QTimer>
 #include <QScreen>
+#include <QShortcut>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QtMath>
@@ -53,9 +56,9 @@ protected:
 }
 
 SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSearch* search_,
-                             bool apply_visible_, ProfileSidebarSource* profile_manager,
+                             ProfileSidebarSource* profile_manager,
                              QWidget* profile_page)
-    : QObject(dialog_), dialog{dialog_}, search{search_}, apply_visible{apply_visible_},
+    : QObject(dialog_), dialog{dialog_}, search{search_},
       profile_manager_{profile_manager},
       profile_page_{profile_page != nullptr
                         ? profile_page
@@ -87,9 +90,8 @@ SettingsFrame::SettingsFrame(QDialog* dialog_, QWidget* side_panel, SettingsSear
     stack = new QStackedWidget(dialog);
     stack->setObjectName(QStringLiteral("settingsPages"));
     right->addWidget(stack, 1);
-    footer = MakeView(QStringLiteral("qrc:/qml/SettingsFooter.qml"), 40);
-    footer->setObjectName(QStringLiteral("settingsFooter"));
-    right->addWidget(footer);
+    stack->installEventFilter(this);
+    new QShortcut(QKeySequence::Save, dialog, this, &SettingsFrame::apply);
     body->addLayout(right, 1);
     root->addLayout(body, 1);
 
@@ -111,7 +113,7 @@ SettingsFrame::~SettingsFrame() {
         popup->setSource(QUrl{});
         delete popup;
     }
-    for (QQuickWidget* view : {sidebar, tab_bar, footer, search_results}) {
+    for (QQuickWidget* view : {sidebar, tab_bar, search_results, draft_reminder}) {
         if (view == nullptr) {
             continue;
         }
@@ -191,7 +193,7 @@ void SettingsFrame::UpdateSearchPopup() {
 void SettingsFrame::RefreshPalette() {
     const QPalette palette = dialog->palette();
     theme.Update(palette);
-    for (QQuickWidget* view : {sidebar, tab_bar, footer}) {
+    for (QQuickWidget* view : {sidebar, tab_bar, draft_reminder}) {
         if (view != nullptr) {
             view->setClearColor(palette.color(QPalette::Window));
         }
@@ -202,7 +204,7 @@ void SettingsFrame::RefreshPalette() {
 }
 
 void SettingsFrame::Retranslate() {
-    for (QQuickWidget* view : {sidebar, tab_bar, footer, search_results}) {
+    for (QQuickWidget* view : {sidebar, tab_bar, search_results, draft_reminder}) {
         if (view != nullptr) {
             view->engine()->retranslate();
         }
@@ -242,6 +244,9 @@ void SettingsFrame::SetCategories(std::vector<Category> categories) {
         for (const Tab& tab : category.tabs) {
             if (tab.page != nullptr) {
                 Container(tab.page);
+                for (QObject* child : tab.page->findChildren<QObject*>()) {
+                    TrackDraftObject(child);
+                }
             }
         }
     }
@@ -268,6 +273,7 @@ void SettingsFrame::ShowCurrent() {
         stack->setCurrentWidget(Container(page));
     }
     emit currentChanged();
+    UpdateDraftReminder();
 }
 
 void SettingsFrame::Select(int category, int tab) {
@@ -391,16 +397,102 @@ void SettingsFrame::selectTab(int tab) {
     Select(current_category, tab);
 }
 
-void SettingsFrame::accept() {
-    dialog->accept();
-}
-
-void SettingsFrame::reject() {
-    dialog->reject();
-}
-
 void SettingsFrame::apply() {
     emit applyRequested();
+}
+
+void SettingsFrame::TrackDraftObject(QObject* object, bool page_properties) {
+    if (object == nullptr) {
+        return;
+    }
+    const auto* meta = object->metaObject();
+    const auto slot = metaObject()->method(metaObject()->indexOfSlot("DraftChanged()"));
+    for (int i = meta->propertyOffset(); i < meta->propertyCount(); ++i) {
+        const auto property = meta->property(i);
+        if ((!page_properties && QByteArrayView{property.name()} != "draftValues") ||
+            !property.isWritable() || !property.hasNotifySignal()) {
+            continue;
+        }
+        if (std::ranges::any_of(draft_properties, [&](const auto& entry) {
+                return entry.object == object && entry.property.propertyIndex() == i;
+            })) {
+            continue;
+        }
+        draft_properties.push_back({object, property, property.read(object)});
+        connect(object, property.notifySignal(), this, slot, Qt::UniqueConnection);
+    }
+}
+
+void SettingsFrame::SaveDraftBaseline() {
+    std::erase_if(draft_properties, [](const auto& entry) { return entry.object.isNull(); });
+    for (auto& entry : draft_properties) {
+        entry.saved = entry.property.read(entry.object);
+    }
+    UpdateDraftReminder();
+}
+
+void SettingsFrame::resetDraft() {
+    for (const auto& entry : draft_properties) {
+        if (entry.object && entry.property.read(entry.object) != entry.saved) {
+            entry.property.write(entry.object, entry.saved);
+        }
+    }
+    UpdateDraftReminder();
+}
+
+void SettingsFrame::DraftChanged() {
+    if (draft_update_pending) {
+        return;
+    }
+    draft_update_pending = true;
+    QTimer::singleShot(0, this, [this] {
+        draft_update_pending = false;
+        UpdateDraftReminder();
+    });
+}
+
+void SettingsFrame::UpdateDraftReminder() {
+    const bool visible = std::ranges::any_of(draft_properties, [](const auto& entry) {
+        return entry.object && entry.property.read(entry.object) != entry.saved;
+    });
+    if (reminder_visible == visible) {
+        return;
+    }
+    reminder_visible = visible;
+    if (visible && draft_reminder == nullptr) {
+        draft_reminder = MakeView(QStringLiteral("qrc:/qml/SettingsDraftReminder.qml"), -1);
+        draft_reminder->setObjectName(QStringLiteral("settingsDraftReminder"));
+    }
+    if (visible) {
+        PositionDraftReminder();
+        draft_reminder->show();
+        draft_reminder->raise();
+    } else {
+        draft_reminder->hide();
+    }
+    emit reminderChanged();
+}
+
+void SettingsFrame::PositionDraftReminder() {
+    if (draft_reminder == nullptr || draft_reminder->rootObject() == nullptr) {
+        return;
+    }
+    const auto* root = draft_reminder->rootObject();
+    const int margin = SettingsTheme::spacing();
+    const int width = std::clamp(qCeil(root->implicitWidth()), 1,
+                                 std::max(1, stack->width() - 2 * margin));
+    const int height = qCeil(root->implicitHeight());
+    const auto origin = stack->mapTo(dialog, QPoint{});
+    draft_reminder->setGeometry(origin.x() + (stack->width() - width) / 2,
+                                origin.y() + std::max(0, stack->height() - height - margin),
+                                width, height);
+}
+
+bool SettingsFrame::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == stack && (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
+        PositionDraftReminder();
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void SettingsFrame::CreateProfileSwitcher() {
