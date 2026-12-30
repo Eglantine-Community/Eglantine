@@ -95,3 +95,6 @@ externals/generated
 # Python bytecode caches
 __pycache__/
 *.py[cod]
+
+_refs/
+externals/sw2_input_bridge/target/
