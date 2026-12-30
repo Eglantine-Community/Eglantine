@@ -1237,6 +1237,11 @@ void Context::Impl::Dispatch(Command& command) {
                              "disabling host import and backing CPU pools on demand",
                              probe_error, static_cast<int>(probe_result));
                 }
+                if (impl.importer->ImportsDmaBufs()) {
+                    LOG_INFO(Render_Vulkan,
+                             "[nvn] the driver refuses host pointers to shared guest RAM; "
+                             "importing it as dma-bufs through /dev/udmabuf");
+                }
             }
             impl.draw_resources->OpenCache(c.title_id, c.build_id);
         }
@@ -2681,6 +2686,10 @@ void Context::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
 }
 
 void Context::SetGuestMemory(VC::GuestMemory* memory) {
+    if (impl->importer) {
+        impl->importer->SetGuestBacking(
+            memory != nullptr ? memory->HostMemoryBacking() : nullptr, !impl->import_budget);
+    }
     impl->guest.store(memory, std::memory_order_seq_cst);
     while (impl->background_guest_reads.load(std::memory_order_seq_cst) != 0) {
         std::this_thread::yield();
@@ -3153,10 +3162,13 @@ std::string Context::DescribeState() const {
                         impl->pool_ns_import.load() / 1'000'000,
                         impl->pool_ns_buffer.load() / 1'000'000,
                         impl->pool_bytes.load() >> 20);
-    text += fmt::format(" imports(n/ms/MB)={}/{}/{} pools_in_chunks={} import_fallbacks={} "
+    text += fmt::format(" imports(n/ms/MB)={}/{}/{} guest_windows={} pools_in_chunks={} "
+                        "import_fallbacks={} "
                         "backed_in_background={} raw_rebuilds={}",
                         impl->chunk_imports.load(), impl->chunk_import_ns.load() / 1'000'000,
-                        impl->chunk_import_bytes.load() >> 20, impl->pools_in_chunks.load(),
+                        impl->chunk_import_bytes.load() >> 20,
+                        impl->importer ? impl->importer->GuestWindowsImported() : 0,
+                        impl->pools_in_chunks.load(),
                         impl->pool_import_fallbacks.load(), impl->pools_backed_background.load(),
                         impl->stats.raw_global_rebuilds.load());
     {

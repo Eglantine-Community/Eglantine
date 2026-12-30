@@ -111,6 +111,7 @@ VK_DEFINE_HANDLE(VmaPool)
     EXTENSION(EXT, CONSERVATIVE_RASTERIZATION, conservative_rasterization)                         \
     EXTENSION(EXT, DEPTH_RANGE_UNRESTRICTED, depth_range_unrestricted)                             \
     EXTENSION(EXT, DEVICE_FAULT, device_fault)                                                     \
+    EXTENSION(EXT, EXTERNAL_MEMORY_DMA_BUF, external_memory_dma_buf)                               \
     EXTENSION(EXT, EXTERNAL_MEMORY_HOST, external_memory_host)                                     \
     EXTENSION(EXT, MEMORY_BUDGET, memory_budget)                                                   \
     EXTENSION(EXT, ROBUSTNESS_2, robustness_2)                                                     \
@@ -665,6 +666,10 @@ FN_MAX_LIMIT_LIST
 
     bool IsExtExternalMemoryHostSupported() const {
         return extensions.external_memory_host;
+    }
+
+    bool IsDmaBufImportSupported() const {
+        return extensions.external_memory_dma_buf && extensions.external_memory_fd;
     }
 
     bool IsMultiDrawIndirectSupported() const {

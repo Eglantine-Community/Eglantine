@@ -361,6 +361,16 @@ GPU address == guest VA, so a buffer address resolves to `(pool, offset)` by ran
 | `CPU_NO_ACCESS` | **DeviceLocal** buffer (one `vkCreateBuffer` + VMA, about a millisecond). Its guest storage's current contents are uploaded at the pool's first use (the game may still fill the storage after creating the pool): by `EnsureBacking`, or for all pools at once when the raw global table is built (`UploadWholePools`: one staging buffer and one submission for many pools; all-zero chunks are written with `vkCmdFillBuffer`, buffers do not start zeroed). |
 | Virtual (`0x200`) | none: a table of mapped ranges (`MapVirtual`), see "Virtual pools" |
 
+RADV refuses `VK_EXT_external_memory_host` for shared mappings (`VK_ERROR_INVALID_EXTERNAL_HANDLE`),
+and guest RAM is a shared memfd. When the probe fails that way on Linux, `HostImporter` turns the memfd
+range into a dma-buf through `/dev/udmabuf` and imports it with `VK_EXT_external_memory_dma_buf`, so
+these pools stay zero-copy. This needs read and write access to `/dev/udmabuf`; without it they use the
+mirror as before. The kernel walks every imported dma-buf on each submit, so these imports share 64 MiB
+windows of the memfd (`HostImporter::AcquireGuestWindow`) and buffers bind at an offset inside one. A
+window pins its whole range against hole punching, because a punched page would leave the dma-buf
+pointing at the old page. It lives until its last buffer or chunk is gone. Runs with an import budget or
+little free memory import exact ranges instead.
+
 Why a pool is one host mapping or not: the guest's pages map to the host through the physical page
 (`DeviceMemory` backing is one host mapping, guest physical = backing offset), so guest memory is
 one host run exactly where its physical pages are consecutive. The kernel allocates a page group

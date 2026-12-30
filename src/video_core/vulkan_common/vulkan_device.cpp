@@ -1459,6 +1459,12 @@ bool Device::GetSuitability(bool requires_swapchain) {
             extensions.external_memory_host = false;
         }
     }
+    if (!extensions.external_memory_host || instance_version < VK_API_VERSION_1_1 ||
+        !extensions.external_memory_dma_buf || !extensions.external_memory_fd) {
+        RemoveExtension(extensions.external_memory_dma_buf,
+                        VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+        RemoveExtension(extensions.external_memory_fd, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+    }
 
     extensions.depth_stencil_resolve =
         extensions.depth_stencil_resolve &&
