@@ -45,7 +45,7 @@ Rectangle {
 
         implicitWidth: Math.max(frameRow.implicitWidth, header.implicitWidth) + 20
         implicitHeight: header.implicitHeight + frameRow.implicitHeight + 24
-        radius: 8
+        radius: theme.controlRadius
         color: theme.window
         border.width: 1
         border.color: theme.border
@@ -160,9 +160,9 @@ Rectangle {
                         Layout.preferredWidth: 100
                         Layout.preferredHeight: 100
                         Layout.alignment: Qt.AlignHCenter
-                        radius: 8
+                        radius: theme.controlRadius
                         color: playerMouse.containsMouse ? theme.alternateBase : theme.base
-                        opacity: playerColumn.enabled ? 1 : 0.5
+                        opacity: playerColumn.enabled ? 1 : theme.disabledOpacity
                         border.width: playerColumn.player.connected ? 2 : 1
                         border.color: playerColumn.player.connected
                                           ? (playerColumn.player.hasBorder
@@ -389,7 +389,7 @@ Rectangle {
                     Layout.alignment: Qt.AlignRight
                     opacity: controllers.errorVisible ? 1 : 0
                     text: qsTranslate("QtControllerSelectorDialog", "Not enough controllers")
-                    color: "#d32f2f"
+                    color: theme.error
                     font.pixelSize: theme.fontSize
                 }
 

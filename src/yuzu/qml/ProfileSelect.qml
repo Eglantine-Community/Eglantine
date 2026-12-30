@@ -61,7 +61,7 @@ Rectangle {
             color: theme.base
             border.width: 1
             border.color: userList.activeFocus ? theme.highlight : theme.border
-            radius: 6
+            radius: theme.compactRadius
             clip: true
 
             ColumnLayout {

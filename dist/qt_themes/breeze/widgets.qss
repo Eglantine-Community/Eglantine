@@ -414,23 +414,26 @@ QSlider::sub-page:horizontal, QSlider::add-page:vertical {
 }
 
 QSlider::handle {
-    background: palette(button);
-    border: 1px solid @border@;
-    border-radius: 7px;
-    width: 12px;
-    height: 12px;
+    background: palette(highlighted-text);
+    border: 4px solid palette(highlight);
+    border-radius: 8px;
+    width: 8px;
+    height: 8px;
 }
 
 QSlider::handle:horizontal {
-    margin: -5px 0;
+    margin: -6px 0;
 }
 
 QSlider::handle:vertical {
-    margin: 0 -5px;
+    margin: 0 -6px;
 }
 
-QSlider::handle:enabled:hover, QSlider::handle:focus {
-    border-color: palette(highlight);
+QSlider::handle:enabled:hover, QSlider::handle:enabled:focus {
+    background: palette(highlight);
+    border: 2px solid palette(highlighted-text);
+    width: 12px;
+    height: 12px;
 }
 
 QFrame#performanceOptions {

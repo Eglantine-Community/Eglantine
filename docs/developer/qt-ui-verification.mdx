@@ -53,18 +53,31 @@ evidence files.
 
 `qml-tab-ui-tests` (`src/yuzu/tests/qml_tab_ui.cpp`) checks that a lazily loaded settings tab loads its QML before the `QQuickWidget` receives its show event, so the Graphics page is not blank on first display.
 
+The desktop QML controls share `SettingsTheme` from
+`src/yuzu/configuration/settings_theme.h`. Use the window's `theme` for
+control dimensions, spacing, corner radii, status colours and disabled opacity.
+Use `theme.withAlpha(theme.highlight, 0.2)` for translucent accents.
+`FieldBackground` handles focus and disabled colours for editors.
+`ControlToolTip` connects a control's tooltip text and host to its hover state.
+The `sharedThemeUpdatesControls` test switches palettes with a field open and
+checks that the shared spin box emits one edit per click.
+
 `qml-menu-ui-tests` (`src/yuzu/tests/qml_menu_ui.cpp`) covers the QML menus:
 mnemonic and label handling, the entries built from actions (separators,
 shortcuts, radio groups, hidden and disabled actions, submenus), the menu bar
 model and its shortcut wiring, and `QmlMenu::Exec` choosing an action, closing
-on Escape and opening a submenu. It also covers the QML status bar items
+on Escape and opening a submenu. It checks that clicking Configure while
+the Save State Slot submenu is still open triggers Configure exactly once.
+It also covers the QML status bar items
 (click, checkable, disabled, context menu requests), expiring status messages,
 the volume slider popup, and `SettingsFrame` organization (compiling all 21
 configuration QML files, verifying every global and per-game category Lucide
 icon resolves, single-tab header mode, card anchor reveal/highlighting, and the
 Per-Game compact sidebar header and `Details` tab). It also drives the settings
 sidebar's profile footer and **Switch user** popup: opening it, switching
-profiles, closing it, adding a profile, and navigating to **Manage profiles**.
+profiles, closing it with the close button or an outside click, adding a
+profile, and navigating to **Manage profiles**. An outside click leaves
+Configure open and keeps the selected profile unchanged.
 With `EGLANTINE_UI_EVIDENCE_DIR` set it saves `settings-sidebar-profile.png`
 and `settings-sidebar-profile-switcher.png`.
 

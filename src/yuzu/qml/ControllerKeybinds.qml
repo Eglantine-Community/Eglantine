@@ -12,6 +12,22 @@ Rectangle {
         id: catalog
     }
 
+    component BindingRow: Rectangle {
+        required property var modelData
+        required property bool pointerInside
+        property bool conflict: root.controllerRowConflict(modelData)
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        implicitHeight: 28
+        radius: theme.compactRadius
+        color: root.hoveredId === modelData.actionId || pointerInside
+               ? (conflict ? theme.withAlpha(theme.error, 0.22) : theme.midlight)
+               : (root.listeningId === modelData.actionId ? theme.button
+                  : (conflict ? theme.withAlpha(theme.error, 0.12) : "transparent"))
+        border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
+        border.color: conflict ? theme.error : theme.highlight
+    }
+
     component BindingKey: Rectangle {
         id: keyRoot
         property string text: ""
@@ -23,10 +39,10 @@ Rectangle {
         Layout.preferredWidth: Math.min(96, keyText.implicitWidth + 14)
         implicitHeight: 20
         implicitWidth: Math.min(96, keyText.implicitWidth + 14)
-        radius: 4
-        color: conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.16) : theme.button
+        radius: theme.smallRadius
+        color: conflict ? theme.withAlpha(theme.error, 0.16) : theme.button
         border.width: 1
-        border.color: conflict ? "#f87171" : theme.borderLight
+        border.color: conflict ? theme.error : theme.borderLight
 
         Text {
             id: keyText
@@ -35,7 +51,7 @@ Rectangle {
             anchors.leftMargin: 6
             width: Math.min(implicitWidth, Math.max(0, parent.width - 12))
             text: keyRoot.text
-            color: keyRoot.conflict ? "#fca5a5" : theme.buttonText
+            color: keyRoot.conflict ? theme.error : theme.buttonText
             font.pixelSize: Math.max(9, theme.fontSize - 1)
             font.bold: true
             elide: Text.ElideRight
@@ -98,29 +114,13 @@ Rectangle {
     signal selectControl(string id)
     signal toast(string message, bool error)
 
-    radius: 8
+    radius: theme.controlRadius
     color: theme.alternateBase
     border.width: 1
     border.color: theme.border
 
     function nativeButtonFor(action) {
-        if (!player) return -1;
-        const modelId = player.modelId;
-        const map = ({
-            "a": 0, "b": 1, "x": 2, "y": 3,
-            "l3": 4, "r3": 5,
-            "lb": 6, "rb": 7, "lt": 8, "rt": 9,
-            "plus": 10, "minus": 11,
-            "dpad-left": 12, "dpad-up": 13, "dpad-right": 14, "dpad-down": 15,
-            "guide": 18, "capture": 19
-        });
-        if (action === "sl") {
-            return (modelId === "jc_right" || modelId === "jc2r") ? 20 : 16;
-        }
-        if (action === "sr") {
-            return (modelId === "jc_right" || modelId === "jc2r") ? 21 : 17;
-        }
-        return map[action] ?? -1;
+        return player ? catalog.nativeButton(player.modelId, action) : -1;
     }
 
     function placeholderText(text) {
@@ -353,7 +353,7 @@ Rectangle {
 
             Rectangle {
                 visible: root.player !== null
-                radius: 8
+                radius: theme.controlRadius
                 color: theme.button
                 implicitHeight: 18
                 implicitWidth: playerChip.implicitWidth + 12
@@ -373,7 +373,7 @@ Rectangle {
                 id: remapButton
                 implicitWidth: 64
                 implicitHeight: 26
-                radius: 6
+                radius: theme.compactRadius
                 color: remapMouse.pressed ? theme.highlight
                                           : (root.remapMode ? theme.highlight
                                                             : (remapMouse.containsMouse ? theme.midlight : theme.button))
@@ -430,21 +430,10 @@ Rectangle {
 
                     Repeater {
                         model: root.buttonRows
-                        delegate: Rectangle {
+                        delegate: BindingRow {
                             id: kbRow
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            readonly property bool conflict: root.controllerRowConflict(modelData)
-                            implicitHeight: 28
-                            radius: 5
-                            color: (root.hoveredId === modelData.actionId || mouseRow.containsMouse)
-                                   ? (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.22) : theme.midlight)
-                                   : (root.listeningId === modelData.actionId ? theme.button
-                                      : (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.12) : "transparent"))
-                            border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
-                            border.color: conflict ? "#f87171" : theme.highlight
-                            opacity: modelData.enabled ? 1 : 0.5
+                            pointerInside: mouseRow.containsMouse
+                            opacity: modelData.enabled ? 1 : theme.disabledOpacity
 
                             RowLayout {
                                 anchors.fill: parent
@@ -523,20 +512,10 @@ Rectangle {
 
                     Repeater {
                         model: root.hotkeyRows
-                        delegate: Rectangle {
+                        delegate: BindingRow {
                             id: hotkeyRow
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            readonly property bool conflict: root.hotkeyRowConflict(modelData)
-                            implicitHeight: 28
-                            radius: 5
-                            color: (root.hoveredId === modelData.actionId || mouseHotkey.containsMouse)
-                                   ? (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.22) : theme.midlight)
-                                   : (root.listeningId === modelData.actionId ? theme.button
-                                      : (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.12) : "transparent"))
-                            border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
-                            border.color: conflict ? "#f87171" : theme.highlight
+                            pointerInside: mouseHotkey.containsMouse
+                            conflict: root.hotkeyRowConflict(modelData)
 
                             RowLayout {
                                 anchors.fill: parent
@@ -604,20 +583,9 @@ Rectangle {
 
                     Repeater {
                         model: root.analogRows
-                        delegate: Rectangle {
+                        delegate: BindingRow {
                             id: analogRow
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            readonly property bool conflict: root.controllerRowConflict(modelData)
-                            implicitHeight: 28
-                            radius: 5
-                            color: (root.hoveredId === modelData.actionId || mouseAnalog.containsMouse)
-                                   ? (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.22) : theme.midlight)
-                                   : (root.listeningId === modelData.actionId ? theme.button
-                                      : (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.12) : "transparent"))
-                            border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
-                            border.color: conflict ? "#f87171" : theme.highlight
+                            pointerInside: mouseAnalog.containsMouse
 
                             RowLayout {
                                 anchors.fill: parent
@@ -697,20 +665,9 @@ Rectangle {
 
                     Repeater {
                         model: root.motionRows
-                        delegate: Rectangle {
+                        delegate: BindingRow {
                             id: motionRow
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            readonly property bool conflict: root.controllerRowConflict(modelData)
-                            implicitHeight: 28
-                            radius: 5
-                            color: (root.hoveredId === modelData.actionId || mouseMotion.containsMouse)
-                                   ? (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.22) : theme.midlight)
-                                   : (root.listeningId === modelData.actionId ? theme.button
-                                      : (conflict ? Qt.rgba(0.97, 0.44, 0.44, 0.12) : "transparent"))
-                            border.width: root.selectedId === modelData.actionId || conflict ? 1 : 0
-                            border.color: conflict ? "#f87171" : theme.highlight
+                            pointerInside: mouseMotion.containsMouse
 
                             RowLayout {
                                 anchors.fill: parent
@@ -795,7 +752,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     text: qsTr("Clear buttons")
-                    color: clearMouse.containsMouse ? "#f87171" : theme.muted
+                    color: clearMouse.containsMouse ? theme.error : theme.muted
                     font.pixelSize: Math.max(9, theme.fontSize - 2)
                 }
                 MouseArea {

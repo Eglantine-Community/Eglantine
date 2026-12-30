@@ -12,7 +12,6 @@ QtObject {
     function withAlpha(c, alpha) {
         return Qt.rgba(c.r, c.g, c.b, alpha);
     }
-
     readonly property color text: theme.text
     readonly property color baseCard: theme.libraryCard
     readonly property color card: theme.libraryCard

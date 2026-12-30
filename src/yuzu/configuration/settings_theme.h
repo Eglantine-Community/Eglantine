@@ -48,6 +48,25 @@ class SettingsTheme : public QObject {
     Q_PROPERTY(int fontSize READ fontSize NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
     Q_PROPERTY(bool isDark READ isDark NOTIFY changed)
+    Q_PROPERTY(int controlHeight READ controlHeight CONSTANT)
+    Q_PROPERTY(int compactHeight READ compactHeight CONSTANT)
+    Q_PROPERTY(int indicatorSize READ indicatorSize CONSTANT)
+    Q_PROPERTY(int controlRadius READ controlRadius CONSTANT)
+    Q_PROPERTY(int compactRadius READ compactRadius CONSTANT)
+    Q_PROPERTY(int smallRadius READ smallRadius CONSTANT)
+    Q_PROPERTY(int panelRadius READ panelRadius CONSTANT)
+    Q_PROPERTY(int focusWidth READ focusWidth CONSTANT)
+    Q_PROPERTY(int smallSpacing READ smallSpacing CONSTANT)
+    Q_PROPERTY(int controlSpacing READ controlSpacing CONSTANT)
+    Q_PROPERTY(int spacing READ spacing CONSTANT)
+    Q_PROPERTY(int contentPadding READ contentPadding CONSTANT)
+    Q_PROPERTY(qreal disabledOpacity READ disabledOpacity CONSTANT)
+    Q_PROPERTY(QColor success READ success NOTIFY changed)
+    Q_PROPERTY(QColor warning READ warning NOTIFY changed)
+    Q_PROPERTY(QColor error READ error NOTIFY changed)
+    Q_PROPERTY(QColor onSuccess READ onSuccess NOTIFY changed)
+    Q_PROPERTY(QColor highlightHover READ highlightHover NOTIFY changed)
+    Q_PROPERTY(QColor highlightPressed READ highlightPressed NOTIFY changed)
 
 public:
     explicit SettingsTheme(QObject* parent = nullptr);
@@ -91,6 +110,30 @@ public:
     [[nodiscard]] int fontSize() const { return font_size_; }
     [[nodiscard]] int revision() const { return revision_; }
     [[nodiscard]] bool isDark() const { return dark_mode_; }
+
+    [[nodiscard]] static constexpr int controlHeight() { return 30; }
+    [[nodiscard]] static constexpr int compactHeight() { return 26; }
+    [[nodiscard]] static constexpr int indicatorSize() { return 16; }
+    [[nodiscard]] static constexpr int controlRadius() { return 8; }
+    [[nodiscard]] static constexpr int compactRadius() { return 6; }
+    [[nodiscard]] static constexpr int smallRadius() { return 4; }
+    [[nodiscard]] static constexpr int panelRadius() { return 10; }
+    [[nodiscard]] static constexpr int focusWidth() { return 2; }
+    [[nodiscard]] static constexpr int smallSpacing() { return 4; }
+    [[nodiscard]] static constexpr int controlSpacing() { return 6; }
+    [[nodiscard]] static constexpr int spacing() { return 8; }
+    [[nodiscard]] static constexpr int contentPadding() { return 12; }
+    [[nodiscard]] static constexpr qreal disabledOpacity() { return 0.5; }
+
+    [[nodiscard]] QColor success() const { return dark_mode_ ? QColor{0x4ade80} : QColor{0x2e7d32}; }
+    [[nodiscard]] QColor warning() const { return dark_mode_ ? QColor{0xe0a800} : QColor{0x965b00}; }
+    [[nodiscard]] QColor error() const { return dark_mode_ ? QColor{0xf87171} : QColor{0xc62828}; }
+    [[nodiscard]] QColor onSuccess() const { return dark_mode_ ? QColor{0x0e1a12} : QColor{Qt::white}; }
+    [[nodiscard]] QColor highlightHover() const { return highlight_.lighter(108); }
+    [[nodiscard]] QColor highlightPressed() const { return highlight_.darker(115); }
+
+    Q_INVOKABLE QColor withAlpha(QColor color, qreal alpha) const;
+    Q_INVOKABLE QString iconUrl(const QString& name, const QColor& color) const;
 
 signals:
     void changed();

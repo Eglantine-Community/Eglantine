@@ -64,6 +64,7 @@ public:
     void SetProfileManager(ProfileSidebarSource* manager, QWidget* profile_page = nullptr);
     void Select(int category, int tab);
     void SelectPage(QWidget* page);
+    void UpdateSearchPopup();
     void RefreshPalette();
     void Retranslate();
 
@@ -132,6 +133,7 @@ private:
     QQuickWidget* sidebar{};
     QQuickWidget* tab_bar{};
     QQuickWidget* footer{};
+    QQuickWidget* search_results{};
     QStackedWidget* stack{};
     QObject* game_header{};
     ProfileSidebarSource* profile_manager_{};

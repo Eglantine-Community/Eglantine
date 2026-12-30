@@ -10,6 +10,8 @@ Rectangle {
 
     ControllerCatalog {
         id: catalog
+        cButtonPlayer: root.open && root.selectedModel.family === "switch2"
+                       && root.selectedModel.actions.includes("c") ? root.player : null
     }
 
     property bool open: false
@@ -69,13 +71,13 @@ Rectangle {
         }
         return qsTr("Fine-tune Range, Deadzone and keybinds on the Controls page afterwards.");
     }
-    readonly property var livePressed: livePressedMap()
+    readonly property var livePressed: catalog.liveButtons(selectedModelId, player?.liveState)
     visible: open || opacity > 0
     opacity: open ? 1 : 0
     scale: open ? 1 : 0.985
     transformOrigin: Item.Center
     color: theme.base
-    radius: 8
+    radius: theme.controlRadius
     border.width: 1
     border.color: theme.border
     clip: true
@@ -398,34 +400,6 @@ Rectangle {
         return device.text ?? "";
     }
 
-    function livePressedMap() {
-        if (!player || !player.liveState || player.liveState.buttons === undefined) return {};
-        const buttons = player.liveState.buttons;
-        const triggers = player.liveState.triggers ?? [];
-        const map = {
-            0: "a", 1: "b", 2: "x", 3: "y", 4: "l3", 5: "r3",
-            6: "lb", 7: "rb", 8: "lt", 9: "rt", 10: "plus", 11: "minus",
-            12: "dpad-left", 13: "dpad-up", 14: "dpad-right", 15: "dpad-down",
-            16: "sl", 17: "sr", 18: "guide", 19: "capture", 20: "sl", 21: "sr"
-        };
-        const result = {};
-        for (let i = 0; i < buttons.length; ++i) {
-            if (!buttons[i]) continue;
-            const id = map[i];
-            if (!id) continue;
-            if ((id === "sl" || id === "sr") && i >= 16 && i <= 21) {
-                const isRightModel = selectedModelId === "jc_right" || selectedModelId === "jc2r";
-                if (isRightModel && i < 20) continue;
-                if (!isRightModel && i >= 20) continue;
-            }
-            if (catalog.models[selectedModelId] && !(catalog.models[selectedModelId].actions ?? []).includes(id)) continue;
-            result[id] = true;
-        }
-        if (triggers[0] && (catalog.models[selectedModelId]?.actions ?? []).includes("lt")) result["lt"] = true;
-        if (triggers[1] && (catalog.models[selectedModelId]?.actions ?? []).includes("rt")) result["rt"] = true;
-        return result;
-    }
-
     function mergedPressed() {
         const out = {};
         const live = livePressed;
@@ -729,7 +703,7 @@ Rectangle {
                                         readonly property int columns: cardsGrid.width >= 980 ? 4 : (cardsGrid.width >= 540 ? 3 : 2)
                                         width: Math.max(112, (cardsGrid.width - cardsGrid.spacing * (columns - 1)) / columns)
                                         height: columns >= 4 ? 128 : 148
-                                        radius: 8
+                                        radius: theme.controlRadius
                                         color: selected ? theme.button : (cardMouse.containsMouse ? theme.midlight : theme.alternateBase)
                                         border.width: selected ? 2 : 1
                                         border.color: selected ? theme.highlight : (cardMouse.containsMouse ? theme.borderLight : theme.border)
@@ -755,8 +729,8 @@ Rectangle {
                                                 Rectangle {
                                                     x: 2
                                                     y: 2
-                                                    radius: 4
-                                                    color: modelCard.modelData.family === "switch2" ? Qt.rgba(1, 0.56, 0.67, 0.14) : theme.dark
+                                                    radius: theme.smallRadius
+                                                    color: modelCard.modelData.family === "switch2" ? theme.withAlpha(theme.highlight, 0.14) : theme.dark
                                                     implicitWidth: familyText.implicitWidth + 10
                                                     implicitHeight: familyText.implicitHeight + 4
                                                     Text {
@@ -842,7 +816,7 @@ Rectangle {
                         Rectangle {
                             Layout.preferredWidth: Math.min(400, parent.width * 0.45)
                             Layout.fillHeight: true
-                            radius: 8
+                            radius: theme.controlRadius
                             color: theme.alternateBase
                             border.width: 1
                             border.color: theme.border
@@ -865,7 +839,7 @@ Rectangle {
                                         radius: 52
                                         color: "transparent"
                                         border.width: 1
-                                        border.color: root.scanState === "found" ? "#4ade80" : theme.highlight
+                                        border.color: root.scanState === "found" ? theme.success : theme.highlight
                                         opacity: 0.45
                                         RotationAnimation on rotation {
                                             running: root.scanState === "searching"
@@ -876,7 +850,7 @@ Rectangle {
                                             x: parent.width / 2 - 3
                                             y: -3
                                             width: 7; height: 7; radius: 3.5
-                                            color: root.scanState === "found" ? "#4ade80" : theme.highlight
+                                            color: root.scanState === "found" ? theme.success : theme.highlight
                                         }
                                     }
                                     Repeater {
@@ -890,7 +864,7 @@ Rectangle {
                                             radius: width / 2
                                             color: "transparent"
                                             border.width: 1
-                                            border.color: root.scanState === "found" ? "#4ade80" : theme.highlight
+                                            border.color: root.scanState === "found" ? theme.success : theme.highlight
                                             opacity: root.scanState === "found" ? 0.55
                                                      : (root.scanState === "searching" ? 0.28 : 0.16)
 
@@ -921,7 +895,7 @@ Rectangle {
                                     Rectangle {
                                         anchors.centerIn: parent
                                         width: 30; height: 30; radius: 15
-                                        color: root.scanState === "found" ? "#4ade80" : theme.highlight
+                                        color: root.scanState === "found" ? theme.success : theme.highlight
                                         opacity: 0.85
                                         LucideIcon {
                                             anchors.centerIn: parent
@@ -929,7 +903,7 @@ Rectangle {
                                             width: 18
                                             height: 18
                                             name: "check"
-                                            color: "#0e1a12"
+                                            color: theme.onSuccess
                                             strokeWidth: 3
                                         }
                                     }
@@ -976,7 +950,7 @@ Rectangle {
                                                 : (root.scanState === "searching" ? parent.width * 0.35 : 0))
                                         height: parent.height
                                         radius: 3
-                                        color: root.scanState === "found" ? "#4ade80" : theme.highlight
+                                        color: root.scanState === "found" ? theme.success : theme.highlight
                                         Behavior on width { NumberAnimation { duration: 240 } }
                                     }
                                 }
@@ -1044,7 +1018,7 @@ Rectangle {
                                                 width: scannedList.width
                                                 implicitHeight: 24
                                                 radius: 5
-                                                color: root.chosenDeviceKey === modelData.device.key ? Qt.rgba(1, 0.56, 0.67, 0.14) : theme.base
+                                                color: root.chosenDeviceKey === modelData.device.key ? theme.withAlpha(theme.highlight, 0.14) : theme.base
                                                 border.width: 1
                                                 border.color: root.chosenDeviceKey === modelData.device.key ? theme.highlight : theme.border
                                                 Text {
@@ -1121,8 +1095,8 @@ Rectangle {
                                     Rectangle {
                                         width: 20
                                         height: 20
-                                        radius: 10
-                                        color: Qt.rgba(1, 0.56, 0.67, 0.12)
+                                        radius: theme.panelRadius
+                                        color: theme.withAlpha(theme.highlight, 0.12)
                                         border.width: 1
                                         border.color: theme.highlight
                                         Text {
@@ -1161,7 +1135,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 Layout.topMargin: 10
                                 implicitHeight: tipText.implicitHeight + 12
-                                radius: 6
+                                radius: theme.compactRadius
                                 color: theme.alternateBase
                                 border.width: 1
                                 border.color: theme.border
@@ -1188,7 +1162,7 @@ Rectangle {
                         Rectangle {
                             Layout.preferredWidth: Math.min(400, parent.width * 0.45)
                             Layout.fillHeight: true
-                            radius: 8
+                            radius: theme.controlRadius
                             color: theme.alternateBase
                             border.width: 1
                             border.color: theme.border
@@ -1313,8 +1287,8 @@ Rectangle {
                                     Rectangle {
                                         width: 20
                                         height: 20
-                                        radius: 10
-                                        color: Qt.rgba(1, 0.56, 0.67, 0.12)
+                                        radius: theme.panelRadius
+                                        color: theme.withAlpha(theme.highlight, 0.12)
                                         border.width: 1
                                         border.color: theme.highlight
                                         Text {
@@ -1353,7 +1327,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 Layout.topMargin: 10
                                 implicitHeight: classicTipText.implicitHeight + 12
-                                radius: 6
+                                radius: theme.compactRadius
                                 color: theme.alternateBase
                                 border.width: 1
                                 border.color: theme.border
@@ -1384,7 +1358,7 @@ Rectangle {
                         Rectangle {
                             Layout.preferredWidth: Math.min(400, parent.width * 0.45)
                             Layout.fillHeight: true
-                            radius: 8
+                            radius: theme.controlRadius
                             color: theme.alternateBase
                             border.width: 1
                             border.color: theme.border
@@ -1478,10 +1452,10 @@ Rectangle {
                                 Layout.fillHeight: true
                                 Layout.topMargin: 10
                                 Layout.minimumHeight: 120
-                                radius: 8
+                                radius: theme.controlRadius
                                 color: theme.alternateBase
                                 border.width: 1
-                                border.color: root.testedHistory.length > 0 ? Qt.rgba(0.29, 0.87, 0.50, 0.5) : theme.border
+                                border.color: root.testedHistory.length > 0 ? theme.withAlpha(theme.success, 0.5) : theme.border
 
                                 ColumnLayout {
                                     anchors.fill: parent
@@ -1496,16 +1470,16 @@ Rectangle {
                                             width: 18
                                             height: 18
                                             radius: 9
-                                            color: root.testedHistory.length > 0 ? Qt.rgba(0.29, 0.87, 0.50, 0.2) : "transparent"
+                                            color: root.testedHistory.length > 0 ? theme.withAlpha(theme.success, 0.2) : "transparent"
                                             border.width: 1
-                                            border.color: root.testedHistory.length > 0 ? "#4ade80" : theme.border
+                                            border.color: root.testedHistory.length > 0 ? theme.success : theme.border
                                             LucideIcon {
                                                 anchors.centerIn: parent
                                                 visible: root.testedHistory.length > 0
                                                 width: 10
                                                 height: 10
                                                 name: "check"
-                                                color: "#4ade80"
+                                                color: theme.success
                                                 strokeWidth: 3
                                             }
                                             Rectangle {
@@ -1573,7 +1547,7 @@ Rectangle {
                                                     radius: 5
                                                     color: theme.base
                                                     border.width: 1
-                                                    border.color: Qt.rgba(0.29, 0.87, 0.50, 0.35)
+                                                    border.color: theme.withAlpha(theme.success, 0.35)
 
                                                     RowLayout {
                                                         anchors.fill: parent
@@ -1585,7 +1559,7 @@ Rectangle {
                                                             width: 11
                                                             height: 11
                                                             name: "check"
-                                                            color: "#4ade80"
+                                                            color: theme.success
                                                             strokeWidth: 3
                                                         }
                                                         Text {
@@ -1647,8 +1621,8 @@ Rectangle {
             Rectangle {
                 implicitWidth: Math.max(96, nextText.implicitWidth + 26)
                 implicitHeight: 30
-                radius: 6
-                color: nextMouse.pressed ? theme.border : (nextMouse.containsMouse ? Qt.rgba(1, 0.56, 0.67, 0.85) : theme.highlight)
+                radius: theme.compactRadius
+                color: nextMouse.pressed ? theme.border : (nextMouse.containsMouse ? theme.highlightHover : theme.highlight)
                 border.width: 1
                 border.color: theme.highlight
 

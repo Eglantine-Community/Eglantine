@@ -11,7 +11,7 @@ Rectangle {
     color: theme.base
     border.width: 1
     border.color: theme.border
-    radius: 6
+    radius: theme.compactRadius
     focus: true
 
     Keys.onEscapePressed: slider.close()

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <span>
 
@@ -303,6 +304,38 @@ void QmlMenuUiTest::submenuOpensAndTriggersLeaf() {
     QCOMPARE(parent_triggered.count(), 1);
 }
 
+void QmlMenuUiTest::clickParentActionWhileSubmenuIsClosing() {
+    QMainWindow window;
+    auto* bar = new QmlMenuBar{&window};
+    bar->setNativeMenuBar(false);
+    window.setMenuWidget(bar);
+    auto* menu = new QMenu{QStringLiteral("Emulation"), &window};
+    menu->addMenu(QStringLiteral("Save State Slot"))->addAction(QStringLiteral("Slot 1"));
+    QAction* configure = menu->addAction(QStringLiteral("Configure"));
+    QSignalSpy triggered{configure, &QAction::triggered};
+    bar->addMenu(menu);
+    window.resize(400, 300);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 1000));
+
+    bar->openMenu(0);
+    QmlMenuPopup* popup = ActivePopup();
+    QVERIFY(popup != nullptr);
+    const int height = popup->rootObject()->property("rowHeight").toInt();
+    const int top = popup->height() / 2;
+    popup->openSubmenu(0, top - height, height, false);
+    QmlMenuPopup* child = ActivePopup();
+    QVERIFY(child != nullptr && child != popup);
+    popup->hoverEntry(1, top, height);
+    const QPoint point{popup->width() / 2, top + height / 2};
+    QTest::mousePress(child, Qt::LeftButton, Qt::NoModifier,
+                      child->mapFromGlobal(popup->mapToGlobal(point)));
+    QCOMPARE(ActivePopup(), popup);
+    QCOMPARE(triggered.count(), 0);
+    QTest::mouseRelease(popup, Qt::LeftButton, Qt::NoModifier, point);
+    QTRY_COMPARE_WITH_TIMEOUT(triggered.count(), 1, 1000);
+}
+
 void QmlMenuUiTest::settingsFrameDestroysWithoutContextErrors() {
     QStringList warnings;
     auto* previous = qInstallMessageHandler(CaptureWarnings);
@@ -379,6 +412,87 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
         QVERIFY2(component.status() == QQmlComponent::Ready,
                  qPrintable(QString::fromLatin1(path) + QStringLiteral(": ") +
                             component.errorString()));
+    }
+}
+
+void QmlMenuUiTest::sharedThemeUpdatesControls() {
+    SettingsTheme theme;
+    QQuickWidget view;
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.resize(180, 48);
+    QPalette palette;
+    palette.setColor(QPalette::Window, Qt::white);
+    palette.setColor(QPalette::WindowText, Qt::black);
+    palette.setColor(QPalette::Base, Qt::white);
+    theme.Update(palette);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/SettingsTextField.qml")});
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+    auto* field = view.rootObject();
+    QCOMPARE(field->implicitHeight(), theme.controlHeight());
+    auto* background = field->property("background").value<QQuickItem*>();
+    QVERIFY(background != nullptr);
+    QCOMPARE(background->property("radius").toInt(), theme.controlRadius());
+    QCOMPARE(background->property("color").value<QColor>(), QColor(Qt::white));
+    const auto light_error = theme.error();
+    const auto light_icon = theme.iconUrl(QStringLiteral("keyboard"), theme.text());
+    palette.setColor(QPalette::Window, Qt::black);
+    palette.setColor(QPalette::WindowText, Qt::white);
+    palette.setColor(QPalette::Base, Qt::darkGray);
+    theme.Update(palette);
+    QCOMPARE(background->property("color").value<QColor>(), QColor(Qt::darkGray));
+    QVERIFY(theme.error() != light_error);
+    QVERIFY(theme.iconUrl(QStringLiteral("keyboard"), theme.text()) != light_icon);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/SettingsSpinBox.qml")});
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+    view.resize(180, theme.controlHeight());
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    QSignalSpy edited{view.rootObject(), SIGNAL(valueModified(int))};
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier,
+                      QPoint{view.width() - theme.compactHeight() / 2, view.height() / 2});
+    QCOMPARE(edited.count(), 1);
+    QCOMPARE(edited.first().first().toInt(), 1);
+}
+
+void QmlMenuUiTest::joyConShouldersLightAcrossViews() {
+    QQuickWidget preview;
+    SettingsTheme theme;
+    QPalette palette;
+    palette.setColor(QPalette::Highlight, Qt::green);
+    theme.Update(palette);
+    preview.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    preview.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    preview.resize(500, 336);
+    preview.setSource(QUrl{QStringLiteral("qrc:/qml/ControllerCanvas.qml")});
+    QCOMPARE(preview.status(), QQuickWidget::Ready);
+    auto* canvas = preview.rootObject();
+    canvas->setProperty("interactive", false);
+    canvas->setProperty("showBadges", false);
+    preview.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&preview, 1000));
+
+    const auto lit_views = [&preview] {
+        const QImage image = preview.grabFramebuffer();
+        std::array<bool, 3> lit{};
+        for (int y = 0; y < image.height() / 2; ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (image.pixelColor(x, y) == QColor(Qt::green)) {
+                    lit[3 * x / image.width()] = true;
+                }
+            }
+        }
+        return std::count(lit.begin(), lit.end(), true);
+    };
+    for (const auto* variant : {"Left Joycon", "Right Joycon", "Joy-Con 2 (L)", "Joy-Con 2 (R)"}) {
+        const QString name = QString::fromLatin1(variant);
+        canvas->setProperty("variant", name);
+        const bool left = name.contains(QStringLiteral("Left")) || name.endsWith(QStringLiteral("(L)"));
+        const QString button = left ? QStringLiteral("lb") : QStringLiteral("rb");
+        canvas->setProperty("pressedButtons", QVariantMap{{button, true}});
+        QTRY_COMPARE_WITH_TIMEOUT(lit_views(), 3, 1000);
+        canvas->setProperty("pressedButtons", QVariantMap{});
+        QTRY_COMPARE_WITH_TIMEOUT(lit_views(), 0, 1000);
     }
 }
 
@@ -695,6 +809,14 @@ void QmlMenuUiTest::settingsSidebarProfileSwitcher() {
     auto* list = FindItem(popup_root, QStringLiteral("profileSwitcherList"));
     QVERIFY(list != nullptr);
     QCOMPARE(list->property("count").toInt(), 2);
+
+    QTest::mouseClick(popup, Qt::LeftButton, Qt::NoModifier,
+                      QPoint{popup->width() + 20, popup->height() / 2});
+    QVERIFY(!popup->isVisible());
+    QVERIFY(profile.selected.isEmpty());
+    QVERIFY(dialog.isVisible());
+    ClickQuickItem(sidebar, profile_button);
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
 
     QQuickItem* second_row = nullptr;
     for (QQuickItem* row : FindItems(popup_root, QStringLiteral("profileSwitcherRow"))) {

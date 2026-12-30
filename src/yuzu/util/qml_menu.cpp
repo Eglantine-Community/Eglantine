@@ -219,6 +219,9 @@ QmlMenuPopup::QmlMenuPopup(QMenu* menu, QWidget* parent, QmlMenuPopup* parent_po
     InstallEngine(this, theme_, this, QStringLiteral("popup"),
                   parent != nullptr ? parent->palette() : qApp->palette());
     setSource(QUrl{QStringLiteral("qrc:/qml/MenuPopup.qml")});
+    child_timer_.setSingleShot(true);
+    child_timer_.setInterval(180);
+    connect(&child_timer_, &QTimer::timeout, this, &QmlMenuPopup::ApplyPendingChild);
 }
 
 QmlMenuPopup::~QmlMenuPopup() {
@@ -369,10 +372,23 @@ void QmlMenuPopup::FirePending() {
 void QmlMenuPopup::hoverEntry(int index, qreal item_y, qreal item_height) {
     setCurrentIndex(index);
     QAction* action = ActionAt(index);
-    if (action != nullptr && action->menu<QMenu*>() != nullptr && action->isEnabled()) {
+    const bool has_submenu =
+        action != nullptr && action->menu<QMenu*>() != nullptr && action->isEnabled();
+    if (child_ && child_index_ != index) {
+        pending_child_index_ = index;
+        pending_child_y_ = item_y;
+        pending_child_height_ = item_height;
+        child_timer_.start();
+    } else if (has_submenu) {
+        child_timer_.stop();
+        pending_child_index_ = -1;
         openSubmenu(index, item_y, item_height, false);
     } else {
-        CloseChild();
+        child_timer_.stop();
+        pending_child_index_ = -1;
+        if (child_) {
+            CloseChild();
+        }
     }
     if (action != nullptr && showToolTips() && !action->toolTip().isEmpty() &&
         action->toolTip() != QmlMenu::DisplayText(action->text())) {
@@ -394,6 +410,8 @@ void QmlMenuPopup::openSubmenu(int index, qreal item_y, qreal item_height, bool 
     if (submenu == nullptr || !action->isEnabled()) {
         return;
     }
+    child_timer_.stop();
+    pending_child_index_ = -1;
     if (child_ && child_index_ == index) {
         if (keyboard) {
             child_->setFocus(Qt::PopupFocusReason);
@@ -410,12 +428,41 @@ void QmlMenuPopup::openSubmenu(int index, qreal item_y, qreal item_height, bool 
 }
 
 void QmlMenuPopup::CloseChild() {
+    child_timer_.stop();
+    pending_child_index_ = -1;
     if (child_) {
         QmlMenuPopup* child = child_;
         child_.clear();
         child_index_ = -1;
         child->close();
         child->deleteLater();
+    }
+}
+
+void QmlMenuPopup::CancelPendingChild() {
+    if (!child_timer_.isActive()) {
+        return;
+    }
+    child_timer_.stop();
+    pending_child_index_ = -1;
+    if (child_ && child_index_ >= 0) {
+        setCurrentIndex(child_index_);
+    }
+}
+
+void QmlMenuPopup::ApplyPendingChild() {
+    const int index = pending_child_index_;
+    const qreal item_y = pending_child_y_;
+    const qreal item_height = pending_child_height_;
+    pending_child_index_ = -1;
+    if (index < 0) {
+        return;
+    }
+    QAction* action = ActionAt(index);
+    if (action != nullptr && action->menu<QMenu*>() != nullptr && action->isEnabled()) {
+        openSubmenu(index, item_y, item_height, false);
+    } else {
+        CloseChild();
     }
 }
 
@@ -501,6 +548,13 @@ bool QmlMenuPopup::activateMnemonic(const QString& key) {
     return false;
 }
 
+void QmlMenuPopup::enterEvent(QEnterEvent* event) {
+    if (parent_popup_ != nullptr) {
+        parent_popup_->CancelPendingChild();
+    }
+    QQuickWidget::enterEvent(event);
+}
+
 void QmlMenuPopup::hideEvent(QHideEvent* event) {
     CloseChild();
     QToolTip::hideText();
@@ -535,12 +589,17 @@ void QmlMenuPopup::mouseMoveEvent(QMouseEvent* event) {
         if (root->outside_move) {
             root->outside_move(global);
         }
+    } else if (parent_popup_ != nullptr) {
+        parent_popup_->CancelPendingChild();
     }
     QQuickWidget::mouseMoveEvent(event);
 }
 
 void QmlMenuPopup::mousePressEvent(QMouseEvent* event) {
     if (rect().contains(event->position().toPoint())) {
+        if (parent_popup_ != nullptr) {
+            parent_popup_->CancelPendingChild();
+        }
         QQuickWidget::mousePressEvent(event);
         return;
     }
@@ -549,6 +608,11 @@ void QmlMenuPopup::mousePressEvent(QMouseEvent* event) {
         if (popup->geometry().contains(global)) {
             popup->CloseChild();
             popup->setFocus(Qt::PopupFocusReason);
+            QMouseEvent forwarded{event->type(), popup->mapFromGlobal(event->globalPosition()),
+                                  event->globalPosition(), event->button(), event->buttons(),
+                                  event->modifiers(), event->pointingDevice()};
+            forwarded.setTimestamp(event->timestamp());
+            QCoreApplication::sendEvent(popup, &forwarded);
             return;
         }
     }

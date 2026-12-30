@@ -160,7 +160,7 @@ Rectangle {
             Layout.fillHeight: true
             Layout.minimumHeight: 380
             visible: root.hasDetails
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border

@@ -9,6 +9,7 @@ ListView {
     id: view
 
     property Item tooltipHost: null
+    required property QtObject startupReveal
     readonly property int cardMarginX: 8
     readonly property int cardMarginY: 3
     readonly property int cardPadding: 10
@@ -24,7 +25,8 @@ ListView {
     readonly property int textHeight: boldMetrics.height
                                       + (library.showPath ? 3 : 2) * (lineGap + metrics.height)
                                       + (library.showPath ? 4 : 0)
-    readonly property int cardHeight: Math.max(library.iconSize, textHeight) + 2 * cardPadding
+    readonly property int iconSize: Math.max(1, Math.round(height * library.iconPercent / 100))
+    readonly property int cardHeight: Math.max(iconSize, textHeight + 2 * cardPadding)
     readonly property int gameRowHeight: cardHeight + 2 * cardMarginY
     readonly property int sectionRowHeight: Math.max(sectionIcon, boldMetrics.height) + 8
                                             + sectionTop + sectionBottom
@@ -40,8 +42,7 @@ ListView {
     }
 
     function chevronUrl(expanded) {
-        return "image://themeicon/" + (expanded ? "chevron-down" : "chevron-right") + "?color="
-                + encodeURIComponent(String(colors.muted)) + "&rev=" + theme.revision;
+        return theme.iconUrl((expanded ? "chevron-down" : "chevron-right"), colors.muted);
     }
 
     model: library.treeRows
@@ -70,16 +71,6 @@ ListView {
         const target = Math.max(24, height - (contentHeight - item.height));
         if (item.height !== target) {
             item.height = target;
-        }
-    }
-
-    add: Transition {
-        enabled: library.populating
-        NumberAnimation {
-            property: "opacity"
-            from: 0
-            to: 1
-            duration: 220
         }
     }
 
@@ -152,6 +143,8 @@ ListView {
 
         width: view.width
         height: game ? view.gameRowHeight : view.sectionRowHeight
+        opacity: view.startupReveal.opacityAt(index)
+        enabled: opacity > 0
 
         MouseArea {
             id: rowMouse
@@ -208,6 +201,7 @@ ListView {
         }
 
         SettingsToolTip {
+            animated: true
             host: view.tooltipHost
             anchorItem: row
             active: rowMouse.containsMouse && row.toolTip.length > 0 && !pathMouse.containsMouse
@@ -224,11 +218,15 @@ ListView {
             radius: view.cardRadius
             color: row.current ? (view.activeFocus ? colors.selected : colors.selectedUnfocused)
                                : (rowMouse.containsMouse ? colors.hover : colors.card)
+            Behavior on color {
+                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+            }
 
             GameArt {
                 id: art
-                width: Math.min(parent.height, parent.width)
-                height: parent.height
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(view.iconSize, parent.width)
+                height: width
                 style: GameArt.TreeIcon
                 radius: view.cardRadius
                 icon: row.icon

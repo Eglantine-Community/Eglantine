@@ -21,7 +21,7 @@ Rectangle {
             objectName: "sequenceField"
             Layout.fillWidth: true
             Layout.preferredHeight: 30
-            radius: 8
+            radius: theme.controlRadius
             color: theme.base
             border.width: activeFocus ? 2 : 1
             border.color: activeFocus ? theme.highlight : theme.border

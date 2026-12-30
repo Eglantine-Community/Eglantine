@@ -122,6 +122,10 @@ add_executable(yuzu
     qml/PerformanceVendorPage.qml
     qml/InputBindingButton.qml
     qml/SettingRow.qml
+    qml/FieldBackground.qml
+    qml/ControlToolTip.qml
+    qml/FormLabel.qml
+    qml/FittedCheckBox.qml
     qml/SettingsButton.qml
     qml/SettingsCard.qml
     qml/SettingsCheckBox.qml

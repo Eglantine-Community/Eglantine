@@ -71,7 +71,7 @@ FocusScope {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: carousel.revision >= 0 && library.appearance >= 0 ? root.rowPlayTime() : ""
-                    color: Qt.rgba(theme.windowText.r, theme.windowText.g, theme.windowText.b, 170 / 255)
+                    color: theme.withAlpha(theme.windowText, 170 / 255)
                     font.pixelSize: theme.fontSize
                 }
 

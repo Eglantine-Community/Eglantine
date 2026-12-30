@@ -34,7 +34,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 8
+            radius: theme.controlRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -63,7 +63,7 @@ Rectangle {
                     objectName: "iconChoice" + index
                     width: grid.cellWidth - 8
                     height: grid.cellHeight - 8
-                    radius: 6
+                    radius: theme.compactRadius
                     color: index === grid.currentIndex ? theme.highlight
                                                        : (cellMouse.containsMouse
                                                           ? theme.alternateBase : "transparent")

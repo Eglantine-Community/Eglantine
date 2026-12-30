@@ -286,7 +286,7 @@ SettingsPage {
 
             width: parent.width
             height: overlayList.height + 8
-            radius: 6
+            radius: theme.compactRadius
             color: theme.base
             border.width: 1
             border.color: theme.border
@@ -325,7 +325,7 @@ SettingsPage {
 
                     width: overlayList.width
                     height: overlayList.rowHeight
-                    radius: 4
+                    radius: theme.smallRadius
                     scale: rowMouse.dragging ? 1.015 : 1.0
                     opacity: rowMouse.dragging ? 0.96 : 1.0
                     z: rowMouse.dragging ? 2 : 0
@@ -626,7 +626,7 @@ SettingsPage {
                         color: theme.window
                         border.width: 1
                         border.color: theme.border
-                        radius: 8
+                        radius: theme.controlRadius
                     }
 
                     contentItem: ListView {

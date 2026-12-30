@@ -57,6 +57,10 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="PerformanceVendorPage.qml">qml/PerformanceVendorPage.qml</file>
         <file alias="InputBindingButton.qml">qml/InputBindingButton.qml</file>
         <file alias="SettingRow.qml">qml/SettingRow.qml</file>
+        <file alias="FieldBackground.qml">qml/FieldBackground.qml</file>
+        <file alias="ControlToolTip.qml">qml/ControlToolTip.qml</file>
+        <file alias="FormLabel.qml">qml/FormLabel.qml</file>
+        <file alias="FittedCheckBox.qml">qml/FittedCheckBox.qml</file>
         <file alias="SettingsButton.qml">qml/SettingsButton.qml</file>
         <file alias="SettingsCard.qml">qml/SettingsCard.qml</file>
         <file alias="SettingsCheckBox.qml">qml/SettingsCheckBox.qml</file>

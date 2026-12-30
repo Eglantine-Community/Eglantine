@@ -176,7 +176,7 @@ Item {
             verticalAlignment: TextInput.AlignVCenter
             background: Rectangle {
                 color: theme.base
-                radius: 8
+                radius: theme.controlRadius
                 border.width: 1
                 border.color: theme.border
             }
@@ -218,7 +218,7 @@ Item {
                 wrapMode: TextEdit.Wrap
                 background: Rectangle {
                     color: theme.base
-                    radius: 8
+                    radius: theme.controlRadius
                     border.width: 1
                     border.color: theme.border
                 }
@@ -270,7 +270,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: Math.max(2, 3 * root.unit)
-                    radius: 6
+                    radius: theme.compactRadius
                     opacity: keyItem.keyEnabled ? 1 : 0.4
                     color: keyMouse.pressed ? theme.mid
                                             : (keyItem.info.role === "ok" ? theme.highlight

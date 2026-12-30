@@ -29,16 +29,11 @@ Rectangle {
     onImplicitHeightChanged: frame.setProfileSwitcherSize(implicitWidth, implicitHeight)
     Component.onCompleted: frame.setProfileSwitcherSize(implicitWidth, implicitHeight)
 
-    function iconUrl(name, color) {
-        return "image://themeicon/" + name + "?color=" + encodeURIComponent(String(color))
-               + "&rev=" + theme.revision;
-    }
-
     function avatarSource(profile) {
         if (profile && profile.avatar && profile.avatar.length > 0) {
             return profile.avatar;
         }
-        return iconUrl("no_avatar", theme.disabledText);
+        return theme.iconUrl("no_avatar", theme.disabledText);
     }
 
     ColumnLayout {
@@ -78,7 +73,7 @@ Rectangle {
                     anchors.centerIn: parent
                     width: 14
                     height: 14
-                    source: root.iconUrl("close", theme.text)
+                    source: theme.iconUrl("close", theme.text)
                     sourceSize.width: 14
                     sourceSize.height: 14
                     fillMode: Image.PreserveAspectFit
@@ -120,7 +115,7 @@ Rectangle {
 
                 width: profileList.width
                 height: root.profileRowHeight
-                radius: 10
+                radius: theme.panelRadius
                 color: selected ? theme.midlight
                                 : (rowMouse.containsMouse ? theme.mid : "transparent")
                 border.width: selected ? 1 : 0
@@ -183,7 +178,7 @@ Rectangle {
                             anchors.centerIn: parent
                             width: 12
                             height: 12
-                            source: root.iconUrl("checked", theme.highlightedText)
+                            source: theme.iconUrl("checked", theme.highlightedText)
                             sourceSize.width: 12
                             sourceSize.height: 12
                             fillMode: Image.PreserveAspectFit
@@ -245,7 +240,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 16
                         height: 16
-                        source: root.iconUrl("circle-plus", theme.text)
+                        source: theme.iconUrl("circle-plus", theme.text)
                         sourceSize.width: 16
                         sourceSize.height: 16
                         fillMode: Image.PreserveAspectFit
@@ -277,7 +272,7 @@ Rectangle {
                 objectName: "profileSwitcherManageButton"
                 Layout.preferredHeight: 36
                 Layout.preferredWidth: manageRow.implicitWidth + 8
-                radius: 8
+                radius: theme.controlRadius
                 color: manageMouse.containsMouse ? theme.mid : "transparent"
                 Accessible.role: Accessible.Button
                 Accessible.name: qsTr("Manage profiles")
@@ -298,7 +293,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 14
                         height: 14
-                        source: root.iconUrl("chevron-right", theme.highlight)
+                        source: theme.iconUrl("chevron-right", theme.highlight)
                         sourceSize.width: 14
                         sourceSize.height: 14
                         fillMode: Image.PreserveAspectFit

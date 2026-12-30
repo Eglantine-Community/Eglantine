@@ -10,7 +10,6 @@ Item {
     default property alias content: contentColumn.data
     property alias spacing: contentColumn.spacing
     property int margin: 14
-    property int maxContentWidth: 920
     property var registeredRows: []
     property var registeredAnchors: []
 
@@ -109,9 +108,7 @@ Item {
             readonly property real availableWidth: Math.max(0, flick.width - root.margin * 2)
             x: (flick.width - width) / 2
             y: root.margin
-            width: root.maxContentWidth > 0
-                   ? Math.min(availableWidth, root.maxContentWidth)
-                   : availableWidth
+            width: Math.max(0, flick.width - root.margin * 2)
             spacing: 10
         }
 

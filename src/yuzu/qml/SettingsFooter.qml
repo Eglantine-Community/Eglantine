@@ -13,7 +13,7 @@ Rectangle {
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        spacing: 8
+        spacing: theme.spacing
 
         Text {
             objectName: "settingsFooterNote"

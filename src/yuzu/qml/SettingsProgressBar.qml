@@ -15,7 +15,7 @@ C.ProgressBar {
     implicitHeight: 22
 
     background: Rectangle {
-        radius: 6
+        radius: theme.compactRadius
         color: theme.base
         border.width: 1
         border.color: theme.border
@@ -28,7 +28,7 @@ C.ProgressBar {
             visible: !root.indeterminate
             width: Math.max(0, Math.min(parent.width, parent.width * root.visualPosition))
             height: parent.height
-            radius: 6
+            radius: theme.compactRadius
             color: theme.highlight
         }
 
@@ -37,7 +37,7 @@ C.ProgressBar {
             visible: root.indeterminate
             width: parent.width * 0.25
             height: parent.height
-            radius: 6
+            radius: theme.compactRadius
             color: theme.highlight
 
             NumberAnimation on x {

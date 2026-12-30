@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QQuickWidget>
 #include <QSet>
+#include <QTimer>
 #include <QVariantList>
 
 class QAction;
@@ -79,6 +80,7 @@ signals:
     void closed();
 
 protected:
+    void enterEvent(QEnterEvent* event) override;
     void hideEvent(QHideEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -89,6 +91,8 @@ private:
     void FitToContent();
     void Place(const QPoint& global_pos, const QRect& avoid);
     void CloseChild();
+    void CancelPendingChild();
+    void ApplyPendingChild();
     [[nodiscard]] QmlMenuPopup* Root();
     [[nodiscard]] QAction* ActionAt(int index) const;
 
@@ -100,6 +104,10 @@ private:
     SettingsTheme* theme_;
     QPointer<QAction> pending_;
     QList<QPointer<QMenu>> pending_chain_;
+    QTimer child_timer_;
+    qreal pending_child_y_{};
+    qreal pending_child_height_{};
+    int pending_child_index_{-1};
     int current_index_{-1};
     int child_index_{-1};
     bool closing_{};

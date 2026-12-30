@@ -45,6 +45,7 @@ struct Sw2DeviceInfo {
     float worst_gap_ms{0.0f};
     std::uint32_t stalls_per_min{0};
     bool on_surface{false};
+    bool c_pressed{false};
     std::string name;
 };
 
@@ -140,6 +141,7 @@ private:
         std::uint8_t battery_percent{100};
         std::uint8_t charging{0};
         bool on_surface{false};
+        bool c_pressed{false};
         float ci_ms{15.0f};
         float polling_hz{0.0f};
         float avg_gap_ms{0.0f};

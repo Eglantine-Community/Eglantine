@@ -9,8 +9,11 @@ GridView {
     id: view
 
     property Item tooltipHost: null
+    required property QtObject startupReveal
+    required property bool reflowing
     readonly property int cardMargin: 8
-    readonly property int iconSize: library.iconSize
+    readonly property int iconSize: Math.max(1, Math.min(width - 16 - 4 * cardMargin,
+                                                       Math.round(height * library.iconPercent / 100)))
     readonly property int artworkWidth: library.cartridge ? Math.round(iconSize * 232 / 324) : iconSize
     readonly property int widthMargin: library.showNames ? 100 : 40
     readonly property int minimumCell: artworkWidth + (library.cartridge
@@ -25,7 +28,6 @@ GridView {
                                               Math.max(120, artworkWidth + 4 * cardMargin))
 
     model: library.flatRows
-    clip: true
     focus: true
     activeFocusOnTab: true
     leftMargin: 8
@@ -57,14 +59,6 @@ GridView {
         }
     }
 
-    add: Transition {
-        NumberAnimation {
-            property: "opacity"
-            from: 0
-            to: 1
-            duration: 220
-        }
-    }
     displaced: Transition {
         NumberAnimation {
             properties: "x,y"
@@ -113,6 +107,23 @@ GridView {
         objectName: "GameCard"
         width: view.cellWidth
         height: view.cellHeight
+        opacity: view.startupReveal.opacityAt(index)
+        enabled: opacity > 0
+
+        property real centerX: x + width / 2
+        property real rowY: y
+        Behavior on centerX {
+            enabled: view.reflowing
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+        Behavior on rowY {
+            enabled: view.reflowing
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+        transform: Translate {
+            x: cell.centerX - cell.x - cell.width / 2
+            y: cell.rowY - cell.y
+        }
 
         MouseArea {
             id: cellMouse
@@ -151,6 +162,7 @@ GridView {
         }
 
         SettingsToolTip {
+            animated: true
             host: view.tooltipHost
             anchorItem: card
             active: cellMouse.overCard && cell.toolTip.length > 0
@@ -164,9 +176,12 @@ GridView {
             width: view.cardWidth - view.cardMargin
             height: cell.height - view.cardMargin - 1
             radius: 18
-            color: cell.current ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 110 / 255)
-                 : cellMouse.overCard ? Qt.rgba(theme.highlight.r, theme.highlight.g, theme.highlight.b, 45 / 255)
+            color: cell.current ? theme.withAlpha(theme.highlight, 110 / 255)
+                 : cellMouse.overCard ? theme.withAlpha(theme.highlight, 45 / 255)
                  : "transparent"
+            Behavior on color {
+                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+            }
 
             GameArt {
                 id: art

@@ -6,14 +6,16 @@
 #include <algorithm>
 #include <utility>
 
-#include <QPalette>
+#include <QQuickItem>
+#include <QQuickWidget>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QTimer>
 #include <QWidget>
 
 #include "yuzu/configuration/qml_tab.h"
 #include "yuzu/configuration/setting_row.h"
-#include "yuzu/configuration/settings_theme.h"
+#include "yuzu/configuration/settings_frame.h"
 
 namespace {
 
@@ -43,20 +45,14 @@ void SettingsSearch::SetPages(std::vector<Page> pages) {
     RebuildResults();
 }
 
-void SettingsSearch::SetActivateHandler(
-    std::function<void(int, int, QObject*, const QString&)> handler) {
-    activate_handler_ = std::move(handler);
-}
-
-void SettingsSearch::SetPalette(const QPalette& palette) {
-    input_color_ = palette.color(QPalette::Base);
-    text_color_ = palette.color(QPalette::Text);
-    placeholder_color_ = palette.color(QPalette::PlaceholderText);
-    border_color_ = SettingsTheme::Border(palette);
-    accent_color_ = palette.color(QPalette::Highlight);
-    panel_color_ = palette.color(QPalette::Window);
-    result_hover_color_ = palette.color(QPalette::AlternateBase);
-    emit colorsChanged();
+void SettingsSearch::Attach(ConfigurationShared::SettingsFrame* frame) {
+    frame_ = frame;
+    connect(this, &SettingsSearch::resultsVisibleChanged, frame,
+            &ConfigurationShared::SettingsFrame::UpdateSearchPopup);
+    connect(this, &SettingsSearch::resultsChanged, frame,
+            &ConfigurationShared::SettingsFrame::UpdateSearchPopup);
+    connect(frame, &ConfigurationShared::SettingsFrame::currentChanged, this,
+            &SettingsSearch::dismiss);
 }
 
 void SettingsSearch::BuildIndex() {
@@ -215,7 +211,30 @@ void SettingsSearch::activate(int index) {
     }
     const Entry entry = results_[index];
     SetResultsVisible(false);
-    if (activate_handler_) {
-        activate_handler_(entry.category, entry.tab, entry.target.data(), entry.anchor);
+    if (!frame_) {
+        return;
     }
+    frame_->Select(entry.category, entry.tab);
+    QTimer::singleShot(0, frame_, [target = entry.target, anchor = entry.anchor] {
+        auto* row = qobject_cast<ConfigurationShared::SettingRow*>(target.data());
+        QQuickWidget* view = nullptr;
+        if (row != nullptr) {
+            row->highlight();
+            for (QObject* parent = row->parent(); parent && !view; parent = parent->parent()) {
+                view = qobject_cast<QQuickWidget*>(parent);
+            }
+        } else if (auto* tab = qobject_cast<ConfigurationShared::QmlTab*>(target.data())) {
+            view = tab->QuickView();
+        }
+        if (!view || !view->rootObject()) {
+            return;
+        }
+        view->setFocus(Qt::OtherFocusReason);
+        if (row != nullptr) {
+            QMetaObject::invokeMethod(view->rootObject(), "revealSetting",
+                                      Q_ARG(QVariant, QVariant::fromValue(target.data())));
+        } else if (!anchor.isEmpty()) {
+            QMetaObject::invokeMethod(view->rootObject(), "revealAnchor", Q_ARG(QVariant, anchor));
+        }
+    });
 }

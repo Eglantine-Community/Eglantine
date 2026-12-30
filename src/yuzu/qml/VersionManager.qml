@@ -40,10 +40,6 @@ Rectangle {
         }
     }
 
-    function faded(color, alpha) {
-        return Qt.rgba(color.r, color.g, color.b, alpha);
-    }
-
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 20
@@ -81,7 +77,7 @@ Rectangle {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    radius: 8
+                    radius: theme.controlRadius
                     color: theme.base
                     border.width: branchList.activeFocus ? 2 : 1
                     border.color: branchList.activeFocus ? theme.highlight : theme.border
@@ -181,7 +177,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: 8
+                radius: theme.controlRadius
                 color: theme.base
                 border.width: commitList.activeFocus ? 2 : 1
                 border.color: commitList.activeFocus ? theme.highlight : theme.border
@@ -217,7 +213,7 @@ Rectangle {
                         height: commitColumn.implicitHeight + 12
                         radius: 5
                         color: selected ? theme.highlight
-                               : (modelData.current ? root.faded(theme.highlight, 45 / 255)
+                               : (modelData.current ? theme.withAlpha(theme.highlight, 45 / 255)
                                                     : (commitMouse.containsMouse ? theme.alternateBase
                                                                                  : "transparent"))
 
@@ -244,15 +240,15 @@ Rectangle {
                                 Badge {
                                     visible: commitRow.modelData.latest
                                     label: qsTr("Latest")
-                                    fill: "#2e7d32"
+                                    fill: theme.success
                                     textColor: "white"
                                 }
 
                                 Badge {
                                     visible: commitRow.modelData.newest
                                     label: qsTr("Newest fetched")
-                                    outline: commitRow.selected ? commitRow.textColor : "#2e7d32"
-                                    textColor: commitRow.selected ? commitRow.textColor : "#2e7d32"
+                                    outline: commitRow.selected ? commitRow.textColor : theme.success
+                                    textColor: commitRow.selected ? commitRow.textColor : theme.success
                                 }
 
                                 Badge {
@@ -266,20 +262,20 @@ Rectangle {
                                 Badge {
                                     visible: commitRow.modelData.built
                                     label: qsTr("Built")
-                                    outline: root.faded(commitRow.textColor, 0.5)
+                                    outline: theme.withAlpha(commitRow.textColor, 0.5)
                                     textColor: commitRow.textColor
                                 }
 
                                 Badge {
                                     visible: commitRow.modelData.running
                                     label: qsTr("Running")
-                                    outline: root.faded(commitRow.textColor, 0.5)
+                                    outline: theme.withAlpha(commitRow.textColor, 0.5)
                                     textColor: commitRow.textColor
                                 }
 
                                 Text {
                                     text: commitRow.modelData.meta
-                                    color: root.faded(commitRow.textColor,
+                                    color: theme.withAlpha(commitRow.textColor,
                                                       commitRow.selected ? 0.8 : 0.6)
                                     font.pixelSize: theme.fontSize
                                 }
@@ -289,7 +285,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 visible: commitRow.modelData.details.length > 0
                                 text: commitRow.modelData.details
-                                color: root.faded(commitRow.textColor,
+                                color: theme.withAlpha(commitRow.textColor,
                                                   commitRow.selected ? 0.8 : 0.6)
                                 font.pixelSize: theme.fontSize
                                 elide: Text.ElideRight

@@ -26,8 +26,6 @@ class HomeCustomizeModel : public QObject {
     Q_PROPERTY(bool bannerBackground READ BannerBackground NOTIFY changed)
     Q_PROPERTY(int cartridgeKind READ CartridgeKind NOTIFY changed)
     Q_PROPERTY(bool borders READ Borders NOTIFY changed)
-    Q_PROPERTY(int iconStep READ IconStep NOTIFY changed)
-    Q_PROPERTY(int iconStepMax READ IconStepMax NOTIFY changed)
     Q_PROPERTY(QVariantList recents READ Recents NOTIFY changed)
     Q_PROPERTY(bool showRecents READ ShowRecents NOTIFY changed)
 
@@ -48,12 +46,9 @@ public:
     [[nodiscard]] bool BannerBackground() const;
     [[nodiscard]] int CartridgeKind() const;
     [[nodiscard]] bool Borders() const;
-    [[nodiscard]] int IconStep() const;
-    [[nodiscard]] int IconStepMax() const;
     [[nodiscard]] QVariantList Recents() const;
     [[nodiscard]] bool ShowRecents() const;
 
-    Q_INVOKABLE QString iconSizeText(int step) const;
     Q_INVOKABLE bool canDrop(const QVariant& urls) const;
     Q_INVOKABLE void drop(const QVariant& urls);
     Q_INVOKABLE void browse();
@@ -67,7 +62,6 @@ public:
     Q_INVOKABLE void setCartridgeKind(int kind);
     Q_INVOKABLE void setSideCount(int count);
     Q_INVOKABLE void setBannerBackground(bool show);
-    Q_INVOKABLE void setIconStep(int step);
     Q_INVOKABLE void resetOptions();
     Q_INVOKABLE void close();
 
@@ -81,7 +75,6 @@ signals:
     void BackgroundColorResetRequested(int index);
     void ResetOptionsRequested();
     void GameListModeRequested(Settings::GameListMode mode);
-    void GameIconSizeRequested(u32 size);
     void GameIconBordersRequested(bool show);
     void CartridgeKindRequested(u8 kind);
     void CarouselSideCountRequested(u8 count);

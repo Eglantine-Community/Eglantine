@@ -52,7 +52,7 @@ Rectangle {
     color: theme.window
     border.width: borderWidth
     border.color: theme.mid
-    radius: 10
+    radius: theme.panelRadius
     focus: true
 
     Accessible.role: Accessible.PopupMenu
@@ -175,7 +175,7 @@ Rectangle {
                                  && entryItem.modelData.icon.length > 0
                         source: visible ? entryItem.modelData.icon : ""
                         sourceSize: Qt.size(16, 16)
-                        opacity: entryItem.modelData.enabled ? 1 : 0.5
+                        opacity: entryItem.modelData.enabled ? 1 : theme.disabledOpacity
                     }
 
                     Rectangle {

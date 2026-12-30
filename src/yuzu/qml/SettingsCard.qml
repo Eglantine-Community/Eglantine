@@ -58,7 +58,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: 8
+        radius: theme.controlRadius
         color: theme.alternateBase
         border.width: root.highlighted ? 2 : 1
         border.color: root.highlighted ? theme.highlight : theme.border
@@ -96,6 +96,6 @@ Item {
            ? subtitleText.y + subtitleText.height + 8
            : (titleText.visible ? titleText.y + titleText.height + 8 : 12)
         width: root.width - 28
-        spacing: 4
+        spacing: theme.smallSpacing
     }
 }

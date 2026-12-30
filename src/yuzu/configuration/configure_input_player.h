@@ -198,6 +198,7 @@ public:
     }
     [[nodiscard]] int modelIndex() const;
     [[nodiscard]] QVariantMap liveState() const;
+    Q_INVOKABLE bool cButtonPressed() const;
     [[nodiscard]] QString connectionMeta() const;
     [[nodiscard]] bool vibrationEnabled() const {
         return vibration_enabled_;

@@ -68,7 +68,7 @@ Rectangle {
         Keys.onRightPressed: root.move(true)
 
         background: Rectangle {
-            radius: 10
+            radius: theme.panelRadius
             color: button.down ? theme.mid
                                : (button.hovered ? theme.midlight : theme.button)
             border.width: button.activeFocus ? 2 : 1
@@ -139,7 +139,7 @@ Rectangle {
                     anchors.fill: parent
                     anchors.margins: 14
                     visible: dialog.richText
-                    radius: 10
+                    radius: theme.panelRadius
                     color: theme.base
 
                     Flickable {

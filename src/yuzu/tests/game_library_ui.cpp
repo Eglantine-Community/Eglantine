@@ -9,6 +9,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QSignalSpy>
 #include <QStandardItemModel>
 #include <QTemporaryDir>
 #include <QTest>
@@ -165,9 +166,29 @@ void GameLibraryUiTest::flatRowsFilter() {
     QCOMPARE(rows.count(), 0);
 }
 
+void GameLibraryUiTest::publishSortedScanOnce() {
+    QStandardItemModel model;
+    GameRowsModel rows{&model, false};
+    QSignalSpy inserts{&rows, &QAbstractItemModel::rowsInserted};
+    rows.SetPopulating(true);
+    model.appendRow(MakeGame(QStringLiteral("/g/zelda.nsp"), QStringLiteral("Zelda"), 1));
+    QCoreApplication::processEvents();
+    QCOMPARE(rows.count(), 0);
+    model.appendRow(MakeGame(QStringLiteral("/g/metroid.nsp"), QStringLiteral("Metroid"), 2));
+    rows.SetFilter(QStringLiteral("e"));
+    model.sort(0);
+    QCoreApplication::processEvents();
+    QCOMPARE(rows.count(), 0);
+    rows.SetPopulating(false);
+    QCOMPARE(inserts.count(), 1);
+    QCOMPARE(Titles(rows), QStringList({QStringLiteral("Metroid"), QStringLiteral("Zelda")}));
+    rows.SetFilter(QStringLiteral("metr"));
+    QCOMPARE(rows.count(), 1);
+}
+
 void GameLibraryUiTest::placeholderLoadsAndRequestsDirectory() {
-    QQuickWidget view;
     SettingsTheme theme;
+    QQuickWidget view;
     theme.Update(view.palette());
     view.setResizeMode(QQuickWidget::SizeRootObjectToView);
     view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&view});

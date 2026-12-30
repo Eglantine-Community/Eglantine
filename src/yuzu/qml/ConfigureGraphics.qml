@@ -73,12 +73,12 @@ SettingsPage {
                 onClicked: page.chooseBackgroundColor()
 
                 background: Rectangle {
-                    radius: 8
+                    radius: theme.controlRadius
                     color: page.backgroundColor
                     border.width: bgButton.visualFocus ? 2 : 1
                     border.color: bgButton.hovered || bgButton.visualFocus
                                   ? theme.highlight : theme.border
-                    opacity: bgButton.enabled ? 1 : 0.5
+                    opacity: bgButton.enabled ? 1 : theme.disabledOpacity
                 }
             }
 
@@ -96,7 +96,7 @@ SettingsPage {
                 onClicked: page.restoreBackgroundColor()
 
                 background: Rectangle {
-                    radius: 6
+                    radius: theme.compactRadius
                     color: bgRestoreButton.down ? theme.mid
                          : (bgRestoreButton.hovered ? theme.midlight : theme.button)
                     border.width: 1
