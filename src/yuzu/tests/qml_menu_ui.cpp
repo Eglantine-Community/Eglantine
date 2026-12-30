@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <span>
 
@@ -411,6 +412,47 @@ void QmlMenuUiTest::settingsPagesCompileAndIconsResolve() {
         QVERIFY2(component.status() == QQmlComponent::Ready,
                  qPrintable(QString::fromLatin1(path) + QStringLiteral(": ") +
                             component.errorString()));
+    }
+}
+
+void QmlMenuUiTest::joyConShouldersLightAcrossViews() {
+    QQuickWidget preview;
+    SettingsTheme theme;
+    QPalette palette;
+    palette.setColor(QPalette::Highlight, Qt::green);
+    theme.Update(palette);
+    preview.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    preview.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    preview.resize(500, 336);
+    preview.setSource(QUrl{QStringLiteral("qrc:/qml/ControllerCanvas.qml")});
+    QCOMPARE(preview.status(), QQuickWidget::Ready);
+    auto* canvas = preview.rootObject();
+    canvas->setProperty("interactive", false);
+    canvas->setProperty("showBadges", false);
+    preview.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&preview, 1000));
+
+    const auto lit_views = [&preview] {
+        const QImage image = preview.grabFramebuffer();
+        std::array<bool, 3> lit{};
+        for (int y = 0; y < image.height() / 2; ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (image.pixelColor(x, y) == QColor(Qt::green)) {
+                    lit[3 * x / image.width()] = true;
+                }
+            }
+        }
+        return std::count(lit.begin(), lit.end(), true);
+    };
+    for (const auto* variant : {"Left Joycon", "Right Joycon", "Joy-Con 2 (L)", "Joy-Con 2 (R)"}) {
+        const QString name = QString::fromLatin1(variant);
+        canvas->setProperty("variant", name);
+        const bool left = name.contains(QStringLiteral("Left")) || name.endsWith(QStringLiteral("(L)"));
+        const QString button = left ? QStringLiteral("lb") : QStringLiteral("rb");
+        canvas->setProperty("pressedButtons", QVariantMap{{button, true}});
+        QTRY_COMPARE_WITH_TIMEOUT(lit_views(), 3, 1000);
+        canvas->setProperty("pressedButtons", QVariantMap{});
+        QTRY_COMPARE_WITH_TIMEOUT(lit_views(), 0, 1000);
     }
 }
 

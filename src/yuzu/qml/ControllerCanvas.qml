@@ -626,16 +626,19 @@ Item {
                 fontSize: a["font-size"] !== undefined ? a["font-size"] : inherited.fontSize,
                 fontWeight: a["font-weight"] !== undefined ? a["font-weight"] : inherited.fontWeight
             };
-            const ownButton = a["data-button"] ? a["data-button"] : buttonId;
+            const alternate = a["data-alternate"];
+            const ownButton = a["data-button"] || buttonId;
             const className = String(a.class ?? inherited.className ?? "");
             const stickWhich = a["data-stick"] || inherited.stickWhich || "";
             const disabled = a["pointer-events"] === "none" && (!a.fill || a.fill === "none") &&
                              (!a.stroke || a.stroke === "none");
-            const pressed = isPressed(ownButton);
-            const detected = !!(ownButton && detectedButtons && detectedButtons[ownButton]);
-            const hovered = ownButton && (ownButton === hoveredId || ownButton === localHover);
-            const selected = ownButton && (ownButton === selectedId || ownButton === listeningId);
-            const listening = ownButton && ownButton === listeningId;
+            const pressed = isPressed(ownButton) || isPressed(alternate);
+            const detected = ownButton && detectedButtons &&
+                             (detectedButtons[ownButton] || (alternate && detectedButtons[alternate]));
+            const hovered = ownButton && (ownButton === hoveredId || ownButton === localHover ||
+                            alternate === hoveredId || alternate === localHover);
+            const listening = ownButton && (ownButton === listeningId || alternate === listeningId);
+            const selected = listening || (ownButton && (ownButton === selectedId || alternate === selectedId));
             const isStickThumb = className.split(/\s+/).includes("ctrl-stick-thumb");
             const accentAllowed = !stickWhich || isStickThumb;
             const accentPressed = pressed && accentAllowed;
@@ -655,6 +658,12 @@ Item {
             }
             if (style.opacity !== inherited.opacity && a.opacity !== undefined) {
                 ctx.globalAlpha *= Math.max(0, Math.min(1, Number(a.opacity)));
+            }
+            const projection = a["data-projection"];
+            if (projection) {
+                const off = liveOffsetFor(ownButton === "l3" ? "left" : "right");
+                if (projection === "y") ctx.translate(0, off.y * 9);
+                else ctx.translate(off.x * (projection === "-x" ? -9 : 9), 0);
             }
             if (isStickThumb && stickWhich) {
                 const off = liveOffsetFor(stickWhich);

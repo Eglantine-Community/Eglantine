@@ -710,6 +710,26 @@ QVariantMap ConfigureInputPlayer::liveState() const {
     return preview_->GetLiveState();
 }
 
+bool ConfigureInputPlayer::cButtonPressed() const {
+#ifdef ENABLE_SW2_NATIVE_CONTROLLERS
+    if (device_index_ < 0 || std::cmp_greater_equal(device_index_, input_devices.size())) {
+        return false;
+    }
+    const auto& device = input_devices[device_index_];
+    if (device.Get("engine", "") == "switch2_native") {
+        const int port = device.Get("port", 0);
+        const int pad = device.Get("pad", 0);
+        for (const auto& info : InputCommon::GetSwitch2DeviceInfos()) {
+            if (info.c_pressed && std::cmp_equal(info.port, port) &&
+                (pad == 0 || pad == 6 || std::cmp_equal(info.kind, pad))) {
+                return true;
+            }
+        }
+    }
+#endif
+    return false;
+}
+
 QString ConfigureInputPlayer::connectionMeta() const {
     if (device_index_ < 0 || static_cast<std::size_t>(device_index_) >= input_devices.size()) {
         return tr("No device");

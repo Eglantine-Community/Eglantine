@@ -10,6 +10,8 @@ Rectangle {
 
     ControllerCatalog {
         id: catalog
+        cButtonPlayer: root.open && root.selectedModel.family === "switch2"
+                       && root.selectedModel.actions.includes("c") ? root.player : null
     }
 
     property bool open: false
@@ -69,7 +71,7 @@ Rectangle {
         }
         return qsTr("Fine-tune Range, Deadzone and keybinds on the Controls page afterwards.");
     }
-    readonly property var livePressed: livePressedMap()
+    readonly property var livePressed: catalog.liveButtons(selectedModelId, player?.liveState)
     visible: open || opacity > 0
     opacity: open ? 1 : 0
     scale: open ? 1 : 0.985
@@ -396,34 +398,6 @@ Rectangle {
     function deviceMeta(device) {
         if (!device) return "";
         return device.text ?? "";
-    }
-
-    function livePressedMap() {
-        if (!player || !player.liveState || player.liveState.buttons === undefined) return {};
-        const buttons = player.liveState.buttons;
-        const triggers = player.liveState.triggers ?? [];
-        const map = {
-            0: "a", 1: "b", 2: "x", 3: "y", 4: "l3", 5: "r3",
-            6: "lb", 7: "rb", 8: "lt", 9: "rt", 10: "plus", 11: "minus",
-            12: "dpad-left", 13: "dpad-up", 14: "dpad-right", 15: "dpad-down",
-            16: "sl", 17: "sr", 18: "guide", 19: "capture", 20: "sl", 21: "sr"
-        };
-        const result = {};
-        for (let i = 0; i < buttons.length; ++i) {
-            if (!buttons[i]) continue;
-            const id = map[i];
-            if (!id) continue;
-            if ((id === "sl" || id === "sr") && i >= 16 && i <= 21) {
-                const isRightModel = selectedModelId === "jc_right" || selectedModelId === "jc2r";
-                if (isRightModel && i < 20) continue;
-                if (!isRightModel && i >= 20) continue;
-            }
-            if (catalog.models[selectedModelId] && !(catalog.models[selectedModelId].actions ?? []).includes(id)) continue;
-            result[id] = true;
-        }
-        if (triggers[0] && (catalog.models[selectedModelId]?.actions ?? []).includes("lt")) result["lt"] = true;
-        if (triggers[1] && (catalog.models[selectedModelId]?.actions ?? []).includes("rt")) result["rt"] = true;
-        return result;
     }
 
     function mergedPressed() {

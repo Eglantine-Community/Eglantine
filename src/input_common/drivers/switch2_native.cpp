@@ -836,6 +836,7 @@ void Switch2Native::PollThread(std::stop_token st) {
                 }
 
                 id = MakeIdentifier(b.port, b.pad_type);
+                b.c_pressed = (snap.buttons & SW2_BTN_C) != 0;
                 if (snap.seq != b.last_seq) {
                     b.last_seq = snap.seq;
                     should_emit = true;
@@ -1605,6 +1606,7 @@ std::vector<Sw2DeviceInfo> Switch2Native::GetDeviceInfos() const {
             .worst_gap_ms = b.worst_gap_ms,
             .stalls_per_min = b.stalls_per_min,
             .on_surface = b.on_surface,
+            .c_pressed = b.c_pressed,
             .name = b.name,
         });
     }

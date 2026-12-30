@@ -10,6 +10,8 @@ Item {
 
     ControllerCatalog {
         id: catalog
+        cButtonPlayer: root.visible && !wizardPanel.open && root.currentModel.actions.includes("c")
+                       && root.currentModel.family === "switch2" ? root.currentPlayer : null
     }
 
     Rectangle {
@@ -52,7 +54,7 @@ Item {
     readonly property var currentModel: catalog.models[currentModelId] ?? catalog.models.pro
     readonly property var modelIndex: currentPlayer ? currentPlayer.modelIndex : -1
     readonly property var liveState: currentPlayer ? currentPlayer.liveState : ({})
-    readonly property var livePressed: computeLivePressed()
+    readonly property var livePressed: catalog.liveButtons(currentModelId, liveState)
     readonly property string hoveredControl: previewHovered.length > 0 ? previewHovered
                                          : (rowHovered.length > 0 ? rowHovered : selectedControl)
     readonly property var colorValues: currentColors()
@@ -135,49 +137,8 @@ Item {
         return [{ index: 0, label: qsTr("Body") }, { index: 1, label: qsTr("Buttons") }];
     }
 
-    function nativeToAction(index) {
-        const map = {
-            0: "a", 1: "b", 2: "x", 3: "y", 4: "l3", 5: "r3",
-            6: "lb", 7: "rb", 8: "lt", 9: "rt", 10: "plus", 11: "minus",
-            12: "dpad-left", 13: "dpad-up", 14: "dpad-right", 15: "dpad-down",
-            16: "sl", 17: "sr", 18: "guide", 19: "capture", 20: "sl", 21: "sr"
-        };
-        return map[index] ?? "";
-    }
-
-    function computeLivePressed() {
-        if (!currentPlayer || !liveState || liveState.buttons === undefined) return {};
-        const buttons = liveState.buttons;
-        const triggers = liveState.triggers ?? [];
-        const actions = currentModel.actions ?? [];
-        const result = {};
-        for (let i = 0; i < buttons.length; ++i) {
-            if (!buttons[i]) continue;
-            let id = nativeToAction(i);
-            if (!id) continue;
-            if (id === "sl" || id === "sr") {
-                const isRight = currentModelId === "jc_right" || currentModelId === "jc2r";
-                if (isRight && i < 20) continue;
-                if (!isRight && i >= 20) continue;
-            }
-            if (!actions.includes(id)) continue;
-            result[id] = true;
-        }
-        if (triggers[0] && actions.includes("lt")) result["lt"] = true;
-        if (triggers[1] && actions.includes("rt")) result["rt"] = true;
-        return result;
-    }
-
     function nativeButtonForAction(action) {
-        const map = {
-            "a": 0, "b": 1, "x": 2, "y": 3, "l3": 4, "r3": 5,
-            "lb": 6, "rb": 7, "lt": 8, "rt": 9, "plus": 10, "minus": 11,
-            "dpad-left": 12, "dpad-up": 13, "dpad-right": 14, "dpad-down": 15,
-            "guide": 18, "capture": 19
-        };
-        if (action === "sl") return (currentModelId === "jc_right" || currentModelId === "jc2r") ? 20 : 16;
-        if (action === "sr") return (currentModelId === "jc_right" || currentModelId === "jc2r") ? 21 : 17;
-        return map[action] ?? -1;
+        return catalog.nativeButton(currentModelId, action);
     }
 
     function showToast(message, error) {

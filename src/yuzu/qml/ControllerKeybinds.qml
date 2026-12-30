@@ -104,23 +104,7 @@ Rectangle {
     border.color: theme.border
 
     function nativeButtonFor(action) {
-        if (!player) return -1;
-        const modelId = player.modelId;
-        const map = ({
-            "a": 0, "b": 1, "x": 2, "y": 3,
-            "l3": 4, "r3": 5,
-            "lb": 6, "rb": 7, "lt": 8, "rt": 9,
-            "plus": 10, "minus": 11,
-            "dpad-left": 12, "dpad-up": 13, "dpad-right": 14, "dpad-down": 15,
-            "guide": 18, "capture": 19
-        });
-        if (action === "sl") {
-            return (modelId === "jc_right" || modelId === "jc2r") ? 20 : 16;
-        }
-        if (action === "sr") {
-            return (modelId === "jc_right" || modelId === "jc2r") ? 21 : 17;
-        }
-        return map[action] ?? -1;
+        return player ? catalog.nativeButton(player.modelId, action) : -1;
     }
 
     function placeholderText(text) {
