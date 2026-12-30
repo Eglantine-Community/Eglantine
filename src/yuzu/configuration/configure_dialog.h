@@ -78,6 +78,7 @@ private slots:
     void OnLanguageChanged(const QString& locale);
 
 signals:
+    void SaveSettingsRequested();
     void LanguageChanged(const QString& locale);
     void ExternalContentDirsChanged();
     void OpenVersionManagerRequested();

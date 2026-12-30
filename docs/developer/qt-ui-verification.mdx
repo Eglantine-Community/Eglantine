@@ -264,8 +264,9 @@ The frame puts three `QQuickWidget`s around a `QStackedWidget` named
 `settingsPages` that holds the page widgets:
 
 - `settingsSidebar` (`SettingsSidebar.qml`, both global configuration and
-  per-game properties): the category list with Lucide icons, QML item
-  `selectorList`, one delegate `category_<n>` per category, and optional section
+  per-game properties): the full-height sidebar with the `settingsSearchField`
+  loader at the top, followed by the category list with Lucide icons, QML item
+  `selectorList`, one delegate `category_<n>` per category, `settingsSubpage_<category>_<tab>` for the active category, and optional section
   dividers. In Per-Game Properties, a compact game badge with `gameIcon`,
   title, version and Title ID sits above `selectorList`; full copyable game
   metadata (`display_name`, `display_title_id`, `display_filename`,
@@ -273,11 +274,10 @@ The frame puts three `QQuickWidget`s around a `QStackedWidget` named
   lives in `PerGameInfo.qml` on the **Game → Details** tab.
 - `settingsTabBar` (`SettingsFrameTabs.qml`): for multi-tab categories, the
   scrollable horizontal tab bar (`tab_<n>`); for single-tab categories, a bold
-  page heading (`settingsSingleTitle`); and the `settingsSearchField` loader on
-  the right in both global and per-game windows.
-- `settingsFooter` (`SettingsFooter.qml`): `settingsFooterNote`,
-  `configureAcceptButton`, `configureCancelButton` and, while a game runs,
-  `configureApplyButton`.
+  page heading (`settingsSingleTitle`).
+- `settingsDraftReminder` (`SettingsDraftReminder.qml`): the save reminder with
+  `resetSettingsDraft` and `applySettingsDraft`. It appears when a tracked setting
+  differs from its last applied value.
 
 Both the global categories (`defcategory`) and the per-game categories
 (`defgamecategory`)—with their Lucide icons and dividers—come from

@@ -101,7 +101,6 @@ Enabling it bypasses such prompts and directly exits the emulation."
   :save t
   :runtime-modifiable t)
 
-(defmember "bool has_broken_vulkan = false")
 
 (defsetting "select_user_on_boot" :type "bool"
   :text "Prompt for user profile on boot"
@@ -299,6 +298,28 @@ Requires a restart."
   :default t
   :category "UiGameList")
 
+(defsetting "fixed_game_icon_size" :type "bool"
+  :default t
+  :category "UiGameList")
+
+(defsetting "game_icon_size" :type "u32"
+  :ranged t
+  :default (cxx "TreeIconPixels.normal")
+  :min (cxx "TreeIconPixels.minimum") :max (cxx "TreeIconPixels.maximum")
+  :category "UiGameList")
+
+(defsetting "grid_icon_size" :type "u32"
+  :ranged t
+  :default (cxx "GridIconPixels.normal")
+  :min (cxx "GridIconPixels.minimum") :max (cxx "GridIconPixels.maximum")
+  :category "UiGameList")
+
+(defsetting "carousel_icon_size" :type "u32"
+  :ranged t
+  :default (cxx "CarouselIconPixels.normal")
+  :min (cxx "CarouselIconPixels.minimum") :max (cxx "CarouselIconPixels.maximum")
+  :category "UiGameList")
+
 (defsetting "tree_icon_percent" :type "u32"
   :ranged t
   :default (cxx "TreeIconPercent.normal")
@@ -404,6 +425,8 @@ Requires a restart."
   :category "UiGameList")
 
 (defmember "QVector<u64> favorited_ids")
+(defmember "QVector<GameEntry> favorite_games")
+(defmember "GameEntry last_selected_game")
 
 (defmember "QMap<u64, QDir> ryujinx_link_paths")
 

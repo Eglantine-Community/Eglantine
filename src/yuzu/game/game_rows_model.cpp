@@ -201,7 +201,7 @@ QVariant GameRowsModel::data(const QModelIndex& index, int role) const {
     case ProgramIdRole:
         return program_id != 0 ? FormatProgramId(program_id) : QString{};
     case FavoriteRole:
-        return game && UISettings::values.favorited_ids.contains(program_id);
+        return game && UISettings::values.favorite_games.contains(GameListItemPath::Entry(key));
     case Switch2Role:
         return game && key.data(GameListItemPath::Switch2Role).toBool();
     case IconRole:
@@ -287,7 +287,7 @@ std::vector<QPersistentModelIndex> GameRowsModel::Compute(int& visible_out,
             continue;
         }
         const bool favorites = type == GameListItemType::Favorites;
-        if (favorites && (UISettings::values.favorited_ids.isEmpty() || !filter.isEmpty())) {
+        if (favorites && (source->rowCount(top) == 0 || !filter.isEmpty())) {
             continue;
         }
         std::vector<QModelIndex> matches;

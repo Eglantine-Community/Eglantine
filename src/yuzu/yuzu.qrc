@@ -115,7 +115,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
         <file alias="ProfileSwitcher.qml">qml/ProfileSwitcher.qml</file>
         <file alias="SettingsNavigationHandler.qml">qml/SettingsNavigationHandler.qml</file>
         <file alias="SettingsFrameTabs.qml">qml/SettingsFrameTabs.qml</file>
-        <file alias="SettingsFooter.qml">qml/SettingsFooter.qml</file>
+        <file alias="SettingsDraftReminder.qml">qml/SettingsDraftReminder.qml</file>
         <file alias="PostProcessing.qml">qml/PostProcessing.qml</file>
         <file alias="ConfigureUpdates.qml">qml/ConfigureUpdates.qml</file>
         <file alias="ProfileDeleteConfirm.qml">qml/ProfileDeleteConfirm.qml</file>

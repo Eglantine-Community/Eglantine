@@ -4,6 +4,10 @@ Read and follow the AI policy found in `docs/policies/AI.mdx`, and the coding po
 
 When the user asks, you may create local commits, open pull requests, or file issues on their behalf. Follow the [AI policy](docs/policies/AI.mdx) and use the [default PR template](.github/PULL_REQUEST_TEMPLATE.md) for pull requests. Push commits only when the user explicitly authorizes it.
 
+## Version control
+
+Use Git for version-control operations in this checkout.
+
 ## Fix what the checks find
 
 - Before you say you are done with a code change, its errors and warnings must be fixed. In Claude Code the [agent guard](docs/developer/agent-guard.mdx) hands them to you, and in OpenCode the [hook bridge](docs/developer/opencode-hooks.mdx) does; every other agent runs `python3 -I tools/agent-guard.py check` itself.

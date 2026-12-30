@@ -99,6 +99,11 @@ LibraryTestModel::LibraryTestModel(GameRowsModel* flat, GameRowsModel* tree)
 QObject* LibraryTestModel::flatRows() const { return flat_; }
 QObject* LibraryTestModel::treeRows() const { return tree_; }
 
+void LibraryTestModel::setFixedIconSize(bool fixed) {
+    fixed_size = fixed;
+    emit appearanceChanged();
+}
+
 bool LibraryTestModel::handleKey(int key, int row) {
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
         activate(row);
@@ -197,6 +202,23 @@ void GameLibraryUiTest::treeRowsFilterAndCount() {
     QCOMPARE(rows.count(), 5);
 }
 
+void GameLibraryUiTest::favoritesDistinguishCopies() {
+    QStandardItemModel model;
+    const auto older_path = QStringLiteral("/games/version-1.nsp");
+    const auto newer_path = QStringLiteral("/games/version-2.nsp");
+    constexpr u64 id = 0x0100000000010000ULL;
+    model.appendRow(MakeGame(older_path, QStringLiteral("Racer"), id));
+    model.appendRow(MakeGame(newer_path, QStringLiteral("Racer"), id));
+    UISettings::values.favorite_games = {{newer_path, id}};
+
+    GameRowsModel rows{&model, false};
+    rows.Rebuild();
+    QCOMPARE(rows.count(), 2);
+    QVERIFY(!rows.index(0, 0).data(GameRowsModel::FavoriteRole).toBool());
+    QVERIFY(rows.index(1, 0).data(GameRowsModel::FavoriteRole).toBool());
+    UISettings::values.favorite_games.clear();
+}
+
 void GameLibraryUiTest::flatRowsFilter() {
     UISettings::values.favorited_ids.clear();
     QStandardItemModel model;
@@ -267,6 +289,38 @@ void GameLibraryUiTest::placeholderLoadsAndRequestsDirectory() {
     QTRY_COMPARE(add_directory_requests, 1);
 }
 
+void GameLibraryUiTest::fixedIconSizeLabelToggles() {
+    QVERIFY(UISettings::values.fixed_game_icon_size.GetDefault());
+    LibraryTestModel library{nullptr, nullptr};
+    library.setFixedIconSize(true);
+    SettingsTheme theme;
+    theme.Update(qApp->palette());
+    QQuickWidget view;
+    view.setResizeMode(QQuickWidget::SizeRootObjectToView);
+    view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&view});
+    view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
+    view.rootContext()->setContextProperty(QStringLiteral("library"), &library);
+    view.setSource(QUrl{QStringLiteral("qrc:/qml/GameSearchBar.qml")});
+    view.resize(800, 46);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
+    QCOMPARE(view.status(), QQuickWidget::Ready);
+
+    auto* checkbox = FindQuickItem(view.rootObject(), QStringLiteral("fixedIconSize"));
+    QVERIFY(checkbox != nullptr);
+    auto* indicator = checkbox->property("indicator").value<QQuickItem*>();
+    QVERIFY(indicator != nullptr);
+    const auto label = checkbox->mapToScene(
+        QPointF{indicator->width() + checkbox->property("spacing").toReal() + 8,
+                checkbox->height() / 2}).toPoint();
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, label);
+    QVERIFY(!library.fixedIconSize());
+    QVERIFY(!checkbox->property("checked").toBool());
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, label);
+    QVERIFY(library.fixedIconSize());
+    QVERIFY(checkbox->property("checked").toBool());
+}
+
 void GameLibraryUiTest::renderedLibraryViews_data() {
     QTest::addColumn<QString>("themeId");
     QTest::addColumn<QColor>("background");
@@ -325,6 +379,17 @@ void GameLibraryUiTest::renderedLibraryViews() {
         QCOMPARE(view.status(), QQuickWidget::Ready);
         auto* root = view.rootObject();
         QVERIFY(root != nullptr);
+        if (is_tree || is_grid) {
+            const auto icon_size = [&] { return root->property("iconSize").toInt(); };
+            QCOMPARE(icon_size(), 96);
+            view.resize(800, 500);
+            QTRY_COMPARE(icon_size(), 80);
+            library.setFixedIconSize(true);
+            QTRY_COMPARE(icon_size(), 96);
+            view.resize(800, 600);
+            QTRY_COMPARE(icon_size(), 96);
+            library.setFixedIconSize(false);
+        }
         const int row = is_tree ? 1 : 0;
         QVERIFY(root->setProperty("currentIndex", row));
         QCoreApplication::processEvents();
@@ -362,6 +427,8 @@ void GameLibraryUiTest::renderedLibraryViews() {
             const QPoint pixel = (point * image.devicePixelRatio()).toPoint();
             QCOMPARE(image.pixelColor(pixel).rgba(), card->property("color").value<QColor>().rgba());
             if (is_tree) {
+                QCOMPARE(card->x(), 24.0);
+                QCOMPARE(item->width() - card->x() - card->width(), 24.0);
                 auto* icon = FindQuickItem(root, QStringLiteral("gameTreeSectionIcon_0"));
                 QVERIFY(icon != nullptr);
                 QTRY_COMPARE(icon->property("status").toInt(), 1);

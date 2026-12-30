@@ -566,7 +566,8 @@ Item {
                 }
 
                 Text {
-                    text: Math.round(iconSlider.value) + "%"
+                    text: (library.fixedIconSize ? root.tr("%1 px") : "%1%")
+                              .arg(Math.round(iconSlider.value))
                     color: theme.windowText
                     font.pixelSize: theme.fontSize
                 }
@@ -575,21 +576,30 @@ Item {
             SettingsSlider {
                 id: iconSlider
                 Layout.fillWidth: true
-                from: library.minIconPercent
-                to: library.maxIconPercent
+                from: library.minIconSize
+                to: library.maxIconSize
                 stepSize: 1
                 snapMode: C.Slider.SnapAlways
-                value: library.iconPercent
+                value: library.iconSize
                 Accessible.name: root.tr("Icon size")
-                onMoved: library.requestIconPercent(Math.round(value))
+                onMoved: library.requestIconSize(Math.round(value))
 
                 Connections {
                     target: library
                     function onAppearanceChanged() {
                         if (!iconSlider.pressed) {
-                            iconSlider.value = library.iconPercent;
+                            iconSlider.value = library.iconSize;
                         }
                     }
+                }
+            }
+
+            FittedCheckBox {
+                text: root.tr("Fixed size")
+                checked: library.fixedIconSize
+                onClicked: {
+                    checked = Qt.binding(() => library.fixedIconSize);
+                    library.setFixedIconSize(!library.fixedIconSize);
                 }
             }
 

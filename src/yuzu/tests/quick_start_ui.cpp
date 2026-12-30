@@ -458,6 +458,9 @@ void QuickStartUiTest::configReloadReplacesListValues() {
     UISettings::values.game_dirs = {UISettings::GameDir{"/tmp/game-a", false, true},
                                     UISettings::GameDir{"/tmp/game-b", true, true}};
     UISettings::values.favorited_ids = {1, 2};
+    const UISettings::GameEntry selected{QStringLiteral("/tmp/game-b/version-2.nsp"), 4};
+    UISettings::values.favorite_games = {selected};
+    UISettings::values.last_selected_game = selected;
     UISettings::values.skipped_recommended_settings = {3, 4};
     UISettings::values.shortcuts.clear();
     Settings::values.external_content_dirs = {"/tmp/external"};
@@ -471,6 +474,8 @@ void QuickStartUiTest::configReloadReplacesListValues() {
 
     UISettings::values.game_dirs.append(UISettings::GameDir{"/tmp/game-c", false, true});
     UISettings::values.favorited_ids.append(5);
+    UISettings::values.favorite_games.clear();
+    UISettings::values.last_selected_game = {};
     UISettings::values.skipped_recommended_settings.insert(6);
     Settings::values.external_content_dirs.push_back("/tmp/other-external");
     UISettings::values.shortcuts.clear();
@@ -478,6 +483,9 @@ void QuickStartUiTest::configReloadReplacesListValues() {
 
     QCOMPARE(UISettings::values.game_dirs.size(), 2);
     QCOMPARE(UISettings::values.favorited_ids.size(), 2);
+    QCOMPARE(UISettings::values.favorite_games.size(), 1);
+    QVERIFY(UISettings::values.favorite_games.front() == selected);
+    QVERIFY(UISettings::values.last_selected_game == selected);
     QCOMPARE(UISettings::values.skipped_recommended_settings.size(), 2);
     QCOMPARE(Settings::values.external_content_dirs.size(), 1);
     QCOMPARE(UISettings::values.shortcuts.size(), UISettings::default_hotkeys.size());
@@ -486,6 +494,8 @@ void QuickStartUiTest::configReloadReplacesListValues() {
 
     UISettings::values.game_dirs.clear();
     UISettings::values.favorited_ids.clear();
+    UISettings::values.favorite_games.clear();
+    UISettings::values.last_selected_game = {};
     UISettings::values.skipped_recommended_settings.clear();
     Settings::values.external_content_dirs.clear();
     ResetSettings();
