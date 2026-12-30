@@ -1572,11 +1572,11 @@ void PipelineCache::Impl::QueueMovie(const std::shared_ptr<PendingKey>& key,
 }
 
 void PipelineCache::Impl::QueueHelper(Common::UniqueFunction<void> work) {
-    async_helpers->QueueWork([this, work = std::move(work)]() mutable {
+    async_helpers->QueueWork([task = std::move(work)]() mutable {
         Common::RaisableThread thread;
         thread.Raise(Common::ThreadPriority::Normal);
         SCOPE_EXIT { thread.Restore(); };
-        work();
+        task();
     });
 }
 
