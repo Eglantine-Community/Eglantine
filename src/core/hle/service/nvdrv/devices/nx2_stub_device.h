@@ -445,8 +445,17 @@ private:
 
 class nx2_stub_device final : public nvdevice {
 public:
-    explicit nx2_stub_device(Core::System& system_, std::string name_)
-        : nvdevice{system_}, name{std::move(name_)} {}
+    using CreateEventFn = std::function<Kernel::KEvent*(std::string)>;
+    using FreeEventFn = std::function<void(Kernel::KEvent*)>;
+
+    explicit nx2_stub_device(Core::System& system_, std::string name_,
+                             CreateEventFn create_event_ = {}, FreeEventFn free_event_ = {})
+        : nvdevice{system_}, name{std::move(name_)}, create_event{std::move(create_event_)},
+          free_event{std::move(free_event_)} {}
+
+    ~nx2_stub_device() override {
+        ReleaseEvents();
+    }
 
     NvResult Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> input,
                     std::span<u8> output) override {
@@ -464,9 +473,36 @@ public:
     void OnOpen(NvCore::SessionId session_id, DeviceFD fd) override {
         LOG_WARNING(Service_NVDRV, "(STUBBED) {} opened as fd {}", name, fd);
     }
-    void OnClose(DeviceFD fd) override {}
+    void OnClose(DeviceFD fd) override {
+        ReleaseEvents();
+    }
+
+    Kernel::KEvent* QueryEvent(u32 event_id) override {
+        if (!create_event) {
+            return nullptr;
+        }
+        std::scoped_lock lock{events_mutex};
+        auto*& event = stub_events[event_id];
+        if (event == nullptr) {
+            event = create_event(fmt::format("{}Event{}", name, event_id));
+            LOG_WARNING(Service_NVDRV, "(STUBBED) {} QueryEvent event_id={}", name, event_id);
+        }
+        return event;
+    }
 
 private:
+    void ReleaseEvents() {
+        std::scoped_lock lock{events_mutex};
+        if (free_event) {
+            for (auto& [id, event] : stub_events) {
+                if (event != nullptr) {
+                    free_event(event);
+                }
+            }
+        }
+        stub_events.clear();
+    }
+
     NvResult Stub(DeviceFD fd, Ioctl command, std::span<const u8> input, std::span<u8> output,
                   std::span<u8> inline_output) {
         LOG_WARNING(Service_NVDRV, "(STUBBED) {} fd={} ioctl={:08X} group={:01X} command={:02X} in={:#x}",
@@ -478,6 +514,10 @@ private:
     }
 
     std::string name;
+    CreateEventFn create_event;
+    FreeEventFn free_event;
+    std::mutex events_mutex;
+    std::map<u32, Kernel::KEvent*> stub_events;
 };
 
 }
