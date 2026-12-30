@@ -331,7 +331,8 @@ buildEdenEmulator (
       # so a default flip upstream cannot silently change this package.
       "-DENABLE_UPDATE_CHECKER=OFF"
     ]
-    # ScarletNX emits one Darwin-ABI ELF object; the Nix host wrapper adds Mach-O-only flags.
+    # The embedded runtime objects have distinct ELF/Mach-O flags and provide their own libc.
+    # Use unwrapped Clang only for those objects; retain normal host compiler hardening.
     ++ lib.optionals isDarwin [
       "-DSCARLETNX_RTLIB_ELF_CC=${llvmPackages_23.clang-unwrapped}/bin/clang"
     ]

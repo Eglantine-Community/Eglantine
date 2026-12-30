@@ -13,7 +13,11 @@
 
 #ifndef _WIN32
 #include <signal.h>
+#ifdef __APPLE__
+#include <sys/ucontext.h>
+#else
 #include <ucontext.h>
+#endif
 #endif
 
 #include "common/cityhash.h"
@@ -822,8 +826,8 @@ std::optional<ScarletNxProcess::CodeRange> ScarletNxProcess::GetCodeRange(u64 pc
                          NvnHle::Thunk::SlotBytes * bridge.SlotSpan(slot), slot};
     }
     const u64 window = CodeWindow(pc);
-    const u64 start = std::max(window, info.GetAddress());
-    const u64 end = std::min(window + CodeWindowSize, info.GetEndAddress());
+    const u64 start = std::max<u64>(window, info.GetAddress());
+    const u64 end = std::min<u64>(window + CodeWindowSize, info.GetEndAddress());
     return CodeRange{start, end - start};
 }
 
