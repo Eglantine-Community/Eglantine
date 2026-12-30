@@ -537,35 +537,38 @@
           (lod-val ir-u32 (ir-imm32 0U))
           (ms-v ir-u32))
       (cond
-        ((is-bindless)
+        ((or (is-bindless) (is-uniform-handle))
          (let* (((coordinates u32) (nth TldCoordCounts dimension))
-                ((cnt u32) (+ coordinates 1U))
+                ((level bool) (= (bits 87 3) 3U))
+                ((offsets bool) (nz? (bits 76 1)))
+                ((cnt u32) (+ (+ coordinates (if (is-bindless) 1U 0U)) (if (or level offsets) 1U 0U)))
                 ((in-a u32) (/ (+ cnt 1U) 2U))
                 (reg-at (lambda ((i u32)) :ret u32 (if (< i in-a) (+ src-a i) (+ src-b (- i in-a))))))
+           (when (is-uniform-handle)
+             (set! handle (read-ur (sm86-tex-uhandle))))
            (cond
              ((= dimension 0U) (set! coords (read-r (reg-at 0U))))
              ((= dimension 1U) (set! coords (ir-composite-construct (read-r (reg-at 0U)) (read-r (reg-at 1U)))))
              (volume (set! coords (ir-composite-construct (read-r (reg-at 0U)) (read-r (reg-at 1U)) (read-r (reg-at 2U)))))
              (t (set! coords (ir-composite-construct (read-r (reg-at 1U)) (read-r (reg-at 2U)) (read-arr (reg-at 0U))))))
-           (set! handle (read-r (reg-at coordinates)))))
-        ((is-uniform-handle)
-         (set! handle (read-ur (sm86-tex-uhandle)))
-         (cond
-           ((= dimension 0U) (set! coords (read-r src-a)))
-           ((= dimension 1U) (set! coords (ir-composite-construct (read-r src-a) (read-r src-b))))
-           (volume (set! coords (ir-composite-construct (read-r src-a) (read-r (+ src-a 1U)) (read-r src-b))))
-           (t (set! coords (ir-composite-construct (read-r (+ src-a 1U)) (read-r src-b) (read-arr src-a))))))
+           (when (is-bindless)
+             (set! handle (read-r (reg-at coordinates))))
+           (when offsets
+             (set! off-v (MakeSignedOffsetVector ir (read-r src-b) dimension 4U 4U)))
+           (when level
+             (set! lod-val (read-r (reg-at (- cnt 1U)))))))
         (t
          (set! handle (tex-desc-handle (bits 54 5) (bits 40 14)))
          (let (((level bool) (= (bits 87 3) 3U))
                ((offsets bool) (nz? (bits 76 1)))
                ((multisample bool) (nz? (bits 78 1))))
            (cond
-             ((and arr level)
-              (set! coords (ir-composite-construct (read-r (+ src-a 1U)) (read-r src-b) (read-arr src-a)))
-              (set! lod-val (read-r (+ src-b 1U))))
              (arr
-              (set! coords (ir-composite-construct (read-r (+ src-a 1U)) (read-r src-b) (read-arr src-a))))
+              (set! coords (ir-composite-construct (read-r (+ src-a 1U)) (read-r src-b) (read-arr src-a)))
+              (when level
+                (set! lod-val (read-r (+ src-b 1U))))
+              (when offsets
+                (set! off-v (MakeSignedOffsetVector ir (read-r (+ src-b 1U)) dimension 4U 4U))))
              (volume
               (set! coords (ir-composite-construct (read-r src-a) (read-r (+ src-a 1U)) (read-r src-b))))
              ((= dimension 0U)

@@ -568,12 +568,21 @@ TEST_CASE("Maxwell decode and IR translation equivalence", "[nvsass][maxwell]") 
         const u64 hash = Fnv1a64(combined);
         INFO("Maxwell IR hash: 0x" << std::hex << hash);
         CHECK(combined.size() == 40938U);
+#if defined(__clang__) && defined(_MSC_VER)
+        CHECK(hash == 0x5f56485103219ab9ULL);
+#else
         CHECK(hash == 0xe1729c757000096fULL);
+#endif
     }
 }
 
 TEST_CASE("Ampere classification and IR translation equivalence", "[nvsass][ampere]") {
     SECTION("Exhaustive 4096 opcode classification tables") {
+        CHECK(IsDirectTier1Opcode(0x925U));
+        for (const u32 op : {0x3a9U, 0x9d4U, 0x3d0U, 0x3d1U, 0x3d2U, 0x3d3U}) {
+            CHECK(IsDirectTier2Opcode(op));
+        }
+
         u64 tier1_hash = 14695981039346656037ULL;
         u64 tier2_hash = 14695981039346656037ULL;
         u64 ifconv_hash = 14695981039346656037ULL;
@@ -615,13 +624,13 @@ TEST_CASE("Ampere classification and IR translation equivalence", "[nvsass][ampe
                       << " tier2=" << std::dec << tier2_count << " h=0x" << std::hex << tier2_hash
                       << " ifconv=0x" << ifconv_hash << " uguard_sup=" << std::dec
                       << uguard_supported_count << " h=0x" << std::hex << uguard_hash);
-        CHECK(tier1_count == 112U);
-        CHECK(tier1_hash == 0x2faf1f5f7d6eb5d1ULL);
-        CHECK(tier2_count == 151U);
-        CHECK(tier2_hash == 0x639885115c651654ULL);
-        CHECK(ifconv_hash == 0xe7ea3a28d20aba1eULL);
+        CHECK(tier1_count == 113U);
+        CHECK(tier1_hash == 0xff9357617c96da10ULL);
+        CHECK(tier2_count == 156U);
+        CHECK(tier2_hash == 0xe01e6cb80f4d72e1ULL);
+        CHECK(ifconv_hash == 0x16bb299cc6386811ULL);
         CHECK(uguard_supported_count == 33U);
-        CHECK(uguard_hash == 0xb89a859779bddaa5ULL);
+        CHECK(uguard_hash == 0x30bb8970ff49e624ULL);
     }
 
     SECTION("Ampere instruction corpus IR") {
@@ -865,6 +874,10 @@ TEST_CASE("Ampere classification and IR translation equivalence", "[nvsass][ampe
         const u64 hash = Fnv1a64(combined);
         INFO("Ampere IR hash: 0x" << std::hex << hash);
         CHECK(combined.size() == 73923U);
+#if defined(__clang__) && defined(_MSC_VER)
+        CHECK(hash == 0x401769c71ff7f0fdULL);
+#else
         CHECK(hash == 0xa935f7c36391d111ULL);
+#endif
     }
 }

@@ -267,12 +267,14 @@ public:
 
     virtual void NotifyEventCpu(u64 address, EventCpuChange change, u32 value) = 0;
 
-    virtual void NotifyTextureWritten(u64 texture_serial) {
+    virtual void NotifyTextureWritten(u64 texture_serial, u32 replacement_mask = 0) {
         static_cast<void>(texture_serial);
+        static_cast<void>(replacement_mask);
     }
 
-    virtual bool FlushTextureToGuest(u64 texture_serial) {
+    virtual bool FlushTextureToGuest(u64 texture_serial, u32 replacement_mask = 0) {
         static_cast<void>(texture_serial);
+        static_cast<void>(replacement_mask);
         return true;
     }
 

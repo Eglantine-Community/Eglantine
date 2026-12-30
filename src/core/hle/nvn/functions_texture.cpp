@@ -1825,14 +1825,26 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
         bad("several slices of a linear texture");
         return;
     }
-    if (!c.rec.FlushTextureToGuest(texture)) {
-        bad("the texture could not be flushed to guest memory");
-        return;
-    }
     const Layout::TextureLayout layout = Layout::ComputeTextureLayout(layout_desc);
     const u64 row_bytes = u64{Blk(static_cast<u32>(region.width), block.width)} * block.bytes;
     const u64 rows = Blk(static_cast<u32>(region.height), block.height);
     const u64 pitch = row > 0 ? std::max(static_cast<u64>(row), row_bytes) : row_bytes;
+    const bool separate_source =
+        data >= binding->address ? data - binding->address >= layout.size
+                                 : binding->address - data >= row_bytes &&
+                                       rows - 1 <= (binding->address - data - row_bytes) / pitch;
+    const bool whole_level =
+        write && separate_source && !linear &&
+        desc->target == static_cast<s32>(Layout::TexTarget::Dim2D) &&
+        desc->view_of == 0 && desc->samples <= 1 && desc->levels <= 32 && level < 32 &&
+        block.width > 1 && block.height > 1 && layer == 0 && region.x == 0 && region.y == 0 &&
+        static_cast<u32>(region.width) == level_width &&
+        static_cast<u32>(region.height) == level_height;
+    const u32 replacement_mask = whole_level ? u32{1} << level : 0;
+    if (!c.rec.FlushTextureToGuest(texture, replacement_mask)) {
+        bad("the texture could not be flushed to guest memory");
+        return;
+    }
     const u64 first_row = static_cast<u32>(region.y) / block.height;
     const u64 first_column_blocks = static_cast<u32>(region.x) / block.width;
     if (linear) {
@@ -2028,7 +2040,7 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
         }
     }
     if (write) {
-        c.rec.NotifyTextureWritten(texture);
+        c.rec.NotifyTextureWritten(texture, replacement_mask);
     }
 }
 

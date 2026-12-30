@@ -70,6 +70,8 @@ mostly on fake sinks, fake guest memory and captured layout bytes.
   color, channel mask, multisample, polygon, depth-stencil, vertex attribute and
   stream state, defaults, sampler defaults; `[nvn][hle][hle-state]`
   `GetSampleLocations` no-op.
+- `src/tests/nvn/hle_texture.cpp`: `[nvn][compressed-mip-write]`
+  checks whole-mip detection, padding, source aliasing, partial writes and reads.
 - `src/tests/nvn/hle_texture.cpp`: `[nvn]` builder offsets and defaults, sizes,
   texture initialize, storage and sparse tile layout, views, texel access on
   linear/block-linear/3D textures, sampler builder and initialize;
@@ -105,6 +107,7 @@ mostly on fake sinks, fake guest memory and captured layout bytes.
 
 ```sh
 ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[nvn][compressed-mip-write]"
 ./build/bin/tests "[nvn][hle]"
 ./build/bin/tests "[nvn][bridge]"
 ./build/bin/tests "[nvn][dlss]"

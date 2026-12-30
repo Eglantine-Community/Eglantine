@@ -548,7 +548,7 @@ TEST_CASE("Shader cache identity includes the compute driver bank layout",
     control[0x56] = static_cast<u8>(VC::ShaderStage::Compute);
     const std::vector<u8> code = PatternBytes(0x100, 9);
     const u64 base = HashOf(control, code);
-    for (const size_t offset : {0xa9, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xba, 0xbb}) {
+    for (const size_t offset : {0xa9, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xba, 0xbb}) {
         INFO("control offset " << offset);
         auto changed = control;
         changed[offset] = 1;
@@ -663,6 +663,36 @@ TEST_CASE("A shape without its colour pipeline is left out of the depth pass too
     CHECK_FALSE(shapes.Hides(8, 101));
     CHECK_FALSE(shapes.MissedLately(9, 102));
     CHECK_FALSE(shapes.Watches(104));
+}
+
+TEST_CASE("Skipping colour after depth requires an omitted depth view in this frame",
+          "[nvn][nvn-absent-shapes]") {
+    using namespace Vulkan::Nvn;
+    const bool defer = GENERATE(false, true);
+    AbsentShapes shapes{defer};
+    const VC::RenderTargetRef depth{.texture = {.serial = 20}};
+    VC::RenderTargetRef other = depth;
+    other.texture.serial = 21;
+    VC::RenderTargetRef layer = depth;
+    layer.view.set_layers = 1;
+    layer.view.min_layer = 2;
+    layer.view.nlayers = 1;
+
+    shapes.Hide(7, 100);
+    CHECK_FALSE(shapes.OmittedDepth(7, 100, depth));
+    shapes.NoteDepthPass(7, 100, true, {}, 0, depth);
+    CHECK(shapes.OmittedDepth(7, 100, depth));
+    CHECK_FALSE(shapes.OmittedDepth(7, 100, other));
+    CHECK_FALSE(shapes.OmittedDepth(7, 100, layer));
+    CHECK_FALSE(shapes.OmittedDepth(8, 100, depth));
+    CHECK_FALSE(shapes.OmittedDepth(7, 101, depth));
+
+    shapes.NoteDepthPass(8, 101, true, {}, 0, depth);
+    CHECK(shapes.DepthPassOf(7, 101) == AbsentShapes::Partner::LeftOut);
+    CHECK_FALSE(shapes.OmittedDepth(7, 101, depth));
+    CHECK(shapes.OmittedDepth(8, 101, depth));
+    shapes.NoteDepthPass(8, 101, false, {}, 0, depth);
+    CHECK_FALSE(shapes.OmittedDepth(8, 101, depth));
 }
 
 TEST_CASE("A predicted wait is trusted only while skipped draws confirm it",
@@ -2286,7 +2316,14 @@ TEST_CASE("Translation switches: the hash covers what the recompiler reads and n
     REQUIRE(changes([](TranslationSwitches& s) { s.tensor_lowering = 1; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.tensor_lowering = 2; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.raw_coverage = true; }));
-    REQUIRE(changes([](TranslationSwitches& s) { s.lean_global_memory = !s.lean_global_memory; }));
+    TranslationSwitches forced = base;
+    forced.lean_global_memory = false;
+    const u64 disabled = HashTranslationSwitches(forced);
+    forced.lean_global_memory = true;
+    const u64 enabled = HashTranslationSwitches(forced);
+    REQUIRE(disabled != hash);
+    REQUIRE(enabled != hash);
+    REQUIRE(disabled != enabled);
     REQUIRE(changes([](TranslationSwitches& s) { s.ro_mirror_exact = true; }));
     REQUIRE(changes([](TranslationSwitches& s) { s.strong_global_fence = true; }));
     REQUIRE_FALSE(changes([](TranslationSwitches&) {}));

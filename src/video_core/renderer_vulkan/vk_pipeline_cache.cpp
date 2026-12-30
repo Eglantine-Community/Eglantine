@@ -1363,7 +1363,7 @@ bool PipelineCache::StaleNullPointerSlot(const ComputePipelineCacheEntry& entry)
 
 ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
 
-    const auto shader = ComputeShader();
+    const auto shader = ComputeShader(profile.support_cooperative_hmma);
     if (!shader) {
         return nullptr;
     }
@@ -4299,7 +4299,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(const ComputePipe
     const GPUVAddr program_base{kepler_compute->regs.code_loc.Address()};
     const auto& qmd{kepler_compute->launch_description};
     ComputeEnvironment env{*kepler_compute, *gpu_memory, program_base, qmd.program_start,
-                           shader->lowered_native};
+                           profile.support_cooperative_hmma, shader->lowered_native};
     env.SetCachedSize(shader->size_bytes);
     env.KeepStoragePointers(keep_pointers);
 

@@ -2995,8 +2995,8 @@ bool KeplerCompute::AddDescriptorRanges(VideoCommon::GpuSplit& split,
             }
         }
         const bool via_header = (qmd[11] & (1U << 30)) != 0;
-        const bool byte_offsets = Tegra::Texture::UsesHeaderByteOffsetHandles(
-            memory_manager.UsesNativeTiling());
+        const bool native_tiling = memory_manager.UsesNativeTiling();
+        const bool byte_offsets = Tegra::Texture::UsesHeaderByteOffsetHandles(native_tiling);
         const u32 image_cbuf_mask = qmd[20] & 0xff;
         for (u32 i = 0; i < schema.image_count; ++i) {
             const auto& slot = schema.images[i];
@@ -3037,8 +3037,8 @@ bool KeplerCompute::AddDescriptorRanges(VideoCommon::GpuSplit& split,
             }
             GPUVAddr image_address{};
             u64 image_size{};
-            if (const int reason = ComputeImageWriteRange(tic, image_address, image_size);
-                reason != 0) {
+            const auto view = VideoCommon::TextureViewHeader(tic, native_tiling);
+            if (ComputeImageWriteRange(view, image_address, image_size) != 0) {
                 return false;
             }
             if (Tegra::Nx2InSparseRegionUnion(image_address, image_size)) {

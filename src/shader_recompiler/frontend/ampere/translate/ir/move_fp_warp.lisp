@@ -54,11 +54,12 @@
            ((is-max bool) (= mode-v #x14000U))
            ((is-min bool) (= mode-v #x10000U))
            ((is-signed bool) (nz? (bits 73 1)))
+           ((is-and bool) (= (word 2) 0U))
            ((is-or bool) (= (word 2) #x4000U))
            ((is-xor bool) (= (word 2) #x8000U))
            ((ballot ir-u32) (ir-subgroup-ballot (ir-imm1 true)))
            ((identity ir-u32)
-            (if is-min
+            (if (or is-min is-and)
                 (ir-imm32 (if is-signed #x7fffffffU #xffffffffU))
                 (if is-max
                     (ir-imm32 (if is-signed #x80000000U 0U))
@@ -71,6 +72,7 @@
             (cond
               (is-min (set! acc (if is-signed (ir-s-min acc contrib) (ir-u-min acc contrib))))
               (is-max (set! acc (if is-signed (ir-s-max acc contrib) (ir-u-max acc contrib))))
+              (is-and (set! acc (ir-bitwise-and acc contrib)))
               (is-or (set! acc (ir-bitwise-or acc contrib)))
               (is-xor (set! acc (ir-bitwise-xor acc contrib)))
               (t (set! acc (as-u32 (ir-i-add acc contrib)))))))
@@ -169,6 +171,10 @@
               (as-u32 (ir-i-add (read-ur (sm86-ra)) (ir-imm32 (indexed-cbuf-offset))))
               (mesh-driver-offset bank (cbuf-offset)))))
     (EmitConstantLoad v true dest index offset width)))
+
+(defir-sm86 PIXLD (pixld)
+  (require (= (mcall env ShaderStage) Stage::Fragment) "PIXLD outside a fragment shader")
+  (write-r (sm86-rd) (ir-sample-id)))
 
 (defir-sm86 S2R (s2r)
   (write-r (sm86-rd) (ReadSpecialRegister ir (sm86-special-reg))))

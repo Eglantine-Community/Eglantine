@@ -6,10 +6,13 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <iterator>
+#include <optional>
 
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "core/core.h"
+#include "video_core/nvn/acceleration_structure.h"
 #include "video_core/nvn/recorder_impl.h"
 #include "video_core/nvn/timestamp_mode.h"
 
@@ -820,6 +823,7 @@ void Recorder::ClearTexture(u64 cmd_va, u64 texture_va, u64 view_va, u64 region_
     payload->region = region;
     payload->layer_count = target.view.set_layers ? target.view.nlayers : 0;
     payload->is_integer = is_integer ? 1 : 0;
+    payload->view_format = target.view.set_format ? target.view.format : 0;
     std::memcpy(payload->color, color, sizeof(color));
 }
 
@@ -838,6 +842,68 @@ void Recorder::CopyBufferToBuffer(u64 cmd_va, u64 src, u64 dst, u64 size, u32 fl
     payload->dst = dst;
     payload->size = size;
     payload->flags = flags;
+}
+
+void Recorder::BuildAccelerationStructures(u64 cmd_va, u32 count, u64 builds_va, u32 counter_count,
+                                           u64 counters_va) {
+    RECORDING(cb)
+    if (count > MaxAccelerationBuilds || counter_count > MaxAccelerationBuilds) {
+        BAD_ARGUMENT();
+    }
+    std::vector<GuestAccelerationBuild> builds(count);
+    std::vector<GuestAccelerationCounter> counters(counter_count);
+    if ((count != 0 && !impl->GuestRead(builds_va, builds.data(),
+                                        builds.size() * sizeof(GuestAccelerationBuild))) ||
+        (counter_count != 0 &&
+         !impl->GuestRead(counters_va, counters.data(),
+                          counters.size() * sizeof(GuestAccelerationCounter)))) {
+        DROP();
+    }
+    std::vector<u64> sizes;
+    std::vector<GuestAccelerationInput> guest_inputs;
+    std::vector<AccelerationInput> inputs;
+    for (const GuestAccelerationBuild& build : builds) {
+        if (build.input_count == 0 || build.input_count > MaxAccelerationInputs) {
+            BAD_ARGUMENT();
+        }
+        guest_inputs.resize(build.input_count);
+        if (!impl->GuestRead(build.inputs, guest_inputs.data(),
+                             guest_inputs.size() * sizeof(GuestAccelerationInput))) {
+            DROP();
+        }
+        inputs.clear();
+        std::ranges::transform(guest_inputs, std::back_inserter(inputs), MakeAccelerationInput);
+        const std::optional<u64> size = AccelerationStructureSize(inputs);
+        if (!size) {
+            BAD_ARGUMENT();
+        }
+        sizes.push_back(*size);
+        const u32 bytes = static_cast<u32>(inputs.size() * sizeof(AccelerationInput));
+        auto* payload = impl->Emit<BuildAccelerationStructurePayload>(
+            *cb, Op::BuildAccelerationStructure, 0, bytes);
+        payload->result = build.result;
+        payload->result_size = build.result_size;
+        payload->flags = build.flags;
+        payload->input_count = build.input_count;
+        std::memcpy(payload + 1, inputs.data(), bytes);
+    }
+    for (const GuestAccelerationCounter& counter : counters) {
+        if (counter.type != AccelerationCounterCompactedSize || counter.address == 0) {
+            BAD_ARGUMENT();
+        }
+        for (size_t i = 0; i < sizes.size(); ++i) {
+            const u64 address = counter.address + i * sizeof(u64);
+            ReportValue(cmd_va, static_cast<u32>(sizes[i]), address);
+            ReportValue(cmd_va, static_cast<u32>(sizes[i] >> 32), address + sizeof(u32));
+        }
+    }
+}
+
+void Recorder::CopyAccelerationStructure(u64 cmd_va, u64 src, u64 dst) {
+    RECORDING(cb)
+    auto* payload = impl->Emit<CopyAccelerationStructurePayload>(*cb, Op::CopyAccelerationStructure);
+    payload->src = src;
+    payload->dst = dst;
 }
 
 void Recorder::CopyBufferToTexture(u64 cmd_va, u64 src_address, u64 texture_va, u64 view_va,
@@ -1390,6 +1456,43 @@ void Recorder::BindHandles(u64 cmd_va, Op kind, u32 stage, s32 first, s32 count,
     for (s32 i = 0; i < count; ++i) {
         out[i] = RebaseHandle(kind, handles[i], cb->tex_base, cb->samp_base);
     }
+}
+
+namespace {
+
+void EmitAccelerationStructures(Recorder::Impl& impl, CommandBufferObject& cb, u32 stage, s32 first,
+                                std::span<const u64> addresses) {
+    auto* payload = impl.Emit<BindAccelerationStructuresPayload>(
+        cb, Op::BindAccelerationStructures, 0, static_cast<u32>(addresses.size_bytes()));
+    payload->stage = stage;
+    payload->first = static_cast<u32>(first);
+    payload->count = static_cast<u32>(addresses.size());
+    payload->pad = 0;
+    std::memcpy(payload + 1, addresses.data(), addresses.size_bytes());
+}
+
+}
+
+void Recorder::BindAccelerationStructure(u64 cmd_va, u32 stage, s32 index, u64 address) {
+    RECORDING(cb)
+    if (stage >= 8 || index < 0 || index >= 32) {
+        BAD_ARGUMENT();
+    }
+    EmitAccelerationStructures(*impl, *cb, stage, index, std::span{&address, 1});
+}
+
+void Recorder::BindAccelerationStructures(u64 cmd_va, u32 stage, s32 first, s32 count,
+                                          u64 addresses_va) {
+    RECORDING(cb)
+    if (stage >= 8 || first < 0 || count < 0 || first > 32 || count > 32 - first) {
+        BAD_ARGUMENT();
+    }
+    std::array<u64, 32> addresses{};
+    if (count > 0 && !impl->GuestRead(addresses_va, addresses.data(), sizeof(u64) * count)) {
+        DROP();
+    }
+    EmitAccelerationStructures(*impl, *cb, stage, first,
+                               std::span{addresses}.first(static_cast<size_t>(count)));
 }
 
 void Recorder::BindHandle(u64 cmd_va, Op kind, u32 stage, s32 index, u64 handle) {

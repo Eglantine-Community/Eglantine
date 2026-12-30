@@ -304,7 +304,7 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     return false;
 }
 
-std::shared_ptr<const ShaderInfo> ShaderCache::ComputeShader() {
+std::shared_ptr<const ShaderInfo> ShaderCache::ComputeShader(bool cooperative_hmma) {
     const GPUVAddr program_base{kepler_compute->regs.code_loc.Address()};
     const auto& qmd{kepler_compute->launch_description};
     const GPUVAddr shader_addr{program_base + qmd.program_start};
@@ -322,7 +322,8 @@ std::shared_ptr<const ShaderInfo> ShaderCache::ComputeShader() {
     }
     RethrowIfRejected(*cpu_shader_addr);
     try {
-        ComputeEnvironment env{*kepler_compute, *gpu_memory, program_base, qmd.program_start};
+        ComputeEnvironment env{*kepler_compute, *gpu_memory, program_base, qmd.program_start,
+                               cooperative_hmma};
         auto shader = MakeShaderInfo(env, *cpu_shader_addr);
         CacheResolved(shader_addr, memory_id, map_serial, inv_serial, *cpu_shader_addr, shader);
         return shader;

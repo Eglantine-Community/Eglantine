@@ -1219,6 +1219,8 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     const Id index_pointer_type{TypePointer(spv::StorageClass::Function, U32[1])};
     const Id low_var{AddLocalVariable(index_pointer_type, spv::StorageClass::Function, zero)};
     const Id high_var{AddLocalVariable(index_pointer_type, spv::StorageClass::Function, zero)};
+    const bool inline_cached_load{stage == Stage::Fragment && !table_in_ssbo &&
+                                  info.raw_global_last_hit && !info.stores_raw_global_memory};
     std::array<Id, 3> last_hit{};
     if (info.raw_global_last_hit) {
         const Id private_u64{TypePointer(spv::StorageClass::Private, U64)};
@@ -1228,6 +1230,8 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
                 interfaces.push_back(variable);
             }
         }
+    }
+    if (info.raw_global_last_hit && !inline_cached_load) {
         const Id relative{OpISub(U64, address, OpLoad(U64, last_hit[0]))};
         const Id hit{OpULessThan(U1, relative, OpLoad(U64, last_hit[2]))};
         const Id hit_label{OpLabel()};
@@ -1254,6 +1258,38 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         table = OpBitcast(U64, OpLoad(U32[2], table_pointer));
     }
     OpStore(high_var, count);
+    if (!table_in_ssbo) {
+        const Id directory{OpLoad(
+            U32[1], OpAccessChain(uniform_types.U32, cbufs[0].U32, zero,
+                                  Const(Profile::RAW_GLOBAL_DIRECTORY_OFFSET / 4)))};
+        const Id narrow_label{OpLabel()};
+        const Id ready_label{OpLabel()};
+        const Id enabled{OpINotEqual(U1, directory, zero)};
+        OpSelectionMerge(ready_label, spv::SelectionControlMask::MaskNone);
+        OpBranchConditional(enabled, narrow_label, ready_label);
+        AddLabel(narrow_label);
+        const Id split{OpBitwiseAnd(
+            U32[1], OpShiftRightLogical(U32[1], directory, Const(12u)), Const(63u))};
+        const Id side{OpUConvert(U32[1], OpShiftRightLogical(U64, address, split))};
+        const Id half{OpBitwiseAnd(U32[1], side, one)};
+        const Id position{OpIMul(U32[1], half, Const(6u))};
+        const Id shift{OpBitwiseAnd(
+            U32[1], OpShiftRightLogical(U32[1], directory, position), Const(63u))};
+        const Id mask{OpShiftRightLogical(U32[1], directory, Const(18u))};
+        const Id bucket{OpUConvert(U32[1], OpShiftRightLogical(U64, address, shift))};
+        const Id base{OpIMul(U32[1], half, OpIAdd(U32[1], mask, one))};
+        const Id slot{OpIAdd(U32[1], base, OpBitwiseAnd(U32[1], bucket, mask))};
+        const Id start{OpIMul(U32[1], count, Const(Profile::RAW_GLOBAL_TABLE_ENTRY_SIZE))};
+        const Id offset{OpIAdd(U32[1], start, OpIMul(U32[1], slot, Const(4u)))};
+        const Id location{OpIAdd(U64, table, OpUConvert(U64, offset))};
+        const Id pointer_type{TypePointer(spv::StorageClass::PhysicalStorageBuffer, U32[1])};
+        const Id bounds{OpLoad(U32[1], OpConvertUToPtr(pointer_type, location),
+                               spv::MemoryAccessMask::Aligned, 4u)};
+        OpStore(low_var, OpBitwiseAnd(U32[1], bounds, Const(0xffffu)));
+        OpStore(high_var, OpShiftRightLogical(U32[1], bounds, Const(16u)));
+        OpBranch(ready_label);
+        AddLabel(ready_label);
+    }
     const Id entry_pointer_type{TypePointer(spv::StorageClass::PhysicalStorageBuffer, U64)};
     constexpr u32 ENTRY_ALIGNMENT{8};
     const auto load_entry{[&](Id index, u32 offset) -> Id {
@@ -1553,12 +1589,33 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         }
     }};
 
+    const auto resolve_load{[&](Id addr) -> Id {
+        if (!inline_cached_load) {
+            return OpFunctionCall(U64, translate, addr);
+        }
+        const Id result{AddLocalVariable(TypePointer(spv::StorageClass::Function, U64),
+                                         spv::StorageClass::Function)};
+        const Id relative{OpISub(U64, addr, OpLoad(U64, last_hit[0]))};
+        const Id hit{OpULessThan(U1, relative, OpLoad(U64, last_hit[2]))};
+        const Id search_label{OpLabel()};
+        const Id ready_label{OpLabel()};
+        OpStore(result, OpIAdd(U64, OpLoad(U64, last_hit[1]), relative));
+        OpSelectionMerge(ready_label, spv::SelectionControlMask::MaskNone);
+        OpBranchConditional(hit, ready_label, search_label);
+        AddLabel(search_label);
+        OpStore(result, OpFunctionCall(U64, translate, addr));
+        OpBranch(ready_label);
+        AddLabel(ready_label);
+        return OpLoad(U64, result);
+    }};
+    const auto load_control =
+        inline_cached_load ? spv::FunctionControlMask::Inline : helper_control;
     constexpr u32 ALIGNMENT{4};
     const auto define_load{[&](Id type, RawCoverage::Op op) {
         const Id pointer_type{TypePointer(spv::StorageClass::PhysicalStorageBuffer, type)};
-        const auto [func, addr, output] = BeginGlobalLoad(type, helper_control);
+        const auto [func, addr, output] = BeginGlobalLoad(type, load_control);
         AddLabel();
-        const Id device{OpFunctionCall(U64, translate, addr)};
+        const Id device{resolve_load(addr)};
         const Id then_label{OpLabel()};
         const Id end_label{OpLabel()};
         const Id mapped{OpINotEqual(U1, device, zero64)};
@@ -2468,13 +2525,19 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& separate_b
                     interfaces.push_back(bindless_samplers);
                 }
             }
-            const Id array_type{TypeArray(image_type, Const(BINDLESS_TEXTURE_CAPACITY))};
+            if (!BindlessSupportsType(desc.type)) {
+                throw InvalidArgument("Invalid bindless texture type {}", desc.type);
+            }
+            const u32 capacity{BindlessTextureCapacity(profile.nvn_bindless_table)};
+            const Id array_type{TypeArray(image_type, Const(capacity))};
             const Id id{AddGlobalVariable(TypePointer(spv::StorageClass::UniformConstant,
                                                       array_type),
                                           spv::StorageClass::UniformConstant)};
-            Decorate(id, spv::Decoration::Binding,
-                     BindlessTextureBinding(desc.type,
-                                            BindlessClass(desc.is_integer, desc.is_depth)));
+            const u32 klass{BindlessClass(desc.is_integer, desc.is_depth)};
+            const u32 slot{profile.nvn_bindless_table
+                               ? NvnBindlessTextureBinding(desc.type, klass)
+                               : BindlessTextureBinding(desc.type, klass)};
+            Decorate(id, spv::Decoration::Binding, slot);
             Decorate(id, spv::Decoration::DescriptorSet, BINDLESS_SET);
             Name(id, NameOf(stage, desc, "bindless_tex"));
             textures.push_back({
@@ -2482,7 +2545,7 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& separate_b
                 .sampled_type = sampled_type,
                 .pointer_type = TypePointer(spv::StorageClass::UniformConstant, image_type),
                 .image_type = image_type,
-                .count = BINDLESS_TEXTURE_CAPACITY,
+                .count = capacity,
                 .is_multisample = desc.is_multisample,
                 .is_integer = desc.is_integer,
                 .bindless = true,

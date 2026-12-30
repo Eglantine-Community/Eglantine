@@ -14,6 +14,7 @@
 #include "shader_recompiler/frontend/ir/attribute.h"
 #include "shader_recompiler/frontend/ir/patch.h"
 #include "shader_recompiler/frontend/ir/reg.h"
+#include "shader_recompiler/ray_traversal.h"
 
 namespace Shader::Ampere {
 namespace {
@@ -208,6 +209,11 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         }
         return true;
     }
+    case 0x925:
+        if (insn.Bits(24, 8) || insn.words[1] || insn.words[2] != ((7U << 17) | (3U << 14))) {
+            return fail("native pixel load mode");
+        }
+        return true;
     case 0x919: case 0x9c3: {
         const u32 special = insn.Bits(72, 8);
         if (opcode == 0x9c3 && dest > 63) {
@@ -505,7 +511,8 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
     case 0x3c4: {
         const u32 mode = insn.words[2] & ~0x200U;
         const bool minmax = mode == 0x10000U || mode == 0x14000U;
-        const bool logical = insn.words[2] == 0x4000U || insn.words[2] == 0x8000U;
+        const bool logical =
+            insn.words[2] == 0U || insn.words[2] == 0x4000U || insn.words[2] == 0x8000U;
         const bool signed_order = insn.Bits(73, 1) != 0;
         if (dest >= 63 || insn.words[1] ||
             (insn.words[2] != 0xc000U && !minmax && !logical) || (signed_order && !minmax) ||
@@ -1122,6 +1129,58 @@ struct AmpereBranchTableInfo {
     return std::nullopt;
 }
 
+[[nodiscard]] bool ValidateRayTraversalInstruction(std::span<const Instruction> code, u32 index,
+                                                   std::string_view& error) noexcept {
+    const Instruction& insn = code[index];
+    const Sm86::Opcode opcode = Sm86::OpcodeOf(insn);
+    const auto fail = [&](std::string_view msg) {
+        error = msg;
+        return false;
+    };
+    const auto mode_at = [&](u32 position) {
+        while (position > 0U && Sm86::OpcodeOf(code[position]) != Sm86::Opcode::TTUOPEN) {
+            --position;
+        }
+        return Sm86::OpcodeOf(code[position]) == Sm86::Opcode::TTUOPEN ? code[position].words[1] : 0U;
+    };
+    const auto valid_pair = [](u32 reg) { return reg == 255U || reg < 254U; };
+    switch (opcode) {
+    case Sm86::Opcode::TTUCCTL:
+        return !insn.Bits(16, 16) && !insn.words[1] && !(insn.words[2] & ~0x100U)
+                   ? true
+                   : fail("native ray traversal control mode");
+    case Sm86::Opcode::TTUOPEN:
+        return !insn.Bits(16, 16) && !insn.words[2] &&
+                       (insn.words[1] == RayTraversalMode::Trace ||
+                        insn.words[1] == RayTraversalMode::FetchTriangle ||
+                        insn.words[1] == RayTraversalMode::TestTriangle)
+                   ? true
+                   : fail("native ray traversal mode");
+    case Sm86::Opcode::TTUST: {
+        const u32 address = insn.Bits(40, 24);
+        return !insn.Bits(16, 16) && !(insn.words[2] & ~0xffU) &&
+                       valid_pair(insn.Bits(32, 8)) && valid_pair(insn.Bits(64, 8)) &&
+                       (RayTraversalStoreWord(address) || IsRayTraversalStateStore(address))
+                   ? true
+                   : fail("native ray traversal store");
+    }
+    case Sm86::Opcode::TTULD: {
+        const u32 address = insn.Bits(40, 24);
+        return !insn.Bits(24, 16) && (insn.words[2] & ~0x4ffU) == 0xe0000U &&
+                       valid_pair(insn.Bits(16, 8)) && valid_pair(insn.Bits(64, 8)) &&
+                       (RayTraversalLoadWord(address) || IsRayTraversalStateLoad(address)) &&
+                       (mode_at(index) != RayTraversalMode::TestTriangle ||
+                        (insn.Bits(16, 8) == 255U && insn.Bits(64, 8) == 255U))
+                   ? true
+                   : fail("native ray traversal load");
+    }
+    default:
+        return !insn.Bits(16, 16) && !insn.words[1] && !insn.words[2] && mode_at(index) != 0U
+                   ? true
+                   : fail("native ray traversal start");
+    }
+}
+
 [[nodiscard]] bool ValidateTier2Instruction(std::span<const Instruction> code, u32 index,
                                             const Instruction& insn,
                                             const LoweringOptions& options,
@@ -1470,7 +1529,7 @@ struct AmpereBranchTableInfo {
             return true;
         }
         const u32 u_raw = insn.Bits(32, 6);
-        const bool descriptor = (insn.words[2] & ~(0x3fU | 0xe00U)) == 0x0c1e1100U;
+        const bool descriptor = IsDescriptorGlobalLoad(insn.words[2]);
         const bool evict_first = (insn.words[2] & ~0xe00U) == 0x080e0100U;
         if ((!descriptor && !evict_first &&
              (insn.words[2] & ~(0x04000000U | 0x3fU | 0xe00U | 0x6000U)) != 0x081e8100U) ||
@@ -1508,7 +1567,7 @@ struct AmpereBranchTableInfo {
             }
             return true;
         }
-        if ((insn.words[2] & ~0xe00U) != 0x0010a100U) {
+        if ((insn.words[2] & ~0x4e00U) != 0x0010a100U) {
             return fail("native global store register addressing mode");
         }
         if ((address & 1U) || address >= 254U) {
@@ -1550,8 +1609,8 @@ struct AmpereBranchTableInfo {
         const u32 variable = 0x03800e00U | (uniform_addr ? 0x3fU : 0U);
         const u32 mode = uniform_addr ? 0x0c10e100U : 0x0010e100U;
         const s32 offset = static_cast<s32>(insn.Bits(40, 24) << 8) >> 8;
-        if ((insn.words[2] & ~variable) != mode || (type != 0U && type != 1U && type != 3U) ||
-            (type == 3U && operation != 0U)) {
+        const bool float_add = (type == 3U || type == 4U) && operation == 0U;
+        if ((insn.words[2] & ~variable) != mode || (type != 0U && type != 1U && !float_add)) {
             return fail("native global reduction mode");
         }
         const u32 addr = uniform_addr ? insn.Bits(64, 6) : insn.Bits(24, 8);
@@ -1717,8 +1776,10 @@ struct AmpereBranchTableInfo {
         const bool write = opcode == 0x927;
         const u32 region = insn.Bits(76, 2);
         const bool output = insn.Bits(79, 1) != 0U;
-        if ((insn.words[2] & ~0xf800U) != 0U || (region != 0U && region != 3U) ||
-            (write && !output) || (!write && region != 3U) || (!write && insn.Bits(16, 8) == 255U)) {
+        const u32 size = insn.Bits(74, 2);
+        if ((insn.words[2] & ~0xfc00U) != 0U || (region != 0U && region != 3U) || size == 3U ||
+            (size == 1U && (region != 3U || insn.Bits(78, 1))) || (write && !output) ||
+            (!write && region != 3U) || (!write && insn.Bits(16, 8) == 255U)) {
             return fail("native stage buffer access mode");
         }
         return true;
@@ -1868,8 +1929,9 @@ struct AmpereBranchTableInfo {
             mask == 0U || (flags76 & ~5U) ||
             (multisample && (dimension != 1U || level || offsets || (source_a & 1U) ||
                              source_a >= 254U || source_b == 255U)) ||
-            (offsets && (dimension != 1U || (source_a & 1U) || source_a >= 254U ||
-                         source_b == 255U || (level && ((source_b & 1U) || source_b >= 254U)))) ||
+            (offsets && ((dimension != 1U && !array) || (array && level) || (source_a & 1U) ||
+                         source_a >= 254U || source_b == 255U ||
+                         ((level || array) && ((source_b & 1U) || source_b >= 254U)))) ||
             insn.Bits(81, 3) != 7U || (insn.Bits(87, 3) != 1U && !level) || (level && volume) ||
             (level && dimension == 1U && ((source_a & 1U) || source_a >= 254U)) ||
             (level && array && ((source_b & 1U) || source_b >= 254U)) || insn.Bits(59, 1) ||
@@ -1891,12 +1953,20 @@ struct AmpereBranchTableInfo {
         const u32 source_b = insn.Bits(32, 8);
         const u32 dimension = insn.Bits(61, 3);
         const u32 coordinates = coordinate_count[dimension];
-        const u32 count = coordinates + 1U;
+        const bool level = insn.Bits(87, 3) == 3U;
+        const u32 count = coordinates + (level ? 2U : 1U);
         const u32 in_a = (count + 1U) / 2U;
-        if (coordinates == 0U || !insn.Bits(59, 1) || !insn.Bits(60, 1) || insn.Bits(40, 19) ||
-            insn.Bits(76, 5) || insn.Bits(81, 3) != 7U || insn.Bits(87, 3) != 1U ||
-            insn.Bits(91, 1) || mask == 0U || source_a == 255U || source_a + in_a > 255U ||
-            source_b == 255U || source_b + (count - in_a) > 255U) {
+        const u32 dest = insn.Bits(16, 8);
+        const u32 second_dest = insn.Bits(64, 8);
+        const u32 components = static_cast<u32>(std::popcount(mask));
+        const bool split = second_dest != 255U;
+        if (coordinates == 0U || count > 4U || !insn.Bits(59, 1) || !insn.Bits(60, 1) ||
+            insn.Bits(40, 19) || insn.Bits(76, 5) || insn.Bits(81, 3) != 7U ||
+            (insn.Bits(87, 3) != 1U && !level) || insn.Bits(91, 1) || mask == 0U ||
+            source_a + in_a > 255U || source_b + (count - in_a) > 255U ||
+            (level && ((source_a & 1U) || (count == 4U && (source_b & 1U)))) ||
+            (dest != 255U && dest + (split ? (std::min)(components, 2U) : components) > 255U) ||
+            (split && components > 2U && second_dest + components - 2U > 255U)) {
             return fail("native bindless texel fetch mode");
         }
         return true;
@@ -1912,10 +1982,18 @@ struct AmpereBranchTableInfo {
         const bool array = dimension == 5U;
         const bool volume = dimension == 2U;
         const bool split = second_dest != 255U;
+        const bool level = insn.Bits(87, 3) == 3U;
+        const u32 source_b = insn.Bits(32, 8);
+        const bool offsets = insn.Bits(76, 1) != 0U;
         if (handle >= 63U || insn.Bits(46, 13) || !insn.Bits(91, 1) || !insn.Bits(60, 1) ||
-            insn.Bits(59, 1) || insn.Bits(76, 5) || insn.Bits(81, 3) != 7U ||
-            insn.Bits(87, 3) != 1U || (dimension != 0U && dimension != 1U && !array && !volume) ||
+            insn.Bits(59, 1) || insn.Bits(77, 4) || insn.Bits(81, 3) != 7U ||
+            (offsets && (dimension != 1U || level || (source_a & 1U) || source_a >= 254U ||
+                         source_b == 255U)) ||
+            (insn.Bits(87, 3) != 1U && !level) ||
+            (dimension != 0U && dimension != 1U && !array && !volume) ||
             mask == 0U || ((array || volume) && source_a >= 254U) ||
+            (level && dimension != 0U && ((source_a & 1U) || source_a >= 254U)) ||
+            (level && (array || volume) && ((source_b & 1U) || source_b >= 254U)) ||
             (dest != 255U && dest + (split ? (std::min)(components, 2U) : components) > 255U) ||
             (split && components > 2U && second_dest + components - 2U > 255U)) {
             return fail("native bindless texel fetch mode");
@@ -2337,6 +2415,7 @@ bool IsDirectTier1Opcode(u32 opcode) noexcept {
     case Sm86::Opcode::MOV_CR: case Sm86::Opcode::MOV_UR:
     case Sm86::Opcode::UMOV_IR: case Sm86::Opcode::UMOV_UR:
     case Sm86::Opcode::LDC: case Sm86::Opcode::ULDC: case Sm86::Opcode::ULDC_IDX:
+    case Sm86::Opcode::PIXLD:
     case Sm86::Opcode::S2R: case Sm86::Opcode::S2UR:
     case Sm86::Opcode::CS2R: case Sm86::Opcode::LEPC:
     case Sm86::Opcode::NOP:
@@ -2459,6 +2538,8 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case Sm86::Opcode::SHFL_RI: case Sm86::Opcode::SHFL_IR: case Sm86::Opcode::SHFL_II:
     case Sm86::Opcode::MATCH:
     case Sm86::Opcode::MOVM: case Sm86::Opcode::HMMA: case Sm86::Opcode::LDSM:
+    case Sm86::Opcode::TTUOPEN: case Sm86::Opcode::TTUST: case Sm86::Opcode::TTULD:
+    case Sm86::Opcode::TTUGO: case Sm86::Opcode::TTUCCTL:
         return true;
     default:
         return false;
@@ -2774,6 +2855,14 @@ ProgramAnalysis AnalyzeProgram(std::span<const Instruction> code, const Lowering
                 return fail(index, "native trap mode");
             }
             break;
+        case Sm86::Opcode::TTUOPEN: case Sm86::Opcode::TTUST: case Sm86::Opcode::TTULD:
+        case Sm86::Opcode::TTUGO: case Sm86::Opcode::TTUCCTL: {
+            std::string_view traversal_error;
+            if (!ValidateRayTraversalInstruction(code, index, traversal_error)) {
+                return fail(index, traversal_error);
+            }
+            break;
+        }
         default: {
             if (IsDirectTier1Opcode(opcode)) {
                 std::string_view tier1_error;

@@ -137,6 +137,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
     X(vkCreateQueryPool);
     X(vkCreateRenderPass);
     X(vkCreateRenderPass2);
+    X(vkCreateAccelerationStructureKHR);
     X(vkCreateSampler);
     X(vkCreateSemaphore);
     X(vkCreateShaderModule);
@@ -193,6 +194,9 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
     X(vkUnmapMemory);
     X(vkUpdateDescriptorSetWithTemplate);
     X(vkUpdateDescriptorSets);
+    X(vkDestroyAccelerationStructureKHR);
+    X(vkGetAccelerationStructureBuildSizesKHR);
+    X(vkGetAccelerationStructureDeviceAddressKHR);
     X(vkGetBufferDeviceAddress);
     X(vkGetMemoryHostPointerPropertiesEXT);
     X(vkGetDescriptorSetLayoutSizeEXT);
@@ -363,6 +367,11 @@ void Destroy(VkDevice device, VkQueryPool handle, const DeviceDispatch& dld) noe
 
 void Destroy(VkDevice device, VkRenderPass handle, const DeviceDispatch& dld) noexcept {
     dld.vkDestroyRenderPass(device, handle, nullptr);
+}
+
+void Destroy(VkDevice device, VkAccelerationStructureKHR handle,
+             const DeviceDispatch& dld) noexcept {
+    dld.vkDestroyAccelerationStructureKHR(device, handle, nullptr);
 }
 
 void Destroy(VkDevice device, VkSampler handle, const DeviceDispatch& dld) noexcept {
@@ -807,6 +816,38 @@ Pipeline Device::CreateComputePipeline(const VkComputePipelineCreateInfo& ci,
     }
     Check(result);
     return Pipeline(object, handle, *dld);
+}
+
+AccelerationStructure Device::CreateAccelerationStructureKHR(
+    const VkAccelerationStructureCreateInfoKHR& ci) const {
+    VkAccelerationStructureKHR object;
+    Check(dld->vkCreateAccelerationStructureKHR(handle, &ci, nullptr, &object));
+    return AccelerationStructure(object, handle, *dld);
+}
+
+VkAccelerationStructureBuildSizesInfoKHR Device::GetAccelerationStructureBuildSizesKHR(
+    const VkAccelerationStructureBuildGeometryInfoKHR& info,
+    const u32* primitive_counts) const noexcept {
+    VkAccelerationStructureBuildSizesInfoKHR sizes{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR,
+        .pNext = nullptr,
+        .accelerationStructureSize = 0,
+        .updateScratchSize = 0,
+        .buildScratchSize = 0,
+    };
+    dld->vkGetAccelerationStructureBuildSizesKHR(
+        handle, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, primitive_counts, &sizes);
+    return sizes;
+}
+
+VkDeviceAddress Device::GetAccelerationStructureDeviceAddressKHR(
+    VkAccelerationStructureKHR structure) const noexcept {
+    const VkAccelerationStructureDeviceAddressInfoKHR info{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
+        .pNext = nullptr,
+        .accelerationStructure = structure,
+    };
+    return dld->vkGetAccelerationStructureDeviceAddressKHR(handle, &info);
 }
 
 Sampler Device::CreateSampler(const VkSamplerCreateInfo& ci) const {

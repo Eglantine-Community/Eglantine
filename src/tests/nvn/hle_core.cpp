@@ -202,7 +202,7 @@ TEST_CASE("nvn hle device: ray tracing sizing, uniform handles and fast-clear in
              {Rig::I(DEVICE), Rig::I(info), Rig::I(out_as), Rig::I(0), Rig::I(0)});
     CHECK(rig.memory.Get<u64>(out_as) == 0x100000);
 
-    rig.memory.Put<std::array<u64, 4>>(geom, {});
+    rig.memory.Put<std::array<u64, 8>>(geom, {});
     rig.memory.Put<u32>(geom, 3);
     rig.memory.Put<u64>(geom + 0x10, 4096);
     rig.memory.Put<u64>(info + 0x08, geom);
@@ -210,8 +210,8 @@ TEST_CASE("nvn hle device: ray tracing sizing, uniform handles and fast-clear in
     rig.memory.Put<u32>(info + 0x14, 0x10);
     rig.Call("nvnDeviceCalculateAccelerationStructureMemoryRequirements",
              {Rig::I(DEVICE), Rig::I(info), Rig::I(out_as), Rig::I(out_build), Rig::I(out_update)});
-    CHECK(rig.memory.Get<u64>(out_as) == 0x1000 + u64{4096} * 0x130);
-    CHECK(rig.memory.Get<u64>(out_build) == u64{4096} * 0x70);
+    CHECK(rig.memory.Get<u64>(out_as) == 0x200 + u64{4096} * 0x40);
+    CHECK(rig.memory.Get<u64>(out_build) == 0x100);
     CHECK(rig.memory.Get<u64>(out_update) == 0);
 
     CHECK(rig.Call("nvnDeviceRegisterFastClearStencil", {Rig::I(DEVICE), Rig::I(0)}) == 1);

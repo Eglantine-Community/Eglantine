@@ -160,6 +160,8 @@ Render-pass creation uses attachment arrays sized for the color and depth/stenci
 
 If the driver rejects the optional packed depth/stencil conversion shader, the texture cache logs the reason once and uses its direct copy path for the rest of the session.
 
+NVN buffer-to-texture copies unpack CPU-readable D24S8 and D32FS8 texels into separate depth and stencil planes. X8D24 discards its padding byte. A D24 upload converts to normalized D16 or floating-point D32 when the device substitutes one of those formats. Copies preserve row and slice strides. Pending GPU writes to the source, multisampling and unknown layouts prevent this CPU conversion. Initial storage uploads unpack each mip level and layer after the guest bytes have been untiled. Texture-to-buffer copies retain their existing restrictions.
+
 The NCZ loader rejects invalid extents and block tables at open time. A failed block read returns a short read through the VFS and logs the block index and source offset when decoding or reading the payload fails. Compressed NCZBLOCK blocks are decoded by xspe, then by libzstd if xspe refuses them (ADR 0033).
 
 Dynarmic's portable decode, IR, arithmetic, and selected host backend support compile without C++ exceptions. The x64 emitter catches Xbyak errors at block emission and cache invalidation and returns their status. The host x64 exclusive-monitor lock uses atomics without generating startup code. A failed block lookup halts execution and prevents reuse of the partially modified code cache. Xbyak remains exception-enabled because its status-mode byte emitter can continue after automatic buffer growth fails.

@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <optional>
+#include <vector>
 
 #include "common/boot_counter.h"
 #include "common/logging.h"
@@ -15,6 +16,7 @@
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/hle/nvn/thunk_encoding.h"
+#include "video_core/nvn/acceleration_structure.h"
 #include "video_core/nvn/timestamp_mode.h"
 
 namespace Core::NvnHle::Hle {
@@ -356,28 +358,31 @@ void nvnDeviceCalculateAccelerationStructureMemoryRequirements(Call& c) {
     const u64 size_out = c.args.NextPointer();
     const u64 scratch_out = c.args.NextPointer();
     const u64 update_out = c.args.NextPointer();
-    constexpr u32 GeometryInstances = 3;
-    constexpr u64 InstanceBytes = 0x130;
-    constexpr u64 InstanceScratchBytes = 0x70;
-    constexpr u64 HeaderBytes = 0x1000;
+    constexpr u64 ScratchBytes = 0x100;
     constexpr u64 FallbackBytes = 0x100000;
 
     u64 size = FallbackBytes;
     u64 scratch = FallbackBytes;
-    const u64 geometries = info != 0 ? c.Load<u64>(info + 0x08) : 0;
+    const u64 address = info != 0 ? c.Load<u64>(info + 0x08) : 0;
     const u32 count = info != 0 ? c.Load<u32>(info + 0x10) : 0;
-    const u32 type = geometries != 0 ? c.Load<u32>(geometries) : 0;
-    if (count == 1 && type == GeometryInstances) {
-        const u64 instances = std::min<u64>(c.Load<u64>(geometries + 0x10), 1u << 24);
-        size = HeaderBytes + instances * InstanceBytes;
-        scratch = instances * InstanceScratchBytes;
+    std::vector<VideoCommon::Nvn::AccelerationInput> inputs;
+    if (address != 0 && count <= VideoCommon::Nvn::MaxAccelerationInputs) {
+        for (u32 i = 0; i < count; ++i) {
+            using Input = VideoCommon::Nvn::GuestAccelerationInput;
+            inputs.push_back(VideoCommon::Nvn::MakeAccelerationInput(
+                c.Load<Input>(address + i * sizeof(Input))));
+        }
+    }
+    if (const auto required = VideoCommon::Nvn::AccelerationStructureSize(inputs)) {
+        size = *required;
+        scratch = ScratchBytes;
     } else {
         static std::atomic<bool> logged{};
         if (!logged.exchange(true, std::memory_order_relaxed)) {
             LOG_WARNING(Core,
                         "[nvn] nvnDeviceCalculateAccelerationStructureMemoryRequirements: {} "
                         "geometries of type {}, answering {:#x} bytes",
-                        count, type, FallbackBytes);
+                        count, inputs.empty() ? 0 : inputs[0].type, FallbackBytes);
         }
     }
     if (size_out != 0) {

@@ -19,6 +19,7 @@ struct Profile {
     u32 supported_spirv{0x00010000};
     bool unified_descriptor_binding{};
     bool separate_texture_arrays{};
+    bool nvn_bindless_table{};
     bool runtime_rectangle_sampling{};
     bool support_descriptor_aliasing{};
     bool support_int8{};
@@ -81,6 +82,7 @@ struct Profile {
     bool has_broken_spirv_subgroup_mask_vector_extract_dynamic{};
     bool has_broken_spirv_subgroup_shuffle{};
     bool support_cooperative_hmma{};
+    bool support_ray_query{};
     bool has_broken_spirv_fragment_shuffle{};
     u32 max_subgroup_size{};
 
@@ -92,6 +94,7 @@ struct Profile {
 
     bool support_raw_global_memory{};
     static constexpr u32 RAW_GLOBAL_TABLE_OFFSET{0xF00};
+    static constexpr u32 RAW_GLOBAL_DIRECTORY_OFFSET{0xF04};
     static constexpr u32 RAW_GLOBAL_TABLE_ADDRESS_OFFSET{0xF08};
     static constexpr u32 RAW_GLOBAL_TABLE_ENTRY_SIZE{24};
     static constexpr u32 RAW_GLOBAL_TABLE_SSBO_ENTRIES_WORD{4};

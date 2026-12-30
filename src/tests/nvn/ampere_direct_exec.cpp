@@ -630,11 +630,53 @@ TEST_CASE("Direct Ampere GPU execution: UPRMT extends a signed byte into a unifo
     }
 }
 
+TEST_CASE("Direct Ampere adds both half floats of a packed global reduction",
+          "[nvn][ampere_direct_exec][ampere_reduction]") {
+    auto rig = CustomComputeRig::Create();
+    if (!rig) {
+        SKIP("no Vulkan device");
+    }
+    const std::array<Inst, 5> shader{{
+        MovC0(2, 0x20),
+        MovC0(3, 0x24),
+        MovImm(8, 0xbc003800U),
+        {{0x0200798eU, (4U << 8) | 8U, 0x0010e900U, Sched}},
+        Exit,
+    }};
+    const std::array<u32, 3> initial{0xaabbccddU, 0x40003c00U, 0x11223344U};
+    std::array<u32, 3> result{};
+    REQUIRE(rig->Run(shader, {}, 8, 1, initial, result));
+    CHECK(result[0] == initial[0]);
+    CHECK(result[1] == 0xc6004500U);
+    CHECK(result[2] == initial[2]);
+}
+
 TEST_CASE("Direct Ampere GPU execution: multi-lane warp ops and BRXU jump table",
           "[nvn][ampere_direct_exec]") {
     auto rig = CustomComputeRig::Create();
     if (!rig) {
         SKIP("no Vulkan device");
+    }
+
+    SECTION("REDUX.AND ignores inactive lanes and STG.STRONG.GPU writes each result") {
+        const std::array<Inst, 11> shader{{
+            S2R(4, 33),
+            MovC0(2, 0x20),
+            MovC0(3, 0x24),
+            MovImm(5, 0xa501ffe0U),
+            Add(0, 4, 5),
+            {{0x000773c4, 0U, 0U, 0x000ee200}},
+            MovFromUr(12, 7),
+            LeaReg(6, 4, 2, ZeroGpr, 2U, false, false, false, 1U),
+            Iadd3Reg(7, 3, ZeroGpr, ZeroGpr, false, false, false, 7U, 7U, true, 1U),
+            {{0x06007386, 0x0000000c, 0x0010e900, 0x0011e800}},
+            Exit,
+        }};
+        std::array<u32, 19> out{};
+        REQUIRE(rig->Run(shader, {}, 19, 1, {}, out));
+        for (const u32 value : out) {
+            CHECK(value == 0xa501ffe0U);
+        }
     }
 
     SECTION("32-thread REDUX, R2UR, VOTEU, UIADD3, @UPn") {

@@ -1872,24 +1872,24 @@ GpuWriteState Recorder::PollGpuWrites(u64 marker, u64 address, u64 size, u64 max
     return impl->sink.PollGpuWrites(marker, address, size, max_seq);
 }
 
-void Recorder::NotifyTextureWritten(u64 texture_va) {
+void Recorder::NotifyTextureWritten(u64 texture_va, u32 replacement_mask) {
     const TextureObject* texture =
         impl->Lookup(impl->textures, ObjectKind::Texture, texture_va, __func__);
     if (!texture) {
         return;
     }
     std::lock_guard lock{impl->sink_mutex};
-    impl->sink.NotifyTextureWritten(texture->serial);
+    impl->sink.NotifyTextureWritten(texture->serial, replacement_mask);
 }
 
-bool Recorder::FlushTextureToGuest(u64 texture_va) {
+bool Recorder::FlushTextureToGuest(u64 texture_va, u32 replacement_mask) {
     const TextureObject* texture =
         impl->Lookup(impl->textures, ObjectKind::Texture, texture_va, __func__);
     if (!texture) {
         return false;
     }
     const u64 serial = texture->serial;
-    return impl->sink.FlushTextureToGuest(serial);
+    return impl->sink.FlushTextureToGuest(serial, replacement_mask);
 }
 
 void Recorder::MemoryPoolFinalize(u64 pool_va) {

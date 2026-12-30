@@ -377,8 +377,7 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
               (mirror->storage ||
                mirror->ubo_thrash_present == impl.stats.presents.load(std::memory_order_relaxed)) &&
               mirror->wanted->CoversSingleWord(use.offset, use.size))) &&
-            mirror->write_epoch && mirror->pages.CoversSingleWord(use.offset, use.size) &&
-            mirror->write_epoch->load(std::memory_order_acquire) == mirror->epoch_clean) {
+            mirror->CurrentInOneWord(use.offset, use.size)) {
             serve(use, *mirror->buffer);
             continue;
         }
@@ -633,6 +632,24 @@ bool DrawContext::ShadowIsAloneIn(const DrawPlan& plan, const DrawPlan::RangeUse
             return false;
         }
     }
+    return true;
+}
+
+bool DrawContext::AllocGatheredInput(u64 address, u64 size, BufferRef& result) {
+    InFlight& flight = host->HostFlight();
+    constexpr u64 budget = VERTEX_STAGE_LIMITS.max_total_bytes;
+    const u64 available = budget - flight.gathered_input_budget_used;
+    if (available < 2 * SHADOW_ALIGNMENT || size > available - 2 * SHADOW_ALIGNMENT) {
+        ++counters.virtual_input_budget_skips;
+        return false;
+    }
+    if (!AllocShadow(size, address, result.buffer, result.offset)) {
+        return false;
+    }
+    result.range = size;
+    flight.gathered_input_budget_used += size + 2 * SHADOW_ALIGNMENT;
+    ++counters.virtual_input_ranges;
+    counters.virtual_input_bytes += size;
     return true;
 }
 

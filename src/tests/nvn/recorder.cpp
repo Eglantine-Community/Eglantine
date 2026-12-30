@@ -1078,10 +1078,16 @@ TEST_CASE("nvn recorder: ClearTexture keeps its channel mask through submit", "[
     f.memory.Put(SCRATCH, region);
     const std::array<u32, 4> color{1, 2, 3, 4};
     f.memory.Put(SCRATCH + 0x100, color);
+    constexpr u64 VIEW = SCRATCH + 0x200;
+    GuestTextureView view{};
+    view.format = 0x25;
+    f.memory.Put(VIEW, view);
     const u64 handle = f.Record(0, [&] {
         f.recorder.ClearTexture(Fixture::CMD, Obj(10), 0, SCRATCH, SCRATCH + 0x100, 0x1, true);
-        f.recorder.ClearTexture(Fixture::CMD, Obj(10), 0, SCRATCH, SCRATCH + 0x100, 0xF, false);
-        f.recorder.ClearTexture(Fixture::CMD, Obj(10), 0, SCRATCH, SCRATCH + 0x100, 0x6, false);
+        f.recorder.ClearTexture(Fixture::CMD, Obj(10), VIEW, SCRATCH, SCRATCH + 0x100, 0xF, false);
+        view.set_bits = GUEST_VIEW_SET_FORMAT;
+        f.memory.Put(VIEW, view);
+        f.recorder.ClearTexture(Fixture::CMD, Obj(10), VIEW, SCRATCH, SCRATCH + 0x100, 0x6, false);
     });
     REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{handle}) == 1);
     const std::vector<u64>& list = f.sink.submissions.at(0).lists.at(0);
@@ -1091,6 +1097,15 @@ TEST_CASE("nvn recorder: ClearTexture keeps its channel mask through submit", "[
     CHECK(FindRecord(list, Op::ClearTexture, 2)->flags == 0x6);
     CHECK(RecordPayload<ClearTexturePayload>(FindRecord(list, Op::ClearTexture, 0))->is_integer ==
           1);
+    for (u32 i = 0; i < 2; ++i) {
+        const auto* record =
+            RecordPayload<ClearTexturePayload>(FindRecord(list, Op::ClearTexture, i));
+        CHECK(record->view_format == 0);
+    }
+    const auto* clear = RecordPayload<ClearTexturePayload>(FindRecord(list, Op::ClearTexture, 2));
+    CHECK(clear->view_format == 0x25);
+    CHECK(clear->is_integer == 0);
+    CHECK(std::equal(color.begin(), color.end(), clear->color));
 }
 
 TEST_CASE("nvn recorder: objects used by an open recording are not destroyed", "[nvn]") {

@@ -41,6 +41,7 @@
 #include "video_core/renderer_vulkan/present/sgsr.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
@@ -904,6 +905,8 @@ Context::Impl::~Impl() {
     download_cache = {};
     large_download_cache.Clear();
     quad_indirect.reset();
+    acceleration.reset();
+    acceleration_failed = false;
     camera_motion_pass.reset();
     game_fsr3.clear();
     fsr3_gpu.reset();
@@ -1013,6 +1016,11 @@ void Context::Impl::UpdateMemoryPolicy(const Device::DeviceMemoryPressure& memor
         LOG_INFO(Render_Vulkan,
                  "[nvn] low video memory policy {}: heap {} MiB, budget {} MiB, in use {} MiB",
                  limited ? "on" : "off", heap >> 20, memory.budget >> 20, memory.occupied >> 20);
+    }
+    if (draw_resources) {
+        const auto pressure = MemoryPolicy::Pressure(memory.budget, memory.occupied,
+                                                     memory.replay_allocator_slack, limited);
+        draw_resources->SetShadowPressure(!limited && pressure.excess != 0);
     }
     pool_mirror_budget.store(MemoryPolicy::PoolMirrors(memory.budget, ~u64{0}, limited),
                              std::memory_order_relaxed);
@@ -1274,7 +1282,7 @@ void Context::Impl::Dispatch(Command& command) {
             impl.NotifyEventCpuNow(c);
         }
         void operator()(CmdTextureWritten& c) const {
-            impl.NotifyTextureWrittenNow(c.serial);
+            impl.NotifyTextureWrittenNow(c.serial, c.replacement_mask);
         }
         void operator()(CmdFlushTexture& c) const {
             impl.FlushSubmitBatch();
@@ -1549,6 +1557,33 @@ MeshIndirectGpu* Context::Impl::MeshIndirect() {
         }
     }
     return mesh_indirect.get();
+}
+
+AccelerationStructures* Context::Impl::Acceleration() {
+    if (!acceleration && !acceleration_failed) {
+        if (!SupportsRayQuery(device)) {
+            acceleration_failed = true;
+            LOG_WARNING(Render_Vulkan, "[nvn] the GPU has no ray queries: acceleration structures "
+                                       "stay empty");
+            return nullptr;
+        }
+        try {
+            acceleration = std::make_unique<AccelerationStructures>(
+                device,
+                [this](u64 size, VkBufferUsageFlags usage) {
+                    return CreateHostBuffer(size, usage, MemoryUsage::DeviceLocal);
+                },
+                [this](std::shared_ptr<const void> object) {
+                    retired.push_back({replay_seq.load(std::memory_order_relaxed),
+                                       [object]() mutable { object.reset(); }});
+                });
+        } catch (const std::exception& exception) {
+            acceleration_failed = true;
+            LOG_ERROR(Render_Vulkan, "[nvn] acceleration structures unavailable: {}",
+                      exception.what());
+        }
+    }
+    return acceleration.get();
 }
 
 QuadIndirectGpu* Context::Impl::QuadIndirect() {
@@ -2531,8 +2566,8 @@ VC::GpuWriteState Context::PollGpuWrites(u64 marker, u64 guest_address, u64 size
     return state;
 }
 
-void Context::NotifyTextureWritten(u64 texture_serial) {
-    impl->Enqueue(CmdTextureWritten{texture_serial}, nullptr);
+void Context::NotifyTextureWritten(u64 texture_serial, u32 replacement_mask) {
+    impl->Enqueue(CmdTextureWritten{texture_serial, replacement_mask}, nullptr);
 }
 
 void Context::NotifyEventCpu(u64 address, VC::EventCpuChange change, u32 value) {
@@ -2544,13 +2579,13 @@ void Context::NotifyEventCpu(u64 address, VC::EventCpuChange change, u32 value) 
     impl->Enqueue(CmdEventCpu{address, change, value}, nullptr);
 }
 
-bool Context::FlushTextureToGuest(u64 texture_serial) {
+bool Context::FlushTextureToGuest(u64 texture_serial, u32 replacement_mask) {
     if (impl->device_lost.load(std::memory_order_acquire)) {
         return false;
     }
     auto done = std::make_shared<std::promise<bool>>();
     std::future<bool> result = done->get_future();
-    impl->Enqueue(CmdFlushTexture{texture_serial, done}, nullptr);
+    impl->Enqueue(CmdFlushTexture{texture_serial, replacement_mask, done}, nullptr);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (result.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) {
         bool stopping;
@@ -3555,6 +3590,10 @@ void Context::CollectStats(std::vector<VideoCommon::Nvn::SinkStat>& out) const {
         out.push_back({"draw state elided: descriptor sets", draw.elided_descriptors.load()});
         out.push_back({"draw state elided: vertex buffer binds", draw.elided_vertex_binds.load()});
         out.push_back({"draw state elided: index buffer binds", draw.elided_index_binds.load()});
+        out.push_back({"virtual draw inputs: ranges gathered", draw.virtual_input_ranges.load()});
+        out.push_back({"virtual draw inputs: bytes gathered", draw.virtual_input_bytes.load()});
+        out.push_back({"virtual draw inputs: cached binds", draw.virtual_input_reuses.load()});
+        out.push_back({"virtual draw inputs: budget skips", draw.virtual_input_budget_skips.load()});
         out.push_back({"vertex staging: passes", draw.vertex_stage_passes.load()});
         out.push_back({"vertex staging: ranges copied", draw.vertex_stage_ranges.load()});
         out.push_back({"vertex staging: copy regions", draw.vertex_stage_regions.load()});

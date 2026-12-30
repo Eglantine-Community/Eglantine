@@ -50,6 +50,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_depth_resample.h"
 #include "video_core/renderer_vulkan/nvn/nvn_scaled_copy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
+#include "video_core/renderer_vulkan/nvn/nvn_acceleration.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
@@ -285,6 +286,10 @@ struct Pool {
         }
         return nullptr;
     }
+    [[nodiscard]] const SplitRun* FindReadableSplitRun(u64 offset, u64 range_size) {
+        const SplitRun* const run = FindSplitRun(offset, range_size);
+        return run && !HasPendingMirrorWrite(offset, range_size) ? run : nullptr;
+    }
     [[nodiscard]] bool SharesGuestMemory() const noexcept {
         return backing == Backing::Imported ||
                (backing == Backing::Mirror && !split_runs.empty());
@@ -471,6 +476,14 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 standin_upload_gen{0};
     std::optional<AstcStandin> pending_standin;
     Tegra::Texture::ASTC::Channels standin_class{Tegra::Texture::ASTC::Channels::Rgba};
+
+    void PinSmartStandin() {
+        pending_standin.reset();
+        standin_pinned = true;
+        standin_empty = false;
+        standin_fresh = false;
+        standin_class = Tegra::Texture::ASTC::Channels::Rgba;
+    }
 };
 
 inline AstcStandin SmartFilterFor(const Storage& s, AstcStandin standin, const SmartBc& smart) {
@@ -587,6 +600,7 @@ struct InFlight {
     bool raw_writes{false};
     bool raw_writes_unaliased{false};
     std::vector<std::shared_ptr<ArenaChunk>> arena;
+    u64 gathered_input_budget_used{};
     std::vector<std::shared_ptr<ShadowChunk>> shadow;
     std::vector<std::shared_ptr<ShadowChunk>> scratch_shadows;
     std::vector<std::shared_ptr<vk::DescriptorPool>> descriptor_pools;
@@ -718,9 +732,11 @@ struct CmdCpuWrite {
 };
 struct CmdTextureWritten {
     u64 serial;
+    u32 replacement_mask;
 };
 struct CmdFlushTexture {
     u64 serial;
+    u32 replacement_mask;
     std::shared_ptr<std::promise<bool>> done;
 };
 struct CmdEventCpu {
@@ -783,10 +799,31 @@ struct RawGlobalSource {
     u32 priority;
 };
 
+struct RawGlobalDirectory {
+    std::array<u32, 2> shifts{};
+    u32 mask{};
+    u32 split_bit{};
+    u32 split_index{};
+    u64 upper_base{};
+
+    [[nodiscard]] u32 Header() const {
+        return (mask << 18) | (split_bit << 12) | (shifts[1] << 6) | shifts[0];
+    }
+
+    [[nodiscard]] size_t SizeBytes() const {
+        return mask != 0 ? 2 * (mask + 1) * sizeof(u32) : 0;
+    }
+
+    void Write(std::span<const RawGlobalRange> entries, std::span<u8> destination) const;
+};
+
+[[nodiscard]] RawGlobalDirectory MakeRawGlobalDirectory(std::span<const RawGlobalRange> entries);
+
 struct RawTableBuffer {
     vk::Buffer buffer;
     u64 address{};
     u32 count{};
+    u32 directory{};
 };
 
 void AppendRawGlobalRange(std::vector<RawGlobalRange>& ranges, u64 guest, u64 device, u64 size);
@@ -844,6 +881,7 @@ struct Context::Impl {
         VkExtent2D render{};
         VkExtent2D output{};
         u32 last_evaluation{};
+        bool history_valid{};
     };
     std::unordered_map<u32, GameDlssViewport> game_dlss;
     u32 game_dlss_evaluations{};
@@ -1240,7 +1278,7 @@ struct Context::Impl {
     u64 raw_write_through_table_generation{0};
     [[nodiscard]] const RawWriteThroughTable& RawStoreAliasTable();
     [[nodiscard]] std::shared_ptr<RawTableBuffer> UploadRawTable(
-        std::span<const RawGlobalRange> entries);
+        std::span<const RawGlobalRange> entries, RawGlobalDirectory directory = {});
     [[nodiscard]] const RawGlobalTable& RawGlobalMemoryTable();
     void RawMemoryChanged() noexcept {
         raw_generation.fetch_add(1, std::memory_order_release);
@@ -1530,6 +1568,9 @@ struct Context::Impl {
     std::unique_ptr<QuadIndirectGpu> quad_indirect;
     bool quad_indirect_failed{false};
     [[nodiscard]] QuadIndirectGpu* QuadIndirect();
+    std::unique_ptr<AccelerationStructures> acceleration;
+    bool acceleration_failed{false};
+    [[nodiscard]] AccelerationStructures* Acceleration();
     std::unique_ptr<VertexStageGpu> vertex_stage;
     bool vertex_stage_failed{false};
     [[nodiscard]] VertexStageGpu* VertexStage();
@@ -1874,7 +1915,7 @@ struct Context::Impl {
     void NotifyCpuWriteNow(u64 address, u64 size, bool host_write = false);
     void FlushedRuns(Pool& pool, u64 begin, u64 size, std::vector<std::pair<u64, u64>>& runs);
     void NotifyHostWriteNow(u64 address, u64 size);
-    void NotifyTextureWrittenNow(u64 texture_serial);
+    void NotifyTextureWrittenNow(u64 texture_serial, u32 replacement_mask);
     bool SettleLinearWriteback(Storage& s);
     void DetectGuestChange(Storage& s, u64 seq);
     bool TakePoolCpuWrites(Pool& pool);

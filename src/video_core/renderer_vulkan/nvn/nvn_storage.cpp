@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <numeric>
@@ -505,14 +506,16 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         }, mario_kart_world);
     };
     bool changed = false;
-    u64 hashed = (std::min)(size, u64{16384});
+    const bool verify_raw = raw_pending && full && s.dynamic && pool.IsVirtual() &&
+                            s.origin == StorageOrigin::Cpu;
+    u64 hashed = verify_raw ? 0 : (std::min)(size, u64{16384});
     if (watching) {
         const u64 sample = signature();
         changed = s.watch_valid && sample != s.sample_hash;
         s.sample_hash = sample;
         s.watch_valid = true;
     } else {
-        changed = signature() != s.sample_hash;
+        changed = !verify_raw && signature() != s.sample_hash;
         if (!changed && full) {
             changed = HashGuestBytes(data, size) != s.guest_hash;
             hashed += size;
@@ -565,7 +568,11 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
                  changed, check_ns / 1e6, guest_ns / 1e6);
     }
     if (!changed) {
-        schedule_unchanged(s.dynamic || written || !trusted);
+        if (verify_raw) {
+            s.next_check_tick = tick + 1;
+        } else {
+            schedule_unchanged(s.dynamic || written || !trusted);
+        }
         return;
     }
     stats.cpu_changes.fetch_add(1, std::memory_order_relaxed);
@@ -1365,7 +1372,13 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
             runs.emplace(begin, Pool::VirtualRun{mapping.size, mapping.physical_pool_serial,
                                                  mapping.physical_offset});
         }
-        if (!index || SnapshotRuns(runs, begin, end, physical_pools) == before) {
+        if ((!index && !acceleration) || SnapshotRuns(runs, begin, end, physical_pools) == before) {
+            continue;
+        }
+        if (acceleration) {
+            acceleration->Forget(pool.address + begin, mapping.size);
+        }
+        if (!index) {
             continue;
         }
         const u64 scan_from = index->ScanFrom(begin);
@@ -1738,7 +1751,7 @@ void Context::Impl::NotifyHostWriteNow(u64 address, u64 size) {
     }
 }
 
-void Context::Impl::NotifyTextureWrittenNow(u64 texture_serial) {
+void Context::Impl::NotifyTextureWrittenNow(u64 texture_serial, u32 replacement_mask) {
     const auto it = textures.find(texture_serial);
     if (it == textures.end() || !it->second->storage) {
         return;
@@ -1748,9 +1761,19 @@ void Context::Impl::NotifyTextureWrittenNow(u64 texture_serial) {
         storage.sparse->MarkAllDirty();
         return;
     }
-    storage.gpu_levels = 0;
+    if (replacement_mask != 0 && storage.origin == StorageOrigin::Gpu &&
+        storage.host.needs_transcode && storage.levels > 1 && storage.levels <= 32 &&
+        storage.gpu_level_hashes.size() == storage.levels) {
+        if (!storage.HasGuestLevels() && !storage.force_upload) {
+            storage.gpu_levels = ~u32{0} >> (32 - storage.levels);
+        }
+        storage.gpu_levels &= ~replacement_mask;
+    } else {
+        storage.gpu_levels = 0;
+    }
     storage.force_upload = true;
     storage.force_check = true;
+    NoteBindlessStorageChanged(storage);
 }
 
 void Context::Impl::HintColdGuestSpan(const Pool& pool, u64 offset, u64 size) const {
@@ -2283,11 +2306,8 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
             if (memory->occupied > stats.device_peak_bytes.load(std::memory_order_relaxed)) {
                 stats.device_peak_bytes.store(memory->occupied, std::memory_order_relaxed);
             }
-            if (memory->budget != 0 && memory->occupied > memory->budget) {
-                hard_pressure_due = true;
-            } else {
-                trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
-            }
+            hard_pressure_due = memory->budget != 0 && memory->occupied > memory->budget;
+            trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
         }
         const bool demotion_due = over_budget && presents >= trim_demote_present;
         superseded_only = presents < trim_next_present &&
@@ -2362,12 +2382,9 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
                          : incomplete        ? SOFT_PRESSURE_INTERVAL_PRESENTS
                                              : PASS_INTERVAL_PRESENTS;
     trim_next_present = presents + interval;
-    if (plan.hard) {
-        trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
-        if (Debug::Get().storage_census && presents >= census_next_present) {
-            LogStorageCensus();
-            census_next_present = presents + 20;
-        }
+    if (plan.hard && Debug::Get().storage_census && presents >= census_next_present) {
+        LogStorageCensus();
+        census_next_present = presents + 20;
     }
     stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
 }
@@ -2452,6 +2469,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     std::vector<Candidate> gpu_written;
     std::vector<Candidate> from_guest;
     std::vector<Candidate> demotable;
+    std::vector<Candidate> ready_pinned;
     std::vector<Candidate> live_gpu_demotable;
     std::vector<Candidate> rebuilt_targets;
     std::vector<Candidate> cold_scaled;
@@ -2515,6 +2533,13 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                     demotable.push_back({storage->last_used_seq, it, keep_below});
                 }
             } else if (gpu && idle >= keep_gpu_presents) {
+                if (plan.hard && pinned && storage->superseded_seq != 0 &&
+                    storage->superseded_seq <= done_seq &&
+                    storage->superseded_gen ==
+                        (std::max)(storage->gpu_write_gen, storage->sync_gen)) {
+                    ready_pinned.push_back({storage->last_used_seq, it});
+                    continue;
+                }
                 auto& candidates = plan.DeferRebuiltTarget(presents, storage->last_demoted_present,
                                                             idle)
                                        ? rebuilt_targets
@@ -2589,6 +2614,8 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                 awaiting_reads = true;
                 return std::nullopt;
             }
+            storage.superseded_gen = ~u64{0};
+            storage.superseded_seq = 0;
         } else if (StorageSuperseded(storage)) {
             return true;
         }
@@ -2610,9 +2637,9 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                         candidates.end());
         }
     };
-    const size_t unnamed_tests = live_gpu_demotable.empty() && cold_scaled.empty()
-                                     ? MAX_SUPERSEDED_TESTS
-                                     : MAX_SUPERSEDED_TESTS - NAMED_SUPERSEDED_TESTS;
+    const bool has_named =
+        !ready_pinned.empty() || !live_gpu_demotable.empty() || !cold_scaled.empty();
+    const size_t unnamed_tests = MAX_SUPERSEDED_TESTS - (has_named ? NAMED_SUPERSEDED_TESTS : 0);
     sort_from(gpu_written, std::exchange(trim_unnamed_cursor, 0));
     u64 last_tested = 0;
     for (Candidate& candidate : gpu_written) {
@@ -2737,6 +2764,10 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             if (storage_cache_bytes <= target || operations >= max_ops) {
                 return;
             }
+            if (tests >= MAX_SUPERSEDED_TESTS && !candidates.empty()) {
+                capped = true;
+                return;
+            }
             sort_from(candidates, std::exchange(cursor, 0));
             u64 last = 0;
             for (const Candidate& candidate : candidates) {
@@ -2756,6 +2787,8 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                 }
             }
         };
+        u64 ready_cursor = 0;
+        reclaim_targets(ready_pinned, ready_cursor);
         reclaim_targets(live_gpu_demotable, trim_named_cursor);
         std::sort(demotable.begin(), demotable.end(), by_age);
         for (size_t i = 0; i < demotable.size(); ++i) {
@@ -3133,6 +3166,61 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
         return;
     }
     Pool& pool = *pool_it->second;
+    if (s.host.needs_transcode && command.replacement_mask != 0) {
+        const auto& desc = texture_it->second->desc;
+        if (!std::has_single_bit(command.replacement_mask) || s.levels == 0 || s.levels > 32 ||
+            static_cast<u32>(std::countr_zero(command.replacement_mask)) >= s.levels ||
+            s.type != VK_IMAGE_TYPE_2D || s.layers != 1 || s.samples != VK_SAMPLE_COUNT_1_BIT ||
+            s.sparse || s.image.IsUnbacked() || !s.contents_valid ||
+            s.current_layout == VK_IMAGE_LAYOUT_UNDEFINED ||
+            s.pending_standin || IsLinearStorage(s.desc) || s.pool_offset >= pool.size ||
+            s.layout.size > pool.size - s.pool_offset || desc.view_of != 0 ||
+            desc.target != static_cast<s32>(TexTarget::Dim2D) || desc.format != s.desc.format ||
+            desc.width != s.extent.width || desc.height != s.extent.height ||
+            desc.levels != s.levels || desc.pool_serial != s.pool_serial ||
+            desc.pool_offset != s.pool_offset ||
+            (s.smart_standin && (!s.standin_pinned || BcStandinOf(s.host) != AstcStandin::Bc3))) {
+            finish(false);
+            return;
+        }
+        const u64 done = completed_seq.load(std::memory_order_acquire);
+        bool wait = s.InUseAfter(done);
+        if (const auto it = storage_index.find(s.pool_serial); it != storage_index.end()) {
+            const PoolIndex& index = it->second;
+            const u64 begin = s.pool_offset;
+            const u64 end = begin + s.layout.size;
+            for (auto src = index.spans.lower_bound(index.ScanFrom(begin));
+                 src != index.spans.end() && src->first < end; ++src) {
+                const Storage& other = *src->second;
+                if (&other == &s || src->first + other.layout.size <= begin) {
+                    continue;
+                }
+                wait |= other.InUseAfter(done);
+                if (other.gpu_write_gen > s.sync_gen && (other.image || other.HasNewerTwin())) {
+                    finish(false);
+                    return;
+                }
+            }
+        }
+        if (wait) {
+            try {
+                ImmediateSubmit([](vk::CommandBuffer) {});
+            } catch (const vk::Exception& exception) {
+                LOG_ERROR(Render_Vulkan, "[nvn] WriteTexels wait failed: {}", exception.what());
+                finish(false);
+                return;
+            }
+        }
+        if (s.levels > 1 && !s.HasGuestLevels() && !s.force_upload) {
+            s.gpu_level_hashes = GuestLevelHashes(s);
+            if (s.gpu_level_hashes.size() != s.levels) {
+                finish(false);
+                return;
+            }
+        }
+        finish(true);
+        return;
+    }
     const bool plain = !s.host.needs_transcode && !s.host.guest_layout_differs &&
                        s.samples == VK_SAMPLE_COUNT_1_BIT && !s.host.depth && !s.host.stencil;
     const BlockInfo block = FormatBlockInfo(s.desc.format);

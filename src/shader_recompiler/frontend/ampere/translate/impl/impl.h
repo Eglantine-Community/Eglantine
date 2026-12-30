@@ -27,6 +27,7 @@ public:
     void UMOV(const Instruction& insn);
     void LDC(const Instruction& insn);
     void ULDC(const Instruction& insn);
+    void PIXLD(const Instruction& insn);
     void S2R(const Instruction& insn);
     void S2UR(const Instruction& insn);
     void CS2R(const Instruction& insn);
@@ -131,6 +132,10 @@ public:
 
     void MOVM(const Instruction& insn);
     void HMMA(const Instruction& insn);
+    void OpenRayTraversal();
+    void StoreRayTraversal(const Instruction& insn);
+    void LoadRayTraversal(const Instruction& insn);
+    void RunRayTraversal(std::span<const Instruction> code, u32 index);
     void LDSM(const Instruction& insn);
 
     void SetActiveGuard(std::optional<IR::U1> guard) noexcept {

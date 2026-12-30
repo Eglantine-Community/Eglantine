@@ -530,6 +530,65 @@ TEST_CASE("Kepler front plans exact writer ranges and leaves unrelated acquire s
     CHECK(split.Writes().WriterReadTarget(cbuf_dev, cbuf_dev + 0x10) == 0);
 }
 
+TEST_CASE("Kepler front tracks compute writes at the texture view's layer base",
+          "[video_core][maxwell_fast_method][kepler_front_plan][nx2_compute_writes]") {
+    using Access = VideoCommon::GpuSplitTestAccess;
+    using namespace Tegra::Texture;
+    Fixture f;
+    constexpr GPUVAddr GpuBase = 0x10000000;
+    constexpr DAddr DevBase = 0x10000;
+    constexpr u32 ImageOffset = 0x44000;
+    constexpr u32 LayerBytes = 0x2000;
+    KeplerGpuMapping mapping{f, GpuBase, DevBase, 0x50000};
+    VideoCommon::GpuSplit split;
+    Access::Initialize(split, f.system);
+    KeplerFrontFixture k{mapping};
+    k.split = &split;
+
+    auto tic = PitchTic(GpuBase + ImageOffset);
+    tic.layer_base_3_7.Assign(4);
+    REQUIRE(tic.BaseLayer() == 32);
+    DAddr begin = DevBase + ImageOffset;
+    constexpr DAddr limit = DevBase + ImageOffset + LayerBytes;
+    SECTION("A native 3D texture starts at its header address") {
+        f.memory.EnableNativeTiling();
+        tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+        tic.pitch_high.Assign(0);
+        tic.texture_type.Assign(TextureType::Texture3D);
+        tic.block_depth.Assign(4);
+        tic.width_minus_one.Assign(15);
+        tic.height_minus_1.Assign(7);
+        tic.depth_minus_1.Assign(15);
+    }
+    SECTION("Native pitch metadata does not force a global wait") {
+        f.memory.EnableNativeTiling();
+    }
+    SECTION("A Maxwell array includes all layers up to its view") {
+        tic.header_version.Assign(TICHeaderVersion::BlockLinear);
+        tic.pitch_high.Assign(0);
+        tic.texture_type.Assign(TextureType::Texture2DArray);
+        begin -= 32 * LayerBytes;
+    }
+
+    constexpr GPUVAddr cbuf = GpuBase + 0x400;
+    constexpr GPUVAddr tic_base = GpuBase + 0x800;
+    constexpr GPUVAddr code = GpuBase + 0x2000;
+    constexpr u32 handle = 3;
+    f.memory.WriteBlockUnsafe(cbuf + 0x40, &handle, sizeof(handle));
+    f.memory.WriteBlockUnsafe(tic_base + u64{handle} * sizeof(tic), &tic, sizeof(tic));
+    VideoCommon::Nx2ComputeWrites::Publish(f.memory.GetID(), code, f.memory.GetMapSerial(),
+                                           k.ImageSchemaInfo(), true, false);
+    k.Submit(GpuBase, code, cbuf, 0x100, tic_base, 8);
+    const u64 end = Access::End(split);
+    REQUIRE(end != 0);
+    CHECK(split.Writes().LastUnknown() == 0);
+    CHECK(split.Writes().LastWriter() == 0);
+    CHECK(split.Writes().LastWriteTo(begin, begin + 1) == end);
+    CHECK(split.Writes().LastWriteTo(limit - 1, limit) == end);
+    CHECK(split.Writes().WriterReadTarget(DevBase + 0x3000, begin) == 0);
+    CHECK(split.Writes().WriterReadTarget(limit, limit + 1) == 0);
+}
+
 TEST_CASE("Kepler front skips image writes contained in the sparse region",
           "[video_core][maxwell_fast_method][kepler_front_plan]") {
     using Access = VideoCommon::GpuSplitTestAccess;

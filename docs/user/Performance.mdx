@@ -172,6 +172,11 @@ When converting large textures to BC formats, the Vulkan NVN renderer processes 
 in horizontal bands aligned to texture tiles. This keeps the temporary RGBA image close to
 a 64 MiB budget without changing the texture resolution.
 
+During video memory pressure, NVN can reuse one large temporary buffer that
+spilled into system memory. It prefers available device-local buffers and
+releases this fallback when pressure subsides. The fallback shares the
+existing 256 MiB limit on idle buffers.
+
 For supported ASTC textures, the GPU can decode tiled blocks and encode BC output in
 one pass. This avoids writing and rereading a temporary RGBA image. Unsupported inputs
 and batches that exceed device limits use the existing conversion paths.
@@ -182,7 +187,10 @@ Hard pressure continues to use physical memory usage.
 
 NVN keeps images used by in-flight submissions alive through GPU completion. Under
 memory pressure, trimming favors cold images and can release a redundant copy of a
-scaled texture while preserving the current contents.
+scaled texture while preserving the current contents. The renderer checks the device
+budget every two presents even while a scene streams in new images. Over budget,
+it prioritizes a fresh check of replaced bindless targets whose pending GPU reads
+have finished.
 
 On the default Mario Kart World path, the renderer submits completed command batches
 at a sync fence. At a blocked event it can send four or more pending segments with

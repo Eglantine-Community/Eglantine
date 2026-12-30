@@ -23,6 +23,7 @@
 
 #include "common/frame_stats.h"
 #include "common/logging.h"
+#include "shader_recompiler/bindless_table.h"
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/raw_coverage_layout.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
@@ -1762,6 +1763,9 @@ void Context::Impl::DestroyNow(u64 serial) {
                 sparse_pages->DropParked(pool->address, pool->size, GpuContentLoss::PoolGone);
             }
         }
+        if (acceleration && !pool->IsVirtual()) {
+            acceleration->ForgetPool(serial);
+        }
         {
             std::scoped_lock backing_lock{backing_mutex};
             pool->released.store(true, std::memory_order_relaxed);
@@ -1794,6 +1798,9 @@ void Context::Impl::DestroyNow(u64 serial) {
         }
         const auto by_address = pools_by_address.find(pool->address);
         if (by_address != pools_by_address.end() && by_address->second == pool) {
+            if (acceleration && pool->IsVirtual()) {
+                acceleration->Forget(pool->address, pool->size);
+            }
             const auto next = pools_by_address.erase(by_address);
             if (next != pools_by_address.begin()) {
                 std::prev(next)->second->next_pool_generation = ~u64{0};
@@ -2099,7 +2106,8 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
     table.mirror_pools.erase(dup.begin(), dup.end());
     table.entries = FlattenRawGlobalRanges(std::move(sources));
     const size_t total_ranges = table.entries.size();
-    table.device = UploadRawTable(table.entries);
+    const RawGlobalDirectory directory = MakeRawGlobalDirectory(table.entries);
+    table.device = UploadRawTable(table.entries, directory);
     if (!table.device && !table.entries.empty()) {
         stats.raw_global_ranges_dropped.fetch_add(table.entries.size(), std::memory_order_relaxed);
     }
@@ -2108,8 +2116,26 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
     stats.raw_global_rebuilds.fetch_add(1, std::memory_order_relaxed);
     if (log_rebuild) {
         u64 bytes = 0;
+        const u32 slots =
+            table.device && table.device->directory != 0 ? 2 * (directory.mask + 1) : 0;
+        u32 occupied = 0;
+        u32 largest = 0;
+        u32 previous = ~0u;
+        u32 starts = 0;
         for (const RawGlobalRange& entry : table.entries) {
             bytes += entry.size;
+            if (slots != 0) {
+                const u32 half = static_cast<u32>(entry.guest >> directory.split_bit) & 1;
+                const u32 bucket = static_cast<u32>(entry.guest >> directory.shifts[half]);
+                const u32 slot = half * (directory.mask + 1) + (bucket & directory.mask);
+                if (slot != previous) {
+                    ++occupied;
+                    starts = 0;
+                    previous = slot;
+                }
+                ++starts;
+                largest = (std::max)(largest, starts);
+            }
         }
         const char* upload = "unavailable";
         if (table.device) {
@@ -2119,11 +2145,12 @@ const Context::Impl::RawGlobalTable& Context::Impl::RawGlobalMemoryTable() {
                  "[nvn] raw global memory table #{}: {} ranges ({:.1f} MiB): {} chunks, {} pools "
                  "with their own buffer, {} split-imported pools, {} virtual pools; {} pools in "
                  "chunks, {} backed now, {} skipped (mirror/unbacked), {:.1f} ms; own buffers: "
-                 "{:.1f} MiB, {} under 1 MiB, {} inside chunks; upload {}",
+                 "{:.1f} MiB, {} under 1 MiB, {} inside chunks; upload {} "
+                 "directory {}/{} occupied, max {} starts",
                  rebuilds, total_ranges, bytes / 1048576.0, chunk_ranges, own_pools, split_pools,
                  virtual_pools.size(), covered_by_chunk, backed_now, skipped,
                  std::chrono::duration<double, std::milli>(Clock::now() - begin).count(),
-                 own_bytes / 1048576.0, own_small, own_in_chunk, upload);
+                 own_bytes / 1048576.0, own_small, own_in_chunk, upload, occupied, slots, largest);
     }
     raw_table = std::move(table);
     return raw_table;
@@ -2228,15 +2255,82 @@ const Context::Impl::RawWriteThroughTable& Context::Impl::RawStoreAliasTable() {
     return raw_write_through_table;
 }
 
+RawGlobalDirectory MakeRawGlobalDirectory(std::span<const RawGlobalRange> entries) {
+    if (entries.size() < 512 || entries.size() > 0xffff || entries.back().size == 0) {
+        return {};
+    }
+    const u64 first = entries.front().guest;
+    const u64 last = entries.back().guest + (entries.back().size - 1);
+    if (last < entries.back().guest || last <= first) {
+        return {};
+    }
+    RawGlobalDirectory directory;
+    directory.mask = std::bit_floor(static_cast<u32>(entries.size())) / 2 - 1;
+    directory.split_bit = static_cast<u32>(std::bit_width(first ^ last)) - 1;
+    const u64 boundary = (last >> directory.split_bit) << directory.split_bit;
+    const auto split = std::lower_bound(
+        entries.begin(), entries.end(), boundary,
+        [](const RawGlobalRange& range, u64 address) { return range.guest < address; });
+    directory.split_index = static_cast<u32>(split - entries.begin());
+    const RawGlobalRange& before = *(split - 1);
+    const u64 before_end = before.guest + (before.size - 1);
+    directory.upper_base =
+        split == entries.end() || before_end >= boundary ? boundary : split->guest;
+    const size_t limit = entries.size() / 8;
+    for (u32 half = 0; half < 2; ++half) {
+        const u64 begin = half == 0 ? first : directory.upper_base;
+        const u64 end = half == 0 ? (std::min)(before_end, boundary - 1) : last;
+        u32& shift = directory.shifts[half];
+        while ((end >> shift) - (begin >> shift) > directory.mask) {
+            ++shift;
+        }
+        const size_t low = half == 0 ? 0 : directory.split_index;
+        const size_t high = half == 0 ? directory.split_index : entries.size();
+        for (size_t i = low + limit; i < high; ++i) {
+            if ((entries[i - limit].guest >> shift) == (entries[i].guest >> shift)) {
+                return {};
+            }
+        }
+    }
+    return directory;
+}
+
+void RawGlobalDirectory::Write(std::span<const RawGlobalRange> entries,
+                               std::span<u8> destination) const {
+    if (mask == 0) {
+        return;
+    }
+    u32 cursor = 0;
+    for (u32 half = 0; half < 2; ++half) {
+        const u32 shift = shifts[half];
+        const u64 first = (half == 0 ? entries.front().guest : upper_base) >> shift;
+        const size_t end = half == 0 ? split_index : entries.size();
+        for (u32 bucket = 0; bucket <= mask; ++bucket) {
+            const u32 low = cursor;
+            while (cursor < end && (entries[cursor].guest >> shift) - first <= bucket) {
+                ++cursor;
+            }
+            const u32 bounds = low | (cursor << 16);
+            const u32 slot = half * (mask + 1) + ((static_cast<u32>(first) + bucket) & mask);
+            std::memcpy(destination.data() + slot * sizeof(bounds), &bounds, sizeof(bounds));
+        }
+    }
+}
+
 std::shared_ptr<RawTableBuffer> Context::Impl::UploadRawTable(
-    std::span<const RawGlobalRange> entries) {
+    std::span<const RawGlobalRange> entries, RawGlobalDirectory directory) {
     if (entries.empty()) {
         return nullptr;
     }
     try {
         auto table = std::make_shared<RawTableBuffer>();
-        const VkDeviceSize bytes = entries.size() * sizeof(RawGlobalRange);
+        const VkDeviceSize bytes = entries.size_bytes() + directory.SizeBytes();
         table->count = static_cast<u32>(entries.size());
+        table->directory = directory.Header();
+        const auto write = [&](std::span<u8> destination) {
+            std::memcpy(destination.data(), entries.data(), entries.size_bytes());
+            directory.Write(entries, destination.subspan(entries.size_bytes()));
+        };
         {
             const VkPhysicalDeviceMemoryProperties* properties{};
             vmaGetMemoryProperties(vma, &properties);
@@ -2252,7 +2346,7 @@ std::shared_ptr<RawTableBuffer> Context::Impl::UploadRawTable(
                     const auto type = buffer.Location().memory_type;
                     if (buffer.IsHostVisible() &&
                         (types[type].propertyFlags & mapped_local) == mapped_local) {
-                        std::memcpy(buffer.Mapped().data(), entries.data(), bytes);
+                        write(buffer.Mapped());
                         buffer.Flush();
                         table->address = device.GetLogical().GetBufferDeviceAddress(*buffer);
                         table->buffer = std::move(buffer);
@@ -2272,7 +2366,7 @@ std::shared_ptr<RawTableBuffer> Context::Impl::UploadRawTable(
         vk::Buffer staging =
             CreateHostBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload,
                              AllocationKind::Staging);
-        std::memcpy(staging.Mapped().data(), entries.data(), bytes);
+        write(staging.Mapped());
         staging.Flush();
         ImmediateSubmit([&](vk::CommandBuffer cmd) {
             cmd.CopyBuffer(*staging, *table->buffer, VkBufferCopy{.size = bytes});
@@ -2287,6 +2381,10 @@ std::shared_ptr<RawTableBuffer> Context::Impl::UploadRawTable(
         });
         return table;
     } catch (const vk::Exception& exception) {
+        if (directory.mask != 0 && (exception.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
+                                    exception.GetResult() == VK_ERROR_OUT_OF_HOST_MEMORY)) {
+            return UploadRawTable(entries);
+        }
         LOG_ERROR(Render_Vulkan, "[nvn] raw global memory table ({} ranges) failed: {}",
                   entries.size(), exception.what());
         return nullptr;
@@ -2358,7 +2456,10 @@ void WriteRawGlobalTable(const RawTableBuffer* table, u64 coverage_ring, std::sp
                          const RawAliasHeader& alias) {
     static_assert(Shader::RawCoverage::BANK_RING_OFFSET + sizeof(u64) <=
                   Shader::Profile::RAW_GLOBAL_ALIAS_COUNT_OFFSET);
-    static_assert(Shader::Profile::RAW_GLOBAL_ALIAS_HIGH_OFFSET + sizeof(u64) <= 0x1000u);
+    static_assert(Shader::Profile::RAW_GLOBAL_ALIAS_HIGH_OFFSET + sizeof(u64) <=
+                  Shader::BINDLESS_DRIVER_TEXTURE_BASE);
+    static_assert(Shader::BINDLESS_DRIVER_SAMPLER_BASE + sizeof(u32) <= VC::DriverMeshFirstOffset);
+    static_assert(VC::DriverMeshFirstOffset + sizeof(u32) <= 0x1000u);
     static_assert([] {
         for (u32 stage = 0; stage < VC::ShaderStageCount; ++stage) {
             if (VC::StorageBufferBase(static_cast<VC::ShaderStage>(stage)) +
@@ -2372,6 +2473,13 @@ void WriteRawGlobalTable(const RawTableBuffer* table, u64 coverage_ring, std::sp
     static_assert(VC::DriverMeshDimsOffset + 3 * sizeof(u32) <=
                   Shader::Profile::RAW_GLOBAL_TABLE_OFFSET);
     static_assert(sizeof(RawGlobalRange) == Shader::Profile::RAW_GLOBAL_TABLE_ENTRY_SIZE);
+    static_assert(Shader::Profile::RAW_GLOBAL_TABLE_OFFSET + sizeof(u32) ==
+                  Shader::Profile::RAW_GLOBAL_DIRECTORY_OFFSET);
+    static_assert(Shader::Profile::RAW_GLOBAL_DIRECTORY_OFFSET + sizeof(u32) ==
+                  Shader::Profile::RAW_GLOBAL_TABLE_ADDRESS_OFFSET);
+    const u32 directory = table != nullptr ? table->directory : 0;
+    std::memcpy(bank.data() + Shader::Profile::RAW_GLOBAL_DIRECTORY_OFFSET, &directory,
+                sizeof(directory));
     const u32 count = table != nullptr ? table->count : 0;
     const u64 address = table != nullptr ? table->address : 0;
     std::memcpy(bank.data() + Shader::Profile::RAW_GLOBAL_TABLE_OFFSET, &count, sizeof(count));
