@@ -661,6 +661,125 @@ workers, replay and encoding to separate physical cores after startup.
 This avoids making compiler workers inherit a single core during loading.
 The placement experiment and earlier submission used test settings only.
 
+### Direct program binds and CPU placement
+
+A diagnostic run with dynamic pool reads and direct program binds counted
+about 662 direct binds per steady present. Binds leaving ScarletNX through
+the host scheduler fell from 656.61 to 0.02 per present. All NVN calls
+through that path fell from 1,235 to 579. The counts cover 20 and 18
+seconds respectively, using complete two-second windows.
+
+A separate Hyrule Field comparison ran A-B-C-C-B-A at Low accuracy and
+1x resolution with BC compression and multithreaded AOT. Each trial
+used five 240-present sweeps. A includes dynamic pool reads, B adds
+direct program binds and C also changes thread placement after 32 seconds of startup.
+The memory budget and warm cache were identical. P95 is the median of
+the two steady frame-time percentiles in each pair.
+
+| Path | Presents/s | Steady presents/s | Median game FPS | P95 (ms) | Guest instructions per present (millions) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A. Dynamic reads | 41.34 | 48.37 | 47.40 | 32.60 | 234.69 |
+| B. Direct binds | 42.65 | 48.74 | 47.91 | 33.49 | 232.60 |
+| C. Direct binds with placement | 43.93 | 49.40 | 49.89 | 46.67 | 233.22 |
+
+The second pair favored A on steady throughput. Direct dispatch reduced
+scheduler traffic, but these trials do not establish an isolated FPS
+gain from binds. Placement kept the six guest workers, replay and
+encoding on separate physical cores in 1,240 steady samples. P95 frame
+time worsened. Applying these masks before pipeline initialization can
+also restrict compiler workers that inherit the replay thread's mask.
+The experiment left normal placement unchanged.
+
+### OOT performance after integrating `0bddc98f1a`
+
+The Ryzen 7 7840HS and RTX 4060 Laptop tests used Linux with NVIDIA
+620.73.04, ScarletNX with multithreaded AOT, 1x resolution, BC compression
+and unlocked speed. Frame generation, reactive flushing and GPU thread
+pinning were off. Each run started with a separate copy of the same warm
+cache. The Linux memory scope had a 5,600 MiB reclaim threshold, a hard
+limit of 7,032 MiB and up to 12 GiB of swap. The host had about 15 GiB
+of usable RAM.
+
+Each trial panned the camera for four 240-present sweeps. Rates pool
+presents and elapsed time across runs of each path. The steady rate
+excludes the first sweep. Game FPS is the median of the whole-run
+sample medians. The tests used slot 1. The two additional saves are
+identified by save set only.
+
+NVN used Low accuracy and recorded per-frame counters. The earlier
+build A corresponds to `03acac414b`, before bounded host imports.
+Build B is `8d90b16483`, including `nx2-experimental` through
+`0bddc98f1a`. The comparison covers all intervening changes. Each
+named save ran in A-B-B-A order. The other saves ran once each on B.
+
+| Save | Build | Presents/s | Steady presents/s | Median game FPS | GPU use | P95 (ms) | Frames within 16.67 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | A | 24.61 | 26.82 | 25.95 | 50% | 49.85 | 0 / 1,440 |
+| Hyrule Field | B | 41.90 | 48.83 | 47.91 | 71% | 33.02 | 15 / 1,440 |
+| Kakariko | A | 24.85 | 26.68 | 25.96 | 46% | 54.47 | 0 / 1,440 |
+| Kakariko | B | 43.05 | 46.03 | 45.89 | 60.5% | 31.93 | 49 / 1,440 |
+| Alternate | B | 33.28 | 43.60 | 39.91 | 62% | 28.51 | 1 / 720 |
+| Second | B | 47.87 | 50.68 | 49.90 | 63% | 22.47 | 9 / 720 |
+
+P95 pools the steady intervals for each row. On B in Hyrule Field, 72
+out of 1,440 steady frames took over 33.33 ms. They accounted for 44%
+of the accumulated time above the 16.67 ms budget. GPU work averaged
+14.28 ms on these long frames, compared with 14.37 ms overall.
+Kakariko had 64 such frames. Only 19 Hyrule Field and 64 Kakariko GPU
+busy intervals exceeded 16.67 ms. Including gaps between pieces of GPU
+work raised those counts to 400 and 601. The timing intervals overlap
+and cannot be added to calculate the frame time.
+
+The completion worker used 7.48 and 8.05 ms of CPU per steady present
+on A in Hyrule Field and Kakariko respectively. On B these costs fell
+to 0.53 and 0.61 ms. Guest synchronization waits fell from 14.56 and
+14.04 ms to 1.19 and 1.64 ms. B also spent less time preparing passes
+and descriptors.
+
+Steady resident memory fluctuated with page eviction. The two-run median
+of anonymous RSS plus process swap fell from 2,252 to 2,129 MiB in Hyrule
+Field and from 2,283 to 2,142 MiB in Kakariko. This estimate excludes
+resident shared guest mappings. Median GPU memory use on B was 6,419
+and 6,611 MiB respectively. These readings cover the whole GPU.
+
+### Startup and long frames on the current build
+
+Two additional five-sweep Hyrule Field runs on `8d90b16483` recorded
+Linux CPU samples, separate from the comparisons. NVN compiled 74,988
+functions in 499 AOT windows. The emulated GPU run compiled 74,997 in
+504 windows. In both traces, the loader and a helper were sampled in
+`snx_x64_object` less than a millisecond apart. With NVN, 54.9% of
+steady guest worker samples were in recompiled code and 26.8% were in
+`PhysicalCore::Idle`. Descriptor building accounted for 8.4% of replay
+thread samples. These percentages measure sampled user CPU cycles.
+
+The NVN run also sampled Linux task counters every 5 ms. Of 960 steady
+presents, 36 took over 33.33 ms. These frames averaged 50.0 ms compared
+with 19.4 ms for the others. Total run queue time across guest workers
+averaged 0.27 and 0.25 ms respectively. Interpolated guest counters exceeded half a major fault in 35 of
+the 36 long intervals and 584 of 924 shorter intervals. The estimates
+use the two samples bracketing each present. Faults can occur without a long frame, and the
+counters do not measure how long a fault blocked a worker.
+
+### NVN resolution check on the current build
+
+A repeat on `8d90b16483` used the same 5,600 MiB threshold and two
+scene sizes with a 1920 by 1080 output. The log confirmed both sizes.
+Hyrule Field ran full, half, half and full scale. Kakariko ran once
+at each scale.
+
+| Save | Scene | Presents/s | Steady presents/s | Median game FPS | GPU use | GPU busy (ms) | GPU span (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | 1920 by 1080 | 41.07 | 49.11 | 47.94 | 70.5% | 14.22 | 16.20 |
+| Hyrule Field | 960 by 540 | 41.64 | 48.97 | 47.91 | 57% | 11.92 | 14.46 |
+| Kakariko | 1920 by 1080 | 43.24 | 44.97 | 43.95 | 62% | 13.86 | 17.54 |
+| Kakariko | 960 by 540 | 44.42 | 45.90 | 44.91 | 52% | 11.57 | 16.17 |
+
+In Hyrule Field a 75% reduction in pixels saved 2.30 ms of GPU work per
+present. The rate stayed near 49 steady presents/s and 48 game FPS.
+The CPU and the timing of submissions remain the main limits on this
+host. The GPU has little headroom at full scale for a 16.67 ms budget.
+
 ### Hyrule Field at two scene resolutions
 
 On the Ryzen 7 7840HS and RTX 4060 Laptop, a single build ran Hyrule Field
@@ -921,6 +1040,50 @@ The port uses the timing, display pacing, memory tracking and buffer binding cod
 Only Dynarmic retains host protection on repeatedly uncached pages. ScarletNX retries protected writes and needs uncached pages to become writable again. The fastmem test in `src/tests/core/memory_page_watch.cpp` checks host write access before and after each of 32 cache transitions. Delta draws copy the cached image views and substitute attachment feedback views before binding descriptors and checking for feedback.
 
 The historical Kakariko runs used `Cpu.cpu_backend=2`, `Cpu.scarletnx_aot=false` and `Renderer.use_reactive_flushing=false`. Keep these separate from AOT comparisons. [ScarletNX prerequisites](../user/Performance.mdx#scarletnx-cpu-backend) explain when the emulator falls back to Dynarmic.
+
+### Emulated GPU on the same OOT saves
+
+The emulated GPU trials compared two paths in `8d90b16483` on the same
+7840HS system, memory limits and warm ScarletNX AOT profile. Both paths
+used 1x resolution and ASTC to BC transcoding. The follower enabled
+`EDEN_NX2_RENDER_FOLLOWER`, `EDEN_NX2_RENDER_UNLEND` and
+`EDEN_NX2_RENDER_UNLEND_MESH`. Low accuracy ran default, follower,
+follower, default on each save. High accuracy used a pair per save
+and a later pair in reverse order.
+
+| Save | Accuracy | Path | Presents/s | Steady presents/s | Median game FPS | GPU use |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Hyrule Field | Low | Default | 35.89 | 37.79 | 37.92 | 39% |
+| Hyrule Field | Low | Follower | 34.76 | 38.01 | 37.92 | 43% |
+| Kakariko | Low | Default | 38.02 | 39.57 | 38.89 | 37.5% |
+| Kakariko | Low | Follower | 40.30 | 44.31 | 43.40 | 40.5% |
+| Hyrule Field | High | Default | 29.34 | 32.40 | 31.94 | 37.5% |
+| Hyrule Field | High | Follower | 30.63 | 32.79 | 31.94 | 37.5% |
+| Kakariko | High | Default | 33.34 | 35.15 | 34.94 | 38% |
+| Kakariko | High | Follower | 34.87 | 36.42 | 35.90 | 38% |
+
+The two Low accuracy Hyrule Field comparisons went in opposite directions
+on steady throughput. The follower improved both Kakariko comparisons.
+High accuracy showed the same pattern. The follower stays opt-in.
+Forced fence releases and frame updates remain synchronous. CPU
+writes, pending downloads and query callbacks can depend on their order.
+
+Follower counters include loading, unlike the rate measurements. A lend
+lets the render thread run work synchronously for the back thread. One
+lend can involve operations other than draws.
+
+| Save | Accuracy | Lends | Joins | Unlent draws | Lent draws | Unlent share |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Hyrule Field | Low | 507,676 | 1,054 | 4,235,454 | 23,468 | 99.45% |
+| Kakariko | Low | 463,994 | 1,113 | 3,436,024 | 19,487 | 99.44% |
+| Hyrule Field | High | 537,565 | 2,163 | 4,311,030 | 23,905 | 99.45% |
+| Kakariko | High | 487,179 | 2,125 | 3,393,769 | 19,515 | 99.43% |
+
+No follower run reported a blocked entry. The largest measured waits
+remain compute dispatches and completion of GPU-written command-list
+copies. An asynchronous dispatch needs stable descriptor and buffer
+data for playback. Starting a list copy earlier must preserve pending
+callbacks and mapping changes.
 
 ### Emulated GPU waits with multithreaded ScarletNX AOT
 
