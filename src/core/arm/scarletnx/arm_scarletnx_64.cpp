@@ -209,7 +209,11 @@ void ArmScarletNx64::Breakpoint(CPU* cpu, u64 pc, u32 imm) {
 
 void ArmScarletNx64::Poll(CPU* cpu) {
     auto& self = From(cpu);
+#if defined(__cpp_lib_atomic_ref)
     std::atomic_ref{cpu->poll}.store(0, std::memory_order_relaxed);
+#else
+    __atomic_store_n(&cpu->poll, 0u, __ATOMIC_RELAXED);
+#endif
     if (self.m_interrupt.exchange(false))
         self.YieldToHost(HaltReason::BreakLoop, true, false);
 }
@@ -457,7 +461,11 @@ u32 ArmScarletNx64::GetSvcNumber() const {
 
 void ArmScarletNx64::SignalInterrupt(Kernel::KThread*) {
     m_interrupt.store(true);
+#if defined(__cpp_lib_atomic_ref)
     std::atomic_ref{m_cpu.poll}.store(1, std::memory_order_relaxed);
+#else
+    __atomic_store_n(&m_cpu.poll, 1u, __ATOMIC_RELAXED);
+#endif
 }
 
 void ArmScarletNx64::ClearInstructionCache() {
