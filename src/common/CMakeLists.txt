@@ -359,8 +359,10 @@ else()
 endif()
 
 if(CXX_CLANG)
+    if (NOT CXX_CLANG_CL)
+        target_compile_options(common PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fsized-deallocation>)
+    endif()
     target_compile_options(common PRIVATE
-        $<$<COMPILE_LANGUAGE:C,CXX>:-fsized-deallocation>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wunreachable-code-aggressive>)
     target_compile_definitions(
         common
