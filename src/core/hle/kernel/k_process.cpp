@@ -1171,6 +1171,7 @@ void KProcess::LoadModule(KernelCore& kernel, CodeSet code_set, KProcessAddress 
     };
 
     this->GetMemory().WriteBlock(base_addr, code_set.memory.data(), code_set.memory.size());
+    std::vector<u8>{}.swap(code_set.memory);
 
     ReprotectSegment(code_set.CodeSegment(), Svc::MemoryPermission::ReadExecute);
     ReprotectSegment(code_set.RODataSegment(), Svc::MemoryPermission::Read);

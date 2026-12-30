@@ -562,6 +562,25 @@ and 45.18 and 45.48 over the last 720 presents. Both had a median of about
 46 game FPS in that interval. This change removes repeated checks without
 a clear gameplay speedup.
 
+### Module memory during AOT
+
+The NSO loader reserves the page-aligned image once, checks segment bounds
+and reads or decompresses each segment into its destination. It still hashes
+the decoded bytes when requested. The kernel releases the temporary image
+after the synchronous write to guest memory, before ScarletNX compiles code.
+The `[nso-staging]` test covers compressed text, empty data, BSS alignment,
+truncated input and invalid sizes.
+
+Four OOT launches on the 7840HS used the same starting AOT profile and
+the original, updated, updated, original order. Each compiled 74,975 to
+75,081 functions. From seconds 2 through 8 after process start, median
+Linux `RssAnon` was 395.5 and 392.5 MiB on the original build and 321.5 and
+292 MiB with the new loader. Process swap was zero in that interval. The
+main module image occupied 78.625 MiB. This saving applies during compilation.
+The highest samples in the first second were 392–407 MiB before and
+415–433 MiB after, and gameplay memory depends on the resident guest pages
+and graphics caches.
+
 ### NVN memory path with AOT
 
 The following four Hyrule Field trials used the same large-buffer reuse build

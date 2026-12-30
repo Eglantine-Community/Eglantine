@@ -1024,6 +1024,49 @@ TEST_CASE("NVN bridge: sdk module layout includes the thunk region only when ena
     REQUIRE(layout("sdk") == 0x8003000ULL);
 }
 
+TEST_CASE("The module loader decodes compressed text directly into the image",
+          "[nvn][bridge][nso-staging]") {
+    Core::System system;
+    Kernel::KProcess process{system.Kernel()};
+    Loader::NSOHeader header{};
+    header.magic = Common::MakeMagic('N', 'S', 'O', '0');
+    header.flags = 1;
+    constexpr std::array<u8, 5> values{0x40, 0x01, 0x02, 0x03, 0x04};
+    constexpr u32 rodata = sizeof(header) + values.size();
+    header.segments[0] = {sizeof(header), 0, 4, {}};
+    header.segments[1] = {rodata, 0x1000, 4, {}};
+    header.segments[2] = {rodata + 4, 0x2000, 4, {}};
+    header.segments_compressed_size = {5, 4, 4};
+    const auto layout = [&](size_t length) {
+        std::vector<u8> bytes(rodata + length);
+        std::memcpy(bytes.data(), &header, sizeof(header));
+        std::memcpy(bytes.data() + sizeof(header), values.data(), values.size());
+        FileSys::VectorVfsFile file{bytes, "test"};
+        return Loader::AppLoader_NSO::LoadModule(process, system, file, 0, false, false);
+    };
+    CHECK(layout(8) == 0x3000);
+    CHECK_FALSE(layout(7));
+    header.segments[0].size = 3;
+    CHECK_FALSE(layout(8));
+    header.segments[0].size = 4;
+    header.segments[1].location = 0x2001;
+    CHECK_FALSE(layout(8));
+    header.segments[1].location = 0x1000;
+    header.segments_compressed_size[1] = 3;
+    CHECK_FALSE(layout(8));
+    header.segments_compressed_size[1] = 4;
+    header.segments[2].size = 0;
+    header.segments_compressed_size[2] = 0;
+    CHECK(layout(4) == 0x2000);
+    header.segments[2].bss_size = 0x2010;
+    CHECK(layout(4) == 0x5000);
+    header.segments[2].bss_size = 0xFFFFFFFF;
+    CHECK_FALSE(layout(4));
+    header.segments[2].bss_size = 0;
+    header.segments_compressed_size[0] = 0xFFFFFFFF;
+    CHECK_FALSE(layout(4));
+}
+
 TEST_CASE("NVN bridge: a standalone bootstrap reserves and uses its thunk region",
           "[nvn][bridge]") {
     const SwitchGuard switch_guard;
