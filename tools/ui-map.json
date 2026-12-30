@@ -11265,7 +11265,7 @@
         "src/yuzu/crash_report.h"
       ],
       "owners": [],
-      "source_hash": "0fac2af4f81e2bcb6c6a67dc01747fc38422a0f21e2810e2c39f42b9b7e260ce"
+      "source_hash": "49fc73c671255663130d4d75693e0feb4b706601cf66753dc2a369dbd88881b7"
     },
     "src/yuzu/crash_report.h": {
       "summary": "crash report desktop frontend declarations. Types: Attachment, ManualReport, PendingReport, ReportCapture.",
