@@ -2803,7 +2803,7 @@ bool KeplerCompute::AddDescriptorRanges(VideoCommon::GpuSplit& split,
         }
         const u32 cbuf_mask = qmd[20] & 0xff;
         for (u32 i = 0; i < schema.count; ++i) {
-            const auto& slot = schema.slots[i];
+            const auto& slot = schema.ssbos[i];
             if (((cbuf_mask >> slot.cbuf_index) & 1U) == 0) {
                 continue;
             }

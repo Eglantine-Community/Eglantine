@@ -69,12 +69,12 @@ TEST_CASE("Nx2 compute writes schema stores written storage and image descriptor
     REQUIRE(Lookup(AddressSpace, Code, Map, schema));
     CHECK(schema.placeable);
     REQUIRE(schema.count == 2);
-    CHECK(schema.slots[0].cbuf_index == 0);
-    CHECK(schema.slots[0].cbuf_offset == 0x20);
-    CHECK(schema.slots[0].indirect_offset == ~0U);
-    CHECK(schema.slots[1].cbuf_index == 3);
-    CHECK(schema.slots[1].cbuf_offset == 0x40);
-    CHECK(schema.slots[1].indirect_offset == 0x80);
+    CHECK(schema.ssbos[0].cbuf_index == 0);
+    CHECK(schema.ssbos[0].cbuf_offset == 0x20);
+    CHECK(schema.ssbos[0].indirect_offset == ~0U);
+    CHECK(schema.ssbos[1].cbuf_index == 3);
+    CHECK(schema.ssbos[1].cbuf_offset == 0x40);
+    CHECK(schema.ssbos[1].indirect_offset == 0x80);
     REQUIRE(schema.image_count == 2);
     CHECK(schema.images[0].cbuf_index == 2);
     CHECK(schema.images[0].cbuf_offset == 0x50);

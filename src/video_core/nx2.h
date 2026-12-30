@@ -334,7 +334,7 @@ struct Slot {
     std::atomic<u64> max_ns{};
 };
 
-extern std::array<Slot, static_cast<size_t>(Kind::Count)> slots;
+extern std::array<Slot, static_cast<size_t>(Kind::Count)> entries;
 
 void Note(Kind kind, std::chrono::nanoseconds elapsed);
 
@@ -503,7 +503,7 @@ struct Schema {
     u8 image_count{};
     u8 count{};
     bool placeable{};
-    std::array<WrittenSsboSlot, MaxWrittenSsbos> slots{};
+    std::array<WrittenSsboSlot, MaxWrittenSsbos> ssbos{};
     std::array<WrittenImageSlot, MaxWrittenImages> images{};
 };
 
@@ -2317,7 +2317,7 @@ public:
         if (count.load(std::memory_order_acquire) == 0) {
             return false;
         }
-        for (const Slot& slot : slots) {
+        for (const Slot& slot : waiters) {
             if (slot.owner.load(std::memory_order_acquire) == owner) {
                 return slot.latched.load(std::memory_order_acquire);
             }
@@ -2365,7 +2365,7 @@ private:
     }
 
     std::mutex mutex;
-    std::array<Slot, MaxWaiters> slots{};
+    std::array<Slot, MaxWaiters> waiters{};
     std::atomic<size_t> count{};
 
     struct HistorySlot {

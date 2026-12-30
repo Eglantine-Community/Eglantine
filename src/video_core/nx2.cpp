@@ -239,7 +239,7 @@ void NotePresent() {
 
 namespace VideoCommon::Nx2JobStats {
 
-std::array<Slot, static_cast<size_t>(Kind::Count)> slots;
+std::array<Slot, static_cast<size_t>(Kind::Count)> entries;
 std::array<std::atomic<u64>, static_cast<size_t>(CondReason::Count)> cond_reasons;
 
 namespace {
@@ -252,7 +252,7 @@ bool Enabled() {
 }
 
 void Note(Kind kind, std::chrono::nanoseconds elapsed) {
-    auto& slot = slots[static_cast<size_t>(kind)];
+    auto& slot = entries[static_cast<size_t>(kind)];
     const u64 ns = static_cast<u64>(elapsed.count());
     slot.count.fetch_add(1, std::memory_order_relaxed);
     slot.total_ns.fetch_add(ns, std::memory_order_relaxed);
@@ -268,10 +268,10 @@ void Note(Kind kind, std::chrono::nanoseconds elapsed) {
         return;
     }
     std::string line;
-    for (size_t i = 0; i < slots.size(); ++i) {
-        const u64 n = slots[i].count.exchange(0, std::memory_order_relaxed);
-        const u64 total = slots[i].total_ns.exchange(0, std::memory_order_relaxed);
-        const u64 max = slots[i].max_ns.exchange(0, std::memory_order_relaxed);
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const u64 n = entries[i].count.exchange(0, std::memory_order_relaxed);
+        const u64 total = entries[i].total_ns.exchange(0, std::memory_order_relaxed);
+        const u64 max = entries[i].max_ns.exchange(0, std::memory_order_relaxed);
         line += fmt::format("{}{}: {} calls, avg {:.2f} ms, max {:.2f} ms", i ? "; " : "", names[i],
                             n, n ? 1e-6 * static_cast<double>(total) / static_cast<double>(n) : 0.0,
                             1e-6 * static_cast<double>(max));
@@ -658,7 +658,7 @@ void Encode(const Schema& schema, std::array<u64, SchemaWords>& out) noexcept {
     out[4] = (static_cast<u64>(schema.placeable) ? 1 : 0) | (u64{schema.count} << 8) |
              (u64{schema.image_count} << 16);
     for (size_t i = 0; i < schema.count && i < MaxWrittenSsbos; ++i) {
-        const WrittenSsboSlot& slot = schema.slots[i];
+        const WrittenSsboSlot& slot = schema.ssbos[i];
         out[HeaderWords + i * SlotWords] = u64{slot.cbuf_index} | (u64{slot.cbuf_offset} << 32);
         out[HeaderWords + i * SlotWords + 1] = u64{slot.indirect_offset};
     }
@@ -687,9 +687,9 @@ Schema Decode(const std::array<u64, SchemaWords>& in) noexcept {
     }
     for (size_t i = 0; i < schema.count; ++i) {
         const u64 first = in[HeaderWords + i * SlotWords];
-        schema.slots[i].cbuf_index = static_cast<u32>(first & 0xffffffffULL);
-        schema.slots[i].cbuf_offset = static_cast<u32>(first >> 32);
-        schema.slots[i].indirect_offset = static_cast<u32>(in[HeaderWords + i * SlotWords + 1]);
+        schema.ssbos[i].cbuf_index = static_cast<u32>(first & 0xffffffffULL);
+        schema.ssbos[i].cbuf_offset = static_cast<u32>(first >> 32);
+        schema.ssbos[i].indirect_offset = static_cast<u32>(in[HeaderWords + i * SlotWords + 1]);
     }
     const size_t image_base = HeaderWords + MaxWrittenSsbos * SlotWords;
     for (size_t i = 0; i < schema.image_count; ++i) {
@@ -731,7 +731,7 @@ void Publish(u64 address_space, u64 code_addr, u64 map_serial, const Shader::Inf
                 ok = false;
                 break;
             }
-            schema.slots[schema.count++] = WrittenSsboSlot{
+            schema.ssbos[schema.count++] = WrittenSsboSlot{
                 .cbuf_index = desc.cbuf_index,
                 .cbuf_offset = desc.cbuf_offset,
                 .indirect_offset = desc.indirect_offset,
@@ -3966,7 +3966,7 @@ bool Nx2SemaphoreWaiters::Add(const void* owner, u64 device_address, u32 value, 
                               bool latched) {
     std::scoped_lock lk{mutex};
     Slot* free_slot = nullptr;
-    for (Slot& slot : slots) {
+    for (Slot& slot : waiters) {
         const void* const current = slot.owner.load(std::memory_order_acquire);
         if (current == owner) {
             slot.owner.store(nullptr, std::memory_order_release);
@@ -3993,7 +3993,7 @@ void Nx2SemaphoreWaiters::Remove(const void* owner) {
         return;
     }
     std::scoped_lock lk{mutex};
-    for (Slot& slot : slots) {
+    for (Slot& slot : waiters) {
         if (slot.owner.load(std::memory_order_acquire) == owner) {
             slot.owner.store(nullptr, std::memory_order_release);
             count.fetch_sub(1, std::memory_order_acq_rel);
@@ -4009,7 +4009,7 @@ void Nx2SemaphoreWaiters::OnWrite(u64 device_address, u32 value) {
     bool latched = false;
     {
         std::scoped_lock lk{mutex};
-        for (Slot& slot : slots) {
+        for (Slot& slot : waiters) {
             if (slot.owner.load(std::memory_order_relaxed) != nullptr &&
                 slot.address == device_address &&
                 !slot.latched.load(std::memory_order_relaxed) && Matches(slot, value)) {
