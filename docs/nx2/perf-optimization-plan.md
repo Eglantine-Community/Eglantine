@@ -660,6 +660,35 @@ order. Rearm time covers the steady window in milliseconds per present.
 The recorder spent less time rearming pools. In Hyrule Field whole-run
 throughput was essentially unchanged.
 
+### Remembering small GPU writes
+
+In a Hyrule Field diagnostic window, 105,660 of 105,728 searches in the
+written-range tree found the entire range already covered. The direct-mapped
+cache now uses consecutive slots for consecutive 512-byte blocks, shifting
+the starting slot by one every 4,096 blocks. An exact block tag and word mask
+still decide whether to skip a search. Forgetting a write clears the cache.
+The change is local to `WrittenWords`. The pending submission index is unchanged.
+
+For 238,164 aligned writes in that window, the original cache recognized
+54.99% as covered. Simulating the new index per draw context recognized
+98.67%. The `[written-words]` test checks consecutive writes,
+tag collisions and clearing. The following runs used the Hyrule Field
+configuration from the uniform pool comparison, without the cache probe.
+The first four runs used the original, updated, updated, original order.
+The next four reversed it.
+Times are milliseconds per steady present. Draw time is part of replay.
+
+| Index | All presents/s | Steady presents/s | Replay CPU | Draw |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 37.98 | 44.42 | 13.95 | 9.92 |
+| Updated | 37.69 | 45.00 | 13.50 | 9.74 |
+
+Replay CPU fell by 0.45 ms per steady present. Steady throughput rose 1.32%
+across the eight trials, while the full route was 0.77% slower. The first
+240 presents took 8.69 seconds on average with the old index and 9.02 with
+the new one. Mean guest sync waits in that sweep were 2.78 and 3.05 seconds.
+These runs support the cheaper lookup, but show no whole-route speedup.
+
 ## ScarletNX and the render follower on the experimental branch
 
 The port uses the timing, display pacing, memory tracking and buffer binding code from `nx2-experimental` at `14d0072fa5`. The follower remains opt-in. Forced fence releases still wait for the release to land, including at High accuracy.
