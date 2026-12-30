@@ -34,6 +34,8 @@ precompile_emulator_headers(video_core ${emulator_boost_headers}
     <video_core/gpu.h> <video_core/rasterizer_interface.h>
     <shader_recompiler/frontend/ir/basic_block.h> <video_core/vulkan_common/vulkan_device.h>
     <video_core/renderer_vulkan/vk_scheduler.h> <video_core/engines/maxwell_3d.h>)
+precompile_emulator_headers(video_core_nvn ${emulator_boost_headers}
+    <video_core/renderer_vulkan/nvn/nvn_draw.h>)
 precompile_emulator_headers(shader_recompiler ${emulator_boost_headers}
     <shader_recompiler/environment.h> <shader_recompiler/frontend/ir/ir_emitter.h>
     <shader_recompiler/backend/spirv/spirv_emit_context.h>)

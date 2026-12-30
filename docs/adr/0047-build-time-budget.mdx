@@ -49,3 +49,5 @@ large backends helps, but some deletions are blocked on stability gates.
 - Compiler-cache identity must stay consistent so worktrees and CI jobs share
   objects instead of silently missing.
 - A change to a precompiled header invalidates every object that uses it.
+  The separate NVN context target limits this cost to the draw code that
+  shares those declarations.

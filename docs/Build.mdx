@@ -251,7 +251,9 @@ The optional SDL command-line frontend (`YUZU_CMD`, enabled by default on non-An
 On Linux, builds without a C++ compiler launcher precompile frequently used
 standard library, third-party and project headers separately for each
 selected target. The core shares kernel and IPC declarations, and the Qt
-frontend shares widget and configuration headers.
+frontend shares widget and configuration headers. The NVN context sources
+have a separate precompiled header so editing a draw declaration leaves
+unrelated video files alone.
 
 Editing a precompiled header or one of its dependencies rebuilds all sources
 that use it in that target. Sources with different exception settings compile
