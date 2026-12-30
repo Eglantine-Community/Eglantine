@@ -300,6 +300,7 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     }
     buf.Add(Shader::Profile::RAW_GLOBAL_TABLE_ADDRESS_OFFSET);
     buf.Add(Shader::Profile::RAW_GLOBAL_TABLE_ENTRY_SIZE);
+    buf.Add(host.nvn_bindless_table);
     buf.Add(host.nvn_raw_global_memory);
     constexpr bool alpha_reference_in_driver_bank = true;
     buf.Add(alpha_reference_in_driver_bank);

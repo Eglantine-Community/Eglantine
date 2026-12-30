@@ -2460,9 +2460,11 @@ bool Device::SupportsBindlessTableOf(u32 images) const {
 }
 
 bool Device::IsBindlessTableSupported() const {
-    constexpr u32 images = Shader::BINDLESS_TEXTURE_CAPACITY * Shader::BINDLESS_CLASS_COUNT *
-                           Shader::BINDLESS_TYPE_COUNT;
-    return Settings::ResolveNvnHle().hle && SupportsBindlessTableOf(images);
+    constexpr u32 descriptors =
+        Shader::BINDLESS_NVN_IMAGE_COUNT + Shader::BINDLESS_SAMPLER_CAPACITY;
+    return Settings::ResolveNvnHle().hle &&
+           properties.descriptor_indexing.maxUpdateAfterBindDescriptorsInAllPools >= descriptors &&
+           SupportsBindlessTableOf(Shader::BINDLESS_NVN_IMAGE_COUNT);
 }
 
 bool Device::IsEmulatedBindlessTableSupported() const {

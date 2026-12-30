@@ -113,7 +113,7 @@ protected:
 
     [[nodiscard]] bool StagesClean() const noexcept;
 
-    std::shared_ptr<const ShaderInfo> ComputeShader();
+    std::shared_ptr<const ShaderInfo> ComputeShader(bool cooperative_hmma);
 
     void GetGraphicsEnvironments(GraphicsEnvironments& result,
                                  const std::array<u64, NUM_PROGRAMS>& unique_hashes);

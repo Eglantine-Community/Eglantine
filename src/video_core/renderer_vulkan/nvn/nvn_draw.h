@@ -662,7 +662,7 @@ private:
     bool EvaluateFsr3(const UpscaleJob& job,
                       const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
     bool UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr);
-    bool UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_view,
+    bool UpscaleColourPass(const UpscaleJob& job, VkImageView source_view,
                            const VideoCore::Upscaler::Rect& source_rect,
                            VkExtent2D source_extent);
     void FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out) const;

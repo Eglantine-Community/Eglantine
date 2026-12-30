@@ -87,6 +87,35 @@ u64 NativeShaderHash(std::span<const u64> code) {
            0x4f554e4345000002ULL;
 }
 
+Shader::Ampere::ProgramAnalysis AnalyzeNativeShader(
+    std::span<const Shader::Ampere::Instruction> code, Shader::Ampere::LoweringOptions& options,
+    bool allow_cooperative_hmma) {
+    using namespace Shader::Ampere;
+    auto original = AnalyzeProgram(code, options);
+    if (original || !allow_cooperative_hmma || options.tensor || options.compact_tensor) {
+        return original;
+    }
+    const size_t index = original.error_offset / sizeof(Instruction);
+    if (index >= code.size() || Sm86::OpcodeOf(code[index]) != Sm86::Opcode::HMMA) {
+        return original;
+    }
+    auto compact = options;
+    compact.tensor = true;
+    compact.compact_tensor = true;
+    auto retry = AnalyzeProgram(code, compact);
+    const auto supported = [](const Instruction& insn) {
+        if (Sm86::OpcodeOf(insn) != Sm86::Opcode::HMMA || Sm86::GuardPred(insn) == 15) {
+            return true;
+        }
+        return Sm86::GuardPred(insn) == 7 && insn.Bits(75, 2) == 1;
+    };
+    if (!retry || !std::ranges::all_of(code.first(retry.instruction_count), supported)) {
+        return original;
+    }
+    options = compact;
+    return retry;
+}
+
 std::vector<u64> LayOutLoweredNativeCode(std::span<const u64> header,
                                          std::span<const Shader::Ampere::Instruction> native,
                                          Shader::Ampere::LoweredProgram& lowered) {
@@ -643,14 +672,14 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(u32
                                     : stage == Shader::Stage::TessellationEval
                                         ? TessellationStage::Evaluation
                                         : TessellationStage::None;
-    const Shader::Ampere::LoweringOptions opts{
+    Shader::Ampere::LoweringOptions opts{
         .geometry = geometry,
         .tensor = native_tensor,
         .compact_tensor = native_compact_tensor,
         .native_code_address = program_base + native_header_size,
         .tessellation_stage = tessellation_stage,
     };
-    auto analysis = Shader::Ampere::AnalyzeProgram(native, opts);
+    auto analysis = AnalyzeNativeShader(native, opts, native_cooperative_hmma);
     if (static const std::string reject_list = [] {
             const char* text = Common::Switch::Get("EDEN_NX2_REJECT");
             return text ? "," + std::string{text} + "," : std::string{};
@@ -1044,7 +1073,7 @@ GraphicsEnvironment::TexturePoolCheck GraphicsEnvironment::CheckTextureReads(
 
 ComputeEnvironment::ComputeEnvironment(Tegra::Engines::KeplerCompute& kepler_compute_,
                                        Tegra::MemoryManager& gpu_memory_, GPUVAddr program_base_,
-                                       u32 start_address_,
+                                       u32 start_address_, bool cooperative_hmma,
                                        std::shared_ptr<const LoweredNativeCode> lowered_native_)
     : GenericEnvironment{gpu_memory_, program_base_, start_address_}, kepler_compute{
                                                                           &kepler_compute_} {
@@ -1060,6 +1089,7 @@ ComputeEnvironment::ComputeEnvironment(Tegra::Engines::KeplerCompute& kepler_com
         is_proprietary_driver = true;
         native_tensor = kepler_compute->EmulatesNativeTensorPrograms();
         native_compact_tensor = kepler_compute->UsesCompactTensorPrograms();
+        native_cooperative_hmma = cooperative_hmma && !kepler_compute->IsDlssDispatch();
         InitializeNativeCode(std::move(lowered_native_), 0);
         start_address = sizeof(sph);
     }

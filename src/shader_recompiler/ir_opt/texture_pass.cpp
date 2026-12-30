@@ -590,6 +590,29 @@ bool IsFloatValue(const IR::Inst& inst) {
     return (inst.Type() & floats) != IR::Type::Void;
 }
 
+bool ReadsGlobalWord(const IR::Value& value, const IR::Block* block) {
+    const IR::Value resolved{ResolveConditionalHandle(value, block).Resolve()};
+    if (resolved.IsImmediate()) {
+        return false;
+    }
+    const IR::Inst* inst{resolved.InstRecursive()};
+    if (inst->GetOpcode() == IR::Opcode::ShuffleIndex) {
+        inst = inst->Arg(0).TryInstRecursive();
+        if (!inst) {
+            return false;
+        }
+    }
+    if (inst->GetOpcode() == IR::Opcode::LoadGlobal32) {
+        return true;
+    }
+    if ((inst->GetOpcode() != IR::Opcode::CompositeExtractU32x2 &&
+         inst->GetOpcode() != IR::Opcode::CompositeExtractU32x4) || inst->Arg(0).IsImmediate()) {
+        return false;
+    }
+    const IR::Opcode source{inst->Arg(0).InstRecursive()->GetOpcode()};
+    return source == IR::Opcode::LoadGlobal64 || source == IR::Opcode::LoadGlobal128;
+}
+
 bool ReadsCbufAtDynamicOffset(const IR::Value& value) {
     const IR::Value resolved{value.Resolve()};
     if (resolved.IsImmediate()) {
@@ -616,7 +639,9 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
             return g_handle_depth_limited ? std::nullopt : result;
         }
         if (inst->GetOpcode() == IR::Opcode::BitwiseOr32 &&
-            (ReadsCbufAtDynamicOffset(inst->Arg(0)) || ReadsCbufAtDynamicOffset(inst->Arg(1)))) {
+            (ReadsCbufAtDynamicOffset(inst->Arg(0)) || ReadsCbufAtDynamicOffset(inst->Arg(1)) ||
+             (env.IsNvnHleProgram() &&
+              (ReadsGlobalWord(inst->Arg(0), block) || ReadsGlobalWord(inst->Arg(1), block))))) {
             return std::nullopt;
         }
         if (IsMemoryLoad(inst->GetOpcode())) {
@@ -650,6 +675,7 @@ bool IsUndefined(IR::Opcode opcode) {
 thread_local std::unordered_map<const IR::Inst*, u32> g_handle_slots;
 thread_local u32 g_handle_slot_count{};
 thread_local int g_handle_depth{};
+thread_local bool g_handle_global_allowed{};
 
 thread_local bool g_handle_index_allowed{};
 thread_local IR::Value g_handle_index{};
@@ -899,6 +925,45 @@ bool BuildHandleProgram(const IR::Value& value, std::vector<u32>& code, int& bud
     }
     return result;
 }
+
+struct ShiftedUniformWord {
+    const IR::Inst* word;
+    u32 amount;
+};
+
+std::optional<ShiftedUniformWord> MatchShiftedUniformWord(const IR::Inst& unpack) {
+    const auto* shift = unpack.Arg(0).TryInstRecursive();
+    if (!shift || shift->GetOpcode() != IR::Opcode::ShiftLeftLogical64) {
+        return std::nullopt;
+    }
+    const auto* packed = shift->Arg(0).TryInstRecursive();
+    if (!packed || packed->GetOpcode() != IR::Opcode::PackUint2x32) {
+        return std::nullopt;
+    }
+    const auto* pair = packed->Arg(0).TryInstRecursive();
+    if (!pair || pair->GetOpcode() != IR::Opcode::CompositeConstructU32x2 ||
+        !pair->Arg(0).IsImmediate() || pair->Arg(0).U32() != 0) {
+        return std::nullopt;
+    }
+    const auto* word = pair->Arg(1).TryInstRecursive();
+    if (!word || word->GetOpcode() != IR::Opcode::GetCbufU32 ||
+        !word->Arg(0).IsImmediate() || !word->Arg(1).IsImmediate()) {
+        return std::nullopt;
+    }
+    IR::Value amount{shift->Arg(1)};
+    if (const auto* clamp = amount.TryInstRecursive()) {
+        if (clamp->GetOpcode() != IR::Opcode::UMin32 ||
+            !clamp->Arg(1).IsImmediate() || clamp->Arg(1).U32() != 32) {
+            return std::nullopt;
+        }
+        amount = clamp->Arg(0);
+    }
+    if (!amount.IsImmediate() || amount.U32() >= 32) {
+        return std::nullopt;
+    }
+    return ShiftedUniformWord{word, amount.U32()};
+}
+
 bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget,
                      const IR::Block* block) {
     if (--budget < 0) {
@@ -970,6 +1035,46 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
             code.push_back(index.U32());
             return true;
         }
+        case IR::Opcode::LoadGlobal32:
+        case IR::Opcode::LoadGlobal64:
+        case IR::Opcode::LoadGlobal128: {
+            if (!g_handle_global_allowed) {
+                return false;
+            }
+            IR::Value base{source->Arg(0)};
+            u64 offset{extra};
+            if (!base.IsImmediate() && base.InstRecursive()->GetOpcode() == IR::Opcode::IAdd64 &&
+                base.InstRecursive()->Arg(1).IsImmediate()) {
+                offset += base.InstRecursive()->Arg(1).U64();
+                base = base.InstRecursive()->Arg(0);
+            }
+            if (base.IsImmediate() || base.InstRecursive()->GetOpcode() != IR::Opcode::PackUint2x32) {
+                return false;
+            }
+            const IR::Value pair{base.InstRecursive()->Arg(0)};
+            if (pair.IsImmediate()) {
+                return false;
+            }
+            const IR::Inst* const words{pair.InstRecursive()};
+            if (words->GetOpcode() == IR::Opcode::CompositeConstructU32x2) {
+                if (!address(words->Arg(0)) || !address(words->Arg(1))) {
+                    return false;
+                }
+            } else if (words->GetOpcode() == IR::Opcode::GetCbufU32x2 &&
+                       words->Arg(0).IsImmediate() && words->Arg(1).IsImmediate()) {
+                for (const u32 delta : {0U, 4U}) {
+                    emit(Op::Cbuf);
+                    code.push_back(words->Arg(0).U32());
+                    code.push_back(words->Arg(1).U32() + delta);
+                }
+            } else {
+                return false;
+            }
+            emit(Op::Global);
+            code.push_back(static_cast<u32>(offset));
+            code.push_back(static_cast<u32>(offset >> 32));
+            return true;
+        }
         case IR::Opcode::LoadStorage32:
         case IR::Opcode::LoadStorage64:
         case IR::Opcode::LoadStorage128: {
@@ -993,6 +1098,7 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
     case IR::Opcode::VoteAll:
         return build(0);
     case IR::Opcode::GetCbufU32:
+    case IR::Opcode::LoadGlobal32:
     case IR::Opcode::LoadStorage32:
         return load_word(inst, 0);
     case IR::Opcode::CompositeExtractU32x2:
@@ -1003,7 +1109,19 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
             g_handle_failure = inst->GetOpcode();
             return false;
         }
-        return load_word(inst->Arg(0).InstRecursive(), element.U32() * 4);
+        const auto* source = inst->Arg(0).InstRecursive();
+        if (g_handle_global_allowed && g_handle_load_depth > 0 && element.U32() == 1 &&
+            source->GetOpcode() == IR::Opcode::UnpackUint2x32) {
+            const auto shifted = MatchShiftedUniformWord(*source);
+            if (!shifted || !load_word(shifted->word, 0)) {
+                return false;
+            }
+            emit(Op::Immediate);
+            code.push_back(shifted->amount);
+            emit(Op::Shl);
+            return true;
+        }
+        return load_word(source, element.U32() * 4);
     }
     case IR::Opcode::Phi: {
         const IR::Value resolved{ResolveConditionalHandle(value, block)};
@@ -1182,6 +1300,12 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
     }
     case IR::Opcode::SelectU1:
     case IR::Opcode::SelectU32: {
+        if (g_handle_global_allowed) {
+            const IR::Value selected{ResolveConditionalHandle(value, block)};
+            if (selected.TryInstRecursive() != inst && ReadsGlobalWord(selected, block)) {
+                return BuildHandleProgram(selected, code, budget, block);
+            }
+        }
         const auto shader_condition = [&] {
             const IR::Value condition{inst->Arg(0)};
             if (!g_handle_selects_allowed || condition.IsImmediate()) {
@@ -1228,6 +1352,7 @@ thread_local std::vector<std::vector<u32>>* g_handle_programs{};
 size_t HandleOperands(HandleOp op) {
     switch (op) {
     case HandleOp::Cbuf:
+    case HandleOp::Global:
         return 2;
     case HandleOp::Immediate:
     case HandleOp::CbufDynamic:
@@ -1848,6 +1973,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     env.track_failed.clear();
     TextureInstVector to_replace;
     g_handle_programs = &program.info.handle_programs;
+    g_handle_global_allowed = env.IsNvnHleProgram();
     g_program = &program;
     g_dominance.reset();
     SCOPE_EXIT {
@@ -2018,8 +2144,10 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             }
             const bool is_written{inst->GetOpcode() != IR::Opcode::ImageRead};
             const bool is_read{inst->GetOpcode() != IR::Opcode::ImageWrite};
-            const bool is_integer{cbuf.handle_program == ~0U &&
-                                  env.IsStorageImageFormatInteger(GetTextureHandleCached(env, cbuf))};
+            const bool is_integer{
+                flags.image_format == ImageFormat::R32_UINT ||
+                (cbuf.handle_program == ~0U &&
+                 env.IsStorageImageFormatInteger(GetTextureHandleCached(env, cbuf)))};
             if (flags.type == TextureType::Buffer) {
                 index = descriptors.Add(ImageBufferDescriptor{
                     .format = flags.image_format,

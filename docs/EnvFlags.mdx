@@ -201,7 +201,7 @@ These have no other page. Names, accepted values and defaults come from the sour
 | `EDEN_NX2_UNDEF_ZERO` | On; `0` disables | Makes undefined shader values zero. |
 | `EDEN_NX2_STRONG_GLOBAL_FENCE` | Off; `1` enables | Uses stronger memory barriers in shaders. |
 | `EDEN_NX2_FP32_DENORM_PRESERVE` | Off; `1` enables | Requests that 32-bit denormals are preserved. |
-| `EDEN_NX2_COOPERATIVE_HMMA` | On; `0` disables | Uses cooperative matrices for HMMA where the device supports them. |
+| `EDEN_NX2_COOPERATIVE_HMMA` | On by default, `0` disables | Enables cooperative matrices after the Vulkan device test passes. Native compute outside a tracked DLSS chain can then retry a rejected program using compact translation if every active HMMA is an unconditional 16×8×16 operation with half-precision accumulation. The shader keeps its original fallback if validation fails. |
 | `EDEN_NAN_OUTPUTS` | `m`, `z` or `b` | Selects how VTX-HLE treats NaN shader outputs. |
 | `EDEN_NX2_REJECT` | Comma-separated hex shader addresses | Rejects those shaders. |
 | `EDEN_NX2_CHECK_TEXTURE_READS` | Off; `1` enables | Reports texture descriptors that changed while a shader was being translated. |

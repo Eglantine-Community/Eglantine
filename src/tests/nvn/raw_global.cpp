@@ -19,6 +19,7 @@
 
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "shader_recompiler/bindless_table.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/program.h"
@@ -574,6 +575,33 @@ TEST_CASE("NVN raw global memory: address range table", "[nvn]") {
         CHECK(address == 0);
         CHECK(ring == 0);
         CHECK(zero_except_header());
+    }
+    SECTION("raw global and mirror tables preserve both bindless pool bases") {
+        std::array<u8, 0x1000> bank{};
+        constexpr u32 texture_base = 0x380;
+        constexpr u32 sampler_base = 0x60;
+        std::memcpy(bank.data() + Shader::BINDLESS_DRIVER_TEXTURE_BASE, &texture_base, sizeof(u32));
+        std::memcpy(bank.data() + Shader::BINDLESS_DRIVER_SAMPLER_BASE, &sampler_base, sizeof(u32));
+        Vulkan::Nvn::RawTableBuffer table;
+        table.count = 7;
+        table.address = 0x1234'5678'9ABC'DEF0;
+        Vulkan::Nvn::RawTableBuffer mirrors;
+        mirrors.count = 3;
+        mirrors.address = 0x0BAD'F00D'0000'1000;
+        Vulkan::Nvn::WriteRawGlobalTable(&table, 0xFEDC'BA98'7654'3210, bank,
+                                         {&mirrors, 0x5000'0000, 0x5003'0000});
+        const auto word = [&](u32 offset) {
+            u32 value;
+            std::memcpy(&value, bank.data() + offset, sizeof(value));
+            return value;
+        };
+        CHECK(word(Shader::Profile::RAW_GLOBAL_TABLE_OFFSET) == table.count);
+        CHECK(word(Shader::BINDLESS_DRIVER_TEXTURE_BASE) == texture_base);
+        CHECK(word(Shader::BINDLESS_DRIVER_SAMPLER_BASE) == sampler_base);
+        Vulkan::Nvn::WriteRawGlobalTable(nullptr, 0, bank);
+        CHECK(word(Shader::Profile::RAW_GLOBAL_TABLE_OFFSET) == 0);
+        CHECK(word(Shader::BINDLESS_DRIVER_TEXTURE_BASE) == texture_base);
+        CHECK(word(Shader::BINDLESS_DRIVER_SAMPLER_BASE) == sampler_base);
     }
     SECTION("the read-only mirror table follows the ring: count 0xf18, address 0xf20, bounds "
             "0xf28/0xf30") {

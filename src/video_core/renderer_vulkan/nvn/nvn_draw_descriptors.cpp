@@ -458,15 +458,63 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
     if (ref.source != VC::HandleSource::Program) {
         return ReadHandleWord(stage, ref, kind);
     }
-    VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
+    if (stage >= BIND_STAGES) {
+        return std::nullopt;
+    }
+    const bool compute = binding.stage == VC::ShaderStage::Compute;
+    static thread_local std::array<u8, DRIVER_BANK_SIZE> compute_bank;
+    VC::ComputeHandleTables tables{};
+    bool have_bank = false;
+    const auto read_word = [](std::span<const u8> bytes, u32 offset) -> u32 {
+        u32 value = 0;
+        if (offset + sizeof(value) <= bytes.size()) {
+            std::memcpy(&value, bytes.data() + offset, sizeof(value));
+        }
+        return value;
+    };
     const auto word = VC::EvaluateHandleProgram(
         binding.handle_program, impl.device.GetStorageBufferAlignment(),
         [&](u32 bank, u32 offset) -> u32 {
-            if (bank == VC::DriverBank && stage < VC::ShaderStageCount && stage < BIND_STAGES) {
+            if (bank == VC::HandleBank && offset >= VC::SeparateSamplerBase &&
+                offset < VC::HandleBankEnd && offset % VC::HandleStride == 0) {
+                const u32 slot = (offset - VC::SeparateSamplerBase) / VC::HandleStride;
+                return VC::GuestSamplerWord(static_cast<u32>(stages[stage].separate_sampler[slot]),
+                                            sampler_pool_base);
+            }
+            if (bank == VC::DriverBank) {
+                if (compute) {
+                    if (!have_bank) {
+                        const auto it = resources.compute_controls.find(stages[stage].program_serial);
+                        if (it == resources.compute_controls.end() || !it->second.control ||
+                            !it->second.control->has_compute_counts) {
+                            return 0;
+                        }
+                        const auto& control = it->second.control->compute;
+                        const u32 relative = offset - control.push_constant_offset;
+                        if (offset >= control.push_constant_offset &&
+                            relative + sizeof(u32) <= u64{control.push_constant_words} * 4) {
+                            return read_word(PushConstants(true), relative);
+                        }
+                        tables = control.HandleTables();
+                        FillComputeBank(control, compute_bank.data());
+                        have_bank = true;
+                    }
+                    const u32 value = read_word(compute_bank, offset);
+                    return tables.IsSeparateSampler(offset)
+                               ? VC::GuestSamplerWord(value, sampler_pool_base)
+                               : value;
+                }
+                if (offset >= 0x10 && offset < 0x110) {
+                    return read_word(PushConstants(false), offset - 0x10);
+                }
                 return VC::ReadStorageTableWord(binding.stage, stages[stage].storage, offset);
             }
             if (bank >= VC::FirstUniformBank) {
-                return ReadUniformWord(stage, bank - VC::FirstUniformBank, offset).value_or(0);
+                const u32 slot = bank - VC::FirstUniformBank;
+                if (UsesPushConstantBank(stage, slot)) {
+                    return read_word(push_constants[compute ? 1 : 0], offset);
+                }
+                return ReadUniformWord(stage, slot, offset).value_or(0);
             }
             return 0;
         },
@@ -483,22 +531,7 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
                     return {};
                 });
         },
-        [&](u64 address) -> std::optional<u32> {
-            u32 value = 0;
-            if (memory == nullptr) {
-                return std::nullopt;
-            }
-            if ((address & 0xFFFu) <= 0xFFCu) {
-                if (const u8* const bytes = memory->Pointer(address)) {
-                    std::memcpy(&value, bytes, sizeof(value));
-                    return value;
-                }
-            }
-            if (!memory->Read(address, &value, sizeof(value))) {
-                return std::nullopt;
-            }
-            return value;
-        },
+        [&](u64 address) { return ReadGuestWord(address); },
         element);
     if (!word) {
         return std::nullopt;

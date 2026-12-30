@@ -68,15 +68,18 @@ struct ClearPipelines {
     std::vector<std::pair<ClearPipelineKey, vk::Pipeline>> pipelines;
 };
 
-struct UpscaleDecodePipelines {
-    explicit UpscaleDecodePipelines(const Device& device);
-    VkPipeline Get(const Device& device, VkRenderPass render_pass);
+struct UpscaleColourPipelines {
+    explicit UpscaleColourPipelines(const Device& device);
+    VkPipeline Get(const Device& device, VkRenderPass render_pass, bool decode_srgb);
 
     vk::ShaderModule vert;
-    vk::ShaderModule frag;
+    vk::ShaderModule decode_frag;
+    vk::ShaderModule copy_frag;
     vk::DescriptorSetLayout set_layout;
     vk::PipelineLayout layout;
-    std::vector<std::pair<VkRenderPass, vk::Pipeline>> pipelines;
+    using Pipelines = std::vector<std::pair<VkRenderPass, vk::Pipeline>>;
+    Pipelines decode_pipelines;
+    Pipelines copy_pipelines;
 };
 
 enum class DescReason : u32 {
@@ -344,7 +347,7 @@ struct DrawResources {
     void MaybeRefreshShaders();
     void OnPresent();
     ClearPipelines clears;
-    UpscaleDecodePipelines upscale_decode;
+    UpscaleColourPipelines upscale_colour;
     DrawCounters counters;
     void NoteAsyncSkips(u64 present);
     u64 noted_draw_skips{};

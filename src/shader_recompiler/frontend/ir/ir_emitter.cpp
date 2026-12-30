@@ -340,8 +340,8 @@ U32 IREmitter::IsbeReadOutput(const U32& address) {
     return Inst<U32>(Opcode::IsbeReadOutput, address);
 }
 
-void IREmitter::IsbeWriteAttribute(const U32& address, const U32& value) {
-    Inst(Opcode::IsbeWriteAttribute, address, value);
+void IREmitter::IsbeWriteAttribute(const U32& address, const U32& value, bool half_word) {
+    Inst(Opcode::IsbeWriteAttribute, Flags{half_word}, address, value);
 }
 
 void IREmitter::IsbeWriteMapU8(const U32& address, const U32& value) {

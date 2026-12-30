@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -351,9 +352,10 @@ struct ComputeChainEntry {
     std::array<std::uint64_t, 8> sampled{};
 };
 
-template <typename Accepts>
+template <typename Accepts, typename BaseOf = std::identity>
 [[nodiscard]] std::uint64_t FindNetworkColour(std::span<const ComputeChainEntry> chain,
-                                              std::uint64_t network_input, Accepts&& is_colour) {
+                                              std::uint64_t network_input, Accepts&& is_colour,
+                                              BaseOf base_of = {}) {
     const auto written_by = [](const ComputeChainEntry& entry, std::uint64_t serial) {
         for (const std::uint64_t written : entry.written) {
             if (written == serial) {
@@ -365,9 +367,10 @@ template <typename Accepts>
     if (network_input == 0) {
         return 0;
     }
+    const std::uint64_t input_base = base_of(network_input);
     const ComputeChainEntry* producer = nullptr;
     for (const ComputeChainEntry& entry : chain) {
-        if (written_by(entry, network_input)) {
+        if (written_by(entry, input_base)) {
             producer = &entry;
             break;
         }
@@ -376,12 +379,16 @@ template <typename Accepts>
         return network_input;
     }
     for (const std::uint64_t sampled : producer->sampled) {
-        if (sampled == 0 || sampled == network_input || !is_colour(sampled)) {
+        if (sampled == 0) {
+            continue;
+        }
+        const std::uint64_t base = base_of(sampled);
+        if (base == input_base || !is_colour(sampled)) {
             continue;
         }
         bool prepass_output = false;
         for (const ComputeChainEntry& entry : chain) {
-            prepass_output |= written_by(entry, sampled);
+            prepass_output |= written_by(entry, base);
         }
         if (!prepass_output) {
             return sampled;

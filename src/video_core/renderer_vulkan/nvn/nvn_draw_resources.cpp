@@ -166,7 +166,7 @@ VkFormat DummyFormat() {
 }
 
 DrawResources::DrawResources(Context::Impl& impl_)
-    : impl{impl_}, clears{impl_.device}, upscale_decode{impl_.device} {
+    : impl{impl_}, clears{impl_.device}, upscale_colour{impl_.device} {
     shader_refresh = Settings::values.nvn_shader_refresh.GetValue();
     dummy_buffer = impl.CreateHostBuffer(DUMMY_BUFFER_SIZE, ARENA_USAGE, MemoryUsage::Upload);
     std::memset(dummy_buffer.Mapped().data(), 0, DUMMY_BUFFER_SIZE);

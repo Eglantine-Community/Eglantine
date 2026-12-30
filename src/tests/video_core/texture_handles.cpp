@@ -14,6 +14,7 @@
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
+#include "video_core/nvn/shader/nvn_handle_program.h"
 #include "video_core/shader_handle_program.h"
 
 namespace {
@@ -186,6 +187,137 @@ u32 EvaluateTableElement(const HandleProgram& shader, const Shader::TextureDescr
     REQUIRE(result.has_value());
     return *result;
 }
+}
+
+TEST_CASE("NVN texture handles can follow a draw-uniform global pointer",
+          "[video_core][texture_handles][nvn]") {
+    HandleProgram shader;
+    shader.env.nvn_hle = true;
+    const Value low{shader.Emit(Opcode::GetCbufU32, {Value{3U}, Value{8U}})};
+    const Value high{shader.Emit(Opcode::GetCbufU32, {Value{3U}, Value{12U}})};
+    const Value pair{shader.Emit(Opcode::CompositeConstructU32x2, {low, high})};
+    const Value ptr{shader.Emit(Opcode::PackUint2x32, {pair})};
+    const Value addr{shader.Emit(Opcode::IAdd64, {ptr, Value{u64{16}}})};
+    const Value load{shader.Emit(Opcode::LoadGlobal32, {addr})};
+    const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x568U}})};
+    const u32 variant = GENERATE(0U, 1U, 2U, 3U, 4U);
+    const bool separate = variant != 0;
+    Value texture{load};
+    if (variant == 4) {
+        const Value depth{shader.Emit(Opcode::BitCastF32U32,
+                                      {shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})})};
+        const Value inside{shader.Emit(Opcode::FPOrdGreaterThan32, {depth, Value{1.0f}})};
+        const Value other{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R1}})};
+        texture = shader.Emit(Opcode::SelectU32, {inside, load, other});
+        shader.Emit(Opcode::ConditionRef, {inside});
+        shader.block.AddBranch(&shader.left);
+        shader.block.AddBranch(&shader.merge);
+        shader.left.AddBranch(&shader.merge);
+        shader.program.blocks = {&shader.block, &shader.left, &shader.merge};
+        shader.program.post_order_blocks = {&shader.merge, &shader.left, &shader.block};
+        shader.insertion_block = &shader.left;
+    } else if (variant >= 2) {
+        texture = shader.Emit(Opcode::ShuffleIndex, {load, Value{0U}, Value{31U}, Value{0U}});
+    }
+    if (separate) {
+        texture = variant == 3 ? shader.Emit(Opcode::BitwiseOr32, {sampler, texture})
+                               : shader.Emit(Opcode::BitwiseOr32, {texture, sampler});
+    }
+    auto& sample{shader.Sample(texture)};
+    shader.Run();
+
+    const auto index = shader.Descriptor(sample).handle_program;
+    REQUIRE(index < shader.program.info.handle_programs.size());
+    const auto& code = shader.program.info.handle_programs[index];
+    const auto uniform = [](u32 bank, u32 offset) {
+        if (bank == 2) {
+            CHECK(offset == 0x568);
+            return VideoCommon::Nvn::GuestSamplerWord(0x28300000U, 0x80U);
+        }
+        CHECK(bank == 3);
+        return offset == 8 ? 0xfffffff8U : 2U;
+    };
+    const auto storage = [](u32) { return VideoCommon::Nvn::HandleProgramBuffer{}; };
+    const auto read = [](u64 address) -> std::optional<u32> {
+        CHECK(address == 0x300000008ULL);
+        return 0x54321U;
+    };
+    CHECK(VideoCommon::Nvn::EvaluateHandleProgram(code, 16, uniform, storage, read) ==
+          (separate ? 0x20354321U : 0x54321U));
+    CHECK(VideoCommon::Nvn::GuestSamplerWord(0, 42) == 0);
+    CHECK(VideoCommon::Nvn::GuestSamplerWord(0x01000000, 17) == 0);
+    CHECK_FALSE(VideoCommon::Nvn::EvaluateHandleProgram(
+        code, 16, uniform, storage, [](u64) -> std::optional<u32> { return std::nullopt; }));
+}
+
+TEST_CASE("NVN texture addresses scale a uniform index through a packed left shift",
+          "[video_core][texture_handles][nvn]") {
+    enum class Form { Clamped, Literal, NonzeroLow, LowResult, LaneIndex, LaneShift, Wide, Dynamic };
+    const Form form = GENERATE(Form::Clamped, Form::Literal, Form::NonzeroLow, Form::LowResult,
+                               Form::LaneIndex, Form::LaneShift, Form::Wide, Form::Dynamic);
+    HandleProgram shader;
+    shader.env.nvn_hle = true;
+    const Value root{shader.Emit(Opcode::GetCbufU32x2, {Value{17U}, Value{1792U}})};
+    const Value low{shader.Emit(Opcode::CompositeExtractU32x2, {root, Value{0U}})};
+    const Value high{shader.Emit(Opcode::CompositeExtractU32x2, {root, Value{1U}})};
+    const Value lane{shader.Emit(Opcode::GetRegister, {Value{IR::Reg::R0}})};
+    const Value offset{form == Form::Dynamic ? lane : Value{64U}};
+    const Value index{shader.Emit(Opcode::GetCbufU32, {Value{7U}, offset})};
+    const Value lower{form == Form::NonzeroLow ? 0x80000000U : 0U};
+    const Value upper{form == Form::LaneIndex ? lane : index};
+    const Value pair{shader.Emit(Opcode::CompositeConstructU32x2, {lower, upper})};
+    const Value packed{shader.Emit(Opcode::PackUint2x32, {pair})};
+    const Value distance{form == Form::Wide ? 32U : 3U};
+    const Value clamp{shader.Emit(Opcode::UMin32,
+                                  {form == Form::LaneShift ? lane : distance, Value{32U}})};
+    const Value shift{shader.Emit(Opcode::ShiftLeftLogical64,
+                                  {packed, form == Form::Literal ? distance : clamp})};
+    const Value split{shader.Emit(Opcode::UnpackUint2x32, {shift})};
+    const Value component{form == Form::LowResult ? 0U : 1U};
+    const Value scaled{shader.Emit(Opcode::CompositeExtractU32x2, {split, component})};
+    const Value sum{shader.Add(low, scaled)};
+    const Value carry{shader.Emit(Opcode::GetCarryFromOp, {sum})};
+    const Value delta{shader.Emit(Opcode::SelectU32, {carry, Value{1U}, Value{0U}})};
+    const Value words{shader.Emit(Opcode::CompositeConstructU32x2, {sum, shader.Add(high, delta)})};
+    const Value address{shader.Emit(Opcode::PackUint2x32, {words})};
+    const Value texture{shader.Emit(Opcode::LoadGlobal32, {address})};
+    const Value sampler{shader.Emit(Opcode::GetCbufU32, {Value{2U}, Value{0x568U}})};
+    auto& sample = shader.Sample(shader.Emit(Opcode::BitwiseOr32, {texture, sampler}));
+    Shader::HostTranslateInfo host;
+    host.nvn_bindless_table = true;
+    Shader::Optimization::TexturePass(shader.env, shader.program, host);
+
+    const auto& descriptor = shader.Descriptor(sample);
+    if (form != Form::Clamped && form != Form::Literal) {
+        CHECK(descriptor.bindless);
+        CHECK(shader.program.info.handle_programs.empty());
+        return;
+    }
+    CHECK_FALSE(descriptor.bindless);
+    REQUIRE(descriptor.handle_program < shader.program.info.handle_programs.size());
+    const auto& code = shader.program.info.handle_programs[descriptor.handle_program];
+    for (const u32 value : {0U, 5U, 0xe0000003U, 0x1fffffffU}) {
+        const auto uniform = [value](u32 bank, u32 at) {
+            if (bank == 17) {
+                REQUIRE((at == 1792 || at == 1796));
+                return at == 1792 ? 0xfffffff8U : 2U;
+            }
+            if (bank == 7) {
+                REQUIRE(at == 64);
+                return value;
+            }
+            REQUIRE(bank == 2);
+            REQUIRE(at == 0x568);
+            return 0x20300000U;
+        };
+        const auto storage = [](u32) { return VideoCommon::Nvn::HandleProgramBuffer{}; };
+        const auto read = [value](u64 at) -> std::optional<u32> {
+            CHECK(at == 0x2fffffff8ULL + (value << 3));
+            return 0x54321U;
+        };
+        CHECK(VideoCommon::Nvn::EvaluateHandleProgram(code, 16, uniform, storage, read) ==
+              0x20354321U);
+    }
 }
 
 TEST_CASE("Sampled descriptors distinguish static and computed handles",

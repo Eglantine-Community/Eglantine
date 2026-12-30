@@ -680,6 +680,7 @@ std::optional<EmitError> EmitSPIRVImpl(const Profile& profile, const RuntimeInfo
     if (ctx.error) {
         return std::move(ctx.error);
     }
+    DefineIsbeStoreU16(ctx, program);
     const Id main{DefineMain(ctx, program)};
     if (ctx.error) {
         return std::move(ctx.error);

@@ -579,6 +579,12 @@ whose only handle use is a store read its image handle from c2 instead of its dr
 table: the image binding was unsupported and the typeless store was declared float, whatever the
 view's format.
 
+Surface atomics specify `R32_UINT` in the instruction. The texture pass publishes an integer
+descriptor for this format even when a handle program resolves the image at draw time. Both
+texel buffers and storage images then use the unsigned 32-bit sampled type for SPIR-V `R32ui`
+and the matching `OpImageTexelPointer`. Typeless stores keep the view-dependent type. The
+`[storage-image-type]` regression checks both declarations in one compute shader.
+
 ## Textures
 
 Per `TextureDesc`: a `Storage` (a `VkImage`, `MUTABLE_FORMAT`, cube-compatible when applicable) with
@@ -2687,8 +2693,11 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   for the scene colour, which then looked written by compute and sent the frame to the game's network.
   Images reached through a handle in a uniform or storage buffer count like slots. A dispatch that is
   skipped (not translated, no descriptors) records nothing;
-  view bindings use their base texture's serial, because OoT's packing dispatch writes an R32 view
-  of the base texture the network samples. `FindNetworkColour` takes the network input itself when no
+  the replay records writes by base texture and samples by bound view. The network may sample a
+  second view of the output written by the packing dispatch. `FindNetworkColour` compares the base
+  textures to find the writer and exclude earlier compute results, then returns the sampled colour
+  view so that a format such as RGB10A2 survives the lookup. The `[ndsr-chain]` test exercises both
+  aliases in a headless Vulkan dispatch. The network input itself supplies the colour when no
   dispatch wrote it (DK) and otherwise the first sampled texture of its newest writer that is a float colour
   and that no compute dispatch of the chain wrote (the scene's R11G11B10F; the class map is excluded). No colour: the game's program runs.
 - **Depth, motion, twins.** The scene depth is the depth of the last render pass drawn into that colour
@@ -2713,13 +2722,21 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   run (cheap, unused). Resource checks require only the texture storages: `Storage::image` is
   created lazily by `HostEnsureContents`, so rejecting a null image before that call skips the
   replacement on the texture's first use (Splatoon Raiders' title output under GPU clock scaling).
+- **Colour views on copies, bilinear and FSR1.** A texture can name an RGB10A2 view of
+  RGBA8 storage. A Vulkan image blit converts using the storage formats. When a floating-point
+  or normalised colour view differs from its storage, the copy or bilinear stage samples the
+  input view into the output view. This requires two floating-point or normalised views. Packed
+  integer destinations retain the storage copy. FSR1 samples the input view and uses the same colour
+  pass for a reinterpreted output. Plain copies and sRGB decoding use separate pipelines for
+  the same render pass. The headless test `NVN upscale: NDSR samples and writes RGB10A2 views
+  over RGBA8 storage` checks the source and destination independently.
 - **sRGB-decoding programs.** A game's upscale program can decode its result from sRGB to linear
   before storing it, as Splatoon Raiders' NDSR program does: SM86 `HSETP2` (opcode 0x434) against the
   0.04045 threshold immediate 0x292d292d and `HMUL2` (opcode 0x832) by the 2.4 exponent immediate
   0x40cc40cc (`CodeDecodesSrgb`, cached per program hash). Writing the input's encoded values
   unchanged made later passes encode them a second time, leaving outdoor scenes washed out with a
   pale sky and white haze. When the code carries the pattern, the FSR1 result or bilinear sample is
-  written through a full-screen fragment pass (`UpscaleDecodeSrgb`, the legacy piecewise-decode
+  written through a full-screen fragment pass (`UpscaleColourPass`, the legacy piecewise-decode
   shader) that decodes the colour channels and leaves alpha unchanged; programs without it (DK,
   Kirby Air Riders) keep the plain copy. The replacement log line ends in `, sRGB decode`.
 

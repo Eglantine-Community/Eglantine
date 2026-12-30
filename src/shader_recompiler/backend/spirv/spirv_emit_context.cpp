@@ -2468,13 +2468,19 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& separate_b
                     interfaces.push_back(bindless_samplers);
                 }
             }
-            const Id array_type{TypeArray(image_type, Const(BINDLESS_TEXTURE_CAPACITY))};
+            if (!BindlessSupportsType(desc.type)) {
+                throw InvalidArgument("Invalid bindless texture type {}", desc.type);
+            }
+            const u32 capacity{BindlessTextureCapacity(profile.nvn_bindless_table)};
+            const Id array_type{TypeArray(image_type, Const(capacity))};
             const Id id{AddGlobalVariable(TypePointer(spv::StorageClass::UniformConstant,
                                                       array_type),
                                           spv::StorageClass::UniformConstant)};
-            Decorate(id, spv::Decoration::Binding,
-                     BindlessTextureBinding(desc.type,
-                                            BindlessClass(desc.is_integer, desc.is_depth)));
+            const u32 klass{BindlessClass(desc.is_integer, desc.is_depth)};
+            const u32 slot{profile.nvn_bindless_table
+                               ? NvnBindlessTextureBinding(desc.type, klass)
+                               : BindlessTextureBinding(desc.type, klass)};
+            Decorate(id, spv::Decoration::Binding, slot);
             Decorate(id, spv::Decoration::DescriptorSet, BINDLESS_SET);
             Name(id, NameOf(stage, desc, "bindless_tex"));
             textures.push_back({
@@ -2482,7 +2488,7 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& separate_b
                 .sampled_type = sampled_type,
                 .pointer_type = TypePointer(spv::StorageClass::UniformConstant, image_type),
                 .image_type = image_type,
-                .count = BINDLESS_TEXTURE_CAPACITY,
+                .count = capacity,
                 .is_multisample = desc.is_multisample,
                 .is_integer = desc.is_integer,
                 .bindless = true,

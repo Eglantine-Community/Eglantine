@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -46,6 +47,7 @@ using VideoCore::Upscaler::Rect;
 
 constexpr u32 NVN_FORMAT_RGBA8 = 0x25;
 constexpr u32 NVN_FORMAT_RGBA8_SRGB = 0x37;
+constexpr u32 NVN_FORMAT_RGB10A2 = 0x3D;
 constexpr u32 POOL_CPU_NO_ACCESS = 1;
 constexpr u32 POOL_CPU_CACHED = 4;
 constexpr u64 TEXTURE_POOL_VA = 0x1000'0000;
@@ -723,6 +725,104 @@ TEST_CASE("NVN upscale: EvaluateDlss rejects an empty rectangle without touching
     CHECK(stats.ops_unsupported == 0);
 }
 
+TEST_CASE("NVN upscale: NDSR samples and writes RGB10A2 views over RGBA8 storage",
+          "[nvn][upscale]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    bool input_view{};
+    bool integer_output{};
+    u32 side{};
+    SECTION("the input is a view") {
+        input_view = true;
+        side = 8;
+    }
+    SECTION("a packed integer destination keeps the storage copy") {
+        input_view = true;
+        integer_output = true;
+        side = 8;
+    }
+    SECTION("the output is a view at equal size") {
+        side = 8;
+    }
+    SECTION("the output is a view after scaling") {
+        side = 16;
+    }
+
+    Rig rig{*vulkan};
+    const auto source = MakeTexture(10, NVN_FORMAT_RGBA8, 8, 8, 0);
+    const auto destination = MakeTexture(11, NVN_FORMAT_RGBA8, side, side, 4_MiB);
+    rig.context.CreateTexture(source);
+    rig.context.CreateTexture(destination);
+    auto view = input_view ? source : destination;
+    view.view_of = view.serial;
+    view.serial = 12;
+    view.view.set_format = 1;
+    view.view.format = NVN_FORMAT_RGB10A2;
+    rig.context.CreateTexture(view);
+    std::vector<u64> retained{100, 10, 11, 12, 1, 2};
+    u64 output_id = input_view ? destination.serial : view.serial;
+    if (integer_output) {
+        auto packed = destination;
+        packed.view_of = destination.serial;
+        packed.serial = 13;
+        packed.view.set_format = 1;
+        packed.view.format = 0x0B;
+        rig.context.CreateTexture(packed);
+        retained.push_back(packed.serial);
+        output_id = packed.serial;
+    }
+    rig.context.CreateProgram(MakeProgram(ProgramSpec{
+        .serial = 100,
+        .threads = {128, 1, 1},
+        .textures = 1,
+        .images = 2,
+        .push_words = 8,
+        .code_words = TensorCode(),
+    }));
+
+    constexpr u32 rgb10a2 = 1023u | (512u << 10) | (256u << 20) | (3u << 30);
+    const Color bytes = input_view ? std::bit_cast<Color>(rgb10a2) : Color{255, 128, 64, 255};
+    std::vector<u64> list;
+    Push(list, VC::Op::ClearTexture, ClearRect(10, 0, 0, 8, 8, bytes), {}, 0xF);
+    BindComputeProgram(list, 100);
+    const std::array<u32, 8> words{0, 0, 7, 7, 0, 0, side - 1, side - 1};
+    Push(list, VC::Op::PushConstants,
+         VC::PushConstantsPayload{.compute = 1, .offset = 0, .size = sizeof(words)}, Bytes(words));
+    BindTexture(list, 1);
+    BindImages(list, {0, 2});
+    Dispatch(list);
+    Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(BUFFER_POOL_VA, 11, side, side));
+    rig.Submit(std::move(list), std::move(retained),
+               {0, input_view ? view.serial : source.serial, output_id});
+
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    for (u32 pixel : {0u, (side + 1) * (side / 2), side * side - 1}) {
+        INFO("pixel " << pixel);
+        const u8* data = rig.readback + pixel * 4;
+        if (integer_output) {
+            u32 packed{};
+            std::memcpy(&packed, data, sizeof(packed));
+            CHECK(packed == rgb10a2);
+        } else if (input_view) {
+            CHECK(Near(data[0], 255, 1));
+            CHECK(Near(data[1], 128, 1));
+            CHECK(Near(data[2], 64, 1));
+            CHECK(data[3] == 255);
+        } else {
+            u32 packed{};
+            std::memcpy(&packed, data, sizeof(packed));
+            CHECK((packed & 1023u) >= 1015);
+            CHECK(std::abs(static_cast<int>((packed >> 10) & 1023u) - 514) <= 8);
+            CHECK(std::abs(static_cast<int>((packed >> 20) & 1023u) - 257) <= 8);
+            CHECK((packed >> 30) == 3);
+        }
+    }
+}
+
 TEST_CASE("NVN upscale: an NDSR dispatch decodes sRGB into a linear output", "[nvn][upscale]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -839,6 +939,82 @@ TEST_CASE("NVN upscale: a dispatch that does not write the network input leaves 
             CHECK(Near(output[at + 1], LinearByte(source.g), 3));
             CHECK(Near(output[at + 2], LinearByte(source.b), 3));
         }
+    }
+}
+
+TEST_CASE("NVN upscale: NDSR follows a packed view to the sampled scene view",
+          "[nvn][upscale][ndsr-chain]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Rig rig{*vulkan};
+    const auto scene = MakeTexture(10, NVN_FORMAT_RGBA8, 8, 8, 0);
+    const auto packed = MakeTexture(11, NVN_FORMAT_RGBA8, 8, 8, 4_MiB);
+    const auto output = MakeTexture(12, NVN_FORMAT_RGBA8, 8, 8, 8_MiB);
+    rig.context.CreateTexture(scene);
+    rig.context.CreateTexture(packed);
+    rig.context.CreateTexture(output);
+    const auto register_view = [&](VC::TextureDesc texture, u64 serial, u16 format) {
+        texture.view_of = texture.serial;
+        texture.serial = serial;
+        texture.view.set_format = 1;
+        texture.view.format = format;
+        rig.context.CreateTexture(texture);
+    };
+    register_view(scene, 13, 0x3D);
+    register_view(packed, 14, 0x0B);
+    register_view(packed, 15, NVN_FORMAT_RGBA8);
+    rig.context.CreateProgram(MakeProgram(ProgramSpec{
+        .serial = 99,
+        .threads = {1, 1, 1},
+        .textures = 1,
+        .images = 1,
+        .code_words = {
+            0xff007810, 0,          0x07ffe0ff, 0x000fe200,
+            0xff017810, 0,          0x07ffe0ff, 0x000fe200,
+            0xff037810, 0x3f000000, 0x07ffe0ff, 0x000fe200,
+            0xff047810, 0x3f000000, 0x07ffe0ff, 0x000fe200,
+            0x04047b60, 0x30000403, 0x049e01ff, 0x000f4800,
+            0x00007b9b, 0x60000604, 0x00100f00, 0x000fe200,
+            0x0000794d, 0,          0x03800000, 0x000fea00,
+        },
+    }));
+    rig.context.CreateProgram(MakeProgram(ProgramSpec{
+        .serial = 100,
+        .threads = {128, 1, 1},
+        .textures = 1,
+        .images = 2,
+        .push_words = 8,
+        .code_words = TensorSrgbDecodeCode(),
+    }));
+    std::vector<u64> list;
+    Push(list, VC::Op::ClearTexture, ClearRect(10, 0, 0, 8, 8, {255, 3, 8, 208}), {}, 0xF);
+    Push(list, VC::Op::ClearTexture, ClearRect(11, 0, 0, 8, 8, {0, 0, 0, 255}), {}, 0xF);
+    BindComputeProgram(list, 99);
+    BindTexture(list, 1);
+    BindImages(list, {2});
+    Dispatch(list);
+    BindComputeProgram(list, 100);
+    const std::array<u32, 8> words{0, 0, 7, 7, 0, 0, 7, 7};
+    Push(list, VC::Op::PushConstants,
+         VC::PushConstantsPayload{.compute = 1, .offset = 0, .size = sizeof(words)}, Bytes(words));
+    BindTexture(list, 3);
+    BindImages(list, {0, 4});
+    Dispatch(list);
+    Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(BUFFER_POOL_VA, 12, 8, 8));
+    rig.Submit(std::move(list), {99, 100, 10, 11, 12, 13, 14, 15, 1, 2}, {0, 13, 14, 15, 12});
+
+    const auto stats = rig.context.Stats();
+    CHECK(stats.ops_failed == 0);
+    CHECK(stats.ops_unsupported == 0);
+    for (u32 pixel : {0u, 36u, 63u}) {
+        INFO("pixel " << pixel);
+        const u8* data = rig.readback + pixel * 4;
+        CHECK(Near(data[0], 255, 1));
+        CHECK(Near(data[1], LinearByte(128), 2));
+        CHECK(Near(data[2], LinearByte(64), 2));
+        CHECK(data[3] == 255);
     }
 }
 

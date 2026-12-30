@@ -19,6 +19,7 @@ struct Profile {
     u32 supported_spirv{0x00010000};
     bool unified_descriptor_binding{};
     bool separate_texture_arrays{};
+    bool nvn_bindless_table{};
     bool runtime_rectangle_sampling{};
     bool support_descriptor_aliasing{};
     bool support_int8{};

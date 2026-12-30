@@ -38,6 +38,14 @@ Id SharedWord(EmitContext& ctx, Id array, Id index) {
     return ctx.OpAccessChain(ctx.mesh_shared_u32, array, index);
 }
 
+Id AttributeWord(EmitContext& ctx, Id address) {
+    const Id index{ctx.OpShiftRightLogical(ctx.U32[1], address, ctx.Const(2U))};
+    if (ctx.stage == Stage::Task) {
+        return PayloadWord(ctx, index);
+    }
+    return SharedWord(ctx, ctx.mesh_attributes, Clamped(ctx, index, ctx.mesh_attribute_words));
+}
+
 template <typename Func>
 void If(EmitContext& ctx, Id condition, Func&& body) {
     const Id then_label{ctx.OpLabel()};
@@ -324,23 +332,62 @@ Id EmitIsbeRead(EmitContext& ctx, Id address) {
                         word);
 }
 
-Id EmitIsbeReadOutput(EmitContext& ctx, Id address) {
-    const Id index{ctx.OpShiftRightLogical(ctx.U32[1], address, ctx.Const(2U))};
-    if (ctx.stage == Stage::Task) {
-        return ctx.OpLoad(ctx.U32[1], PayloadWord(ctx, index));
-    }
-    return ctx.OpLoad(ctx.U32[1],
-                      SharedWord(ctx, ctx.mesh_attributes, Clamped(ctx, index, ctx.mesh_attribute_words)));
-}
-
-void EmitIsbeWriteAttribute(EmitContext& ctx, Id address, Id value) {
-    const Id index{ctx.OpShiftRightLogical(ctx.U32[1], address, ctx.Const(2U))};
-    if (ctx.stage == Stage::Task) {
-        ctx.OpStore(PayloadWord(ctx, index), value);
+void DefineIsbeStoreU16(EmitContext& ctx, const IR::Program& program) {
+    if (ctx.stage != Stage::Task && ctx.stage != Stage::Mesh) {
         return;
     }
-    ctx.OpStore(SharedWord(ctx, ctx.mesh_attributes, Clamped(ctx, index, ctx.mesh_attribute_words)),
-                value);
+    const bool needed{std::ranges::any_of(program.blocks, [](const IR::Block* block) {
+        return std::ranges::any_of(block->Instructions(), [](const IR::Inst& inst) {
+            return inst.GetOpcode() == IR::Opcode::IsbeWriteAttribute && inst.Flags<bool>();
+        });
+    })};
+    if (!needed) {
+        return;
+    }
+    const Id type{ctx.TypeFunction(ctx.void_id, ctx.U32[1], ctx.U32[1])};
+    ctx.isbe_store_u16_func = ctx.OpFunction(ctx.void_id, spv::FunctionControlMask::MaskNone, type);
+    const Id address{ctx.OpFunctionParameter(ctx.U32[1])};
+    const Id value{ctx.OpFunctionParameter(ctx.U32[1])};
+    ctx.AddLabel();
+    const Id pointer{AttributeWord(ctx, address)};
+    const Id scope{ctx.Const(static_cast<u32>(spv::Scope::Workgroup))};
+    const Id relaxed{ctx.u32_zero_value};
+    const Id half{ctx.OpBitwiseAnd(ctx.U32[1], address, ctx.Const(2U))};
+    const Id shift{ctx.OpShiftLeftLogical(ctx.U32[1], half, ctx.Const(3U))};
+    const Id header{ctx.OpLabel()};
+    const Id retry{ctx.OpLabel()};
+    const Id merge{ctx.OpLabel()};
+    ctx.OpBranch(header);
+    ctx.AddLabel(header);
+    const Id expected{ctx.OpAtomicLoad(ctx.U32[1], pointer, scope, relaxed)};
+    const Id desired{ctx.OpBitFieldInsert(ctx.U32[1], expected, value, shift, ctx.Const(16U))};
+    const Id previous{ctx.OpAtomicCompareExchange(ctx.U32[1], pointer, scope, relaxed, relaxed,
+                                                  desired, expected)};
+    const Id success{ctx.OpIEqual(ctx.U1, previous, expected)};
+    ctx.OpLoopMerge(merge, retry, spv::LoopControlMask::MaskNone);
+    ctx.OpBranchConditional(success, merge, retry);
+    ctx.AddLabel(retry);
+    ctx.OpBranch(header);
+    ctx.AddLabel(merge);
+    ctx.OpReturn();
+    ctx.OpFunctionEnd();
+}
+
+Id EmitIsbeReadOutput(EmitContext& ctx, Id address) {
+    const Id pointer{AttributeWord(ctx, address)};
+    if (Sirit::ValidId(ctx.isbe_store_u16_func)) {
+        const Id scope{ctx.Const(static_cast<u32>(spv::Scope::Workgroup))};
+        return ctx.OpAtomicLoad(ctx.U32[1], pointer, scope, ctx.u32_zero_value);
+    }
+    return ctx.OpLoad(ctx.U32[1], pointer);
+}
+
+void EmitIsbeWriteAttribute(EmitContext& ctx, IR::Inst* inst, Id address, Id value) {
+    if (inst->Flags<bool>()) {
+        ctx.OpFunctionCall(ctx.void_id, ctx.isbe_store_u16_func, address, value);
+        return;
+    }
+    ctx.OpStore(AttributeWord(ctx, address), value);
 }
 
 void EmitIsbeWriteMapU8(EmitContext& ctx, Id address, Id value) {

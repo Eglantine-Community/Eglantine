@@ -463,6 +463,7 @@ public:
     };
     Id mesh_payload{};
     Id mesh_payload_u32{};
+    Id isbe_store_u16_func{};
     Id mesh_attributes{};
     Id mesh_map{};
     Id mesh_primitive_count{};

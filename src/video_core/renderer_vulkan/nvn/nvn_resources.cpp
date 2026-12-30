@@ -22,6 +22,7 @@
 
 #include "common/frame_stats.h"
 #include "common/logging.h"
+#include "shader_recompiler/bindless_table.h"
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/raw_coverage_layout.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
@@ -2390,7 +2391,10 @@ void WriteRawGlobalTable(const RawTableBuffer* table, u64 coverage_ring, std::sp
                          const RawAliasHeader& alias) {
     static_assert(Shader::RawCoverage::BANK_RING_OFFSET + sizeof(u64) <=
                   Shader::Profile::RAW_GLOBAL_ALIAS_COUNT_OFFSET);
-    static_assert(Shader::Profile::RAW_GLOBAL_ALIAS_HIGH_OFFSET + sizeof(u64) <= 0x1000u);
+    static_assert(Shader::Profile::RAW_GLOBAL_ALIAS_HIGH_OFFSET + sizeof(u64) <=
+                  Shader::BINDLESS_DRIVER_TEXTURE_BASE);
+    static_assert(Shader::BINDLESS_DRIVER_SAMPLER_BASE + sizeof(u32) <= VC::DriverMeshFirstOffset);
+    static_assert(VC::DriverMeshFirstOffset + sizeof(u32) <= 0x1000u);
     static_assert([] {
         for (u32 stage = 0; stage < VC::ShaderStageCount; ++stage) {
             if (VC::StorageBufferBase(static_cast<VC::ShaderStage>(stage)) +

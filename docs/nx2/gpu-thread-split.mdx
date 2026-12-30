@@ -35,6 +35,13 @@ on more than one core.
   itself). Compute: native_registers (0xad is changed temporarily by the inline QMD path).
 - Macro code uploads and binds (load_mme.*, compute 0x45-0x48): handled by the front.
 
+When the front can identify a compute shader's output images, it tracks their guest memory
+ranges so later reads wait for pending writes. It decodes each texture header with
+`TextureViewHeader`, just like the texture cache. On native layouts, the bits that encode a
+Maxwell array layer have a different meaning. Using them as a layer number can move the tracked
+range away from the volume the shader writes. The `[kepler_front_plan]` tests cover native
+volumes, native pitch layouts and Maxwell array views.
+
 ## Where the front waits for the back (sync points)
 
 - Macro DMA reads (MME_DMA_READ / _FIFOED, ~450 a second): read guest memory as of their

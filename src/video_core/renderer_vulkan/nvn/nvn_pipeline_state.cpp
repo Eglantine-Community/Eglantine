@@ -1036,6 +1036,7 @@ Shader::Profile MakeProfile(const Device& device) {
     return Shader::Profile{
         .supported_spirv = device.SupportedSpirvVersion(),
         .unified_descriptor_binding = true,
+        .nvn_bindless_table = device.IsBindlessTableSupported(),
         .support_descriptor_aliasing = device.IsDescriptorAliasingSupported(),
         .support_int8 = device.IsInt8Supported(),
         .support_uniform_and_storage_buffer_8bit =
@@ -1163,7 +1164,7 @@ Shader::HostTranslateInfo MakeHostInfo(const Device& device, const Shader::Profi
         .support_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
         .support_conditional_barrier = device.SupportsConditionalBarriers(),
         .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
-        .nvn_bindless_table = device.IsBindlessTableSupported(),
+        .nvn_bindless_table = profile.nvn_bindless_table,
         .nvn_raw_global_memory = profile.support_raw_global_memory,
         .raw_coverage = profile.support_raw_global_memory && VideoCommon::RawCoverageEnabled(),
         .raw_global_store_alias =

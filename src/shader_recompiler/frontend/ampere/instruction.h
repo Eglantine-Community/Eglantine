@@ -32,6 +32,11 @@ struct Instruction {
 };
 static_assert(sizeof(Instruction) == 16);
 
+[[nodiscard]] constexpr bool IsDescriptorGlobalLoad(u32 mode) noexcept {
+    const u32 operation = mode & ~0xe00U;
+    return (operation & ~0x3fU) == 0x0c1e1100U || operation == 0x0c1eb100U;
+}
+
 constexpr u32 FirstRootTableBank = 24;
 constexpr u32 RootTableCount = 8;
 constexpr u32 RootTableBytes = 0x100;
