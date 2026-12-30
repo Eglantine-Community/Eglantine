@@ -18,6 +18,7 @@
 
 #include <fmt/format.h>
 
+#include "common/core_pinning.h"
 #include "common/frame_stats.h"
 #include "common/cityhash.h"
 #include "common/switches.h"
@@ -70,6 +71,7 @@ public:
         for (unsigned i = 0; i < count; ++i) {
             threads.emplace_back([this] {
                 Common::SetCurrentThreadName("NvnDecode");
+                Common::ClearInheritedNvnPin();
                 Run();
             });
         }

@@ -19,6 +19,11 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 - NVN draws task and mesh shaders on AMD cards through the compute fallback, so grass, leaves and
   flowers appear in Ocarina of Time without `VK_EXT_mesh_shader`.
 - Switch 2 shaders that use a compare-and-swap on global memory are no longer rejected.
+- **Pin GPU threads** also covers NVN on Linux: each game core, the replay thread and the encode
+  thread get their own CPU core. It stays off by default and needs eight fast cores that share a
+  cache.
+- With ScarletNX and the system overlay on, Linux no longer writes an "Unhandled SIGSEGV" line for
+  every tracked memory write.
 
 ## [1.2.1] - 2026-12-28
 

@@ -3004,7 +3004,11 @@ each cache exact:
 - **Core placement.** On Windows hybrid CPUs with at least six performance cores, the last
   performance core is reserved for the replay thread (`Common::ReserveReplayCore`). Threads
   that asked for performance cores move to the others, and `NvnEncode` runs on the efficiency
-  cores. `EDEN_NX2_REPLAY_CORE=0` turns it off.
+  cores. `EDEN_NX2_REPLAY_CORE=0` turns it off. On Linux, `pin_gpu_threads` gives the six guest
+  cores, `NvnReplay` and `NvnEncode` one physical core each (`Common::PinNvnThreads`). It runs at
+  the first replayed present: Linux threads inherit the affinity of the thread that starts them, so
+  pinning when `NvnReplay` starts put about 60 pipeline and decode workers on its core. Workers that
+  start later call `Common::ClearInheritedNvnPin`.
 - **Pipeline backlog.** When more compiles wait than there are `NvnPipelineAsync` workers, up to
   four background `NvnPipelineHelper` threads (half the hardware threads less the workers) take
   jobs from the same queue (`PipelineCache::Impl::HelpAsyncBacklog`). They have no queue order of

@@ -40,6 +40,14 @@ struct GpuThreadPinning {
     bool back_core_reserved{};
 };
 
+constexpr std::size_t NvnGuestCoreThreads = 6;
+
+struct NvnThreadPinning {
+    std::vector<std::vector<u32>> guest;
+    std::vector<u32> replay;
+    std::vector<u32> encode;
+};
+
 enum class PinnedRole : u32 {
     GpuFront,
     GpuBack,
@@ -52,5 +60,24 @@ enum class PinnedRole : u32 {
 [[nodiscard]] std::vector<u32> ParseCpuList(std::string_view list);
 [[nodiscard]] bool GpuThreadPinningEnabled();
 void PinCurrentThread(PinnedRole role);
+
+[[nodiscard]] NvnThreadPinning PlanNvnThreadPinning(std::span<const LogicalProcessor> processors);
+void PinNvnThreads();
+void ClearInheritedNvnPin();
+
+class NvnPinnedThread {
+public:
+    static constexpr std::size_t Replay = NvnGuestCoreThreads;
+    static constexpr std::size_t Encode = NvnGuestCoreThreads + 1;
+    static constexpr std::size_t Slots = NvnGuestCoreThreads + 2;
+
+    explicit NvnPinnedThread(std::size_t slot);
+    ~NvnPinnedThread();
+    NvnPinnedThread(const NvnPinnedThread&) = delete;
+    NvnPinnedThread& operator=(const NvnPinnedThread&) = delete;
+
+private:
+    [[maybe_unused]] std::size_t slot;
+};
 
 }

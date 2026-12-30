@@ -1128,7 +1128,7 @@ This option may improve rendering quality and performance consistency in some ga
 
 (defswitchable "pin_gpu_threads" :type "bool"
   :text "Pin GPU threads"
-  :tooltip "Pins the GPU front, GPU back and GPU-adjacent worker threads to separate physical performance cores when the host topology allows it."
+  :tooltip "Pins the GPU front, GPU back and GPU-adjacent worker threads to separate physical performance cores when the host topology allows it. On Linux, NVN also gives each game core its own physical core."
   :default nil
   :category "RendererHacks"
   :specialization ("Default")

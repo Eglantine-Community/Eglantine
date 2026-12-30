@@ -356,6 +356,12 @@ P-cores and leave the remaining P-core and E-cores for guest and worker threads.
 four performance cores, uniform four-core SMT CPUs, or missing topology information leave thread
 affinity unchanged.
 
+On the NVN (VTX-HLE) path on Linux, the setting also gives each of the six game cores, the replay thread
+and the encode thread its own physical core. This happens at the first frame,
+replaces the placement above and needs eight performance cores that share one L3 cache. Other processors
+keep the placement above. The log line
+`NVN thread pinning` shows the result.
+
 `EDEN_NX2_PIN_GPU_THREADS=1` enables the same placement for a single run and
 `EDEN_NX2_PIN_GPU_THREADS=0` disables it, overriding the setting. The environment override is read once
 when the first GPU thread starts.

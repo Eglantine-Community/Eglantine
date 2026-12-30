@@ -90,3 +90,36 @@ TEST_CASE("GPU thread planning falls back without enough distinct cores", "[core
     CHECK(fallback.front.empty());
     CHECK(fallback.back.empty());
 }
+
+TEST_CASE("NVN thread planning gives each busy thread its own physical core", "[core_pinning]") {
+    std::vector<Common::LogicalProcessor> eight;
+    for (u32 core = 0; core < 8; ++core) {
+        eight.push_back({core, core, 1, 0});
+        eight.push_back({core + 8, core, 1, 0});
+    }
+    const Common::NvnThreadPinning plan = Common::PlanNvnThreadPinning(eight);
+    REQUIRE(plan.guest.size() == Common::NvnGuestCoreThreads);
+    for (u32 i = 0; i < Common::NvnGuestCoreThreads; ++i) {
+        CHECK(plan.guest[i] == std::vector<u32>{i, i + 8});
+    }
+    CHECK(plan.replay == std::vector<u32>{6, 14});
+    CHECK(plan.encode == std::vector<u32>{7, 15});
+}
+
+TEST_CASE("NVN thread planning needs eight fast cores behind one cache", "[core_pinning]") {
+    CHECK(Common::PlanNvnThreadPinning({}).guest.empty());
+    std::vector<Common::LogicalProcessor> split;
+    std::vector<Common::LogicalProcessor> hybrid;
+    std::vector<Common::LogicalProcessor> uneven;
+    for (u32 core = 0; core < 12; ++core) {
+        split.push_back({core, core, 1, core / 6});
+        hybrid.push_back({core, core, static_cast<u8>(core < 6 ? 1 : 0), 0});
+        uneven.push_back({core, core, 1, core < 4 ? 0U : 1U});
+    }
+    CHECK(Common::PlanNvnThreadPinning(split).guest.empty());
+    CHECK(Common::PlanNvnThreadPinning(hybrid).guest.empty());
+    const Common::NvnThreadPinning plan = Common::PlanNvnThreadPinning(uneven);
+    REQUIRE(plan.guest.size() == Common::NvnGuestCoreThreads);
+    CHECK(plan.guest.front() == std::vector<u32>{4});
+    CHECK(plan.encode == std::vector<u32>{11});
+}

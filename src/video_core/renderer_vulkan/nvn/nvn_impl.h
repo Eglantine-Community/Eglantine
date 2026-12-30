@@ -1161,6 +1161,7 @@ struct Context::Impl {
 
     bool mario_kart_world{};
     bool replay_core_reserved{};
+    bool threads_pinned{};
     std::atomic<bool> limited_vram{};
     std::atomic<u64> pool_mirror_budget{~u64{0}};
     bool storage_cache_budget_auto{};

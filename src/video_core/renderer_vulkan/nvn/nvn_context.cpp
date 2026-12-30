@@ -16,6 +16,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include "common/core_pinning.h"
 #include "common/crash_diagnostics.h"
 #include "common/diag_request.h"
 #include "common/frame_stats.h"
@@ -444,6 +445,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     segment_worker = std::make_unique<Common::ThreadWorker>(1, "NvnPassScan");
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
+        const Common::NvnPinnedThread pinned_thread{Common::NvnPinnedThread::Replay};
         RaiseReplayPriority();
         CommandStream stream{dld};
         ReplayMain();
@@ -1249,6 +1251,10 @@ void Context::Impl::Dispatch(Command& command) {
             }
         }
         void operator()(CmdPresent& c) const {
+            if (!impl.threads_pinned) {
+                impl.threads_pinned = true;
+                Common::PinNvnThreads();
+            }
             impl.ProcessPresent(std::move(c));
         }
         void operator()(CmdMapVirtual& c) const {

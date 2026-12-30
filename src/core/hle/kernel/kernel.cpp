@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "common/assert.h"
+#include "common/core_pinning.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "common/thread.h"
@@ -1048,6 +1049,7 @@ static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process, std
 
     return std::jthread([&kernel, thread, thread_name_{std::move(thread_name)}, func_{std::move(func)}] {
         Common::SetCurrentThreadName(thread_name_.c_str());
+        Common::ClearInheritedNvnPin();
 
         kernel.RegisterHostThread(thread);
 
