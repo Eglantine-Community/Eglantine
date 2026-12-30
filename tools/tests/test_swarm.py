@@ -4,11 +4,14 @@
 
 import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 SPEC = importlib.util.spec_from_file_location("swarm", Path(__file__).resolve().parent.parent / "swarm.py")
 swarm = importlib.util.module_from_spec(SPEC)
@@ -26,10 +29,11 @@ def task(number, parent=None):
                 closedByPullRequestsReferences=dict(totalCount=0))
 
 
-def message(number, author, kind="REQUEST", run="abc", target=RUN):
+def message(number, author, kind="REQUEST", run="abc", target=RUN, **fields):
     return dict(user=dict(login=author), id=number, updated_at=swarm.timestamp(NOW),
+                created_at=swarm.timestamp(NOW),
                 issue_url=f"https://api.github.com/{swarm.REPO}/issues/8",
-                body=f"[{kind}] Eglantine swarm\n\n" + json.dumps(dict(run=run, to=target)))
+                body=f"[{kind}] Eglantine swarm\n\n" + json.dumps(dict(run=run, to=target, **fields)))
 
 
 class SwarmTest(unittest.TestCase):
@@ -38,9 +42,9 @@ class SwarmTest(unittest.TestCase):
         self.board.fetched = NOW
         self.board.login = "one"
         self.board.permission = "WRITE"
-        self.board.project = dict(viewerCanUpdate=True, shortDescription="Test", readme="Private")
+        self.board.project = dict(number=7, viewerCanUpdate=True, shortDescription="Test", readme="Private")
         self.info = dict(area="NVN", owner="one", run=RUN, agent="Codex", joined=swarm.timestamp(NOW - 90),
-                         seen=swarm.timestamp(NOW))
+                         seen=swarm.timestamp(NOW), state="idle", checked_in=swarm.timestamp(NOW - 90))
         self.board.sessions = {RUN: ({}, self.info)}
         self.board.issues = {1: dict(task(1), title="NVN Swarm", status="Area"),
                              5: task(5, 1), 8: task(8, 5),
@@ -76,6 +80,22 @@ class SwarmTest(unittest.TestCase):
         draft["body"] = "unrelated text"
         self.assertIsNone(swarm.session_info(dict(content=draft)))
 
+    def test_only_the_private_linked_project_is_paged(self):
+        project = dict(id="private", title=swarm.PROJECT, public=False, closed=False,
+                       owner=dict(login=swarm.TRACKER.split("/")[0]))
+        repo = dict(nameWithOwner=swarm.TRACKER, isPrivate=True, viewerPermission="READ",
+                    projectsV2=dict(nodes=[project, dict(project, id="unrelated", title="Other")]))
+        lookup = dict(viewer=dict(login="one"), repository=repo)
+        items = dict(nodes=[], pageInfo=dict(hasNextPage=True, endCursor="next"))
+        page = dict(node=dict(project, items=items))
+        changed = dict(node=dict(project, public=True, items=items))
+        with patch.object(swarm, "graph", side_effect=[lookup, page, changed]) as graph:
+            with self.assertRaises(swarm.Refused):
+                swarm.main(["dashboard", "--html"])
+        self.assertNotIn("items(", graph.call_args_list[0].args[0])
+        self.assertEqual([call.kwargs for call in graph.call_args_list[1:]],
+                         [dict(project="private", cursor=None), dict(project="private", cursor="next")])
+
     def test_other_developers_session_is_read_only(self):
         self.info["owner"] = "two"
         with self.assertRaises(swarm.Refused):
@@ -85,14 +105,107 @@ class SwarmTest(unittest.TestCase):
 
     def test_nested_area_priority_and_stale_presence(self):
         self.board.issues[8]["priority"] = "P0"
-        self.info["seen"] = swarm.timestamp(NOW - swarm.STALE)
+        self.info.update(joined=swarm.timestamp(NOW - 1200), checked_in=swarm.timestamp(NOW - swarm.STALE))
         result = self.board.describe("nvn")
         self.assertFalse(result["online"])
+        self.assertEqual(result["overdue"][0]["due"], swarm.timestamp(NOW))
         self.assertEqual([row["number"] for row in result["issues"]], [8, 1, 5])
         with self.assertRaises(swarm.Refused):
             swarm.run_issue(self.board, RUN, 10)
         self.board.issues[5]["parent"]["number"] = 8
         self.assertIsNone(self.board.area(8))
+
+    def test_checkin_preserves_task_and_listener_cannot_report_for_agent(self):
+        self.info.update(task=8, scope="Measure")
+        draft = dict(id="draft", title="[Swarm] NVN", body=json.dumps(self.info))
+        self.board.sessions[RUN][0]["content"] = draft
+        with patch.object(swarm, "Board", return_value=self.board), patch.object(swarm, "graph") as graph:
+            swarm.main(["checkin", RUN, "--state", "testing", "--detail", "Comparing results"])
+            update = graph.call_args.kwargs["input"]
+            self.assertEqual(update["draftIssueId"], "draft")
+            self.assertEqual(json.loads(update["body"]), dict(self.info, state="testing",
+                             checked_in=swarm.timestamp(NOW), detail="Comparing results"))
+            self.board.heartbeat(RUN)
+            self.assertEqual(set(graph.call_args.kwargs["input"]), {"draftIssueId", "title"})
+            self.info["owner"] = "someone-else"
+            with self.assertRaises(swarm.Refused):
+                swarm.main(["checkin", RUN, "--state", "idle"])
+            self.assertEqual(graph.call_count, 2)
+
+    def test_legacy_and_invalid_checkins_expire_despite_recent_listener(self):
+        self.info.update(joined=swarm.timestamp(NOW - 1200), task=8)
+        for value in (None, [], "invalidZ", "2026-01-01Z", swarm.timestamp(NOW + 86400)):
+            with self.subTest(checked_in=value):
+                self.info["checked_in"] = value
+                result = self.board.describe()
+                self.assertFalse(result["online"])
+                self.assertIsNone(result["overdue"][0]["checked_in"])
+                self.assertIsNone(result["overdue"][0]["state"])
+                self.assertEqual(result["overdue"][0]["task"], 8)
+        self.info.update(swarm.report("blocked", "Waiting for a capture"))
+        self.assertEqual(self.board.describe()["online"][0]["state"], "blocked")
+
+    def test_checkin_reminder_rearms_after_a_report_and_repeats_if_ignored(self):
+        self.info.update(joined=swarm.timestamp(NOW), checked_in=swarm.timestamp(NOW))
+
+        def poll(seconds, previous):
+            return swarm.changes(self.board, self.info, NOW, previous, [], NOW + seconds)
+
+        events, previous = poll(839, {})
+        self.assertFalse(events)
+        events, previous = poll(840, previous)
+        self.assertEqual(events, [dict(action="checkin", due=swarm.timestamp(NOW + 900))])
+        events, previous = poll(900, previous)
+        self.assertFalse(events)
+        events, previous = poll(1740, previous)
+        self.assertEqual(events[0]["action"], "checkin")
+        self.info.update(checked_in=swarm.timestamp(NOW + 1750))
+        events, previous = poll(1800, previous)
+        self.assertFalse(events)
+        self.assertNotIn("checkin", previous)
+        events, _ = poll(2590, previous)
+        self.assertEqual(events[0]["due"], swarm.timestamp(NOW + 2650))
+
+    def test_default_watch_prompts_before_timeout_despite_heartbeats(self):
+        self.info.update(joined=swarm.timestamp(NOW), checked_in=swarm.timestamp(NOW))
+        clock = NOW
+
+        def advance(seconds):
+            nonlocal clock
+            clock += seconds
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(swarm, "local", return_value=folder), \
+                patch.object(swarm, "Board", return_value=self.board), patch.object(swarm, "api", return_value=[]), \
+                patch.object(swarm.time, "time", side_effect=lambda: clock), \
+                patch.object(swarm.time, "monotonic", side_effect=lambda: clock), \
+                patch.object(swarm.time, "sleep", side_effect=advance), patch.object(self.board, "heartbeat") as beat:
+            swarm.watch(self.board, swarm.arguments(["watch", RUN, "--until-event"]))
+            self.assertEqual(beat.call_count, 2)
+            self.assertEqual(clock, NOW + 840)
+            self.output.assert_called_once_with(dict(run=RUN, events=[
+                dict(action="checkin", due=swarm.timestamp(NOW + 900))]))
+
+    def test_watch_until_event_returns_for_checkin_and_once_does_not_replay(self):
+        self.info.update(joined=swarm.timestamp(NOW - 841), checked_in=swarm.timestamp(NOW - 841))
+        with tempfile.TemporaryDirectory() as folder, patch.object(swarm, "local", return_value=folder), \
+                patch.object(swarm, "api", return_value=[]), patch.object(swarm.time, "sleep",
+                    side_effect=AssertionError("Watcher missed check-in")):
+            swarm.save_cursor(Path(folder) / RUN, dict(since=NOW, seen={}))
+            swarm.watch(self.board, swarm.arguments(["watch", RUN, "--until-event"]))
+            swarm.watch(self.board, swarm.arguments(["watch", RUN, "--once"]))
+            self.output.assert_called_once_with(dict(run=RUN, events=[
+                dict(action="checkin", due=swarm.timestamp(NOW + 59))]))
+
+    def test_peers_see_expiration_and_recovery_even_when_listener_runs(self):
+        peer = dict(self.info, run="peer", joined=swarm.timestamp(NOW - 1200),
+                    checked_in=swarm.timestamp(NOW - 899))
+        self.board.sessions["peer"] = ({}, peer)
+        _, previous = swarm.changes(self.board, self.info, NOW, {}, [], NOW)
+        events, previous = swarm.changes(self.board, self.info, NOW, previous, [], NOW + 1)
+        self.assertEqual(events, [dict(offline="peer")])
+        peer.update(checked_in=swarm.timestamp(NOW + 2))
+        events, _ = swarm.changes(self.board, self.info, NOW, previous, [], NOW + 2)
+        self.assertEqual(events, [dict(online="peer", task=None)])
 
     def test_claims_are_bound_to_author_and_run(self):
         history = [message(1, "one", "CLAIM"), message(2, "two", "RELEASE")]
@@ -164,6 +277,7 @@ class SwarmTest(unittest.TestCase):
         self.assertEqual(swarm.owners(self.board.issues[8]), ["one"])
         self.assertEqual(self.board.issues[8]["status"], "In progress")
         self.assertEqual(self.info["task"], 8)
+        self.assertEqual(self.info["state"], "working")
         with self.assertRaises(swarm.Refused):
             self.board.leave(RUN)
         args = swarm.arguments(["release", RUN, "--status", "Blocked", "--remaining", "Test"])
@@ -172,6 +286,7 @@ class SwarmTest(unittest.TestCase):
         self.assertFalse(swarm.owners(self.board.issues[8]))
         self.assertEqual(self.board.issues[8]["status"], "Blocked")
         self.assertIsNone(self.info["task"])
+        self.assertEqual(self.info["state"], "idle")
 
     def test_assignment_race_never_unassigns_the_other_human(self):
         with self.assertRaisesRegex(swarm.Refused, "Another developer"):
@@ -249,6 +364,123 @@ class SwarmTest(unittest.TestCase):
             swarm.watch(self.board, args)
             self.assertEqual(self.output.call_count, 1)
             self.assertNotIn("REQUEST", (Path(folder) / RUN).read_text())
+
+    def dashboard(self, *args, feed=()):
+        output = io.StringIO()
+        with patch.object(swarm, "Board", return_value=self.board), contextlib.redirect_stdout(output), \
+                patch.object(swarm, "api", return_value=feed) as api:
+            swarm.main(["dashboard", "--html", *args])
+            api.assert_called_once_with(f"{swarm.REPO}/issues/comments?per_page=100", pages=True)
+        return output.getvalue()
+
+    def test_dashboard_groups_sessions_and_preserves_offline_assignments(self):
+        self.board.permission = "READ"
+        self.board.project["viewerCanUpdate"] = False
+        self.info.update(task=8, scope="Measure timing")
+        self.board.sessions["other"] = ({}, dict(self.info, run="other", task=None, available="Testing"))
+        self.board.sessions["old"] = ({}, dict(self.info, run="old", joined=swarm.timestamp(NOW - 1200),
+                                               checked_in=swarm.timestamp(NOW - swarm.STALE)))
+        self.board.issues[8]["assignees"]["nodes"] = [dict(login="one")]
+        self.board.issues[5]["assignees"]["nodes"] = [dict(login="offline-user")]
+        self.board.issues[5]["issueDependenciesSummary"]["blockedBy"] = 1
+        page = self.dashboard("NVN")
+        active, late = page.split('<details class="late">')
+        self.assertEqual(active.count("<article "), 1)
+        self.assertEqual(active.count('<details class="run '), 2)
+        self.assertEqual(late.count('<details class="run '), 1)
+        self.assertIn("1 overdue", active)
+        for expected in ("1 developer online", "2 sessions", "2 open tasks", "Measure timing",
+                         "offline-user", "1 blocker", "<small>Ready</small>#8 Task 8", "Testing"):
+            self.assertIn(expected, page)
+        for absent in ('http-equiv="refresh"', "UI Swarm", "Private</", "<script"):
+            self.assertNotIn(absent, page)
+        self.shell.assert_not_called()
+
+    def test_dashboard_escapes_tracker_text_and_checks_assignment(self):
+        self.info.update(task=5, available="<script>alert(1)</script>", branch="test&demo")
+        self.board.issues[5].update(title="<fake>", url="https://unrelated.invalid")
+        page = self.dashboard()
+        self.assertIn("Check claim", page)
+        self.assertIn("&lt;script&gt;", page)
+        self.assertIn("test&amp;demo", page)
+        self.assertIn("#5 &lt;fake&gt;", page)
+        self.assertNotIn("unrelated.invalid", page)
+        self.assertNotIn("<script>", page)
+        self.assertNotIn("src=", page)
+
+    def test_dashboard_handles_empty_area(self):
+        page = self.dashboard("UI")
+        self.assertIn("0 developers online", page)
+        self.assertIn("0 open tasks", page)
+        self.assertNotIn("<article ", page)
+        self.assertNotIn("<li ", page)
+        self.assertIn("No messages in this view.", page)
+
+    def test_dashboard_full_messages_and_authority(self):
+        self.info.update(state="testing", detail="Comparing <cases> & timings")
+        feed = [message(1, "two", run=RUN, developer="forged-login", agent="forged-client",
+                        detail="Line one\n</p><script>alert(1)</script>"),
+                dict(message(2, "one"), body="Human note\n  with spaces"),
+                message(3, "one", "CLAIM", run=RUN, target=None, scope="Check frames", branch="feat/test"),
+                message(4, "one", "RELEASE", run=RUN, target=None, remaining="Retest", status="Blocked"),
+                dict(message(5, "two"), created_at=swarm.timestamp(NOW - 60), body="Earlier comment")]
+        page = self.dashboard(feed=feed)
+        self.assertIn("Comparing &lt;cases&gt; &amp; timings", page)
+        self.assertIn('class="badge testing"', page)
+        self.assertIn('role="table" aria-label="Messages"', page)
+        self.assertEqual(page.count('<details class="message '), len(feed))
+        self.assertLess(page.index("RELEASE"), page.index("CLAIM"))
+        self.assertLess(page.index("CLAIM"), page.index("Human note"))
+        self.assertLess(page.index("Line one"), page.index("Earlier comment"))
+        self.assertIn('role="cell">two</span><span role="cell">one<small>Codex</small>', page)
+        for expected in ("Check frames", "feat/test", "Retest", "Blocked", "Everyone", "COMMENT",
+                         "Human note\n  with spaces", "Line one\n&lt;/p&gt;&lt;script&gt;",
+                         f"{swarm.TRACKER}/issues/8#issuecomment-1"):
+            self.assertIn(expected, page)
+        for unexpected in ("forged-login", "forged-client", "<script>"):
+            self.assertNotIn(unexpected, page)
+
+    def test_dashboard_limits_messages_to_project_and_area_including_closed_tasks(self):
+        self.board.issues[8]["state"] = "CLOSED"
+        feed = [message(1, "one", "NO REPLY", target="address", detail="Closed thread"),
+                dict(message(2, "one"), issue_url="issues/10", body="Another area"),
+                dict(message(3, "one"), issue_url="issues/99", body="Outside project")]
+        page = self.dashboard("nvn", feed=feed)
+        self.assertIn("Closed thread", page)
+        self.assertIn("address", page)
+        self.assertNotIn("Another area", page)
+        self.assertNotIn("Outside project", page)
+        self.assertIn("Another area", self.dashboard(feed=feed))
+
+    def test_dashboard_malformed_records_are_inert(self):
+        feed = [dict(message(1, "one"), body="[REQUEST] Eglantine swarm\n\ninvalid <b>"),
+                message(2, "two", run=[], target={}, detail=["<img>"])]
+        page = self.dashboard(feed=feed)
+        self.assertIn("invalid &lt;b&gt;", page)
+        self.assertIn("&lt;img&gt;", page)
+        self.assertNotIn("<img>", page)
+
+    def test_dashboard_live_refresh_stops_and_cleans_up_on_access_loss(self):
+        opened = []
+
+        def open_page(uri):
+            page = Path(url2pathname(urlsplit(uri).path))
+            live = page.read_text(encoding="utf-8")
+            self.assertIn('http-equiv="refresh"', live)
+            self.assertIn('href="paused.html#a4e564e"', live)
+            paused = page.with_name("paused.html").read_text(encoding="utf-8")
+            self.assertNotIn('http-equiv="refresh"', paused)
+            self.assertIn('href="dashboard.html#a4e564e"', paused)
+            opened.append(page)
+
+        with patch.object(swarm, "Board", side_effect=[self.board, self.board, swarm.Refused("Private")]), \
+                patch.object(swarm, "api", return_value=[]), \
+                patch("webbrowser.open", side_effect=open_page), patch("time.sleep"), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(swarm.Refused):
+            swarm.main(["dashboard"])
+        self.assertEqual(len(opened), 1)
+        self.assertFalse(opened[0].exists())
+        self.assertFalse(opened[0].with_name("paused.html").exists())
 
 
 if __name__ == "__main__":

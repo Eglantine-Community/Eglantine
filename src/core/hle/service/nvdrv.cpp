@@ -2201,6 +2201,8 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
         return NvResult::BadParameter;
     }
 
+    event.status.wait(EventState::Signalling, std::memory_order_acquire);
+
     if (event.IsBeingUsed()) {
         return NvResult::BadParameter;
     }
@@ -2231,6 +2233,7 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
                 event_.kevent->Signal(system.Kernel());
             }
             event_.status.store(EventState::Signalled, std::memory_order_release);
+            event_.status.notify_all();
         });
     return NvResult::Timeout;
 }
