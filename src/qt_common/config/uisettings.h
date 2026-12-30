@@ -59,20 +59,52 @@ struct Shortcut {
     ContextualShortcut shortcut;
 };
 
+struct ThemePalette {
+    u32 window;
+    u32 base;
+    u32 alternate_base;
+    u32 button;
+    u32 text;
+    u32 disabled_text;
+    u32 light;
+    u32 midlight;
+    u32 mid;
+    u32 dark;
+    u32 shadow;
+    u32 highlight;
+    u32 highlighted_text;
+    u32 link;
+    u32 link_visited;
+};
+
+inline constexpr u32 NoThemeColor = 0xFFFFFFFF;
+
+inline constexpr bool HasThemeColor(u32 color) {
+    return color != NoThemeColor;
+}
+
 struct Theme {
     const char* name;
     const char* id;
+    ThemePalette palette;
     bool dark;
-    bool branded;
     bool high_contrast;
-    u32 gpu_fast_color = 0;
-    u32 gpu_accurate_color = 0;
+    u32 gpu_fast_color;
+    u32 gpu_accurate_color;
+    u32 gpu_accurate_text_color;
+    u32 focus_color;
+    u32 muted_color;
+    u32 success_color;
+    u32 accent_hover_color;
+    u32 accent_pressed_color;
+    u32 library_selected_color;
 };
 
 inline constexpr char system_theme[] = "system";
 inline constexpr char default_theme[] = "system";
 #include "qt_common/config/ui_tables.inc"
 const Theme& GetTheme(std::string_view id);
+const Theme* ThemeForPalette(const QPalette& palette);
 QPalette MakePalette(const Theme& theme);
 
 struct GameDir {

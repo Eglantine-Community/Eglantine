@@ -8306,7 +8306,7 @@
       ],
       "related": [],
       "owners": [],
-      "source_hash": "edc730122d4cc3497a9d13abf321f125b2bbca916ee1c097328c42079e0d090d"
+      "source_hash": "26d4ffb0338cd6850226ad983a64dadf56b70118b4163558677123675c844a1d"
     },
     "src/qt_common/config/uisettings.cpp": {
       "summary": "uisettings shared Qt frontend implementation.",
@@ -8315,7 +8315,7 @@
         "src/qt_common/config/uisettings.h"
       ],
       "owners": [],
-      "source_hash": "15f73d138362fa6e740cbd618081a0db9e7c5e36a3842a5d36cf1e6823808c38"
+      "source_hash": "56f3e1fe7f9f1bcf6047ced6a6234fcf3d1be0df1ef833f2c8a141843b75607c"
     },
     "src/qt_common/config/uisettings.h": {
       "summary": "uisettings shared Qt frontend declarations. Types: ContextualShortcut, GameDir, GameEntry, IconSizeRange.",
@@ -8324,7 +8324,7 @@
         "src/qt_common/config/uisettings.cpp"
       ],
       "owners": [],
-      "source_hash": "ba38eccb01323d7b6ba60c19bd0ca46c2e31b683bf103e56e91e5f08b218bfb8"
+      "source_hash": "26be80e4bf107b9e38bd5cb4430bb6284b76a9d884ac7d146a8e5485673cbd27"
     },
     "src/qt_common/config/uisettings.lisp": {
       "summary": "uisettings frontend definitions and metadata.",
