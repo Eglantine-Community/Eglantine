@@ -92,32 +92,36 @@ const CpuFeatures& Features() {
 }
 
 const u8* MapCode(const unsigned char* code, std::size_t size) {
+    constexpr std::size_t EntryPadding = 64;
+    const auto mapping_size = size + EntryPadding;
 #ifdef _WIN32
-    void* const page = VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    void* const page = VirtualAlloc(nullptr, mapping_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (page == nullptr) {
         return nullptr;
     }
-    std::memcpy(page, code, size);
+    auto* const entry = static_cast<u8*>(page) + EntryPadding;
+    std::memcpy(entry, code, size);
     DWORD old{};
-    if (!VirtualProtect(page, size, PAGE_EXECUTE_READ, &old) ||
-        !FlushInstructionCache(GetCurrentProcess(), page, size)) {
+    if (!VirtualProtect(page, mapping_size, PAGE_EXECUTE_READ, &old) ||
+        !FlushInstructionCache(GetCurrentProcess(), entry, size)) {
         VirtualFree(page, 0, MEM_RELEASE);
         return nullptr;
     }
-    return static_cast<const u8*>(page);
 #else
-    void* const page = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void* const page = mmap(nullptr, mapping_size, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (page == MAP_FAILED) {
         return nullptr;
     }
-    std::memcpy(page, code, size);
-    if (mprotect(page, size, PROT_READ | PROT_EXEC) != 0) {
-        munmap(page, size);
+    auto* const entry = static_cast<u8*>(page) + EntryPadding;
+    std::memcpy(entry, code, size);
+    if (mprotect(page, mapping_size, PROT_READ | PROT_EXEC) != 0) {
+        munmap(page, mapping_size);
         return nullptr;
     }
-    __builtin___clear_cache(static_cast<char*>(page), static_cast<char*>(page) + size);
-    return static_cast<const u8*>(page);
+    __builtin___clear_cache(static_cast<char*>(page), static_cast<char*>(page) + mapping_size);
 #endif
+    return entry;
 }
 
 Kernel AsKernel(const u8* code) {

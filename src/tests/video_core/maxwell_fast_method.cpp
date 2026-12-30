@@ -355,7 +355,7 @@ struct KeplerGpuMapping {
     ~KeplerGpuMapping() {
         f.device_memory.Unmap(device, bytes);
         f.device_memory.UnregisterProcess(asid);
-        f.system.Kernel().UnregisterKernelObject(process.release());
+        f.system.Kernel().UnregisterKernelObject(process.get());
     }
 
     Fixture& f;
