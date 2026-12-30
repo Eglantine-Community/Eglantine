@@ -90,22 +90,22 @@ Rectangle {
         }
     }
 
+    HomeBackdrop {
+        id: backdrop
+        anchors.fill: parent
+        background: library.background
+        bannerMode: library.bannerBackground && root.mode === 2
+        bannerProgramId: carouselView.centeredProgramId
+        topFade: 80
+        revision: library.appearance + theme.revision
+    }
+
     Item {
         id: content
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: parent.width - root.reserved
-
-        HomeBackdrop {
-            id: backdrop
-            anchors.fill: parent
-            background: library.background
-            bannerMode: library.bannerBackground && root.mode === 2
-            bannerProgramId: carouselView.centeredProgramId
-            topFade: 80
-            revision: library.appearance + theme.revision
-        }
 
         GameSearchBar {
             id: bar
