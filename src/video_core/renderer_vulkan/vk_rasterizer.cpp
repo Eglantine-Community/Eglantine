@@ -41,6 +41,7 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/exception.h"
 #include "common/logging.h"
+#include "common/profiling.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "core/hle/nvn/hle_running.h"
@@ -1256,6 +1257,9 @@ void DiagRecordDraw(Tegra::Engines::Maxwell3D& maxwell3d, Tegra::MemoryManager& 
 template <typename Func>
 void RasterizerVulkan::PrepareDraw(bool is_indexed, bool is_indirect, Func&& draw_func,
                                    bool use_generated_indices) {
+    EGLANTINE_PROFILE_SCOPE("Vulkan PrepareDraw");
+    EGLANTINE_PROFILE_TAG((is_indexed ? 1 : 0) | (is_indirect ? 2 : 0) |
+                          (use_generated_indices ? 4 : 0));
 
     SCOPE_EXIT {
         gpu.TickWork();

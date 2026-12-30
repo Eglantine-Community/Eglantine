@@ -285,6 +285,9 @@ void Scheduler::DispatchWork() {
         bool wake;
         {
             std::scoped_lock ql{queue_mutex};
+            chunk->enqueued_at = std::chrono::steady_clock::now();
+            EGLANTINE_PROFILE_VALUE("Vulkan scheduler queued chunks",
+                                    static_cast<s64>(work_queue.size() + 1));
             work_queue.push(std::move(chunk));
             wake = worker_waiting;
         }
@@ -496,6 +499,12 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
 
         work = std::move(work_queue.front());
         work_queue.pop();
+        const auto queue_residence = std::chrono::steady_clock::now() - work->enqueued_at;
+        EGLANTINE_PROFILE_VALUE(
+            "Vulkan scheduler queue residence ms",
+            std::chrono::duration<double>{queue_residence}.count() * 1000.0);
+        EGLANTINE_PROFILE_VALUE("Vulkan scheduler queued chunks",
+                                static_cast<s64>(work_queue.size()));
         event_cv.notify_all();
         return true;
     }};

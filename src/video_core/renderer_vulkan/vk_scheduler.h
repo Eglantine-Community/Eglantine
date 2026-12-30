@@ -509,6 +509,8 @@ private:
             return submit;
         }
 
+        std::chrono::steady_clock::time_point enqueued_at{};
+
     private:
         Command* first = nullptr;
         Command* last = nullptr;

@@ -875,8 +875,15 @@ void PresentManager::SubmitToSwapchain(Frame* frame) {
     VkResult submit_result;
     {
         const auto start = std::chrono::steady_clock::now();
-        std::scoped_lock submit_lock{scheduler.submit_mutex};
-        submit_result = device.GetGraphicsQueue().Submit(submit_info, *frame->present_done);
+        std::unique_lock submit_lock{scheduler.submit_mutex, std::defer_lock};
+        {
+            EGLANTINE_PROFILE_WAIT("Vulkan presentation submit mutex");
+            submit_lock.lock();
+        }
+        {
+            EGLANTINE_PROFILE_SCOPE("Vulkan presentation queue submit");
+            submit_result = device.GetGraphicsQueue().Submit(submit_info, *frame->present_done);
+        }
         if (const auto time = std::chrono::steady_clock::now() - start;
             time >= std::chrono::milliseconds{50}) {
             LOG_INFO(Render_Vulkan, "slow presentation call: copy submission took {} ms",

@@ -49,6 +49,11 @@ time from enqueue to replay processing, separately from the replay processing zo
 Presentation zones distinguish queue draining, swapchain acquisition, queue present,
 and intentional light/generated-frame pacing. These are CPU-side waits around Vulkan
 calls or pacing; they do not prove GPU hardware is idle.
+Vulkan scheduler queue depth and enqueue-to-worker residence time separate producer
+starvation from a worker backlog. Presentation submit-mutex wait is separated from
+the Vulkan queue-submit call, helping identify host-side serialization versus time
+inside the driver. These durations indicate where delay occurred, not why a driver
+or GPU took that time.
 With `EDEN_NX2_GPU_PASS_TIMING=1`, the existing Vulkan timestamp profiler also
 publishes resolved GPU time per second and dropped command-buffer counts to Tracy
 plots. These plots are aggregate GPU-side timings, not native Tracy GPU zones.
