@@ -195,4 +195,11 @@ if(ANDROID)
     target_include_directories(yuzu-android PRIVATE android/app/src/main)
 endif()
 
+if (ENABLE_QT AND CMAKE_GENERATOR STREQUAL "Ninja")
+    set_target_properties(qt_common yuzu PROPERTIES AUTOGEN_ORIGIN_DEPENDS OFF)
+    if (TARGET yuzu-cmd)
+        set_target_properties(yuzu-cmd PROPERTIES AUTOGEN_ORIGIN_DEPENDS OFF)
+    endif()
+endif()
+
 include(GenerateDepHashes)
