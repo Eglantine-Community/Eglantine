@@ -35,7 +35,10 @@ FocusScope {
         Accessible.name: qsTranslate("GameCarousel", "Games")
         Accessible.description: announcement
 
-        onCurrentIndexChanged: library.setCurrentRow(currentIndex)
+        onCurrentIndexChanged: {
+            if (root.enabled)
+                library.setCurrentRow(currentIndex);
+        }
         onClicked: (row) => library.clicked(row, 0, 0)
         onActivated: (row) => library.activate(row)
         onBackgroundClicked: library.closeDetails()

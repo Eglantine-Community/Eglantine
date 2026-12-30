@@ -426,6 +426,7 @@ Requires a restart."
 
 (defmember "QVector<u64> favorited_ids")
 (defmember "QVector<GameEntry> favorite_games")
+(defmember "GameEntry last_selected_game")
 
 (defmember "QMap<u64, QDir> ryujinx_link_paths")
 

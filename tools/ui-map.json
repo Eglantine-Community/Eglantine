@@ -5103,7 +5103,7 @@
       "onClicked: carousel.step(1)",
       "onClicked: library.activate(carousel.currentIndex)",
       "onContextMenuRequested: (row, x, y) => { const pos = carousel.mapToItem(null, x, y); library.contextMenu(row, pos.x, pos.y); }",
-      "onCurrentIndexChanged: library.setCurrentRow(currentIndex)",
+      "onCurrentIndexChanged: { if (root.enabled) library.setCurrentRow(currentIndex); }",
       "qsTranslate(\"GameCarousel\", \"Games\")",
       "qsTranslate(\"GameCarousel\", \"Next game\")",
       "qsTranslate(\"GameCarousel\", \"Play\")",
@@ -5216,7 +5216,7 @@
       "objectName: \"gameGridCard_\" + cell.index",
       "onClicked: (mouse) => { if (mouse.button === Qt.LeftButton && card.contains(mapToItem(card, mouse.x, mouse.y))) { const pos = mapToItem(null, mouse.x, mouse.y); library.clicked(cell.index, pos.x, pos.y); } }",
       "onContentHeightChanged: updateFooterHeight()",
-      "onCurrentIndexChanged: library.setCurrentRow(currentIndex)",
+      "onCurrentIndexChanged: { if (view.enabled) library.setCurrentRow(currentIndex); }",
       "onDoubleClicked: (mouse) => { if (mouse.button === Qt.LeftButton && card.contains(mapToItem(card, mouse.x, mouse.y))) { library.activate(cell.index); } }",
       "onHeightChanged: updateFooterHeight()",
       "onPressed: (mouse) => { view.forceActiveFocus(); const inside = card.contains(mapToItem(card, mouse.x, mouse.y)); const pos = mapToItem(null, mouse.x, mouse.y); if (!inside) { library.pressedEmpty(); if (mouse.button === Qt.RightButton) { library.contextMenu(-1, pos.x, pos.y); } return; } view.currentIndex = cell.index; if (mouse.button === Qt.RightButton) { library.contextMenu(cell.index, pos.x, pos.y); } }",
@@ -5313,7 +5313,7 @@
       "objectName: \"gameTreeSection_\" + row.index",
       "onClicked: (mouse) => { if (mouse.button !== Qt.LeftButton || !row.game || !insideCard(mouse)) { return; } if (pathMouse.containsMouse) { library.revealInFileManager(row.path); return; } const pos = mapToItem(null, mouse.x, mouse.y); library.clicked(row.index, pos.x, pos.y); }",
       "onContentHeightChanged: updateFooterHeight()",
-      "onCurrentIndexChanged: library.setCurrentRow(currentIndex)",
+      "onCurrentIndexChanged: { if (view.enabled) library.setCurrentRow(currentIndex); }",
       "onDoubleClicked: (mouse) => { if (mouse.button !== Qt.LeftButton || !insideCard(mouse)) { return; } if (row.game || row.kind === 2) { library.activate(row.index); } }",
       "onHeightChanged: updateFooterHeight()",
       "onPressed: (mouse) => { view.forceActiveFocus(); if (!insideCard(mouse)) { library.pressedEmpty(); if (mouse.button === Qt.RightButton) { const pos = mapToItem(null, mouse.x, mouse.y); library.contextMenu(-1, pos.x, pos.y); } return; } view.currentIndex = row.index; if (mouse.button === Qt.RightButton) { const pos = mapToItem(null, mouse.x, mouse.y); library.contextMenu(row.index, pos.x, pos.y); return; } if (!row.game) { if (row.hasChildren) { library.treeRows.toggleExpanded(row.index); } } }",
@@ -8079,7 +8079,7 @@
         "src/qt_common/config/qt_config.h"
       ],
       "owners": [],
-      "source_hash": "7abb53ba27e7794c6cf570419c0cd026a34e6558565efee38bcb963e60d904ea"
+      "source_hash": "2eb50df3c99729cafd8f49a1a660b813ff95036c7eeadc2b5c2db6bbeb874487"
     },
     "src/qt_common/config/qt_config.h": {
       "summary": "qt config shared Qt frontend declarations.",
@@ -8443,7 +8443,7 @@
         "src/qt_common/config/uisettings.h"
       ],
       "owners": [],
-      "source_hash": "e863ca347b98e5b1a8457551ffb39fe19108a3f5a04328e14124ac387b40e3ed"
+      "source_hash": "02922ebbc9bc14f52447863c9d6a73a8ea2df4ca8eaa7a9f90e39c6898fe641a"
     },
     "src/qt_common/discord/discord.h": {
       "summary": "discord shared Qt frontend declarations. Types: DiscordInterface, NullImpl.",
@@ -11627,7 +11627,7 @@
         "src/yuzu/qml/GameListPlaceholder.qml"
       ],
       "owners": [],
-      "source_hash": "97d4f712bb7ea15b268d84d3df93fa88abecb27a5fb06ab003811555bba847ad"
+      "source_hash": "c576ad3734f12579fbfcf16d4d6ea7b68e2c2e55eea0dff4e9fc76ae405fa0d3"
     },
     "src/yuzu/game/game_list.h": {
       "summary": "game list desktop frontend declarations. Types: DumpRomFSTarget, GameList, GameListOpenTarget, GameListPlaceholder.",
@@ -11636,7 +11636,7 @@
         "src/yuzu/game/game_list.cpp"
       ],
       "owners": [],
-      "source_hash": "0ed65b06810a704ce7804637b49831f6cdda81af44bcbb45943d13404fe40644"
+      "source_hash": "64ac7c00b59ceec127a28ec2e6257cc65e7f8b57fa55fd0c83648a1a7bd63629"
     },
     "src/yuzu/game/game_list.lisp": {
       "summary": "game list frontend definitions and metadata.",
@@ -14865,7 +14865,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "872736ae1f26695670b2b2f2f8ed0a18d8821bee8f02d2c3ed3d7b44c8acc419"
+      "source_hash": "9a96330e4e6c4ff47b28b33296b75e84473f24ab93756cdaea4d35e28a6f0efb"
     },
     "src/yuzu/qml/GameDetailsPanel.qml": {
       "summary": "Game Details Panel Qt Quick UI component (Item). Controls: AbstractButton, ArtworkButton, Button, LibraryIconButton, MouseArea, SettingsButton.",
@@ -14921,7 +14921,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "b5fbfe4566b0244a2dd8a2a0b1f3a06e3cf33849b88c85a98d4506ff0106de1b"
+      "source_hash": "a8b8b4f71e4e7b56fc4d57e0f92ae4260ed7d6624143530a93519c47655e30f2"
     },
     "src/yuzu/qml/GameLibrary.qml": {
       "summary": "Game Library Qt Quick UI component (Rectangle).",
@@ -15005,7 +15005,7 @@
       "owners": [
         "src/yuzu/game/game_list.cpp"
       ],
-      "source_hash": "f78bf10f2413d1237000b8e1ea78495e23aa24607447975856966872c819b289"
+      "source_hash": "525d0db73d865b09e82ef90c9082fd337694a3b19fc2bb939f7fe094aebe6a32"
     },
     "src/yuzu/qml/HomeCustomizePanel.qml": {
       "summary": "Home Customize Panel Qt Quick UI component (Item). Controls: AbstractButton, ChoiceButton, FittedCheckBox, LibraryIconButton, MouseArea, ResetButton.",
@@ -17404,7 +17404,7 @@
         "src/yuzu/tests/quick_start_ui.h"
       ],
       "owners": [],
-      "source_hash": "707728d5c70bf02f22d9adccf30a465cab09e51821c4ec5421aa2d031eb93c64"
+      "source_hash": "372b6560b3bc24bf7368d87ad1e41cd95a2d241bfc5d9cb962cc066e7aed113c"
     },
     "src/yuzu/tests/quick_start_ui.h": {
       "summary": "quick start ui desktop UI test declarations.",

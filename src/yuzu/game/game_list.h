@@ -274,6 +274,8 @@ private:
 
     void ValidateEntry(const QModelIndex& item);
     void ToggleFavorite(const UISettings::GameEntry& entry);
+    void RememberGame(const QModelIndex& index);
+    bool RestoreSelectedGame(bool show_details);
 
     void PopupContextMenu(const QPersistentModelIndex& selected, const QPoint& global_pos);
     void FillMenu(QMenu& menu, const char* name, const QPersistentModelIndex& selected);
@@ -320,6 +322,7 @@ private:
     Settings::GameListMode game_list_mode;
     int appearance = 0;
     bool details_open = false;
+    bool initial_scan = true;
     bool customize_open = false;
     bool filter_visible = true;
     bool controller_used = false;

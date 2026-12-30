@@ -362,6 +362,9 @@ void QtConfig::ReadUIGamelistValues() {
         }
     }
     EndArray();
+    UISettings::values.last_selected_game = {
+        QString::fromStdString(ReadStringSetting("last_selected_game_path")),
+        ReadUnsignedIntegerSetting("last_selected_game_program_id")};
 
     UISettings::values.recent_home_backgrounds.clear();
     const int backgrounds_size = BeginArray("recent_home_backgrounds");
@@ -593,6 +596,9 @@ void QtConfig::SaveUIGamelistValues() {
         WriteStringSetting("path", "");
     }
     EndArray();
+    const auto& selection = UISettings::values.last_selected_game;
+    WriteStringSetting("last_selected_game_path", selection.path.toStdString());
+    WriteIntegerSetting("last_selected_game_program_id", selection.program_id);
 
     BeginArray(std::string("recent_home_backgrounds"));
     for (int j = 0; j < UISettings::values.recent_home_backgrounds.size(); ++j) {

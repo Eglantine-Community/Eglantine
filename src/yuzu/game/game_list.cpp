@@ -969,6 +969,35 @@ bool GameList::RevealPendingGame() {
     return true;
 }
 
+void GameList::RememberGame(const QModelIndex& index) {
+    if (index.isValid() && TypeOf(index) == GameListItemType::Game) {
+        UISettings::values.last_selected_game = GameListItemPath::Entry(index);
+    }
+}
+
+bool GameList::RestoreSelectedGame(bool show_details) {
+    const auto& entry = UISettings::values.last_selected_game;
+    if (entry.path.isEmpty()) {
+        return false;
+    }
+    const auto index = FindGame(entry.path, entry.program_id);
+    if (!index.isValid()) {
+        return false;
+    }
+    if (game_list_mode == Settings::GameListMode::TreeView) {
+        ExpandParent(index);
+    }
+    if (RowFor(index) < 0) {
+        return false;
+    }
+    current_index = index;
+    SyncCurrentRow();
+    if (show_details) {
+        ShowGameDetails(index);
+    }
+    return true;
+}
+
 void GameList::activate(int row) {
     const QModelIndex index = SourceAt(row);
     if (index.isValid()) {
@@ -982,6 +1011,7 @@ void GameList::clicked(int row, qreal x, qreal y) {
         return;
     }
     current_index = index;
+    RememberGame(index);
     clicked_global_pos = mapToGlobal(QPointF(x, y).toPoint());
     OnItemClicked(index);
 }
@@ -1007,11 +1037,15 @@ void GameList::pressedEmpty() {
 }
 
 void GameList::setCurrentRow(int row) {
+    if (populating) {
+        return;
+    }
     const QModelIndex index = SourceAt(row);
     if (QPersistentModelIndex(index) == current_index) {
         return;
     }
     current_index = index;
+    RememberGame(index);
     if (details_open && index.isValid()) {
         details_timer.start();
     }
@@ -1331,9 +1365,11 @@ void GameList::RunCommand(int command, const QPersistentModelIndex& selected) {
         ToggleFavorite(GameListItemPath::Entry(selected));
         break;
     case GameMenuCommand::Boot:
+        RememberGame(selected);
         emit BootGame(QString::fromStdString(path), StartGameType::Normal);
         break;
     case GameMenuCommand::BootGlobal:
+        RememberGame(selected);
         emit BootGame(QString::fromStdString(path), StartGameType::Global);
         break;
     case GameMenuCommand::OpenSave:
@@ -1817,6 +1853,7 @@ void GameList::ValidateEntry(const QModelIndex& item) {
         if (!file_info.exists())
             return;
 
+        RememberGame(selected);
         if (file_info.isDir()) {
             const QDir dir{file_path};
             const QStringList matching_main = dir.entryList({QStringLiteral("main")}, QDir::Files);
@@ -1886,9 +1923,12 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     populating = false;
     emit populatingChanged();
 
+    const bool show_details =
+        details_open || (initial_scan && game_list_mode != Settings::GameListMode::CarouselView);
+    initial_scan = false;
     if (RevealPendingGame()) {
         pending_details_path.clear();
-    } else if (details_open && !details_index.isValid()) {
+    } else if (!RestoreSelectedGame(show_details) && details_open && !details_index.isValid()) {
         HideGameDetails();
     }
 

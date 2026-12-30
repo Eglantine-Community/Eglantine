@@ -45,7 +45,10 @@ GridView {
     Accessible.name: qsTranslate("GameList", "Games")
     C.ScrollBar.vertical: C.ScrollBar {}
 
-    onCurrentIndexChanged: library.setCurrentRow(currentIndex)
+    onCurrentIndexChanged: {
+        if (view.enabled)
+            library.setCurrentRow(currentIndex);
+    }
     onContentHeightChanged: updateFooterHeight()
     onHeightChanged: updateFooterHeight()
     Component.onCompleted: updateFooterHeight()
