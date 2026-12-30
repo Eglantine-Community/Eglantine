@@ -608,6 +608,11 @@ void QmlMenuPopup::mousePressEvent(QMouseEvent* event) {
         if (popup->geometry().contains(global)) {
             popup->CloseChild();
             popup->setFocus(Qt::PopupFocusReason);
+            QMouseEvent forwarded{event->type(), popup->mapFromGlobal(event->globalPosition()),
+                                  event->globalPosition(), event->button(), event->buttons(),
+                                  event->modifiers(), event->pointingDevice()};
+            forwarded.setTimestamp(event->timestamp());
+            QCoreApplication::sendEvent(popup, &forwarded);
             return;
         }
     }

@@ -57,7 +57,9 @@ evidence files.
 mnemonic and label handling, the entries built from actions (separators,
 shortcuts, radio groups, hidden and disabled actions, submenus), the menu bar
 model and its shortcut wiring, and `QmlMenu::Exec` choosing an action, closing
-on Escape and opening a submenu. It also covers the QML status bar items
+on Escape and opening a submenu. It checks that clicking Configure while
+the Save State Slot submenu is still open triggers Configure exactly once.
+It also covers the QML status bar items
 (click, checkable, disabled, context menu requests), expiring status messages,
 the volume slider popup, and `SettingsFrame` organization (compiling all 21
 configuration QML files, verifying every global and per-game category Lucide

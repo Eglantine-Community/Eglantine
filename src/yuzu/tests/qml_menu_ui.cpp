@@ -303,6 +303,38 @@ void QmlMenuUiTest::submenuOpensAndTriggersLeaf() {
     QCOMPARE(parent_triggered.count(), 1);
 }
 
+void QmlMenuUiTest::clickParentActionWhileSubmenuIsClosing() {
+    QMainWindow window;
+    auto* bar = new QmlMenuBar{&window};
+    bar->setNativeMenuBar(false);
+    window.setMenuWidget(bar);
+    auto* menu = new QMenu{QStringLiteral("Emulation"), &window};
+    menu->addMenu(QStringLiteral("Save State Slot"))->addAction(QStringLiteral("Slot 1"));
+    QAction* configure = menu->addAction(QStringLiteral("Configure"));
+    QSignalSpy triggered{configure, &QAction::triggered};
+    bar->addMenu(menu);
+    window.resize(400, 300);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window, 1000));
+
+    bar->openMenu(0);
+    QmlMenuPopup* popup = ActivePopup();
+    QVERIFY(popup != nullptr);
+    const int height = popup->rootObject()->property("rowHeight").toInt();
+    const int top = popup->height() / 2;
+    popup->openSubmenu(0, top - height, height, false);
+    QmlMenuPopup* child = ActivePopup();
+    QVERIFY(child != nullptr && child != popup);
+    popup->hoverEntry(1, top, height);
+    const QPoint point{popup->width() / 2, top + height / 2};
+    QTest::mousePress(child, Qt::LeftButton, Qt::NoModifier,
+                      child->mapFromGlobal(popup->mapToGlobal(point)));
+    QCOMPARE(ActivePopup(), popup);
+    QCOMPARE(triggered.count(), 0);
+    QTest::mouseRelease(popup, Qt::LeftButton, Qt::NoModifier, point);
+    QTRY_COMPARE_WITH_TIMEOUT(triggered.count(), 1, 1000);
+}
+
 void QmlMenuUiTest::settingsFrameDestroysWithoutContextErrors() {
     QStringList warnings;
     auto* previous = qInstallMessageHandler(CaptureWarnings);

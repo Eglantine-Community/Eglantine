@@ -58,6 +58,7 @@ private slots:
     void execTriggersChosenAction();
     void escapeClosesWithoutTriggering();
     void submenuOpensAndTriggersLeaf();
+    void clickParentActionWhileSubmenuIsClosing();
     void settingsFrameDestroysWithoutContextErrors();
     void settingsPagesCompileAndIconsResolve();
     void settingsFrameOrganizationAndNavigation();
