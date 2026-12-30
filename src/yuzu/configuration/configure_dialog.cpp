@@ -321,7 +321,6 @@ void ConfigureDialog::SelectProfilesTab() {
 
 void ConfigureDialog::OnLanguageChanged(const QString& locale) {
     emit LanguageChanged(locale);
-    UISettings::values.is_game_list_reload_pending = true;
     ApplyConfiguration();
     RetranslateUI();
     SetConfiguration();

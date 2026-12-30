@@ -97,7 +97,6 @@ void ConfigurePerGameAddons::setChecked(int index, bool checked) {
             }
         }
     }
-    UISettings::values.is_game_list_reload_pending.exchange(true);
     emit addonsChanged();
 }
 
@@ -198,6 +197,7 @@ void ConfigurePerGameAddons::ApplyConfiguration() {
     std::sort(disabled_addons.begin(), disabled_addons.end());
     std::sort(current.begin(), current.end());
     if (disabled_addons != current) {
+        UISettings::values.is_game_list_reload_pending = true;
         Common::FS::RemoveFile(Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
                                "game_list" / fmt::format("{:016X}.pv.txt", title_id));
     }

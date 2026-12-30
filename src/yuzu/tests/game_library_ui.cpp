@@ -6,6 +6,7 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QDir>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -22,6 +23,7 @@
 #include "qt_common/game_list/game_list_p.h"
 #include "yuzu/configuration/settings_theme.h"
 #include "yuzu/game/game_rows_model.h"
+#include "yuzu/game/library_settings.h"
 #include "yuzu/game/game_art_item.h"
 #include "yuzu/game/carousel_item.h"
 #include "yuzu/util/theme_icon_provider.h"
@@ -113,6 +115,24 @@ void GameLibraryUiTest::init() {
     UISettings::values.row_1_text_id.SetValue(3);
     UISettings::values.row_2_text_id.SetValue(4);
     UISettings::values.favorites_expanded.SetValue(true);
+}
+
+void GameLibraryUiTest::librarySettingsIgnoreUnrelatedChanges() {
+    const auto initial = UISettings::LibrarySettings();
+    auto& timer = UISettings::values.show_session_timer;
+    const bool show_timer = timer.GetValue();
+    timer.SetValue(!show_timer);
+    const auto after_timer = UISettings::LibrarySettings();
+    timer.SetValue(show_timer);
+    QVERIFY(initial == after_timer);
+
+    auto& path = UISettings::values.show_path;
+    const bool show_path = path.GetValue();
+    path.SetValue(!show_path);
+    const auto after_path = UISettings::LibrarySettings();
+    path.SetValue(show_path);
+    QVERIFY(initial != after_path);
+    QVERIFY(initial == UISettings::LibrarySettings());
 }
 
 void GameLibraryUiTest::treeRowsFollowExpansion() {
@@ -285,15 +305,26 @@ void GameLibraryUiTest::renderedLibraryViews() {
         view.engine()->addImageProvider(QStringLiteral("themeicon"), new ThemeIconProvider{&view});
         view.rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
         view.rootContext()->setContextProperty(QStringLiteral("library"), &library);
-        view.setSource(QUrl{QStringLiteral("qrc:/qml/%1.qml").arg(name)});
+        const bool is_tree = name == QStringLiteral("GameTreeView");
+        const bool is_grid = name == QStringLiteral("GameGridView");
+        QVariantMap properties;
+        if (is_tree || is_grid) {
+            properties.insert(QStringLiteral("startupReveal"), QVariant::fromValue(&library));
+        }
+        if (is_grid) {
+            properties.insert(QStringLiteral("reflowing"), false);
+        }
+        const QUrl source{QStringLiteral("qrc:/qml/%1.qml").arg(name)};
+        auto* component = new QQmlComponent(view.engine(), source, &view);
+        auto* content = component->createWithInitialProperties(properties, view.rootContext());
+        QVERIFY2(content != nullptr, qPrintable(component->errorString()));
+        view.setContent(source, component, content);
         view.resize(800, 600);
         view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&view, 1000));
         QCOMPARE(view.status(), QQuickWidget::Ready);
         auto* root = view.rootObject();
         QVERIFY(root != nullptr);
-        const bool is_tree = name == QStringLiteral("GameTreeView");
-        const bool is_grid = name == QStringLiteral("GameGridView");
         const int row = is_tree ? 1 : 0;
         QVERIFY(root->setProperty("currentIndex", row));
         QCoreApplication::processEvents();

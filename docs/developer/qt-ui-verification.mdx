@@ -171,6 +171,8 @@ string, moved cursor, decided enter and cancel). It also loads
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/bin/software-keyboard-ui-tests
 ```
 
+`game-library-ui-tests` checks that the library settings comparison ignores the session timer, detects a changed path column and recognizes a reverted change.
+
 `game-library-ui-tests` (`src/yuzu/tests/game_library_ui.cpp`) builds a
 synthetic game list model with two folders and three games and checks the
 `GameRowsModel` rows that the QML tree, grid and carousel views draw: folder

@@ -8745,7 +8745,7 @@
         "src/qt_common/util/game.h"
       ],
       "owners": [],
-      "source_hash": "38e824ef842b45b051feab2fbf0e2ff5c333dac3be1c07ecef012bbee68857a5"
+      "source_hash": "54511641f214b817425392b604464814dc421e2e79b259bf1c4beefb63e74ad1"
     },
     "src/qt_common/util/game.h": {
       "summary": "game shared Qt frontend declarations. Types: GameListRemoveTarget, InstalledEntryType, ShortcutMessages, ShortcutTarget.",
@@ -8754,7 +8754,7 @@
         "src/qt_common/util/game.cpp"
       ],
       "owners": [],
-      "source_hash": "ff9d4014a85455606e22252bf57750c6c0b1fdad12994487ea0bad3833a680da"
+      "source_hash": "9b4119fe219f92e1adee16b9feb3852dfe906dcaa774110f2bbe6ea181204cc1"
     },
     "src/qt_common/util/game_art.cpp": {
       "summary": "game art shared Qt frontend implementation.",
@@ -9464,7 +9464,7 @@
         "src/yuzu/configuration/configure_dialog.h"
       ],
       "owners": [],
-      "source_hash": "4a6a5210246c46ed59f26e3750f7854302123f27f187b222e40a73dc9336127c"
+      "source_hash": "1f5a81d1512e4eb10e956264dea5c109f433c2b019acbd193392dd4d4dd4df05"
     },
     "src/yuzu/configuration/configure_dialog.h": {
       "summary": "configure dialog desktop frontend declarations. Types: ConfigureDialog.",
@@ -10250,7 +10250,7 @@
         "src/yuzu/qml/ConfigurePerGameAddons.qml"
       ],
       "owners": [],
-      "source_hash": "6f89401a7fae9528063cf4e17c496b4e8f70078f57055c625915201677f358d1"
+      "source_hash": "64fd04e032a3121d35c73fd019f1c7ff22dd2d2d361e5a6cb44100ed8e696af1"
     },
     "src/yuzu/configuration/configure_per_game_addons.h": {
       "summary": "configure per game addons desktop frontend declarations. Types: Addon, ConfigurePerGameAddons.",
@@ -10811,7 +10811,7 @@
         "src/yuzu/qml/ConfigureUi.qml"
       ],
       "owners": [],
-      "source_hash": "c5aa24657a8fe2015fe7d9d6e6f0c3c165d3f0bcd6d5c3f1330fe69708db8b88"
+      "source_hash": "82e8574d0f26e1581b3181880fa882a00821ba6b344a4fdd2d36debf43f2818d"
     },
     "src/yuzu/configuration/configure_ui.h": {
       "summary": "configure ui desktop frontend declarations. Types: ConfigureUi.",
@@ -10820,7 +10820,7 @@
         "src/yuzu/configuration/configure_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "171046cc0f3d4969ad15440f738ce66b0f3b92020efbd73bb96221d643d5c76c"
+      "source_hash": "26b1b57e6e3dc164cd5b85f124eb350d18474f18d9597257557757ed52c85d5a"
     },
     "src/yuzu/configuration/configure_updates.cpp": {
       "summary": "configure updates desktop frontend implementation. Types: ConfigurationShared, ConfigureUpdates.",
@@ -11704,6 +11704,13 @@
       "owners": [],
       "source_hash": "6b507881154507e76ade6133612c9b2527902e035fdcddd32f0d23c33d4e56ed"
     },
+    "src/yuzu/game/library_settings.h": {
+      "summary": "library settings desktop frontend declarations.",
+      "keywords": [],
+      "related": [],
+      "owners": [],
+      "source_hash": "163051e53f20d9553fa3faa9d253df5f223fc78db2f2b834c651fe0109c34109"
+    },
     "src/yuzu/game/menu_icons.cpp": {
       "summary": "menu icons desktop frontend implementation. Types: GlyphProvider.",
       "keywords": [],
@@ -12150,7 +12157,7 @@
         "src/yuzu/main_window.h"
       ],
       "owners": [],
-      "source_hash": "a9c814ab18074c52f2fb3079474046ecc050cda408dc6a0609c47d37d37b070f"
+      "source_hash": "2fcc5a5b129269e22aa304f63cd66ba6523f40a2700a9f6f48fab7944d7018bd"
     },
     "src/yuzu/main_window.h": {
       "summary": "main window desktop frontend declarations. Types: AppletId, CabinetMode, EmulatedDirectoryTarget, MainWindow.",
@@ -17250,7 +17257,7 @@
         "src/yuzu/tests/game_library_ui.h"
       ],
       "owners": [],
-      "source_hash": "9768ca81056fcc715b77e5c45ec2dbfff58960cd60722e157bd7f09f1cc99e2e"
+      "source_hash": "748e9ef52a19e5262f182ed20e366e351e3f286934f864262f25818ccc438725"
     },
     "src/yuzu/tests/game_library_ui.h": {
       "summary": "game library ui desktop UI test declarations.",
@@ -17259,7 +17266,7 @@
         "src/yuzu/tests/game_library_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "e46d70712cda68809099e389b1e712df9abfae31cb9032fab2d119afb2709ae7"
+      "source_hash": "d7ddfc2efc84e0e0735f2124b68d927b030c4d9cf93f06375f00c88abe7cdfad"
     },
     "src/yuzu/tests/hardware_warning_ui.cpp": {
       "summary": "hardware warning ui desktop UI test implementation.",

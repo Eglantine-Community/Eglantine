@@ -12,7 +12,7 @@ class LibraryTestModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(QObject* flatRows READ flatRows CONSTANT)
     Q_PROPERTY(QObject* treeRows READ treeRows CONSTANT)
-    Q_PROPERTY(int iconSize READ iconSize CONSTANT)
+    Q_PROPERTY(int iconPercent READ iconPercent CONSTANT)
     Q_PROPERTY(int appearance READ appearance CONSTANT)
     Q_PROPERTY(bool showNames READ showNames CONSTANT)
     Q_PROPERTY(bool showPath READ showPath CONSTANT)
@@ -25,7 +25,8 @@ public:
     LibraryTestModel(GameRowsModel* flat, GameRowsModel* tree);
     QObject* flatRows() const;
     QObject* treeRows() const;
-    int iconSize() const { return 96; }
+    int iconPercent() const { return 16; }
+    Q_INVOKABLE qreal opacityAt(int) const { return 1.0; }
     int appearance() const { return 0; }
     bool showNames() const { return true; }
     bool showPath() const { return true; }
@@ -57,6 +58,7 @@ public:
 
 private slots:
     void init();
+    void librarySettingsIgnoreUnrelatedChanges();
     void treeRowsFollowExpansion();
     void treeRowsFilterAndCount();
     void flatRowsFilter();

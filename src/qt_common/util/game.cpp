@@ -343,7 +343,7 @@ void RemoveCacheStorage(u64 program_id) {
     Common::FS::RemoveDirRecursively(path);
 }
 
-void ResetMetadata(bool show_message) {
+bool ResetMetadata(bool show_message) {
     const QString title = tr("Reset Metadata Cache");
 
     if (!Common::FS::Exists(Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) /
@@ -356,13 +356,14 @@ void ResetMetadata(bool show_message) {
         if (show_message)
             QtCommon::Frontend::Information(rootObject, title,
                                             tr("The operation completed successfully."));
-        UISettings::values.is_game_list_reload_pending.exchange(true);
+        return true;
     } else {
         if (show_message)
             QtCommon::Frontend::Warning(
                 title,
                 tr("The metadata cache couldn't be deleted. It might be in use or non-existent."));
     }
+    return false;
 }
 
 

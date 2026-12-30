@@ -294,6 +294,7 @@ add_executable(yuzu
     debugger/controller.h
 
     game/game_list.cpp game/game_list.h
+    game/library_settings.h
     game/flat_game_list.cpp game/flat_game_list.h
     game/game_rows_model.cpp game/game_rows_model.h
     game/game_art_item.cpp game/game_art_item.h

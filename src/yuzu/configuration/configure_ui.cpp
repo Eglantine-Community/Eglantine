@@ -406,12 +406,7 @@ void ConfigureUi::ApplyConfiguration() {
     UISettings::values.screenshot_height.SetValue(
         ScreenshotDimensionToInt(screenshot_height_text_));
 
-    RequestGameListUpdate();
     system.ApplySettings();
-}
-
-void ConfigureUi::RequestGameListUpdate() {
-    UISettings::values.is_game_list_reload_pending.exchange(true);
 }
 
 void ConfigureUi::UpdateScreenshotInfo(Settings::AspectRatio ratio,
@@ -445,7 +440,6 @@ void ConfigureUi::selectRow1(int option_index) {
     }
     row1_text_id_ = row1_values_[static_cast<size_t>(option_index)];
     RebuildRowOptions();
-    RequestGameListUpdate();
 }
 
 void ConfigureUi::selectRow2(int option_index) {
@@ -454,7 +448,6 @@ void ConfigureUi::selectRow2(int option_index) {
     }
     row2_text_id_ = row2_values_[static_cast<size_t>(option_index)];
     RebuildRowOptions();
-    RequestGameListUpdate();
 }
 
 void ConfigureUi::setPerfOverlayLayout(const QString& layout) {
@@ -475,7 +468,9 @@ void ConfigureUi::browseScreenshotPath() {
 }
 
 void ConfigureUi::resetMetadataCache() {
-    QtCommon::Game::ResetMetadata();
+    if (QtCommon::Game::ResetMetadata()) {
+        UISettings::values.is_game_list_reload_pending = true;
+    }
 }
 
 void ConfigureUi::setCurrentThemeIndex(int index) {
@@ -509,7 +504,6 @@ void ConfigureUi::setShowAddOns(bool enabled) {
     }
     show_add_ons_ = enabled;
     emit showAddOnsChanged();
-    RequestGameListUpdate();
 }
 
 void ConfigureUi::setShowSize(bool enabled) {
@@ -518,7 +512,6 @@ void ConfigureUi::setShowSize(bool enabled) {
     }
     show_size_ = enabled;
     emit showSizeChanged();
-    RequestGameListUpdate();
 }
 
 void ConfigureUi::setShowTypes(bool enabled) {
@@ -527,7 +520,6 @@ void ConfigureUi::setShowTypes(bool enabled) {
     }
     show_types_ = enabled;
     emit showTypesChanged();
-    RequestGameListUpdate();
 }
 
 void ConfigureUi::setShowPlayTime(bool enabled) {
@@ -536,7 +528,6 @@ void ConfigureUi::setShowPlayTime(bool enabled) {
     }
     show_play_time_ = enabled;
     emit showPlayTimeChanged();
-    RequestGameListUpdate();
 }
 
 void ConfigureUi::setShowPath(bool enabled) {
@@ -545,7 +536,6 @@ void ConfigureUi::setShowPath(bool enabled) {
     }
     show_path_ = enabled;
     emit showPathChanged();
-    RequestGameListUpdate();
 }
 
 void ConfigureUi::setCacheGameList(bool enabled) {
@@ -563,7 +553,6 @@ void ConfigureUi::setCurrentFolderIconSizeIndex(int index) {
     }
     current_folder_icon_size_index_ = index;
     emit currentFolderIconSizeIndexChanged();
-    RequestGameListUpdate();
 }
 
 void ConfigureUi::setPerfOverlayPosition(int position) {
