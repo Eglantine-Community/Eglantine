@@ -1172,7 +1172,6 @@
       "Q_PROPERTY(QColor dark READ dark NOTIFY changed)",
       "Q_PROPERTY(QColor disabledText READ disabledText NOTIFY changed)",
       "Q_PROPERTY(QColor error READ error NOTIFY changed)",
-      "Q_PROPERTY(QColor error READ error NOTIFY changed)",
       "Q_PROPERTY(QColor focus READ focus NOTIFY changed)",
       "Q_PROPERTY(QColor highlight READ highlight NOTIFY changed)",
       "Q_PROPERTY(QColor highlightHover READ highlightHover NOTIFY changed)",
@@ -1188,13 +1187,10 @@
       "Q_PROPERTY(QColor midlight READ midlight NOTIFY changed)",
       "Q_PROPERTY(QColor muted READ muted NOTIFY changed)",
       "Q_PROPERTY(QColor onSuccess READ onSuccess NOTIFY changed)",
-      "Q_PROPERTY(QColor onSuccess READ onSuccess NOTIFY changed)",
       "Q_PROPERTY(QColor placeholderText READ placeholderText NOTIFY changed)",
       "Q_PROPERTY(QColor shadow READ shadow NOTIFY changed)",
       "Q_PROPERTY(QColor success READ success NOTIFY changed)",
-      "Q_PROPERTY(QColor success READ success NOTIFY changed)",
       "Q_PROPERTY(QColor text READ text NOTIFY changed)",
-      "Q_PROPERTY(QColor warning READ warning NOTIFY changed)",
       "Q_PROPERTY(QColor warning READ warning NOTIFY changed)",
       "Q_PROPERTY(QColor window READ window NOTIFY changed)",
       "Q_PROPERTY(QColor windowText READ windowText NOTIFY changed)",
@@ -11500,7 +11496,7 @@
         "src/yuzu/configuration/settings_theme.cpp"
       ],
       "owners": [],
-      "source_hash": "ccf01f8d21c8a6f819a6672ef19fbe54596b43d259b14102e0e40b6e28505484"
+      "source_hash": "415b24095b74d77902d2c6a80409913c0b78d442b9903ea3d095009da36bbeba"
     },
     "src/yuzu/configuration/shared_widget.cpp": {
       "summary": "shared widget desktop frontend implementation. Types: Builder.",

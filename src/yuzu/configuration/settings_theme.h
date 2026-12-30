@@ -61,10 +61,6 @@ class SettingsTheme : public QObject {
     Q_PROPERTY(int spacing READ spacing CONSTANT)
     Q_PROPERTY(int contentPadding READ contentPadding CONSTANT)
     Q_PROPERTY(qreal disabledOpacity READ disabledOpacity CONSTANT)
-    Q_PROPERTY(QColor success READ success NOTIFY changed)
-    Q_PROPERTY(QColor warning READ warning NOTIFY changed)
-    Q_PROPERTY(QColor error READ error NOTIFY changed)
-    Q_PROPERTY(QColor onSuccess READ onSuccess NOTIFY changed)
     Q_PROPERTY(QColor highlightHover READ highlightHover NOTIFY changed)
     Q_PROPERTY(QColor highlightPressed READ highlightPressed NOTIFY changed)
 
@@ -125,12 +121,8 @@ public:
     [[nodiscard]] static constexpr int contentPadding() { return 12; }
     [[nodiscard]] static constexpr qreal disabledOpacity() { return 0.5; }
 
-    [[nodiscard]] QColor success() const { return dark_mode_ ? QColor{0x4ade80} : QColor{0x2e7d32}; }
-    [[nodiscard]] QColor warning() const { return dark_mode_ ? QColor{0xe0a800} : QColor{0x965b00}; }
-    [[nodiscard]] QColor error() const { return dark_mode_ ? QColor{0xf87171} : QColor{0xc62828}; }
-    [[nodiscard]] QColor onSuccess() const { return dark_mode_ ? QColor{0x0e1a12} : QColor{Qt::white}; }
-    [[nodiscard]] QColor highlightHover() const { return highlight_.lighter(108); }
-    [[nodiscard]] QColor highlightPressed() const { return highlight_.darker(115); }
+    [[nodiscard]] QColor highlightHover() const { return accentHover(); }
+    [[nodiscard]] QColor highlightPressed() const { return accentPressed(); }
 
     Q_INVOKABLE QColor withAlpha(QColor color, qreal alpha) const;
     Q_INVOKABLE QString iconUrl(const QString& name, const QColor& color) const;
