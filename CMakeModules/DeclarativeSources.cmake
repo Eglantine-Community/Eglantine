@@ -168,11 +168,19 @@ endif()
 
 set(ctil_build "${PROJECT_BINARY_DIR}/ctil")
 set(ctil_host_args)
+set(ctil_parallel)
 if (WIN32 AND NOT CMAKE_CROSSCOMPILING)
     set(ctil_build "${PROJECT_BINARY_DIR}/ctil-ninja")
     get_filename_component(ctil_compiler_dir "${CMAKE_C_COMPILER}" DIRECTORY)
     find_program(CTIL_HOST_CLANG NAMES clang HINTS "${ctil_compiler_dir}" REQUIRED)
     list(APPEND ctil_host_args -G Ninja "-DCMAKE_C_COMPILER=${CTIL_HOST_CLANG}")
+elseif (LINUX AND NOT CMAKE_CROSSCOMPILING AND CMAKE_GENERATOR STREQUAL "Ninja")
+    set(ctil_build "${PROJECT_BINARY_DIR}/ctil-ninja")
+    list(APPEND ctil_host_args -G Ninja "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+        "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}")
+    if (NOT DEFINED ENV{CMAKE_BUILD_PARALLEL_LEVEL})
+        set(ctil_parallel --parallel 4)
+    endif()
 endif()
 if (EXISTS "${ctil_build}/CMakeCache.txt")
     load_cache("${ctil_build}" READ_WITH_PREFIX ctil_cached_ CMAKE_HOME_DIRECTORY)
@@ -186,7 +194,8 @@ execute_process(
     OUTPUT_QUIET
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build "${ctil_build}" --config RelWithDebInfo --target ctil1
+    COMMAND "${CMAKE_COMMAND}" --build "${ctil_build}" --config RelWithDebInfo
+        --target ctil1 ${ctil_parallel}
     OUTPUT_VARIABLE ctil_build_output
     ERROR_VARIABLE ctil_build_output
     RESULT_VARIABLE ctil_build_result)

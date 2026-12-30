@@ -8,6 +8,10 @@ Set an option with `-DOPTION_NAME=VALUE` when configuring CMake. Boolean values 
 
 On native Windows builds, CMake uses Clang and Ninja to build the ctil host tool during configuration. Install Clang with its compiler-rt builtins for the target architecture. The MSVC-compatible linker uses an 8 MiB stack for ctil.
 
+Native Linux Ninja builds also use Ninja and the configured Clang C compiler
+for ctil. The default is four jobs. Set `CMAKE_BUILD_PARALLEL_LEVEL` in the
+environment to change the limit when configuring.
+
 :::note[Platform-dependent defaults]
 Defaults shown as “platform-dependent” vary according to the conditions in CMake. Some options are also disabled or unavailable when their prerequisites are off.
 :::

@@ -246,6 +246,12 @@ The Qt application is built to:
 
 The optional SDL command-line frontend (`YUZU_CMD`, enabled by default on non-Android builds) is output as `eden-cli` in the same `build/bin` directory.
 
+Native Linux Ninja builds use the configured Clang C compiler and Ninja
+for the `ctil1` host tool under `<build>/ctil-ninja`. The host tool builds
+with up to four jobs during configuration.
+Set `CMAKE_BUILD_PARALLEL_LEVEL` in the environment before running CMake
+to choose a different limit.
+
 ## Faster rebuilds
 
 `USE_CCACHE=ON` runs the compiler through [ccache](https://ccache.dev/).
