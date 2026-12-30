@@ -226,10 +226,13 @@ Choose **Clear shader cache before each trial** (`--clear-shader-cache`) for
 cold-cache measurements. Benchmark caches are removed at the end of the run;
 the launcher does not clear your regular emulator cache.
 
-**Render resolution** controls the internal render scale (for example,
-`--resolution 2x`). An explicit scale overrides the INI and variant settings
-for every selected trial. Leave it at **Use emulator settings** to keep those
-settings. This does not set the recorded video's dimensions.
+**Render resolution** sets the internal render scale for every selected trial.
+An explicit scale such as `--resolution 0.5x` overrides both the resolution
+multiplier and the Switch 2 render target in the temporary trial configuration.
+The trial sets `nx2_render_target` to `Legacy` so VTX-HLE uses the multiplier.
+Leave **Use emulator settings** selected to keep the INI and variant values.
+The recorded video's dimensions stay the same. For NVN, check the
+`active scene scale` line in `emulator.log` before comparing measurements.
 
 ## Define a case per game and save
 

@@ -38,6 +38,7 @@ DEFAULT_VARIANTS = {"emulated": {"gpu": "emulated"}, "hle": {"gpu": "hle"}}
 RESOLUTIONS = {scale: index for index, scale in enumerate(
     ("0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x", "3x", "4x", "5x", "6x", "7x", "8x")
 )}
+LEGACY_RENDER_TARGET = 0
 ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 LISTENING = re.compile(rb"Debug server listening on (127\.0\.0\.1:\d+),")
 STICKS = {"left_stick", "right_stick"}
@@ -397,6 +398,7 @@ def isolated_config(source, destination, profile, variant, resolution, frame_lim
         set_ini(config, "Core", "current_speed_mode", 0)
     if resolution is not None:
         set_ini(config, "Renderer", "resolution_setup", RESOLUTIONS[resolution])
+        set_ini(config, "Renderer", "nx2_render_target", LEGACY_RENDER_TARGET)
     set_ini(config, "Renderer", "private_driver_shader_cache", True)
     set_ini(config, "Audio", "audio_muted", True)
     set_ini(config, "Debugging", "enable_mcp_server", False)
