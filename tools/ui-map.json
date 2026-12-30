@@ -13333,7 +13333,7 @@
       "owners": [
         "src/yuzu/configuration/configure_hd_rumble.cpp"
       ],
-      "source_hash": "07ec4984b32be9a7fcf0b8407b56703f05d1a34926d83a21634cf169e7fbba4d"
+      "source_hash": "0ae943e80d6aa024787bc05ebbecb35129cbf6da980b62535c16ec8241069d2f"
     },
     "src/yuzu/qml/ConfigureHotkeys.qml": {
       "summary": "Configure Hotkeys Qt Quick UI component (Item). Controls: MouseArea, SettingsButton.",
@@ -15950,7 +15950,7 @@
       "owners": [
         "src/yuzu/configuration/configure_hd_rumble.cpp"
       ],
-      "source_hash": "c64693c288e481e683540e03e414f015d14c0dfc3173e1fa84aa3eaecc8ab98d"
+      "source_hash": "dda4790de5daa1f774bf4c389fcee5c25e225babfe7bb61ebf4779d2d7bebc57"
     },
     "src/yuzu/qml/RenHDrumWarning.qml": {
       "summary": "Ren HDrum Warning Qt Quick UI component (Rectangle). Controls: SettingsButton.",

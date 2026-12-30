@@ -8,10 +8,6 @@ import QtQuick.Controls.Basic as C
 Rectangle {
     id: root
 
-    readonly property color mutedText: Qt.rgba((theme.text.r * 3 + theme.window.r) / 4,
-                                               (theme.text.g * 3 + theme.window.g) / 4,
-                                               (theme.text.b * 3 + theme.window.b) / 4, 1)
-
     implicitWidth: 620
     implicitHeight: 340
     color: theme.window
@@ -138,7 +134,7 @@ Rectangle {
             Layout.topMargin: 4
             text: qsTr("<i>* Nintendo Switch 2 controllers (Joy-Con 2 L/R 057e:2067/2066 and Pro Controller 2 057e:2069) are driven directly by the built-in native switch2_native HD Rumble 2 engine (BLE + wired USB 5 ms).</i>")
             textFormat: Text.StyledText
-            color: root.mutedText
+            color: theme.muted
             font.pixelSize: theme.fontSize
             wrapMode: Text.WordWrap
         }
