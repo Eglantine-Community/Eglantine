@@ -25,7 +25,9 @@ Rectangle {
 
     Rectangle {
         anchors.left: parent.left
+        anchors.leftMargin: 14
         anchors.right: parent.right
+        anchors.rightMargin: 14
         anchors.bottom: parent.bottom
         height: 1
         color: theme.border
@@ -37,7 +39,7 @@ Rectangle {
         visible: !root.multiTab
         anchors.left: parent.left
         anchors.leftMargin: 16
-        anchors.right: searchLoader.active ? searchLoader.left : parent.right
+        anchors.right: parent.right
         anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter
         text: frame.tabs.length === 1 ? frame.tabs[0] : frame.currentCategoryName
@@ -52,7 +54,7 @@ Rectangle {
         visible: root.multiTab
         anchors.left: parent.left
         anchors.leftMargin: 8
-        anchors.right: searchLoader.active ? searchLoader.left : parent.right
+        anchors.right: parent.right
         anchors.rightMargin: 8
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -211,18 +213,5 @@ Rectangle {
                 onTapped: root.scrollBy(140)
             }
         }
-    }
-
-    Loader {
-        id: searchLoader
-        objectName: "settingsSearchField"
-        anchors.right: parent.right
-        anchors.rightMargin: 10
-        anchors.verticalCenter: parent.verticalCenter
-        width: 240
-        height: 28
-        active: frame.searchVisible
-        visible: active
-        source: "qrc:/qml/SettingsSearchField.qml"
     }
 }

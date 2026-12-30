@@ -318,7 +318,7 @@ endif()
 if(ANDROID)
     target_sources(
         common
-        PUBLIC fs/fs_android.cpp
+        PRIVATE fs/fs_android.cpp
         fs/fs_android.h
         android/android_common.cpp
         android/android_common.h
@@ -384,7 +384,7 @@ if (WIN32)
 endif()
 
 if(ANDROID)
-    target_link_libraries(common PRIVATE android)
+    target_link_libraries(common PRIVATE android tz)
 endif()
 
 create_target_directory_groups(common)

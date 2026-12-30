@@ -127,10 +127,9 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
 
     search = std::make_unique<SettingsSearch>(this);
     frame =
-        new ConfigurationShared::SettingsFrame(this, nullptr, search.get(), system.IsPoweredOn());
+        new ConfigurationShared::SettingsFrame(this, nullptr, search.get());
     sidebar_icon_store = new ImageStoreProvider;
     frame->SetGameHeader(this, sidebar_icon_store);
-    frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     connect(frame, &ConfigurationShared::SettingsFrame::applyRequested, this,
             &ConfigurePerGame::HandleApplyButtonClicked);
     connect(frame, &ConfigurationShared::SettingsFrame::currentChanged, this,
@@ -150,6 +149,8 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     addons_tab->SetTitleId(title_id);
 
     LoadConfiguration();
+    frame->TrackDraftObject(network_tab.get(), true);
+    frame->SaveDraftBaseline();
     applied_settings = CaptureState();
 
     if (UISettings::values.game_properties_size.isValid()) {
@@ -312,6 +313,7 @@ void ConfigurePerGame::ApplyConfiguration() {
     Settings::SettingsSnapshot current = CaptureState();
     const Settings::RestartChanges changes = Settings::CompareSettings(applied_settings, current);
     applied_settings = std::move(current);
+    frame->SaveDraftBaseline();
     ConfigurationShared::RequestRestart(this, changes, system.IsPoweredOn());
 }
 
@@ -355,7 +357,6 @@ void ConfigurePerGame::RetranslateUI() {
         return;
     }
     setWindowTitle(tr("Properties"));
-    frame->SetFooterNote(tr("Some settings are only available when a game is not running."));
     frame->Retranslate();
     AddTabs();
 }

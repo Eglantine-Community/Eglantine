@@ -387,7 +387,6 @@ private slots:
     void OnTasStartStop();
     void OnTasRecord();
     void OnTasReset();
-    void OnToggleGraphicsAPI();
     void OnToggleDockedMode();
     void OnToggleGpuAccuracy();
     void OnToggleGraphicsPath();
@@ -480,7 +479,6 @@ private:
                            std::string_view gpu_vendor = {});
     void OnApplicationChanged(u64 program_id);
     void UpdateDockedButton();
-    void UpdateAPIText();
     void UpdateFilterText();
     void UpdateAAText();
     void UpdatePostShaderText();
@@ -576,7 +574,6 @@ private:
     StatusItem* firmware_label = nullptr;
     StatusItem* gpu_accuracy_button = nullptr;
     StatusItem* graphics_path_button = nullptr;
-    StatusItem* renderer_status_button = nullptr;
     StatusItem* refresh_button = nullptr;
     StatusItem* crash_message_badge = nullptr;
     QPushButton* crash_message_notice = nullptr;

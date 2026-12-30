@@ -67,6 +67,7 @@ private slots:
     void metadataFormsKeepTheirControls();
     void joyConShouldersLightAcrossViews();
     void settingsFrameOrganizationAndNavigation();
+    void settingsDraftRemindsWhileEditorHasFocus();
     void settingsFramePerGameHeaderAndDetails();
     void settingsSidebarProfileSwitcher();
     void statusItemsBehaveLikeWidgets();

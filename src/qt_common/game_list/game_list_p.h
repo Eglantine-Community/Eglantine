@@ -159,6 +159,10 @@ public:
     static constexpr int TitleRole = SortRole + 1;
     static constexpr int FullPathRole = SortRole + 2;
     static constexpr int ProgramIdRole = SortRole + 3;
+
+    static UISettings::GameEntry Entry(const QModelIndex& item) {
+        return {item.data(FullPathRole).toString(), item.data(ProgramIdRole).toULongLong()};
+    }
     static constexpr int FileTypeRole = SortRole + 4;
     static constexpr int OriginalIconRole = SortRole + 5;
     static constexpr int DeveloperRole = SortRole + 6;

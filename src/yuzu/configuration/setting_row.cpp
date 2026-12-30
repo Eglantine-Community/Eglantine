@@ -103,9 +103,45 @@ SettingRow::SettingRow(Settings::BasicSetting* setting, const TranslationMap& tr
         enable &= setting_->UsingGlobal();
     }
     enabled_ = enable;
+
+    for (const auto signal : {&SettingRow::checkedChanged, &SettingRow::otherCheckedChanged,
+                              &SettingRow::currentIndexChanged, &SettingRow::sliderValueChanged,
+                              &SettingRow::spinValueChanged, &SettingRow::textChanged,
+                              &SettingRow::dateTimeSecondsChanged, &SettingRow::customizedChanged,
+                              &SettingRow::optionsChanged}) {
+        connect(this, signal, this, &SettingRow::draftValuesChanged);
+    }
 }
 
 SettingRow::~SettingRow() = default;
+
+QVariantList SettingRow::DraftValues() const {
+    if (!created_) {
+        return {};
+    }
+    return {checked_, other_checked_, current_index_, slider_value_, spin_value_, text_,
+            date_time_seconds_, customized_, legacy_target_, placeholder_};
+}
+
+void SettingRow::RestoreDraft(const QVariantList& values) {
+    if (values.size() != 10 || values == DraftValues()) {
+        return;
+    }
+    const bool previous = suppress_touch_;
+    suppress_touch_ = true;
+    setOtherChecked(values[1].toBool());
+    setChecked(values[0].toBool());
+    SetComboIndexInternal(values[2].toInt());
+    setSliderValue(values[3].toInt());
+    setSpinValue(values[4].toDouble());
+    setText(values[5].toString());
+    SetDateTimeSecondsInternal(values[6].toLongLong());
+    SetCustomized(values[7].toBool());
+    legacy_target_ = values[8].toBool();
+    placeholder_ = values[9].toString();
+    emit optionsChanged();
+    suppress_touch_ = previous;
+}
 
 void SettingRow::Setup(const TranslationMap&, const ComboboxTranslationMap& combobox_translations,
                        std::vector<std::function<void(bool)>>&, RequestType request,

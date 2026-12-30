@@ -173,6 +173,36 @@ Settings::Setting<u32, true>& IconPercentSetting(Settings::GameListMode mode) {
     }
 }
 
+Settings::Setting<u32, true>& FixedIconSizeSetting(Settings::GameListMode mode) {
+    switch (mode) {
+    case Settings::GameListMode::GridView:
+        return values.grid_icon_size;
+    case Settings::GameListMode::CarouselView:
+        return values.carousel_icon_size;
+    default:
+        return values.game_icon_size;
+    }
+}
+
+Settings::Setting<u32, true>& IconSizeSetting(Settings::GameListMode mode) {
+    return values.fixed_game_icon_size.GetValue() ? FixedIconSizeSetting(mode)
+                                                 : IconPercentSetting(mode);
+}
+
+IconSizeRange IconRange(Settings::GameListMode mode) {
+    if (!values.fixed_game_icon_size.GetValue()) {
+        return RelativeIconRange(mode);
+    }
+    switch (mode) {
+    case Settings::GameListMode::GridView:
+        return GridIconPixels;
+    case Settings::GameListMode::CarouselView:
+        return CarouselIconPixels;
+    default:
+        return TreeIconPixels;
+    }
+}
+
 void SaveWindowState() {
     const auto window_state_config_loc =
         FS::PathToUTF8String(FS::GetEdenPath(FS::EdenPath::ConfigDir) / "window_state.ini");

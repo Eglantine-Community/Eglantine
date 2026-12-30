@@ -2921,6 +2921,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     }
 }
 
+#ifdef ARCHITECTURE_x86_64
 struct Maxwell3D::FrontJitCtx {
     using State = TuringMacroJit::State;
 
@@ -3134,6 +3135,7 @@ struct Maxwell3D::FrontJitCtx {
         Batch(static_cast<FrontJitCtx*>(st->user), pairs, count);
     }
 };
+#endif
 
 void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
                               FrontState& fs, std::span<const u32> borrowed) {

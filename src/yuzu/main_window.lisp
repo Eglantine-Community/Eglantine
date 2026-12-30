@@ -208,8 +208,6 @@
 
 (defstatus "refresh_button" :kind button :object-name "RefreshButton")
 (defstatus "crash_message_badge" :kind button :object-name "CrashMessageBadge" :visible nil)
-(defstatus "renderer_status_button" :kind button :object-name "RendererStatusBarButton"
-  :checkable t)
 (defstatus "gpu_accuracy_button" :kind button :object-name "GPUStatusBarButton" :checkable t
   :role "gpu")
 (defstatus "graphics_path_button" :kind button :object-name "TogglableStatusBarButton"

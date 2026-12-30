@@ -279,16 +279,20 @@ int GameList::Mode() const {
     return 0;
 }
 
-int GameList::IconPercent() const {
-    return static_cast<int>(UISettings::IconPercentSetting(game_list_mode).GetValue());
+int GameList::IconSize() const {
+    return static_cast<int>(UISettings::IconSizeSetting(game_list_mode).GetValue());
 }
 
-int GameList::MinIconPercent() const {
+int GameList::MinIconSize() const {
     return static_cast<int>(UISettings::IconRange(game_list_mode).minimum);
 }
 
-int GameList::MaxIconPercent() const {
+int GameList::MaxIconSize() const {
     return static_cast<int>(UISettings::IconRange(game_list_mode).maximum);
+}
+
+bool GameList::FixedIconSize() const {
+    return UISettings::values.fixed_game_icon_size.GetValue();
 }
 
 bool GameList::ShowNames() const {
@@ -392,8 +396,8 @@ int GameList::RowFor(const QModelIndex& source) const {
     }
     QModelIndex flat = flat_model->mapFromSource(key);
     if (!flat.isValid()) {
-        flat = flat_model->mapFromSource(
-            FindGame(key.data(GameListItemPath::FullPathRole).toString()));
+        const auto entry = GameListItemPath::Entry(key);
+        flat = flat_model->mapFromSource(FindGame(entry.path, entry.program_id));
     }
     return flat_rows->RowOf(flat);
 }
@@ -615,12 +619,17 @@ void GameList::SetupCustomization() {
 
         background->SetSource(QString{});
         Touch();
+        auto& fixed_size = UISettings::values.fixed_game_icon_size;
+        fixed_size.SetValue(fixed_size.GetDefault());
+        for (const auto mode : {Settings::GameListMode::TreeView, Settings::GameListMode::GridView,
+                                Settings::GameListMode::CarouselView}) {
+            auto& percent = UISettings::IconPercentSetting(mode);
+            auto& pixels = UISettings::FixedIconSizeSetting(mode);
+            percent.SetValue(percent.GetDefault());
+            pixels.SetValue(pixels.GetDefault());
+        }
         emit GameListModeRequested(UISettings::values.game_list_mode.GetDefault());
-        UISettings::values.tree_icon_percent = UISettings::values.tree_icon_percent.GetDefault();
-        UISettings::values.grid_icon_percent = UISettings::values.grid_icon_percent.GetDefault();
-        UISettings::values.carousel_icon_percent =
-            UISettings::values.carousel_icon_percent.GetDefault();
-        emit GameIconSizeRequested(UISettings::IconPercentSetting(game_list_mode).GetValue());
+        emit GameIconSizeRequested(UISettings::IconSizeSetting(game_list_mode).GetValue());
         customize->SyncFromSettings();
         emit SaveConfig();
     });
@@ -718,7 +727,7 @@ void GameList::SetupGameDetails() {
                 ApplyDisabledAddOns(game.program_id, game.path, disabled);
             });
     connect(details, &GameDetailsModel::FavoriteToggled, this,
-            [this] { ToggleFavorite(details->Game().program_id); });
+            [this] { ToggleFavorite({details->Game().path, details->Game().program_id}); });
     connect(details, &GameDetailsModel::MoreRequested, this, [this](const QPoint& pos) {
         const QPersistentModelIndex selected = details_index;
         QTimer::singleShot(0, this, [this, selected, pos] {
@@ -735,11 +744,12 @@ void GameList::SetupGameDetails() {
             [this](u64) { emit bannerRefreshRequested(); });
 }
 
-QModelIndex GameList::FindGame(const QString& path) const {
+QModelIndex GameList::FindGame(const QString& path, std::optional<u64> program_id) const {
     const auto matches = [&](const QString& item_path) {
         return !item_path.isEmpty() &&
-               (item_path == path || path.startsWith(item_path + QLatin1Char('/')) ||
-                path.startsWith(item_path + QLatin1Char('\\')));
+               (item_path == path ||
+                (!program_id && (path.startsWith(item_path + QLatin1Char('/')) ||
+                                 path.startsWith(item_path + QLatin1Char('\\')))));
     };
     QModelIndex favorite_match;
     const std::function<QModelIndex(QStandardItem*, bool)> visit =
@@ -751,7 +761,8 @@ QModelIndex GameList::FindGame(const QString& path) const {
             }
             const auto type = child->data(GameListItem::TypeRole).value<GameListItemType>();
             if (type == GameListItemType::Game &&
-                matches(child->data(GameListItemPath::FullPathRole).toString())) {
+                matches(child->data(GameListItemPath::FullPathRole).toString()) &&
+                (!program_id || GameListItemPath::Entry(child->index()).program_id == *program_id)) {
                 if (!in_favorites) {
                     return child->index();
                 }
@@ -958,6 +969,35 @@ bool GameList::RevealPendingGame() {
     return true;
 }
 
+void GameList::RememberGame(const QModelIndex& index) {
+    if (index.isValid() && TypeOf(index) == GameListItemType::Game) {
+        UISettings::values.last_selected_game = GameListItemPath::Entry(index);
+    }
+}
+
+bool GameList::RestoreSelectedGame(bool show_details) {
+    const auto& entry = UISettings::values.last_selected_game;
+    if (entry.path.isEmpty()) {
+        return false;
+    }
+    const auto index = FindGame(entry.path, entry.program_id);
+    if (!index.isValid()) {
+        return false;
+    }
+    if (game_list_mode == Settings::GameListMode::TreeView) {
+        ExpandParent(index);
+    }
+    if (RowFor(index) < 0) {
+        return false;
+    }
+    current_index = index;
+    SyncCurrentRow();
+    if (show_details) {
+        ShowGameDetails(index);
+    }
+    return true;
+}
+
 void GameList::activate(int row) {
     const QModelIndex index = SourceAt(row);
     if (index.isValid()) {
@@ -971,6 +1011,7 @@ void GameList::clicked(int row, qreal x, qreal y) {
         return;
     }
     current_index = index;
+    RememberGame(index);
     clicked_global_pos = mapToGlobal(QPointF(x, y).toPoint());
     OnItemClicked(index);
 }
@@ -996,11 +1037,15 @@ void GameList::pressedEmpty() {
 }
 
 void GameList::setCurrentRow(int row) {
+    if (populating) {
+        return;
+    }
     const QModelIndex index = SourceAt(row);
     if (QPersistentModelIndex(index) == current_index) {
         return;
     }
     current_index = index;
+    RememberGame(index);
     if (details_open && index.isValid()) {
         details_timer.start();
     }
@@ -1034,9 +1079,7 @@ bool GameList::handleKey(int key, int row) {
             break;
         }
         if (key == Qt::Key_Favorites) {
-            if (const u64 id = index.data(GameListItemPath::ProgramIdRole).toULongLong()) {
-                ToggleFavorite(id);
-            }
+            ToggleFavorite(GameListItemPath::Entry(index));
         } else {
             emit OpenPerGameGeneralRequested(
                 index.data(GameListItemPath::FullPathRole).toString().toStdString());
@@ -1068,9 +1111,18 @@ void GameList::requestMode(int mode) {
     }
 }
 
-void GameList::requestIconPercent(int percent) {
-    if (percent != IconPercent()) {
-        emit GameIconSizeRequested(static_cast<u32>(std::clamp(percent, MinIconPercent(), MaxIconPercent())));
+void GameList::requestIconSize(int size) {
+    const int clamped = std::clamp(size, MinIconSize(), MaxIconSize());
+    if (clamped != IconSize()) {
+        emit GameIconSizeRequested(static_cast<u32>(clamped));
+    }
+}
+
+void GameList::setFixedIconSize(bool fixed) {
+    if (fixed != FixedIconSize()) {
+        UISettings::values.fixed_game_icon_size.SetValue(fixed);
+        emit GameIconSizeRequested(static_cast<u32>(IconSize()));
+        emit SaveConfig();
     }
 }
 
@@ -1199,7 +1251,7 @@ void GameList::FillMenu(QMenu& menu, const char* name, const QPersistentModelInd
         case GameMenuCondition::ProgramId:
             return program_id != 0;
         case GameMenuCondition::Favorite:
-            return UISettings::values.favorited_ids.contains(program_id);
+            return UISettings::values.favorite_games.contains(GameListItemPath::Entry(selected));
         case GameMenuCondition::ShaderWarm:
             return has_shader_warm;
         case GameMenuCondition::Nup:
@@ -1310,12 +1362,14 @@ void GameList::RunCommand(int command, const QPersistentModelIndex& selected) {
     case GameMenuCommand::None:
         break;
     case GameMenuCommand::Favorite:
-        ToggleFavorite(program_id);
+        ToggleFavorite(GameListItemPath::Entry(selected));
         break;
     case GameMenuCommand::Boot:
+        RememberGame(selected);
         emit BootGame(QString::fromStdString(path), StartGameType::Normal);
         break;
     case GameMenuCommand::BootGlobal:
+        RememberGame(selected);
         emit BootGame(QString::fromStdString(path), StartGameType::Global);
         break;
     case GameMenuCommand::OpenSave:
@@ -1447,11 +1501,14 @@ void GameList::RunCommand(int command, const QPersistentModelIndex& selected) {
         break;
     case GameMenuCommand::ClearFavorites:
         UISettings::values.favorited_ids.clear();
+        UISettings::values.favorite_games.clear();
+        details->SetFavorite(false);
         if (QStandardItem* favorites = item_model->invisibleRootItem()->child(0)) {
             favorites->removeRows(0, favorites->rowCount());
         }
         tree_rows->Rebuild();
         flat_rows->Refresh();
+        emit SaveConfig();
         break;
     }
 }
@@ -1481,10 +1538,10 @@ void GameList::MoveDirectory(const QPersistentModelIndex& selected, int delta) {
     item_model->invisibleRootItem()->insertRow(other_row, items);
 }
 
-void GameList::ToggleFavorite(u64 program_id) {
-    item_model->ToggleFavorite(program_id);
-    const bool favorite = UISettings::values.favorited_ids.contains(program_id);
-    if (details->Game().program_id == program_id) {
+void GameList::ToggleFavorite(const UISettings::GameEntry& entry) {
+    item_model->ToggleFavorite(entry);
+    const bool favorite = UISettings::values.favorite_games.contains(entry);
+    if (UISettings::GameEntry{details->Game().path, details->Game().program_id} == entry) {
         details->SetFavorite(favorite);
     }
     if (favorite) {
@@ -1593,7 +1650,7 @@ GameDetailsInfo GameList::MakeDetailsInfo(const QModelIndex& selected, bool with
     info.file_type = column_text(GameListModel::COLUMN_FILE_TYPE);
     info.size = column_text(GameListModel::COLUMN_SIZE);
     info.play_time = column_text(GameListModel::COLUMN_PLAY_TIME);
-    info.favorite = UISettings::values.favorited_ids.contains(info.program_id);
+    info.favorite = UISettings::values.favorite_games.contains(GameListItemPath::Entry(selected));
     info.switch2 = selected.data(GameListItemPath::Switch2Role).toBool();
     if (!with_icon) {
         return info;
@@ -1796,6 +1853,7 @@ void GameList::ValidateEntry(const QModelIndex& item) {
         if (!file_info.exists())
             return;
 
+        RememberGame(selected);
         if (file_info.isDir()) {
             const QDir dir{file_path};
             const QStringList matching_main = dir.entryList({QStringLiteral("main")}, QDir::Files);
@@ -1865,9 +1923,12 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     populating = false;
     emit populatingChanged();
 
+    const bool show_details =
+        details_open || (initial_scan && game_list_mode != Settings::GameListMode::CarouselView);
+    initial_scan = false;
     if (RevealPendingGame()) {
         pending_details_path.clear();
-    } else if (details_open && !details_index.isValid()) {
+    } else if (!RestoreSelectedGame(show_details) && details_open && !details_index.isValid()) {
         HideGameDetails();
     }
 

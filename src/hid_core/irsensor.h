@@ -6,7 +6,10 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <span>
+#include <vector>
 
 #include "common/bit_field.h"
 #include "common/common_types.h"
