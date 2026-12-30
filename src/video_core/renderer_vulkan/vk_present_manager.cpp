@@ -410,7 +410,7 @@ void PresentManager::PresentThread(std::stop_token token) {
     Common::SetCurrentThreadName("VulkanPresent");
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
-    Common::PinCurrentThread(Common::PinnedRole::GuestCore);
+    Common::PinCurrentThread(Common::PinnedRole::GpuWorker);
 
     using Clock = std::chrono::steady_clock;
     Clock::time_point light_start{};

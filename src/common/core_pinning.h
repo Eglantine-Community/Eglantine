@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Adapted from https://github.com/zortos293/Lichii/commit/b04bdf269eed410d1fa985d434cee2e12dc17112
+// Adapted from https://github.com/zortos293/Lichii/commit/25f1beb3c9446c4de0f8f2c14dd4c2723cba4aeb
 
 #pragma once
 
@@ -24,11 +25,20 @@ struct LogicalProcessor {
     u32 core;
     u8 efficiency_class;
     u32 cache_domain = 0;
+    u32 cache_size = 0;
+    u32 cache_processors = 0;
+};
+
+struct L3Cache {
+    u32 domain;
+    u32 size;
+    u32 processors;
 };
 
 constexpr std::size_t MinCoresForGpuThreadPinning = 6;
 constexpr std::size_t MinCoresForDedicatedRenderThread = 8;
 constexpr std::size_t CoresForGpuBackCorePinning = 4;
+constexpr std::size_t CoresPerSplitCcd = 6;
 
 struct GpuThreadPinning {
     std::size_t performance_cores{};
@@ -37,6 +47,8 @@ struct GpuThreadPinning {
     std::vector<u32> back;
     std::vector<u32> render;
     std::vector<u32> guest;
+    std::vector<u32> gpu_worker;
+    std::vector<std::vector<u32>> guest_cores;
     bool single_cache_domain{};
     bool render_core_dedicated{};
     bool back_core_reserved{};
@@ -54,19 +66,21 @@ enum class PinnedRole : u32 {
     GpuFront,
     GpuBack,
     GpuRender,
+    GpuWorker,
     GuestCore,
 };
 
 [[nodiscard]] GpuThreadPinning PlanGpuThreadPinning(
     std::span<const LogicalProcessor> processors);
+[[nodiscard]] GpuThreadPinning PlanSplitCcdPinning(std::span<const LogicalProcessor> processors);
 [[nodiscard]] std::vector<u32> ParseCpuList(std::string_view list);
 [[nodiscard]] bool GpuThreadPinningEnabled();
-void PinCurrentThread(PinnedRole role);
+void PinCurrentThread(PinnedRole role, std::optional<std::size_t> guest_core = std::nullopt);
 
-[[nodiscard]] std::optional<u32> L3CacheDomain(const std::filesystem::path& cpu_directory);
+[[nodiscard]] std::optional<L3Cache> ReadL3Cache(const std::filesystem::path& cpu_directory);
 [[nodiscard]] NvnThreadPinning PlanNvnThreadPinning(std::span<const LogicalProcessor> processors);
 void PinNvnThreads();
-void ClearInheritedNvnPin();
+void ClearInheritedPin();
 
 class NvnPinnedThread {
 public:
