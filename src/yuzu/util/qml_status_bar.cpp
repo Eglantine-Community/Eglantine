@@ -161,6 +161,7 @@ QmlStatusBar::QmlStatusBar(QWidget* parent)
     : QQuickWidget{parent}, theme_{new SettingsTheme{this}} {
     setObjectName(QStringLiteral("statusbar"));
     setResizeMode(QQuickWidget::SizeRootObjectToView);
+    setFocusPolicy(Qt::StrongFocus);
     setClearColor(Qt::transparent);
     setAttribute(Qt::WA_TranslucentBackground);
     QmlMenu::InstallIconProvider(engine());

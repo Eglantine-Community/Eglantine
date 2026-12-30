@@ -105,6 +105,10 @@ GridView {
         readonly property bool current: GridView.isCurrentItem
 
         objectName: "GameCard"
+        Accessible.role: Accessible.ListItem
+        Accessible.name: title
+        Accessible.selected: current
+        Accessible.onPressAction: library.activate(index)
         width: view.cellWidth
         height: view.cellHeight
         opacity: view.startupReveal.opacityAt(index)
@@ -171,17 +175,16 @@ GridView {
 
         Rectangle {
             id: card
+            objectName: "gameGridCard_" + cell.index
             x: Math.floor((cell.width - view.cardWidth) / 2 + view.cardMargin / 2)
             y: view.cardMargin
             width: view.cardWidth - view.cardMargin
             height: cell.height - view.cardMargin - 1
             radius: 18
-            color: cell.current ? theme.withAlpha(theme.highlight, 110 / 255)
-                 : cellMouse.overCard ? theme.withAlpha(theme.highlight, 45 / 255)
-                 : "transparent"
-            Behavior on color {
-                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
-            }
+            border.width: cell.current && view.activeFocus ? 2 : 0
+            border.color: theme.focus
+            color: cell.current ? (view.activeFocus ? theme.librarySelected : theme.libraryUnfocused)
+                 : cellMouse.overCard ? theme.libraryHover : theme.libraryCard
 
             GameArt {
                 id: art

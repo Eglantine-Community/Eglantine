@@ -10,6 +10,7 @@ class QuickStartUiTest : public QObject {
 
 private slots:
     void dialogLoadsQmlWizard();
+    void controllerIconsAndAccessibility();
     void wizardAppliesSettingsAndNavigates();
     void unchangedControllerIsNotApplied();
     void importShowsBusyAndErrorStates();

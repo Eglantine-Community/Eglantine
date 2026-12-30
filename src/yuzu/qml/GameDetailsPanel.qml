@@ -572,10 +572,6 @@ Item {
                     Accessible.name: text
                     onClicked: details.play()
 
-                    readonly property color fill: (theme.highlightedText.r * 11 + theme.highlightedText.g * 16
-                                                   + theme.highlightedText.b * 5) / 32 < 0.5
-                                                  ? Qt.darker(theme.highlight, 1.7) : theme.highlight
-
                     background: Rectangle {
                         radius: theme.controlRadius
                         color: playButton.down ? Qt.darker(playButton.fill, 1.12)
@@ -592,13 +588,13 @@ Item {
                             anchors.centerIn: parent
                             Image {
                                 anchors.verticalCenter: parent.verticalCenter
-                                source: root.glyphUrl("play", "white")
+                                source: root.glyphUrl("play", theme.highlightedText)
                                 sourceSize: Qt.size(22, 22)
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: playButton.text
-                                color: "white"
+                                color: theme.highlightedText
                                 font.pixelSize: Math.round(theme.fontSize * 1.2)
                                 font.bold: true
                             }

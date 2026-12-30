@@ -39,6 +39,7 @@ public:
         HasChildrenRole,
         PlayTimeRole,
         SectionTypeRole,
+        SectionIconRole,
     };
 
     GameRowsModel(QAbstractItemModel* source, bool tree, QObject* parent = nullptr);

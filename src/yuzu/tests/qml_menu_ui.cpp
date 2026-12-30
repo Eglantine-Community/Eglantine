@@ -7,6 +7,7 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QAccessible>
 #include <QApplication>
 #include <QColor>
 #include <QDialog>
@@ -901,6 +902,33 @@ void QmlMenuUiTest::statusItemsBehaveLikeWidgets() {
     QVERIFY(label->isHidden());
     label->clear();
     QVERIFY(label->text().isEmpty());
+}
+
+void QmlMenuUiTest::statusBarKeyboardAndAccessibility() {
+    QWidget host;
+    auto* bar = new QmlStatusBar{&host};
+    auto* button = bar->AddItem(StatusItem::Button, QStringLiteral("testStatusButton"));
+    button->setText(QStringLiteral("GPU accuracy"));
+    button->setCheckable(true);
+    host.resize(640, 120);
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host, 1000));
+    auto* delegate = FindItem(bar->rootObject(), QStringLiteral("testStatusButtonDelegate"));
+    QVERIFY(delegate != nullptr);
+    auto* accessible = QAccessible::queryAccessibleInterface(delegate);
+    QVERIFY(accessible != nullptr);
+    QCOMPARE(accessible->role(), QAccessible::Button);
+    QCOMPARE(accessible->text(QAccessible::Name), QStringLiteral("GPU accuracy"));
+    QSignalSpy clicked{button, &StatusItem::clicked};
+    bar->setFocus();
+    QTest::keyClick(bar, Qt::Key_Tab);
+    QTRY_VERIFY(delegate->hasActiveFocus());
+    QTest::keyClick(bar, Qt::Key_Space);
+    QCOMPARE(clicked.count(), 1);
+    QVERIFY(button->isChecked());
+    button->setDisabled(true);
+    QTest::keyClick(bar, Qt::Key_Return);
+    QCOMPARE(clicked.count(), 1);
 }
 
 void QmlMenuUiTest::statusBarMessagesExpire() {

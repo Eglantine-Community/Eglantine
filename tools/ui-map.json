@@ -8575,6 +8575,7 @@
     "src/qt_common/config/ui_tables.lisp": {
       "summary": "ui tables frontend definitions and metadata.",
       "keywords": [
+        "Briar Dark",
         "Default Dark",
         "Default Light",
         "Eglantine Dark",
@@ -8585,7 +8586,7 @@
       ],
       "related": [],
       "owners": [],
-      "source_hash": "7c653f161170fa4cff70936c4dec9e4249243afa28cd3483305c2dad5243c44d"
+      "source_hash": "edc730122d4cc3497a9d13abf321f125b2bbca916ee1c097328c42079e0d090d"
     },
     "src/qt_common/config/uisettings.cpp": {
       "summary": "uisettings shared Qt frontend implementation.",
@@ -8720,7 +8721,7 @@
       ],
       "related": [],
       "owners": [],
-      "source_hash": "4f3f0f4e20c6156ede77a3321ec50aa4b8821ccad8d1507c99d9e354e9dac82e"
+      "source_hash": "924fdf6c646ec0bdb84baa53543b98ad8155341e7ccbc77a934785530ca26737"
     },
     "src/qt_common/game_list/model.cpp": {
       "summary": "model shared Qt frontend implementation. Types: GameListModel.",
@@ -14166,7 +14167,7 @@
       "owners": [
         "src/yuzu/configuration/configure_system.cpp"
       ],
-      "source_hash": "2b67cd83b2d67ecb508239f1ed939fe9c9bde1627275fba2a40a8cfb3f335034"
+      "source_hash": "e4a43c466cd222c49233fe0c6b88445c1049d0661dae532c31b7270a45a6d620"
     },
     "src/yuzu/qml/ConfigureTas.qml": {
       "summary": "Configure Tas Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, SettingsTextField.",
@@ -15844,7 +15845,7 @@
       "owners": [
         "src/yuzu/configuration/configure_performance.cpp"
       ],
-      "source_hash": "f6ca29ed2b2b2cd0e4cc57cbbade7146320448e36bc94e94f6f65a6872a01567"
+      "source_hash": "2f99dff0b1beada624af218a79e5a208f12f07aeddac2997bfc772cf7400ffd9"
     },
     "src/yuzu/qml/PostProcessing.qml": {
       "summary": "Post Processing Qt Quick UI component (Rectangle). Controls: SettingsButton, SettingsCheckBox, SettingsComboBox, SettingsSlider, SettingsTextField, ToolButton.",
@@ -16149,7 +16150,7 @@
       "owners": [
         "src/yuzu/configuration/configure_hd_rumble.cpp"
       ],
-      "source_hash": "726120f60c29ff2c6aa44cf82a0caee9f255d53fcd3bc88bd44ca18d851a20a2"
+      "source_hash": "55c504f1b7ffc2771538851ba52cb5551c5e013707fbbd2e98f234c112adf700"
     },
     "src/yuzu/qml/SentReportsDialog.qml": {
       "summary": "Sent Reports Dialog Qt Quick UI component (Rectangle). Controls: Button, SettingsButton, TextArea.",
@@ -16211,7 +16212,7 @@
       "owners": [
         "src/yuzu/set_play_time_dialog.cpp"
       ],
-      "source_hash": "5e7372a7e64e5e053cd5ea012e056db94efe01bf28475a8da1675f555ef9eae5"
+      "source_hash": "5fe2dc76b85245e2bfea49f5d5af0e5793ff3f962a5f9beef497a43e2edd8dad"
     },
     "src/yuzu/qml/SettingRow.qml": {
       "summary": "Setting Row Qt Quick UI component (Item). Controls: Button, SettingsCheckBox, SettingsComboBox, SettingsRadioButton, SettingsSlider, SettingsSpinBox.",
@@ -17584,7 +17585,7 @@
         "src/yuzu/tests/quick_start_ui.h"
       ],
       "owners": [],
-      "source_hash": "a967c37d6d6cab8c701ecde127621f5d0a11c9abfc5bec71eecba66e0181dab6"
+      "source_hash": "5eda783a97f1b64a07c8d4fda0ab9a239e06679ab17b7762d63e3d6e9aa833c9"
     },
     "src/yuzu/tests/quick_start_ui.h": {
       "summary": "quick start ui desktop UI test declarations.",
@@ -17593,7 +17594,7 @@
         "src/yuzu/tests/quick_start_ui.cpp"
       ],
       "owners": [],
-      "source_hash": "2b718e2fed8acc82406b2f7ea0b569511bfbaba95271a321322d432ba6a3f477"
+      "source_hash": "f0bf8295147171c4c17b0ee051c9bd427d5e27f08ede1fa101349d713eeda782"
     },
     "src/yuzu/tests/settings_restart_ui.cpp": {
       "summary": "settings restart ui desktop UI test implementation.",
@@ -17643,7 +17644,7 @@
         "src/yuzu/tests/title_bar_ui.h"
       ],
       "owners": [],
-      "source_hash": "6f79b3280d846f737c4990bfd9f69a82b34c7da56b9e93eb9891c76ccee63547"
+      "source_hash": "e7245027cde23dd4f49aa739ff02dba697ef7ab3e85418e9916d35a20cf61f98"
     },
     "src/yuzu/tests/title_bar_ui.h": {
       "summary": "title bar ui desktop UI test declarations.",
@@ -18370,7 +18371,7 @@
         "src/yuzu/util/qml_status_bar.h"
       ],
       "owners": [],
-      "source_hash": "f3006f5829f21574ef55ad06af1e04f2d789cf3d39d709a9428b8611adeca095"
+      "source_hash": "8448b457281253fe002457e2279d8bd47fd569caf4568b26c938df198f7c2b91"
     },
     "src/yuzu/util/qml_status_bar.h": {
       "summary": "qml status bar desktop frontend declarations. Types: StatusItem.",

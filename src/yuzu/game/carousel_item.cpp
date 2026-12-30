@@ -228,11 +228,16 @@ void DrawTitle(QPainter& p, const QModelIndex& index, const CarouselMetrics& m,
     const int text_width = qRound(m.card_w * 1.4);
     const QString line = QFontMetrics(font).elidedText(title, Qt::ElideRight, text_width);
     p.setFont(font);
-    p.setPen(pal.color(QPalette::Text));
     const QRectF slot = CardRect(0.0, m);
-    p.drawText(QRectF(slot.center().x() - text_width / 2.0, slot.bottom() + 6, text_width,
-                      TitleReserve - 6),
-               Qt::AlignHCenter | Qt::AlignTop, line);
+    const QRectF text_rect(slot.center().x() - text_width / 2.0, slot.bottom() + 6, text_width,
+                           TitleReserve - 6);
+    p.save();
+    p.setPen(Qt::NoPen);
+    p.setBrush(pal.color(QPalette::Button));
+    p.drawRoundedRect(text_rect, 6, 6);
+    p.setPen(pal.color(QPalette::ButtonText));
+    p.drawText(text_rect, Qt::AlignHCenter | Qt::AlignTop, line);
+    p.restore();
     p.setFont(base_font);
 }
 
@@ -372,11 +377,16 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
     }
     p.restore();
 
-    if (centered && focused && !cartridge) {
+    if (centered && focused) {
         p.setBrush(Qt::NoBrush);
+        const QRectF focus_rect = rect.adjusted(-1, -1, 1, 1);
+        const qreal radius = rect.width() * 0.08 + 1;
+        p.setPen(QPen(Qt::black, FocusRingWidth + 4));
+        p.drawRoundedRect(focus_rect, radius, radius);
+        p.setPen(QPen(Qt::white, FocusRingWidth + 2));
+        p.drawRoundedRect(focus_rect, radius, radius);
         p.setPen(QPen(pal.color(QPalette::Highlight), FocusRingWidth));
-        p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), rect.width() * 0.08 + 1,
-                          rect.width() * 0.08 + 1);
+        p.drawRoundedRect(focus_rect, radius, radius);
     }
 }
 
@@ -534,6 +544,10 @@ void GameCarouselItem::Relayout() {
     if (count() == 0) {
         position_ = 0.0;
         current_ = -1;
+        if (!announcement_.isEmpty()) {
+            announcement_.clear();
+            emit announcementChanged();
+        }
         emit currentIndexChanged();
         emit centeredGameChanged();
         emit layoutChanged();
@@ -552,6 +566,7 @@ void GameCarouselItem::Relayout() {
     }
     emit centeredGameChanged();
     emit layoutChanged();
+    Announce();
     update();
 }
 
@@ -880,6 +895,7 @@ void GameCarouselItem::keyPressEvent(QKeyEvent* event) {
 
 void GameCarouselItem::focusInEvent(QFocusEvent* event) {
     QQuickPaintedItem::focusInEvent(event);
+    Announce();
     update();
 }
 

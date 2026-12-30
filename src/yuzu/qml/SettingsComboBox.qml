@@ -14,6 +14,7 @@ Item {
     property bool hovered: fieldHover.hovered
     property string toolTip: ""
     property Item tooltipHost: null
+    property string accessibleName: displayText
 
     readonly property string displayText: currentIndex >= 0 && currentIndex < options.length
                                            ? options[currentIndex].text
@@ -26,10 +27,19 @@ Item {
     activeFocusOnTab: true
     opacity: enabled ? 1 : 0.7
     implicitHeight: theme.controlHeight
+    Accessible.role: Accessible.ComboBox
+    Accessible.name: accessibleName
+    Accessible.description: displayText
+    Accessible.onPressAction: openPopup()
 
-    function optionIconSource(icon) {
-        if (!icon) return "";
-        return /^[\w-]+$/.test(icon) ? theme.iconUrl(icon, theme.text) : icon;
+    function iconSource(icon, selected) {
+        if (!icon)
+            return "";
+        const value = String(icon);
+        if (value.includes(":") || value.includes("/"))
+            return value;
+        const color = selected ? theme.highlightedText : theme.text;
+        return "image://themeicon/" + value + "?color=" + encodeURIComponent(String(color));
     }
 
     function openPopup() {
@@ -90,13 +100,15 @@ Item {
 
         Image {
             id: currentIcon
+            objectName: "settingsComboCurrentIcon"
             anchors.left: parent.left
             anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             width: source.toString().length > 0 ? 16 : 0
             height: 16
             source: root.currentIndex >= 0 && root.currentIndex < root.options.length
-                    ? root.optionIconSource(root.options[root.currentIndex].icon) : ""
+                    && root.options[root.currentIndex].icon
+                    ? root.iconSource(root.options[root.currentIndex].icon, false) : ""
             sourceSize.width: 16
             sourceSize.height: 16
         }
@@ -193,7 +205,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: source.toString().length > 0 ? 16 : 0
                     height: 16
-                    source: root.optionIconSource(optionRow.modelData.icon)
+                    source: root.iconSource(optionRow.modelData.icon, optionRow.index === root.currentIndex)
                     sourceSize.width: 16
                     sourceSize.height: 16
                 }
