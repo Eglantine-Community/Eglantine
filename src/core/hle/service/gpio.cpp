@@ -4,7 +4,7 @@
 
 #include "core/core.h"
 #include "core/hle/service/gpio.h"
-#include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/xspe/gpio.h"
 

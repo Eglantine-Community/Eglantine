@@ -25,13 +25,38 @@
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_handle_table.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_resource_limit.h"
 #include "core/hle/kernel/k_server_port.h"
 #include "core/hle/kernel/k_server_session.h"
+#include "core/hle/kernel/k_session.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/service/hle_ipc.h"
 #include "core/hle/service/ipc_helpers.h"
+#include "core/hle/service/server_manager.h"
 #include "core/memory.h"
+
+void IPC::ResponseBuilder::PushInterface(Service::HLERequestContext& ctx,
+                                         Service::SessionRequestHandlerPtr iface) {
+    auto manager = ctx.GetManager();
+    if (manager->IsDomain()) {
+        ctx.AddDomainObject(std::move(iface));
+        return;
+    }
+
+    ASSERT(Kernel::GetCurrentProcess(ctx.kernel).GetResourceLimit()->Reserve(
+        ctx.kernel, Kernel::LimitableResource::SessionCountMax, 1));
+
+    auto* session = Kernel::KSession::Create(ctx.kernel);
+    session->Initialize(ctx.kernel, nullptr, 0);
+    Kernel::KSession::Register(ctx.kernel, session);
+
+    auto next_manager = std::make_shared<Service::SessionRequestManager>(
+        ctx.kernel, manager->GetServerManager());
+    next_manager->SetSessionHandler(std::move(iface));
+    manager->GetServerManager().RegisterSession(&session->GetServerSession(), next_manager);
+    ctx.AddMoveObject(&session->GetClientSession());
+}
 
 namespace Service {
 
@@ -182,6 +207,10 @@ HLERequestContext::~HLERequestContext() {
     if (thread != nullptr) {
         thread->Close(kernel);
     }
+}
+
+Kernel::KScopedAutoObject<Kernel::KAutoObject> HLERequestContext::GetObjectForIpc(u32 handle) {
+    return client_handle_table->GetObjectForIpc(kernel, handle, thread);
 }
 
 void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {

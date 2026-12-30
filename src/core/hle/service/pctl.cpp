@@ -3,11 +3,12 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later AND GPL-3.0-or-later
 
-#include <chrono>
+#include <limits>
 
 #include "core/core.h"
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/pctl.h"
 #include "core/hle/service/server_manager.h"
