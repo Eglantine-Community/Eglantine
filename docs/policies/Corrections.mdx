@@ -17,6 +17,7 @@ strengthen it.
 | A smooth sidebar can still make game cards jump between rows | Track a card that wraps between rows when opening and closing each panel and when dragging its resize handle in both directions. During a drag the panel already matches its target width, so the grid also checks the drag state. |
 | Controller silhouettes and button positions must match the hardware from each angle | Compare single, paired and handheld views at Controls page size. Match the width of the plus, minus and shoulder buttons relative to the Joy-Con body across views. Check stick heights, rail orientation and click targets after switching models. |
 | Use the user's stated version-control workflow for the checkout | Use Git in this checkout as specified in `AGENTS.md`. Follow any newer explicit user instruction if the workflow changes. |
+| Keep swarm tooling public and use private GitHub resources for all shared coordination | `tools/swarm.py` checks tracker and Project visibility and restricts destinations. `tools/tests/test_swarm.py` checks public and external targets. |
 | Stay in the project's languages; no Java or other runtimes | `tools/stack-lint.py` in the hook and CI |
 | The library icon sizing checkbox must respond to clicks on its label | The library UI test clicks the label and verifies that it switches both ways. |
 | Show the settings save reminder as soon as a tracked value changes | The Qt UI test verifies that the reminder appears while the edited field still has focus. |

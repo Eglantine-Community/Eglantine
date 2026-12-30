@@ -153,6 +153,7 @@
             "developer/knowledge-check",
             "developer/portability-check",
             "developer/agent-guard",
+            "developer/swarm",
             "developer/commit-guard",
             "developer/opencode-hooks",
             "developer/map-hook",
